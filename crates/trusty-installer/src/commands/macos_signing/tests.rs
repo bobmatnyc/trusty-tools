@@ -435,3 +435,38 @@ fn sign_set_error_display_is_distinct_per_variant() {
     let unique: std::collections::HashSet<&String> = variants.iter().collect();
     assert_eq!(unique.len(), variants.len(), "variant messages collided");
 }
+
+/// Why (#4964): the post-install hook signed the primary binary at its concrete
+/// path (#3846) but every OTHER binary in the set at `install_dir.join(name)`.
+/// On the cargo-install fallback those are different directories, so the set
+/// loop signed stale copies in `~/.local/bin` while the binaries that had just
+/// landed in `$CARGO_HOME/bin` went unsigned — and an unsigned trusty-search
+/// re-prompts for Full Disk Access.
+/// What: the set directory follows the primary binary's parent.
+/// Test: this is the test.
+#[test]
+fn sign_dir_for_set_follows_the_primary_binary() {
+    assert_eq!(
+        super::sign_dir_for_set(
+            std::path::Path::new("/home/x/.local/bin"),
+            std::path::Path::new("/home/x/.cargo/bin/trusty-search"),
+        ),
+        std::path::PathBuf::from("/home/x/.cargo/bin"),
+        "the set must be signed where the primary binary actually landed"
+    );
+}
+
+/// Why: a primary path with no parent (a bare file name) carries no directory
+/// information, so the caller's `install_dir` remains the best answer.
+/// What: a parentless primary falls back to `install_dir`.
+/// Test: this is the test.
+#[test]
+fn sign_dir_for_set_falls_back_to_install_dir() {
+    assert_eq!(
+        super::sign_dir_for_set(
+            std::path::Path::new("/home/x/.local/bin"),
+            std::path::Path::new("trusty-search"),
+        ),
+        std::path::PathBuf::from("/home/x/.local/bin")
+    );
+}

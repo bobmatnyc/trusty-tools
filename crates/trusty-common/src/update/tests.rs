@@ -996,3 +996,266 @@ async fn live_crates_io_with_old_version_returns_some() {
     assert!(n.contains(&info.latest), "notice missing latest version");
     assert!(n.contains("0.0.1"), "notice missing current version");
 }
+
+// ── #4964 Phase 0.1: the ONE canonical bin-dir resolver ──────────────────
+//
+// These pin the rule every writer now shares. Before #4964 the same rule was
+// written four times with four fallbacks; `self_update::cargo_install_dir`
+// notably returned the RELATIVE path `bin` for an empty `CARGO_HOME`.
+
+/// Why (#4964): `CARGO_HOME` set to a non-default location must win, or the
+/// consolidation reproduces the two-directory split for anyone who sets it.
+/// What: a non-empty `CARGO_HOME` resolves to `<CARGO_HOME>/bin`.
+/// Test: this is the test.
+#[test]
+fn canonical_bin_dir_from_honours_cargo_home() {
+    let home = std::path::Path::new("/home/tester");
+    assert_eq!(
+        super::bin_dir::canonical_bin_dir_from(Some(home), Some("/opt/custom-cargo")),
+        Some(std::path::PathBuf::from("/opt/custom-cargo/bin"))
+    );
+}
+
+/// Why (#4964): an empty `CARGO_HOME` joined with `bin` is the RELATIVE path
+/// `bin` — never an install directory. `self_update::cargo_install_dir`
+/// returned exactly that before routing through this resolver.
+/// What: an empty `CARGO_HOME` falls back to `~/.cargo/bin`.
+/// Test: this is the test.
+#[test]
+fn canonical_bin_dir_from_ignores_empty_cargo_home() {
+    let home = std::path::Path::new("/home/tester");
+    assert_eq!(
+        super::bin_dir::canonical_bin_dir_from(Some(home), Some("")),
+        Some(home.join(".cargo").join("bin")),
+        "an empty CARGO_HOME must never resolve to the relative path `bin`"
+    );
+}
+
+/// Why: the documented default when `CARGO_HOME` is unset.
+/// What: `None` cargo_home resolves to `<home>/.cargo/bin`.
+/// Test: this is the test.
+#[test]
+fn canonical_bin_dir_from_falls_back_to_dot_cargo() {
+    let home = std::path::Path::new("/home/tester");
+    assert_eq!(
+        super::bin_dir::canonical_bin_dir_from(Some(home), None),
+        Some(home.join(".cargo").join("bin"))
+    );
+}
+
+/// Why: a caller with neither input must get `None`, not a bogus relative path
+/// — `candidate_bin_dirs` depends on that to omit the entry entirely.
+/// What: both inputs absent yields `None`.
+/// Test: this is the test.
+#[test]
+fn canonical_bin_dir_from_is_none_without_either() {
+    assert_eq!(super::bin_dir::canonical_bin_dir_from(None, None), None);
+    assert_eq!(super::bin_dir::canonical_bin_dir_from(None, Some("")), None);
+}
+
+// ── #4964 Phase 2: the cargo-ownership guard ────────────────────────────
+
+/// Create an isolated `CARGO_HOME`-shaped fixture: `<root>/bin` plus the path
+/// where `.crates2.json` would live.
+///
+/// Why: the guard's whole decision is "does this destination file exist, and
+/// does `$CARGO_HOME/.crates2.json` record it?" — a synthetic root makes every
+/// branch reachable without touching the developer's real cargo install, and
+/// without mutating `CARGO_HOME` process-globally (which races the parallel
+/// harness).
+/// What: returns `(tempdir, bin_dir, crates2_json_path)`; the JSON file is NOT
+/// created, so the caller chooses whether it exists.
+/// Test: used by every `displace_*` test below.
+fn cargo_home_fixture(tag: &str) -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+    let root = tempfile::Builder::new()
+        .prefix(&format!("trusty-4964-{tag}-"))
+        .tempdir()
+        .expect("create temp CARGO_HOME");
+    let bin = root.path().join("bin");
+    std::fs::create_dir_all(&bin).expect("create bin dir");
+    let crates2 = root.path().join(".crates2.json");
+    (root, bin, crates2)
+}
+
+/// Why (#4964 Phase 2): a `.crates2.json` that lists the binary means CARGO
+/// owns it, and cargo replaces those itself (`Replacing …`). Moving one aside
+/// would take a binary out from under another package.
+/// What: `is_cargo_tracked` finds names in any package's `bins` array.
+/// Test: this is the test.
+#[test]
+fn cargo_tracked_binaries_reads_bins_arrays() {
+    let json = r#"{
+      "installs": {
+        "trusty-search 0.42.3 (registry+https://github.com/rust-lang/crates.io-index)": {
+          "version_req": null,
+          "bins": ["trusty-search", "trusty-embedderd"]
+        },
+        "ripgrep 14.1.0 (registry+https://github.com/rust-lang/crates.io-index)": {
+          "bins": ["rg"]
+        }
+      }
+    }"#;
+    assert!(super::bin_dir::is_cargo_tracked(json, "trusty-search"));
+    assert!(super::bin_dir::is_cargo_tracked(json, "trusty-embedderd"));
+    assert!(super::bin_dir::is_cargo_tracked(json, "rg"));
+    assert!(!super::bin_dir::is_cargo_tracked(json, "trusty-memory"));
+}
+
+/// Why: an unreadable or malformed `.crates2.json` must read as "nothing is
+/// tracked" — the guard then displaces and restores, which is recoverable,
+/// whereas treating it as tracked leaves the exit-101 failure in place.
+/// What: garbage and an empty object both yield `false`.
+/// Test: this is the test.
+#[test]
+fn cargo_tracked_binaries_treats_garbage_as_untracked() {
+    assert!(!super::bin_dir::is_cargo_tracked("not json at all", "tctl"));
+    assert!(!super::bin_dir::is_cargo_tracked("{}", "tctl"));
+    assert!(!super::bin_dir::is_cargo_tracked(
+        r#"{"installs":{"x 1.0.0 (p)":{}}}"#,
+        "tctl"
+    ));
+}
+
+/// Why (#4964 Phase 2): this is the case that exits 101 today — a
+/// downloader-placed binary sitting in cargo's destination with no
+/// `.crates2.json` record. The guard must move it out of cargo's way.
+/// What: with the destination present and untracked, `displace` renames it to a
+/// sibling aside-name and the destination is gone.
+/// Test: this is the test.
+#[test]
+fn displace_moves_an_untracked_binary_aside() {
+    let (_root, bin, crates2) = cargo_home_fixture("untracked");
+    let dest = bin.join("trusty-memory");
+    std::fs::write(&dest, b"downloader-placed").expect("write dest");
+    std::fs::write(
+        &crates2,
+        r#"{"installs":{"ripgrep 14.1.0 (registry+x)":{"bins":["rg"]}}}"#,
+    )
+    .expect("write crates2");
+
+    let displaced = super::bin_dir::DisplacedBinary::displace(&bin, &crates2, "trusty-memory")
+        .expect("an untracked destination must be displaced");
+    assert!(
+        !dest.exists(),
+        "the destination must be clear for `cargo install` to write"
+    );
+    assert!(
+        bin.join(".trusty-memory.trusty-displaced").exists(),
+        "the original must survive as a sibling aside copy"
+    );
+    displaced.commit();
+}
+
+/// Why: after a successful install cargo has written a fresh binary at the
+/// destination, so the aside copy is dead weight — leaving it behind would
+/// confuse the next run's untracked check and waste the disk of a ~90 MB
+/// binary.
+/// What: `commit` removes the aside copy and leaves the destination alone.
+/// Test: this is the test.
+#[test]
+fn displaced_commit_removes_the_aside_copy() {
+    let (_root, bin, crates2) = cargo_home_fixture("commit");
+    let dest = bin.join("trusty-memory");
+    std::fs::write(&dest, b"downloader-placed").expect("write dest");
+
+    let displaced = super::bin_dir::DisplacedBinary::displace(&bin, &crates2, "trusty-memory")
+        .expect("no .crates2.json means nothing is tracked");
+    let aside = bin.join(".trusty-memory.trusty-displaced");
+    assert!(aside.exists(), "precondition: the aside copy was created");
+
+    // Stand in for what cargo would have written.
+    std::fs::write(&dest, b"cargo-built").expect("write new dest");
+    displaced.commit();
+    assert!(!aside.exists(), "commit must discard the aside copy");
+    assert_eq!(
+        std::fs::read(&dest).expect("destination present"),
+        b"cargo-built",
+        "commit must not disturb what cargo just installed"
+    );
+}
+
+/// Why (#4964 Phase 2): cargo replaces its OWN binaries correctly. Displacing
+/// one would be a needless filesystem mutation with a window where the binary
+/// does not exist.
+/// What: a destination listed in `.crates2.json` is left exactly where it is.
+/// Test: this is the test.
+#[test]
+fn displace_leaves_a_cargo_tracked_binary_alone() {
+    let (_root, bin, crates2) = cargo_home_fixture("tracked");
+    let dest = bin.join("trusty-memory");
+    std::fs::write(&dest, b"cargo-built").expect("write dest");
+    std::fs::write(
+        &crates2,
+        r#"{"installs":{"trusty-memory 0.1.0 (registry+x)":{"bins":["trusty-memory"]}}}"#,
+    )
+    .expect("write crates2");
+
+    assert!(
+        super::bin_dir::DisplacedBinary::displace(&bin, &crates2, "trusty-memory").is_none(),
+        "a cargo-tracked destination must never be moved"
+    );
+    assert!(dest.exists(), "the tracked binary must stay put");
+}
+
+/// Why: a first install has no destination file at all; the guard must not
+/// invent work (or an error) for the overwhelmingly common case.
+/// What: an absent destination yields `None` and touches nothing.
+/// Test: this is the test.
+#[test]
+fn displace_is_a_noop_when_the_destination_is_absent() {
+    let (_root, bin, crates2) = cargo_home_fixture("absent");
+    assert!(super::bin_dir::DisplacedBinary::displace(&bin, &crates2, "trusty-memory").is_none());
+    assert!(
+        std::fs::read_dir(&bin).expect("read bin").next().is_none(),
+        "nothing may be created in the bin dir"
+    );
+}
+
+/// Why (#4964 Phase 2, failure path): the guard renames rather than deletes
+/// precisely so a failed `cargo install` — a broken toolchain, a compile error,
+/// a network drop mid-build — leaves the machine with the working binary it
+/// started with rather than with nothing installed at all.
+/// What: after `displace` + `restore`, the destination is back with its
+/// original contents and no aside copy remains.
+/// Test: this is the test.
+#[test]
+fn displaced_restore_puts_the_original_back() {
+    let (_root, bin, crates2) = cargo_home_fixture("restore");
+    let dest = bin.join("trusty-memory");
+    std::fs::write(&dest, b"the working binary").expect("write dest");
+
+    let displaced = super::bin_dir::DisplacedBinary::displace(&bin, &crates2, "trusty-memory")
+        .expect("no .crates2.json means nothing is tracked");
+    assert!(!dest.exists(), "precondition: destination was cleared");
+
+    displaced.restore();
+    assert_eq!(
+        std::fs::read(&dest).expect("destination restored"),
+        b"the working binary",
+        "a failed cargo install must leave the original binary in place"
+    );
+    assert!(
+        !bin.join(".trusty-memory.trusty-displaced").exists(),
+        "restore must not leave an aside copy behind"
+    );
+}
+
+// ── #4964 Phase 1: the restart mechanism's blast radius ─────────────────
+
+/// Why (#4964 defect 2): `restart_self_or_hint` restarts the CALLING process
+/// via `exit(1)`, gated on launchd supervising THAT process. A test binary is
+/// never launchd-supervised, which is exactly the situation `tctl` is in — so
+/// this pins that the mechanism degrades to a printed hint rather than
+/// restarting anything. A tool that must restart a DIFFERENT process has to
+/// drive launchd itself (`lifecycle::restart_member` in trusty-installer).
+/// What: in an unsupervised process the function returns a hint naming the
+/// binary, and does not exit.
+/// Test: this is the test.
+#[test]
+fn restart_self_or_hint_returns_a_hint_when_unsupervised() {
+    let hint = super::restart_self_or_hint("trusty-memory").expect("unsupervised returns a hint");
+    assert!(
+        hint.contains("trusty-memory") && hint.contains("restart"),
+        "the hint must name the binary and ask for a restart: {hint}"
+    );
+}

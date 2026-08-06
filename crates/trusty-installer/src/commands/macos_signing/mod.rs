@@ -804,8 +804,15 @@ fn post_install_signed_set(
         Some(identity) => {
             let mut signed_ok = true;
             let mut warnings = Vec::new();
+            // #4964: sign the SET beside the primary binary that was actually
+            // placed, not beside a fixed `install_dir` guess. When the
+            // cargo-install fallback fires, `primary_path` is in the cargo bin
+            // dir and `install_dir` is `~/.local/bin` — the old loop signed
+            // whatever stale copies happened to sit in the latter and left the
+            // just-installed set unsigned.
+            let set_dir = sign_dir_for_set(install_dir, primary_path);
             for &name in &binaries {
-                let path = install_dir.join(name);
+                let path = set_dir.join(name);
                 if !path.exists() {
                     // A bundled binary (e.g. embedderd) may not be present; skip gracefully.
                     continue;
@@ -910,6 +917,32 @@ pub fn post_install_mpm(
         let _ = (install_dir, json, existed_before, primary_path); // suppress unused warnings on non-macOS
         None
     }
+}
+
+/// The directory the post-install hook signs a whole binary SET in.
+///
+/// Why (#4964): #3846 fixed the PRIMARY binary to be signed at the concrete
+/// path `install_one` reported writing, but the loop over the rest of the set
+/// still joined a fixed `install_dir`. Those two disagree exactly when the
+/// cargo-install fallback fires — `install_dir` is `~/.local/bin`, the binaries
+/// went to `$CARGO_HOME/bin` — so the set loop signed stale copies (or nothing)
+/// while the freshly installed ones stayed unsigned, which is a re-prompt for
+/// Full Disk Access on the next launch. Deriving the set's directory from the
+/// primary's actual location keeps the two consistent without moving where
+/// anything is installed.
+///
+/// What: `primary_path`'s parent when it has one, else `install_dir`.
+///
+/// Test: `tests::sign_dir_for_set_follows_the_primary_binary`,
+/// `tests::sign_dir_for_set_falls_back_to_install_dir`.
+fn sign_dir_for_set(
+    install_dir: &std::path::Path,
+    primary_path: &std::path::Path,
+) -> std::path::PathBuf {
+    primary_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map_or_else(|| install_dir.to_path_buf(), std::path::Path::to_path_buf)
 }
 
 #[cfg(test)]

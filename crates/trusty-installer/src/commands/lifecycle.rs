@@ -176,6 +176,86 @@ pub fn run_restart(members: &[String], yes: bool, json: bool) -> i32 {
     run_lifecycle(Verb::Restart, members, yes, json)
 }
 
+/// Restart one member by name, for a caller that is not driving the whole
+/// `tctl restart` command (#4964).
+///
+/// Why: `tctl upgrade` places a new daemon binary and then has to make the
+/// running daemon pick it up. It used to call
+/// `trusty_common::update::upgrade_and_restart`, whose restart step is
+/// `std::process::exit(1)` gated on launchd supervising the CURRENT process —
+/// so from `tctl`, a terminal process launchd has never heard of, the check
+/// always failed and the daemon kept serving the old binary. The plumbing that
+/// actually reaches launchd already exists here: [`launchd_control`]'s
+/// `Restart` arm is port-guard → `bootout` → `bootstrap`, shipping today as
+/// `tctl restart`. Reusing it means the upgrade path gets the same
+/// connection-safe bounce (`bootout` honours the plist's `ExitTimeOut` grace
+/// window) rather than a second, parallel restart mechanism. `launchctl
+/// kickstart -k` is prohibited in this repo — it SIGKILLs and drops in-flight
+/// requests — and is not used here.
+///
+/// What: dispatches on [`super::stable_set::manage_strategy_for`], the same rule
+/// [`apply_to_member`] uses for the `tctl restart` command, so a launchd member
+/// bounces via `launchctl` and trusty-mpm goes through its own `restart` verb.
+/// A non-daemon returns a skip note rather than an error.
+///
+/// It differs from `tctl restart` in one deliberate way: this is ACTIVATION, not
+/// an operator asking for a bounce, so "there is nothing loaded to bounce" is a
+/// normal outcome and not a failure — see
+/// [`restart_launchd_member_if_loaded`]. Reporting an upgrade as failed because
+/// the daemon happened to be stopped would be worse than not restarting it.
+///
+/// Test: `tests::restart_member_skips_a_non_daemon` (the pure dispatch); the
+/// launchd and subprocess arms are side-effecting and shared with the
+/// already-shipping `tctl restart` path.
+pub(super) fn restart_member(binary: &str, daemon: bool) -> anyhow::Result<String> {
+    match super::stable_set::manage_strategy_for(binary, daemon) {
+        ManageStrategy::Launchd => restart_launchd_member_if_loaded(binary),
+        ManageStrategy::OwnVerb => own_verb_control(Verb::Restart, binary),
+        ManageStrategy::None => Ok("skipped (not a daemon)".to_owned()),
+    }
+}
+
+/// Bounce a launchd member, but only when launchd actually has it loaded.
+///
+/// Why (#4964): [`launchd_control`]'s `Restart` arm boots the label out first,
+/// and `launchctl bootout` fails when the label is not loaded. For `tctl
+/// restart` that failure is the right answer — the operator asked for a bounce
+/// and did not get one. For `tctl upgrade` it is not: a daemon the user had
+/// deliberately stopped would turn a successful binary upgrade into a reported
+/// failure, and the new binary is already in place for the next start either
+/// way. Checking `is_label_loaded` first — the same `launchctl list` primitive
+/// `bootstrap_one` and `verify_tail` use — separates "we could not restart it"
+/// from "there was nothing running to restart".
+///
+/// What: on macOS, returns a note without touching launchd when the label is not
+/// loaded; otherwise delegates to [`launchd_control`] with [`Verb::Restart`].
+/// On non-macOS there is no launchd at all, so it returns the manual-restart
+/// note rather than the platform error [`launchd_control`] would raise —
+/// `tctl upgrade` must not start failing on Linux for want of a supervisor it
+/// never had.
+///
+/// Test: side-effecting (`launchctl`); the not-loaded and non-macOS branches are
+/// the reason this exists and are stated here rather than discovered at a call
+/// site.
+#[cfg(target_os = "macos")]
+fn restart_launchd_member_if_loaded(binary: &str) -> anyhow::Result<String> {
+    let label = super::plist_label::plist_label_for(binary);
+    if !super::verify_launchd_state::is_label_loaded(&label) {
+        return Ok(format!(
+            "{label} is not loaded — the new binary applies on next start"
+        ));
+    }
+    launchd_control(Verb::Restart, binary)
+}
+
+/// Non-macOS counterpart of [`restart_launchd_member_if_loaded`] — see its doc.
+#[cfg(not(target_os = "macos"))]
+fn restart_launchd_member_if_loaded(binary: &str) -> anyhow::Result<String> {
+    Ok(format!(
+        "launchd is macOS-only — restart {binary} to apply the new binary"
+    ))
+}
+
 /// Shared orchestration for all three lifecycle verbs.
 ///
 /// Why: the three verbs share resolve → confirm → ordered-apply; one helper
@@ -354,11 +434,16 @@ fn launchd_control(verb: Verb, binary: &str) -> anyhow::Result<String> {
                     // #4470: `service install` writes the plist AND bootstraps
                     // it — gate it before it can leave a half-installed member.
                     super::port_guard::guard_bootstrap(binary).map_err(anyhow::Error::msg)?;
-                    RealServiceEnv.run_service_install(binary).map_err(|e| {
-                        anyhow::anyhow!(
-                            "no launchd plist for {binary} and `service install` failed: {e}"
-                        )
-                    })?;
+                    // #4964: `tctl start` genuinely has no just-installed
+                    // path — it is starting whatever is already on the box —
+                    // so this is the documented PATH-fallback caller.
+                    RealServiceEnv
+                        .run_service_install(binary, None)
+                        .map_err(|e| {
+                            anyhow::anyhow!(
+                                "no launchd plist for {binary} and `service install` failed: {e}"
+                            )
+                        })?;
                     Ok(format!("installed + bootstrapped {}", cfg.label))
                 }
             }
@@ -426,6 +511,27 @@ mod tests {
             manage,
             required: true,
         }
+    }
+
+    /// Why (#4964): `tctl upgrade` now activates a freshly placed daemon binary
+    /// through this function instead of `trusty_common::update::
+    /// upgrade_and_restart`, whose `exit(1)` restarts only the CALLING process
+    /// and so never restarted anything from `tctl`. The dispatch must match
+    /// `apply_to_member`'s exactly — a launchd member through `launchctl`,
+    /// trusty-mpm through its own verb — and a non-daemon must be a quiet skip
+    /// rather than an error that fails the upgrade report.
+    /// What: a non-daemon returns the skip note without shelling out to
+    /// anything. The two daemon arms drive real `launchctl`/subprocess calls
+    /// and are shared with the already-shipping `tctl restart` path, so they
+    /// are not exercised here.
+    /// Test: This is the test.
+    #[test]
+    fn restart_member_skips_a_non_daemon() {
+        let detail = restart_member("tga", false).expect("a non-daemon must not be an error");
+        assert!(
+            detail.contains("skipped"),
+            "expected a skip note for a non-daemon, got: {detail}"
+        );
     }
 
     /// Why: start must be forward order, stop/restart reverse, and non-daemons

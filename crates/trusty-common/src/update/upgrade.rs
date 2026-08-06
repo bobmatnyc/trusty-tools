@@ -118,6 +118,56 @@ fn cargo_install_cmd(crate_name: &str) -> tokio::process::Command {
     cmd
 }
 
+/// Run `cargo install <crate_name> --locked` with the #4964 cargo-ownership
+/// guard wrapped around it.
+///
+/// Why (#4964 Phase 2): `cargo install` refuses to overwrite a binary in its
+/// destination that Cargo's own `.crates2.json` does not record — it exits 101
+/// with "Add --force to overwrite". Today that never bites only because the
+/// downloader writes `~/.local/bin` while cargo writes `$CARGO_HOME/bin`;
+/// Phase 3 consolidates the two, which makes the collision reachable on every
+/// route. Nine call sites funnel through [`cargo_install_cmd`] — the two
+/// `upgrade_and_restart` branches in `trusty-installer`, its two direct
+/// `perform_upgrade` calls, `self_update`, `trusty-search`/`trusty-memory`'s own
+/// `upgrade` commands, and both MCP `upgrade` tools — so the guard lives HERE,
+/// at the single seam, rather than in any one caller's fallback branch.
+/// `--force` was rejected: it reverses the restructuring #1262/#1318 did across
+/// trusty-console, trusty-bm25-daemon, and trusty-embedderd, and it disables
+/// Cargo's already-installed skip so every invocation rebuilds.
+///
+/// What: renames a cargo-UNTRACKED destination binary aside
+/// ([`super::bin_dir::displace_untracked_destination`]), runs the install, then
+/// discards the aside copy on success or restores it on failure. A
+/// cargo-TRACKED destination is left alone — cargo replaces those itself.
+///
+/// KNOWN GAP: the guard clears `<canonical bin dir>/<crate_name>` only. A crate
+/// whose binary is named differently (`trusty-installer` → `tctl`, `trusty-mpm`
+/// → `tm`, `trusty-search` → `trusty-embedderd`, `trusty-agents` → `tagent`)
+/// still hits exit 101 on that alias, because a crate's binary list is not
+/// derivable here — `.crates2.json` records it only for packages cargo already
+/// tracks, which are exactly the ones that never conflict. Closing it needs the
+/// binary set threaded from the caller, which belongs with #4964 Phase 3 where
+/// the destination actually collides.
+///
+/// Test: `displace_*` and `cargo_tracked_binaries_*` cover the guard's
+/// decisions and its restore path; the `cargo install` spawn itself is
+/// network-bound and covered by `perform_upgrade_fails_cleanly_on_nonexistent_crate`
+/// (ignore-tagged).
+async fn run_cargo_install(
+    crate_name: &str,
+    mode: UpgradeOutput,
+    label: &str,
+) -> anyhow::Result<()> {
+    let displaced = super::bin_dir::displace_untracked_destination(crate_name);
+    let result = run_with_mode(cargo_install_cmd(crate_name), mode, label).await;
+    match (&result, displaced) {
+        (Ok(()), Some(d)) => d.commit(),
+        (Err(_), Some(d)) => d.restore(),
+        (_, None) => {}
+    }
+    result
+}
+
 /// Run `cargo install <crate_name> --locked` to upgrade the named crate.
 ///
 /// Why: Centralises the upgrade invocation so both trusty-memory and
@@ -142,12 +192,7 @@ fn cargo_install_cmd(crate_name: &str) -> tokio::process::Command {
 pub async fn perform_upgrade(crate_name: &str) -> anyhow::Result<()> {
     tracing::info!(crate_name, "running: cargo install {} --locked", crate_name);
     let label = format!("`cargo install {crate_name} --locked`");
-    let result = run_with_mode(
-        cargo_install_cmd(crate_name),
-        UpgradeOutput::Inherit,
-        &label,
-    )
-    .await;
+    let result = run_cargo_install(crate_name, UpgradeOutput::Inherit, &label).await;
     if result.is_ok() {
         tracing::info!(crate_name, "cargo install succeeded");
     }
@@ -183,59 +228,16 @@ pub async fn perform_upgrade_captured(crate_name: &str) -> anyhow::Result<()> {
         crate_name
     );
     let label = format!("`cargo install {crate_name} --locked`");
-    let result = run_with_mode(
-        cargo_install_cmd(crate_name),
-        UpgradeOutput::Capture,
-        &label,
-    )
-    .await;
+    let result = run_cargo_install(crate_name, UpgradeOutput::Capture, &label).await;
     if result.is_ok() {
         tracing::info!(crate_name, "cargo install succeeded");
     }
     result
 }
 
-/// Resolve the ordered list of directories a binary might have been
-/// installed into, given an optional home directory and `CARGO_HOME` value.
-///
-/// Why: `cargo install` and the prebuilt-download installer path
-/// (`trusty-installer::download::default_install_dir`, `~/.local/bin`) place
-/// binaries in different directories, and the cargo path honours a
-/// `$CARGO_HOME` override (issue #1771). Extracting the rule into a pure
-/// function over explicit `home` / `cargo_home` inputs — rather than reading
-/// `dirs::home_dir()` / `std::env::var` directly — keeps it testable without
-/// mutating global process state for the common case.
-///
-/// What: Returns, in priority order: `<cargo_home>/bin` when `cargo_home` is
-/// `Some` and non-empty, else `<home>/.cargo/bin`; then `<home>/.local/bin`
-/// (the prebuilt installer's default). Entries that require `home` are
-/// omitted when `home` is `None`.
-///
-/// Test: `candidate_bin_dirs_prefers_cargo_home_override`,
-/// `candidate_bin_dirs_falls_back_to_dot_cargo`,
-/// `candidate_bin_dirs_includes_local_bin`,
-/// `candidate_bin_dirs_empty_without_home_or_cargo_home`.
-pub(crate) fn candidate_bin_dirs(
-    home: Option<&std::path::Path>,
-    cargo_home: Option<&str>,
-) -> Vec<std::path::PathBuf> {
-    let mut dirs = Vec::new();
-
-    match cargo_home {
-        Some(h) if !h.is_empty() => dirs.push(std::path::PathBuf::from(h).join("bin")),
-        _ => {
-            if let Some(home) = home {
-                dirs.push(home.join(".cargo").join("bin"));
-            }
-        }
-    }
-
-    if let Some(home) = home {
-        dirs.push(home.join(".local").join("bin"));
-    }
-
-    dirs
-}
+// #4964: `candidate_bin_dirs` moved to `super::bin_dir`, where it now shares
+// the ONE canonical `$CARGO_HOME/bin` rule with every other resolver.
+pub(crate) use super::bin_dir::candidate_bin_dirs;
 
 /// Probe the freshly-installed binary with `--version` as a health gate.
 ///
@@ -439,11 +441,13 @@ pub fn is_launchd_supervised() -> bool {
 ///
 /// 1. `perform_upgrade(crate_name)` — run `cargo install <name> --locked`.
 /// 2. `verify_installed_binary(binary_name)` — health gate.
-/// 3. If supervised by launchd: log to stderr and call
-///    `std::process::exit(1)` so launchd respawns the new binary. This
-///    path never returns.
-/// 4. If not supervised: return `Ok(Some(<hint>))` telling the operator
-///    to restart manually.
+/// 3. [`restart_self_or_hint`] — exit(1) into a launchd respawn when THIS
+///    process is supervised, else return the manual-restart hint.
+///
+/// 🔴 (#4964) Step 3 restarts the CALLING process. Do not reach for this from a
+/// tool that upgrades a daemon it is not itself running inside — see
+/// [`restart_self_or_hint`]'s doc for why `tctl upgrade` never restarted
+/// anything, and what to call instead.
 ///
 /// Any error short-circuits and returns `Err`; the old binary keeps running.
 ///
@@ -466,9 +470,38 @@ pub async fn upgrade_and_restart(
         )
     })?;
 
+    Ok(restart_self_or_hint(binary_name))
+}
+
+/// Restart THIS process under launchd, or return a manual-restart hint.
+///
+/// 🔴 This restarts the **calling process**, nothing else. It is correct only
+/// for a caller that runs INSIDE the daemon being upgraded — `trusty-search
+/// upgrade`, `trusty-memory upgrade`, and the two MCP `upgrade` tools, which
+/// are launchd-supervised and for which a non-zero exit IS the restart. A
+/// terminal process such as `tctl` is never launchd-supervised, so
+/// [`is_launchd_supervised`] always answers `false` there and this function
+/// degrades to a printed hint — which is why `tctl upgrade` never actually
+/// restarted a daemon (#4964 defect 2). A tool restarting a DIFFERENT process
+/// must drive launchd directly (bootout → bootstrap), as
+/// `trusty-installer`'s `lifecycle::restart_member` does.
+///
+/// Why (#4964): split out of [`upgrade_and_restart`] so the `cargo install`
+/// half and the restart half are separately callable, and so this restriction
+/// is stated once, at the mechanism, rather than being rediscovered at each
+/// call site.
+///
+/// What: when launchd authoritatively supervises this process, logs and calls
+/// `std::process::exit(1)` so KeepAlive respawns the new binary — this branch
+/// never returns. Otherwise returns `Some(<hint>)` telling the operator to
+/// restart manually.
+///
+/// Test: `restart_self_or_hint_returns_a_hint_when_unsupervised` (the shape a
+/// terminal caller always gets); the supervised branch diverges by design and
+/// is exercised by the daemons' own `upgrade` commands.
+pub fn restart_self_or_hint(binary_name: &str) -> Option<String> {
     if is_launchd_supervised() {
         tracing::info!(
-            crate_name,
             binary_name,
             "upgrade succeeded; restarting under launchd supervision"
         );
@@ -482,5 +515,5 @@ pub async fn upgrade_and_restart(
          No supervisor detected — please restart the daemon to apply the new binary."
     );
     tracing::info!(hint, "no launchd supervision detected; restart required");
-    Ok(Some(hint))
+    Some(hint)
 }

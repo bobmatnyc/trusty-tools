@@ -426,7 +426,12 @@ async fn install_all(
         match install_one(m).await {
             Ok(installed) => {
                 checklist.set(&m.crate_name, ComponentState::Verifying);
-                tracker.add(Component::new(m.binary.clone(), binary_size(&m.binary)));
+                // #4964: size the file that was actually placed, not a guess at
+                // the cargo bin dir the prebuilt branch never writes to.
+                tracker.add(Component::new(
+                    m.binary.clone(),
+                    binary_size(&installed.path),
+                ));
                 // Phase 7: bootstrap trusty-mpm supervisor plist (fail-soft).
                 // #3527: gated behind the SAME `--no-service` /
                 // `TCTL_NO_SERVICE_BOOTSTRAP` decision as every other daemon —
@@ -524,7 +529,11 @@ async fn install_all(
                 // (#2566 review — `--json` previously reported `all_ok: true`
                 // even when every daemon's service bootstrap had failed).
                 let (service_ok, service_detail) = if plans_service_bootstrap(m, service_enabled) {
-                    let action = bootstrap_member_service(&m.binary);
+                    // #4964: pass the ABSOLUTE path just installed, never the
+                    // bare name — a `$PATH` lookup here bakes whichever copy
+                    // wins into the plist's `ProgramArguments[0]`, which
+                    // launchd then respawns at every boot.
+                    let action = bootstrap_member_service(&m.binary, Some(&installed.path));
                     let note = action.note(&m.binary);
                     // #4470: classified by the enum itself, never re-derived
                     // here. An inline `matches!` at this call site is exactly
@@ -864,48 +873,33 @@ async fn install_one(m: &StableMember) -> anyhow::Result<InstalledBinary> {
     }
 }
 
-/// Best-effort on-disk size of an installed binary (for the component row).
+/// Best-effort on-disk size of the binary that was actually installed.
 ///
-/// Why: The rustup-style table shows a size column; we look up the installed
-/// file's size, defaulting to 0 when it cannot be resolved (the row still renders).
-/// What: Resolves the cargo bin directory (`$CARGO_HOME/bin`, falling back to
-/// `~/.cargo/bin`) so the size resolves under a non-default `CARGO_HOME` (CI),
-/// then returns `<bin>/<binary>`'s byte length or 0.
-/// Test: Side-effect-only (filesystem); `cargo_bin_dir` is unit-tested in
-/// `tests::cargo_bin_dir_honours_cargo_home`.
-fn binary_size(binary: &str) -> u64 {
-    cargo_bin_dir()
-        .map(|d| d.join(binary))
-        .and_then(|p| std::fs::metadata(p).ok())
-        .map(|md| md.len())
-        .unwrap_or(0)
+/// Why (#4964): this used to re-derive the path as `cargo_bin_dir()/<name>`
+/// while `install_one` had just written `~/.local/bin` on the prebuilt branch,
+/// so the component table's size column reported a stale copy's size — or 0
+/// when the cargo dir held no copy at all. `install_one` already returns the
+/// concrete path it wrote; stat THAT.
+/// What: returns `path`'s byte length, or 0 when it cannot be stat'd (the row
+/// still renders).
+/// Test: `tests::binary_size_reads_the_path_it_is_given`.
+fn binary_size(path: &Path) -> u64 {
+    std::fs::metadata(path).map(|md| md.len()).unwrap_or(0)
 }
 
 /// Resolve the cargo binary install directory.
 ///
 /// Why: `cargo install` honours `CARGO_HOME`; hardcoding `~/.cargo/bin` would
-/// mis-resolve installed-binary sizes under a custom `CARGO_HOME` (e.g. CI).
-/// What: Reads `CARGO_HOME` from the process environment and delegates to the
-/// pure [`cargo_bin_dir_from_env`] (which holds the testable resolution rule).
-/// Test: `cargo_bin_dir_from_env` is unit-tested directly in
-/// `tests::cargo_bin_dir_from_env_*`; this wrapper is the side-effecting shell.
+/// mis-resolve paths under a custom `CARGO_HOME` (e.g. CI).
+/// What: #4964 — delegates to the ONE canonical resolver in `trusty-common`
+/// rather than repeating the rule here; four modules had four copies of it with
+/// four different fallbacks. The local `cargo_bin_dir_from_env` copy this
+/// replaced is gone, and so are its duplicate tests — the rule is now tested
+/// once, at its definition.
+/// Test: the rule is tested where it now lives — see the
+/// `canonical_bin_dir_from` cases in `trusty-common`'s `update` test module.
 fn cargo_bin_dir() -> Option<std::path::PathBuf> {
-    cargo_bin_dir_from_env(std::env::var("CARGO_HOME").ok().as_deref())
-}
-
-/// Pure resolution of the cargo bin directory from a `CARGO_HOME` value.
-///
-/// Why: Extracting the rule from the env read makes it testable WITHOUT mutating
-/// the process-global environment, so the test is safe under parallel execution.
-/// What: Returns `<cargo_home>/bin` when `cargo_home` is `Some` and non-empty,
-/// otherwise `~/.cargo/bin` (or `None` when the home dir cannot be resolved).
-/// Test: `tests::cargo_bin_dir_from_env_honours_value`,
-/// `tests::cargo_bin_dir_from_env_falls_back`.
-fn cargo_bin_dir_from_env(cargo_home: Option<&str>) -> Option<std::path::PathBuf> {
-    match cargo_home {
-        Some(home) if !home.is_empty() => Some(std::path::PathBuf::from(home).join("bin")),
-        _ => dirs::home_dir().map(|h| h.join(".cargo").join("bin")),
-    }
+    trusty_common::update::canonical_bin_dir()
 }
 
 // ── Unit tests ───────────────────────────────────────────────────────────────

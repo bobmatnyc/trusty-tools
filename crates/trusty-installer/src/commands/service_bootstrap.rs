@@ -246,7 +246,20 @@ pub trait ServiceEnv {
     /// Run `<binary> service install` (expected to write the plist and
     /// bootstrap it — but see [`bootstrap_one`]'s #3836 postcondition check,
     /// which does not simply trust that expectation).
-    fn run_service_install(&self, binary: &str) -> anyhow::Result<()>;
+    ///
+    /// 🔴 (#4964) `exe_path` is the ABSOLUTE path of the binary the caller just
+    /// installed, and it is the primary way this runs. Resolving `binary` on
+    /// `$PATH` instead lets shell-rc ordering decide which copy executes, and
+    /// that copy bakes its OWN `std::env::current_exe()` into the plist's
+    /// `ProgramArguments[0]` — so a stale binary in an earlier `$PATH`
+    /// directory gets itself respawned by launchd's KeepAlive at every boot,
+    /// forever. `None` is the fallback for a caller that genuinely has no
+    /// absolute path (`tctl start` on a machine with no plist).
+    fn run_service_install(
+        &self,
+        binary: &str,
+        exe_path: Option<&std::path::Path>,
+    ) -> anyhow::Result<()>;
     /// Does launchd currently have this member's label loaded at all
     /// (#3836)?
     fn is_loaded(&self, binary: &str) -> bool;
@@ -319,7 +332,11 @@ pub trait ServiceEnv {
 /// reports success while that process keeps serving the port — the #4230
 /// orphan. The gate sits immediately before each side effect, never after, so
 /// a refusal cannot leave launchd or the filesystem half-changed.
-pub fn bootstrap_one(env: &dyn ServiceEnv, binary: &str) -> BootstrapAction {
+pub fn bootstrap_one(
+    env: &dyn ServiceEnv,
+    binary: &str,
+    exe_path: Option<&std::path::Path>,
+) -> BootstrapAction {
     if !member_has_service_install(binary) {
         return BootstrapAction::Skipped(format!("{binary} has no `service install` subcommand"));
     }
@@ -359,7 +376,7 @@ pub fn bootstrap_one(env: &dyn ServiceEnv, binary: &str) -> BootstrapAction {
     if let Err(reason) = env.port_guard(binary) {
         return BootstrapAction::RefusedForeignPort(reason);
     }
-    if let Err(e) = env.run_service_install(binary) {
+    if let Err(e) = env.run_service_install(binary, exe_path) {
         return BootstrapAction::Failed(e.to_string());
     }
     // #3836 HIGH fix: a clean exit is not proof launchd actually loaded the
@@ -384,17 +401,22 @@ pub fn bootstrap_one(env: &dyn ServiceEnv, binary: &str) -> BootstrapAction {
 /// member. launchd is macOS-only, so on other platforms it is a no-op skip
 /// (matching [`super::plist_bootstrap`]'s non-macOS behaviour).
 /// What: on macOS delegates to [`bootstrap_one`] with the production
-/// [`RealServiceEnv`]; elsewhere returns a `Skipped` no-op.
+/// [`RealServiceEnv`]; elsewhere returns a `Skipped` no-op. `exe_path` (#4964)
+/// is the absolute path of the binary the install just placed — see
+/// [`ServiceEnv::run_service_install`] for why a bare name is not safe here.
 /// Test: the pure policy is covered by `bootstrap_one_*`; this thin cfg wrapper
 /// is side-effecting (real `launchctl`) and never invoked in the test suite.
-pub fn bootstrap_member_service(binary: &str) -> BootstrapAction {
+pub fn bootstrap_member_service(
+    binary: &str,
+    exe_path: Option<&std::path::Path>,
+) -> BootstrapAction {
     #[cfg(target_os = "macos")]
     {
-        bootstrap_one(&RealServiceEnv, binary)
+        bootstrap_one(&RealServiceEnv, binary, exe_path)
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = binary;
+        let _ = (binary, exe_path);
         BootstrapAction::Skipped("launchd is macOS-only".to_string())
     }
 }
@@ -454,13 +476,22 @@ impl ServiceEnv for RealServiceEnv {
             .unwrap_or(false)
     }
 
-    fn run_service_install(&self, binary: &str) -> anyhow::Result<()> {
-        if which::which(binary).is_err() {
-            anyhow::bail!("{binary} is not on PATH");
-        }
-        let mut cmd = std::process::Command::new(binary);
+    fn run_service_install(
+        &self,
+        binary: &str,
+        exe_path: Option<&std::path::Path>,
+    ) -> anyhow::Result<()> {
+        // #4964: run the binary that was just installed, by absolute path. The
+        // plist this writes bakes in the running binary's own `current_exe()`,
+        // so a `$PATH` lookup here is what let a stale copy in an earlier
+        // directory register itself for launchd to respawn forever.
+        let exe = match exe_path.filter(|p| p.is_file()) {
+            Some(p) => p.to_path_buf(),
+            None => which::which(binary).map_err(|_| anyhow::anyhow!("{binary} is not on PATH"))?,
+        };
+        let mut cmd = std::process::Command::new(&exe);
         cmd.args(["service", "install"]);
-        run_captured(cmd, &format!("`{binary} service install`"))
+        run_captured(cmd, &format!("`{} service install`", exe.display()))
     }
 
     fn is_loaded(&self, binary: &str) -> bool {

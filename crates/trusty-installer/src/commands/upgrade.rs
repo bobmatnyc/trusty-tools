@@ -414,9 +414,10 @@ async fn apply_all(candidates: &[UpdateCandidate], json: bool) -> Vec<UpgradeOut
 /// Why: Extracted from `apply_all` to keep the loop body readable and to allow
 /// the `?` operator to propagate errors cleanly per-candidate.
 ///
-/// What: Tries `try_install_prebuilt`; on success the binary is on disk. For
-/// daemons, always runs the restart step (via `upgrade_and_restart` or a
-/// post-placement restart) to activate the new binary. On fallback, runs
+/// What: Tries `try_install_prebuilt`. On success the binary is already on
+/// disk, so BOTH branches health-gate that concrete path and neither runs
+/// `cargo install`; a daemon then restarts through
+/// [`super::lifecycle::restart_member`] (#4964). On fallback, runs
 /// `upgrade_and_restart` (daemons) or `perform_upgrade` +
 /// `verify_installed_binary_at_path` (non-daemons). The two non-daemon
 /// branches ALSO run `shadow_check::detect` after the health gate passes
@@ -427,11 +428,13 @@ async fn apply_all(candidates: &[UpdateCandidate], json: bool) -> Vec<UpgradeOut
 /// binary). `path_env` is the real `$PATH`, threaded in from `apply_all` so
 /// it is resolved once per `apply_all` call, not once per candidate.
 ///
-/// The daemon branches (`upgrade_and_restart`) are deliberately NOT given the
-/// same concrete-path/shadow treatment: that primitive is shared with
-/// trusty-memory/trusty-search's own self-upgrade tool in `trusty-common`,
-/// so switching it is a materially larger, riskier change than this issue's
-/// scope — tracked as deliberate follow-up, not a gap left by accident.
+/// The daemon branches still skip `shadow_check::detect`: a daemon is started
+/// by launchd from an absolute `ProgramArguments[0]`, not by `$PATH`
+/// resolution, so a PATH shadow does not change which binary it runs. The
+/// FALLBACK daemon branch also keeps `upgrade_and_restart`'s name-based health
+/// gate and its exit(1)-shaped restart step, which from `tctl` degrades to a
+/// manual-restart hint — #4964 Phase 1 deliberately scoped the restart fix to
+/// the prebuilt path, where the double-install lived.
 ///
 /// Test: Side-effecting; covered indirectly. `UpgradeDetail`'s shadow-folding
 /// is covered by `tests::applied_report_all_ok_reflects_shadow_failure`.
@@ -457,37 +460,35 @@ async fn upgrade_one(
     match outcome {
         Outcome::Installed { paths, version } => {
             tracing::info!(crate_name = %c.crate_name, %version, "upgraded from prebuilt");
+            // #3554: health-gate the CONCRETE just-placed binary — the exact
+            // path `download::try_install_prebuilt` reports having written —
+            // never a name re-resolved afterward (mirrors
+            // `install::install_one`'s fix for the same bug class).
+            // #4964: the daemon branch now takes this same concrete-path gate;
+            // it used to health-gate by NAME inside `upgrade_and_restart`.
+            let bin_path = paths
+                .iter()
+                .find(|p| p.file_name().and_then(|f| f.to_str()) == Some(c.binary.as_str()))
+                .cloned()
+                .unwrap_or_else(|| install_dir.join(&c.binary));
+            trusty_common::update::verify_installed_binary_at_path(&bin_path).await?;
             if c.daemon {
-                // Binary is now on disk at install_dir; trigger a daemon restart.
-                // We do this via upgrade_and_restart so the connection-safe
-                // restart protocol (SIGTERM + drain + launchd KeepAlive) is followed.
-                // The `perform_upgrade` step inside upgrade_and_restart is a no-op
-                // if the binary is already current, so this is safe.
-                //
-                // NOTE (#3554): `upgrade_and_restart` health-gates by NAME
-                // internally (shared with trusty-memory/trusty-search's own
-                // self-upgrade tool, in `trusty-common`) — the daemon-restart
-                // path is intentionally NOT switched to a concrete-path probe
-                // (or given a shadow check) here; doing so would mean
-                // changing that shared primitive's signature, a materially
-                // larger/riskier change affecting those other callers.
-                // Tracked as deliberate follow-up scope, not part of this fix
-                // (see the #3554 PR description).
-                let hint = trusty_common::update::upgrade_and_restart(&c.crate_name, &c.binary)
-                    .await
-                    .map(|h| h.unwrap_or_else(|| "restarted".to_owned()))?;
-                Ok(UpgradeDetail::ok(hint))
+                // #4964: the binary is ALREADY on disk. This branch used to
+                // call `trusty_common::update::upgrade_and_restart`, whose
+                // first action is `cargo install <crate> --locked` — a full
+                // from-source rebuild into a DIFFERENT directory, spawned
+                // unconditionally, which also errored out the whole upgrade on
+                // a machine with no Rust toolchain AFTER the prebuilt had
+                // already landed. And its restart step is `exit(1)` gated on
+                // launchd supervising the CURRENT process, so from tctl it
+                // never restarted anything at all. Health-gate the concrete
+                // placed path, then drive launchd directly via the same
+                // port-guard → bootout → bootstrap path `tctl restart` uses.
+                let detail = super::lifecycle::restart_member(&c.binary, c.daemon)?;
+                Ok(UpgradeDetail::ok(format!(
+                    "upgraded to {version}; {detail}"
+                )))
             } else {
-                // #3554: health-gate the CONCRETE just-placed binary — the
-                // exact path `download::try_install_prebuilt` reports having
-                // written — never a name re-resolved afterward (mirrors
-                // `install::install_one`'s fix for the same bug class).
-                let bin_path = paths
-                    .iter()
-                    .find(|p| p.file_name().and_then(|f| f.to_str()) == Some(c.binary.as_str()))
-                    .cloned()
-                    .unwrap_or_else(|| install_dir.join(&c.binary));
-                trusty_common::update::verify_installed_binary_at_path(&bin_path).await?;
                 let shadow =
                     shadow_check::detect(&c.binary, &bin_path, Some(&version), path_env).await;
                 Ok(UpgradeDetail::from_shadow(
@@ -507,8 +508,11 @@ async fn upgrade_one(
                 )
             })?;
             if c.daemon {
-                // See the #3554 NOTE above — daemon restart intentionally
-                // keeps the shared, name-based `upgrade_and_restart` path.
+                // #4964: unchanged on purpose. Here cargo IS the installer, so
+                // the full `upgrade_and_restart` path is the right one; only
+                // its restart step is inert from tctl (see this function's
+                // doc). Fixing that is out of Phase 1's scope, which targets
+                // the prebuilt branch where the double-install lived.
                 trusty_common::update::upgrade_and_restart(&c.crate_name, &c.binary)
                     .await
                     .map(|hint| UpgradeDetail::ok(hint.unwrap_or_else(|| "restarted".to_owned())))
@@ -547,17 +551,12 @@ async fn upgrade_one(
 
 /// Resolve the cargo binary install directory (#3554).
 ///
-/// Why: `cargo install` honours `CARGO_HOME`; a small local helper (mirroring
-/// `install::cargo_bin_dir`) avoids cross-module coupling for this one call
-/// site while keeping the concrete-path health gate accurate under a custom
-/// `CARGO_HOME` (e.g. CI).
-/// What: `<CARGO_HOME>/bin` when set and non-empty, else `~/.cargo/bin`.
+/// Why: `cargo install` honours `CARGO_HOME`, and the concrete-path health gate
+/// must stay accurate under a custom one (e.g. CI).
+/// What: #4964 — delegates to the ONE canonical resolver in `trusty-common`.
+/// The local copy this replaced was the fourth transcription of the same rule.
 fn cargo_bin_dir_for_upgrade() -> Option<std::path::PathBuf> {
-    let cargo_home = std::env::var("CARGO_HOME").ok();
-    match cargo_home {
-        Some(home) if !home.is_empty() => Some(std::path::PathBuf::from(home).join("bin")),
-        _ => dirs::home_dir().map(|h| h.join(".cargo").join("bin")),
-    }
+    trusty_common::update::canonical_bin_dir()
 }
 
 /// Render the human-readable upgrade summary footer.

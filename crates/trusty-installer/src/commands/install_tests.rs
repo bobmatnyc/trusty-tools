@@ -273,30 +273,27 @@ fn exit_code_reflects_all_ok() {
     assert_eq!(bad.exit_code(), 2);
 }
 
-/// Why: Re-review fix — `binary_size` must resolve under a non-default
-/// `CARGO_HOME` (CI installs there). The rule lives in the pure
-/// `cargo_bin_dir_from_env`, exercised here WITHOUT mutating the process
-/// environment so the test is safe to run in parallel with any other test.
-/// What: A non-empty value yields `<that>/bin`.
+/// Why (#4964): `binary_size` used to re-derive `cargo_bin_dir()/<name>` while
+/// the prebuilt branch had just written `~/.local/bin`, so the component
+/// table's size column reported a stale copy — or 0 when the cargo dir held no
+/// copy at all. It now stats the concrete path `install_one` returned.
+/// What: a real file's length is reported; an absent path degrades to 0 rather
+/// than failing the install.
 /// Test: This is the test.
 #[test]
-fn cargo_bin_dir_from_env_honours_value() {
+fn binary_size_reads_the_path_it_is_given() {
+    let dir = tempfile::Builder::new()
+        .prefix("tctl-binsize-4964-")
+        .tempdir()
+        .expect("tempdir");
+    let placed = dir.path().join("trusty-search");
+    std::fs::write(&placed, b"0123456789").expect("write fixture");
     assert_eq!(
-        cargo_bin_dir_from_env(Some("/tmp/fake-cargo-home")),
-        Some(std::path::PathBuf::from("/tmp/fake-cargo-home").join("bin"))
+        binary_size(&placed),
+        10,
+        "the size must come from the file that was actually installed"
     );
-}
-
-/// Why: An empty or absent `CARGO_HOME` must fall back to `~/.cargo/bin`.
-/// What: Both `Some("")` and `None` resolve to a path ending in `.cargo/bin`.
-/// Test: This is the test.
-#[test]
-fn cargo_bin_dir_from_env_falls_back() {
-    for value in [Some(""), None] {
-        if let Some(p) = cargo_bin_dir_from_env(value) {
-            assert!(p.ends_with(std::path::Path::new(".cargo").join("bin")));
-        }
-    }
+    assert_eq!(binary_size(&dir.path().join("absent")), 0);
 }
 
 // ── select_prebuilt_bin_path / cargo_fallback_bin_path (#3554 review — MEDIUM) ──

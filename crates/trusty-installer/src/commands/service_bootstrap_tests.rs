@@ -32,6 +32,10 @@ struct FakeServiceEnv {
     /// #4470: when `Some`, the port guard refuses with this reason.
     port_guard_refusal: Option<String>,
     installed: RefCell<Vec<String>>,
+    /// #4964: the absolute exe path each `run_service_install` was handed, so a
+    /// test can prove the just-installed binary — not a `$PATH` lookup — is
+    /// what gets to write the plist.
+    installed_exe_paths: RefCell<Vec<Option<std::path::PathBuf>>>,
     fallback_calls: RefCell<Vec<String>>,
 }
 
@@ -47,6 +51,7 @@ impl FakeServiceEnv {
             // becoming a port-guard test.
             port_guard_refusal: None,
             installed: RefCell::new(Vec::new()),
+            installed_exe_paths: RefCell::new(Vec::new()),
             fallback_calls: RefCell::new(Vec::new()),
         }
     }
@@ -81,8 +86,15 @@ impl ServiceEnv for FakeServiceEnv {
     fn plist_present(&self, _binary: &str) -> bool {
         self.present
     }
-    fn run_service_install(&self, binary: &str) -> anyhow::Result<()> {
+    fn run_service_install(
+        &self,
+        binary: &str,
+        exe_path: Option<&std::path::Path>,
+    ) -> anyhow::Result<()> {
         self.installed.borrow_mut().push(binary.to_string());
+        self.installed_exe_paths
+            .borrow_mut()
+            .push(exe_path.map(std::path::Path::to_path_buf));
         if self.fail {
             anyhow::bail!("simulated failure");
         }
@@ -164,7 +176,7 @@ fn bootstrap_enabled_respects_env() {
 #[test]
 fn bootstrap_one_skips_non_service_member() {
     let env = FakeServiceEnv::new(false, false);
-    let action = bootstrap_one(&env, "trusty-mpm");
+    let action = bootstrap_one(&env, "trusty-mpm", None);
     assert!(matches!(action, BootstrapAction::Skipped(_)));
     assert!(env.installed.borrow().is_empty());
 }
@@ -178,7 +190,7 @@ fn bootstrap_one_skips_non_service_member() {
 #[test]
 fn bootstrap_one_skips_when_plist_present_and_loaded() {
     let env = FakeServiceEnv::new(true, false);
-    let action = bootstrap_one(&env, "trusty-search");
+    let action = bootstrap_one(&env, "trusty-search", None);
     assert!(matches!(action, BootstrapAction::Skipped(_)));
     assert!(
         env.installed.borrow().is_empty(),
@@ -205,7 +217,7 @@ fn bootstrap_one_skips_when_plist_present_and_loaded() {
 #[test]
 fn bootstrap_one_loads_via_fallback_when_plist_present_but_not_loaded() {
     let env = FakeServiceEnv::new(true, false).not_loaded();
-    let action = bootstrap_one(&env, "trusty-memory");
+    let action = bootstrap_one(&env, "trusty-memory", None);
     assert_eq!(action, BootstrapAction::LoadedByFallback);
     assert_eq!(env.fallback_calls.borrow().as_slice(), ["trusty-memory"]);
     assert!(
@@ -227,7 +239,7 @@ fn bootstrap_one_reports_failure_when_present_but_fallback_fails() {
     let env = FakeServiceEnv::new(true, false)
         .not_loaded()
         .failing_fallback();
-    let action = bootstrap_one(&env, "trusty-review");
+    let action = bootstrap_one(&env, "trusty-review", None);
     match action {
         BootstrapAction::Failed(e) => {
             assert!(e.contains("not loaded"), "message: {e}");
@@ -244,7 +256,7 @@ fn bootstrap_one_reports_failure_when_present_but_fallback_fails() {
 #[test]
 fn bootstrap_one_installs_when_absent() {
     let env = FakeServiceEnv::new(false, false);
-    let action = bootstrap_one(&env, "trusty-memory");
+    let action = bootstrap_one(&env, "trusty-memory", None);
     assert_eq!(action, BootstrapAction::Installed);
     assert_eq!(env.installed.borrow().as_slice(), ["trusty-memory"]);
 }
@@ -256,7 +268,7 @@ fn bootstrap_one_installs_when_absent() {
 #[test]
 fn bootstrap_one_reports_failure() {
     let env = FakeServiceEnv::new(false, true);
-    let action = bootstrap_one(&env, "trusty-analyze");
+    let action = bootstrap_one(&env, "trusty-analyze", None);
     match action {
         BootstrapAction::Failed(e) => assert!(e.contains("simulated failure")),
         other => panic!("expected Failed, got {other:?}"),
@@ -278,7 +290,7 @@ fn bootstrap_one_reports_failure() {
 #[test]
 fn bootstrap_one_installed_directly_when_loaded() {
     let env = FakeServiceEnv::new(false, false);
-    let action = bootstrap_one(&env, "trusty-search");
+    let action = bootstrap_one(&env, "trusty-search", None);
     assert_eq!(action, BootstrapAction::Installed);
     assert!(
         env.fallback_calls.borrow().is_empty(),
@@ -296,7 +308,7 @@ fn bootstrap_one_installed_directly_when_loaded() {
 #[test]
 fn bootstrap_one_falls_back_when_not_loaded() {
     let env = FakeServiceEnv::new(false, false).not_loaded();
-    let action = bootstrap_one(&env, "trusty-memory");
+    let action = bootstrap_one(&env, "trusty-memory", None);
     assert_eq!(action, BootstrapAction::InstalledByFallback);
     assert_eq!(env.fallback_calls.borrow().as_slice(), ["trusty-memory"]);
 }
@@ -315,7 +327,7 @@ fn bootstrap_one_reports_failure_when_fallback_also_fails() {
     let env = FakeServiceEnv::new(false, false)
         .not_loaded()
         .failing_fallback();
-    let action = bootstrap_one(&env, "trusty-review");
+    let action = bootstrap_one(&env, "trusty-review", None);
     match action {
         BootstrapAction::Failed(e) => {
             assert!(e.contains("never loaded"), "message: {e}");
@@ -342,7 +354,7 @@ fn bootstrap_one_reports_failure_when_fallback_also_fails() {
 #[test]
 fn bootstrap_one_refuses_when_foreign_process_holds_port() {
     let env = FakeServiceEnv::new(false, false).foreign_port_holder();
-    let action = bootstrap_one(&env, "trusty-search");
+    let action = bootstrap_one(&env, "trusty-search", None);
     match &action {
         BootstrapAction::RefusedForeignPort(reason) => {
             assert!(reason.contains("9931"), "reason: {reason}");
@@ -376,7 +388,7 @@ fn bootstrap_one_refuses_existing_plist_when_foreign_process_holds_port() {
     let env = FakeServiceEnv::new(true, false)
         .not_loaded()
         .foreign_port_holder();
-    let action = bootstrap_one(&env, "trusty-memory");
+    let action = bootstrap_one(&env, "trusty-memory", None);
     assert!(
         matches!(action, BootstrapAction::RefusedForeignPort(_)),
         "expected RefusedForeignPort, got {action:?}"
@@ -398,7 +410,7 @@ fn bootstrap_one_refuses_existing_plist_when_foreign_process_holds_port() {
 #[test]
 fn bootstrap_one_does_not_gate_an_already_loaded_member_on_the_port_guard() {
     let env = FakeServiceEnv::new(true, false).foreign_port_holder();
-    let action = bootstrap_one(&env, "trusty-search");
+    let action = bootstrap_one(&env, "trusty-search", None);
     assert!(
         matches!(action, BootstrapAction::Skipped(_)),
         "expected Skipped, got {action:?}"
@@ -622,4 +634,40 @@ fn run_captured_folds_stderr_into_error() {
         "error message did not fold in captured stderr: {msg}"
     );
     assert!(msg.contains("fake service install"));
+}
+
+/// Why (#4964): `install_all` passed `bootstrap_member_service(&m.binary)` — a
+/// BARE NAME — and `RealServiceEnv::run_service_install` then did
+/// `which::which(binary)` + `Command::new(binary)`. Shell-rc ordering therefore
+/// decided which copy of the daemon ran `service install`, and that copy bakes
+/// its OWN `std::env::current_exe()` into the plist's `ProgramArguments[0]`. On
+/// a machine with a stale binary earlier on `$PATH`, launchd's KeepAlive then
+/// respawned the stale binary at every boot, forever — and nothing rewrites the
+/// plist unless `service install` runs again, which reproduces the same
+/// resolution. The absolute path the installer just wrote has to reach the
+/// seam, or Phase 4's migration re-bakes the wrong path.
+/// What: asserts the exe path handed to `bootstrap_one` is the one that reaches
+/// `run_service_install`, and that the `tctl start` caller's `None` (no
+/// just-installed path to offer) is passed through rather than invented.
+/// Test: this is the test.
+#[test]
+fn bootstrap_one_threads_the_absolute_exe_path_to_service_install() {
+    let placed = std::path::PathBuf::from("/home/x/.local/bin/trusty-memory");
+
+    let env = FakeServiceEnv::new(false, false);
+    let action = bootstrap_one(&env, "trusty-memory", Some(&placed));
+    assert_eq!(action, BootstrapAction::Installed);
+    assert_eq!(
+        env.installed_exe_paths.borrow().as_slice(),
+        &[Some(placed.clone())],
+        "the binary that was just installed must be the one that writes the plist"
+    );
+
+    let env = FakeServiceEnv::new(false, false);
+    let _ = bootstrap_one(&env, "trusty-memory", None);
+    assert_eq!(
+        env.installed_exe_paths.borrow().as_slice(),
+        &[None],
+        "a caller with no just-installed path (tctl start) keeps the PATH fallback"
+    );
 }

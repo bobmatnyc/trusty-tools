@@ -401,9 +401,20 @@ pub async fn check_throttled(crate_name: &str, current_version: &str) -> Option<
 /// Test: `cargo test -p trusty-common --features update-check`.
 pub mod upgrade;
 
+/// The ONE canonical `cargo install` destination plus the cargo-ownership
+/// guard (#4964).
+///
+/// Why: five modules hand-rolled the `CARGO_HOME` → `~/.cargo/bin` rule with
+/// four different fallbacks; divergent copies of one rule are the mechanism
+/// behind the two-install-directory split.
+/// What: see [`bin_dir::canonical_bin_dir`] and [`bin_dir::DisplacedBinary`].
+/// Test: `cargo test -p trusty-common --features update-check`.
+pub mod bin_dir;
+
+pub use bin_dir::{canonical_bin_dir, canonical_bin_dir_from};
 pub use upgrade::{
-    is_launchd_supervised, perform_upgrade, perform_upgrade_captured, upgrade_and_restart,
-    verify_installed_binary, verify_installed_binary_at_path,
+    is_launchd_supervised, perform_upgrade, perform_upgrade_captured, restart_self_or_hint,
+    upgrade_and_restart, verify_installed_binary, verify_installed_binary_at_path,
 };
 
 // --- Tests ---
