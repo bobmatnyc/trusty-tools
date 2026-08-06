@@ -179,6 +179,13 @@ fn candidate_sign_dirs() -> Vec<PathBuf> {
 /// directory to report in its "no binaries found" error.
 /// Test: `tests::sign_dir_prefers_the_directory_holding_the_binary`,
 /// `tests::sign_dir_falls_back_to_the_canonical_dir`.
+///
+/// #4964: its only non-test caller is [`default_bin_dir`], which is macOS-only,
+/// so a Linux `lib`/`bin` compile sees it as dead code and CI's
+/// `cargo clippy --workspace --all-targets -- -D warnings` fails. `allow` on
+/// non-macOS rather than `#[cfg(target_os = "macos")]`, so the two pure tests
+/// below still run on the CI platform.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn resolve_sign_dir(candidates: &[PathBuf], primary: Option<&str>) -> PathBuf {
     let first = candidates
         .first()

@@ -671,3 +671,65 @@ fn bootstrap_one_threads_the_absolute_exe_path_to_service_install() {
         "a caller with no just-installed path (tctl start) keeps the PATH fallback"
     );
 }
+
+/// Why (#4964 review): `RealServiceEnv::run_service_install` is where the
+/// absolute path either gets used or silently falls back to a `$PATH` lookup,
+/// and that branch had no test at all — the fake covers the seam, not the
+/// production implementation of it. This exercises the real one: it must
+/// EXECUTE the file it was handed, not something named the same on `$PATH`.
+/// What: plants an executable stub at a temp path whose name is not on `$PATH`,
+/// hands that path to `run_service_install`, and proves the stub ran by the
+/// marker file it writes and the argv it records. A stub that exits non-zero
+/// must also surface as an error rather than a silent success.
+/// Test: this is the test.
+#[cfg(unix)]
+#[test]
+fn real_service_env_runs_the_absolute_path_it_is_given() {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::Builder::new()
+        .prefix("tctl-svcinstall-4964-")
+        .tempdir()
+        .expect("tempdir");
+    let marker = dir.path().join("ran.txt");
+    // The stub is named for a real service member, so a `$PATH` fallback would
+    // resolve to a DIFFERENT file if the fix ever regressed.
+    let stub = dir.path().join("trusty-memory");
+    let mut f = std::fs::File::create(&stub).expect("create stub");
+    writeln!(f, "#!/bin/sh\necho \"$@\" > {}", marker.display()).expect("write stub");
+    drop(f);
+    let mut perms = std::fs::metadata(&stub).expect("stat stub").permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(&stub, perms).expect("chmod stub");
+
+    RealServiceEnv
+        .run_service_install("trusty-memory", Some(&stub))
+        .expect("the stub exits 0");
+    assert_eq!(
+        std::fs::read_to_string(&marker)
+            .expect("the binary we handed over must be the one that ran")
+            .trim(),
+        "service install",
+        "it must be invoked as `<path> service install`"
+    );
+}
+
+/// Why (#4964 review): the `is_file()` guard on the absolute path is what keeps
+/// a stale or mistyped path from becoming a spawn failure the operator cannot
+/// read. A path that is not a file must fall through to the documented `$PATH`
+/// fallback, and when that also misses, fail with the PATH message.
+/// What: a nonexistent absolute path for a binary that is not on `$PATH` yields
+/// the "not on PATH" error, proving the fallback ran rather than a spawn error.
+/// Test: this is the test.
+#[test]
+fn real_service_env_falls_back_to_path_when_the_absolute_path_is_not_a_file() {
+    let missing = std::path::Path::new("/nonexistent-4964/trusty-not-a-real-member");
+    let err = RealServiceEnv
+        .run_service_install("trusty-not-a-real-member-4964", Some(missing))
+        .expect_err("neither the path nor PATH resolves");
+    assert!(
+        err.to_string().contains("not on PATH"),
+        "expected the PATH-fallback error, got: {err}"
+    );
+}

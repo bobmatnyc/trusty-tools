@@ -1259,3 +1259,62 @@ fn restart_self_or_hint_returns_a_hint_when_unsupervised() {
         "the hint must name the binary and ask for a restart: {hint}"
     );
 }
+
+/// Why (#4964): the type doc promises that a caller cannot lose the destination
+/// binary by forgetting to resolve the handle. Nothing in the type system
+/// delivers that — `let _ = displace(…)` compiles, as does any `?` or panic
+/// between the rename and the resolution — so `Drop` has to. Without it the
+/// aside copy is stranded with NOTHING at the destination.
+/// What: a handle dropped without `commit` or `restore` puts the binary back.
+/// Test: this is the test.
+#[test]
+fn displaced_drop_without_commit_or_restore_puts_the_binary_back() {
+    let (_root, bin, crates2) = cargo_home_fixture("drop");
+    let dest = bin.join("trusty-memory");
+    std::fs::write(&dest, b"the working binary").expect("write dest");
+
+    {
+        let displaced = super::bin_dir::DisplacedBinary::displace(&bin, &crates2, "trusty-memory")
+            .expect("no .crates2.json means nothing is tracked");
+        assert!(!dest.exists(), "precondition: destination was cleared");
+        drop(displaced);
+    }
+
+    assert_eq!(
+        std::fs::read(&dest).expect("destination restored on drop"),
+        b"the working binary",
+        "an unresolved handle must restore rather than strand the binary"
+    );
+    assert!(!bin.join(".trusty-memory.trusty-displaced").exists());
+}
+
+/// Why (#4964): `Drop` covers a panic or an early return, but not a SIGINT —
+/// and Ctrl-C reaches the whole process group during an inherited `cargo
+/// install`, which sits in the displaced window for minutes. A process killed
+/// there leaves the aside copy with no file at the destination, and nothing
+/// would ever reconcile it: every later `displace` would see the missing
+/// destination and return `None`. For the four in-daemon callers that
+/// destination can be the daemon's own `ProgramArguments[0]`, so launchd's
+/// KeepAlive respawn fails forever.
+/// What: with ONLY the aside copy on disk — the exact post-kill state — the
+/// next `displace` reclaims it before deciding anything, and a subsequent
+/// `restore` leaves the original contents at the destination.
+/// Test: this is the test.
+#[test]
+fn displace_reclaims_a_strand_left_by_an_interrupted_run() {
+    let (_root, bin, crates2) = cargo_home_fixture("strand");
+    let dest = bin.join("trusty-memory");
+    let aside = bin.join(".trusty-memory.trusty-displaced");
+    // The state an interrupted run leaves behind: aside present, dest absent.
+    std::fs::write(&aside, b"the stranded binary").expect("write aside");
+
+    let displaced = super::bin_dir::DisplacedBinary::displace(&bin, &crates2, "trusty-memory")
+        .expect("the reclaimed destination is untracked, so it displaces again");
+    displaced.restore();
+
+    assert_eq!(
+        std::fs::read(&dest).expect("stranded binary reclaimed"),
+        b"the stranded binary",
+        "a strand from an interrupted run must be reconciled, not left forever"
+    );
+}

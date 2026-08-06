@@ -533,7 +533,7 @@ async fn install_all(
                     // bare name — a `$PATH` lookup here bakes whichever copy
                     // wins into the plist's `ProgramArguments[0]`, which
                     // launchd then respawns at every boot.
-                    let action = bootstrap_member_service(&m.binary, Some(&installed.path));
+                    let action = bootstrap_member_service(&m.binary, service_exe_for(&installed));
                     let note = action.note(&m.binary);
                     // #4470: classified by the enum itself, never re-derived
                     // here. An inline `matches!` at this call site is exactly
@@ -871,6 +871,31 @@ async fn install_one(m: &StableMember) -> anyhow::Result<InstalledBinary> {
             })
         }
     }
+}
+
+/// Which executable should run `<binary> service install` for a member.
+///
+/// Why (#4964): `install_all` passed the bare member name, and
+/// `RealServiceEnv::run_service_install` resolved it with `which`. PATH order
+/// therefore decided which copy ran, and that copy bakes its own
+/// `std::env::current_exe()` into the plist's `ProgramArguments[0]` — so a
+/// stale binary earlier on PATH registered ITSELF for launchd's KeepAlive to
+/// respawn at every boot. Naming the decision as a function keeps it assertable
+/// and makes reverting the call site a compile-gate failure: nothing else calls
+/// this, so an orphaned copy trips `-D warnings`.
+///
+/// What: the concrete path `install_one` health-gated, but only when it is
+/// ABSOLUTE — a relative path handed to `Command::new` would resolve against
+/// the process working directory, reintroducing the same class of ambiguity
+/// this exists to remove. `None` falls the seam back to a PATH lookup.
+///
+/// Test: `tests::service_exe_for_returns_the_installed_absolute_path`,
+/// `tests::service_exe_for_refuses_a_relative_path`.
+fn service_exe_for(installed: &InstalledBinary) -> Option<&Path> {
+    installed
+        .path
+        .is_absolute()
+        .then_some(installed.path.as_path())
 }
 
 /// Best-effort on-disk size of the binary that was actually installed.

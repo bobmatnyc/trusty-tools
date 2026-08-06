@@ -19,3 +19,13 @@ Fixed
   `<bin dir>/<crate name>` only, so an alias binary (`tctl`, `tm`,
   `trusty-embedderd`, `tagent`) still collides — a crate's binary list is not
   derivable here, and closing it belongs with Phase 3 (#4964)
+- The ownership guard survives an interrupted install. An unresolved
+  `DisplacedBinary` restores on `Drop`, so a panic, an early return, or a
+  discarded handle can no longer leave the destination empty; and because
+  `Drop` cannot run when the process is killed — Ctrl-C reaches the whole
+  process group during an inherited `cargo install`, which sits in that window
+  for minutes — `displace` also reclaims a stranded aside copy at the start of
+  the next run. Without that, the strand was permanent: the destination was
+  gone, so every later run declined to act. For the in-daemon callers that
+  destination can be the daemon's own `ProgramArguments[0]`, where launchd's
+  KeepAlive respawn would have failed indefinitely (#4964)

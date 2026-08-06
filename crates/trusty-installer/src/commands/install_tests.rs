@@ -594,3 +594,41 @@ fn refused_foreign_port_drives_all_ok_false_and_a_nonzero_exit_code() {
         "`tctl install` must exit non-zero when the #4470 port guard refused"
     );
 }
+
+/// Why (#4964): this is the CALL SITE half of the bare-name defect.
+/// `bootstrap_one_threads_the_absolute_exe_path_to_service_install` pins the
+/// seam, but reverting `install_all` to `bootstrap_member_service(&m.binary,
+/// None)` left the whole suite green. Naming the decision here means a revert
+/// orphans this function and `-D warnings` catches it, and the mapping itself
+/// is asserted rather than inferred.
+/// What: an absolute installed path is handed to the service bootstrap.
+/// Test: This is the test.
+#[test]
+fn service_exe_for_returns_the_installed_absolute_path() {
+    let installed = InstalledBinary {
+        path: std::path::PathBuf::from("/home/x/.local/bin/trusty-memory"),
+        version: "0.1.0".to_owned(),
+        existed_before: false,
+    };
+    assert_eq!(
+        service_exe_for(&installed),
+        Some(std::path::Path::new("/home/x/.local/bin/trusty-memory")),
+        "the binary just installed must be the one that writes the plist"
+    );
+}
+
+/// Why (#4964): a relative path handed to `Command::new` resolves against the
+/// process working directory — the same class of ambiguity as a `$PATH` lookup,
+/// which is what this whole change exists to remove. Falling back to `which` is
+/// at least a rule the operator can inspect.
+/// What: a relative installed path yields `None` (PATH fallback).
+/// Test: This is the test.
+#[test]
+fn service_exe_for_refuses_a_relative_path() {
+    let installed = InstalledBinary {
+        path: std::path::PathBuf::from("bin/trusty-memory"),
+        version: "0.1.0".to_owned(),
+        existed_before: false,
+    };
+    assert_eq!(service_exe_for(&installed), None);
+}

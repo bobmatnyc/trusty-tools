@@ -27,3 +27,19 @@ Fixed
   failure for a daemon the operator had deliberately stopped. On non-macOS,
   where there is no launchd at all, it returns the manual-restart note rather
   than the platform error `tctl restart` raises (#4964)
+- The upgrade checks the daemon's launchd plist before claiming a restart.
+  `launchctl bootstrap` loads the plist file as written and never re-renders
+  it, so `ProgramArguments[0]` is whatever `current_exe()` was the last time
+  that daemon's own `service install` ran. On a host where `tctl install` took
+  its cargo fallback that is `$CARGO_HOME/bin/<binary>`, not the
+  `~/.local/bin/<binary>` the prebuilt upgrade just wrote — a restart there
+  relaunches the copy already running. When the two differ the daemon is left
+  alone and the outcome reports `shadow_ok: false` naming both paths and the
+  command that re-points the plist, which folds into `all_ok` and exit code 2.
+  Re-pointing the plist itself belongs to #4964 Phase 4 (#4964)
+- The "nothing loaded to bounce" skip fires only on a positive answer from
+  launchd. A `launchctl` that is missing, times out, or exits non-zero is
+  `Unknown`, not `NotLoaded`; collapsing the two would have reported a
+  successful upgrade having restarted nothing, on exactly the hosts least able
+  to notice. `Unknown` now attempts the restart, so the operator gets either a
+  real restart or a real error (#4964)

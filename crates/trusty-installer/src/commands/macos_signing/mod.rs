@@ -935,6 +935,11 @@ pub fn post_install_mpm(
 ///
 /// Test: `tests::sign_dir_for_set_follows_the_primary_binary`,
 /// `tests::sign_dir_for_set_falls_back_to_install_dir`.
+///
+/// #4964: its only non-test caller is [`post_install_signed_set`], which is
+/// macOS-only — same Linux dead-code / CI-clippy situation as
+/// `sign::resolve_sign_dir`, and the same reason for `allow` over `cfg`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn sign_dir_for_set(
     install_dir: &std::path::Path,
     primary_path: &std::path::Path,

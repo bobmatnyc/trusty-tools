@@ -301,6 +301,43 @@ pub(super) fn is_label_loaded(label: &str) -> bool {
     matches!(launchd_list_raw(label), LaunchdList::Found(_))
 }
 
+/// Whether launchd has a label loaded, WITHOUT collapsing "could not ask"
+/// into "no" (#4964).
+///
+/// Why: [`is_label_loaded`] maps both [`LaunchdList::NotFound`] and
+/// [`LaunchdList::Unavailable`] to `false`, which is right for
+/// `bootstrap_one`'s fail-safe repair — it just bootstraps again. It is wrong
+/// for a caller that SKIPS work on `false`: a `launchctl` that is missing,
+/// times out, or exits non-zero would read as "nothing to restart" and let
+/// `tctl upgrade` report success having restarted nothing. #4470 stopped the
+/// primitive itself from conflating the two states precisely so each caller
+/// could choose; this is the three-state form for callers that must.
+/// What: `Loaded` when `launchctl list` finds the label; `NotLoaded` when
+/// launchd positively answers that it does not have it; `Unknown` when launchd
+/// could not be asked at all.
+/// Test: side-effecting (`launchctl`), like [`is_label_loaded`]; the mapping is
+/// one arm per [`LaunchdList`] variant.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(super) fn label_load_state(label: &str) -> LabelLoadState {
+    match launchd_list_raw(label) {
+        LaunchdList::Found(_) => LabelLoadState::Loaded,
+        LaunchdList::NotFound => LabelLoadState::NotLoaded,
+        LaunchdList::Unavailable => LabelLoadState::Unknown,
+    }
+}
+
+/// The three-state answer [`label_load_state`] returns — see its doc.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(super) enum LabelLoadState {
+    /// launchd has the label loaded (running or not).
+    Loaded,
+    /// launchd positively answered that it has no such label.
+    NotLoaded,
+    /// launchd could not be asked — NOT the same as `NotLoaded`.
+    Unknown,
+}
+
 /// Classify why a LAUNCHD member is still `down` after the poll wait (#3833).
 ///
 /// Why: `verify_tail::verify_one` calls this once it has a final `down`

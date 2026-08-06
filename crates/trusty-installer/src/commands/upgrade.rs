@@ -33,12 +33,11 @@ use crate::output::render_json;
 ///
 /// Why: Typed per-member result keeps machine output stable + testable.
 /// What: `member` crate name; `ok` success; `detail` human note / error / hint.
-/// `shadow_ok` / `shadow_detail` (#3554) mirror `install::InstallOutcome`'s
-/// fields of the same name: `shadow_ok` is `false` ONLY when the
-/// just-upgraded binary is provably shadowed on `$PATH` by a different,
-/// stale copy (checked for the non-daemon branches of `upgrade_one`; the
-/// daemon-restart path is deliberately out of scope — see `upgrade_one`'s
-/// doc) — never a silent success.
+/// `shadow_ok` / `shadow_detail` mirror `install::InstallOutcome`'s fields of
+/// the same name. `shadow_ok` is `false` when the just-upgraded binary is
+/// provably NOT the copy that will run: shadowed on `$PATH` by a stale copy
+/// (#3554, the non-daemon branches), or — for a daemon — not the file its
+/// launchd plist starts (#4964). Never a silent success.
 /// Test: `tests::report_serialises`, `tests::applied_report_all_ok`,
 /// `tests::applied_report_all_ok_reflects_shadow_failure`.
 #[derive(Clone, Debug, Serialize)]
@@ -49,9 +48,10 @@ pub struct UpgradeOutcome {
     pub ok: bool,
     /// Human detail: applied version, restart hint, or error.
     pub detail: String,
-    /// `false` ONLY when the just-upgraded binary is shadowed on `$PATH` by
-    /// a different, stale copy (#3554); `true` when clear, not checked
-    /// (daemon path), or not applicable (a binary-upgrade failure).
+    /// `false` when the just-upgraded binary is provably not the copy that
+    /// will run — `$PATH`-shadowed by a stale copy (#3554), or a daemon whose
+    /// launchd plist starts a different file (#4964); `true` when clear, not
+    /// checked, or not applicable (a binary-upgrade failure).
     pub shadow_ok: bool,
     /// Human note for the shadow-detection outcome (empty when `shadow_ok`).
     pub shadow_detail: String,
@@ -344,6 +344,148 @@ impl UpgradeDetail {
             None => Self::ok(detail),
         }
     }
+
+    /// The binary upgraded, but the daemon's launchd plist starts a DIFFERENT
+    /// file, so no restart was attempted (#4964).
+    ///
+    /// Why: `launchctl bootstrap` loads the plist as written; it never
+    /// re-renders it. `ProgramArguments[0]` is whatever `current_exe()` was the
+    /// last time that daemon's own `service install` ran, which on a host where
+    /// `tctl install` took its cargo fallback is `$CARGO_HOME/bin/<binary>` —
+    /// not the `~/.local/bin/<binary>` the prebuilt path just wrote. Bouncing
+    /// launchd there would restart the daemon onto the copy it was already
+    /// running and drop live connections for nothing, so the restart is skipped
+    /// and the mismatch reported. Routed through `shadow_ok` because it is the
+    /// same class of failure the field already carries: the binary that was
+    /// upgraded is not the binary that will run.
+    /// What: `shadow_ok = false` with a message naming both paths and the
+    /// command that re-points the plist.
+    /// Test: `tests::plist_mismatch_detail_flips_shadow_ok_and_names_both_paths`.
+    fn plist_elsewhere(
+        detail: String,
+        placed: &std::path::Path,
+        program: &std::path::Path,
+    ) -> Self {
+        Self {
+            detail,
+            shadow_ok: false,
+            shadow_detail: format!(
+                "NOT RESTARTED: the new binary is at {}, but this daemon's launchd plist \
+                 starts {} — restarting would have relaunched the copy already running. \
+                 Re-point the plist with `{} service install`.",
+                placed.display(),
+                program.display(),
+                placed.display(),
+            ),
+        }
+    }
+}
+
+/// What `upgrade_one` does once the prebuilt download has placed the binary.
+///
+/// Why (#4964): this branch used to call
+/// `trusty_common::update::upgrade_and_restart` for a daemon, whose first act
+/// is `cargo install <crate> --locked` — a from-source rebuild into a different
+/// directory, spawned unconditionally, so a machine with no Rust toolchain
+/// failed the upgrade AFTER the binary had already landed. Naming the two
+/// post-placement paths as data keeps that decision assertable in a unit test,
+/// and makes reverting the call site a compile-gate failure (this function has
+/// no other caller, so `-D warnings` catches an orphaned copy) rather than a
+/// silent return of the defect.
+///
+/// What: [`PostPrebuiltAction::ActivateDaemon`] for a daemon — health-gate the
+/// concrete placed path, then make launchd run it; NEVER `cargo install`, the
+/// file is already on disk. [`PostPrebuiltAction::ShadowCheck`] otherwise —
+/// health-gate, then check whether `$PATH` resolves to the placed copy.
+///
+/// Test: `tests::post_prebuilt_action_never_reinstalls_a_daemon`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PostPrebuiltAction {
+    /// Daemon: health-gate the placed path, then restart it through launchd.
+    ActivateDaemon,
+    /// Non-daemon: health-gate the placed path, then run the PATH-shadow check.
+    ShadowCheck,
+}
+
+/// Choose the post-placement path for a candidate — see [`PostPrebuiltAction`].
+///
+/// Test: `tests::post_prebuilt_action_never_reinstalls_a_daemon`.
+fn post_prebuilt_action(daemon: bool) -> PostPrebuiltAction {
+    if daemon {
+        PostPrebuiltAction::ActivateDaemon
+    } else {
+        PostPrebuiltAction::ShadowCheck
+    }
+}
+
+/// Whether a daemon's launchd plist will actually start the binary just placed.
+///
+/// Why (#4964): `LaunchdConfig::bootstrap` loads the plist FILE; it does not
+/// re-render it, and `lifecycle::launchd_control` builds a label-only config
+/// whose `exe_path` is an inert placeholder. So a restart activates whatever
+/// `ProgramArguments[0]` already says. Claiming "restarted" after placing a
+/// binary somewhere else is a false success report — worse than the
+/// manual-restart hint the pre-#4964 code returned, because it asserts
+/// something untrue.
+/// What: [`PlistTarget::Matches`] when the plist's first program argument is
+/// the placed file; [`PlistTarget::Elsewhere`] when it is provably a different
+/// file; [`PlistTarget::Unverifiable`] when there is no plist or its program
+/// path cannot be read — nothing then contradicts a restart, so the restart
+/// proceeds.
+/// Test: `tests::classify_plist_target_maps_the_three_states`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum PlistTarget {
+    /// The plist starts exactly the binary that was placed.
+    Matches,
+    /// The plist starts a different file; the payload is that file.
+    Elsewhere(std::path::PathBuf),
+    /// No plist, or its `ProgramArguments[0]` could not be read.
+    Unverifiable,
+}
+
+/// The pure comparison behind [`plist_target_for`] — see [`PlistTarget`].
+///
+/// What: `None` program → `Unverifiable`. Otherwise compares against `placed`
+/// textually first, then by [`std::path::Path::canonicalize`] so a symlinked or
+/// `/private`-prefixed spelling of the SAME file is not reported as a mismatch.
+/// A path that cannot be canonicalized (the plist points at a file that no
+/// longer exists) and is textually different IS a mismatch — that is a daemon
+/// launchd cannot start at all, which the operator needs told.
+/// Test: `tests::classify_plist_target_maps_the_three_states`.
+fn classify_plist_target(program: Option<&str>, placed: &std::path::Path) -> PlistTarget {
+    let Some(program) = program else {
+        return PlistTarget::Unverifiable;
+    };
+    let program = std::path::Path::new(program);
+    if program == placed {
+        return PlistTarget::Matches;
+    }
+    match (program.canonicalize(), placed.canonicalize()) {
+        (Ok(a), Ok(b)) if a == b => PlistTarget::Matches,
+        _ => PlistTarget::Elsewhere(program.to_path_buf()),
+    }
+}
+
+/// Read the member's launchd plist and classify it against the placed binary.
+///
+/// Why: see [`PlistTarget`]. Reading the plist file directly (rather than
+/// `launchctl print`) reuses `plist_bootstrap::extract_program_path`, the same
+/// parser the supervisor downgrade guard uses, and keeps the decision half pure.
+/// What: resolves the plist path, reads it, and hands
+/// `ProgramArguments[0]` to [`classify_plist_target`]. Any missing/unreadable
+/// step yields [`PlistTarget::Unverifiable`].
+/// Test: the decision is [`classify_plist_target`]'s; this is the I/O shell.
+fn plist_target_for(binary: &str, placed: &std::path::Path) -> PlistTarget {
+    let Some(plist) = super::plist_label::plist_path_for(binary) else {
+        return PlistTarget::Unverifiable;
+    };
+    let Ok(xml) = std::fs::read_to_string(&plist) else {
+        return PlistTarget::Unverifiable;
+    };
+    classify_plist_target(
+        super::plist_bootstrap::extract_program_path(&xml).as_deref(),
+        placed,
+    )
 }
 
 /// Apply every candidate upgrade, prebuilt-first with cargo fallback, restarting daemons.
@@ -428,9 +570,11 @@ async fn apply_all(candidates: &[UpdateCandidate], json: bool) -> Vec<UpgradeOut
 /// binary). `path_env` is the real `$PATH`, threaded in from `apply_all` so
 /// it is resolved once per `apply_all` call, not once per candidate.
 ///
-/// The daemon branches still skip `shadow_check::detect`: a daemon is started
+/// The daemon branches skip `shadow_check::detect` because a daemon is started
 /// by launchd from an absolute `ProgramArguments[0]`, not by `$PATH`
-/// resolution, so a PATH shadow does not change which binary it runs. The
+/// resolution — but that same fact is why the prebuilt daemon branch checks
+/// [`plist_target_for`] before claiming a restart: `bootstrap` loads the plist
+/// as written, so restarting activates whatever path it already names. The
 /// FALLBACK daemon branch also keeps `upgrade_and_restart`'s name-based health
 /// gate and its exit(1)-shaped restart step, which from `tctl` degrades to a
 /// manual-restart hint — #4964 Phase 1 deliberately scoped the restart fix to
@@ -472,7 +616,7 @@ async fn upgrade_one(
                 .cloned()
                 .unwrap_or_else(|| install_dir.join(&c.binary));
             trusty_common::update::verify_installed_binary_at_path(&bin_path).await?;
-            if c.daemon {
+            match post_prebuilt_action(c.daemon) {
                 // #4964: the binary is ALREADY on disk. This branch used to
                 // call `trusty_common::update::upgrade_and_restart`, whose
                 // first action is `cargo install <crate> --locked` — a full
@@ -481,20 +625,33 @@ async fn upgrade_one(
                 // a machine with no Rust toolchain AFTER the prebuilt had
                 // already landed. And its restart step is `exit(1)` gated on
                 // launchd supervising the CURRENT process, so from tctl it
-                // never restarted anything at all. Health-gate the concrete
-                // placed path, then drive launchd directly via the same
-                // port-guard → bootout → bootstrap path `tctl restart` uses.
-                let detail = super::lifecycle::restart_member(&c.binary, c.daemon)?;
-                Ok(UpgradeDetail::ok(format!(
-                    "upgraded to {version}; {detail}"
-                )))
-            } else {
-                let shadow =
-                    shadow_check::detect(&c.binary, &bin_path, Some(&version), path_env).await;
-                Ok(UpgradeDetail::from_shadow(
-                    format!("upgraded to {version}"),
-                    shadow,
-                ))
+                // never restarted anything at all.
+                PostPrebuiltAction::ActivateDaemon => {
+                    // #4964: a restart only activates the new binary when the
+                    // plist already points at it — `bootstrap` loads the plist
+                    // as written and never re-renders it.
+                    match plist_target_for(&c.binary, &bin_path) {
+                        PlistTarget::Elsewhere(program) => Ok(UpgradeDetail::plist_elsewhere(
+                            format!("upgraded to {version}"),
+                            &bin_path,
+                            &program,
+                        )),
+                        PlistTarget::Matches | PlistTarget::Unverifiable => {
+                            let detail = super::lifecycle::restart_member(&c.binary, c.daemon)?;
+                            Ok(UpgradeDetail::ok(format!(
+                                "upgraded to {version}; {detail}"
+                            )))
+                        }
+                    }
+                }
+                PostPrebuiltAction::ShadowCheck => {
+                    let shadow =
+                        shadow_check::detect(&c.binary, &bin_path, Some(&version), path_env).await;
+                    Ok(UpgradeDetail::from_shadow(
+                        format!("upgraded to {version}"),
+                        shadow,
+                    ))
+                }
             }
         }
         Outcome::Fallback { reason } => {
@@ -591,170 +748,5 @@ fn print_human(report: &UpgradeReport) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn candidate() -> UpdateCandidate {
-        UpdateCandidate {
-            crate_name: "trusty-search".to_owned(),
-            binary: "trusty-search".to_owned(),
-            installed: Some("0.19.0".to_owned()),
-            latest: "0.20.0".to_owned(),
-            daemon: true,
-            is_install: false,
-        }
-    }
-
-    /// Build an `UpgradeOutcome` with the pre-#3554 default shadow state
-    /// (clear — `shadow_ok: true`, empty detail), so tests that only care
-    /// about the binary-upgrade dimension don't have to repeat those fields.
-    fn outcome(member: &str, ok: bool, detail: &str) -> UpgradeOutcome {
-        UpgradeOutcome {
-            member: member.to_owned(),
-            ok,
-            detail: detail.to_owned(),
-            shadow_ok: true,
-            shadow_detail: String::new(),
-        }
-    }
-
-    /// Why: The non-applying envelope is a public contract; pin its shape.
-    /// What: Builds a needs-confirmation report; asserts keys.
-    /// Test: This is the test.
-    #[test]
-    fn report_serialises() {
-        let report = UpgradeReport::non_applying("needs_confirmation", vec![candidate()]);
-        let v = serde_json::to_value(&report).expect("serialises");
-        assert_eq!(v["command"], "upgrade");
-        assert_eq!(v["status"], "needs_confirmation");
-        assert_eq!(v["candidates"][0]["crate_name"], "trusty-search");
-        assert_eq!(v["members"].as_array().expect("array").len(), 0);
-    }
-
-    /// Why: An applied report's `all_ok` must reflect member outcomes.
-    /// What: Mixes ok + failed; asserts all_ok false and status "applied".
-    /// Test: This is the test.
-    #[test]
-    fn applied_report_all_ok() {
-        let report = UpgradeReport::applied(
-            vec![candidate()],
-            vec![outcome("a", true, ""), outcome("b", false, "boom")],
-        );
-        assert!(!report.all_ok);
-        assert_eq!(report.status, "applied");
-    }
-
-    /// Why: #3554 review (HIGH) — a just-upgraded binary that is provably
-    /// PATH-shadowed by a stale copy is a genuine "looks upgraded, actually
-    /// not live" failure; the report must not claim `all_ok: true` in that
-    /// case, mirroring `install::tests::report_all_ok_reflects_shadow_failure`.
-    /// What: one member with `ok: true, shadow_ok: false` → `all_ok == false`
-    /// and exit code 2; a `shadow_ok: true` (clear) member → `all_ok == true`.
-    /// Test: this is the test.
-    #[test]
-    fn applied_report_all_ok_reflects_shadow_failure() {
-        let shadowed = UpgradeReport::applied(
-            vec![candidate()],
-            vec![UpgradeOutcome {
-                member: "trusty-mpm".to_owned(),
-                ok: true,
-                detail: "upgraded to 0.19.29".to_owned(),
-                shadow_ok: false,
-                shadow_detail: "PATH SHADOWED: installed trusty-mpm 0.19.29 to \
-                                /x/.local/bin/tm, but the shell resolves `tm` to \
-                                /x/.cargo/bin/tm (0.19.26)"
-                    .to_owned(),
-            }],
-        );
-        assert!(
-            !shadowed.all_ok,
-            "a genuine PATH-shadow condition must flip all_ok to false"
-        );
-        assert_eq!(shadowed.exit_code(), 2);
-
-        let clear = UpgradeReport::applied(
-            vec![candidate()],
-            vec![outcome("trusty-mpm", true, "upgraded to 0.19.29")],
-        );
-        assert!(
-            clear.all_ok,
-            "a clear (non-shadowed) upgrade must not flip all_ok"
-        );
-        assert_eq!(clear.exit_code(), 0);
-    }
-
-    /// Why: Exit codes are the automation contract; pin each status mapping.
-    /// What: Asserts the four status → exit-code mappings.
-    /// Test: This is the test.
-    #[test]
-    fn exit_codes_per_status() {
-        assert_eq!(
-            UpgradeReport::non_applying("nothing_to_do", vec![]).exit_code(),
-            0
-        );
-        assert_eq!(
-            UpgradeReport::non_applying("needs_confirmation", vec![candidate()]).exit_code(),
-            3
-        );
-        assert_eq!(
-            UpgradeReport::non_applying("declined", vec![candidate()]).exit_code(),
-            4
-        );
-        let applied_ok = UpgradeReport::applied(vec![candidate()], vec![outcome("a", true, "")]);
-        assert_eq!(applied_ok.exit_code(), 0);
-    }
-
-    /// Why: The load-bearing safety invariant from re-review: the `tty` value
-    /// that gates the interactive prompt MUST be the same value fed to
-    /// `decide_apply` as `is_tty`. A divergence would let a user answer "yes"
-    /// while the gate silently treats the session as non-interactive (or the
-    /// reverse). This pins the single-source-of-truth `tty` binding.
-    /// What: For every (has_candidates, yes, tty, json) combination, asserts
-    /// (a) `build_apply_inputs.is_tty` equals the probed `tty`, and (b) whenever
-    /// `should_prompt` is true the same `tty` was true — so the consent path and
-    /// the gate's TTY view are always consistent.
-    /// Test: This is the test.
-    #[test]
-    fn prompt_gate_matches_apply_inputs() {
-        for &has_candidates in &[true, false] {
-            for &yes in &[true, false] {
-                for &tty in &[true, false] {
-                    for &json in &[true, false] {
-                        let prompt = should_prompt(has_candidates, yes, tty, json);
-                        // The consent the prompt would yield is irrelevant to
-                        // the invariant; what matters is the TTY value is shared.
-                        let inputs = build_apply_inputs(has_candidates, yes, tty, prompt);
-                        // (a) the gate sees exactly the probed tty.
-                        assert_eq!(inputs.is_tty, tty);
-                        // (b) we only ever prompt when that same tty is true.
-                        if prompt {
-                            assert!(tty, "prompted without a TTY the gate also sees");
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /// Why: An unknown member must fail fast at selection (exit 3) and never
-    /// reach the network/apply path — a pure, offline-safe guard test.
-    /// What: Calls `run` with a bogus member in `--json` mode; asserts exit 3.
-    /// Test: This is the test.
-    #[test]
-    fn run_unknown_member_is_error() {
-        let code = run(false, false, false, true, &["not-a-tool".to_owned()], true);
-        assert_eq!(code, 3);
-    }
-
-    /// Why: `--check` must be read-only (delegates to `updates`) and never reach
-    /// the apply path. This performs a live crates.io probe, so it is
-    /// `#[ignore]`-tagged to keep CI fast and offline-deterministic.
-    /// What: Calls `run` with `check = true`; asserts exit 0 (read-only).
-    /// Test: `cargo test -p trusty-installer -- --include-ignored`.
-    #[test]
-    #[ignore = "performs a live crates.io probe; run with --include-ignored"]
-    fn run_check_is_readonly() {
-        let code = run(true, false, false, false, &["tga".to_owned()], true);
-        assert_eq!(code, 0);
-    }
-}
+#[path = "upgrade_tests.rs"]
+mod tests;

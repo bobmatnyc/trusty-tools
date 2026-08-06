@@ -227,25 +227,37 @@ pub(super) fn restart_member(binary: &str, daemon: bool) -> anyhow::Result<Strin
 /// `bootstrap_one` and `verify_tail` use — separates "we could not restart it"
 /// from "there was nothing running to restart".
 ///
-/// What: on macOS, returns a note without touching launchd when the label is not
-/// loaded; otherwise delegates to [`launchd_control`] with [`Verb::Restart`].
-/// On non-macOS there is no launchd at all, so it returns the manual-restart
-/// note rather than the platform error [`launchd_control`] would raise —
-/// `tctl upgrade` must not start failing on Linux for want of a supervisor it
-/// never had.
+/// 🔴 The skip is taken ONLY on a positive "launchd has no such label". A
+/// `launchctl` that is missing, times out, or exits non-zero
+/// ([`LabelLoadState::Unknown`]) attempts the restart instead of skipping —
+/// skipping there would report a successful upgrade having restarted nothing,
+/// on exactly the hosts least able to notice. Attempting it yields either a
+/// real restart or a real error from `bootout`; both beat a silent no-op. That
+/// is why this reads [`super::verify_launchd_state::label_load_state`] rather
+/// than `is_label_loaded`, which collapses the two states into `false`.
 ///
-/// Test: side-effecting (`launchctl`); the not-loaded and non-macOS branches are
-/// the reason this exists and are stated here rather than discovered at a call
-/// site.
+/// What: on macOS, returns a note without touching launchd when the label is
+/// positively not loaded; otherwise delegates to [`launchd_control`] with
+/// [`Verb::Restart`]. On non-macOS there is no launchd at all, so it returns the
+/// manual-restart note rather than the platform error [`launchd_control`] would
+/// raise — `tctl upgrade` must not start failing on Linux for want of a
+/// supervisor it never had.
+///
+/// Test: side-effecting (`launchctl`); the not-loaded, unknown, and non-macOS
+/// branches are the reason this exists and are stated here rather than
+/// discovered at a call site.
 #[cfg(target_os = "macos")]
 fn restart_launchd_member_if_loaded(binary: &str) -> anyhow::Result<String> {
+    use super::verify_launchd_state::{label_load_state, LabelLoadState};
+
     let label = super::plist_label::plist_label_for(binary);
-    if !super::verify_launchd_state::is_label_loaded(&label) {
-        return Ok(format!(
+    match label_load_state(&label) {
+        LabelLoadState::NotLoaded => Ok(format!(
             "{label} is not loaded — the new binary applies on next start"
-        ));
+        )),
+        // #4964: Unknown is not No — try, and let a real failure surface.
+        LabelLoadState::Loaded | LabelLoadState::Unknown => launchd_control(Verb::Restart, binary),
     }
-    launchd_control(Verb::Restart, binary)
 }
 
 /// Non-macOS counterpart of [`restart_launchd_member_if_loaded`] — see its doc.

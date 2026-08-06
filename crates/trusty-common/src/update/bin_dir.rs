@@ -51,6 +51,14 @@ const DISPLACED_SUFFIX: &str = ".trusty-displaced";
 /// An EMPTY `CARGO_HOME` is treated as unset — `PathBuf::from("").join("bin")`
 /// is the relative path `bin`, which is never an install directory.
 ///
+/// A non-empty but RELATIVE `CARGO_HOME` is passed through as given, so the
+/// result is relative too. "Canonical" here means "the one agreed rule", not
+/// [`std::path::Path::canonicalize`] — nothing is resolved against the working
+/// directory. That matches what `cargo` itself does with a relative
+/// `CARGO_HOME` and what all four resolvers this replaced did, so rejecting it
+/// would be a behaviour change rather than a fix; it is called out because the
+/// name invites the other reading (#4964 review).
+///
 /// Test: `canonical_bin_dir_from_honours_cargo_home`,
 /// `canonical_bin_dir_from_ignores_empty_cargo_home`,
 /// `canonical_bin_dir_from_falls_back_to_dot_cargo`,
@@ -150,20 +158,33 @@ pub(crate) fn is_cargo_tracked(contents: &str, binary: &str) -> bool {
 /// What: [`DisplacedBinary::displace`] renames `<dir>/<binary>` to a sibling
 /// aside-name and returns the handle; [`DisplacedBinary::commit`] discards the
 /// aside copy after a successful install; [`DisplacedBinary::restore`] puts it
-/// back after a failed one. Both consume the handle, so a caller cannot forget
-/// to resolve it and still compile.
+/// back after a failed one.
+///
+/// A handle that reaches [`Drop`] without either call RESTORES — so an early
+/// return, a `?`, a panic, or a plain `let _ = displace(…)` leaves a binary at
+/// the destination rather than nothing. (An earlier revision of this doc
+/// claimed the type-checker enforced that; it did not, and `let _ =` stranded
+/// the aside copy silently. `Drop` is what makes the sentence true.) The one
+/// failure this cannot cover is the process dying mid-build — see
+/// [`DisplacedBinary::displace`]'s self-heal.
 ///
 /// Test: `displace_moves_an_untracked_binary_aside`,
 /// `displace_leaves_a_cargo_tracked_binary_alone`,
 /// `displace_is_a_noop_when_the_destination_is_absent`,
 /// `displaced_restore_puts_the_original_back`,
-/// `displaced_commit_removes_the_aside_copy`.
+/// `displaced_commit_removes_the_aside_copy`,
+/// `displaced_drop_without_commit_or_restore_puts_the_binary_back`.
 #[derive(Debug)]
+#[must_use = "an unresolved DisplacedBinary restores on drop; call commit() after a \
+              successful install or restore() after a failed one"]
 pub(crate) struct DisplacedBinary {
     /// Where the binary was, and where [`DisplacedBinary::restore`] puts it back.
     original: PathBuf,
     /// The sibling path it currently lives at.
     aside: PathBuf,
+    /// Whether [`DisplacedBinary::commit`] or [`DisplacedBinary::restore`] ran,
+    /// so [`Drop`] knows there is nothing left to undo.
+    resolved: bool,
 }
 
 impl DisplacedBinary {
@@ -174,18 +195,52 @@ impl DisplacedBinary {
     /// stealing a binary another cargo-installed package owns — cargo replaces
     /// those itself and never reports the ownership conflict for them.
     ///
-    /// What: returns `None` (nothing displaced, nothing to undo) when the
-    /// destination does not exist, when `crates2_json` records `binary` as
-    /// cargo-installed, or when the rename itself fails (a guard that cannot
-    /// act must never block the install). Otherwise renames to
+    /// 🔴 It also SELF-HEALS a strand left by a process that died between the
+    /// rename and the resolution. `Drop` covers a panic or an early return, but
+    /// not a SIGINT (Ctrl-C reaches the whole process group during an inherited
+    /// `cargo install`) or a kill — and a `cargo install` build sits in that
+    /// window for minutes. Without reconciliation the aside copy is permanent:
+    /// the destination is gone, so the `symlink_metadata` check below returns
+    /// `None` on every later run and nothing ever puts it back. For the four
+    /// in-daemon callers that destination can be the daemon's own
+    /// `ProgramArguments[0]`, so launchd's KeepAlive respawn would fail forever.
+    ///
+    /// What: first, if the destination is absent and an aside copy is present,
+    /// renames the aside copy back — the strand above, reconciled before any
+    /// decision is made. Then returns `None` (nothing displaced, nothing to
+    /// undo) when the destination does not exist, when `crates2_json` records
+    /// `binary` as cargo-installed, or when the rename itself fails (a guard
+    /// that cannot act must never block the install). Otherwise renames to
     /// `<bin_dir>/.<binary>.trusty-displaced` — a SIBLING, so the rename is
     /// atomic and same-filesystem — and returns the handle.
     ///
     /// Test: `displace_moves_an_untracked_binary_aside`,
     /// `displace_leaves_a_cargo_tracked_binary_alone`,
-    /// `displace_is_a_noop_when_the_destination_is_absent`.
+    /// `displace_is_a_noop_when_the_destination_is_absent`,
+    /// `displace_reclaims_a_strand_left_by_an_interrupted_run`.
     pub(crate) fn displace(bin_dir: &Path, crates2_json: &Path, binary: &str) -> Option<Self> {
         let original = bin_dir.join(binary);
+        let aside = bin_dir.join(format!(".{binary}{DISPLACED_SUFFIX}"));
+        // #4964: reconcile an interrupted earlier run before deciding anything
+        // — see this function's doc for why nothing else ever would.
+        if std::fs::symlink_metadata(&original).is_err()
+            && std::fs::symlink_metadata(&aside).is_ok()
+        {
+            match std::fs::rename(&aside, &original) {
+                Ok(()) => tracing::warn!(
+                    binary,
+                    original = %original.display(),
+                    "reclaimed a binary left displaced by an interrupted earlier install"
+                ),
+                Err(e) => tracing::error!(
+                    binary,
+                    aside = %aside.display(),
+                    error = %e,
+                    "a binary is stranded at the aside path and could not be reclaimed — \
+                     move it back by hand"
+                ),
+            }
+        }
         // `symlink_metadata` (not `exists`) so a dangling symlink — which
         // cargo also refuses to overwrite — is still displaced.
         if std::fs::symlink_metadata(&original).is_err() {
@@ -201,7 +256,6 @@ impl DisplacedBinary {
             );
             return None;
         }
-        let aside = bin_dir.join(format!(".{binary}{DISPLACED_SUFFIX}"));
         if let Err(e) = std::fs::rename(&original, &aside) {
             tracing::warn!(
                 binary,
@@ -216,7 +270,11 @@ impl DisplacedBinary {
             aside = %aside.display(),
             "moved cargo-untracked destination binary aside for `cargo install` (#4964)"
         );
-        Some(Self { original, aside })
+        Some(Self {
+            original,
+            aside,
+            resolved: false,
+        })
     }
 
     /// Discard the aside copy after a successful `cargo install`.
@@ -226,7 +284,8 @@ impl DisplacedBinary {
     /// What: best-effort `remove_file`; a failure is logged, never propagated —
     /// the install itself succeeded and must not be reported as failed.
     /// Test: `displaced_commit_removes_the_aside_copy`.
-    pub(crate) fn commit(self) {
+    pub(crate) fn commit(mut self) {
+        self.resolved = true;
         if let Err(e) = std::fs::remove_file(&self.aside) {
             tracing::warn!(
                 aside = %self.aside.display(),
@@ -245,7 +304,21 @@ impl DisplacedBinary {
     /// at ERROR with both paths, because the operator now has a binary in a
     /// place they do not expect and needs to be told where.
     /// Test: `displaced_restore_puts_the_original_back`.
-    pub(crate) fn restore(self) {
+    pub(crate) fn restore(mut self) {
+        self.resolved = true;
+        self.restore_in_place();
+    }
+
+    /// The rename half of [`DisplacedBinary::restore`], usable from [`Drop`].
+    ///
+    /// Why: `Drop` gets `&mut self` and cannot call a `self`-consuming method,
+    /// but both paths must put the binary back the same way.
+    /// What: renames the aside copy over `original`. A failure is logged at
+    /// ERROR with both paths, because the operator now has a binary in a place
+    /// they do not expect and needs to be told where.
+    /// Test: `displaced_restore_puts_the_original_back`,
+    /// `displaced_drop_without_commit_or_restore_puts_the_binary_back`.
+    fn restore_in_place(&mut self) {
         if let Err(e) = std::fs::rename(&self.aside, &self.original) {
             tracing::error!(
                 aside = %self.aside.display(),
@@ -259,6 +332,25 @@ impl DisplacedBinary {
                 original = %self.original.display(),
                 "`cargo install` failed; restored the displaced binary"
             );
+        }
+    }
+}
+
+/// Restore an unresolved handle rather than strand the binary.
+///
+/// Why (#4964): the type doc promises a caller cannot lose the destination
+/// binary by forgetting to resolve the handle. Nothing in the type system
+/// delivers that — `let _ = displace(…)` compiles, and so does any `?` or panic
+/// between the rename and the resolution. `Drop` is what makes the promise
+/// real; the guard's whole purpose is that a failure leaves a working binary in
+/// place.
+/// What: calls [`DisplacedBinary::restore_in_place`] unless
+/// [`DisplacedBinary::commit`] or [`DisplacedBinary::restore`] already ran.
+/// Test: `displaced_drop_without_commit_or_restore_puts_the_binary_back`.
+impl Drop for DisplacedBinary {
+    fn drop(&mut self) {
+        if !self.resolved {
+            self.restore_in_place();
         }
     }
 }
