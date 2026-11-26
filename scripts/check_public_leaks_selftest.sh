@@ -31,6 +31,9 @@
 #   paths-dir-unscannable a directory given, nothing scanned  FAIL SCAN_PATHS
 #   paths-dir-named       a directory beside a scanned file   OK, named on stderr
 #   rel-paths-shadow      the name exists under cwd and root  both scanned
+#   own-path-home         a file under a home/ dir, no baseline row  OK (#11641)
+#   own-path-content-hit  an operator path in that file's content    FAIL
+#   private-path          a path spelling the private name           FAIL PRIVATE_NAME
 #   private-<form>        the name camel, glued, with digits, plural, hyphen,
 #                         underscore, URL and @ forms         FAIL PRIVATE_NAME
 #   private-near-miss     a different word                    OK
@@ -271,6 +274,17 @@ w n.md "$HOST_LINE"
 w sub/n.md 'a clean sub page'
 SUBDIR=sub ARGS="n.md" expect rel-paths-shadow 1 "FAIL ${EH}: n.md:1"
 result rel-paths-shadow-count "public-leaks: scanned=2 given=1 excluded=0 baselined=1 private_names=NOT_RUN result=FAIL"
+
+# #11641: a file's own path is never matched against a content pattern.
+HOME_FILE="src/tui/home${J}/mod.rs"
+new_repo own-path-home
+w "$HOME_FILE" '// renders the home screen'
+expect own-path-home 0 "2 file(s) scanned, 0 baselined hit(s) — OK"
+w "$HOME_FILE" "// reads /home${J}/jdoe/.config"
+expect own-path-content-hit 1 "FAIL OPERATOR_PATH: $HOME_FILE:1: 1 hit(s), baseline allows 0"
+new_repo private-path
+w zorp/notes.md '# a clean page'
+expect private-path 1 "FAIL PRIVATE_NAME: zorp/notes.md:0" PUBLIC_LEAK_PRIVATE_NAMES_FILE="$NAMES"
 
 # The private-name class: every glued form of the synthetic name.
 while IFS='|' read -r form line; do
