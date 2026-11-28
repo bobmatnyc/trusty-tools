@@ -539,6 +539,11 @@ pub enum PrepError {
     /// Test: `an_unwritable_record_refuses_the_prepared_launch_12127`.
     #[error("{0}")]
     LaunchKeys(#[from] LaunchKeysError),
+    /// #11821: `install.toml` exists but is malformed or unreadable, so the
+    /// config dir is unknown. Fatal: refused before any write, never `$HOME`.
+    /// Test: `isolated_prep_refuses_a_bad_install_toml_11821`.
+    #[error("refusing to prepare the session: {0}")]
+    InstallPaths(#[from] trusty_common::install_paths::InstallPathsError),
 }
 
 impl PrepError {
@@ -560,6 +565,7 @@ impl PrepError {
                 | Self::Content { .. }
                 | Self::ClaudeVersion(_)
                 | Self::LaunchKeys(_)
+                | Self::InstallPaths(_) // #11821: unknown config dir refuses
         )
     }
 }
