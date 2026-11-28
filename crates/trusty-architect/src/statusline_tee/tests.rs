@@ -15,6 +15,13 @@ fn env_of(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> {
     move |k: &str| map.get(k).cloned()
 }
 
+/// Writes `text` as the install file under `home`, at the resolver's own path.
+fn write_install_file(home: &Path, text: &str) {
+    let file = crate::install_paths::install_file_path(home);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, text).unwrap();
+}
+
 #[test]
 fn payload_of_drops_nul_then_strips_every_trailing_newline() {
     let cases: [(&[u8], &[u8]); 7] = [
@@ -47,7 +54,9 @@ fn paths_follow_the_script_defaults_and_treat_empty_as_unset() {
     assert_eq!(p.inbox, PathBuf::from("/co/inbox"));
     assert_eq!(
         p.claude_json,
-        PathBuf::from("/h/.trusty-tools/trusty-mpm/claude-config/.claude.json")
+        Some(PathBuf::from(
+            "/h/.trusty-tools/trusty-mpm/claude-config/.claude.json"
+        ))
     );
     assert_eq!(p.tm, PathBuf::from("/h/.cargo/bin/tm"));
     let empty = [
@@ -59,7 +68,7 @@ fn paths_follow_the_script_defaults_and_treat_empty_as_unset() {
     ];
     assert_eq!(Paths::resolve(&env_of(&empty), checkout), p);
     let cfg = Paths::resolve(&env_of(&[("CLAUDE_CONFIG_DIR", "/cfg/")]), checkout);
-    assert_eq!(cfg.claude_json.as_os_str(), "/cfg//.claude.json");
+    assert_eq!(cfg.claude_json, Some("/cfg//.claude.json".into()));
     let set = Paths::resolve(
         &env_of(&[
             ("SUPERVISOR_INBOX_DIR", "/in"),
@@ -71,7 +80,75 @@ fn paths_follow_the_script_defaults_and_treat_empty_as_unset() {
     );
     assert_eq!(
         (set.inbox, set.claude_json, set.tm),
-        ("/in".into(), "/c.json".into(), "/stub/tm".into())
+        ("/in".into(), Some("/c.json".into()), "/stub/tm".into())
+    );
+}
+
+/// Architect ruling (#12030 P3a, option 1): with `USAGE_CLAUDE_JSON` and
+/// `CLAUDE_CONFIG_DIR` unset and no install-paths override, the path is the
+/// frozen script's `$HOME/.trusty-tools/trusty-mpm/claude-config/.claude.json`,
+/// byte for byte. A `HOME` with a trailing `/` is the one textual divergence:
+/// the script keeps `//`, `Path::join` does not (the same file).
+#[test]
+fn default_claude_json_is_the_scripts_path_for_a_plain_home() {
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path().to_str().unwrap();
+    let p = Paths::resolve(&env_of(&[("HOME", h)]), Path::new("/co"));
+    let script = format!("{h}/.trusty-tools/trusty-mpm/claude-config/.claude.json");
+    assert_eq!(p.claude_json, Some(PathBuf::from(script)));
+    let slash = format!("{h}/");
+    let p = Paths::resolve(&env_of(&[("HOME", &slash)]), Path::new("/co"));
+    let joined = format!("{h}/.trusty-tools/trusty-mpm/claude-config/.claude.json");
+    assert_eq!(p.claude_json, Some(PathBuf::from(joined)));
+}
+
+/// Divergence: `TRUSTY_MPM_CONFIG_DIR` and `install.toml` `config_dir` move
+/// the default (the script reads neither); `USAGE_CLAUDE_JSON` >
+/// `CLAUDE_CONFIG_DIR` > the default still holds over both.
+#[test]
+fn default_claude_json_follows_install_paths_overrides() {
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path().to_str().unwrap();
+    let tail = ".trusty-tools/trusty-mpm/claude-config/.claude.json";
+    let resolve = |pairs: &[(&str, &str)]| Paths::resolve(&env_of(pairs), Path::new("/co"));
+    let env_rung = resolve(&[("HOME", h), ("TRUSTY_MPM_CONFIG_DIR", "/alt")]);
+    assert_eq!(env_rung.claude_json, Some(Path::new("/alt").join(tail)));
+    write_install_file(home.path(), "config_dir = \"/inst\"\n");
+    let file_rung = resolve(&[("HOME", h)]);
+    assert_eq!(file_rung.claude_json, Some(Path::new("/inst").join(tail)));
+    let cfg = resolve(&[
+        ("HOME", h),
+        ("TRUSTY_MPM_CONFIG_DIR", "/alt"),
+        ("CLAUDE_CONFIG_DIR", "/cfg"),
+    ]);
+    assert_eq!(cfg.claude_json, Some("/cfg/.claude.json".into()));
+    let usage = resolve(&[
+        ("HOME", h),
+        ("TRUSTY_MPM_CONFIG_DIR", "/alt"),
+        ("CLAUDE_CONFIG_DIR", "/cfg"),
+        ("USAGE_CLAUDE_JSON", "/u.json"),
+    ]);
+    assert_eq!(usage.claude_json, Some("/u.json".into()));
+}
+
+/// Fail-open: no `HOME`, an empty `HOME`, a relative `TRUSTY_MPM_CONFIG_DIR`
+/// or a broken `install.toml` leave no default path, so the account is empty.
+#[test]
+fn an_unresolvable_claude_config_leaves_no_claude_json() {
+    let co = Path::new("/co");
+    assert_eq!(Paths::resolve(&env_of(&[]), co).claude_json, None);
+    assert_eq!(
+        Paths::resolve(&env_of(&[("HOME", "")]), co).claude_json,
+        None
+    );
+    let relative = [("HOME", "/h"), ("TRUSTY_MPM_CONFIG_DIR", "rel")];
+    assert_eq!(Paths::resolve(&env_of(&relative), co).claude_json, None);
+    let home = tempfile::tempdir().unwrap();
+    write_install_file(home.path(), "[broken\n");
+    let h = home.path().to_str().unwrap();
+    assert_eq!(
+        Paths::resolve(&env_of(&[("HOME", h)]), co).claude_json,
+        None
     );
 }
 
@@ -204,7 +281,7 @@ fn cache_step_without_rate_limits_touches_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths {
         inbox: dir.path().to_path_buf(),
-        claude_json: dir.path().join("c.json"),
+        claude_json: Some(dir.path().join("c.json")),
         tm: dir.path().join("tm"),
     };
     std::fs::write(dir.path().join(CACHE_NAME), "old\n").unwrap();

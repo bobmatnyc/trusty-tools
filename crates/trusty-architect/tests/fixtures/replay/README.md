@@ -1144,6 +1144,20 @@ Divergences, each with its test:
   for `<scripts>/..`. Every other path is resolved as the script does
   (`paths_follow_the_script_defaults_and_treat_empty_as_unset`). An unset
   `HOME` reads as empty, where the script stops under `set -u`.
+- **The default `.claude.json`** (no `USAGE_CLAUDE_JSON`, no
+  `CLAUDE_CONFIG_DIR`) is `<config dir>/.trusty-tools/trusty-mpm/claude-config/.claude.json`,
+  the config dir from `install_paths::config_dir`. With no
+  `TRUSTY_MPM_CONFIG_DIR` and no `install.toml` `config_dir` it is the
+  script's `$HOME/...` path byte for byte; a `HOME` ending in `/` loses the
+  script's `//` (the same file)
+  (`default_claude_json_is_the_scripts_path_for_a_plain_home`). The script
+  reads neither override; the port follows both, as tm does
+  (`default_claude_json_follows_install_paths_overrides`). An unset or empty
+  `HOME`, a relative `TRUSTY_MPM_CONFIG_DIR` or a broken `install.toml`
+  leaves no default, so the account line is empty and tm still runs; the
+  script reads `/.trusty-tools/...` for an empty `HOME`
+  (`an_unresolvable_claude_config_leaves_no_claude_json`,
+  `an_unresolvable_claude_config_fails_open_with_an_empty_account`).
 - **A shebang-less executable** as tm: bash runs it as a shell script; the
   port fails to start it (126).
 

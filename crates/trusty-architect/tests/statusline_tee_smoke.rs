@@ -36,7 +36,7 @@ fn paths(dir: &Path, tm: PathBuf) -> Paths {
     .unwrap();
     Paths {
         inbox,
-        claude_json: dir.join("c.json"),
+        claude_json: Some(dir.join("c.json")),
         tm,
     }
 }
@@ -168,7 +168,7 @@ fn shipped_passes_non_utf8_stdin_through_byte_for_byte() {
         &[
             ("TM_BIN", &tm),
             ("SUPERVISOR_INBOX_DIR", &p.inbox),
-            ("USAGE_CLAUDE_JSON", &p.claude_json),
+            ("USAGE_CLAUDE_JSON", &d.join("c.json")),
         ],
         payload,
     );
@@ -278,10 +278,38 @@ fn an_unreadable_claude_json_still_writes_the_cache_with_an_empty_account() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
     let mut p = paths(d, stub_tm(d, 7));
-    p.claude_json = d.to_path_buf();
+    p.claude_json = Some(d.to_path_buf());
     assert_tm_ran(d, run_with(&p, 14));
     let mut want = b"\n".to_vec();
     want.extend_from_slice(PAYLOAD);
     want.push(b'\n');
     assert_eq!(std::fs::read(p.inbox.join(CACHE_NAME)).unwrap(), want);
+}
+
+/// Architect ruling (#12030 P3a) condition 2: a claude-config default that
+/// does not resolve (a broken `install.toml`) gives an empty account line;
+/// the cache is still written and tm runs with its exit code returned.
+#[test]
+fn an_unresolvable_claude_config_fails_open_with_an_empty_account() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let tm = stub_tm(d, 7);
+    let inbox = d.join("inbox");
+    let install = trusty_architect::install_paths::install_file_path(d);
+    std::fs::create_dir_all(install.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(&inbox).unwrap();
+    std::fs::write(install, "[broken\n").unwrap();
+    let env = |k: &str| match k {
+        "HOME" => Some(d.as_os_str().to_owned()),
+        "SUPERVISOR_INBOX_DIR" => Some(inbox.as_os_str().to_owned()),
+        "TM_BIN" => Some(tm.as_os_str().to_owned()),
+        _ => None,
+    };
+    let p = Paths::resolve(&env, d);
+    assert_eq!(p.claude_json, None);
+    assert_tm_ran(d, run_with(&p, 15));
+    let mut want = b"\n".to_vec();
+    want.extend_from_slice(PAYLOAD);
+    want.push(b'\n');
+    assert_eq!(std::fs::read(inbox.join(CACHE_NAME)).unwrap(), want);
 }

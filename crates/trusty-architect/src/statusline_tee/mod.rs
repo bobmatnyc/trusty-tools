@@ -27,6 +27,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 pub use self::account::{account, account_in};
+use crate::install_paths;
 
 /// The cache file's name inside the inbox.
 pub const CACHE_NAME: &str = "statusline-usage.json";
@@ -41,8 +42,10 @@ pub struct Paths {
     /// `SUPERVISOR_INBOX_DIR`, else `<checkout>/inbox`.
     pub inbox: PathBuf,
     /// `USAGE_CLAUDE_JSON`, else `<CLAUDE_CONFIG_DIR or
-    /// $HOME/.trusty-tools/trusty-mpm/claude-config>/.claude.json`.
-    pub claude_json: PathBuf,
+    /// <config dir>/.trusty-tools/trusty-mpm/claude-config>/.claude.json`,
+    /// the config dir from [`install_paths::config_dir`]; `None` when that
+    /// default does not resolve (the account is then empty).
+    pub claude_json: Option<PathBuf>,
     /// `TM_BIN`, else `$HOME/.cargo/bin/tm`.
     pub tm: PathBuf,
 }
@@ -56,9 +59,11 @@ impl Paths {
     /// its working directory (the Architect checkout) stands for `<scripts>/..`.
     /// What: each value is used verbatim when non-empty. `.claude.json` is
     /// appended to the config dir as text, as the shell does. An unset
-    /// `HOME` reads as empty (the script stops on it under `set -u`).
+    /// `HOME` reads as empty (the script stops on it under `set -u`). The
+    /// claude-config default comes from [`default_claude_config`].
     /// Test: `paths_follow_the_script_defaults_and_treat_empty_as_unset`,
-    /// `default_tm_is_home_cargo_bin_tm_and_never_a_path_lookup`.
+    /// `default_tm_is_home_cargo_bin_tm_and_never_a_path_lookup`,
+    /// `default_claude_json_is_the_scripts_path_for_a_plain_home`.
     pub fn resolve(env: &dyn Fn(&str) -> Option<OsString>, checkout: &Path) -> Self {
         let set = |k: &str| env(k).filter(|v| !v.is_empty());
         let home = env("HOME").unwrap_or_default();
@@ -69,21 +74,50 @@ impl Paths {
         };
         let inbox =
             set("SUPERVISOR_INBOX_DIR").map_or_else(|| checkout.join("inbox"), PathBuf::from);
-        let claude_json = set("USAGE_CLAUDE_JSON").map_or_else(
-            || {
-                let mut dir = set("CLAUDE_CONFIG_DIR").unwrap_or_else(|| {
-                    under_home("/.trusty-tools/trusty-mpm/claude-config").into_os_string()
-                });
-                dir.push("/.claude.json");
-                PathBuf::from(dir)
-            },
-            PathBuf::from,
-        );
+        let claude_json = set("USAGE_CLAUDE_JSON").map(PathBuf::from).or_else(|| {
+            let mut dir = match set("CLAUDE_CONFIG_DIR") {
+                Some(dir) => dir,
+                None => default_claude_config(&home, env)?.into_os_string(),
+            };
+            dir.push("/.claude.json");
+            Some(PathBuf::from(dir))
+        });
         let tm = set("TM_BIN").map_or_else(|| under_home("/.cargo/bin/tm"), PathBuf::from);
         Self {
             inbox,
             claude_json,
             tm,
+        }
+    }
+}
+
+/// The claude-config dir tm uses: `<config dir>/.trusty-tools/trusty-mpm/
+/// claude-config`, the config dir from [`install_paths::config_dir`].
+///
+/// Why: the one config reader decides where tm's claude-config lives, so
+/// `TRUSTY_MPM_CONFIG_DIR` and `install.toml` move it here as they move it
+/// for tm and the poller (#12030 P3a; path-literal gate, #11821).
+/// What: `None` when `home` is empty (no install file is read relative to the
+/// working directory) or when `config_dir` refuses its input (a relative
+/// env value, a broken `install.toml`); the error is traced at debug level.
+/// With neither override the result is `$HOME/.trusty-tools/trusty-mpm/
+/// claude-config`, the script's default.
+/// Test: `default_claude_json_is_the_scripts_path_for_a_plain_home`,
+/// `default_claude_json_follows_install_paths_overrides`,
+/// `an_unresolvable_claude_config_fails_open_with_an_empty_account`.
+fn default_claude_config(
+    home: &OsString,
+    env: &dyn Fn(&str) -> Option<OsString>,
+) -> Option<PathBuf> {
+    if home.is_empty() {
+        return None;
+    }
+    let get = |k: &str| env(k).and_then(|v| v.into_string().ok());
+    match install_paths::config_dir(Path::new(home), &get) {
+        Ok(base) => Some(base.path.join(".trusty-tools/trusty-mpm/claude-config")),
+        Err(e) => {
+            tracing::debug!(error = %e, "claude-config dir did not resolve");
+            None
         }
     }
 }
@@ -181,7 +215,12 @@ pub fn cache_step(paths: &Paths, pid: u32, payload: &[u8]) -> Result<(), TeeErro
     if !has_rate_limits(payload) {
         return Ok(());
     }
-    write_cache(&paths.inbox, pid, &account(&paths.claude_json), payload)
+    let acct = paths
+        .claude_json
+        .as_deref()
+        .map(account)
+        .unwrap_or_default();
+    write_cache(&paths.inbox, pid, &acct, payload)
 }
 
 /// The shell's exit code for a command it could not start: 127 when the
