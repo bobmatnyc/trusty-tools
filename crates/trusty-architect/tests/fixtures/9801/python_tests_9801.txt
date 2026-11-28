@@ -7,7 +7,6 @@
 # - test_parse_usage_capture_sample, test_parse_usage_capture_model_block_and_garbage,
 #   test_time_only_reset_rolls_to_next_day: parse_usage_capture/parse_reset serve
 #   `usage.py ingest`, which usage-probe.sh runs; the poller never calls them.
-# - test_statusline_tee_caches_and_passes_through: statusline-tee.sh, a shell hook.
 # - test_usage_probe_types_reads_escapes_and_ingests,
 #   test_usage_probe_never_types_over_a_draft_or_a_running_turn: usage-probe.sh,
 #   which the port launches unchanged.
@@ -25,3 +24,5 @@ test_sample_cache_records_matching_account_only
 test_cache_rejected_when_windows_equal_previous_accounts
 test_poll_step_probes_on_account_change_and_failure_cannot_break_cycle
 test_poll_step_probes_hourly_not_more
+# #12030 P3a: statusline-tee.sh is ported (tests/statusline_tee_smoke.rs).
+test_statusline_tee_caches_and_passes_through

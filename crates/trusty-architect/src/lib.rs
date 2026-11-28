@@ -31,7 +31,8 @@
 //! (`state-archive.py`, `brief-id.py`, `aliases.py`) and their binaries.
 //! #12028 P1f adds [`il_agent`], the dispatched agents' read-only ledger
 //! access, and its binary. #12087 adds [`gh_session_track`], the
-//! `gh-session-track.py` port and its binary.
+//! `gh-session-track.py` port and its binary. #12030 P3a adds
+//! [`statusline_tee`], the `statusline-tee.sh` port and its binary.
 //! Test: `manifest_has_no_trusty_mpm_dependency` (the leaf rule);
 //! `send_guarded_refuses_typed_and_sends_on_empty` (the send contract);
 //! `parse_pane_matches_python_goldens` (parity).
@@ -83,6 +84,7 @@ mod sha1;
 mod sha256;
 // See #12028: the spec_drift_check.py port (P1b).
 pub mod spec_drift;
+pub mod statusline_tee; // See #12030 P3a
 pub mod tasks; // See #12028 P1d
 pub mod technical_level;
 mod tmux;

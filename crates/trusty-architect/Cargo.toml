@@ -103,6 +103,11 @@ path = "src/bin/trusty-architect-dashboard-db.rs"
 name = "trusty-architect-dashboard-updates"
 path = "src/bin/trusty-architect-dashboard-updates.rs"
 
+# #12030 P3a: the `statusline-tee.sh` port.
+[[bin]]
+name = "trusty-architect-statusline-tee"
+path = "src/bin/trusty-architect-statusline-tee.rs"
+
 [dependencies]
 # #9171 A1: dependencies are limited to std, serde, thiserror, tracing and
 # libc. A2 adds serde/serde_json for the parity JSON; regex and hashing are

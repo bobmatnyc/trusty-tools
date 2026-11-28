@@ -1086,3 +1086,79 @@ $R record --clock 1795784400 --env TZ=UTC --session <the item session> --out $D/
 $R record --clock 1795784400 --env TZ=UTC --out $D/driver-usage.json -- $P/scripts/dar_driver.py
 $R replay $D/cases-add.json -- <target>/debug/examples/replay_port dashboard_add
 ```
+
+## statusline-tee (#12030 P3a)
+
+Twenty-six runs of the frozen `statusline-tee.sh` (architect commit
+`2088d57a4b`), recorded on 2026-11-28 under the sandbox's `/bin/bash` (3.2)
+and replayed in `tests/replay_statusline_tee.rs` against the shipped
+`trusty-architect-statusline-tee`, which needs no clock and no example arm.
+Every recording is the recorder's capture of the script's real output; none
+was written or edited by hand. Payloads are synthetic statusLine JSON with
+neutral `/sample/...` paths; accounts are `@example.com`.
+
+tm is `TM_BIN=/bin/sh`, so `"$TM" statusline "$@"` runs the sandbox file
+`statusline` as a shell script with the arguments after it. The stand-in
+copies its stdin to `stdin-seen-by-tm`, so the written-file channel holds
+the exact bytes tm received, and prints its arguments. The recorder feeds
+stdin as text: NUL bytes and any newline run fit, bytes that are not UTF-8
+do not (`shipped_passes_non_utf8_stdin_through_byte_for_byte` covers those
+on the binary). The recorder scrubs a `.sh` program's directory as `{PROG}`,
+as it does for a `.py` script, because bash names the script in its error
+lines (`record_scrubs_a_shell_scripts_own_directory`).
+
+| Recording | Case |
+|---|---|
+| `rate-limits`, `no-trailing-newline`, `trailing-newlines`, `crlf`, `nul-bytes` | the cache written over an old one or into an inbox without one; every trailing `\n` stripped, a `\r` kept, NUL bytes dropped |
+| `no-rate-limits`, `rate-limits-unquoted`, `empty-stdin` | no `"rate_limits"` literal: the old cache untouched; tm still runs on empty stdin |
+| `extra-args` | arguments passed unchanged, an empty one included |
+| `tm-fails`, `tm-exit-42`, `tm-signal`, `tm-no-read-large` | tm's stdout, stderr and code (1, 42, 128 + SIGTERM); a 140 kB payload tm never reads |
+| `missing-inbox`, `inbox-is-a-file` | the cache write fails silently; tm runs |
+| `tm-missing`, `tm-not-executable`, `default-tm-missing`, `default-tm-empty-env`, `default-tm-not-executable` | 127 and 126, at `TM_BIN` and at the default `$HOME/.cargo/bin/tm` (an empty `TM_BIN` counts as unset) |
+| `account-config-dir`, `account-empty-override`, `account-default-dir` | `CLAUDE_CONFIG_DIR`, an empty `USAGE_CLAUDE_JSON`, the default config dir |
+| `account-missing`, `account-two-matches`, `account-empty-value` | an empty account line; the first text match wins (a space before the colon never matches) |
+
+Divergences, each with its test:
+
+- **stderr where tm cannot start or dies by a signal** (Architect ruling Q4):
+  bash prints `<script>: line 30: <path>: No such file or directory` (127) or
+  `Permission denied` (126), and a job line with pids on a signal; the port
+  prints one `trusty-architect-statusline-tee: <path>: <error>` line and
+  nothing on a signal. Those six recordings compare stdout, exit code and
+  writes only (`statusline_tee_stderr_divergences_are_only_the_ruled_cases`).
+- **A failed write or rename removes the temp file.** The script leaves a
+  partly written `.statusline-usage.<pid>`, and its `mv` onto a directory
+  named `statusline-usage.json` moves the temp file into it; the port's
+  rename fails and it removes the temp file
+  (`a_cache_path_that_is_a_directory_fails_open_and_leaves_no_temp_file`).
+  The temp name holds a pid, so neither case can be recorded.
+- **A `.claude.json` holding a NUL byte**: BSD grep prints `Binary file ...
+  matches` and the script caches that text as the account; the port reads
+  the bytes and finds the address
+  (`a_claude_json_holding_a_nul_byte_still_yields_the_account`).
+- **NUL bytes in stdin under bash 5** print `warning: command substitution:
+  ignored null byte in input`; bash 3.2 (the recordings) and the port print
+  nothing.
+- **The default inbox** is `<working directory>/inbox`: the binary has no
+  script directory, so its working directory (the Architect checkout) stands
+  for `<scripts>/..`. Every other path is resolved as the script does
+  (`paths_follow_the_script_defaults_and_treat_empty_as_unset`). An unset
+  `HOME` reads as empty, where the script stops under `set -u`.
+- **A shebang-less executable** as tm: bash runs it as a shell script; the
+  port fails to start it (126).
+
+The account rule is the script's `grep -o` / `sed` text rule, not the
+poller's `detect_account` JSON read
+(`account_rule_table_matches_the_shell`, `account_rule_differs_from_detect_account`).
+
+Regenerate with the frozen script exported to a sandbox directory `P`
+(never the live checkout), each case's input files laid into `S/<case>`:
+
+```sh
+R=trusty-architect-replay; D=tests/fixtures/replay/statusline-tee
+$R record --out $D/rate-limits.json --stdin-file $S/rate-limits.stdin --env TM_BIN=/bin/sh \
+  --env 'SUPERVISOR_INBOX_DIR={ROOT}/inbox' --env 'USAGE_CLAUDE_JSON={ROOT}/cfg/claude.json' \
+  --seed $S/rate-limits/statusline=statusline --seed $S/rate-limits/inbox=inbox \
+  --seed $S/rate-limits/cfg=cfg -- $P/statusline-tee.sh
+$R replay $D/*.json -- <target>/debug/trusty-architect-statusline-tee
+```
