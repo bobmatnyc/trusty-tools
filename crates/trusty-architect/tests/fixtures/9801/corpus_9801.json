@@ -2072,6 +2072,30 @@
    }
   },
   {
+   "name": "kept_reading_week_null",
+   "ledger": "{\"ts\": \"2026-10-07T16:00:00Z\", \"account\": \"a3@example.com\", \"pct5h\": 5, \"reset5h\": \"2026-10-07T18:00:00Z\", \"pctwk\": 27, \"resetwk\": \"2026-10-13T11:00:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\n",
+   "when": "2026-10-07T16:10:00Z",
+   "data": {
+    "pct5h": 1,
+    "reset5h": "2026-10-07T20:50:00Z",
+    "pctwk": null,
+    "resetwk": "2026-10-13T11:00:00Z",
+    "weekly_models": {}
+   }
+  },
+  {
+   "name": "kept_previous_reset_empty",
+   "ledger": "{\"ts\": \"2026-10-07T16:00:00Z\", \"account\": \"a3@example.com\", \"pct5h\": 5, \"reset5h\": \"2026-10-07T18:00:00Z\", \"pctwk\": 27, \"resetwk\": \"\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\n",
+   "when": "2026-10-07T16:10:00Z",
+   "data": {
+    "pct5h": 1,
+    "reset5h": "2026-10-07T20:50:00Z",
+    "pctwk": 27,
+    "resetwk": "2026-10-13T11:00:00Z",
+    "weekly_models": {}
+   }
+  },
+  {
    "name": "kept_same_account_newest",
    "ledger": "{\"ts\": \"2026-10-07T16:00:00Z\", \"account\": \"a3@example.com\", \"pct5h\": 5, \"reset5h\": \"2026-10-07T18:00:00Z\", \"pctwk\": 27, \"resetwk\": \"2026-10-13T11:00:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\n{\"ts\": \"2026-10-07T16:05:00Z\", \"account\": \"a2@example.com\", \"pct5h\": 1, \"reset5h\": null, \"pctwk\": 50, \"resetwk\": \"2026-10-13T11:00:00Z\", \"weekly_models\": {}, \"source\": \"manual\"}\n",
    "when": "2026-10-07T16:10:00Z",

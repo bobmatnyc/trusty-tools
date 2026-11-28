@@ -111,6 +111,7 @@ What each commit changes:
 | `display.jsonl` | new file: `_reset_text` rows | 1da5afcd92 |
 | `record.jsonl` | new file: `refused_*` rows, `invalid_row_is_not_the_previous` | 45a62e8470 |
 | `record.jsonl` | new file: `kept_*`, `unchanged_within_write_every`, `force_rewrites_unchanged` (the refusal's boundaries and the write rule, unchanged since 76a5a120ba) | 45a62e8470 boundaries |
+| `record.jsonl` | new: `kept_reading_week_null` (the reading's `pctwk` is null), `kept_previous_reset_empty` (the previous row's `resetwk` is `""`): the refusal's early returns | 45a62e8470 |
 | `corpus_9801.json` | inputs only: the new `project`, `poll`, `display` and `record` cases | (generator) |
 
 Unchanged: `effective.jsonl`, `cache.jsonl`, `notify.jsonl`; in
