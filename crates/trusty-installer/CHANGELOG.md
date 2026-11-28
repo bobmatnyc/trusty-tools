@@ -12,6 +12,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - trusty-installer 0.17.3 ships a public-API break under the internal numbering
   policy (docs/reference/semver-gate.md); recorded in `scripts/semver-accepted-breaks/trusty-installer-0.17.3.txt` (Refs #8699).
+- trusty-installer 0.17.4 ships a public-API break under the internal numbering
+  policy (docs/reference/semver-gate.md); recorded in `scripts/semver-accepted-breaks/trusty-installer-0.17.4.txt` (Refs #11587).
+  `SignTargetArg` gains four variants, `Browser`, `Console`, `Review` and `Installer`, so an exhaustive `match` over it must add arms.
+  `commands::macos_signing::post_install_search` and `post_install_mpm` are removed. Signing moved to the install-step signer
+  (`InstallSigner::sign_then_start` and `sign_member`), and the no-certificate TCC guidance they printed is now
+  `commands::macos_signing::post_install_guidance(member, json, existed_before, primary_path)`.
 
 ### Fixed
 
