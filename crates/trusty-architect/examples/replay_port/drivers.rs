@@ -4,11 +4,13 @@
 //! recording drivers `tests/fixtures/replay/<script>/driver.py` move here
 //! unchanged.
 //! What: `technical_level`, `architect_config`, `il_timeline`, `ids36_driver`
-//! and `dashboard_schema`, and the `repr` helpers they share.
+//! and `dashboard_schema`, and the `repr` helpers they share; `dashboard_add`
+//! (#12029 P2i) hands the add and remind cases to the library's mirror.
 //! Test: `technical_level_recordings_replay_clean_against_the_port`,
 //! `architect_config_recordings_replay_clean_against_the_port`,
 //! `ids36_recordings_replay_clean_against_the_port`,
-//! `dashboard_schema_recordings_replay_clean_against_the_port`.
+//! `dashboard_schema_recordings_replay_clean_against_the_port`,
+//! `dashboard_add_recordings_replay_clean_against_the_port`.
 
 use std::path::{Path, PathBuf};
 
@@ -299,4 +301,12 @@ pub(crate) fn dashboard_schema(args: &[String]) -> Outcome {
         }
     }
     out(o, String::new(), 0)
+}
+
+/// #12029 P2i: the add and remind cases on the frozen clock.
+pub(crate) fn dashboard_add(args: &[String], frozen: Option<i64>) -> Outcome {
+    use trusty_architect::{Clock, FakeClock, SystemClock};
+    let at = frozen.map_or_else(|| SystemClock.now_unix(), |t| t as f64);
+    let clock: std::sync::Arc<dyn Clock + Send + Sync> = std::sync::Arc::new(FakeClock::new(at));
+    trusty_architect::dashboard::pyadd::cases::replay_cases(args, clock)
 }

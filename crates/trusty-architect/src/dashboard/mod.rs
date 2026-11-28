@@ -20,7 +20,8 @@
 //! tally and the poller's owner events on [`pyderive`]'s rules. #12029 P2g
 //! adds [`pydb`] (`dashboard-db.py`'s command line on that store). #12029
 //! P2h adds [`pyupdates`] (`dashboard_updates.py`) and [`pyattach`]
-//! (`dashboard_attach.py`).
+//! (`dashboard_attach.py`). #12029 P2i adds [`pyadd`] (`dashboard_add.py`)
+//! and [`pyremind`] (`dashboard_remind.py`).
 //! Test: `tests/dashboard_golden.rs`, `tests/dashboard_store.rs`,
 //! `tests/dashboard_tally.rs`, `tests/dashboard_case.rs`, `tests/dashboard_log.rs`,
 //! `tests/dashboard_hardening.rs`, `tests/dashboard_verbs.rs`.
@@ -35,6 +36,7 @@ mod error;
 pub mod ids;
 // #10063 PR 3: the method types and the verb bodies.
 pub mod pending;
+pub mod pyadd; // See #12029 P2i
 pub mod pyanswers; // See #12029 P2e
 pub mod pyattach; // See #12029 P2h
 pub mod pydb; // See #12029 P2g
@@ -42,6 +44,7 @@ pub mod pyderive; // See #12029 P2b
 pub mod pyids; // See #12029 P2d
 pub mod pyjsonl; // See #12029 P2b
 pub mod pyqual; // See #12029 P2d
+pub mod pyremind; // See #12029 P2i
 pub mod pyupdates; // See #12029 P2h
 pub mod rpc;
 pub mod schema_check;

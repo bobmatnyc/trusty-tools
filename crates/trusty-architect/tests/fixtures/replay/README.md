@@ -1031,3 +1031,58 @@ $R record --clock 1795784400 --out $D/dashboard_attach/cases-dir.json --seed $S/
   --seed $S/att/local=local --seed $S/att-cases.json=cases.json -- $P/scripts/da_driver.py cases.json
 $R replay $D/dashboard_updates/cli-*.json -- <target>/debug/examples/replay_port dashboard_updates
 ```
+
+## dashboard_add and dashboard_remind (#12029 P2i)
+
+Five runs of the frozen Python reference (architect commit `0fbbc81eed`),
+recorded on 2026-11-28 with `--clock 1795784400` and replayed in
+`tests/replay_dashboard_add.rs` against `examples/replay_port.rs
+dashboard_add`, which hands each to the library's driver mirror
+(`dashboard::pyadd::cases::replay_cases`). Every store, ledger state and
+body is synthetic: ledger ids use the `tt` code (`tt-T01`, `tt-G01`),
+dashboard ids are `T..` and `G..`, sessions `pm-…`. No recording declares
+fakes.
+
+`dashboard_add/driver.py CASES.json` is copied beside `dashboard_add.py`,
+`dashboard_remind.py`, `il_dashboard_sync.py`, `datg.py`, `il_remind.py`,
+`dashboard-db.py` and the modules they import as `dar_driver.py`. It runs
+each case the way the server's handler does after its guard and body read,
+with three seams replaced by the case's scripted answers (architect ruling
+Q4): `dashboard_add._run` for the ledger script, `datg.load_state` and
+`datg.write_ops_ev`. Each answer is `{argv, rc, stdout | state, stderr,
+raise}`; the driver prints every ledger call as `datg <argv>` (and `stdin
+<ops>` for a batch) and `argv mismatch` when it differs from the case's, so
+the replay asserts the port's calls one by one. `dashboard-db.py` runs in
+the driver's process with its checkout at the sandbox root, so it reads the
+frozen clock. The new item's fixed session name is a fleet session name:
+the recordings were made with `--session` naming it, so they hold
+`session-1`, and the replay test puts the name back before comparing
+(`restore`).
+
+| Recording | Case |
+|---|---|
+| `cases-add` | tasks with and without a goal (by `maps` and by id suffix), session and priority; a parked overflow task with reminders and its own `maps`; a parked task the dashboard refuses (no `done_when`); every body refusal (kind, title, done when, priority as `0`, `6`, `true`, `false`, `2.0`, `"3"`, session, goal, an inactive or unknown goal, an unknown session); an over-long `by` (uncaught); a goal with no ledger goal; the ledger's refusal with and without a message; blank `datg add` stdout (`IndexError`); a failed priority update (the mislabelled 502); a failed or unparseable state read, a timeout and a spawn failure after or at the add (502 `nothing was added`); a task missing from the state (`StopIteration`); a dashboard refusal (an empty goal); no answer left; the items and `il_steers` documents |
+| `cases-goal` | no rank (dashboard rank max + 1), a free rank, a taken rank, rank `0`, `1000`, `true`, `2.5`, `""`; finish and title refusals; a failed mapping update; the ledger's refusal; a timeout |
+| `cases-remind` | done, snooze with the default, 5 and 1440 minutes, snooze of a done reminder (409), done of a done one, no reminder and no task (404), an id with a final newline, every body refusal (id shapes, action, `n` and `minutes` as bool, float, string, out of range, explicit null), a failed or unparseable read, a failed batch, a spawn failure, a timeout (uncaught) |
+| `cases-item` | `new_item` with and without the state (goal prefix, empty goal and title, `pct` as float and string, parked with and without overflow, reminders, ad-hoc and ranked goal priority, a task `maps`, an unmapped goal and its stderr warning, a `None` goal), `derived_instruction`, `park_body`, `_text` and `_int` |
+| `driver-usage` | the driver's usage line (exit 2) |
+
+The `il_steers` documents take random ids, so the `steers` case prints
+their data sorted and removes them. Not recorded: a `dashboard-db` timeout
+(in process it cannot time out), the writer-class refusal and the shared
+lock (`add_writes_take_the_shared_store_lock`,
+`a_store_claimed_by_the_rust_writer_refuses_with_nothing_written`), an
+id-less create (`an_id_less_create_answers_201_with_an_empty_dash`), a
+failed notice (`a_failed_notice_escapes_the_handler_after_the_item_is_written`)
+and the live `datg` on `PATH` (`datg_runs_from_path_end_to_end`).
+Regenerate with the frozen `scripts/` and `schemas/` exported to a sandbox
+directory `P` with no symlink in its path, the driver copied in as
+`P/scripts/dar_driver.py`, and the case lists in `S`:
+
+```sh
+R=trusty-architect-replay; D=tests/fixtures/replay/dashboard_add
+$R record --clock 1795784400 --env TZ=UTC --session <the item session> --out $D/cases-add.json \
+  --seed $S/cases-add.json=cases.json -- $P/scripts/dar_driver.py cases.json
+$R record --clock 1795784400 --env TZ=UTC --out $D/driver-usage.json -- $P/scripts/dar_driver.py
+$R replay $D/cases-add.json -- <target>/debug/examples/replay_port dashboard_add
+```

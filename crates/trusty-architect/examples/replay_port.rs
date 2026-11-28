@@ -21,7 +21,8 @@
 //! `gh-session-track` (#12087), `pending-answers` (#12029 P2e) and
 //! `dashboard-db` (#12029 P2g) run the script's own command line;
 //! `dashboard_updates` and `dashboard_attach` (#12029 P2h) are mirrored in
-//! the library. The other drivers live in `replay_port/drivers.rs`.
+//! the library; `dashboard_add` (#12029 P2i, the add and remind cases) is
+//! mirrored in the library. The other drivers live in `replay_port/drivers.rs`.
 //! Test: `spec_drift_recordings_replay_clean_against_the_port`,
 //! `level_lint_recordings_replay_clean_against_the_port`,
 //! `technical_level_recordings_replay_clean_against_the_port`,
@@ -43,8 +44,9 @@
 //! `pending_answers_recordings_replay_clean_against_the_port`,
 //! `questions_rc_recordings_replay_clean_against_the_port`,
 //! `dashboard_db_recordings_replay_clean_against_the_port`,
-//! `dashboard_updates_recordings_replay_clean_against_the_port` and
-//! `dashboard_attach_recordings_replay_clean_against_the_port`.
+//! `dashboard_updates_recordings_replay_clean_against_the_port`,
+//! `dashboard_attach_recordings_replay_clean_against_the_port` and
+//! `dashboard_add_recordings_replay_clean_against_the_port`.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -286,6 +288,7 @@ fn main() -> ExitCode {
                 trusty_architect::dashboard::pyattach::cases::replay_cases(&rest, at)
             }
         }
+        "dashboard_add" => drivers::dashboard_add(&rest, frozen),
         "technical_level" => technical_level(&rest),
         "architect_config" => architect_config(&rest),
         other => {
@@ -296,7 +299,7 @@ fn main() -> ExitCode {
                  gh-session-track, ruling_pack, ids36, dashboard_schema, dashboard_jsonl, \
                  dashboard_derive, dashboard_store, dashboard_ids, dashboard_qual, \
                  owner_answers, pending-answers, questions_rc, dashboard-db, \
-                 dashboard_updates, dashboard_attach"
+                 dashboard_updates, dashboard_attach, dashboard_add"
             );
             return ExitCode::from(2);
         }
