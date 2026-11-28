@@ -14,7 +14,7 @@ Claude Code sandbox enforcement is off on every launch path. 1.14.14 and 1.14.15
 - The hiding of credential environment variables (`sandbox.credentials.envVars`). tm no longer hides credential variables in the environment from a session.
 - The sandbox itself for any session that runs without the guard. The write limits, the network allowlist and the socket allowlist of 1.14.14 and 1.14.15 no longer apply to such a session.
 
-An opt-in sandbox (`TM_CLAUDE_SANDBOX=1`) is planned as slice 2 of #12077 and is not in this release.
+The sandbox is opt-in in this release: `TM_CLAUDE_SANDBOX=1` turns it on for PM, agent and divert-worker launches, and an opted-in launch passes the policy inline without writing any sandbox key to a settings file (#12077).
 
 Manual rollback for a workspace that 1.14.14 or 1.14.15 touched. 1.14.16 stops writing these keys but does not remove them. Remove them by hand (#12077):
 
