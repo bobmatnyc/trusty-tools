@@ -728,3 +728,36 @@ fn read_ledger_skips_invalid_rows() -> TestResult {
     assert_eq!(accounts, [OLD, "c@example.com"]);
     Ok(())
 }
+
+/// #12030 P3c0: as `usage.py`, the previous row's weekly reset is parsed only
+/// once the weekly percents are within `CARRYOVER_PCT`, so an unparseable but
+/// non-empty `resetwk` on a row 10 points away is "not carried over", not an
+/// error, and the reading is written.
+#[test]
+fn carryover_skips_unparseable_prev_reset_when_pct_differs() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let paths = env(dir.path(), GM)?;
+    let old = row(
+        "2026-11-25T23:48:22Z",
+        OLD,
+        Value::Null,
+        Value::Null,
+        json!(74),
+        json!("not a timestamp"),
+    );
+    append_ledger(&paths.ledger, &old)?;
+    let ledger = read_ledger(&paths.ledger)?;
+    let data = weekly(84, "2026-11-30T14:59:00Z");
+    let when = t("2026-11-25T23:54:29Z")?;
+    let got = record_outcome(
+        &paths.ledger,
+        "b@example.com",
+        "usage-cmd",
+        when,
+        &data,
+        &ledger,
+        true,
+    )?;
+    assert!(matches!(got, Outcome::Written(_)), "{got:?}");
+    Ok(())
+}

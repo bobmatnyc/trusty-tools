@@ -81,16 +81,16 @@ pub fn carried_over_from_previous_account<'a>(
     if !prev.has("pctwk") || data.pctwk.is_null() || !truthy(prev.get("resetwk")) {
         return Ok(None);
     }
-    let (Some(old_pct), Some(new_pct), Some(old_reset)) = (
-        prev.pct("pctwk")?,
-        pct_of("pctwk", &data.pctwk)?,
-        prev.reset("resetwk")?,
-    ) else {
+    let (Some(old_pct), Some(new_pct)) = (prev.pct("pctwk")?, pct_of("pctwk", &data.pctwk)?) else {
         return Ok(None);
     };
     if (old_pct.get() - new_pct.get()).abs() > CARRYOVER_PCT {
         return Ok(None);
     }
+    // #12030: parse the old reset only after the percent matches, as usage.py does.
+    let Some(old_reset) = prev.reset("resetwk")? else {
+        return Ok(None);
+    };
     let new_reset = UtcTime::parse_iso(data_reset)?;
     if old_reset.seconds_since(new_reset).abs() > CARRYOVER_RESET {
         return Ok(None);
