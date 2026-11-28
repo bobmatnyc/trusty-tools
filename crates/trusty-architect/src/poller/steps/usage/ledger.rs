@@ -6,10 +6,9 @@
 //! by `usage-probe.sh`'s ingest, so they must stay `json.dumps` lines (#9801).
 //! What: [`Reading`] is one ledger row kept as its JSON object, with the
 //! typed reads `usage.py` makes; [`read_ledger`] / [`rows_from_values`] keep
-//! rows with a truthy `account` and `ts`, sorted by `ts`; [`append_ledger`];
-//! [`read_cache`] (the statusline cache), [`detect_account`] (claude.json)
-//! and [`sample_cache`] / [`record_reading`], which append a reading unless
-//! it repeats the last one within [`WRITE_EVERY`].
+//! rows with a truthy `account` and `ts` and no truthy `invalid`, sorted by
+//! `ts`; [`append_ledger`]; [`read_cache`] (the statusline cache) and
+//! [`detect_account`] (claude.json). Recording a reading is `super::record`.
 //! Test: `tests/parity_usage.rs` (`read_cache_matches_python_goldens`,
 //! `poll_step_matches_python_goldens`), `tests/usage_ported.rs`.
 
@@ -20,7 +19,6 @@ use std::path::Path;
 use serde::{Serialize, Serializer};
 use serde_json::{Map, Value};
 
-use super::UsagePaths;
 use super::utc::UtcTime;
 use crate::error::UsageError;
 use crate::pyjson::to_python_json;
@@ -138,7 +136,7 @@ pub struct Reading {
 }
 
 impl Reading {
-    fn get(&self, key: &str) -> &Value {
+    pub(crate) fn get(&self, key: &str) -> &Value {
         self.row.get(key).unwrap_or(&Value::Null)
     }
 
@@ -178,7 +176,8 @@ impl Reading {
 }
 
 /// `read_ledger`'s filter and sort over parsed lines: objects with a truthy
-/// `account` and `ts`, stably sorted by `ts`.
+/// `account` and `ts` and no truthy `invalid` (a row marked bad, 45a62e8470),
+/// stably sorted by `ts`.
 ///
 /// # Errors
 /// [`UsageError::WrongType`] for a truthy `account` or `ts` that is not a
@@ -187,6 +186,10 @@ pub fn rows_from_values(values: Vec<Value>) -> Result<Vec<Reading>, UsageError> 
     let mut rows = Vec::new();
     for v in values {
         let Value::Object(row) = v else { continue };
+        // #12030: an invalidated row stays in the file but is no reading.
+        if row.get("invalid").is_some_and(truthy) {
+            continue;
+        }
         let text = |key: &str| match row.get(key) {
             Some(Value::String(s)) if !s.is_empty() => Ok(Some(s.clone())),
             Some(v) if truthy(v) => Err(wrong(key, v, "a string")),
@@ -391,99 +394,4 @@ pub struct LedgerRecord {
     pub weekly_models: Map<String, Value>,
     /// `statusline-cache`, `usage-cmd` or `manual`.
     pub source: String,
-}
-
-/// `record_reading` with `force=False` and no note: appends `data` for
-/// `account` unless it repeats that account's last reading within
-/// [`WRITE_EVERY`].
-///
-/// # Errors
-/// A stored `ts` that does not parse; the append failing.
-pub fn record_reading(
-    ledger: &Path,
-    account: &str,
-    source: &str,
-    when: UtcTime,
-    data: &CacheData,
-    rows: &[Reading],
-) -> Result<Option<LedgerRecord>, UsageError> {
-    if let Some(prev) = latest(rows, account) {
-        let same = ["pct5h", "pctwk", "reset5h", "resetwk"].iter().all(|k| {
-            let new = match *k {
-                "pct5h" => data.pct5h.clone(),
-                "pctwk" => data.pctwk.clone(),
-                "reset5h" => data.reset5h.clone().map_or(Value::Null, Value::String),
-                _ => data.resetwk.clone().map_or(Value::Null, Value::String),
-            };
-            py_eq(prev.get(k), &new)
-        });
-        if same && when.seconds_since(prev.time()?) < WRITE_EVERY {
-            return Ok(None);
-        }
-    }
-    let rec = LedgerRecord {
-        ts: when.iso(),
-        account: account.to_owned(),
-        pct5h: data.pct5h.clone(),
-        reset5h: data.reset5h.clone(),
-        pctwk: data.pctwk.clone(),
-        resetwk: data.resetwk.clone(),
-        weekly_models: data.weekly_models.clone(),
-        source: source.to_owned(),
-    };
-    append_ledger(ledger, &rec)?;
-    Ok(Some(rec))
-}
-
-/// `sample_cache`: one no-typing sample from the statusline cache, recorded
-/// when the cache is fresh, written under the logged-in account, and not a
-/// carry-over of another account's windows right after a `/login`. `rows`
-/// is the ledger already read, else it is read here.
-///
-/// # Errors
-/// As [`read_cache`], [`read_ledger`] and [`record_reading`].
-pub fn sample_cache(
-    paths: &UsagePaths,
-    now: UtcTime,
-    rows: Option<&[Reading]>,
-) -> Result<Option<LedgerRecord>, UsageError> {
-    let account = detect_account(&paths.claude_json);
-    let got = read_cache(now, &paths.cache, CACHE_MAX_AGE)?;
-    let (Some(account), Some(got)) = (account, got) else {
-        return Ok(None);
-    };
-    if got.account.as_deref() != Some(account.as_str()) {
-        return Ok(None);
-    }
-    let read;
-    let rows = match rows {
-        Some(r) => r,
-        None => {
-            read = read_ledger(&paths.ledger)?;
-            &read
-        }
-    };
-    if same_windows_as_other_account(rows, &account, &got.data) {
-        return Ok(None);
-    }
-    record_reading(
-        &paths.ledger,
-        &account,
-        "statusline-cache",
-        now,
-        &got.data,
-        rows,
-    )
-}
-
-/// True when the newest reading of a different account has the same reset
-/// times: right after a `/login` the cache can still carry the old figures.
-fn same_windows_as_other_account(rows: &[Reading], account: &str, data: &CacheData) -> bool {
-    let Some(other) = rows.iter().rev().find(|r| r.account != account) else {
-        return false;
-    };
-    let as_value = |t: &Option<String>| t.clone().map_or(Value::Null, Value::String);
-    data.resetwk.is_some()
-        && py_eq(other.get("reset5h"), &as_value(&data.reset5h))
-        && py_eq(other.get("resetwk"), &as_value(&data.resetwk))
 }

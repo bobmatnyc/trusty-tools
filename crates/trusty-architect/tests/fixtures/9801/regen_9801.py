@@ -1,15 +1,16 @@
 """Regenerate the #9801 slice 1 parity corpus and goldens from the prototype.
 
 Why: #9801 slice 1 ports the prototype poller's usage alerts (usage.py and
-fleet-poll.py's usage_alerts wrapper) and notify_macos. The goldens must come
-from running that Python, never from the Rust.
+fleet-poll.py's usage_alerts wrapper) and notify_macos; #12030 P3c0 brings the
+usage core to the P3 freeze. The goldens must come from running that Python,
+never from the Rust.
 What: loads usage.py and fleet-poll.py by path from the prototype directory
 given as the one argument (read-only: -B -I, sys.dont_write_bytecode). Every
 path either module could write (ledger, statusline cache, claude.json, inbox,
-poll.log) points at a system tempdir before the import. It applies ONE
-Architect-ruled patch to usage.burn_rate (see RULED below), builds the
-corpus, and writes corpus_9801.json, one golden per surface, and
-rulings.jsonl (what the unpatched prototype does where the port differs).
+poll.log) points at a system tempdir before the import. It builds the corpus
+and writes corpus_9801.json, one golden per surface, and rulings.jsonl (what
+the prototype does where the port differs). No patch is applied: the one
+burn_rate patch of slice 1 is the prototype's own behaviour since 21ff48cf5b.
 subprocess.run is replaced while notify_macos runs, so no notification is
 sent and no osascript is started. The probe launcher is always a fake: no
 usage-probe.sh runs and no pane is touched.
@@ -19,7 +20,9 @@ Regenerate (from the repository root):
     python3 -B -I crates/trusty-architect/tests/fixtures/9801/regen_9801.py <prototype-dir>
 where <prototype-dir> is the Architect prototype's scripts/ directory.
 """
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -54,31 +57,6 @@ fc.LOG = os.path.join(SCRATCH, "poll.log")
 UTC = timezone.utc
 T = lambda s: datetime.fromisoformat(s.replace("Z", "+00:00"))
 
-# --- RULED: the one patch (Architect ruling pending, #9801 slice 1) -----------
-# The prototype's burn_rate indexes pts[-1] after filtering by window and span;
-# when the account's newest sample is older than BURN_SPAN the list is empty and
-# it raises IndexError, so usage_alerts raises (no alerts) whenever ANY
-# account's newest reading is over 48 h old (runway) or the current account's
-# is over 3 h old. Its docstring says "None when under two samples"; the port
-# returns None. rulings.jsonl records the unpatched result for each case.
-_orig_burn = u.burn_rate
-
-
-def _ruled_burn(rows, account, now, kind):
-    try:
-        return _orig_burn(rows, account, now, kind)
-    except IndexError:
-        return None
-
-
-def ruled(fn, *args):
-    u.burn_rate = _ruled_burn
-    try:
-        return fn(*args)
-    finally:
-        u.burn_rate = _orig_burn
-
-
 def outcome(fn, *args):
     try:
         return {"ok": fn(*args)}
@@ -94,7 +72,7 @@ def row(ts, acct, p5, r5, pw, rw, src="manual", models=None):
 
 
 def fleet(extra=()):
-    """test_usage.py's fleet(): the 16:1xZ readings of 2026-10-07 plus masa's 13:09Z."""
+    """test_usage.py's fleet(): the 16:1xZ readings of 2026-10-07 plus a3's 13:09Z."""
     return [
         row("2026-10-07T13:09:00Z", "a3@example.com", 3, "2026-10-07T17:59:00Z", 1, "2026-10-13T10:59:00Z"),
         row("2026-10-07T16:15:00Z", "a3@example.com", 100, "2026-10-07T18:00:00Z", 27, "2026-10-13T11:00:00Z", models={"fable": 0}),
@@ -191,6 +169,69 @@ PROJECT = [
                                  row("2026-10-07T16:00:00Z", "a", 30, "2026-10-07T19:04:59Z", 10, None)], "a", "2026-10-07T16:10:00Z", "5h"],
     ["newest_older_than_span", [row("2026-10-07T10:00:00Z", "a", 10, None, 10, None),
                                 row("2026-10-07T11:00:00Z", "a", 20, None, 10, None)], "a", "2026-10-07T16:10:00Z", "5h"],
+    # #12030 P3c0 (653462c481): a short or shallow run widens to every same-window sample in the span.
+    ["short_run_widens", [row("2026-10-07T00:00:00Z", "a", 0, None, 60, "2026-10-09T07:00:00Z"),
+                          row("2026-10-07T16:00:00Z", "a", 0, None, 72, "2026-10-09T07:00:00Z"),
+                          row("2026-10-07T16:13:00Z", "a", 0, None, 73, "2026-10-09T07:00:00Z")], "a", "2026-10-07T16:20:00Z", "wk"],
+    ["short_run_nothing_wider", [row("2026-10-07T16:00:00Z", "a", 0, None, 72, "2026-10-09T07:00:00Z"),
+                                 row("2026-10-07T16:13:00Z", "a", 0, None, 73, "2026-10-09T07:00:00Z")], "a", "2026-10-07T16:20:00Z", "wk"],
+    ["short_run_rise_of_three_kept", [row("2026-10-07T00:00:00Z", "a", 0, None, 60, "2026-10-09T07:00:00Z"),
+                                      row("2026-10-07T16:00:00Z", "a", 0, None, 70, "2026-10-09T07:00:00Z"),
+                                      row("2026-10-07T16:13:00Z", "a", 0, None, 73, "2026-10-09T07:00:00Z")], "a", "2026-10-07T16:20:00Z", "wk"],
+    ["short_run_widen_skips_other_window", [row("2026-10-07T00:00:00Z", "a", 0, None, 60, "2026-10-16T07:00:00Z"),
+                                            row("2026-10-07T16:00:00Z", "a", 0, None, 72, "2026-10-09T07:00:00Z"),
+                                            row("2026-10-07T16:13:00Z", "a", 0, None, 73, "2026-10-09T07:00:00Z")], "a", "2026-10-07T16:20:00Z", "wk"],
+]
+
+# #12030 P3c0: the relative display helpers (653462c481, 1da5afcd92), as [function, args].
+DISPLAY_NOW = "2026-10-07T16:20:00Z"
+DISPLAY = [
+    *[["_dur", [s]] for s in (0, 29, 30, 31, 90, 150, 3599, 3600, 5399, 5400, 9000, 259200, 261000, 261001, 262800, 345600, -5, 0.5)],
+    ["_in", [None, False]], ["_in", [DISPLAY_NOW, False]], ["_in", ["2026-10-07T16:19:00Z", False]],
+    ["_in", ["2026-10-07T16:21:00Z", False]], ["_in", ["2026-10-07T17:20:00Z", True]],
+    ["_in", ["2026-10-09T07:00:00Z", False]], ["_in", ["2026-10-14T07:00:00Z", True]],
+    ["_reset_text", [None]], ["_reset_text", ["2026-10-07T16:19:59Z"]], ["_reset_text", [DISPLAY_NOW]],
+    ["_reset_text", ["2026-10-07T16:20:01Z"]], ["_reset_text", ["2026-10-09T15:20:00Z"]],
+]
+
+# #12030 P3c0 (45a62e8470): record_reading's carry-over refusal and write rule.
+A3, RW = "a3@example.com", "2026-10-13T11:00:00Z"
+A3_ROW = row("2026-10-07T16:00:00Z", A3, 5, "2026-10-07T18:00:00Z", 27, RW, src="usage-cmd")
+
+
+def rec_data(pw, rw, p5=1, r5="2026-10-07T20:50:00Z"):
+    return {"pct5h": p5, "reset5h": r5, "pctwk": pw, "resetwk": rw, "weekly_models": {}}
+
+
+def jl(*rows):
+    return "".join(json.dumps(r) + "\n" for r in rows)
+
+
+RECORD = [
+    {"name": "refused_same_meter", "ledger": jl(A3_ROW), "when": "2026-10-07T16:10:00Z", "data": rec_data(27, RW)},
+    {"name": "refused_at_pct_and_reset_bounds", "ledger": jl(A3_ROW), "when": "2026-10-07T16:10:00Z",
+     "data": rec_data(28, "2026-10-13T11:10:00Z")},
+    {"name": "refused_float_percent", "ledger": jl(A3_ROW), "when": "2026-10-07T16:10:00Z", "data": rec_data(26.5, RW)},
+    {"name": "refused_just_inside_window", "ledger": jl(A3_ROW), "when": "2026-10-07T16:29:59Z", "data": rec_data(27, RW)},
+    {"name": "refused_reading_older_than_previous", "ledger": jl(A3_ROW), "when": "2026-10-07T15:00:00Z", "data": rec_data(27, RW)},
+    {"name": "refused_even_with_force", "ledger": jl(A3_ROW), "when": "2026-10-07T16:10:00Z", "data": rec_data(27, RW), "force": True},
+    {"name": "kept_at_window_edge", "ledger": jl(A3_ROW), "when": "2026-10-07T16:30:00Z", "data": rec_data(27, RW)},
+    {"name": "kept_pct_two_apart", "ledger": jl(A3_ROW), "when": "2026-10-07T16:10:00Z", "data": rec_data(29, RW)},
+    {"name": "kept_reset_601s_apart", "ledger": jl(A3_ROW), "when": "2026-10-07T16:10:00Z",
+     "data": rec_data(27, "2026-10-13T11:10:01Z")},
+    {"name": "kept_previous_week_null", "ledger": jl(row("2026-10-07T16:00:00Z", A3, 5, None, None, None)),
+     "when": "2026-10-07T16:10:00Z", "data": rec_data(27, RW)},
+    {"name": "kept_reading_reset_null", "ledger": jl(A3_ROW), "when": "2026-10-07T16:10:00Z", "data": rec_data(27, None)},
+    {"name": "kept_same_account_newest", "ledger": jl(A3_ROW, row("2026-10-07T16:05:00Z", GM, 1, None, 50, RW)),
+     "when": "2026-10-07T16:10:00Z", "data": rec_data(27, RW)},
+    {"name": "kept_empty_ledger", "ledger": None, "when": "2026-10-07T16:10:00Z", "data": rec_data(27, RW)},
+    {"name": "unchanged_within_write_every", "ledger": jl(row("2026-10-07T16:00:00Z", GM, 1, "2026-10-07T20:50:00Z", 27, RW)),
+     "when": "2026-10-07T16:10:00Z", "data": rec_data(27, RW)},
+    {"name": "force_rewrites_unchanged", "ledger": jl(row("2026-10-07T16:00:00Z", GM, 1, "2026-10-07T20:50:00Z", 27, RW)),
+     "when": "2026-10-07T16:10:00Z", "data": rec_data(27, RW), "force": True},
+    {"name": "invalid_row_is_not_the_previous", "when": "2026-10-07T16:10:00Z", "data": rec_data(27, RW),
+     "ledger": jl(row("2026-10-07T15:00:00Z", GM, 1, None, 20, RW),
+                  dict(A3_ROW, invalid=True, invalid_reason="synthetic old meter"))},
 ]
 
 def cache_payload(account, five=12.5, week=84, r5=1791400000, rw=1791500000):
@@ -253,6 +294,16 @@ POLL = [
      "ledger": json.dumps(row("2026-10-07T16:12:00Z", GM, 9, "2026-10-07T20:50:00Z", 84, "2026-10-09T07:00:00Z", src="usage-cmd"))
      + "\r\n" + json.dumps(row("2026-10-07T16:13:00Z", GM, 9, "2026-10-07T20:50:00Z", 85, "2026-10-09T07:00:00Z", src="usage-cmd")) + "\r",
      "cache": None, "steps": [{"now": T("2026-10-07T16:20:00Z").timestamp(), "idle": IDLE}]},
+    # #12030 P3c0 (45a62e8470): other 5h reset, same weekly meter 10 min after a3's row: refused, no write.
+    {"name": "carry_over_pct_and_reset", "state": {}, "claude": CLAUDE_GM,
+     "ledger": json.dumps(row("2026-10-07T13:23:20Z", "a3@example.com", 5, "2026-10-07T20:00:00Z", 84, "2026-10-08T22:53:20Z")) + "\n",
+     "cache": {"text": cache_payload(GM), "age": 60}, "steps": [{"dt": 0, "idle": IDLE}]},
+    # #12030 P3c0: an `invalid` row is skipped by read_ledger.
+    {"name": "invalid_rows_skipped", "state": {}, "claude": CLAUDE_GM, "cache": None,
+     "ledger": jl(*fleet([GM_6030]), dict(row("2026-10-07T16:19:00Z", GM, 1, "2026-10-07T20:50:00Z", 99, "2026-10-09T07:00:00Z"),
+                                          invalid=True, invalid_reason="synthetic"),
+                  dict(row("2026-10-07T16:19:30Z", "a5@example.com", 0, None, 51, "2026-10-12T11:00:00Z"), invalid=False)),
+     "steps": [{"now": T("2026-10-07T16:20:00Z").timestamp(), "idle": []}]},
 ]
 
 NOTIFY = [
@@ -302,7 +353,7 @@ def sorted_rows(rows):
 def wrapper_rows(case):
     now = T(case["now"])
     rows = sorted_rows(case["rows"])
-    step = lambda st, now_ts, idle, dry: ruled(u.usage_alerts, rows, now, case["current"])
+    step = lambda st, now_ts, idle, dry: u.usage_alerts(rows, now, case["current"])
     open(fc.LOG, "w").close()
     got = fc.usage_alerts({}, now.timestamp(), [], step=step)
     logged = [line.split(" ", 1)[1].rstrip("\n") for line in open(fc.LOG)]
@@ -332,7 +383,7 @@ def run_poll(sc):
     for i, st in enumerate(sc["steps"]):
         launched = []
         now_ts = st["now"] if "now" in st else NOW0 + st["dt"]
-        got = outcome(ruled, u.poll_step, state, now_ts, [tuple(p) for p in st["idle"]], st.get("dry_run", False),
+        got = outcome(u.poll_step, state, now_ts, [tuple(p) for p in st["idle"]], st.get("dry_run", False),
                       lambda *a: launched.append(list(a)))
         ledger = open(u.LEDGER, newline="").read() if os.path.exists(u.LEDGER) else None  # the bytes, untranslated
         res = {"step": i, "now": now_ts, "state": json.loads(json.dumps(state.get("usage"))),
@@ -356,6 +407,30 @@ def run_cache(case):
         acct, mtime, data = got["ok"]
         got = {"ok": [acct, mtime.timestamp(), data]}
     return [case["name"], got]
+
+
+def run_display(fn, args):
+    now = T(DISPLAY_NOW)
+    if fn == "_dur":
+        return [fn, args, u._dur(args[0])]
+    dt = T(args[0]) if args[0] else None
+    got = u._in(dt, now, args[1]) if fn == "_in" else u._reset_text(dt, now)
+    return [fn, args, got]
+
+
+def run_record(case):
+    if os.path.exists(u.LEDGER):
+        os.remove(u.LEDGER)
+    if case["ledger"] is not None:
+        with open(u.LEDGER, "w", newline="") as f:
+            f.write(case["ledger"])
+    rows = u.read_ledger()
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        got = outcome(u.record_reading, case.get("account", GM), case.get("source", "usage-cmd"), T(case["when"]),
+                      case["data"], rows, None, case.get("force", False))
+    ledger = open(u.LEDGER, newline="").read() if os.path.exists(u.LEDGER) else None
+    return [case["name"], dict(got, ledger=ledger, stderr=err.getvalue())]
 
 
 def run_notify(title, message):
@@ -393,19 +468,6 @@ def notify_failure(exc):
 
 def rulings():
     out = []
-    for case in ALERTS:
-        rows, now = sorted_rows(case["rows"]), T(case["now"])
-        proto = outcome(u.usage_alerts, rows, now, case["current"])
-        port = outcome(ruled, u.usage_alerts, rows, now, case["current"])
-        if proto != port:
-            out.append({"case": "usage_alerts:" + case["name"], "ruling": "burn_rate_empty_run_is_no_rate",
-                        "prototype": proto, "port": port})
-    for name, rows, acct, now, kind in PROJECT:
-        args = (sorted_rows(rows), acct, T(now), kind)
-        proto, port = outcome(u.project, *args), outcome(ruled, u.project, *args)
-        if proto != port:
-            out.append({"case": "project:" + name, "ruling": "burn_rate_empty_run_is_no_rate",
-                        "prototype": proto, "port": {"ok": project_summary(port["ok"])}})
     # A failed probe launch: the prototype advances last_probe and tries first,
     # then the launcher raises out of poll_step and the cycle gets no usage alerts.
     sc = {"claude": CLAUDE_GM, "ledger": "".join(json.dumps(r) + "\n" for r in fleet([GM_6030])), "cache": None}
@@ -435,7 +497,8 @@ def write(name, rows, **kw):
 
 
 def main():
-    corpus = {"alerts": ALERTS, "effective": EFFECTIVE, "project": PROJECT, "cache": CACHE,
+    corpus = {"alerts": ALERTS, "effective": EFFECTIVE, "project": PROJECT, "cache": CACHE, "display": DISPLAY,
+              "display_now": DISPLAY_NOW, "record": RECORD,
               "cache_now": CACHE_NOW, "poll": POLL, "poll_now": NOW0, "notify": NOTIFY}
     with open(os.path.join(HERE, "corpus_9801.json"), "w", encoding="ascii", newline="\n") as f:
         json.dump(corpus, f, indent=1)
@@ -443,9 +506,9 @@ def main():
     alerts, plans, wrapped = [], [], []
     for case in ALERTS:
         rows, now = sorted_rows(case["rows"]), T(case["now"])
-        got = outcome(ruled, u.usage_alerts, rows, now, case["current"])
+        got = outcome(u.usage_alerts, rows, now, case["current"])
         alerts.append([case["name"], {"ok": [list(a) for a in got["ok"]]} if "ok" in got else got])
-        p = outcome(ruled, u.plan, rows, now, case["current"])
+        p = outcome(u.plan, rows, now, case["current"])
         plans.append([case["name"], {"ok": plan_summary(p["ok"])} if "ok" in p else p])
         wrapped.append([case["name"], wrapper_rows(case)])
     write("usage_alerts.jsonl", alerts, ensure_ascii=False)
@@ -457,7 +520,7 @@ def main():
     write("effective.jsonl", eff)
     proj = []
     for name, rows, acct, now, kind in PROJECT:
-        got = outcome(ruled, u.project, sorted_rows(rows), acct, T(now), kind)
+        got = outcome(u.project, sorted_rows(rows), acct, T(now), kind)
         proj.append([name, {"ok": project_summary(got["ok"])} if "ok" in got else got])
     write("project.jsonl", proj)
     write("cache.jsonl", [run_cache(c) for c in CACHE], ensure_ascii=False)
@@ -465,6 +528,8 @@ def main():
     for sc in POLL:
         poll += run_poll(sc)
     write("poll_step.jsonl", poll, ensure_ascii=False, sort_keys=True)
+    write("display.jsonl", [run_display(fn, args) for fn, args in DISPLAY], ensure_ascii=False)
+    write("record.jsonl", [run_record(c) for c in RECORD], ensure_ascii=False)
     write("notify.jsonl", [run_notify(t, m) for t, m in NOTIFY], ensure_ascii=False)
     write("rulings.jsonl", rulings(), ensure_ascii=False, sort_keys=True)
     shutil.rmtree(SCRATCH)

@@ -1,7 +1,10 @@
 # #9801 slice 1: every prototype test this slice ports, by Python name.
 # tests/ported_names.rs fails when one has no Rust test of the same name
 # preceded by a `// Python: <name>` line. Source: the Architect prototype's
-# scripts/test_usage.py at 0d1ef3b (usage.py unchanged since 76a5a12).
+# scripts/test_usage.py at 0d1ef3b; #12030 P3c0 moves the usage tests to the
+# P3 freeze 2088d57a4b (renames: _masa_pair -> _carol_pair,
+# _skips_exhausted_5h -> _ignores_5h, _and_5h_exhaustion_name_next_account ->
+# _name_next_account_and_never_alert_on_5h).
 #
 # Not ported, and why:
 # - test_parse_usage_capture_sample, test_parse_usage_capture_model_block_and_garbage,
@@ -10,19 +13,32 @@
 # - test_usage_probe_types_reads_escapes_and_ingests,
 #   test_usage_probe_never_types_over_a_draft_or_a_running_turn: usage-probe.sh,
 #   which the port launches unchanged.
-# - The format_plan assertion inside test_plan_names_best_next_account_and_skips_exhausted_5h:
-#   format_plan is the `usage.py plan` CLI text, not poller output.
-test_projection_math_masa_pair
+# - The format_plan assertion inside test_plan_names_best_next_account_and_ignores_5h:
+#   format_plan is the `usage.py plan` CLI text, not poller output (P3c1).
+# - The parse_usage_capture and format_summary assertions inside
+#   test_missing_5h_value_is_normal_everywhere (P3c2, P3c1).
+# - test_summary_says_reset_passed_for_a_past_reset: format_summary (P3c1);
+#   reset_text itself is covered by display.jsonl.
+# - test_ingest_refuses_non_email_account_label, test_invalidate_row_hides_it_and_keeps_the_reason:
+#   the ingest and invalidate CLI verbs (P3c3). read_ledger's invalid skip is
+#   covered by read_ledger_skips_invalid_rows and the invalid_rows_skipped golden.
+test_projection_math_carol_pair
 test_no_rate_from_one_sample_or_falling_or_gap
 test_reset_passed_counts_as_zero_and_is_flagged_inferred
-test_plan_names_best_next_account_and_skips_exhausted_5h
+test_plan_names_best_next_account_and_ignores_5h
 test_plan_no_cutover_when_healthy_and_limit_reached_means_now
 test_runway_capacity_hours_and_gap
-test_alerts_week_thresholds_and_5h_exhaustion_name_next_account
+test_alerts_week_thresholds_name_next_account_and_never_alert_on_5h
+test_missing_5h_value_is_normal_everywhere
 test_alert_detail_fits_poller_cap
 test_sample_cache_records_matching_account_only
 test_cache_rejected_when_windows_equal_previous_accounts
 test_poll_step_probes_on_account_change_and_failure_cannot_break_cycle
 test_poll_step_probes_hourly_not_more
+test_burn_rate_empty_window_returns_none
+test_burn_rate_short_pair_widens_to_long_window
+test_relative_hours_boundaries_and_stable_fingerprint
+test_misattributed_reading_after_account_change_is_refused
+test_genuine_new_account_reading_is_accepted
 # #12030 P3a: statusline-tee.sh is ported (tests/statusline_tee_smoke.rs).
 test_statusline_tee_caches_and_passes_through

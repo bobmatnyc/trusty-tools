@@ -11,16 +11,17 @@ use std::path::Path;
 use serde_json::{Map, Value, json};
 use trusty_architect::classify::{DETAIL_MAX, alert};
 use trusty_architect::poller::steps::usage::{
-    Pct, ProbeLauncher, Reading, RecordingProbe, UsageError, UsagePaths, UtcTime, Window,
-    append_ledger, burn_rate, effective, plan, poll_step, project, rows_from_values, runway,
-    sample_cache, usage_alerts, usage_step,
+    CacheData, Outcome, Pct, ProbeLauncher, Reading, RecordingProbe, UsageError, UsagePaths,
+    UtcTime, Window, append_ledger, burn_rate, effective, in_text, plan, poll_step, project,
+    read_ledger, record_outcome, refusal_text, rows_from_values, runway, sample_cache,
+    usage_alerts, usage_step,
 };
 use trusty_architect::{Clock, SystemClock};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 const GM: &str = "a2@example.com";
-const MASA: &str = "a3@example.com";
+const A3: &str = "a3@example.com";
 const ACME: &str = "a5@example.com";
 
 fn t(s: &str) -> TestResult<UtcTime> {
@@ -32,12 +33,12 @@ fn row(ts: &str, acct: &str, p5: Value, r5: Value, pw: Value, rw: Value) -> Valu
            "weekly_models": {}, "source": "manual"})
 }
 
-/// test_usage.py's `fleet()`: the 16:1xZ readings of 2026-10-07 plus masa's 13:09Z.
+/// test_usage.py's `fleet()`: the 16:1xZ readings of 2026-10-07 plus a3's 13:09Z.
 fn fleet(extra: Vec<Value>) -> Vec<Value> {
     let mut rows = vec![
         row(
             "2026-10-07T13:09:00Z",
-            MASA,
+            A3,
             json!(3),
             json!("2026-10-07T17:59:00Z"),
             json!(1),
@@ -45,7 +46,7 @@ fn fleet(extra: Vec<Value>) -> Vec<Value> {
         ),
         row(
             "2026-10-07T16:15:00Z",
-            MASA,
+            A3,
             json!(100),
             json!("2026-10-07T18:00:00Z"),
             json!(27),
@@ -111,14 +112,14 @@ fn gm_6030() -> Value {
     )
 }
 
-// Python: test_projection_math_masa_pair
+// Python: test_projection_math_carol_pair
 #[test]
-fn test_projection_math_masa_pair() -> TestResult {
-    let masa: Vec<Value> = fleet(vec![])
+fn test_projection_math_carol_pair() -> TestResult {
+    let pair: Vec<Value> = fleet(vec![])
         .into_iter()
-        .filter(|r| r["account"] == MASA)
+        .filter(|r| r["account"] == A3)
         .collect();
-    let p = project(&rows(masa)?, MASA, t("2026-10-07T16:20:00Z")?, Window::Week)?
+    let p = project(&rows(pair)?, A3, t("2026-10-07T16:20:00Z")?, Window::Week)?
         .ok_or("no projection")?;
     // 1% at 13:09 -> 27% at 16:15 = 26 points in 3.1 h; 73 left at that rate
     let want = 26.0 / (186.0 / 60.0);
@@ -149,8 +150,20 @@ fn test_no_rate_from_one_sample_or_falling_or_gap() -> TestResult {
         Value::Null,
         json!(90),
         json!("2026-10-09T07:00:00Z"),
-    ); // 7.6 h gap
-    assert!(burn_rate(&rows(vec![one.clone(), far])?, "a", now, Window::Week)?.is_none());
+    ); // 7.6 h gap, 6 points: a reliable span, so the gap no longer blocks the rate (653462c481)
+    let rate = burn_rate(&rows(vec![one.clone(), far])?, "a", now, Window::Week)?
+        .ok_or("no rate")?
+        .rate;
+    assert!((rate - 6.0 / (458.0 / 60.0)).abs() < 1e-9, "{rate}");
+    let short_gap = row(
+        "2026-10-07T16:40:00Z",
+        "a",
+        json!(9),
+        Value::Null,
+        json!(85),
+        json!("2026-10-09T07:00:00Z"),
+    ); // 28 min, 1 point: noise
+    assert!(burn_rate(&rows(vec![one.clone(), short_gap])?, "a", now, Window::Week)?.is_none());
     let other = row(
         "2026-10-07T16:40:00Z",
         "a",
@@ -196,20 +209,21 @@ fn test_reset_passed_counts_as_zero_and_is_flagged_inferred() -> TestResult {
     Ok(())
 }
 
-// Python: test_plan_names_best_next_account_and_skips_exhausted_5h
+// Python: test_plan_names_best_next_account_and_ignores_5h
 #[test]
-fn test_plan_names_best_next_account_and_skips_exhausted_5h() -> TestResult {
+fn test_plan_names_best_next_account_and_ignores_5h() -> TestResult {
     let now = t("2026-10-07T16:20:00Z")?;
     let p = plan(&rows(fleet(vec![gm_6030()]))?, now, Some(GM))?; // 60% -> 84% in 1.7 h
     assert!(p.need);
-    assert_eq!(p.next.as_ref().map(|(a, _)| a.as_str()), Some(ACME)); // lowest weekly (50%)
-    assert!(
-        p.skipped
-            .contains(&(MASA.to_owned(), "5h window at 100%".to_owned()))
-    );
+    // Lowest weekly (27%); its 100% 5h window no longer excludes it (fad85e6a7a).
+    assert_eq!(p.next.as_ref().map(|(a, _)| a.as_str()), Some(A3));
+    assert!(!p.skipped.iter().any(|(_, why)| why.contains("5h")));
     let alts: Vec<&str> = p.alternatives.iter().map(|(a, _)| a.as_str()).collect();
     // 93/96 tie within 5 points: later reset first
-    assert_eq!(alts, ["a4@example.com", "a6@example.com", "a1@example.com"]);
+    assert_eq!(
+        alts,
+        [ACME, "a4@example.com", "a6@example.com", "a1@example.com"]
+    );
     // #9801: format_plan (the `plan` CLI's text) is not ported; see python_tests_9801.txt.
     Ok(())
 }
@@ -223,11 +237,22 @@ fn test_plan_no_cutover_when_healthy_and_limit_reached_means_now() -> TestResult
         .filter(|r| r["account"] != GM)
         .collect();
     assert!(!plan(&rows(healthy)?, now, Some(ACME))?.need);
-    let p = plan(&rows(fleet(vec![]))?, now, Some(MASA))?;
+    // 5h at 100% is not a trigger (fad85e6a7a).
+    let p = plan(&rows(fleet(vec![]))?, now, Some(A3))?;
+    assert!(!p.triggers.iter().any(|(_, why)| why.contains("5-hour")));
+    let full = fleet(vec![row(
+        "2026-10-07T16:18:00Z",
+        GM,
+        json!(1),
+        json!("2026-10-07T20:50:00Z"),
+        json!(100),
+        json!("2026-10-09T07:00:00Z"),
+    )]);
+    let p = plan(&rows(full)?, now, Some(GM))?;
     assert!(p.need);
     assert_eq!(p.switch_at, Some(now));
     assert!(
-        p.triggers[0].1.contains("5-hour limit reached"),
+        p.triggers[0].1.contains("weekly limit reached"),
         "{:?}",
         p.triggers
     );
@@ -240,13 +265,13 @@ fn test_runway_capacity_hours_and_gap() -> TestResult {
     let now = t("2026-10-07T16:20:00Z")?;
     let rw = runway(&rows(fleet(vec![]))?, now)?;
     let close = |a: f64, b: f64| (a - b).abs() <= b.abs() * 1e-6;
-    // masa, gmail, r, support, bob, acme
+    // a3, a2, a4, a6, a1, a5
     assert!(
         close(rw.left, 73.0 + 16.0 + 11.0 + 4.0 + 7.0 + 50.0),
         "{}",
         rw.left
     );
-    assert_eq!(rw.rate_account.as_deref(), Some(MASA));
+    assert_eq!(rw.rate_account.as_deref(), Some(A3));
     let rate = rw.rate.ok_or("no rate")?;
     assert!(close(rw.runway_h.ok_or("no runway")?, rw.left / rate));
     assert_eq!(rw.first_reset.as_ref().map(|(_, a)| a.as_str()), Some(GM));
@@ -256,9 +281,9 @@ fn test_runway_capacity_hours_and_gap() -> TestResult {
     Ok(())
 }
 
-// Python: test_alerts_week_thresholds_and_5h_exhaustion_name_next_account
+// Python: test_alerts_week_thresholds_name_next_account_and_never_alert_on_5h
 #[test]
-fn test_alerts_week_thresholds_and_5h_exhaustion_name_next_account() -> TestResult {
+fn test_alerts_week_thresholds_name_next_account_and_never_alert_on_5h() -> TestResult {
     let out: Map<String, Value> = usage_alerts(
         &rows(fleet(vec![gm_6030()]))?,
         t("2026-10-07T16:20:00Z")?,
@@ -272,7 +297,7 @@ fn test_alerts_week_thresholds_and_5h_exhaustion_name_next_account() -> TestResu
         .filter(|(k, _)| k.starts_with("wk>=80"))
         .map(|(_, d)| d)
         .collect();
-    assert!(!wk.is_empty() && wk[0].as_str().unwrap_or_default().contains(ACME));
+    assert!(!wk.is_empty() && wk[0].as_str().unwrap_or_default().contains(A3));
     assert!(!out.keys().any(|k| k.starts_with("wk>=90")));
     assert!(out.keys().any(|k| k.starts_with("cutover:")));
     let exhaust = fleet(vec![
@@ -294,16 +319,9 @@ fn test_alerts_week_thresholds_and_5h_exhaustion_name_next_account() -> TestResu
         ),
     ]);
     let out = usage_alerts(&rows(exhaust)?, t("2026-10-07T16:21:00Z")?, GM)?;
-    let exh: Vec<&String> = out
-        .iter()
-        .filter(|(k, _)| k.starts_with("5h-exhaust"))
-        .map(|(_, d)| d)
-        .collect();
-    // 60 %/h from 70%: 30 min
-    assert!(
-        !exh.is_empty() && exh[0].contains("projected to hit 100% at 2026-10-07T16:"),
-        "{exh:?}"
-    );
+    // 70% and rising at 60 %/h: no 5-hour alert (fad85e6a7a; it raised
+    // `5h-exhaust:` before).
+    assert!(!out.iter().any(|(k, _)| k.starts_with("5h-")), "{out:?}");
     let far = fleet(vec![
         row(
             "2026-10-07T14:00:00Z",
@@ -336,10 +354,10 @@ fn test_alert_detail_fits_poller_cap() -> TestResult {
         GM,
     )? {
         let head: String = d.chars().take(DETAIL_MAX).collect();
-        assert!(head.contains(ACME), "{k}");
+        assert!(head.contains(A3), "{k}");
         // The poller's own alert() keeps the same head.
         assert!(
-            alert("usage", &k, &d, "", "", 0.0).detail.contains(ACME),
+            alert("usage", &k, &d, "", "", 0.0).detail.contains(A3),
             "{k}"
         );
     }
@@ -406,14 +424,7 @@ fn test_cache_rejected_when_windows_equal_previous_accounts() -> TestResult {
     let hour_ago = UtcTime::from_unix(now.timestamp() - 3600.0)?.iso();
     append_ledger(
         &paths.ledger,
-        &row(
-            &hour_ago,
-            MASA,
-            json!(5),
-            json!(five),
-            json!(27),
-            json!(old),
-        ),
+        &row(&hour_ago, A3, json!(5), json!(five), json!(27), json!(old)),
     )?;
     cache(&paths, GM)?; // stale carry-over right after /login
     assert!(sample_cache(&paths, now, None)?.is_none());
@@ -426,7 +437,7 @@ fn test_poll_step_probes_on_account_change_and_failure_cannot_break_cycle() -> T
     let dir = tempfile::tempdir()?;
     let paths = env(dir.path(), GM)?;
     let probe = RecordingProbe::default();
-    let mut state = json!({"usage": {"account": MASA, "since": 0}})
+    let mut state = json!({"usage": {"account": A3, "since": 0}})
         .as_object()
         .cloned()
         .unwrap_or_default();
@@ -486,4 +497,234 @@ fn from_unix_beyond_the_i64_microsecond_range_is_out_of_range_not_a_panic() {
             "{t}"
         );
     }
+}
+
+// Python: test_burn_rate_empty_window_returns_none
+#[test]
+fn test_burn_rate_empty_window_returns_none() -> TestResult {
+    // Every sample older than the burn span leaves no points (21ff48cf5b).
+    let now = t("2026-12-01T00:00:00Z")?;
+    let old = rows(vec![row(
+        "2026-10-07T13:09:00Z",
+        "a",
+        json!(3),
+        json!("2026-10-07T17:59:00Z"),
+        json!(1),
+        json!("2026-10-13T10:59:00Z"),
+    )])?;
+    assert!(burn_rate(&old, "a", now, Window::FiveHour)?.is_none());
+    assert!(burn_rate(&old, "a", now, Window::Week)?.is_none());
+    Ok(())
+}
+
+// Python: test_burn_rate_short_pair_widens_to_long_window
+#[test]
+fn test_burn_rate_short_pair_widens_to_long_window() -> TestResult {
+    // 72% then 73% 13 min apart is quantization noise; use the 15 h run (653462c481).
+    let rw = json!("2026-11-27T12:00:00Z");
+    let all = vec![
+        row(
+            "2026-11-21T00:00:00Z",
+            "a@example.com",
+            json!(0),
+            Value::Null,
+            json!(60),
+            rw.clone(),
+        ),
+        row(
+            "2026-11-21T14:47:00Z",
+            "a@example.com",
+            json!(0),
+            Value::Null,
+            json!(72),
+            rw.clone(),
+        ),
+        row(
+            "2026-11-21T15:00:00Z",
+            "a@example.com",
+            json!(0),
+            Value::Null,
+            json!(73),
+            rw,
+        ),
+    ];
+    let now = t("2026-11-21T15:00:00Z")?;
+    let b = burn_rate(&rows(all.clone())?, "a@example.com", now, Window::Week)?.ok_or("no rate")?;
+    assert!(
+        (b.rate - 13.0 / 15.0).abs() <= 13.0 / 15.0 * 0.01,
+        "{}",
+        b.rate
+    );
+    assert_eq!(b.first.0, t("2026-11-21T00:00:00Z")?);
+    // A gap past the run's maximum is ignored when widening; no older sample: none.
+    let short = rows(all[1..].to_vec())?;
+    assert!(burn_rate(&short, "a@example.com", now, Window::Week)?.is_none());
+    Ok(())
+}
+
+// Python: test_relative_hours_boundaries_and_stable_fingerprint
+#[test]
+fn test_relative_hours_boundaries_and_stable_fingerprint() -> TestResult {
+    let now = t("2026-11-21T15:00:00Z")?;
+    let h = |x: f64| now.plus_hours(x);
+    assert_eq!(in_text(Some(h(25.0 / 60.0)?), now, false), "in 25 min");
+    assert_eq!(in_text(Some(h(47.0)?), now, false), "in 47 h");
+    assert_eq!(in_text(Some(h(29.0)?), now, true), "in ~29 h");
+    assert_eq!(in_text(Some(h(72.0)?), now, false), "in 72 h");
+    assert_eq!(in_text(Some(h(76.0)?), now, false), "in 3 d 4 h");
+    assert_eq!(in_text(Some(h(-1.0)?), now, false), "now");
+    let rw = json!("2026-11-24T15:00:00Z");
+    let mk = |ts: &str| {
+        rows(vec![row(
+            ts,
+            "a@example.com",
+            json!(0),
+            Value::Null,
+            json!(95),
+            rw.clone(),
+        )])
+    };
+    let a1 = usage_alerts(&mk("2026-11-21T15:00:00Z")?, now, "a@example.com")?;
+    let now2 = h(1.0)?;
+    let a2 = usage_alerts(&mk("2026-11-21T16:00:00Z")?, now2, "a@example.com")?;
+    let keys = |a: &[(String, String)]| a.iter().map(|(k, _)| k.clone()).collect::<Vec<_>>();
+    assert!(!a1.is_empty() && keys(&a1) == keys(&a2));
+    assert!(a1[0].1.contains("resets in 72 h"), "{a1:?}");
+    assert!(a2[0].1.contains("resets in 71 h"), "{a2:?}");
+    Ok(())
+}
+
+// Python: test_missing_5h_value_is_normal_everywhere
+#[test]
+fn test_missing_5h_value_is_normal_everywhere() -> TestResult {
+    // A weekly-only reading plans and alerts (fad85e6a7a). The capture-parse
+    // and format_summary assertions are not ported (python_tests_9801.txt).
+    let now = t("2026-10-07T16:20:00Z")?;
+    let weekly_only = rows(vec![
+        json!({"ts": "2026-10-07T16:00:00Z", "account": "w@example.com",
+        "pctwk": 40, "resetwk": "2026-10-13T10:00:00Z", "source": "usage-cmd"}),
+    ])?;
+    assert!(!plan(&weekly_only, now, Some("w@example.com"))?.need);
+    assert!(usage_alerts(&weekly_only, now, "w@example.com")?.is_empty());
+    Ok(())
+}
+
+fn weekly(pctwk: i64, resetwk: &str) -> CacheData {
+    CacheData {
+        pct5h: Value::Null,
+        reset5h: None,
+        pctwk: json!(pctwk),
+        resetwk: Some(resetwk.to_owned()),
+        weekly_models: Map::new(),
+    }
+}
+
+const OLD: &str = "old@example.com";
+
+/// A ledger holding `OLD`'s reading of 84% resetting 2026-11-30T15:00:00Z.
+fn old_meter(dir: &Path) -> TestResult<UsagePaths> {
+    let paths = env(dir, GM)?;
+    let old = row(
+        "2026-11-25T23:48:22Z",
+        OLD,
+        Value::Null,
+        Value::Null,
+        json!(84),
+        json!("2026-11-30T15:00:00Z"),
+    );
+    append_ledger(&paths.ledger, &old)?;
+    Ok(paths)
+}
+
+// Python: test_misattributed_reading_after_account_change_is_refused
+#[test]
+fn test_misattributed_reading_after_account_change_is_refused() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let paths = old_meter(dir.path())?;
+    let data = weekly(84, "2026-11-30T14:59:00Z");
+    let when = t("2026-11-25T23:54:29Z")?;
+    let ledger = read_ledger(&paths.ledger)?;
+    let got = record_outcome(
+        &paths.ledger,
+        "b@example.com",
+        "usage-cmd",
+        when,
+        &data,
+        &ledger,
+        true,
+    )?;
+    let Outcome::Refused(prev) = got else {
+        return Err(format!("not refused: {got:?}").into());
+    };
+    let text = refusal_text("usage-cmd", "b@example.com", &data, &prev);
+    assert!(text.contains(&format!("matches {OLD}")), "{text}");
+    assert_eq!(read_ledger(&paths.ledger)?.len(), 1);
+    Ok(())
+}
+
+// Python: test_genuine_new_account_reading_is_accepted
+#[test]
+fn test_genuine_new_account_reading_is_accepted() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let paths = old_meter(dir.path())?;
+    let fresh = weekly(0, "2026-11-27T07:00:00Z");
+    let ledger = read_ledger(&paths.ledger)?;
+    let when = t("2026-11-25T23:55:57Z")?;
+    let got = record_outcome(
+        &paths.ledger,
+        "b@example.com",
+        "usage-cmd",
+        when,
+        &fresh,
+        &ledger,
+        true,
+    )?;
+    let Outcome::Written(rec) = got else {
+        return Err(format!("not written: {got:?}").into());
+    };
+    assert_eq!(rec.pctwk, json!(0));
+    // Same figures as the old account but outside the window: accepted.
+    let same = weekly(84, "2026-11-30T15:00:00Z");
+    let ledger = read_ledger(&paths.ledger)?;
+    let when = t("2026-11-26T01:00:00Z")?;
+    let got = record_outcome(
+        &paths.ledger,
+        "c@example.com",
+        "usage-cmd",
+        when,
+        &same,
+        &ledger,
+        true,
+    )?;
+    assert!(matches!(got, Outcome::Written(_)), "{got:?}");
+    Ok(())
+}
+
+/// #12030 (45a62e8470): a row carrying a truthy `invalid` stays in the file
+/// but `read_ledger` skips it; a falsy `invalid` is kept.
+#[test]
+fn read_ledger_skips_invalid_rows() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let paths = old_meter(dir.path())?;
+    let mut bad = row(
+        "2026-11-25T23:54:29Z",
+        "b@example.com",
+        Value::Null,
+        Value::Null,
+        json!(84),
+        json!("2026-11-30T14:59:00Z"),
+    );
+    bad["invalid"] = json!(true);
+    bad["invalid_reason"] = json!("old meter");
+    append_ledger(&paths.ledger, &bad)?;
+    let mut kept = bad.clone();
+    kept["account"] = json!("c@example.com");
+    kept["invalid"] = json!(false);
+    append_ledger(&paths.ledger, &kept)?;
+    let accounts: Vec<String> = read_ledger(&paths.ledger)?
+        .into_iter()
+        .map(|r| r.account)
+        .collect();
+    assert_eq!(accounts, [OLD, "c@example.com"]);
+    Ok(())
 }

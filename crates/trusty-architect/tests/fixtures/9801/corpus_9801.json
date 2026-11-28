@@ -1521,6 +1521,148 @@
    "a",
    "2026-10-07T16:10:00Z",
    "5h"
+  ],
+  [
+   "short_run_widens",
+   [
+    {
+     "ts": "2026-10-07T00:00:00Z",
+     "account": "a",
+     "pct5h": 0,
+     "reset5h": null,
+     "pctwk": 60,
+     "resetwk": "2026-10-09T07:00:00Z",
+     "weekly_models": {},
+     "source": "manual"
+    },
+    {
+     "ts": "2026-10-07T16:00:00Z",
+     "account": "a",
+     "pct5h": 0,
+     "reset5h": null,
+     "pctwk": 72,
+     "resetwk": "2026-10-09T07:00:00Z",
+     "weekly_models": {},
+     "source": "manual"
+    },
+    {
+     "ts": "2026-10-07T16:13:00Z",
+     "account": "a",
+     "pct5h": 0,
+     "reset5h": null,
+     "pctwk": 73,
+     "resetwk": "2026-10-09T07:00:00Z",
+     "weekly_models": {},
+     "source": "manual"
+    }
+   ],
+   "a",
+   "2026-10-07T16:20:00Z",
+   "wk"
+  ],
+  [
+   "short_run_nothing_wider",
+   [
+    {
+     "ts": "2026-10-07T16:00:00Z",
+     "account": "a",
+     "pct5h": 0,
+     "reset5h": null,
+     "pctwk": 72,
+     "resetwk": "2026-10-09T07:00:00Z",
+     "weekly_models": {},
+     "source": "manual"
+    },
+    {
+     "ts": "2026-10-07T16:13:00Z",
+     "account": "a",
+     "pct5h": 0,
+     "reset5h": null,
+     "pctwk": 73,
+     "resetwk": "2026-10-09T07:00:00Z",
+     "weekly_models": {},
+     "source": "manual"
+    }
+   ],
+   "a",
+   "2026-10-07T16:20:00Z",
+   "wk"
+  ],
+  [
+   "short_run_rise_of_three_kept",
+   [
+    {
+     "ts": "2026-10-07T00:00:00Z",
+     "account": "a",
+     "pct5h": 0,
+     "reset5h": null,
+     "pctwk": 60,
+     "resetwk": "2026-10-09T07:00:00Z",
+     "weekly_models": {},
+     "source": "manual"
+    },
+    {
+     "ts": "2026-10-07T16:00:00Z",
+     "account": "a",
+     "pct5h": 0,
+     "reset5h": null,
+     "pctwk": 70,
+     "resetwk": "2026-10-09T07:00:00Z",
+     "weekly_models": {},
+     "source": "manual"
+    },
+    {
+     "ts": "2026-10-07T16:13:00Z",
+     "account": "a",
+     "pct5h": 0,
+     "reset5h": null,
+     "pctwk": 73,
+     "resetwk": "2026-10-09T07:00:00Z",
+     "weekly_models": {},
+     "source": "manual"
+    }
+   ],
+   "a",
+   "2026-10-07T16:20:00Z",
+   "wk"
+  ],
+  [
+   "short_run_widen_skips_other_window",
+   [
+    {
+     "ts": "2026-10-07T00:00:00Z",
+     "account": "a",
+     "pct5h": 0,
+     "reset5h": null,
+     "pctwk": 60,
+     "resetwk": "2026-10-16T07:00:00Z",
+     "weekly_models": {},
+     "source": "manual"
+    },
+    {
+     "ts": "2026-10-07T16:00:00Z",
+     "account": "a",
+     "pct5h": 0,
+     "reset5h": null,
+     "pctwk": 72,
+     "resetwk": "2026-10-09T07:00:00Z",
+     "weekly_models": {},
+     "source": "manual"
+    },
+    {
+     "ts": "2026-10-07T16:13:00Z",
+     "account": "a",
+     "pct5h": 0,
+     "reset5h": null,
+     "pctwk": 73,
+     "resetwk": "2026-10-09T07:00:00Z",
+     "weekly_models": {},
+     "source": "manual"
+    }
+   ],
+   "a",
+   "2026-10-07T16:20:00Z",
+   "wk"
   ]
  ],
  "cache": [
@@ -1603,6 +1745,392 @@
    "name": "missing_file",
    "text": null,
    "age": 0
+  }
+ ],
+ "display": [
+  [
+   "_dur",
+   [
+    0
+   ]
+  ],
+  [
+   "_dur",
+   [
+    29
+   ]
+  ],
+  [
+   "_dur",
+   [
+    30
+   ]
+  ],
+  [
+   "_dur",
+   [
+    31
+   ]
+  ],
+  [
+   "_dur",
+   [
+    90
+   ]
+  ],
+  [
+   "_dur",
+   [
+    150
+   ]
+  ],
+  [
+   "_dur",
+   [
+    3599
+   ]
+  ],
+  [
+   "_dur",
+   [
+    3600
+   ]
+  ],
+  [
+   "_dur",
+   [
+    5399
+   ]
+  ],
+  [
+   "_dur",
+   [
+    5400
+   ]
+  ],
+  [
+   "_dur",
+   [
+    9000
+   ]
+  ],
+  [
+   "_dur",
+   [
+    259200
+   ]
+  ],
+  [
+   "_dur",
+   [
+    261000
+   ]
+  ],
+  [
+   "_dur",
+   [
+    261001
+   ]
+  ],
+  [
+   "_dur",
+   [
+    262800
+   ]
+  ],
+  [
+   "_dur",
+   [
+    345600
+   ]
+  ],
+  [
+   "_dur",
+   [
+    -5
+   ]
+  ],
+  [
+   "_dur",
+   [
+    0.5
+   ]
+  ],
+  [
+   "_in",
+   [
+    null,
+    false
+   ]
+  ],
+  [
+   "_in",
+   [
+    "2026-10-07T16:20:00Z",
+    false
+   ]
+  ],
+  [
+   "_in",
+   [
+    "2026-10-07T16:19:00Z",
+    false
+   ]
+  ],
+  [
+   "_in",
+   [
+    "2026-10-07T16:21:00Z",
+    false
+   ]
+  ],
+  [
+   "_in",
+   [
+    "2026-10-07T17:20:00Z",
+    true
+   ]
+  ],
+  [
+   "_in",
+   [
+    "2026-10-09T07:00:00Z",
+    false
+   ]
+  ],
+  [
+   "_in",
+   [
+    "2026-10-14T07:00:00Z",
+    true
+   ]
+  ],
+  [
+   "_reset_text",
+   [
+    null
+   ]
+  ],
+  [
+   "_reset_text",
+   [
+    "2026-10-07T16:19:59Z"
+   ]
+  ],
+  [
+   "_reset_text",
+   [
+    "2026-10-07T16:20:00Z"
+   ]
+  ],
+  [
+   "_reset_text",
+   [
+    "2026-10-07T16:20:01Z"
+   ]
+  ],
+  [
+   "_reset_text",
+   [
+    "2026-10-09T15:20:00Z"
+   ]
+  ]
+ ],
+ "display_now": "2026-10-07T16:20:00Z",
+ "record": [
+  {
+   "name": "refused_same_meter",
+   "ledger": "{\"ts\": \"2026-10-07T16:00:00Z\", \"account\": \"a3@example.com\", \"pct5h\": 5, \"reset5h\": \"2026-10-07T18:00:00Z\", \"pctwk\": 27, \"resetwk\": \"2026-10-13T11:00:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\n",
+   "when": "2026-10-07T16:10:00Z",
+   "data": {
+    "pct5h": 1,
+    "reset5h": "2026-10-07T20:50:00Z",
+    "pctwk": 27,
+    "resetwk": "2026-10-13T11:00:00Z",
+    "weekly_models": {}
+   }
+  },
+  {
+   "name": "refused_at_pct_and_reset_bounds",
+   "ledger": "{\"ts\": \"2026-10-07T16:00:00Z\", \"account\": \"a3@example.com\", \"pct5h\": 5, \"reset5h\": \"2026-10-07T18:00:00Z\", \"pctwk\": 27, \"resetwk\": \"2026-10-13T11:00:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\n",
+   "when": "2026-10-07T16:10:00Z",
+   "data": {
+    "pct5h": 1,
+    "reset5h": "2026-10-07T20:50:00Z",
+    "pctwk": 28,
+    "resetwk": "2026-10-13T11:10:00Z",
+    "weekly_models": {}
+   }
+  },
+  {
+   "name": "refused_float_percent",
+   "ledger": "{\"ts\": \"2026-10-07T16:00:00Z\", \"account\": \"a3@example.com\", \"pct5h\": 5, \"reset5h\": \"2026-10-07T18:00:00Z\", \"pctwk\": 27, \"resetwk\": \"2026-10-13T11:00:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\n",
+   "when": "2026-10-07T16:10:00Z",
+   "data": {
+    "pct5h": 1,
+    "reset5h": "2026-10-07T20:50:00Z",
+    "pctwk": 26.5,
+    "resetwk": "2026-10-13T11:00:00Z",
+    "weekly_models": {}
+   }
+  },
+  {
+   "name": "refused_just_inside_window",
+   "ledger": "{\"ts\": \"2026-10-07T16:00:00Z\", \"account\": \"a3@example.com\", \"pct5h\": 5, \"reset5h\": \"2026-10-07T18:00:00Z\", \"pctwk\": 27, \"resetwk\": \"2026-10-13T11:00:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\n",
+   "when": "2026-10-07T16:29:59Z",
+   "data": {
+    "pct5h": 1,
+    "reset5h": "2026-10-07T20:50:00Z",
+    "pctwk": 27,
+    "resetwk": "2026-10-13T11:00:00Z",
+    "weekly_models": {}
+   }
+  },
+  {
+   "name": "refused_reading_older_than_previous",
+   "ledger": "{\"ts\": \"2026-10-07T16:00:00Z\", \"account\": \"a3@example.com\", \"pct5h\": 5, \"reset5h\": \"2026-10-07T18:00:00Z\", \"pctwk\": 27, \"resetwk\": \"2026-10-13T11:00:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\n",
+   "when": "2026-10-07T15:00:00Z",
+   "data": {
+    "pct5h": 1,
+    "reset5h": "2026-10-07T20:50:00Z",
+    "pctwk": 27,
+    "resetwk": "2026-10-13T11:00:00Z",
+    "weekly_models": {}
+   }
+  },
+  {
+   "name": "refused_even_with_force",
+   "ledger": "{\"ts\": \"2026-10-07T16:00:00Z\", \"account\": \"a3@example.com\", \"pct5h\": 5, \"reset5h\": \"2026-10-07T18:00:00Z\", \"pctwk\": 27, \"resetwk\": \"2026-10-13T11:00:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\n",
+   "when": "2026-10-07T16:10:00Z",
+   "data": {
+    "pct5h": 1,
+    "reset5h": "2026-10-07T20:50:00Z",
+    "pctwk": 27,
+    "resetwk": "2026-10-13T11:00:00Z",
+    "weekly_models": {}
+   },
+   "force": true
+  },
+  {
+   "name": "kept_at_window_edge",
+   "ledger": "{\"ts\": \"2026-10-07T16:00:00Z\", \"account\": \"a3@example.com\", \"pct5h\": 5, \"reset5h\": \"2026-10-07T18:00:00Z\", \"pctwk\": 27, \"resetwk\": \"2026-10-13T11:00:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\n",
+   "when": "2026-10-07T16:30:00Z",
+   "data": {
+    "pct5h": 1,
+    "reset5h": "2026-10-07T20:50:00Z",
+    "pctwk": 27,
+    "resetwk": "2026-10-13T11:00:00Z",
+    "weekly_models": {}
+   }
+  },
+  {
+   "name": "kept_pct_two_apart",
+   "ledger": "{\"ts\": \"2026-10-07T16:00:00Z\", \"account\": \"a3@example.com\", \"pct5h\": 5, \"reset5h\": \"2026-10-07T18:00:00Z\", \"pctwk\": 27, \"resetwk\": \"2026-10-13T11:00:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\n",
+   "when": "2026-10-07T16:10:00Z",
+   "data": {
+    "pct5h": 1,
+    "reset5h": "2026-10-07T20:50:00Z",
+    "pctwk": 29,
+    "resetwk": "2026-10-13T11:00:00Z",
+    "weekly_models": {}
+   }
+  },
+  {
+   "name": "kept_reset_601s_apart",
+   "ledger": "{\"ts\": \"2026-10-07T16:00:00Z\", \"account\": \"a3@example.com\", \"pct5h\": 5, \"reset5h\": \"2026-10-07T18:00:00Z\", \"pctwk\": 27, \"resetwk\": \"2026-10-13T11:00:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\n",
+   "when": "2026-10-07T16:10:00Z",
+   "data": {
+    "pct5h": 1,
+    "reset5h": "2026-10-07T20:50:00Z",
+    "pctwk": 27,
+    "resetwk": "2026-10-13T11:10:01Z",
+    "weekly_models": {}
+   }
+  },
+  {
+   "name": "kept_previous_week_null",
+   "ledger": "{\"ts\": \"2026-10-07T16:00:00Z\", \"account\": \"a3@example.com\", \"pct5h\": 5, \"reset5h\": null, \"pctwk\": null, \"resetwk\": null, \"weekly_models\": {}, \"source\": \"manual\"}\n",
+   "when": "2026-10-07T16:10:00Z",
+   "data": {
+    "pct5h": 1,
+    "reset5h": "2026-10-07T20:50:00Z",
+    "pctwk": 27,
+    "resetwk": "2026-10-13T11:00:00Z",
+    "weekly_models": {}
+   }
+  },
+  {
+   "name": "kept_reading_reset_null",
+   "ledger": "{\"ts\": \"2026-10-07T16:00:00Z\", \"account\": \"a3@example.com\", \"pct5h\": 5, \"reset5h\": \"2026-10-07T18:00:00Z\", \"pctwk\": 27, \"resetwk\": \"2026-10-13T11:00:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\n",
+   "when": "2026-10-07T16:10:00Z",
+   "data": {
+    "pct5h": 1,
+    "reset5h": "2026-10-07T20:50:00Z",
+    "pctwk": 27,
+    "resetwk": null,
+    "weekly_models": {}
+   }
+  },
+  {
+   "name": "kept_same_account_newest",
+   "ledger": "{\"ts\": \"2026-10-07T16:00:00Z\", \"account\": \"a3@example.com\", \"pct5h\": 5, \"reset5h\": \"2026-10-07T18:00:00Z\", \"pctwk\": 27, \"resetwk\": \"2026-10-13T11:00:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\n{\"ts\": \"2026-10-07T16:05:00Z\", \"account\": \"a2@example.com\", \"pct5h\": 1, \"reset5h\": null, \"pctwk\": 50, \"resetwk\": \"2026-10-13T11:00:00Z\", \"weekly_models\": {}, \"source\": \"manual\"}\n",
+   "when": "2026-10-07T16:10:00Z",
+   "data": {
+    "pct5h": 1,
+    "reset5h": "2026-10-07T20:50:00Z",
+    "pctwk": 27,
+    "resetwk": "2026-10-13T11:00:00Z",
+    "weekly_models": {}
+   }
+  },
+  {
+   "name": "kept_empty_ledger",
+   "ledger": null,
+   "when": "2026-10-07T16:10:00Z",
+   "data": {
+    "pct5h": 1,
+    "reset5h": "2026-10-07T20:50:00Z",
+    "pctwk": 27,
+    "resetwk": "2026-10-13T11:00:00Z",
+    "weekly_models": {}
+   }
+  },
+  {
+   "name": "unchanged_within_write_every",
+   "ledger": "{\"ts\": \"2026-10-07T16:00:00Z\", \"account\": \"a2@example.com\", \"pct5h\": 1, \"reset5h\": \"2026-10-07T20:50:00Z\", \"pctwk\": 27, \"resetwk\": \"2026-10-13T11:00:00Z\", \"weekly_models\": {}, \"source\": \"manual\"}\n",
+   "when": "2026-10-07T16:10:00Z",
+   "data": {
+    "pct5h": 1,
+    "reset5h": "2026-10-07T20:50:00Z",
+    "pctwk": 27,
+    "resetwk": "2026-10-13T11:00:00Z",
+    "weekly_models": {}
+   }
+  },
+  {
+   "name": "force_rewrites_unchanged",
+   "ledger": "{\"ts\": \"2026-10-07T16:00:00Z\", \"account\": \"a2@example.com\", \"pct5h\": 1, \"reset5h\": \"2026-10-07T20:50:00Z\", \"pctwk\": 27, \"resetwk\": \"2026-10-13T11:00:00Z\", \"weekly_models\": {}, \"source\": \"manual\"}\n",
+   "when": "2026-10-07T16:10:00Z",
+   "data": {
+    "pct5h": 1,
+    "reset5h": "2026-10-07T20:50:00Z",
+    "pctwk": 27,
+    "resetwk": "2026-10-13T11:00:00Z",
+    "weekly_models": {}
+   },
+   "force": true
+  },
+  {
+   "name": "invalid_row_is_not_the_previous",
+   "when": "2026-10-07T16:10:00Z",
+   "data": {
+    "pct5h": 1,
+    "reset5h": "2026-10-07T20:50:00Z",
+    "pctwk": 27,
+    "resetwk": "2026-10-13T11:00:00Z",
+    "weekly_models": {}
+   },
+   "ledger": "{\"ts\": \"2026-10-07T15:00:00Z\", \"account\": \"a2@example.com\", \"pct5h\": 1, \"reset5h\": null, \"pctwk\": 20, \"resetwk\": \"2026-10-13T11:00:00Z\", \"weekly_models\": {}, \"source\": \"manual\"}\n{\"ts\": \"2026-10-07T16:00:00Z\", \"account\": \"a3@example.com\", \"pct5h\": 5, \"reset5h\": \"2026-10-07T18:00:00Z\", \"pctwk\": 27, \"resetwk\": \"2026-10-13T11:00:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\", \"invalid\": true, \"invalid_reason\": \"synthetic old meter\"}\n"
   }
  ],
  "cache_now": 1791380000.0,
@@ -1907,6 +2435,40 @@
        "%1"
       ]
      ]
+    }
+   ]
+  },
+  {
+   "name": "carry_over_pct_and_reset",
+   "state": {},
+   "claude": "{\"oauthAccount\": {\"emailAddress\": \"a2@example.com\"}}",
+   "ledger": "{\"ts\": \"2026-10-07T13:23:20Z\", \"account\": \"a3@example.com\", \"pct5h\": 5, \"reset5h\": \"2026-10-07T20:00:00Z\", \"pctwk\": 84, \"resetwk\": \"2026-10-08T22:53:20Z\", \"weekly_models\": {}, \"source\": \"manual\"}\n",
+   "cache": {
+    "text": "a2@example.com\n{\"rate_limits\": {\"five_hour\": {\"used_percentage\": 12.5, \"resets_at\": 1791400000}, \"seven_day\": {\"used_percentage\": 84, \"resets_at\": 1791500000}}}\n",
+    "age": 60
+   },
+   "steps": [
+    {
+     "dt": 0,
+     "idle": [
+      [
+       "tm-x",
+       "%1"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "invalid_rows_skipped",
+   "state": {},
+   "claude": "{\"oauthAccount\": {\"emailAddress\": \"a2@example.com\"}}",
+   "cache": null,
+   "ledger": "{\"ts\": \"2026-10-07T13:09:00Z\", \"account\": \"a3@example.com\", \"pct5h\": 3, \"reset5h\": \"2026-10-07T17:59:00Z\", \"pctwk\": 1, \"resetwk\": \"2026-10-13T10:59:00Z\", \"weekly_models\": {}, \"source\": \"manual\"}\n{\"ts\": \"2026-10-07T16:15:00Z\", \"account\": \"a3@example.com\", \"pct5h\": 100, \"reset5h\": \"2026-10-07T18:00:00Z\", \"pctwk\": 27, \"resetwk\": \"2026-10-13T11:00:00Z\", \"weekly_models\": {\"fable\": 0}, \"source\": \"manual\"}\n{\"ts\": \"2026-10-07T16:12:00Z\", \"account\": \"a2@example.com\", \"pct5h\": 9, \"reset5h\": \"2026-10-07T20:50:00Z\", \"pctwk\": 84, \"resetwk\": \"2026-10-09T07:00:00Z\", \"weekly_models\": {}, \"source\": \"manual\"}\n{\"ts\": \"2026-10-07T16:17:00Z\", \"account\": \"a4@example.com\", \"pct5h\": 0, \"reset5h\": null, \"pctwk\": 89, \"resetwk\": \"2026-10-12T15:00:00Z\", \"weekly_models\": {}, \"source\": \"manual\"}\n{\"ts\": \"2026-10-07T16:17:00Z\", \"account\": \"a1@example.com\", \"pct5h\": 0, \"reset5h\": null, \"pctwk\": 93, \"resetwk\": \"2026-10-10T15:00:00Z\", \"weekly_models\": {}, \"source\": \"manual\"}\n{\"ts\": \"2026-10-07T16:16:00Z\", \"account\": \"a6@example.com\", \"pct5h\": 0, \"reset5h\": null, \"pctwk\": 96, \"resetwk\": \"2026-10-11T09:00:00Z\", \"weekly_models\": {}, \"source\": \"manual\"}\n{\"ts\": \"2026-10-07T16:18:00Z\", \"account\": \"a5@example.com\", \"pct5h\": 0, \"reset5h\": null, \"pctwk\": 50, \"resetwk\": \"2026-10-12T11:00:00Z\", \"weekly_models\": {}, \"source\": \"manual\"}\n{\"ts\": \"2026-10-07T14:30:00Z\", \"account\": \"a2@example.com\", \"pct5h\": 1, \"reset5h\": \"2026-10-07T20:50:00Z\", \"pctwk\": 60, \"resetwk\": \"2026-10-09T07:00:00Z\", \"weekly_models\": {}, \"source\": \"manual\"}\n{\"ts\": \"2026-10-07T16:19:00Z\", \"account\": \"a2@example.com\", \"pct5h\": 1, \"reset5h\": \"2026-10-07T20:50:00Z\", \"pctwk\": 99, \"resetwk\": \"2026-10-09T07:00:00Z\", \"weekly_models\": {}, \"source\": \"manual\", \"invalid\": true, \"invalid_reason\": \"synthetic\"}\n{\"ts\": \"2026-10-07T16:19:30Z\", \"account\": \"a5@example.com\", \"pct5h\": 0, \"reset5h\": null, \"pctwk\": 51, \"resetwk\": \"2026-10-12T11:00:00Z\", \"weekly_models\": {}, \"source\": \"manual\", \"invalid\": false}\n",
+   "steps": [
+    {
+     "now": 1791390000.0,
+     "idle": []
     }
    ]
   }

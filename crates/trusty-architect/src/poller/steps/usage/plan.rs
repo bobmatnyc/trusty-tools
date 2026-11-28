@@ -1,34 +1,35 @@
 //! Burn rate, projection, the cutover plan and the `usage` alert texts: the
 //! pure half of `usage.py`.
 //!
-//! Why: Bob (2026-10-07) asked to track usage "so we can intelligently plan
-//! cutovers"; the poller raises `usage` alerts from these figures and the
-//! fingerprints dedup each window once, so text and keys must match the
-//! prototype byte for byte (#9801).
+//! Why: usage is tracked to plan account cutovers; the poller raises `usage`
+//! alerts from these figures and the fingerprints dedup each window once, so
+//! text and keys must match the prototype byte for byte (#9801). #12030 P3c0
+//! brings them to the P3 freeze (Architect 2088d57a4b).
 //! What: [`effective`] (a reading at `now`: a passed reset counts 0%),
 //! [`burn_rate`], [`project`], [`plan`] (with [`runway`]) and
-//! [`usage_alerts`], each a port of the function of the same name. One
-//! ruled change: [`burn_rate`] returns `None` when no sample of the newest
-//! window lies inside the burn span, where the prototype raises
-//! `IndexError` (tests/fixtures/9801/README.md, `burn_rate_empty_run_is_no_rate`).
+//! [`usage_alerts`], each a port of the function of the same name. Only the
+//! weekly window gates a cutover or alerts (fad85e6a7a); times in text are
+//! relative to `now` ([`super::display`], 653462c481).
 //! Test: `tests/parity_usage.rs`, `tests/usage_ported.rs`.
 
 use std::cmp::Ordering;
 
+use super::display::{dur, in_text};
 use super::ledger::{Pct, Reading, latest, latest_by_account};
 use super::utc::UtcTime;
 use crate::error::UsageError;
 use crate::poller::pyfmt::py_g;
 
-/// Alert when the 5h window is projected to run out within this many minutes.
-pub const WARN_5H_MIN: f64 = 45.0;
 /// Weekly thresholds that alert.
 pub const WEEK_WARN: [u32; 2] = [80, 90];
-/// A next account needs its 5h window below this.
-pub const ELIGIBLE_5H: f64 = 95.0;
 const H5: f64 = 5.0 * 3600.0;
 const STALE_AFTER: f64 = 24.0 * 3600.0;
 const BURN_MIN_SPAN: f64 = 10.0 * 60.0;
+/// A rate needs a span this many seconds long, or a rise of [`BURN_MIN_RISE`]
+/// points (653462c481).
+pub const BURN_RELIABLE_SPAN: f64 = 3600.0;
+/// See [`BURN_RELIABLE_SPAN`].
+pub const BURN_MIN_RISE: f64 = 3.0;
 
 /// One usage window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,12 +61,6 @@ impl Window {
             Self::Week => 6.0 * 3600.0,
         }
     }
-    fn label(self) -> &'static str {
-        match self {
-            Self::FiveHour => "5-hour",
-            Self::Week => "weekly",
-        }
-    }
 }
 
 /// A reading's usable figures at `now`.
@@ -89,27 +84,6 @@ pub struct Effective {
     pub age: f64,
 }
 
-impl Effective {
-    fn pct(&self, w: Window) -> Option<Pct> {
-        match w {
-            Window::FiveHour => self.pct5h,
-            Window::Week => self.pctwk,
-        }
-    }
-    fn reset(&self, w: Window) -> Option<UtcTime> {
-        match w {
-            Window::FiveHour => self.reset5h,
-            Window::Week => self.resetwk,
-        }
-    }
-    fn inferred(&self, w: Window) -> bool {
-        match w {
-            Window::FiveHour => self.inferred5h,
-            Window::Week => self.inferredwk,
-        }
-    }
-}
-
 /// `effective(rec, now)`.
 ///
 /// # Errors
@@ -117,7 +91,14 @@ impl Effective {
 pub fn effective(rec: &Reading, now: UtcTime) -> Result<Effective, UsageError> {
     let age = now.seconds_since(rec.time()?);
     let (r5, rw) = (rec.reset("reset5h")?, rec.reset("resetwk")?);
-    let (mut p5, mut pw) = (rec.pct("pct5h")?, rec.pct("pctwk")?);
+    // #12030: nothing reads the 5h percent as a number since fad85e6a7a, so
+    // the prototype no longer fails on a non-number there; the port reads one
+    // as no 5h figure (`non_numeric_percent` golden).
+    let mut p5 = match rec.pct("pct5h") {
+        Err(UsageError::WrongType { .. }) => None,
+        other => other?,
+    };
+    let mut pw = rec.pct("pctwk")?;
     let (mut inf5, mut infw) = (false, false);
     if r5.is_some_and(|r| r <= now) {
         (p5, inf5) = (Some(Pct::Int(0)), true);
@@ -151,9 +132,30 @@ pub struct Burn {
     pub last: (UtcTime, f64),
 }
 
+/// `_widen_if_short`: whole-number percents make a short or shallow run
+/// noise, so a run spanning under [`BURN_RELIABLE_SPAN`] and rising under
+/// [`BURN_MIN_RISE`] widens to every same-window sample in the span; when
+/// that is no better, no samples (653462c481).
+fn widen_if_short(run: Vec<(UtcTime, f64)>, all: &[(UtcTime, f64)]) -> Vec<(UtcTime, f64)> {
+    let reliable = |pts: &[(UtcTime, f64)]| match (pts.first(), pts.last()) {
+        (Some(a), Some(b)) => {
+            b.0.seconds_since(a.0) >= BURN_RELIABLE_SPAN || b.1 - a.1 >= BURN_MIN_RISE
+        }
+        _ => false,
+    };
+    if reliable(&run) {
+        run
+    } else if reliable(all) {
+        all.to_vec()
+    } else {
+        Vec::new()
+    }
+}
+
 /// `burn_rate(rows, account, now, kind)`: the rate over the latest run of
 /// samples that share the newest sample's reset (within 300 s), lie within
-/// the window's span and are linked by gaps under its maximum. `None` under
+/// the window's span and are linked by gaps under its maximum, widened by
+/// [`widen_if_short`]. `None` with no sample in the span (21ff48cf5b), under
 /// two samples, under ten minutes apart, or not rising.
 ///
 /// # Errors
@@ -187,7 +189,7 @@ pub fn burn_rate(
             pts.push((t, pct));
         }
     }
-    // #9801 (ruled): the prototype indexes pts[-1] here and raises IndexError.
+    // Every sample older than the span: no rate (21ff48cf5b).
     let Some(&newest) = pts.last() else {
         return Ok(None);
     };
@@ -198,15 +200,18 @@ pub fn burn_rate(
         }
         run.insert(0, *pt);
     }
-    let ((t0, p0), (t1, p1)) = (run[0], newest);
+    let run = widen_if_short(run, &pts);
+    let (Some(&(t0, p0)), Some(&(t1, p1))) = (run.first(), run.last()) else {
+        return Ok(None);
+    };
     let dt = t1.seconds_since(t0);
     if run.len() < 2 || dt < BURN_MIN_SPAN || p1 <= p0 {
         return Ok(None);
     }
     Ok(Some(Burn {
         rate: (p1 - p0) / (dt / 3600.0),
-        first: run[0],
-        last: newest,
+        first: (t0, p0),
+        last: (t1, p1),
     }))
 }
 
@@ -252,26 +257,12 @@ pub fn project(
     }))
 }
 
-/// `_hm`: hours with one decimal.
-fn hm(seconds: f64) -> String {
-    let h = if seconds > 0.0 { seconds } else { 0.0 } / 3600.0;
-    format!("{h:.1} h")
-}
-
-/// `_fmt`: `<iso> / <New York time> NY`, or `-`.
-fn fmt(t: Option<UtcTime>) -> String {
-    t.map_or_else(
-        || "-".to_owned(),
-        |t| format!("{} / {} NY", t.iso(), t.ny()),
-    )
-}
-
 /// Other accounts usable for a cutover (best first) and the skipped ones.
 type Ranked = (Vec<(String, Effective)>, Vec<(String, String)>);
 
-/// `rank_candidates`: eligible when weekly is known and under 100 and the
-/// 5h window is under [`ELIGIBLE_5H`]; lowest weekly first, within 5 points
-/// the later weekly reset first.
+/// `rank_candidates`: eligible when weekly is known and under 100 (no 5h
+/// gate since fad85e6a7a); lowest weekly first, within 5 points the later
+/// weekly reset first.
 fn rank_candidates(rows: &[Reading], now: UtcTime, current: &str) -> Result<Ranked, UsageError> {
     let (mut out, mut skipped) = (Vec::new(), Vec::new());
     for (acct, rec) in latest_by_account(rows) {
@@ -279,15 +270,12 @@ fn rank_candidates(rows: &[Reading], now: UtcTime, current: &str) -> Result<Rank
             continue;
         }
         let e = effective(rec, now)?;
-        match (e.pctwk, e.pct5h) {
-            (None, _) => skipped.push((acct.to_owned(), "no weekly reading".to_owned())),
-            (Some(w), _) if w.get() >= 100.0 => {
+        match e.pctwk {
+            None => skipped.push((acct.to_owned(), "no weekly reading".to_owned())),
+            Some(w) if w.get() >= 100.0 => {
                 skipped.push((acct.to_owned(), "weekly limit reached".to_owned()));
             }
-            (_, Some(p5)) if p5.get() >= ELIGIBLE_5H => {
-                skipped.push((acct.to_owned(), format!("5h window at {}%", p5.py_str())));
-            }
-            _ => out.push((acct.to_owned(), e)),
+            Some(_) => out.push((acct.to_owned(), e)),
         }
     }
     let key = |e: &Effective| {
@@ -400,7 +388,10 @@ pub struct Plan {
     pub note: Option<String>,
 }
 
-/// `plan(rows, now, current)`: `current` defaults to the newest row's account.
+/// `plan(rows, now, current)`: `current` defaults to the newest row's
+/// account. A cutover is needed when the weekly limit is reached or is
+/// projected before the weekly reset; the 5h window never triggers one
+/// (fad85e6a7a).
 ///
 /// # Errors
 /// As [`effective`], [`project`] and [`runway`].
@@ -425,29 +416,26 @@ pub fn plan(rows: &[Reading], now: UtcTime, current: Option<&str>) -> Result<Pla
         return Ok(res);
     };
     let cur = effective(rec, now)?;
-    for w in [Window::FiveHour, Window::Week] {
-        let (pct, reset) = (cur.pct(w), cur.reset(w));
-        let pr = project(rows, current, now, w)?;
-        let label = w.label();
-        if let Some(p) = pct.filter(|p| p.get() >= 100.0 && reset.is_none_or(|r| r > now)) {
-            let tail = reset.map_or(String::new(), |r| {
-                format!("; resets {}, in {}", fmt(Some(r)), hm(r.seconds_since(now)))
-            });
-            let text = format!("{label} limit reached ({}%){tail}", p.py_str());
-            res.triggers.push((now, text));
-        } else if let Some(pr) = pr.filter(|p| p.before_reset && !cur.inferred(w)) {
-            let at = pr.at.max(now);
-            let tail = pr.reset.map_or(String::new(), |r| {
-                format!(", before its reset {}", fmt(Some(r)))
-            });
-            let text = format!(
-                "{label} projected to reach 100% at {} (burn {:.1} %/h from {}%){tail}",
-                fmt(Some(at)),
-                pr.rate,
-                py_g(pr.pct)
-            );
-            res.triggers.push((at, text));
-        }
+    let (pct, reset) = (cur.pctwk, cur.resetwk);
+    let pr = project(rows, current, now, Window::Week)?;
+    if let Some(p) = pct.filter(|p| p.get() >= 100.0 && reset.is_none_or(|r| r > now)) {
+        let tail = reset.map_or(String::new(), |r| {
+            format!("; resets {}", in_text(Some(r), now, false))
+        });
+        let text = format!("weekly limit reached ({}%){tail}", p.py_str());
+        res.triggers.push((now, text));
+    } else if let Some(pr) = pr.filter(|p| p.before_reset && !cur.inferredwk) {
+        let at = pr.at.max(now);
+        let tail = pr.reset.map_or(String::new(), |r| {
+            format!(", before its reset {}", in_text(Some(r), now, false))
+        });
+        let text = format!(
+            "weekly projected to reach 100% {} (burn {:.1} %/h from {}%){tail}",
+            in_text(Some(at), now, true),
+            pr.rate,
+            py_g(pr.pct)
+        );
+        res.triggers.push((at, text));
     }
     res.need = !res.triggers.is_empty();
     res.switch_at = res.triggers.iter().map(|(t, _)| *t).min();
@@ -460,14 +448,24 @@ pub fn plan(rows: &[Reading], now: UtcTime, current: Option<&str>) -> Result<Pla
     Ok(res)
 }
 
+/// `'now' if at <= now else 'within ' + _dur(at - now)`.
+fn now_or_within(at: UtcTime, now: UtcTime) -> String {
+    if at <= now {
+        "now".to_owned()
+    } else {
+        format!("within {}", dur(at.seconds_since(now)))
+    }
+}
+
 /// `iso(dt)`, which prints `None` for no time.
 fn iso_or_none(t: Option<UtcTime>) -> String {
     t.map_or_else(|| "None".to_owned(), UtcTime::iso)
 }
 
 /// `usage_alerts(rows, now, current)`: `(fingerprint, detail)` for the
-/// current account. The fingerprint carries the reset time, so each window
-/// alerts once.
+/// current account: weekly 80/90% and cutover recommended (no 5h alert since
+/// fad85e6a7a). The fingerprint carries the ISO reset time, so each window
+/// alerts once; the detail gives times relative to `now` (653462c481).
 ///
 /// # Errors
 /// As [`plan`].
@@ -483,32 +481,18 @@ pub fn usage_alerts(
     let cur = effective(rec, now)?;
     let p = plan(rows, now, Some(current))?;
     let nxt = p.next.as_ref().map_or(String::new(), |(acct, _)| {
-        let sw = p.switch_at.unwrap_or(now).max(now);
-        format!(" Next account: {acct}, switch by {}.", sw.iso())
+        let sw = p.switch_at.unwrap_or(now);
+        format!(" Next account: {acct}, switch {}.", now_or_within(sw, now))
     });
-    let pr5 = project(rows, current, now, Window::FiveHour)?;
-    if let Some(pr5) = pr5.filter(|p| {
-        p.before_reset && !cur.inferred5h && p.at.seconds_since(now) <= WARN_5H_MIN * 60.0
-    }) {
-        out.push((
-            format!("5h-exhaust:{current}:{}", iso_or_none(cur.reset5h)),
-            format!(
-                "{current} 5h window projected to hit 100% at {} ({:.0} %/h, now {}%).{nxt}",
-                pr5.at.max(now).iso(),
-                pr5.rate,
-                py_g(pr5.pct)
-            ),
-        ));
-    }
     if let Some(wk) = cur.pctwk.filter(|_| !cur.inferredwk) {
         for th in WEEK_WARN {
             if wk.get() >= f64::from(th) {
-                let reset = iso_or_none(cur.resetwk);
                 out.push((
-                    format!("wk>={th}:{current}:{reset}"),
+                    format!("wk>={th}:{current}:{}", iso_or_none(cur.resetwk)),
                     format!(
-                        "{current} weekly usage {}% (resets {reset}).{nxt}",
-                        py_g(wk.get())
+                        "{current} weekly usage {}% (resets {}).{nxt}",
+                        py_g(wk.get()),
+                        in_text(cur.resetwk, now, false)
                     ),
                 ));
             }
@@ -520,9 +504,9 @@ pub fn usage_alerts(
         out.push((
             format!("cutover:{current}:{}", next.unwrap_or("none")),
             format!(
-                "Cutover recommended: {current} -> {} by {}. {}",
+                "Cutover recommended: {current} -> {} {}. {}",
                 next.unwrap_or("no eligible account"),
-                p.switch_at.unwrap_or(now).max(now).iso(),
+                now_or_within(p.switch_at.unwrap_or(now), now),
                 reasons.join("; ")
             ),
         ));
