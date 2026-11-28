@@ -2,7 +2,7 @@
 # tests/ported_names.rs fails when one has no Rust test of the same name
 # preceded by a `// Python: <name>` line. Source: the Architect prototype's
 # scripts/test_usage.py at 0d1ef3b; #12030 P3c0 moves the usage tests to the
-# P3 freeze 2088d57a4b (renames: _masa_pair -> _carol_pair,
+# P3 freeze 2088d57a4b (renames: the pair test -> _carol_pair,
 # _skips_exhausted_5h -> _ignores_5h, _and_5h_exhaustion_name_next_account ->
 # _name_next_account_and_never_alert_on_5h).
 #
