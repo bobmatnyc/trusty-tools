@@ -275,8 +275,9 @@ fn goal_rank_defaults_to_the_dashboard_max_plus_one() -> R {
     Ok(())
 }
 
-/// A test-held `flock` (`mode`) on `<store>/.lock`, kept until the file drops.
-fn held_lock(store: &Path, mode: libc::c_int) -> std::io::Result<std::fs::File> {
+/// A test-held `flock` (`mode`) on `<store>/.lock`, kept until the guard
+/// drops; #12183: the guard's `LOCK_UN` frees it even if a child has the fd.
+fn held_lock(store: &Path, mode: libc::c_int) -> std::io::Result<crate::ledger::store::FlockGuard> {
     let file = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -286,7 +287,7 @@ fn held_lock(store: &Path, mode: libc::c_int) -> std::io::Result<std::fs::File> 
     if unsafe { libc::flock(file.as_raw_fd(), mode | libc::LOCK_NB) } != 0 {
         return Err(std::io::Error::last_os_error());
     }
-    Ok(file)
+    Ok(crate::ledger::store::FlockGuard::locked(file))
 }
 
 /// AC2: the item, goal and notice writes wait on the store's shared `flock`
