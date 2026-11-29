@@ -132,15 +132,55 @@ fn a_second_get_while_one_is_stuck_fails_fast_without_a_second_thread() {
     }
 }
 
+/// #12240: a bound no runner's scheduling delay reaches, for the success path.
+const NEVER: Duration = Duration::from_secs(3600);
+
+/// A store that answers at once and records the thread each `get` ran on.
+struct Answering {
+    memory: MemoryKeyStore,
+    threads: Mutex<Vec<std::thread::ThreadId>>,
+}
+
+impl KeyStore for Answering {
+    fn get(&self, service: &str, account: &str) -> Result<Option<String>, VaultError> {
+        let mut threads = self.threads.lock().unwrap_or_else(|e| e.into_inner());
+        threads.push(std::thread::current().id());
+        drop(threads);
+        self.memory.get(service, account)
+    }
+    fn set(&self, service: &str, account: &str, value: &str) -> Result<(), VaultError> {
+        self.memory.set(service, account, value)
+    }
+    fn delete(&self, service: &str, account: &str) -> Result<bool, VaultError> {
+        self.memory.delete(service, account)
+    }
+}
+
 #[test]
 fn an_answering_store_still_returns_its_value() {
-    let memory = MemoryKeyStore::new();
-    memory.set("svc", "acct", "value").expect("seed");
-    let store = Arc::new(BoundedKeyStore::new(Arc::new(memory), BOUND));
-    let (got, _) = get_within(&store);
-    assert_eq!(got.expect("get").as_deref(), Some("value"));
+    let fake = Arc::new(Answering {
+        memory: MemoryKeyStore::new(),
+        threads: Mutex::new(Vec::new()),
+    });
+    fake.set("svc", "acct", "value").expect("seed");
+    // #12240: the bound counts from the call, worker start included, so a
+    // 150 ms bound raced the scheduler on a loaded runner. This test asserts
+    // the answer, not timing: `NEVER` leaves only a wrong or lost answer to fail.
+    let store = BoundedKeyStore::new(Arc::clone(&fake) as _, NEVER);
+    assert_eq!(
+        store.get("svc", "acct").expect("get").as_deref(),
+        Some("value")
+    );
     // An absent key is still `None`, never conflated with a timeout.
     assert_eq!(store.get("svc", "other").expect("get"), None);
+    // Both answers came through the bounded worker, never a direct inner call.
+    let me = std::thread::current().id();
+    let threads = fake.threads.lock().unwrap_or_else(|e| e.into_inner());
+    assert_eq!(threads.len(), 2, "{threads:?}");
+    assert!(
+        threads.iter().all(|t| *t != me),
+        "an inner get ran on the caller: {threads:?}"
+    );
 }
 
 struct Open;
