@@ -2429,7 +2429,7 @@ fn resolve_palace_slug_override_env_wins() {
     );
 }
 
-// ─── #7422: the project-tier `enabledPlugins` allowlist ───────────────────
+// ─── #7422: the `enabledPlugins` allowlist (#12077: on the launch record) ─
 
 /// Write a managed config dir whose installed-plugin index lists `keys`.
 fn plugin_index(config_dir: &std::path::Path, keys: &[&str]) {
@@ -2445,10 +2445,14 @@ fn plugin_index(config_dir: &std::path::Path, keys: &[&str]) {
     .unwrap();
 }
 
-/// Read back `<project>/.claude/settings.json`.
+/// Read back the launch-settings record the plugin write lands on (#12077:
+/// never the project's `.claude/settings.json`).
 fn read_settings(project: &std::path::Path) -> serde_json::Value {
-    let raw = std::fs::read_to_string(project.join(".claude").join("settings.json")).unwrap();
-    serde_json::from_str(&raw).unwrap()
+    serde_json::Value::Object(
+        read_launch_keys(project)
+            .expect("a readable record")
+            .expect("the write recorded"),
+    )
 }
 
 /// A plugin the project never opted into is written `false` — that IS the
@@ -2554,8 +2558,8 @@ fn write_enabled_plugins_denies_an_opt_in_from_an_untrusted_project() {
     );
 }
 
-/// tm owns only the keys it enumerated: an operator's own key and every
-/// unrelated settings key survive the write.
+/// #12077: the write records the decision and leaves the project file, the
+/// operator's own `enabledPlugins` keys included, byte-identical.
 #[test]
 fn write_enabled_plugins_preserves_foreign_keys() {
     let tmp = tempdir().unwrap();
@@ -2563,31 +2567,22 @@ fn write_enabled_plugins_preserves_foreign_keys() {
     let config_dir = tmp.path().join("cfg");
     std::fs::create_dir_all(project.join(".claude")).unwrap();
     plugin_index(&config_dir, &["aws-core@m"]);
-    std::fs::write(
-        project.join(".claude").join("settings.json"),
-        serde_json::to_string_pretty(&serde_json::json!({
-            "outputStyle": "operator-choice",
-            "enabledPlugins": { "hand-added@local": true },
-        }))
-        .unwrap(),
-    )
+    let text = serde_json::to_string_pretty(&serde_json::json!({
+        "outputStyle": "operator-choice",
+        "enabledPlugins": { "hand-added@local": true },
+    }))
     .unwrap();
+    let file = project.join(".claude").join("settings.json");
+    std::fs::write(&file, &text).unwrap();
 
     write_enabled_plugins(&project, Some(&config_dir)).unwrap();
 
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
     let settings = read_settings(&project);
     assert_eq!(
-        settings["outputStyle"],
-        serde_json::json!("operator-choice")
-    );
-    assert_eq!(
-        settings["enabledPlugins"]["hand-added@local"],
-        serde_json::json!(true),
-        "a key tm never enumerated is the operator's"
-    );
-    assert_eq!(
-        settings["enabledPlugins"]["aws-core@m"],
-        serde_json::json!(false)
+        settings["enabledPlugins"],
+        serde_json::json!({"aws-core@m": false}),
+        "the record holds tm's decision alone"
     );
 }
 
@@ -2605,6 +2600,7 @@ fn write_enabled_plugins_skips_without_a_config_dir() {
         !project.join(".claude").join("settings.json").exists(),
         "nothing to decide means nothing to write"
     );
+    assert!(read_launch_keys(&project).unwrap().is_none());
 }
 
 /// #10025: the isolated prep (`tm launch`, `tm connect`, `tm fleet init`, meta

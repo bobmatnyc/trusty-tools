@@ -270,44 +270,28 @@ pub(crate) fn merge_settings_key(
     merge_settings(project_dir, |settings| settings[key] = value)
 }
 
-/// Write the project-tier `enabledPlugins` allowlist into the project's
-/// `.claude/settings.json` (#7422).
+/// Record tm's `enabledPlugins` allowlist for the launch (#7422, #12077).
 ///
 /// Why: a Claude Code plugin installed into the tm-managed `CLAUDE_CONFIG_DIR`
-/// loads its whole skill catalog into every session on the host, and there is
-/// no per-invocation flag to scope it — `enabledPlugins` is settings-only. The
-/// project tier outranks the user tier, so writing the map here is the one
-/// lever that turns a host-wide install into a per-project decision.
-/// What: enumerates every plugin the managed config dir knows about
-/// ([`crate::core::session_plugin_scope::known_plugins`]), maps each to `true`
-/// when the project's committed `[session] plugins` list names it and `false`
-/// otherwise, and merges that map into the existing `enabledPlugins` object.
-/// The opt-in list reaches this function through
-/// [`crate::core::session_mcp_scope::granted_plugins`], so an UNTRUSTED project
-/// grants nothing and every enumerated key is written `false`. Since #7892 the
-/// plugin half of `[session]` is the ONLY half trust gates: the server half
-/// follows Claude Code's own scoping, and `[session] mcp_servers` is parsed and
-/// ignored. Plugins keep the gate because Claude Code has no per-project plugin
-/// approval to defer to, and the file ships with the clone.
-/// tm owns ONLY the keys it enumerated: a key for a plugin tm cannot see is the
-/// operator's and is carried through untouched, the same merge discipline
-/// [`write_project_hooks`]'s entry-level strip already uses. Returns without
-/// writing when the merged object equals what is on disk, so an unchanged
-/// project takes no write on every launch.
+/// loads its whole skill catalog into every session on the host, and
+/// `enabledPlugins` is settings-only. #12077: the map used to be written into
+/// the project's `.claude/settings.json`; it now rides on the launch-settings
+/// record, which the carrier delivers on the `--settings` tier, so a default
+/// launch leaves the project file byte-identical.
+/// What: every plugin the managed config dir knows about
+/// ([`crate::core::session_plugin_scope::known_plugins`]) mapped to `true` when
+/// the project's granted `[session] plugins` list names it (an untrusted
+/// project grants nothing) and `false` otherwise, minus each key the project's
+/// `settings.local.json` sets, which keeps winning. Stored with
+/// [`super::launch_keys::set_launch_key`] only when it differs from the record
+/// ([`crate::core::session_scope_drift::plan_enabled_plugins`], which the
+/// `session_scope` doctor check and `tm doctor --fix` share). An `enabledPlugins`
+/// an earlier tm wrote into the project file is left there: it cannot be told
+/// apart from an operator's identical hand edit, and the flag tier outranks it.
 ///
-/// `config_dir` is the tm-managed `CLAUDE_CONFIG_DIR`. `None` — an
-/// unresolvable home — enumerates nothing and writes nothing, rather than
-/// writing an empty map that would disable plugins tm never saw.
-///
-/// #7678 moved the composition itself into
-/// [`crate::core::session_scope_drift::plan_enabled_plugins`] so that
-/// `tm doctor`'s `session_scope` check and `tm doctor --fix` read and repair
-/// through this same writer instead of a second implementation.
-/// Test: `write_enabled_plugins_denies_a_non_opted_plugin`,
-/// `write_enabled_plugins_denies_an_opt_in_from_an_untrusted_project`,
-/// `write_enabled_plugins_enables_an_opted_in_plugin`,
-/// `write_enabled_plugins_preserves_foreign_keys`,
-/// `write_enabled_plugins_skips_without_a_config_dir`.
+/// `config_dir` is the tm-managed `CLAUDE_CONFIG_DIR`. `None` writes nothing.
+/// Test: `a_launch_with_plugins_installed_leaves_the_project_byte_identical_12077`,
+/// `a_local_plugin_choice_keeps_winning_over_the_record_12077`.
 pub(crate) fn write_enabled_plugins(
     project_dir: &Path,
     config_dir: Option<&Path>,
@@ -320,27 +304,19 @@ pub(crate) fn write_enabled_plugins(
 
 /// [`write_enabled_plugins`] against an explicit trust decision (#7678).
 ///
-/// Why: the trust bit lives under the operator's `$HOME`, so `tm doctor --fix`
-/// could not be tested end-to-end against a TRUSTED project without redirecting
-/// it. Splitting the lookup from the write mirrors
-/// [`crate::core::session_mcp_scope::granted_plugins_with_trust`], which already
-/// does exactly this for the same `[session] plugins` list.
+/// Why: the trust bit lives under the operator's `$HOME`; the injected seam is
+/// what `tm doctor --fix`'s tests drive.
 /// What: see [`write_enabled_plugins`]. Writes nothing when `config_dir` is
 /// `None`, when the managed config dir knows about no plugins, or when the
-/// merged object already equals what is on disk — so a `--fix` against an
-/// in-sync project leaves the file, and its mtime, untouched. #7780: when it
-/// does write over a file that is not a JSON object, the original bytes are
-/// copied to a `settings.json.malformed-<stamp>` sibling first.
+/// record already carries the map.
 ///
-/// #7762: the plan is computed TWICE and that is deliberate. The first pass is
-/// an unlocked pre-check whose only job is to return early for the in-sync case,
-/// because taking the lock would create a `.claude/` and a lock sidecar in a
-/// project this writer is not going to touch. The pass that decides what to
-/// write is the one inside the lock, so the bytes published are always derived
-/// from a read no other process could have raced.
-/// Test: `write_enabled_plugins_enables_an_opted_in_plugin`,
-/// `session_scope_repair_writes_nothing_when_the_settings_already_match`,
-/// `write_enabled_plugins_backs_up_a_malformed_file_before_rewriting_it`.
+/// # Errors
+///
+/// The record's read or write error ([`PrepError`]); a broken record is never
+/// overwritten.
+///
+/// Test: `the_plan_reads_the_launch_record_not_the_project_file_12077`,
+/// `session_scope_repair_applies_the_default_deny_map`.
 pub(crate) fn write_enabled_plugins_with_trust(
     project_dir: &Path,
     config_dir: Option<&Path>,
@@ -357,39 +333,17 @@ pub(crate) fn write_enabled_plugins_with_trust(
         )
         .filter(|plan| !plan.drift.is_empty())
     };
-    if plan_now().is_none() {
+    // #12077: the map rides on the launch-settings record, the `--settings`
+    // tier every launch carries; the project's `settings.json` is never written.
+    let Some(plan) = plan_now() else {
         return Ok(());
-    }
-
-    let claude_dir = project_dir.join(".claude");
-    std::fs::create_dir_all(&claude_dir).map_err(|source| PrepError::Io {
-        path: claude_dir.clone(),
-        source,
-    })?;
-    let settings_path = claude_dir.join("settings.json");
-
-    crate::core::settings_lock::with_settings_lock(&settings_path, || {
-        let Some(plan) = plan_now() else {
-            return Ok(());
-        };
-
-        // #7780: `plan_enabled_plugins_with_trust` read the file with this
-        // writer's own tolerance, so `plan.merged` already discards a non-object
-        // file. This call is what turns that discard into a preserved copy — and
-        // refuses the rewrite when the copy cannot be made.
-        super::malformed_backup::preserve_if_malformed(&plan.settings_path)?;
-
-        crate::core::settings_lock::publish(&plan.settings_path, &plan.merged).map_err(|source| {
-            PrepError::Io {
-                path: plan.settings_path.clone(),
-                source,
-            }
-        })
-    })
-    .map_err(|source| PrepError::SettingsLock {
-        path: settings_path.clone(),
-        source,
-    })?
+    };
+    super::launch_keys::set_launch_key(
+        project_dir,
+        crate::core::session_plugin_scope::ENABLED_PLUGINS_KEY,
+        plan.merged,
+    )?;
+    Ok(())
 }
 
 /// Write the project-tier trusty-mpm-owned hooks into the project's
