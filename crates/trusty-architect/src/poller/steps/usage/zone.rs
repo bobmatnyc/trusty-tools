@@ -13,7 +13,9 @@
 //! force before the gap.
 //! Divergences from zoneinfo (pinned by tests below): the zone data is IANA
 //! 2024a as bundled in chrono-tz 0.9.0, so a zone added later (for example
-//! `America/Coyhaique`, 2025b) is unknown here; chrono-tz holds transitions
+//! `America/Coyhaique`, 2025b) is unknown here and later rule changes are
+//! absent (Paraguay, western and central Canada, Cuba, Moldova, Morocco;
+//! none for `America/New_York` from 2024 to 2099); chrono-tz holds transitions
 //! for years before 2100 only, so from 2100 every zone keeps its last offset,
 //! where zoneinfo extends the POSIX rule; keys are case-sensitive, where
 //! zoneinfo on a case-insensitive file system accepts `america/new_york`.

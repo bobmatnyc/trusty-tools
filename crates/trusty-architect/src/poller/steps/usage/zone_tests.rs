@@ -141,15 +141,33 @@ fn zone_wall_matches_astimezone() -> R {
 
 /// Divergence (a): the zone data is IANA 2024a, bundled in chrono-tz 0.9.0.
 /// zoneinfo on a host with 2025b or later accepts `America/Coyhaique`, and on
-/// a case-insensitive file system accepts any key casing.
+/// a case-insensitive file system accepts any key casing. Later rule changes
+/// are absent: zoneinfo with 2026f data reads -03:00 for Asuncion in July 2025
+/// and -07:00 for Vancouver in December 2026. New York agrees from 2024 to 2099.
 #[test]
-fn zone_data_is_2024a() {
+fn zone_data_is_2024a() -> R {
     for key in ["America/Coyhaique", "america/new_york"] {
         assert!(
             matches!(Zone::parse(key), Err(UsageError::UnknownZone(_))),
             "{key}"
         );
     }
+    let offset = |zone: &str, s: &str| -> Result<i64, UsageError> {
+        Ok(Zone::parse(zone)?.offset_secs(at(s)?))
+    };
+    assert_eq!(
+        offset("America/Asuncion", "2025-07-01T12:00:00Z")?,
+        -4 * 3600
+    );
+    assert_eq!(
+        offset("America/Vancouver", "2026-12-15T12:00:00Z")?,
+        -8 * 3600
+    );
+    assert_eq!(
+        offset("America/New_York", "2026-12-15T12:00:00Z")?,
+        -5 * 3600
+    );
+    Ok(())
 }
 
 /// Divergence (b): chrono-tz holds transitions for years before 2100, so
