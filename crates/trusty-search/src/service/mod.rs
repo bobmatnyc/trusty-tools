@@ -53,6 +53,8 @@ pub mod project_map_state;
 pub mod project_resolve;
 pub mod query_timeout;
 pub mod reconcile;
+// #10664 D3b: the daemon-wide automatic rebuild queue for embedder mismatches.
+pub mod auto_rebuild;
 pub mod reindex;
 pub mod roots_registry;
 // #8883: indexes this daemon serves but never rebuilds.

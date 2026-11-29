@@ -112,6 +112,8 @@ mod embed_pool_routing;
 mod embed_window_9284;
 // #10664: embedder identity stamped on build, compared at load.
 mod embedder_identity_10664;
+// #10664 D3b: a mismatched index is text-only and rebuilds by itself.
+mod auto_rebuild_10664;
 mod eviction_kg_paths;
 mod exact_match_floor;
 mod exact_match_perf;

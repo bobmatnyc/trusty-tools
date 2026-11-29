@@ -43,6 +43,8 @@ mod delete_close;
 // #10664: the embedder-identity stamp, compared at load and in status.
 pub(crate) mod docs_penalty;
 mod embedder_identity;
+// #10664 D3b: the vector-lane block for an embedder mismatch.
+pub mod vector_gate;
 // #6581: the migration-in-progress window and the error a query lands on there.
 mod files;
 // #8266: grep's file set, read without rehydrating an evicted corpus.
@@ -669,6 +671,10 @@ pub struct CodeIndexer {
     /// `skip_vector_false_index_file_still_embeds`.
     pub skip_vector: bool,
 
+    /// #10664 D3b: set while this index's vectors came from another model or
+    /// dimension; queries then skip the vector lane until a rebuild matches.
+    pub vector_gate: Arc<vector_gate::VectorGate>,
+
     /// This index's hard chunk cap, resolved once at construction.
     ///
     /// Why (#6369): the cap is a per-index quantity but its only source was
@@ -847,6 +853,7 @@ impl CodeIndexer {
             hnsw_load_failed: false,
             skip_kg: false,
             skip_vector: false,
+            vector_gate: Arc::default(),
             // #6369: resolve the cap once here, not on every insert.
             chunk_cap: max_chunks_per_index(),
             snapshot_guard: Arc::new(snapshot_guard::SnapshotGuard::default()),

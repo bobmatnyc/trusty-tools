@@ -42,6 +42,8 @@
 //! `reindex_walks_directory_and_emits_events`.
 
 // ── new submodules (issue #1175 split) ──────────────────────────────────────
+// #10664 D3b: the forced reindex an automatic embedder rebuild runs.
+pub(crate) mod auto_launch;
 mod batch;
 // Issue #3979: resume-from-checkpoint — durable "which run is building this
 // staging corpus" record plus the pure adopt/discard decision.
@@ -268,6 +270,8 @@ pub use orchestrator::{spawn_reindex, spawn_reindex_with_cleanup};
 /// Test: `a_second_claim_is_refused_and_names_the_running_job`,
 /// `a_second_reindex_request_is_refused_while_the_first_runs`.
 pub use claim::{try_claim_reindex, ReindexClaim, ReindexClaimError, RunningReindex};
+// #10664: the automatic rebuild waits while another run holds the claim.
+pub(crate) use claim::claim_slot;
 pub(crate) use orchestrator::spawn_claimed_reindex;
 
 // ── internal re-exports used by tests (via `use super::*` in tests.rs) ───────

@@ -316,7 +316,8 @@ impl CodeIndexer {
         let mut clock = StageClock::start(QueryPhase::Embed, rehydrate_ran, self.hnsw_promotions());
         // 1) Embed (cache-first).
         // #8348: an embed failure degrades an unpinned query to lexical.
-        let (embedding, mut vector_lane_error) = if lexical_only {
+        // #10664 D3b: an embedder-mismatched index answers from the text lanes only.
+        let (embedding, mut vector_lane_error) = if lexical_only || self.vector_gate.is_blocked() {
             (None, None)
         } else if let (Some(pre), Some(_)) = (query_vector, self.embedder.as_ref()) {
             // #9027: the fan-out already embedded this text once.
@@ -440,7 +441,8 @@ impl CodeIndexer {
         } else {
             match &query.refine_query {
                 // #8348: a refine embed failure drops the rerank, not the query.
-                Some(rq) if !rq.is_empty() => {
+                // #10664: the refine rerank compares against the same mismatched vectors.
+                Some(rq) if !rq.is_empty() && !self.vector_gate.is_blocked() => {
                     // #10195: the refine embed is embed time, not fusion time.
                     clock.enter(QueryPhase::Embed);
                     let (v, err) = self.embed_query_or_degrade(rq, false).await?;
