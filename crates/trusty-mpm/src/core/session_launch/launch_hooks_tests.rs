@@ -147,6 +147,24 @@ fn a_default_launch_leaves_a_hookless_project_file_byte_identical_12077() {
     assert!(!fx.file("settings.local.json").exists());
 }
 
+/// #12077 (a): a file whose only hook group is already empty holds no tm
+/// entry, so neither project file is rewritten; the shared strip's habit of
+/// dropping empty groups (`tm hooks clean`) must not reach a launch.
+#[test]
+fn an_empty_hook_group_leaves_both_project_files_byte_identical_12077() {
+    let fx = Fx::new();
+    let shared =
+        "{\"zeta\": 1, \"hooks\": {\"PreToolUse\": [{\"matcher\": \"Bash\", \"hooks\": []}]}}";
+    let local =
+        "{\n  \"hooks\": {\"Stop\": [{\"matcher\": \"\", \"hooks\": []}]},\n  \"alpha\": 2\n}\n";
+    let shared_path = fx.write("settings.json", shared);
+    let local_path = fx.write("settings.local.json", local);
+    let changed = strip_tm_project_hooks(&fx.project).expect("strip");
+    assert!(changed.is_empty(), "{changed:?}");
+    assert_eq!(std::fs::read_to_string(&shared_path).expect("read"), shared);
+    assert_eq!(std::fs::read_to_string(&local_path).expect("read"), local);
+}
+
 #[test]
 fn a_launch_removes_only_tms_entries_12077() {
     let fx = Fx::new();

@@ -1,0 +1,2 @@
+Added
+- `format_plan`, `format_runway`, `format_summary` and `hm` port the `usage.py plan` and `usage.py summary` text at the P3 freeze (Architect 2088d57a4b), byte for byte against the new `format.jsonl` goldens. A malformed reading, or a plan whose fields disagree, is an error rather than text. One divergence: a reading's `weekly_models` keys print sorted (ruling `weekly_models_keys_sorted`). `Effective` gains the reading's `source`. (#12030 P3c1)

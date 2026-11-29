@@ -392,13 +392,15 @@ fn validate_missing_skill_is_a_gap() {
     );
 }
 
+/// #12077: a launch writes no key into the project file, so an absent file is
+/// no gap of its own; only the `outputStyle` it would have carried is.
 #[test]
-fn validate_settings_missing_is_a_gap() {
+fn an_absent_settings_file_is_not_a_gap_12077() {
     let tmp = TempDir::new().unwrap();
     let fw = fully_provisioned(tmp.path());
     std::fs::remove_file(fw.claude_home_dir().join(".claude").join("settings.json")).unwrap();
     let report = validate_workspace(&fw);
-    assert!(report.gaps.contains(&DeploymentGap::SettingsMissing));
+    assert_eq!(report.gaps, vec![DeploymentGap::OutputStyleKeyMissing]);
 }
 
 #[test]
@@ -758,9 +760,10 @@ fn repair_writes_the_user_tier_under_claude_config_dir() {
 
     let settings: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&user_settings).unwrap()).unwrap();
+    // #12077: the `--settings` body carries tm's `statusLine`; no tier gets one.
     assert!(
-        settings.get("statusLine").is_some(),
-        "the user-tier statusLine must be seeded in the config dir: {settings}"
+        settings.get("statusLine").is_none(),
+        "no statusLine may be seeded in the config dir: {settings}"
     );
     assert!(
         settings.get("hooks").and_then(|h| h.get("Stop")).is_none(),
@@ -839,6 +842,14 @@ fn a_repair_never_writes_hooks_into_the_project_file_12077() {
         let value: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert!(value.get("hooks").is_none(), "{}: {value}", path.display());
     }
+}
+
+/// #12077: the pipeline writes no key into the project's settings file, so the
+/// preview must not say it may rewrite one.
+#[test]
+fn the_repair_preview_names_no_project_settings_write_12077() {
+    let text = RepairPlan::RerunPipeline.describe();
+    assert!(!text.contains("settings.json"), "{text}");
 }
 
 /// #10425: the plan `--repair --dry-run` prints is the branch `repair_with`

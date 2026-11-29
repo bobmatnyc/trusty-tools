@@ -198,9 +198,9 @@ async fn session_start_in_place_writes_the_user_tier_under_the_config_dir_9999()
     .await;
     result.expect("the fake tmux accepts the launch");
 
-    let user = std::fs::read_to_string(config_dir.path().join("settings.json"))
-        .expect("prep seeds the user tier in the config dir");
-    assert!(user.contains("statusLine"), "{user}");
+    // #12077: no `statusLine` in either tier; the `--settings` body carries it.
+    let user = std::fs::read_to_string(config_dir.path().join("settings.json")).unwrap_or_default();
+    assert!(!user.contains("statusLine"), "{user}");
     assert!(config_dir.path().join(".claude.json").exists());
     assert!(
         !tmp_home
@@ -1409,9 +1409,10 @@ async fn a_sandboxed_session_start_writes_nothing_to_the_real_config_dir_10025()
         !real_config.path().join(".claude.json").exists(),
         "no trust seed may reach the real config dir"
     );
-    let sandboxed = std::fs::read_to_string(home.join(".claude").join("settings.json"))
-        .expect("the user tier stays under the sandbox home");
-    assert!(sandboxed.contains("statusLine"), "{sandboxed}");
+    // #12077: and no `statusLine` reaches the sandbox home's user tier either.
+    let sandboxed =
+        std::fs::read_to_string(home.join(".claude").join("settings.json")).unwrap_or_default();
+    assert!(!sandboxed.contains("statusLine"), "{sandboxed}");
 }
 
 /// #12048: with `install.toml` moving `config_dir`, `tm session start` deploys

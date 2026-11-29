@@ -14,9 +14,14 @@
 //! distinct from the sandbox pass's (`sandbox-cleanup.json`), because that
 //! marker already exists on workspaces 1.14.16's sandbox pass finished, and
 //! each pass must finish and retry on its own. It reuses the sandbox pass's
-//! read, lock, prune, publish and marker writer unchanged. Only
-//! `settings.json` is touched: every earlier writer of these keys went through
-//! `merge_settings` or the skill-override writer, which write that file alone.
+//! read, lock, prune and marker writer; #12077 criterion e: its rewrite cuts
+//! the removed members out of the original text, so the operator's key order
+//! and final newline stay. The keys are removed from `settings.json` only:
+//! every earlier writer of them went through `merge_settings` or the
+//! skill-override writer, which write that file alone. #12077: the pass also
+//! removes tm's `statusLine` from `settings.json` and `settings.local.json`
+//! (`claude_settings_statusline_cleanup.rs`), and the marker records that step
+//! under `statusLine`; a marker without it (1.14.16) runs the step alone.
 //! Test: `claude_settings_keys_cleanup_tests.rs`.
 
 use std::collections::BTreeSet;
@@ -24,8 +29,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
-use super::cleanup::{SandboxCleanupError, marker_body, prune_locked, write_marker};
+use super::cleanup::{SandboxCleanupError, marker_body, prune_locked_in_place, write_marker};
 use super::detect::read_object;
+use super::statusline_cleanup::{STATUSLINE_KEY, clean_tm_project_statusline, project_step};
 use crate::core::session_launch::{COMPANION_KEYS, tm_companion_keys};
 use crate::core::skill_overrides::{OFF, SKILL_OVERRIDES_KEY};
 
@@ -93,16 +99,18 @@ pub enum LaunchKeysCleanupOutcome {
 /// Remove tm's launch keys from `workspace`'s project settings, once.
 ///
 /// What, in order:
-/// 1. the marker exists: [`LaunchKeysCleanupOutcome::AlreadyDone`];
+/// 1. the marker exists: [`LaunchKeysCleanupOutcome::AlreadyDone`], unless it
+///    lacks the #12077 `statusLine` record, when only that step runs;
 /// 2. `settings.json` is a symlink: [`LaunchKeysCleanupOutcome::SymlinkedSettings`],
 ///    no write and no marker;
-/// 3. no `settings.json`: [`LaunchKeysCleanupOutcome::NoSettingsFile`],
+/// 3. #12077: tm's `statusLine` leaves both project files;
+/// 4. no `settings.json`: [`LaunchKeysCleanupOutcome::NoSettingsFile`],
 ///    nothing created under `.claude/`, the marker written;
-/// 4. otherwise, when a value equals tm's, under the settings lock re-read,
-///    remove it ([`prune_locked`]) and publish; then write the marker with
-///    the removed and kept labels. A file holding none of tm's values is never
-///    rewritten, so it stays byte-identical; a rewrite sorts the keys, as the
-///    sandbox pass's does.
+/// 5. otherwise, when a value equals tm's, under the settings lock re-read,
+///    remove it ([`prune_locked_in_place`]) and publish; then write the marker
+///    with the removed and kept labels. A file holding none of tm's values is
+///    never rewritten, so it stays byte-identical; a rewrite keeps every byte
+///    outside the removed members.
 ///
 /// # Errors
 ///
@@ -120,7 +128,12 @@ pub enum LaunchKeysCleanupOutcome {
 /// `a_partial_detection_removes_no_skill_entry_12127`,
 /// `tms_companion_values_are_removed_and_edits_kept_12077`,
 /// `a_companion_publish_failure_is_an_error_and_writes_no_marker_12077`,
-/// `an_unreadable_settings_file_fails_the_cleanup_and_keeps_no_marker_12077`.
+/// `an_unreadable_settings_file_fails_the_cleanup_and_keeps_no_marker_12077`,
+/// `tms_statusline_is_removed_from_both_project_files_12077`,
+/// `a_marker_from_before_the_statusline_step_still_removes_it_once_12077`,
+/// `a_launch_key_rewrite_keeps_key_order_and_the_final_newline_12077`,
+/// `a_statusline_strip_publish_failure_writes_no_marker_12077`,
+/// `a_statusline_strip_parse_failure_writes_no_marker_12077`.
 pub fn clean_tm_launch_keys_once(
     workspace: &Path,
     ours: &TmLaunchKeys,
@@ -129,29 +142,59 @@ pub fn clean_tm_launch_keys_once(
         .join(".trusty-mpm")
         .join(LAUNCH_KEYS_CLEANUP_MARKER_FILE);
     if marker.exists() {
-        return Ok(LaunchKeysCleanupOutcome::AlreadyDone);
+        return statusline_step_after(&marker, workspace);
     }
     let file = workspace.join(".claude").join("settings.json");
     // #12127: `publish` renames over the path, which would replace the link.
     if std::fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_symlink()) {
         return Ok(LaunchKeysCleanupOutcome::SymlinkedSettings(file));
     }
+    // #12077: tm's `statusLine`, from both project files, before the keys.
+    let (status_removed, status_kept) = clean_tm_project_statusline(workspace)?;
+    let step = project_step(&status_removed, &status_kept);
     let wanted = ours.as_value();
     let Some(settings) = read_object(&file)? else {
-        return mark_absent(&marker, ours);
+        return mark_absent(&marker, ours, step);
     };
     let read = if split(&settings, &wanted).0.is_empty() {
         // #12127: nothing of tm's, so no rewrite at all.
         settings
     } else {
-        // #12077: part 4b's object values are tm's only when whole and equal.
-        match prune_locked(&file, &wanted, &COMPANION_KEYS)? {
+        // #12077: part 4b's object values are tm's only when whole and equal;
+        // the rewrite keeps the operator's key order and final newline.
+        match prune_locked_in_place(&file, &wanted, &COMPANION_KEYS)? {
             Some(read) => read,
-            None => return mark_absent(&marker, ours),
+            None => return mark_absent(&marker, ours, step),
         }
     };
-    let (removed, kept) = split(&read, &wanted);
-    write_marker(&marker, &body(&removed, &kept, ours, false))?;
+    let (mut removed, mut kept) = split(&read, &wanted);
+    let mut body = body(&removed, &kept, ours, false);
+    body[STATUSLINE_KEY] = step;
+    write_marker(&marker, &body)?;
+    removed.extend(status_removed);
+    kept.extend(status_kept);
+    Ok(LaunchKeysCleanupOutcome::Cleaned { removed, kept })
+}
+
+/// The `statusLine` step for a workspace whose marker exists (#12077).
+///
+/// Why: 1.14.16's pass wrote the marker and then 1.14.16 wrote tm's
+/// `statusLine` into the project, so a marker without the step's record runs
+/// the step alone, once, and adds the record.
+/// What: a marker holding [`STATUSLINE_KEY`] →
+/// [`LaunchKeysCleanupOutcome::AlreadyDone`]; otherwise the step, then the
+/// marker republished with its record.
+fn statusline_step_after(
+    marker: &Path,
+    workspace: &Path,
+) -> Result<LaunchKeysCleanupOutcome, SandboxCleanupError> {
+    let mut body = read_object(marker)?.unwrap_or_else(|| json!({}));
+    if body.get(STATUSLINE_KEY).is_some() {
+        return Ok(LaunchKeysCleanupOutcome::AlreadyDone);
+    }
+    let (removed, kept) = clean_tm_project_statusline(workspace)?;
+    body[STATUSLINE_KEY] = project_step(&removed, &kept);
+    write_marker(marker, &body)?;
     Ok(LaunchKeysCleanupOutcome::Cleaned { removed, kept })
 }
 
@@ -159,8 +202,11 @@ pub fn clean_tm_launch_keys_once(
 fn mark_absent(
     marker: &Path,
     ours: &TmLaunchKeys,
+    step: Value,
 ) -> Result<LaunchKeysCleanupOutcome, SandboxCleanupError> {
-    write_marker(marker, &body(&[], &[], ours, true))?;
+    let mut body = body(&[], &[], ours, true);
+    body[STATUSLINE_KEY] = step;
+    write_marker(marker, &body)?;
     Ok(LaunchKeysCleanupOutcome::NoSettingsFile)
 }
 

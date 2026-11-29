@@ -209,7 +209,7 @@ fn build_prompt_file_writes_resolved_prompt_for_project() {
 #[serial_test::serial]
 fn build_prompt_file_refreshes_the_compiled_prompt() {
     // Why (#4752 review, HIGH 3): `resume_managed` never calls `prepare_session*`
-    // on its healthy path — it goes `resume_self_heal` → `ensure_status_line` →
+    // on its healthy path — it goes `resume_self_heal` →
     // `ensure_deployment_complete` → `spawn_resume`, and `spawn_resume` builds
     // its prompt here. Before this fix, every resume, guided-resume and
     // crash-recovery launch ran a prompt that never reached the compiled path.
