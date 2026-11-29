@@ -49,7 +49,7 @@ use super::{start_session, start_session_in_place};
 // target's tests as threads in ONE process, so `$HOME` was repointed for every
 // sibling for the duration, and `#[serial]` excludes only other `#[serial]`
 // tests. `prepare_session_does_not_seed_the_workspace_on_the_managed_path` and
-// `global_hook_cleanup_reaches_the_real_home_under_an_overridden_root`
+// `global_hook_cleanup_never_writes_the_real_home_under_an_overridden_root_12077`
 // (`core::session_launch::tests`) are the regression tests for the escape.
 
 /// Run `git <args>` in `dir`, panicking with full context on failure.
@@ -935,6 +935,9 @@ async fn run_inplace(
 }
 
 /// [`run_inplace`] with the user tier relocated to `config_dir` (#9999).
+///
+/// Pins the stand-in hook binary first, so the launch resolves tm's hooks
+/// on a host with no installed `tm`.
 async fn run_inplace_in(
     url: &str,
     target: &std::path::Path,
@@ -942,6 +945,9 @@ async fn run_inplace_in(
     config_dir: Option<&std::path::Path>,
     tmux_bin: std::path::PathBuf,
 ) -> anyhow::Result<()> {
+    // #12077: these starts use `tempfile::TempDir`, not `hermetic_temp_dir`, so
+    // nothing pinned the hook binary; a CI runner with no installed tm refused.
+    crate::test_support::pin_test_hook_exe();
     let fw = trusty_mpm::core::paths::FrameworkPaths::under(home);
     let daemon = trusty_mpm::client::DaemonClient::with_client(reqwest::Client::new(), url);
     trusty_mpm::core::tmux::with_tmux_binary(
@@ -1358,6 +1364,56 @@ fn sandboxed_session_start_paths_stay_under_the_sandbox_home() {
     assert!(fw.root.starts_with(sandbox_home), "{fw:?}");
 }
 
+/// #10025: a sandboxed `tm session start` writes no trust seed, statusLine
+/// seed or legacy-hook strip into the caller's `CLAUDE_CONFIG_DIR`.
+///
+/// What: the sandbox home `resolve_launch_home` gives, the config dir
+/// [`super::start_config_dir`] picks with a temp "real" `CLAUDE_CONFIG_DIR`
+/// as the ambient value, then the in-place start under both. The real dir is
+/// seeded with a `trusty-memory` hook so the strip path runs. No env is written.
+/// Test: itself.
+#[serial_test::serial]
+#[tokio::test]
+async fn a_sandboxed_session_start_writes_nothing_to_the_real_config_dir_10025() {
+    use std::ffi::OsStr;
+    let process_home = tempfile::TempDir::new().expect("process home");
+    let sandbox = tempfile::TempDir::new().expect("sandbox");
+    let real_config = tempfile::TempDir::new().expect("real config dir");
+    let target = tempfile::TempDir::new().expect("tmp target dir");
+    let seeded = r#"{"hooks":{"Stop":[{"matcher":"","hooks":[{"type":"command","command":"trusty-memory hooks fire claude.stop"}]}]}}"#;
+    let real_settings = real_config.path().join("settings.json");
+    std::fs::write(&real_settings, seeded).expect("seed the real settings.json");
+    let data = sandbox.path().join("data");
+    let home = crate::commands::launch_home::resolve_launch_home(
+        Some(OsStr::new("1")),
+        Some(data.as_os_str()),
+        Some(process_home.path().to_path_buf()),
+    )
+    .expect("a sandbox with a data override resolves")
+    .expect("a sandbox home");
+    let ambient = Some(real_config.path().to_path_buf());
+    let config_dir = super::start_config_dir(Some(&home), Some(process_home.path()), ambient);
+
+    let (bin, _log) = scripted_fake_tmux(target.path(), "has-session");
+    let (_seen, url) = spawn_inplace_daemon(Vec::new()).await;
+    run_inplace_in(&url, target.path(), &home, config_dir.as_deref(), bin)
+        .await
+        .expect("the fake tmux accepts the launch");
+
+    assert_eq!(
+        std::fs::read_to_string(&real_settings).expect("real settings.json"),
+        seeded,
+        "no statusLine seed or hook strip may reach the real config dir"
+    );
+    assert!(
+        !real_config.path().join(".claude.json").exists(),
+        "no trust seed may reach the real config dir"
+    );
+    let sandboxed = std::fs::read_to_string(home.join(".claude").join("settings.json"))
+        .expect("the user tier stays under the sandbox home");
+    assert!(sandboxed.contains("statusLine"), "{sandboxed}");
+}
+
 /// #12048: with `install.toml` moving `config_dir`, `tm session start` deploys
 /// the framework source under the root `tm launch` reads, never `$HOME`.
 #[test]
@@ -1528,10 +1584,12 @@ fn an_opted_in_session_start_spec_carries_the_sandbox_inline_12077() {
     assert!(!plain.env_set.contains(&switch));
 }
 
-/// #12077 (a)/(b): `tm launch`, `tm connect` and the Architect launch get a
-/// sandbox payload only when opted in, and neither choice writes a sandbox key
-/// into the workspace's settings files, `~/.claude/settings.json` or the
-/// tm-owned config dir.
+/// #12077 (a)/(b): `tm launch` and `tm connect` get a sandbox payload only
+/// when opted in, and neither choice writes a sandbox key into the workspace's
+/// settings files, `~/.claude/settings.json` or the tm-owned config dir.
+/// #12077 part 4c: the Architect arm probes `claude --version`, so it rewrites
+/// `PATH` and lives in `env_serial`:
+/// `an_architect_launch_carries_the_sandbox_only_when_opted_in_12077`.
 #[test]
 fn launch_files_carry_the_sandbox_only_when_opted_in_12077() {
     use crate::commands::launch_home::launch_files_with;
@@ -1539,32 +1597,30 @@ fn launch_files_carry_the_sandbox_only_when_opted_in_12077() {
     let home = crate::test_support::hermetic_temp_dir();
     let workspace = crate::test_support::hermetic_temp_dir();
     let config = home.path().join("cfg");
-    for profile in [SessionProfile::Pm, SessionProfile::Architect] {
-        let off = launch_files_with(
-            workspace.path(),
-            Some(&config),
-            Some(home.path()),
-            profile,
-            false,
-        )
-        .expect("default launch files");
-        assert_eq!(off.sandbox, None, "{profile:?}: default is off");
-        let on = launch_files_with(
-            workspace.path(),
-            Some(&config),
-            Some(home.path()),
-            profile,
-            true,
-        )
-        .expect("opted-in launch files");
-        let enabled = on
-            .sandbox
-            .as_ref()
-            .and_then(|v| v.pointer("/sandbox/enabled"))
-            .cloned();
-        let want = serde_json::json!(!profile.is_architect());
-        assert_eq!(enabled, Some(want), "{profile:?}");
-    }
+    let profile = SessionProfile::Pm;
+    let off = launch_files_with(
+        workspace.path(),
+        Some(&config),
+        Some(home.path()),
+        profile,
+        false,
+    )
+    .expect("default launch files");
+    assert_eq!(off.sandbox, None, "{profile:?}: default is off");
+    let on = launch_files_with(
+        workspace.path(),
+        Some(&config),
+        Some(home.path()),
+        profile,
+        true,
+    )
+    .expect("opted-in launch files");
+    let enabled = on
+        .sandbox
+        .as_ref()
+        .and_then(|v| v.pointer("/sandbox/enabled"))
+        .cloned();
+    assert_eq!(enabled, Some(serde_json::json!(true)), "{profile:?}");
     for file in [
         workspace.path().join(".claude/settings.json"),
         workspace.path().join(".claude/settings.local.json"),

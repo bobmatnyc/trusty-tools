@@ -1105,22 +1105,16 @@ fn prepare_managed_config_writes_no_mcp_json_and_no_approval() {
     }
 }
 
-/// THE #7490 REGRESSION TEST at the seam every resume path shares — fails on
-/// the pre-fix code.
-///
-/// Why: `prepare_managed_config_with_exe` is what `spawn`, `spawn_resume` and
-/// the bare-`tm` in-place relaunch all reach, and before #7490 it provisioned
-/// the tm-owned config dir and left the PROJECT's `.claude/settings.json`
-/// exactly as it found it. A project whose `SessionStart` array predated the
-/// `tm hook` group therefore never gained it, however many times it was
-/// resumed — no savings row under the live Claude session id, no 💸 segment.
-/// What: seeds the incident file (memory hook only under `SessionStart`),
-/// runs the real function against a NAMED framework root (#8233) with a pinned
-/// installed-looking hook binary, and asserts the lifecycle entry arrived and
-/// the project's own entry stayed.
+/// #12077 part 4c: `prepare_managed_config_with_exe` — reached by `spawn`,
+/// `spawn_resume` and the bare-`tm` in-place relaunch — no longer merges tm's
+/// hook groups into the PROJECT's `.claude/settings.json` (the #7490 merge);
+/// each launch carries them on its `--settings` body instead.
+/// What: seeds a provisioned file, runs the real function against a NAMED
+/// framework root (#8233) with a pinned hook binary, and asserts the file is
+/// byte-identical.
 /// Test: itself.
 #[test]
-fn prepare_managed_config_merges_the_project_hook_group() {
+fn prepare_managed_config_writes_no_project_hooks_12077() {
     let root_dir = tempfile::tempdir().expect("root tempdir");
     let fw = crate::core::paths::FrameworkPaths::under(root_dir.path());
     let cwd_root = tempfile::tempdir().expect("tempdir");
@@ -1143,6 +1137,7 @@ fn prepare_managed_config_merges_the_project_hook_group() {
         .to_string(),
     )
     .expect("seed settings");
+    let before = std::fs::read(&settings).expect("read seed");
 
     prepare_managed_config_with_exe(
         &fw,
@@ -1152,17 +1147,10 @@ fn prepare_managed_config_merges_the_project_hook_group() {
     )
     .expect("a PM spawn prepares");
 
-    let after: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&settings).expect("read settings"))
-            .expect("settings is valid JSON");
-    let session_start = after["hooks"]["SessionStart"].to_string();
-    assert!(
-        session_start.contains(&format!("{} hook\"", crate::test_support::STABLE_HOOK_EXE)),
-        "every session-composition path must merge the SessionStart tm-hook group: {session_start}"
-    );
-    assert!(
-        session_start.contains("trusty-memory inbox-check"),
-        "the project's own SessionStart entry must survive: {session_start}"
+    assert_eq!(
+        std::fs::read(&settings).expect("read settings"),
+        before,
+        "#12077 part 4c: spawn, resume and relaunch write no project hooks"
     );
 }
 
@@ -2575,6 +2563,73 @@ fn a_managed_launch_refuses_an_opt_in_with_no_home_12077() {
     assert!(text.contains("home"), "{text}");
     assert_no_sandbox_in(&ws);
     assert!(!config.join("settings.json").exists(), "no user-tier write");
+}
+
+/// #12077: a workspace holding a 1.14.14 role record and a project file, and
+/// the home and config dir a managed launch hands the sandbox step.
+fn record_workspace() -> (
+    tempfile::TempDir,
+    std::path::PathBuf,
+    std::path::PathBuf,
+    std::path::PathBuf,
+) {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = std::fs::canonicalize(tmp.path()).expect("canonical");
+    let (ws, home, config) = (
+        root.join("ws"),
+        root.join("home"),
+        root.join("claude-config"),
+    );
+    for dir in [&ws.join(".claude"), &ws.join(".trusty-mpm"), &home, &config] {
+        std::fs::create_dir_all(dir).expect("mkdir");
+    }
+    std::fs::write(
+        ws.join(".trusty-mpm")
+            .join(crate::core::claude_sandbox::ROLE_RECORD_FILE),
+        serde_json::json!({"pm": {"sandbox": {"enabled": true}}}).to_string(),
+    )
+    .expect("record");
+    std::fs::write(
+        ws.join(".claude/settings.json"),
+        r#"{"sandbox":{"enabled":true},"model":"opus"}"#,
+    )
+    .expect("settings");
+    (tmp, ws, home, config)
+}
+
+/// #12077 (PR #12133 round 1): the role-record delete follows the launch's
+/// own opt-in, not the daemon's env. A resumed opted-in session under a
+/// daemon with no `TM_CLAUDE_SANDBOX` keeps the record.
+#[test]
+#[serial_test::serial]
+fn an_opted_in_managed_launch_keeps_the_role_record_without_the_env_12077() {
+    use crate::core::claude_sandbox::{ROLE_RECORD_FILE, SANDBOX_OPT_IN_ENV};
+    use crate::secret_source::test_env::EnvVarGuard;
+    let _unset = EnvVarGuard::unset(SANDBOX_OPT_IN_ENV);
+    let (_tmp, ws, home, config) = record_workspace();
+    let pm = crate::core::session_profile::SessionProfile::Pm;
+    super::managed_sandbox_at(&ws, Some(&home), &config, pm, true).expect("opted in");
+    assert!(
+        ws.join(".trusty-mpm").join(ROLE_RECORD_FILE).exists(),
+        "an opted-in launch keeps the record whatever the daemon's env says"
+    );
+}
+
+/// #12077 (PR #12133 round 1): the mirror — a launch that did not opt in
+/// deletes the record even when the daemon's env holds the switch.
+#[test]
+#[serial_test::serial]
+fn a_default_managed_launch_deletes_the_role_record_despite_the_env_12077() {
+    use crate::core::claude_sandbox::{ROLE_RECORD_FILE, SANDBOX_OPT_IN_ENV};
+    use crate::secret_source::test_env::EnvVarGuard;
+    let _on = EnvVarGuard::set(SANDBOX_OPT_IN_ENV, "1");
+    let (_tmp, ws, home, config) = record_workspace();
+    let pm = crate::core::session_profile::SessionProfile::Pm;
+    super::managed_sandbox_at(&ws, Some(&home), &config, pm, false).expect("default");
+    assert!(
+        !ws.join(".trusty-mpm").join(ROLE_RECORD_FILE).exists(),
+        "a launch that did not opt in deletes the record whatever the env says"
+    );
 }
 
 /// #12077 (criterion 4): a record that says OFF yields a spawn and resume
