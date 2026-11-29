@@ -8196,15 +8196,16 @@ html.lib-strip.rd-open body { padding-right: 0; }
     watchBusy.delete(p.id); unwatchAsk = ""; at = 0; load();
   }
   const name = (p) => p.label || p.id;   /* owner/project from the registered GitHub URL, else the alias */
-  const NONE = "~none", ownerKey = (p) => (p.owner && !p.no_github_url ? p.owner : NONE), ownerName = (k) => (k === NONE ? "No owner" : k);
-  function ownerGroups(ps) {   /* [{key, name, list}] by GitHub owner (case-insensitive order), "No owner" last, projects by label */
+  // #11966: GitHub owners are case-insensitive, so the group key is the lowercased owner and the name is the first spelling seen
+  const NONE = "~none", ownerKey = (p) => (p.owner && !p.no_github_url ? p.owner.toLowerCase() : NONE), ownerName = (k) => (k === NONE ? "No owner" : k);
+  function ownerGroups(ps) {   /* [{key, name, list}] by GitHub owner (case-insensitive), "No owner" last, projects by label */
     const m = new Map();
-    ps.forEach((p) => { const k = ownerKey(p); if (!m.has(k)) m.set(k, { key: k, name: ownerName(k), list: [] }); m.get(k).list.push(p); });
+    ps.forEach((p) => { const k = ownerKey(p); if (!m.has(k)) m.set(k, { key: k, name: k === NONE ? ownerName(k) : p.owner, list: [] }); m.get(k).list.push(p); });
     m.forEach((g) => g.list.sort((a, b) => name(a).toLowerCase().localeCompare(name(b).toLowerCase())));
     return Array.from(m.values()).sort((a, b) => (a.key === NONE) - (b.key === NONE) || a.key.toLowerCase().localeCompare(b.key.toLowerCase()));
   }
   function hashSub() { const m = /^#view\/projects\/(.+)$/.exec(location.hash || ""); if (!m) return ""; try { return decodeURIComponent(m[1]); } catch (_) { return ""; } }
-  const curOwner = () => { const s = hashSub(); return s.indexOf("owner:") === 0 ? s.slice(6) : ""; };   /* "" = all owners */
+  const curOwner = () => { const s = hashSub(); return s.indexOf("owner:") === 0 ? s.slice(6).toLowerCase() : ""; };   /* "" = all owners; #11966: lowercased like ownerKey, so an older mixed-case link still matches */
   const ownerHref = (k) => "#view/projects/" + encodeURIComponent("owner:" + k);
   const rowHref = (id) => "#view/projects/" + encodeURIComponent("project:" + id);
   function chips(p, host) {
@@ -8250,7 +8251,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     if (hashSub() === "archived") status = "archived";   /* the deep link sets the filter */
     $("pj-status").value = status;
     const groups = ownerGroups(data.projects), all = data.projects, err = data.registry_error, bar = $("pj-ownerbar"), arch = Array.isArray(data.archived) ? data.archived : [];
-    const known = !own || groups.some((g) => g.key === own);
+    const og = own ? groups.find((g) => g.key === own) : null, known = !own || !!og;   /* #11966: og names the owner as the group spells it */
     let shown = 0, inScope = 0;
     const idle = [];   /* the owner 2026-10-27 21:49Z: only projects with a live session sit in the owner groups; the rest go under one collapsed "Inactive" group, rows labelled owner/project */
     groups.forEach((g) => {
@@ -8273,7 +8274,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
       list.appendChild(d);
     }
     if (status !== "active") {   /* archived and decommissioned projects: one expandable row each, Restore inside */
-      const mine = arch.filter((a) => (!own || (a.owner || NONE) === own) && (!q || [a.id, a.label, a.state, a.archived_root, a.original_root].join(" ").toLowerCase().indexOf(q) >= 0));
+      const mine = arch.filter((a) => (!own || (a.owner || NONE).toLowerCase() === own) && (!q || [a.id, a.label, a.state, a.archived_root, a.original_root].join(" ").toLowerCase().indexOf(q) >= 0));
       if (mine.length) list.appendChild(el("p", "pj-sub pj-archhead", "Archived (" + mine.length + ")"));
       mine.forEach((a) => {
         const d = el("details", "pj-arch"), sm = el("summary");
@@ -8284,10 +8285,10 @@ html.lib-strip.rd-open body { padding-right: 0; }
         const ac = a.state === "archived" && window.projectsLc && window.projectsLc.restoreActs(a); if (ac) d.appendChild(ac);
         list.appendChild(d); shown++;
       });
-      inScope += arch.filter((a) => !own || (a.owner || NONE) === own).length;
+      inScope += arch.filter((a) => !own || (a.owner || NONE).toLowerCase() === own).length;   /* #11966: same case-insensitive owner as the groups */
     }
     bar.hidden = !own;
-    if (own) $("pj-ownertxt").textContent = known ? "Showing " + ownerName(own) + ": " + inScope + " of " + all.length + " projects." : "No registered project has owner " + ownerName(own) + ".";
+    if (own) $("pj-ownertxt").textContent = known ? "Showing " + og.name + ": " + inScope + " of " + all.length + " projects." : "No registered project has owner " + ownerName(own) + ".";
     const live = all.filter((p) => p.sessions.length).length;
     $("projects-sum").textContent = all.length + " projects, " + groups.length + (groups.length === 1 ? " owner, " : " owners, ") + live + " with live sessions" + (arch.length ? ", " + arch.length + " archived" : "");
     $("pj-note").classList.toggle("pj-err", !!err || !all.length);
@@ -8338,7 +8339,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     if (!data) return;
     let shown = 0;
     data.owners.forEach((g) => {
-      if (own && g.key !== own) return;
+      if (own && g.key.toLowerCase() !== own.toLowerCase()) return;   /* #11966: the Projects view now links owner:<lowercased owner> */
       const h = el("a", "pj-owner", g.owner || "No owner"); h.href = ownerHref(g.key);
       h.appendChild(el("span", "pj-sub", "(" + g.projects.length + ")"));
       list.appendChild(h);

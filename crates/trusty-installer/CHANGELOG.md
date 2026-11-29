@@ -6,6 +6,30 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.17.4] — 2026-11-28
+
+### Breaking
+
+- trusty-installer 0.17.3 ships a public-API break under the internal numbering
+  policy (docs/reference/semver-gate.md); recorded in `scripts/semver-accepted-breaks/trusty-installer-0.17.3.txt` (Refs #8699).
+- trusty-installer 0.17.4 ships a public-API break under the internal numbering
+  policy (docs/reference/semver-gate.md); recorded in `scripts/semver-accepted-breaks/trusty-installer-0.17.4.txt` (Refs #11587).
+  `SignTargetArg` gains four variants, `Browser`, `Console`, `Review` and `Installer`, so an exhaustive `match` over it must add arms.
+  `commands::macos_signing::post_install_search` and `post_install_mpm` are removed. Signing moved to the install-step signer
+  (`InstallSigner::sign_then_start` and `sign_member`), and the no-certificate TCC guidance they printed is now
+  `commands::macos_signing::post_install_guidance(member, json, existed_before, primary_path)`.
+
+### Fixed
+
+- `tctl install` signs every installed trusty binary through one step: each member's binaries as they land, before their service starts, then any other signable binary in the install directory, such as trusty-secrets and trusty-browser. Each signature is read back, and the install prints one line per binary. A binary already Developer-ID signed with its identifier is left alone. A failed signature with an identity configured makes the run exit 2. With no identity configured, each binary gets a `NOT signed` warning and the exit code is unchanged. The `--json` report carries a `signing` array (Refs #11587).
+- A member whose binary fails to sign is not started: `tctl install` skips its service or supervisor bootstrap, and `tctl upgrade` signs each upgraded binary before it restarts the daemon and restarts nothing when the sign fails. Either run then exits non-zero (Refs #11587).
+- `tctl sign` accepts `trusty-browser` (both binaries, identifier `com.trusty.browser`), `trusty-console`, `trusty-review` and `trusty-installer` (Refs #11587).
+- The `macos_signing` doc comment no longer links to the removed `post_install_search` and `post_install_mpm` hooks (Refs #11587).
+
+### Changed
+
+- `tctl sign <target>` exits 3 when no Developer ID Application certificate is available, and keeps exit 1 for every other signing failure, so a caller can tell the two apart. `scripts/install-trusty-memory-signed.sh` and `scripts/install-trusty-assistants-signed.sh` now soft-pass only exit 3, exiting 0 with `NOT SIGNED` as the last output line; a codesign error, a locked keychain or a wrong-Team-ID signature prints an ERROR line and exits 1 (Refs #11683).
+
 ## [0.17.3] — 2026-11-27
 
 ### Breaking

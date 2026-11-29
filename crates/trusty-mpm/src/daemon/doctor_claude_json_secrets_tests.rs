@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 use trusty_common::credentials::{KeyStore, KeyStoreError, MemoryKeyStore};
 
-use super::super::doctor_claude_json_secrets_repair::repair_with_store;
+use super::super::doctor_claude_json_secrets_repair::{legacy_root_steps, repair_with_store};
 use super::*;
 use crate::core::doctor_repair::{RepairMode, StepStatus};
 
@@ -86,7 +86,7 @@ fn row_warns_on_mode_0644_inside_a_0700_dir() {
     let dir = tempfile::tempdir().unwrap();
     write_config(dir.path(), &clean_config(), 0o644);
 
-    let row = check_claude_json_secrets(Some(dir.path()));
+    let row = check_claude_json_secrets(Some(dir.path()), None);
 
     assert_eq!(row.status, CheckStatus::Warn, "{}", row.message);
     assert!(row.message.contains("0644"), "{}", row.message);
@@ -99,7 +99,7 @@ fn row_fails_on_mode_0644_when_the_dir_is_not_0700() {
     write_config(dir.path(), &clean_config(), 0o644);
     chmod(dir.path(), 0o755);
 
-    let row = check_claude_json_secrets(Some(dir.path()));
+    let row = check_claude_json_secrets(Some(dir.path()), None);
 
     assert_eq!(row.status, CheckStatus::Fail, "{}", row.message);
     assert!(row.message.contains("0644"), "{}", row.message);
@@ -111,7 +111,7 @@ fn row_passes_on_mode_0600() {
     let dir = tempfile::tempdir().unwrap();
     write_config(dir.path(), &clean_config(), 0o600);
 
-    let row = check_claude_json_secrets(Some(dir.path()));
+    let row = check_claude_json_secrets(Some(dir.path()), None);
 
     assert_eq!(row.status, CheckStatus::Ok, "{}", row.message);
 }
@@ -121,7 +121,7 @@ fn row_fails_on_a_plaintext_credential() {
     let dir = tempfile::tempdir().unwrap();
     write_config(dir.path(), &config_with_token(), 0o600);
 
-    let row = check_claude_json_secrets(Some(dir.path()));
+    let row = check_claude_json_secrets(Some(dir.path()), None);
 
     assert_eq!(row.status, CheckStatus::Fail, "{}", row.message);
     assert!(
@@ -144,7 +144,7 @@ fn row_is_unknown_on_malformed_json() {
     chmod(&path, 0o600);
     chmod(dir.path(), 0o700);
 
-    let row = check_claude_json_secrets(Some(dir.path()));
+    let row = check_claude_json_secrets(Some(dir.path()), None);
 
     assert_eq!(row.status, CheckStatus::Unknown, "{}", row.message);
 }
@@ -157,7 +157,7 @@ fn row_warns_on_a_wide_backup_inside_a_0700_dir() {
     std::fs::write(&bak, "{}").unwrap();
     chmod(&bak, 0o644);
 
-    let row = check_claude_json_secrets(Some(dir.path()));
+    let row = check_claude_json_secrets(Some(dir.path()), None);
 
     assert_eq!(row.status, CheckStatus::Warn, "{}", row.message);
     assert!(row.message.contains(".claude.json.bak"), "{}", row.message);
@@ -215,7 +215,7 @@ fn fix_migrates_the_token_and_keeps_the_server_working() {
     assert_eq!(mode(&path), 0o600);
     assert!(!format!("{steps:?}").contains(FAKE_TOKEN));
     assert_eq!(
-        check_claude_json_secrets(Some(dir.path())).status,
+        check_claude_json_secrets(Some(dir.path()), None).status,
         CheckStatus::Ok
     );
 }
@@ -356,7 +356,7 @@ fn fix_never_strips_a_third_party_servers_credential() {
     assert_eq!(std::fs::read(&path).unwrap(), before);
     assert!(store.list().is_empty(), "the credential reached the store");
     assert!(!format!("{steps:?}").contains("ghp_10041notarealtoken"));
-    let row = check_claude_json_secrets(Some(dir.path()));
+    let row = check_claude_json_secrets(Some(dir.path()), None);
     assert_eq!(row.status, CheckStatus::Fail, "{}", row.message);
     assert!(row.message.contains("does not read"), "{}", row.message);
 }
@@ -369,14 +369,12 @@ fn row_fails_on_a_wide_config_dir() {
     write_config(dir.path(), &clean_config(), 0o600);
     chmod(dir.path(), 0o755);
 
-    let row = check_claude_json_secrets(Some(dir.path()));
+    let row = check_claude_json_secrets(Some(dir.path()), None);
 
     assert_eq!(row.status, CheckStatus::Fail, "{}", row.message);
-    assert!(
-        row.message.contains("directory is mode 0755"),
-        "{}",
-        row.message
-    );
+    // #11195: the row names the directory and its actual mode.
+    let named = format!("directory {} is mode 0755", dir.path().display());
+    assert!(row.message.contains(&named), "{}", row.message);
 }
 
 /// #11195: `--fix` tightens a wide config dir to 0700.
@@ -394,5 +392,117 @@ fn fix_tightens_a_wide_config_dir() {
             .iter()
             .any(|s| s.path == dir.path() && matches!(s.status, StepStatus::Applied { .. })),
         "{steps:?}"
+    );
+}
+
+/// A clean current root, plus a legacy root at `legacy_mode` holding a 0644
+/// `.claude.json`. Returns the legacy root.
+fn with_legacy_root(dir: &Path, legacy_mode: u32) -> PathBuf {
+    let current = dir.join("current");
+    std::fs::create_dir(&current).unwrap();
+    write_config(&current, &clean_config(), 0o600);
+    let legacy = dir.join("legacy").join("claude-config");
+    std::fs::create_dir_all(&legacy).unwrap();
+    std::fs::write(legacy.join(CLAUDE_JSON), "{}").unwrap();
+    chmod(&legacy.join(CLAUDE_JSON), 0o644);
+    chmod(&legacy, legacy_mode);
+    legacy
+}
+
+/// #11195 regression: a 0755 legacy root fails the row, naming path and mode.
+#[test]
+fn row_fails_on_a_wide_legacy_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let legacy = with_legacy_root(dir.path(), 0o755);
+
+    let row = check_claude_json_secrets(Some(&dir.path().join("current")), Some(&legacy));
+
+    assert_eq!(row.status, CheckStatus::Fail, "{}", row.message);
+    let named = format!("{} is mode 0755, not 0700", legacy.display());
+    assert!(row.message.contains(&named), "{}", row.message);
+}
+
+/// #11195: a 0700 legacy root is no finding.
+#[test]
+fn row_passes_a_0700_legacy_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let legacy = with_legacy_root(dir.path(), 0o700);
+
+    let row = check_claude_json_secrets(Some(&dir.path().join("current")), Some(&legacy));
+
+    assert_eq!(row.status, CheckStatus::Ok, "{}", row.message);
+}
+
+/// #11195: a legacy root that does not exist is no finding.
+#[test]
+fn row_ignores_a_missing_legacy_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let current = dir.path().join("current");
+    std::fs::create_dir(&current).unwrap();
+    write_config(&current, &clean_config(), 0o600);
+    let missing = dir.path().join("no-such").join("claude-config");
+
+    let row = check_claude_json_secrets(Some(&current), Some(&missing));
+
+    assert_eq!(row.status, CheckStatus::Ok, "{}", row.message);
+}
+
+/// #11195: `--fix` sets a 0755 legacy root to 0700 and leaves the files in it
+/// alone — the root's mode is what keeps other users out.
+#[test]
+fn fix_tightens_a_wide_legacy_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let legacy = with_legacy_root(dir.path(), 0o755);
+
+    let steps = legacy_root_steps(Some(&legacy), RepairMode::Apply);
+
+    assert_eq!(mode(&legacy), 0o700, "{steps:?}");
+    assert_eq!(steps.len(), 1, "{steps:?}");
+    assert!(
+        matches!(steps[0].status, StepStatus::Applied { .. }),
+        "{steps:?}"
+    );
+    assert_eq!(mode(&legacy.join(CLAUDE_JSON)), 0o644, "no per-file chmod");
+    let row = check_claude_json_secrets(Some(&dir.path().join("current")), Some(&legacy));
+    assert_eq!(row.status, CheckStatus::Ok, "{}", row.message);
+}
+
+/// #11195: `--fix` plans nothing for a missing or already-0700 legacy root.
+#[test]
+fn fix_is_silent_on_a_missing_legacy_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let tight = with_legacy_root(dir.path(), 0o700);
+    let missing = dir.path().join("no-such");
+
+    assert!(legacy_root_steps(Some(&missing), RepairMode::Apply).is_empty());
+    assert!(legacy_root_steps(Some(&tight), RepairMode::Apply).is_empty());
+    assert!(legacy_root_steps(None, RepairMode::Apply).is_empty());
+}
+
+/// #11195: a chmod that fails is a `Failed` step, never a silent pass.
+#[test]
+fn fix_reports_a_failed_root_chmod() {
+    let dir = tempfile::tempdir().unwrap();
+    let gone = dir.path().join("removed-before-the-fix");
+
+    let step = roots::tighten_root(&gone, RepairMode::Apply);
+
+    match &step.status {
+        StepStatus::Failed(why) => assert!(why.contains("chmod failed"), "{why}"),
+        other => panic!("expected Failed, got {other:?}"),
+    }
+}
+
+/// #11195: the legacy root is `claude-config` under the framework root.
+#[test]
+fn legacy_root_is_claude_config_under_the_framework_root() {
+    let base = tempfile::tempdir().unwrap();
+    let fw = crate::core::paths::FrameworkPaths::under(base.path());
+
+    let legacy = roots::legacy_claude_config_dir_in(&fw);
+
+    assert_eq!(
+        legacy,
+        base.path().join(".trusty-mpm").join("claude-config")
     );
 }

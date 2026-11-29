@@ -1,13 +1,12 @@
 // #7685: the public entry points moved to `entry.rs`; the ones re-exported at
 // the module boundary still arrive via `use super::*` below, and this one —
 // which has no production caller outside `entry` — is imported directly.
-use super::entry::isolated_framework_paths;
+use super::entry::{isolated_framework_paths, prepare_isolated_session_in};
 use super::search_index::register_project_index;
 use super::settings::{
     clean_global_trusty_memory_hooks, deploy_output_style, is_stale_bare_statusline_command,
     is_stale_statusline_command, preseed_workspace_trust, resolve_palace_slug,
-    resolve_statusline_binary_with, write_auto_memory_off, write_enabled_plugins,
-    write_output_style, write_project_hooks, write_status_line,
+    resolve_statusline_binary_with, write_enabled_plugins, write_project_hooks, write_status_line,
 };
 use super::*;
 use crate::core::content_source::test_support::rc;
@@ -75,6 +74,16 @@ impl EnvVarGuard {
             std::env::remove_var(key);
         }
         Self { key, prev }
+    }
+
+    /// Point `$HOME` at `home` with `CLAUDE_CONFIG_DIR` cleared (#12166).
+    ///
+    /// Why: `prepare_session` reads the ambient `CLAUDE_CONFIG_DIR`, which a
+    /// managed session sets to the operator's live config dir.
+    /// What: both guards, restored on drop.
+    /// Test: `prepare_session_writes_claude_md_and_stash` and its siblings.
+    pub(super) fn home(home: &std::path::Path) -> (Self, Self) {
+        (Self::set("HOME", home), Self::clear("CLAUDE_CONFIG_DIR"))
     }
 }
 
@@ -224,34 +233,34 @@ fn prepare_session_does_not_seed_the_workspace_on_the_managed_path() {
     );
 }
 
-/// The global hook cleanup reaches the real home, on an OVERRIDDEN managed root.
+/// The launch never writes the real home's `settings.json`, on an OVERRIDDEN
+/// managed root (#5544, #12077).
 ///
-/// Why (#5544): `--root` / `TRUSTY_MPM_ROOT` / config relocate the framework
-/// INSTALL (`core/standalone/load.rs` passes the result straight to
-/// `for_managed_project`), and an earlier revision derived the home from that
-/// base — so an override outside the home retargeted this cleanup at a file that
-/// does not exist. A missing file is success by contract, so the operator's real
-/// global `trusty-memory` hooks were never removed and nothing reported it.
-/// Asserting the EFFECT rather than a resolved path is what makes that
-/// indistinguishable-from-clean case visible.
-///
-/// FAILS BEFORE THE FIX: the seeded entry survives the cleanup untouched.
-///
-/// What: seeds `<home>/.claude/settings.json` with a `trusty-memory hooks fire`
-/// handler, builds the managed layout over a root deliberately outside any home,
-/// runs the cleanup with that home, and asserts the entry is gone.
+/// Why: #5544 pinned that this cleanup reached the real home under a relocated
+/// install. #12077 reverses the target: tm does not write the generic
+/// `~/.claude/settings.json`, so with no config dir named the strip leaves its
+/// hooks alone.
+/// What: seeds `<home>/.claude/settings.json` with tm's own old
+/// `prompt-context` group, prepares a session over a root outside any home, and
+/// asserts its hooks are unchanged.
 /// Test: this function IS the test.
 #[test]
-fn global_hook_cleanup_reaches_the_real_home_under_an_overridden_root() {
+fn global_hook_cleanup_never_writes_the_real_home_under_an_overridden_root_12077() {
     let home = tempdir().unwrap();
     let workspace = tempdir().unwrap();
     let settings = home.path().join(".claude").join("settings.json");
     std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
     std::fs::write(
         &settings,
-        r#"{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"trusty-memory hooks fire UserPromptSubmit"}]}]}}"#,
+        r#"{"hooks":{"UserPromptSubmit":[{"matcher":"","hooks":[{"type":"command","command":"trusty-memory prompt-context","timeout":60}]}]}}"#,
     )
     .unwrap();
+    let hooks_of = |path: &std::path::Path| -> serde_json::Value {
+        serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(path).unwrap()).unwrap()
+            ["hooks"]
+            .clone()
+    };
+    let before = hooks_of(&settings);
 
     let fw = crate::core::paths::FrameworkPaths::for_managed_project(
         std::path::Path::new("/opt/tm-roots/team-a/.trusty-mpm"),
@@ -261,23 +270,12 @@ fn global_hook_cleanup_reaches_the_real_home_under_an_overridden_root() {
     prepare_session_with_home(&fw, workspace.path(), None, true, Some(home.path()))
         .expect("prep succeeds");
 
-    let after = std::fs::read_to_string(&settings).expect("settings still readable");
-    assert!(
-        !after.contains("trusty-memory hooks fire"),
-        "the global trusty-memory hook entry must actually be removed — a cleanup \
-         pointed at a nonexistent file returns Ok(()) and looks identical (#5544). \
-         Settings after: {after}"
-    );
-    assert!(
-        !workspace
-            .path()
-            .join(".claude")
-            .join("settings.json")
-            .exists()
-            || !std::fs::read_to_string(workspace.path().join(".claude").join("settings.json"))
-                .unwrap_or_default()
-                .contains("trusty-memory hooks fire"),
-        "and the overridden install root must not have redirected it into the workspace"
+    // The user-tier statusLine seed (#12127 row 10, slice 5) still writes this
+    // file; the hook strip must not.
+    assert_eq!(
+        hooks_of(&settings),
+        before,
+        "#12077: the strip must leave the home file's hooks as they were"
     );
 }
 
@@ -332,7 +330,7 @@ fn prepare_session_stash_reflects_override() {
         // back a stash written by the first. Dedicated tmp_home keeps parallel
         // runs from racing on the shared ~/.claude/agents manifest.
         let tmp_home = tempdir().unwrap();
-        let _home = EnvVarGuard::set("HOME", tmp_home.path());
+        let _home = EnvVarGuard::home(tmp_home.path());
         let tmp = tempdir().unwrap();
         let project = tmp.path();
         let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -400,7 +398,7 @@ fn prepare_session_writes_claude_md_and_stash() {
     // `$HOME`, not `fw` — `#[serial]` + the override below keep this test off
     // the operator's real file and off every sibling test doing the same.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -489,7 +487,7 @@ fn prepare_session_writes_the_compiled_prompt_before_returning() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -536,7 +534,7 @@ fn prepare_session_fails_when_the_compiled_prompt_cannot_be_written() {
     // the compiled write itself — no other step of the preparation is
     // sabotaged, which is what keeps this test about the guard it names.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -582,7 +580,7 @@ fn prepare_session_for_managed_writes_the_per_session_compiled_prompt() {
     // FAILS BEFORE THIS CHANGE: there was one compiled prompt per project and
     // no way to scope it to a session at all.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -620,7 +618,7 @@ fn prepare_session_migrates_off_the_legacy_compiled_prompt() {
     // no answer.
     // FAILS BEFORE THIS CHANGE: the legacy file survived every launch.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -674,7 +672,7 @@ fn prepare_session_refuses_when_the_instructions_cannot_be_built() {
     // compiled write; if it ever returns non-fatally again, the ordering
     // contract's promise stops being true and this test fails.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -726,7 +724,7 @@ fn stash_write_failure_does_not_skip_the_fatal_instruction_write() {
     // preparation reports Ok. This test fails if the stash write is ever
     // restored to a `?`.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -754,7 +752,7 @@ fn prepare_session_deploys_project_tier_output_style() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -781,7 +779,7 @@ fn prepare_session_self_heals_missing_skill_source() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -823,7 +821,7 @@ fn prepare_session_self_heals_renamed_skill_source() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -884,7 +882,7 @@ async fn prepare_session_emits_stage_events_in_order() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -926,7 +924,7 @@ fn prepare_session_sets_output_style() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -935,9 +933,14 @@ fn prepare_session_sets_output_style() {
 
     let settings_path = project.join(".claude").join("settings.json");
     assert!(settings_path.exists(), ".claude/settings.json must exist");
-    let value: serde_json::Value =
+    // #12127: the style rides the `--settings` flag tier, not the file.
+    let file: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&settings_path).unwrap()).unwrap();
-    assert_eq!(value["outputStyle"], serde_json::json!("trusty-mpm"));
+    assert!(file.get("outputStyle").is_none(), "{file}");
+    assert_eq!(
+        effective_settings(project)["outputStyle"],
+        serde_json::json!("trusty-mpm")
+    );
 }
 
 #[test]
@@ -947,7 +950,7 @@ fn prepare_session_disables_auto_memory() {
     // switch, not only offer the helper. Same `$HOME` discipline as
     // `prepare_session_sets_output_style` above, and for the same reason.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -961,10 +964,8 @@ fn prepare_session_disables_auto_memory() {
     )
     .expect("prep succeeds");
 
-    let value: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(project.join(".claude").join("settings.json")).unwrap(),
-    )
-    .unwrap();
+    // #12127: the style rides the `--settings` flag tier; read what the launch runs with.
+    let value = effective_settings(project);
     assert_eq!(
         value["autoMemoryEnabled"],
         serde_json::json!(false),
@@ -985,7 +986,7 @@ fn prepare_session_keeps_auto_memory_off_when_trusty_memory_is_down() {
     // `true` the retired #7685 fallback wrote. The launch must still turn auto
     // memory OFF — there is no fallback any more.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     // trusty-memory is down for real: its socket names a path nothing listens on.
     let _memory = EnvVarGuard::set(
         trusty_common::memory_rpc::TRUSTY_MEMORY_SOCKET_ENV,
@@ -1010,15 +1011,20 @@ fn prepare_session_keeps_auto_memory_off_when_trusty_memory_is_down() {
     )
     .expect("prep succeeds");
 
-    let value: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(project.join(".claude").join("settings.json")).unwrap(),
-    )
-    .unwrap();
+    // #12127: the style rides the `--settings` flag tier; read what the launch runs with.
+    let value = effective_settings(project);
     assert_eq!(
         value["autoMemoryEnabled"],
         serde_json::json!(false),
         "auto memory is off for every session, trusty-memory down included: {value}"
     );
+    // #12127: the retired fallback's `true` is not the value the cleanup owns,
+    // so the file keeps it and the flag tier turns auto memory off.
+    let file: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(project.join(".claude").join("settings.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(file["autoMemoryEnabled"], serde_json::json!(true), "{file}");
     assert_eq!(
         value["outputStyle"],
         serde_json::json!("trusty-mpm"),
@@ -1034,7 +1040,7 @@ fn prepare_session_writes_configured_style() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -1049,10 +1055,8 @@ fn prepare_session_writes_configured_style() {
 
     prepare_session(&fw, project).expect("prep succeeds");
 
-    let value: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(project.join(".claude").join("settings.json")).unwrap(),
-    )
-    .unwrap();
+    // #12127: the style rides the `--settings` flag tier; read what the launch runs with.
+    let value = effective_settings(project);
     assert_eq!(
         value["outputStyle"],
         serde_json::json!("trusty-mpm-teacher")
@@ -1067,7 +1071,7 @@ fn prepare_session_explicit_style_overrides_config() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -1086,10 +1090,8 @@ fn prepare_session_explicit_style_overrides_config() {
     )
     .expect("prep succeeds");
 
-    let value: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(project.join(".claude").join("settings.json")).unwrap(),
-    )
-    .unwrap();
+    // #12127: the style rides the `--settings` flag tier; read what the launch runs with.
+    let value = effective_settings(project);
     assert_eq!(
         value["outputStyle"],
         serde_json::json!("trusty-mpm-research")
@@ -1104,7 +1106,7 @@ fn prepare_session_unknown_style_falls_back_to_default() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -1114,33 +1116,9 @@ fn prepare_session_unknown_style_falls_back_to_default() {
 
     prepare_session(&fw, project).expect("prep succeeds");
 
-    let value: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(project.join(".claude").join("settings.json")).unwrap(),
-    )
-    .unwrap();
+    // #12127: the style rides the `--settings` flag tier; read what the launch runs with.
+    let value = effective_settings(project);
     assert_eq!(value["outputStyle"], serde_json::json!("trusty-mpm"));
-}
-
-#[test]
-fn write_output_style_preserves_existing_keys() {
-    // Why: merging the style must not clobber an operator's other settings.
-    let tmp = tempdir().unwrap();
-    let project = tmp.path();
-    let claude_dir = project.join(".claude");
-    std::fs::create_dir_all(&claude_dir).unwrap();
-    std::fs::write(
-        claude_dir.join("settings.json"),
-        r#"{"theme":"dark","outputStyle":"old"}"#,
-    )
-    .unwrap();
-
-    write_output_style(project, None).expect("write succeeds");
-
-    let value: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(claude_dir.join("settings.json")).unwrap())
-            .unwrap();
-    assert_eq!(value["outputStyle"], serde_json::json!("trusty-mpm"));
-    assert_eq!(value["theme"], serde_json::json!("dark"));
 }
 
 /// #7685: Claude Code auto-memory (`MEMORY.md`) is not used in tm sessions —
@@ -1151,7 +1129,8 @@ fn write_auto_memory_off_disables_auto_memory() {
     let tmp = tempdir().unwrap();
     let project = tmp.path();
 
-    write_auto_memory_off(project).expect("write succeeds");
+    merge_settings_key(project, AUTO_MEMORY_KEY, serde_json::Value::Bool(false))
+        .expect("write succeeds");
 
     let value: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(project.join(".claude").join("settings.json")).unwrap(),
@@ -1162,8 +1141,7 @@ fn write_auto_memory_off_disables_auto_memory() {
 
 #[test]
 fn write_auto_memory_off_preserves_existing_keys() {
-    // The shared `merge_settings` body must carry every unrelated key through,
-    // exactly as `write_output_style` does.
+    // The shared `merge_settings` body must carry every unrelated key through.
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let claude_dir = project.join(".claude");
@@ -1174,7 +1152,8 @@ fn write_auto_memory_off_preserves_existing_keys() {
     )
     .unwrap();
 
-    write_auto_memory_off(project).expect("write succeeds");
+    merge_settings_key(project, AUTO_MEMORY_KEY, serde_json::Value::Bool(false))
+        .expect("write succeeds");
 
     let value: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(claude_dir.join("settings.json")).unwrap())
@@ -1198,126 +1177,13 @@ fn write_auto_memory_off_overrides_an_enabled_value() {
     )
     .unwrap();
 
-    write_auto_memory_off(project).expect("write succeeds");
+    merge_settings_key(project, AUTO_MEMORY_KEY, serde_json::Value::Bool(false))
+        .expect("write succeeds");
 
     let value: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(claude_dir.join("settings.json")).unwrap())
             .unwrap();
     assert_eq!(value["autoMemoryEnabled"], serde_json::json!(false));
-}
-
-/// #6807: the project tier is the only one a bare `claude` reads — the tm-owned
-/// `CLAUDE_CONFIG_DIR` copy reaches only the child tm spawns — so the footer
-/// must land here too.
-#[test]
-fn write_output_style_seeds_attribution() {
-    let tmp = tempdir().unwrap();
-    let project = tmp.path();
-
-    write_output_style(project, None).expect("write succeeds");
-
-    let value: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(project.join(".claude").join("settings.json")).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(
-        value["attribution"]["commit"].as_str(),
-        Some(crate::core::attribution::ATTRIBUTION_FOOTER),
-        "attribution.commit must be the shared trusty-mpm footer"
-    );
-    assert_eq!(
-        value["attribution"]["pr"].as_str(),
-        Some(crate::core::attribution::ATTRIBUTION_FOOTER),
-        "attribution.pr must be the shared trusty-mpm footer"
-    );
-}
-
-/// #6807: seeding is absent-only on this path too, matching
-/// `ensure_settings_defaults`.
-#[test]
-fn write_output_style_preserves_operator_attribution() {
-    let tmp = tempdir().unwrap();
-    let project = tmp.path();
-    let claude_dir = project.join(".claude");
-    std::fs::create_dir_all(&claude_dir).unwrap();
-    std::fs::write(
-        claude_dir.join("settings.json"),
-        r#"{"attribution":{"commit":"operator text","pr":""}}"#,
-    )
-    .unwrap();
-
-    write_output_style(project, None).expect("write succeeds");
-
-    let value: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(claude_dir.join("settings.json")).unwrap())
-            .unwrap();
-    assert_eq!(
-        value["attribution"]["commit"].as_str(),
-        Some("operator text"),
-        "an operator-set attribution.commit must survive the seed"
-    );
-    assert_eq!(
-        value["attribution"]["pr"].as_str(),
-        Some(""),
-        "an operator-set attribution.pr must survive the seed"
-    );
-}
-
-#[test]
-fn write_output_style_sets_active_style() {
-    // Why: HR-4 — an explicitly resolved active style id must be written into
-    // settings.json so a native-capable Claude Code applies it.
-    let tmp = tempdir().unwrap();
-    let project = tmp.path();
-
-    write_output_style(project, Some("trusty-mpm-research")).expect("write succeeds");
-
-    let value: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(project.join(".claude").join("settings.json")).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(
-        value["outputStyle"],
-        serde_json::json!("trusty-mpm-research")
-    );
-}
-
-#[test]
-fn write_output_style_empty_falls_back_to_default() {
-    // Why: a blank/whitespace id must not blank the outputStyle key; it falls
-    // back to the professional default.
-    let tmp = tempdir().unwrap();
-    let project = tmp.path();
-
-    write_output_style(project, Some("   ")).expect("write succeeds");
-
-    let value: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(project.join(".claude").join("settings.json")).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(value["outputStyle"], serde_json::json!("trusty-mpm"));
-}
-
-#[test]
-fn write_output_style_sets_spinner_tips() {
-    // Why: trusty-mpm sessions must override the operator's generic
-    // claude-mpm spinner tips with project-specific ones; the settings.json
-    // merge must enable tips and write a non-empty tips array.
-    let tmp = tempdir().unwrap();
-    let project = tmp.path();
-
-    write_output_style(project, None).expect("write succeeds");
-
-    let value: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(project.join(".claude").join("settings.json")).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(value["spinnerTipsEnabled"], serde_json::json!(true));
-    let tips = value["spinnerTipsOverride"]["tips"]
-        .as_array()
-        .expect("spinnerTipsOverride.tips must be an array");
-    assert!(!tips.is_empty(), "spinner tips must be non-empty");
-    assert!(tips.iter().all(|tip| tip.is_string()));
 }
 
 #[test]
@@ -1634,13 +1500,13 @@ fn remove_global_hooks_removes_trusty_memory_entries() {
           "hooks": {
             "PostToolUse": [
               { "matcher": "*", "hooks": [ { "type": "command", "command": "bash track.sh" } ] },
-              { "matcher": "Write|Edit|Bash", "hooks": [ { "type": "command", "command": "trusty-memory hooks fire claude.post-tool-use" } ] }
+              { "matcher": "Write|Edit|Bash", "hooks": [ { "type": "command", "command": "trusty-memory hooks fire claude.post-tool-use", "timeout": 60 } ] }
             ],
             "Stop": [
-              { "matcher": "", "hooks": [ { "type": "command", "command": "trusty-memory hooks fire claude.stop" } ] }
+              { "matcher": "", "hooks": [ { "type": "command", "command": "trusty-memory hooks fire claude.stop", "timeout": 60 } ] }
             ],
             "UserPromptSubmit": [
-              { "matcher": "", "hooks": [ { "type": "command", "command": "trusty-memory hooks fire claude.user-prompt" } ] }
+              { "matcher": "", "hooks": [ { "type": "command", "command": "trusty-memory hooks fire claude.user-prompt", "timeout": 60 } ] }
             ]
           }
         }"#,
@@ -1918,7 +1784,7 @@ fn prepare_session_reports_output_style() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -1949,7 +1815,7 @@ fn prepare_session_reports_skill_deploy() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -1972,7 +1838,7 @@ fn prepare_session_is_idempotent() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -2023,7 +1889,7 @@ fn prepare_session_default_deploys_all_seeded_agents() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -2068,7 +1934,7 @@ fn prepare_session_never_retracts_the_operator_home_agents_tier() {
     // this: the standalone driver passes a MANAGED `fw`, so it never exercises
     // the home-tier shape.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let mut fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -2128,7 +1994,7 @@ fn prepare_session_manifest_filters_agent_set() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let mut fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -2172,7 +2038,7 @@ fn prepare_session_manifest_sets_default_style() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let mut fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -2189,10 +2055,8 @@ fn prepare_session_manifest_sets_default_style() {
 
     prepare_session(&fw, project).expect("prep succeeds");
 
-    let value: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(project.join(".claude").join("settings.json")).unwrap(),
-    )
-    .unwrap();
+    // #12127: the style rides the `--settings` flag tier; read what the launch runs with.
+    let value = effective_settings(project);
     assert_eq!(
         value["outputStyle"],
         serde_json::json!("trusty-mpm-research")
@@ -2207,7 +2071,7 @@ fn prepare_session_config_style_overrides_manifest() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let mut fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -2231,10 +2095,8 @@ fn prepare_session_config_style_overrides_manifest() {
 
     prepare_session(&fw, project).expect("prep succeeds");
 
-    let value: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(project.join(".claude").join("settings.json")).unwrap(),
-    )
-    .unwrap();
+    // #12127: the style rides the `--settings` flag tier; read what the launch runs with.
+    let value = effective_settings(project);
     assert_eq!(
         value["outputStyle"],
         serde_json::json!("trusty-mpm-teacher"),
@@ -2864,7 +2726,7 @@ fn trust_project(project: &std::path::Path) {
 fn write_enabled_plugins_enables_an_opted_in_plugin() {
     let tmp = tempdir().unwrap();
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let project = tmp.path().join("repo");
     let config_dir = tmp.path().join("cfg");
     std::fs::create_dir_all(&project).unwrap();
@@ -2897,7 +2759,7 @@ fn write_enabled_plugins_enables_an_opted_in_plugin() {
 fn write_enabled_plugins_denies_an_opt_in_from_an_untrusted_project() {
     let tmp = tempdir().unwrap();
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let project = tmp.path().join("repo");
     let config_dir = tmp.path().join("cfg");
     std::fs::create_dir_all(&project).unwrap();
@@ -2969,4 +2831,41 @@ fn write_enabled_plugins_skips_without_a_config_dir() {
         !project.join(".claude").join("settings.json").exists(),
         "nothing to decide means nothing to write"
     );
+}
+
+/// #10025: the isolated prep (`tm launch`, `tm connect`, `tm fleet init`, meta
+/// launch) writes the user tier under the named config dir, never `<home>/.claude`.
+///
+/// What: [`prepare_isolated_session_in`] with one temp dir as the home and
+/// another as the config dir, both arguments; no process environment is written.
+/// Test: itself.
+#[test]
+fn isolated_prep_writes_the_user_tier_under_the_config_dir_10025() {
+    let home = tempdir().unwrap();
+    let config_dir = tempdir().unwrap();
+    let project = tempdir().unwrap();
+
+    prepare_isolated_session_in(
+        project.path(),
+        None,
+        Some(home.path()),
+        Some(config_dir.path()),
+    )
+    .expect("prep succeeds");
+
+    let user = std::fs::read_to_string(config_dir.path().join("settings.json"))
+        .expect("the user-tier settings.json lands in the config dir");
+    assert!(user.contains("statusLine"), "{user}");
+    let claude_json = std::fs::read_to_string(config_dir.path().join(".claude.json"))
+        .expect("the trust seed lands in <config_dir>/.claude.json");
+    assert!(
+        claude_json.contains("hasTrustDialogAccepted"),
+        "{claude_json}"
+    );
+    for stray in [".claude/settings.json", ".claude.json"] {
+        assert!(
+            !home.path().join(stray).exists(),
+            "{stray} must not be written under the home when a config dir is named"
+        );
+    }
 }

@@ -379,6 +379,12 @@ pub(crate) async fn reconcile_with_policy(
                 live.insert(key);
                 continue;
             }
+            // #12159: a dropped-event rescan is the watcher too; a file new
+            // to the index passes the same budget gate a live save does.
+            if !crate::service::watch_budget::admit(index_id, roots, indexer, abs, &rel).await {
+                live.insert(key);
+                continue;
+            }
             let (chunks, _entities) = chunk_ast(&rel, &content);
             let ids: Vec<String> = chunks.iter().map(|c| c.id.clone()).collect();
             live.insert(key.clone());
