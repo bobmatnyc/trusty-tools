@@ -253,6 +253,17 @@ pub enum UsageError {
     /// A time outside `datetime`'s years 1-9999, or an infinite span.
     #[error("OverflowError: date value out of range")]
     OutOfRange,
+    /// A zone key `ZoneInfo` refuses before any lookup: empty, absolute, or
+    /// not a normalized relative path (#12030 P3b).
+    #[error("ValueError: ZoneInfo keys must be normalized relative paths, got: {0}")]
+    BadZoneKey(String),
+    /// A well-formed zone key the bundled zone data does not hold. Never read
+    /// as UTC (#12030 P3b).
+    #[error("ZoneInfoNotFoundError: 'No time zone found with key {0}'")]
+    UnknownZone(String),
+    /// Wall-clock fields `datetime(...)` rejects, such as February 30.
+    #[error("ValueError: {0}")]
+    BadDate(String),
     /// A ledger or state value of the wrong JSON type.
     #[error("TypeError: {key} is {value}, not {want}")]
     WrongType {

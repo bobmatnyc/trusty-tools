@@ -114,6 +114,10 @@ path = "src/bin/trusty-architect-statusline-tee.rs"
 # written by hand (src/classify/matchers.rs, src/sha1.rs) to stay inside that
 # list. A3a adds libc (Architect ruling Q5) for kill(pid, 0), getloadavg,
 # statvfs and the CPU count the host sensors read.
+# Owner ruling D3d: chrono and chrono-tz approved for the usage.py tz port
+# (#12030). chrono-tz carries the IANA zone data; chrono is its TimeZone API.
+chrono = { workspace = true }
+chrono-tz = { workspace = true }
 libc = { workspace = true }
 serde = { workspace = true }
 # #10063: `float_roundtrip` parses every float exactly, so a dashboard

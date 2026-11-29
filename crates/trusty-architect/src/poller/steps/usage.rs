@@ -27,6 +27,7 @@ mod ledger;
 mod plan;
 mod record;
 mod utc;
+mod zone;
 
 use std::fs::OpenOptions;
 use std::io;
@@ -53,6 +54,7 @@ pub use self::record::{
     carried_over_from_previous_account, record_outcome, record_reading, refusal_text, sample_cache,
 };
 pub use self::utc::UtcTime;
+pub use self::zone::{Wall, Zone};
 use crate::classify::{Alert, BoxReading, PaneInfo, alert};
 pub use crate::error::UsageError;
 use crate::input::InputState;
