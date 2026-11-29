@@ -1173,3 +1173,21 @@ async fn automatic_upsert_never_downgrades_or_classifies_12216() {
         assert_eq!(origin_of(&p).as_deref(), want, "stored {stored:?}: {p:?}");
     }
 }
+
+/// #12216: an init refused because a different repo holds the name leaves
+/// that row's `registered_via` as it was.
+#[tokio::test]
+async fn refused_init_for_a_different_repo_leaves_the_row_unchanged_12216() {
+    let dir = TempDir::new().expect("tempdir");
+    let registry = registry_with_raw_records(&dir, widget_row(Some("auto"))).await;
+    let mut init = with_origin(make_project("widget"), "explicit");
+    init.repo_url = "https://github.com/other/gadget".into();
+    let kept = registry
+        .register_unless_present(init)
+        .await
+        .expect("no store error");
+    assert!(kept.is_some(), "the name holder was kept");
+    let p = registry.get("widget").await.expect("get");
+    assert_eq!(p.repo_url, "https://github.com/acme/widget", "{p:?}");
+    assert_eq!(origin_of(&p).as_deref(), Some("auto"), "{p:?}");
+}

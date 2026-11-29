@@ -147,12 +147,15 @@ impl ProjectRegistry {
     /// `https://github.com/o/r`). A legacy record with no stored key is matched
     /// on the key [`origin_key`] derives from its `repo_url`. Otherwise it stores `project` with the key
     /// (or a fresh `local:<uuid>` one) and answers `Ok(None)`. #12216: a kept
-    /// row's `registered_via` alone is upgraded, by [`RegistrationSource::merged`].
+    /// row's `registered_via` alone is upgraded, by [`RegistrationSource::merged`],
+    /// and only when it is the same repo (`repo_url` or key); a name-only match
+    /// is left unchanged.
     /// Test: `register_unless_present_matches_on_project_key`,
     /// `register_unless_present_keeps_a_legacy_record_without_a_key`,
     /// `project_init_with_ssh_origin_keeps_the_https_record_10586`,
     /// `project_init_reports_the_kept_record_for_a_different_origin_10586`,
-    /// `register_unless_present_upgrades_auto_and_never_downgrades_12216`.
+    /// `register_unless_present_upgrades_auto_and_never_downgrades_12216`,
+    /// `refused_init_for_a_different_repo_leaves_the_row_unchanged_12216`.
     pub async fn register_unless_present(
         &self,
         mut project: Project,
@@ -167,6 +170,15 @@ impl ProjectRegistry {
                     .values()
                     .find(|p| holds_registration(p, &project, key.as_deref()));
                 if let Some(kept) = present {
+                    // #12216: a row kept by name alone is a different repo;
+                    // a refused init leaves it unchanged.
+                    let same_repo = kept.repo_url == project.repo_url
+                        || key
+                            .as_deref()
+                            .is_some_and(|key| held_keys(kept).iter().any(|held| held == key));
+                    if !same_repo {
+                        return Ok(Some(kept.clone()));
+                    }
                     // #12216: an explicit init upgrades a kept `auto` row's
                     // origin; no other field of the kept row changes.
                     let name = kept.name.clone();
