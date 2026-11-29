@@ -8,6 +8,26 @@ Unreleased changes live as fragments in `changelog.d/`.
 
 ---
 
+## [0.10.0] — 2026-11-28
+
+### Added
+
+- `browser_open_tab` opens a background tab at an allowed URL and returns it already leased to the session; `browser_close_tab` closes only a tab the session opened, answering `TabNotOpened` for a user tab leased with `browser_select` and `TabNotLeased` for a tab the session does not lease (#11208)
+- `page_screenshot` returns the viewport as a PNG image block with a `capture_id`, the image size, the captured region and the viewport metrics (CSS size, devicePixelRatio, zoom, scroll), captured with CDP `Page.captureScreenshot` over the existing `debugger` permission; a capture over the size budget answers `CaptureTooLarge` and is never downscaled (#11211)
+- `page_click_at` and `page_type_at` take image pixels of a capture, map them to CSS pixels and dispatch trusted CDP input; they answer `StaleCapture` for a capture older than 5 s or a changed viewport, and `OutOfViewport` for a point outside it (#11211)
+- A screenshot whose image aspect ratio differs from its region by more than 2% (the viewport resized mid-capture) answers `StaleCapture`; an `open_tab` or `close_tab` with an unknown outcome is journaled, so a retry with the same `request_id` never opens a second tab, and a tab the extension created but could not finish is closed (#11211)
+
+## [0.9.0] — 2026-11-27
+
+### Fixed
+
+- `trusty-browser --version` and `trusty-browser-mcp --version` now print the crate version and exit 0; both were refused as an unexpected argument (#11802).
+- `install-host`, `install-service` and `launchd-plist` never record a cargo build-directory binary: they register the `cargo install` binary instead, or refuse with the rejected path and the install command ([#11927](https://github.com/bobmatnyc/trusty-tools/issues/11927))
+- The native-host launchers answer a missing binary with an error naming its path and the repair step, so the popup's Retry shows it instead of "Native host has exited" ([#11927](https://github.com/bobmatnyc/trusty-tools/issues/11927))
+- `install-service` and `uninstall-service` take over a launcher or plist whose binary is gone (not found; an unreadable binary still counts as present), and the launcher form 0.8.2 wrote, instead of refusing them as unrelated ([#11927](https://github.com/bobmatnyc/trusty-tools/issues/11927))
+- `uninstall-service` run from a build binary also matches the registration of the installed binary it would substitute, and its own ([#11927](https://github.com/bobmatnyc/trusty-tools/issues/11927))
+- A binary in any cargo profile directory (such as `target/ci-smoke/`) counts as a build path; a `debug` or `release` segment deeper under a `target` directory no longer does ([#11927](https://github.com/bobmatnyc/trusty-tools/issues/11927))
+
 ## [0.8.2] — 2026-11-27
 
 ### Breaking

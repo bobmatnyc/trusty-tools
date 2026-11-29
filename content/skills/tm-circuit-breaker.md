@@ -3,7 +3,7 @@ name: tm-circuit-breaker
 description: Complete circuit breaker enforcement patterns with examples and remediation for the trusty-mpm PM
 user-invocable: false
 metadata:
-  version: "1.0.2"
+  version: "1.0.3"
 category: pm-framework
 tags: [circuit-breaker, enforcement, pm-required, validation]
 effort: high
@@ -101,8 +101,8 @@ investigation intent (>2 patterns); investigation keywords ("check",
 "analyze", "find", "explore", "investigate").
 
 **Action**: BLOCK — delegate to the Research agent. Before Read/Grep, the PM
-must attempt `trusty-search search "<q>" --json` (or the MCP `search_semantic`
-/ `search_lexical`, see #11771) first (see CB#10 below and `tm-tool-usage-guide`).
+must attempt `trusty-search search "<q>" --json` (or `trusty-search semantic|lexical
+"<q>"`, #11625) first (see CB#10 below and `tm-tool-usage-guide`).
 
 **Allowed exception**: up to 3 small config/doc files (`Cargo.toml`,
 `package.json`, `.mcp.json`) read for delegation context only — never source
@@ -184,11 +184,12 @@ explicitly; internal refactor with no public API change.
 **Trigger**: PM directly calls browser-automation or `gh issue`/`gh pr`
 tooling instead of delegating.
 
-**Detection**: `mcp__trusty-browser__*`, `mcp__claude-in-chrome__*`, `mcp__chrome-devtools__*`,
+**Detection**: `mcp__trusty-browser-mcp__*`, `mcp__claude-in-chrome__*`, `mcp__chrome-devtools__*`,
 `mcp__playwright__*`; `gh issue list/view/create/close`; `gh pr
 view/list/diff/review`.
 
-**Action**: delegate to **Web QA** (browser, on trusty-browser) or **Version Control** (PRs/git
+**Action**: delegate to **Web QA** (browser, on trusty-browser only;
+claude-in-chrome only on explicit owner request) or **Version Control** (PRs/git
 hosting operations). Ticket-shaped work (issue creation, ticket state
 transitions) delegates to the **ticketing** agent — see `tm-ticketing`.
 

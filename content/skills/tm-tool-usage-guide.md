@@ -3,7 +3,7 @@ name: tm-tool-usage-guide
 description: Detailed tool usage patterns and examples for the trusty-mpm PM agent
 user-invocable: false
 metadata:
-  version: "1.0.3"
+  version: "1.0.4"
 category: pm-reference
 tags: [tools, mcp, delegation, pm-required]
 effort: medium
@@ -50,8 +50,8 @@ Before delegating to Research or reading any file:
    cross-palace sweep, `tm memory recall-deep` or `recall-all`.
 2. `trusty-search search "<q>" --json` from the repo, or
    `trusty-search query "<q>" -i <index>` from elsewhere (hybrid BM25+vector).
-   The narrower `search_semantic` / `search_lexical`, `search_similar` and
-   `list_indexes` stay MCP tools until a `trusty-search` release ships #11771.
+   For a narrower lane, use `trusty-search semantic|lexical|kg "<q>"` (see the
+   table below).
 3. Only if both are insufficient — delegate to Research.
 
 Both tools are mandatory-first, not optional. Skipping straight to Read/Grep
@@ -68,18 +68,18 @@ trusty-search query "skill deploy no-op" -i <index-id>  # from elsewhere
 ```
 
 A `TRUSTY_INDEX` variable in the environment can override the index; pass
-`-i` from outside the repo. The `mcp__trusty-search__*` rows stay MCP until a
-`trusty-search` release ships #11771/#11774:
+`-i` from outside the repo. Every search tool has a native verb, so an mpm
+session never needs an `mcp__trusty-search__*` name (#11625):
 
 | Command | Use |
 |---|---|
-| `search_semantic` / `search_lexical` (MCP) | Narrower single-strategy search when hybrid over- or under-matches |
+| `trusty-search semantic "<q>"` / `trusty-search lexical "<q>"` | Narrower single-strategy search when hybrid over- or under-matches |
 | `trusty-search query "<q>" --indexes "*"` | Cross-project search when the scope is unclear |
-| `search_similar` (MCP) | Find code semantically similar to a known snippet |
-| `search_kg` / `get_call_chain` (MCP) | Structural queries — call graphs, symbol relationships |
-| `grep` / `typeahead` (MCP) | Lexical lookup once you already know the token to find |
+| `trusty-search similar <file> --function <sym>` | Find code semantically similar to a known snippet |
+| `trusty-search kg "<q>"` / `trusty-search call-chain <sym>` | Structural queries — call graphs, symbol relationships |
+| `trusty-search grep <pattern>` / `trusty-search typeahead <prefix>` | Lexical lookup once you already know the token to find |
 | `trusty-search health` | Health check — **use instead of `curl`/`lsof`** (CB#7) |
-| `trusty-search list` / `index-status`; `list_indexes` (MCP) for details | Discover what projects are indexed and their freshness |
+| `trusty-search list [--details]` / `index-status` | Discover what projects are indexed and their freshness |
 
 **Index Pinning (Automatic, MCP tools):** In managed sessions, your `.mcp.json` pinpoints
 the session's own project index (via `trusty-search serve --index <id>`) so bare
@@ -180,8 +180,9 @@ and search verbs.
   Engineer, or Edit/Write directly (CB#14).
 - Implementation commands (`npm start`, `docker run`, `cargo build --release`
   as a deploy step) → the appropriate Ops agent.
-- Browser automation (`mcp__trusty-browser__*`, `mcp__claude-in-chrome__*`, `mcp__playwright__*`) →
-  Web QA (CB#6).
+- Browser automation (`mcp__trusty-browser-mcp__*`, `mcp__claude-in-chrome__*`, `mcp__playwright__*`) →
+  Web QA on trusty-browser only; claude-in-chrome only on explicit owner
+  request (CB#6).
 
 ## Forbidden MCP Tools for the PM
 
@@ -190,6 +191,6 @@ and search verbs.
 | Code modification | `Edit`, `Write` of source **past the direct-action budget** — delegate once a task will take more than 3 direct actions, or the moment a 3-action estimate stops holding mid-flight (#4594). Non-source writes and `.git/COMMIT_EDITMSG` are unbudgeted | `engineer` |
 | Deep investigation | `Grep`/`Glob` used repeatedly | Research |
 | Ticketing | `mcp__mcp-ticketer__*`, `mcp__github__*` issue/PR tools, `WebFetch` on ticket URLs | ticketing agent (see `tm-ticketing`) |
-| Browser | `mcp__trusty-browser__*`, `mcp__claude-in-chrome__*`, `mcp__playwright__*` | web-qa (on trusty-browser) |
+| Browser | `mcp__trusty-browser-mcp__*`, `mcp__claude-in-chrome__*`, `mcp__playwright__*` | web-qa, on trusty-browser only; claude-in-chrome only on explicit owner request |
 
 See `tm-circuit-breaker` for the full enforcement model and `tm-delegation-patterns` for agent selection.

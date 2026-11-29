@@ -4,7 +4,8 @@
 //! branch on the profile; only the launch proves they agree in one session.
 //! What: runs `prepare_session_inner` against a scratch `$HOME` whose
 //! `.trusty-mpm/config.toml` is the user-level allowlist, and reads back the
-//! settings and the instruction stash (`.trusty-mpm/last-instructions.md`).
+//! effective settings (#12127: the project file under the recorded flag-tier
+//! keys) and the instruction stash (`.trusty-mpm/last-instructions.md`).
 //! Test: this is the test module.
 
 use super::tests::EnvVarGuard;
@@ -12,6 +13,7 @@ use super::*;
 use crate::core::content_source::test_support::rc;
 use crate::core::session_profile::{ARCHITECT_MODEL, SessionProfile};
 use tempfile::tempdir;
+use trusty_common::install_paths::MPM_DIR_NAME;
 
 /// Launch `project` with `home` as `$HOME`; return the profile, the settings
 /// and the stash.
@@ -32,10 +34,8 @@ fn launch_in(project: &Path, home: &Path) -> (SessionProfile, serde_json::Value,
         },
     )
     .expect("the launch prepares");
-    let settings = serde_json::from_str(
-        &std::fs::read_to_string(project.join(".claude").join("settings.json")).unwrap(),
-    )
-    .unwrap();
+    // #12127: the keys ride the `--settings` flag tier; read what the launch runs with.
+    let settings = effective_settings(project);
     let stash = std::fs::read_to_string(
         crate::core::harness_root::harness_dir(project).join("last-instructions.md"),
     )
@@ -46,7 +46,7 @@ fn launch_in(project: &Path, home: &Path) -> (SessionProfile, serde_json::Value,
 /// A scratch `$HOME` whose user config allow-lists `project`.
 fn home_allowing(project: &Path) -> tempfile::TempDir {
     let home = tempdir().unwrap();
-    let root = home.path().join(".trusty-mpm");
+    let root = home.path().join(MPM_DIR_NAME);
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(
         root.join("config.toml"),

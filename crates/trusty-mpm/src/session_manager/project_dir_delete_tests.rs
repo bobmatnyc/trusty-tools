@@ -10,6 +10,7 @@ use super::super::worktree_git_fixture::{
 };
 use super::*;
 use crate::core::presence_local::{Authenticator, PresenceOutcome};
+use trusty_common::install_paths::MPM_DIR_NAME;
 
 /// A fake presence check that answers `outcome` and counts its calls.
 struct FakeAuth {
@@ -771,9 +772,9 @@ fn a_spawn_provisioned_dir_is_excused_every_provisioning_file() {
     let _home = spawn_provisioned(&fx);
     // Premise: the real spawn wrote the ledgered provisioning files.
     let all = super::super::decommission_force::dirty_entries(&fx.repo);
-    for want in ["?? .claude/settings.json", "?? CLAUDE.md"] {
-        assert!(all.iter().any(|l| l == want), "missing {want}: {all:?}");
-    }
+    // #12077: `.claude/settings.json` is no longer always written (no
+    // `statusLine`); the plugin allowlist may still write it.
+    assert!(all.iter().any(|l| l == "?? CLAUDE.md"), "{all:?}");
     // Every entry the real spawn left outside `.trusty-mpm/` is excused.
     assert_eq!(unexcused(&fx.repo), Vec::<String>::new());
     let sessions = [session(
@@ -964,8 +965,8 @@ fn non_canonical_repo(fx: &GitWorktreeFixture) -> PathBuf {
 /// A user home whose `.trusty-mpm/config.toml` holds `text`.
 fn home_with_config(text: &str) -> tempfile::TempDir {
     let home = tempfile::tempdir().expect("home");
-    std::fs::create_dir_all(home.path().join(".trusty-mpm")).expect("mkdir .trusty-mpm");
-    std::fs::write(home.path().join(".trusty-mpm/config.toml"), text).expect("write config");
+    std::fs::create_dir_all(home.path().join(MPM_DIR_NAME)).expect("mkdir .trusty-mpm");
+    std::fs::write(home.path().join(MPM_DIR_NAME).join("config.toml"), text).expect("write config");
     home
 }
 
@@ -1024,7 +1025,7 @@ fn an_env_named_architect_dir_is_protected() {
 fn an_unreadable_or_malformed_user_config_refuses_the_delete() {
     // #10992 critic HIGH: never proceed on a defaulted config.
     let home = home_with_config("[architect\nprojects = 3\n");
-    let config = home.path().join(".trusty-mpm/config.toml");
+    let config = home.path().join(MPM_DIR_NAME).join("config.toml");
     let err = crate::core::architect_store::protected_architect_dirs(&no_env, Some(home.path()))
         .expect_err("malformed config");
     assert!(err.contains(&config.display().to_string()), "{err}");
@@ -1032,7 +1033,7 @@ fn an_unreadable_or_malformed_user_config_refuses_the_delete() {
         return;
     }
     std::fs::write(&config, "[architect]\nprojects = []\n").expect("rewrite config");
-    let _lock = Locked::new(&home.path().join(".trusty-mpm"));
+    let _lock = Locked::new(&home.path().join(MPM_DIR_NAME));
     let err = crate::core::architect_store::protected_architect_dirs(&no_env, Some(home.path()))
         .expect_err("unreadable config");
     assert!(err.contains(&config.display().to_string()), "{err}");
@@ -1139,6 +1140,8 @@ fn settings_snapshots(repo: &Path) -> Vec<PathBuf> {
 fn spawn_provisioned_ignoring_claude(fx: &GitWorktreeFixture) -> tempfile::TempDir {
     std::fs::write(fx.repo.join(".gitignore"), ".claude/\n").expect("write .gitignore");
     GitWorktreeFixture::commit_all_and_push(&fx.repo, "ignore .claude");
+    // #12077: the backups need prior tm bytes in `settings.json`.
+    super::super::decommission_settings_backup_tests::seed_an_earlier_launchs_settings(&fx.repo);
     let home = crate::test_support::hermetic_temp_dir();
     let fw = crate::core::paths::FrameworkPaths::for_managed_workspace_under(home.path(), &fx.repo);
     let exe = Path::new(crate::test_support::STABLE_HOOK_EXE);
@@ -1151,6 +1154,8 @@ fn spawn_provisioned_ignoring_claude(fx: &GitWorktreeFixture) -> tempfile::TempD
         None,
     )
     .expect("the spawn preparation succeeds");
+    // #12077 part 4c: no launch writes these backups now; replay an older one.
+    crate::test_support::replay_pre_4c_hook_backups(&fx.repo);
     // Premise: the spawn wrote both backups the live check named.
     assert!(
         fx.repo.join(".claude/settings.json.bak").is_file(),

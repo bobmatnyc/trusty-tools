@@ -8,8 +8,9 @@
 //! no check is an intention.
 //!
 //! What: [`check_statusline`] probes the three things that have actually broken
-//! — the `statusLine` command in the settings tiers (present, and pointing at a
-//! binary that exists), the savings ledger and per-session statusline record
+//! — the `statusLine` command in tm's managed tier (#12077: every launch's
+//! `--settings` body carries one, so no project or user file is asked for it;
+//! a stale tm entry still warns), the savings ledger and per-session statusline record
 //! store (readable, not corrupt), and the render rule itself against a synthetic
 //! fold. `Fail` only when the segment CANNOT render; `Warn` when it can but has
 //! nothing to show yet. Read-only; the repair is `tm doctor --fix`'s
@@ -30,22 +31,20 @@ pub(crate) use crate::core::statusline_settings::{TierState, tier_state};
 /// Probe whether the `💸` segment can render for this machine.
 ///
 /// Why: see the module header.
-/// What: gathers the settings tiers in play — the project's, and the user's
-/// `~/.claude/settings.json` — plus whether the savings ledger and the
+/// What: gathers the one tier tm still owns — the managed `CLAUDE_CONFIG_DIR`'s
+/// `settings.json` (#12077: never a project or user file) — plus whether the savings ledger and the
 /// per-session statusline record store under `framework_root` are readable, and
 /// folds them through [`build_statusline_check`].
 /// Test: the fold's branches are covered directly; this wrapper only binds the
 /// real probes to it.
-pub(super) fn check_statusline(project_dir: Option<&Path>, framework_root: &Path) -> DoctorCheck {
-    let mut tiers: Vec<(PathBuf, TierState)> = Vec::new();
-    if let Some(project) = project_dir {
-        let path = project.join(".claude").join("settings.json");
-        tiers.push((path.clone(), tier_state(&path)));
-    }
-    if let Some(home) = std::env::var_os("HOME") {
-        let path = Path::new(&home).join(".claude").join("settings.json");
-        tiers.push((path.clone(), tier_state(&path)));
-    }
+pub(super) fn check_statusline(framework_root: &Path) -> DoctorCheck {
+    // #12077: project and user files owe tm no `statusLine`.
+    let tiers: Vec<(PathBuf, TierState)> =
+        crate::core::trusty_tools_config::managed_claude_config_dir()
+            .map(|dir| dir.join("settings.json"))
+            .map(|path| (path.clone(), tier_state(&path)))
+            .into_iter()
+            .collect();
     build_statusline_check(
         &tiers,
         ledger_state(&crate::core::savings::savings_log_in(framework_root)),
@@ -83,12 +82,13 @@ pub(crate) fn store_is_readable(usage_dir: &Path) -> bool {
 ///
 /// Why: every branch is then assertable without a settings file, a ledger or a
 /// home directory, which is what keeps this check deterministic on CI.
-/// What: `Fail` when NO tier carries a usable entry, when the ledger cannot be
-/// read, when the record store cannot be listed, or when the render rule itself
-/// declines a synthetic fold — those are the four ways the segment cannot
-/// render. `Warn` when it can render but has no rows yet, or when some tier is
-/// stale while another is wired. `Ok` otherwise, naming the row count.
-/// Test: `a_wired_machine_with_rows_is_ok`, `no_tier_wired_fails`,
+/// What: `Fail` when the ledger cannot be read, when the record store cannot
+/// be listed, or when the render rule itself declines a synthetic fold — the
+/// ways the segment cannot render. #12077: a tier with no entry is no fault,
+/// since every tm launch carries `statusLine` on its `--settings` body. `Warn`
+/// when a tier holds a stale tm entry, or when there are no rows yet. `Ok`
+/// otherwise, naming the row count.
+/// Test: `a_wired_machine_with_rows_is_ok`, `no_tier_wired_is_not_a_failure_12077`,
 /// `a_stale_tier_beside_a_wired_one_warns`, `an_unreadable_ledger_fails`,
 /// `an_absent_ledger_warns`, `an_unlistable_store_fails`.
 pub(crate) fn build_statusline_check(
@@ -112,7 +112,7 @@ pub(crate) fn build_statusline_check(
             "the per-session statusline record store under the framework root \
              cannot be listed, so the segment has no denominator to price \
              against. Remediation: check the permissions on \
-             `~/.trusty-mpm/usage/`."
+             `~/.trusty-mpm/usage/`." // path-literal: allow
                 .to_string(),
         );
     }
@@ -143,30 +143,17 @@ pub(crate) fn build_statusline_check(
         .map(|(path, _)| path)
         .collect();
 
-    if wired.is_empty() {
-        return DoctorCheck::new(
-            NAME,
-            CheckStatus::Fail,
-            format!(
-                "no settings tier carries a usable `statusLine` command ({} tier(s) \
-                 checked, {} stale), so Claude Code renders no status bar at all and \
-                 the 💸 segment can never appear. Remediation: `tm doctor --fix --yes`, \
-                 or start a session — provisioning seeds both tiers (#7617).",
-                tiers.len(),
-                stale.len()
-            ),
-        );
-    }
+    // #12077: no "no tier wired" failure — every tm launch carries
+    // `statusLine` on its `--settings` body, so no file owes one.
     if let Some(path) = stale.first() {
         return DoctorCheck::new(
             NAME,
             CheckStatus::Warn,
             format!(
-                "`statusLine` is wired in {} tier(s), but {} points at a binary that \
-                 is ephemeral or no longer on disk — whichever tier Claude Code \
-                 resolves first decides what renders. Remediation: \
-                 `tm doctor --fix --yes` (#7617).",
-                wired.len(),
+                "{} carries a `statusLine` that points at a binary that is ephemeral or \
+                 no longer on disk; tm's launches carry their own on the `--settings` \
+                 body, but a session reading this tier first renders nothing. \
+                 Remediation: `tm doctor --fix --yes` (#7617, #12077).",
                 path.display()
             ),
         );
@@ -175,7 +162,7 @@ pub(crate) fn build_statusline_check(
         return DoctorCheck::new(
             NAME,
             CheckStatus::Warn,
-            "`statusLine` is wired and every input is readable, but the savings \
+            "tm's `--settings` body carries `statusLine` and every input is readable, but the savings \
              ledger holds no rows yet, so the 💸 segment shows its empty state. \
              Start a session and re-run; `tm doctor`'s `tool_output_compression` \
              check says whether anything the segment folds has been recorded."
@@ -186,8 +173,9 @@ pub(crate) fn build_statusline_check(
         NAME,
         CheckStatus::Ok,
         format!(
-            "`statusLine` is wired in {} settings tier(s), the savings ledger holds \
-             {rows} row(s), and the 💸 render rule produces a figure",
+            "tm's `--settings` body carries `statusLine` on every launch ({} tm-owned \
+             tier(s) also wired), the savings ledger holds {rows} row(s), and the 💸 \
+             render rule produces a figure",
             wired.len()
         ),
     )

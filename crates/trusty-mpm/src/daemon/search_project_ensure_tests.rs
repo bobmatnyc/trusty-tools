@@ -33,6 +33,7 @@ fn project(repo_url: &str, key: Option<&str>) -> Project {
         project_key: key.map(str::to_string),
         decommissioned_at: None,
         archived_at: None,
+        registered_via: None,
     }
 }
 

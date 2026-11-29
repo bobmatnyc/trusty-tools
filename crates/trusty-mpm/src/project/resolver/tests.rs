@@ -31,6 +31,7 @@ fn proj(name: &str, repo_url: &str) -> Project {
         project_key: None,
         decommissioned_at: None,
         archived_at: None,
+        registered_via: None,
     }
 }
 
@@ -51,6 +52,7 @@ fn proj_tagged(name: &str, repo_url: &str, tags: &[&str], desc: &str) -> Project
         project_key: None,
         decommissioned_at: None,
         archived_at: None,
+        registered_via: None,
     }
 }
 
@@ -91,6 +93,7 @@ fn session_with_repo(repo_url: &str) -> SessionRecord {
         terminal_at: None,
         stop_cause: None,
         kind: Default::default(),
+        claude_sandbox: false,
     }
 }
 
@@ -131,6 +134,7 @@ fn session_no_repo() -> SessionRecord {
         terminal_at: None,
         stop_cause: None,
         kind: Default::default(),
+        claude_sandbox: false,
     }
 }
 
@@ -759,7 +763,7 @@ fn local_checkout_for_keeps_an_absolute_repo_url() {
 fn local_checkout_for_expands_a_tilde_repo_url_10604() {
     let home = std::path::Path::new("/home/u");
     assert_eq!(
-        local_checkout_for_url_in("~/trusty-mpm-projects/trusty-tools", Some(home)),
+        local_checkout_for_url_in("~/trusty-mpm-projects/trusty-tools", Some(home)), // path-literal: allow (tilde input)
         Some(PathBuf::from("/home/u/trusty-mpm-projects/trusty-tools"))
     );
     assert_eq!(
@@ -768,7 +772,7 @@ fn local_checkout_for_expands_a_tilde_repo_url_10604() {
     );
     // No home to expand against: no answer, not a guessed managed clone.
     assert_eq!(
-        local_checkout_for_url_in("~/trusty-mpm-projects/trusty-tools", None),
+        local_checkout_for_url_in("~/trusty-mpm-projects/trusty-tools", None), // path-literal: allow (tilde input)
         None
     );
 }

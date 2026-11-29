@@ -33,7 +33,7 @@ use crate::session_manager::worktree_reclaim::{ClaimLiveness, LiveClaims, Worksp
 #[path = "doctor_worktrees.rs"]
 mod doctor_worktrees;
 use doctor_worktrees::check_worktrees;
-pub(crate) use doctor_worktrees::gather_worktree_counts;
+pub(crate) use doctor_worktrees::{InventoryOutcome, gather_worktree_counts};
 pub use doctor_worktrees::{WORKTREE_REMEDIATION_COMMAND, WorktreeOrphanCounts};
 
 // #3605: `check_worktrees` above counts orphaned worktree DIRECTORIES. This is
@@ -322,6 +322,11 @@ use doctor_search_pin::check_search_index_pin;
 #[path = "doctor_search_project.rs"]
 mod doctor_search_project;
 use doctor_search_project::check_search_project;
+
+// #10535: daemon-wide index hygiene counts from `search.project.health`.
+#[path = "doctor_search_index_health.rs"]
+mod doctor_search_index_health;
+use doctor_search_index_health::check_search_index_health;
 
 // #9664: `tm doctor --fix` parks what `search_project_duplicate_index` flags.
 #[path = "doctor_search_park.rs"]
@@ -635,7 +640,7 @@ pub(crate) async fn run_doctor_with_claims(
         // per-session record store are readable, and whether the render rule
         // produces a figure. `tool_output_compression` above answers whether
         // there is anything to show; this answers whether it could be shown.
-        check_statusline(project_dir, &paths.root),
+        check_statusline(&paths.root),
         agent_skills,
         agent_skills_prose_hints,
     ];
@@ -648,6 +653,8 @@ pub(crate) async fn run_doctor_with_claims(
     // #9169: the project map — this project's index, live duplicates, second
     // checkouts, and whether the daemon can read the map at all.
     checks.extend(check_search_project(project_dir).await);
+    // #10535: beside the `search_project_*` rows, never replacing them.
+    checks.extend(check_search_index_health().await);
     // #10042: the trusty-events bus socket — one UDS connect, never TCP.
     checks.push(super::doctor_events::check_events(&home).await);
     checks.push(check_worktrees(repos_root, worktree_counts).await);
@@ -657,7 +664,7 @@ pub(crate) async fn run_doctor_with_claims(
     checks.push(check_worktree_disk(repos_root, active).await);
     // #7497: and this is the mount the store sits ON — the number the
     // `disk.max_usage_pct` gate reads before creating the next worktree.
-    checks.push(check_disk_usage(repos_root, &home));
+    checks.push(check_disk_usage(repos_root, &home).await);
     // #8994: what the worktree ledger records — no git, no filesystem walk.
     checks.push(doctor_worktree_registry::check_worktree_registry(&home));
     // See #6868: the rows above measure what disk has ALREADY gone; this one
@@ -696,6 +703,8 @@ pub(crate) async fn run_doctor_with_claims(
     checks.push(
         crate::daemon::doctor_claude_json_secrets::check_claude_json_secrets(
             crate::core::trusty_tools_config::managed_claude_config_dir().as_deref(),
+            // #11195: and the legacy `~/.trusty-mpm/claude-config` root's mode.
+            crate::daemon::doctor_claude_json_secrets::legacy_claude_config_dir().as_deref(),
         ),
     );
     // #8236 item 8: and now the other half — once the value is OUT of the
@@ -706,17 +715,11 @@ pub(crate) async fn run_doctor_with_claims(
     checks.push(crate::daemon::doctor_credential_reach::check_credential_reach_async().await);
     // #7262: the third check names each hook/statusLine command whose binary
     // lives in a Cargo build tree, which the file-counting check above cannot.
-    // #7490: the fourth is the inverse of the first — a lifecycle event a
-    // tm-provisioned file has NO tm hook group for, which no file-counting
-    // check can see because the evidence is what is absent.
-    let (contamination, foreign_conflict, build_tree_binary, missing_tm_group) =
+    // #12077 part 4c: the #7490 `hooks_missing_tm_group` row is retired — a
+    // project file owes tm no hook group.
+    let (contamination, foreign_conflict, build_tree_binary) =
         check_hooks_hygiene(project_dir, active_workspace_paths);
-    checks.extend([
-        contamination,
-        foreign_conflict,
-        build_tree_binary,
-        missing_tm_group,
-    ]);
+    checks.extend([contamination, foreign_conflict, build_tree_binary]);
     // #8454: and whether those files still register the egress guard.
     checks.push(check_egress_guard(
         project_dir,
@@ -892,7 +895,9 @@ pub async fn run_doctor_for_manager(
     // #7357: the entry point resolves the adopted anchors; every scan beneath
     // it takes them as a parameter.
     let adopted = crate::project::default_adopted_anchors();
-    let inventory = gather_worktree_counts(mgr, &repos_root, &adopted);
+    // #12218: the deadline the scan's own thread obeys, equal to the outer bound.
+    let deadline = std::time::Instant::now() + WORKTREE_INVENTORY_TIMEOUT;
+    let inventory = gather_worktree_counts(mgr, &repos_root, &adopted, deadline);
     let mut checks = battery_with_inventory(
         project_dir,
         &repos_root,
@@ -912,35 +917,46 @@ pub async fn run_doctor_for_manager(
 /// Why: the inventory runs git per worktree and took 70 s+ on a busy host
 /// before `tm doctor` printed a line. Taking the inventory as a future lets a
 /// test hand in one that never finishes.
-/// What: awaits `inventory` for at most `limit`, runs
-/// [`run_doctor_with_claims`] over its counts, and on expiry puts the
-/// `worktrees` timeout row in place of the row that read the count as missing.
-/// Test: `a_never_finishing_inventory_yields_the_worktrees_timeout_row`.
+/// What: runs `inventory` (bounded by `limit`) CONCURRENTLY with
+/// [`run_doctor_with_claims`], then puts the `worktrees` row the inventory
+/// earned in place of the battery's own: its counts, "unavailable", or the
+/// timeout row when the scan hit its deadline or the bound expired.
+/// Test: `a_never_finishing_inventory_yields_the_worktrees_timeout_row`,
+/// `a_deadline_reached_inventory_yields_the_timeout_row_and_the_rest_still_run`,
+/// `a_finished_inventory_puts_its_counts_in_the_worktrees_row`.
 async fn battery_with_inventory(
     project_dir: Option<&Path>,
     repos_root: &Path,
     active: &LiveClaims,
-    inventory: impl std::future::Future<Output = Option<WorktreeOrphanCounts>>,
+    inventory: impl std::future::Future<Output = InventoryOutcome>,
     limit: std::time::Duration,
 ) -> Vec<crate::core::doctor::DoctorCheck> {
+    use crate::core::doctor_bounded::{timeout_row, within};
+    // #12218: the inventory used to run first and alone, so its bound was added
+    // to the battery's time; concurrent, doctor costs the longer of the two.
+    let (outcome, report) = tokio::join!(
+        within("worktrees", limit, inventory),
+        run_doctor_with_claims(project_dir, Some(repos_root), active, None),
+    );
+    let mut checks = report.checks;
     // #11885: past the bound the inventory is a timeout row, never a hang.
-    let (counts, timeout) =
-        match crate::core::doctor_bounded::within("worktrees", limit, inventory).await {
-            Ok(counts) => (counts, None),
-            Err(row) => (None, Some(row)),
-        };
-    let mut checks = run_doctor_with_claims(project_dir, Some(repos_root), active, counts)
-        .await
-        .checks;
-    if let Some(row) = timeout {
-        replace_row(&mut checks, row);
-    }
+    let row = match outcome {
+        Ok(InventoryOutcome::Counts(counts)) => {
+            check_worktrees(Some(repos_root), Some(counts)).await
+        }
+        Ok(InventoryOutcome::Unavailable) => check_worktrees(Some(repos_root), None).await,
+        Ok(InventoryOutcome::DeadlineReached) | Err(_) => timeout_row("worktrees", limit),
+    };
+    replace_row(&mut checks, row);
     checks
 }
 
 /// How long the doctor waits for the reconciled worktree inventory (#11885).
+///
+/// #12218: 20 s alone exceeded the 15 s budget `tm doctor` is held to; the scan
+/// now runs beside the battery and its thread stops itself at this bound.
 pub(crate) const WORKTREE_INVENTORY_TIMEOUT: std::time::Duration =
-    std::time::Duration::from_secs(20);
+    std::time::Duration::from_secs(8);
 
 /// Put `row` in place of the check of the same name, or append it.
 ///

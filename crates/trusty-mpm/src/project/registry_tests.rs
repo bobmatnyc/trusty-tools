@@ -56,6 +56,7 @@ fn make_session_with_repo(repo_url: &str, branch: Option<&str>) -> SessionRecord
         terminal_at: None,
         stop_cause: None,
         kind: Default::default(),
+        claude_sandbox: false,
     }
 }
 
@@ -96,6 +97,7 @@ fn make_session_no_repo() -> SessionRecord {
         terminal_at: None,
         stop_cause: None,
         kind: Default::default(),
+        claude_sandbox: false,
     }
 }
 
@@ -120,6 +122,7 @@ async fn registry_register_idempotent() {
         project_key: None,
         decommissioned_at: None,
         archived_at: None,
+        registered_via: None,
     };
     registry.register(p.clone()).await.expect("register once");
     registry
@@ -152,6 +155,7 @@ async fn registry_get() {
         project_key: None,
         decommissioned_at: None,
         archived_at: None,
+        registered_via: None,
     };
     registry.register(p.clone()).await.expect("register");
 
@@ -182,6 +186,7 @@ fn make_project(name: &str) -> Project {
         project_key: None,
         decommissioned_at: None,
         archived_at: None,
+        registered_via: None,
     }
 }
 
@@ -336,6 +341,7 @@ async fn registry_list() {
             project_key: None,
             decommissioned_at: None,
             archived_at: None,
+            registered_via: None,
         };
         registry.register(p).await.expect("register");
     }
@@ -532,6 +538,7 @@ async fn registry_register_from_session_does_not_overwrite_existing() {
         project_key: None,
         decommissioned_at: None,
         archived_at: None,
+        registered_via: None,
     };
     registry
         .register(manual.clone())
@@ -578,6 +585,7 @@ async fn registry_auto_register_skips_already_registered() {
         project_key: None,
         decommissioned_at: None,
         archived_at: None,
+        registered_via: None,
     };
     registry.register(existing).await.expect("pre-register");
 
@@ -1030,4 +1038,156 @@ async fn reactivate_for_session_returns_a_list_failure() {
     std::fs::write(dir.path().join("projects.json"), "{ not json").expect("corrupt");
     let new = make_session_with_repo("https://github.com/acme/widget.git", None);
     assert!(registry.reactivate_for_session(&new).await.is_err());
+}
+
+// ── #12216: every writer records how a row was registered ──
+
+/// The `registered_via` value a row serialises with, or `None` when absent.
+///
+/// Read through serde so the assertion is on the persisted shape.
+fn origin_of(p: &Project) -> Option<String> {
+    serde_json::to_value(p)
+        .ok()?
+        .get("registered_via")?
+        .as_str()
+        .map(str::to_string)
+}
+
+/// `p` with `registered_via` set to `origin`, built through serde.
+fn with_origin(p: Project, origin: &str) -> Project {
+    let mut value = serde_json::to_value(p).expect("serialise project");
+    value["registered_via"] = serde_json::json!(origin);
+    serde_json::from_value(value).expect("deserialise project")
+}
+
+/// A raw `projects.json` row for `widget` carrying `origin` (or none).
+fn widget_row(origin: Option<&str>) -> serde_json::Value {
+    let mut row = serde_json::json!({
+        "name": "widget",
+        "repo_url": "https://github.com/acme/widget",
+        "default_branch": "main",
+    });
+    if let Some(origin) = origin {
+        row["registered_via"] = serde_json::json!(origin);
+    }
+    serde_json::json!({ "widget": row })
+}
+
+/// AC 1 (#12216): the spawn-time and boot-time implicit passes write `auto`.
+#[tokio::test]
+async fn implicit_registration_records_auto_origin_12216() {
+    let dir = TempDir::new().expect("tempdir");
+    let registry = ProjectRegistry::load(dir.path()).await.expect("load");
+    let spawned = make_session_with_repo("https://github.com/acme/spawned.git", None);
+    registry.register_from_session(&spawned).await;
+    let booted = make_session_with_repo("https://github.com/acme/booted.git", None);
+    registry
+        .auto_register_from_sessions(std::slice::from_ref(&booted))
+        .await;
+
+    for name in ["spawned", "booted"] {
+        let p = registry.get(name).await.expect("registered");
+        assert_eq!(origin_of(&p).as_deref(), Some("auto"), "{name}: {p:?}");
+    }
+}
+
+/// AC 1 (#12216): a `config.yaml` seed is neither explicit nor automatic.
+#[tokio::test]
+async fn seed_from_config_records_config_origin_12216() {
+    let dir = TempDir::new().expect("tempdir");
+    let registry = ProjectRegistry::load(dir.path()).await.expect("load");
+    registry.seed_from_config(&[widget_config()]).await;
+    let p = registry.get("widget").await.expect("seeded");
+    assert_eq!(origin_of(&p).as_deref(), Some("config"), "{p:?}");
+}
+
+/// AC 2 (#12216): a legacy row loads with no origin and keeps none on disk.
+#[tokio::test]
+async fn legacy_row_without_origin_loads_as_unknown_12216() {
+    let dir = TempDir::new().expect("tempdir");
+    let registry = registry_with_raw_records(&dir, widget_row(None)).await;
+    let p = registry.get("widget").await.expect("legacy row loads");
+    assert_eq!(origin_of(&p), None, "{p:?}");
+}
+
+/// Fail-open (#12216): an origin value this build does not know still loads
+/// the whole registry, and the row stays listed.
+#[tokio::test]
+async fn unrecognised_origin_value_still_loads_the_row_12216() {
+    let dir = TempDir::new().expect("tempdir");
+    let registry = registry_with_raw_records(&dir, widget_row(Some("from-the-future"))).await;
+    let all = registry.list().await.expect("the registry still loads");
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert_ne!(origin_of(&all[0]).as_deref(), Some("auto"), "{all:?}");
+}
+
+/// AC 4 (#12216): an explicit re-register upgrades an `auto` row.
+#[tokio::test]
+async fn explicit_register_upgrades_an_auto_row_12216() {
+    let dir = TempDir::new().expect("tempdir");
+    let registry = registry_with_raw_records(&dir, widget_row(Some("auto"))).await;
+    let mut explicit = with_origin(make_project("widget"), "explicit");
+    explicit.repo_url = "https://github.com/acme/widget".into();
+    registry.register(explicit).await.expect("register");
+    let p = registry.get("widget").await.expect("get");
+    assert_eq!(origin_of(&p).as_deref(), Some("explicit"), "{p:?}");
+}
+
+/// AC 4 (#12216): `tm project init` on a kept `auto` row upgrades only its
+/// origin, and a kept `explicit` row is never downgraded by an automatic one.
+#[tokio::test]
+async fn register_unless_present_upgrades_auto_and_never_downgrades_12216() {
+    let dir = TempDir::new().expect("tempdir");
+    let registry = registry_with_raw_records(&dir, widget_row(Some("auto"))).await;
+    let mut init = with_origin(make_project("widget"), "explicit");
+    init.repo_url = "https://github.com/acme/widget".into();
+    let kept = registry
+        .register_unless_present(init)
+        .await
+        .expect("no store error");
+    assert!(kept.is_some(), "the row was kept, not replaced");
+    let p = registry.get("widget").await.expect("get");
+    assert_eq!(origin_of(&p).as_deref(), Some("explicit"), "{p:?}");
+
+    let mut auto = with_origin(make_project("widget"), "auto");
+    auto.repo_url = "https://github.com/acme/widget".into();
+    registry
+        .register_unless_present(auto)
+        .await
+        .expect("no store error");
+    let p = registry.get("widget").await.expect("get");
+    assert_eq!(origin_of(&p).as_deref(), Some("explicit"), "{p:?}");
+}
+
+/// AC 4 (#12216): an automatic upsert never downgrades an `explicit` row, and
+/// never classifies a legacy row it did not create.
+#[tokio::test]
+async fn automatic_upsert_never_downgrades_or_classifies_12216() {
+    for (stored, want) in [(Some("explicit"), Some("explicit")), (None, None)] {
+        let dir = TempDir::new().expect("tempdir");
+        let registry = registry_with_raw_records(&dir, widget_row(stored)).await;
+        let mut auto = with_origin(make_project("widget"), "auto");
+        auto.repo_url = "https://github.com/acme/widget".into();
+        registry.register(auto).await.expect("register");
+        let p = registry.get("widget").await.expect("get");
+        assert_eq!(origin_of(&p).as_deref(), want, "stored {stored:?}: {p:?}");
+    }
+}
+
+/// #12216: an init refused because a different repo holds the name leaves
+/// that row's `registered_via` as it was.
+#[tokio::test]
+async fn refused_init_for_a_different_repo_leaves_the_row_unchanged_12216() {
+    let dir = TempDir::new().expect("tempdir");
+    let registry = registry_with_raw_records(&dir, widget_row(Some("auto"))).await;
+    let mut init = with_origin(make_project("widget"), "explicit");
+    init.repo_url = "https://github.com/other/gadget".into();
+    let kept = registry
+        .register_unless_present(init)
+        .await
+        .expect("no store error");
+    assert!(kept.is_some(), "the name holder was kept");
+    let p = registry.get("widget").await.expect("get");
+    assert_eq!(p.repo_url, "https://github.com/acme/widget", "{p:?}");
+    assert_eq!(origin_of(&p).as_deref(), Some("auto"), "{p:?}");
 }

@@ -489,7 +489,7 @@ async fn main() -> anyhow::Result<()> {
                 start(&client, &url).await
             }
         }
-        Some(Command::Stop) => stop_daemon().await,
+        Some(Command::Stop) => stop_daemon(&url).await, // #12226: scoped to this env's socket
         Some(Command::Restart) => restart(&client, &url).await,
         Some(Command::Project { action }) => project(&client, &url, action).await,
         // #2116: `sessions` (plural) is the canonical top-level command.

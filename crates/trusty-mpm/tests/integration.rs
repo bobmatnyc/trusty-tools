@@ -74,6 +74,8 @@ mod tm_build_lease;
 mod tm_cli_socket;
 // #6288 client cutover: moved commands reach the socket only, failing closed.
 mod tm_client_socket_cutover_6288;
+// #12226: `tm stop` under a sandbox env stops only its pinned socket's daemon.
+mod tm_stop_scope_12226;
 // #10569: `tm register` never feeds its repo argument to `--url`.
 mod tm_compress_pipe;
 // #10425: `tm doctor --fix --dry-run` / `--only`, `tm validate --repair --dry-run`.
@@ -132,6 +134,8 @@ mod tm_hook_pm_guard_heredoc_delimiter_9150;
 mod tm_hook_pm_guard_policy_10641;
 // #8625: the kuzu-store deny under each bypass and for the Architect.
 mod tm_hook_pm_guard_kuzu_store_8625;
+// #12224: a live session's project root is never removed, by any caller.
+mod tm_hook_pm_guard_live_root_12224;
 // #9720: a `<<`-dense command is judged inside the hook timeout.
 mod tm_hook_pm_guard_architect_8453;
 mod tm_hook_pm_guard_heredoc_density_9720;

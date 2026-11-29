@@ -82,6 +82,11 @@ use super::worktree_remove_rechecks::{
 };
 use super::{PathEnv, resolve_target_path, shell_groups, unresolved_target};
 
+// #12224: no caller removes a live session's root; it reads this module's
+// target resolution, so it lives beneath it.
+#[path = "live_root_removal.rs"]
+pub(crate) mod live_root_removal;
+
 /// Deny reason for an agent-side `git worktree remove` (#5791, ADR-0057).
 ///
 /// Why: a bare refusal makes the model retry or hand-roll a `rm -rf`, which is

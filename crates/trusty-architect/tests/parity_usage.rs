@@ -6,7 +6,7 @@
 //! and compares each golden line byte for byte. A golden `{"raises": ...}`
 //! row requires a Rust error (the Python exception class is not compared).
 //! `rulings.jsonl` pins the set of cases where the port differs from the
-//! unpatched prototype; see the README beside the goldens.
+//! prototype; see the README beside the goldens.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -18,8 +18,9 @@ use serde_json::{Map, Value};
 use trusty_architect::classify::Alert;
 use trusty_architect::poller::steps::notify_macos::{NOTIFY_TIMEOUT, Osascript, applescript};
 use trusty_architect::poller::steps::usage::{
-    Effective, Plan, Projection, RecordingProbe, UsagePaths, UtcTime, Window, effective, plan,
-    poll_step, project, read_cache, rows_from_values, usage_alerts, usage_step,
+    CacheData, Effective, LedgerRecord, Outcome, Plan, Projection, RecordingProbe, UsagePaths,
+    UtcTime, Window, dur, effective, in_text, plan, poll_step, project, read_cache, read_ledger,
+    record_outcome, refusal_text, reset_text, rows_from_values, usage_alerts, usage_step,
 };
 use trusty_architect::to_python_json;
 
@@ -438,20 +439,101 @@ fn notify_argv_matches_python_goldens() -> TestResult {
     Ok(())
 }
 
-/// The cases where the port differs from the unpatched prototype, each a
-/// named ruling (README). A new divergence fails here until it is named.
+/// `_dur`, `_in` and `_reset_text` (#12030 P3c0: 653462c481, 1da5afcd92).
+#[test]
+fn display_matches_python_goldens() -> TestResult {
+    let c = corpus()?;
+    let now = t(s(&c["display_now"]))?;
+    let gold = golden("display.jsonl")?;
+    assert_eq!(gold.len(), arr(&c["display"]).len(), "one golden per case");
+    for (line, want) in gold {
+        let (fun, args) = (s(&want[0]), &want[1]);
+        let dt = args[0].as_str().map(t).transpose()?;
+        let got = match fun {
+            "_dur" => dur(args[0].as_f64().ok_or("seconds")?),
+            "_in" => in_text(dt, now, args[1].as_bool().unwrap_or(false)),
+            "_reset_text" => reset_text(dt, now),
+            other => return Err(format!("display.jsonl: unknown function {other}").into()),
+        };
+        let text = to_python_json(&(fun, args, got), false)?;
+        assert_eq!(
+            text, line,
+            "display.jsonl: Rust (left) differs from Python (right)"
+        );
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+struct RecordRow {
+    ok: Option<LedgerRecord>,
+    ledger: Option<String>,
+    stderr: String,
+}
+
+fn cache_data(v: &Value) -> CacheData {
+    let text = |k: &str| v[k].as_str().map(str::to_owned);
+    CacheData {
+        pct5h: v["pct5h"].clone(),
+        reset5h: text("reset5h"),
+        pctwk: v["pctwk"].clone(),
+        resetwk: text("resetwk"),
+        weekly_models: v["weekly_models"].as_object().cloned().unwrap_or_default(),
+    }
+}
+
+/// `record_reading` (#12030 P3c0: the carry-over refusal of 45a62e8470 and
+/// the write rule), with the ledger bytes after it and the stderr line.
+#[test]
+fn record_matches_python_goldens() -> TestResult {
+    let c = corpus()?;
+    let gold = golden("record.jsonl")?;
+    assert_eq!(gold.len(), arr(&c["record"]).len(), "one golden per case");
+    for (line, want) in gold {
+        let name = s(&want[0]);
+        let case = named(&c, "record", name)?;
+        let dir = tempfile::tempdir()?;
+        let ledger = dir.path().join("ledger.jsonl");
+        if let Some(text) = case["ledger"].as_str() {
+            fs::write(&ledger, text)?;
+        }
+        let rows = read_ledger(&ledger)?;
+        let data = cache_data(&case["data"]);
+        let account = case["account"].as_str().unwrap_or("a2@example.com");
+        let source = case["source"].as_str().unwrap_or("usage-cmd");
+        let force = case["force"].as_bool().unwrap_or(false);
+        let when = t(s(&case["when"]))?;
+        let got = record_outcome(&ledger, account, source, when, &data, &rows, force)?;
+        let (ok, stderr) = match got {
+            Outcome::Written(rec) => (Some(rec), String::new()),
+            Outcome::Unchanged => (None, String::new()),
+            Outcome::Refused(prev) => (None, refusal_text(source, account, &data, &prev) + "\n"),
+        };
+        let row = RecordRow {
+            ok,
+            ledger: fs::read_to_string(&ledger).ok(),
+            stderr,
+        };
+        let text = to_python_json(&(name, row), false)?;
+        assert_eq!(
+            text, line,
+            "record.jsonl {name}: Rust (left) differs from Python (right)"
+        );
+    }
+    Ok(())
+}
+
+/// The cases where the port differs from the prototype, each a named ruling
+/// (README). A new divergence fails here until it is named. The slice 1
+/// `burn_rate_empty_run_is_no_rate` ruling is gone: the prototype returns no
+/// rate itself since 21ff48cf5b.
 #[test]
 fn every_divergence_from_the_prototype_is_named() -> TestResult {
     let got: Vec<(String, String)> = golden("rulings.jsonl")?
         .into_iter()
         .map(|(_, v)| (s(&v["case"]).to_owned(), s(&v["ruling"]).to_owned()))
         .collect();
-    let empty_run = "burn_rate_empty_run_is_no_rate";
     let want: Vec<(String, String)> = [
-        ("usage_alerts:other_account_over_48h_old", empty_run),
-        ("usage_alerts:current_5h_reading_over_3h_old", empty_run),
-        ("usage_alerts:inferred_windows", empty_run),
-        ("project:newest_older_than_span", empty_run),
         (
             "poll_step:probe_launch_fails",
             "failed_launch_is_not_a_probe",
@@ -459,17 +541,34 @@ fn every_divergence_from_the_prototype_is_named() -> TestResult {
         ("notify_macos:spawn_fails", "notify_failure_is_logged"),
         ("notify_macos:timeout", "notify_failure_is_logged"),
         ("notify_macos:nonzero_exit", "notify_failure_is_logged"),
+        // #12030 P3c1: tests/parity_usage_format.rs pins it.
+        (
+            "format_summary:weekly_models_order",
+            "weekly_models_keys_sorted",
+        ),
+        // #12030 P3c2: tests/parity_usage_capture.rs pins it.
+        (
+            "parse_usage_capture:huge_percent",
+            "huge_integral_percent_refused",
+        ),
+        // #12030 P3c3: tests/parity_usage_writers.rs pins both.
+        (
+            "invalidate_row:line_separator",
+            "invalidate_splits_lines_as_read_ledger",
+        ),
+        (
+            "main:ingest_unicode_space_account",
+            "repr_keeps_non_printable_non_ascii",
+        ),
+        // #12030 P3c4: tests/parity_usage_probe.rs pins it.
+        (
+            "usage_probe:dash_rule_box",
+            "probe_send_reading_fails_closed",
+        ),
     ]
     .iter()
     .map(|(c, r)| ((*c).to_owned(), (*r).to_owned()))
     .collect();
     assert_eq!(got, want);
-    // The port's side of each burn_rate case is the golden the tests above
-    // already compare; the prototype side raised.
-    for (_, v) in golden("rulings.jsonl")? {
-        if v["ruling"] == empty_run {
-            assert_eq!(s(&v["prototype"]["raises"]), "IndexError", "{}", v["case"]);
-        }
-    }
     Ok(())
 }

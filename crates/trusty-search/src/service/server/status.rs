@@ -494,6 +494,10 @@ pub(crate) async fn index_status_report(
     // embed pass has run yet, or the embedder reports none (nothing counted).
     let embed_window = indexer.embed_window_stats();
     body["walk_refused"] = walk_refused.into();
+    // #12159: watcher writes refused by the index budget, and why.
+    let (budget_skipped, budget_reason) = crate::service::watch_budget::skipped(&index_id);
+    body["watcher"]["budget_skipped_total"] = budget_skipped.into();
+    body["watcher"]["budget_skip_reason"] = budget_reason.into();
     body["degraded_reason"] = degraded_reason.into();
     body["embed_window"] = serde_json::json!({
         "window": embed_window.window(),
@@ -505,6 +509,16 @@ pub(crate) async fn index_status_report(
     body["profile"] =
         super::profile_apply::stored_label(state.registry_path_override.as_deref(), &index_id.0)
             .into();
+    // #10664: the corpus embedder stamp against the running embedder, report-only.
+    body["embedder_identity"] = indexer
+        .embedder_identity_check()
+        .await
+        .to_json(indexer.active_embedder_identity().as_ref());
+    // #10664 D3b: `vector_lane` is `disabled` while a model or dimension
+    // mismatch blocks it; `vector_lane_block` names both identities and the rebuild.
+    let (vector_lane, vector_lane_block) = indexer.vector_gate.status_json();
+    body["vector_lane"] = vector_lane.into();
+    body["vector_lane_block"] = vector_lane_block;
     // #10738: `identity {instance_id, generation}`, or null plus `identity_error`.
     if let Some(obj) = body.as_object_mut() {
         crate::service::index_identity::insert_into(&index_id.0, obj);

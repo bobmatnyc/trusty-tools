@@ -124,15 +124,22 @@ pub trait Tmux {
 
 /// A tmux key name the send path may press.
 ///
-/// Why: the poller presses only Enter (submit) and BSpace (remove its own
-/// typed text); a closed set keeps a key name from ever carrying text.
+/// Why: the poller presses Enter (submit) and BSpace (remove its own typed
+/// text); the `/usage` probe also presses Escape (close the screen) and C-u
+/// (clear its own text), as `usage-probe.sh` does (#12030 P3c4). A closed
+/// set keeps a key name from ever carrying text.
 /// What: each variant is the exact tmux key name.
+/// Test: `send_keys_presses_named_keys`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NamedKey {
     /// `Enter`: submit the input box.
     Enter,
     /// `BSpace`: delete one character before the cursor.
     BSpace,
+    /// `Escape`: close a screen such as `/usage`.
+    Escape,
+    /// `C-u`: clear the input line.
+    CtrlU,
 }
 
 impl NamedKey {
@@ -141,6 +148,8 @@ impl NamedKey {
         match self {
             Self::Enter => "Enter",
             Self::BSpace => "BSpace",
+            Self::Escape => "Escape",
+            Self::CtrlU => "C-u",
         }
     }
 }
@@ -362,11 +371,17 @@ mod tests {
         let pane = PaneId::parse("%3")?;
         send_keys(&fake, &pane, Keys::Named(&[NamedKey::Enter]))?;
         send_keys(&fake, &pane, Keys::Named(&[NamedKey::BSpace; 2]))?;
+        send_keys(
+            &fake,
+            &pane,
+            Keys::Named(&[NamedKey::Escape, NamedKey::CtrlU]),
+        )?;
         assert_eq!(
             fake.calls(),
             [
                 vec!["send-keys", "-t", "%3", "Enter"],
-                vec!["send-keys", "-t", "%3", "BSpace", "BSpace"]
+                vec!["send-keys", "-t", "%3", "BSpace", "BSpace"],
+                vec!["send-keys", "-t", "%3", "Escape", "C-u"]
             ]
         );
         Ok(())
@@ -404,7 +419,23 @@ mod tests {
             "{result:?}"
         );
         assert!(elapsed < timeout + Duration::from_secs(1), "{elapsed:?}");
-        let pid: i32 = std::fs::read_to_string(&pid_file)?.trim().parse()?;
+        // #12089: the shell creates the file before it writes the pid, so a
+        // loaded host can show it missing or empty; poll for content, bounded.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let pid: i32 = loop {
+            match std::fs::read_to_string(&pid_file) {
+                Ok(text) if !text.trim().is_empty() => break text.trim().parse()?,
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "pid file {} still missing or empty after 5s",
+                pid_file.display()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        };
         // SAFETY: kill with signal 0 only probes; a reaped pid is ESRCH, while
         // an unreaped zombie would still answer 0.
         let alive = unsafe { libc::kill(pid, 0) } == 0;

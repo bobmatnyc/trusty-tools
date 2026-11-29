@@ -1409,6 +1409,8 @@ async fn doctor_endpoint_returns_report() {
         "search_project_duplicate_index",
         "search_project_two_checkouts",
         "search_project_map_unreadable",
+        // #10535: stored-state counts from `search.project.health`.
+        "search_index_orphan_parked",
         // #10042: the trusty-events bus socket — serving, absent or stale.
         "events",
         "worktrees",
@@ -1438,8 +1440,7 @@ async fn doctor_endpoint_returns_report() {
         "hooks_contamination",
         "hooks_foreign_conflict",
         "hooks_build_tree_binary",
-        // #7490: the lifecycle event a tm-provisioned file has no group for.
-        "hooks_missing_tm_group",
+        // #12077 part 4c: `hooks_missing_tm_group` is retired.
         // #8454: the egress-guard entry in every tm-provisioned file.
         "egress_guard",
         "tcc_taint",

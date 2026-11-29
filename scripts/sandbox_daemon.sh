@@ -56,6 +56,16 @@
 #   call addresses any server but by -S path, and each runs under `env -i`, so
 #   an inherited TMUX never reaches tmux. SIGINT, SIGTERM and SIGHUP are passed
 #   to the daemon first.
+#   Stopping the sandbox (#12226): stop it by its recorded pid, never with
+#   `tm stop`, `tm restart` or pkill. The script prints
+#   `sandbox_daemon: daemon pid: <pid>` and writes the pid to
+#   <dir>/daemon.pid while the daemon runs; it removes that file once the
+#   daemon is reaped. Stop the sandbox with Ctrl-C in the script's terminal,
+#   or `kill -TERM "$(cat <dir>/daemon.pid)"`; either way the teardown above
+#   runs. With --credential the recorded pid is `tm secrets exec`, which
+#   forwards the signal to the daemon. WARNING: a `tm stop` older than the
+#   #12226 fix stops every trusty-mpm daemon on the host, the operator's real
+#   daemon included, whatever env it runs under.
 #   Socket (#6288): every tm client reaches the daemon over its Unix socket,
 #   <dir>/data/trusty-mpm/trusty-mpm.sock; the script prints that path and the
 #   TRUSTY_MPM_SOCKET pin a client uses to reach this sandbox. A --dir whose
@@ -479,6 +489,10 @@ else
     "$SCRIPT_DIR/lib/sandbox_exec.sh" "$SANDBOX" "$BIN" "$CRED_NAME") &
 fi
 DAEMON_PID=$!
+# #12226: teardown is by this recorded pid; see "Stopping the sandbox" above.
+PID_FILE="$SANDBOX/daemon.pid"
+printf '%s\n' "$DAEMON_PID" > "$PID_FILE" || echo "sandbox_daemon: could not write $PID_FILE" >&2
+echo "sandbox_daemon: daemon pid: $DAEMON_PID (stop: kill -TERM $DAEMON_PID; never tm stop)"
 trap 'kill -TERM "$DAEMON_PID" 2>/dev/null || true' INT TERM HUP
 # A trapped signal ends `wait` early; wait again until the daemon is reaped.
 while :; do
@@ -488,6 +502,8 @@ while :; do
   set -e
   kill -0 "$DAEMON_PID" 2>/dev/null || break
 done
+# #12226: the pid is reaped and may be reused; never leave it recorded.
+rm -f "$PID_FILE"
 # #10922: the daemon is reaped, so its pid may be reused; a signal during
 # teardown must not reach `kill -TERM "$DAEMON_PID"`.
 trap '' INT TERM HUP

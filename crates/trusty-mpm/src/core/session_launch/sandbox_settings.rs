@@ -16,6 +16,8 @@
 //! [`verify_sandbox_settings`] reads both back and refuses the launch when
 //! the merged result is not the sandbox it asked for. #10102 (step 6): every
 //! launch path calls it through `sandbox_launch::apply_launch_sandbox`.
+//! #12077: that entry writes nothing; an opted-in launch carries these
+//! policies inline on argv instead (`crate::core::claude_sandbox`).
 //! Test: `sandbox_settings_tests.rs`.
 
 use std::path::{Path, PathBuf};
@@ -56,6 +58,9 @@ pub struct SandboxInputs {
     pub tmux_socket: Option<PathBuf>,
     /// The daemon's `trusty-mpm.sock`.
     pub mpm_socket: Option<PathBuf>,
+    /// #12077: the other daemon sockets a sandboxed role's CLI clients dial,
+    /// each an exact socket path; never a directory or a glob.
+    pub daemon_sockets: Vec<PathBuf>,
     /// The shared `CARGO_TARGET_DIR`, which cargo must be able to write.
     pub cargo_target_dir: Option<PathBuf>,
     /// The sccache server socket, when the operator runs one. Only the
@@ -108,8 +113,9 @@ pub const DENIED_ENV_VARS: [&str; 11] = [
 /// `autoAllowBashIfSandboxed` and `enableWeakerNetworkIsolation` true,
 /// `allowUnsandboxedCommands` false, the secret `denyRead` and trust-anchor
 /// `denyWrite` lists, cargo/npm `allowWrite` entries plus the target dir, the
-/// [`ALLOWED_DOMAINS`], `allowUnixSockets` naming `trusty-mpm.sock` and — PM
-/// only — the tmux socket, and `env.RUSTC_WRAPPER` set to `""`.
+/// [`ALLOWED_DOMAINS`], `allowUnixSockets` naming `trusty-mpm.sock`, the
+/// [`SandboxInputs::daemon_sockets`] (#12077) and — PM only — the tmux
+/// socket, and `env.RUSTC_WRAPPER` set to `""`.
 /// `allowLocalBinding`, `allowAllUnixSockets`, `allowAppleEvents` and
 /// `filesystem.disabled` are pinned `false` (#10107), and there is no blanket
 /// `.claude/**` rule (#8928 rulings). Never
@@ -157,7 +163,12 @@ pub fn project_policy(role: SandboxRole, inputs: &SandboxInputs) -> Value {
         .then_some(inputs.tmux_socket.as_ref())
         .flatten();
     // #8928 fix round: never the sccache socket — see the doc above.
-    let sockets: Vec<&PathBuf> = tmux.into_iter().chain(inputs.mpm_socket.as_ref()).collect();
+    // #12077: the daemon sockets the role's CLI clients dial, by exact path.
+    let sockets: Vec<&PathBuf> = tmux
+        .into_iter()
+        .chain(inputs.mpm_socket.as_ref())
+        .chain(&inputs.daemon_sockets)
+        .collect();
     let mut deny: Vec<String> = Vec::new();
     deny.extend(
         secrets[..2]
@@ -207,10 +218,14 @@ pub fn project_policy(role: SandboxRole, inputs: &SandboxInputs) -> Value {
     })
 }
 
-/// The user-tier keys for `role`: `network.strictAllowlist` and the
-/// credentials deny, which only the user tier honors (#8928). The Architect
-/// gets nothing.
-/// Test: `the_user_policy_carries_strict_allowlist_and_credentials`.
+/// The user-tier keys for `role`: `network.strictAllowlist`, the
+/// [`ALLOWED_DOMAINS`] beside it, and the credentials deny, which only the
+/// user tier honors (#8928). The Architect gets nothing.
+///
+/// #12042: with `strictAllowlist` on, Claude Code ignores project-tier
+/// `allowedDomains`, so the hosts must sit in the same tier as the flag.
+/// Test: `the_user_policy_carries_strict_allowlist_and_credentials`,
+/// `writing_preserves_unrelated_keys_and_verifies`.
 pub fn user_policy(role: SandboxRole) -> Option<Value> {
     if role == SandboxRole::Architect {
         return None;
@@ -221,7 +236,8 @@ pub fn user_policy(role: SandboxRole) -> Option<Value> {
         .collect();
     Some(json!({
         "sandbox": {
-            "network": { "strictAllowlist": true },
+            // #12042: the allowlist goes with the flag that restricts it.
+            "network": { "strictAllowlist": true, "allowedDomains": ALLOWED_DOMAINS },
             "credentials": { "envVars": env },
         },
     }))
@@ -272,7 +288,10 @@ pub enum SandboxSettingsError {
 /// `<workspace>/.claude/settings.json` (#10102, see
 /// [`sandbox_roles::write_project_tier`]); merges [`user_policy`]
 /// into `<user_config_dir>/settings.json` with [`merge_policy`] under the
-/// settings lock; then runs [`verify_sandbox_settings`].
+/// settings lock; then runs [`verify_sandbox_settings`]. #12042: the merge
+/// replaces `allowedDomains` with tm's list before verify reads it, so a user
+/// file that 1.14.14 left with `strictAllowlist` and no hosts is repaired by
+/// this write, and the operator's other keys are kept.
 ///
 /// # Errors
 ///
@@ -280,7 +299,9 @@ pub enum SandboxSettingsError {
 ///
 /// Test: `writing_preserves_unrelated_keys_and_verifies`,
 /// `a_local_override_refuses_the_launch`,
-/// `two_sandboxed_roles_in_one_workspace_keep_each_others_entries`.
+/// `two_sandboxed_roles_in_one_workspace_keep_each_others_entries`,
+/// `a_launch_write_repairs_a_strict_allowlist_with_no_domains`,
+/// `a_failed_user_write_leaves_a_hostless_file_refused`.
 pub fn write_sandbox_settings(
     role: SandboxRole,
     inputs: &SandboxInputs,
@@ -298,6 +319,7 @@ pub fn write_sandbox_settings(
         crate::core::settings_lock::with_settings_lock(&path, || {
             let mut settings = super::malformed_backup::load_settings_object(&path)
                 .map_err(|e| std::io::Error::other(e.to_string()))?;
+            // #12042: replaces a stale or missing `allowedDomains` (not a union key).
             merge_policy(&mut settings, &policy);
             crate::core::settings_lock::publish(&path, &settings)
         })

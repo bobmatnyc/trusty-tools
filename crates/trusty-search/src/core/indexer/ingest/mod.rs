@@ -17,6 +17,8 @@ pub(crate) mod commit;
 // #9230: an incremental commit stamps the corpus's reindex stamp.
 pub(crate) mod commit_stamp;
 pub(crate) mod deferred;
+// #12064: owed ids and absent rows come from the durable corpus.
+pub(crate) mod deferred_corpus;
 pub(crate) mod deferred_stream;
 pub(crate) mod embed;
 // #8976: what one `index_file` write did, so zero chunks never read as success.
@@ -716,7 +718,7 @@ impl CodeIndexer {
         // window the batch would land in memory only and answer `Ok`, so the
         // rescan recorded fingerprints for content live never got. The
         // reindex's own batches call `commit_parsed_batch` on staging directly.
-        self.refuse_if_corpus_detached()?;
+        let _live_write = self.admit_live_write()?; // #12064: seen by the carryover check
         let parsed = self.parse_and_embed_files(files.to_vec()).await?;
         let timings = self
             .commit_parsed_batch(parsed, defer_graph_rebuild)

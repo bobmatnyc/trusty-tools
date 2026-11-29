@@ -40,7 +40,11 @@ mod batch_remove;
 pub(crate) mod corpus_fault;
 // #8167/#8232: closing an index's files when it is deleted.
 mod delete_close;
+// #10664: the embedder-identity stamp, compared at load and in status.
 pub(crate) mod docs_penalty;
+mod embedder_identity;
+// #10664 D3b: the vector-lane block for an embedder mismatch.
+pub mod vector_gate;
 // #6581: the migration-in-progress window and the error a query lands on there.
 mod files;
 // #8266: grep's file set, read without rehydrating an evicted corpus.
@@ -667,6 +671,10 @@ pub struct CodeIndexer {
     /// `skip_vector_false_index_file_still_embeds`.
     pub skip_vector: bool,
 
+    /// #10664 D3b: set while this index's vectors came from another model or
+    /// dimension; queries then skip the vector lane until a rebuild matches.
+    pub vector_gate: Arc<vector_gate::VectorGate>,
+
     /// This index's hard chunk cap, resolved once at construction.
     ///
     /// Why (#6369): the cap is a per-index quantity but its only source was
@@ -845,6 +853,7 @@ impl CodeIndexer {
             hnsw_load_failed: false,
             skip_kg: false,
             skip_vector: false,
+            vector_gate: Arc::default(),
             // #6369: resolve the cap once here, not on every insert.
             chunk_cap: max_chunks_per_index(),
             snapshot_guard: Arc::new(snapshot_guard::SnapshotGuard::default()),
@@ -887,9 +896,22 @@ impl CodeIndexer {
     /// What: stores the milliseconds elapsed since [`Self::created_at`] into
     /// [`Self::last_activity_ms`] with `Relaxed` ordering.
     /// Test: `idle_eviction_drops_and_lazily_rehydrates_chunks` touches then
-    /// asserts eviction is skipped within the window.
-    pub(super) fn touch_activity(&self) {
+    /// asserts eviction is skipped within the window;
+    /// `grep_and_list_chunks_keep_a_non_member_resident_within_grace` covers
+    /// the server read paths.
+    // #10533: `pub(crate)` so grep and list_chunks stamp it too; the residency
+    // grace period reads this clock.
+    pub(crate) fn touch_activity(&self) {
         stamp_activity(self.created_at, &self.last_activity_ms);
+    }
+
+    /// Test seam: make the idle clock read `idle` from now (#10533).
+    #[cfg(test)]
+    pub(crate) fn backdate_activity_for_test(&mut self, idle: std::time::Duration) {
+        self.created_at = Instant::now()
+            .checked_sub(idle)
+            .unwrap_or_else(Instant::now);
+        self.last_activity_ms.store(0, Ordering::Relaxed);
     }
 
     /// Milliseconds since the last recorded activity (query/ingest).

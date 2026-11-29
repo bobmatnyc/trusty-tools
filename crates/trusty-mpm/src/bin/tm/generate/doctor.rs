@@ -137,7 +137,7 @@ pub(crate) const DOCTOR_CHECKS: &[(&str, &str)] = &[
     ),
     (
         "statusline",
-        "Whether the `💸` savings segment can render at all: the `statusLine` command in each settings tier (present, and pointing at a binary that still exists), whether the savings ledger and the per-session statusline record store are readable, and whether the render rule produces a figure for a synthetic fold. `Fail` when no tier is wired, when an input cannot be read, or when the render rule declines; `Warn` when it can render but has no rows yet, or when a stale tier sits beside a wired one. Remediation: `tm doctor --fix --yes`, which seeds or repoints the entry in the project and user tiers (issue #7617).",
+        "Whether the `💸` savings segment can render at all: whether the savings ledger and the per-session statusline record store are readable, whether the render rule produces a figure for a synthetic fold, and whether tm's managed `CLAUDE_CONFIG_DIR` tier holds a stale `statusLine` command. Every tm launch carries `statusLine` on its `--settings` body, so no project or user settings file is asked for one (issue #12077). `Fail` when an input cannot be read or the render rule declines; `Warn` when the managed tier's entry points at an ephemeral or missing binary, or when there are no rows yet. Remediation: `tm doctor --fix --yes`, which seeds or repoints the entry in the managed tier only (issues #7617, #12077).",
     ),
     (
         "agent_skills",
@@ -174,6 +174,11 @@ pub(crate) const DOCTOR_CHECKS: &[(&str, &str)] = &[
     (
         "search_project_map_unreadable",
         "Whether the trusty-search daemon can read its `project-map.toml` (issue #9169). Fail when `search.project.map` answers the fail-closed internal error — every resolve by project name, owner/repo or path fails until `trusty-search project rebuild-map --yes` moves the file aside and migrates again. Ok when the map is readable. Warn \"not checked\" when the daemon does not answer, predates the map (older than trusty-search 0.60.0), or answers without a map. Read-only; tm never writes the map.",
+    ),
+    // #10535: fed by `search.project.health`; the other criterion-4 rows wait for #10534.
+    (
+        "search_index_orphan_parked",
+        "Reads trusty-search's `search.project.health` counts (issue #10535), one call bounded by `PROBE_TIMEOUT` that loads no index. Warn when any registered index is parked in `project-map.toml` with the stored reason `orphaned` (its root was gone when it was parked; the corpus stays on disk), naming the count and `trusty-search project map` to list them. Ok when none is. Warn \"not checked\" when the daemon does not answer, predates the method, refuses it, or answers without the counts. The root is not re-checked. Read-only.",
     ),
     // #10975: the not-installed case is INFO; no remedy names `tctl upgrade` or an install.
     (
@@ -281,7 +286,7 @@ pub(crate) const DOCTOR_CHECKS: &[(&str, &str)] = &[
     ),
     (
         "hooks_contamination",
-        "Warns when a project's `.claude/settings*.json` still carries tm hook entries from a pre-fix `tm install` — suggests `tm hooks clean` (issue #2940).",
+        "Warns when a project's `.claude/settings*.json` still carries any tm hook entry. tm's hooks ride each launch's `--settings` body, so every copy in a project file is stale and each tm launch removes them; `tm doctor --fix` previews the removal and `--yes` applies it, and `tm hooks clean` sweeps every project under $HOME (issues #2940, #12077).",
     ),
     (
         "hooks_foreign_conflict",
@@ -292,12 +297,8 @@ pub(crate) const DOCTOR_CHECKS: &[(&str, &str)] = &[
         "Warns when a hook or `statusLine` command in a project's `.claude/settings*.json` runs a binary that lives in a Cargo build tree, naming the file and each offending command. Such a command stops working the moment the artifact is rebuilt away, which silently disables PM-guard enforcement. `tm doctor --fix` previews repointing every one of them at the installed `tm` binary — machine-wide, not just this project — and `--yes` applies it, taking a timestamped snapshot of each file first; `statusLine.command` is repaired by the same pass (issue #7262).",
     ),
     (
-        "hooks_missing_tm_group",
-        "Warns when a tm-provisioned project `.claude/settings*.json` carries NO tm hook group for one of the seven lifecycle events, naming the file and each missing event. Only `prepare_session` wrote those groups and no resume or in-place relaunch reached it, so a project provisioned before an event existed never gained it — a missing `SessionStart` means `tm hook` never fires, no savings row is written under the live Claude session id, and the 💸 statusline segment stays hidden. `tm doctor --fix` previews merging the groups back in and `--yes` applies it, preserving every other entry and snapshotting the file first (issue #7490).",
-    ),
-    (
         "egress_guard",
-        "Whether every tm-provisioned settings file still registers the `tm hook --egress-guard` `PreToolUse` group, which denies outbound-channel MCP tools of the native servers (Slack, Gmail, Notion, Google Chat) and outbound Bash egress to those hosts. The claude.ai connectors (`claude_ai_*`) are exempt, except that their write tools are denied in a channel-tainted session. Reads each project `.claude/settings*.json` the hygiene probe reaches and the managed `claude-config/settings*.json`. `Fail` when a provisioned file lacks the group, carries it with a timeout under 10 s or a narrowed matcher, or sets `disableAllHooks`; `Unknown` when a file cannot be read or parsed; `Ok` otherwise, including a foreign project with no tm hook. Never reads `[pm_guard]` — the entry has no off switch. Read-only (issue #8454).",
+        "Whether every tm-provisioned settings file still registers the `tm hook --egress-guard` `PreToolUse` group, which denies outbound-channel MCP tools of the native servers (Slack, Gmail, Notion, Google Chat) and outbound Bash egress to those hosts. The claude.ai connectors (`claude_ai_*`) are exempt, except that their write tools are denied in a channel-tainted session. Judges the `--settings` body a tm launch in each reached project carries and the managed `claude-config/settings*.json`. `Fail` when either lacks the group or carries it with a timeout under 10 s or a narrowed matcher, or when the managed tier or a reached project `.claude/settings*.json` sets `disableAllHooks`; `Unknown` when a body cannot be built or a file cannot be read or parsed; `Ok` otherwise (#12077). Never reads `[pm_guard]` — the entry has no off switch. Read-only (issue #8454).",
     ),
     (
         "tcc_taint",
@@ -357,7 +358,7 @@ pub(crate) const DOCTOR_CHECKS: &[(&str, &str)] = &[
     ),
     (
         "session_scope",
-        "Names what a project's sessions load — tm's trusty-* builtins, the operator's user-scope servers from the protected `.claude.json` (which load in every session since issue #7892), and each `.mcp.json` entry with the approval state Claude Code itself holds for it — plus the installed Claude Code plugins the project does NOT load and the `.trusty-mpm.toml` `[session] plugins` key that opts each one back in (issue #7422). Also compares the project's `.claude/settings.json` against the `enabledPlugins` map `prepare_session` would write and names every missing or divergent key: until issue #7678 the check reported the DECISION while a project that missed the write — a session paused before it existed, or resumed across the upgrade that added it — kept loading every user-tier plugin, with nothing on screen saying so. `Warn` when a plugin is excluded, the settings file does not carry the decision, or the protected `.claude.json` could not be read; `Ok` otherwise; never `Fail`. Read-only; `tm doctor --fix --yes` owns the write, re-applying both the project-tier `enabledPlugins` map and the composed session-MCP file through the launch path's own writers, and only for a project carrying a `.trusty-mpm/` marker.",
+        "Names what a project's sessions load — tm's trusty-* builtins, the operator's user-scope servers from the protected `.claude.json` (which load in every session since issue #7892), and each `.mcp.json` entry with the approval state Claude Code itself holds for it — plus the installed Claude Code plugins the project does NOT load and the `.trusty-mpm.toml` `[session] plugins` key that opts each one back in (issue #7422). Also compares the project's launch-settings record — the `--settings` tier every tm launch carries, never the project's `.claude/settings.json` (issue #12077) — against the `enabledPlugins` map `prepare_session` would record, minus any key `settings.local.json` sets, and names every missing or divergent key (issue #7678). `Warn` when a plugin is excluded, the record does not carry the decision, or the protected `.claude.json` could not be read; `Ok` otherwise; never `Fail`. Read-only; `tm doctor --fix --yes` owns the write, recording the `enabledPlugins` map and re-applying the composed session-MCP file through the launch path's own writers, and only for a project carrying a `.trusty-mpm/` marker.",
     ),
     (
         "tmux_options",
@@ -389,11 +390,11 @@ pub(crate) const DOCTOR_CHECKS: &[(&str, &str)] = &[
     ),
     (
         "auto_memory",
-        "Whether Claude Code's own auto memory is off for this project (issues #7685, #8436). `trusty-memory` is the memory, and auto memory is off for every tm session with no fallback (owner ruling 2026-10-14, which retired the 2026-09-12 fallback). A managed launch turns it off two ways — the project-tier `autoMemoryEnabled: false` settings key and `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` on the spawned session — whatever trusty-memory's state. Neither is observable afterwards, so this row reads the EFFECTIVE `autoMemoryEnabled` value across the same four layers Claude Code consults — project local, project, user local, user — names the layer it resolved from, reads whether the project's `MEMORY.md` still holds facts, and names what a live trusty-memory health probe saw. `Fail` when auto memory is on (an unset key counts as on: Claude Code documents it ON by default) whatever trusty-memory's state, when the index still holds facts, or when a settings file could not be parsed. `Warn` when auto memory is off as expected but trusty-memory is not healthy — sessions here have no memory until it answers; the row names a wedged daemon apart from an unreachable one. `Ok` when auto memory is off, the index is empty or absent, and trusty-memory is healthy. Read-only; `tm doctor --fix --yes` writes `autoMemoryEnabled: false` into the PROJECT tier through the same merge the launch path uses — never `true` — preserving every other key, and never rewrites a `settings.local.json` the operator owns. `--fix` never migrates — `tm memory import-auto-memory` stores each fact in the palace, archives the file, and only then empties the index, and both the row and the repair step name it.",
+        "Whether Claude Code's own auto memory is off for this project (issues #7685, #8436). `trusty-memory` is the memory, and auto memory is off for every tm session with no fallback (owner ruling 2026-10-14, which retired the 2026-09-12 fallback). A managed launch turns it off two ways — `autoMemoryEnabled: false` on tm's launch-settings record (`.trusty-mpm/launch-settings/<hash>.json`), which the launch passes as `--settings` (#12077), and `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` on the spawned session — whatever trusty-memory's state. Neither is observable afterwards, so this row reads the EFFECTIVE `autoMemoryEnabled` value from that record first and then the four layers Claude Code consults — project local, project, user local, user — names the layer it resolved from, reads whether the project's `MEMORY.md` still holds facts, and names what a live trusty-memory health probe saw. `Fail` when auto memory is on (an unset key counts as on: Claude Code documents it ON by default) whatever trusty-memory's state, when the index still holds facts, or when the record or a settings file could not be parsed. `Warn` when auto memory is off as expected but trusty-memory is not healthy — sessions here have no memory until it answers; the row names a wedged daemon apart from an unreachable one. `Ok` when auto memory is off, the index is empty or absent, and trusty-memory is healthy. Read-only; `tm doctor --fix --yes` writes `autoMemoryEnabled: false` onto the launch-settings record — never `true`, and never into a Claude settings file (#12077) — keeping the record's other keys; a `settings.local.json` that sets it `true` is the operator's, so the step is refused, and an unreadable record fails the step and is not overwritten. `--fix` never migrates — `tm memory import-auto-memory` stores each fact in the palace, archives the file, and only then empties the index, and both the row and the repair step name it.",
     ),
     (
         "ancestor_claude_md",
-        "Every `CLAUDE.md`, `CLAUDE.local.md` and `.claude/CLAUDE.md` in a directory ABOVE the project root (issue #7673). Claude Code loads memory files from the session's cwd up to the filesystem root, so one file at `$HOME` is prepended to every turn of every agent in every project beneath it — and no other doctor row looks above the project, which is how a tm seed template sat at `$HOME` on 2026-09-12 costing every turn. The project root is the NEAREST enclosing directory holding a `.git` entry or a `.trusty-mpm` directory, whichever comes first walking up from the directory `tm doctor` runs in; `$HOME` itself is never a boundary, because `~/.trusty-mpm` is tm's global state directory and a dotfiles `.git` would otherwise swallow every project under it. A linked worktree nested inside its main checkout (Claude Code's `.claude/worktrees/<name>`) resolves to that checkout, which is the project identity Claude Code itself gives it; an independent clone and a submodule keep their own boundary. With no boundary, the start directory is the root. Reports each file's path, byte size and a token estimate (bytes/4, a rule of thumb, not a measurement). `Ok` when nothing above the root loads — including when every such file is already named in `claudeMdExcludes`, read as the union across the project, user and managed settings layers. `Warn` when a file with real content loads, and `Warn` naming the error when the scan cannot run at all (a directory that does not resolve, an ancestor probe failing for a reason other than a denied permission) — a scan that did not happen is never `Ok`. An ancestor directory that denies permission is skipped rather than failing the scan: the row is at least `Warn` and names each such directory as not checked. `Fail` when a file is tm's own seed template with no project content added. Read-only. `tm doctor --fix --yes` renames a pure seed template aside to `<name>.stale-seed-<YYYYMMDD>` (reversible, refused when that name exists) and adds a content-carrying file's absolute path to `claudeMdExcludes` in the resolved root's own `.claude/settings.local.json`, leaving the file untouched. The same scan drives a WARN at session launch and a stderr notice from `tm session instructions`. Nothing at or below the root is ever a finding or a target.", // path-literal: allow (display text)
+        "Every `CLAUDE.md`, `CLAUDE.local.md` and `.claude/CLAUDE.md` in a directory ABOVE the project root (issue #7673). Claude Code loads memory files from the session's cwd up to the filesystem root, so one file at `$HOME` is prepended to every turn of every agent in every project beneath it — and no other doctor row looks above the project, which is how a tm seed template sat at `$HOME` on 2026-09-12 costing every turn. The project root is the NEAREST enclosing directory holding a `.git` entry or a `.trusty-mpm` directory, whichever comes first walking up from the directory `tm doctor` runs in; `$HOME` itself is never a boundary, because `~/.trusty-mpm` is tm's global state directory and a dotfiles `.git` would otherwise swallow every project under it. A linked worktree nested inside its main checkout (Claude Code's `.claude/worktrees/<name>`) resolves to that checkout, which is the project identity Claude Code itself gives it; an independent clone and a submodule keep their own boundary. With no boundary, the start directory is the root. Reports each file's path, byte size and a token estimate (bytes/4, a rule of thumb, not a measurement). `Ok` when nothing above the root loads — including when every such file is already named in `claudeMdExcludes`, read as the union across the project, user and managed settings layers and the excludes tm keeps for the project. `Warn` when a file with real content loads, and `Warn` naming the error when the scan cannot run at all (a directory that does not resolve, an ancestor probe failing for a reason other than a denied permission) — a scan that did not happen is never `Ok`. An ancestor directory that denies permission is skipped rather than failing the scan: the row is at least `Warn` and names each such directory as not checked. `Fail` when a file is tm's own seed template with no project content added. Read-only. `tm doctor --fix --yes` renames a pure seed template aside to `<name>.stale-seed-<YYYYMMDD>` (reversible, refused when that name exists) and adds a content-carrying file's absolute path to the `claudeMdExcludes` tm keeps for the resolved root's project — by its `owner/repo` under tm's state root (`launch-settings/project-<hash>.json`), or on the directory's own launch-settings record when it has no GitHub `origin` — which every `tm launch` of that project passes as `--settings`, from any checkout including its managed clone, so no Claude settings file is written (#12077); the file itself is left untouched. A checkout whose `origin` git cannot read fails the step; a launch there refuses when any project exclude record exists, and otherwise warns, naming the git error, and launches with the directory's own launch settings. The same scan drives a WARN at session launch and a stderr notice from `tm session instructions`. Nothing at or below the root is ever a finding or a target.", // path-literal: allow (display text)
     ),
     (
         "owner_config",
@@ -438,6 +439,30 @@ mod tests {
         let rendered = render();
         assert!(rendered.contains("`instructions`"), "{rendered}");
         assert!(rendered.contains("`oauth_token`"), "{rendered}");
+    }
+
+    /// #12077: the rows whose repair moved to a tm-owned target describe the
+    /// repair that runs now.
+    #[test]
+    fn tm_owned_target_rows_describe_the_current_repair_12077() {
+        let row = |name: &str| {
+            DOCTOR_CHECKS
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, d)| *d)
+                .unwrap_or_default()
+        };
+        // #12077 part 4c: `hooks_missing_tm_group` is retired.
+        assert!(row("hooks_missing_tm_group").is_empty());
+        let memory = row("auto_memory");
+        assert!(memory.contains("launch-settings record"), "{memory}");
+        assert!(!memory.contains("into the PROJECT tier"), "{memory}");
+        let ancestor = row("ancestor_claude_md");
+        assert!(ancestor.contains("launch-settings record"), "{ancestor}");
+        assert!(
+            !ancestor.contains("own `.claude/settings.local.json`"),
+            "{ancestor}"
+        );
     }
 
     #[test]

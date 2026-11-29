@@ -18,9 +18,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use trusty_common::install_paths::{MPM_DIR_NAME, TOOLS_DIR_NAME};
+
 /// Home entries a test must never write: Claude Code's user config, and every
 /// trusty-* install and config root.
-const FENCED_HOME_ENTRIES: &[&str] = &[".claude", ".claude.json", ".trusty-mpm", ".trusty-tools"];
+const FENCED_HOME_ENTRIES: &[&str] = &[".claude", ".claude.json", MPM_DIR_NAME, TOOLS_DIR_NAME];
 
 static FENCED_ROOTS: OnceLock<Vec<PathBuf>> = OnceLock::new();
 
@@ -130,6 +132,15 @@ pub fn fenced_root<'a>(dest: &Path, roots: &'a [PathBuf]) -> Option<&'a Path> {
 /// Test: `tests::check_panics_only_under_a_fenced_root`.
 pub fn check(dest: &Path) {
     check_against(dest, armed_roots());
+}
+
+/// Whether the armed fence covers `dest`; always `false` in production.
+///
+/// Why (#12077): a one-time cleanup that runs on every launch path is also
+/// reached by tests that never pinned their home; it skips the operator's
+/// real file there instead of failing an unrelated test.
+pub fn is_fenced(dest: &Path) -> bool {
+    fenced_root(dest, armed_roots()).is_some()
 }
 
 /// [`check`] against explicit roots, so the panic is testable without arming.

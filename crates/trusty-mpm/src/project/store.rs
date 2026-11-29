@@ -317,10 +317,13 @@ impl ProjectStore {
     /// freshly minted one. A NEW name whose key another record already holds is
     /// refused with [`ProjectStoreError::DuplicateProjectKey`]; updating an
     /// existing record never is. A stored `decommissioned_at` survives an
-    /// incoming `None` (#10988).
+    /// incoming `None` (#10988). The stored `registered_via` is
+    /// [`RegistrationSource::merged`](super::record::RegistrationSource::merged)
+    /// with the incoming one (#12216).
     /// Test: `store_upsert_idempotent`, `upsert_assigns_a_key_once_and_keeps_it`,
     /// `upsert_refuses_a_second_project_with_the_same_key`,
-    /// `upsert_keeps_a_stored_decommissioned_state`.
+    /// `upsert_keeps_a_stored_decommissioned_state`,
+    /// `explicit_register_upgrades_an_auto_row_12216`.
     pub async fn upsert(&mut self, mut project: Project) -> Result<(), ProjectStoreError> {
         self.mutate(move |projects| {
             let is_new = !projects.contains_key(&project.name);
@@ -338,6 +341,11 @@ impl ProjectStore {
             if project.archived_at.is_none() {
                 project.archived_at = projects.get(&project.name).and_then(|p| p.archived_at);
             }
+            // #12216: explicit upgrades auto; an automatic write never downgrades.
+            project.registered_via = super::record::RegistrationSource::merged(
+                projects.get(&project.name).map(|p| p.registered_via),
+                project.registered_via,
+            );
             // Lazy: an absolute-path `repo_url` shells out to git, so mint only
             // when neither the store nor the caller supplied a key.
             // #10604: an unresolvable `~` checkout is refused, not keyed `local:`.

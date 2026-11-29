@@ -6,6 +6,24 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.70.11] — 2026-11-28
+
+### Fixed
+
+- `bin_resolve::installed_binaries("trusty-browser")` names both binaries the crate installs, `trusty-browser` and `trusty-browser-mcp` (Refs #11587).
+- A daemon started through `daemon_guard::spawn_detached`, `spawn_current_exe` or their `_forwarding_parent_link` forms now starts with its cwd set to `$HOME` (or `/` when `HOME` is unset or missing), not the spawning CLI's cwd. A `trusty-memory serve --foreground` auto-started by a stdio bridge inside an agent worktree held that worktree as its cwd after the agent finished, so `tm pr cleanup` refused to reclaim it (#11904). Consequence: such a daemon's dotenv lookup, which walks up from cwd, no longer finds a project-level dotenv file; the dotenv file in `$HOME`, the secure store and the process environment still apply. Per-request caller cwd sent by the stdio bridge is unchanged.
+
+## [0.70.10] — 2026-11-27
+
+### Breaking
+
+- trusty-common 0.70.9 ships a public-API break under the internal numbering
+  policy (docs/reference/semver-gate.md); recorded in `scripts/semver-accepted-breaks/trusty-common-0.70.9.txt` (Refs #8699).
+
+### Changed
+
+- `content::default_cache_dir` and the catch-up watermark state (`load_catchup_state`, `save_catchup_state` and their `_in` forms with no state root) now resolve `.trusty-mpm` under the configured config dir (`TRUSTY_MPM_CONFIG_DIR`, then `install.toml`, then `$HOME`). With no env var and no install file the paths are unchanged: `~/.trusty-mpm/content` and `~/.trusty-mpm/projects/<palace-id>/catchup-state.json`. A broken `install.toml` makes `default_cache_dir` return `None` and the watermark save fail before creating any directory; the watermark load reads it as no watermark (#11821).
+
 ## [0.70.9] — 2026-11-27
 
 ### Breaking

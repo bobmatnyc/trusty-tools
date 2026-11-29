@@ -11253,7 +11253,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-agents-common"
-version = "0.11.3"
+version = "0.11.4"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -11339,8 +11339,10 @@ dependencies = [
 
 [[package]]
 name = "trusty-architect"
-version = "0.4.4"
+version = "0.4.7"
 dependencies = [
+ "chrono",
+ "chrono-tz",
  "libc",
  "serde",
  "serde_json",
@@ -11404,7 +11406,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-browser"
-version = "0.8.2"
+version = "0.10.1"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -11459,7 +11461,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-code"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -11529,7 +11531,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-common"
-version = "0.70.9"
+version = "0.70.12"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -11650,7 +11652,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-console"
-version = "0.14.1"
+version = "0.14.3"
 dependencies = [
  "anyhow",
  "axum",
@@ -11807,7 +11809,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-installer"
-version = "0.17.2"
+version = "0.17.4"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -11852,7 +11854,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-memory"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -11902,7 +11904,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-mpm"
-version = "1.14.15"
+version = "1.15.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -12010,11 +12012,12 @@ dependencies = [
 
 [[package]]
 name = "trusty-publish-guard"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "clap",
  "flate2",
+ "ignore",
  "reqwest 0.12.28",
  "tar",
  "tempfile",
@@ -12024,7 +12027,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-review"
-version = "0.42.1"
+version = "0.42.3"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -12062,7 +12065,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-search"
-version = "1.1.1"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "arc-swap",

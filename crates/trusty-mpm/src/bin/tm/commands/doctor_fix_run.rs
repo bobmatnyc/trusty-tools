@@ -18,14 +18,13 @@ use std::path::{Path, PathBuf};
 
 use trusty_mpm::core::doctor_repair::{
     RepairMode, RepairStep, refuse_legacy_sources, repair_build_tree_binary,
-    repair_hooks_contamination, repair_missing_hook_group, repair_push_guard, repair_statusline,
+    repair_hooks_contamination, repair_push_guard, repair_statusline,
 };
 use trusty_mpm::core::doctor_repair_scope::repair_session_scope;
 use trusty_mpm::core::stray_mcp::quarantine_strays;
 
 use super::doctor_repair::{
     machine_wide_settings_files, output_style_steps, print_steps, skill_steps,
-    statusline_settings_files,
 };
 
 /// Every repair `tm doctor --fix` runs, named by the check it answers, in run
@@ -34,9 +33,8 @@ use super::doctor_repair::{
 /// Why (#10425): `--only <check>` takes these values, and clap lists them in
 /// `--help`, so the scope an operator can name is the scope that exists.
 /// What: the order is the dependency order the repairs need — the build-tree
-/// repoint before the contamination strip (#7262), the strip before the
-/// lifecycle-group re-merge (#7490), the repoint before the statusline seed
-/// (#7617).
+/// repoint before the contamination strip (#7262), the repoint before the
+/// statusline seed (#7617).
 /// Test: `every_repair_id_dispatches_and_no_other_does`.
 pub(crate) const FIX_REPAIR_IDS: &[&str] = &[
     "skill_staleness",
@@ -44,7 +42,6 @@ pub(crate) const FIX_REPAIR_IDS: &[&str] = &[
     "hook-interpreter",
     "statusline",
     "hooks_contamination",
-    "hooks_missing_tm_group",
     "push_guard",
     "session_scope",
     "ancestor_claude_md",
@@ -148,20 +145,25 @@ pub(crate) fn dispatch(id: &str) -> Option<RepairFn> {
         "hooks_build_tree_binary" => {
             |c| RepairRun::Evaluated(repair_build_tree_binary(c.machine_files(), c.mode))
         }
+        // #12077: only tm's managed config dir is written; its settings.json is
+        // added to the sweep, every other file's rewrite is refused.
         "hook-interpreter" => |c| {
+            let mut files = c.machine_files().to_vec();
+            files.extend(c.managed_config.as_ref().map(|d| d.join("settings.json")));
             RepairRun::Evaluated(
                 trusty_mpm::core::hook_interpreter_doctor::repair_hook_interpreter(
-                    c.machine_files(),
+                    &files,
+                    c.managed_config.as_deref(),
                     c.mode,
                 ),
             )
         },
-        "statusline" => |c| {
-            let files = statusline_settings_files(c.project.as_deref(), c.home.as_deref());
-            RepairRun::Evaluated(repair_statusline(&files, c.mode))
-        },
+        // #12077: only tm's managed tier; every launch's `--settings` body
+        // carries `statusLine`, so no project or user file is seeded.
+        "statusline" => {
+            |c| c.with_managed(|d| repair_statusline(&[d.join("settings.json")], c.mode))
+        }
         "hooks_contamination" => |c| c.with_project(|p| repair_hooks_contamination(p, c.mode)),
-        "hooks_missing_tm_group" => |c| c.with_project(|p| repair_missing_hook_group(p, c.mode)),
         "push_guard" => |c| c.with_project(|p| repair_push_guard(p, c.mode)),
         "session_scope" => |c| {
             c.with_project(|p| {
@@ -226,8 +228,12 @@ pub(crate) fn dispatch(id: &str) -> Option<RepairFn> {
         },
         "claude_json_secrets" => |c| {
             c.with_managed(|d| {
+                // #11195: the legacy root is tightened alongside the current one.
                 trusty_mpm::daemon::doctor_claude_json_secrets_repair::repair_claude_json_secrets(
-                    d, c.mode,
+                    d,
+                    trusty_mpm::daemon::doctor_claude_json_secrets::legacy_claude_config_dir()
+                        .as_deref(),
+                    c.mode,
                 )
             })
         },

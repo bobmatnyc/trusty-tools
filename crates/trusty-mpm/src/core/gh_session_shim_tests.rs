@@ -227,6 +227,26 @@ fn two_config_dirs_get_two_shims() {
     );
 }
 
+/// #12107: a write that succeeds and an install that fails leave no temp file
+/// and the target as it was. A directory at `<dir>/gh` makes the rename fail
+/// for root too, since no user may rename a file over a directory.
+#[test]
+fn a_failed_install_after_a_written_temp_leaves_no_temp_file() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let v = verified("github.com", Path::new("/gh"));
+    let dir = shim_dir(tmp.path(), &v);
+    let kept = dir.join("gh").join("kept");
+    std::fs::create_dir_all(kept.parent().expect("gh dir")).expect("gh as a dir");
+    std::fs::write(&kept, "original").expect("plant");
+
+    let err = write_gh_shim(tmp.path(), &v, Path::new("/bin/gh"), 5).expect_err("refused");
+
+    assert!(err.contains("cannot install"), "the rename failed: {err}");
+    let temp = dir.join(format!(".gh.{}.tmp", std::process::id()));
+    assert!(!temp.exists(), "no {} remains", temp.display());
+    assert_eq!(std::fs::read_to_string(&kept).expect("read"), "original");
+}
+
 /// 🔴 #9750: the script is 0755 inside a 0700 dir under a 0700 root.
 #[cfg(unix)]
 #[test]
@@ -1321,6 +1341,22 @@ fn gone_within(pid: libc::pid_t, bound: std::time::Duration) -> bool {
     gone
 }
 
+/// How long a shim whose gh is already reaped gets to exit, before the test
+/// KILLs it (#11988). Not the grace under test: that is the 7 s gh bound.
+#[cfg(unix)]
+const SHIM_EXIT_AFTER_REAP: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// 🔴 #11988: the shim-exit bound must leave a loaded host room for the
+/// trap's tail; 1 s did not (`unix_wait_status(9)` on a loaded Linux runner).
+#[cfg(unix)]
+#[test]
+fn the_shim_exit_bound_leaves_room_for_a_loaded_host() {
+    assert!(
+        SHIM_EXIT_AFTER_REAP >= std::time::Duration::from_secs(10),
+        "{SHIM_EXIT_AFTER_REAP:?}"
+    );
+}
+
 /// 🔴 #10550: a gh that ignores TERM is KILLed once the shim's 5 s grace
 /// passes, so TERM to the shim pid alone still leaves no gh, exit 143 and no
 /// buffer dir.
@@ -1349,7 +1385,10 @@ fn a_gh_that_ignores_term_is_killed_within_the_grace() {
     unsafe { libc::kill(shim_pid, libc::SIGTERM) };
     // The grace is 5 s; 2 s of slack.
     let gh_gone = gone_within(gh, Duration::from_secs(7));
-    if !holds_within(Duration::from_secs(1), || {
+    // #11988: gh is reaped by now; the shim still has to stop the watchdog,
+    // run its EXIT trap and exit 143. Under full-suite load that tail took
+    // over 1 s and this test KILLed a shim that was about to exit 143.
+    if !holds_within(SHIM_EXIT_AFTER_REAP, || {
         shim.try_wait().expect("try_wait").is_some()
     }) {
         shim.kill().expect("KILL the shim");

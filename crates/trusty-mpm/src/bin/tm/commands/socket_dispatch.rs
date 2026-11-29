@@ -45,15 +45,19 @@ pub(crate) fn takes(command: &Option<Command>) -> bool {
 /// ignores the URL (`tm daemon`, `tm supervisor`, `tm statusline`) was never
 /// asking for that host and must not be blocked by it.
 /// What: an allowlist of the arms in `main` that take neither `client` nor
-/// `url`. A command not listed keeps the refusal (fails closed).
+/// `url`. A command not listed keeps the refusal (fails closed). `tm stop` is
+/// not listed: the socket in its `url` is the one daemon it stops (#12226).
 /// Test: `tests/tm_client_socket_cutover_6288.rs`
-/// (`a_remote_url_does_not_block_a_command_that_ignores_it`).
+/// (`a_remote_url_does_not_block_a_command_that_ignores_it`),
+/// `tests/tm_stop_scope_12226.rs`
+/// (`sandbox_stop_stops_only_the_stand_in_on_its_pinned_socket`).
 pub(crate) fn ignores_url(command: &Option<Command>) -> bool {
+    // #12226: `Command::Stop` reads `url` now; listed, it got the refused
+    // sentinel and stopped nothing in every env.
     matches!(
         command,
         Some(
-            Command::Stop
-                | Command::Validate { .. }
+            Command::Validate { .. }
                 | Command::Hooks { .. }
                 | Command::Agent { .. }
                 | Command::Generate { .. }

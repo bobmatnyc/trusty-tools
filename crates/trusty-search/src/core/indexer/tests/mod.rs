@@ -105,9 +105,15 @@ mod branch_and_corpus;
 mod chunk_cap;
 mod corpus_fault;
 mod deferred_commit_8761;
+// #12064: the deferred-embed plan owes what the corpus holds.
+mod deferred_corpus_12064;
 mod embed_pool_routing;
 // #9284: chunks cut at the embedder window are counted and warned on.
 mod embed_window_9284;
+// #10664: embedder identity stamped on build, compared at load.
+mod embedder_identity_10664;
+// #10664 D3b: a mismatched index is text-only and rebuilds by itself.
+mod auto_rebuild_10664;
 mod eviction_kg_paths;
 mod exact_match_floor;
 mod exact_match_perf;
