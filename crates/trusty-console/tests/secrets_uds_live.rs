@@ -21,8 +21,9 @@
 //! one temp root, with the `file` backend. The console reads a tm registry
 //! under the same root that lists the checkout (#9067 PR B1). Run once with the audit on (the
 //! control: records appear) and once with `secrets.audit: false` (none
-//! appear). Values are never printed. Run on a host that is not itself under
-//! Claude Code, or the console is refused as a bridge peer.
+//! appear). Values are never printed. It runs only on a build without a
+//! Keychain, from a shell with no Claude Code above it (#10910); see the
+//! test's own doc for how to run it.
 //! [`live_page_flow_over_real_server_honours_registry`] (#9067 PR C) reuses
 //! the `console` role and makes the page's calls from the test process.
 //! Test: itself (`#[ignore]`; `--include-ignored`).
@@ -37,6 +38,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use tempfile::TempDir;
+use trusty_secrets::ancestry::{OsProcessTable, ProcessError, has_agent_ancestor};
 
 #[path = "support/self_copy.rs"]
 mod self_copy;
@@ -333,14 +335,60 @@ fn records(audit_log: &Path) -> Vec<Value> {
         .collect()
 }
 
+/// The refusal this test would meet from the server's bridge check, if any.
+///
+/// Why: #10910 — `verify_console` refuses a console with Claude Code above
+/// it, so run from a Claude Code shell the test fails on a bare 403.
+/// What: `ancestor` is [`has_agent_ancestor`] for this process, the console's
+/// parent. `Ok(true)` and `Err` are the two answers the server refuses on;
+/// each gives a message naming the cause and how to run the test.
+/// Test: `agent_ancestor_refusal_names_cause_and_remedy`.
+fn agent_ancestor_refusal(ancestor: Result<bool, ProcessError>) -> Option<String> {
+    let cause = match ancestor {
+        Ok(false) => return None,
+        Ok(true) => "a Claude Code process is an ancestor of this test".to_owned(),
+        Err(err) => format!("this test's process ancestry is unreadable ({err})"),
+    };
+    Some(format!(
+        "{TEST}: {cause}, so the trusty-secrets server refuses the console it \
+         spawns as a bridge peer (403 bridge_refused, #9678). Run it from a plain \
+         terminal or an ssh shell on a Linux host (EVO): \
+         `cargo test -p trusty-console --test secrets_uds_live -- --ignored --exact {TEST}`"
+    ))
+}
+
+/// Why: #9066 T24 — only the real server shows how it judges the bridge.
+/// What: see the file doc. Two preconditions, checked before anything is
+/// spawned (#10910): the build links no Keychain, because there the `file`
+/// backend needs consent from the account's real machine config, which this
+/// temp `HOME` cannot give (#9387, 422 `file_backend_not_selected`); and no
+/// Claude Code process is above this test ([`agent_ancestor_refusal`]).
+/// Run it on Linux (EVO) from an ssh shell:
+/// `cargo test -p trusty-console --test secrets_uds_live -- --ignored --exact
+/// live_bridge_is_judged_by_the_real_server`.
+/// Test: itself (`#[ignore]`; run by name with `--ignored --exact` on EVO).
 #[test]
-#[ignore = "live: real trusty-secrets binary and process tree; run outside Claude Code"]
+#[ignore = "live: real trusty-secrets binary and process tree; Linux only (EVO), outside Claude Code"]
 fn live_bridge_is_judged_by_the_real_server() {
     match std::env::var(ROLE).as_deref() {
         Ok("console") => return run_console(),
         Ok("parent") => return run_parent(),
         Ok("client") => return run_client(),
         _ => {}
+    }
+    // #10910: the server's `KEYCHAIN_COMPILED` is `cfg!(target_os = "macos")`;
+    // there the temp machine config cannot select `file`, so skip before
+    // spawning anything, as `live_page_flow_over_real_server_honours_registry` does.
+    if cfg!(target_os = "macos") {
+        eprintln!(
+            "skipped: Linux only; a Keychain build refuses the temp `file` backend (#10910, #9387)"
+        );
+        return;
+    }
+    // #10910: fail fast, naming the cause, rather than on a bare 403 vs 200.
+    let ancestor = has_agent_ancestor(&OsProcessTable, std::process::id());
+    if let Some(refusal) = agent_ancestor_refusal(ancestor) {
+        panic!("{refusal}");
     }
     eprintln!("trusty-secrets: {}", server_binary().display());
     let mut live = Live::new();
@@ -608,4 +656,24 @@ fn live_page_flow_over_real_server_honours_registry() {
         new.is_empty(),
         "copy naming an unlisted project dialled: {new:?}"
     );
+}
+
+/// #10910: the guard passes a clean ancestry and, for each answer the
+/// server refuses on, names the cause and the command to run instead.
+#[test]
+fn agent_ancestor_refusal_names_cause_and_remedy() {
+    assert_eq!(agent_ancestor_refusal(Ok(false)), None);
+    let agent = agent_ancestor_refusal(Ok(true)).expect("an agent ancestor is refused");
+    assert!(
+        agent.contains("Claude Code process is an ancestor"),
+        "{agent}"
+    );
+    let unreadable =
+        agent_ancestor_refusal(Err(ProcessError::Unreadable { pid: 7 })).expect("refused");
+    assert!(unreadable.contains("unreadable"), "{unreadable}");
+    for message in [&agent, &unreadable] {
+        assert!(message.contains("bridge_refused"), "{message}");
+        assert!(message.contains("--ignored --exact"), "{message}");
+        assert!(message.contains(TEST), "{message}");
+    }
 }
