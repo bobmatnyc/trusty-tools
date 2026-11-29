@@ -203,6 +203,115 @@ async fn launch_session_writes_the_user_tier_under_the_config_dir_9999() {
     assert!(!home.path().join(".claude.json").exists());
 }
 
+/// A stub daemon answering the launch's `/health`, name-rule and register calls.
+async fn spawn_launch_stub_12048() -> String {
+    use std::future::IntoFuture as _;
+    let router = axum::Router::new()
+        .route("/health", axum::routing::get(|| async { "ok" }))
+        .route(
+            "/api/v1/sessions/managed",
+            axum::routing::get(|| async { axum::Json(serde_json::json!({"sessions": []})) }),
+        )
+        .route(
+            "/sessions",
+            axum::routing::post(|| async {
+                axum::Json(serde_json::json!({"name": "tm-12048-fake"}))
+            })
+            .get(|| async { axum::Json(serde_json::json!({"sessions": []})) }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(axum::serve(listener, router).into_future());
+    format!("http://{addr}")
+}
+
+/// Run `launch_session` under a pinned `home` whose `install.toml` is `install`,
+/// with a fake `tmux` that exits 1. Returns the launch result.
+async fn launch_under_install_toml_12048(
+    home: &std::path::Path,
+    install: &str,
+) -> anyhow::Result<String> {
+    let tools = home.join(trusty_common::install_paths::TOOLS_DIR_NAME);
+    std::fs::create_dir_all(&tools).unwrap();
+    std::fs::write(tools.join("install.toml"), install).unwrap();
+    let url = spawn_launch_stub_12048().await;
+    let bin_dir = tempfile::tempdir().unwrap();
+    let tmux = bin_dir.path().join("fake-tmux");
+    // See #10248
+    trusty_common::exec_stub::write_executable(&tmux, "#!/bin/sh\nexit 1\n").unwrap();
+    let project = crate::test_support::hermetic_temp_dir();
+    let workdir = project.path().to_string_lossy().into_owned();
+    let client = DaemonClient::new(url).with_home(home);
+    crate::core::tmux::with_tmux_binary(tmux, client.launch_session(&workdir)).await
+}
+
+/// #12048: the TUI launch (`session_connect`) deploys under the `install.toml`
+/// `config_dir` `tm launch` reads, never `<home>/.trusty-mpm`.
+#[tokio::test]
+async fn launch_session_deploys_under_the_config_dir_launch_reads_12048() {
+    let tmp = crate::test_support::hermetic_temp_dir();
+    let home = tmp.path().join("home");
+    let cfg = tmp.path().join("cfg");
+    std::fs::create_dir_all(&cfg).unwrap();
+    let install = format!("config_dir = {:?}\n", cfg.display().to_string());
+    let result = launch_under_install_toml_12048(&home, &install).await;
+    assert!(result.is_err(), "the fake tmux ends this launch");
+    assert!(
+        cfg.join(".trusty-mpm").exists(),
+        "prep wrote nothing under the config dir"
+    );
+    assert!(
+        !home
+            .join(trusty_common::install_paths::MPM_DIR_NAME)
+            .exists(),
+        "prep deployed under <home>/.trusty-mpm"
+    );
+}
+
+/// #12077: the TUI launch writes its one `--settings` body under the pinned
+/// home's state root — the `install.toml` `config_dir` here — never under the
+/// process home, which the #8545 fence guards.
+#[tokio::test]
+async fn launch_session_writes_the_settings_body_under_the_pinned_home_12077() {
+    let tmp = crate::test_support::hermetic_temp_dir();
+    let home = tmp.path().join("home");
+    let cfg = tmp.path().join("cfg");
+    std::fs::create_dir_all(&cfg).unwrap();
+    let install = format!("config_dir = {:?}\n", cfg.display().to_string());
+    let result = launch_under_install_toml_12048(&home, &install).await;
+    assert!(result.is_err(), "the fake tmux ends this launch");
+    let state_root = crate::core::paths::FrameworkPaths::try_under_home(&home)
+        .expect("a well-formed install.toml")
+        .crate_config_root();
+    assert!(state_root.starts_with(&cfg), "{}", state_root.display());
+    let dir = state_root.join(crate::core::launch_policy::carrier::SESSION_SETTINGS_DIR);
+    let bodies: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap_or_else(|e| panic!("no settings body under {}: {e}", dir.display()))
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .collect();
+    assert_eq!(bodies.len(), 1, "{bodies:?}");
+    let body: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&bodies[0]).unwrap()).unwrap();
+    assert!(body.get("outputStyle").is_some(), "{body}");
+}
+
+/// #12048 Fail-Open Check: a malformed `install.toml` refuses the TUI launch
+/// before prep deploys anything under `<home>`.
+#[tokio::test]
+async fn launch_session_refuses_a_malformed_install_toml_12048() {
+    let tmp = crate::test_support::hermetic_temp_dir();
+    let home = tmp.path().join("home");
+    let install = "config_dir = \"/elsewhere\"\nbogus = 1\n";
+    let err = launch_under_install_toml_12048(&home, install)
+        .await
+        .expect_err("a malformed install.toml refuses the launch");
+    assert!(err.to_string().contains("install.toml"), "{err}");
+    for written in [".trusty-mpm", ".claude", ".claude.json"] {
+        assert!(!home.join(written).exists(), "prep wrote <home>/{written}");
+    }
+}
+
 #[tokio::test]
 async fn connect_session_errors_when_daemon_unreachable() {
     // Why: `tm connect` registers via `POST /api/v1/sessions/connect`
@@ -297,6 +406,7 @@ async fn decommission_conflict_surfaces_the_guard_reason() {
             terminal_at: None,
             stop_cause: None,
             kind: Default::default(),
+            claude_sandbox: false,
         };
         mgr.store
             .write()
@@ -343,6 +453,7 @@ async fn spawn_managed_session_surfaces_daemon_error_body() {
         inject_task: None,
         deliverable_id: Some("11111111-1111-1111-1111-111111111111".to_string()),
         force_new: false,
+        claude_sandbox: false,
     };
     let err = client
         .spawn_managed_session(&req)
@@ -921,6 +1032,7 @@ fn managed_spawn_request_serializes() {
         inject_task: None,
         deliverable_id: Some("11111111-1111-1111-1111-111111111111".to_string()),
         force_new: false,
+        claude_sandbox: false,
     };
     let v = serde_json::to_value(&req).unwrap();
     assert_eq!(v["ref"], "main");
@@ -942,6 +1054,7 @@ fn managed_spawn_request_serializes() {
         inject_task: None,
         deliverable_id: None,
         force_new: false,
+        claude_sandbox: false,
     };
     let v = serde_json::to_value(&bare).unwrap();
     assert!(v.get("name_hint").is_none(), "None name_hint is omitted");
@@ -1336,4 +1449,35 @@ fn command_delivery_refuses_an_undelivered_command_10101() {
     assert!(err.to_string().contains("socket gone"), "{err}");
     assert!(command_delivery(&serde_json::json!({"sent": true})).is_ok());
     assert!(command_delivery(&serde_json::json!({"output": ""})).is_ok());
+}
+
+/// #12077 (d): the spawn request names the sandbox opt-in only when it is on,
+/// so a default request is byte-identical to before, and the daemon reads an
+/// absent field as off.
+#[test]
+fn spawn_request_carries_the_sandbox_opt_in_only_when_set_12077() {
+    let mut req = ManagedSpawnRequest {
+        repo_url: "/r".to_string(),
+        git_ref: "main".to_string(),
+        task: "t".to_string(),
+        name_hint: None,
+        runtime: None,
+        inject_task: None,
+        deliverable_id: None,
+        force_new: false,
+        claude_sandbox: false,
+    };
+    let off = serde_json::to_value(&req).unwrap();
+    assert!(off.get("claude_sandbox").is_none(), "{off}");
+    req.claude_sandbox = true;
+    let on = serde_json::to_value(&req).unwrap();
+    assert_eq!(on["claude_sandbox"], serde_json::json!(true));
+    #[cfg(feature = "daemon")]
+    {
+        use crate::daemon::managed_routes::SpawnRequest;
+        let daemon: SpawnRequest = serde_json::from_value(on).unwrap();
+        assert!(daemon.claude_sandbox);
+        let legacy: SpawnRequest = serde_json::from_value(off).unwrap();
+        assert!(!legacy.claude_sandbox, "an absent field is off");
+    }
 }

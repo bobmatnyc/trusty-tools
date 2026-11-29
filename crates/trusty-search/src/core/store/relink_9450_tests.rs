@@ -23,7 +23,7 @@ use super::clustered_vectors::{clustered_points, Blobs};
 use super::usearch_relink::{find_stranded, relink_stranded};
 use super::usearch_requant::{add_parallel, new_rebuild_index, no_fault};
 
-const BLOBS: Blobs = Blobs {
+pub(super) const BLOBS: Blobs = Blobs {
     dim: 32,
     clusters: 30,
     sigma: 0.6,
@@ -82,7 +82,7 @@ fn churn(
 
 /// An f16 index of `n` keys added in order on one thread, then churned.
 /// Returns the index, the vector each key now holds, and the surviving keys.
-fn damaged_index(n: usize, seed: u64) -> (Index, Vec<Vec<f32>>, Vec<u64>) {
+pub(super) fn damaged_index(n: usize, seed: u64) -> (Index, Vec<Vec<f32>>, Vec<u64>) {
     let (index, pool) = fresh_index(n, seed);
     let mut vectors: Vec<Vec<f32>> = pool[..n].to_vec();
     for (key, v) in vectors.iter().enumerate() {
@@ -114,7 +114,8 @@ fn the_sweep_relinks_forced_strandings() {
         "the damage must strand at least one node"
     );
 
-    let relinked = relink_stranded(&index, n, BLOBS.dim, 4, "relink test", &read).expect("relink");
+    let relinked =
+        relink_stranded(&index, n, BLOBS.dim, 4, "relink test", "test", &read).expect("relink");
     let after = find_stranded(&index, n, BLOBS.dim, 4, &read).expect("find");
     assert!(
         after.is_empty(),
@@ -162,8 +163,16 @@ fn add_parallel_sweeps_what_the_build_strands() {
         buf.copy_from_slice(&vectors.lock().expect("vectors")[i]);
         Ok(Some(i as u64))
     };
-    let missing =
-        add_parallel(&index, n, BLOBS.dim, "wiring test", &no_fault(), &read).expect("build");
+    let missing = add_parallel(
+        &index,
+        n,
+        BLOBS.dim,
+        "wiring test",
+        "test",
+        &no_fault(),
+        &read,
+    )
+    .expect("build");
     assert_eq!(missing, 0, "every item was present during the add phase");
     let by_churn = stranded_by_churn.load(Ordering::Acquire);
     eprintln!(

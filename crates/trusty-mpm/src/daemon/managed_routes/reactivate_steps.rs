@@ -47,6 +47,7 @@ struct Attempt {
 /// can record a death. A success whose answer finds the route gone is rolled
 /// back too, since no client will exec.
 /// Test: `a_client_that_gives_up_on_a_slow_unpark_never_leaves_the_record_active`,
+/// `an_abandoned_reactivate_rolls_back_with_tracing_off`,
 /// `an_unpark_slower_than_the_daemon_budget_fails_and_rolls_back`,
 /// `an_early_socket_hangup_rolls_back_before_the_unpark_ends_12019`.
 pub(super) fn detach(
