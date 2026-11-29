@@ -11339,7 +11339,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-architect"
-version = "0.4.6"
+version = "0.4.7"
 dependencies = [
  "libc",
  "serde",
@@ -11404,7 +11404,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-browser"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -11529,7 +11529,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-common"
-version = "0.70.11"
+version = "0.70.12"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -11902,7 +11902,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-mpm"
-version = "1.14.16"
+version = "1.15.0"
 dependencies = [
  "anyhow",
  "async-trait",
