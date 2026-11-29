@@ -209,13 +209,26 @@ impl TimeLimited {
             self.service(part, vault),
             self.inner.blob_store().is_some(),
         );
+        // #11786: a Keychain control item is named by its own service and
+        // account, as a named item is, so the error text names the item.
+        let (vault, key) = match part {
+            Part::Control(item) if self.is_keychain() => (
+                super::keychain::control_service(item).to_owned(),
+                super::keychain::agents_account(vault, key),
+            ),
+            _ => (vault.to_string(), key_text(key)),
+        };
         SecretsError::Timeout {
             backend: self.inner.id().to_string(),
             operation,
-            vault: vault.to_string(),
-            key: key_text(key),
+            vault,
+            key,
             waited,
         }
+    }
+
+    fn is_keychain(&self) -> bool {
+        self.inner.id().as_str() == BackendId::KEYCHAIN
     }
 
     /// The Keychain service of `part` in `vault`: the vault for a value, the
@@ -223,7 +236,7 @@ impl TimeLimited {
     /// that is not the Keychain (#11786).
     /// Test: `time_limited_timeout_names_the_keychain_service_of_the_item`.
     fn service(&self, part: Part, vault: &VaultName) -> Option<String> {
-        if self.inner.id().as_str() != BackendId::KEYCHAIN {
+        if !self.is_keychain() {
             return None;
         }
         match part {

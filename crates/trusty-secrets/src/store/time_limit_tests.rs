@@ -556,3 +556,54 @@ fn time_limited_timeout_names_the_keychain_service_of_the_item() {
     let (_, note) = scoped(|| other.control_item(ControlItem::DenyMigrated, &vault, None));
     assert_eq!(service(note), None);
 }
+
+/// Why: #11786 AC8 — the time-out error text named a control item only by
+/// its vault and `(none)`, so a log or doctor row could not say which
+/// Keychain item's authorization prompt waited.
+/// What: a Keychain control-item read that times out carries the item's
+/// service and account in `vault` and `key`, and its text names the service
+/// and the authorization prompt; a value read names its vault as the
+/// service. Another backend's time-out names no prompt.
+/// Red before the fix: the text read `for (none) in trusty/acme/web` and
+/// named no prompt.
+/// Test: itself.
+#[test]
+fn time_limited_keychain_control_timeout_text_names_the_item_and_the_prompt() {
+    let (vault, key) = names();
+    let keychain = Arc::new(Hangs {
+        keychain: true,
+        ..Hangs::default()
+    });
+    let limited = TimeLimited::new(keychain as Arc<dyn SecretBackend>, LIMIT);
+    let err = limited
+        .control_item(ControlItem::DenyMigrated, &vault, None)
+        .expect_err("a hung control read times out");
+    assert!(
+        matches!(
+            &err,
+            SecretsError::Timeout { vault: service, key: account, .. }
+                if service == "trusty-secrets.agents-deny-migrated" && account == "trusty/acme/web"
+        ),
+        "{err:?}"
+    );
+    let text = err.to_string();
+    assert!(
+        text.contains("Keychain item `trusty-secrets.agents-deny-migrated`"),
+        "{text}"
+    );
+    assert!(text.contains("authorization prompt"), "{text}");
+
+    let err = limited
+        .get(&vault, &key)
+        .expect_err("a hung read times out");
+    assert!(
+        err.to_string().contains("Keychain item `trusty/acme/web`"),
+        "{err}"
+    );
+
+    let other = TimeLimited::new(Arc::new(Hangs::default()) as Arc<dyn SecretBackend>, LIMIT);
+    let err = other
+        .control_item(ControlItem::DenyMigrated, &vault, None)
+        .expect_err("a hung control read times out");
+    assert!(!err.to_string().contains("authorization prompt"), "{err}");
+}

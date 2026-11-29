@@ -439,6 +439,7 @@ const NO_CONTROL_ITEM: &str = "no existing Keychain control item was read: no in
 /// error is [`failed`]. Every error is an unavailable row. The read yields
 /// presence only, never a value.
 /// Test: `doctor_keychain_row_names_a_pending_authorization_when_the_control_read_hangs`,
+/// `doctor_control_read_returns_within_the_probe_bound_when_the_peer_never_answers`,
 /// `doctor_keychain_row_says_when_no_control_item_exists`.
 fn judge_control_read(state: &State, id: BackendId, backend: &dyn SecretBackend) -> BackendStatus {
     let read = deadline::within(Instant::now() + KEYCHAIN_PROBE_TIMEOUT, || {
@@ -456,10 +457,15 @@ fn judge_control_read(state: &State, id: BackendId, backend: &dyn SecretBackend)
             ..BackendStatus::available(id, backend.capabilities())
         },
         // #11786: a wait is a pending prompt, never `available` or `open_failed`.
-        Err(SecretsError::Timeout { vault, waited, .. }) => BackendStatus::unavailable(
+        // #11786: the time-out names the control item's account as `key`.
+        Err(SecretsError::Timeout {
+            key: account,
+            waited,
+            ..
+        }) => BackendStatus::unavailable(
             id,
             Unavailable::AuthorizationPending,
-            pending_detail(&vault, waited, backend.blob_store().is_some()),
+            pending_detail(&account, waited, backend.blob_store().is_some()),
         ),
         Err(e) => failed(id, e),
     }
@@ -469,7 +475,7 @@ fn judge_control_read(state: &State, id: BackendId, backend: &dyn SecretBackend)
 ///
 /// What: names the item's service and account (the vault), the vault blob
 /// when the item may live in it, and the prompt to answer on the console.
-fn pending_detail(vault: &str, waited: Duration, in_blob: bool) -> String {
+fn pending_detail(account: &str, waited: Duration, in_blob: bool) -> String {
     let within = if waited.is_zero() {
         "in time".to_owned()
     } else {
@@ -485,7 +491,7 @@ fn pending_detail(vault: &str, waited: Duration, in_blob: bool) -> String {
     };
     format!(
         "a Keychain authorization is pending: reading the existing Keychain item \
-         `{DENY_MIGRATED_SERVICE}` (account `{vault}`{blob}) did not answer {within}; a macOS \
+         `{DENY_MIGRATED_SERVICE}` (account `{account}`{blob}) did not answer {within}; a macOS \
          Keychain authorization prompt for it is most likely waiting on this Mac's console: \
          answer it there (Always Allow), then run `tm secrets doctor` again"
     )
