@@ -265,3 +265,20 @@ fn refuses_a_glob_removal_target_12224() {
         &["[t]a", "in full"],
     );
 }
+
+/// #12224 delta critic: a glob or brace outside the last component, and a
+/// glob behind a trailing `..`, are refused as unresolved expansions too.
+#[test]
+fn refuses_a_glob_or_brace_in_any_component_12224() {
+    for target in [
+        ".wor*/ta",
+        ".worktrees/*/",
+        ".worktrees/{ta,tb}",
+        ".worktrees/t*/..",
+    ] {
+        assert_refused_from_repo(
+            &format!("git worktree remove {target}"),
+            &[target, "unresolved shell expansion", "in full"],
+        );
+    }
+}
