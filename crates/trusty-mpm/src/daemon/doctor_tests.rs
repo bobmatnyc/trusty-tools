@@ -1254,7 +1254,7 @@ async fn a_never_finishing_inventory_yields_the_worktrees_timeout_row() {
         None,
         root.path(),
         &active,
-        std::future::pending::<Option<WorktreeOrphanCounts>>(),
+        std::future::pending::<InventoryOutcome>(),
         std::time::Duration::from_millis(50),
     );
     let checks = tokio::time::timeout(std::time::Duration::from_secs(60), battery)
@@ -1265,6 +1265,76 @@ async fn a_never_finishing_inventory_yields_the_worktrees_timeout_row() {
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0].status, CheckStatus::Unknown);
     assert!(rows[0].message.contains("timed out"), "{}", rows[0].message);
+}
+
+/// #12218: a scan that stopped at its deadline costs only the `worktrees` row,
+/// which reads timed out rather than as a count, and every other check runs.
+#[tokio::test]
+async fn a_deadline_reached_inventory_yields_the_timeout_row_and_the_rest_still_run() {
+    let root = tempfile::tempdir().expect("repos root");
+    let active = LiveClaims::foreign(Vec::new());
+    let limit = std::time::Duration::from_secs(5);
+    let checks = battery_with_inventory(
+        None,
+        root.path(),
+        &active,
+        async { InventoryOutcome::DeadlineReached },
+        limit,
+    )
+    .await;
+
+    let rows: Vec<&DoctorCheck> = checks.iter().filter(|c| c.name == "worktrees").collect();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].status, CheckStatus::Unknown);
+    assert!(rows[0].message.contains("timed out"), "{}", rows[0].message);
+    for later in ["worktree_disk", "rust_build_env"] {
+        assert!(
+            checks.iter().any(|c| c.name == later),
+            "`{later}` must still run after a timed-out inventory; got {:?}",
+            checks.iter().map(|c| &c.name).collect::<Vec<_>>()
+        );
+    }
+}
+
+/// #12218: the battery runs with no counts and its row is replaced, so a finished
+/// inventory's counts must still reach the `worktrees` row.
+#[tokio::test]
+async fn a_finished_inventory_puts_its_counts_in_the_worktrees_row() {
+    let root = tempfile::tempdir().expect("repos root");
+    let active = LiveClaims::foreign(Vec::new());
+    let counts = WorktreeOrphanCounts {
+        total: 7,
+        live: 3,
+        unknown: 4,
+        orphaned: 0,
+    };
+    let checks = battery_with_inventory(
+        None,
+        root.path(),
+        &active,
+        async move { InventoryOutcome::Counts(counts) },
+        std::time::Duration::from_secs(30),
+    )
+    .await;
+    let rows: Vec<&DoctorCheck> = checks.iter().filter(|c| c.name == "worktrees").collect();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].status, CheckStatus::Ok, "{}", rows[0].message);
+    assert!(
+        rows[0].message.contains("7 worktree(s) examined"),
+        "{}",
+        rows[0].message
+    );
+}
+
+/// #12218: the inventory bound fits the 15 s budget `tm doctor` is held to,
+/// with room for the rest of the battery and the daemon rows.
+#[test]
+fn the_worktree_inventory_bound_fits_the_doctor_budget() {
+    let budget = std::time::Duration::from_secs(15);
+    assert!(
+        WORKTREE_INVENTORY_TIMEOUT * 3 / 2 < budget,
+        "{WORKTREE_INVENTORY_TIMEOUT:?} leaves no room under the {budget:?} doctor budget"
+    );
 }
 
 /// #11885: a timeout row replaces the `worktrees` row that read the missing

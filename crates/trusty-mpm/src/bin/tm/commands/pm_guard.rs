@@ -215,14 +215,15 @@ use std::path::{Path, PathBuf};
 use crate::commands::hook_stdin::read_stdin_payload_or_deny;
 use crate::commands::misc::{DISABLE_HOOKS_ENV, SUB_AGENT_ENV};
 use crate::commands::pm_guard_accounts;
+use crate::commands::pm_guard_bash::worktree_remove::live_root_removal::delete_refusal;
 use crate::commands::pm_guard_bash::{
-    CommitVerdict, DeleteTarget, DispatchIdentity, SHELL_EDIT_REASON, WorktreeRemoveVerdict,
+    CommitVerdict, DispatchIdentity, SHELL_EDIT_REASON, WorktreeRemoveVerdict,
     deny_linked_worktree_head_move, deny_main_checkout_head_move, docs_commit_deny_reason,
-    evaluate_bash_command, evaluate_destructive_delete_command,
-    evaluate_main_checkout_commit_command, evaluate_main_checkout_destructive_command,
-    evaluate_main_checkout_head_switch, evaluate_read_only_dispatch_command,
-    evaluate_secret_file_copy_command, evaluate_worktree_add, evaluate_worktree_remove_command,
-    extract_shell_edit_target, print_deny_then_audit, removal_recheck_deny, unclassifiable_reason,
+    evaluate_bash_command, evaluate_main_checkout_commit_command,
+    evaluate_main_checkout_destructive_command, evaluate_main_checkout_head_switch,
+    evaluate_read_only_dispatch_command, evaluate_secret_file_copy_command, evaluate_worktree_add,
+    evaluate_worktree_remove_command, extract_shell_edit_target, print_deny_then_audit,
+    removal_recheck_deny, unclassifiable_reason,
 };
 use crate::commands::pm_guard_budget::{self, BudgetDecision, DEFAULT_FILE_CHANGE_BUDGET};
 use crate::commands::pm_guard_build_lease;
@@ -486,10 +487,12 @@ pub(crate) async fn pm_guard(url: &str, started: std::time::Instant) -> anyhow::
         // rule entirely — `git worktree remove` and `git branch -D`).
         // #8878: a root-class target already denied in the floor; D5 exempts
         // the Architect from the worktree class only.
-        if let Some(class) = evaluate_destructive_delete_command(command, &hook_cwd)
-            && !(class == DeleteTarget::Worktree && architect.is_architect())
+        // #12224: the live-root rule runs first, for every caller, so a refusal
+        // names the live session or pane holding the directory; `delete_refusal`
+        // then applies this rule.
+        if let Some((policy, reason)) = delete_refusal(command, &hook_cwd, architect.is_architect())
         {
-            refuse(&refused, &guard_policy::DESTRUCTIVE_DELETE, class.reason()).await;
+            refuse(&refused, policy, &reason).await;
             return Ok(());
         }
         // ABSOLUTE guard (issue #7122) — the same placement, and for the same

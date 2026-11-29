@@ -157,7 +157,7 @@ async fn launch_session_prepares_under_the_pinned_home_before_tmux() {
     }
 }
 
-/// #9999: `session_connect`'s prep seeds the user tier under the config dir —
+/// #9999: `session_connect`'s prep seeds the user tier's trust under the config dir —
 /// `CLAUDE_CONFIG_DIR` in production, pinned here — never `<home>/.claude`.
 #[tokio::test]
 async fn launch_session_writes_the_user_tier_under_the_config_dir_9999() {
@@ -195,9 +195,9 @@ async fn launch_session_writes_the_user_tier_under_the_config_dir_9999() {
     let result = crate::core::tmux::with_tmux_binary(tmux, client.launch_session(&workdir)).await;
     assert!(result.is_err(), "the fake tmux ends this launch");
 
-    let user = std::fs::read_to_string(config_dir.path().join("settings.json"))
-        .expect("prep seeds the user tier in the config dir");
-    assert!(user.contains("statusLine"), "{user}");
+    // #12077: no `statusLine` in either tier; the `--settings` body carries it.
+    let user = std::fs::read_to_string(config_dir.path().join("settings.json")).unwrap_or_default();
+    assert!(!user.contains("statusLine"), "{user}");
     assert!(config_dir.path().join(".claude.json").exists());
     assert!(!home.path().join(".claude").join("settings.json").exists());
     assert!(!home.path().join(".claude.json").exists());

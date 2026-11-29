@@ -165,7 +165,7 @@ pub(crate) const DESTRUCTIVE_DELETE_UNRESOLVED_REASON: &str = "A Bash segment na
 /// first/wrapper-resolved one (issue #4031 review, item 1). Everything else
 /// falls through to [`super::classify_bash_segment`]'s ordinary rules
 /// unchanged.
-const DELETE_VERBS: &[&str] = &["rm", "rmdir", "unlink", "find"];
+pub(super) const DELETE_VERBS: &[&str] = &["rm", "rmdir", "unlink", "find"];
 
 /// Classify a Bash command for destructive-root deletion: `Some(reason)`
 /// denies, `None` allows.
@@ -578,7 +578,7 @@ fn substitution_bodies(text: &str) -> Vec<Substitution> {
 }
 
 /// A word's program name: a leading `\` and any directory dropped (#8735).
-fn verb_name(word: &str) -> &str {
+pub(super) fn verb_name(word: &str) -> &str {
     let word = word.strip_prefix('\\').unwrap_or(word);
     word.rsplit('/').next().unwrap_or(word)
 }
@@ -610,7 +610,7 @@ fn segment_mentions_a_delete_verb(text: &str) -> bool {
 /// `.` (find's own default search root) when none precede the first flag, and
 /// only when `-delete` appears somewhere in `tail` — a `find` with no
 /// `-delete` action never deletes anything and is not this rule's business.
-fn delete_targets(program: &str, tail: &[String]) -> Vec<String> {
+pub(super) fn delete_targets(program: &str, tail: &[String]) -> Vec<String> {
     if program == "find" {
         if !tail.iter().any(|t| t == "-delete") {
             return Vec::new();

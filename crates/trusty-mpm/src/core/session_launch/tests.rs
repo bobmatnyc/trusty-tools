@@ -6,7 +6,7 @@ use super::search_index::register_project_index;
 use super::settings::{
     clean_global_trusty_memory_hooks, deploy_output_style, is_stale_bare_statusline_command,
     is_stale_statusline_command, preseed_workspace_trust, resolve_palace_slug,
-    resolve_statusline_binary_with, write_enabled_plugins, write_project_hooks, write_status_line,
+    resolve_statusline_binary_with, write_enabled_plugins, write_project_hooks,
 };
 use super::*;
 use crate::core::content_source::test_support::rc;
@@ -74,6 +74,16 @@ impl EnvVarGuard {
             std::env::remove_var(key);
         }
         Self { key, prev }
+    }
+
+    /// Point `$HOME` at `home` with `CLAUDE_CONFIG_DIR` cleared (#12166).
+    ///
+    /// Why: `prepare_session` reads the ambient `CLAUDE_CONFIG_DIR`, which a
+    /// managed session sets to the operator's live config dir.
+    /// What: both guards, restored on drop.
+    /// Test: `prepare_session_writes_claude_md_and_stash` and its siblings.
+    pub(super) fn home(home: &std::path::Path) -> (Self, Self) {
+        (Self::set("HOME", home), Self::clear("CLAUDE_CONFIG_DIR"))
     }
 }
 
@@ -320,7 +330,7 @@ fn prepare_session_stash_reflects_override() {
         // back a stash written by the first. Dedicated tmp_home keeps parallel
         // runs from racing on the shared ~/.claude/agents manifest.
         let tmp_home = tempdir().unwrap();
-        let _home = EnvVarGuard::set("HOME", tmp_home.path());
+        let _home = EnvVarGuard::home(tmp_home.path());
         let tmp = tempdir().unwrap();
         let project = tmp.path();
         let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -388,7 +398,7 @@ fn prepare_session_writes_claude_md_and_stash() {
     // `$HOME`, not `fw` — `#[serial]` + the override below keep this test off
     // the operator's real file and off every sibling test doing the same.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -477,7 +487,7 @@ fn prepare_session_writes_the_compiled_prompt_before_returning() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -524,7 +534,7 @@ fn prepare_session_fails_when_the_compiled_prompt_cannot_be_written() {
     // the compiled write itself — no other step of the preparation is
     // sabotaged, which is what keeps this test about the guard it names.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -570,7 +580,7 @@ fn prepare_session_for_managed_writes_the_per_session_compiled_prompt() {
     // FAILS BEFORE THIS CHANGE: there was one compiled prompt per project and
     // no way to scope it to a session at all.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -608,7 +618,7 @@ fn prepare_session_migrates_off_the_legacy_compiled_prompt() {
     // no answer.
     // FAILS BEFORE THIS CHANGE: the legacy file survived every launch.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -662,7 +672,7 @@ fn prepare_session_refuses_when_the_instructions_cannot_be_built() {
     // compiled write; if it ever returns non-fatally again, the ordering
     // contract's promise stops being true and this test fails.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -714,7 +724,7 @@ fn stash_write_failure_does_not_skip_the_fatal_instruction_write() {
     // preparation reports Ok. This test fails if the stash write is ever
     // restored to a `?`.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -742,7 +752,7 @@ fn prepare_session_deploys_project_tier_output_style() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -769,7 +779,7 @@ fn prepare_session_self_heals_missing_skill_source() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -811,7 +821,7 @@ fn prepare_session_self_heals_renamed_skill_source() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -872,7 +882,7 @@ async fn prepare_session_emits_stage_events_in_order() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -914,19 +924,17 @@ fn prepare_session_sets_output_style() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
 
     prepare_session(&fw, project).expect("prep succeeds");
 
+    // #12127: the style rides the `--settings` flag tier, not the file;
+    // #12077: a clean project keeps no settings file at all.
     let settings_path = project.join(".claude").join("settings.json");
-    assert!(settings_path.exists(), ".claude/settings.json must exist");
-    // #12127: the style rides the `--settings` flag tier, not the file.
-    let file: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&settings_path).unwrap()).unwrap();
-    assert!(file.get("outputStyle").is_none(), "{file}");
+    assert!(!settings_path.exists(), "{}", settings_path.display());
     assert_eq!(
         effective_settings(project)["outputStyle"],
         serde_json::json!("trusty-mpm")
@@ -940,7 +948,7 @@ fn prepare_session_disables_auto_memory() {
     // switch, not only offer the helper. Same `$HOME` discipline as
     // `prepare_session_sets_output_style` above, and for the same reason.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -976,7 +984,7 @@ fn prepare_session_keeps_auto_memory_off_when_trusty_memory_is_down() {
     // `true` the retired #7685 fallback wrote. The launch must still turn auto
     // memory OFF — there is no fallback any more.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     // trusty-memory is down for real: its socket names a path nothing listens on.
     let _memory = EnvVarGuard::set(
         trusty_common::memory_rpc::TRUSTY_MEMORY_SOCKET_ENV,
@@ -1030,7 +1038,7 @@ fn prepare_session_writes_configured_style() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -1061,7 +1069,7 @@ fn prepare_session_explicit_style_overrides_config() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -1096,7 +1104,7 @@ fn prepare_session_unknown_style_falls_back_to_default() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -1774,7 +1782,7 @@ fn prepare_session_reports_output_style() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -1805,7 +1813,7 @@ fn prepare_session_reports_skill_deploy() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -1828,7 +1836,7 @@ fn prepare_session_is_idempotent() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -1879,7 +1887,7 @@ fn prepare_session_default_deploys_all_seeded_agents() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -1924,7 +1932,7 @@ fn prepare_session_never_retracts_the_operator_home_agents_tier() {
     // this: the standalone driver passes a MANAGED `fw`, so it never exercises
     // the home-tier shape.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let mut fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -1984,7 +1992,7 @@ fn prepare_session_manifest_filters_agent_set() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let mut fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -2028,7 +2036,7 @@ fn prepare_session_manifest_sets_default_style() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let mut fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -2061,7 +2069,7 @@ fn prepare_session_config_style_overrides_manifest() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let mut fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -2092,220 +2100,6 @@ fn prepare_session_config_style_overrides_manifest() {
         serde_json::json!("trusty-mpm-teacher"),
         "config [style] active must override the manifest's style"
     );
-}
-
-// ── write_status_line tests ───────────────────────────────────────────────────
-
-/// Assert `cmd` is `"<absolute-path> statusline"` where the path is exactly
-/// the current test binary's `current_exe()` (#1914: `write_status_line`
-/// prefers `current_exe()` over a bare command).
-///
-/// Why the `canonicalize()` call: `resolve_statusline_binary` canonicalizes
-/// `current_exe()` best-effort (symlink resolution, #1914 review finding 1)
-/// before returning it, so the expected value here must apply the identical
-/// transform — otherwise this assertion would be flaky on any platform where
-/// the test binary's path traverses a symlink (e.g. macOS `/tmp` ->
-/// `/private/tmp`).
-fn assert_resolved_statusline_command(cmd: &str) {
-    // #2229: the resolved statusline command must invoke the `statusline`
-    // subcommand and must NOT bake an ephemeral build/worktree path (the test
-    // process's own `current_exe()` is `target/debug/deps/...`, exactly the path
-    // that must be rejected). The binary is either a stable PATH-resolved
-    // install (`~/.cargo/bin/tm`) or the bare `tm`/`trusty-mpm` fallback — never
-    // the transient artifact — so we assert the invariant, not an exact path
-    // (which would depend on whether `tm` is installed in the test env).
-    let binary = cmd
-        .strip_suffix(" statusline")
-        .unwrap_or_else(|| panic!("command must end with ' statusline', got {cmd}"));
-    assert!(
-        !trusty_common::bin_resolve::is_ephemeral_build_path(std::path::Path::new(binary)),
-        "resolved statusline binary must not be an ephemeral build path, got {binary}"
-    );
-}
-
-/// Provisioning seeds BOTH tiers, not just the project's.
-///
-/// Why (#7617): the `💸` segment has gone dark three times, and each
-/// investigation had to check three settings tiers by hand. The user tier
-/// (`~/.claude/settings.json`) had no writer at all, so a session launched
-/// outside the managed driver depended on a project having been prepared once.
-/// The owner's ruling is that the segment is core setup, guaranteed by the
-/// framework — which means provisioning owns every tier a launch reads.
-/// What: one call with the user tier NAMED (so the test needs no `$HOME`
-/// redirect, which would be a process-global write), asserting both files come
-/// away with a resolved absolute command.
-/// Test: itself.
-#[test]
-fn ensure_status_line_in_seeds_both_tiers() {
-    let project = tempdir().unwrap();
-    let user = tempdir().unwrap();
-    let user_settings = user.path().join(".claude").join("settings.json");
-
-    super::ensure_status_line_in(project.path(), Some(&user_settings)).expect("seeding succeeds");
-
-    for path in [
-        project.path().join(".claude").join("settings.json"),
-        user_settings,
-    ] {
-        let raw = std::fs::read_to_string(&path)
-            .unwrap_or_else(|e| panic!("{} must exist: {e}", path.display()));
-        let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
-        assert_eq!(v["statusLine"]["type"], "command", "{}", path.display());
-        assert_resolved_statusline_command(v["statusLine"]["command"].as_str().unwrap());
-    }
-}
-
-/// Why (#9846): the statusLine seed obeys the same write guard as the trust seed.
-/// What: a relative config dir resolves no settings path; an absolute one does.
-/// Test: itself.
-#[test]
-fn user_settings_path_in_refuses_a_relative_config_dir() {
-    let home = std::path::Path::new("/h");
-    assert_eq!(
-        super::statusline::user_settings_path_in(Some(home), Some(std::path::Path::new("rel"))),
-        None
-    );
-    assert_eq!(
-        super::statusline::user_settings_path_in(Some(home), Some(std::path::Path::new("/cfg"))),
-        Some(std::path::PathBuf::from("/cfg/settings.json"))
-    );
-}
-
-/// Why (#7617): a stripped environment with no home resolves no user tier, and
-/// that must cost the project tier nothing — the launch still gets its status
-/// bar.
-/// Test: itself.
-#[test]
-fn ensure_status_line_in_without_a_user_tier_still_seeds_the_project() {
-    let project = tempdir().unwrap();
-
-    super::ensure_status_line_in(project.path(), None).expect("seeding succeeds");
-
-    let raw =
-        std::fs::read_to_string(project.path().join(".claude").join("settings.json")).unwrap();
-    let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
-    assert_eq!(v["statusLine"]["type"], "command");
-}
-
-#[test]
-fn write_status_line_injects_when_absent() {
-    // When no settings.json exists, write_status_line creates it with statusLine
-    // resolved to the absolute current-exe path (#1914), not a bare command.
-    let tmp = tempdir().unwrap();
-    write_status_line(tmp.path()).expect("write succeeds");
-    let raw = std::fs::read_to_string(tmp.path().join(".claude").join("settings.json")).unwrap();
-    let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
-    assert_eq!(v["statusLine"]["type"], "command", "type must be command");
-    assert_resolved_statusline_command(v["statusLine"]["command"].as_str().unwrap());
-    assert_eq!(v["statusLine"]["padding"], 0, "padding must be 0");
-}
-
-#[test]
-fn write_status_line_skips_when_already_set() {
-    // When statusLine already exists (a genuine user customization), write_status_line
-    // must not overwrite it.
-    let tmp = tempdir().unwrap();
-    let claude_dir = tmp.path().join(".claude");
-    std::fs::create_dir_all(&claude_dir).unwrap();
-    let existing =
-        serde_json::json!({"statusLine": {"type": "command", "command": "my custom cmd"}});
-    std::fs::write(
-        claude_dir.join("settings.json"),
-        serde_json::to_string_pretty(&existing).unwrap(),
-    )
-    .unwrap();
-    write_status_line(tmp.path()).expect("write succeeds without modifying");
-    let raw = std::fs::read_to_string(claude_dir.join("settings.json")).unwrap();
-    let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
-    assert_eq!(
-        v["statusLine"]["command"], "my custom cmd",
-        "existing statusLine must not be overwritten"
-    );
-}
-
-#[test]
-fn write_status_line_preserves_user_config() {
-    // #1914 review finding 3: this test must seed a GENUINELY custom
-    // statusLine.command (not one of the bare defaults write_status_line
-    // itself would have written) so it actually exercises "leave user
-    // customizations alone", rather than the absent-key injection path
-    // covered separately by `write_status_line_injects_when_absent` or the
-    // stale-default heal path covered by `write_status_line_heals_stale_*`.
-    let tmp = tempdir().unwrap();
-    let claude_dir = tmp.path().join(".claude");
-    std::fs::create_dir_all(&claude_dir).unwrap();
-    let existing = serde_json::json!({
-        "outputStyle": "trusty-mpm-research",
-        "someKey": true,
-        "statusLine": {"type": "command", "command": "my-custom-statusline", "padding": 2}
-    });
-    std::fs::write(
-        claude_dir.join("settings.json"),
-        serde_json::to_string_pretty(&existing).unwrap(),
-    )
-    .unwrap();
-    write_status_line(tmp.path()).expect("write succeeds");
-    let raw = std::fs::read_to_string(claude_dir.join("settings.json")).unwrap();
-    let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
-    assert_eq!(
-        v["outputStyle"], "trusty-mpm-research",
-        "outputStyle must be preserved"
-    );
-    assert_eq!(v["someKey"], true, "arbitrary keys must be preserved");
-    assert_eq!(
-        v["statusLine"]["command"], "my-custom-statusline",
-        "a genuinely custom statusLine.command must never be overwritten"
-    );
-    assert_eq!(
-        v["statusLine"]["padding"], 2,
-        "the rest of a custom statusLine entry must also survive untouched"
-    );
-}
-
-#[test]
-fn write_status_line_heals_stale_tm_default() {
-    // #1914 self-heal: a pre-#1914 bare "tm statusline" default on disk (the
-    // literal fingerprint this module used to write) is upgraded IN PLACE to
-    // the resolved absolute path, so `ensure_status_line`'s resume self-heal
-    // (#1913) also fixes the PATH-resolution risk without a separate hook.
-    let tmp = tempdir().unwrap();
-    let claude_dir = tmp.path().join(".claude");
-    std::fs::create_dir_all(&claude_dir).unwrap();
-    let existing = serde_json::json!({"statusLine": {"type": "command", "command": "tm statusline", "padding": 0}});
-    std::fs::write(
-        claude_dir.join("settings.json"),
-        serde_json::to_string_pretty(&existing).unwrap(),
-    )
-    .unwrap();
-    write_status_line(tmp.path()).expect("write succeeds");
-    let raw = std::fs::read_to_string(claude_dir.join("settings.json")).unwrap();
-    let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
-    assert_resolved_statusline_command(v["statusLine"]["command"].as_str().unwrap());
-    assert_eq!(
-        v["statusLine"]["padding"], 0,
-        "padding must survive the in-place upgrade"
-    );
-}
-
-#[test]
-fn write_status_line_heals_stale_trusty_mpm_default() {
-    // Same self-heal, exercised against the `trusty-mpm` binary-name fingerprint
-    // (the second `[[bin]]` this crate produces).
-    let tmp = tempdir().unwrap();
-    let claude_dir = tmp.path().join(".claude");
-    std::fs::create_dir_all(&claude_dir).unwrap();
-    let existing = serde_json::json!({
-        "statusLine": {"type": "command", "command": "trusty-mpm statusline", "padding": 0}
-    });
-    std::fs::write(
-        claude_dir.join("settings.json"),
-        serde_json::to_string_pretty(&existing).unwrap(),
-    )
-    .unwrap();
-    write_status_line(tmp.path()).expect("write succeeds");
-    let raw = std::fs::read_to_string(claude_dir.join("settings.json")).unwrap();
-    let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
-    assert_resolved_statusline_command(v["statusLine"]["command"].as_str().unwrap());
 }
 
 // ── is_stale_bare_statusline_command tests ────────────────────────────────────
@@ -2645,7 +2439,7 @@ fn resolve_palace_slug_override_env_wins() {
     );
 }
 
-// ─── #7422: the project-tier `enabledPlugins` allowlist ───────────────────
+// ─── #7422: the `enabledPlugins` allowlist (#12077: on the launch record) ─
 
 /// Write a managed config dir whose installed-plugin index lists `keys`.
 fn plugin_index(config_dir: &std::path::Path, keys: &[&str]) {
@@ -2661,10 +2455,14 @@ fn plugin_index(config_dir: &std::path::Path, keys: &[&str]) {
     .unwrap();
 }
 
-/// Read back `<project>/.claude/settings.json`.
+/// Read back the launch-settings record the plugin write lands on (#12077:
+/// never the project's `.claude/settings.json`).
 fn read_settings(project: &std::path::Path) -> serde_json::Value {
-    let raw = std::fs::read_to_string(project.join(".claude").join("settings.json")).unwrap();
-    serde_json::from_str(&raw).unwrap()
+    serde_json::Value::Object(
+        read_launch_keys(project)
+            .expect("a readable record")
+            .expect("the write recorded"),
+    )
 }
 
 /// A plugin the project never opted into is written `false` — that IS the
@@ -2716,7 +2514,7 @@ fn trust_project(project: &std::path::Path) {
 fn write_enabled_plugins_enables_an_opted_in_plugin() {
     let tmp = tempdir().unwrap();
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let project = tmp.path().join("repo");
     let config_dir = tmp.path().join("cfg");
     std::fs::create_dir_all(&project).unwrap();
@@ -2749,7 +2547,7 @@ fn write_enabled_plugins_enables_an_opted_in_plugin() {
 fn write_enabled_plugins_denies_an_opt_in_from_an_untrusted_project() {
     let tmp = tempdir().unwrap();
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let project = tmp.path().join("repo");
     let config_dir = tmp.path().join("cfg");
     std::fs::create_dir_all(&project).unwrap();
@@ -2770,8 +2568,8 @@ fn write_enabled_plugins_denies_an_opt_in_from_an_untrusted_project() {
     );
 }
 
-/// tm owns only the keys it enumerated: an operator's own key and every
-/// unrelated settings key survive the write.
+/// #12077: the write records the decision and leaves the project file, the
+/// operator's own `enabledPlugins` keys included, byte-identical.
 #[test]
 fn write_enabled_plugins_preserves_foreign_keys() {
     let tmp = tempdir().unwrap();
@@ -2779,31 +2577,22 @@ fn write_enabled_plugins_preserves_foreign_keys() {
     let config_dir = tmp.path().join("cfg");
     std::fs::create_dir_all(project.join(".claude")).unwrap();
     plugin_index(&config_dir, &["aws-core@m"]);
-    std::fs::write(
-        project.join(".claude").join("settings.json"),
-        serde_json::to_string_pretty(&serde_json::json!({
-            "outputStyle": "operator-choice",
-            "enabledPlugins": { "hand-added@local": true },
-        }))
-        .unwrap(),
-    )
+    let text = serde_json::to_string_pretty(&serde_json::json!({
+        "outputStyle": "operator-choice",
+        "enabledPlugins": { "hand-added@local": true },
+    }))
     .unwrap();
+    let file = project.join(".claude").join("settings.json");
+    std::fs::write(&file, &text).unwrap();
 
     write_enabled_plugins(&project, Some(&config_dir)).unwrap();
 
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
     let settings = read_settings(&project);
     assert_eq!(
-        settings["outputStyle"],
-        serde_json::json!("operator-choice")
-    );
-    assert_eq!(
-        settings["enabledPlugins"]["hand-added@local"],
-        serde_json::json!(true),
-        "a key tm never enumerated is the operator's"
-    );
-    assert_eq!(
-        settings["enabledPlugins"]["aws-core@m"],
-        serde_json::json!(false)
+        settings["enabledPlugins"],
+        serde_json::json!({"aws-core@m": false}),
+        "the record holds tm's decision alone"
     );
 }
 
@@ -2821,10 +2610,12 @@ fn write_enabled_plugins_skips_without_a_config_dir() {
         !project.join(".claude").join("settings.json").exists(),
         "nothing to decide means nothing to write"
     );
+    assert!(read_launch_keys(&project).unwrap().is_none());
 }
 
 /// #10025: the isolated prep (`tm launch`, `tm connect`, `tm fleet init`, meta
-/// launch) writes the user tier under the named config dir, never `<home>/.claude`.
+/// launch) writes the user tier's trust seed under the named config dir, never
+/// `<home>/.claude`.
 ///
 /// What: [`prepare_isolated_session_in`] with one temp dir as the home and
 /// another as the config dir, both arguments; no process environment is written.
@@ -2843,9 +2634,9 @@ fn isolated_prep_writes_the_user_tier_under_the_config_dir_10025() {
     )
     .expect("prep succeeds");
 
-    let user = std::fs::read_to_string(config_dir.path().join("settings.json"))
-        .expect("the user-tier settings.json lands in the config dir");
-    assert!(user.contains("statusLine"), "{user}");
+    // #12077: no `statusLine` in either tier; the `--settings` body carries it.
+    let user = std::fs::read_to_string(config_dir.path().join("settings.json")).unwrap_or_default();
+    assert!(!user.contains("statusLine"), "{user}");
     let claude_json = std::fs::read_to_string(config_dir.path().join(".claude.json"))
         .expect("the trust seed lands in <config_dir>/.claude.json");
     assert!(

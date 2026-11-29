@@ -126,7 +126,13 @@ pub(crate) fn lock_sidecar(settings_path: &Path) -> PathBuf {
 /// `a_crash_between_stage_and_rename_leaves_the_original_intact`.
 pub(crate) fn publish(settings_path: &Path, value: &Value) -> io::Result<()> {
     let serialized = serde_json::to_string_pretty(value).map_err(io::Error::other)?;
-    let staged = stage(settings_path, serialized.as_bytes())?;
+    publish_bytes(settings_path, serialized.as_bytes())
+}
+
+/// [`publish`] for bytes the caller already rendered (#12077: an order-keeping
+/// rewrite, `crate::core::settings_text_edit`).
+pub(crate) fn publish_bytes(settings_path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let staged = stage(settings_path, bytes)?;
 
     if let Err(err) = std::fs::rename(&staged, settings_path) {
         let _ = std::fs::remove_file(&staged);
