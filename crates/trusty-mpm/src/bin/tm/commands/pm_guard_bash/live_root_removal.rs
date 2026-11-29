@@ -136,7 +136,8 @@ pub(crate) fn evaluate_live_root_removal(
 /// `refuses_a_live_root_named_second_after_semicolon_12224`,
 /// `refuses_a_live_root_reached_through_a_cd_branch_12224`,
 /// `refuses_a_variable_removal_target_12224`,
-/// `refuses_a_command_substitution_removal_target_12224`.
+/// `refuses_a_command_substitution_removal_target_12224`,
+/// `refuses_a_glob_removal_target_12224`.
 fn candidate_targets(command: &str, cwd: &Path, env: &PathEnv) -> Result<Vec<PathBuf>, String> {
     let mut out = Vec::new();
     // #12224 critic r5: every removal, not only the first one in the command.
@@ -148,6 +149,15 @@ fn candidate_targets(command: &str, cwd: &Path, env: &PathEnv) -> Result<Vec<Pat
         // root; refuse it for every caller instead of clearing it.
         if let Some(unresolved) = unresolved_target(&target) {
             return Err(unresolved_removal_reason(&token, &unresolved.token));
+        }
+        // #12224 delta critic: `.worktrees/t*` matches no root as written, then
+        // the shell expands it to the live tree.
+        if let Some(glob) = target
+            .file_name()
+            .map(|name| name.to_string_lossy())
+            .filter(|name| name.contains(['*', '?', '[']))
+        {
+            return Err(unresolved_removal_reason(&token, &glob));
         }
         if !out.contains(&target) {
             out.push(target);

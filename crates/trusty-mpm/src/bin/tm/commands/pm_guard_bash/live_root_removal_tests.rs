@@ -252,3 +252,16 @@ fn refuses_a_command_substitution_removal_target_12224() {
         &["$(", "in full"],
     );
 }
+
+/// #12224 delta critic: a glob target reaches the guard as the literal
+/// `.worktrees/t*`, matches no live root, and the shell then expands it to
+/// tm-ta's tree. Each glob character is refused the same way.
+#[test]
+fn refuses_a_glob_removal_target_12224() {
+    assert_refused_from_repo("git worktree remove .worktrees/t*", &["t*", "in full"]);
+    assert_refused_from_repo("git worktree remove .worktrees/t?", &["t?", "in full"]);
+    assert_refused_from_repo(
+        "git worktree remove --force .worktrees/[t]a",
+        &["[t]a", "in full"],
+    );
+}
