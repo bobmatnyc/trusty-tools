@@ -1,6 +1,6 @@
 //! #10664 ruling D3b: a mismatched index is text-only and rebuilds by itself.
 //!
-//! Why: owner ruling 2026-11-28 — "Stop vector search, rebuild automatically."
+//! Why: #10664 ruling D3b — "Stop vector search, rebuild automatically."
 //! What: a model or dimension mismatch at load blocks the vector lane and
 //! queues a rebuild; a precision-only, unknown or unreadable stamp does not.
 //! The queue runs one rebuild at a time, waits for other runs, never wakes a
@@ -16,6 +16,8 @@
 //! `three_failed_attempts_leave_the_index_text_only_and_stop`,
 //! `an_embedder_change_mid_rebuild_is_not_stamped_as_a_match`,
 //! `a_parked_index_is_not_woken_to_rebuild`,
+//! `a_retry_does_not_run_after_the_index_is_deleted_during_backoff`,
+//! `a_retry_after_a_reload_starts_over_on_the_new_handle`,
 //! `a_full_rebuild_whose_stamp_write_fails_leaves_no_stale_stamp`,
 //! `blocks_vectors_only_on_model_or_dimension`.
 
@@ -436,6 +438,103 @@ async fn a_parked_index_is_not_woken_to_rebuild() {
     assert_eq!(launches.load(Ordering::SeqCst), 0, "nothing launched");
 }
 
+/// A host whose handles a scripted launch can delete or replace (#10664).
+struct MapHost {
+    handles: Arc<std::sync::Mutex<HashMap<IndexId, Arc<IndexHandle>>>>,
+    launched_on: Arc<std::sync::Mutex<Vec<Arc<IndexHandle>>>>,
+    launch: Box<dyn Fn(&IndexId) + Send + Sync>,
+}
+
+impl RebuildHost for MapHost {
+    fn resolve(&self, id: &IndexId) -> Option<Arc<IndexHandle>> {
+        self.handles.lock().expect("handles").get(id).cloned()
+    }
+    fn launch(&self, handle: Arc<IndexHandle>) -> BoxFuture<LaunchOutcome> {
+        (self.launch)(&handle.id);
+        self.launched_on.lock().expect("launches").push(handle);
+        Box::pin(async { LaunchOutcome::Finished(ReindexStatus::Failed) })
+    }
+}
+
+/// Run `queue` over `host` until nothing is queued or running; returns the
+/// handles each launch ran on.
+async fn drain(queue: Arc<AutoRebuildQueue>, host: MapHost, id: &IndexId) -> Vec<Arc<IndexHandle>> {
+    let launched_on = host.launched_on.clone();
+    queue.enqueue(id.clone());
+    let worker = tokio::spawn(queue.clone().run(Arc::new(host)));
+    wait_for("the queue settles", || async {
+        !launched_on.lock().expect("launches").is_empty()
+            && queue.running().is_none()
+            && !queue.is_queued(id)
+    })
+    .await;
+    worker.abort();
+    let out = launched_on.lock().expect("launches").clone();
+    out
+}
+
+/// Why: #10664 — a retry must not force-reindex a handle that was deleted or
+/// parked during the backoff (both resolve to nothing).
+/// What: the first attempt fails and deletes the index; the retry re-resolves,
+/// finds nothing, and leaves the queue without a second launch.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::parallel]
+async fn a_retry_does_not_run_after_the_index_is_deleted_during_backoff() {
+    let h = blocked_handle("k-deleted-10664");
+    let handles = Arc::new(std::sync::Mutex::new(HashMap::from([(
+        h.id.clone(),
+        h.clone(),
+    )])));
+    let map = handles.clone();
+    let host = MapHost {
+        handles,
+        launched_on: Arc::default(),
+        launch: Box::new(move |id| {
+            map.lock().expect("handles").remove(id);
+        }),
+    };
+    let launched = drain(Arc::new(AutoRebuildQueue::new(fast())), host, &h.id).await;
+    assert_eq!(launched.len(), 1, "no attempt ran on the deleted index");
+}
+
+/// Why: #10664 — a retry runs only on the handle it failed on; a reload is a
+/// new handle whose own rebuild starts at attempt 1.
+/// What: the first attempt fails and reloads the index as a new handle; the
+/// next three attempts all run on the new handle, none on the old one.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::parallel]
+async fn a_retry_after_a_reload_starts_over_on_the_new_handle() {
+    let old = blocked_handle("k-reloaded-10664");
+    let new = blocked_handle("k-reloaded-10664");
+    let handles = Arc::new(std::sync::Mutex::new(HashMap::from([(
+        old.id.clone(),
+        old.clone(),
+    )])));
+    let (map, replacement) = (handles.clone(), new.clone());
+    let host = MapHost {
+        handles,
+        launched_on: Arc::default(),
+        launch: Box::new(move |id| {
+            map.lock()
+                .expect("handles")
+                .insert(id.clone(), replacement.clone());
+        }),
+    };
+    let launched = drain(Arc::new(AutoRebuildQueue::new(fast())), host, &old.id).await;
+    assert_eq!(launched.len(), 4, "one on the old handle, three on the new");
+    assert!(Arc::ptr_eq(&launched[0], &old));
+    assert!(
+        launched[1..].iter().all(|h| Arc::ptr_eq(h, &new)),
+        "no retry ran on the stale handle"
+    );
+    assert_eq!(
+        rebuild_state(&new).await,
+        Some(RebuildState::Failed { attempts: 3 })
+    );
+}
+
 /// A real colocated index handle for `id` under `root`, embedding with `embedder`.
 fn real_handle(id: &str, root: &std::path::Path, embedder: Arc<dyn Embedder>) -> Arc<IndexHandle> {
     std::fs::create_dir_all(root.join(".trusty-search")).expect("store dir");
@@ -469,8 +568,8 @@ async fn stamp_of(h: &IndexHandle) -> StampRead {
 
 /// Why: D3b (e) — a load-time mismatch rebuilds by itself and the lane returns.
 /// What: a model-mismatched index loads blocked and queued on the daemon's
-/// queue; a worker on that queue runs the real forced rebuild; the stamp then
-/// matches, the lane is enabled, and a query embeds again.
+/// queue; a worker on a private queue runs the real forced rebuild; the stamp
+/// then matches, the lane is enabled, and a query embeds again.
 /// Test: this test.
 #[tokio::test(flavor = "multi_thread")]
 #[serial_test::serial]
@@ -497,7 +596,11 @@ async fn a_mismatch_on_load_queues_a_rebuild_that_restores_the_vector_lane() {
         launches: Arc::new(AtomicUsize::new(0)),
         launch: Box::new(|h| Box::pin(run_force_rebuild(h, LaunchMaps::default()))),
     };
-    let worker = tokio::spawn(auto_rebuild::global().clone().run(Arc::new(host)));
+    // #10664: a private queue, so this worker never drains entries other
+    // tests leave on the daemon-wide one.
+    let queue = Arc::new(AutoRebuildQueue::new(RebuildConfig::default()));
+    queue.enqueue(handle.id.clone());
+    let worker = tokio::spawn(queue.run(Arc::new(host)));
     let h = handle.clone();
     wait_for("the vector lane is re-enabled", || {
         let h = h.clone();

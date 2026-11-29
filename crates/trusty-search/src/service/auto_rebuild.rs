@@ -18,7 +18,7 @@ use std::collections::VecDeque;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use tokio::sync::Notify;
@@ -71,6 +71,26 @@ impl Default for RebuildConfig {
 struct Pending {
     id: IndexId,
     missing_since: Option<Instant>,
+    resume: Option<Resume>,
+}
+
+/// A retry after a failed attempt (#10664).
+///
+/// What: the next attempt number and the handle the failed attempt ran on. The
+/// `Weak` keeps a deleted index's memory free while the entry waits.
+struct Resume {
+    attempt: u32,
+    handle: Weak<IndexHandle>,
+}
+
+impl Pending {
+    fn fresh(id: IndexId) -> Self {
+        Self {
+            id,
+            missing_since: None,
+            resume: None,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -115,10 +135,7 @@ impl AutoRebuildQueue {
         if st.running.as_ref() == Some(&id) || st.pending.iter().any(|p| p.id == id) {
             return false;
         }
-        st.pending.push_back(Pending {
-            id,
-            missing_since: None,
-        });
+        st.pending.push_back(Pending::fresh(id));
         drop(st);
         self.wake.notify_one();
         true
@@ -139,8 +156,8 @@ impl AutoRebuildQueue {
     /// Test: `two_mismatched_indexes_rebuild_one_at_a_time_and_a_repeat_is_deduplicated`.
     pub async fn run(self: Arc<Self>, host: Arc<dyn RebuildHost>) {
         loop {
-            let (id, handle) = self.next_ready(&*host).await;
-            self.rebuild(&*host, &id, handle).await;
+            let (id, handle, attempt) = self.next_ready(&*host).await;
+            self.rebuild(&*host, &id, handle, attempt).await;
             let mut st = self.lock();
             if st.running.as_ref() == Some(&id) {
                 st.running = None;
@@ -148,7 +165,16 @@ impl AutoRebuildQueue {
         }
     }
 
-    async fn next_ready(&self, host: &dyn RebuildHost) -> (IndexId, Arc<IndexHandle>) {
+    /// The next entry that can run now, its handle and its attempt number.
+    ///
+    /// What: a retry runs the same readiness as attempt 1 (#10664). A retry
+    /// whose index now resolves to another handle (a reload) drops its
+    /// attempt count and starts at 1 on the new handle, which is the entry the
+    /// reload's own enqueue would have made; a deleted or parked index leaves
+    /// the queue after `missing_grace`.
+    /// Test: `a_retry_does_not_run_after_the_index_is_deleted_during_backoff`,
+    /// `a_retry_after_a_reload_starts_over_on_the_new_handle`.
+    async fn next_ready(&self, host: &dyn RebuildHost) -> (IndexId, Arc<IndexHandle>, u32) {
         loop {
             let notified = self.wake.notified();
             let ids: Vec<IndexId> = self.lock().pending.iter().map(|p| p.id.clone()).collect();
@@ -160,9 +186,14 @@ impl AutoRebuildQueue {
                 };
                 match readiness {
                     Readiness::Ready(handle) => {
-                        st.pending.remove(pos);
+                        let resume = st.pending.remove(pos).and_then(|p| p.resume);
+                        // #10664: a retry continues only on the handle it failed on.
+                        let attempt = match resume {
+                            Some(r) if same_handle(&r.handle, &handle) => r.attempt,
+                            _ => 1,
+                        };
                         st.running = Some(id.clone());
-                        return (id, handle);
+                        return (id, handle, attempt);
                     }
                     Readiness::Drop => {
                         st.pending.remove(pos);
@@ -186,42 +217,56 @@ impl AutoRebuildQueue {
         }
     }
 
-    async fn rebuild(&self, host: &dyn RebuildHost, id: &IndexId, handle: Arc<IndexHandle>) {
+    /// Run attempt `attempt` on `handle`; a failure before the last attempt
+    /// backs off and requeues the retry at the front.
+    async fn rebuild(
+        &self,
+        host: &dyn RebuildHost,
+        id: &IndexId,
+        handle: Arc<IndexHandle>,
+        attempt: u32,
+    ) {
         let gate = Arc::clone(&handle.indexer.read().await.vector_gate);
-        for attempt in 1..=self.cfg.max_attempts {
-            gate.set_state(RebuildState::Running { attempt });
-            // #10664: captured at the start, checked at the finish.
-            let start = handle.indexer.read().await.active_embedder_identity();
-            let reason = match host.launch(Arc::clone(&handle)).await {
-                LaunchOutcome::Busy => {
-                    // A user or hook run took the index first; wait for it again.
-                    gate.set_state(RebuildState::WaitingForIndex);
-                    let mut st = self.lock();
-                    st.running = None;
-                    st.pending.push_back(Pending {
-                        id: id.clone(),
-                        missing_since: None,
-                    });
-                    return;
-                }
-                LaunchOutcome::Finished(ReindexStatus::Complete) => {
-                    match verify(&handle, start.as_ref()).await {
-                        Ok(()) => {
-                            gate.unblock();
-                            tracing::info!(index_id = %id.0, "auto-rebuild: vector lane re-enabled (#10664)");
-                            return;
-                        }
-                        Err(reason) => reason,
-                    }
-                }
-                LaunchOutcome::Finished(status) => format!("the rebuild ended {status:?}"),
-                LaunchOutcome::Refused(reason) => reason,
-            };
-            tracing::warn!(index_id = %id.0, attempt, "auto-rebuild: attempt failed: {reason} (#10664)");
-            if attempt < self.cfg.max_attempts {
-                gate.set_state(RebuildState::Backoff { attempt });
-                tokio::time::sleep(self.cfg.backoff_base * 2u32.saturating_pow(attempt - 1)).await;
+        gate.set_state(RebuildState::Running { attempt });
+        // #10664: captured at the start, checked at the finish.
+        let start = handle.indexer.read().await.active_embedder_identity();
+        let reason = match host.launch(Arc::clone(&handle)).await {
+            LaunchOutcome::Busy => {
+                // A user or hook run took the index first; wait for it again.
+                gate.set_state(RebuildState::WaitingForIndex);
+                let mut st = self.lock();
+                st.running = None;
+                st.pending.push_back(Pending::fresh(id.clone()));
+                return;
             }
+            LaunchOutcome::Finished(ReindexStatus::Complete) => {
+                match verify(&handle, start.as_ref()).await {
+                    Ok(()) => {
+                        gate.unblock();
+                        tracing::info!(index_id = %id.0, "auto-rebuild: vector lane re-enabled (#10664)");
+                        return;
+                    }
+                    Err(reason) => reason,
+                }
+            }
+            LaunchOutcome::Finished(status) => format!("the rebuild ended {status:?}"),
+            LaunchOutcome::Refused(reason) => reason,
+        };
+        tracing::warn!(index_id = %id.0, attempt, "auto-rebuild: attempt failed: {reason} (#10664)");
+        if attempt < self.cfg.max_attempts {
+            gate.set_state(RebuildState::Backoff { attempt });
+            tokio::time::sleep(self.cfg.backoff_base * 2u32.saturating_pow(attempt - 1)).await;
+            // #10664: the index can be deleted, parked, evicted or reloaded during
+            // the backoff, so the retry re-resolves the id and re-runs readiness.
+            self.lock().pending.push_front(Pending {
+                id: id.clone(),
+                missing_since: None,
+                resume: Some(Resume {
+                    attempt: attempt + 1,
+                    handle: Arc::downgrade(&handle),
+                }),
+            });
+            return;
         }
         gate.set_state(RebuildState::Failed {
             attempts: self.cfg.max_attempts,
@@ -260,6 +305,11 @@ async fn readiness(host: &dyn RebuildHost, id: &IndexId) -> Readiness {
     }
     drop(indexer);
     Readiness::Ready(handle)
+}
+
+/// `true` when `now` is the live handle the retry's attempt failed on.
+fn same_handle(then: &Weak<IndexHandle>, now: &Arc<IndexHandle>) -> bool {
+    then.upgrade().is_some_and(|then| Arc::ptr_eq(&then, now))
 }
 
 /// `true` while another reindex holds `id`'s claim; a poisoned slot is busy.
