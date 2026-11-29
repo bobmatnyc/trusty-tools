@@ -2956,5 +2956,425 @@
    "",
    ""
   ]
- ]
+ ],
+ "reset": [
+  [
+   "time_later_today",
+   "Resets 4:50pm (America/New_York)",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "time_rolls_to_next_day",
+   "Resets 4:50pm (America/New_York)",
+   "2026-10-07T21:00:00Z"
+  ],
+  [
+   "time_equal_rolls",
+   "Resets 12:12pm (America/New_York)",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "time_seconds_roll",
+   "Resets 12:12pm (America/New_York)",
+   "2026-10-07T16:12:30.5Z"
+  ],
+  [
+   "time_no_zone_is_new_york",
+   "Resets 4:50pm",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "time_hour_only",
+   "Resets 5pm",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "time_noon_and_midnight",
+   "Resets 12am (America/New_York)",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "time_noon",
+   "Resets 12pm (Europe/London)",
+   "2026-10-07T09:00:00Z"
+  ],
+  [
+   "time_hour_wraps_mod_12",
+   "Resets 13pm",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "time_zero_hour",
+   "Resets 0:05am",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "time_spaces",
+   "Resets   4:50 pm   (America/New_York)",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "time_zone_no_space",
+   "Resets 4:50pm(America/New_York)",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "time_other_zone",
+   "Resets 9am (Asia/Kolkata)",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "time_unicode_digits",
+   "Resets \u0664:\u0665\u0660pm",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "time_separator_space",
+   "Resets\u001c4:50pm",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "date_form",
+   "Resets Oct 9 at 3am (America/New_York)",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "date_no_at",
+   "Resets Oct 9 3am",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "date_long_month",
+   "Resets October 9 at 3:15am",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "date_caps_month",
+   "Resets OCT 9 at 3am",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "date_within_a_day_before",
+   "Resets Oct 7 at 1am",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "date_rolls_to_next_year",
+   "Resets Oct 5 at 3am",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "date_year_end",
+   "Resets Jan 2 at 3am",
+   "2026-12-30T12:00:00Z"
+  ],
+  [
+   "date_trailing_words",
+   "Resets Oct 9 at 3am and more",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "date_leap_day_next_year",
+   "Resets Feb 29 at 3am",
+   "2027-03-01T12:00:00Z"
+  ],
+  [
+   "date_lord_howe",
+   "Resets Oct 9 at 3am (Australia/Lord_Howe)",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "gap_time_form",
+   "Resets 2:30am (America/New_York)",
+   "2026-03-08T06:00:00Z"
+  ],
+  [
+   "gap_date_form",
+   "Resets Mar 8 at 2:30am (America/New_York)",
+   "2026-03-01T06:00:00Z"
+  ],
+  [
+   "overlap_date_form",
+   "Resets Nov 1 at 1:30am (America/New_York)",
+   "2026-10-25T06:00:00Z"
+  ],
+  [
+   "overlap_time_first_pass",
+   "Resets 1:45am (America/New_York)",
+   "2026-11-01T05:30:00Z"
+  ],
+  [
+   "overlap_time_second_pass",
+   "Resets 1:45am (America/New_York)",
+   "2026-11-01T06:30:00Z"
+  ],
+  [
+   "overlap_time_second_pass_rolls",
+   "Resets 1:15am (America/New_York)",
+   "2026-11-01T06:30:00Z"
+  ],
+  [
+   "overlap_lord_howe_second_pass",
+   "Resets 1:50am (Australia/Lord_Howe)",
+   "2026-04-04T15:10:00Z"
+  ],
+  [
+   "second_resets_line",
+   "Resets x\nResets 4pm",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "zone_after_newline",
+   "Resets 4pm\n(Europe/London)",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "word_inside",
+   "XResets 4pm",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "none_no_resets",
+   "no resets here",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "none_bare_word",
+   "Resets",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "none_soon",
+   "Resets soon",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "none_three_digit_hour",
+   "Resets 123pm",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "none_one_digit_minute",
+   "Resets 4:5pm",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "none_upper_pm",
+   "Resets 4:50PM",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "none_lowercase_word",
+   "resets 4pm",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "none_two_slash_zone",
+   "Resets 4:50pm (America/Argentina/Buenos_Aires)",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "none_three_digit_day",
+   "Resets Oct 123 at 3am",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "none_time_trailing_words",
+   "Resets 4pm later",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "none_at_without_space",
+   "Resets Oct 9 at3am",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "raises_unknown_month",
+   "Resets Foo 9 at 3am",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "raises_leap_day",
+   "Resets Feb 29 at 3am",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "raises_leap_day_after_this_years",
+   "Resets Feb 29 at 3am",
+   "2028-03-05T12:00:00Z"
+  ],
+  [
+   "raises_bad_minute",
+   "Resets 3:99pm",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "raises_bad_minute_date",
+   "Resets Oct 9 at 3:60am",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "raises_day_zero",
+   "Resets Oct 0 at 3am",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "raises_unknown_zone",
+   "Resets 4pm (Mars/Olympus)",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "raises_year_10000",
+   "Resets Jan 1 at 3am",
+   "9999-12-31T12:00:00Z"
+  ]
+ ],
+ "capture": [
+  [
+   "sample",
+   "  Current session\n  \u2588\u2588\u2588\u2588\u258c   9% used\n  Resets 4:50pm (America/New_York)\n  Current week (all models)\n  \u2588\u2588\u2588\u2588   84% used\n  Resets Oct 9 at 3am (America/New_York)",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "model_block",
+   "  Current session\n  \u2588\u2588\u2588\u2588\u258c   9% used\n  Resets 4:50pm (America/New_York)\n  Current week (all models)\n  \u2588\u2588\u2588\u2588   84% used\n  Resets Oct 9 at 3am (America/New_York)\n  Current week (Fable)\n  0% used\n  Resets Oct 9 at 3am (America/New_York)",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "garbage",
+   "no figures here",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "empty",
+   "",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "weekly_only",
+   "  Current week (all models)\n  \u2588\u2588\u2588\u2588   84% used\n  Resets Oct 9 at 3am (America/New_York)",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "session_only",
+   "  Current session\n  \u2588\u2588\u2588\u2588\u258c   9% used\n  Resets 4:50pm (America/New_York)\n",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "floats",
+   "Current session\n12.5% used\nCurrent week\n84.0% used",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "week_all_and_case",
+   "CURRENT SESSION\n1% used\nCurrent Week (ALL)\n2% used",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "week_unclosed_paren",
+   "Current week (all models\n3% used",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "week_empty_model",
+   "Current session\n1% used\nCurrent week ()\n4% used",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "week_first_paren_wins",
+   "Current session\n1% used\nCurrent week (Fable) (all)\n4% used",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "models_out_of_order",
+   "Current session\n1% used\nCurrent week (Zeta)\n1% used\nCurrent week (Alpha)\n2% used",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "model_only",
+   "Current week (Fable)\n5% used",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "before_any_block",
+   "9% used\nResets 4pm\nCurrent session\nResets 5pm",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "later_overwrites",
+   "  Current session\n  \u2588\u2588\u2588\u2588\u258c   9% used\n  Resets 4:50pm (America/New_York)\nCurrent session\n15% used\nResets soon",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "same_line_header",
+   "Current session 9% used\nCurrent week 8% used",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "pct_spacing",
+   "Current session\n9 %  used\nCurrent week\nbar 7%used",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "pct_upper_used",
+   "Current session\n9% Used",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "pct_first_number_fails",
+   "Current session\n1.2.3% used",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "pct_unicode_digits",
+   "Current week\n\u0668\u0664% used",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "resets_line_with_pct",
+   "Current session\nResets 5% used",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "line_endings",
+   "Current session\r\n9% used\rResets 4:50pm\u2028Current week\u000b84% used\u001cResets Oct 9 at 3am",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "indented_resets_lowercase",
+   "Current session\n9% used\nresets 4pm",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "gap_reset",
+   "Current session\n9% used\nResets 2:30am (America/New_York)",
+   "2026-03-08T06:00:00Z"
+  ],
+  [
+   "overlap_reset_second_pass",
+   "Current session\n9% used\nResets 1:45am (America/New_York)",
+   "2026-11-01T06:30:00Z"
+  ],
+  [
+   "raises_bad_reset",
+   "Current session\n9% used\nResets Foo 9 at 3am",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "raises_model_block_reset",
+   "Current session\n9% used\nCurrent week (Fable)\n1% used\nResets 4pm (Mars/Olympus)",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "raises_infinite_percent",
+   "Current session\n9999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999% used",
+   "2026-10-07T16:12:00Z"
+  ],
+  [
+   "percent_rounds_to_float_int",
+   "Current session\n9007199254740993% used",
+   "2026-10-07T16:12:00Z"
+  ]
+ ],
+ "huge_percent": "Current session\n9999999999999999999999999% used"
 }

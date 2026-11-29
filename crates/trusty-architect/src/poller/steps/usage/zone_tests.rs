@@ -188,3 +188,42 @@ fn zone_rules_stop_after_2099() -> R {
     );
     Ok(())
 }
+
+/// #12030 P3c2: `astimezone` sets `fold`, `replace` keeps it, and zoneinfo
+/// reads `fold=1` as the later instant (overlap) or the later offset (gap).
+#[test]
+fn zone_fold_matches_zoneinfo() -> R {
+    let ny = Zone::NEW_YORK;
+    // 2026-11-01 01:30 New York: 05:30Z is the first pass, 06:30Z the second.
+    assert_eq!(ny.wall_fold(at("2026-11-01T05:30:00Z")?)?.1, false);
+    assert_eq!(ny.wall_fold(at("2026-11-01T06:30:00Z")?)?.1, true);
+    assert_eq!(ny.wall_fold(at("2026-10-07T16:12:00Z")?)?.1, false);
+    let overlap = wall(2026, 11, 1, 1, 30);
+    assert_eq!(
+        ny.resolve_fold(overlap, false)?.iso(),
+        "2026-11-01T05:30:00Z"
+    );
+    assert_eq!(
+        ny.resolve_fold(overlap, true)?.iso(),
+        "2026-11-01T06:30:00Z"
+    );
+    let gap = wall(2026, 3, 8, 2, 30);
+    assert_eq!(ny.resolve_fold(gap, false)?.iso(), "2026-03-08T07:30:00Z");
+    assert_eq!(ny.resolve_fold(gap, true)?.iso(), "2026-03-08T06:30:00Z");
+    // fold is ignored off a transition.
+    let plain = wall(2026, 10, 7, 12, 0);
+    assert_eq!(ny.resolve_fold(plain, true)?, ny.resolve(plain)?);
+    // timedelta(days=1) and datetime()'s range.
+    assert_eq!(wall(2026, 12, 31, 3, 0).next_day()?, wall(2027, 1, 1, 3, 0));
+    assert_eq!(wall(2028, 2, 28, 3, 0).next_day()?, wall(2028, 2, 29, 3, 0));
+    assert!(matches!(
+        wall(9999, 12, 31, 3, 0).next_day(),
+        Err(UsageError::OutOfRange)
+    ));
+    assert!(wall(2026, 10, 7, 12, 0).naive_micros()? < wall(2026, 10, 7, 12, 1).naive_micros()?);
+    assert!(matches!(
+        wall(2026, 10, 7, 12, 99).naive_micros(),
+        Err(UsageError::BadDate(_))
+    ));
+    Ok(())
+}

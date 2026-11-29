@@ -13,8 +13,8 @@ use trusty_architect::classify::{DETAIL_MAX, alert};
 use trusty_architect::poller::steps::usage::{
     CacheData, Outcome, Pct, ProbeLauncher, Reading, RecordingProbe, UsageError, UsagePaths,
     UtcTime, Window, append_ledger, burn_rate, effective, format_plan, format_summary, in_text,
-    plan, poll_step, project, read_ledger, record_outcome, refusal_text, rows_from_values, runway,
-    sample_cache, usage_alerts, usage_step,
+    parse_reset, parse_usage_capture, plan, poll_step, project, read_ledger, record_outcome,
+    refusal_text, rows_from_values, runway, sample_cache, usage_alerts, usage_step,
 };
 use trusty_architect::{Clock, SystemClock};
 
@@ -596,11 +596,61 @@ fn test_relative_hours_boundaries_and_stable_fingerprint() -> TestResult {
     Ok(())
 }
 
+/// test_usage.py's `SAMPLE` and `CAP` (#12030 P3c2).
+const SAMPLE: &str = "  Current session\n  \u{2588}\u{2588}\u{2588}\u{2588}\u{258c}   9% used\n  Resets 4:50pm (America/New_York)\n  Current week (all models)\n  \u{2588}\u{2588}\u{2588}\u{2588}   84% used\n  Resets Oct 9 at 3am (America/New_York)";
+const CAP: &str = "2026-10-07T16:12:00Z";
+
+// Python: test_parse_usage_capture_sample
+#[test]
+fn test_parse_usage_capture_sample() -> TestResult {
+    let d = parse_usage_capture(SAMPLE, t(CAP)?)?.ok_or("no reading")?;
+    assert_eq!(
+        (d.pct5h, d.reset5h.as_deref()),
+        (json!(9), Some("2026-10-07T20:50:00Z"))
+    );
+    assert_eq!(
+        (d.pctwk, d.resetwk.as_deref()),
+        (json!(84), Some("2026-10-09T07:00:00Z"))
+    );
+    Ok(())
+}
+
+// Python: test_parse_usage_capture_model_block_and_garbage
+#[test]
+fn test_parse_usage_capture_model_block_and_garbage() -> TestResult {
+    let text = format!(
+        "{SAMPLE}\n  Current week (Fable)\n  0% used\n  Resets Oct 9 at 3am (America/New_York)"
+    );
+    let d = parse_usage_capture(&text, t(CAP)?)?.ok_or("no reading")?;
+    let mut fable = Map::new();
+    fable.insert("fable".to_owned(), json!(0));
+    assert!(d.weekly_models == fable && d.pctwk == json!(84));
+    assert!(parse_usage_capture("no figures here", t(CAP)?)?.is_none());
+    Ok(())
+}
+
+// Python: test_time_only_reset_rolls_to_next_day
+#[test]
+fn test_time_only_reset_rolls_to_next_day() -> TestResult {
+    let got = parse_reset(
+        "Resets 4:50pm (America/New_York)",
+        t("2026-10-07T21:00:00Z")?,
+    )?;
+    assert_eq!(
+        got.map(UtcTime::iso).as_deref(),
+        Some("2026-10-08T20:50:00Z")
+    );
+    Ok(())
+}
+
 // Python: test_missing_5h_value_is_normal_everywhere
 #[test]
 fn test_missing_5h_value_is_normal_everywhere() -> TestResult {
-    // A weekly-only reading summarises, plans and alerts (fad85e6a7a). The
-    // capture-parse assertion is P3c2's (python_tests_9801.txt).
+    // A weekly-only capture parses (#12030 P3c2); a weekly-only reading
+    // summarises, plans and alerts (fad85e6a7a).
+    let cap = "  Current week (all models)\n  \u{2588}\u{2588}\u{2588}\u{2588}   84% used\n  Resets Oct 9 at 3am (America/New_York)";
+    let d = parse_usage_capture(cap, t(CAP)?)?.ok_or("no reading")?;
+    assert!(d.pctwk == json!(84) && d.pct5h.is_null() && d.reset5h.is_none());
     let now = t("2026-10-07T16:20:00Z")?;
     let weekly_only = rows(vec![
         json!({"ts": "2026-10-07T16:00:00Z", "account": "w@example.com",

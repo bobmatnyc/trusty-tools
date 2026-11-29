@@ -264,6 +264,14 @@ pub enum UsageError {
     /// Wall-clock fields `datetime(...)` rejects, such as February 30.
     #[error("ValueError: {0}")]
     BadDate(String),
+    /// A `/usage` reset date whose month `_MONTHS` lacks (#12030 P3c2).
+    #[error("KeyError: '{0}'")]
+    UnknownMonth(String),
+    /// A `/usage` percent `int()` cannot hold: infinite (Python's
+    /// `OverflowError`) or an integer past `i64` (#12030 P3c2 ruling
+    /// `huge_integral_percent_refused`; Python keeps the big int).
+    #[error("OverflowError: percent {0} does not fit")]
+    BadPercent(String),
     /// A ledger or state value of the wrong JSON type.
     #[error("TypeError: {key} is {value}, not {want}")]
     WrongType {

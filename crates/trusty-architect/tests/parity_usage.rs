@@ -546,6 +546,11 @@ fn every_divergence_from_the_prototype_is_named() -> TestResult {
             "format_summary:weekly_models_order",
             "weekly_models_keys_sorted",
         ),
+        // #12030 P3c2: tests/parity_usage_capture.rs pins it.
+        (
+            "parse_usage_capture:huge_percent",
+            "huge_integral_percent_refused",
+        ),
     ]
     .iter()
     .map(|(c, r)| ((*c).to_owned(), (*r).to_owned()))

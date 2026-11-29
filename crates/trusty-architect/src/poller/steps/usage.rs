@@ -22,6 +22,7 @@
 //! Test: `tests/parity_usage.rs`, `tests/usage_ported.rs`,
 //! `tests/steps_fail_open.rs`, `tests/steps_cycle.rs`.
 
+mod capture;
 mod display;
 mod format;
 mod ledger;
@@ -40,6 +41,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
 
+pub use self::capture::{parse_reset, parse_usage_capture};
 pub use self::display::{dur, in_text, reset_text};
 pub use self::format::{format_plan, format_runway, format_summary, hm};
 pub use self::ledger::{

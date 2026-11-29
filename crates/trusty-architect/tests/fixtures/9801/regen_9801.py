@@ -2,8 +2,9 @@
 
 Why: #9801 slice 1 ports the prototype poller's usage alerts (usage.py and
 fleet-poll.py's usage_alerts wrapper) and notify_macos; #12030 P3c0 brings the
-usage core to the P3 freeze, and #12030 P3c1 its plan and summary text
-(format.jsonl). The goldens must come from running that Python,
+usage core to the P3 freeze, #12030 P3c1 its plan and summary text
+(format.jsonl), and #12030 P3c2 the /usage capture parsing (reset.jsonl,
+capture.jsonl). The goldens must come from running that Python,
 never from the Rust.
 What: loads usage.py and fleet-poll.py by path from the prototype directory
 given as the one argument (read-only: -B -I, sys.dont_write_bytecode). Every
@@ -359,6 +360,105 @@ NOTIFY = [
 ]
 
 
+# #12030 P3c2: parse_reset, as [name, text, captured]. Synthetic phrases in
+# /usage's shape; the DST cases are New York's 2026 change days.
+CAP = "2026-10-07T16:12:00Z"
+NYZ = " (America/New_York)"
+RESET = [
+    ["time_later_today", "Resets 4:50pm" + NYZ, CAP],
+    ["time_rolls_to_next_day", "Resets 4:50pm" + NYZ, "2026-10-07T21:00:00Z"],
+    ["time_equal_rolls", "Resets 12:12pm" + NYZ, CAP],
+    ["time_seconds_roll", "Resets 12:12pm" + NYZ, "2026-10-07T16:12:30.5Z"],
+    ["time_no_zone_is_new_york", "Resets 4:50pm", CAP],
+    ["time_hour_only", "Resets 5pm", CAP],
+    ["time_noon_and_midnight", "Resets 12am" + NYZ, CAP],
+    ["time_noon", "Resets 12pm (Europe/London)", "2026-10-07T09:00:00Z"],
+    ["time_hour_wraps_mod_12", "Resets 13pm", CAP],
+    ["time_zero_hour", "Resets 0:05am", CAP],
+    ["time_spaces", "Resets   4:50 pm   (America/New_York)", CAP],
+    ["time_zone_no_space", "Resets 4:50pm(America/New_York)", CAP],
+    ["time_other_zone", "Resets 9am (Asia/Kolkata)", CAP],
+    ["time_unicode_digits", "Resets ٤:٥٠pm", CAP],
+    ["time_separator_space", "Resets\u001c4:50pm", CAP],
+    ["date_form", "Resets Oct 9 at 3am" + NYZ, CAP],
+    ["date_no_at", "Resets Oct 9 3am", CAP],
+    ["date_long_month", "Resets October 9 at 3:15am", CAP],
+    ["date_caps_month", "Resets OCT 9 at 3am", CAP],
+    ["date_within_a_day_before", "Resets Oct 7 at 1am", CAP],
+    ["date_rolls_to_next_year", "Resets Oct 5 at 3am", CAP],
+    ["date_year_end", "Resets Jan 2 at 3am", "2026-12-30T12:00:00Z"],
+    ["date_trailing_words", "Resets Oct 9 at 3am and more", CAP],
+    ["date_leap_day_next_year", "Resets Feb 29 at 3am", "2027-03-01T12:00:00Z"],
+    ["date_lord_howe", "Resets Oct 9 at 3am (Australia/Lord_Howe)", CAP],
+    ["gap_time_form", "Resets 2:30am" + NYZ, "2026-03-08T06:00:00Z"],
+    ["gap_date_form", "Resets Mar 8 at 2:30am" + NYZ, "2026-03-01T06:00:00Z"],
+    ["overlap_date_form", "Resets Nov 1 at 1:30am" + NYZ, "2026-10-25T06:00:00Z"],
+    ["overlap_time_first_pass", "Resets 1:45am" + NYZ, "2026-11-01T05:30:00Z"],
+    ["overlap_time_second_pass", "Resets 1:45am" + NYZ, "2026-11-01T06:30:00Z"],
+    ["overlap_time_second_pass_rolls", "Resets 1:15am" + NYZ, "2026-11-01T06:30:00Z"],
+    ["overlap_lord_howe_second_pass", "Resets 1:50am (Australia/Lord_Howe)", "2026-04-04T15:10:00Z"],
+    ["second_resets_line", "Resets x\nResets 4pm", CAP],
+    ["zone_after_newline", "Resets 4pm\n(Europe/London)", CAP],
+    ["word_inside", "XResets 4pm", CAP],
+    ["none_no_resets", "no resets here", CAP],
+    ["none_bare_word", "Resets", CAP],
+    ["none_soon", "Resets soon", CAP],
+    ["none_three_digit_hour", "Resets 123pm", CAP],
+    ["none_one_digit_minute", "Resets 4:5pm", CAP],
+    ["none_upper_pm", "Resets 4:50PM", CAP],
+    ["none_lowercase_word", "resets 4pm", CAP],
+    ["none_two_slash_zone", "Resets 4:50pm (America/Argentina/Buenos_Aires)", CAP],
+    ["none_three_digit_day", "Resets Oct 123 at 3am", CAP],
+    ["none_time_trailing_words", "Resets 4pm later", CAP],
+    ["none_at_without_space", "Resets Oct 9 at3am", CAP],
+    ["raises_unknown_month", "Resets Foo 9 at 3am", CAP],
+    ["raises_leap_day", "Resets Feb 29 at 3am", CAP],
+    ["raises_leap_day_after_this_years", "Resets Feb 29 at 3am", "2028-03-05T12:00:00Z"],
+    ["raises_bad_minute", "Resets 3:99pm", CAP],
+    ["raises_bad_minute_date", "Resets Oct 9 at 3:60am", CAP],
+    ["raises_day_zero", "Resets Oct 0 at 3am", CAP],
+    ["raises_unknown_zone", "Resets 4pm (Mars/Olympus)", CAP],
+    ["raises_year_10000", "Resets Jan 1 at 3am", "9999-12-31T12:00:00Z"],
+]
+
+# #12030 P3c2: parse_usage_capture, as [name, text, captured].
+SESSION = "  Current session\n  ████▌   9% used\n  Resets 4:50pm" + NYZ + "\n"
+WEEK = "  Current week (all models)\n  ████   84% used\n  Resets Oct 9 at 3am" + NYZ
+CAPTURE = [
+    ["sample", SESSION + WEEK, CAP],
+    ["model_block", SESSION + WEEK + "\n  Current week (Fable)\n  0% used\n  Resets Oct 9 at 3am" + NYZ, CAP],
+    ["garbage", "no figures here", CAP],
+    ["empty", "", CAP],
+    ["weekly_only", WEEK, CAP],
+    ["session_only", SESSION, CAP],
+    ["floats", "Current session\n12.5% used\nCurrent week\n84.0% used", CAP],
+    ["week_all_and_case", "CURRENT SESSION\n1% used\nCurrent Week (ALL)\n2% used", CAP],
+    ["week_unclosed_paren", "Current week (all models\n3% used", CAP],
+    ["week_empty_model", "Current session\n1% used\nCurrent week ()\n4% used", CAP],
+    ["week_first_paren_wins", "Current session\n1% used\nCurrent week (Fable) (all)\n4% used", CAP],
+    ["models_out_of_order", "Current session\n1% used\nCurrent week (Zeta)\n1% used\nCurrent week (Alpha)\n2% used", CAP],
+    ["model_only", "Current week (Fable)\n5% used", CAP],
+    ["before_any_block", "9% used\nResets 4pm\nCurrent session\nResets 5pm", CAP],
+    ["later_overwrites", SESSION + "Current session\n15% used\nResets soon", CAP],
+    ["same_line_header", "Current session 9% used\nCurrent week 8% used", CAP],
+    ["pct_spacing", "Current session\n9 %  used\nCurrent week\nbar 7%used", CAP],
+    ["pct_upper_used", "Current session\n9% Used", CAP],
+    ["pct_first_number_fails", "Current session\n1.2.3% used", CAP],
+    ["pct_unicode_digits", "Current week\n٨٤% used", CAP],
+    ["resets_line_with_pct", "Current session\nResets 5% used", CAP],
+    ["line_endings", "Current session\r\n9% used\rResets 4:50pm Current week\x0b84% used\x1cResets Oct 9 at 3am", CAP],
+    ["indented_resets_lowercase", "Current session\n9% used\nresets 4pm", CAP],
+    ["gap_reset", "Current session\n9% used\nResets 2:30am" + NYZ, "2026-03-08T06:00:00Z"],
+    ["overlap_reset_second_pass", "Current session\n9% used\nResets 1:45am" + NYZ, "2026-11-01T06:30:00Z"],
+    ["raises_bad_reset", "Current session\n9% used\nResets Foo 9 at 3am", CAP],
+    ["raises_model_block_reset", "Current session\n9% used\nCurrent week (Fable)\n1% used\nResets 4pm (Mars/Olympus)", CAP],
+    ["raises_infinite_percent", "Current session\n" + "9" * 400 + "% used", CAP],
+    ["percent_rounds_to_float_int", "Current session\n9007199254740993% used", CAP],
+]
+# #12030 P3c2 ruling huge_integral_percent_refused: Python keeps the big int.
+HUGE_PERCENT = "Current session\n" + "9" * 25 + "% used"
+
+
 # --- runners --------------------------------------------------------------------
 
 def iso_or_none(dt):
@@ -485,6 +585,14 @@ def run_format(case):
         "summary": outcome(lambda: u.format_summary(rows, now, case["current"]))}]
 
 
+def run_reset(name, text, captured):
+    return [name, outcome(lambda: u.iso(u.parse_reset(text, T(captured))))]
+
+
+def run_capture(name, text, captured):
+    return [name, outcome(u.parse_usage_capture, text, T(captured))]
+
+
 def run_notify(title, message):
     seen = []
 
@@ -542,6 +650,8 @@ def rulings():
     out.append({"case": "format_summary:weekly_models_order", "ruling": "weekly_models_keys_sorted",
                 "prototype": {"summary": u.format_summary(MODELS_ORDER["rows"], T(MODELS_ORDER["now"]),
                                                           MODELS_ORDER["current"])}})
+    out.append({"case": "parse_usage_capture:huge_percent", "ruling": "huge_integral_percent_refused",
+                "prototype": outcome(u.parse_usage_capture, HUGE_PERCENT, T(CAP))})
     return out
 
 
@@ -554,7 +664,8 @@ def write(name, rows, **kw):
 def main():
     corpus = {"alerts": ALERTS, "effective": EFFECTIVE, "project": PROJECT, "cache": CACHE, "display": DISPLAY,
               "display_now": DISPLAY_NOW, "record": RECORD, "format": FORMAT, "models_order": MODELS_ORDER,
-              "cache_now": CACHE_NOW, "poll": POLL, "poll_now": NOW0, "notify": NOTIFY}
+              "cache_now": CACHE_NOW, "poll": POLL, "poll_now": NOW0, "notify": NOTIFY,
+              "reset": RESET, "capture": CAPTURE, "huge_percent": HUGE_PERCENT}
     with open(os.path.join(HERE, "corpus_9801.json"), "w", encoding="ascii", newline="\n") as f:
         json.dump(corpus, f, indent=1)
         f.write("\n")
@@ -587,6 +698,8 @@ def main():
     write("record.jsonl", [run_record(c) for c in RECORD], ensure_ascii=False)
     write("format.jsonl", [run_format(c) for c in ALERTS + FORMAT], ensure_ascii=False)
     write("notify.jsonl", [run_notify(t, m) for t, m in NOTIFY], ensure_ascii=False)
+    write("reset.jsonl", [run_reset(*c) for c in RESET], ensure_ascii=False)
+    write("capture.jsonl", [run_capture(*c) for c in CAPTURE], ensure_ascii=False, sort_keys=True)
     write("rulings.jsonl", rulings(), ensure_ascii=False, sort_keys=True)
     shutil.rmtree(SCRATCH)
 

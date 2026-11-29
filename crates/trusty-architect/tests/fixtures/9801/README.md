@@ -1,7 +1,8 @@
 # #9801 slice 1 parity corpus
 
-Goldens for `tests/parity_usage.rs` and `tests/parity_usage_format.rs`
-(the `plan` and `summary` text, #12030 P3c1): the usage step (`usage.py`'s poller
+Goldens for `tests/parity_usage.rs`, `tests/parity_usage_format.rs`
+(the `plan` and `summary` text, #12030 P3c1) and
+`tests/parity_usage_capture.rs` (`/usage` capture parsing, #12030 P3c2): the usage step (`usage.py`'s poller
 path and `fleet-poll.py`'s `usage_alerts` wrapper) and `notify_macos`.
 Every file here except this README, `regen_9801.py` and
 `python_tests_9801.txt` is written by `regen_9801.py`, which runs the
@@ -47,6 +48,8 @@ git diff --exit-code crates/trusty-architect/tests/fixtures/9801
 | `display.jsonl` | `usage._dur`, `usage._in`, `usage._reset_text` | `ensure_ascii=False` |
 | `record.jsonl` | `usage.record_reading(...)`: the record, the ledger bytes after it, the stderr line | `ensure_ascii=False` |
 | `format.jsonl` | `usage.format_plan(usage.plan(rows, now, current))` and `usage.format_summary(rows, now, current)` for every `alerts` and `format` case (#12030 P3c1) | `ensure_ascii=False` |
+| `reset.jsonl` | `usage.iso(usage.parse_reset(text, captured))` (#12030 P3c2) | `ensure_ascii=False` |
+| `capture.jsonl` | `usage.parse_usage_capture(text, captured)` (#12030 P3c2) | `ensure_ascii=False, sort_keys=True` |
 | `notify.jsonl` | `fleet_poll.notify_macos(title, message)`: the argv and keyword arguments | `ensure_ascii=False` |
 | `rulings.jsonl` | for each ruled case, what the prototype does | `ensure_ascii=False, sort_keys=True` |
 | `python_tests_9801.txt` | hand-written: the `test_usage.py` tests ported by name, and the ones left out | |
@@ -73,6 +76,18 @@ Each one is a named ruling in `rulings.jsonl`;
   the keys sorted where the prototype keeps the line's order. Only a reading
   with two or more model keys out of order differs. Test:
   `summary_prints_weekly_models_keys_sorted` (`tests/parity_usage_format.rs`).
+- `huge_integral_percent_refused` (#12030 P3c2): `parse_usage_capture`
+  turns an integral percent into an `int`, which Python keeps at any size.
+  The port refuses a percent at or past 2^63 with an error rather than round
+  it; no real `/usage` screen shows one. Test:
+  `huge_integral_percent_is_refused` (`tests/parity_usage_capture.rs`).
+  `capture.jsonl` is written with `sort_keys`, and the port's
+  `weekly_models` is key-sorted, so `weekly_models_keys_sorted` covers the
+  capture's key order too.
+- Inherited from P3b's `Zone`, no capture golden differs: zone data IANA
+  2024a, no transitions after 2099, case-sensitive keys (a lowercase
+  `(america/new_york)` that host zoneinfo opens on a case-insensitive file
+  system is `UnknownZone` here).
 - Not a ruling (no golden differs): the port reads a non-number `pct5h` as
   no 5h figure in `effective`, where the prototype keeps the value. Nothing
   reads the 5h percent as a number since fad85e6a7a, so no output differs

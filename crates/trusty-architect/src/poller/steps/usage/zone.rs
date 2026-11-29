@@ -10,7 +10,9 @@
 //! `astimezone(tz)`, and [`Zone::resolve`] is
 //! `datetime(..., tzinfo=tz).astimezone(UTC)` with `fold=0`: an ambiguous
 //! wall time takes the earlier instant and a skipped one takes the offset in
-//! force before the gap.
+//! force before the gap. [`Zone::wall_fold`] and [`Zone::resolve_fold`] carry
+//! the `fold` attribute that `astimezone` sets and `replace` keeps (#12030
+//! P3c2: `parse_reset`'s time-only form).
 //! Divergences from zoneinfo (pinned by tests below): the zone data is IANA
 //! 2024a as bundled in chrono-tz 0.9.0, so a zone added later (for example
 //! `America/Coyhaique`, 2025b) is unknown here and later rule changes are
@@ -21,7 +23,8 @@
 //! zoneinfo on a case-insensitive file system accepts `america/new_york`.
 //! Test: `zone_parse_refuses_bad_and_unknown_keys`,
 //! `zone_resolve_matches_zoneinfo_fold_zero`, `zone_wall_matches_astimezone`,
-//! `zone_data_is_2024a`, `zone_rules_stop_after_2099`.
+//! `zone_data_is_2024a`, `zone_rules_stop_after_2099`,
+//! `zone_fold_matches_zoneinfo`.
 
 use std::str::FromStr;
 
@@ -133,12 +136,33 @@ impl Zone {
     /// [`UsageError::BadDate`] for fields `datetime()` rejects;
     /// [`UsageError::OutOfRange`] when the instant leaves years 1-9999.
     pub fn resolve(self, w: Wall) -> Result<UtcTime, UsageError> {
+        self.resolve_fold(w, false)
+    }
+
+    /// Why: `cap.replace(hour=h, ...)` keeps `cap`'s `fold`, so a reset read
+    /// during a repeated hour resolves with `fold=1` (#12030 P3c2).
+    /// What: [`Zone::resolve`] for `fold=0`; with `fold=1` an ambiguous wall
+    /// time takes the later instant and a skipped one the offset after the
+    /// gap, as zoneinfo does.
+    /// Test: `zone_fold_matches_zoneinfo`.
+    ///
+    /// # Errors
+    /// As [`Zone::resolve`].
+    pub fn resolve_fold(self, w: Wall, fold: bool) -> Result<UtcTime, UsageError> {
         let naive = wall_secs(w)?;
         let offset = match self.0.offset_from_local_datetime(&naive_dt(naive)) {
-            LocalResult::Single(o) | LocalResult::Ambiguous(o, _) => {
-                i64::from(o.fix().local_minus_utc())
+            LocalResult::Single(o) => i64::from(o.fix().local_minus_utc()),
+            LocalResult::Ambiguous(early, late) => {
+                i64::from(if fold { late } else { early }.fix().local_minus_utc())
             }
-            LocalResult::None => self.offset_at(naive - 86_400),
+            LocalResult::None => {
+                let before = self.offset_at(naive - 86_400);
+                if fold {
+                    self.offset_at(naive - before)
+                } else {
+                    before
+                }
+            }
         };
         let us = (naive - offset)
             .checked_mul(US_PER_S)
@@ -147,10 +171,63 @@ impl Zone {
         UtcTime::from_micros(us)
     }
 
+    /// Why: `astimezone` sets `fold=1` on the second pass through a repeated
+    /// hour, and `parse_reset` carries that fold into its candidate.
+    /// What: [`Zone::wall`] plus `fold`: true when the wall time is ambiguous
+    /// and `t` is its later instant.
+    /// Test: `zone_fold_matches_zoneinfo`.
+    ///
+    /// # Errors
+    /// As [`Zone::wall`].
+    pub fn wall_fold(self, t: UtcTime) -> Result<(Wall, bool), UsageError> {
+        let w = self.wall(t)?;
+        let at = naive_dt(wall_secs(w)?);
+        let fold = match self.0.offset_from_local_datetime(&at) {
+            LocalResult::Ambiguous(early, late) => {
+                let off = self.offset_secs(t);
+                off != i64::from(early.fix().local_minus_utc())
+                    && off == i64::from(late.fix().local_minus_utc())
+            }
+            _ => false,
+        };
+        Ok((w, fold))
+    }
+
     /// The offset in seconds at `utc` seconds since the epoch.
     fn offset_at(self, utc: i64) -> i64 {
         let at = naive_dt(utc);
         i64::from(self.0.offset_from_utc_datetime(&at).fix().local_minus_utc())
+    }
+}
+
+impl Wall {
+    /// The naive time in microseconds since 1970-01-01, after the checks
+    /// `datetime()` makes; two walls in one zone compare by it, as aware
+    /// datetimes sharing a `tzinfo` compare.
+    ///
+    /// # Errors
+    /// [`UsageError::BadDate`] for fields `datetime()` rejects.
+    pub fn naive_micros(self) -> Result<i64, UsageError> {
+        Ok(wall_secs(self)? * US_PER_S + self.micro)
+    }
+
+    /// `self + timedelta(days=1)`: the same clock time on the next date.
+    ///
+    /// # Errors
+    /// [`UsageError::BadDate`] for bad fields; [`UsageError::OutOfRange`]
+    /// past 9999-12-31, as `datetime` raises `OverflowError`.
+    pub fn next_day(self) -> Result<Self, UsageError> {
+        let days = wall_secs(self)?.div_euclid(86_400) + 1;
+        let (year, month, day) = civil_from_days(days);
+        if year > 9999 {
+            return Err(UsageError::OutOfRange);
+        }
+        Ok(Self {
+            year,
+            month,
+            day,
+            ..self
+        })
     }
 }
 
