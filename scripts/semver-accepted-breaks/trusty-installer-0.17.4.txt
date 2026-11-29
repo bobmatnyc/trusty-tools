@@ -1,6 +1,6 @@
 crate   trusty-installer
 version 0.17.4
-reason  Accepted under the internal numbering policy (owner versioning ruling 2026-09-26: trusty-tools crates follow internal numbering; a public-API break never forces a major version). See docs/reference/semver-gate.md. Refs #11587.
+reason  Accepted under the internal numbering policy: a public-API break never forces a major version. See docs/reference/semver-gate.md. Refs #11587.
 accept  enum_variant_added variant SignTargetArg:Browser
 accept  enum_variant_added variant SignTargetArg:Console
 accept  enum_variant_added variant SignTargetArg:Review
