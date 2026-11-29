@@ -14,8 +14,8 @@
 //! which installed plugins a project's sessions do not load.
 //!
 //! What: [`check_session_scope`] is INFORMATIONAL — `Ok` when the project's
-//! `.claude/settings.json` already carries the `enabledPlugins` map
-//! `prepare_session` would write and nothing is excluded, `Warn` when it does
+//! launch-settings record (#12077: the `--settings` tier, never the project
+//! file) already carries the `enabledPlugins` map `prepare_session` would write and nothing is excluded, `Warn` when it does
 //! not, and never `Fail`. #7678 added that settings comparison, and it is the
 //! half that makes the rest trustworthy: the plugin write happens ONCE, at
 //! launch, so a session paused before it existed runs against a file that never
@@ -108,8 +108,8 @@ pub(super) fn check_session_scope_with_trust(
             CHECK_NAME,
             CheckStatus::Ok,
             format!(
-                "sessions in {} load {inventory}; .claude/settings.json already carries \
-                 the plugin scope decision",
+                "sessions in {} load {inventory}; the launch-settings record already \
+                 carries the plugin scope decision",
                 project.display(),
             ),
         );
@@ -139,8 +139,8 @@ pub(super) fn check_session_scope_with_trust(
         // when the file on disk does not carry it — that is the state in which
         // the "NOT loaded" line above is false for a session already running.
         parts.push(format!(
-            "{}/.claude/settings.json does NOT carry the scope decision — {} key(s) missing or \
-             divergent: {}; sessions launched before that write still load them. Re-apply with \
+            "the launch-settings record for {} does NOT carry the scope decision — {} key(s) \
+             missing or divergent: {}; the next launch records it, or re-apply with \
              `tm doctor --fix --yes`",
             project.display(),
             drift.len(),
@@ -246,13 +246,13 @@ mod tests {
     }
 
     /// Write a project `.claude/settings.json` holding `body`.
+    // #12077: the scope decision rides on the launch-settings record.
     fn project_settings(project: &Path, body: serde_json::Value) {
-        std::fs::create_dir_all(project.join(".claude")).unwrap();
-        std::fs::write(
-            project.join(".claude").join("settings.json"),
-            serde_json::to_string_pretty(&body).unwrap(),
-        )
-        .unwrap();
+        std::fs::create_dir_all(project).unwrap();
+        for (key, value) in body.as_object().expect("an object") {
+            crate::core::session_launch::launch_keys::set_launch_key(project, key, value.clone())
+                .expect("record");
+        }
     }
 
     #[test]
@@ -329,13 +329,17 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
-        project_settings(
-            &project,
+        // Claude Code's own approval lives in the project file.
+        std::fs::create_dir_all(project.join(".claude")).unwrap();
+        std::fs::write(
+            project.join(".claude").join("settings.json"),
             json!({
                 "enabledMcpjsonServers": ["slack-mcp"],
                 "disabledMcpjsonServers": ["smuggled"],
-            }),
-        );
+            })
+            .to_string(),
+        )
+        .unwrap();
 
         let check = check_session_scope(Some(&project), Some(&cfg));
 

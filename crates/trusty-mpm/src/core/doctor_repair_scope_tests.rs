@@ -39,10 +39,19 @@ fn managed_config(root: &Path, keys: &[&str]) -> std::path::PathBuf {
     config
 }
 
-/// Read a project's `.claude/settings.json` as JSON.
+/// Read the project's launch-settings record, where the plugin repair lands
+/// (#12077: never the project's `.claude/settings.json`).
 fn read_settings(project: &Path) -> serde_json::Value {
-    let text = std::fs::read_to_string(project.join(".claude").join("settings.json")).unwrap();
-    serde_json::from_str(&text).unwrap()
+    serde_json::Value::Object(
+        crate::core::session_launch::read_launch_keys(project)
+            .expect("a readable record")
+            .expect("the repair recorded"),
+    )
+}
+
+/// The launch-settings record file for `project`.
+fn record_file(project: &Path) -> std::path::PathBuf {
+    crate::core::session_launch::launch_keys::record_path(project)
 }
 
 #[test]
@@ -123,29 +132,22 @@ fn session_scope_repair_preserves_foreign_settings_keys() {
     let project = managed_project(tmp.path(), "repo");
     let config = managed_config(tmp.path(), &["aws-core@market"]);
     std::fs::create_dir_all(project.join(".claude")).unwrap();
-    std::fs::write(
-        project.join(".claude").join("settings.json"),
-        serde_json::to_string_pretty(&json!({
-            "outputStyle": "trusty-mpm",
-            "hooks": {"PreToolUse": []},
-            "enabledPlugins": {"hand-installed@elsewhere": true},
-        }))
-        .unwrap(),
-    )
+    let file = project.join(".claude").join("settings.json");
+    let text = serde_json::to_string_pretty(&json!({
+        "outputStyle": "trusty-mpm",
+        "hooks": {"PreToolUse": []},
+        "enabledPlugins": {"hand-installed@elsewhere": true},
+    }))
     .unwrap();
+    std::fs::write(&file, &text).unwrap();
 
     let steps =
         repair_session_scope_with_trust(&project, Some(&config), None, RepairMode::Apply, false);
 
     assert_eq!(steps[0].status, StepStatus::Applied { backup: None });
+    // #12077: the project file is the operator's, byte for byte.
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
     let settings = read_settings(&project);
-    assert_eq!(settings["outputStyle"], json!("trusty-mpm"));
-    assert_eq!(settings["hooks"]["PreToolUse"], json!([]));
-    assert_eq!(
-        settings["enabledPlugins"]["hand-installed@elsewhere"],
-        json!(true),
-        "a key tm never enumerated stays the operator's"
-    );
     assert_eq!(settings["enabledPlugins"]["aws-core@market"], json!(false));
 }
 
@@ -156,7 +158,7 @@ fn session_scope_repair_writes_nothing_when_the_settings_already_match() {
     let config = managed_config(tmp.path(), &["aws-core@market"]);
     repair_session_scope_with_trust(&project, Some(&config), None, RepairMode::Apply, false);
 
-    let settings_path = project.join(".claude").join("settings.json");
+    let settings_path = record_file(&project);
     let before_bytes = std::fs::read(&settings_path).unwrap();
     let before_mtime = std::fs::metadata(&settings_path)
         .unwrap()
@@ -202,7 +204,7 @@ fn session_scope_repair_enables_an_opted_in_plugin_for_a_trusted_project() {
 
 /// A write failure must be `Failed`, never a step that reports success.
 ///
-/// The unwritable fixture is a DIRECTORY standing where `settings.json` belongs
+/// The unwritable fixture is a DIRECTORY standing where the record belongs
 /// rather than a permission bit: a mode-based fixture is a no-op for uid 0, and
 /// these tests run wherever CI puts them. See #7678.
 #[test]
@@ -210,7 +212,8 @@ fn session_scope_repair_reports_an_unwritable_settings_file_as_failed() {
     let tmp = TempDir::new().unwrap();
     let project = managed_project(tmp.path(), "repo");
     let config = managed_config(tmp.path(), &["aws-core@market"]);
-    std::fs::create_dir_all(project.join(".claude").join("settings.json")).unwrap();
+    // #12077: a directory where the launch-settings record goes.
+    std::fs::create_dir_all(record_file(&project)).unwrap();
 
     let steps =
         repair_session_scope_with_trust(&project, Some(&config), None, RepairMode::Apply, false);

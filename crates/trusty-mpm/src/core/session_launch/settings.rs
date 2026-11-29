@@ -270,44 +270,28 @@ pub(crate) fn merge_settings_key(
     merge_settings(project_dir, |settings| settings[key] = value)
 }
 
-/// Write the project-tier `enabledPlugins` allowlist into the project's
-/// `.claude/settings.json` (#7422).
+/// Record tm's `enabledPlugins` allowlist for the launch (#7422, #12077).
 ///
 /// Why: a Claude Code plugin installed into the tm-managed `CLAUDE_CONFIG_DIR`
-/// loads its whole skill catalog into every session on the host, and there is
-/// no per-invocation flag to scope it — `enabledPlugins` is settings-only. The
-/// project tier outranks the user tier, so writing the map here is the one
-/// lever that turns a host-wide install into a per-project decision.
-/// What: enumerates every plugin the managed config dir knows about
-/// ([`crate::core::session_plugin_scope::known_plugins`]), maps each to `true`
-/// when the project's committed `[session] plugins` list names it and `false`
-/// otherwise, and merges that map into the existing `enabledPlugins` object.
-/// The opt-in list reaches this function through
-/// [`crate::core::session_mcp_scope::granted_plugins`], so an UNTRUSTED project
-/// grants nothing and every enumerated key is written `false`. Since #7892 the
-/// plugin half of `[session]` is the ONLY half trust gates: the server half
-/// follows Claude Code's own scoping, and `[session] mcp_servers` is parsed and
-/// ignored. Plugins keep the gate because Claude Code has no per-project plugin
-/// approval to defer to, and the file ships with the clone.
-/// tm owns ONLY the keys it enumerated: a key for a plugin tm cannot see is the
-/// operator's and is carried through untouched, the same merge discipline
-/// [`write_project_hooks`]'s entry-level strip already uses. Returns without
-/// writing when the merged object equals what is on disk, so an unchanged
-/// project takes no write on every launch.
+/// loads its whole skill catalog into every session on the host, and
+/// `enabledPlugins` is settings-only. #12077: the map used to be written into
+/// the project's `.claude/settings.json`; it now rides on the launch-settings
+/// record, which the carrier delivers on the `--settings` tier, so a default
+/// launch leaves the project file byte-identical.
+/// What: every plugin the managed config dir knows about
+/// ([`crate::core::session_plugin_scope::known_plugins`]) mapped to `true` when
+/// the project's granted `[session] plugins` list names it (an untrusted
+/// project grants nothing) and `false` otherwise, minus each key the project's
+/// `settings.local.json` sets, which keeps winning. Stored with
+/// [`super::launch_keys::set_launch_key`] only when it differs from the record
+/// ([`crate::core::session_scope_drift::plan_enabled_plugins`], which the
+/// `session_scope` doctor check and `tm doctor --fix` share). An `enabledPlugins`
+/// an earlier tm wrote into the project file is left there: it cannot be told
+/// apart from an operator's identical hand edit, and the flag tier outranks it.
 ///
-/// `config_dir` is the tm-managed `CLAUDE_CONFIG_DIR`. `None` — an
-/// unresolvable home — enumerates nothing and writes nothing, rather than
-/// writing an empty map that would disable plugins tm never saw.
-///
-/// #7678 moved the composition itself into
-/// [`crate::core::session_scope_drift::plan_enabled_plugins`] so that
-/// `tm doctor`'s `session_scope` check and `tm doctor --fix` read and repair
-/// through this same writer instead of a second implementation.
-/// Test: `write_enabled_plugins_denies_a_non_opted_plugin`,
-/// `write_enabled_plugins_denies_an_opt_in_from_an_untrusted_project`,
-/// `write_enabled_plugins_enables_an_opted_in_plugin`,
-/// `write_enabled_plugins_preserves_foreign_keys`,
-/// `write_enabled_plugins_skips_without_a_config_dir`.
+/// `config_dir` is the tm-managed `CLAUDE_CONFIG_DIR`. `None` writes nothing.
+/// Test: `a_launch_with_plugins_installed_leaves_the_project_byte_identical_12077`,
+/// `a_local_plugin_choice_keeps_winning_over_the_record_12077`.
 pub(crate) fn write_enabled_plugins(
     project_dir: &Path,
     config_dir: Option<&Path>,
@@ -320,27 +304,19 @@ pub(crate) fn write_enabled_plugins(
 
 /// [`write_enabled_plugins`] against an explicit trust decision (#7678).
 ///
-/// Why: the trust bit lives under the operator's `$HOME`, so `tm doctor --fix`
-/// could not be tested end-to-end against a TRUSTED project without redirecting
-/// it. Splitting the lookup from the write mirrors
-/// [`crate::core::session_mcp_scope::granted_plugins_with_trust`], which already
-/// does exactly this for the same `[session] plugins` list.
+/// Why: the trust bit lives under the operator's `$HOME`; the injected seam is
+/// what `tm doctor --fix`'s tests drive.
 /// What: see [`write_enabled_plugins`]. Writes nothing when `config_dir` is
 /// `None`, when the managed config dir knows about no plugins, or when the
-/// merged object already equals what is on disk — so a `--fix` against an
-/// in-sync project leaves the file, and its mtime, untouched. #7780: when it
-/// does write over a file that is not a JSON object, the original bytes are
-/// copied to a `settings.json.malformed-<stamp>` sibling first.
+/// record already carries the map.
 ///
-/// #7762: the plan is computed TWICE and that is deliberate. The first pass is
-/// an unlocked pre-check whose only job is to return early for the in-sync case,
-/// because taking the lock would create a `.claude/` and a lock sidecar in a
-/// project this writer is not going to touch. The pass that decides what to
-/// write is the one inside the lock, so the bytes published are always derived
-/// from a read no other process could have raced.
-/// Test: `write_enabled_plugins_enables_an_opted_in_plugin`,
-/// `session_scope_repair_writes_nothing_when_the_settings_already_match`,
-/// `write_enabled_plugins_backs_up_a_malformed_file_before_rewriting_it`.
+/// # Errors
+///
+/// The record's read or write error ([`PrepError`]); a broken record is never
+/// overwritten.
+///
+/// Test: `the_plan_reads_the_launch_record_not_the_project_file_12077`,
+/// `session_scope_repair_applies_the_default_deny_map`.
 pub(crate) fn write_enabled_plugins_with_trust(
     project_dir: &Path,
     config_dir: Option<&Path>,
@@ -357,39 +333,17 @@ pub(crate) fn write_enabled_plugins_with_trust(
         )
         .filter(|plan| !plan.drift.is_empty())
     };
-    if plan_now().is_none() {
+    // #12077: the map rides on the launch-settings record, the `--settings`
+    // tier every launch carries; the project's `settings.json` is never written.
+    let Some(plan) = plan_now() else {
         return Ok(());
-    }
-
-    let claude_dir = project_dir.join(".claude");
-    std::fs::create_dir_all(&claude_dir).map_err(|source| PrepError::Io {
-        path: claude_dir.clone(),
-        source,
-    })?;
-    let settings_path = claude_dir.join("settings.json");
-
-    crate::core::settings_lock::with_settings_lock(&settings_path, || {
-        let Some(plan) = plan_now() else {
-            return Ok(());
-        };
-
-        // #7780: `plan_enabled_plugins_with_trust` read the file with this
-        // writer's own tolerance, so `plan.merged` already discards a non-object
-        // file. This call is what turns that discard into a preserved copy — and
-        // refuses the rewrite when the copy cannot be made.
-        super::malformed_backup::preserve_if_malformed(&plan.settings_path)?;
-
-        crate::core::settings_lock::publish(&plan.settings_path, &plan.merged).map_err(|source| {
-            PrepError::Io {
-                path: plan.settings_path.clone(),
-                source,
-            }
-        })
-    })
-    .map_err(|source| PrepError::SettingsLock {
-        path: settings_path.clone(),
-        source,
-    })?
+    };
+    super::launch_keys::set_launch_key(
+        project_dir,
+        crate::core::session_plugin_scope::ENABLED_PLUGINS_KEY,
+        plan.merged,
+    )?;
+    Ok(())
 }
 
 /// Write the project-tier trusty-mpm-owned hooks into the project's
@@ -941,63 +895,10 @@ pub(super) fn preseed_workspace_trust_home(
 pub(super) use super::legacy_memory_hooks::clean_global_trusty_memory_hooks;
 pub(super) use super::legacy_memory_hooks::remove_global_trusty_memory_hooks;
 
-/// Inject `"statusLine": {"type":"command","command":"<abs-path> statusline","padding":0}`
-/// into `<project>/.claude/settings.json` when the key is absent, or upgrade a
-/// stale bare `tm`/`trusty-mpm statusline` default already on disk to the
-/// resolved absolute path.
-///
-/// Why (#1914, same risk class as #1298's `claude_code.rs::resolve_claude`): a
-/// bare `tm statusline` command relies on the spawning shell's `PATH`
-/// containing wherever `tm` is installed (e.g. `~/.cargo/bin`); under launchd
-/// or Claude Code's minimal environment that PATH omission silently drops the
-/// statusline segment with no error surfaced anywhere. Resolving an absolute
-/// path via [`resolve_statusline_command`] closes that gap the same way
-/// `crate::runtime::claude_code::ClaudeCodeAdapter::resolve_claude` already
-/// does for the `claude` runtime binary. Because every prior version
-/// of this function wrote the exact literal bare string, [`ensure_status_line`]'s
-/// resume self-heal (#1913) can recognise that EXACT fingerprint via
-/// [`is_stale_bare_statusline_command`] and safely upgrade it in place —
-/// without ever touching a genuinely user-customized `statusLine.command`.
-/// What: reads the existing `.claude/settings.json` (or `{}` when absent/invalid).
-/// When `statusLine` is absent, inserts it with the resolved absolute command.
-/// When present and it matches [`is_stale_statusline_command`] (a bare default,
-/// OR a `"<binary> statusline"` command whose absolute binary is ephemeral or
-/// no longer on disk — #2229), rewrites ONLY its `command` field in place. Any
-/// other existing `statusLine` value — a genuine user customization pointing at
-/// an existing binary — is left completely untouched. The file is written back
-/// pretty-printed only when a change was actually made.
-/// Test: `write_status_line_injects_when_absent`,
-/// `write_status_line_skips_when_already_set`,
-/// `write_status_line_preserves_user_config`,
-/// `write_status_line_heals_stale_tm_default`,
-/// `write_status_line_heals_stale_trusty_mpm_default`.
-pub(super) fn write_status_line(project_dir: &Path) -> Result<(), PrepError> {
-    let claude_dir = project_dir.join(".claude");
-    std::fs::create_dir_all(&claude_dir).map_err(|source| PrepError::Io {
-        path: claude_dir.clone(),
-        source,
-    })?;
-    let settings_path = claude_dir.join("settings.json");
-    // #7617: the seed-or-heal rule is now `core::statusline_settings`', shared
-    // with the tm-owned config dir, the user tier and `tm doctor --fix`. Two
-    // behaviours changed with it, both strictly safer: an unreadable or
-    // unparseable settings file is REFUSED rather than replaced with a fresh
-    // `{}` (the old path silently deleted every other key in it), and a repair
-    // replaces the whole entry rather than only its `command` field, which is
-    // what the tm-owned writer already did.
-    if let crate::core::statusline_settings::StatuslineWrite::Refused(reason) =
-        crate::core::statusline_settings::ensure_statusline_entry_in(&settings_path)
-    {
-        // Never fatal: this call is also the resume self-heal, and a corrupt
-        // project settings file must not cost the operator their session.
-        tracing::warn!(
-            path = %settings_path.display(),
-            %reason,
-            "could not seed or repair the statusLine entry; leaving the file untouched"
-        );
-    }
-    Ok(())
-}
+// #12077: `write_status_line`, the project-tier `statusLine` writer, is
+// retired; every launch carries tm's `statusLine` on its `--settings` body.
+// The predicates and the resolver below serve the tm-owned config dir
+// (`standalone::settings_defaults`) and `tm doctor --fix`.
 
 /// The literal `statusLine.command` strings this module has ever auto-injected.
 ///
@@ -1010,9 +911,9 @@ pub(super) const KNOWN_BARE_STATUSLINE_COMMANDS: &[&str] =
     &["tm statusline", "trusty-mpm statusline"];
 
 /// Whether an existing `statusLine` entry is our own previously-injected bare
-/// default, safe for [`write_status_line`] to upgrade in place.
+/// default, safe for the tm-owned writers to upgrade in place.
 ///
-/// Why (#1914): [`write_status_line`] must never clobber a genuinely
+/// Why (#1914): a statusLine writer must never clobber a genuinely
 /// user-customized `statusLine.command`, but a bare `tm statusline` /
 /// `trusty-mpm statusline` written by a pre-#1914 build of this module is not
 /// a user customization — it is stale output of this exact function that
@@ -1035,7 +936,7 @@ pub(super) fn is_stale_bare_statusline_command(entry: &serde_json::Value) -> boo
 }
 
 /// Whether an existing `statusLine` entry is a broken/stale trusty-mpm default
-/// that [`write_status_line`] / `ensure_settings_defaults` may safely re-resolve
+/// that `ensure_settings_defaults` and `tm doctor --fix` may safely re-resolve
 /// — a strict superset of [`is_stale_bare_statusline_command`].
 ///
 /// Why (#2229): the original heal recognised ONLY the exact pre-#1914 bare
@@ -1081,15 +982,15 @@ pub(crate) fn is_stale_statusline_command(entry: &serde_json::Value) -> bool {
 /// Resolve the absolute `<binary> statusline` command to write into
 /// `statusLine.command`.
 ///
-/// Why (#1914): see [`write_status_line`]'s doc comment for the full
-/// PATH-resolution motivation. `pub(crate)` (rather than private) so
+/// Why (#1914): a bare `tm statusline` relies on the spawning shell's `PATH`, which
+/// launchd and Claude Code's minimal environment omit. `pub(crate)` (rather than private) so
 /// `core::standalone::settings_defaults::ensure_settings_defaults` can reuse the
 /// SAME absolute-path resolution when seeding `statusLine` into the tm-owned
 /// `CLAUDE_CONFIG_DIR` settings.json (issue #2214), re-exported via
 /// `session_launch::resolve_statusline_command`.
 /// What: appends the `statusline` subcommand to [`resolve_statusline_binary`].
-/// Test: exercised indirectly by `write_status_line_injects_when_absent`
-/// (asserts the written command is an absolute path ending in ` statusline`).
+/// Test: exercised indirectly by `a_fresh_file_is_seeded`
+/// (`statusline_settings`, which seeds through this resolver).
 pub(crate) fn resolve_statusline_command() -> String {
     format!("{} statusline", resolve_statusline_binary())
 }
@@ -1115,9 +1016,9 @@ const STATUSLINE_BIN_NAMES: &[&str] = crate::core::own_binary_names::OWN_BINARY_
 
 /// Resolve the absolute path to the running `tm`/`trusty-mpm` binary.
 ///
-/// Why (#1914): [`write_status_line`] always runs INSIDE the `tm`/`trusty-mpm`
-/// process itself — the CLI launch path (`tm session start`) and the daemon
-/// resume path (`ensure_status_line`) are both compiled into that same binary
+/// Why (#1914): every statusLine writer runs INSIDE the `tm`/`trusty-mpm`
+/// process itself — the doctor repair and the tm-owned config seed are
+/// both compiled into that same binary
 /// — so `std::env::current_exe()` is the single most reliable source of truth:
 /// no PATH search needed, the running binary IS the answer. `current_exe()`
 /// does not guarantee a canonical (symlink-free) path, so the result is
@@ -1129,7 +1030,7 @@ const STATUSLINE_BIN_NAMES: &[&str] = crate::core::own_binary_names::OWN_BINARY_
 /// What: thin wrapper over [`resolve_statusline_binary_with`] using the real
 /// `std::env::current_exe` (canonicalized best-effort) and
 /// [`trusty_common::bin_resolve::resolve_binary`].
-/// Test: exercised indirectly by `write_status_line_injects_when_absent`; the
+/// Test: exercised indirectly by `a_fresh_file_is_seeded`; the
 /// resolution priority itself is covered by the `resolve_statusline_binary_with_*`
 /// unit tests, which inject fake sources.
 pub(super) fn resolve_statusline_binary() -> String {

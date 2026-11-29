@@ -134,6 +134,15 @@ pub fn check(dest: &Path) {
     check_against(dest, armed_roots());
 }
 
+/// Whether the armed fence covers `dest`; always `false` in production.
+///
+/// Why (#12077): a one-time cleanup that runs on every launch path is also
+/// reached by tests that never pinned their home; it skips the operator's
+/// real file there instead of failing an unrelated test.
+pub fn is_fenced(dest: &Path) -> bool {
+    fenced_root(dest, armed_roots()).is_some()
+}
+
 /// [`check`] against explicit roots, so the panic is testable without arming.
 fn check_against(dest: &Path, roots: &[PathBuf]) {
     if let Some(root) = fenced_root(dest, roots) {
