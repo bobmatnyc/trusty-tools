@@ -899,7 +899,7 @@ pub fn signing_persistence_tip() -> &'static str {
 
 /// The no-certificate TCC guidance for a named set, after an install.
 ///
-/// Why: Shared by [`post_install_search`] and [`post_install_mpm`] so the
+/// Why: Shared by [`post_install_guidance`] for every member so the
 /// probe/guidance sequence is written once. #11587: signing moved to the
 /// shared install step (`install_step`), which signs, attests and reports each
 /// binary; this hook no longer signs.
