@@ -657,8 +657,8 @@ async fn a_worktree_of_repo_a_never_resolves_to_repo_b_11217() {
 async fn session_start_registration_records_auto_origin_12216() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let registry = tmp.path().join("registry");
-    let client = checkout(&tmp.path().join("client"), "git@github.com:acme/client.git");
-    let daemon = checkout(&tmp.path().join("daemon"), "git@github.com:acme/daemon.git");
+    let client = checkout(&tmp.path().join("client"), "github.com:acme/client.git");
+    let daemon = checkout(&tmp.path().join("daemon"), "github.com:acme/daemon.git");
 
     register_session_checkout(&registry, &client, None)
         .await
