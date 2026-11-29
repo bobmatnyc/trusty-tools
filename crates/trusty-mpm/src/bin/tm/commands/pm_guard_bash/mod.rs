@@ -1106,6 +1106,10 @@ fn resolves_under_denylisted_tmp(path: &Path) -> bool {
 #[cfg(test)]
 mod tests;
 
+// #12224: a live session's root or a live pane's cwd is never removed.
+#[cfg(test)]
+mod live_root_removal_tests;
+
 // #7498, #7479, #7499: reported false positives get their own test file, so
 // the allow case and the deny case bounding it sit side by side per issue.
 #[cfg(test)]

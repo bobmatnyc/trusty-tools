@@ -411,3 +411,6 @@ pub use real_tmux::RealTmuxDriver;
 // `DaemonState::with_root_isolated_managed`. It is never called in production.
 #[cfg(feature = "daemon")]
 pub use real_tmux::FakeNoopTmuxDriver;
+// #12224: the live-root census that keeps a live session's root on disk.
+#[cfg(test)]
+mod live_roots_tests;
