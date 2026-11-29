@@ -11,7 +11,7 @@
 //! Test: covered by `reindex_walks_directory_and_emits_events` and the
 //! integration tests in `tests.rs`.
 
-use crate::core::memguard::{current_rss_mb, current_rss_mb_for_pid, index_memory_limit_mb};
+use crate::core::memguard::{current_rss_mb, index_memory_limit_mb};
 use crate::core::registry::{IndexHandle, IndexId};
 use dashmap::DashMap;
 use std::path::PathBuf;
@@ -487,6 +487,16 @@ pub(super) async fn run_reindex(
             None
         };
     stage_timings.carryover_ms = carryover_started.elapsed().as_millis() as u64;
+    // #10664: a full rebuild clears the stamp it carried and pins the identity it may stamp.
+    let stamp_identity = handle
+        .indexer
+        .read()
+        .await
+        .begin_embedder_stamp(
+            crate::core::embedder_identity::should_stamp(force, hashes_loaded),
+            corpus_swap_tmp.is_some(),
+        )
+        .await;
 
     // Issue #3970: stage the periodic HNSW snapshot too, mirroring the redb
     // corpus staging above. Unlike the corpus (staged only when a durable
@@ -527,21 +537,8 @@ pub(super) async fn run_reindex(
     );
 
     // Issue #282: spawn the embedderd RSS poller if available.
-    let peak_embedderd_rss_atomic = Arc::new(AtomicU64::new(0));
-    let (embedderd_poller_handle, embedderd_poller_stop) =
-        if let Some(pid_slot) = embedderd_pid_slot.as_ref() {
-            let initial_pid = pid_slot.load(AtomicOrdering::Acquire);
-            if let Some(rss) = current_rss_mb_for_pid(initial_pid) {
-                peak_embedderd_rss_atomic.store(rss, AtomicOrdering::Release);
-            }
-            let (h, s) = super::pollers::spawn_embedderd_rss_poller(
-                Arc::clone(pid_slot),
-                Arc::clone(&peak_embedderd_rss_atomic),
-            );
-            (Some(h), Some(s))
-        } else {
-            (None, None)
-        };
+    let (peak_embedderd_rss_atomic, embedderd_poller_handle, embedderd_poller_stop) =
+        super::pollers::start_embedderd_poller(embedderd_pid_slot.as_ref());
 
     // Phase 2: pipelined parse/embed/commit (issue #20).
     let ctx = BatchCtx {
@@ -745,6 +742,8 @@ pub(super) async fn run_reindex(
         quarantine,
         mem_limit,
         force,
+        // #10664: only a run that re-embedded every file may stamp, with its start identity.
+        stamp_identity,
         // #3979: a resumed run inherits chunks whose vectors only ever reached
         // the staged HNSW snapshot, so `finish` must run a vector catch-up.
         resumed,

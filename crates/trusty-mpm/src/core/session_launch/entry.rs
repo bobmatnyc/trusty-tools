@@ -75,7 +75,8 @@ use crate::core::paths::FrameworkPaths;
 /// `prepare_session_stash_reflects_override`,
 /// `prepare_session_writes_the_compiled_prompt_before_returning`,
 /// `prepare_session_fails_when_the_compiled_prompt_cannot_be_written`,
-/// `prepare_session_refuses_when_the_instructions_cannot_be_built`.
+/// `prepare_session_refuses_when_the_instructions_cannot_be_built`,
+/// `prepare_session_writes_the_user_tier_under_claude_config_dir_12166`.
 pub fn prepare_session(fw: &FrameworkPaths, project_dir: &Path) -> Result<PrepReport, PrepError> {
     prepare_session_with_style(fw, project_dir, None)
 }
@@ -408,19 +409,27 @@ pub fn prepare_session_with_style(
 /// [`build_system_prompt_for_with_style_and_native`](crate::core::session_launch::build_system_prompt_for_with_style_and_native)
 /// using the supplied flag,
 /// so the stash always reflects the exact injected (or non-injected) launch prompt.
-/// Test: `prepare_session_stash_reflects_override`.
+/// The user tier follows `CLAUDE_CONFIG_DIR` when set, else `~/.claude` (#12166).
+/// Test: `prepare_session_stash_reflects_override`,
+/// `prepare_session_with_style_and_native_writes_the_user_tier_under_claude_config_dir_12166`,
+/// `prepare_session_keeps_the_home_user_tier_when_claude_config_dir_is_unset_12166`.
 pub fn prepare_session_with_style_and_native(
     fw: &FrameworkPaths,
     project_dir: &Path,
     explicit_style: Option<&str>,
     native_supported: bool,
 ) -> Result<PrepReport, PrepError> {
-    prepare_session_with_home(
+    let home = dirs::home_dir();
+    // #12166: `prepare_session` reaches here too; resolve the user tier from
+    // `CLAUDE_CONFIG_DIR` (process home only), as the isolated launch does.
+    let config_dir = super::user_tier::config_dir_for_home(home.as_deref());
+    prepare_session_with_home_in(
         fw,
         project_dir,
         explicit_style,
         native_supported,
-        dirs::home_dir().as_deref(),
+        home.as_deref(),
+        config_dir.as_deref(),
     )
 }
 

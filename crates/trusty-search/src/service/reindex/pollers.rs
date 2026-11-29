@@ -186,3 +186,28 @@ pub(super) fn spawn_embedderd_rss_poller(
     });
     (handle, stop)
 }
+
+/// The embedderd poller a reindex runs when a sidecar PID slot is wired.
+///
+/// Why: moved out of `runner.rs` (#10664) so that file stays under the SLOC cap.
+/// What: seeds the peak from the sidecar's current RSS and starts
+/// [`spawn_embedderd_rss_poller`]; `(peak, None, None)` without a slot.
+/// Test: `embedderd_peak_rss_captured_on_complete` (marked `#[ignore]`).
+#[allow(clippy::type_complexity)]
+pub(super) fn start_embedderd_poller(
+    embedderd_pid_slot: Option<&Arc<AtomicU32>>,
+) -> (
+    Arc<AtomicU64>,
+    Option<tokio::task::JoinHandle<()>>,
+    Option<Arc<PollerStop>>,
+) {
+    let peak = Arc::new(AtomicU64::new(0));
+    let Some(pid_slot) = embedderd_pid_slot else {
+        return (peak, None, None);
+    };
+    if let Some(rss) = current_rss_mb_for_pid(pid_slot.load(AtomicOrdering::Acquire)) {
+        peak.store(rss, AtomicOrdering::Release);
+    }
+    let (h, s) = spawn_embedderd_rss_poller(Arc::clone(pid_slot), Arc::clone(&peak));
+    (peak, Some(h), Some(s))
+}
