@@ -144,13 +144,17 @@ fn a_spool_file_older_than_14_days_is_pruned_not_replayed_10517() {
             .expect("a file");
         let path = spool_dir.join(name_at(now, ago, seq));
         std::fs::rename(&written, &path).expect("rename");
-        backdate(&path, now, ago);
         path
     };
     let old_file = place(old, DAY * 15, 0);
     let recent_file = place(recent, HOUR, 1);
+    // #10748: a sibling's forked child may still hold persist's lock.
+    crate::test_support::relink_spool_files(&spool_dir);
+    backdate(&old_file, now, DAY * 15);
+    backdate(&recent_file, now, HOUR);
 
     let replay = spool::take_all_at(&spool_dir, now).expect("take");
+    assert_eq!(replay.held, 0, "{replay:?}");
 
     let ids: Vec<EventId> = replay.events.iter().map(|e| e.id).collect();
     let want: Vec<EventId> = recent.iter().map(|e| e.id).collect();
