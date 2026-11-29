@@ -446,7 +446,8 @@ pub(crate) fn shim_dir(state_root: &Path, verified: &VerifiedLogin) -> PathBuf {
 /// never runs a half-written or non-executable shim. An unchanged script is not
 /// rewritten.
 /// Test: `the_shim_is_0755_inside_a_0700_dir`,
-/// `a_written_shim_runs_gh_with_the_pinned_token_only`.
+/// `a_written_shim_runs_gh_with_the_pinned_token_only`,
+/// `a_failed_install_after_a_written_temp_leaves_no_temp_file`.
 pub(crate) fn write_gh_shim(
     state_root: &Path,
     verified: &VerifiedLogin,
