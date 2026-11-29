@@ -265,10 +265,10 @@ fn load_bundled_house_voice() {
     );
 }
 
-/// #11513: a config still naming the retired shipped `duetto` voice loads the
+/// #11513: a config still naming the retired shipped voice name loads the
 /// shipped `house` voice instead of failing or dropping the voice.
 #[test]
-fn legacy_duetto_voice_resolves_to_house() {
+fn legacy_voice_alias_resolves_to_house() {
     let loader = VoiceLoader::bundled_only();
     let pkg = loader
         .load("duetto")
