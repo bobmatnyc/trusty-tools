@@ -242,9 +242,9 @@ RECORD = [
 # #12030 P3c1: format_plan and format_summary run over every ALERTS case and these.
 FORMAT = [
     # test_summary_says_reset_passed_for_a_past_reset's rows.
-    {"name": "summary_reset_passed", "now": "2026-11-21T15:30:00Z", "current": "cur@x.com", "rows": [
-        row("2026-11-15T10:58:00Z", "old@x.com", 0, None, 50, "2026-11-20T10:00:00Z"),
-        row("2026-11-21T15:00:00Z", "cur@x.com", 0, None, 40, "2026-11-23T15:00:00Z")]},
+    {"name": "summary_reset_passed", "now": "2026-11-21T15:30:00Z", "current": "cur@example.com", "rows": [
+        row("2026-11-15T10:58:00Z", "old@example.com", 0, None, 50, "2026-11-20T10:00:00Z"),
+        row("2026-11-21T15:00:00Z", "cur@example.com", 0, None, 40, "2026-11-23T15:00:00Z")]},
     {"name": "summary_models_sources_and_widths", "now": "2026-10-07T16:20:00Z", "current": "m@x", "rows": [
         row("2026-10-07T15:00:00Z", "m@x", 0, None, 12.5, "2026-10-12T00:00:00Z", models={"fable": 12}),
         row("2026-10-07T16:10:00Z", "m@x", 0, None, 20.25, "2026-10-12T00:00:00Z", models={"fable": 30.5}),

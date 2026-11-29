@@ -2161,11 +2161,11 @@
   {
    "name": "summary_reset_passed",
    "now": "2026-11-21T15:30:00Z",
-   "current": "cur@x.com",
+   "current": "cur@example.com",
    "rows": [
     {
      "ts": "2026-11-15T10:58:00Z",
-     "account": "old@x.com",
+     "account": "old@example.com",
      "pct5h": 0,
      "reset5h": null,
      "pctwk": 50,
@@ -2175,7 +2175,7 @@
     },
     {
      "ts": "2026-11-21T15:00:00Z",
-     "account": "cur@x.com",
+     "account": "cur@example.com",
      "pct5h": 0,
      "reset5h": null,
      "pctwk": 40,

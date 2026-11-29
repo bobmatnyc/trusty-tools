@@ -619,7 +619,7 @@ fn test_summary_says_reset_passed_for_a_past_reset() -> TestResult {
     let rows = rows(vec![
         row(
             "2026-11-15T10:58:00Z",
-            "old@x.com",
+            "old@example.com",
             json!(0),
             Value::Null,
             json!(50),
@@ -627,14 +627,14 @@ fn test_summary_says_reset_passed_for_a_past_reset() -> TestResult {
         ),
         row(
             "2026-11-21T15:00:00Z",
-            "cur@x.com",
+            "cur@example.com",
             json!(0),
             Value::Null,
             json!(40),
             json!("2026-11-23T15:00:00Z"),
         ),
     ])?;
-    let out = format_summary(&rows, t("2026-11-21T15:30:00Z")?, Some("cur@x.com"))?;
+    let out = format_summary(&rows, t("2026-11-21T15:30:00Z")?, Some("cur@example.com"))?;
     assert!(out.contains("reset passed") && !out.contains("resets now"));
     assert!(out.contains("resets in 48 h"));
     Ok(())
