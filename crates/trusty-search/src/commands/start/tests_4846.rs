@@ -199,7 +199,7 @@ async fn dead_entries_do_not_consume_the_live_index_budget() {
         6,
     );
 
-    // #12170: a loaded EVO run failed this assert once and nothing said which
+    // #12170: a loaded run on the build host failed this assert once and nothing said which
     // boot path dropped the index. Name it: cold-parked (timed out or deferred),
     // permanently failed, or skipped (summary counters).
     let live_id = IndexId::new("live-index");
