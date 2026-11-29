@@ -655,9 +655,11 @@ fn a_scan_told_to_stop_returns_no_report_and_classifies_nothing_more() {
             asked.set(asked.get() + 1);
             asked.get() >= fire_on
         };
-        let report =
-            reconcile_worktrees_until(&fx.repos_root, &[], &[], Utc::now(), &[], &stop);
-        assert!(report.is_none(), "stop on question {fire_on} must answer None");
+        let report = reconcile_worktrees_until(&fx.repos_root, &[], &[], Utc::now(), &[], &stop);
+        assert!(
+            report.is_none(),
+            "stop on question {fire_on} must answer None"
+        );
         assert_eq!(asked.get(), fire_on, "the scan kept asking after the stop");
     }
     let full = reconcile_worktrees_until(&fx.repos_root, &[], &[], Utc::now(), &[], &|| false)
