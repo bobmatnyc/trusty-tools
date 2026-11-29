@@ -239,6 +239,27 @@ mod tests {
         Arc::new(DaemonState::with_root_isolated_managed(root).await)
     }
 
+    /// AC 1 (#12216): the `project_register` MCP tool is an explicit writer.
+    /// Test: itself.
+    #[tokio::test]
+    async fn project_register_records_explicit_origin_12216() {
+        let state = isolated_state().await;
+        let result = project_register(
+            &state,
+            "widget",
+            "https://github.com/acme/widget",
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .expect("register");
+        assert_eq!(result["registered_via"], "explicit", "{result}");
+    }
+
     /// Why (#3025 review follow-up item 4): a `project_register` call that
     /// omits `stack_hint`/`tags`/`description`/`gh_user` must PRESERVE the
     /// currently-persisted values, not wipe them — the MCP-tool counterpart
