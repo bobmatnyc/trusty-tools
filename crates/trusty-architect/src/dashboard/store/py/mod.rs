@@ -285,6 +285,24 @@ pub(crate) struct PyStore {
     diag: std::sync::Mutex<String>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// #12183: this thread's lock wait for stores built by [`PyStore::new`],
+    /// so a test sees a held lock refuse a nested writer without a 10 s wait.
+    pub(crate) static TEST_LOCK_WAIT: std::cell::Cell<Option<Duration>> =
+        const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+fn test_lock_wait() -> Option<Duration> {
+    TEST_LOCK_WAIT.with(std::cell::Cell::get)
+}
+
+#[cfg(not(test))]
+fn test_lock_wait() -> Option<Duration> {
+    None
+}
+
 impl PyStore {
     /// Appends a line the prototype writes to `sys.stderr`.
     fn warn(&self, line: &str) {
@@ -356,7 +374,7 @@ impl PyStore {
             prune_log: opts.prune_log,
             schema_dir,
             clock,
-            lock_wait: super::LOCK_WAIT,
+            lock_wait: test_lock_wait().unwrap_or(super::LOCK_WAIT),
             diag: std::sync::Mutex::default(),
         })
     }

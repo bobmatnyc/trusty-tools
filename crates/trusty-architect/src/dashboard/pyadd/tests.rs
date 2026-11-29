@@ -14,7 +14,7 @@ use super::item::new_item;
 use super::ledger::{DashDb, InProcessDb, Ledger, PathDatg, Ran};
 use super::{Add, Reply, int_field, post, text_field};
 use crate::clock::FakeClock;
-use crate::dashboard::store::py::PyStore;
+use crate::dashboard::store::py::{PyStore, TEST_LOCK_WAIT};
 use crate::dashboard::store::writer::{WriterClass, claims};
 use crate::pyjson_load::{PyValue, loads};
 use crate::pyval::get;
@@ -275,6 +275,20 @@ fn goal_rank_defaults_to_the_dashboard_max_plus_one() -> R {
     Ok(())
 }
 
+/// A test-held `flock` (`mode`) on `<store>/.lock`, kept until the file drops.
+fn held_lock(store: &Path, mode: libc::c_int) -> std::io::Result<std::fs::File> {
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(store.join(".lock"))?;
+    // SAFETY: the fd stays open for `file`'s life; flock touches nothing else.
+    if unsafe { libc::flock(file.as_raw_fd(), mode | libc::LOCK_NB) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(file)
+}
+
 /// AC2: the item, goal and notice writes wait on the store's shared `flock`
 /// and claim their collections for the Python writer class.
 #[test]
@@ -282,29 +296,30 @@ fn add_writes_take_the_shared_store_lock() -> R {
     let tmp = tempfile::tempdir()?;
     drop(store(tmp.path()));
     let q = tmp.path().join("q");
-    let held = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(q.join(".lock"))?;
-    // SAFETY: the fd stays open for `held`'s life; flock touches nothing else.
-    assert_eq!(
-        unsafe { libc::flock(held.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
-        0,
-        "{}",
-        // #12183: name the errno if the setup write's lock is still held.
-        std::io::Error::last_os_error()
+    // #12183: no fixed sleep. A shared hold lets the add read and blocks only
+    // its writes; a short wait makes the refusal the observable end.
+    let shared = held_lock(&q, libc::LOCK_SH)?;
+    let short = Duration::from_millis(50);
+    let st = PyStore::for_test(&q, "dir").with_lock_wait(short);
+    TEST_LOCK_WAIT.with(|w| w.set(Some(short)));
+    let refused = run(tmp.path(), &st, &ledger(&[&show()]), None, &task_body());
+    TEST_LOCK_WAIT.with(|w| w.set(None));
+    assert!(
+        matches!(&refused, Reply::Err(_, _, m) if m.contains("held")),
+        "{refused:?}"
     );
+    assert!(
+        !q.join("items/T01.json").exists(),
+        "written while the lock was held"
+    );
+    drop(shared);
+    // An exclusive hold: the add completes once the lock is released.
+    let held = held_lock(&q, libc::LOCK_EX)?;
     let root = tmp.path().to_path_buf();
     let worker = std::thread::spawn(move || {
         let st = PyStore::for_test(&root.join("q"), "dir");
         run(&root, &st, &ledger(&[&show()]), None, &task_body())
     });
-    std::thread::sleep(Duration::from_millis(400));
-    assert!(
-        !q.join("items/T01.json").exists(),
-        "written while the lock was held"
-    );
     drop(held);
     let got = worker.join().map_err(|_| "the add panicked")?;
     assert!(matches!(&got, Reply::Sent(201, _)), "{got:?}");

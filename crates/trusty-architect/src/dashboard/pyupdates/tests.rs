@@ -367,6 +367,32 @@ fn note_bad_usage_exits_2_and_writes_nothing() -> R {
     Ok(())
 }
 
+/// A test-held `flock` (`mode`) on `<store>/.lock`, kept until the file drops.
+fn held_lock(store: &Path, mode: libc::c_int) -> std::io::Result<std::fs::File> {
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(store.join(".lock"))?;
+    // SAFETY: the fd stays open for `file`'s life; flock touches nothing else.
+    if unsafe { libc::flock(file.as_raw_fd(), mode | libc::LOCK_NB) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(file)
+}
+
+/// Polls `cond` every 5 ms until it holds; an error after 10 s.
+fn wait_until(mut cond: impl FnMut() -> bool) -> Result<(), &'static str> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !cond() {
+        if std::time::Instant::now() >= deadline {
+            return Err("the condition did not hold within 10 s");
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    Ok(())
+}
+
 /// #12029 AC2: an ingest write waits for the shared `flock`, and a store
 /// claimed by the other writer class refuses it with nothing written.
 #[test]
@@ -380,33 +406,51 @@ fn dashboard_updates_writes_take_the_shared_store_lock() -> R {
         "B01",
         r#"{"kind": "task", "task": "Tqa", "status": "open"}"#,
     )?;
-    let held = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(store.join(".lock"))?;
-    // SAFETY: the fd stays open for `held`'s life; flock touches nothing else.
-    assert_eq!(
-        unsafe { libc::flock(held.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
-        0,
-        "{}",
-        // #12183: name the errno if the setup write's lock is still held.
-        std::io::Error::last_os_error()
+    let b01 = store.join("items/B01.json");
+    let before = std::fs::read_to_string(&b01)?;
+    // #12183: no fixed sleep. A shared hold lets the ingest read and blocks
+    // only its write; a short wait makes the refusal the observable end.
+    let inbox = root.join("inbox");
+    super::add_note("Tqa", "while locked", "architect", &inbox, NOW)?;
+    let shared = held_lock(&store, libc::LOCK_SH)?;
+    let short = PyStore::for_test(&store, "dir").with_lock_wait(Duration::from_millis(50));
+    let refused = ingest(&short, &inbox, NOW, super::SINCE_HOURS);
+    assert!(
+        matches!(&refused, Err(f) if f.to_string().contains("Unavailable")),
+        "{refused:?}"
     );
+    assert_eq!(
+        std::fs::read_to_string(&b01)?,
+        before,
+        "written while the lock was held"
+    );
+    drop(shared);
+    // An exclusive hold: the CLI waits until the note line is in the inbox
+    // and the lock is released, then writes.
+    let held = held_lock(&store, libc::LOCK_EX)?;
     let worker = {
         let root = root.clone();
-        std::thread::spawn(move || cli(&root, &["note", "Tqa", "while locked"]))
+        std::thread::spawn(move || cli(&root, &["note", "Tqa", "after release"]))
     };
-    std::thread::sleep(Duration::from_millis(400));
-    let b01 = store.join("items/B01.json");
+    let notes = inbox.join("task-notes.jsonl");
+    wait_until(|| std::fs::read_to_string(&notes).is_ok_and(|t| t.contains("after release")))?;
     assert!(
-        !std::fs::read_to_string(&b01)?.contains("while locked"),
+        !worker.is_finished(),
+        "the ingest finished while the lock was held"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&b01)?,
+        before,
         "written while the lock was held"
     );
     drop(held);
     let out = worker.join().map_err(|_| "the ingest panicked")?;
     assert_eq!(out.code, 0, "{}", out.stderr);
-    assert!(std::fs::read_to_string(&b01)?.contains("while locked"));
+    let after = std::fs::read_to_string(&b01)?;
+    assert!(
+        after.contains("while locked") && after.contains("after release"),
+        "{after}"
+    );
     // The other writer class owns `items` in a second store: the ingest is refused.
     let other = root.join("other");
     let rust = crate::dashboard::store::Store::new(
