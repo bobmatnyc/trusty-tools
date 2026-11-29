@@ -312,8 +312,8 @@ mod tests {
         );
         assert!(fp.exists(), "a refused lease clears nothing");
         drop(first);
-        let (_second, got) = lock_for_checkout(&dir, a, ACQUIRE_WAIT, pkgs)
-            .expect("free once the first lease ends");
+        let (_second, got) =
+            lock_for_checkout(&dir, a, ACQUIRE_WAIT, pkgs).expect("free once the first lease ends");
         assert!(
             fp.exists(),
             "the same checkout keeps its fingerprints: {got:?}"
