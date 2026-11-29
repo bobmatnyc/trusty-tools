@@ -37,6 +37,14 @@ use super::managed_launch::{self, ManagedLaunch};
 #[path = "claude_code_agents.rs"]
 mod claude_code_agents;
 
+/// The managed sandbox step and the in-place `--settings` tail (#10102,
+/// #12077) — a sibling submodule because this file sits at the SLOC cap.
+#[path = "claude_code_sandbox.rs"]
+mod claude_code_sandbox;
+#[cfg(test)]
+use claude_code_sandbox::managed_sandbox_at;
+use claude_code_sandbox::{inplace_tail_args, managed_sandbox};
+
 /// Claude Code's live-session registry, for the remote-name check (#9025).
 ///
 /// What: `claude agents --json` through the resolved binary under the
@@ -322,7 +330,8 @@ fn prepare_managed_config(
 /// #8988: the owner `--settings` file for a managed launch under `fw`, whose
 /// `claude` reads `config_dir/.claude.json`. #8992: `profile` decides whether
 /// the skill and tool parts apply. #11821: a broken `install.toml` is a
-/// spawn error (df-D1w).
+/// spawn error (df-D1w). #12077 part 4c: the body also carries tm's hooks, so
+/// spawn, resume and in-place relaunch all get them here.
 /// Test: `a_managed_spawn_under_an_owner_file_denies_the_unallowed_user_scope_servers`,
 /// `an_inplace_relaunch_under_an_owner_file_carries_the_settings`,
 /// `an_architect_spawn_gets_the_mcp_part_but_no_tools_or_skills`.
@@ -335,31 +344,6 @@ fn owner_settings(
     let root = fw.crate_config_root();
     // #11821: df-D1w — refuse the spawn rather than launch without the policy.
     crate::core::launch_policy::provision_settings(&root, cwd, Some(config_dir), profile)
-        .map_err(|err| RuntimeError::Spawn(err.to_string()))
-}
-
-/// Write and verify the sandbox for a managed launch in `cwd` (#10102).
-///
-/// Why: #8928 step 6 — a managed spawn, resume or in-place relaunch starts
-/// only inside the sandbox its profile's role asked for.
-/// What: [`crate::core::session_launch::apply_launch_sandbox`] for
-/// `profile`'s role, with `config_dir` as the user tier and the home from
-/// [`crate::core::launch_home::sandbox_launch_home`]. FAIL-CLOSED: an
-/// error, or no resolvable home, refuses the launch.
-/// Test: `spawn_writes_and_verifies_the_sandbox_before_the_line`,
-/// `spawn_refuses_when_the_sandbox_does_not_verify`,
-/// `a_split_config_base_sandbox_names_the_real_home`.
-fn managed_sandbox(
-    cwd: &Path,
-    config_dir: &Path,
-    profile: crate::core::session_profile::SessionProfile,
-) -> Result<(), RuntimeError> {
-    use crate::core::session_launch as sl;
-    // #10102: the real (sandbox-aware) home, never `fw.root`'s parent — that is
-    // the config base, which can sit off `$HOME`. No home refuses the launch.
-    let home = crate::core::launch_home::sandbox_launch_home().map_err(RuntimeError::Spawn)?;
-    let inputs = sl::launch_sandbox_inputs(cwd, &home);
-    sl::apply_launch_sandbox(sl::sandbox_role_for(profile), &inputs, Some(config_dir))
         .map_err(|err| RuntimeError::Spawn(err.to_string()))
 }
 
@@ -402,26 +386,8 @@ fn prepare_managed_config_with_exe(
         );
     }
 
-    // #7490: re-merge the project-tier hook groups into the project's OWN
-    // `.claude/settings.json`. Only `prepare_session` wrote them, and no resume
-    // or in-place relaunch reaches it, so a project provisioned before an event
-    // group existed never gained it — the `SessionStart` gap that kept the
-    // savings row and the 💸 statusline segment from ever appearing. Idempotent
-    // (a file that already carries every group is left byte-identical) and
-    // non-fatal, like every other step here.
-    // The message is terse and the "non-fatal" framing lives in the comment
-    // above: this file sits one line under the 500-SLOC cap, and a wrapped
-    // `tracing::warn!` costs four more.
-    // #10612: an Architect's failed merge refuses the spawn; any other is logged.
-    match crate::core::session_launch::ensure_project_hooks(cwd, hook_exe) {
-        Err(e @ crate::core::session_launch::PrepError::ArchitectHooks { .. }) => {
-            return Err(RuntimeError::Spawn(e.to_string()));
-        }
-        Err(e) => {
-            tracing::warn!(session = %tmux_name, cwd = %cwd.display(), "hook merge failed: {e}")
-        }
-        Ok(()) => {}
-    }
+    // #12077 part 4c: no project-file hook merge on spawn, resume or relaunch;
+    // `owner_settings` builds tm's hooks into this launch's `--settings` body.
 
     // Seed workspace trust into <config_dir>/.claude.json (isolation invariant:
     // NEVER ~/.claude.json) so the session starts without the trust dialog.
@@ -647,8 +613,9 @@ fn build_inplace_resume_command_with(
     let (prompt_file, profile) = build_prompt_file_in(&fw.root, prompt_dir, cwd, None);
     // #8286: a relaunched PM pane never runs without its prompt.
     let prompt_file = prompt_file?;
-    // #10102: the relaunched pane starts only inside its verified sandbox.
-    managed_sandbox(cwd, &config_dir, profile)?;
+    // #12077: the pane's switch, which its spawn spec set when it opted in.
+    let opted_in = crate::core::claude_sandbox::sandbox_opted_in();
+    let sandbox = managed_sandbox(cwd, &config_dir, profile, opted_in)?;
     let mut args = compose_inplace_args(
         cwd,
         Some(&config_dir),
@@ -657,7 +624,11 @@ fn build_inplace_resume_command_with(
     );
     // #8988: the owner MCP policy provisioned for this relaunch under `fw`.
     let owner = owner_settings(fw, cwd, &config_dir, profile)?;
-    args.extend(inplace_tail_args(profile, owner.file.as_deref())?);
+    args.extend(inplace_tail_args(
+        profile,
+        owner.file.as_deref(),
+        sandbox.as_ref(),
+    )?);
     let oauth_token = crate::core::oauth_token::resolve_oauth_token();
     // #4181: same per-project MCP pins the tmux-pane paths export.
     let mcp_env = crate::core::mcp_session_env::session_mcp_env(cwd, None);
@@ -669,25 +640,6 @@ fn build_inplace_resume_command_with(
         mcp_env,
         profile,
     })
-}
-
-/// The in-place relaunch argv after [`compose_inplace_args`]: the owner
-/// `--settings` and the #8992 tool trim for `profile`.
-///
-/// What: #10127 — an Architect's deny joins the owner file as ONE
-/// `--settings` ([`crate::core::architect_lockdown::Lockdown::settings_argv`]);
-/// its error refuses the relaunch. The exec seam
-/// (`build_inplace_exec_command`) drops the chat tokens and sets the trim env.
-/// Test: `an_architect_inplace_relaunch_carries_the_lockdown`.
-fn inplace_tail_args(
-    profile: crate::core::session_profile::SessionProfile,
-    carrier: Option<&Path>,
-) -> Result<Vec<String>, RuntimeError> {
-    let mut args = crate::core::architect_lockdown::Lockdown::PRODUCTION
-        .settings_argv(profile, carrier)
-        .map_err(lockdown_refusal)?;
-    args.extend(crate::core::pm_tool_trim::trim_args(profile));
-    Ok(args)
 }
 
 /// A #10127 Architect lockdown error as the launch's refusal.
@@ -713,6 +665,8 @@ pub struct ClaudeCodeAdapter {
     /// #8286: where `spawn`/`spawn_resume` write the PM prompt file — the
     /// process temp dir; tests name an unwritable one to prove the refusal.
     prompt_dir: std::path::PathBuf,
+    /// #12077: the session's sandbox opt-in (its record's `claude_sandbox`).
+    claude_sandbox: bool,
 }
 
 impl ClaudeCodeAdapter {
@@ -736,7 +690,15 @@ impl ClaudeCodeAdapter {
             tmux,
             fw: FrameworkPaths::from_root(framework_root),
             prompt_dir: std::env::temp_dir(),
+            claude_sandbox: false,
         }
+    }
+
+    /// This adapter with the session's sandbox opt-in (#12077); off by default.
+    /// Test: `an_opted_in_spawn_and_resume_carry_the_sandbox_inline_12077`.
+    pub fn with_claude_sandbox(mut self, on: bool) -> Self {
+        self.claude_sandbox = on;
+        self
     }
 
     /// Resolve the `claude` binary to an absolute path, or `None` if missing.
@@ -899,8 +861,8 @@ impl RuntimeAdapter for ClaudeCodeAdapter {
         let (prompt_file, profile) =
             build_prompt_file_in(&self.fw.root, &self.prompt_dir, cwd, Some(session_id));
         let prompt_file = prompt_file?;
-        // #10102: the role's sandbox is written and verified before the line is sent.
-        managed_sandbox(cwd, &config_dir, profile)?;
+        // #12077: the record's opt-in decides the inline sandbox; no file is written.
+        let sandbox = managed_sandbox(cwd, &config_dir, profile, self.claude_sandbox)?;
         // Issue #2246: inject CLAUDE_CODE_OAUTH_TOKEN when one is available
         // (an operator-set env var, else the tm-managed store) to bypass the
         // CLAUDE_CONFIG_DIR-keyed Keychain divergence that causes the
@@ -939,6 +901,7 @@ impl RuntimeAdapter for ClaudeCodeAdapter {
             settings: settings.file.as_deref(),
             alternate_screen,
             profile,
+            sandbox: sandbox.as_ref(),
         };
         // #8233 review round 2 (finding 6): a fresh spawn used to pass `None`
         // here, which makes every pane-directed step — the interrupt that
@@ -1043,8 +1006,8 @@ impl RuntimeAdapter for ClaudeCodeAdapter {
         let (prompt_file, profile) =
             build_prompt_file_in(&self.fw.root, &self.prompt_dir, cwd, Some(session_id));
         let prompt_file = prompt_file?;
-        // #10102: the role's sandbox is written and verified before the line is sent.
-        managed_sandbox(cwd, &config_dir, profile)?;
+        // #12077: the record's opt-in decides the inline sandbox; no file is written.
+        let sandbox = managed_sandbox(cwd, &config_dir, profile, self.claude_sandbox)?;
         // #2246: the resume path must ALSO carry CLAUDE_CODE_OAUTH_TOKEN —
         // every resumed/guided-resume/crash-recovery session funnels through
         // here, so omitting it would leave exactly those sessions exposed to
@@ -1117,6 +1080,7 @@ impl RuntimeAdapter for ClaudeCodeAdapter {
             settings: settings.file.as_deref(),
             alternate_screen,
             profile,
+            sandbox: sandbox.as_ref(),
         };
         // #6863: a session Claude Code is still running in the background
         // refuses `--resume` and exits 0, leaving the pane a bare shell; ask its

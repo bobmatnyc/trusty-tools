@@ -139,8 +139,10 @@ fn an_alert_failure_after_a_probe_keeps_the_probe_record() -> TestResult {
     let dir = tempfile::tempdir()?;
     let p = paths(dir.path());
     ledger_with_alerts(&p)?;
-    let bad = json!({"ts": "2026-10-07T16:19:00Z", "account": "next@x", "pct5h": "lots",
-                     "reset5h": null, "pctwk": 50, "resetwk": "2026-10-12T11:00:00Z"});
+    // #12030 P3c0: a non-number weekly percent, which the freeze still fails
+    // on; a non-number 5h percent no longer fails anything (fad85e6a7a).
+    let bad = json!({"ts": "2026-10-07T16:19:00Z", "account": "next@x", "pct5h": 0,
+                     "reset5h": null, "pctwk": "lots", "resetwk": "2026-10-12T11:00:00Z"});
     let text = fs::read_to_string(&p.ledger)? + &format!("{bad}\n");
     fs::write(&p.ledger, text)?;
     let mut state = Map::new();

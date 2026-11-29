@@ -171,9 +171,11 @@ fn default_similar_top_k() -> usize {
 /// What: the retired HTTP handler's whole former body, with each bare
 /// `StatusCode` refusal given the wording that says WHICH of the four misses it
 /// was — an unknown index, an unknown seed, an index with no embedder, or a
-/// failed embed. The socket carries that wording.
+/// failed embed. The socket carries that wording. #10664: a vector-blocked
+/// index answers [`vector_lane_blocked`] before any embed or HNSW read.
 /// Test: `search_similar_over_the_socket_matches_the_http_body`,
-/// `an_unknown_index_reports_not_found_on_every_query_method`.
+/// `an_unknown_index_reports_not_found_on_every_query_method`,
+/// `search_similar_refuses_a_vector_blocked_index`.
 pub(crate) async fn search_similar_report(
     state: &Arc<SearchAppState>,
     id: &str,
@@ -191,6 +193,11 @@ pub(crate) async fn search_similar_report(
         .ok_or_else(|| refuse(StatusCode::NOT_FOUND, &format!("unknown index: {id}")))?;
     let started = std::time::Instant::now();
     let indexer = handle.indexer.read().await;
+    // #10664: a blocked index's HNSW holds another embedder's vectors; refuse
+    // before any seed embed or vector search.
+    if indexer.vector_gate.is_blocked() {
+        return Err(vector_lane_blocked(id, &indexer.vector_gate));
+    }
     let chunk_id = indexer
         .find_chunk_id(&req.file, req.function.as_deref())
         .await
@@ -250,4 +257,31 @@ pub(crate) async fn search_similar_report(
         "seed_chunk_id": chunk_id,
         "latency_ms": latency_ms,
     }))
+}
+
+/// The 503 `search_similar` answers for an embedder-mismatched index (#10664).
+///
+/// Why: the similar-code lane is vector-only, so a blocked index has nothing
+/// it can answer from until the automatic rebuild re-enables the lane.
+/// What: `{error: "vector_lane_blocked", message, retryable, vector_lane,
+/// vector_lane_block}`; `retryable` is `false` once the rebuild has failed.
+/// Test: `search_similar_refuses_a_vector_blocked_index`.
+fn vector_lane_blocked(
+    id: &str,
+    gate: &crate::core::indexer::vector_gate::VectorGate,
+) -> (StatusCode, serde_json::Value) {
+    let (lane, block) = gate.status_json();
+    // #10664: a failed rebuild never retries, so the refusal will not clear.
+    let retryable = block["rebuild"] != "rebuild_failed";
+    let body = serde_json::json!({
+        "error": "vector_lane_blocked",
+        "message": format!(
+            "index '{id}' was embedded by another model or dimension; its vector lane \
+             is off until the automatic rebuild finishes, so search_similar cannot answer"
+        ),
+        "retryable": retryable,
+        "vector_lane": lane,
+        "vector_lane_block": block,
+    });
+    (StatusCode::SERVICE_UNAVAILABLE, body)
 }

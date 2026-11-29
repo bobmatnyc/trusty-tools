@@ -218,33 +218,6 @@ pub(crate) fn machine_wide_settings_files(
     set.into_iter().collect()
 }
 
-/// The two settings tiers the `statusline` check reads and its repair writes.
-///
-/// Why (#7617): the machine-wide sweep above exists because build-tree damage
-/// lands in whichever project ran last. Seeding a MISSING entry is the opposite
-/// case — a project with no `statusLine` key has simply never been prepared, and
-/// writing one into every such project on the disk is a change nobody asked
-/// for. The two tiers a session actually resolves are the cwd project's and the
-/// user's.
-/// What: `<cwd>/.claude/settings.json` and `~/.claude/settings.json`, whichever
-/// resolve. Existence is not checked — the repair creates an absent file, which
-/// is the seeding case.
-/// Test: `core::doctor_repair`'s `statusline_repair_*` tests cover the repair;
-/// this is path resolution.
-pub(super) fn statusline_settings_files(
-    project_dir: Option<&std::path::Path>,
-    home: Option<&std::path::Path>,
-) -> Vec<std::path::PathBuf> {
-    let mut files = Vec::new();
-    if let Some(dir) = project_dir {
-        files.push(dir.join(".claude").join("settings.json"));
-    }
-    if let Some(home) = home {
-        files.push(home.join(".claude").join("settings.json"));
-    }
-    files
-}
-
 /// Print one repair's worth of steps, with the per-outcome tallies.
 ///
 /// Why: `--fix`, `--quarantine-mcp`, and (since #6586) `--fix-skills`' project-

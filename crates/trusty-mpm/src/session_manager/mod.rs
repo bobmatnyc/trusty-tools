@@ -37,6 +37,8 @@ pub mod index_shutdown;
 // #10989: a new session unparks its project's decommission park.
 pub mod index_restore;
 pub mod injection_status;
+// #12224: which directories a live session or tmux pane stands in.
+pub mod live_roots;
 // #9167 AC5: the inject path's `message` record.
 pub mod inject_record;
 /// The cross-process JSON-file mechanism `sessions.json` and its siblings share.
@@ -312,6 +314,9 @@ mod server_up_tests;
 mod set_source_id_tests;
 
 #[cfg(test)]
+mod refused_spawn_tests;
+
+#[cfg(test)]
 mod set_deliverable_id_tests;
 
 #[cfg(test)]
@@ -408,3 +413,6 @@ pub use real_tmux::RealTmuxDriver;
 // `DaemonState::with_root_isolated_managed`. It is never called in production.
 #[cfg(feature = "daemon")]
 pub use real_tmux::FakeNoopTmuxDriver;
+// #12224: the live-root census that keeps a live session's root on disk.
+#[cfg(test)]
+mod live_roots_tests;
