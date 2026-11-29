@@ -121,6 +121,8 @@ pub mod claude_json_guard;
 // DOC-28 cutover bridge: cross-format session discovery — CUTOVER BRIDGE — remove post-migration (#1762)
 pub mod claude_mpm_registry;
 pub mod claude_mpm_session;
+// #12077: the opt-in Claude Code sandbox, carried inline on argv.
+pub mod claude_sandbox;
 
 // #6892: the machine-wide builder-slot cap — the `[builders]` config section,
 // the memory-tier default table, and the one host-root resolution site.
@@ -209,6 +211,8 @@ pub mod gh_rate_limit;
 pub mod gh_session_shim;
 // #9750: tm's own gh children run the real gh, not a pinned session's shim.
 pub mod gh_shim_path;
+// #12107: the daemon re-renders every existing gh shim to the current template.
+pub mod gh_shim_refresh;
 // #10487: a session's github.token_env binding runs through the gh shim.
 pub mod gh_token_env_shim;
 // #7059: the in-process stand-in for the scoped `gh` subprocesses — a test
