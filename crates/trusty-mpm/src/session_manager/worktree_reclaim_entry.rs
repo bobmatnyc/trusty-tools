@@ -18,6 +18,12 @@ use super::super::worktree_reclaim_landed::reclaim_landed_proof;
 use super::super::worktree_scope::WorktreeScope;
 use super::{FreshProbes, reclaim_scoped_with_cancel};
 
+/// The cwd gate [`reclaim_merged_pr_worktrees`] binds: a live tmux pane, then
+/// any process (#12224, #7540).
+///
+/// Test: `the_reclaim_cwd_gate_refuses_a_live_panes_tree_naming_it_12224`.
+pub(crate) const RECLAIM_CWD_HOLDER: fn(&Path) -> Option<String> = pane_or_process_holding;
+
 /// [`super::reclaim_scoped_with_cancel`] against the real `gh`-backed index and a live
 /// re-read of the session store (#2919).
 ///
@@ -63,7 +69,7 @@ pub(crate) fn reclaim_merged_pr_worktrees(
             launched_from,
             // #7540: the real process table, read per candidate.
             // #12224: a live tmux pane first, so the refusal names the pane.
-            cwd_holder: &pane_or_process_holding,
+            cwd_holder: &RECLAIM_CWD_HOLDER,
             prove: &reclaim_landed_proof,
         },
         mode,

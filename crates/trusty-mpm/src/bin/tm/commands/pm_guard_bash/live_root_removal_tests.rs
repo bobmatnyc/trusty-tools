@@ -179,3 +179,76 @@ fn allows_removals_no_live_root_uses_12224() {
         "the census is taken only for a candidate root"
     );
 }
+
+/// Assert the guard refuses `command`, run from the repository root holding
+/// tm-ta's tree, and that the refusal holds every string in `names`.
+fn assert_refused_from_repo(command: &str, names: &[&str]) {
+    let dir = TempDir::new().expect("tempdir");
+    let wt = worktree(&dir);
+    let repo = wt.parent().and_then(Path::parent).expect("repo");
+    let command = command.replace("{other}", &wt.with_file_name("old").display().to_string());
+    let reason = verdict(&command, repo, Ok(vec![session_at(&wt)]));
+    assert!(reason.is_some(), "`{command}` must refuse");
+    let reason = reason.unwrap_or_default();
+    for name in names {
+        assert!(reason.contains(name), "names `{name}`: {reason}");
+    }
+}
+
+/// #12224 critic r5 (a): every `git worktree remove` in a chain is judged. The
+/// first target is a tree no live root uses; the second, after `&&`, is tm-ta's.
+#[test]
+fn refuses_a_live_root_named_second_after_and_12224() {
+    assert_refused_from_repo(
+        "git worktree remove {other} && git worktree remove .worktrees/ta",
+        &["tm-ta"],
+    );
+}
+
+/// #12224 critic r5 (b): the same chain joined by `;`.
+#[test]
+fn refuses_a_live_root_named_second_after_semicolon_12224() {
+    assert_refused_from_repo(
+        "git worktree remove {other} ; git worktree remove .worktrees/ta",
+        &["tm-ta"],
+    );
+}
+
+/// #12224 critic r5 (c), #9146: a `cd a || cd b` branch leaves two directories
+/// the removal may run in; the one holding the live root must refuse.
+#[test]
+fn refuses_a_live_root_reached_through_a_cd_branch_12224() {
+    let dir = TempDir::new().expect("tempdir");
+    let wt = worktree(&dir);
+    let repo = wt.parent().and_then(Path::parent).expect("repo");
+    let elsewhere = dir.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).expect("mkdir elsewhere");
+    // `cd <repo>` may succeed and skip `cd <elsewhere>`, or fail and run it;
+    // the removal may run in either, and the guard must judge both.
+    let command = format!(
+        "cd {} || cd {} && git worktree remove .worktrees/ta",
+        repo.display(),
+        elsewhere.display()
+    );
+    let reason = verdict(&command, dir.path(), Ok(vec![session_at(&wt)]));
+    assert!(reason.is_some(), "`{command}` must refuse");
+    let reason = reason.unwrap_or_default();
+    assert!(reason.contains("tm-ta"), "names the session: {reason}");
+}
+
+/// #12224 critic r5 (d): a variable target is refused for every caller, and the
+/// refusal quotes it and says to write the path out in full.
+#[test]
+fn refuses_a_variable_removal_target_12224() {
+    assert_refused_from_repo(r#"git worktree remove "$w""#, &["$w", "in full"]);
+    assert_refused_from_repo(r#"git worktree remove --force "$w""#, &["$w", "in full"]);
+}
+
+/// #12224 critic r5 (e): a command-substitution target is refused the same way.
+#[test]
+fn refuses_a_command_substitution_removal_target_12224() {
+    assert_refused_from_repo(
+        r#"git worktree remove "$(cat /tmp/stale-trees)""#,
+        &["$(", "in full"],
+    );
+}

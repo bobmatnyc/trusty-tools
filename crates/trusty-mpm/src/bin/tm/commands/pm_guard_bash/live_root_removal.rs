@@ -28,12 +28,13 @@ use std::path::{Path, PathBuf};
 use trusty_mpm::session_manager::live_roots::{Census, live_roots, removal_refusal};
 
 use super::super::destructive_delete::{DELETE_VERBS, delete_targets, verb_name};
+use super::super::main_checkout::git_verb_targets_with_tail;
 use super::super::shell_groups;
 use super::super::{
     DeleteTarget, PathEnv, evaluate_destructive_delete_command, resolve_target_path,
-    split_shell_segments,
+    split_shell_segments, unresolved_target,
 };
-use super::{is_worktree_remove, removal_target_path, worktree_remove_segment};
+use super::{is_worktree_remove, removal_target_path};
 use crate::commands::hook_rewrite::first_command_token;
 use trusty_mpm::core::guard_policy::{self, GuardPolicy};
 
@@ -81,10 +82,15 @@ pub(crate) fn delete_refusal(
 /// one and production supplies `live_roots`.
 /// What: `None` when the command deletes no candidate, or when the census names
 /// nothing at or under any candidate; otherwise the deny reason, which names
-/// every holder found, or quotes why the census could not be taken.
+/// every holder found, or quotes why the census could not be taken. A
+/// `git worktree remove` target that does not resolve to a literal path
+/// refuses before the census is taken.
 /// Test: `refuses_worktree_remove_of_a_live_sessions_root_naming_it_12224`,
 /// `refuses_worktree_remove_of_a_live_panes_cwd_naming_it_12224`,
 /// `refuses_with_and_without_force_12224`,
+/// `refuses_a_live_root_named_second_after_and_12224`,
+/// `refuses_a_live_root_reached_through_a_cd_branch_12224`,
+/// `refuses_a_variable_removal_target_12224`,
 /// `refuses_rm_of_a_live_root_naming_it_12224`,
 /// `an_unanswerable_census_refuses_12224`,
 /// `allows_removals_no_live_root_uses_12224`.
@@ -98,7 +104,10 @@ pub(crate) fn evaluate_live_root_removal(
     if let Some(reason) = shell_groups::unplaced_git_verb_reason(command, is_worktree_remove) {
         return Some(reason);
     }
-    let candidates = candidate_targets(command, cwd, &PathEnv::from_process());
+    let candidates = match candidate_targets(command, cwd, &PathEnv::from_process()) {
+        Ok(candidates) => candidates,
+        Err(reason) => return Some(reason),
+    };
     if candidates.is_empty() {
         return None;
     }
@@ -116,23 +125,51 @@ pub(crate) fn evaluate_live_root_removal(
 
 /// The directories `command` would delete that could be a live root.
 ///
-/// What: the `git worktree remove` target, always — that verb only ever names
-/// a checkout. A delete verb's target only when it is an existing directory
+/// What: every `git worktree remove` target, in every segment and every
+/// directory a skippable `cd` may leave (#9146) — that verb only ever names a
+/// checkout. A delete verb's target only when it is an existing directory
 /// holding a `.git` entry: a file or a plain directory is no project root,
-/// and leaving them out keeps the census off ordinary cleanup.
-fn candidate_targets(command: &str, cwd: &Path, env: &PathEnv) -> Vec<PathBuf> {
+/// and leaving them out keeps the census off ordinary cleanup. `Err` with the
+/// refusal when a `git worktree remove` target still carries an expansion the
+/// guard cannot perform.
+/// Test: `refuses_a_live_root_named_second_after_and_12224`,
+/// `refuses_a_live_root_named_second_after_semicolon_12224`,
+/// `refuses_a_live_root_reached_through_a_cd_branch_12224`,
+/// `refuses_a_variable_removal_target_12224`,
+/// `refuses_a_command_substitution_removal_target_12224`.
+fn candidate_targets(command: &str, cwd: &Path, env: &PathEnv) -> Result<Vec<PathBuf>, String> {
     let mut out = Vec::new();
-    if let Some((dir, tail)) = worktree_remove_segment(command, cwd)
-        && let Some((_, target)) = removal_target_path(&tail, &dir)
-    {
-        out.push(target);
+    // #12224 critic r5: every removal, not only the first one in the command.
+    for (_, dir, tail) in git_verb_targets_with_tail(command, cwd, env, is_worktree_remove) {
+        let Some((token, target)) = removal_target_path(&tail, &dir) else {
+            continue;
+        };
+        // #12224 critic r5: `"$w"` resolves to `<cwd>/$w`, which matches no
+        // root; refuse it for every caller instead of clearing it.
+        if let Some(unresolved) = unresolved_target(&target) {
+            return Err(unresolved_removal_reason(&token, &unresolved.token));
+        }
+        if !out.contains(&target) {
+            out.push(target);
+        }
     }
     out.extend(
         delete_verb_targets(command, cwd, env)
             .into_iter()
             .filter(|p| p.is_dir() && p.join(".git").exists()),
     );
-    out
+    Ok(out)
+}
+
+/// The refusal for a `git worktree remove` target the guard cannot resolve.
+fn unresolved_removal_reason(token: &str, expansion: &str) -> String {
+    format!(
+        "Removal denied — `git worktree remove {token}` names its target through the \
+         unresolved shell expansion `{expansion}`. The guard cannot tell whether that path is a \
+         live tm session's project root or a live tmux pane's working directory, so it refuses \
+         the removal for every caller. Write the worktree path out in full, one \
+         `git worktree remove /abs/path` per tree."
+    )
 }
 
 /// Every delete-verb target in `command`, resolved against a `cd`-tracked

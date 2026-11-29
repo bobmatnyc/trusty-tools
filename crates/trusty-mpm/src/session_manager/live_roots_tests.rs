@@ -139,3 +139,33 @@ fn a_live_tmux_panes_cwd_refuses_its_removal_12224() {
     let reason = removal_refusal(&wt, &roots).expect("a pane's cwd must refuse");
     assert!(reason.contains(&name), "names the pane's session: {reason}");
 }
+
+/// Criterion 2 (#12224) on the production wiring: the cwd gate the merged-PR
+/// reclaim binds ([`RECLAIM_CWD_HOLDER`]) reads live tmux panes and names the
+/// pane's session.
+///
+/// Why this shape: the gate reads the panes of this process's own default
+/// tmux server. A trusty-mpm test process runs on a private, relocated default
+/// server (#6542, `tmux_test_isolation`), so the pane spawned here is visible
+/// to the gate and never reaches the operator's server.
+///
+/// [`RECLAIM_CWD_HOLDER`]: crate::session_manager::worktree_reclaim_sweep::RECLAIM_CWD_HOLDER
+#[test]
+fn the_reclaim_cwd_gate_refuses_a_live_panes_tree_naming_it_12224() {
+    use crate::session_manager::worktree_reclaim_sweep::RECLAIM_CWD_HOLDER;
+    use crate::test_support::tmux_session::{ScratchTmuxSession, reserved_session_name};
+    if !ScratchTmuxSession::tmux_available("tmux") {
+        eprintln!("tmux is not installed; there is no pane to stand in the tree");
+        return;
+    }
+    let dir = TempDir::new().expect("tempdir");
+    let wt = worktree(&dir);
+    let name = reserved_session_name("reclaim-cwd-12224");
+    let _pane = ScratchTmuxSession::spawn_in("tmux", &name, Some(&wt), "sleep 600");
+
+    let verdict = RECLAIM_CWD_HOLDER(&wt);
+    assert!(
+        verdict.as_deref().is_some_and(|v| v.contains(&name)),
+        "the reclaim's cwd gate must refuse and name the pane's session: {verdict:?}"
+    );
+}
