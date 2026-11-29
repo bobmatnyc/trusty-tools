@@ -132,7 +132,8 @@ pub(crate) fn evaluate_live_root_removal(
 /// and leaving them out keeps the census off ordinary cleanup. `Err` with the
 /// refusal when a `git worktree remove` target holds a character outside
 /// [`SAFE_TARGET_SET`], or resolves through an expansion the guard cannot
-/// perform.
+/// perform, or runs in a `cd`/`git -C` directory whose part beyond the real
+/// cwd holds such a character.
 /// Test: `refuses_a_live_root_named_second_after_and_12224`,
 /// `refuses_a_live_root_named_second_after_semicolon_12224`,
 /// `refuses_a_live_root_reached_through_a_cd_branch_12224`,
@@ -145,7 +146,10 @@ pub(crate) fn evaluate_live_root_removal(
 /// `refuses_a_paren_target_12224`, `refuses_a_pipe_target_12224`,
 /// `refuses_a_quoted_dollar_target_12224`,
 /// `refuses_an_unlisted_hash_target_12224`,
-/// `judges_plain_literal_targets_through_the_census_12224`.
+/// `judges_plain_literal_targets_through_the_census_12224`,
+/// `refuses_a_glob_cd_directory_12224`,
+/// `refuses_a_group_dash_c_directory_12224`,
+/// `judges_a_plain_cd_parent_through_the_census_12224`.
 fn candidate_targets(command: &str, cwd: &Path, env: &PathEnv) -> Result<Vec<PathBuf>, String> {
     let mut out = Vec::new();
     // #12224 critic r5: every removal, not only the first one in the command.
@@ -163,6 +167,12 @@ fn candidate_targets(command: &str, cwd: &Path, env: &PathEnv) -> Result<Vec<Pat
         // resolved directory even when the token itself is plain.
         if let Some(unresolved) = unresolved_target(&target) {
             return Err(unresolved_removal_reason(&token, &unresolved.token));
+        }
+        // #12224 delta critic: `cd .wor* && git worktree remove ta` keeps the
+        // glob in the directory. Judge what the command adds to the real cwd.
+        let added = beyond_cwd(&dir, cwd);
+        if !is_plain_literal_path(&added) {
+            return Err(non_literal_directory_reason(&token, &added));
         }
         if !out.contains(&target) {
             out.push(target);
@@ -207,6 +217,38 @@ fn non_literal_removal_reason(token: &str) -> String {
          holds nothing but {SAFE_TARGET_SET}; any other character may be a shell expansion, so \
          the removal is refused for every caller. Write the worktree path out in full, one \
          `git worktree remove /abs/path` per tree."
+    )
+}
+
+/// The components of `dir` past its longest common prefix with `cwd`, joined.
+///
+/// Why: the real cwd is not the command's to choose, so a repository path
+/// holding `@` or `~` must not refuse every removal; only the part the command
+/// itself adds through `cd` or `git -C` is judged.
+fn beyond_cwd(dir: &Path, cwd: &Path) -> String {
+    let shared = dir
+        .components()
+        .zip(cwd.components())
+        .take_while(|(a, b)| a == b)
+        .count();
+    dir.components()
+        .skip(shared)
+        .collect::<PathBuf>()
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// The refusal for a `cd` or `git -C` directory holding a character outside
+/// [`SAFE_TARGET_SET`].
+fn non_literal_directory_reason(token: &str, added: &str) -> String {
+    format!(
+        "Removal denied — `git worktree remove {token}` runs in a directory the command \
+         reaches through `{added}`, which is not a plain literal path. The guard judges a \
+         worktree removal against live tm sessions and tmux panes only when every directory \
+         the command changes into holds nothing but {SAFE_TARGET_SET}; any other character \
+         may be a shell expansion, so the removal is refused for every caller. Run from the \
+         repository root with a plain relative path, one `git worktree remove <path>` per \
+         tree."
     )
 }
 

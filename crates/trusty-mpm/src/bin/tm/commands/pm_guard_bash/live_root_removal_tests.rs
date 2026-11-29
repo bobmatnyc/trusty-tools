@@ -402,3 +402,57 @@ fn judges_plain_literal_targets_through_the_census_12224() {
         "`{command}` -> {reason:?}"
     );
 }
+
+/// Run `command` from the repository root with tm-ta's tree live.
+fn verdict_from_repo_with_ta_live(command: &str) -> Option<String> {
+    let dir = TempDir::new().expect("tempdir");
+    let wt = worktree(&dir);
+    let repo = wt.parent().and_then(Path::parent).expect("repo");
+    verdict(command, repo, Ok(vec![session_at(&wt)]))
+}
+
+/// #12224 delta critic: `cd .wor*` moves the removal into `.worktrees`, so the
+/// plain target `ta` is tm-ta's tree. The `cd` directory is judged too.
+#[test]
+fn refuses_a_glob_cd_directory_12224() {
+    let reason = verdict_from_repo_with_ta_live("cd .wor* && git worktree remove ta");
+    assert!(
+        reason
+            .as_deref()
+            .is_some_and(|r| r.contains(".wor*") && r.contains("plain relative path")),
+        "{reason:?}"
+    );
+}
+
+/// #12224 delta critic: a `git -C` directory with a zsh group is judged the
+/// same way as a `cd` directory.
+#[test]
+fn refuses_a_group_dash_c_directory_12224() {
+    let reason = verdict_from_repo_with_ta_live(r#"git -C ".wor(k)" worktree remove ta"#);
+    assert!(
+        reason
+            .as_deref()
+            .is_some_and(|r| r.contains(".wor(k)") && r.contains("plain relative path")),
+        "{reason:?}"
+    );
+}
+
+/// #12224: a plain `cd ..` out of the real cwd is no expansion; the removal
+/// reaches the census and, with no live holder, is allowed.
+#[test]
+fn judges_a_plain_cd_parent_through_the_census_12224() {
+    let dir = TempDir::new().expect("tempdir");
+    let wt = worktree(&dir);
+    let repo = wt.parent().and_then(Path::parent).expect("repo");
+    let sub = repo.join("crates");
+    std::fs::create_dir_all(&sub).expect("mkdir crates");
+    let elsewhere = repo.join(".worktrees/elsewhere");
+    let asked = Cell::new(0);
+    let census = || {
+        asked.set(asked.get() + 1);
+        Ok(vec![session_at(&elsewhere)])
+    };
+    let command = "cd .. && git worktree remove .worktrees/ta";
+    assert_eq!(evaluate_live_root_removal(command, &sub, &census), None);
+    assert!(asked.get() >= 1, "`{command}` must reach the census");
+}
