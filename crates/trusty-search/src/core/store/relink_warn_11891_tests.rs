@@ -98,16 +98,11 @@ fn the_relink_warnings_name_the_index_path() {
 
 /// Run `f` with WARN-level log lines on this thread captured; returns them.
 fn capture_warnings(f: impl FnOnce()) -> String {
-    capture_logs(tracing::Level::WARN, f)
-}
-
-/// Run `f` with log lines at `level` and above on this thread captured.
-pub(super) fn capture_logs(level: tracing::Level, f: impl FnOnce()) -> String {
     let cap = Capture::default();
     let writer = cap.clone();
     let subscriber = tracing_subscriber::fmt()
         .with_writer(move || writer.clone())
-        .with_max_level(level)
+        .with_max_level(tracing::Level::WARN)
         .with_ansi(false)
         .without_time()
         .finish();
@@ -117,7 +112,7 @@ pub(super) fn capture_logs(level: tracing::Level, f: impl FnOnce()) -> String {
 }
 
 /// The line of `logged` holding `warning`; panics naming both when absent.
-pub(super) fn line_with<'a>(logged: &'a str, warning: &str) -> &'a str {
+fn line_with<'a>(logged: &'a str, warning: &str) -> &'a str {
     logged
         .lines()
         .find(|l| l.contains(warning))
@@ -142,7 +137,8 @@ fn the_relinked_warning_names_the_index_path() {
     assert!(line.contains(&format!("path={path}")), "{line}");
 }
 
-/// #11891 criterion 1: the "still stranded" warning names the index. No
+/// #11891 criterion 1: the "still stranded" warning names the index, the
+/// count still stranded (`left`) and the per-pass counts (`passes`). No
 /// seeded build reliably fails to converge, so `finish` gets an outcome whose
 /// last sweep still found strands.
 #[test]
@@ -157,5 +153,14 @@ fn the_still_stranded_warning_names_the_index_path() {
         finish(&out, "f16", path, Instant::now());
     });
     let line = line_with(&logged, "vectors still stranded after");
-    assert!(line.contains(&format!("path={path}")), "{line}");
+    for field in [
+        format!("path={path}"),
+        "left=2".into(),
+        "passes=[5, 4, 3, 3, 2]".into(),
+    ] {
+        assert!(
+            line.contains(&field),
+            "the cap warning must carry `{field}`: {line}"
+        );
+    }
 }
