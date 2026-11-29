@@ -696,6 +696,8 @@ pub(crate) async fn run_doctor_with_claims(
     checks.push(
         crate::daemon::doctor_claude_json_secrets::check_claude_json_secrets(
             crate::core::trusty_tools_config::managed_claude_config_dir().as_deref(),
+            // #11195: and the legacy `~/.trusty-mpm/claude-config` root's mode.
+            crate::daemon::doctor_claude_json_secrets::legacy_claude_config_dir().as_deref(),
         ),
     );
     // #8236 item 8: and now the other half — once the value is OUT of the
