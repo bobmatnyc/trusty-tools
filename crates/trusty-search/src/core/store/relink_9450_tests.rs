@@ -32,7 +32,7 @@ pub(super) const BLOBS: Blobs = Blobs {
 /// Fraction of the corpus removed, in rounds, and the replacements per removal.
 const REMOVE_PCT: usize = 70;
 const ROUNDS: usize = 10;
-const REPLACEMENTS: usize = 3;
+pub(super) const REPLACEMENTS: usize = 3;
 
 /// An empty f16 index sized for `n` keys, and the vector pool: the first `n`
 /// are the keys' starting vectors, the rest feed the swaps.
@@ -48,7 +48,7 @@ fn fresh_index(n: usize, seed: u64) -> (Index, Vec<Vec<f32>>) {
 /// usearch repairs none of the links that pointed at a removed node.
 /// `vectors` holds each key's current vector and `fresh` feeds the swaps.
 /// Returns the surviving and the removed keys, both sorted.
-fn churn(
+pub(super) fn churn(
     index: &Index,
     vectors: &mut [Vec<f32>],
     fresh: &[Vec<f32>],

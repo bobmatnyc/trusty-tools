@@ -98,11 +98,16 @@ fn the_relink_warnings_name_the_index_path() {
 
 /// Run `f` with WARN-level log lines on this thread captured; returns them.
 fn capture_warnings(f: impl FnOnce()) -> String {
+    capture_logs(tracing::Level::WARN, f)
+}
+
+/// Run `f` with log lines at `level` and above on this thread captured.
+pub(super) fn capture_logs(level: tracing::Level, f: impl FnOnce()) -> String {
     let cap = Capture::default();
     let writer = cap.clone();
     let subscriber = tracing_subscriber::fmt()
         .with_writer(move || writer.clone())
-        .with_max_level(tracing::Level::WARN)
+        .with_max_level(level)
         .with_ansi(false)
         .without_time()
         .finish();
@@ -112,7 +117,7 @@ fn capture_warnings(f: impl FnOnce()) -> String {
 }
 
 /// The line of `logged` holding `warning`; panics naming both when absent.
-fn line_with<'a>(logged: &'a str, warning: &str) -> &'a str {
+pub(super) fn line_with<'a>(logged: &'a str, warning: &str) -> &'a str {
     logged
         .lines()
         .find(|l| l.contains(warning))

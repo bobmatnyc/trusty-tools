@@ -13,7 +13,8 @@
 //! What: [`relink_stranded`] searches every key with its own vector and
 //! re-inserts (remove, then add, one thread) each key that is not among the
 //! top [`SWEEP_K`] hits. It repeats up to [`MAX_PASSES`] times, because a
-//! `remove` can strand a neighbour. `add_parallel` runs it after every build.
+//! `remove` can strand a neighbour, and stops early once a pass leaves no
+//! fewer strands (#11891). `add_parallel` runs it after every build.
 //! A key missing from its hits while one hit holds the identical stored
 //! vector is a duplicate tie, not a strand (#11891).
 //! Test: `super::relink_9450_tests`, `super::relink_dup_11891_tests`.
@@ -170,10 +171,14 @@ pub(super) struct Outcome {
 ///
 /// Why: see the module doc. Postcondition: on `Ok`, the last sweep's strand
 /// count is logged; a key still stranded after [`MAX_PASSES`] is reported, not
-/// an error (the graph is then no worse than before the sweep).
+/// an error (the graph is then no worse than before the sweep). A sweep that
+/// finds no fewer strands than the one before ends the loop (#11891): the
+/// keys left are ones re-adding does not reconnect, so another pass would
+/// only remove and add them again.
 /// What: per pass, [`find_stranded`] on `threads` threads, then `remove` plus
 /// `add` of each stranded key on this thread. The index must be quiescent.
-/// Test: `super::relink_9450_tests::the_sweep_relinks_forced_strandings`.
+/// Test: `super::relink_9450_tests::the_sweep_relinks_forced_strandings`,
+/// `super::relink_dup_11891_tests::the_relink_loop_stops_at_a_plateau`.
 pub(super) fn relink_stranded(
     index: &Index,
     n: usize,
@@ -196,7 +201,8 @@ pub(super) fn relink_stranded(
             out.duplicate_ties = found.duplicate_ties;
         }
         out.passes.push(found.stranded.len());
-        if found.stranded.is_empty() {
+        // #11891: stop when clean, or when the last pass removed no strand.
+        if found.stranded.is_empty() || plateaued(&out.passes) {
             return Ok(finish(&out, label, path, started));
         }
         for (i, key) in found.stranded {
@@ -218,15 +224,25 @@ pub(super) fn relink_stranded(
     Ok(finish(&out, label, path, started))
 }
 
+/// True when the last sweep in `passes` found strands and no fewer than the
+/// sweep before it, so the re-link pass between them gained nothing (#11891).
+/// Test: `super::relink_dup_11891_tests::the_relink_loop_stops_at_a_plateau`.
+fn plateaued(passes: &[usize]) -> bool {
+    matches!(passes, [.., before, last] if *last > 0 && last >= before)
+}
+
 /// Log the sweep's outcome (silent when nothing was stranded or tied) and
 /// pass the re-link count through. `path` is the index's snapshot file, so a
-/// line names the index it concerns.
+/// line names the index it concerns. A plateau gets its own warning in place
+/// of the "still stranded after N passes" one.
 /// Test: `super::relink_warn_11891_tests::the_relink_warnings_name_the_index_path`,
 /// `super::relink_warn_11891_tests::the_relinked_warning_names_the_index_path`,
-/// `super::relink_warn_11891_tests::the_still_stranded_warning_names_the_index_path`.
+/// `super::relink_warn_11891_tests::the_still_stranded_warning_names_the_index_path`,
+/// `super::relink_dup_11891_tests::the_relink_loop_stops_at_a_plateau`.
 pub(super) fn finish(out: &Outcome, label: &str, path: &str, started: Instant) -> usize {
     let (relinked, left) = (out.relinked, out.passes.last().copied().unwrap_or(0));
     let graph_stranded = out.passes.first().copied().unwrap_or(0);
+    let plateau = plateaued(&out.passes);
     // #11891: per-pass, duplicate-tie and graph-strand counts, the live data
     // that tells a removal cascade (H1) or f16 tie collapse (H3) apart.
     if graph_stranded > 0 || out.duplicate_ties > 0 {
@@ -236,11 +252,21 @@ pub(super) fn finish(out: &Outcome, label: &str, path: &str, started: Instant) -
             duplicate_ties = out.duplicate_ties,
             graph_stranded,
             left,
+            plateau,
             "usearch: re-link sweep at {label} (#11891)"
         );
     }
-    // #11891: `path` names the index; `label` alone (`f16`) named none.
-    if left > 0 {
+    // #11891: one warning for a plateau, naming the index and the count left.
+    if plateau {
+        tracing::warn!(
+            path = %path,
+            left,
+            passes = out.passes.len().saturating_sub(1),
+            "usearch: re-link sweep at {label} stopped at a plateau: {left} vectors \
+             still stranded, the last pass did not reduce the count (#11891)"
+        );
+    } else if left > 0 {
+        // #11891: `path` names the index; `label` alone (`f16`) named none.
         tracing::warn!(
             path = %path,
             "usearch: {left} vectors still stranded after {MAX_PASSES} re-link passes at {label} (#9450)"
