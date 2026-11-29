@@ -54,7 +54,7 @@
     "scripts/dashboard_media.py": "4ad5f67a155df44455de1c55760cdd33037d1c591ece24091a8cc3cee526d0b2",
     "scripts/dashboard_page.py": "9313b9ddc0910f9a4c4e35cf3f7078c079c4841ecca220a3555572a50ba5af80",
     "scripts/dashboard_pane_tail.py": "3414025d490354f21b80d60c6b4999f6b8d477cb5e99d333210a518fe3425ca4",
-    "scripts/dashboard_projects.py": "682905dca3d41621d593e477e2a7d3b141d217f921d26a3253ba69ba67933b2c",
+    "scripts/dashboard_projects.py": "daf9a1649a015b745606b6ee3a8d3dbf893a0af25622edfecbe5b79d4345cf08",
     "scripts/dashboard_qual.py": "0db0220b4fb71eee23f3ebe31ca672b2c9f6e8f62d654063dab6eebb03cb7423",
     "scripts/dashboard_routes.py": "fd5a556cf488cf918771c7ccf824afcbada11c2615f028ddc33cf9ca910fba22",
     "scripts/dashboard_schema.py": "7f468c01a14e7db69ce3f3202c18484caa56fb6f2d0ca74e06e0ae2459b9ce11",
