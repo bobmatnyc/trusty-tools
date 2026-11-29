@@ -527,6 +527,98 @@ fn a_default_launch_leaves_absent_project_files_absent_12077() {
 
 /// #12077 part 4b (c): the one-time cleanup removes each of the three keys
 /// only when its whole value equals tm's, and keeps every edited value.
+/// Install one plugin into the managed `CLAUDE_CONFIG_DIR` under `$HOME`.
+fn install_managed_plugin(key: &str) {
+    let config = crate::core::trusty_tools_config::managed_claude_config_dir()
+        .expect("a managed config dir under the test home");
+    write_text(
+        &config.join("plugins").join("installed_plugins.json"),
+        &json!({"plugins": {key: [{"scope": "user"}]}}).to_string(),
+    );
+}
+
+/// #12077 (a): with a plugin installed, a default launch still leaves the
+/// project's settings files byte-identical (or absent); tm's default-deny
+/// `enabledPlugins` decision rides on the launch's `--settings` record. An
+/// `enabledPlugins` copy a prior tm wrote cannot be told apart from an
+/// operator's identical hand edit, so it is left in place.
+#[test]
+#[serial_test::serial]
+fn a_launch_with_plugins_installed_leaves_the_project_byte_identical_12077() {
+    const PLUGIN: &str = "aws-core@claude-plugins-official";
+    let prior_copy = format!("{{\"zeta\": 1, \"enabledPlugins\": {{\"{PLUGIN}\": false}}}}");
+    let cases: [Option<&str>; 3] = [
+        Some("{\n  \"zeta\": true,\n  \"theme\": \"dark\"\n}"),
+        Some(&prior_copy),
+        None,
+    ];
+    for shared in cases {
+        let tmp_home = crate::test_support::hermetic_temp_dir();
+        let _home = EnvVarGuard::set("HOME", tmp_home.path());
+        install_managed_plugin(PLUGIN);
+        let tmp = crate::test_support::hermetic_temp_dir();
+        let project = tmp.path();
+        let settings = project.join(".claude").join("settings.json");
+        if let Some(text) = shared {
+            write_text(&settings, text);
+        }
+        let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
+
+        super::super::prepare_session_with_home(&fw, project, None, false, Some(tmp_home.path()))
+            .expect("prep succeeds");
+
+        match shared {
+            Some(text) => assert_eq!(std::fs::read_to_string(&settings).expect("read"), text),
+            None => assert!(!settings.exists(), "{} was created", settings.display()),
+        }
+        assert_eq!(
+            effective_settings(project)["enabledPlugins"][PLUGIN],
+            json!(false),
+            "the launch denies the plugin through its record"
+        );
+    }
+}
+
+/// #12077: a plugin choice in `settings.local.json` keeps winning, as it did
+/// over the old project-file write, so the record leaves that key out.
+#[test]
+#[serial_test::serial]
+fn a_local_plugin_choice_keeps_winning_over_the_record_12077() {
+    const PLUGIN: &str = "aws-core@claude-plugins-official";
+    let tmp_home = crate::test_support::hermetic_temp_dir();
+    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    install_managed_plugin(PLUGIN);
+    install_managed_plugin_also("pdf-tools@claude-plugins-official");
+    let tmp = crate::test_support::hermetic_temp_dir();
+    let project = tmp.path();
+    let local = project.join(".claude").join("settings.local.json");
+    write_text(
+        &local,
+        &json!({"enabledPlugins": {PLUGIN: true}}).to_string(),
+    );
+    let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
+
+    super::super::prepare_session_with_home(&fw, project, None, false, Some(tmp_home.path()))
+        .expect("prep succeeds");
+
+    let record = read_launch_keys(project)
+        .expect("readable")
+        .expect("recorded");
+    let plugins = &record["enabledPlugins"];
+    assert!(plugins.get(PLUGIN).is_none(), "{record:?}");
+    assert_eq!(plugins["pdf-tools@claude-plugins-official"], json!(false));
+}
+
+/// Add a second plugin beside [`install_managed_plugin`]'s.
+fn install_managed_plugin_also(key: &str) {
+    let config = crate::core::trusty_tools_config::managed_claude_config_dir()
+        .expect("a managed config dir under the test home");
+    let index = config.join("plugins").join("installed_plugins.json");
+    let mut value = read_json(&index);
+    value["plugins"][key] = json!([{"scope": "user"}]);
+    write_text(&index, &value.to_string());
+}
+
 #[test]
 fn tms_companion_values_are_removed_and_edits_kept_12077() {
     let tmp = crate::test_support::hermetic_temp_dir();

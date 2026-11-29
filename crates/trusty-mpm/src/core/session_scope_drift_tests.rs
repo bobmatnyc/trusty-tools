@@ -39,6 +39,34 @@ fn project_settings(project: &Path, body: serde_json::Value) {
     .unwrap();
 }
 
+/// #12077 (a): the plugin scope rides on the launch-settings record, so the
+/// plan compares the record, never the project file: a record carrying the
+/// decision has no drift with no project file at all, and the plan never
+/// names the project file as its target.
+#[test]
+fn the_plan_reads_the_launch_record_not_the_project_file_12077() {
+    let tmp = TempDir::new().unwrap();
+    let project = tmp.path().join("repo");
+    let config = tmp.path().join("cfg");
+    std::fs::create_dir_all(&project).unwrap();
+    installed(&config, &["aws-core@market"]);
+    crate::core::session_launch::launch_keys::set_launch_key(
+        &project,
+        crate::core::session_plugin_scope::ENABLED_PLUGINS_KEY,
+        json!({"aws-core@market": false}),
+    )
+    .expect("record");
+
+    let plan = plan_enabled_plugins_with_trust(&project, &config, false).unwrap();
+
+    assert!(plan.drift.is_empty(), "{:?}", plan.drift);
+    assert_ne!(
+        plan.settings_path,
+        project.join(".claude").join("settings.json")
+    );
+    assert!(!project.join(".claude").exists());
+}
+
 #[test]
 fn drift_names_an_absent_key() {
     let tmp = TempDir::new().unwrap();
