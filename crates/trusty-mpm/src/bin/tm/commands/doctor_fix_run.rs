@@ -25,7 +25,6 @@ use trusty_mpm::core::stray_mcp::quarantine_strays;
 
 use super::doctor_repair::{
     machine_wide_settings_files, output_style_steps, print_steps, skill_steps,
-    statusline_settings_files,
 };
 
 /// Every repair `tm doctor --fix` runs, named by the check it answers, in run
@@ -159,10 +158,11 @@ pub(crate) fn dispatch(id: &str) -> Option<RepairFn> {
                 ),
             )
         },
-        "statusline" => |c| {
-            let files = statusline_settings_files(c.project.as_deref(), c.home.as_deref());
-            RepairRun::Evaluated(repair_statusline(&files, c.mode))
-        },
+        // #12077: only tm's managed tier; every launch's `--settings` body
+        // carries `statusLine`, so no project or user file is seeded.
+        "statusline" => {
+            |c| c.with_managed(|d| repair_statusline(&[d.join("settings.json")], c.mode))
+        }
         "hooks_contamination" => |c| c.with_project(|p| repair_hooks_contamination(p, c.mode)),
         "push_guard" => |c| c.with_project(|p| repair_push_guard(p, c.mode)),
         "session_scope" => |c| {
@@ -228,8 +228,12 @@ pub(crate) fn dispatch(id: &str) -> Option<RepairFn> {
         },
         "claude_json_secrets" => |c| {
             c.with_managed(|d| {
+                // #11195: the legacy root is tightened alongside the current one.
                 trusty_mpm::daemon::doctor_claude_json_secrets_repair::repair_claude_json_secrets(
-                    d, c.mode,
+                    d,
+                    trusty_mpm::daemon::doctor_claude_json_secrets::legacy_claude_config_dir()
+                        .as_deref(),
+                    c.mode,
                 )
             })
         },

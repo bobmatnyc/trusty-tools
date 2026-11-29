@@ -219,18 +219,9 @@ impl Config {
             "ARCHITECT_READ_INBOX_DIR",
             path("ARCHITECT_INBOX_DIR", inbox.clone()),
         );
-        // #9801: usage.py's paths, read as usage.py reads them.
-        let claude_dir = path("CLAUDE_CONFIG_DIR", config.clone());
-        let usage = UsagePaths {
-            ledger: path("USAGE_LEDGER", root.join("local/usage/ledger.jsonl")),
-            cache: path(
-                "USAGE_STATUSLINE_CACHE",
-                inbox.join("statusline-usage.json"),
-            ),
-            claude_json: path("USAGE_CLAUDE_JSON", claude_dir.join(".claude.json")),
-            probe_script: root.join("scripts/usage-probe.sh"),
-            probe_log: inbox.join("usage-probe.log"),
-        };
+        // #9801: usage.py's paths, read as usage.py reads them (#12030 P3c3:
+        // shared with the usage CLI).
+        let usage = UsagePaths::from_env(root, home, get)?;
         Ok(Self {
             inbox: inbox.clone(),
             sessions_dir: path("SESSIONS_DIR", config.join("sessions")),

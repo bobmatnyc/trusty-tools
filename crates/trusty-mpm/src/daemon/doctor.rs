@@ -635,7 +635,7 @@ pub(crate) async fn run_doctor_with_claims(
         // per-session record store are readable, and whether the render rule
         // produces a figure. `tool_output_compression` above answers whether
         // there is anything to show; this answers whether it could be shown.
-        check_statusline(project_dir, &paths.root),
+        check_statusline(&paths.root),
         agent_skills,
         agent_skills_prose_hints,
     ];
@@ -696,6 +696,8 @@ pub(crate) async fn run_doctor_with_claims(
     checks.push(
         crate::daemon::doctor_claude_json_secrets::check_claude_json_secrets(
             crate::core::trusty_tools_config::managed_claude_config_dir().as_deref(),
+            // #11195: and the legacy `~/.trusty-mpm/claude-config` root's mode.
+            crate::daemon::doctor_claude_json_secrets::legacy_claude_config_dir().as_deref(),
         ),
     );
     // #8236 item 8: and now the other half — once the value is OUT of the

@@ -5,6 +5,12 @@ Each `*.json` file is one scrubbed recording written by
 (`committed_replay_fixtures_pass_the_refusal_check`) loads every file here, so
 a fixture holding a home path or a secret-shaped value fails the suite.
 
+`tests/replay_case_fold.rs` refuses a recording naming two paths that differ
+only by letter case (#12029): on macOS they are one file, on the Linux CI
+runner two, so the recording replays differently there. It reads the
+recorded channels and the path-shaped strings of the seeded inputs, because
+macOS merges the two writes before the recorder sees them.
+
 ## level_lint
 
 Sixteen runs of the Architect's `level_lint.py`, replayed in
@@ -502,4 +508,671 @@ $R record --clock 1795784400 --out $D/dashboard_schema/store.json --seed $S/sche
   --seed $S/broken=broken --seed $S/cases.json=cases.json -- $P/ds_driver.py cases.json
 $R replay $D/ids36/*.json -- <target>/debug/examples/replay_port ids36
 $R replay $D/dashboard_schema/*.json -- <target>/debug/examples/replay_port dashboard_schema
+```
+
+## dashboard_jsonl and dashboard_derive (#12029 P2b)
+
+Seventeen runs of the frozen Python reference (architect commit
+`0fbbc81eed`), recorded on 2026-11-27 with `--clock 1795784400` and replayed
+in `tests/replay_jsonl_derive.rs` against `examples/replay_port.rs`, which
+hands each to the library's own driver mirror (`dashboard::pyjsonl` and
+`dashboard::pyderive`, `replay_cases`). Every store and document is
+synthetic. No recording declares fakes: neither module starts a process.
+
+- `dashboard_jsonl/`: `driver.py`, copied beside `dashboard_jsonl.py` as
+  `dj_driver.py`, twelve recordings. `pure` covers `canonical` (sorting,
+  escapes, floats, a 30-digit integer, `NaN` and both infinities refused, a
+  repeated key), `render_line`, `render_file`, `sort_ids` (byte order, not
+  UTF-16 order), `sha256` and `changed_keys`. `parse` covers every
+  `parse_file` arm: blank lines, CRLF, each JSON error, a BOM, each shape,
+  `sv` and `version` refusal, a duplicate id and three UTF-8 errors. `read`
+  covers `read_coll`, `collections` (the change-log names, hidden files) and
+  `read_changes`. `append` is the only recording that writes, under
+  `append/` in the sandbox: a fresh log, an empty batch, `seq` continuing, a
+  torn tail, invalid trailing lines, monthly rotation (torn or not, the
+  first valid entry dating it, a non-string or missing `ts`, an existing
+  target overwritten), a 20,000-byte line across the 8 KiB scan window, a
+  BOM line, a negative `seq` and a blank log. `fsck` covers clean, damaged
+  and missing stores. `cli-*` run the module's `fsck [ROOT]` command line.
+- `dashboard_derive/`: `driver.py CASES.json`, copied beside
+  `dashboard_derive.py` and `ids36.py` as `dd_driver.py`, five recordings.
+  `predicates` covers the predicates, `decision_counts`, `tally` (with and
+  without `interactive`) and the run windows (Unicode digits, a final
+  newline, impossible dates). `ids` covers the base-34 id space, a full
+  prefix and every retire arm; one case reads the frozen clock. `times`
+  covers the activity times (offsets kept in `isoformat()`), `stamp_progress`
+  (Python `==` across `1`, `1.0` and `True`), the stale lists, `goal_sessions`,
+  `ordered` and `by_acted_on`. `pending` covers every owner-event kind and
+  `request_queue`.
+
+Not recorded: values Python cannot hash or iterate (a list `goal`, a `null`
+`sessions`) end in a traceback; a lone surrogate cannot be held by the port;
+`snapshot(store, colls)` needs a live `Store`. Regenerate with the modules
+and drivers copied to a sandbox directory `P` and each recording's `files`
+laid into `S`:
+
+```sh
+R=trusty-architect-replay; D=tests/fixtures/replay
+$R record --clock 1795784400 --out $D/dashboard_jsonl/append.json --seed $S/append=append \
+  -- $P/dj_driver.py append/cases.json
+$R record --clock 1795784400 --out $D/dashboard_derive/ids.json --seed $S/ids.json=cases.json \
+  -- $P/dd_driver.py cases.json
+$R replay $D/dashboard_jsonl/*.json -- <target>/debug/examples/replay_port dashboard_jsonl
+$R replay $D/dashboard_derive/*.json -- <target>/debug/examples/replay_port dashboard_derive
+```
+
+## dashboard_store (#12029 P2c)
+
+Five runs of the frozen Python reference (architect commit `0fbbc81eed`),
+recorded on 2026-11-28 with `--clock 1795784400` and replayed in
+`tests/replay_store.rs` against `examples/replay_port.rs`, which hands each
+to the library's driver mirror (`dashboard::store::py`, `replay_cases`).
+Every store, document and schema is synthetic. No recording declares fakes:
+the module starts no process.
+
+- `dashboard_store/`: `driver.py CASES.json`, copied beside
+  `dashboard_store.py`, `dashboard_jsonl.py` and `dashboard_schema.py` as
+  `dst_driver.py`, which points `dashboard_schema.SCHEMA_DIR` at the
+  sandbox's `schemas/`. `dir` covers versions, `if_version` (0, stale, a
+  string, a bool, a float), every id refusal (a trailing newline passes, as
+  Python's `$` does), bodies, the old mirror shape and bad `version` values,
+  all-or-nothing batches, timestamp normalization (Unicode digits included),
+  float and big-integer bytes, `order_by` across every value kind, the
+  collection listing, the brief and status-update refusals, `seed_meta`,
+  `add`, the prune log and the `DASHBOARD_*` environment. `jsonl` covers the
+  collection files, the change log (read back, since `changes*` files are
+  left out of the written-file comparison), schema warn, enforce and off,
+  `NaN` refused, reserved names, the other-format and migrate guards, corrupt
+  collection files, a change log that cannot be opened and a torn one.
+  `errors` covers a missing root, a root that is a file, a lock file that is
+  a directory, corrupt documents, a prune log that cannot be written (the
+  delete is refused) and a replace that fails midway in both formats,
+  including a rollback that fails on the same read-only directory and
+  leaves an earlier write in place, as the prototype does. `lock` holds the
+  store lock from another open file description for a few hundred
+  milliseconds: a write waits for it, a read does not.
+
+Not recorded: `add` on a jsonl store (its id is random; the dir case removes
+the file after reading it back); a lock held past the port's bounded wait
+(the prototype waits forever;
+`a_lock_that_cannot_be_taken_is_an_error_and_writes_nothing` covers the
+port); the pytest live-store refusal. The port also writes its writer-class
+claim (#12029 AC2) into `.lock`, which the comparison leaves out. Regenerate
+with the modules and driver copied to a sandbox directory `P` (a canonical
+path, e.g. under `/private/tmp` on macOS) and the case lists and `schemas/`
+in `S`:
+
+```sh
+R=trusty-architect-replay; D=tests/fixtures/replay
+$R record --clock 1795784400 --out $D/dashboard_store/dir.json --seed $S/schemas=schemas \
+  --seed $S/dir.json=cases.json -- $P/dst_driver.py cases.json
+$R record --clock 1795784400 --out $D/dashboard_store/driver-usage.json -- $P/dst_driver.py
+$R replay $D/dashboard_store/*.json -- <target>/debug/examples/replay_port dashboard_store
+```
+
+## dashboard_ids and dashboard_qual (#12029 P2d)
+
+Six runs of the frozen Python reference (architect commit `0fbbc81eed`),
+recorded on 2026-11-28 with `--clock 1795784400` and replayed in
+`tests/replay_ids_qual.rs` against `examples/replay_port.rs`, which hands
+each to the library's driver mirror (`dashboard::pyids` and
+`dashboard::pyqual`, `replay_cases`). Every store, document, counter file
+and brief registry is synthetic. No recording declares fakes: neither
+module starts a process. Each driver points the modules' defaults at the
+sandbox root: the default store is `local/owner-queue`, the brief registry
+`local/briefs/registry.jsonl`, the schemas `schemas/`.
+
+- `dashboard_ids/`: `driver.py CASES.json`, copied beside `dashboard_ids.py`,
+  `brief_ids.py`, `ids36.py`, `dashboard_derive.py`, `dashboard_store.py`,
+  `dashboard_jsonl.py` and `dashboard_schema.py` as `di_driver.py`, three
+  recordings. `functions` covers `next_id` per prefix across every id
+  collection (and a collection outside them), `used` and `free_count` with
+  odd ids (`A1`, `a02`, `A0o`, `A0l`, `A0F`, `A00`, `Azz`), the counter
+  file (`record_issued` past the top id and at `zz`, so `next` wraps to
+  `01`; refused digits; a hex-era `int` counter; a string with a final
+  newline; non-object and broken files), a corrupt document, the
+  other-format guard, a jsonl store and the brief space. `retire` covers
+  `retire_apply` dry and applied (the archive line, the prune log with the
+  stored version, a second run doing nothing), `retire_plan` across every
+  prefix and collection (a non-string title, a 200-character cut of
+  `asked`), every finished kind, `keep`, the 24 h guard, `age_days` (an
+  `int` and a `float`), a floor of `00` that frees no id, and an archive
+  directory that cannot be created (every row skipped, nothing deleted).
+  `floor` fills 863 open items on the default root and covers the usage
+  pass (the 48 h rule, `interactive`, `parked`, a blank `relayed_at`, a
+  `relayed` status with no time), the 289-free floor after it, and the
+  command line: `retire` dry (the usage-pass preview) and `--apply`, with
+  and without `--now`, and the listing with and without `--age-days`.
+- `dashboard_qual/`: `driver.py CASES.json`, copied beside
+  `dashboard_qual.py`, `dashboard_store.py`, `dashboard_jsonl.py` and
+  `dashboard_schema.py` as `dq_driver.py`, one recording. It covers `split`
+  (each digit rule, a final newline, an empty local id), `qualify`,
+  `store_sid` (an S id in `meta/state`, the default root as `S14` after
+  path normalisation, every non-S-id value, a missing and a corrupt
+  `meta/state`, a jsonl store), `resolve` (the owner hint), `with_qualifier`
+  on `items` (replacing a stored `qualified` key) and other collections,
+  and the alias rules (malformed rules dropped, an own document kept, a
+  bad collection name raised).
+
+Each directory also holds a `driver-usage.json` run. Not recorded:
+`next_id` returning `None` (a full prefix; the `dashboard_derive/ids`
+recording covers it); a delete refused by a version conflict between the
+plan and the delete (`a_refused_delete_leaves_the_archived_item_in_place`
+covers the port); a bad `--now` or `--age-days` value and an exhausted
+brief space, which end in a traceback; a symlinked default root. Regenerate
+with the modules and drivers copied to a sandbox directory `P` and the case
+lists in `S`:
+
+```sh
+R=trusty-architect-replay; D=tests/fixtures/replay
+$R record --clock 1795784400 --out $D/dashboard_ids/floor.json --seed $S/ids-floor.json=cases.json \
+  -- $P/di_driver.py cases.json
+$R record --clock 1795784400 --out $D/dashboard_qual/cases.json --seed $S/qual-cases.json=cases.json \
+  -- $P/dq_driver.py cases.json
+$R replay $D/dashboard_ids/*.json -- <target>/debug/examples/replay_port dashboard_ids
+$R replay $D/dashboard_qual/*.json -- <target>/debug/examples/replay_port dashboard_qual
+```
+
+## owner_answers and pending-answers (#12029 P2e)
+
+Eight runs of the frozen Python reference (architect commit `0fbbc81eed`),
+recorded on 2026-11-28 with `--clock 1795784400` and replayed in
+`tests/replay_owner_answers.rs` against `examples/replay_port.rs`, which
+hands `owner_answers` to the library's driver mirror
+(`dashboard::pyanswers`, `replay_cases`) and `pending-answers` to the
+port's command line (`dashboard::pyanswers::cli`). Every store is
+synthetic. No recording declares fakes, and the command writes nothing.
+
+- `owner_answers/`: `driver.py CASES.json`, copied beside
+  `owner_answers.py`, `pending-answers.py`, `dashboard_derive.py`,
+  `dashboard_qual.py`, `dashboard_store.py`, `dashboard_jsonl.py`,
+  `dashboard_schema.py` and `ids36.py` as `oa_driver.py`; the default store
+  is `local/owner-queue` under the sandbox root. `cases` covers `pending`
+  on the default root with every event kind and every relay rule
+  (`relayed` true, a string and a blank string, `relayed_at`, a note
+  starting "Relayed" after a space, "Acknowledged"), multi-decision `subs`,
+  linked and unlinked Architect Do, self-test canaries (flag and title),
+  due, future and unparseable parks, clarify chips, parked items, the
+  frozen clock (no `now`), and the ILIO split under
+  `DASHBOARD_ACTOR=architect-ilio`; `qualified` (`S14` on the default root,
+  `meta/state`'s S id, bare on an unknown store, `owner_command` bare, an
+  existing `qid` replaced, a `meta/state` that is not an object);
+  `resolve_id` (bare, own, another store's S id); a jsonl store, the
+  other-format guards, a bad jsonl line, a corrupt document, a collection
+  that is a file and an unreadable directory (mode `000`, restored at the
+  end); and `main`, the script's `__main__` block: the default root,
+  `--root`, `$DASHBOARD_ROOT` (set, empty), the ILIO trial, the three exit
+  codes, `--help`, a missing value, an unknown flag and an abbreviation.
+- `pending-answers/`: the script's own command line on seeded stores:
+  `listed` and `env-root` (every per-kind line: Architect Do with missing
+  task and session, nudge with and without a session, a
+  `status_requested_at` request, the ledger suffix, `owner_command`'s bare
+  id, a session store's `S0c:` ids), `empty` (exit 0), `not-a-dir` (exit 2,
+  the `OSError` line), `help` and `bad-arg`.
+
+Not recorded: an `interactive` line from the command, whose text names the
+questions session (`tm-architect`), which the recorder refuses
+(`interactive_line_matches_the_script` pins it; the `pending` cases cover
+the event); a `StoreError` from the command, which ends the script in a
+traceback (the port prints its last line and exits 1); the default root
+outside the sandbox. The two live folds have their own synthetic corpora,
+checked against the frozen Python outside the replay tool:
+`tests/fixtures/owner_answers/alert_corpus.json`
+(`poller_owner_answers_follow_the_python_pending_rule`, the frozen
+`fleet-poll.py` alerts) and `tests/fixtures/dashboard/tally_corpus.json`
+(`tally_follows_the_python_rule_for_canaries_interactive_decisions_and_relays`,
+the frozen `dashboard-db.py tally`). Regenerate with the modules and the
+driver copied to a sandbox directory `P` and the case list and seed stores
+in `S`:
+
+```sh
+R=trusty-architect-replay; D=tests/fixtures/replay
+$R record --clock 1795784400 --out $D/owner_answers/cases.json --seed $S/cases.json=cases.json \
+  -- $P/oa_driver.py cases.json
+$R record --clock 1795784400 --out $D/pending-answers/listed.json --seed $S/store=store \
+  -- $P/pending-answers.py --root store
+$R record --clock 1795784400 --out $D/pending-answers/env-root.json --seed $S/store=store \
+  --env DASHBOARD_ROOT=store -- $P/pending-answers.py
+$R replay $D/owner_answers/*.json -- <target>/debug/examples/replay_port owner_answers
+$R replay $D/pending-answers/*.json -- <target>/debug/examples/replay_port pending-answers
+```
+
+## questions_rc and start-architect-questions (#12029 P2f)
+
+Twenty-four runs of the frozen Python reference (architect commit
+`0fbbc81eed`), recorded on 2026-11-28 with `--clock 1795784400` and
+replayed in `tests/replay_questions_rc.rs` against `examples/replay_port.rs
+questions_rc`, which hands every mode to the library's driver mirror
+(`questions::cases::replay`). Every store, queue and pane is synthetic; the
+session is `qna-alpha`.
+
+`questions_rc/driver.py` is copied beside `questions_rc.py`,
+`start-architect-questions.sh`, `dashboard_store.py`, `dashboard_jsonl.py`
+and `dashboard_schema.py` as `qrc_driver.py`. It points both scripts at the
+sandbox root, which stands for the checkout, and changes none of their text:
+
+- `rc ARGS...` runs `questions_rc.main` with `ROOT` the sandbox root, the
+  store at `local/owner-queue`, `HERE` empty (so `rc-restore.sh`,
+  `rc-disconnect.sh` and `start-architect-questions.sh` run by bare name and
+  the recording's fakes answer), `settle`'s 2 s sleeps as no-ops, and
+  `-L trusty-replay-p2f` added to every tmux call.
+- `start ARGS...` sources the launcher in `bash -c` with `$0` =
+  `<root>/scripts/start-architect-questions.sh`, after two shell functions:
+  `tmux` (adds `-L trusty-replay-p2f`) and `date` (the frozen instant for
+  `-u +%H:%MZ` and `-u +%H:%M:%SZ`). `python3` (for `input-state.py` and
+  `ARCH_Q_RC`) and `relay.sh` are fakes.
+- `cases CASES.json` runs the pure functions: `open_ids`, `decide`,
+  `rc_from_capture` and `url_from_capture` (on lines, and on pane text
+  through `splitlines`), `settle` on scripted reads, `step`, `write_state`
+  and `read_queue`.
+
+The Architect ruling of 2026-11-28 (C1 to C4) holds as follows. The only
+tmux the recordings reach is the recorder's `PATH` fake, and every recorded
+call and canned answer names `-L trusty-replay-p2f`
+(`questions_replay_tmux_calls_use_the_private_socket`). Every write is
+under the sandbox root (`questions_replay_writes_stay_in_the_sandbox`). No
+recorded path differs from another only by letter case
+(`questions_fixture_paths_never_differ_only_by_case`). The port reaches a
+`PATH` tmux only through `TmuxCli::on_path_with_socket`, which always
+carries the socket; its live runner takes tmux from a fixed directory list
+(`live_options_never_resolve_tmux_through_path`).
+
+| Recording | Case |
+|---|---|
+| `rc-start`, `rc-on`, `rc-off` | Each action: its script and arguments, then `settle` re-reading the pane (a fake pane never changes, so `rc-on` and `rc-off` read it five times) |
+| `rc-none-on`, `rc-none-down` | No action: the URL from the live pane (newest of two), and a stopped session |
+| `rc-dry-run`, `rc-dry-run-off` | `--dry-run` (with an extra argument): no action, nothing written |
+| `rc-env-paths` | `ARCH_Q_QUEUE` and `QUESTIONS_RC_STATE` (relative), a CRLF, CR and blank-line queue, a non-string status, an interactive `decision`, `/rc failed`, an action script that exits 1 |
+| `rc-no-store` | No store directory, `QUESTIONS_RC_STATE` empty |
+| `start-usage`, `start-bad-id`, `start-bad-flag`, `start-empty-arg` | Argument errors, exit 2 |
+| `start-dry-down`, `start-dry-up` | `--dry-run` with the session stopped and running (the input-state read still runs) |
+| `start-up-typed`, `start-up-relay`, `start-up-relay-fails`, `start-up-unknown`, `start-custom-queue` | A running session: duplicate ids, a queue without a final newline, every input state (typed, empty, suggestion, none, two lines), the relay prompt and its failure, a nested `ARCH_Q_QUEUE` |
+| `start-no-config`, `start-config-file` | A stopped session with no Claude config dir, or a file in its place: exit 1 |
+| `cases`, `driver-usage` | The pure functions, and the driver's usage |
+
+Not recorded: the launch itself (`tmux new-session` and the `relaunch.log`
+line), because its prompt names the default questions session, which the
+recorder refuses; `start_launch_runs_only_on_the_private_socket_and_logs_the_url`
+pins its argv and log line against the frozen script on a private `-S`
+socket. A store error, a missing script and a tmux that cannot start end the
+Python in a traceback; the port prints one line and exits 1. Where the frozen
+scripts carry on after a failed tmux call or write (`capture-pane` exiting
+non-zero, a failed queue append or `mkdir`, `new-session` failing, a failed
+`relaunch.log` append), the port stops with exit 1 and writes nothing after
+it. Each has its own test: `capture-pane` in
+`rc_exits_1_and_keeps_the_state_file_on_a_failed_capture_pane` and
+`start_exits_1_with_no_rc_line_on_a_failed_capture_pane`, the queue in
+`start_exits_1_with_no_tmux_call_when_the_queue_dir_cannot_be_made` and
+`start_exits_1_with_no_tmux_call_when_the_queue_append_fails`, `new-session`
+in `start_exits_1_before_started_with_no_relaunch_log_on_a_failed_new_session`
+and the log in
+`start_exits_1_with_no_rc_line_when_the_relaunch_log_append_fails`. With
+several ids, a failed append keeps the ids appended before it. A queue that is not
+UTF-8 cannot be a recorded file.
+
+D5, the default Claude config dir: with no `CLAUDE_CONFIG_DIR`, Python always
+uses `$HOME/.trusty-tools/trusty-mpm/claude-config` and ignores `install.toml`
+and `TRUSTY_MPM_CONFIG_DIR`. The port resolves the base through `install_paths`,
+so `TRUSTY_MPM_CONFIG_DIR` or `install.toml` moves the dir (test:
+`start_uses_trusty_mpm_config_dir_for_the_claude_config_default`). A malformed
+`install.toml`, or a relative or empty config value, exits 1 with no
+`new-session` and no `relaunch.log`, while ids already appended stay queued
+(test: `start_exits_1_with_no_new_session_when_install_toml_is_malformed`). An
+empty `HOME` resolves relative to the cwd; that edge is known and left as is,
+because `tm` always sets `HOME`.
+
+Regenerate with the scripts and the driver
+copied to a sandbox directory `P` whose path has no symlink (the probe
+compares canonical paths), each recording's `files` laid into `S/<name>` and
+its `fakes.stubs` into `S/<name>.fakes.json`:
+
+```sh
+R=trusty-architect-replay; D=tests/fixtures/replay/questions_rc
+$R record --clock 1795784400 --out $D/rc-on.json --seed $S/rc-on/local=local \
+  --fakes $S/rc-on.fakes.json --env ARCH_Q_SESSION=qna-alpha -- $P/qrc_driver.py rc
+$R record --clock 1795784400 --out $D/start-up-relay.json --fakes $S/start-up-relay.fakes.json \
+  --env ARCH_Q_SESSION=qna-alpha --env ARCH_Q_INPUT_STATE=input-state.py --env ARCH_Q_RELAY=relay.sh \
+  --env ARCH_Q_RC=questions_rc.py --env ARCH_Q_RC_SLEEP=0 --env ARCH_Q_RC_TRIES=2 \
+  -- $P/qrc_driver.py start D01
+$R record --clock 1795784400 --out $D/cases.json --seed $S/cases.json=cases.json \
+  -- $P/qrc_driver.py cases cases.json
+$R replay $D/*.json -- <target>/debug/examples/replay_port questions_rc
+```
+
+## dashboard-db (#12029 P2g)
+
+133 runs of the frozen Python reference (architect commit `0fbbc81eed`),
+recorded on 2026-11-28 with `--clock 1795784400` and replayed in
+`tests/replay_dashboard_db.rs` against `examples/replay_port.rs
+dashboard-db`, which runs the port's command line (`dashboard::pydb::run`).
+Every store, queue, ledger and config is synthetic (sample names only).
+
+`dashboard-db/driver.py` is copied beside `dashboard-db.py` and the modules
+it imports as `ddb_driver.py`. It points the script's checkout at the
+sandbox root (the working directory): `dashboard_store.DEFAULT_ROOT` at
+`local/owner-queue`, `dashboard_schema.SCHEMA_DIR` at `schemas/dashboard`,
+`architect_config`'s default file at `local/architect.json`, `il_remind`'s
+ledger at `local/il` and the questions state at `inbox/questions-rc.json`;
+it sets argparse's program name to `dashboard-db.py` and changes none of the
+script's text. The 24 recordings that touch a schema seeded the frozen
+`schemas/dashboard`; that seed is kept once, verbatim, in
+`../dashboard-db/frozen-schemas.json` (with the list of recordings that use
+it), and `tests/replay_dashboard_db.rs` lays it back into each before the
+replay (`dashboard_db_recordings_share_one_frozen_schema_copy`). Seeded
+paths and hosts are neutral: status briefs under `sample/notes/`, tailnet
+origins under `example.com`, and `set-specs` uses plain `/files/` URLs; the
+legacy `/files/local/briefs/` specs form is pinned by
+`reader_path_rewrites_the_legacy_brief_form` instead of a recording.
+
+| Recordings | Case |
+|---|---|
+| `get-*`, `list-*` | qualified, bare and alias ids, another store's S id (exit 1), a missing doc (exit 1), a bad collection name (exit 2), `--status` |
+| `set-*` | the new-id warning and `--allow-id`, the blind-overwrite conflict and a version conflict (exit 3), `steps`, task progress and goal refusals, `specs` normalisation with a tailnet config, the progress stamp kept and moved, the questions title and schema, the settings level, the sessions `site` block, a qualified or retired `A` id, bad JSON, `--json` from a file, a missing file and stdin, a body that is not an object, the level-lint warnings |
+| `update-*` | progress stamp, touch, title URL, leaving `interactive` (`QUESTIONS_RC_KICK=off`), the recommended-option notice and both refusals, not found, a qualified id, a version conflict, a bad `--if-version`, questions, a goal refusal |
+| `delete-*`, `pruned-*` | a delete with its prune-log line, not found, a version conflict; the log filtered by id and collection, and no log |
+| `next-*`, `create-*` | the next id, the retired `A`, an empty prefix; every `items` default and refusal (`context`, string options, `subs`, a short D detail, a T without instruction), questions, goals, the counter file |
+| `log-*`, `status-brief-*` | an entry (bare and qualified), empty text, another collection, not found; a brief added, moved to the front, refused by the schema |
+| `summary*`, `requests-*`, `validate`, `fsck-dir`, `tally-*` | the resume lines (18 answers and the `more` line), the request queue as text and JSON, the whole-store check (exit 1), `fsck` on a dir store (exit 2), the tally line and JSON |
+| `footer-*` | questions unlinked, linked (`rc` on), `rc` off, `$QUESTIONS_RC_STATE`, JSON; the reminders line present, nothing due, a failed read and no ledger; a tailnet link, an unusable config, a missing root, no interactive item |
+| `batch-*` | set, update, delete and a meta set in one batch; `{ops: [...]}` on stdin; a conflict, a refusal, an empty list, an unknown op, a questions schema refusal |
+| `usage-*`, `help-*`, `env-*` | argparse errors (no command, missing required arguments, an unknown command or flag, `--root` after the command), help, `$DASHBOARD_ROOT` and `$DASHBOARD_ACTOR`, a bad `$DASHBOARD_FORMAT` |
+| `jsonl-*` | AC1 in the jsonl format: get, set, update with schema warnings, create, delete, batch, fsck, tally, summary, and a jsonl read of a dir store |
+
+Intended divergences (#12029 P2g):
+
+- (a) answer note: the port's `pending` appends `: <trimmed answer_note>` to a
+  plain answered event as the bundled copy's `_with_note` does; the frozen
+  `dashboard_derive.py:491` drops it. Pinned by
+  `answered_text_carries_the_trimmed_answer_note`; the `owner_answers`
+  replay applies it as `ANSWER_NOTE_DIVERGENCE`, and no `dashboard-db`
+  recording holds an answer note.
+- (b) in-process kick: leaving `interactive` runs one `questions::rc` pass on
+  a worker thread after the store write released its lock, where the script
+  spawns `questions_rc.py` detached. `update` waits for it at most
+  `TMUX_TIMEOUT` (10 s); past that it prints `questions_rc kick failed: timed
+  out after 10 seconds` and returns with the exit unchanged, and the pass
+  ends with the process. Off under `QUESTIONS_RC_KICK=off`; an error is a
+  stderr line with the exit unchanged. Pinned by
+  `kick_runs_after_the_write_and_never_changes_the_exit_code` and
+  `a_kick_slower_than_its_bound_is_one_warning_and_exit_0`; every recording
+  that leaves `interactive` sets `QUESTIONS_RC_KICK=off`.
+- (c) reminders through `datg`: the footer runs one bounded `datg --project
+  <ledger> reminders --due --json` on `PATH` and formats the rows as
+  `il_remind.footer_line`, where the script imports `datg` and `il_remind`.
+  The `datg` fake in `footer-reminders*` answers with the rows the script
+  read from the same `state.json`, so stdout matches; the replay test adds
+  the one call (`DATG_CALL`) to the four recordings with a ledger. Pinned by
+  `reminders_line_formats_the_datg_rows_as_il_remind_does` and
+  `reminders_line_names_each_failure` (a spawn failure, a non-zero exit, a
+  traceback, a bad row and a missing key each name their class). With
+  per-PM state directories and `$TMUX_PANE` set, tmux names the directory,
+  so the port runs `datg` and reads its `state.json missing` answer as no
+  line, as the script's `isfile` is false; any other failure there is the
+  `check failed` line
+  (`reminders_line_is_absent_when_the_tmux_pm_has_no_ledger`).
+- (d) uncaught exceptions: a schema that cannot load, an `OSError` outside
+  the store, a bad counter digit, a lock wait past 10 s and the writer-class
+  refusal print one `<Class>: <msg>` line and exit 1, where the script prints
+  a traceback. `a_create_whose_counter_cannot_be_written_exits_1_after_the_write`
+  pins the counter case: the document is written first, as in the script.
+- (e) help example: the top help's `status-brief` example is `MB0be9
+  sample/notes/x.md`, where the frozen help names a path under the
+  Architect's private brief directory. `help-top` was recorded from the
+  frozen script and holds the port's example in that one place; pinned by
+  `help_names_a_neutral_status_brief_example`.
+
+The schema subset gained `\d \D \s \S \w \W` (also in a class) and the `\n
+\t \r \f \v` escapes for this slice: the frozen `items.schema.json` uses
+`^[^/\s]+/\S+\.md$` and `^[^\n]{1,120}$`
+(`status_brief_pattern_matches_python_whitespace`). The shared lock is
+`dashboard_db_writes_take_the_shared_store_lock` (AC2). Not recorded: a
+traceback (the probe refuses the script's own frames outside the sandbox,
+e.g. a bad `$DASHBOARD_SCHEMA`), the kick itself (it reaches tmux), a lock
+wait. Regenerate with the frozen `scripts/` and `schemas/` exported to a
+sandbox directory `P` whose path has no symlink, the driver copied in as
+`P/scripts/ddb_driver.py`, and each recording's `files` laid into `S`. After
+recording, move the `schemas/` seed into `frozen-schemas.json` and write the
+(e) example into `help-top`:
+
+```sh
+R=trusty-architect-replay; D=tests/fixtures/replay/dashboard-db
+$R record --clock 1795784400 --out $D/tally-text.json --seed $S/local=local \
+  -- $P/scripts/ddb_driver.py --root local/owner-queue tally
+$R record --clock 1795784400 --out $D/footer-reminders.json --seed $S/local=local \
+  --fakes $S/datg-rows.json -- $P/scripts/ddb_driver.py --root local/owner-queue footer
+$R replay $D/*.json -- <target>/debug/examples/replay_port dashboard-db
+```
+
+## dashboard_updates and dashboard_attach (#12029 P2h)
+
+Twenty-four runs (21 updates, 3 attach) of the frozen Python reference (architect commit
+`0fbbc81eed`), recorded on 2026-11-28 with `--clock 1795784400` and
+replayed in `tests/replay_dashboard_updates.rs` against
+`examples/replay_port.rs`, which hands each to the library's driver mirror
+(`dashboard::pyupdates::cases::replay`, `dashboard::pyattach::cases::replay_cases`).
+Every store, inbox line, schedule and upload body is synthetic: task ids are
+`Tq…` samples, sessions `pm-…`. No recording declares fakes. Every
+`ar-` id the public-leak `ARCH_ID` rule matches is the lint's `T01`
+placeholder, written with a trailing `@1127` or as a whole quoted value
+where the rule allows it. The cases no allowed form can carry (the id in parentheses,
+after `é`, before `_`, `é` or a capital, as a whole command-line argument,
+and quoted in the jsonl store's schema warning) are counted in
+`scripts/public_leak_baseline.tsv`.
+
+- `dashboard_updates/`: `driver.py`, copied beside `dashboard_updates.py`,
+  `dashboard_store.py`, `dashboard_jsonl.py` and `dashboard_schema.py` as
+  `du_driver.py`; it points the store root at `local/owner-queue`, the
+  inbox at `inbox` and the schemas at `schemas/dashboard` under the sandbox
+  root. `cli-*` run the script's `main`: the ingest pass on a seeded store
+  and inbox in both formats (tags, bare ids, Unicode spaces and digits,
+  handbacks, task notes, the owner answer, relay and done entries, the
+  72 h floor, duplicates, a numeric `ts`, the 400-character cut), `note`
+  with and without an inbox and with `--by` first, the four bad-usage forms
+  (exit 2), a listing that fails (a corrupt document, a torn jsonl line:
+  an `errors` entry and exit 0), `$DASHBOARD_ROOT` and `$DASHBOARD_INBOX`
+  set and empty, no store, extra arguments, and `updates` values that are a
+  string, a dict and a list holding a `True` `at`. `cases-dir` and
+  `cases-jsonl` run the functions: `one_paragraph`, `TAG`, `BARE`,
+  `HANDBACK` (backtracking, lookarounds, `\b`, Unicode `\d` and `\s`), the
+  three line parsers, `candidates` (CRLF and CR line ends), `item_entries`,
+  `pick_task_items`, `stale_notes`, `annotate_stale`, `ingest` twice (no
+  new entry the second time), a one-hour window, `add_note`, a missing
+  root, and the `TypeError`s of an unhashable `at` and a non-iterable
+  `updates`.
+- `dashboard_attach/`: `driver.py CASES.json`, copied beside
+  `dashboard_attach.py`, `dashboard_il.py`, `dashboard_store.py`,
+  `dashboard_jsonl.py` and `dashboard_schema.py` as `da_driver.py`; an upload
+  body is read from the file the case names. `cases-dir` and `cases-jsonl`
+  cover `clean_name` (NFC composition, a singleton to ASCII, Hangul, the
+  refusals, the 100-character cut), `content_type`, `max_bytes` (every
+  fallback), `ITEM_ID` and `SESSION_RE` (a final newline), `_read_schedule`,
+  `attach_dir` (each placement, a repeated name, the session store, the
+  fallback on a missing or broken schedule), `_safe_dir` (a symlinked base,
+  target and ancestor, a file base: refused with nothing made), `save`
+  (`-2`, `-3`, an empty, oversize and short body), `record` (the cap, a
+  string `attachments`), `handle_upload` (every refusal, each `il` label,
+  a cap of 1 byte, a store that cannot be written: the saved file is
+  removed) and `serve_file`.
+
+The empty directories a case needs are made by `mkdir` cases (the recorder
+keeps files only), and the symlinks are removed at the end of the list
+(the recorder refuses one left in the sandbox). Intended divergence (#12029
+P2h Q5): the owner-answer update text is `Owner answered <id>: ...`, where
+the frozen script names the owner; the recordings were patched to the
+port's text after recording (`answer_text_is_neutral`,
+`item_entries_use_the_neutral_answer_text`). The jsonl recordings seeded the
+frozen `schemas/dashboard`; the seed was removed after recording and
+`tests/replay_dashboard_updates.rs` lays P2g's single copy
+(`../dashboard-db/frozen-schemas.json`) back in (`WITH_SCHEMAS`).
+
+Not recorded: `check_item` (not ported: no case calls it, and the server
+button that does is not ported); a traceback from the command line (the
+probe refuses the script's own frames), so the `TypeError` arms are covered
+by the `cases` lists and the CLI's last-line form by
+`dashboard_updates_writes_take_the_shared_store_lock`; an inbox file that is
+not UTF-8 (the recorder keeps text writes only;
+`an_unparseable_inbox_line_is_skipped`); a conflict between the listing and
+the write (`a_conflict_is_reported_and_writes_nothing`); five record
+conflicts (`record_retries_five_conflicts_then_gives_up`); the `-999` name
+limit (`save_links_without_overwriting_and_numbers_collisions`). The NFC
+tables are generated by `dashboard_attach/regen_nfc.py`. Regenerate with the
+frozen modules and `schemas/` exported to a sandbox directory `P` (a
+canonical path), the drivers copied in as `P/scripts/du_driver.py` and
+`P/scripts/da_driver.py`, and the seed trees and case lists in `S`:
+
+```sh
+R=trusty-architect-replay; D=tests/fixtures/replay
+$R record --clock 1795784400 --out $D/dashboard_updates/cli-ingest-dir.json --seed $S/dir/local=local \
+  --seed $S/dir/inbox=inbox -- $P/scripts/du_driver.py cli
+$R record --clock 1795784400 --out $D/dashboard_updates/cases-jsonl.json --seed $S/jsonl/local=local \
+  --seed $S/jsonl/inbox=inbox --seed $S/upd-cases.json=cases.json --env DASHBOARD_FORMAT=jsonl \
+  --seed $P/schemas=schemas -- $P/scripts/du_driver.py cases cases.json
+$R record --clock 1795784400 --out $D/dashboard_attach/cases-dir.json --seed $S/att/body=body \
+  --seed $S/att/local=local --seed $S/att-cases.json=cases.json -- $P/scripts/da_driver.py cases.json
+$R replay $D/dashboard_updates/cli-*.json -- <target>/debug/examples/replay_port dashboard_updates
+```
+
+## dashboard_add and dashboard_remind (#12029 P2i)
+
+Five runs of the frozen Python reference (architect commit `0fbbc81eed`),
+recorded on 2026-11-28 with `--clock 1795784400` and replayed in
+`tests/replay_dashboard_add.rs` against `examples/replay_port.rs
+dashboard_add`, which hands each to the library's driver mirror
+(`dashboard::pyadd::cases::replay_cases`). Every store, ledger state and
+body is synthetic: ledger ids use the `tt` code (`tt-T01`, `tt-G01`),
+dashboard ids are `T..` and `G..`, sessions `pm-…`. No recording declares
+fakes.
+
+`dashboard_add/driver.py CASES.json` is copied beside `dashboard_add.py`,
+`dashboard_remind.py`, `il_dashboard_sync.py`, `datg.py`, `il_remind.py`,
+`dashboard-db.py` and the modules they import as `dar_driver.py`. It runs
+each case the way the server's handler does after its guard and body read,
+with three seams replaced by the case's scripted answers (architect ruling
+Q4): `dashboard_add._run` for the ledger script, `datg.load_state` and
+`datg.write_ops_ev`. Each answer is `{argv, rc, stdout | state, stderr,
+raise}`; the driver prints every ledger call as `datg <argv>` (and `stdin
+<ops>` for a batch) and `argv mismatch` when it differs from the case's, so
+the replay asserts the port's calls one by one. `dashboard-db.py` runs in
+the driver's process with its checkout at the sandbox root, so it reads the
+frozen clock. The new item's fixed session name is a fleet session name:
+the recordings were made with `--session` naming it, so they hold
+`session-1`, and the replay test puts the name back before comparing
+(`restore`).
+
+| Recording | Case |
+|---|---|
+| `cases-add` | tasks with and without a goal (by `maps` and by id suffix), session and priority; a parked overflow task with reminders and its own `maps`; a parked task the dashboard refuses (no `done_when`); every body refusal (kind, title, done when, priority as `0`, `6`, `true`, `false`, `2.0`, `"3"`, session, goal, an inactive or unknown goal, an unknown session); an over-long `by` (uncaught); a goal with no ledger goal; the ledger's refusal with and without a message; blank `datg add` stdout (`IndexError`); a failed priority update (the mislabelled 502); a failed or unparseable state read, a timeout and a spawn failure after or at the add (502 `nothing was added`); a task missing from the state (`StopIteration`); a dashboard refusal (an empty goal); no answer left; the items and `il_steers` documents |
+| `cases-goal` | no rank (dashboard rank max + 1), a free rank, a taken rank, rank `0`, `1000`, `true`, `2.5`, `""`; finish and title refusals; a failed mapping update; the ledger's refusal; a timeout |
+| `cases-remind` | done, snooze with the default, 5 and 1440 minutes, snooze of a done reminder (409), done of a done one, no reminder and no task (404), an id with a final newline, every body refusal (id shapes, action, `n` and `minutes` as bool, float, string, out of range, explicit null), a failed or unparseable read, a failed batch, a spawn failure, a timeout (uncaught) |
+| `cases-item` | `new_item` with and without the state (goal prefix, empty goal and title, `pct` as float and string, parked with and without overflow, reminders, ad-hoc and ranked goal priority, a task `maps`, an unmapped goal and its stderr warning, a `None` goal), `derived_instruction`, `park_body`, `_text` and `_int` |
+| `driver-usage` | the driver's usage line (exit 2) |
+
+The `il_steers` documents take random ids, so the `steers` case prints
+their data sorted and removes them. Not recorded: a `dashboard-db` timeout
+(in process it cannot time out), the writer-class refusal and the shared
+lock (`add_writes_take_the_shared_store_lock`,
+`a_store_claimed_by_the_rust_writer_refuses_with_nothing_written`), an
+id-less create (`an_id_less_create_answers_201_with_an_empty_dash`), a
+failed notice (`a_failed_notice_escapes_the_handler_after_the_item_is_written`)
+and the live `datg` on `PATH` (`datg_runs_from_path_end_to_end`).
+Regenerate with the frozen `scripts/` and `schemas/` exported to a sandbox
+directory `P` with no symlink in its path, the driver copied in as
+`P/scripts/dar_driver.py`, and the case lists in `S`:
+
+```sh
+R=trusty-architect-replay; D=tests/fixtures/replay/dashboard_add
+$R record --clock 1795784400 --env TZ=UTC --session <the item session> --out $D/cases-add.json \
+  --seed $S/cases-add.json=cases.json -- $P/scripts/dar_driver.py cases.json
+$R record --clock 1795784400 --env TZ=UTC --out $D/driver-usage.json -- $P/scripts/dar_driver.py
+$R replay $D/cases-add.json -- <target>/debug/examples/replay_port dashboard_add
+```
+
+## statusline-tee (#12030 P3a)
+
+Twenty-six runs of the frozen `statusline-tee.sh` (architect commit
+`2088d57a4b`), recorded on 2026-11-28 under the sandbox's `/bin/bash` (3.2)
+and replayed in `tests/replay_statusline_tee.rs` against the shipped
+`trusty-architect-statusline-tee`, which needs no clock and no example arm.
+Every recording is the recorder's capture of the script's real output; none
+was written or edited by hand. Payloads are synthetic statusLine JSON with
+neutral `/sample/...` paths; accounts are `@example.com`.
+
+tm is `TM_BIN=/bin/sh`, so `"$TM" statusline "$@"` runs the sandbox file
+`statusline` as a shell script with the arguments after it. The stand-in
+copies its stdin to `stdin-seen-by-tm`, so the written-file channel holds
+the exact bytes tm received, and prints its arguments. The recorder feeds
+stdin as text: NUL bytes and any newline run fit, bytes that are not UTF-8
+do not (`shipped_passes_non_utf8_stdin_through_byte_for_byte` covers those
+on the binary). The recorder scrubs a `.sh` program's directory as `{PROG}`,
+as it does for a `.py` script, because bash names the script in its error
+lines (`record_scrubs_a_shell_scripts_own_directory`).
+
+| Recording | Case |
+|---|---|
+| `rate-limits`, `no-trailing-newline`, `trailing-newlines`, `crlf`, `nul-bytes` | the cache written over an old one or into an inbox without one; every trailing `\n` stripped, a `\r` kept, NUL bytes dropped |
+| `no-rate-limits`, `rate-limits-unquoted`, `empty-stdin` | no `"rate_limits"` literal: the old cache untouched; tm still runs on empty stdin |
+| `extra-args` | arguments passed unchanged, an empty one included |
+| `tm-fails`, `tm-exit-42`, `tm-signal`, `tm-no-read-large` | tm's stdout, stderr and code (1, 42, 128 + SIGTERM); a 140 kB payload tm never reads |
+| `missing-inbox`, `inbox-is-a-file` | the cache write fails silently; tm runs |
+| `tm-missing`, `tm-not-executable`, `default-tm-missing`, `default-tm-empty-env`, `default-tm-not-executable` | 127 and 126, at `TM_BIN` and at the default `$HOME/.cargo/bin/tm` (an empty `TM_BIN` counts as unset) |
+| `account-config-dir`, `account-empty-override`, `account-default-dir` | `CLAUDE_CONFIG_DIR`, an empty `USAGE_CLAUDE_JSON`, the default config dir |
+| `account-missing`, `account-two-matches`, `account-empty-value` | an empty account line; the first text match wins (a space before the colon never matches) |
+
+Divergences, each with its test:
+
+- **stderr where tm cannot start or dies by a signal** (Architect ruling Q4):
+  bash prints `<script>: line 30: <path>: No such file or directory` (127) or
+  `Permission denied` (126), and a job line with pids on a signal; the port
+  prints one `trusty-architect-statusline-tee: <path>: <error>` line and
+  nothing on a signal. Those six recordings compare stdout, exit code and
+  writes only (`statusline_tee_stderr_divergences_are_only_the_ruled_cases`).
+- **A failed write or rename removes the temp file.** The script leaves a
+  partly written `.statusline-usage.<pid>`, and its `mv` onto a directory
+  named `statusline-usage.json` moves the temp file into it; the port's
+  rename fails and it removes the temp file
+  (`a_cache_path_that_is_a_directory_fails_open_and_leaves_no_temp_file`).
+  The temp name holds a pid, so neither case can be recorded.
+- **A `.claude.json` holding a NUL byte**: BSD grep prints `Binary file ...
+  matches` and the script caches that text as the account; the port reads
+  the bytes and finds the address
+  (`a_claude_json_holding_a_nul_byte_still_yields_the_account`).
+- **NUL bytes in stdin under bash 5** print `warning: command substitution:
+  ignored null byte in input`; bash 3.2 (the recordings) and the port print
+  nothing.
+- **The default inbox** is `<working directory>/inbox`: the binary has no
+  script directory, so its working directory (the Architect checkout) stands
+  for `<scripts>/..`. Every other path is resolved as the script does
+  (`paths_follow_the_script_defaults_and_treat_empty_as_unset`). An unset
+  `HOME` reads as empty, where the script stops under `set -u`.
+- **The default `.claude.json`** (no `USAGE_CLAUDE_JSON`, no
+  `CLAUDE_CONFIG_DIR`) is `<config dir>/.trusty-tools/trusty-mpm/claude-config/.claude.json`,
+  the config dir from `install_paths::config_dir`. With no
+  `TRUSTY_MPM_CONFIG_DIR` and no `install.toml` `config_dir` it is the
+  script's `$HOME/...` path byte for byte; a `HOME` ending in `/` loses the
+  script's `//` (the same file)
+  (`default_claude_json_is_the_scripts_path_for_a_plain_home`). The script
+  reads neither override; the port follows both, as tm does
+  (`default_claude_json_follows_install_paths_overrides`). An unset or empty
+  `HOME`, a relative `TRUSTY_MPM_CONFIG_DIR` or a broken `install.toml`
+  leaves no default, so the account line is empty and tm still runs; the
+  script reads `/.trusty-tools/...` for an empty `HOME`
+  (`an_unresolvable_claude_config_leaves_no_claude_json`,
+  `an_unresolvable_claude_config_fails_open_with_an_empty_account`).
+- **A shebang-less executable** as tm: bash runs it as a shell script; the
+  port fails to start it (126).
+
+The account rule is the script's `grep -o` / `sed` text rule, not the
+poller's `detect_account` JSON read
+(`account_rule_table_matches_the_shell`, `account_rule_differs_from_detect_account`).
+
+Regenerate with the frozen script exported to a sandbox directory `P`
+(never the live checkout), each case's input files laid into `S/<case>`:
+
+```sh
+R=trusty-architect-replay; D=tests/fixtures/replay/statusline-tee
+$R record --out $D/rate-limits.json --stdin-file $S/rate-limits.stdin --env TM_BIN=/bin/sh \
+  --env 'SUPERVISOR_INBOX_DIR={ROOT}/inbox' --env 'USAGE_CLAUDE_JSON={ROOT}/cfg/claude.json' \
+  --seed $S/rate-limits/statusline=statusline --seed $S/rate-limits/inbox=inbox \
+  --seed $S/rate-limits/cfg=cfg -- $P/statusline-tee.sh
+$R replay $D/*.json -- <target>/debug/trusty-architect-statusline-tee
 ```

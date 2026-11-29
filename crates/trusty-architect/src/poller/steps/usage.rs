@@ -1,10 +1,10 @@
 //! The poller's usage step: `usage.py`'s `poll_step` and `fleet-poll.py`'s
-//! `usage_alerts` wrapper (Architect 0d1ef3b; `usage.py` unchanged since
-//! 76a5a12).
+//! `usage_alerts` wrapper (Architect 0d1ef3b; `usage.py` at the P3 freeze
+//! 2088d57a4b since #12030 P3c0).
 //!
 //! Why: each cycle samples Claude account usage into the ledger and raises
-//! `usage` alerts (5h exhaustion within 45 min, weekly 80/90%, cutover
-//! recommended), so cutovers can be planned (#9801 slice 1).
+//! `usage` alerts (weekly 80/90%, cutover recommended; no 5h alert since
+//! fad85e6a7a), so cutovers can be planned (#9801 slice 1).
 //! What: [`poll_step`] samples the statusline cache, decides whether a
 //! `/usage` probe is due (on an account change, three tries, else hourly
 //! when no fresh reading exists), starts it in the first idle pane through a
@@ -22,30 +22,48 @@
 //! Test: `tests/parity_usage.rs`, `tests/usage_ported.rs`,
 //! `tests/steps_fail_open.rs`, `tests/steps_cycle.rs`.
 
+mod capture;
+pub mod cli;
+mod display;
+mod format;
+mod invalidate;
 mod ledger;
 mod plan;
+pub mod probe;
+mod record;
 mod utc;
+mod zone;
 
 use std::fs::OpenOptions;
 use std::io;
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
 
+pub use self::capture::{parse_reset, parse_usage_capture};
+pub use self::display::{dur, in_text, reset_text};
+pub use self::format::{format_plan, format_runway, format_summary, hm};
+pub use self::invalidate::invalidate_row;
 pub use self::ledger::{
-    CACHE_MAX_AGE, CacheData, CacheReading, LedgerRecord, Pct, Reading, WRITE_EVERY, append_ledger,
-    detect_account, read_cache, read_ledger, record_reading, rows_from_values, sample_cache,
+    CACHE_MAX_AGE, CacheData, CacheReading, LEDGER_LOCK_WAIT, LedgerRecord, Pct, Reading,
+    WRITE_EVERY, append_ledger, detect_account, ledger_lock_path, read_cache, read_ledger,
+    rows_from_values,
 };
 use self::ledger::{latest, truthy};
 pub use self::plan::{
-    Burn, ELIGIBLE_5H, Effective, Plan, Projection, Runway, WARN_5H_MIN, WEEK_WARN, Window,
-    burn_rate, effective, plan, project, runway, usage_alerts,
+    BURN_MIN_RISE, BURN_RELIABLE_SPAN, Burn, Effective, Plan, Projection, Runway, WEEK_WARN,
+    Window, burn_rate, effective, plan, project, runway, usage_alerts,
+};
+pub use self::record::{
+    ACCOUNT_CHANGE_WINDOW, CARRYOVER_PCT, CARRYOVER_RESET, Outcome,
+    carried_over_from_previous_account, record_outcome, record_reading, refusal_text, sample_cache,
 };
 pub use self::utc::UtcTime;
+pub use self::zone::{Wall, Zone};
 use crate::classify::{Alert, BoxReading, PaneInfo, alert};
 pub use crate::error::UsageError;
 use crate::input::InputState;
@@ -73,6 +91,45 @@ pub struct UsagePaths {
     pub probe_script: PathBuf,
     /// `<inbox>/usage-probe.log`: the probe's stdout and stderr.
     pub probe_log: PathBuf,
+}
+
+impl UsagePaths {
+    /// The paths as `usage.py` reads them for the Architect project at
+    /// `root`: each variable when set and non-empty, else its default.
+    ///
+    /// Why: the poller and the `usage` CLI must read one ledger (#12030 P3c3).
+    /// What: the claude-config dir is `CLAUDE_CONFIG_DIR`, else
+    /// `<config dir>/.trusty-tools/trusty-mpm/claude-config` with the config
+    /// dir from [`crate::install_paths::config_dir`] (#11821).
+    /// Test: `poller_and_cli_read_the_same_usage_paths`.
+    ///
+    /// # Errors
+    /// As [`crate::install_paths::config_dir`].
+    pub fn from_env(
+        root: &Path,
+        home: &Path,
+        get: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Self, crate::install_paths::InstallPathsError> {
+        let path = |name: &str, default: PathBuf| {
+            get(name)
+                .filter(|v| !v.is_empty())
+                .map_or(default, PathBuf::from)
+        };
+        let base = crate::install_paths::config_dir(home, get)?.path;
+        let config = base.join(".trusty-tools/trusty-mpm/claude-config");
+        let inbox = path("SUPERVISOR_INBOX_DIR", root.join("inbox"));
+        let claude_dir = path("CLAUDE_CONFIG_DIR", config);
+        Ok(Self {
+            ledger: path("USAGE_LEDGER", root.join("local/usage/ledger.jsonl")),
+            cache: path(
+                "USAGE_STATUSLINE_CACHE",
+                inbox.join("statusline-usage.json"),
+            ),
+            claude_json: path("USAGE_CLAUDE_JSON", claude_dir.join(".claude.json")),
+            probe_script: root.join("scripts/usage-probe.sh"),
+            probe_log: inbox.join("usage-probe.log"),
+        })
+    }
 }
 
 /// Starts a `/usage` probe in one idle pane.
