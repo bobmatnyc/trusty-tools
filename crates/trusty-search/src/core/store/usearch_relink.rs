@@ -220,7 +220,8 @@ pub(super) fn relink_stranded(
 
 /// Log the sweep's outcome (silent when nothing was stranded or tied) and
 /// pass the re-link count through. `path` is the index's snapshot file, so a
-/// line names the index it concerns.
+/// line names the index it concerns. The cap warning also carries `left` and
+/// the per-pass counts `passes` (#11891).
 /// Test: `super::relink_warn_11891_tests::the_relink_warnings_name_the_index_path`,
 /// `super::relink_warn_11891_tests::the_relinked_warning_names_the_index_path`,
 /// `super::relink_warn_11891_tests::the_still_stranded_warning_names_the_index_path`.
@@ -240,9 +241,12 @@ pub(super) fn finish(out: &Outcome, label: &str, path: &str, started: Instant) -
         );
     }
     // #11891: `path` names the index; `label` alone (`f16`) named none.
+    // `left` and `passes` say how far the capped loop got.
     if left > 0 {
         tracing::warn!(
             path = %path,
+            left,
+            passes = ?out.passes,
             "usearch: {left} vectors still stranded after {MAX_PASSES} re-link passes at {label} (#9450)"
         );
     }
