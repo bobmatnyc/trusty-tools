@@ -1105,8 +1105,8 @@ pub(crate) fn resolve_statusline_command() -> String {
 ///
 /// #4058: sourced from [`crate::core::own_binary_names::OWN_BINARY_NAMES`]
 /// rather than a second hand-copy of the two names, so the SET can't drift
-/// out of sync with `daemon::discovery` and the `find_daemon_pids` daemon-PID
-/// scan again. `OWN_BINARY_NAMES` is deliberately ordered `tm` before
+/// out of sync with `daemon::discovery` and the `classify_process` daemon-PID
+/// rule again. `OWN_BINARY_NAMES` is deliberately ordered `tm` before
 /// `trusty-mpm` for exactly this call site's fallback order — see that
 /// constant's module doc. (`core::standalone::hooks::MPM_BIN_NAMES` needs the
 /// opposite order for a different lookup, so it keeps its own array rather

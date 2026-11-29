@@ -6,14 +6,18 @@
 //! private helpers) lives in `daemon_run.rs` to keep both files under the
 //! 500-line cap.
 //! What: `print_status`, `daemon_healthy`, `start`, `restart`, `stop_daemon`,
-//! `cleanup_lock_file`, `find_daemon_pids`, `send_signal`, `pid_alive`.
-//! Re-exports `run_daemon` from the sibling `daemon_run` module.
+//! `cleanup_lock_file`, `send_signal`, `pid_alive`. Re-exports `run_daemon`
+//! from the sibling `daemon_run` module; `daemon_stop` selects and signals the
+//! one daemon bound to this env's socket (#12226).
 //! Test: `cli_parses_daemon_*` parse tests; the bind/serve and spawn/wait
-//! paths are exercised by the daemon e2e suite.
+//! paths are exercised by the daemon e2e suite; the stop selector by
+//! `daemon_stop_tests.rs`.
 
 #[path = "daemon_run.rs"]
 mod daemon_run;
 pub(crate) use daemon_run::run_daemon;
+#[path = "daemon_stop.rs"]
+mod daemon_stop;
 
 use serde::Deserialize;
 
@@ -304,64 +308,60 @@ pub(crate) async fn start(client: &reqwest::Client, url: &str) -> anyhow::Result
 ///
 /// Why: a restart cycle is needed after config changes; running `stop` then
 /// `start` manually has a gap where the daemon is unreachable.
-/// What: if the daemon is healthy, sends SIGTERM (via pkill) and waits up to
-/// 3 s for the port to free, then calls `start`.
+/// What: if the daemon is healthy, stops the one daemon bound to `url`'s
+/// socket through the same selector and signalling as `stop_daemon`, then
+/// calls `start`.
 ///
-/// #4230: the launchd check happens BEFORE the `pkill`, not after. `start`
+/// #4230: the launchd check happens BEFORE the stop, not after. `start`
 /// refuses to spawn when launchd owns the daemon, so checking only there would
 /// tear the supervised daemon down and then decline to bring it back — worse
-/// than the pre-fix behaviour. `pkill` is also the pre-existing route into the
-/// #4230 state: SIGTERM makes the launchd job exit 0, and `KeepAlive
+/// than the pre-fix behaviour. SIGTERM is also the pre-existing route into the
+/// #4230 state: it makes the launchd job exit 0, and `KeepAlive
 /// {SuccessfulExit: false}` means launchd deliberately does NOT respawn it.
+///
+/// #12226: this used `pkill -f "tm daemon"` and `pkill -f "trusty-mpm daemon"`,
+/// which signal every daemon on the host, whatever socket it serves.
 /// Test: `cli_infers_abbreviated_subcommands` covers `restart` parsing (there is
 /// no `cli_parses_restart`); the refusal decision and message are covered by
-/// `launchd_probe`'s `daemon_label_*` and `cli_spawn_refusal_*` tests; the
-/// spawn/wait path is exercised by running `tm restart` against a clean
-/// environment.
+/// `launchd_probe`'s `daemon_label_*` and `cli_spawn_refusal_*` tests; the stop
+/// half by `stop_scoped_to_one_socket_leaves_the_other_daemon_running`.
 pub(crate) async fn restart(client: &reqwest::Client, url: &str) -> anyhow::Result<()> {
     // #5623: refuses on an unreadable `LaunchAgents` too — see `start`.
     if let Some(msg) = crate::commands::launchd_probe::cli_spawn_refusal() {
         anyhow::bail!(msg);
     }
-    // #9556: refuse before the host-wide `pkill`, not only before the spawn.
+    // #9556: refuse before any signal, not only before the spawn.
     trusty_mpm::core::refuse_daemon_spawn_when_isolated()?;
     if daemon_healthy(client, url).await {
-        print!("Stopping daemon... ");
+        // #12226: the daemon bound to this env's socket, never a name match.
+        let socket = daemon_stop::env_socket(url)?;
+        let pid = daemon_stop::bound_daemon_pid(&socket).await?;
+        print!("Stopping daemon (pid {pid})... ");
         use std::io::Write as _;
         std::io::stdout().flush().ok();
-        // Kill any running tm/trusty-mpm daemon processes.
-        std::process::Command::new("pkill")
-            .args(["-f", "tm daemon"])
-            .status()
-            .ok();
-        std::process::Command::new("pkill")
-            .args(["-f", "trusty-mpm daemon"])
-            .status()
-            .ok();
-        // Wait until the port is free (up to 3 s).
-        for _ in 0..6 {
-            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-            if !daemon_healthy(client, url).await {
-                break;
-            }
+        if daemon_stop::terminate(pid).await == daemon_stop::Terminated::Survived {
+            println!("failed");
+            anyhow::bail!("daemon pid {pid} outlived SIGKILL; not starting a second daemon");
         }
+        cleanup_lock_file(&[pid]);
         println!("done");
     }
     start(client, url).await
 }
 
-/// `stop` subcommand — terminate every running trusty-mpm daemon.
+/// `stop` subcommand — terminate the daemon bound to this env's socket.
 ///
 /// Why: pairs with `start` so operators can shut the daemon down without a
 /// full `restart` cycle. Mirrors `trusty-search stop` and `trusty-memory
-/// stop` so the three daemons share a single mental model. The daemon
-/// writes its address into `~/.trusty-mpm/daemon.lock`, but the lock-file
-/// PID can go stale (a SIGKILL leaves it behind), so the source of truth
-/// is the live process table.
-/// What: walks the process table via `sysinfo` for every `trusty-mpm` or
-/// `tm` process whose argv contains `daemon`, sends SIGTERM, polls 5 s for
-/// them to exit, then SIGKILLs stragglers. Removes the stale lock file
-/// when every targeted process has exited.
+/// stop` so the three daemons share a single mental model.
+/// #12226: targets were chosen by process name, so a stop under a sandbox env
+/// also stopped the host daemon. The socket `url` names is this env's daemon.
+/// What: resolves `url` to its socket ([`daemon_stop::env_socket`]), reads
+/// the listener's pid from the kernel ([`daemon_stop::bound_daemon_pid`]) and
+/// stops that pid alone ([`daemon_stop::terminate`]: SIGTERM, 5 s, SIGKILL).
+/// No daemon bound there is an error that names the socket; nothing is
+/// signalled. A survivor of SIGKILL is an error too. On exit it removes the
+/// lock only when the lock names the stopped pid.
 ///
 /// #4230 (review, MEDIUM-2): `stop` is deliberately NOT refused — stopping the
 /// daemon is a legitimate thing to ask for — but it IS the last unblocked route
@@ -372,20 +372,16 @@ pub(crate) async fn restart(client: &reqwest::Client, url: &str) -> anyhow::Resu
 /// `not running` for four days before anything else went wrong. The warning names
 /// the command that brings it back.
 /// Test: `cli_parses_stop`; the hint's resolution logic is covered by
-/// `launchd_probe`'s `restart_command_*` tests; the spawn/kill path is exercised
-/// by running `tm start` followed by `tm stop` against a clean environment.
-pub(crate) async fn stop_daemon() -> anyhow::Result<()> {
-    use std::time::{Duration, Instant};
-
-    let targets = find_daemon_pids();
-    if targets.is_empty() {
-        anyhow::bail!("No daemon running");
-    }
-
+/// `launchd_probe`'s `restart_command_*` tests; the selection and signalling by
+/// `stop_scoped_to_one_socket_leaves_the_other_daemon_running` and
+/// `stop_with_no_daemon_bound_names_the_socket_and_stops_nothing`.
+pub(crate) async fn stop_daemon(url: &str) -> anyhow::Result<()> {
+    // #12226: the one daemon bound to this env's socket, never a name match.
+    let socket = daemon_stop::env_socket(url)?;
+    let pid = daemon_stop::bound_daemon_pid(&socket).await?;
     println!(
-        "Stopping trusty-mpm daemon ({} process(es): {:?})…",
-        targets.len(),
-        targets
+        "Stopping trusty-mpm daemon (pid {pid}, socket {})…",
+        socket.display()
     );
 
     // #4230: launchd will NOT bring this back on its own — the plist sets
@@ -393,7 +389,13 @@ pub(crate) async fn stop_daemon() -> anyhow::Result<()> {
     // #5623: the undeterminable arm says so rather than staying silent — silence
     // here reads as "no launchd unit", and the operator walks away from a stopped
     // daemon believing nothing owns it.
-    match crate::commands::launchd_probe::daemon_launchd_label() {
+    // #12226: an isolated env stops its own daemon, which launchd never owns.
+    let probe = if trusty_mpm::core::isolated_environment() {
+        crate::commands::launchd_probe::DaemonLabelProbe::NotRegistered
+    } else {
+        crate::commands::launchd_probe::daemon_launchd_label()
+    };
+    match probe {
         crate::commands::launchd_probe::DaemonLabelProbe::Registered(label) => println!(
             "note: launchd unit `{label}` owns this daemon and will NOT respawn it \
              (KeepAlive.SuccessfulExit=false). Bring it back with `{}` — issue #4230.",
@@ -407,46 +409,15 @@ pub(crate) async fn stop_daemon() -> anyhow::Result<()> {
         crate::commands::launchd_probe::DaemonLabelProbe::NotRegistered => {}
     }
 
-    // Phase 1: SIGTERM all targets.
-    for pid in &targets {
-        let _ = send_signal(*pid, "TERM");
-    }
-
-    // Phase 2: poll up to 5 s for every targeted PID to exit.
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        let any_alive = targets.iter().any(|p| pid_alive(*p));
-        if !any_alive {
-            println!("Daemon stopped");
-            cleanup_lock_file(&targets);
-            return Ok(());
-        }
-        if Instant::now() >= deadline {
-            break;
+    match daemon_stop::terminate(pid).await {
+        daemon_stop::Terminated::OnTerm => {}
+        daemon_stop::Terminated::OnKill => println!("pid {pid} ignored SIGTERM — sent SIGKILL"),
+        daemon_stop::Terminated::Survived => {
+            anyhow::bail!("daemon pid {pid} is still alive after SIGKILL")
         }
     }
-
-    // Phase 3: SIGKILL anything still alive.
-    let stragglers: Vec<u32> = targets.iter().copied().filter(|p| pid_alive(*p)).collect();
-    if !stragglers.is_empty() {
-        println!(
-            "{} process(es) ignored SIGTERM — sending SIGKILL: {:?}",
-            stragglers.len(),
-            stragglers
-        );
-        for pid in &stragglers {
-            let _ = send_signal(*pid, "KILL");
-        }
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
-
-    if targets.iter().any(|p| pid_alive(*p)) {
-        println!("Daemon may still be shutting down");
-    } else {
-        println!("Daemon stopped");
-        cleanup_lock_file(&targets);
-    }
+    println!("Daemon stopped");
+    cleanup_lock_file(&[pid]);
     Ok(())
 }
 
@@ -469,33 +440,6 @@ pub(crate) fn cleanup_lock_file(stopped: &[u32]) {
     // fallback spawn does not mislead `tm`'s tooling after the daemon stops (#1900).
     let root = trusty_mpm::core::paths::FrameworkPaths::default().root;
     super::guided_autostart::remove_autostart_pidfile(&root);
-}
-
-/// Walk the process table and return every trusty-mpm daemon PID.
-///
-/// Why: `tm stop` needs to find the daemon regardless of which binary alias
-/// (`trusty-mpm` or `tm`) was used to launch it. Matching argv on `daemon`
-/// filters out short-lived CLI invocations (`tm status`, `tm doctor`) whose
-/// process names also match.
-/// What: refreshes the process list once WITH argv (#9034: without it `cmd()`
-/// is always empty and nothing matched), and keeps every pid that
-/// [`super::daemon_pid_identity::classify_process`] calls a daemon — a name in
-/// `OWN_BINARY_NAMES` (#4058) with a `daemon` argument. Excludes the current
-/// process.
-/// Test: `find_daemon_pids_finds_a_tm_daemon_process`.
-pub(crate) fn find_daemon_pids() -> Vec<u32> {
-    use super::daemon_pid_identity::{PidIdentity, classify_process, name_and_cmd};
-    let sys = super::daemon_pid_identity::refresh_with_cmd(sysinfo::ProcessesToUpdate::All);
-    let me = std::process::id();
-    sys.processes()
-        .iter()
-        .filter(|(pid, _)| pid.as_u32() != me)
-        .filter(|(_, p)| {
-            let (name, cmd) = name_and_cmd(p);
-            classify_process(&name, &cmd) == PidIdentity::Daemon
-        })
-        .map(|(pid, _)| pid.as_u32())
-        .collect()
 }
 
 /// Send a POSIX signal to a PID by shelling out to `/bin/kill`.
