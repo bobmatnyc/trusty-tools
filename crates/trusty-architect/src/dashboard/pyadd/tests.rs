@@ -290,7 +290,10 @@ fn add_writes_take_the_shared_store_lock() -> R {
     // SAFETY: the fd stays open for `held`'s life; flock touches nothing else.
     assert_eq!(
         unsafe { libc::flock(held.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
-        0
+        0,
+        "{}",
+        // #12183: name the errno if the setup write's lock is still held.
+        std::io::Error::last_os_error()
     );
     let root = tmp.path().to_path_buf();
     let worker = std::thread::spawn(move || {
