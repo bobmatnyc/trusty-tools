@@ -4,7 +4,8 @@ Goldens for `tests/parity_usage.rs`, `tests/parity_usage_format.rs`
 (the `plan` and `summary` text, #12030 P3c1) and
 `tests/parity_usage_capture.rs` (`/usage` capture parsing, #12030 P3c2),
 `tests/parity_usage_writers.rs` (`invalidate_row` and the `main` command
-line, #12030 P3c3): the usage step (`usage.py`'s poller
+line, #12030 P3c3), `tests/parity_usage_probe.rs` (`usage-probe.sh`,
+#12030 P3c4): the usage step (`usage.py`'s poller
 path and `fleet-poll.py`'s `usage_alerts` wrapper) and `notify_macos`.
 Every file here except this README, `regen_9801.py` and
 `python_tests_9801.txt` is written by `regen_9801.py`, which runs the
@@ -20,8 +21,11 @@ only `usage.py` moves the goldens.
 `regen_9801.py` loads `usage.py` and `fleet-poll.py` read-only (`-B`, `-I`,
 `sys.dont_write_bytecode`). It points the ledger, statusline cache,
 claude.json, inbox and `poll.log` at a system tempdir before the import. The
-probe launcher is always a fake, so no `usage-probe.sh` runs and no pane is
-touched. `subprocess.run` is replaced while `notify_macos` runs, so no
+poller's probe launcher is always a fake. `usage-probe.sh` itself runs only
+against the corpus's fake tmux (`probe_fake_tmux`), in an emptied environment
+whose `PATH` holds that fake, a no-op `sleep`, a fixed `date` and a `python3`
+that fixes `usage.py`'s clock, and whose `HOME` is the case's tempdir; no pane
+is touched. `subprocess.run` is replaced while `notify_macos` runs, so no
 notification is sent.
 
 ## Regenerate
@@ -54,6 +58,7 @@ git diff --exit-code crates/trusty-architect/tests/fixtures/9801
 | `capture.jsonl` | `usage.parse_usage_capture(text, captured)` (#12030 P3c2) | `ensure_ascii=False, sort_keys=True` |
 | `invalidate.jsonl` | `usage.invalidate_row(ts, account, reason)` over a ledger of the case's bytes: the count, the ledger bytes after, whether `<ledger>.tmp` is left (#12030 P3c3) | `ensure_ascii=False` |
 | `cli.jsonl` | `usage.main(argv)` with `now_utc()` fixed, prog `usage.py`, stdin decoded with universal newlines: exit code, stdout, stderr (an uncaught exception as the traceback's last line, the scratch dir as `<scratch>`), ledger bytes (#12030 P3c3) | `ensure_ascii=False` |
+| `probe.jsonl` | `usage-probe.sh <argv>` per `probe` case (#12030 P3c4): exit code, stdout, stderr (the case dir as `<scratch>`, the prototype dir as `<prototype>`), the fake tmux's argv per call, ledger bytes | `ensure_ascii=False` |
 | `notify.jsonl` | `fleet_poll.notify_macos(title, message)`: the argv and keyword arguments | `ensure_ascii=False` |
 | `rulings.jsonl` | for each ruled case, what the prototype does | `ensure_ascii=False, sort_keys=True` |
 | `python_tests_9801.txt` | hand-written: the `test_usage.py` tests ported by name, and the ones left out | |
@@ -104,9 +109,27 @@ Each one is a named ruling in `rulings.jsonl`;
   `<ledger>.lock` (waited for at most 2 s) through the store's `lock`, and
   `invalidate_row` fsyncs its temp file (`<ledger stem>.tmp.<pid>`, where the
   prototype uses `<ledger>.tmp`) and the directory around the rename. The
-  prototype takes no lock, so its `usage-probe.sh` ingest is still
-  unlocked against the port. A held lock or a failed write is an error:
+  prototype takes no lock. `trusty-architect-usage-probe` (#12030 P3c4)
+  ingests through the locked writer; the poller still launches
+  `scripts/usage-probe.sh`, whose Python ingest stays unlocked against the
+  port until the cutover points that path at the binary. A held lock or a failed write is an error:
   the CLI exits 1 with nothing on stdout (`cli_write_failures_report_nothing_written`).
+- `probe_send_reading_fails_closed` (#12030 P3c4): the script types into
+  any box `input-state.py` reads as `empty` or `suggestion`. The port sends
+  through `send_guarded`, whose reading needs a box between rule rows, so a
+  box it cannot read is skipped with exit 2 and no key. `test_usage.py`'s
+  own fake draws ASCII-dash rules, which is the ruled case. Test:
+  `probe_skips_a_box_its_send_reading_cannot_read`.
+- Not a ruling (#12030 P3c4, compared after normalising): the port's tmux
+  argv carries a leading `-u` (#11543) and `--` after `send-keys -l`; the
+  golden comparison drops both.
+- Not a ruling (#12030 P3c4, no golden differs): the binary refuses a pane
+  that is not `%N` before any tmux call (exit 2); finds the checkout before
+  typing (exit 1 without one); names itself, not a script path and line, in
+  a missing-argument message; bounds each tmux call (`SystemTmux`'s 10 s,
+  a timeout reads as a failed capture), where the script waits forever; does
+  not relay a failed tmux call's stderr; and prints nothing for a
+  non-numeric `*_TRIES` or `*_SLEEP`, which `seq` and `sleep` complain about.
 - Not a ruling: an uncaught error in `main` prints only the traceback's
   last line; past the class, a non-`OSError` message is the port's own
   (`cli_matches_python_goldens` compares the class).

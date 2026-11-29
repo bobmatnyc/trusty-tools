@@ -560,6 +560,11 @@ fn every_divergence_from_the_prototype_is_named() -> TestResult {
             "main:ingest_unicode_space_account",
             "repr_keeps_non_printable_non_ascii",
         ),
+        // #12030 P3c4: tests/parity_usage_probe.rs pins it.
+        (
+            "usage_probe:dash_rule_box",
+            "probe_send_reading_fails_closed",
+        ),
     ]
     .iter()
     .map(|(c, r)| ((*c).to_owned(), (*r).to_owned()))

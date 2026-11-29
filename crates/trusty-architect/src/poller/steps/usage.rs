@@ -29,6 +29,7 @@ mod format;
 mod invalidate;
 mod ledger;
 mod plan;
+pub mod probe;
 mod record;
 mod utc;
 mod zone;

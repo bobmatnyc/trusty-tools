@@ -6,10 +6,7 @@
 # _skips_exhausted_5h -> _ignores_5h, _and_5h_exhaustion_name_next_account ->
 # _name_next_account_and_never_alert_on_5h).
 #
-# Not ported, and why:
-# - test_usage_probe_types_reads_escapes_and_ingests,
-#   test_usage_probe_never_types_over_a_draft_or_a_running_turn: usage-probe.sh,
-#   which the port launches unchanged.
+# Not ported: none since #12030 P3c4.
 test_projection_math_carol_pair
 test_no_rate_from_one_sample_or_falling_or_gap
 test_reset_passed_counts_as_zero_and_is_flagged_inferred
@@ -41,3 +38,6 @@ test_time_only_reset_rolls_to_next_day
 # #12030 P3c3: the ingest and invalidate verbs and invalidate_row (tests/usage_ported.rs).
 test_ingest_refuses_non_email_account_label
 test_invalidate_row_hides_it_and_keeps_the_reason
+# #12030 P3c4: usage-probe.sh (tests/parity_usage_probe.rs).
+test_usage_probe_types_reads_escapes_and_ingests
+test_usage_probe_never_types_over_a_draft_or_a_running_turn

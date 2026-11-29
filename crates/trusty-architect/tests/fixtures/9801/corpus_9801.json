@@ -4061,5 +4061,314 @@
   "claude": null,
   "cache": null,
   "stdin": "  Current session\n  \u2588\u2588\u2588\u2588\u258c   9% used\n  Resets 4:50pm (America/New_York)\n  Current week (all models)\n  \u2588\u2588\u2588\u2588   84% used\n  Resets Oct 9 at 3am (America/New_York)"
- }
+ },
+ "probe": [
+  {
+   "name": "types_reads_escapes_and_ingests",
+   "mode": "ok",
+   "input": "",
+   "argv": [
+    "tm-x",
+    "%1",
+    "a@example.com"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "2",
+    "RC_ECHO_SLEEP": "0",
+    "USAGE_WAIT_TRIES": "2",
+    "USAGE_WAIT_SLEEP": "0"
+   },
+   "ledger": null
+  },
+  {
+   "name": "suggestion_is_typed_over",
+   "mode": "suggestion",
+   "input": "",
+   "argv": [
+    "tm-x",
+    "%1",
+    "a@example.com"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "2",
+    "RC_ECHO_SLEEP": "0",
+    "USAGE_WAIT_TRIES": "2",
+    "USAGE_WAIT_SLEEP": "0"
+   },
+   "ledger": null
+  },
+  {
+   "name": "draft_is_never_typed_over",
+   "mode": "ok",
+   "input": "half a thought",
+   "argv": [
+    "tm-x",
+    "%1",
+    "a@example.com"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "2",
+    "RC_ECHO_SLEEP": "0",
+    "USAGE_WAIT_TRIES": "2",
+    "USAGE_WAIT_SLEEP": "0"
+   },
+   "ledger": null
+  },
+  {
+   "name": "running_turn_below_the_box",
+   "mode": "busy",
+   "input": "",
+   "argv": [
+    "tm-x",
+    "%1",
+    "a@example.com"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "2",
+    "RC_ECHO_SLEEP": "0",
+    "USAGE_WAIT_TRIES": "2",
+    "USAGE_WAIT_SLEEP": "0"
+   },
+   "ledger": null
+  },
+  {
+   "name": "running_turn_above_the_box",
+   "mode": "busy_above",
+   "input": "",
+   "argv": [
+    "tm-x",
+    "%1",
+    "a@example.com"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "2",
+    "RC_ECHO_SLEEP": "0",
+    "USAGE_WAIT_TRIES": "2",
+    "USAGE_WAIT_SLEEP": "0"
+   },
+   "ledger": null
+  },
+  {
+   "name": "missing_pane",
+   "mode": "missing",
+   "input": "",
+   "argv": [
+    "tm-x",
+    "%1",
+    "a@example.com"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "2",
+    "RC_ECHO_SLEEP": "0",
+    "USAGE_WAIT_TRIES": "2",
+    "USAGE_WAIT_SLEEP": "0"
+   },
+   "ledger": null
+  },
+  {
+   "name": "echo_never_shows",
+   "mode": "deaf",
+   "input": "",
+   "argv": [
+    "tm-x",
+    "%1",
+    "a@example.com"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "2",
+    "RC_ECHO_SLEEP": "0",
+    "USAGE_WAIT_TRIES": "2",
+    "USAGE_WAIT_SLEEP": "0"
+   },
+   "ledger": null
+  },
+  {
+   "name": "doubled_echo_is_cleared",
+   "mode": "stutter",
+   "input": "",
+   "argv": [
+    "tm-x",
+    "%1",
+    "a@example.com"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "2",
+    "RC_ECHO_SLEEP": "0",
+    "USAGE_WAIT_TRIES": "2",
+    "USAGE_WAIT_SLEEP": "0"
+   },
+   "ledger": null
+  },
+  {
+   "name": "no_resets_line",
+   "mode": "noresets",
+   "input": "",
+   "argv": [
+    "tm-x",
+    "%1",
+    "a@example.com"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "2",
+    "RC_ECHO_SLEEP": "0",
+    "USAGE_WAIT_TRIES": "2",
+    "USAGE_WAIT_SLEEP": "0"
+   },
+   "ledger": null
+  },
+  {
+   "name": "non_email_account",
+   "mode": "ok",
+   "input": "",
+   "argv": [
+    "tm-x",
+    "%1",
+    "acct6"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "2",
+    "RC_ECHO_SLEEP": "0",
+    "USAGE_WAIT_TRIES": "2",
+    "USAGE_WAIT_SLEEP": "0"
+   },
+   "ledger": null
+  },
+  {
+   "name": "socket_from_env",
+   "mode": "ok",
+   "input": "",
+   "argv": [
+    "tm-x",
+    "%1",
+    "a@example.com"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "2",
+    "RC_ECHO_SLEEP": "0",
+    "USAGE_WAIT_TRIES": "2",
+    "USAGE_WAIT_SLEEP": "0",
+    "TMUX_SOCKET": "<scratch>/fleet.sock"
+   },
+   "ledger": null
+  },
+  {
+   "name": "empty_socket_is_unset",
+   "mode": "ok",
+   "input": "",
+   "argv": [
+    "tm-x",
+    "%1",
+    "a@example.com"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "2",
+    "RC_ECHO_SLEEP": "0",
+    "USAGE_WAIT_TRIES": "2",
+    "USAGE_WAIT_SLEEP": "0",
+    "TMUX_SOCKET": ""
+   },
+   "ledger": null
+  },
+  {
+   "name": "one_echo_try",
+   "mode": "deaf",
+   "input": "",
+   "argv": [
+    "tm-x",
+    "%1",
+    "a@example.com"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "1",
+    "RC_ECHO_SLEEP": "0",
+    "USAGE_WAIT_TRIES": "2",
+    "USAGE_WAIT_SLEEP": "0"
+   },
+   "ledger": null
+  },
+  {
+   "name": "appends_to_ledger",
+   "mode": "ok",
+   "input": "",
+   "argv": [
+    "tm-x",
+    "%1",
+    "a@example.com"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "2",
+    "RC_ECHO_SLEEP": "0",
+    "USAGE_WAIT_TRIES": "2",
+    "USAGE_WAIT_SLEEP": "0"
+   },
+   "ledger": "{\"ts\": \"2026-11-25T23:48:22Z\", \"account\": \"r@example.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T15:00:00Z\", \"weekly_models\": {}, \"source\": \"manual\"}\n"
+  },
+  {
+   "name": "extra_argument_ignored",
+   "mode": "ok",
+   "input": "",
+   "argv": [
+    "tm-x",
+    "%1",
+    "a@example.com",
+    "extra"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "2",
+    "RC_ECHO_SLEEP": "0",
+    "USAGE_WAIT_TRIES": "2",
+    "USAGE_WAIT_SLEEP": "0"
+   },
+   "ledger": null
+  },
+  {
+   "name": "no_arguments",
+   "mode": "ok",
+   "input": "",
+   "argv": [],
+   "env": {
+    "RC_ECHO_TRIES": "2",
+    "RC_ECHO_SLEEP": "0",
+    "USAGE_WAIT_TRIES": "2",
+    "USAGE_WAIT_SLEEP": "0"
+   },
+   "ledger": null
+  },
+  {
+   "name": "empty_account",
+   "mode": "ok",
+   "input": "",
+   "argv": [
+    "tm-x",
+    "%1",
+    ""
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "2",
+    "RC_ECHO_SLEEP": "0",
+    "USAGE_WAIT_TRIES": "2",
+    "USAGE_WAIT_SLEEP": "0"
+   },
+   "ledger": null
+  }
+ ],
+ "probe_dashes": {
+  "name": "dash_rule_box",
+  "mode": "dashes",
+  "input": "",
+  "argv": [
+   "tm-x",
+   "%1",
+   "a@example.com"
+  ],
+  "env": {
+   "RC_ECHO_TRIES": "2",
+   "RC_ECHO_SLEEP": "0",
+   "USAGE_WAIT_TRIES": "2",
+   "USAGE_WAIT_SLEEP": "0"
+  },
+  "ledger": null
+ },
+ "probe_now": "2026-10-07T16:20:00Z",
+ "probe_fake_tmux": "#!/bin/sh\nD='__DIR__'\nfor a in \"$@\"; do printf '%s\\037' \"$a\"; done >> \"$D/log\"\nprintf '\\n' >> \"$D/log\"\n[ \"$1\" = \"-u\" ] && shift\n[ \"$1\" = \"-S\" ] && shift 2\nverb=$1\nshift\nmode=$(cat \"$D/mode\")\nR='\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500'\n[ \"$mode\" = dashes ] && R='--------------------'\ncase \"$verb\" in\ncapture-pane)\n  [ \"$mode\" = missing ] && { echo \"can't find pane: $2\" >&2; exit 1; }\n  [ \"$mode\" = hang ] && { echo \"$$ $PPID\" > \"$D/pids\"; exec sleep 30; }\n  [ \"$mode\" = hang_shown ] && [ -e \"$D/shown\" ] && { echo \"$$ $PPID\" > \"$D/pids\"; exec sleep 30; }\n  if [ -e \"$D/shown\" ] && [ \"$mode\" != noresets ]; then\n    printf '%s\\n' '  Current session' '  9% used' '  Resets 4:50pm (America/New_York)' \\\n      '  Current week (all models)' '  84% used' '  Resets Oct 9 at 3am (America/New_York)'\n  fi\n  [ \"$mode\" = busy_above ] && printf '  esc to interrupt\\n'\n  printf '%s\\n' \"$R\"\n  if [ -e \"$D/suggestion\" ]; then\n    case \" $* \" in\n    *\" -e \"*) printf '\\342\\235\\257 \\033[2mtry this\\033[0m\\n' ;;\n    *) printf '\\342\\235\\257 try this\\n' ;;\n    esac\n  else\n    printf '\\342\\235\\257 %s\\n' \"$(cat \"$D/input\")\"\n  fi\n  printf '%s\\n' \"$R\"\n  [ \"$mode\" = busy ] && printf 'esc to interrupt\\n'\n  ;;\nsend-keys)\n  shift 2\n  if [ \"$1\" = \"-l\" ]; then\n    shift\n    [ \"$1\" = \"--\" ] && shift\n    rm -f \"$D/suggestion\"\n    case \"$mode\" in\n    deaf) ;;\n    stutter) printf '%s%s' \"$1\" \"$1\" >> \"$D/input\" ;;\n    *) printf '%s' \"$1\" >> \"$D/input\" ;;\n    esac\n  else\n    case \"$1\" in\n    Enter) [ \"$(cat \"$D/input\")\" = \"/usage\" ] && { : > \"$D/input\"; : > \"$D/shown\"; } ;;\n    Escape) : > \"$D/esc\" ;;\n    C-u) : > \"$D/input\" ;;\n    esac\n  fi\n  ;;\nesac\nexit 0\n"
 }

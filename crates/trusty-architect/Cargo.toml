@@ -111,6 +111,10 @@ path = "src/bin/trusty-architect-statusline-tee.rs"
 [[bin]]
 name = "trusty-architect-usage"
 path = "src/bin/trusty-architect-usage.rs"
+# #12030 P3c4: the `usage-probe.sh` port.
+[[bin]]
+name = "trusty-architect-usage-probe"
+path = "src/bin/trusty-architect-usage-probe.rs"
 
 [dependencies]
 # #9171 A1: dependencies are limited to std, serde, thiserror, tracing and

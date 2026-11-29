@@ -14,8 +14,9 @@ and writes corpus_9801.json, one golden per surface, and rulings.jsonl (what
 the prototype does where the port differs). No patch is applied: the one
 burn_rate patch of slice 1 is the prototype's own behaviour since 21ff48cf5b.
 subprocess.run is replaced while notify_macos runs, so no notification is
-sent and no osascript is started. The probe launcher is always a fake: no
-usage-probe.sh runs and no pane is touched.
+sent and no osascript is started. The poller's probe launcher is always a
+fake; usage-probe.sh runs only against FAKE_TMUX in an emptied environment
+(#12030 P3c4), so no pane is touched.
 Test: tests/parity_usage.rs reads every file written here.
 
 Regenerate (from the repository root):
@@ -574,6 +575,119 @@ CLI = [
 CLI_REPR = cli("ingest_unicode_space_account", ["ingest", "--account", "a\u3000b@example.com"], stdin=CLI_SAMPLE)
 
 
+# #12030 P3c4: usage-probe.sh <session> <pane> <account> against FAKE_TMUX, a
+# POSIX sh stand-in for tmux whose state lives in files under __DIR__. It logs
+# every call's argv (fields ended by \x1f, one call per line), drops a leading
+# `-u` and `-S <socket>`, reads `-l [--] <text>` as typing, and draws a box
+# bounded by real rule rows. Its mode file picks the screen: ok, suggestion,
+# busy (esc to interrupt below the box), busy_above (an indented one above
+# it), missing (capture-pane fails), deaf (typing never echoes), stutter
+# (typing echoes twice), noresets (/usage shows nothing), dashes (rule rows of
+# ASCII dashes, as test_usage.py draws them), hang (capture-pane never exits)
+# and hang_shown (it never exits once /usage shows); the two hang modes serve
+# the Rust lifecycle tests only.
+PROBE_NOW = "2026-10-07T16:20:00Z"
+PROBE_ACCT = "a@example.com"
+FAKE_TMUX = r'''#!/bin/sh
+D='__DIR__'
+for a in "$@"; do printf '%s\037' "$a"; done >> "$D/log"
+printf '\n' >> "$D/log"
+[ "$1" = "-u" ] && shift
+[ "$1" = "-S" ] && shift 2
+verb=$1
+shift
+mode=$(cat "$D/mode")
+R='────────────────────────────────────────'
+[ "$mode" = dashes ] && R='--------------------'
+case "$verb" in
+capture-pane)
+  [ "$mode" = missing ] && { echo "can't find pane: $2" >&2; exit 1; }
+  [ "$mode" = hang ] && { echo "$$ $PPID" > "$D/pids"; exec sleep 30; }
+  [ "$mode" = hang_shown ] && [ -e "$D/shown" ] && { echo "$$ $PPID" > "$D/pids"; exec sleep 30; }
+  if [ -e "$D/shown" ] && [ "$mode" != noresets ]; then
+    printf '%s\n' '  Current session' '  9% used' '  Resets 4:50pm (America/New_York)' \
+      '  Current week (all models)' '  84% used' '  Resets Oct 9 at 3am (America/New_York)'
+  fi
+  [ "$mode" = busy_above ] && printf '  esc to interrupt\n'
+  printf '%s\n' "$R"
+  if [ -e "$D/suggestion" ]; then
+    case " $* " in
+    *" -e "*) printf '\342\235\257 \033[2mtry this\033[0m\n' ;;
+    *) printf '\342\235\257 try this\n' ;;
+    esac
+  else
+    printf '\342\235\257 %s\n' "$(cat "$D/input")"
+  fi
+  printf '%s\n' "$R"
+  [ "$mode" = busy ] && printf 'esc to interrupt\n'
+  ;;
+send-keys)
+  shift 2
+  if [ "$1" = "-l" ]; then
+    shift
+    [ "$1" = "--" ] && shift
+    rm -f "$D/suggestion"
+    case "$mode" in
+    deaf) ;;
+    stutter) printf '%s%s' "$1" "$1" >> "$D/input" ;;
+    *) printf '%s' "$1" >> "$D/input" ;;
+    esac
+  else
+    case "$1" in
+    Enter) [ "$(cat "$D/input")" = "/usage" ] && { : > "$D/input"; : > "$D/shown"; } ;;
+    Escape) : > "$D/esc" ;;
+    C-u) : > "$D/input" ;;
+    esac
+  fi
+  ;;
+esac
+exit 0
+'''
+PROBE_ENV = {"RC_ECHO_TRIES": "2", "RC_ECHO_SLEEP": "0", "USAGE_WAIT_TRIES": "2", "USAGE_WAIT_SLEEP": "0"}
+
+
+def probe(name, mode="ok", input="", argv=None, env=None, ledger=None):
+    return {"name": name, "mode": mode, "input": input, "argv": ["tm-x", "%1", PROBE_ACCT] if argv is None else argv,
+            "env": dict(PROBE_ENV, **(env or {})), "ledger": ledger}
+
+
+PROBE = [
+    probe("types_reads_escapes_and_ingests"),
+    probe("suggestion_is_typed_over", mode="suggestion"),
+    probe("draft_is_never_typed_over", input="half a thought"),
+    probe("running_turn_below_the_box", mode="busy"),
+    probe("running_turn_above_the_box", mode="busy_above"),
+    probe("missing_pane", mode="missing"),
+    probe("echo_never_shows", mode="deaf"),
+    probe("doubled_echo_is_cleared", mode="stutter"),
+    probe("no_resets_line", mode="noresets"),
+    probe("non_email_account", argv=["tm-x", "%1", "acct6"]),
+    probe("socket_from_env", env={"TMUX_SOCKET": "<scratch>/fleet.sock"}),
+    probe("empty_socket_is_unset", env={"TMUX_SOCKET": ""}),
+    probe("one_echo_try", env={"RC_ECHO_TRIES": "1"}, mode="deaf"),
+    probe("appends_to_ledger", ledger=jl(KEEP_ROW)),
+    probe("extra_argument_ignored", argv=["tm-x", "%1", PROBE_ACCT, "extra"]),
+    probe("no_arguments", argv=[]),
+    probe("empty_account", argv=["tm-x", "%1", ""]),
+]
+# #12030 P3c4 ruling probe_send_reading_fails_closed: test_usage.py's own box,
+# ruled by dashes, which the port's send reading does not read as a box.
+PROBE_DASHES = probe("dash_rule_box", mode="dashes")
+# The clock: usage.py's now_utc() fixed at PROBE_NOW, as run_cli fixes it.
+PROBE_BOOT = '''import importlib.util, runpy, sys
+from datetime import datetime, timezone
+script = sys.argv[1]
+sys.argv = sys.argv[1:]
+if script.endswith("/usage.py"):
+    spec = importlib.util.spec_from_file_location("usage", script)
+    u = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(u)
+    u.now_utc = lambda: datetime.fromisoformat(%r.replace("Z", "+00:00"))
+    sys.exit(u.main())
+runpy.run_path(script, run_name="__main__")
+''' % PROBE_NOW
+
+
 # --- runners --------------------------------------------------------------------
 
 def iso_or_none(dt):
@@ -773,6 +887,60 @@ def run_cli(case):
     return [case["name"], res]
 
 
+def _exe(path, body):
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(body)
+    os.chmod(path, 0o755)
+
+
+def probe_calls(log_path):
+    """FAKE_TMUX's log: one argv list per call."""
+    if not os.path.exists(log_path):
+        return []
+    with open(log_path, encoding="utf-8") as f:
+        return [line.rstrip("\n").split("\x1f")[:-1] for line in f]
+
+
+def run_probe(case):
+    """usage-probe.sh as the poller starts it, in an emptied environment:
+    PATH holds FAKE_TMUX, a no-op sleep, a fixed date and a python3 that
+    fixes usage.py's clock; HOME and every usage path sit in the case dir."""
+    d = os.path.join(SCRATCH, "probe-" + case["name"])
+    stub, st = os.path.join(d, "bin"), os.path.join(d, "tmux")
+    os.makedirs(stub)
+    os.makedirs(st)
+    _exe(os.path.join(stub, "tmux"), FAKE_TMUX.replace("__DIR__", st))
+    _exe(os.path.join(stub, "sleep"), "#!/bin/sh\nexit 0\n")
+    _exe(os.path.join(stub, "date"), "#!/bin/sh\necho %s\n" % PROBE_NOW)
+    with open(os.path.join(d, "boot.py"), "w", encoding="utf-8") as f:
+        f.write(PROBE_BOOT)
+    _exe(os.path.join(stub, "python3"), '#!/bin/sh\nexec "%s" -B -I "%s" "$@"\n'
+         % (sys.executable, os.path.join(d, "boot.py")))
+    for name, text in (("mode", case["mode"]), ("input", case["input"])):
+        with open(os.path.join(st, name), "w", encoding="utf-8") as f:
+            f.write(text)
+    if case["mode"] == "suggestion":
+        open(os.path.join(st, "suggestion"), "w").close()
+    ledger = os.path.join(d, "ledger.jsonl")
+    if case["ledger"] is not None:
+        with open(ledger, "w", encoding="utf-8", newline="") as f:
+            f.write(case["ledger"])
+    env = {"PATH": stub + ":/usr/bin:/bin", "HOME": d, "USAGE_LEDGER": ledger,
+           "USAGE_CLAUDE_JSON": os.path.join(d, "claude.json"), "SUPERVISOR_INBOX_DIR": os.path.join(d, "inbox"),
+           "USAGE_STATUSLINE_CACHE": os.path.join(d, "cache.json")}
+    env.update({k: v.replace("<scratch>", d) for k, v in case["env"].items()})
+    r = subprocess.run([os.path.join(PROTOTYPE, "usage-probe.sh"), *case["argv"]], env=env, cwd=d,
+                       capture_output=True, text=True, timeout=60)
+    clean = lambda s: s.replace(d, "<scratch>").replace(PROTOTYPE, "<prototype>")
+    led = None
+    if os.path.exists(ledger):
+        with open(ledger, encoding="utf-8", newline="") as f:
+            led = f.read()
+    return [case["name"], {"code": r.returncode, "stdout": clean(r.stdout), "stderr": clean(r.stderr),
+                           "calls": [[clean(a) for a in c] for c in probe_calls(os.path.join(st, "log"))],
+                           "ledger": led}]
+
+
 def run_notify(title, message):
     seen = []
 
@@ -836,6 +1004,8 @@ def rulings():
                 "prototype": run_invalidate(INVALIDATE_LINE_SEPARATOR)[1]})
     out.append({"case": "main:ingest_unicode_space_account", "ruling": "repr_keeps_non_printable_non_ascii",
                 "prototype": run_cli(CLI_REPR)[1]})
+    out.append({"case": "usage_probe:dash_rule_box", "ruling": "probe_send_reading_fails_closed",
+                "prototype": run_probe(PROBE_DASHES)[1]})
     return out
 
 
@@ -851,7 +1021,9 @@ def main():
               "cache_now": CACHE_NOW, "poll": POLL, "poll_now": NOW0, "notify": NOTIFY,
               "reset": RESET, "capture": CAPTURE, "huge_percent": HUGE_PERCENT,
               "invalidate": INVALIDATE, "invalidate_line_separator": INVALIDATE_LINE_SEPARATOR,
-              "cli": CLI, "cli_now": CLI_NOW, "cli_repr": CLI_REPR}
+              "cli": CLI, "cli_now": CLI_NOW, "cli_repr": CLI_REPR,
+              "probe": PROBE, "probe_dashes": PROBE_DASHES, "probe_now": PROBE_NOW,
+              "probe_fake_tmux": FAKE_TMUX}
     with open(os.path.join(HERE, "corpus_9801.json"), "w", encoding="ascii", newline="\n") as f:
         json.dump(corpus, f, indent=1)
         f.write("\n")
@@ -888,6 +1060,7 @@ def main():
     write("capture.jsonl", [run_capture(*c) for c in CAPTURE], ensure_ascii=False, sort_keys=True)
     write("invalidate.jsonl", [run_invalidate(c) for c in INVALIDATE], ensure_ascii=False)
     write("cli.jsonl", [run_cli(c) for c in CLI], ensure_ascii=False)
+    write("probe.jsonl", [run_probe(c) for c in PROBE], ensure_ascii=False)
     write("rulings.jsonl", rulings(), ensure_ascii=False, sort_keys=True)
     shutil.rmtree(SCRATCH)
 
