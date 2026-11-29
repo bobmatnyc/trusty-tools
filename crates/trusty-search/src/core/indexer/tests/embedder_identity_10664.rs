@@ -30,10 +30,10 @@ use crate::service::persistence_loader::build_indexer_from_entry;
 use crate::service::reindex::{spawn_reindex_awaitable, ReindexProgress, ReindexStatus};
 use trusty_common::embedder::{ExecutionProvider, EMBED_DIM};
 
-const MODEL: &str = "all-MiniLM-L6-v2";
+pub(super) const MODEL: &str = "all-MiniLM-L6-v2";
 
 /// The daemon's installed embedder shape: a `SwitchableEmbedder` over a mock.
-fn switchable(quantized: bool) -> Arc<dyn Embedder> {
+pub(super) fn switchable(quantized: bool) -> Arc<dyn Embedder> {
     let active = ActiveBackend {
         kind: BackendKind::Ort,
         provider: ExecutionProvider::Cpu,
@@ -47,15 +47,15 @@ fn switchable(quantized: bool) -> Arc<dyn Embedder> {
     ))
 }
 
-fn fp32() -> EmbedderIdentity {
+pub(super) fn fp32() -> EmbedderIdentity {
     EmbedderIdentity::new(MODEL, EMBED_DIM, false)
 }
 
-fn int8() -> EmbedderIdentity {
+pub(super) fn int8() -> EmbedderIdentity {
     EmbedderIdentity::new(MODEL, EMBED_DIM, true)
 }
 
-fn entry(id: &str, root: &std::path::Path) -> PersistedIndex {
+pub(super) fn entry(id: &str, root: &std::path::Path) -> PersistedIndex {
     PersistedIndex {
         id: id.to_string(),
         root_path: root.to_path_buf(),
@@ -66,7 +66,7 @@ fn entry(id: &str, root: &std::path::Path) -> PersistedIndex {
 
 /// Build a colocated index once so its corpus exists, run `plant` against
 /// that corpus, then drop it so the reload opens the file again.
-async fn seed(id: &str, root: &std::path::Path, plant: impl FnOnce(&CorpusStore)) {
+pub(super) async fn seed(id: &str, root: &std::path::Path, plant: impl FnOnce(&CorpusStore)) {
     let indexer = build_indexer_from_entry(&entry(id, root), &switchable(false))
         .await
         .expect("first build");
@@ -75,7 +75,7 @@ async fn seed(id: &str, root: &std::path::Path, plant: impl FnOnce(&CorpusStore)
 
 /// WARN lines written on this thread while the guard lives.
 #[derive(Clone, Default)]
-struct Capture(Arc<std::sync::Mutex<Vec<u8>>>);
+pub(super) struct Capture(Arc<std::sync::Mutex<Vec<u8>>>);
 
 impl std::io::Write for Capture {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
@@ -88,7 +88,7 @@ impl std::io::Write for Capture {
 }
 
 impl Capture {
-    fn identity_warnings(&self) -> Vec<String> {
+    pub(super) fn identity_warnings(&self) -> Vec<String> {
         let bytes = self.0.lock().expect("capture lock").clone();
         String::from_utf8_lossy(&bytes)
             .lines()
@@ -98,7 +98,7 @@ impl Capture {
     }
 }
 
-fn capture() -> (Capture, tracing::subscriber::DefaultGuard) {
+pub(super) fn capture() -> (Capture, tracing::subscriber::DefaultGuard) {
     let cap = Capture::default();
     let writer = cap.clone();
     let subscriber = tracing_subscriber::fmt()
