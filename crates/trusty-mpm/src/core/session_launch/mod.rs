@@ -190,6 +190,11 @@ mod tests_pm_guard_9018;
 #[path = "tests_catchup_root_8311.rs"]
 mod tests_catchup_root_8311;
 
+// #12166: the two `prepare_session` routes follow `CLAUDE_CONFIG_DIR`.
+#[cfg(test)]
+#[path = "tests_user_tier_12166.rs"]
+mod tests_user_tier_12166;
+
 use std::path::{Path, PathBuf};
 
 use crate::core::agent_deployer::{DeployResult, deploy_agents_filtered, retract_framework_agents};
