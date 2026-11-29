@@ -12,7 +12,8 @@
 //! sandbox (live state) is refused. A missing probe log is an error.
 //! With [`RecordSpec::clock`] set, the probe first runs [`CLOCK_PY`], which
 //! freezes the script's wall clock at that instant, and `TZ` defaults to
-//! `UTC` in the recorded env (#12028).
+//! `UTC` in the recorded env (#12028). A `.sh` program's directory is
+//! scrubbed as `{PROG}`, as a `.py` script's is (#12030 P3a).
 //! Test: `record_captures_argv_stdin_env_files_and_writes`,
 //! `record_keeps_env_outside_the_allowlist_out`,
 //! `record_refuses_a_read_outside_the_sandbox`,
@@ -153,6 +154,7 @@ impl Python {
 }
 
 /// The scrubber for a run in `sb` of `program`, with the probe dir if any.
+/// Test: `record_scrubs_a_shell_scripts_own_directory`.
 pub(super) fn run_scrubber(
     sb: &Sandbox,
     program: &Path,
@@ -164,17 +166,20 @@ pub(super) fn run_scrubber(
     if let Some(f) = fakes {
         s = s.path(f.root(), "{FAKES}"); // See #12028
     }
-    // A script's own directory shows only in its tracebacks; a binary's
-    // directory (`/bin`) would also match `PATH` text, so it is left alone.
+    // A script's own directory shows only in its tracebacks and, for a `.sh`
+    // script, in bash's error lines (#12030 P3a); a binary's directory
+    // (`/bin`) would also match `PATH` text, so it is left alone.
+    let shell = program.extension().is_some_and(|e| e == "sh");
     if let Some(py) = python {
         s = s.path(py.dir.root(), "{PROBE}");
-        if let Some(dir) = std::path::absolute(program)
+    }
+    if (python.is_some() || shell)
+        && let Some(dir) = std::path::absolute(program)
             .ok()
             .as_deref()
             .and_then(Path::parent)
-        {
-            s = s.path(dir, "{PROG}");
-        }
+    {
+        s = s.path(dir, "{PROG}");
     }
     home_rules(s, parent_env)
 }
