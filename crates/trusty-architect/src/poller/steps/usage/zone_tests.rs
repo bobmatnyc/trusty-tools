@@ -195,9 +195,9 @@ fn zone_rules_stop_after_2099() -> R {
 fn zone_fold_matches_zoneinfo() -> R {
     let ny = Zone::NEW_YORK;
     // 2026-11-01 01:30 New York: 05:30Z is the first pass, 06:30Z the second.
-    assert_eq!(ny.wall_fold(at("2026-11-01T05:30:00Z")?)?.1, false);
-    assert_eq!(ny.wall_fold(at("2026-11-01T06:30:00Z")?)?.1, true);
-    assert_eq!(ny.wall_fold(at("2026-10-07T16:12:00Z")?)?.1, false);
+    assert!(!ny.wall_fold(at("2026-11-01T05:30:00Z")?)?.1);
+    assert!(ny.wall_fold(at("2026-11-01T06:30:00Z")?)?.1);
+    assert!(!ny.wall_fold(at("2026-10-07T16:12:00Z")?)?.1);
     let overlap = wall(2026, 11, 1, 1, 30);
     assert_eq!(
         ny.resolve_fold(overlap, false)?.iso(),

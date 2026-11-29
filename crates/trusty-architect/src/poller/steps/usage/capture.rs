@@ -183,10 +183,10 @@ fn match_resets(t: &[char]) -> Option<(&[char], Option<&[char]>)> {
             if p > q && t[p - 1] == '\n' {
                 return None;
             }
-            if let Some(end) = zone_group(t, p) {
-                if skip_space(t, end.1) == t.len() {
-                    return Some((&t[q..p], Some(&t[end.0..end.1 - 1])));
-                }
+            if let Some(end) = zone_group(t, p)
+                && skip_space(t, end.1) == t.len()
+            {
+                return Some((&t[q..p], Some(&t[end.0..end.1 - 1])));
             }
             if skip_space(t, p) == t.len() {
                 return Some((&t[q..p], None));
@@ -253,15 +253,15 @@ fn match_clock(b: &[char], i: usize) -> Option<(Clock<'_>, usize)> {
     let two = b
         .get(h + 1..h + 3)
         .filter(|d| d.iter().all(|c| is_digit(*c)));
-    if let (Some(':'), Some(mins)) = (b.get(h), two) {
-        if let Some((pm, end)) = tail(h + 3) {
-            let clock = Clock {
-                hour: &b[i..h],
-                minute: Some(mins),
-                pm,
-            };
-            return Some((clock, end));
-        }
+    if let (Some(':'), Some(mins)) = (b.get(h), two)
+        && let Some((pm, end)) = tail(h + 3)
+    {
+        let clock = Clock {
+            hour: &b[i..h],
+            minute: Some(mins),
+            pm,
+        };
+        return Some((clock, end));
     }
     let (pm, end) = tail(h)?;
     Some((
