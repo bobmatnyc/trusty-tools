@@ -187,11 +187,10 @@ fn run_launch_command(
     cmd.envs(crate::core::pm_tool_trim::trim_env(profile));
     cmd.args(crate::core::pm_tool_trim::trim_args(profile));
     // #10127: the owner file and an Architect's deny as ONE `--settings`.
-    crate::core::architect_lockdown::Lockdown::PRODUCTION.apply_to_command(
-        profile,
-        files.settings.as_deref(),
-        &mut cmd,
-    )?;
+    // #12077: an opted-in sandbox joins that payload; no settings file is written.
+    crate::core::architect_lockdown::Lockdown::PRODUCTION
+        .with_sandbox(files.sandbox.as_ref())
+        .apply_to_command(profile, files.settings.as_deref(), &mut cmd)?;
     Ok(cmd)
 }
 
@@ -360,10 +359,10 @@ pub fn run_alias(alias: &str, managed_root: &Path, claude_config_dir: &Path) -> 
     let content = crate::core::content_source::framework_content_for(&repo_path)
         .context("cannot compose the PM instructions")?;
     let cli = crate::core::session_launch::cli_launch(&content, &repo_path, None);
-    // #10102: the PM sandbox is written and verified, or `tm run` refuses, before
-    // the prompt file is written so a refusal leaves none behind.
-    let home = dirs::home_dir().context("no home directory resolved")?;
-    run_sandbox(&repo_path, &home, claude_config_dir, cli.profile)?;
+    // #10102: the sandbox step runs before the prompt file is written.
+    // #12077: enforcement is off; no home skips the step rather than refusing.
+    let home = dirs::home_dir();
+    run_sandbox(&repo_path, home.as_deref(), claude_config_dir, cli.profile)?;
 
     let prompt_file = crate::core::model_inject::write_pm_prompt_file_in(
         &std::env::temp_dir(),
@@ -384,6 +383,13 @@ pub fn run_alias(alias: &str, managed_root: &Path, claude_config_dir: &Path) -> 
             cli.profile,
         )?
         .file,
+        // #12077: the role's sandbox, inline on argv, only when opted in.
+        sandbox: run_sandbox_payload(
+            crate::core::claude_sandbox::sandbox_opted_in(),
+            &repo_path,
+            home.as_deref(),
+            cli.profile,
+        )?,
     };
     let mut cmd = run_launch_command(
         // #8405: the operator's config decides the renderer.
@@ -410,29 +416,56 @@ pub fn run_alias(alias: &str, managed_root: &Path, claude_config_dir: &Path) -> 
     Ok(())
 }
 
-/// Write and verify the sandbox for a `tm run` launch (#10102).
+/// The sandbox step of a `tm run` launch (#10102).
 ///
-/// Why: #8928 step 6 — `tm run` starts a PM `claude`, so it starts only inside
-/// the PM's verified sandbox, like every other launch path.
+/// Why: #8928 step 6 — `tm run` starts a PM `claude`, so it goes through the
+/// same sandbox step as every other launch path.
 /// What: [`crate::core::session_launch::apply_launch_sandbox`] for `profile`'s
-/// role in `repo_path`, with `claude_config_dir` as the user tier.
-/// FAIL-CLOSED: an error refuses the run.
-/// Test: `run_sandbox_applies_and_verifies_the_pm_policy`,
-/// `run_sandbox_refuses_a_workspace_that_does_not_verify`.
+/// role in `repo_path`, with `claude_config_dir` as the user tier. #12077:
+/// enforcement is off, so it writes nothing and refuses nothing; with no home
+/// resolved the step is skipped.
+/// Test: `run_sandbox_writes_no_sandbox_settings_12077`,
+/// `run_sandbox_leaves_a_local_override_untouched_12077`,
+/// `run_sandbox_goes_ahead_with_no_home_12077`.
 pub fn run_sandbox(
     repo_path: &Path,
-    home: &Path,
+    home: Option<&Path>,
     claude_config_dir: &Path,
     profile: crate::core::session_profile::SessionProfile,
 ) -> anyhow::Result<()> {
     use crate::core::session_launch as sl;
+    // #12077: no home is no sandbox refusal; there is nothing to apply.
+    let Some(home) = home else { return Ok(()) };
     let inputs = sl::launch_sandbox_inputs(repo_path, home);
     sl::apply_launch_sandbox(
         sl::sandbox_role_for(profile),
         &inputs,
         Some(claude_config_dir),
+        // #12077: `tm run` reads this process's switch.
+        crate::core::claude_sandbox::sandbox_opted_in(),
     )
     .map_err(|err| anyhow::anyhow!("{err}"))
+}
+
+/// The inline sandbox payload a `tm run` of `profile` in `repo_path` carries
+/// (#12077): [`crate::core::claude_sandbox::opted_in_launch_sandbox`] for the
+/// profile's role; `None` unless `opted_in`.
+///
+/// # Errors
+///
+/// [`crate::core::claude_sandbox::NoHomeForSandbox`] when opted in with no
+/// home (#12077 Fail-Open Check).
+///
+/// Test: `run_carries_the_sandbox_inline_only_when_opted_in_12077`,
+/// `run_refuses_an_opt_in_with_no_home_12077`.
+pub fn run_sandbox_payload(
+    opted_in: bool,
+    repo_path: &Path,
+    home: Option<&Path>,
+    profile: crate::core::session_profile::SessionProfile,
+) -> Result<Option<serde_json::Value>, crate::core::claude_sandbox::NoHomeForSandbox> {
+    let role = crate::core::session_launch::sandbox_role_for(profile);
+    crate::core::claude_sandbox::opted_in_launch_sandbox(opted_in, role, repo_path, home)
 }
 
 /// Resolve the repo path for an alias without launching it.
