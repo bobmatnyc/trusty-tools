@@ -12,8 +12,9 @@
 //! liveness needs no pid and pid reuse cannot fool it: a locked file has a
 //! live taker and is left alone; an unlocked one, including one a dead taker
 //! read but never retired, is replayed. A temp file is swept once it is past
-//! [`TMP_GRACE`] and unlocked.
-//! Test: `spool_tests.rs`.
+//! [`TMP_GRACE`] and unlocked. #10517: each take first runs [`prune_at`],
+//! which caps the spool at [`MAX_SPOOL_BYTES`] or [`MAX_SPOOL_AGE`].
+//! Test: `spool_tests.rs`, `spool_prune_tests.rs`.
 
 use std::fs::{File, TryLockError};
 use std::io::{Read, Write};
@@ -36,6 +37,12 @@ const SPOOL_SUFFIX: &str = ".ndjson";
 
 /// Suffix of a spool file still being written.
 const TMP_SUFFIX: &str = ".tmp";
+
+/// Bytes of complete spool files kept after a prune: 64 MB (#10517, D39).
+pub const MAX_SPOOL_BYTES: u64 = 64_000_000;
+
+/// Age past which a complete spool file is pruned: 14 days (#10517, D39).
+pub const MAX_SPOOL_AGE: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 
 /// Tells apart two files one process writes in the same nanosecond.
 static FILE_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -239,12 +246,15 @@ pub fn take_all_at(dir: &Path, now: SystemTime) -> std::io::Result<Replay> {
 /// locked, in [`Replay::claims`]; the caller [`retire`]s it after delivery.
 /// Once `budget` is full the remaining files are left, counted in
 /// [`Replay::deferred`]. A temp file older than [`TMP_GRACE`] at `now` and
-/// unlocked is removed and logged.
+/// unlocked is removed and logged. #10517: [`prune_at`] runs first, so a
+/// file past the size or age cap is deleted, not replayed.
 ///
 /// # Errors
 ///
 /// When `dir` exists but cannot be listed.
 pub fn take_at(dir: &Path, now: SystemTime, budget: Budget) -> std::io::Result<Replay> {
+    // #10517: one file per restart grew the spool without bound; cap it first.
+    prune_at(dir, now);
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Replay::default()),
@@ -299,6 +309,175 @@ fn sweep_tmp(path: &Path, now: SystemTime) -> bool {
             false
         }
     }
+}
+
+/// The size and age caps one prune applies.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    /// Bytes of complete spool files kept.
+    pub bytes: u64,
+    /// Age past which a file is deleted whatever the total.
+    pub age: Duration,
+}
+
+impl Limits {
+    /// The owner's caps: [`MAX_SPOOL_BYTES`] and [`MAX_SPOOL_AGE`].
+    pub const DEFAULT: Self = Self {
+        bytes: MAX_SPOOL_BYTES,
+        age: MAX_SPOOL_AGE,
+    };
+}
+
+/// What one prune deleted, and what it could not.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Pruned {
+    /// Files deleted.
+    pub files: usize,
+    /// Bytes those files held.
+    pub bytes: u64,
+    /// Files over a cap that could not be deleted; logged, left on disk.
+    pub failed: usize,
+}
+
+/// A complete spool file a prune weighs.
+struct Saved {
+    name: String,
+    bytes: u64,
+    written: Option<SystemTime>,
+}
+
+/// [`prune_with`] under [`Limits::DEFAULT`], deleting with `remove_file`.
+///
+/// Test: `a_spool_over_64_mb_drops_its_oldest_files_and_keeps_the_newest_10517`.
+pub fn prune_at(dir: &Path, now: SystemTime) -> Pruned {
+    prune_with(dir, now, Limits::DEFAULT, |path| std::fs::remove_file(path))
+}
+
+/// Delete complete spool files past `limits`, oldest first.
+///
+/// Why: #10517: with the bus down at start each restart adds a file and the
+/// spool had no bound. Owner ruling D39 keeps 64 MB or 14 days, whichever
+/// limit is hit, oldest dropped first, with a log line.
+/// What: a file older than `limits.age` at `now` goes whatever the total;
+/// then the oldest files go until the total is at most `limits.bytes`, so
+/// the newest data is the last to go. Age is the mtime ([`persist`] renames
+/// a finished file into place, so it is the write time). A file a live taker
+/// locks, or one `remove` fails on, is left and still counts; the size pass
+/// stops there, so no newer file goes to make room for it, and a warn says
+/// the spool is still over the cap. The age pass carries on past it. A
+/// failed `remove` is logged and not counted as dropped; `NotFound` is a
+/// file already gone. A prune that deleted anything logs one
+/// line with the count, bytes, reason and oldest and newest file dropped.
+/// A missing or unlistable `dir` is an empty prune.
+/// Test: `a_spool_over_64_mb_drops_its_oldest_files_and_keeps_the_newest_10517`,
+/// `a_spool_file_older_than_14_days_is_pruned_not_replayed_10517`,
+/// `a_prune_logs_one_line_naming_what_it_dropped_and_a_noop_logs_nothing_10517`,
+/// `a_file_that_cannot_be_deleted_is_logged_kept_and_the_prune_carries_on_10517`,
+/// `the_size_pass_stops_at_a_held_file_and_deletes_nothing_newer_10517`,
+/// `a_file_already_gone_at_remove_is_not_a_failure_10517`.
+pub fn prune_with(
+    dir: &Path,
+    now: SystemTime,
+    limits: Limits,
+    mut remove: impl FnMut(&Path) -> std::io::Result<()>,
+) -> Pruned {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Pruned::default();
+    };
+    let mut saved: Vec<Saved> = entries
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            let name = entry.file_name().into_string().ok()?;
+            if name.starts_with('.') || !name.ends_with(SPOOL_SUFFIX) {
+                return None;
+            }
+            let meta = entry.metadata().ok()?;
+            Some(Saved {
+                name,
+                bytes: meta.len(),
+                written: meta.modified().ok(),
+            })
+        })
+        .collect();
+    saved.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut total: u64 = saved.iter().map(|f| f.bytes).sum();
+    let mut pruned = Pruned::default();
+    let (mut by_age, mut by_size) = (false, false);
+    let mut dropped: Vec<&str> = Vec::new();
+    // #10517: the first file the size pass cannot delete; newer files never
+    // go to make room for it. The age pass carries on.
+    let mut kept: Option<&str> = None;
+    for file in &saved {
+        let aged = file
+            .written
+            .and_then(|at| now.duration_since(at).ok())
+            .is_some_and(|age| age > limits.age);
+        let over = kept.is_none() && total > limits.bytes;
+        if !aged && !over {
+            continue;
+        }
+        let path = dir.join(&file.name);
+        // A live taker's lock marks a file in use; it is left, still counted.
+        let held = match File::open(&path) {
+            Ok(held) => held,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                total = total.saturating_sub(file.bytes);
+                continue;
+            }
+            Err(_) => {
+                kept = kept.or(over.then_some(file.name.as_str()));
+                continue;
+            }
+        };
+        if lock_now(&held).is_err() {
+            kept = kept.or(over.then_some(file.name.as_str()));
+            continue;
+        }
+        match remove(&path) {
+            Ok(()) => {}
+            // #10517: another taker deleted it first; gone, not dropped here.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                total = total.saturating_sub(file.bytes);
+                continue;
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, file = %path.display(), "action events: spool file over the cap not removed; kept");
+                pruned.failed += 1;
+                kept = kept.or(over.then_some(file.name.as_str()));
+                continue;
+            }
+        }
+        total = total.saturating_sub(file.bytes);
+        pruned.files += 1;
+        pruned.bytes += file.bytes;
+        by_age |= aged;
+        by_size |= over && !aged;
+        dropped.push(&file.name);
+    }
+    if let (Some(oldest), Some(newest)) = (dropped.first(), dropped.last()) {
+        let reason = match (by_age, by_size) {
+            (true, true) => "both",
+            (true, false) => "age",
+            _ => "size",
+        };
+        tracing::warn!(
+            files = pruned.files,
+            bytes = pruned.bytes,
+            reason,
+            oldest = %oldest,
+            newest = %newest,
+            "action events: spool cap dropped saved events (64 MB / 14 days)"
+        );
+    }
+    if let Some(at) = kept.filter(|_| total > limits.bytes) {
+        tracing::warn!(
+            bytes = total,
+            cap = limits.bytes,
+            kept = %at,
+            "action events: spool still over the cap; an older file could not be deleted, so no newer file was"
+        );
+    }
+    pruned
 }
 
 /// Take one complete spool file under its lock into `replay`, as a [`Claim`];
