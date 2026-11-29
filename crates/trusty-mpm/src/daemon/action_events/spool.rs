@@ -447,10 +447,14 @@ pub fn prune_with(
     pruned
 }
 
-/// When a spool file was written, from the zero-padded nanoseconds that
-/// start its name; `None` for a name without them.
+/// When a spool file was written, from the 24-digit nanoseconds [`persist`]
+/// starts its name with; `None` for any other name, which then ages by mtime.
 fn written_at(name: &str) -> Option<SystemTime> {
-    let nanos: u128 = name.split('-').next()?.parse().ok()?;
+    let stamp = name.split('-').next()?;
+    if stamp.len() != 24 || !stamp.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let nanos: u128 = stamp.parse().ok()?;
     let secs = u64::try_from(nanos / 1_000_000_000).ok()?;
     let sub = u32::try_from(nanos % 1_000_000_000).ok()?;
     SystemTime::UNIX_EPOCH.checked_add(Duration::new(secs, sub))
