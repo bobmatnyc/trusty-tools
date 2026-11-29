@@ -90,7 +90,7 @@ fn zone_resolve_matches_zoneinfo_fold_zero() -> R {
     );
     assert_eq!(
         resolve(lh, wall(2026, 4, 5, 1, 45))?,
-        "2026-04-05T14:45:00Z"
+        "2026-04-04T14:45:00Z"
     );
     let mut w = wall(2026, 7, 1, 12, 0);
     w.micro = 250_000;
