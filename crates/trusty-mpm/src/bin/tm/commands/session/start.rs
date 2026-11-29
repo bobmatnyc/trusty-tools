@@ -97,8 +97,26 @@ pub(crate) async fn start_session(
     let fw = start_framework_paths(home.as_deref())
         .map_err(|err| anyhow::anyhow!("refusing to deploy the framework: {err}"))?;
     // #9999: the user tier `CLAUDE_CONFIG_DIR` names, as `tm validate --repair` uses.
-    let config_dir = trusty_mpm::core::session_record::claude_config_dir_override();
+    let ambient = trusty_mpm::core::session_record::claude_config_dir_override();
+    let config_dir = start_config_dir(home.as_deref(), dirs::home_dir().as_deref(), ambient);
     start_session_in_place(daemon, &path, &fw, home.as_deref(), config_dir.as_deref()).await
+}
+
+/// The user-tier config dir `tm session start` prepares under (#10025).
+///
+/// Why: under `TRUSTY_SANDBOX=1` the home is `<sandbox>/home`, but the client
+/// inherits the caller's `CLAUDE_CONFIG_DIR`. Passing that on sent the trust
+/// seed, statusLine seed and legacy-hook strip into the real config dir.
+/// What: `ambient` only when `home` is `process_home`; a sandbox home keeps
+/// the user tier under `<sandbox>/home/.claude`.
+/// Test: `a_sandboxed_session_start_writes_nothing_to_the_real_config_dir_10025`.
+pub(crate) fn start_config_dir(
+    home: Option<&std::path::Path>,
+    process_home: Option<&std::path::Path>,
+    ambient: Option<std::path::PathBuf>,
+) -> Option<std::path::PathBuf> {
+    // #10025: a sandbox home never takes the caller's raw `CLAUDE_CONFIG_DIR`.
+    trusty_mpm::core::session_launch::config_dir_for_home_in(home, process_home, ambient)
 }
 
 /// The framework layout `tm session start` writes under, for a resolved home.
@@ -130,7 +148,8 @@ pub(crate) fn start_framework_paths(
 /// [`trusty_mpm::core::alt_screen::configured_alternate_screen_at`], plus the
 /// #8992 tool trim when that stamp names a PM, then the owner `carrier`
 /// `--settings` (#8988) — for an Architect merged with the #10127 lockdown
-/// deny, its chat tokens unset; a lockdown error refuses the launch.
+/// deny, its chat tokens unset; a lockdown error refuses the launch. #12077:
+/// an opted-in `sandbox` payload joins that one inline `--settings`.
 /// Test: `inplace_session_spec_follows_the_configured_renderer`,
 /// `inplace_session_spec_carries_the_prompt_file`,
 /// `inplace_session_spec_carries_the_profile_stamp`,
@@ -141,6 +160,7 @@ pub(crate) fn inplace_session_spec(
     config_root: &std::path::Path,
     prompt: &InplacePrompt,
     carrier: Option<&std::path::Path>,
+    sandbox: Option<&serde_json::Value>,
 ) -> anyhow::Result<trusty_mpm::runtime::launch_spec::LaunchSpec> {
     let mut spec = trusty_mpm::runtime::cli_launch::inplace_spec(
         cwd,
@@ -158,6 +178,7 @@ pub(crate) fn inplace_session_spec(
         .extend(trusty_mpm::core::pm_tool_trim::trim_args(profile));
     // #10127: the owner file and an Architect's deny as ONE `--settings`.
     trusty_mpm::core::architect_lockdown::Lockdown::PRODUCTION
+        .with_sandbox(sandbox)
         .apply_to_spec(profile, carrier, &mut spec)?;
     Ok(spec)
 }
@@ -358,8 +379,12 @@ async fn start_session_in_place(
     let settings = trusty_mpm::core::launch_policy::provision_settings(&root, path, None, profile)?;
     // #10102: before `POST /sessions`, so a sandbox refusal registers nothing.
     crate::commands::launch_home::apply_sandbox(path, home, claude_config_dir, profile)?;
+    // #12077: the role's sandbox rides inline on argv, only when opted in.
+    // #12077: an opt-in with no home refuses here, before `POST /sessions`.
+    let sandbox = crate::commands::launch_home::launch_sandbox(path, home, profile)?;
     // #10127: built before `POST /sessions`, so a lockdown refusal registers nothing.
-    let spec = inplace_session_spec(path, &root, &prompt, settings.file.as_deref())?;
+    let carrier = settings.file.as_deref();
+    let spec = inplace_session_spec(path, &root, &prompt, carrier, sandbox.as_ref())?;
     // #11270: refused before `POST /sessions`, so a refusal adds no record.
     host.refuse_running_architect(&name, &spec)?;
 
