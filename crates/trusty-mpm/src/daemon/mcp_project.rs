@@ -126,6 +126,8 @@ pub async fn project_register(
         // #10988: an upsert never clears a decommissioned state.
         decommissioned_at: existing.as_ref().and_then(|p| p.decommissioned_at),
         archived_at: existing.as_ref().and_then(|p| p.archived_at),
+        // #12216: an MCP `project_register` call is an explicit registration.
+        registered_via: Some(crate::project::RegistrationSource::Explicit),
     };
     registry
         .register(project.clone())
@@ -237,6 +239,27 @@ mod tests {
     async fn isolated_state() -> Arc<DaemonState> {
         let root = tempfile::tempdir().expect("tempdir").keep();
         Arc::new(DaemonState::with_root_isolated_managed(root).await)
+    }
+
+    /// AC 1 (#12216): the `project_register` MCP tool is an explicit writer.
+    /// Test: itself.
+    #[tokio::test]
+    async fn project_register_records_explicit_origin_12216() {
+        let state = isolated_state().await;
+        let result = project_register(
+            &state,
+            "widget",
+            "https://github.com/acme/widget",
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .expect("register");
+        assert_eq!(result["registered_via"], "explicit", "{result}");
     }
 
     /// Why (#3025 review follow-up item 4): a `project_register` call that

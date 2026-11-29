@@ -29,7 +29,7 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 use tracing::{debug, info, warn};
 
-use super::record::{Project, derive_name_from_url};
+use super::record::{Project, RegistrationSource, derive_name_from_url};
 use super::store::{ProjectStore, ProjectStoreError};
 use crate::core::trusty_tools_config::ProjectConfig;
 use crate::session_manager::record::SessionRecord;
@@ -146,11 +146,16 @@ impl ProjectRegistry {
     /// key (so `git@github.com:o/r.git` matches a record stored as
     /// `https://github.com/o/r`). A legacy record with no stored key is matched
     /// on the key [`origin_key`] derives from its `repo_url`. Otherwise it stores `project` with the key
-    /// (or a fresh `local:<uuid>` one) and answers `Ok(None)`.
+    /// (or a fresh `local:<uuid>` one) and answers `Ok(None)`. #12216: a kept
+    /// row's `registered_via` alone is upgraded, by [`RegistrationSource::merged`],
+    /// and only when it is the same repo (`repo_url` or key); a name-only match
+    /// is left unchanged.
     /// Test: `register_unless_present_matches_on_project_key`,
     /// `register_unless_present_keeps_a_legacy_record_without_a_key`,
     /// `project_init_with_ssh_origin_keeps_the_https_record_10586`,
-    /// `project_init_reports_the_kept_record_for_a_different_origin_10586`.
+    /// `project_init_reports_the_kept_record_for_a_different_origin_10586`,
+    /// `register_unless_present_upgrades_auto_and_never_downgrades_12216`,
+    /// `refused_init_for_a_different_repo_leaves_the_row_unchanged_12216`.
     pub async fn register_unless_present(
         &self,
         mut project: Project,
@@ -165,6 +170,29 @@ impl ProjectRegistry {
                     .values()
                     .find(|p| holds_registration(p, &project, key.as_deref()));
                 if let Some(kept) = present {
+                    // #12216: a row kept by name alone is a different repo;
+                    // a refused init leaves it unchanged.
+                    let same_repo = kept.repo_url == project.repo_url
+                        || key
+                            .as_deref()
+                            .is_some_and(|key| held_keys(kept).iter().any(|held| held == key));
+                    if !same_repo {
+                        return Ok(Some(kept.clone()));
+                    }
+                    // #12216: an explicit init upgrades a kept `auto` row's
+                    // origin; no other field of the kept row changes.
+                    let name = kept.name.clone();
+                    let origin = RegistrationSource::merged(
+                        Some(kept.registered_via),
+                        project.registered_via,
+                    );
+                    if origin == kept.registered_via {
+                        return Ok(Some(kept.clone()));
+                    }
+                    let kept = projects
+                        .get_mut(&name)
+                        .ok_or(ProjectStoreError::NotFound(name))?;
+                    kept.registered_via = origin;
                     return Ok(Some(kept.clone()));
                 }
                 // No record holds `key` (checked above), so the key is unique.
@@ -188,7 +216,7 @@ impl ProjectRegistry {
     /// What: upserts each `ProjectConfig` entry into the store. Errors on
     /// individual entries are logged and skipped so a bad entry does not abort
     /// the whole seed pass.
-    /// Test: `registry_seed_from_config`.
+    /// Test: `registry_seed_from_config`, `seed_from_config_records_config_origin_12216`.
     pub async fn seed_from_config(&self, config_projects: &[ProjectConfig]) {
         for entry in config_projects {
             let project = Project {
@@ -219,6 +247,8 @@ impl ProjectRegistry {
                 project_key: None,
                 decommissioned_at: None,
                 archived_at: None,
+                // #12216: a config seed is neither explicit nor automatic.
+                registered_via: Some(RegistrationSource::Config),
             };
             let name = project.name.clone();
             if let Err(e) = self.register(project).await {
@@ -450,6 +480,8 @@ impl ProjectRegistry {
             project_key: None,
             decommissioned_at: None,
             archived_at: None,
+            // #12216: written from session history, not by the operator.
+            registered_via: Some(RegistrationSource::Auto),
         };
         if let Err(e) = self.register(project).await {
             warn!(name = %name, "{log_prefix}: failed to register: {e}");

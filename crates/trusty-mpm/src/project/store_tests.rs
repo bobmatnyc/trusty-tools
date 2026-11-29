@@ -32,6 +32,7 @@ fn make_project(name: &str) -> Project {
         project_key: None,
         decommissioned_at: None,
         archived_at: None,
+        registered_via: None,
     }
 }
 
@@ -210,6 +211,7 @@ async fn json_round_trip_preserves_all_fields() {
         project_key: Some("owner/full-project".into()),
         decommissioned_at: None,
         archived_at: None,
+        registered_via: None,
     };
     store.upsert(full.clone()).await.expect("upsert full");
 

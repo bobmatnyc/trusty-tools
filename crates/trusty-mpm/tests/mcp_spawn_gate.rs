@@ -261,6 +261,7 @@ async fn mcp_initiated_spawn_rejects_repo_name_impersonation() {
             project_key: None,
             decommissioned_at: None,
             archived_at: None,
+            registered_via: None,
         })
         .await
         .expect("register legitimate project");
@@ -335,6 +336,7 @@ async fn mcp_initiated_spawn_allowed_for_registered_project_reaches_provisioning
             project_key: None,
             decommissioned_at: None,
             archived_at: None,
+            registered_via: None,
         })
         .await
         .expect("register project");
@@ -403,6 +405,7 @@ async fn mcp_initiated_spawn_rejects_a_same_basename_directory_outside_the_proje
             project_key: None,
             decommissioned_at: None,
             archived_at: None,
+            registered_via: None,
         })
         .await
         .expect("register the legitimate checkout");

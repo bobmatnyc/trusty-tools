@@ -2383,6 +2383,7 @@ async fn fleet_route_marks_dead_session_unresumable() {
             project_key: None,
             decommissioned_at: None,
             archived_at: None,
+            registered_via: None,
         })
         .await
         .expect("register project");

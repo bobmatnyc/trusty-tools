@@ -95,6 +95,7 @@ async fn register_project(state: &Arc<DaemonState>, name: &str, repo_url: &str) 
             project_key: None,
             decommissioned_at: None,
             archived_at: None,
+            registered_via: None,
         })
         .await
         .expect("register project");
