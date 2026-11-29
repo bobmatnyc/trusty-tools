@@ -1,4 +1,8 @@
 //! Tests for the #10102 launch-time sandbox entry and the per-role record.
+//!
+//! #12077: the launch entry writes nothing; the #10102 tests drive the
+//! retained `enforce_launch_sandbox`, which no launch calls. An opted-in
+//! launch carries the policy inline instead.
 
 use std::path::{Path, PathBuf};
 
@@ -7,7 +11,9 @@ use tempfile::TempDir;
 
 use super::super::sandbox_roles::record_path;
 use super::super::{SandboxInputs, SandboxRole, SandboxSettingsError, project_policy};
-use super::{apply_launch_sandbox, launch_sandbox_inputs, sandbox_role_for};
+use super::{
+    apply_launch_sandbox, enforce_launch_sandbox, launch_sandbox_inputs, sandbox_role_for,
+};
 use crate::core::session_profile::SessionProfile;
 
 /// A workspace and home under one temp dir, plus a tm-owned config dir.
@@ -67,7 +73,7 @@ fn refusal(result: Result<(), SandboxSettingsError>) -> String {
 #[test]
 fn a_launch_with_no_config_dir_is_refused() {
     let fx = Fx::new();
-    let why = refusal(apply_launch_sandbox(
+    let why = refusal(enforce_launch_sandbox(
         SandboxRole::Pm,
         &fx.inputs("/t/a"),
         None,
@@ -89,14 +95,14 @@ fn a_launch_into_the_operators_claude_dir_is_refused() {
     let fx = Fx::new();
     let inputs = fx.inputs("/t/a");
     let operators = inputs.home.join(".claude");
-    let why = refusal(apply_launch_sandbox(
+    let why = refusal(enforce_launch_sandbox(
         SandboxRole::Pm,
         &inputs,
         Some(&operators),
     ));
     assert!(why.contains("tm-owned"), "{why}");
     assert!(!operators.join("settings.json").exists());
-    let why = refusal(apply_launch_sandbox(
+    let why = refusal(enforce_launch_sandbox(
         SandboxRole::Pm,
         &inputs,
         Some(Path::new("rel")),
@@ -109,7 +115,7 @@ fn a_launch_into_the_operators_claude_dir_is_refused() {
 fn a_launch_applies_and_verifies_the_policy() {
     let fx = Fx::new();
     let inputs = fx.inputs("/t/a");
-    apply_launch_sandbox(SandboxRole::Pm, &inputs, Some(&fx.config)).expect("applies");
+    enforce_launch_sandbox(SandboxRole::Pm, &inputs, Some(&fx.config)).expect("applies");
     assert_eq!(fx.project().pointer("/sandbox/enabled"), Some(&json!(true)));
     let user = read(&fx.config.join("settings.json"));
     assert_eq!(
@@ -126,6 +132,76 @@ fn a_launch_applies_and_verifies_the_policy() {
     assert!(resolved.tmux_socket.is_some(), "the workspace tmux socket");
 }
 
+/// #12077: each sandboxed role allows exactly `trusty-mpm.sock` and the client
+/// daemon sockets, plus the tmux socket for a PM only — never trusty-code, no
+/// other file in a daemon's data dir, no data dir, and none of the daemons
+/// kept out.
+#[test]
+#[serial_test::serial]
+fn a_launch_allows_exactly_the_client_daemon_sockets() {
+    use crate::core::session_launch::tests::EnvVarGuard;
+    let fx = Fx::new();
+    let data = fx.root.join("data");
+    let _data = EnvVarGuard::set(trusty_common::data_dir::DATA_DIR_OVERRIDE_ENV, &data);
+    // Socket overrides would bypass the data-dir rule this test pins.
+    let _cleared = [
+        trusty_common::mpm_rpc::TRUSTY_MPM_SOCKET_ENV,
+        trusty_common::memory_rpc::TRUSTY_MEMORY_SOCKET_ENV,
+        trusty_common::search_rpc::TRUSTY_SEARCH_SOCKET_ENV,
+        trusty_common::search_rpc::TRUSTY_SEARCH_DATA_DIR_ENV,
+        trusty_agents_common::health::TRUSTY_AGENTS_SOCKET_ENV,
+    ]
+    .map(EnvVarGuard::clear);
+    let home = fx.root.join("home");
+    let mut inputs = launch_sandbox_inputs(&fx.root.join("ws"), &home);
+    // An sccache server that is running must still stay out of both roles.
+    let sccache = crate::core::sccache_socket::socket_path_at(&home);
+    inputs.sccache_socket = Some(sccache.clone());
+    let sock = |app: &str| data.join(app).join(format!("{app}.sock"));
+    let tmux = inputs
+        .tmux_socket
+        .clone()
+        .expect("the workspace tmux socket");
+    let clients = [
+        "trusty-mpm",
+        "trusty-memory",
+        "trusty-search",
+        "trusty-analyze",
+        "trusty-agents",
+    ]
+    .map(sock);
+    let memory_dir = data.join("trusty-memory");
+    let denied = [
+        sock("trusty-code"),
+        sock("trusty-secrets"),
+        sock("trusty-events"),
+        sock("trusty-console"),
+        sock("trusty-embedderd"),
+        sccache,
+        memory_dir.join("palace.db"),
+        memory_dir,
+        data.clone(),
+    ];
+    for (role, with_tmux) in [(SandboxRole::Pm, true), (SandboxRole::Agent, false)] {
+        let mut got = sockets(&project_policy(role, &inputs));
+        got.sort();
+        let mut want: Vec<String> = clients
+            .iter()
+            .chain(with_tmux.then_some(&tmux))
+            .map(|p| p.display().to_string())
+            .collect();
+        want.sort();
+        assert_eq!(got, want, "{role:?}: exactly the client sockets");
+        for path in &denied {
+            assert!(
+                !got.iter().any(|entry| path.starts_with(entry)),
+                "{role:?}: `{}` must not be allowed: {got:?}",
+                path.display()
+            );
+        }
+    }
+}
+
 /// #10102 Fail-Open Check: a read-back that does not verify refuses the launch.
 #[test]
 fn a_verify_failure_refuses_the_launch() {
@@ -135,7 +211,7 @@ fn a_verify_failure_refuses_the_launch() {
         r#"{"sandbox":{"enabled":false}}"#,
     )
     .expect("write local");
-    let why = refusal(apply_launch_sandbox(
+    let why = refusal(enforce_launch_sandbox(
         SandboxRole::Pm,
         &fx.inputs("/t/a"),
         Some(&fx.config),
@@ -150,11 +226,11 @@ fn a_verify_failure_refuses_the_launch() {
 fn two_sandboxed_roles_in_one_workspace_keep_each_others_entries() {
     let fx = Fx::new();
     let pm = fx.inputs("/t/pm-socket");
-    apply_launch_sandbox(SandboxRole::Pm, &pm, Some(&fx.config)).expect("pm");
+    enforce_launch_sandbox(SandboxRole::Pm, &pm, Some(&fx.config)).expect("pm");
     let mut agent = fx.inputs("/t/unused");
     agent.cargo_target_dir = Some(fx.root.join("agent-target"));
-    apply_launch_sandbox(SandboxRole::Agent, &agent, Some(&fx.config)).expect("agent");
-    apply_launch_sandbox(SandboxRole::Pm, &pm, Some(&fx.config)).expect("pm again");
+    enforce_launch_sandbox(SandboxRole::Agent, &agent, Some(&fx.config)).expect("agent");
+    enforce_launch_sandbox(SandboxRole::Pm, &pm, Some(&fx.config)).expect("pm again");
     let settings = fx.project();
     assert!(
         sockets(&settings).contains(&"/t/pm-socket".to_owned()),
@@ -186,7 +262,7 @@ fn the_role_union_never_keeps_an_operator_socket() {
     )
     .expect("seed");
     let pm = fx.inputs("/t/pm-socket");
-    apply_launch_sandbox(SandboxRole::Pm, &pm, Some(&fx.config)).expect("pm");
+    enforce_launch_sandbox(SandboxRole::Pm, &pm, Some(&fx.config)).expect("pm");
     assert!(!sockets(&fx.project()).contains(&"/op/sccache.sock".to_owned()));
 }
 
@@ -197,8 +273,8 @@ fn the_role_union_never_keeps_an_operator_socket() {
 fn the_architect_and_a_sandboxed_role_never_overwrite_each_other() {
     let fx = Fx::new();
     let pm = fx.inputs("/t/pm-socket");
-    apply_launch_sandbox(SandboxRole::Pm, &pm, Some(&fx.config)).expect("pm");
-    let why = refusal(apply_launch_sandbox(
+    enforce_launch_sandbox(SandboxRole::Pm, &pm, Some(&fx.config)).expect("pm");
+    let why = refusal(enforce_launch_sandbox(
         SandboxRole::Architect,
         &pm,
         Some(&fx.config),
@@ -211,8 +287,8 @@ fn the_architect_and_a_sandboxed_role_never_overwrite_each_other() {
 
     let other = Fx::new();
     let arch = other.inputs("/t/a");
-    apply_launch_sandbox(SandboxRole::Architect, &arch, Some(&other.config)).expect("arch");
-    refusal(apply_launch_sandbox(
+    enforce_launch_sandbox(SandboxRole::Architect, &arch, Some(&other.config)).expect("arch");
+    refusal(enforce_launch_sandbox(
         SandboxRole::Agent,
         &arch,
         Some(&other.config),
@@ -231,7 +307,7 @@ fn only_the_architect_gets_the_sccache_client_env() {
     let mut inputs = fx.inputs("/t/a");
     let socket = fx.root.join("home/.trusty-mpm/sccache.sock");
     inputs.sccache_socket = Some(socket.clone());
-    apply_launch_sandbox(SandboxRole::Architect, &inputs, Some(&fx.config)).expect("arch");
+    enforce_launch_sandbox(SandboxRole::Architect, &inputs, Some(&fx.config)).expect("arch");
     let env = fx.project()["env"].clone();
     assert_eq!(
         env["SCCACHE_SERVER_UDS"],
@@ -249,11 +325,11 @@ fn only_the_architect_gets_the_sccache_client_env() {
 fn a_corrupt_role_record_refuses_the_launch() {
     let fx = Fx::new();
     let pm = fx.inputs("/t/pm-socket");
-    apply_launch_sandbox(SandboxRole::Pm, &pm, Some(&fx.config)).expect("pm");
+    enforce_launch_sandbox(SandboxRole::Pm, &pm, Some(&fx.config)).expect("pm");
     let record = record_path(&pm.workspace);
     for corrupt in ["{not json", "[]"] {
         std::fs::write(&record, corrupt).expect("corrupt the record");
-        match apply_launch_sandbox(SandboxRole::Architect, &pm, Some(&fx.config)) {
+        match enforce_launch_sandbox(SandboxRole::Architect, &pm, Some(&fx.config)) {
             Err(SandboxSettingsError::Record { path, source }) => {
                 assert_eq!(path, record);
                 assert!(
@@ -264,5 +340,133 @@ fn a_corrupt_role_record_refuses_the_launch() {
             other => panic!("{corrupt}: a corrupt record must refuse, got {other:?}"),
         }
         assert_eq!(fx.project().pointer("/sandbox/enabled"), Some(&json!(true)));
+    }
+}
+
+/// #12077: a default launch, in every role, writes no sandbox key anywhere —
+/// the project tier, the local override, the role record and the user tier
+/// are left exactly as they were.
+#[test]
+fn a_default_launch_writes_no_sandbox_key_12077() {
+    let fx = Fx::new();
+    let project = fx.root.join("ws/.claude/settings.json");
+    let local = fx.root.join("ws/.claude/settings.local.json");
+    let user = fx.config.join("settings.json");
+    std::fs::create_dir_all(&fx.config).expect("mkdir config");
+    for (path, body) in [
+        (&project, r#"{"theme":"dark"}"#),
+        (&local, r#"{"model":"x"}"#),
+        (&user, r#"{"theme":"light"}"#),
+    ] {
+        std::fs::write(path, body).expect("seed");
+    }
+    let inputs = fx.inputs("/t/a");
+    for role in [SandboxRole::Pm, SandboxRole::Agent, SandboxRole::Architect] {
+        apply_launch_sandbox(role, &inputs, Some(&fx.config), false)
+            .expect("a launch is never refused");
+    }
+    assert_eq!(fx.project(), json!({ "theme": "dark" }));
+    assert_eq!(read(&local), json!({ "model": "x" }));
+    assert_eq!(read(&user), json!({ "theme": "light" }));
+    assert!(
+        !record_path(&inputs.workspace).exists(),
+        "no sandbox-roles.json"
+    );
+}
+
+/// #12077: the #10102 refusal is gone — no config dir, or the operator's own
+/// `~/.claude`, no longer refuses the launch, and nothing lands in `~/.claude`.
+#[test]
+fn a_launch_with_no_config_dir_is_not_refused_12077() {
+    let fx = Fx::new();
+    let inputs = fx.inputs("/t/a");
+    let operators = inputs.home.join(".claude");
+    for dir in [None, Some(operators.as_path()), Some(Path::new("rel"))] {
+        apply_launch_sandbox(SandboxRole::Pm, &inputs, dir, false).expect("not refused");
+    }
+    assert!(!operators.exists(), "no `~/.claude` write");
+    assert!(!fx.root.join("ws/.claude/settings.json").exists());
+}
+
+/// #12077 (c): an opted-in PM launch carries its policy as ONE inline
+/// `--settings` that allows `trusty-mpm.sock` and the four client daemon
+/// sockets (memory, search, analyze, agents), never `trusty-code.sock`, holds
+/// both tiers' sandbox keys, and writes no settings file.
+#[test]
+#[serial_test::serial]
+fn an_opted_in_launch_puts_the_client_sockets_on_inline_settings_12077() {
+    use crate::core::session_launch::tests::EnvVarGuard;
+    let fx = Fx::new();
+    let data = fx.root.join("data");
+    let _data = EnvVarGuard::set(trusty_common::data_dir::DATA_DIR_OVERRIDE_ENV, &data);
+    // Socket overrides would bypass the data-dir rule this test pins.
+    let _cleared = [
+        trusty_common::mpm_rpc::TRUSTY_MPM_SOCKET_ENV,
+        trusty_common::memory_rpc::TRUSTY_MEMORY_SOCKET_ENV,
+        trusty_common::search_rpc::TRUSTY_SEARCH_SOCKET_ENV,
+        trusty_common::search_rpc::TRUSTY_SEARCH_DATA_DIR_ENV,
+        trusty_agents_common::health::TRUSTY_AGENTS_SOCKET_ENV,
+    ]
+    .map(EnvVarGuard::clear);
+    let ws = fx.root.join("ws");
+    let home = fx.root.join("home");
+    let payload = crate::core::claude_sandbox::opted_in_launch_sandbox(
+        true,
+        SandboxRole::Pm,
+        &ws,
+        Some(&home),
+    )
+    .expect("not refused")
+    .expect("an opted-in launch has a payload");
+    let argv = crate::core::architect_lockdown::Lockdown::PRODUCTION
+        .with_sandbox(Some(&payload))
+        .settings_argv(SessionProfile::Pm, None)
+        .expect("the argv builds");
+    assert_eq!(argv.len(), 2, "one --settings pair: {argv:?}");
+    assert_eq!(argv[0], "--settings");
+    let inline: Value = serde_json::from_str(&argv[1]).expect("inline JSON, not a file path");
+    let got = sockets(&inline);
+    let sock = |app: &str| {
+        data.join(app)
+            .join(format!("{app}.sock"))
+            .display()
+            .to_string()
+    };
+    for app in [
+        "trusty-mpm",
+        "trusty-memory",
+        "trusty-search",
+        "trusty-analyze",
+        "trusty-agents",
+    ] {
+        assert!(got.contains(&sock(app)), "{app} allowed: {got:?}");
+    }
+    assert!(
+        !got.contains(&sock("trusty-code")),
+        "trusty-code.sock stays out: {got:?}"
+    );
+    assert_eq!(inline.pointer("/sandbox/enabled"), Some(&json!(true)));
+    assert_eq!(
+        inline.pointer("/sandbox/network/strictAllowlist"),
+        Some(&json!(true))
+    );
+    assert_eq!(inline.pointer("/env/RUSTC_WRAPPER"), Some(&json!("")));
+    let env_vars = inline
+        .pointer("/sandbox/credentials/envVars")
+        .and_then(Value::as_array)
+        .map(Vec::len);
+    assert_eq!(env_vars, Some(11), "{inline}");
+    let deny = inline
+        .pointer("/permissions/deny")
+        .and_then(Value::as_array);
+    assert!(deny.is_some_and(|d| !d.is_empty()), "{inline}");
+    for file in [
+        ws.join(".claude/settings.json"),
+        ws.join(".claude/settings.local.json"),
+        home.join(".claude/settings.json"),
+        fx.config.join("settings.json"),
+        record_path(&ws),
+    ] {
+        assert!(!file.exists(), "{} was written", file.display());
     }
 }
