@@ -12,9 +12,10 @@ use serde_json::{Map, Value, json};
 use trusty_architect::classify::{DETAIL_MAX, alert};
 use trusty_architect::poller::steps::usage::{
     CacheData, Outcome, Pct, ProbeLauncher, Reading, RecordingProbe, UsageError, UsagePaths,
-    UtcTime, Window, append_ledger, burn_rate, effective, format_plan, format_summary, in_text,
-    parse_reset, parse_usage_capture, plan, poll_step, project, read_ledger, record_outcome,
-    refusal_text, rows_from_values, runway, sample_cache, usage_alerts, usage_step,
+    UtcTime, Window, append_ledger, burn_rate, cli, effective, format_plan, format_summary,
+    in_text, invalidate_row, parse_reset, parse_usage_capture, plan, poll_step, project,
+    read_ledger, record_outcome, refusal_text, rows_from_values, runway, sample_cache,
+    usage_alerts, usage_step,
 };
 use trusty_architect::{Clock, SystemClock};
 
@@ -840,5 +841,86 @@ fn carryover_skips_unparseable_prev_reset_when_pct_differs() -> TestResult {
         true,
     )?;
     assert!(matches!(got, Outcome::Written(_)), "{got:?}");
+    Ok(())
+}
+
+fn ingest(paths: &UsagePaths, account: &str) -> TestResult<trusty_architect::writers::Outcome> {
+    let args: Vec<String> = ["ingest", "--account", account].map(str::to_owned).to_vec();
+    let mut stdin = SAMPLE.as_bytes();
+    Ok(cli::run(
+        &args,
+        &mut stdin,
+        paths,
+        t("2026-10-07T16:12:00Z")?,
+    ))
+}
+
+// Python: test_ingest_refuses_non_email_account_label
+#[test]
+fn test_ingest_refuses_non_email_account_label() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let paths = env(dir.path(), GM)?;
+    let refused = ingest(&paths, "acct6")?;
+    assert_eq!(refused.code, 1);
+    assert!(
+        refused.stderr.contains("not an email"),
+        "{}",
+        refused.stderr
+    );
+    assert!(read_ledger(&paths.ledger)?.is_empty());
+    let kept = ingest(&paths, "a@x.com")?;
+    assert_eq!(kept.code, 0, "{kept:?}");
+    assert_eq!(read_ledger(&paths.ledger)?.len(), 1);
+    Ok(())
+}
+
+// Python: test_invalidate_row_hides_it_and_keeps_the_reason
+#[test]
+fn test_invalidate_row_hides_it_and_keeps_the_reason() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let paths = env(dir.path(), GM)?;
+    let (rw_old, rw_new) = (json!("2026-11-30T15:00:00Z"), json!("2026-11-30T14:59:00Z"));
+    let null = Value::Null;
+    let old = row(
+        "2026-11-25T23:48:22Z",
+        OLD,
+        null.clone(),
+        null.clone(),
+        json!(84),
+        rw_old,
+    );
+    let mut bad = row(
+        "2026-11-25T23:54:29Z",
+        "b@x.com",
+        null.clone(),
+        null,
+        json!(84),
+        rw_new,
+    );
+    bad["source"] = json!("usage-cmd");
+    append_ledger(&paths.ledger, &old)?;
+    append_ledger(&paths.ledger, &bad)?;
+    let n = invalidate_row(
+        &paths.ledger,
+        "2026-11-25T23:54:29Z",
+        "b@x.com",
+        "old meter",
+    )?;
+    assert_eq!(n, 1);
+    let accounts: Vec<String> = read_ledger(&paths.ledger)?
+        .into_iter()
+        .map(|r| r.account)
+        .collect();
+    assert_eq!(accounts, [OLD]);
+    let raw: Vec<Value> = fs::read_to_string(&paths.ledger)?
+        .lines()
+        .map(serde_json::from_str)
+        .collect::<Result<_, _>>()?;
+    assert_eq!(raw[1]["invalid"], json!(true));
+    assert_eq!(raw[1]["invalid_reason"], json!("old meter"));
+    assert_eq!(
+        invalidate_row(&paths.ledger, "2026-11-25T23:54:29Z", "b@x.com", "again")?,
+        0
+    );
     Ok(())
 }

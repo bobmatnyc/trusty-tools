@@ -296,6 +296,10 @@ pub enum UsageError {
         #[source]
         source: std::io::Error,
     },
+    /// The ledger lock was not granted, or the ledger rewrite (temp file,
+    /// fsync, rename) failed; nothing was written (#12030 P3c3).
+    #[error("OSError: usage ledger {0}")]
+    Store(#[source] LedgerError),
 }
 
 /// Why a macOS notification was not shown (#9801).

@@ -44,6 +44,9 @@ os.environ["USAGE_LEDGER"] = os.path.join(SCRATCH, "ledger.jsonl")
 os.environ["USAGE_STATUSLINE_CACHE"] = os.path.join(SCRATCH, "cache.json")
 os.environ["USAGE_CLAUDE_JSON"] = os.path.join(SCRATCH, "claude.json")
 os.makedirs(os.environ["SUPERVISOR_INBOX_DIR"])
+# #12030 P3c3: argparse's help text at 80 columns and without colour.
+os.environ["COLUMNS"] = "80"
+os.environ["NO_COLOR"] = "1"
 
 
 def _load(name, filename):
@@ -446,7 +449,7 @@ CAPTURE = [
     ["pct_first_number_fails", "Current session\n1.2.3% used", CAP],
     ["pct_unicode_digits", "Current week\n٨٤% used", CAP],
     ["resets_line_with_pct", "Current session\nResets 5% used", CAP],
-    ["line_endings", "Current session\r\n9% used\rResets 4:50pm Current week\x0b84% used\x1cResets Oct 9 at 3am", CAP],
+    ["line_endings", "Current session\r\n9% used\rResets 4:50pm\u2028Current week\x0b84% used\x1cResets Oct 9 at 3am", CAP],
     ["indented_resets_lowercase", "Current session\n9% used\nresets 4pm", CAP],
     ["gap_reset", "Current session\n9% used\nResets 2:30am" + NYZ, "2026-03-08T06:00:00Z"],
     ["overlap_reset_second_pass", "Current session\n9% used\nResets 1:45am" + NYZ, "2026-11-01T06:30:00Z"],
@@ -457,6 +460,118 @@ CAPTURE = [
 ]
 # #12030 P3c2 ruling huge_integral_percent_refused: Python keeps the big int.
 HUGE_PERCENT = "Current session\n" + "9" * 25 + "% used"
+
+# #12030 P3c3: invalidate_row(ts, account, reason) over a ledger of these bytes.
+INV_TS, INV_ACCT = "2026-11-25T23:54:29Z", "b@x.com"
+INV_ROW = row(INV_TS, INV_ACCT, None, None, 84, "2026-11-30T14:59:00Z", src="usage-cmd")
+KEEP_ROW = row("2026-11-25T23:48:22Z", "r@x.com", None, None, 84, "2026-11-30T15:00:00Z")
+INV_HEAD = '"ts": "%s", "account": "%s"' % (INV_TS, INV_ACCT)
+
+
+def inv(name, ledger, ts=INV_TS, account=INV_ACCT, reason="old meter"):
+    return {"name": name, "ledger": ledger, "ts": ts, "account": account, "reason": reason}
+
+
+INVALIDATE = [
+    inv("marks_one", jl(KEEP_ROW, INV_ROW)),
+    inv("already_invalid_is_not_marked_again", jl(KEEP_ROW, dict(INV_ROW, invalid=True, invalid_reason="old"))),
+    inv("marks_every_match", jl(INV_ROW, KEEP_ROW, INV_ROW)),
+    inv("no_match_keeps_crlf", jl(KEEP_ROW, INV_ROW).replace("\n", "\r\n"), ts="2026-01-01T00:00:00Z"),
+    inv("match_rewrites_crlf_and_cr", json.dumps(KEEP_ROW) + "\r\n" + json.dumps(INV_ROW) + "\r"
+        + json.dumps(KEEP_ROW) + "\r\n"),
+    inv("no_trailing_newline_gains_one", json.dumps(KEEP_ROW) + "\n" + json.dumps(INV_ROW)),
+    inv("blank_and_garbage_lines_kept", "\nnot json\n[1, 2]\n" + jl(INV_ROW) + "\n   \n{\"ts\": \n"),
+    inv("falsy_invalid_keeps_its_place", '{"invalid": false, ' + INV_HEAD + ', "invalid_reason": "x", "pctwk": 1}\n'),
+    inv("zero_invalid_is_marked", '{"ts":"%s","account":"%s","invalid":0}\n' % (INV_TS, INV_ACCT)),
+    inv("other_lines_keep_their_bytes", '{"ts":"a","account":"r@x.com","pctwk":1.50}\n' + jl(INV_ROW)),
+    inv("python_values_round_trip", '{' + INV_HEAD + ', "pctwk": 1e-05, "pct5h": 84.0, "big": '
+        '123456789012345678901234567890, "nan": NaN, "inf": -Infinity, "huge": 1E400, "neg0": -0.0, '
+        '"esc": "\\u00e9\\ud83d\\ude00 \\"q\\" \\u0001\\/", "dup": 1, "dup": 2, "list": [1, {"a": null}]}\n'),
+    inv("non_ascii_account_and_reason", jl(dict(INV_ROW, account="é@x.com")), account="é@x.com",
+        reason="ancien compteur \u2713"),
+    inv("ts_must_be_the_same_string", jl(dict(INV_ROW, ts="2026-11-25T23:54:29+00:00"))),
+    inv("non_string_ts_never_matches", '{"ts": 5, "account": "b@x.com"}\n', ts="5"),
+    inv("account_must_match", jl(dict(INV_ROW, account="c@x.com"))),
+    inv("empty_reason", jl(INV_ROW), reason=""),
+    inv("empty_ledger", ""),
+    inv("only_newlines", "\n\n"),
+    inv("missing_ledger", None),
+]
+# #12030 P3c3 ruling invalidate_splits_lines_as_read_ledger: a U+2028 in a row.
+INVALIDATE_LINE_SEPARATOR = inv("line_separator_in_a_row",
+                                jl(dict(KEEP_ROW, note="a\u2028b\u0085c")).replace("\\u2028", "\u2028")
+                                .replace("\\u0085", "\u0085") + jl(INV_ROW))
+
+# #12030 P3c3: main(argv) with now_utc() fixed at CLI_NOW, as
+# {name, argv, ledger, claude, cache: {text, age}, stdin}.
+CLI_NOW = "2026-10-07T16:20:00Z"
+CLI_SAMPLE = ("  Current session\n  ████▌   9% used\n  Resets 4:50pm (America/New_York)\n"
+              "  Current week (all models)\n  ████   84% used\n  Resets Oct 9 at 3am (America/New_York)")
+FLEET_LEDGER = jl(*sorted(fleet([GM_6030]), key=lambda r: r["ts"]))
+OTHER_84 = row("2026-10-07T16:10:00Z", A3, None, None, 84, "2026-10-09T07:00:00Z", src="usage-cmd")
+CACHE_84 = cache_payload(GM, r5=1791400000, rw="2026-10-09T07:00:00Z")
+
+
+def cli(name, argv, ledger=None, claude=None, cache=None, stdin=""):
+    return {"name": name, "argv": argv, "ledger": ledger, "claude": claude, "cache": cache, "stdin": stdin}
+
+
+CLI = [
+    cli("help_top", ["-h"]),
+    cli("help_summary", ["summary", "-h"]),
+    cli("help_ingest", ["ingest", "-h"]),
+    cli("help_invalidate", ["invalidate", "-h"]),
+    cli("no_command", []),
+    cli("bad_command", ["bogus"]),
+    cli("ingest_unknown_option", ["ingest", "--bogus"]),
+    cli("summary_extra_argument", ["summary", "extra"]),
+    cli("option_missing_value", ["ingest", "--source"]),
+    cli("invalidate_missing_required", ["invalidate", "--ts", "x"]),
+    cli("summary_fleet", ["summary"], ledger=FLEET_LEDGER, claude=CLAUDE_GM),
+    cli("summary_current_from_newest_row", ["summary"], ledger=FLEET_LEDGER),
+    cli("summary_no_ledger", ["summary"]),
+    cli("summary_bad_reset_raises", ["summary"], ledger=jl(row("2026-10-07T16:00:00Z", GM, 0, None, 10, "soon"))),
+    cli("plan_fleet", ["plan"], ledger=FLEET_LEDGER, claude=CLAUDE_GM),
+    cli("plan_no_ledger", ["plan"]),
+    cli("sample_records", ["sample"], claude=CLAUDE_GM, cache={"text": cache_payload(GM), "age": 60}),
+    cli("sample_appends_to_ledger", ["sample"], ledger=jl(KEEP_ROW), claude=CLAUDE_GM,
+        cache={"text": cache_payload(GM), "age": 60}),
+    cli("sample_no_cache", ["sample"], claude=CLAUDE_GM),
+    cli("sample_other_account_cache", ["sample"], claude=CLAUDE_GM, cache={"text": cache_payload(A3), "age": 60}),
+    cli("sample_stale_cache", ["sample"], claude=CLAUDE_GM, cache={"text": cache_payload(GM), "age": 1801}),
+    cli("sample_unchanged", ["sample"], claude=CLAUDE_GM, cache={"text": cache_payload(GM), "age": 60},
+        ledger=jl(row("2026-10-07T16:00:00Z", GM, 12.5, "2026-10-07T19:06:40Z", 84, "2026-10-08T22:53:20Z",
+                      src="statusline-cache"))),
+    cli("sample_refused_carry_over", ["sample"], claude=CLAUDE_GM, ledger=jl(OTHER_84),
+        cache={"text": CACHE_84, "age": 60}),
+    cli("ingest_account_flag", ["ingest", "--account", "a@x.com"], stdin=CLI_SAMPLE),
+    cli("ingest_appends_to_ledger", ["ingest", "--account", "a@x.com"], ledger=jl(KEEP_ROW), stdin=CLI_SAMPLE),
+    cli("ingest_non_email_account", ["ingest", "--account", "acct6"], stdin=CLI_SAMPLE),
+    cli("ingest_whitespace_account", ["ingest", "--account", "a b@x.com"], stdin=CLI_SAMPLE),
+    cli("ingest_no_dot_after_at", ["ingest", "--account", "a@xcom"], stdin=CLI_SAMPLE),
+    cli("ingest_dot_last", ["ingest", "--account", "a@x."], stdin=CLI_SAMPLE),
+    cli("ingest_trailing_newline_account", ["ingest", "--account", "a@x.com\n"], stdin=CLI_SAMPLE),
+    cli("ingest_two_newlines_account", ["ingest", "--account", "a@x.com\n\n"], stdin=CLI_SAMPLE),
+    cli("ingest_separator_account", ["ingest", "--account", "a\u001cb@x.com"], stdin=CLI_SAMPLE),
+    cli("ingest_non_ascii_account", ["ingest", "--account", "é@x.com"], stdin=CLI_SAMPLE),
+    cli("ingest_account_from_claude", ["ingest"], claude=CLAUDE_GM, stdin=CLI_SAMPLE),
+    cli("ingest_empty_account_falls_back", ["ingest", "--account", ""], claude=CLAUDE_GM, stdin=CLI_SAMPLE),
+    cli("ingest_no_account", ["ingest"], stdin=CLI_SAMPLE),
+    cli("ingest_no_figures", ["ingest", "--account", "a@x.com"], stdin="nothing here"),
+    cli("ingest_empty_stdin", ["ingest", "--account", "a@x.com"]),
+    cli("ingest_source_flag", ["ingest", "--source", "manual", "--account", "a@x.com"], stdin=CLI_SAMPLE),
+    cli("ingest_crlf_stdin", ["ingest", "--account", "a@x.com"], stdin=CLI_SAMPLE.replace("\n", "\r\n")),
+    cli("ingest_refused_carry_over", ["ingest", "--account", GM], ledger=jl(OTHER_84), stdin=CLI_SAMPLE),
+    cli("ingest_bad_reset_raises", ["ingest", "--account", "a@x.com"],
+        stdin="Current session\n9% used\nResets Foo 9 at 3am"),
+    cli("invalidate_marks", ["invalidate", "--ts", INV_TS, "--account", INV_ACCT, "--reason", "old meter"],
+        ledger=jl(KEEP_ROW, INV_ROW)),
+    cli("invalidate_no_match", ["invalidate", "--ts", INV_TS, "--account", "z@x.com", "--reason", "r"],
+        ledger=jl(KEEP_ROW, INV_ROW)),
+    cli("invalidate_missing_ledger", ["invalidate", "--ts", INV_TS, "--account", INV_ACCT, "--reason", "r"]),
+]
+# #12030 P3c3 ruling repr_keeps_non_printable_non_ascii: U+3000 in a refused label.
+CLI_REPR = cli("ingest_unicode_space_account", ["ingest", "--account", "a\u3000b@x.com"], stdin=CLI_SAMPLE)
 
 
 # --- runners --------------------------------------------------------------------
@@ -593,6 +708,71 @@ def run_capture(name, text, captured):
     return [name, outcome(u.parse_usage_capture, text, T(captured))]
 
 
+def scrub(text):
+    """The scratch directory as <scratch>, so a path in a message is stable."""
+    return None if text is None else text.replace(SCRATCH, "<scratch>")
+
+
+def set_ledger(text):
+    for name in (u.LEDGER, u.LEDGER + ".tmp"):
+        if os.path.exists(name):
+            os.remove(name)
+    if text is not None:
+        with open(u.LEDGER, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+
+
+def ledger_bytes():
+    if not os.path.exists(u.LEDGER):
+        return None
+    with open(u.LEDGER, encoding="utf-8", newline="") as f:
+        return f.read()
+
+
+def run_invalidate(case):
+    set_ledger(case["ledger"])
+    got = outcome(u.invalidate_row, case["ts"], case["account"], case["reason"])
+    return [case["name"], dict(got, ledger=ledger_bytes(), tmp_left=os.path.exists(u.LEDGER + ".tmp"))]
+
+
+def run_cli(case):
+    """main(argv) as the shell runs it: prog usage.py, stdin decoded with
+    universal newlines, an uncaught exception printed as the traceback's last
+    line with exit 1."""
+    set_ledger(case["ledger"])
+    for name, text in ((u.CLAUDE_JSON, case["claude"]), (u.CACHE, (case["cache"] or {}).get("text"))):
+        if os.path.exists(name):
+            os.remove(name)
+        if text is not None:
+            with open(name, "w", encoding="utf-8") as f:
+                f.write(text)
+    if case["cache"]:
+        when = T(CLI_NOW).timestamp() - case["cache"]["age"]
+        os.utime(u.CACHE, (when, when))
+    out, err = io.StringIO(), io.StringIO()
+    real_now, real_stdin, real_argv0 = u.now_utc, sys.stdin, sys.argv[0]
+    u.now_utc = lambda: T(CLI_NOW)
+    sys.stdin = io.TextIOWrapper(io.BytesIO(case["stdin"].encode("utf-8")), encoding="utf-8")
+    sys.argv[0] = "usage.py"
+    raised = None
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                code = u.main(case["argv"])
+            except SystemExit as e:
+                code = e.code
+            except Exception as e:  # noqa: BLE001 - the golden records the traceback's last line
+                raised = type(e).__name__
+                print(f"{raised}: {e}", file=sys.stderr)
+                code = 1
+    finally:
+        u.now_utc, sys.stdin, sys.argv[0] = real_now, real_stdin, real_argv0
+    res = {"code": code, "stdout": out.getvalue(), "stderr": scrub(err.getvalue()), "ledger": ledger_bytes()}
+    if raised:
+        res["raises"] = raised
+    return [case["name"], res]
+
+
 def run_notify(title, message):
     seen = []
 
@@ -652,6 +832,10 @@ def rulings():
                                                           MODELS_ORDER["current"])}})
     out.append({"case": "parse_usage_capture:huge_percent", "ruling": "huge_integral_percent_refused",
                 "prototype": outcome(u.parse_usage_capture, HUGE_PERCENT, T(CAP))})
+    out.append({"case": "invalidate_row:line_separator", "ruling": "invalidate_splits_lines_as_read_ledger",
+                "prototype": run_invalidate(INVALIDATE_LINE_SEPARATOR)[1]})
+    out.append({"case": "main:ingest_unicode_space_account", "ruling": "repr_keeps_non_printable_non_ascii",
+                "prototype": run_cli(CLI_REPR)[1]})
     return out
 
 
@@ -665,7 +849,9 @@ def main():
     corpus = {"alerts": ALERTS, "effective": EFFECTIVE, "project": PROJECT, "cache": CACHE, "display": DISPLAY,
               "display_now": DISPLAY_NOW, "record": RECORD, "format": FORMAT, "models_order": MODELS_ORDER,
               "cache_now": CACHE_NOW, "poll": POLL, "poll_now": NOW0, "notify": NOTIFY,
-              "reset": RESET, "capture": CAPTURE, "huge_percent": HUGE_PERCENT}
+              "reset": RESET, "capture": CAPTURE, "huge_percent": HUGE_PERCENT,
+              "invalidate": INVALIDATE, "invalidate_line_separator": INVALIDATE_LINE_SEPARATOR,
+              "cli": CLI, "cli_now": CLI_NOW, "cli_repr": CLI_REPR}
     with open(os.path.join(HERE, "corpus_9801.json"), "w", encoding="ascii", newline="\n") as f:
         json.dump(corpus, f, indent=1)
         f.write("\n")
@@ -700,6 +886,8 @@ def main():
     write("notify.jsonl", [run_notify(t, m) for t, m in NOTIFY], ensure_ascii=False)
     write("reset.jsonl", [run_reset(*c) for c in RESET], ensure_ascii=False)
     write("capture.jsonl", [run_capture(*c) for c in CAPTURE], ensure_ascii=False, sort_keys=True)
+    write("invalidate.jsonl", [run_invalidate(c) for c in INVALIDATE], ensure_ascii=False)
+    write("cli.jsonl", [run_cli(c) for c in CLI], ensure_ascii=False)
     write("rulings.jsonl", rulings(), ensure_ascii=False, sort_keys=True)
     shutil.rmtree(SCRATCH)
 

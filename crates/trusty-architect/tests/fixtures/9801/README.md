@@ -2,7 +2,9 @@
 
 Goldens for `tests/parity_usage.rs`, `tests/parity_usage_format.rs`
 (the `plan` and `summary` text, #12030 P3c1) and
-`tests/parity_usage_capture.rs` (`/usage` capture parsing, #12030 P3c2): the usage step (`usage.py`'s poller
+`tests/parity_usage_capture.rs` (`/usage` capture parsing, #12030 P3c2),
+`tests/parity_usage_writers.rs` (`invalidate_row` and the `main` command
+line, #12030 P3c3): the usage step (`usage.py`'s poller
 path and `fleet-poll.py`'s `usage_alerts` wrapper) and `notify_macos`.
 Every file here except this README, `regen_9801.py` and
 `python_tests_9801.txt` is written by `regen_9801.py`, which runs the
@@ -50,6 +52,8 @@ git diff --exit-code crates/trusty-architect/tests/fixtures/9801
 | `format.jsonl` | `usage.format_plan(usage.plan(rows, now, current))` and `usage.format_summary(rows, now, current)` for every `alerts` and `format` case (#12030 P3c1) | `ensure_ascii=False` |
 | `reset.jsonl` | `usage.iso(usage.parse_reset(text, captured))` (#12030 P3c2) | `ensure_ascii=False` |
 | `capture.jsonl` | `usage.parse_usage_capture(text, captured)` (#12030 P3c2) | `ensure_ascii=False, sort_keys=True` |
+| `invalidate.jsonl` | `usage.invalidate_row(ts, account, reason)` over a ledger of the case's bytes: the count, the ledger bytes after, whether `<ledger>.tmp` is left (#12030 P3c3) | `ensure_ascii=False` |
+| `cli.jsonl` | `usage.main(argv)` with `now_utc()` fixed, prog `usage.py`, stdin decoded with universal newlines: exit code, stdout, stderr (an uncaught exception as the traceback's last line, the scratch dir as `<scratch>`), ledger bytes (#12030 P3c3) | `ensure_ascii=False` |
 | `notify.jsonl` | `fleet_poll.notify_macos(title, message)`: the argv and keyword arguments | `ensure_ascii=False` |
 | `rulings.jsonl` | for each ruled case, what the prototype does | `ensure_ascii=False, sort_keys=True` |
 | `python_tests_9801.txt` | hand-written: the `test_usage.py` tests ported by name, and the ones left out | |
@@ -84,6 +88,28 @@ Each one is a named ruling in `rulings.jsonl`;
   `capture.jsonl` is written with `sort_keys`, and the port's
   `weekly_models` is key-sorted, so `weekly_models_keys_sorted` covers the
   capture's key order too.
+- `invalidate_splits_lines_as_read_ledger` (#12030 P3c3): `invalidate_row`
+  splits the ledger with `str.splitlines`, which also breaks a line at
+  U+2028, U+2029 or U+0085 inside a JSON string (`ensure_ascii=False` writes
+  them raw), so a rewrite splits such a row in two and `read_ledger` loses
+  it. The port splits at `\n` only, after the universal-newline
+  translation, as `read_ledger` does. Test:
+  `invalidate_keeps_a_row_holding_a_line_separator`.
+- `repr_keeps_non_printable_non_ascii` (#12030 P3c3): `ingest`'s refusal
+  prints the label's `repr`; the port's `repr` keeps a non-printable
+  non-ASCII character (U+3000) that Python escapes. Exit code, stdout and
+  ledger match. Test: `ingest_refusal_keeps_a_non_printable_label_character`.
+- Not a ruling (#12030 P3c3, no golden byte differs): the port's ledger
+  writers (`append_ledger`, `invalidate_row`) take an exclusive `flock` on
+  `<ledger>.lock` (waited for at most 2 s) through the store's `lock`, and
+  `invalidate_row` fsyncs its temp file (`<ledger stem>.tmp.<pid>`, where the
+  prototype uses `<ledger>.tmp`) and the directory around the rename. The
+  prototype takes no lock, so its `usage-probe.sh` ingest is still
+  unlocked against the port. A held lock or a failed write is an error:
+  the CLI exits 1 with nothing on stdout (`cli_write_failures_report_nothing_written`).
+- Not a ruling: an uncaught error in `main` prints only the traceback's
+  last line; past the class, a non-`OSError` message is the port's own
+  (`cli_matches_python_goldens` compares the class).
 - Inherited from P3b's `Zone`, no capture golden differs: zone data IANA
   2024a, no transitions after 2099, case-sensitive keys (a lowercase
   `(america/new_york)` that host zoneinfo opens on a case-insensitive file

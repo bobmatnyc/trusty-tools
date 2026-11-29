@@ -10,9 +10,6 @@
 # - test_usage_probe_types_reads_escapes_and_ingests,
 #   test_usage_probe_never_types_over_a_draft_or_a_running_turn: usage-probe.sh,
 #   which the port launches unchanged.
-# - test_ingest_refuses_non_email_account_label, test_invalidate_row_hides_it_and_keeps_the_reason:
-#   the ingest and invalidate CLI verbs (P3c3). read_ledger's invalid skip is
-#   covered by read_ledger_skips_invalid_rows and the invalid_rows_skipped golden.
 test_projection_math_carol_pair
 test_no_rate_from_one_sample_or_falling_or_gap
 test_reset_passed_counts_as_zero_and_is_flagged_inferred
@@ -41,3 +38,6 @@ test_summary_says_reset_passed_for_a_past_reset
 test_parse_usage_capture_sample
 test_parse_usage_capture_model_block_and_garbage
 test_time_only_reset_rolls_to_next_day
+# #12030 P3c3: the ingest and invalidate verbs and invalidate_row (tests/usage_ported.rs).
+test_ingest_refuses_non_email_account_label
+test_invalidate_row_hides_it_and_keeps_the_reason

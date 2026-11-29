@@ -551,6 +551,15 @@ fn every_divergence_from_the_prototype_is_named() -> TestResult {
             "parse_usage_capture:huge_percent",
             "huge_integral_percent_refused",
         ),
+        // #12030 P3c3: tests/parity_usage_writers.rs pins both.
+        (
+            "invalidate_row:line_separator",
+            "invalidate_splits_lines_as_read_ledger",
+        ),
+        (
+            "main:ingest_unicode_space_account",
+            "repr_keeps_non_printable_non_ascii",
+        ),
     ]
     .iter()
     .map(|(c, r)| ((*c).to_owned(), (*r).to_owned()))

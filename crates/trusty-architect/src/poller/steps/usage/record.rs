@@ -199,13 +199,31 @@ pub fn sample_cache(
     now: UtcTime,
     rows: Option<&[Reading]>,
 ) -> Result<Option<LedgerRecord>, UsageError> {
+    let (rec, refused) = sample_outcome(paths, now, rows)?;
+    if let Some(line) = refused {
+        eprintln!("{line}");
+    }
+    Ok(rec)
+}
+
+/// [`sample_cache`] with the refusal line returned, not printed: the
+/// record, and the [`refusal_text`] of a refused reading (#12030 P3c3: the
+/// CLI's `sample` prints it into its own stderr).
+///
+/// # Errors
+/// As [`sample_cache`].
+pub(crate) fn sample_outcome(
+    paths: &UsagePaths,
+    now: UtcTime,
+    rows: Option<&[Reading]>,
+) -> Result<(Option<LedgerRecord>, Option<String>), UsageError> {
     let account = detect_account(&paths.claude_json);
     let got = read_cache(now, &paths.cache, CACHE_MAX_AGE)?;
     let (Some(account), Some(got)) = (account, got) else {
-        return Ok(None);
+        return Ok((None, None));
     };
     if got.account.as_deref() != Some(account.as_str()) {
-        return Ok(None);
+        return Ok((None, None));
     }
     let read;
     let rows = match rows {
@@ -216,16 +234,15 @@ pub fn sample_cache(
         }
     };
     if same_windows_as_other_account(rows, &account, &got.data) {
-        return Ok(None);
+        return Ok((None, None));
     }
     let source = "statusline-cache";
     Ok(
         match record_outcome(&paths.ledger, &account, source, now, &got.data, rows, false)? {
-            Outcome::Written(rec) => Some(rec),
-            Outcome::Unchanged => None,
+            Outcome::Written(rec) => (Some(rec), None),
+            Outcome::Unchanged => (None, None),
             Outcome::Refused(prev) => {
-                eprintln!("{}", refusal_text(source, &account, &got.data, &prev));
-                None
+                (None, Some(refusal_text(source, &account, &got.data, &prev)))
             }
         },
     )

@@ -7,20 +7,22 @@
 //! What: [`Reading`] is one ledger row kept as its JSON object, with the
 //! typed reads `usage.py` makes; [`read_ledger`] / [`rows_from_values`] keep
 //! rows with a truthy `account` and `ts` and no truthy `invalid`, sorted by
-//! `ts`; [`append_ledger`]; [`read_cache`] (the statusline cache) and
+//! `ts`; [`append_ledger`] under [`lock_ledger`]; [`read_cache`] (the statusline cache) and
 //! [`detect_account`] (claude.json). Recording a reading is `super::record`.
 //! Test: `tests/parity_usage.rs` (`read_cache_matches_python_goldens`,
 //! `poll_step_matches_python_goldens`), `tests/usage_ported.rs`.
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::{Serialize, Serializer};
 use serde_json::{Map, Value};
 
 use super::utc::UtcTime;
 use crate::error::UsageError;
+use crate::ledger::store::{self, FlockGuard};
 use crate::pyjson::to_python_json;
 use crate::pystr::strip;
 
@@ -223,11 +225,33 @@ pub fn read_ledger(path: &Path) -> Result<Vec<Reading>, UsageError> {
     rows_from_values(values)
 }
 
+/// How long a ledger writer waits for [`ledger_lock_path`] (#12030 P3c3).
+pub const LEDGER_LOCK_WAIT: Duration = Duration::from_secs(2);
+
+/// `<ledger>.lock`: the `flock` every port writer of the ledger takes.
+pub fn ledger_lock_path(ledger: &Path) -> PathBuf {
+    let mut name = ledger.as_os_str().to_owned();
+    name.push(".lock");
+    PathBuf::from(name)
+}
+
+/// The ledger's write lock, through [`crate::ledger::store::lock`].
+///
+/// Why: `invalidate_row` rewrites the whole file; an append between its read
+/// and its rename would be lost (#12030 P3c3). The prototype takes no lock.
+/// What: an exclusive `flock` on [`ledger_lock_path`], waited for at most
+/// [`LEDGER_LOCK_WAIT`].
+/// Test: `append_refuses_while_the_ledger_lock_is_held`.
+pub(crate) fn lock_ledger(ledger: &Path) -> Result<FlockGuard, UsageError> {
+    store::lock(&ledger_lock_path(ledger), Some(LEDGER_LOCK_WAIT)).map_err(UsageError::Store)
+}
+
 /// `append_ledger`: creates the directory, appends one `json.dumps` line
-/// (`ensure_ascii=False`).
+/// (`ensure_ascii=False`) under [`lock_ledger`].
 ///
 /// # Errors
-/// [`UsageError::Io`] when the directory or file cannot be written.
+/// [`UsageError::Io`] when the directory or file cannot be written;
+/// [`UsageError::Store`] when the lock is not granted (nothing is written).
 pub fn append_ledger<T: Serialize + ?Sized>(path: &Path, rec: &T) -> Result<(), UsageError> {
     let io = |what| {
         move |source| UsageError::Io {
@@ -241,6 +265,8 @@ pub fn append_ledger<T: Serialize + ?Sized>(path: &Path, rec: &T) -> Result<(), 
     }
     let mut line = to_python_json(rec, false).map_err(|e| io("encode a row for")(e.into()))?;
     line.push('\n');
+    // #12030 P3c3: excludes invalidate_row's read-modify-write.
+    let _lock = lock_ledger(path)?;
     OpenOptions::new()
         .append(true)
         .create(true)

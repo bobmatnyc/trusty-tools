@@ -107,6 +107,10 @@ path = "src/bin/trusty-architect-dashboard-updates.rs"
 [[bin]]
 name = "trusty-architect-statusline-tee"
 path = "src/bin/trusty-architect-statusline-tee.rs"
+# #12030 P3c3: the `usage.py` command line.
+[[bin]]
+name = "trusty-architect-usage"
+path = "src/bin/trusty-architect-usage.rs"
 
 [dependencies]
 # #9171 A1: dependencies are limited to std, serde, thiserror, tracing and
