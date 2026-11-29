@@ -882,6 +882,7 @@ async fn projects_current_resolves_a_url_registration_after_restart_11345() {
             project_key: None,
             decommissioned_at: None,
             archived_at: None,
+            registered_via: None,
         })
         .await
         .expect("persist the URL row");
@@ -1013,6 +1014,7 @@ async fn seed_project(state: &Arc<DaemonState>, name: &str) {
             project_key: None,
             decommissioned_at: None,
             archived_at: None,
+            registered_via: None,
         })
         .await
         .expect("seed the project registry");

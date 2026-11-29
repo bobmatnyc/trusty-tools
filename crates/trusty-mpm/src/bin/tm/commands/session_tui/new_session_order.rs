@@ -107,6 +107,8 @@ pub(crate) fn ordered_targets(
             // #7887: `repo_url` labels and matches the row; the session runs
             // in this directory, which the registry does not store.
             checkout: checkout_of(p),
+            // #12216: hidden later unless it is the cwd repo.
+            auto: p.is_auto_registered(),
         })
         .collect();
     // The label is what the operator reads, so it is also what the alphabetical

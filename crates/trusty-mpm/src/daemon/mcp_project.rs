@@ -126,6 +126,8 @@ pub async fn project_register(
         // #10988: an upsert never clears a decommissioned state.
         decommissioned_at: existing.as_ref().and_then(|p| p.decommissioned_at),
         archived_at: existing.as_ref().and_then(|p| p.archived_at),
+        // #12216: an MCP `project_register` call is an explicit registration.
+        registered_via: Some(crate::project::RegistrationSource::Explicit),
     };
     registry
         .register(project.clone())

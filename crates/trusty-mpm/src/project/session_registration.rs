@@ -354,6 +354,8 @@ fn session_project(name: &str, repo_url: &str) -> Project {
         project_key: None,
         decommissioned_at: None,
         archived_at: None,
+        // #12216: a session start registers the checkout by itself.
+        registered_via: Some(super::RegistrationSource::Auto),
     }
 }
 

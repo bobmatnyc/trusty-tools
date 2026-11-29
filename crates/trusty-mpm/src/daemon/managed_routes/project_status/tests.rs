@@ -21,6 +21,7 @@ fn project(name: &str, repo_url: &str) -> Project {
         project_key: None,
         decommissioned_at: None,
         archived_at: None,
+        registered_via: None,
     }
 }
 

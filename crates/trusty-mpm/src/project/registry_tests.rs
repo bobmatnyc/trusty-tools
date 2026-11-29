@@ -122,6 +122,7 @@ async fn registry_register_idempotent() {
         project_key: None,
         decommissioned_at: None,
         archived_at: None,
+        registered_via: None,
     };
     registry.register(p.clone()).await.expect("register once");
     registry
@@ -154,6 +155,7 @@ async fn registry_get() {
         project_key: None,
         decommissioned_at: None,
         archived_at: None,
+        registered_via: None,
     };
     registry.register(p.clone()).await.expect("register");
 
@@ -184,6 +186,7 @@ fn make_project(name: &str) -> Project {
         project_key: None,
         decommissioned_at: None,
         archived_at: None,
+        registered_via: None,
     }
 }
 
@@ -338,6 +341,7 @@ async fn registry_list() {
             project_key: None,
             decommissioned_at: None,
             archived_at: None,
+            registered_via: None,
         };
         registry.register(p).await.expect("register");
     }
@@ -534,6 +538,7 @@ async fn registry_register_from_session_does_not_overwrite_existing() {
         project_key: None,
         decommissioned_at: None,
         archived_at: None,
+        registered_via: None,
     };
     registry
         .register(manual.clone())
@@ -580,6 +585,7 @@ async fn registry_auto_register_skips_already_registered() {
         project_key: None,
         decommissioned_at: None,
         archived_at: None,
+        registered_via: None,
     };
     registry.register(existing).await.expect("pre-register");
 

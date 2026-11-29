@@ -95,6 +95,7 @@ pub(super) async fn bound_session(dir: &std::path::Path) -> (Arc<DaemonState>, M
             project_key: Some("acme/widget".into()),
             decommissioned_at: None,
             archived_at: None,
+            registered_via: None,
         })
         .await
         .expect("register");
@@ -315,6 +316,7 @@ async fn an_auto_resume_after_a_decommission_reactivates_the_bound_project() {
             project_key: Some("acme/gadget".into()),
             decommissioned_at: Some(chrono::Utc::now()),
             archived_at: None,
+            registered_via: None,
         })
         .await
         .expect("register gadget");
