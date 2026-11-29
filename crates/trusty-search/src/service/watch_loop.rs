@@ -533,6 +533,20 @@ pub async fn handle_modified_in_root(
         }
     }
 
+    // #12159: a new file is indexed only while the index stays inside the
+    // walk's `IndexBudget`; an edit to a file it holds always passes.
+    if !crate::service::watch_budget::admit(
+        index_id,
+        std::slice::from_ref(watched),
+        indexer,
+        path,
+        &watched.corpus_path(path),
+    )
+    .await
+    {
+        return;
+    }
+
     // Issue #2923: pdf/docx/xls/xlsx/xlsm route through the office document
     // extractor instead of being treated as UTF-8 text — mirrors
     // `service::reindex::batch`'s dispatch so the watcher and the
