@@ -462,9 +462,9 @@ CAPTURE = [
 HUGE_PERCENT = "Current session\n" + "9" * 25 + "% used"
 
 # #12030 P3c3: invalidate_row(ts, account, reason) over a ledger of these bytes.
-INV_TS, INV_ACCT = "2026-11-25T23:54:29Z", "b@x.com"
+INV_TS, INV_ACCT = "2026-11-25T23:54:29Z", "b@example.com"
 INV_ROW = row(INV_TS, INV_ACCT, None, None, 84, "2026-11-30T14:59:00Z", src="usage-cmd")
-KEEP_ROW = row("2026-11-25T23:48:22Z", "r@x.com", None, None, 84, "2026-11-30T15:00:00Z")
+KEEP_ROW = row("2026-11-25T23:48:22Z", "r@example.com", None, None, 84, "2026-11-30T15:00:00Z")
 INV_HEAD = '"ts": "%s", "account": "%s"' % (INV_TS, INV_ACCT)
 
 
@@ -483,15 +483,15 @@ INVALIDATE = [
     inv("blank_and_garbage_lines_kept", "\nnot json\n[1, 2]\n" + jl(INV_ROW) + "\n   \n{\"ts\": \n"),
     inv("falsy_invalid_keeps_its_place", '{"invalid": false, ' + INV_HEAD + ', "invalid_reason": "x", "pctwk": 1}\n'),
     inv("zero_invalid_is_marked", '{"ts":"%s","account":"%s","invalid":0}\n' % (INV_TS, INV_ACCT)),
-    inv("other_lines_keep_their_bytes", '{"ts":"a","account":"r@x.com","pctwk":1.50}\n' + jl(INV_ROW)),
+    inv("other_lines_keep_their_bytes", '{"ts":"a","account":"r@example.com","pctwk":1.50}\n' + jl(INV_ROW)),
     inv("python_values_round_trip", '{' + INV_HEAD + ', "pctwk": 1e-05, "pct5h": 84.0, "big": '
         '123456789012345678901234567890, "nan": NaN, "inf": -Infinity, "huge": 1E400, "neg0": -0.0, '
         '"esc": "\\u00e9\\ud83d\\ude00 \\"q\\" \\u0001\\/", "dup": 1, "dup": 2, "list": [1, {"a": null}]}\n'),
-    inv("non_ascii_account_and_reason", jl(dict(INV_ROW, account="é@x.com")), account="é@x.com",
+    inv("non_ascii_account_and_reason", jl(dict(INV_ROW, account="é@example.com")), account="é@example.com",
         reason="ancien compteur \u2713"),
     inv("ts_must_be_the_same_string", jl(dict(INV_ROW, ts="2026-11-25T23:54:29+00:00"))),
-    inv("non_string_ts_never_matches", '{"ts": 5, "account": "b@x.com"}\n', ts="5"),
-    inv("account_must_match", jl(dict(INV_ROW, account="c@x.com"))),
+    inv("non_string_ts_never_matches", '{"ts": 5, "account": "b@example.com"}\n', ts="5"),
+    inv("account_must_match", jl(dict(INV_ROW, account="c@example.com"))),
     inv("empty_reason", jl(INV_ROW), reason=""),
     inv("empty_ledger", ""),
     inv("only_newlines", "\n\n"),
@@ -544,34 +544,34 @@ CLI = [
                       src="statusline-cache"))),
     cli("sample_refused_carry_over", ["sample"], claude=CLAUDE_GM, ledger=jl(OTHER_84),
         cache={"text": CACHE_84, "age": 60}),
-    cli("ingest_account_flag", ["ingest", "--account", "a@x.com"], stdin=CLI_SAMPLE),
-    cli("ingest_appends_to_ledger", ["ingest", "--account", "a@x.com"], ledger=jl(KEEP_ROW), stdin=CLI_SAMPLE),
+    cli("ingest_account_flag", ["ingest", "--account", "a@example.com"], stdin=CLI_SAMPLE),
+    cli("ingest_appends_to_ledger", ["ingest", "--account", "a@example.com"], ledger=jl(KEEP_ROW), stdin=CLI_SAMPLE),
     cli("ingest_non_email_account", ["ingest", "--account", "acct6"], stdin=CLI_SAMPLE),
-    cli("ingest_whitespace_account", ["ingest", "--account", "a b@x.com"], stdin=CLI_SAMPLE),
+    cli("ingest_whitespace_account", ["ingest", "--account", "a b@example.com"], stdin=CLI_SAMPLE),
     cli("ingest_no_dot_after_at", ["ingest", "--account", "a@xcom"], stdin=CLI_SAMPLE),
     cli("ingest_dot_last", ["ingest", "--account", "a@x."], stdin=CLI_SAMPLE),
-    cli("ingest_trailing_newline_account", ["ingest", "--account", "a@x.com\n"], stdin=CLI_SAMPLE),
-    cli("ingest_two_newlines_account", ["ingest", "--account", "a@x.com\n\n"], stdin=CLI_SAMPLE),
-    cli("ingest_separator_account", ["ingest", "--account", "a\u001cb@x.com"], stdin=CLI_SAMPLE),
-    cli("ingest_non_ascii_account", ["ingest", "--account", "é@x.com"], stdin=CLI_SAMPLE),
+    cli("ingest_trailing_newline_account", ["ingest", "--account", "a@example.com\n"], stdin=CLI_SAMPLE),
+    cli("ingest_two_newlines_account", ["ingest", "--account", "a@example.com\n\n"], stdin=CLI_SAMPLE),
+    cli("ingest_separator_account", ["ingest", "--account", "a\u001cb@example.com"], stdin=CLI_SAMPLE),
+    cli("ingest_non_ascii_account", ["ingest", "--account", "é@example.com"], stdin=CLI_SAMPLE),
     cli("ingest_account_from_claude", ["ingest"], claude=CLAUDE_GM, stdin=CLI_SAMPLE),
     cli("ingest_empty_account_falls_back", ["ingest", "--account", ""], claude=CLAUDE_GM, stdin=CLI_SAMPLE),
     cli("ingest_no_account", ["ingest"], stdin=CLI_SAMPLE),
-    cli("ingest_no_figures", ["ingest", "--account", "a@x.com"], stdin="nothing here"),
-    cli("ingest_empty_stdin", ["ingest", "--account", "a@x.com"]),
-    cli("ingest_source_flag", ["ingest", "--source", "manual", "--account", "a@x.com"], stdin=CLI_SAMPLE),
-    cli("ingest_crlf_stdin", ["ingest", "--account", "a@x.com"], stdin=CLI_SAMPLE.replace("\n", "\r\n")),
+    cli("ingest_no_figures", ["ingest", "--account", "a@example.com"], stdin="nothing here"),
+    cli("ingest_empty_stdin", ["ingest", "--account", "a@example.com"]),
+    cli("ingest_source_flag", ["ingest", "--source", "manual", "--account", "a@example.com"], stdin=CLI_SAMPLE),
+    cli("ingest_crlf_stdin", ["ingest", "--account", "a@example.com"], stdin=CLI_SAMPLE.replace("\n", "\r\n")),
     cli("ingest_refused_carry_over", ["ingest", "--account", GM], ledger=jl(OTHER_84), stdin=CLI_SAMPLE),
-    cli("ingest_bad_reset_raises", ["ingest", "--account", "a@x.com"],
+    cli("ingest_bad_reset_raises", ["ingest", "--account", "a@example.com"],
         stdin="Current session\n9% used\nResets Foo 9 at 3am"),
     cli("invalidate_marks", ["invalidate", "--ts", INV_TS, "--account", INV_ACCT, "--reason", "old meter"],
         ledger=jl(KEEP_ROW, INV_ROW)),
-    cli("invalidate_no_match", ["invalidate", "--ts", INV_TS, "--account", "z@x.com", "--reason", "r"],
+    cli("invalidate_no_match", ["invalidate", "--ts", INV_TS, "--account", "z@example.com", "--reason", "r"],
         ledger=jl(KEEP_ROW, INV_ROW)),
     cli("invalidate_missing_ledger", ["invalidate", "--ts", INV_TS, "--account", INV_ACCT, "--reason", "r"]),
 ]
 # #12030 P3c3 ruling repr_keeps_non_printable_non_ascii: U+3000 in a refused label.
-CLI_REPR = cli("ingest_unicode_space_account", ["ingest", "--account", "a\u3000b@x.com"], stdin=CLI_SAMPLE)
+CLI_REPR = cli("ingest_unicode_space_account", ["ingest", "--account", "a\u3000b@example.com"], stdin=CLI_SAMPLE)
 
 
 # --- runners --------------------------------------------------------------------

@@ -225,8 +225,8 @@ fn ingest_refusal_keeps_a_non_printable_label_character() -> TestResult {
     for key in ["code", "stdout", "ledger"] {
         assert_eq!(got[key], proto[key], "{key}");
     }
-    assert!(s(&proto["stderr"]).contains("'a\\u3000b@x.com'"));
-    assert!(s(&got["stderr"]).contains("'a\u{3000}b@x.com'"));
+    assert!(s(&proto["stderr"]).contains("'a\\u3000b@example.com'"));
+    assert!(s(&got["stderr"]).contains("'a\u{3000}b@example.com'"));
     Ok(())
 }
 
@@ -245,7 +245,8 @@ fn hold_lock(ledger: &Path) -> TestResult<File> {
     Ok(file)
 }
 
-const ROW: &str = "{\"ts\": \"2026-11-25T23:54:29Z\", \"account\": \"b@x.com\", \"pctwk\": 84}\n";
+const ROW: &str =
+    "{\"ts\": \"2026-11-25T23:54:29Z\", \"account\": \"b@example.com\", \"pctwk\": 84}\n";
 
 /// Fail-Open Check: a held lock is an error, and the ledger keeps its bytes.
 #[test]
@@ -254,7 +255,7 @@ fn invalidate_refuses_while_the_ledger_lock_is_held() -> TestResult {
     let ledger = dir.path().join("ledger.jsonl");
     fs::write(&ledger, ROW)?;
     let _held = hold_lock(&ledger)?;
-    let got = invalidate_row(&ledger, "2026-11-25T23:54:29Z", "b@x.com", "old");
+    let got = invalidate_row(&ledger, "2026-11-25T23:54:29Z", "b@example.com", "old");
     assert!(matches!(got, Err(UsageError::Store(_))), "{got:?}");
     assert_eq!(fs::read_to_string(&ledger)?, ROW);
     Ok(())
@@ -271,7 +272,7 @@ fn invalidate_in_a_read_only_directory_leaves_the_ledger() -> TestResult {
     fs::write(&ledger, ROW)?;
     File::create(ledger_lock_path(&ledger))?;
     fs::set_permissions(&sub, fs::Permissions::from_mode(0o555))?;
-    let got = invalidate_row(&ledger, "2026-11-25T23:54:29Z", "b@x.com", "old");
+    let got = invalidate_row(&ledger, "2026-11-25T23:54:29Z", "b@example.com", "old");
     fs::set_permissions(&sub, fs::Permissions::from_mode(0o755))?;
     assert!(matches!(got, Err(UsageError::Store(_))), "{got:?}");
     assert_eq!(fs::read_to_string(&ledger)?, ROW);
@@ -282,7 +283,7 @@ fn invalidate_in_a_read_only_directory_leaves_the_ledger() -> TestResult {
 fn record() -> LedgerRecord {
     LedgerRecord {
         ts: "2026-10-07T16:20:00Z".into(),
-        account: "a@x.com".into(),
+        account: "a@example.com".into(),
         pct5h: Value::Null,
         reset5h: None,
         pctwk: json!(84),
@@ -393,7 +394,7 @@ fn shipped_usage_invalidate_marks_the_row_and_exits_by_count() -> TestResult {
     let run = |cwd: &Path| {
         std::process::Command::new(env!("CARGO_BIN_EXE_trusty-architect-usage"))
             .args(["invalidate", "--ts", "2026-11-25T23:54:29Z"])
-            .args(["--account", "b@x.com", "--reason", "old meter"])
+            .args(["--account", "b@example.com", "--reason", "old meter"])
             .current_dir(cwd)
             .env_clear()
             .env("HOME", dir.path().join("home"))

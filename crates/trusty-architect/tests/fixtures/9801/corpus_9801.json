@@ -3380,143 +3380,143 @@
  "invalidate": [
   {
    "name": "marks_one",
-   "ledger": "{\"ts\": \"2026-11-25T23:48:22Z\", \"account\": \"r@x.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T15:00:00Z\", \"weekly_models\": {}, \"source\": \"manual\"}\n{\"ts\": \"2026-11-25T23:54:29Z\", \"account\": \"b@x.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T14:59:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\n",
+   "ledger": "{\"ts\": \"2026-11-25T23:48:22Z\", \"account\": \"r@example.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T15:00:00Z\", \"weekly_models\": {}, \"source\": \"manual\"}\n{\"ts\": \"2026-11-25T23:54:29Z\", \"account\": \"b@example.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T14:59:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\n",
    "ts": "2026-11-25T23:54:29Z",
-   "account": "b@x.com",
+   "account": "b@example.com",
    "reason": "old meter"
   },
   {
    "name": "already_invalid_is_not_marked_again",
-   "ledger": "{\"ts\": \"2026-11-25T23:48:22Z\", \"account\": \"r@x.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T15:00:00Z\", \"weekly_models\": {}, \"source\": \"manual\"}\n{\"ts\": \"2026-11-25T23:54:29Z\", \"account\": \"b@x.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T14:59:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\", \"invalid\": true, \"invalid_reason\": \"old\"}\n",
+   "ledger": "{\"ts\": \"2026-11-25T23:48:22Z\", \"account\": \"r@example.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T15:00:00Z\", \"weekly_models\": {}, \"source\": \"manual\"}\n{\"ts\": \"2026-11-25T23:54:29Z\", \"account\": \"b@example.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T14:59:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\", \"invalid\": true, \"invalid_reason\": \"old\"}\n",
    "ts": "2026-11-25T23:54:29Z",
-   "account": "b@x.com",
+   "account": "b@example.com",
    "reason": "old meter"
   },
   {
    "name": "marks_every_match",
-   "ledger": "{\"ts\": \"2026-11-25T23:54:29Z\", \"account\": \"b@x.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T14:59:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\n{\"ts\": \"2026-11-25T23:48:22Z\", \"account\": \"r@x.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T15:00:00Z\", \"weekly_models\": {}, \"source\": \"manual\"}\n{\"ts\": \"2026-11-25T23:54:29Z\", \"account\": \"b@x.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T14:59:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\n",
+   "ledger": "{\"ts\": \"2026-11-25T23:54:29Z\", \"account\": \"b@example.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T14:59:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\n{\"ts\": \"2026-11-25T23:48:22Z\", \"account\": \"r@example.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T15:00:00Z\", \"weekly_models\": {}, \"source\": \"manual\"}\n{\"ts\": \"2026-11-25T23:54:29Z\", \"account\": \"b@example.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T14:59:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\n",
    "ts": "2026-11-25T23:54:29Z",
-   "account": "b@x.com",
+   "account": "b@example.com",
    "reason": "old meter"
   },
   {
    "name": "no_match_keeps_crlf",
-   "ledger": "{\"ts\": \"2026-11-25T23:48:22Z\", \"account\": \"r@x.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T15:00:00Z\", \"weekly_models\": {}, \"source\": \"manual\"}\r\n{\"ts\": \"2026-11-25T23:54:29Z\", \"account\": \"b@x.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T14:59:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\r\n",
+   "ledger": "{\"ts\": \"2026-11-25T23:48:22Z\", \"account\": \"r@example.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T15:00:00Z\", \"weekly_models\": {}, \"source\": \"manual\"}\r\n{\"ts\": \"2026-11-25T23:54:29Z\", \"account\": \"b@example.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T14:59:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\r\n",
    "ts": "2026-01-01T00:00:00Z",
-   "account": "b@x.com",
+   "account": "b@example.com",
    "reason": "old meter"
   },
   {
    "name": "match_rewrites_crlf_and_cr",
-   "ledger": "{\"ts\": \"2026-11-25T23:48:22Z\", \"account\": \"r@x.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T15:00:00Z\", \"weekly_models\": {}, \"source\": \"manual\"}\r\n{\"ts\": \"2026-11-25T23:54:29Z\", \"account\": \"b@x.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T14:59:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\r{\"ts\": \"2026-11-25T23:48:22Z\", \"account\": \"r@x.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T15:00:00Z\", \"weekly_models\": {}, \"source\": \"manual\"}\r\n",
+   "ledger": "{\"ts\": \"2026-11-25T23:48:22Z\", \"account\": \"r@example.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T15:00:00Z\", \"weekly_models\": {}, \"source\": \"manual\"}\r\n{\"ts\": \"2026-11-25T23:54:29Z\", \"account\": \"b@example.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T14:59:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\r{\"ts\": \"2026-11-25T23:48:22Z\", \"account\": \"r@example.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T15:00:00Z\", \"weekly_models\": {}, \"source\": \"manual\"}\r\n",
    "ts": "2026-11-25T23:54:29Z",
-   "account": "b@x.com",
+   "account": "b@example.com",
    "reason": "old meter"
   },
   {
    "name": "no_trailing_newline_gains_one",
-   "ledger": "{\"ts\": \"2026-11-25T23:48:22Z\", \"account\": \"r@x.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T15:00:00Z\", \"weekly_models\": {}, \"source\": \"manual\"}\n{\"ts\": \"2026-11-25T23:54:29Z\", \"account\": \"b@x.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T14:59:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}",
+   "ledger": "{\"ts\": \"2026-11-25T23:48:22Z\", \"account\": \"r@example.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T15:00:00Z\", \"weekly_models\": {}, \"source\": \"manual\"}\n{\"ts\": \"2026-11-25T23:54:29Z\", \"account\": \"b@example.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T14:59:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}",
    "ts": "2026-11-25T23:54:29Z",
-   "account": "b@x.com",
+   "account": "b@example.com",
    "reason": "old meter"
   },
   {
    "name": "blank_and_garbage_lines_kept",
-   "ledger": "\nnot json\n[1, 2]\n{\"ts\": \"2026-11-25T23:54:29Z\", \"account\": \"b@x.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T14:59:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\n\n   \n{\"ts\": \n",
+   "ledger": "\nnot json\n[1, 2]\n{\"ts\": \"2026-11-25T23:54:29Z\", \"account\": \"b@example.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T14:59:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\n\n   \n{\"ts\": \n",
    "ts": "2026-11-25T23:54:29Z",
-   "account": "b@x.com",
+   "account": "b@example.com",
    "reason": "old meter"
   },
   {
    "name": "falsy_invalid_keeps_its_place",
-   "ledger": "{\"invalid\": false, \"ts\": \"2026-11-25T23:54:29Z\", \"account\": \"b@x.com\", \"invalid_reason\": \"x\", \"pctwk\": 1}\n",
+   "ledger": "{\"invalid\": false, \"ts\": \"2026-11-25T23:54:29Z\", \"account\": \"b@example.com\", \"invalid_reason\": \"x\", \"pctwk\": 1}\n",
    "ts": "2026-11-25T23:54:29Z",
-   "account": "b@x.com",
+   "account": "b@example.com",
    "reason": "old meter"
   },
   {
    "name": "zero_invalid_is_marked",
-   "ledger": "{\"ts\":\"2026-11-25T23:54:29Z\",\"account\":\"b@x.com\",\"invalid\":0}\n",
+   "ledger": "{\"ts\":\"2026-11-25T23:54:29Z\",\"account\":\"b@example.com\",\"invalid\":0}\n",
    "ts": "2026-11-25T23:54:29Z",
-   "account": "b@x.com",
+   "account": "b@example.com",
    "reason": "old meter"
   },
   {
    "name": "other_lines_keep_their_bytes",
-   "ledger": "{\"ts\":\"a\",\"account\":\"r@x.com\",\"pctwk\":1.50}\n{\"ts\": \"2026-11-25T23:54:29Z\", \"account\": \"b@x.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T14:59:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\n",
+   "ledger": "{\"ts\":\"a\",\"account\":\"r@example.com\",\"pctwk\":1.50}\n{\"ts\": \"2026-11-25T23:54:29Z\", \"account\": \"b@example.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T14:59:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\n",
    "ts": "2026-11-25T23:54:29Z",
-   "account": "b@x.com",
+   "account": "b@example.com",
    "reason": "old meter"
   },
   {
    "name": "python_values_round_trip",
-   "ledger": "{\"ts\": \"2026-11-25T23:54:29Z\", \"account\": \"b@x.com\", \"pctwk\": 1e-05, \"pct5h\": 84.0, \"big\": 123456789012345678901234567890, \"nan\": NaN, \"inf\": -Infinity, \"huge\": 1E400, \"neg0\": -0.0, \"esc\": \"\\u00e9\\ud83d\\ude00 \\\"q\\\" \\u0001\\/\", \"dup\": 1, \"dup\": 2, \"list\": [1, {\"a\": null}]}\n",
+   "ledger": "{\"ts\": \"2026-11-25T23:54:29Z\", \"account\": \"b@example.com\", \"pctwk\": 1e-05, \"pct5h\": 84.0, \"big\": 123456789012345678901234567890, \"nan\": NaN, \"inf\": -Infinity, \"huge\": 1E400, \"neg0\": -0.0, \"esc\": \"\\u00e9\\ud83d\\ude00 \\\"q\\\" \\u0001\\/\", \"dup\": 1, \"dup\": 2, \"list\": [1, {\"a\": null}]}\n",
    "ts": "2026-11-25T23:54:29Z",
-   "account": "b@x.com",
+   "account": "b@example.com",
    "reason": "old meter"
   },
   {
    "name": "non_ascii_account_and_reason",
-   "ledger": "{\"ts\": \"2026-11-25T23:54:29Z\", \"account\": \"\\u00e9@x.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T14:59:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\n",
+   "ledger": "{\"ts\": \"2026-11-25T23:54:29Z\", \"account\": \"\\u00e9@example.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T14:59:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\n",
    "ts": "2026-11-25T23:54:29Z",
-   "account": "\u00e9@x.com",
+   "account": "\u00e9@example.com",
    "reason": "ancien compteur \u2713"
   },
   {
    "name": "ts_must_be_the_same_string",
-   "ledger": "{\"ts\": \"2026-11-25T23:54:29+00:00\", \"account\": \"b@x.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T14:59:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\n",
+   "ledger": "{\"ts\": \"2026-11-25T23:54:29+00:00\", \"account\": \"b@example.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T14:59:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\n",
    "ts": "2026-11-25T23:54:29Z",
-   "account": "b@x.com",
+   "account": "b@example.com",
    "reason": "old meter"
   },
   {
    "name": "non_string_ts_never_matches",
-   "ledger": "{\"ts\": 5, \"account\": \"b@x.com\"}\n",
+   "ledger": "{\"ts\": 5, \"account\": \"b@example.com\"}\n",
    "ts": "5",
-   "account": "b@x.com",
+   "account": "b@example.com",
    "reason": "old meter"
   },
   {
    "name": "account_must_match",
-   "ledger": "{\"ts\": \"2026-11-25T23:54:29Z\", \"account\": \"c@x.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T14:59:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\n",
+   "ledger": "{\"ts\": \"2026-11-25T23:54:29Z\", \"account\": \"c@example.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T14:59:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\n",
    "ts": "2026-11-25T23:54:29Z",
-   "account": "b@x.com",
+   "account": "b@example.com",
    "reason": "old meter"
   },
   {
    "name": "empty_reason",
-   "ledger": "{\"ts\": \"2026-11-25T23:54:29Z\", \"account\": \"b@x.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T14:59:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\n",
+   "ledger": "{\"ts\": \"2026-11-25T23:54:29Z\", \"account\": \"b@example.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T14:59:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\n",
    "ts": "2026-11-25T23:54:29Z",
-   "account": "b@x.com",
+   "account": "b@example.com",
    "reason": ""
   },
   {
    "name": "empty_ledger",
    "ledger": "",
    "ts": "2026-11-25T23:54:29Z",
-   "account": "b@x.com",
+   "account": "b@example.com",
    "reason": "old meter"
   },
   {
    "name": "only_newlines",
    "ledger": "\n\n",
    "ts": "2026-11-25T23:54:29Z",
-   "account": "b@x.com",
+   "account": "b@example.com",
    "reason": "old meter"
   },
   {
    "name": "missing_ledger",
    "ledger": null,
    "ts": "2026-11-25T23:54:29Z",
-   "account": "b@x.com",
+   "account": "b@example.com",
    "reason": "old meter"
   }
  ],
  "invalidate_line_separator": {
   "name": "line_separator_in_a_row",
-  "ledger": "{\"ts\": \"2026-11-25T23:48:22Z\", \"account\": \"r@x.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T15:00:00Z\", \"weekly_models\": {}, \"source\": \"manual\", \"note\": \"a\u2028b\u0085c\"}\n{\"ts\": \"2026-11-25T23:54:29Z\", \"account\": \"b@x.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T14:59:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\n",
+  "ledger": "{\"ts\": \"2026-11-25T23:48:22Z\", \"account\": \"r@example.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T15:00:00Z\", \"weekly_models\": {}, \"source\": \"manual\", \"note\": \"a\u2028b\u0085c\"}\n{\"ts\": \"2026-11-25T23:54:29Z\", \"account\": \"b@example.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T14:59:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\n",
   "ts": "2026-11-25T23:54:29Z",
-  "account": "b@x.com",
+  "account": "b@example.com",
   "reason": "old meter"
  },
  "cli": [
@@ -3704,7 +3704,7 @@
    "argv": [
     "sample"
    ],
-   "ledger": "{\"ts\": \"2026-11-25T23:48:22Z\", \"account\": \"r@x.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T15:00:00Z\", \"weekly_models\": {}, \"source\": \"manual\"}\n",
+   "ledger": "{\"ts\": \"2026-11-25T23:48:22Z\", \"account\": \"r@example.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T15:00:00Z\", \"weekly_models\": {}, \"source\": \"manual\"}\n",
    "claude": "{\"oauthAccount\": {\"emailAddress\": \"a2@example.com\"}}",
    "cache": {
     "text": "a2@example.com\n{\"rate_limits\": {\"five_hour\": {\"used_percentage\": 12.5, \"resets_at\": 1791400000}, \"seven_day\": {\"used_percentage\": 84, \"resets_at\": 1791500000}}}\n",
@@ -3779,7 +3779,7 @@
    "argv": [
     "ingest",
     "--account",
-    "a@x.com"
+    "a@example.com"
    ],
    "ledger": null,
    "claude": null,
@@ -3791,9 +3791,9 @@
    "argv": [
     "ingest",
     "--account",
-    "a@x.com"
+    "a@example.com"
    ],
-   "ledger": "{\"ts\": \"2026-11-25T23:48:22Z\", \"account\": \"r@x.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T15:00:00Z\", \"weekly_models\": {}, \"source\": \"manual\"}\n",
+   "ledger": "{\"ts\": \"2026-11-25T23:48:22Z\", \"account\": \"r@example.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T15:00:00Z\", \"weekly_models\": {}, \"source\": \"manual\"}\n",
    "claude": null,
    "cache": null,
    "stdin": "  Current session\n  \u2588\u2588\u2588\u2588\u258c   9% used\n  Resets 4:50pm (America/New_York)\n  Current week (all models)\n  \u2588\u2588\u2588\u2588   84% used\n  Resets Oct 9 at 3am (America/New_York)"
@@ -3815,7 +3815,7 @@
    "argv": [
     "ingest",
     "--account",
-    "a b@x.com"
+    "a b@example.com"
    ],
    "ledger": null,
    "claude": null,
@@ -3851,7 +3851,7 @@
    "argv": [
     "ingest",
     "--account",
-    "a@x.com\n"
+    "a@example.com\n"
    ],
    "ledger": null,
    "claude": null,
@@ -3863,7 +3863,7 @@
    "argv": [
     "ingest",
     "--account",
-    "a@x.com\n\n"
+    "a@example.com\n\n"
    ],
    "ledger": null,
    "claude": null,
@@ -3875,7 +3875,7 @@
    "argv": [
     "ingest",
     "--account",
-    "a\u001cb@x.com"
+    "a\u001cb@example.com"
    ],
    "ledger": null,
    "claude": null,
@@ -3887,7 +3887,7 @@
    "argv": [
     "ingest",
     "--account",
-    "\u00e9@x.com"
+    "\u00e9@example.com"
    ],
    "ledger": null,
    "claude": null,
@@ -3931,7 +3931,7 @@
    "argv": [
     "ingest",
     "--account",
-    "a@x.com"
+    "a@example.com"
    ],
    "ledger": null,
    "claude": null,
@@ -3943,7 +3943,7 @@
    "argv": [
     "ingest",
     "--account",
-    "a@x.com"
+    "a@example.com"
    ],
    "ledger": null,
    "claude": null,
@@ -3957,7 +3957,7 @@
     "--source",
     "manual",
     "--account",
-    "a@x.com"
+    "a@example.com"
    ],
    "ledger": null,
    "claude": null,
@@ -3969,7 +3969,7 @@
    "argv": [
     "ingest",
     "--account",
-    "a@x.com"
+    "a@example.com"
    ],
    "ledger": null,
    "claude": null,
@@ -3993,7 +3993,7 @@
    "argv": [
     "ingest",
     "--account",
-    "a@x.com"
+    "a@example.com"
    ],
    "ledger": null,
    "claude": null,
@@ -4007,11 +4007,11 @@
     "--ts",
     "2026-11-25T23:54:29Z",
     "--account",
-    "b@x.com",
+    "b@example.com",
     "--reason",
     "old meter"
    ],
-   "ledger": "{\"ts\": \"2026-11-25T23:48:22Z\", \"account\": \"r@x.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T15:00:00Z\", \"weekly_models\": {}, \"source\": \"manual\"}\n{\"ts\": \"2026-11-25T23:54:29Z\", \"account\": \"b@x.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T14:59:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\n",
+   "ledger": "{\"ts\": \"2026-11-25T23:48:22Z\", \"account\": \"r@example.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T15:00:00Z\", \"weekly_models\": {}, \"source\": \"manual\"}\n{\"ts\": \"2026-11-25T23:54:29Z\", \"account\": \"b@example.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T14:59:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\n",
    "claude": null,
    "cache": null,
    "stdin": ""
@@ -4023,11 +4023,11 @@
     "--ts",
     "2026-11-25T23:54:29Z",
     "--account",
-    "z@x.com",
+    "z@example.com",
     "--reason",
     "r"
    ],
-   "ledger": "{\"ts\": \"2026-11-25T23:48:22Z\", \"account\": \"r@x.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T15:00:00Z\", \"weekly_models\": {}, \"source\": \"manual\"}\n{\"ts\": \"2026-11-25T23:54:29Z\", \"account\": \"b@x.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T14:59:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\n",
+   "ledger": "{\"ts\": \"2026-11-25T23:48:22Z\", \"account\": \"r@example.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T15:00:00Z\", \"weekly_models\": {}, \"source\": \"manual\"}\n{\"ts\": \"2026-11-25T23:54:29Z\", \"account\": \"b@example.com\", \"pct5h\": null, \"reset5h\": null, \"pctwk\": 84, \"resetwk\": \"2026-11-30T14:59:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\"}\n",
    "claude": null,
    "cache": null,
    "stdin": ""
@@ -4039,7 +4039,7 @@
     "--ts",
     "2026-11-25T23:54:29Z",
     "--account",
-    "b@x.com",
+    "b@example.com",
     "--reason",
     "r"
    ],
@@ -4055,7 +4055,7 @@
   "argv": [
    "ingest",
    "--account",
-   "a\u3000b@x.com"
+   "a\u3000b@example.com"
   ],
   "ledger": null,
   "claude": null,

@@ -868,7 +868,7 @@ fn test_ingest_refuses_non_email_account_label() -> TestResult {
         refused.stderr
     );
     assert!(read_ledger(&paths.ledger)?.is_empty());
-    let kept = ingest(&paths, "a@x.com")?;
+    let kept = ingest(&paths, "a@example.com")?;
     assert_eq!(kept.code, 0, "{kept:?}");
     assert_eq!(read_ledger(&paths.ledger)?.len(), 1);
     Ok(())
@@ -891,7 +891,7 @@ fn test_invalidate_row_hides_it_and_keeps_the_reason() -> TestResult {
     );
     let mut bad = row(
         "2026-11-25T23:54:29Z",
-        "b@x.com",
+        "b@example.com",
         null.clone(),
         null,
         json!(84),
@@ -903,7 +903,7 @@ fn test_invalidate_row_hides_it_and_keeps_the_reason() -> TestResult {
     let n = invalidate_row(
         &paths.ledger,
         "2026-11-25T23:54:29Z",
-        "b@x.com",
+        "b@example.com",
         "old meter",
     )?;
     assert_eq!(n, 1);
@@ -919,7 +919,12 @@ fn test_invalidate_row_hides_it_and_keeps_the_reason() -> TestResult {
     assert_eq!(raw[1]["invalid"], json!(true));
     assert_eq!(raw[1]["invalid_reason"], json!("old meter"));
     assert_eq!(
-        invalidate_row(&paths.ledger, "2026-11-25T23:54:29Z", "b@x.com", "again")?,
+        invalidate_row(
+            &paths.ledger,
+            "2026-11-25T23:54:29Z",
+            "b@example.com",
+            "again"
+        )?,
         0
     );
     Ok(())
