@@ -108,7 +108,7 @@ pub(super) fn prepare_inproject_session(
 /// Refresh the project's compiled PM prompt on the RESUME path.
 ///
 /// Why (#4752): `resume_managed` never calls `prepare_session*` on its healthy
-/// path (`resume_self_heal` → `ensure_status_line` → `ensure_deployment_complete`
+/// path (`resume_self_heal` → `ensure_deployment_complete`
 /// → `spawn_resume`), so without this a resumed session would run against
 /// whatever the last start wrote — or nothing at all. Composing through the
 /// SAME seam the spawn uses means the bytes written here are the bytes

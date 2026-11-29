@@ -941,63 +941,10 @@ pub(super) fn preseed_workspace_trust_home(
 pub(super) use super::legacy_memory_hooks::clean_global_trusty_memory_hooks;
 pub(super) use super::legacy_memory_hooks::remove_global_trusty_memory_hooks;
 
-/// Inject `"statusLine": {"type":"command","command":"<abs-path> statusline","padding":0}`
-/// into `<project>/.claude/settings.json` when the key is absent, or upgrade a
-/// stale bare `tm`/`trusty-mpm statusline` default already on disk to the
-/// resolved absolute path.
-///
-/// Why (#1914, same risk class as #1298's `claude_code.rs::resolve_claude`): a
-/// bare `tm statusline` command relies on the spawning shell's `PATH`
-/// containing wherever `tm` is installed (e.g. `~/.cargo/bin`); under launchd
-/// or Claude Code's minimal environment that PATH omission silently drops the
-/// statusline segment with no error surfaced anywhere. Resolving an absolute
-/// path via [`resolve_statusline_command`] closes that gap the same way
-/// `crate::runtime::claude_code::ClaudeCodeAdapter::resolve_claude` already
-/// does for the `claude` runtime binary. Because every prior version
-/// of this function wrote the exact literal bare string, [`ensure_status_line`]'s
-/// resume self-heal (#1913) can recognise that EXACT fingerprint via
-/// [`is_stale_bare_statusline_command`] and safely upgrade it in place —
-/// without ever touching a genuinely user-customized `statusLine.command`.
-/// What: reads the existing `.claude/settings.json` (or `{}` when absent/invalid).
-/// When `statusLine` is absent, inserts it with the resolved absolute command.
-/// When present and it matches [`is_stale_statusline_command`] (a bare default,
-/// OR a `"<binary> statusline"` command whose absolute binary is ephemeral or
-/// no longer on disk — #2229), rewrites ONLY its `command` field in place. Any
-/// other existing `statusLine` value — a genuine user customization pointing at
-/// an existing binary — is left completely untouched. The file is written back
-/// pretty-printed only when a change was actually made.
-/// Test: `write_status_line_injects_when_absent`,
-/// `write_status_line_skips_when_already_set`,
-/// `write_status_line_preserves_user_config`,
-/// `write_status_line_heals_stale_tm_default`,
-/// `write_status_line_heals_stale_trusty_mpm_default`.
-pub(super) fn write_status_line(project_dir: &Path) -> Result<(), PrepError> {
-    let claude_dir = project_dir.join(".claude");
-    std::fs::create_dir_all(&claude_dir).map_err(|source| PrepError::Io {
-        path: claude_dir.clone(),
-        source,
-    })?;
-    let settings_path = claude_dir.join("settings.json");
-    // #7617: the seed-or-heal rule is now `core::statusline_settings`', shared
-    // with the tm-owned config dir, the user tier and `tm doctor --fix`. Two
-    // behaviours changed with it, both strictly safer: an unreadable or
-    // unparseable settings file is REFUSED rather than replaced with a fresh
-    // `{}` (the old path silently deleted every other key in it), and a repair
-    // replaces the whole entry rather than only its `command` field, which is
-    // what the tm-owned writer already did.
-    if let crate::core::statusline_settings::StatuslineWrite::Refused(reason) =
-        crate::core::statusline_settings::ensure_statusline_entry_in(&settings_path)
-    {
-        // Never fatal: this call is also the resume self-heal, and a corrupt
-        // project settings file must not cost the operator their session.
-        tracing::warn!(
-            path = %settings_path.display(),
-            %reason,
-            "could not seed or repair the statusLine entry; leaving the file untouched"
-        );
-    }
-    Ok(())
-}
+// #12077: `write_status_line`, the project-tier `statusLine` writer, is
+// retired; every launch carries tm's `statusLine` on its `--settings` body.
+// The predicates and the resolver below serve the tm-owned config dir
+// (`standalone::settings_defaults`) and `tm doctor --fix`.
 
 /// The literal `statusLine.command` strings this module has ever auto-injected.
 ///
@@ -1010,9 +957,9 @@ pub(super) const KNOWN_BARE_STATUSLINE_COMMANDS: &[&str] =
     &["tm statusline", "trusty-mpm statusline"];
 
 /// Whether an existing `statusLine` entry is our own previously-injected bare
-/// default, safe for [`write_status_line`] to upgrade in place.
+/// default, safe for the tm-owned writers to upgrade in place.
 ///
-/// Why (#1914): [`write_status_line`] must never clobber a genuinely
+/// Why (#1914): a statusLine writer must never clobber a genuinely
 /// user-customized `statusLine.command`, but a bare `tm statusline` /
 /// `trusty-mpm statusline` written by a pre-#1914 build of this module is not
 /// a user customization — it is stale output of this exact function that
@@ -1035,7 +982,7 @@ pub(super) fn is_stale_bare_statusline_command(entry: &serde_json::Value) -> boo
 }
 
 /// Whether an existing `statusLine` entry is a broken/stale trusty-mpm default
-/// that [`write_status_line`] / `ensure_settings_defaults` may safely re-resolve
+/// that `ensure_settings_defaults` and `tm doctor --fix` may safely re-resolve
 /// — a strict superset of [`is_stale_bare_statusline_command`].
 ///
 /// Why (#2229): the original heal recognised ONLY the exact pre-#1914 bare
@@ -1081,15 +1028,15 @@ pub(crate) fn is_stale_statusline_command(entry: &serde_json::Value) -> bool {
 /// Resolve the absolute `<binary> statusline` command to write into
 /// `statusLine.command`.
 ///
-/// Why (#1914): see [`write_status_line`]'s doc comment for the full
-/// PATH-resolution motivation. `pub(crate)` (rather than private) so
+/// Why (#1914): a bare `tm statusline` relies on the spawning shell's `PATH`, which
+/// launchd and Claude Code's minimal environment omit. `pub(crate)` (rather than private) so
 /// `core::standalone::settings_defaults::ensure_settings_defaults` can reuse the
 /// SAME absolute-path resolution when seeding `statusLine` into the tm-owned
 /// `CLAUDE_CONFIG_DIR` settings.json (issue #2214), re-exported via
 /// `session_launch::resolve_statusline_command`.
 /// What: appends the `statusline` subcommand to [`resolve_statusline_binary`].
-/// Test: exercised indirectly by `write_status_line_injects_when_absent`
-/// (asserts the written command is an absolute path ending in ` statusline`).
+/// Test: exercised indirectly by `a_fresh_file_is_seeded`
+/// (`statusline_settings`, which seeds through this resolver).
 pub(crate) fn resolve_statusline_command() -> String {
     format!("{} statusline", resolve_statusline_binary())
 }
@@ -1115,9 +1062,9 @@ const STATUSLINE_BIN_NAMES: &[&str] = crate::core::own_binary_names::OWN_BINARY_
 
 /// Resolve the absolute path to the running `tm`/`trusty-mpm` binary.
 ///
-/// Why (#1914): [`write_status_line`] always runs INSIDE the `tm`/`trusty-mpm`
-/// process itself — the CLI launch path (`tm session start`) and the daemon
-/// resume path (`ensure_status_line`) are both compiled into that same binary
+/// Why (#1914): every statusLine writer runs INSIDE the `tm`/`trusty-mpm`
+/// process itself — the doctor repair and the tm-owned config seed are
+/// both compiled into that same binary
 /// — so `std::env::current_exe()` is the single most reliable source of truth:
 /// no PATH search needed, the running binary IS the answer. `current_exe()`
 /// does not guarantee a canonical (symlink-free) path, so the result is
@@ -1129,7 +1076,7 @@ const STATUSLINE_BIN_NAMES: &[&str] = crate::core::own_binary_names::OWN_BINARY_
 /// What: thin wrapper over [`resolve_statusline_binary_with`] using the real
 /// `std::env::current_exe` (canonicalized best-effort) and
 /// [`trusty_common::bin_resolve::resolve_binary`].
-/// Test: exercised indirectly by `write_status_line_injects_when_absent`; the
+/// Test: exercised indirectly by `a_fresh_file_is_seeded`; the
 /// resolution priority itself is covered by the `resolve_statusline_binary_with_*`
 /// unit tests, which inject fake sources.
 pub(super) fn resolve_statusline_binary() -> String {

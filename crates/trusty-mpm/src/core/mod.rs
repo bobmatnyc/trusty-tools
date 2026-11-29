@@ -460,6 +460,8 @@ pub mod session_store;
 // #7762: the one cross-process critical section and `.bak`-free atomic publish
 // every `settings.json` writer in this crate goes through.
 pub(crate) mod settings_lock;
+// #12077: removes a settings member and keeps every other byte of the file.
+pub(crate) mod settings_text_edit;
 pub mod skill_deploy_tiers;
 pub mod skill_deployer;
 pub mod skill_drift;

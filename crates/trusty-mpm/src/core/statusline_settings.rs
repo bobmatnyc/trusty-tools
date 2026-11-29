@@ -4,7 +4,7 @@
 //! #7617), and each investigation had to establish from scratch which of three
 //! settings tiers carried the entry and whether the command in it still
 //! resolved. Two separate implementations of the same seed-or-heal rule existed
-//! — `session_launch::settings::write_status_line` for the project
+//! — `session_launch::settings::write_status_line` (retired by #12077) for the project
 //! tier and `standalone::settings_defaults::ensure_settings_defaults` for the
 //! tm-owned `CLAUDE_CONFIG_DIR` — and NEITHER covered the user tier
 //! (`~/.claude/settings.json`), so a session launched outside the managed driver
@@ -79,8 +79,8 @@ impl StatuslineWrite {
 /// This writes `~/.claude/settings.json` and a project's `.claude/settings.json`
 /// — the file class `write_json_atomic` exists for, because a half-written one
 /// bricks Claude Code. Two guarantees, and neither is optional here since
-/// `session_launch::ensure_status_line` runs this on every launch AND every
-/// resume, so two sessions on one machine race:
+/// `tm doctor --fix` runs this over every tier it repairs, and a live tm
+/// session may write the same file, so two writers on one machine race:
 ///
 /// 1. **The publish is atomic, and the prior bytes are backed up** —
 ///    [`write_json_atomic`] stages under a per-call name and renames, so a
@@ -286,7 +286,7 @@ fn apply_statusline_entry_with(
 /// `command` is normally [`resolve_statusline_command`]'s absolute
 /// `<abs tm> statusline` — a bare `tm statusline` silently renders nothing
 /// under Claude Code's minimal `PATH` (#1914).
-fn statusline_entry(command: &str) -> serde_json::Value {
+pub(crate) fn statusline_entry(command: &str) -> serde_json::Value {
     serde_json::json!({
         "type": "command",
         "command": command,

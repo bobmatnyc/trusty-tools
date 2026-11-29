@@ -745,8 +745,9 @@ fn ensure_deployment_complete_ok_when_already_complete() {
 }
 
 /// #9999: the daemon's deployment repair takes its user tier from the state —
-/// the config dir when one is set — so the statusLine and trust seed land
-/// there and nothing is written under `<home>/.claude`.
+/// the config dir when one is set — so the trust seed lands there and nothing
+/// is written under `<home>/.claude`. #12077: no `statusLine` is written into
+/// either; the launch's `--settings` body carries it.
 #[test]
 fn the_daemon_repair_writes_the_user_tier_under_the_config_dir_9999() {
     let root = tempfile::tempdir().unwrap();
@@ -763,9 +764,8 @@ fn the_daemon_repair_writes_the_user_tier_under_the_config_dir_9999() {
     let host = RepairHost::for_state(&state);
     let _ = ensure_deployment_complete(&fw, &workspace, None, &ManagedSessionId::new(), host);
 
-    let user = std::fs::read_to_string(config_dir.path().join("settings.json"))
-        .expect("the repair seeds the user tier in the config dir");
-    assert!(user.contains("statusLine"), "{user}");
+    let user = std::fs::read_to_string(config_dir.path().join("settings.json")).unwrap_or_default();
+    assert!(!user.contains("statusLine"), "{user}");
     assert!(config_dir.path().join(".claude.json").exists());
     for stray in [".claude", ".claude.json"] {
         assert!(
