@@ -897,14 +897,25 @@ impl super::manager::SessionManager {
                     live_cwds.push(std::fs::canonicalize(&cwd).unwrap_or(cwd));
                 }
             }
-            reconcile_worktrees_until(
-                &repos_root,
-                &records,
-                &live_cwds,
-                Utc::now(),
-                &adopted,
-                &stop,
-            )
+            let now = Utc::now();
+            match deadline {
+                // The route and prune callers: no deadline, the full scan.
+                None => Some(reconcile_worktrees(
+                    &repos_root,
+                    &records,
+                    &live_cwds,
+                    now,
+                    &adopted,
+                )),
+                Some(_) => reconcile_worktrees_until(
+                    &repos_root,
+                    &records,
+                    &live_cwds,
+                    now,
+                    &adopted,
+                    &stop,
+                ),
+            }
         })
         .await
         .map_err(|e| anyhow::anyhow!("reconcile-worktrees: inventory scan panicked: {e}"))
