@@ -2,7 +2,7 @@
 //!
 //! Why: with the bus down at start each restart added a spool file, and the
 //! spool had no bound. Owner ruling D39 keeps 64 MB or 14 days.
-//! What: files are named with a backdated timestamp, so no test waits; the
+//! What: files carry a backdated name and mtime, so no test waits; the
 //! size test uses sparse files, so 64 MB costs no real writes.
 //! Test: this file.
 
@@ -30,11 +30,20 @@ fn name_at(now: SystemTime, ago: Duration, seq: usize) -> String {
 /// A spool file of `bytes` bytes written `ago` before `now`; sparse.
 fn saved(dir: &Path, now: SystemTime, ago: Duration, seq: usize, bytes: u64) -> PathBuf {
     let path = dir.join(name_at(now, ago, seq));
-    std::fs::File::create(&path)
-        .expect("create")
-        .set_len(bytes)
-        .expect("size");
+    let file = std::fs::File::create(&path).expect("create");
+    file.set_len(bytes).expect("size");
+    backdate(&path, now, ago);
     path
+}
+
+/// Set `path`'s mtime to `ago` before `now`: the age a prune reads.
+fn backdate(path: &Path, now: SystemTime, ago: Duration) {
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .expect("open")
+        .set_modified(now - ago)
+        .expect("mtime");
 }
 
 /// A shared buffer `tracing_subscriber::fmt` writes the log into.
@@ -135,6 +144,7 @@ fn a_spool_file_older_than_14_days_is_pruned_not_replayed_10517() {
             .expect("a file");
         let path = spool_dir.join(name_at(now, ago, seq));
         std::fs::rename(&written, &path).expect("rename");
+        backdate(&path, now, ago);
         path
     };
     let old_file = place(old, DAY * 15, 0);

@@ -360,8 +360,8 @@ pub fn prune_at(dir: &Path, now: SystemTime) -> Pruned {
 /// limit is hit, oldest dropped first, with a log line.
 /// What: a file older than `limits.age` at `now` goes whatever the total;
 /// then the oldest files go until the total is at most `limits.bytes`, so
-/// the newest data is the last to go. Age is the name's timestamp, or the
-/// mtime when the name has none. A file a live taker locks is left and
+/// the newest data is the last to go. Age is the mtime ([`persist`] renames
+/// a finished file into place, so it is the write time). A file a live taker locks is left and
 /// still counts. `remove` failing on one file logs it and carries on; that
 /// file is not counted as dropped. A prune that deleted anything logs one
 /// line with the count, bytes, reason and oldest and newest file dropped.
@@ -387,11 +387,10 @@ pub fn prune_with(
                 return None;
             }
             let meta = entry.metadata().ok()?;
-            let written = written_at(&name).or_else(|| meta.modified().ok());
             Some(Saved {
                 name,
                 bytes: meta.len(),
-                written,
+                written: meta.modified().ok(),
             })
         })
         .collect();
@@ -445,19 +444,6 @@ pub fn prune_with(
         );
     }
     pruned
-}
-
-/// When a spool file was written, from the 24-digit nanoseconds [`persist`]
-/// starts its name with; `None` for any other name, which then ages by mtime.
-fn written_at(name: &str) -> Option<SystemTime> {
-    let stamp = name.split('-').next()?;
-    if stamp.len() != 24 || !stamp.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let nanos: u128 = stamp.parse().ok()?;
-    let secs = u64::try_from(nanos / 1_000_000_000).ok()?;
-    let sub = u32::try_from(nanos % 1_000_000_000).ok()?;
-    SystemTime::UNIX_EPOCH.checked_add(Duration::new(secs, sub))
 }
 
 /// Take one complete spool file under its lock into `replay`, as a [`Claim`];
