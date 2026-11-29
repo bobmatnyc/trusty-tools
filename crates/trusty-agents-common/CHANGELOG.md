@@ -6,6 +6,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.11.4] — 2026-11-28
+
+### Changed
+
+- This release is test-only: the roster tool-list test in `roster_tools_tests.rs` now expects `mcp__trusty-browser-mcp` where it expected `mcp__trusty-browser`, and no production code changes (Refs #11268).
+
 ## [0.11.3] — 2026-11-27
 
 ### Changed
