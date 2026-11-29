@@ -352,7 +352,7 @@ fn agent_ancestor_refusal(ancestor: Result<bool, ProcessError>) -> Option<String
     Some(format!(
         "{TEST}: {cause}, so the trusty-secrets server refuses the console it \
          spawns as a bridge peer (403 bridge_refused, #9678). Run it from a plain \
-         terminal or an ssh shell on a Linux host (EVO): \
+         terminal or an ssh shell on a Linux build host: \
          `cargo test -p trusty-console --test secrets_uds_live -- --ignored --exact {TEST}`"
     ))
 }
@@ -363,12 +363,12 @@ fn agent_ancestor_refusal(ancestor: Result<bool, ProcessError>) -> Option<String
 /// backend needs consent from the account's real machine config, which this
 /// temp `HOME` cannot give (#9387, 422 `file_backend_not_selected`); and no
 /// Claude Code process is above this test ([`agent_ancestor_refusal`]).
-/// Run it on Linux (EVO) from an ssh shell:
+/// Run it on a Linux build host from an ssh shell:
 /// `cargo test -p trusty-console --test secrets_uds_live -- --ignored --exact
 /// live_bridge_is_judged_by_the_real_server`.
-/// Test: itself (`#[ignore]`; run by name with `--ignored --exact` on EVO).
+/// Test: itself (`#[ignore]`; run by name with `--ignored --exact` on Linux).
 #[test]
-#[ignore = "live: real trusty-secrets binary and process tree; Linux only (EVO), outside Claude Code"]
+#[ignore = "live: real trusty-secrets binary and process tree; Linux only, outside Claude Code"]
 fn live_bridge_is_judged_by_the_real_server() {
     match std::env::var(ROLE).as_deref() {
         Ok("console") => return run_console(),
