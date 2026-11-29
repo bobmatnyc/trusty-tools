@@ -7,7 +7,8 @@
 //! the purpose (`browser:<profile>`). The 32-byte key is a base64 generic
 //! password, service [`SERVICE`], account = the canonical state path, read
 //! under `state/keychain.lock`. The store is a trait so tests never touch a
-//! real Keychain; `KeyringStore` is the macOS login-Keychain backend.
+//! real Keychain; `KeyringStore` is the macOS login-Keychain backend, its
+//! reads bounded by [`BoundedKeyStore`] (#12110).
 //! Test: `fixture_registry_unseals_every_pairing`, `rust_seal_round_trips_and_binds_aad`
 //! in `tests/parity_registry.rs`, `throwaway_keychain_round_trip` (opt-in) in
 //! `tests/keychain_optin.rs`.
@@ -16,7 +17,9 @@ use std::collections::HashMap;
 use std::fs;
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use aes_gcm::aead::{Aead, Generate, KeyInit, Nonce, Payload};
 use aes_gcm::{Aes256Gcm, Key};
@@ -59,6 +62,24 @@ pub enum VaultError {
     /// The state path or lock file failed.
     #[error("vault I/O: {0}")]
     Io(#[from] std::io::Error),
+    /// #12110: the key store read did not answer within the bound.
+    #[error("The login Keychain did not answer within {0:?}; answer any Keychain prompt and retry")]
+    KeychainTimeout(Duration),
+    /// #12110: an earlier read is still blocked, so this one is refused at once.
+    #[error(
+        "An earlier login Keychain read is still waiting; answer any Keychain prompt and retry"
+    )]
+    KeychainBusy,
+}
+
+impl VaultError {
+    /// True for [`VaultError::KeychainTimeout`] and [`VaultError::KeychainBusy`].
+    pub fn is_keychain_stall(&self) -> bool {
+        matches!(
+            self,
+            VaultError::KeychainTimeout(_) | VaultError::KeychainBusy
+        )
+    }
 }
 
 /// A generic-password store addressed by service and account.
@@ -113,16 +134,166 @@ impl KeyStore for MemoryKeyStore {
     }
 }
 
-/// The macOS login Keychain through the `keyring` crate.
+/// How long one Keychain read may take before it fails with [`VaultError::KeychainTimeout`].
 ///
-/// Never used by default tests: its backend cannot target a keychain file,
-/// so any call reaches the login Keychain (and may raise a dialog).
+/// Why: a read that raises a Keychain prompt under launchd never returns when
+/// nobody answers, and the broker holds its state lock across the read (#12110).
+/// What: 10 s. A granted read answers in milliseconds, even with a cold
+/// `securityd`, so 10 s is far past any normal read; it is short enough that a
+/// socket handler stalled on it still answers well inside a client's patience.
+/// A person who answers the prompt after the bound succeeds on the next call,
+/// because the blocked read then completes and frees the slot.
+/// Test: `a_blocked_get_returns_the_timeout_error_within_the_bound` in `tests/keychain_timeout.rs`.
+pub const KEYCHAIN_GET_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// A [`KeyStore`] whose `get` returns within a fixed bound.
+///
+/// Why: the `keyring` read cannot be cancelled, so the bound runs it on a
+/// worker thread and stops waiting for it (#12110).
+/// What: `get` runs the inner read on one worker thread and waits at most
+/// `bound`. On timeout it answers [`VaultError::KeychainTimeout`] and leaves
+/// the worker blocked. Only one worker may exist at a time: while it is
+/// blocked past its bound, every `get` answers [`VaultError::KeychainBusy`] at
+/// once; while it is merely running, a second `get` waits for it inside the
+/// same bound. So at most one thread is ever stuck. When the stuck read
+/// returns, its result is dropped and the slot frees. `set` and `delete` call
+/// the inner store directly.
+/// Test: `a_blocked_get_returns_the_timeout_error_within_the_bound`,
+/// `a_second_get_while_one_is_stuck_fails_fast_without_a_second_thread`,
+/// `an_answering_store_still_returns_its_value` in `tests/keychain_timeout.rs`.
+pub struct BoundedKeyStore {
+    inner: Arc<dyn KeyStore>,
+    gate: Arc<Gate>,
+}
+
+impl std::fmt::Debug for BoundedKeyStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BoundedKeyStore")
+            .field("bound", &self.gate.bound)
+            .finish_non_exhaustive()
+    }
+}
+
+impl BoundedKeyStore {
+    /// `inner` with every `get` bounded by `bound`.
+    pub fn new(inner: Arc<dyn KeyStore>, bound: Duration) -> BoundedKeyStore {
+        BoundedKeyStore {
+            inner,
+            gate: Arc::new(Gate {
+                bound,
+                slot: Mutex::new(Slot::default()),
+                freed: Condvar::new(),
+            }),
+        }
+    }
+}
+
+impl KeyStore for BoundedKeyStore {
+    fn get(&self, service: &str, account: &str) -> Result<Option<String>, VaultError> {
+        let inner = Arc::clone(&self.inner);
+        let (service, account) = (service.to_owned(), account.to_owned());
+        self.gate.run(move || inner.get(&service, &account))
+    }
+    fn set(&self, service: &str, account: &str, value: &str) -> Result<(), VaultError> {
+        self.inner.set(service, account, value)
+    }
+    fn delete(&self, service: &str, account: &str) -> Result<bool, VaultError> {
+        self.inner.delete(service, account)
+    }
+}
+
+/// The single worker slot of a [`BoundedKeyStore`].
+#[derive(Debug, Default)]
+struct Slot {
+    /// A worker thread exists.
+    busy: bool,
+    /// That worker outlived its caller's bound.
+    stuck: bool,
+}
+
+struct Gate {
+    bound: Duration,
+    slot: Mutex<Slot>,
+    freed: Condvar,
+}
+
+type Read = Result<Option<String>, VaultError>;
+
+impl Gate {
+    fn lock(&self) -> MutexGuard<'_, Slot> {
+        self.slot.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Run `read` on the one worker, waiting at most `bound` in total.
+    fn run(self: &Arc<Self>, read: impl FnOnce() -> Read + Send + 'static) -> Read {
+        let deadline = Instant::now() + self.bound;
+        let mut slot = self.lock();
+        // #12110: one worker at most, so a stuck read never piles up threads.
+        while slot.busy {
+            if slot.stuck {
+                return Err(VaultError::KeychainBusy);
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(VaultError::KeychainTimeout(self.bound));
+            }
+            slot = match self.freed.wait_timeout(slot, left) {
+                Ok((guard, _)) => guard,
+                Err(poisoned) => poisoned.into_inner().0,
+            };
+        }
+        slot.busy = true;
+        drop(slot);
+        let (tx, rx) = mpsc::sync_channel(1);
+        let release = Release(Arc::clone(self));
+        let spawned = std::thread::Builder::new()
+            .name("trusty-browser-keychain-get".into())
+            .spawn(move || {
+                let _release = release;
+                let _ = tx.send(read());
+            });
+        if let Err(e) = spawned {
+            // The closure, and with it `release`, dropped: the slot is free again.
+            return Err(VaultError::Store(e.to_string()));
+        }
+        match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(read) => read,
+            Err(RecvTimeoutError::Disconnected) => Err(VaultError::Store(
+                "the Keychain read ended without an answer".into(),
+            )),
+            Err(RecvTimeoutError::Timeout) => {
+                let mut slot = self.lock();
+                // The worker sends before it releases, so an empty channel under the
+                // lock means the slot is still this worker's.
+                match rx.try_recv() {
+                    Ok(read) => read,
+                    Err(_) => {
+                        slot.stuck = true;
+                        Err(VaultError::KeychainTimeout(self.bound))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Frees the slot when the worker ends, even by panic.
+struct Release(Arc<Gate>);
+
+impl Drop for Release {
+    fn drop(&mut self) {
+        let mut slot = self.0.lock();
+        *slot = Slot::default();
+        self.0.freed.notify_all();
+    }
+}
+
+/// The raw `keyring` calls, unbounded; only [`KeyringStore`] uses them.
 #[cfg(target_os = "macos")]
-#[derive(Debug, Default, Clone, Copy)]
-pub struct KeyringStore;
+struct RawKeyring;
 
 #[cfg(target_os = "macos")]
-impl KeyStore for KeyringStore {
+impl KeyStore for RawKeyring {
     fn get(&self, service: &str, account: &str) -> Result<Option<String>, VaultError> {
         let entry =
             keyring::Entry::new(service, account).map_err(|e| VaultError::Store(e.to_string()))?;
@@ -147,6 +318,35 @@ impl KeyStore for KeyringStore {
             Err(keyring::Error::NoEntry) => Ok(false),
             Err(e) => Err(VaultError::Store(e.to_string())),
         }
+    }
+}
+
+/// The process-wide bounded login Keychain: one stuck read per process at most.
+#[cfg(target_os = "macos")]
+static KEYCHAIN: std::sync::LazyLock<BoundedKeyStore> =
+    std::sync::LazyLock::new(|| BoundedKeyStore::new(Arc::new(RawKeyring), KEYCHAIN_GET_TIMEOUT));
+
+/// The macOS login Keychain through the `keyring` crate.
+///
+/// Never used by default tests: its backend cannot target a keychain file,
+/// so any call reaches the login Keychain (and may raise a dialog).
+/// `get` is bounded by [`KEYCHAIN_GET_TIMEOUT`] through one process-wide
+/// [`BoundedKeyStore`] (#12110).
+#[cfg(target_os = "macos")]
+#[derive(Debug, Default, Clone, Copy)]
+pub struct KeyringStore;
+
+#[cfg(target_os = "macos")]
+impl KeyStore for KeyringStore {
+    fn get(&self, service: &str, account: &str) -> Result<Option<String>, VaultError> {
+        // #12110: an unanswered Keychain prompt must not block the caller forever.
+        KEYCHAIN.get(service, account)
+    }
+    fn set(&self, service: &str, account: &str, value: &str) -> Result<(), VaultError> {
+        RawKeyring.set(service, account, value)
+    }
+    fn delete(&self, service: &str, account: &str) -> Result<bool, VaultError> {
+        RawKeyring.delete(service, account)
     }
 }
 

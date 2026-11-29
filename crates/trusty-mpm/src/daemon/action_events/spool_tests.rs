@@ -22,7 +22,7 @@ const NO_TICK: Duration = Duration::from_secs(3600);
 /// #10467: a child spawned while a spool file is locked inherits that fd and
 /// holds the lock until its exec, so a concurrent take sees the file held.
 /// The SIGKILL test spawns under this lock; each write-then-take test holds it.
-static SPOOL_FDS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(super) static SPOOL_FDS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn hook(session: SessionId, id: &str) -> HookEventRecord {
     HookEventRecord::now(
