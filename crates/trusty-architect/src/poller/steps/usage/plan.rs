@@ -14,6 +14,8 @@
 
 use std::cmp::Ordering;
 
+use serde_json::Value;
+
 use super::display::{dur, in_text};
 use super::ledger::{Pct, Reading, latest, latest_by_account};
 use super::utc::UtcTime;
@@ -82,6 +84,9 @@ pub struct Effective {
     pub stale: bool,
     /// Seconds since the reading.
     pub age: f64,
+    /// `rec.get("source")`, as read; `null` when missing. `format_plan`
+    /// prints it (#12030 P3c1).
+    pub source: Value,
 }
 
 /// `effective(rec, now)`.
@@ -118,6 +123,7 @@ pub fn effective(rec: &Reading, now: UtcTime) -> Result<Effective, UsageError> {
         inferredwk: infw,
         stale: age > STALE_AFTER && !infw,
         age,
+        source: rec.get("source").clone(),
     })
 }
 

@@ -113,10 +113,11 @@ fn every_a3b_python_test_is_ported_by_name() -> TestResult {
 }
 
 /// #9801 slice 1: test_usage.py's poller tests, #12030 P3a its statusline-tee
-/// test, and #12030 P3c0 the usage tests of the P3 freeze.
+/// test, #12030 P3c0 the usage tests of the P3 freeze, and P3c1 the
+/// `format_summary` test.
 #[test]
 fn every_9801_slice1_python_test_is_ported_by_name() -> TestResult {
-    check("9801/python_tests_9801.txt", 19)
+    check("9801/python_tests_9801.txt", 20)
 }
 
 /// df-T7i P1b: the tests added with the drift P1b ports.

@@ -2,3 +2,4 @@
 {"case": "notify_macos:spawn_fails", "prototype": {"log": ["notify ERROR FileNotFoundError: [Errno 2] No such file or directory: 'osascript'"]}, "ruling": "notify_failure_is_logged"}
 {"case": "notify_macos:timeout", "prototype": {"log": ["notify ERROR TimeoutExpired: Command '['osascript']' timed out after 10 seconds"]}, "ruling": "notify_failure_is_logged"}
 {"case": "notify_macos:nonzero_exit", "prototype": {"log": []}, "ruling": "notify_failure_is_logged"}
+{"case": "format_summary:weekly_models_order", "prototype": {"summary": "Usage at 2026-10-07T16:20:00Z; current account: m@x\n\n> m@x\n    wk     10%  resets in 4 d 8 h  models {'zeta': 1, 'alpha': 2}\n    read 2026-10-07T16:00:00Z  age 0.3 h  source manual\n\n* inferred: the reading's reset time has passed, so the window counts as 0%.\nBurn weekly: no rate yet (needs two readings 10+ min apart in one window)"}, "ruling": "weekly_models_keys_sorted"}

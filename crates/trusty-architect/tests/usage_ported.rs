@@ -12,9 +12,9 @@ use serde_json::{Map, Value, json};
 use trusty_architect::classify::{DETAIL_MAX, alert};
 use trusty_architect::poller::steps::usage::{
     CacheData, Outcome, Pct, ProbeLauncher, Reading, RecordingProbe, UsageError, UsagePaths,
-    UtcTime, Window, append_ledger, burn_rate, effective, in_text, plan, poll_step, project,
-    read_ledger, record_outcome, refusal_text, rows_from_values, runway, sample_cache,
-    usage_alerts, usage_step,
+    UtcTime, Window, append_ledger, burn_rate, effective, format_plan, format_summary, in_text,
+    plan, poll_step, project, read_ledger, record_outcome, refusal_text, rows_from_values, runway,
+    sample_cache, usage_alerts, usage_step,
 };
 use trusty_architect::{Clock, SystemClock};
 
@@ -224,7 +224,9 @@ fn test_plan_names_best_next_account_and_ignores_5h() -> TestResult {
         alts,
         [ACME, "a4@example.com", "a6@example.com", "a1@example.com"]
     );
-    // #9801: format_plan (the `plan` CLI's text) is not ported; see python_tests_9801.txt.
+    // #12030 P3c1: format_plan is ported.
+    let text = format_plan(&p)?;
+    assert!(text.contains(&format!("Next account: {A3}")) && text.contains("Cut over within"));
     Ok(())
 }
 
@@ -597,15 +599,44 @@ fn test_relative_hours_boundaries_and_stable_fingerprint() -> TestResult {
 // Python: test_missing_5h_value_is_normal_everywhere
 #[test]
 fn test_missing_5h_value_is_normal_everywhere() -> TestResult {
-    // A weekly-only reading plans and alerts (fad85e6a7a). The capture-parse
-    // and format_summary assertions are not ported (python_tests_9801.txt).
+    // A weekly-only reading summarises, plans and alerts (fad85e6a7a). The
+    // capture-parse assertion is P3c2's (python_tests_9801.txt).
     let now = t("2026-10-07T16:20:00Z")?;
     let weekly_only = rows(vec![
         json!({"ts": "2026-10-07T16:00:00Z", "account": "w@example.com",
         "pctwk": 40, "resetwk": "2026-10-13T10:00:00Z", "source": "usage-cmd"}),
     ])?;
+    let summary = format_summary(&weekly_only, now, None)?;
+    assert!(summary.contains("w@example.com") && !summary.contains("5h"));
     assert!(!plan(&weekly_only, now, Some("w@example.com"))?.need);
     assert!(usage_alerts(&weekly_only, now, "w@example.com")?.is_empty());
+    Ok(())
+}
+
+// Python: test_summary_says_reset_passed_for_a_past_reset
+#[test]
+fn test_summary_says_reset_passed_for_a_past_reset() -> TestResult {
+    let rows = rows(vec![
+        row(
+            "2026-11-15T10:58:00Z",
+            "old@x.com",
+            json!(0),
+            Value::Null,
+            json!(50),
+            json!("2026-11-20T10:00:00Z"),
+        ),
+        row(
+            "2026-11-21T15:00:00Z",
+            "cur@x.com",
+            json!(0),
+            Value::Null,
+            json!(40),
+            json!("2026-11-23T15:00:00Z"),
+        ),
+    ])?;
+    let out = format_summary(&rows, t("2026-11-21T15:30:00Z")?, Some("cur@x.com"))?;
+    assert!(out.contains("reset passed") && !out.contains("resets now"));
+    assert!(out.contains("resets in 48 h"));
     Ok(())
 }
 

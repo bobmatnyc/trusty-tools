@@ -541,6 +541,11 @@ fn every_divergence_from_the_prototype_is_named() -> TestResult {
         ("notify_macos:spawn_fails", "notify_failure_is_logged"),
         ("notify_macos:timeout", "notify_failure_is_logged"),
         ("notify_macos:nonzero_exit", "notify_failure_is_logged"),
+        // #12030 P3c1: tests/parity_usage_format.rs pins it.
+        (
+            "format_summary:weekly_models_order",
+            "weekly_models_keys_sorted",
+        ),
     ]
     .iter()
     .map(|(c, r)| ((*c).to_owned(), (*r).to_owned()))

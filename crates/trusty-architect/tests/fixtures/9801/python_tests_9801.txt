@@ -13,12 +13,9 @@
 # - test_usage_probe_types_reads_escapes_and_ingests,
 #   test_usage_probe_never_types_over_a_draft_or_a_running_turn: usage-probe.sh,
 #   which the port launches unchanged.
-# - The format_plan assertion inside test_plan_names_best_next_account_and_ignores_5h:
-#   format_plan is the `usage.py plan` CLI text, not poller output (P3c1).
-# - The parse_usage_capture and format_summary assertions inside
-#   test_missing_5h_value_is_normal_everywhere (P3c2, P3c1).
-# - test_summary_says_reset_passed_for_a_past_reset: format_summary (P3c1);
-#   reset_text itself is covered by display.jsonl.
+# - The parse_usage_capture assertion inside test_missing_5h_value_is_normal_everywhere (P3c2).
+#   #12030 P3c1 ports its format_summary assertion and the format_plan assertion inside
+#   test_plan_names_best_next_account_and_ignores_5h.
 # - test_ingest_refuses_non_email_account_label, test_invalidate_row_hides_it_and_keeps_the_reason:
 #   the ingest and invalidate CLI verbs (P3c3). read_ledger's invalid skip is
 #   covered by read_ledger_skips_invalid_rows and the invalid_rows_skipped golden.
@@ -42,3 +39,5 @@ test_misattributed_reading_after_account_change_is_refused
 test_genuine_new_account_reading_is_accepted
 # #12030 P3a: statusline-tee.sh is ported (tests/statusline_tee_smoke.rs).
 test_statusline_tee_caches_and_passes_through
+# #12030 P3c1: format_summary (tests/usage_ported.rs).
+test_summary_says_reset_passed_for_a_past_reset

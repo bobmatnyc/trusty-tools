@@ -1,6 +1,7 @@
 # #9801 slice 1 parity corpus
 
-Goldens for `tests/parity_usage.rs`: the usage step (`usage.py`'s poller
+Goldens for `tests/parity_usage.rs` and `tests/parity_usage_format.rs`
+(the `plan` and `summary` text, #12030 P3c1): the usage step (`usage.py`'s poller
 path and `fleet-poll.py`'s `usage_alerts` wrapper) and `notify_macos`.
 Every file here except this README, `regen_9801.py` and
 `python_tests_9801.txt` is written by `regen_9801.py`, which runs the
@@ -45,6 +46,7 @@ git diff --exit-code crates/trusty-architect/tests/fixtures/9801
 | `poll_step.jsonl` | `usage.poll_step(...)` per step: state, probe launches, alerts, ledger bytes | `ensure_ascii=False, sort_keys=True` |
 | `display.jsonl` | `usage._dur`, `usage._in`, `usage._reset_text` | `ensure_ascii=False` |
 | `record.jsonl` | `usage.record_reading(...)`: the record, the ledger bytes after it, the stderr line | `ensure_ascii=False` |
+| `format.jsonl` | `usage.format_plan(usage.plan(rows, now, current))` and `usage.format_summary(rows, now, current)` for every `alerts` and `format` case (#12030 P3c1) | `ensure_ascii=False` |
 | `notify.jsonl` | `fleet_poll.notify_macos(title, message)`: the argv and keyword arguments | `ensure_ascii=False` |
 | `rulings.jsonl` | for each ruled case, what the prototype does | `ensure_ascii=False, sort_keys=True` |
 | `python_tests_9801.txt` | hand-written: the `test_usage.py` tests ported by name, and the ones left out | |
@@ -65,6 +67,12 @@ Each one is a named ruling in `rulings.jsonl`;
 - `notify_failure_is_logged`: the prototype logs a spawn failure or timeout
   and ignores a non-zero `osascript` exit. The port logs all three as `notify
   ERROR`; none changes poller state, and none is retried.
+- `weekly_models_keys_sorted` (#12030 P3c1): `format_summary` prints a
+  reading's `weekly_models` as Python's `repr`. The port reads the ledger
+  with `serde_json`, which keeps object keys sorted, so `models {…}` lists
+  the keys sorted where the prototype keeps the line's order. Only a reading
+  with two or more model keys out of order differs. Test:
+  `summary_prints_weekly_models_keys_sorted` (`tests/parity_usage_format.rs`).
 - Not a ruling (no golden differs): the port reads a non-number `pct5h` as
   no 5h figure in `effective`, where the prototype keeps the value. Nothing
   reads the 5h percent as a number since fad85e6a7a, so no output differs

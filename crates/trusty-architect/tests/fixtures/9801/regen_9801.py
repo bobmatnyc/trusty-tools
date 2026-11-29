@@ -2,7 +2,8 @@
 
 Why: #9801 slice 1 ports the prototype poller's usage alerts (usage.py and
 fleet-poll.py's usage_alerts wrapper) and notify_macos; #12030 P3c0 brings the
-usage core to the P3 freeze. The goldens must come from running that Python,
+usage core to the P3 freeze, and #12030 P3c1 its plan and summary text
+(format.jsonl). The goldens must come from running that Python,
 never from the Rust.
 What: loads usage.py and fleet-poll.py by path from the prototype directory
 given as the one argument (read-only: -B -I, sys.dont_write_bytecode). Every
@@ -238,6 +239,46 @@ RECORD = [
                   dict(A3_ROW, invalid=True, invalid_reason="synthetic old meter"))},
 ]
 
+# #12030 P3c1: format_plan and format_summary run over every ALERTS case and these.
+FORMAT = [
+    # test_summary_says_reset_passed_for_a_past_reset's rows.
+    {"name": "summary_reset_passed", "now": "2026-11-21T15:30:00Z", "current": "cur@x.com", "rows": [
+        row("2026-11-15T10:58:00Z", "old@x.com", 0, None, 50, "2026-11-20T10:00:00Z"),
+        row("2026-11-21T15:00:00Z", "cur@x.com", 0, None, 40, "2026-11-23T15:00:00Z")]},
+    {"name": "summary_models_sources_and_widths", "now": "2026-10-07T16:20:00Z", "current": "m@x", "rows": [
+        row("2026-10-07T15:00:00Z", "m@x", 0, None, 12.5, "2026-10-12T00:00:00Z", models={"fable": 12}),
+        row("2026-10-07T16:10:00Z", "m@x", 0, None, 20.25, "2026-10-12T00:00:00Z", models={"fable": 30.5}),
+        dict(row("2026-10-07T16:00:00Z", "b@x", 0, None, 100, "2026-10-12T00:00:00Z"), source=7),
+        {"ts": "2026-10-07T16:01:00Z", "account": "a@x", "pctwk": None, "resetwk": None},
+        dict(row("2026-10-05T16:01:00Z", "z@x", 0, None, 1e-05, "2026-10-12T00:00:00Z"), weekly_models=[])]},
+    {"name": "summary_no_rows", "now": "2026-10-07T16:20:00Z", "current": None, "rows": []},
+    {"name": "summary_current_defaults_to_newest", "now": "2026-10-07T16:20:00Z", "current": None, "rows": fleet([GM_6030])},
+    {"name": "summary_empty_current", "now": "2026-10-07T16:20:00Z", "current": "", "rows": fleet()},
+    {"name": "summary_burn_after_reset", "now": "2026-10-07T16:20:00Z", "current": "r@x", "rows": [
+        row("2026-10-07T15:00:00Z", "r@x", 0, None, 10, "2026-10-07T18:00:00Z"),
+        row("2026-10-07T16:10:00Z", "r@x", 0, None, 20, "2026-10-07T18:00:00Z")]},
+    {"name": "summary_non_ascii_accounts", "now": "2026-10-07T16:20:00Z", "current": "é@x", "rows": [
+        row("2026-10-07T16:00:00Z", "é@x", 0, None, 5, "2026-10-12T00:00:00Z", src="usage-cmd"),
+        row("2026-10-07T16:01:00Z", "Z@x", 0, None, 6, "2026-10-12T00:00:00Z"),
+        row("2026-10-07T16:02:00Z", "e@x", 0, None, 7, "2026-10-12T00:00:00Z")]},
+    {"name": "plan_next_inferred_and_missing", "now": "2026-10-07T16:20:00Z", "current": "a@x", "rows": [
+        row("2026-10-07T16:00:00Z", "a@x", 0, None, 100, "2026-10-12T00:00:00Z"),
+        row("2026-10-06T10:00:00Z", "b@x", 0, None, 97, "2026-10-07T00:00:00Z", src="usage-cmd"),
+        row("2026-10-07T16:05:00Z", "c@x", 0, None, None, None)]},
+    {"name": "plan_limit_reached_no_reset", "now": "2026-10-07T16:20:00Z", "current": "a@x", "rows": [
+        row("2026-10-07T16:00:00Z", "a@x", 0, None, 100.0, None),
+        row("2026-10-07T16:05:00Z", "b@x", 0, None, 40, "2026-10-20T00:00:00Z")]},
+    {"name": "summary_bad_weekly_percent", "now": "2026-10-07T16:20:00Z", "current": "s@x", "rows": [
+        row("2026-10-07T16:00:00Z", "s@x", 0, None, "lots", "2026-10-12T00:00:00Z")]},
+    {"name": "summary_bad_reset", "now": "2026-10-07T16:20:00Z", "current": "s@x", "rows": [
+        row("2026-10-07T16:00:00Z", "s@x", 0, None, 10, "soon")]},
+]
+
+# #12030 P3c1: weekly_models keys out of sorted order; the port prints them sorted.
+MODELS_ORDER = {"now": "2026-10-07T16:20:00Z", "current": "m@x", "rows": [
+    row("2026-10-07T16:00:00Z", "m@x", 0, None, 10, "2026-10-12T00:00:00Z", models={"zeta": 1, "alpha": 2})]}
+
+
 def cache_payload(account, five=12.5, week=84, r5=1791400000, rw=1791500000):
     return account + "\n" + json.dumps({"rate_limits": {"five_hour": {"used_percentage": five, "resets_at": r5},
                                                        "seven_day": {"used_percentage": week, "resets_at": rw}}}) + "\n"
@@ -437,6 +478,13 @@ def run_record(case):
     return [case["name"], dict(got, ledger=ledger, stderr=err.getvalue())]
 
 
+def run_format(case):
+    rows, now = sorted_rows(case["rows"]), T(case["now"])
+    return [case["name"], {
+        "plan": outcome(lambda: u.format_plan(u.plan(rows, now, case["current"]))),
+        "summary": outcome(lambda: u.format_summary(rows, now, case["current"]))}]
+
+
 def run_notify(title, message):
     seen = []
 
@@ -491,6 +539,9 @@ def rulings():
                       ("timeout", subprocess.TimeoutExpired(["osascript"], 10)), ("nonzero_exit", "nonzero")):
         out.append({"case": "notify_macos:" + name, "ruling": "notify_failure_is_logged",
                     "prototype": {"log": notify_failure(exc)}})
+    out.append({"case": "format_summary:weekly_models_order", "ruling": "weekly_models_keys_sorted",
+                "prototype": {"summary": u.format_summary(MODELS_ORDER["rows"], T(MODELS_ORDER["now"]),
+                                                          MODELS_ORDER["current"])}})
     return out
 
 
@@ -502,7 +553,7 @@ def write(name, rows, **kw):
 
 def main():
     corpus = {"alerts": ALERTS, "effective": EFFECTIVE, "project": PROJECT, "cache": CACHE, "display": DISPLAY,
-              "display_now": DISPLAY_NOW, "record": RECORD,
+              "display_now": DISPLAY_NOW, "record": RECORD, "format": FORMAT, "models_order": MODELS_ORDER,
               "cache_now": CACHE_NOW, "poll": POLL, "poll_now": NOW0, "notify": NOTIFY}
     with open(os.path.join(HERE, "corpus_9801.json"), "w", encoding="ascii", newline="\n") as f:
         json.dump(corpus, f, indent=1)
@@ -534,6 +585,7 @@ def main():
     write("poll_step.jsonl", poll, ensure_ascii=False, sort_keys=True)
     write("display.jsonl", [run_display(fn, args) for fn, args in DISPLAY], ensure_ascii=False)
     write("record.jsonl", [run_record(c) for c in RECORD], ensure_ascii=False)
+    write("format.jsonl", [run_format(c) for c in ALERTS + FORMAT], ensure_ascii=False)
     write("notify.jsonl", [run_notify(t, m) for t, m in NOTIFY], ensure_ascii=False)
     write("rulings.jsonl", rulings(), ensure_ascii=False, sort_keys=True)
     shutil.rmtree(SCRATCH)

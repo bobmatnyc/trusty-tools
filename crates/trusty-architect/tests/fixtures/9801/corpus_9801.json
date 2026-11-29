@@ -2157,6 +2157,447 @@
    "ledger": "{\"ts\": \"2026-10-07T15:00:00Z\", \"account\": \"a2@example.com\", \"pct5h\": 1, \"reset5h\": null, \"pctwk\": 20, \"resetwk\": \"2026-10-13T11:00:00Z\", \"weekly_models\": {}, \"source\": \"manual\"}\n{\"ts\": \"2026-10-07T16:00:00Z\", \"account\": \"a3@example.com\", \"pct5h\": 5, \"reset5h\": \"2026-10-07T18:00:00Z\", \"pctwk\": 27, \"resetwk\": \"2026-10-13T11:00:00Z\", \"weekly_models\": {}, \"source\": \"usage-cmd\", \"invalid\": true, \"invalid_reason\": \"synthetic old meter\"}\n"
   }
  ],
+ "format": [
+  {
+   "name": "summary_reset_passed",
+   "now": "2026-11-21T15:30:00Z",
+   "current": "cur@x.com",
+   "rows": [
+    {
+     "ts": "2026-11-15T10:58:00Z",
+     "account": "old@x.com",
+     "pct5h": 0,
+     "reset5h": null,
+     "pctwk": 50,
+     "resetwk": "2026-11-20T10:00:00Z",
+     "weekly_models": {},
+     "source": "manual"
+    },
+    {
+     "ts": "2026-11-21T15:00:00Z",
+     "account": "cur@x.com",
+     "pct5h": 0,
+     "reset5h": null,
+     "pctwk": 40,
+     "resetwk": "2026-11-23T15:00:00Z",
+     "weekly_models": {},
+     "source": "manual"
+    }
+   ]
+  },
+  {
+   "name": "summary_models_sources_and_widths",
+   "now": "2026-10-07T16:20:00Z",
+   "current": "m@x",
+   "rows": [
+    {
+     "ts": "2026-10-07T15:00:00Z",
+     "account": "m@x",
+     "pct5h": 0,
+     "reset5h": null,
+     "pctwk": 12.5,
+     "resetwk": "2026-10-12T00:00:00Z",
+     "weekly_models": {
+      "fable": 12
+     },
+     "source": "manual"
+    },
+    {
+     "ts": "2026-10-07T16:10:00Z",
+     "account": "m@x",
+     "pct5h": 0,
+     "reset5h": null,
+     "pctwk": 20.25,
+     "resetwk": "2026-10-12T00:00:00Z",
+     "weekly_models": {
+      "fable": 30.5
+     },
+     "source": "manual"
+    },
+    {
+     "ts": "2026-10-07T16:00:00Z",
+     "account": "b@x",
+     "pct5h": 0,
+     "reset5h": null,
+     "pctwk": 100,
+     "resetwk": "2026-10-12T00:00:00Z",
+     "weekly_models": {},
+     "source": 7
+    },
+    {
+     "ts": "2026-10-07T16:01:00Z",
+     "account": "a@x",
+     "pctwk": null,
+     "resetwk": null
+    },
+    {
+     "ts": "2026-10-05T16:01:00Z",
+     "account": "z@x",
+     "pct5h": 0,
+     "reset5h": null,
+     "pctwk": 1e-05,
+     "resetwk": "2026-10-12T00:00:00Z",
+     "weekly_models": [],
+     "source": "manual"
+    }
+   ]
+  },
+  {
+   "name": "summary_no_rows",
+   "now": "2026-10-07T16:20:00Z",
+   "current": null,
+   "rows": []
+  },
+  {
+   "name": "summary_current_defaults_to_newest",
+   "now": "2026-10-07T16:20:00Z",
+   "current": null,
+   "rows": [
+    {
+     "ts": "2026-10-07T13:09:00Z",
+     "account": "a3@example.com",
+     "pct5h": 3,
+     "reset5h": "2026-10-07T17:59:00Z",
+     "pctwk": 1,
+     "resetwk": "2026-10-13T10:59:00Z",
+     "weekly_models": {},
+     "source": "manual"
+    },
+    {
+     "ts": "2026-10-07T16:15:00Z",
+     "account": "a3@example.com",
+     "pct5h": 100,
+     "reset5h": "2026-10-07T18:00:00Z",
+     "pctwk": 27,
+     "resetwk": "2026-10-13T11:00:00Z",
+     "weekly_models": {
+      "fable": 0
+     },
+     "source": "manual"
+    },
+    {
+     "ts": "2026-10-07T16:12:00Z",
+     "account": "a2@example.com",
+     "pct5h": 9,
+     "reset5h": "2026-10-07T20:50:00Z",
+     "pctwk": 84,
+     "resetwk": "2026-10-09T07:00:00Z",
+     "weekly_models": {},
+     "source": "manual"
+    },
+    {
+     "ts": "2026-10-07T16:17:00Z",
+     "account": "a4@example.com",
+     "pct5h": 0,
+     "reset5h": null,
+     "pctwk": 89,
+     "resetwk": "2026-10-12T15:00:00Z",
+     "weekly_models": {},
+     "source": "manual"
+    },
+    {
+     "ts": "2026-10-07T16:17:00Z",
+     "account": "a1@example.com",
+     "pct5h": 0,
+     "reset5h": null,
+     "pctwk": 93,
+     "resetwk": "2026-10-10T15:00:00Z",
+     "weekly_models": {},
+     "source": "manual"
+    },
+    {
+     "ts": "2026-10-07T16:16:00Z",
+     "account": "a6@example.com",
+     "pct5h": 0,
+     "reset5h": null,
+     "pctwk": 96,
+     "resetwk": "2026-10-11T09:00:00Z",
+     "weekly_models": {},
+     "source": "manual"
+    },
+    {
+     "ts": "2026-10-07T16:18:00Z",
+     "account": "a5@example.com",
+     "pct5h": 0,
+     "reset5h": null,
+     "pctwk": 50,
+     "resetwk": "2026-10-12T11:00:00Z",
+     "weekly_models": {},
+     "source": "manual"
+    },
+    {
+     "ts": "2026-10-07T14:30:00Z",
+     "account": "a2@example.com",
+     "pct5h": 1,
+     "reset5h": "2026-10-07T20:50:00Z",
+     "pctwk": 60,
+     "resetwk": "2026-10-09T07:00:00Z",
+     "weekly_models": {},
+     "source": "manual"
+    }
+   ]
+  },
+  {
+   "name": "summary_empty_current",
+   "now": "2026-10-07T16:20:00Z",
+   "current": "",
+   "rows": [
+    {
+     "ts": "2026-10-07T13:09:00Z",
+     "account": "a3@example.com",
+     "pct5h": 3,
+     "reset5h": "2026-10-07T17:59:00Z",
+     "pctwk": 1,
+     "resetwk": "2026-10-13T10:59:00Z",
+     "weekly_models": {},
+     "source": "manual"
+    },
+    {
+     "ts": "2026-10-07T16:15:00Z",
+     "account": "a3@example.com",
+     "pct5h": 100,
+     "reset5h": "2026-10-07T18:00:00Z",
+     "pctwk": 27,
+     "resetwk": "2026-10-13T11:00:00Z",
+     "weekly_models": {
+      "fable": 0
+     },
+     "source": "manual"
+    },
+    {
+     "ts": "2026-10-07T16:12:00Z",
+     "account": "a2@example.com",
+     "pct5h": 9,
+     "reset5h": "2026-10-07T20:50:00Z",
+     "pctwk": 84,
+     "resetwk": "2026-10-09T07:00:00Z",
+     "weekly_models": {},
+     "source": "manual"
+    },
+    {
+     "ts": "2026-10-07T16:17:00Z",
+     "account": "a4@example.com",
+     "pct5h": 0,
+     "reset5h": null,
+     "pctwk": 89,
+     "resetwk": "2026-10-12T15:00:00Z",
+     "weekly_models": {},
+     "source": "manual"
+    },
+    {
+     "ts": "2026-10-07T16:17:00Z",
+     "account": "a1@example.com",
+     "pct5h": 0,
+     "reset5h": null,
+     "pctwk": 93,
+     "resetwk": "2026-10-10T15:00:00Z",
+     "weekly_models": {},
+     "source": "manual"
+    },
+    {
+     "ts": "2026-10-07T16:16:00Z",
+     "account": "a6@example.com",
+     "pct5h": 0,
+     "reset5h": null,
+     "pctwk": 96,
+     "resetwk": "2026-10-11T09:00:00Z",
+     "weekly_models": {},
+     "source": "manual"
+    },
+    {
+     "ts": "2026-10-07T16:18:00Z",
+     "account": "a5@example.com",
+     "pct5h": 0,
+     "reset5h": null,
+     "pctwk": 50,
+     "resetwk": "2026-10-12T11:00:00Z",
+     "weekly_models": {},
+     "source": "manual"
+    }
+   ]
+  },
+  {
+   "name": "summary_burn_after_reset",
+   "now": "2026-10-07T16:20:00Z",
+   "current": "r@x",
+   "rows": [
+    {
+     "ts": "2026-10-07T15:00:00Z",
+     "account": "r@x",
+     "pct5h": 0,
+     "reset5h": null,
+     "pctwk": 10,
+     "resetwk": "2026-10-07T18:00:00Z",
+     "weekly_models": {},
+     "source": "manual"
+    },
+    {
+     "ts": "2026-10-07T16:10:00Z",
+     "account": "r@x",
+     "pct5h": 0,
+     "reset5h": null,
+     "pctwk": 20,
+     "resetwk": "2026-10-07T18:00:00Z",
+     "weekly_models": {},
+     "source": "manual"
+    }
+   ]
+  },
+  {
+   "name": "summary_non_ascii_accounts",
+   "now": "2026-10-07T16:20:00Z",
+   "current": "\u00e9@x",
+   "rows": [
+    {
+     "ts": "2026-10-07T16:00:00Z",
+     "account": "\u00e9@x",
+     "pct5h": 0,
+     "reset5h": null,
+     "pctwk": 5,
+     "resetwk": "2026-10-12T00:00:00Z",
+     "weekly_models": {},
+     "source": "usage-cmd"
+    },
+    {
+     "ts": "2026-10-07T16:01:00Z",
+     "account": "Z@x",
+     "pct5h": 0,
+     "reset5h": null,
+     "pctwk": 6,
+     "resetwk": "2026-10-12T00:00:00Z",
+     "weekly_models": {},
+     "source": "manual"
+    },
+    {
+     "ts": "2026-10-07T16:02:00Z",
+     "account": "e@x",
+     "pct5h": 0,
+     "reset5h": null,
+     "pctwk": 7,
+     "resetwk": "2026-10-12T00:00:00Z",
+     "weekly_models": {},
+     "source": "manual"
+    }
+   ]
+  },
+  {
+   "name": "plan_next_inferred_and_missing",
+   "now": "2026-10-07T16:20:00Z",
+   "current": "a@x",
+   "rows": [
+    {
+     "ts": "2026-10-07T16:00:00Z",
+     "account": "a@x",
+     "pct5h": 0,
+     "reset5h": null,
+     "pctwk": 100,
+     "resetwk": "2026-10-12T00:00:00Z",
+     "weekly_models": {},
+     "source": "manual"
+    },
+    {
+     "ts": "2026-10-06T10:00:00Z",
+     "account": "b@x",
+     "pct5h": 0,
+     "reset5h": null,
+     "pctwk": 97,
+     "resetwk": "2026-10-07T00:00:00Z",
+     "weekly_models": {},
+     "source": "usage-cmd"
+    },
+    {
+     "ts": "2026-10-07T16:05:00Z",
+     "account": "c@x",
+     "pct5h": 0,
+     "reset5h": null,
+     "pctwk": null,
+     "resetwk": null,
+     "weekly_models": {},
+     "source": "manual"
+    }
+   ]
+  },
+  {
+   "name": "plan_limit_reached_no_reset",
+   "now": "2026-10-07T16:20:00Z",
+   "current": "a@x",
+   "rows": [
+    {
+     "ts": "2026-10-07T16:00:00Z",
+     "account": "a@x",
+     "pct5h": 0,
+     "reset5h": null,
+     "pctwk": 100.0,
+     "resetwk": null,
+     "weekly_models": {},
+     "source": "manual"
+    },
+    {
+     "ts": "2026-10-07T16:05:00Z",
+     "account": "b@x",
+     "pct5h": 0,
+     "reset5h": null,
+     "pctwk": 40,
+     "resetwk": "2026-10-20T00:00:00Z",
+     "weekly_models": {},
+     "source": "manual"
+    }
+   ]
+  },
+  {
+   "name": "summary_bad_weekly_percent",
+   "now": "2026-10-07T16:20:00Z",
+   "current": "s@x",
+   "rows": [
+    {
+     "ts": "2026-10-07T16:00:00Z",
+     "account": "s@x",
+     "pct5h": 0,
+     "reset5h": null,
+     "pctwk": "lots",
+     "resetwk": "2026-10-12T00:00:00Z",
+     "weekly_models": {},
+     "source": "manual"
+    }
+   ]
+  },
+  {
+   "name": "summary_bad_reset",
+   "now": "2026-10-07T16:20:00Z",
+   "current": "s@x",
+   "rows": [
+    {
+     "ts": "2026-10-07T16:00:00Z",
+     "account": "s@x",
+     "pct5h": 0,
+     "reset5h": null,
+     "pctwk": 10,
+     "resetwk": "soon",
+     "weekly_models": {},
+     "source": "manual"
+    }
+   ]
+  }
+ ],
+ "models_order": {
+  "now": "2026-10-07T16:20:00Z",
+  "current": "m@x",
+  "rows": [
+   {
+    "ts": "2026-10-07T16:00:00Z",
+    "account": "m@x",
+    "pct5h": 0,
+    "reset5h": null,
+    "pctwk": 10,
+    "resetwk": "2026-10-12T00:00:00Z",
+    "weekly_models": {
+     "zeta": 1,
+     "alpha": 2
+    },
+    "source": "manual"
+   }
+  ]
+ },
  "cache_now": 1791380000.0,
  "poll": [
   {

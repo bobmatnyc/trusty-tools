@@ -23,6 +23,7 @@
 //! `tests/steps_fail_open.rs`, `tests/steps_cycle.rs`.
 
 mod display;
+mod format;
 mod ledger;
 mod plan;
 mod record;
@@ -40,6 +41,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, Value};
 
 pub use self::display::{dur, in_text, reset_text};
+pub use self::format::{format_plan, format_runway, format_summary, hm};
 pub use self::ledger::{
     CACHE_MAX_AGE, CacheData, CacheReading, LedgerRecord, Pct, Reading, WRITE_EVERY, append_ledger,
     detect_account, read_cache, read_ledger, rows_from_values,
