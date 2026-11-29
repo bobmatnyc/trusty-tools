@@ -6,6 +6,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.4.6] — 2026-11-28
+
+### Fixed
+
+- `system_tmux_times_out_and_reaps_the_child` no longer flakes on a loaded host: the test polls (bounded, 5 s) for the child's pid file to be non-empty before parsing it. Test-only; no production change (#12089).
+
+### Changed
+
+- `datg` now prints `each operation must be an object`, `unknown operation` and `the refs key must match` in place of `each op must be an object`, `unknown op` and `refs.key must match`, matching the Python `datg_ops.py` messages (Refs [#11800](https://github.com/bobmatnyc/trusty-tools/issues/11800))
+
 ## [0.4.5] — 2026-11-27
 
 ### Breaking
