@@ -472,6 +472,59 @@ fn prepare_session_writes_none_of_the_companion_keys_12077() {
     }
 }
 
+/// #12077 (a, g): a default launch leaves a clean project's settings files
+/// byte-identical — content, key order, final newline or its absence — and
+/// writes no `statusLine` into the user tier.
+#[test]
+#[serial_test::serial]
+fn a_default_launch_leaves_clean_project_files_byte_identical_12077() {
+    let tmp_home = crate::test_support::hermetic_temp_dir();
+    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let tmp = crate::test_support::hermetic_temp_dir();
+    let project = tmp.path();
+    let claude = project.join(".claude");
+    let shared =
+        "{\n  \"zeta\": true,\n  \"theme\": \"dark\",\n  \"alpha\": {\"b\": 1, \"a\": 2}\n}";
+    let local = "{\"permissions\": {\"allow\": [\"Bash(ls)\"]}, \"env\": {\"Z\": \"1\"}}\n";
+    write_text(&claude.join("settings.json"), shared);
+    write_text(&claude.join("settings.local.json"), local);
+    let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
+
+    super::super::prepare_session_with_home(&fw, project, None, false, Some(tmp_home.path()))
+        .expect("prep succeeds");
+
+    assert_eq!(
+        std::fs::read_to_string(claude.join("settings.json")).expect("read"),
+        shared
+    );
+    assert_eq!(
+        std::fs::read_to_string(claude.join("settings.local.json")).expect("read"),
+        local
+    );
+    let user = tmp_home.path().join(".claude").join("settings.json");
+    assert!(!user.exists(), "{}", user.display());
+}
+
+/// #12077 (a): a default launch in a project with no settings files leaves
+/// them absent.
+#[test]
+#[serial_test::serial]
+fn a_default_launch_leaves_absent_project_files_absent_12077() {
+    let tmp_home = crate::test_support::hermetic_temp_dir();
+    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let tmp = crate::test_support::hermetic_temp_dir();
+    let project = tmp.path();
+    let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
+
+    super::super::prepare_session_with_home(&fw, project, None, false, Some(tmp_home.path()))
+        .expect("prep succeeds");
+
+    for name in ["settings.json", "settings.local.json"] {
+        let path = project.join(".claude").join(name);
+        assert!(!path.exists(), "{} was created", path.display());
+    }
+}
+
 /// #12077 part 4b (c): the one-time cleanup removes each of the three keys
 /// only when its whole value equals tm's, and keeps every edited value.
 #[test]

@@ -735,3 +735,96 @@ fn an_unreadable_role_record_is_kept_and_warns_12077() {
         "{ not json"
     );
 }
+
+// ── #12077: the `statusLine` tm 1.14.14 wrote into `~/.claude/settings.json` ─
+
+/// The operator's user-tier settings file under the fixture home.
+fn home_settings(fx: &Fx) -> PathBuf {
+    fx.home.join(".claude").join("settings.json")
+}
+
+/// A user file holding operator keys in non-sorted order and `statusLine`.
+fn user_with_statusline(command: &str) -> String {
+    format!(
+        "{{\n  \"theme\": \"dark\",\n  \"statusLine\": {{\"command\":\"{command}\",\"padding\":0,\"type\":\"command\"}},\n  \"alwaysThinkingEnabled\": true\n}}"
+    )
+}
+
+/// [`user_with_statusline`] without the `statusLine` member.
+const USER_WITHOUT_STATUSLINE: &str =
+    "{\n  \"theme\": \"dark\",\n  \"alwaysThinkingEnabled\": true\n}";
+
+/// #12077 (c, e): the launch pass removes the `statusLine` tm 1.14.14 wrote
+/// into `~/.claude/settings.json`, keeps the operator's other keys in their
+/// order, and does it once: a tm `statusLine` the operator puts back stays.
+#[test]
+fn tms_user_tier_statusline_is_removed_once_12077() {
+    for config in [None, Some(())] {
+        let fx = Fx::new();
+        let config_dir = config.map(|()| fx.config.as_path());
+        let tm = "/Users/user/.cargo/bin/tm statusline";
+        write_text(&home_settings(&fx), &user_with_statusline(tm));
+        clean_tm_sandbox_keys_on_launch(&fx.ws, config_dir, &fx.home, SandboxRole::Pm, false);
+        assert_eq!(
+            std::fs::read_to_string(home_settings(&fx)).expect("read"),
+            USER_WITHOUT_STATUSLINE
+        );
+        write_text(&home_settings(&fx), &user_with_statusline(tm));
+        let other_ws = fx.root.join("other-ws");
+        std::fs::create_dir_all(&other_ws).expect("mkdir");
+        clean_tm_sandbox_keys_on_launch(&other_ws, config_dir, &fx.home, SandboxRole::Pm, false);
+        assert_eq!(
+            std::fs::read_to_string(home_settings(&fx)).expect("read"),
+            user_with_statusline(tm),
+            "the user tier is cleaned once, not once per workspace"
+        );
+    }
+}
+
+/// #12077 (d): an operator's user-tier `statusLine` is never touched.
+#[test]
+fn an_operator_user_tier_statusline_is_never_touched_12077() {
+    for command in [
+        "bash /Users/user/.claude/statusline.sh",
+        "npx ccusage statusline",
+    ] {
+        let fx = Fx::new();
+        let text = user_with_statusline(command);
+        write_text(&home_settings(&fx), &text);
+        clean_tm_sandbox_keys_on_launch(&fx.ws, None, &fx.home, SandboxRole::Pm, false);
+        assert_eq!(
+            std::fs::read_to_string(home_settings(&fx)).expect("read"),
+            text
+        );
+    }
+}
+
+/// #12077 (f), Fail-Open Check: a user-tier `statusLine` strip that cannot
+/// write leaves the file intact and does not mark the step done, so the next
+/// launch removes it.
+#[cfg(unix)]
+#[test]
+fn a_user_tier_statusline_write_failure_retries_next_launch_12077() {
+    let fx = Fx::new();
+    let tm = "/Users/user/.cargo/bin/tm statusline";
+    write_text(&home_settings(&fx), &user_with_statusline(tm));
+    write_text(
+        &crate::core::settings_lock::lock_sidecar(&home_settings(&fx)),
+        "",
+    );
+    let claude = fx.home.join(".claude");
+    if !read_only(&claude) {
+        return;
+    }
+    clean_tm_sandbox_keys_on_launch(&fx.ws, None, &fx.home, SandboxRole::Pm, false);
+    writable(&claude);
+    assert_eq!(
+        std::fs::read_to_string(home_settings(&fx)).expect("read"),
+        user_with_statusline(tm)
+    );
+    clean_tm_sandbox_keys_on_launch(&fx.ws, None, &fx.home, SandboxRole::Pm, false);
+    assert_eq!(
+        std::fs::read_to_string(home_settings(&fx)).expect("read"),
+        USER_WITHOUT_STATUSLINE
+    );
+}
