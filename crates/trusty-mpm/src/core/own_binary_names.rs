@@ -29,16 +29,15 @@
 //! `hooks::tests::test_mpm_bin_names_matches_own_binary_names_set` (pins the
 //! two to the same set) and
 //! `hooks::tests::test_mpm_bin_names_prefers_full_name_over_short_alias`
-//! (pins that array's opposite order). `daemon::discovery::is_claude_command` and
-//! `bin::tm::commands::daemon::find_daemon_pids` compare by exact equality, so
-//! order is immaterial to them.
+//! (pins that array's opposite order). `daemon::discovery::is_claude_command`
+//! and `bin::tm::commands::daemon_pid_identity::classify_process` compare by
+//! exact equality, so order is immaterial to them.
 //! Test: `own_binary_names_is_tm_then_trusty_mpm` (below) pins the exact
 //! contents and order. `daemon::discovery`'s `is_claude_command_matches_trusty_mpm`
 //! / `is_claude_command_rejects_others` and
 //! `core::session_launch::settings::tests::resolve_statusline_binary_with_*`
-//! exercise consumers of this constant. `bin::tm::commands::daemon::find_daemon_pids`
-//! has no test of its own (pre- or post-#4058) — its predicate is a
-//! straightforward `.any(|n| name == *n)` filter over this constant.
+//! exercise consumers of this constant, as does `classify_process_daemon` for
+//! `bin::tm::commands::daemon_pid_identity::classify_process`.
 
 /// The `[[bin]]` names this crate's `Cargo.toml` produces, in the order
 /// `core::session_launch::settings::STATUSLINE_BIN_NAMES` needs (see module

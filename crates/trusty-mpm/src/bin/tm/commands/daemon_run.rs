@@ -163,7 +163,7 @@ pub(crate) async fn run_daemon(
     });
 
     // Clean up the lock file on shutdown for BOTH Ctrl-C (SIGINT) and SIGTERM.
-    // `tm restart` stops the old daemon with `pkill`, which sends SIGTERM — if we
+    // `tm restart` and `tm stop` send the old daemon SIGTERM (#12226) — if we
     // only trapped SIGINT the lock file would leak with a dead PID, and the next
     // client's `resolve_daemon_url` would fall back to the default port (often
     // occupied by an unrelated process) and report "daemon unreachable".

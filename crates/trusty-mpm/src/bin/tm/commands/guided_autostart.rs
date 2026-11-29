@@ -108,6 +108,23 @@ pub(crate) fn remove_autostart_pidfile(root: &std::path::Path) {
     let _ = std::fs::remove_file(autostart_pidfile_path(root));
 }
 
+/// Remove the autostart pidfile only when it names one of `owners`.
+///
+/// Why: #12226 — `tm stop` under a sandbox env with the operator's `HOME`
+/// stops the sandbox daemon, but the pidfile under the framework root records
+/// the host's autostart daemon; deleting it there loses the host's record.
+/// What: reads the pidfile and removes it only when its decimal pid is in
+/// `owners`; an absent, unparsable or foreign record is left in place.
+/// Test: `autostart_pidfile_removal_keeps_another_daemons_pid`.
+pub(crate) fn remove_autostart_pidfile_owned_by(root: &std::path::Path, owners: &[u32]) {
+    let recorded = std::fs::read_to_string(autostart_pidfile_path(root))
+        .ok()
+        .and_then(|s| s.trim().parse::<u32>().ok());
+    if recorded.is_some_and(|pid| owners.contains(&pid)) {
+        remove_autostart_pidfile(root);
+    }
+}
+
 /// Ensure the trusty-mpm daemon is running, starting it if unreachable.
 ///
 /// Why: bare `tm` in the guided-default flow should not require the operator
@@ -398,6 +415,22 @@ mod tests {
             !path.exists(),
             "remove_autostart_pidfile must delete the pidfile"
         );
+    }
+
+    /// #12226: a stop removes the pidfile only when it names the stopped pid.
+    ///
+    /// What: a pidfile naming 424242 survives a removal owned by pid 1, and is
+    /// removed by one owned by 424242.
+    /// Test: this test.
+    #[test]
+    fn autostart_pidfile_removal_keeps_another_daemons_pid() {
+        let tmp = tempfile::tempdir().expect("create temp root");
+        let root = tmp.path();
+        let path = write_autostart_pidfile(root, 424242).expect("write pidfile");
+        remove_autostart_pidfile_owned_by(root, &[1]);
+        assert!(path.exists(), "another daemon's pidfile must stay");
+        remove_autostart_pidfile_owned_by(root, &[424242]);
+        assert!(!path.exists(), "the stopped daemon's pidfile is removed");
     }
 
     /// Verify github_host strips a port suffix from scheme-style URLs.

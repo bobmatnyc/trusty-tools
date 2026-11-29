@@ -1,6 +1,6 @@
 //! Is this pid a trusty-mpm daemon? Three answers, read from argv (#9034).
 //!
-//! Why: `find_daemon_pids` refreshed the process table with
+//! Why: the old `tm stop` process scan refreshed the process table with
 //! `ProcessRefreshKind::nothing()`, which never loads argv, so `cmd()` was
 //! always empty and no process ever matched. The autostart lock check then
 //! called a LIVE daemon "not a daemon" and deleted its lock. A pid whose argv
@@ -11,7 +11,7 @@
 //! answers for one pid.
 //! Test: `classify_process_*`, `real_pid_identity_reads_argv_for_this_process`,
 //! `real_pid_identity_never_calls_sleep_a_daemon`,
-//! `find_daemon_pids_finds_a_tm_daemon_process` in
+//! `pid_identity_calls_a_tm_daemon_argv_a_daemon` in
 //! `daemon_pid_identity_tests.rs`.
 
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
@@ -29,7 +29,8 @@ pub(crate) enum PidIdentity {
 
 /// Classify a process from its name and argv.
 ///
-/// Why: one rule for `tm stop` and for the autostart lock check.
+/// Why: one rule for the autostart lock check (#12226: `tm stop` now selects
+/// by socket, not by this rule).
 /// What: empty `cmd` → `Unknown` (argv unreadable; never a verdict); a name in
 /// `OWN_BINARY_NAMES` whose SUBCOMMAND ([`subcommand_of`]) is `daemon` →
 /// `Daemon`; else `NotDaemon`.
