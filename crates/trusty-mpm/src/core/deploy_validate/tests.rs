@@ -844,6 +844,14 @@ fn a_repair_never_writes_hooks_into_the_project_file_12077() {
     }
 }
 
+/// #12077: the pipeline writes no key into the project's settings file, so the
+/// preview must not say it may rewrite one.
+#[test]
+fn the_repair_preview_names_no_project_settings_write_12077() {
+    let text = RepairPlan::RerunPipeline.describe();
+    assert!(!text.contains("settings.json"), "{text}");
+}
+
 /// #10425: the plan `--repair --dry-run` prints is the branch `repair_with`
 /// takes; #12077 part 4c retired the hook-group resync.
 #[test]

@@ -828,3 +828,56 @@ fn a_user_tier_statusline_write_failure_retries_next_launch_12077() {
         USER_WITHOUT_STATUSLINE
     );
 }
+
+/// #12077: with the user tier relocated (`CLAUDE_CONFIG_DIR`, pinned here as
+/// the launch's config dir), the one-time strip targets the file the retired
+/// writer wrote, `<config_dir>/settings.json`, once; the marker stays under
+/// the home's tm state dir and names that file. tm's managed
+/// `claude-config` keeps its seeded `statusLine`.
+#[test]
+fn a_relocated_user_tier_statusline_is_removed_once_12077() {
+    let fx = Fx::new();
+    let tm = "/Users/user/.cargo/bin/tm statusline";
+    let relocated = fx.root.join("relocated-claude");
+    let file = relocated.join("settings.json");
+    write_text(&file, &user_with_statusline(tm));
+    clean_tm_sandbox_keys_on_launch(&fx.ws, Some(&relocated), &fx.home, SandboxRole::Pm, false);
+    assert_eq!(
+        std::fs::read_to_string(&file).expect("read"),
+        USER_WITHOUT_STATUSLINE
+    );
+    let marker = fx
+        .home
+        .join(".trusty-tools")
+        .join("trusty-mpm")
+        .join("launch-keys-cleanup.json");
+    let body = std::fs::read_to_string(&marker).expect("the marker lives under the home");
+    assert!(body.contains(&file.display().to_string()), "{body}");
+    // Once: a tm `statusLine` the operator puts back stays.
+    write_text(&file, &user_with_statusline(tm));
+    let other_ws = fx.root.join("other-ws");
+    std::fs::create_dir_all(&other_ws).expect("mkdir");
+    clean_tm_sandbox_keys_on_launch(
+        &other_ws,
+        Some(&relocated),
+        &fx.home,
+        SandboxRole::Pm,
+        false,
+    );
+    assert_eq!(
+        std::fs::read_to_string(&file).expect("read"),
+        user_with_statusline(tm)
+    );
+
+    // tm's managed tier is tm's own; its statusLine is intended and stays.
+    let managed = crate::core::trusty_tools_config::managed_claude_config_dir_at(&fx.home);
+    let managed_file = managed.join("settings.json");
+    write_text(&managed_file, &user_with_statusline(tm));
+    let third_ws = fx.root.join("third-ws");
+    std::fs::create_dir_all(&third_ws).expect("mkdir");
+    clean_tm_sandbox_keys_on_launch(&third_ws, Some(&managed), &fx.home, SandboxRole::Pm, false);
+    assert_eq!(
+        std::fs::read_to_string(&managed_file).expect("read"),
+        user_with_statusline(tm)
+    );
+}
