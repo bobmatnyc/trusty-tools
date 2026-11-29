@@ -165,7 +165,8 @@ async fn a_stalled_keychain_read_answers_the_socket_with_an_error() {
     options.host_check = Arc::new(Open);
     let broker = Broker::start(options).expect("start");
     // `pair` seals the browser key, which reads the wrapping key from the store.
-    let pair = r#"{"op":"pair","profile":"0dcdaf05-6de3-4872-9ad0-186105244c23","email":"alpha@example.test","key":"bc1755f18c664ce836300569acb31692fca2cbfa21aeb25edf99aa8127951418"}"#;
+    // #12110: example.com is the leak guard's allowed placeholder domain.
+    let pair = r#"{"op":"pair","profile":"0dcdaf05-6de3-4872-9ad0-186105244c23","email":"alpha@example.com","key":"bc1755f18c664ce836300569acb31692fca2cbfa21aeb25edf99aa8127951418"}"#;
     let reply = call(state, "enrollment.sock", pair).await;
     assert_eq!(
         reply.get("error"),
