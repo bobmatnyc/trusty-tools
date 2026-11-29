@@ -361,15 +361,20 @@ pub fn prune_at(dir: &Path, now: SystemTime) -> Pruned {
 /// What: a file older than `limits.age` at `now` goes whatever the total;
 /// then the oldest files go until the total is at most `limits.bytes`, so
 /// the newest data is the last to go. Age is the mtime ([`persist`] renames
-/// a finished file into place, so it is the write time). A file a live taker locks is left and
-/// still counts. `remove` failing on one file logs it and carries on; that
-/// file is not counted as dropped. A prune that deleted anything logs one
+/// a finished file into place, so it is the write time). A file a live taker
+/// locks, or one `remove` fails on, is left and still counts; the size pass
+/// stops there, so no newer file goes to make room for it, and a warn says
+/// the spool is still over the cap. The age pass carries on past it. A
+/// failed `remove` is logged and not counted as dropped; `NotFound` is a
+/// file already gone. A prune that deleted anything logs one
 /// line with the count, bytes, reason and oldest and newest file dropped.
 /// A missing or unlistable `dir` is an empty prune.
 /// Test: `a_spool_over_64_mb_drops_its_oldest_files_and_keeps_the_newest_10517`,
 /// `a_spool_file_older_than_14_days_is_pruned_not_replayed_10517`,
 /// `a_prune_logs_one_line_naming_what_it_dropped_and_a_noop_logs_nothing_10517`,
-/// `a_file_that_cannot_be_deleted_is_logged_kept_and_the_prune_carries_on_10517`.
+/// `a_file_that_cannot_be_deleted_is_logged_kept_and_the_prune_carries_on_10517`,
+/// `the_size_pass_stops_at_a_held_file_and_deletes_nothing_newer_10517`,
+/// `a_file_already_gone_at_remove_is_not_a_failure_10517`.
 pub fn prune_with(
     dir: &Path,
     now: SystemTime,
@@ -399,27 +404,48 @@ pub fn prune_with(
     let mut pruned = Pruned::default();
     let (mut by_age, mut by_size) = (false, false);
     let mut dropped: Vec<&str> = Vec::new();
+    // #10517: the first file the size pass cannot delete; newer files never
+    // go to make room for it. The age pass carries on.
+    let mut kept: Option<&str> = None;
     for file in &saved {
         let aged = file
             .written
             .and_then(|at| now.duration_since(at).ok())
             .is_some_and(|age| age > limits.age);
-        let over = total > limits.bytes;
+        let over = kept.is_none() && total > limits.bytes;
         if !aged && !over {
             continue;
         }
         let path = dir.join(&file.name);
         // A live taker's lock marks a file in use; it is left, still counted.
-        let Ok(held) = File::open(&path) else {
-            continue;
+        let held = match File::open(&path) {
+            Ok(held) => held,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                total = total.saturating_sub(file.bytes);
+                continue;
+            }
+            Err(_) => {
+                kept = kept.or(over.then_some(file.name.as_str()));
+                continue;
+            }
         };
         if lock_now(&held).is_err() {
+            kept = kept.or(over.then_some(file.name.as_str()));
             continue;
         }
-        if let Err(e) = remove(&path) {
-            tracing::warn!(error = %e, file = %path.display(), "action events: spool file over the cap not removed; kept");
-            pruned.failed += 1;
-            continue;
+        match remove(&path) {
+            Ok(()) => {}
+            // #10517: another taker deleted it first; gone, not dropped here.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                total = total.saturating_sub(file.bytes);
+                continue;
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, file = %path.display(), "action events: spool file over the cap not removed; kept");
+                pruned.failed += 1;
+                kept = kept.or(over.then_some(file.name.as_str()));
+                continue;
+            }
         }
         total = total.saturating_sub(file.bytes);
         pruned.files += 1;
@@ -441,6 +467,14 @@ pub fn prune_with(
             oldest = %oldest,
             newest = %newest,
             "action events: spool cap dropped saved events (64 MB / 14 days)"
+        );
+    }
+    if let Some(at) = kept.filter(|_| total > limits.bytes) {
+        tracing::warn!(
+            bytes = total,
+            cap = limits.bytes,
+            kept = %at,
+            "action events: spool still over the cap; an older file could not be deleted, so no newer file was"
         );
     }
     pruned

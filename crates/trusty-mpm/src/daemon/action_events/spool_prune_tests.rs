@@ -252,3 +252,71 @@ fn a_file_that_cannot_be_deleted_is_logged_kept_and_the_prune_carries_on_10517()
         "{dropped}"
     );
 }
+
+/// #10517: an older file a live taker holds keeps its bytes in the total, and
+/// the size pass stops there: no newer file goes to make room for it, and the
+/// prune logs that the spool is still over the cap.
+#[test]
+fn the_size_pass_stops_at_a_held_file_and_deletes_nothing_newer_10517() {
+    let _fds = SPOOL_FDS.blocking_lock();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let now = SystemTime::now();
+    let held = saved(dir.path(), now, HOUR * 3, 0, 10);
+    let newer = saved(dir.path(), now, HOUR * 2, 1, 60);
+    let newest = saved(dir.path(), now, HOUR, 2, 60);
+    let taker = std::fs::File::open(&held).expect("open");
+    taker.lock().expect("lock");
+    let limits = Limits {
+        bytes: 100,
+        age: spool::MAX_SPOOL_AGE,
+    };
+    let remove = |p: &Path| std::fs::remove_file(p);
+
+    let (pruned, log) = logged(|| spool::prune_with(dir.path(), now, limits, remove));
+
+    assert_eq!(pruned, Pruned::default());
+    assert!(
+        held.exists() && newer.exists() && newest.exists(),
+        "a newer file went"
+    );
+    assert!(
+        log.contains("still over the cap"),
+        "the stop was not logged: {log}"
+    );
+    assert!(
+        log.contains("bytes=130"),
+        "the held file left the total: {log}"
+    );
+    drop(taker);
+}
+
+/// #10517: a file another taker deleted first is already gone: not a
+/// failure, no warn, not counted as dropped.
+#[test]
+fn a_file_already_gone_at_remove_is_not_a_failure_10517() {
+    let _fds = SPOOL_FDS.blocking_lock();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let now = SystemTime::now();
+    let gone = saved(dir.path(), now, DAY * 20, 0, 10);
+    let aged = saved(dir.path(), now, DAY * 19, 1, 20);
+    let remove = |p: &Path| {
+        if p == gone {
+            Err(std::io::Error::from(std::io::ErrorKind::NotFound))
+        } else {
+            std::fs::remove_file(p)
+        }
+    };
+
+    let (pruned, log) = logged(|| spool::prune_with(dir.path(), now, Limits::DEFAULT, remove));
+
+    assert_eq!(
+        pruned,
+        Pruned {
+            files: 1,
+            bytes: 20,
+            failed: 0
+        }
+    );
+    assert!(!aged.exists());
+    assert!(!log.contains("not removed"), "a gone file warned: {log}");
+}
