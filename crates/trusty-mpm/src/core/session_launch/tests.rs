@@ -75,6 +75,16 @@ impl EnvVarGuard {
         }
         Self { key, prev }
     }
+
+    /// Point `$HOME` at `home` with `CLAUDE_CONFIG_DIR` cleared (#12166).
+    ///
+    /// Why: `prepare_session` reads the ambient `CLAUDE_CONFIG_DIR`, which a
+    /// managed session sets to the operator's live config dir.
+    /// What: both guards, restored on drop.
+    /// Test: `prepare_session_writes_claude_md_and_stash` and its siblings.
+    pub(super) fn home(home: &std::path::Path) -> (Self, Self) {
+        (Self::set("HOME", home), Self::clear("CLAUDE_CONFIG_DIR"))
+    }
 }
 
 impl Drop for EnvVarGuard {
@@ -320,7 +330,7 @@ fn prepare_session_stash_reflects_override() {
         // back a stash written by the first. Dedicated tmp_home keeps parallel
         // runs from racing on the shared ~/.claude/agents manifest.
         let tmp_home = tempdir().unwrap();
-        let _home = EnvVarGuard::set("HOME", tmp_home.path());
+        let _home = EnvVarGuard::home(tmp_home.path());
         let tmp = tempdir().unwrap();
         let project = tmp.path();
         let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -388,7 +398,7 @@ fn prepare_session_writes_claude_md_and_stash() {
     // `$HOME`, not `fw` — `#[serial]` + the override below keep this test off
     // the operator's real file and off every sibling test doing the same.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -477,7 +487,7 @@ fn prepare_session_writes_the_compiled_prompt_before_returning() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -524,7 +534,7 @@ fn prepare_session_fails_when_the_compiled_prompt_cannot_be_written() {
     // the compiled write itself — no other step of the preparation is
     // sabotaged, which is what keeps this test about the guard it names.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -570,7 +580,7 @@ fn prepare_session_for_managed_writes_the_per_session_compiled_prompt() {
     // FAILS BEFORE THIS CHANGE: there was one compiled prompt per project and
     // no way to scope it to a session at all.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -608,7 +618,7 @@ fn prepare_session_migrates_off_the_legacy_compiled_prompt() {
     // no answer.
     // FAILS BEFORE THIS CHANGE: the legacy file survived every launch.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -662,7 +672,7 @@ fn prepare_session_refuses_when_the_instructions_cannot_be_built() {
     // compiled write; if it ever returns non-fatally again, the ordering
     // contract's promise stops being true and this test fails.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -714,7 +724,7 @@ fn stash_write_failure_does_not_skip_the_fatal_instruction_write() {
     // preparation reports Ok. This test fails if the stash write is ever
     // restored to a `?`.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -742,7 +752,7 @@ fn prepare_session_deploys_project_tier_output_style() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -769,7 +779,7 @@ fn prepare_session_self_heals_missing_skill_source() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -811,7 +821,7 @@ fn prepare_session_self_heals_renamed_skill_source() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -872,7 +882,7 @@ async fn prepare_session_emits_stage_events_in_order() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -914,7 +924,7 @@ fn prepare_session_sets_output_style() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -940,7 +950,7 @@ fn prepare_session_disables_auto_memory() {
     // switch, not only offer the helper. Same `$HOME` discipline as
     // `prepare_session_sets_output_style` above, and for the same reason.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -976,7 +986,7 @@ fn prepare_session_keeps_auto_memory_off_when_trusty_memory_is_down() {
     // `true` the retired #7685 fallback wrote. The launch must still turn auto
     // memory OFF — there is no fallback any more.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     // trusty-memory is down for real: its socket names a path nothing listens on.
     let _memory = EnvVarGuard::set(
         trusty_common::memory_rpc::TRUSTY_MEMORY_SOCKET_ENV,
@@ -1030,7 +1040,7 @@ fn prepare_session_writes_configured_style() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -1061,7 +1071,7 @@ fn prepare_session_explicit_style_overrides_config() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -1096,7 +1106,7 @@ fn prepare_session_unknown_style_falls_back_to_default() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -1774,7 +1784,7 @@ fn prepare_session_reports_output_style() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -1805,7 +1815,7 @@ fn prepare_session_reports_skill_deploy() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -1828,7 +1838,7 @@ fn prepare_session_is_idempotent() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -1879,7 +1889,7 @@ fn prepare_session_default_deploys_all_seeded_agents() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -1924,7 +1934,7 @@ fn prepare_session_never_retracts_the_operator_home_agents_tier() {
     // this: the standalone driver passes a MANAGED `fw`, so it never exercises
     // the home-tier shape.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let mut fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -1984,7 +1994,7 @@ fn prepare_session_manifest_filters_agent_set() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let mut fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -2028,7 +2038,7 @@ fn prepare_session_manifest_sets_default_style() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let mut fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -2061,7 +2071,7 @@ fn prepare_session_config_style_overrides_manifest() {
     // #3965: `#[serial]` + `$HOME` override — see
     // `prepare_session_writes_claude_md_and_stash` for why.
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     let mut fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
@@ -2758,7 +2768,7 @@ fn trust_project(project: &std::path::Path) {
 fn write_enabled_plugins_enables_an_opted_in_plugin() {
     let tmp = tempdir().unwrap();
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let project = tmp.path().join("repo");
     let config_dir = tmp.path().join("cfg");
     std::fs::create_dir_all(&project).unwrap();
@@ -2791,7 +2801,7 @@ fn write_enabled_plugins_enables_an_opted_in_plugin() {
 fn write_enabled_plugins_denies_an_opt_in_from_an_untrusted_project() {
     let tmp = tempdir().unwrap();
     let tmp_home = tempdir().unwrap();
-    let _home = EnvVarGuard::set("HOME", tmp_home.path());
+    let _home = EnvVarGuard::home(tmp_home.path());
     let project = tmp.path().join("repo");
     let config_dir = tmp.path().join("cfg");
     std::fs::create_dir_all(&project).unwrap();
