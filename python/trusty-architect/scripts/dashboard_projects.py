@@ -19,7 +19,8 @@ What: build() joins the tm registry, the server's doc allowlist, live tmux panes
   watch     {state, label, request}, plus session_alias, path_exists, alias_mismatch per row and watch_list at the top:
             the Watch / Unwatch state (dashboard_watch.py, #10896), read fresh on every request.
   archived  [{id, label, owner, repo, state, archived_root, original_root, at}]  projects archived or decommissioned by
-            scripts/project_lifecycle.py (local/project-lifecycle.json); they leave `projects` and so the nav (ar-Tb3).
+            scripts/project_lifecycle.py (local/project-lifecycle.json), or decommissioned in tm's registry (a record with
+            decommissioned_at, #10350); they leave `projects` and so the nav (ar-Tb3).
 Safety: read-only; every file read is capped at READ_CAP bytes; ~/Documents, ~/Desktop and iCloud paths are never
 touched; a file named like a secret store is skipped; env values, tokens and other values are never returned, only
 names; a symlink leaving the root is ignored; results are cached (scan 120 s per root, whole answer 10 s).
@@ -379,11 +380,17 @@ def build(registry, allow, panes, sess_ids, scans=None, lifecycle=None, watch=No
     """{"projects": [...], "archived": [...]}: one entry per tm-registered project that is not archived or decommissioned, sorted by
     label (owner/project). A root that is forbidden (iCloud) or missing is listed with scanned=false and nothing read.
     lifecycle = {alias: {state, label, ...}} from local/project-lifecycle.json (scripts/project_lifecycle.py; tm has no archive verb):
-    those aliases leave the nav and appear in "archived" (the owner 2026-10-27, ar-Tb3). Each row carries session_alias,
+    those aliases, and registry rows with decommissioned_at (#10350), leave the nav and appear in "archived" (the owner 2026-10-27, ar-Tb3). Each row carries session_alias,
     path_exists and alias_mismatch (dashboard_watch.flags); watch = (arch_dir, watch_changes docs) adds the watch state
     (dashboard_watch.overlay, #10896), which ProjectsView.get applies per request, outside its answer cache."""
     scans = scans or Scans()
-    lifecycle = lifecycle or {}
+    lifecycle = dict(lifecycle or {})
+    # #10350: a registry record with decommissioned_at is decommissioned too, with or without a lifecycle file
+    for r in registry:
+        if r.get("decommissioned_at") and (lifecycle.get(r["name"]) or {}).get("state") not in LIFECYCLE_HIDDEN:
+            lifecycle[r["name"]] = {"state": "decommissioned", "owner": r.get("owner"), "repo": r.get("repo"),
+                                    "label": "%s/%s" % (r["owner"], r["repo"]) if r.get("owner") and r.get("repo") else None,
+                                    "original_root": r.get("path"), "at": r["decommissioned_at"]}
     registry = [r for r in registry if (lifecycle.get(r["name"]) or {}).get("state") not in LIFECYCLE_HIDDEN]
     out = []
     for row in project_rows(registry, allow):
@@ -477,8 +484,9 @@ def registered_projects(root=None):
         path, source = (hit["path"] if hit and os.path.isabs(hit["path"]) else None), "project map"
         if not path and checkout:
             path, source = checkout, "canonical layout"
+        # #10350: carry tm's `tm projects decommission` stamp so build() hides the row
         out.append({"name": name, "path": path, "path_source": source if path else None, "owner": owner, "repo": repo,
-                    "alias": hit["alias"] if hit else None})
+                    "alias": hit["alias"] if hit else None, "decommissioned_at": rec.get("decommissioned_at") or None})
     return out
 
 

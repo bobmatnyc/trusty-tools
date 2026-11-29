@@ -179,5 +179,45 @@ class NoBridge(unittest.TestCase):
         self.assertEqual(sorted(p["id"] for p in body["projects"]), ["api", "local-only", "web"])
 
 
+class RegistryDecommissioned(unittest.TestCase):
+    """#10350: `tm projects decommission` stamps decommissioned_at on the registry record; with no lifecycle file the
+    Projects page must still hide that row, and lifecycle-file rows behave as before."""
+
+    setUp = NoBridge.setUp   # the same fresh HOME, without re-running NoBridge's tests
+
+    def decommission(self, name, at):
+        path = os.path.join(ac.install_mpm_root({"HOME": self.home}), "project-registry", "projects.json")
+        with open(path) as f:
+            store = json.load(f)
+        store["projects"][name]["decommissioned_at"] = at
+        with open(path, "w") as f:
+            json.dump(store, f)
+
+    def build(self, lifecycle=None):
+        return dp.build(dp.registered_projects(), {}, {}, {}, lifecycle=lifecycle)
+
+    def test_registry_decommissioned_row_is_hidden_from_projects(self):
+        write_registry(self.home, self.checkouts)
+        self.decommission("api", "2026-11-20T10:00:00Z")
+        out = self.build()
+        self.assertNotIn("api", [p["id"] for p in out["projects"]])
+        self.assertEqual([(a["id"], a["state"], a["label"], a["at"]) for a in out["archived"]],
+                         [("api", "decommissioned", "acme/api", "2026-11-20T10:00:00Z")])
+
+    def test_live_row_is_shown_beside_a_registry_decommissioned_one(self):
+        write_registry(self.home, self.checkouts)
+        self.decommission("api", "2026-11-20T10:00:00Z")
+        self.decommission("local-only", None)   # tm writes null for a live project; it stays listed
+        self.assertEqual(sorted(p["id"] for p in self.build()["projects"]), ["local-only", "web"])
+
+    def test_lifecycle_archived_row_is_hidden_as_before(self):
+        write_registry(self.home, self.checkouts)
+        lc = {"web": {"state": "archived", "label": "acme/web", "owner": "acme", "repo": "web", "archived_root": "/a/web",
+                      "original_root": self.web, "at": "2026-11-01"}}
+        out = self.build(lifecycle=lc)
+        self.assertEqual(sorted(p["id"] for p in out["projects"]), ["api", "local-only"])
+        self.assertEqual([(a["id"], a["state"], a["archived_root"]) for a in out["archived"]], [("web", "archived", "/a/web")])
+
+
 if __name__ == "__main__":
     unittest.main()
