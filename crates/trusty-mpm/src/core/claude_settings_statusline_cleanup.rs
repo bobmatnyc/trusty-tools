@@ -258,10 +258,12 @@ pub fn clean_tm_home_statusline_once(
 /// [`user_statusline_files`]; a removal logs at info, a kept operator value, a
 /// symlink skip and a failure (naming the file) at warn.
 pub(super) fn clean_tm_home_statusline_on_launch(home: &Path, config_dir: Option<&Path>) {
+    // #8545: a test that reached a launch without pinning its home skips the
+    // operator's real files and marker; the fence is never armed in production.
+    let marker_fenced =
+        home_marker(home).is_ok_and(|marker| crate::core::home_write_fence::is_fenced(&marker));
     for file in user_statusline_files(home, config_dir) {
-        // #8545: a test that reached a launch without pinning its home skips
-        // the operator's real file; the fence is never armed in production.
-        if crate::core::home_write_fence::is_fenced(&file) {
+        if marker_fenced || crate::core::home_write_fence::is_fenced(&file) {
             tracing::debug!(path = %file.display(), "#12077: fenced test home; statusLine cleanup skipped");
             continue;
         }
