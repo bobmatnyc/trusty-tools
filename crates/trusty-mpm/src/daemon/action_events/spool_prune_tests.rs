@@ -127,7 +127,7 @@ fn a_spool_file_older_than_14_days_is_pruned_not_replayed_10517() {
     let now = SystemTime::now();
     let events = fresh_events(4);
     let (old, recent) = events.split_at(2);
-    let mut place = |batch, ago, seq| {
+    let place = |batch, ago, seq| {
         spool::persist(&scratch, batch).expect("persist");
         let written = std::fs::read_dir(&scratch)
             .expect("list")
@@ -142,8 +142,8 @@ fn a_spool_file_older_than_14_days_is_pruned_not_replayed_10517() {
 
     let replay = spool::take_all_at(&spool_dir, now).expect("take");
 
-    let ids: Vec<EventId> = replay.events.iter().map(|e| e.id.clone()).collect();
-    let want: Vec<EventId> = recent.iter().map(|e| e.id.clone()).collect();
+    let ids: Vec<EventId> = replay.events.iter().map(|e| e.id).collect();
+    let want: Vec<EventId> = recent.iter().map(|e| e.id).collect();
     assert_eq!(ids, want, "a 15-day-old file replayed");
     assert!(!old_file.exists(), "the 15-day-old file stayed");
     assert!(
