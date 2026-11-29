@@ -321,7 +321,8 @@ pub(crate) fn status_admits(status: &[u8], pid: u32, euid: u32) -> Result<bool, 
 /// vanished entry counts as either. A released mm never returns, so both hold
 /// for an exit. An undumpable live process, or one mid-`exec`, still has an
 /// mm and stays unreadable; any other read error is not a release.
-/// Test: `an_unreadable_environ_is_an_exit_only_when_the_mm_is_released`.
+/// Test: `an_unreadable_environ_is_an_exit_only_when_the_mm_is_released`,
+/// `a_same_uid_entry_with_an_unreadable_environment_and_a_released_mm_is_not_running`.
 pub(crate) fn released_its_mm(pid: u32, table: &ProcessTable) -> bool {
     let no_mm = |file: &str, empty: fn(&[u8]) -> bool| match std::fs::read(table.entry(pid, file)) {
         Ok(body) => empty(&body),
