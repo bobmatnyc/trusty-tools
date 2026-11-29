@@ -145,6 +145,10 @@ pub(crate) async fn run_daemon(
     let lock_path = trusty_mpm::core::discovery::lock_file_path();
     let rpc = bind_socket_then_publish(&socket_path, &lock_path).await?;
 
+    // #12107: bring every existing gh shim to the current template before the
+    // first spawn can run one; only the daemon that won the socket does it.
+    refresh_gh_shims_at_start();
+
     // Auto-start the Telegram bot alongside the daemon when a bot token is
     // configured. `resolve_token` honours `.env.local` → `.env` → the process
     // environment, so a single dotenv file configures both the daemon and the
@@ -192,6 +196,36 @@ pub(crate) async fn run_daemon(
 
     let served = trusty_mpm::daemon::serve(state, rpc).await;
     unpublish_if_failed(served, &lock_path)
+}
+
+/// Re-render tm's gh shims at daemon start and log the outcome (#12107).
+///
+/// What: [`trusty_mpm::core::gh_shim_refresh::refresh_gh_shims`] over tm's
+/// state root, which logs each shim it keeps. A summary line follows: warn
+/// when any shim was kept or the state root is unresolved, info otherwise.
+/// Never fails the start.
+/// Test: the decisions are `refresh_gh_shims`'s; this only resolves the root.
+fn refresh_gh_shims_at_start() {
+    let root = match trusty_mpm::core::paths::FrameworkPaths::try_default() {
+        Ok(paths) => paths.root,
+        Err(e) => {
+            tracing::warn!("gh shim refresh skipped: tm's config dir is unresolved: {e}");
+            return;
+        }
+    };
+    let report = trusty_mpm::core::gh_shim_refresh::refresh_gh_shims(&root);
+    let (refreshed, current, failed) = (
+        report.refreshed.len(),
+        report.current.len(),
+        report.failed.len(),
+    );
+    if failed > 0 {
+        tracing::warn!(
+            "gh shim refresh: {refreshed} rewritten, {current} current, {failed} kept unchanged after an error"
+        );
+    } else {
+        tracing::info!("gh shim refresh: {refreshed} rewritten, {current} current");
+    }
 }
 
 /// The deprecation line for `--addr` / `TRUSTY_MPM_ADDR`, when either was set.

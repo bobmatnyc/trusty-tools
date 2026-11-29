@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "argv": [],
+  "stdin": "{\"session_id\": \"00000000-0000-4000-8000-000000000001\", \"transcript_path\": \"/sample/transcripts/session.jsonl\", \"cwd\": \"/sample/project\", \"model\": {\"id\": \"claude-sample-1\", \"display_name\": \"Sample\"}, \"workspace\": {\"current_dir\": \"/sample/project\", \"project_dir\": \"/sample/project\"}, \"version\": \"2.0.0\", \"output_style\": {\"name\": \"default\"}, \"cost\": {\"total_cost_usd\": 0.12, \"total_duration_ms\": 45000}, \"rate_limits\": {\"five_hour\": {\"used_percentage\": 12, \"resets_at\": 1795784400}, \"seven_day\": {\"used_percentage\": 34, \"resets_at\": 1796000000}}}\n",
+  "env": {
+    "SUPERVISOR_INBOX_DIR": "{ROOT}/inbox",
+    "TM_BIN": "/bin/sh"
+  },
+  "files": {
+    ".trusty-tools/trusty-mpm/claude-config/.claude.json": "{\n  \"numStartups\": 3,\n  \"oauthAccount\": {\n    \"accountUuid\": \"00000000-0000-4000-8000-000000000002\",\n    \"emailAddress\": \"default@example.com\"\n  }\n}\n",
+    "cfg/claude.json": "{\n  \"numStartups\": 3,\n  \"oauthAccount\": {\n    \"accountUuid\": \"00000000-0000-4000-8000-000000000002\",\n    \"emailAddress\": \"owner@example.com\"\n  }\n}\n",
+    "inbox/statusline-usage.json": "old@example.com\n{\"rate_limits\": {}}\n",
+    "statusline": "cat > stdin-seen-by-tm\nprintf 'Sample | ctx 12%%'\nfor a in \"$@\"; do printf ' [%s]' \"$a\"; done\nprintf '\\n'\n"
+  },
+  "reads": null,
+  "stdout": "Sample | ctx 12%\n",
+  "stderr": "",
+  "exit": 0,
+  "writes": {
+    "inbox/statusline-usage.json": "default@example.com\n{\"session_id\": \"00000000-0000-4000-8000-000000000001\", \"transcript_path\": \"/sample/transcripts/session.jsonl\", \"cwd\": \"/sample/project\", \"model\": {\"id\": \"claude-sample-1\", \"display_name\": \"Sample\"}, \"workspace\": {\"current_dir\": \"/sample/project\", \"project_dir\": \"/sample/project\"}, \"version\": \"2.0.0\", \"output_style\": {\"name\": \"default\"}, \"cost\": {\"total_cost_usd\": 0.12, \"total_duration_ms\": 45000}, \"rate_limits\": {\"five_hour\": {\"used_percentage\": 12, \"resets_at\": 1795784400}, \"seven_day\": {\"used_percentage\": 34, \"resets_at\": 1796000000}}}\n",
+    "stdin-seen-by-tm": "{\"session_id\": \"00000000-0000-4000-8000-000000000001\", \"transcript_path\": \"/sample/transcripts/session.jsonl\", \"cwd\": \"/sample/project\", \"model\": {\"id\": \"claude-sample-1\", \"display_name\": \"Sample\"}, \"workspace\": {\"current_dir\": \"/sample/project\", \"project_dir\": \"/sample/project\"}, \"version\": \"2.0.0\", \"output_style\": {\"name\": \"default\"}, \"cost\": {\"total_cost_usd\": 0.12, \"total_duration_ms\": 45000}, \"rate_limits\": {\"five_hour\": {\"used_percentage\": 12, \"resets_at\": 1795784400}, \"seven_day\": {\"used_percentage\": 34, \"resets_at\": 1796000000}}}"
+  }
+}

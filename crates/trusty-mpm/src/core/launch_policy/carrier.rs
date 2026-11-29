@@ -305,6 +305,13 @@ pub fn provision_settings_at(inputs: &CarrierInputs<'_>) -> Result<LaunchSetting
     notices.extend(project.warning);
     // #12077 part 4c: built at carrier time on every launch, never recorded.
     let hooks = super::carrier_hooks::hooks_for_launch(inputs)?;
+    // #12077 (b): so is tm's `statusLine`; no project or user file carries it.
+    if let Some(entry) = super::carrier_hooks::statusline_for_launch(inputs) {
+        launch.insert(
+            crate::core::claude_sandbox::STATUSLINE_KEY.to_owned(),
+            entry,
+        );
+    }
     let settings = write_settings(inputs, resolution.effective(), &launch, hooks, &mut notices);
     let notice = (!notices.is_empty()).then(|| notices.join("; "));
     if let Some(text) = &notice {

@@ -644,7 +644,8 @@ pub(crate) fn relink_spool_files(dir: &Path) {
 /// Why: the project hooks writer took the timestamped `settings.json`
 /// snapshot, and it no longer runs at launch; the decommission and dirt rules
 /// that excuse tm's backups still guard clones provisioned by older releases.
-/// What: inside one provisioning-ledger window, copies `settings.json` to
+/// What: inside one provisioning-ledger window, writes the old launch's
+/// `settings.json` when none exists (#12077), copies it to
 /// `settings.json.bak` when no `.bak` exists and takes one snapshot, then
 /// records the window as that launch did.
 /// Test: `owned_decommission_removes_a_clone_holding_only_tm_s_backups_11267`,
@@ -655,6 +656,15 @@ pub(crate) fn replay_pre_4c_hook_backups(ws: &std::path::Path) {
     let before = snapshot(ws);
     let settings = ws.join(".claude").join("settings.json");
     let bak = ws.join(".claude").join("settings.json.bak");
+    // #12077: a launch now leaves a clean project's file absent; the old one
+    // always wrote at least its `statusLine` there.
+    if !settings.exists() {
+        let old = serde_json::json!({"statusLine": {
+            "type": "command", "command": "/usr/local/bin/tm statusline", "padding": 0
+        }});
+        std::fs::create_dir_all(ws.join(".claude")).expect("legacy .claude");
+        std::fs::write(&settings, old.to_string()).expect("legacy settings.json");
+    }
     if !bak.exists() {
         std::fs::copy(&settings, &bak).expect("legacy .bak");
     }

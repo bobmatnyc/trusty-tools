@@ -50,6 +50,14 @@ pub use launch_keys_cleanup::{
     clean_tm_launch_keys_on_launch, clean_tm_launch_keys_once,
 };
 
+// #12077: the same one-time pass for tm's `statusLine`, project and user tier.
+#[path = "claude_settings_statusline_cleanup.rs"]
+mod statusline_cleanup;
+pub use statusline_cleanup::{
+    HomeStatuslineOutcome, STATUSLINE_KEY, clean_tm_home_statusline_once, is_tm_statusline_entry,
+    user_statusline_files,
+};
+
 /// The one opt-in switch: `TM_CLAUDE_SANDBOX=1` turns the sandbox on.
 ///
 /// Why: #12077 — an env var reaches every launch path (`tm launch`, `tm run`,

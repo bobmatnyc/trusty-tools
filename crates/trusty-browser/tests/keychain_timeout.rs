@@ -24,22 +24,35 @@ const HUNG: Duration = Duration::from_secs(3);
 struct Blocking {
     calls: AtomicUsize,
     release: Mutex<mpsc::Receiver<()>>,
+    /// #12232: one message per `get` entered, so a test can wait for the worker.
+    started: Mutex<mpsc::Sender<()>>,
 }
 
 impl Blocking {
     fn new() -> (Arc<Blocking>, mpsc::Sender<()>) {
+        let (store, release, _started) = Blocking::with_started();
+        (store, release)
+    }
+
+    /// Also returns the receiver that gets one message each time `get` is entered.
+    fn with_started() -> (Arc<Blocking>, mpsc::Sender<()>, mpsc::Receiver<()>) {
         let (tx, rx) = mpsc::channel();
+        let (started_tx, started_rx) = mpsc::channel();
         let store = Blocking {
             calls: AtomicUsize::new(0),
             release: Mutex::new(rx),
+            started: Mutex::new(started_tx),
         };
-        (Arc::new(store), tx)
+        (Arc::new(store), tx, started_rx)
     }
 }
 
 impl KeyStore for Blocking {
     fn get(&self, _: &str, _: &str) -> Result<Option<String>, VaultError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
+        let started = self.started.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = started.send(());
+        drop(started);
         let rx = self.release.lock().unwrap_or_else(|e| e.into_inner());
         let _ = rx.recv();
         Ok(Some("late".into()))
@@ -80,13 +93,18 @@ fn a_blocked_get_returns_the_timeout_error_within_the_bound() {
 
 #[test]
 fn a_second_get_while_one_is_stuck_fails_fast_without_a_second_thread() {
-    let (fake, release) = Blocking::new();
+    let (fake, release, started) = Blocking::with_started();
     let store = Arc::new(BoundedKeyStore::new(Arc::clone(&fake) as _, BOUND));
     let (first, _) = get_within(&store);
     assert!(
         matches!(first, Err(VaultError::KeychainTimeout(_))),
         "{first:?}"
     );
+    // #12232: the bound can expire before the worker thread is scheduled, so
+    // wait for it to enter the inner `get` before counting read threads.
+    started
+        .recv_timeout(HUNG)
+        .expect("the first read thread never started");
     for _ in 0..3 {
         let (again, took) = get_within(&store);
         assert!(matches!(again, Err(VaultError::KeychainBusy)), "{again:?}");

@@ -88,12 +88,44 @@ path = "src/bin/trusty-architect-ruling-pack.rs"
 name = "trusty-architect-ids36"
 path = "src/bin/trusty-architect-ids36.rs"
 
+# #12029 P2b: the dashboard_jsonl.py port (`fsck [ROOT]`).
+[[bin]]
+name = "trusty-architect-dashboard-jsonl"
+path = "src/bin/trusty-architect-dashboard-jsonl.rs"
+
+# #12029 P2g: the `dashboard-db.py` port.
+[[bin]]
+name = "trusty-architect-dashboard-db"
+path = "src/bin/trusty-architect-dashboard-db.rs"
+
+# #12029 P2h: the `dashboard_updates.py` port.
+[[bin]]
+name = "trusty-architect-dashboard-updates"
+path = "src/bin/trusty-architect-dashboard-updates.rs"
+
+# #12030 P3a: the `statusline-tee.sh` port.
+[[bin]]
+name = "trusty-architect-statusline-tee"
+path = "src/bin/trusty-architect-statusline-tee.rs"
+# #12030 P3c3: the `usage.py` command line.
+[[bin]]
+name = "trusty-architect-usage"
+path = "src/bin/trusty-architect-usage.rs"
+# #12030 P3c4: the `usage-probe.sh` port.
+[[bin]]
+name = "trusty-architect-usage-probe"
+path = "src/bin/trusty-architect-usage-probe.rs"
+
 [dependencies]
 # #9171 A1: dependencies are limited to std, serde, thiserror, tracing and
 # libc. A2 adds serde/serde_json for the parity JSON; regex and hashing are
 # written by hand (src/classify/matchers.rs, src/sha1.rs) to stay inside that
 # list. A3a adds libc (Architect ruling Q5) for kill(pid, 0), getloadavg,
 # statvfs and the CPU count the host sensors read.
+# Owner ruling D3d: chrono and chrono-tz approved for the usage.py tz port
+# (#12030). chrono-tz carries the IANA zone data; chrono is its TimeZone API.
+chrono = { workspace = true }
+chrono-tz = { workspace = true }
 libc = { workspace = true }
 serde = { workspace = true }
 # #10063: `float_roundtrip` parses every float exactly, so a dashboard

@@ -211,6 +211,8 @@ pub mod gh_rate_limit;
 pub mod gh_session_shim;
 // #9750: tm's own gh children run the real gh, not a pinned session's shim.
 pub mod gh_shim_path;
+// #12107: the daemon re-renders every existing gh shim to the current template.
+pub mod gh_shim_refresh;
 // #10487: a session's github.token_env binding runs through the gh shim.
 pub mod gh_token_env_shim;
 // #7059: the in-process stand-in for the scoped `gh` subprocesses — a test
@@ -460,6 +462,8 @@ pub mod session_store;
 // #7762: the one cross-process critical section and `.bak`-free atomic publish
 // every `settings.json` writer in this crate goes through.
 pub(crate) mod settings_lock;
+// #12077: removes a settings member and keeps every other byte of the file.
+pub(crate) mod settings_text_edit;
 pub mod skill_deploy_tiers;
 pub mod skill_deployer;
 pub mod skill_drift;

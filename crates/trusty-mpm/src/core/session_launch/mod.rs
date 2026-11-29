@@ -80,13 +80,12 @@ mod search_index;
 pub(crate) use search_index::registered_project_for;
 mod settings;
 mod skills;
-// #7617: the launch-time `statusLine` guarantee, both tiers.
-mod statusline;
-pub use statusline::{ensure_status_line, ensure_status_line_in, user_settings_path_in};
+// #12077: the launch-time `statusLine` writer (`statusline.rs`) is retired;
+// the `--settings` body carries it (`launch_policy::carrier_hooks`).
 mod sync_assets;
 // #9846: the user-tier paths, relocated by `CLAUDE_CONFIG_DIR`.
 mod user_tier;
-pub use user_tier::{config_dir_for_home_in, user_tier_config_dir};
+pub use user_tier::{config_dir_for_home_in, user_settings_for_write, user_tier_config_dir};
 // #7688: the four `--append-system-prompt` composers, split out of this module
 // when the addendum pushed it over the 500-SLOC production cap. Re-exported so
 // every existing `session_launch::build_system_prompt_for*` call site is
@@ -796,18 +795,9 @@ pub(super) fn prepare_session_inner(
         tracing::warn!("failed to write the project plugin allowlist: {err}");
     }
 
-    // Inject `tm statusline` into the project's `.claude/settings.json` so
-    // Claude Code shows live context in its status bar. Only sets the key when
-    // absent (never clobbers the user's existing statusLine). Non-fatal.
-    // #7617: and into the user tier on the same call — provisioning owns both,
-    // so the `💸` segment is core setup rather than a project's to arrange.
-    // #8545: the injected home, not the ambient `$HOME` `ensure_status_line` reads.
-    // #9846: under `CLAUDE_CONFIG_DIR` when the caller named one.
-    // #9846: declines a relative config dir, as the trust seed does.
-    let user_settings = statusline::user_settings_path_in(home, host.claude_config_dir);
-    if let Err(err) = ensure_status_line_in(project_dir, user_settings.as_deref()) {
-        tracing::warn!("failed to write statusLine config: {err}");
-    }
+    // #12077: tm's `statusLine` is no longer written into the project's or the
+    // user's settings file; every launch carries it on its `--settings` body
+    // (`launch_policy::carrier_hooks::statusline_for_launch`).
 
     // #12077 part 4c: tm's hooks are no longer written into the project's
     // `.claude/settings.json`; every launch builds them into its `--settings`
