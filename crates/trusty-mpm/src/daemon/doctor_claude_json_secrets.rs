@@ -21,6 +21,11 @@ use trusty_common::launchd_secrets::is_credential_env_key;
 use crate::core::doctor::{CheckStatus, DoctorCheck};
 use crate::core::mcp_credential_env::reads_credential_store;
 
+// #11195: the root-dir modes, current and legacy, live in their own file.
+#[path = "doctor_claude_config_roots.rs"]
+pub mod roots;
+pub use roots::{LooseRoot, legacy_claude_config_dir};
+
 /// The `tm doctor` row name, shared by the check and every repair step.
 pub(crate) const CHECK_NAME: &str = "claude_json_secrets";
 
@@ -84,6 +89,9 @@ pub struct ClaudeJsonFinding {
     pub wide_siblings: Vec<(PathBuf, u32)>,
     /// Mode of the config dir itself, when readable (#11195).
     pub dir_mode: Option<u32>,
+    /// The legacy `~/.trusty-mpm/claude-config` root, when it exists and is
+    /// not 0700 (#11195).
+    pub legacy_root: Option<LooseRoot>,
 }
 
 impl ClaudeJsonFinding {
@@ -249,16 +257,20 @@ fn wide_siblings(config_dir: &Path) -> Vec<(PathBuf, u32)> {
 
 /// The `claude_json_secrets` row.
 ///
-/// What: FAIL when an env block holds a credential value or the dir is wider
-/// than 0700 (#11195). A file or `.claude.json*` sibling wider than 0600 is a
+/// What: FAIL when an env block holds a credential value, the dir is wider
+/// than 0700, or the legacy root exists and is not 0700 (#11195). A file or `.claude.json*` sibling wider than 0600 is a
 /// WARN inside a 0700 dir and a FAIL otherwise (#11195). UNKNOWN when the
 /// file cannot be read or parsed or there is no managed dir; OK otherwise
 /// (including an absent file).
 /// Test: `row_warns_on_mode_0644_inside_a_0700_dir`,
 /// `row_fails_on_mode_0644_when_the_dir_is_not_0700`, `row_passes_on_mode_0600`,
 /// `row_fails_on_a_plaintext_credential`, `row_is_unknown_on_malformed_json`,
-/// `row_warns_on_a_wide_backup_inside_a_0700_dir`, `row_fails_on_a_wide_config_dir`.
-pub(crate) fn check_claude_json_secrets(config_dir: Option<&Path>) -> DoctorCheck {
+/// `row_warns_on_a_wide_backup_inside_a_0700_dir`, `row_fails_on_a_wide_config_dir`,
+/// `row_fails_on_a_wide_legacy_root`.
+pub(crate) fn check_claude_json_secrets(
+    config_dir: Option<&Path>,
+    legacy_root: Option<&Path>,
+) -> DoctorCheck {
     let Some(config_dir) = config_dir else {
         return DoctorCheck::new(
             CHECK_NAME,
@@ -267,7 +279,10 @@ pub(crate) fn check_claude_json_secrets(config_dir: Option<&Path>) -> DoctorChec
              a plaintext credential is UNKNOWN",
         );
     };
-    build_row(&scan_claude_json(config_dir))
+    let mut finding = scan_claude_json(config_dir);
+    // #11195: the legacy root is judged by its own mode only, never its files.
+    finding.legacy_root = legacy_root.and_then(roots::loose_root);
+    build_row(&finding)
 }
 
 /// The pure verdict behind [`check_claude_json_secrets`].
@@ -313,10 +328,19 @@ pub(crate) fn build_row(f: &ClaudeJsonFinding) -> DoctorCheck {
         ));
     }
     if f.dir_too_wide() {
+        // #11195: name the directory itself, not only the file inside it.
         problems.push(format!(
-            "its directory is mode {:04o}, so other users can reach every file in it, including \
-             Claude Code's backups/ copies",
+            "its directory {} is mode {:04o}, so other users can reach every file in it, \
+             including Claude Code's backups/ copies",
+            f.path.parent().unwrap_or(&f.path).display(),
             f.dir_mode.unwrap_or_default()
+        ));
+    }
+    if let Some(legacy) = &f.legacy_root {
+        // #11195: a loose legacy root exposes the `.claude.json` it still holds.
+        problems.push(format!(
+            "the legacy config root {}, so other users can reach every file in it",
+            legacy.describe()
         ));
     }
     if !f.wide_siblings.is_empty() {
