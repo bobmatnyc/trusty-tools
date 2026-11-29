@@ -361,7 +361,7 @@ pub(crate) async fn restart(client: &reqwest::Client, url: &str) -> anyhow::Resu
 /// stops that pid alone ([`daemon_stop::terminate`]: SIGTERM, 5 s, SIGKILL).
 /// No daemon bound there is an error that names the socket; nothing is
 /// signalled. A survivor of SIGKILL is an error too. On exit it removes the
-/// lock only when the lock names the stopped pid.
+/// lock and the autostart pidfile only where they name the stopped pid.
 ///
 /// #4230 (review, MEDIUM-2): `stop` is deliberately NOT refused — stopping the
 /// daemon is a legitimate thing to ask for — but it IS the last unblocked route
@@ -429,8 +429,8 @@ pub(crate) async fn stop_daemon(url: &str) -> anyhow::Result<()> {
 /// Why `stopped` (#1731): this used to delete whatever file sat at the path.
 /// A daemon that started between the SIGTERM and this call owns a valid record,
 /// and deleting it strands a live daemon with no lock file.
-/// What: removes the record only when it names one of `stopped`, then drops the
-/// guided-autostart pidfile.
+/// What: removes the record only when it names one of `stopped`, then the
+/// guided-autostart pidfile on the same condition (#12226).
 /// Test: `remove_lock_owned_by_keeps_newer_daemons_record` in
 /// `trusty_mpm::core::daemon_identity`; the stop path is covered by the stop
 /// integration path.
@@ -439,7 +439,8 @@ pub(crate) fn cleanup_lock_file(stopped: &[u32]) {
     // Also drop the guided-autostart pidfile so a stale PID from a prior raw
     // fallback spawn does not mislead `tm`'s tooling after the daemon stops (#1900).
     let root = trusty_mpm::core::paths::FrameworkPaths::default().root;
-    super::guided_autostart::remove_autostart_pidfile(&root);
+    // #12226: only the stopped daemon's record; a sandbox stop keeps the host's.
+    super::guided_autostart::remove_autostart_pidfile_owned_by(&root, stopped);
 }
 
 /// Send a POSIX signal to a PID by shelling out to `/bin/kill`.
