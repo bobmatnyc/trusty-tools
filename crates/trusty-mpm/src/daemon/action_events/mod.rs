@@ -803,6 +803,8 @@ mod received_tests;
 #[cfg(test)]
 mod replayed_tests;
 #[cfg(test)]
+mod spool_prune_tests;
+#[cfg(test)]
 mod spool_tests;
 #[cfg(test)]
 mod tests;

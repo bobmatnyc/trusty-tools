@@ -670,6 +670,10 @@ Per-index stats.
     network-mounted; `degraded_reason` then carries the full actionable
     message (names the `index-file`/`remove-file` endpoints). Both are
     `false`/`null` for a normal local-disk index.
+    `budget_skipped_total` (#12159) counts watcher writes refused because a
+    new file would put the index over `TRUSTY_MAX_INDEX_FILES` /
+    `TRUSTY_MAX_INDEX_BYTES`; `budget_skip_reason` is `over_budget`,
+    `budget_check_failed` (the file set could not be read), or `null`.
   - `disk_bytes` (#4706): sum of all file sizes across BOTH storage layouts —
     the legacy global `<data_dir>/indexes/<id>/` and the colocated
     `<root_path>/.trusty-search/` of issue #403. `null` only when neither
