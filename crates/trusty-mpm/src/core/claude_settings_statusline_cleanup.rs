@@ -9,8 +9,11 @@
 //! What: [`is_tm_statusline_entry`] is the identity rule.
 //! [`clean_tm_project_statusline`] runs [`strip_tm_statusline`] over both
 //! project files as a step of the launch-key pass, whose marker records it.
-//! [`clean_tm_home_statusline_once`] runs it over `<home>/.claude/settings.json`
-//! once, recorded by the user tier's launch-key marker under tm's state dir
+//! [`clean_tm_home_statusline_once`] runs it over each user-tier file the
+//! retired writer could have written ([`user_statusline_files`]:
+//! `<home>/.claude/settings.json`, and the relocated
+//! `<CLAUDE_CONFIG_DIR>/settings.json` unless it is tm's managed `claude-config`), once per file,
+//! recorded under `files` in the home's launch-key marker in tm's state dir
 //! (`<home>/.trusty-tools/trusty-mpm/`). A rewrite keeps every other byte
 //! (`crate::core::settings_text_edit`); a failure writes no marker.
 //! Test: `claude_settings_keys_cleanup_tests.rs` (project tier),
@@ -22,7 +25,7 @@ use serde_json::{Value, json};
 
 use super::LAUNCH_KEYS_CLEANUP_MARKER_FILE;
 use super::cleanup::{SandboxCleanupError, marker_body, write_marker};
-use super::detect::read_text_object;
+use super::detect::{read_object, read_text_object};
 use crate::core::session_launch::launch_hooks::PROJECT_SETTINGS_FILES;
 
 /// The Claude Code status-bar key.
@@ -135,14 +138,14 @@ pub(super) fn project_step(removed: &[String], kept: &[String]) -> Value {
     json!({"removed": removed, "kept": kept})
 }
 
-/// What one user-tier `statusLine` run did.
+/// What one user-tier `statusLine` run did, for one file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HomeStatuslineOutcome {
-    /// The marker exists; nothing was read or written.
+    /// The marker already records this file; nothing was read or written.
     AlreadyDone,
-    /// The settings file is a symlink; nothing written, no marker.
+    /// The settings file is a symlink; nothing written, not recorded.
     SymlinkedSettings(PathBuf),
-    /// The file was read (or is absent) and the marker written.
+    /// The file was read (or is absent) and recorded in the marker.
     Done {
         /// `true` when tm's `statusLine` was removed.
         removed: bool,
@@ -152,7 +155,8 @@ pub enum HomeStatuslineOutcome {
 }
 
 /// The user tier's marker: tm's launch-key marker under
-/// `<config base of home>/.trusty-tools/trusty-mpm/`.
+/// `<config base of home>/.trusty-tools/trusty-mpm/`, one per home, recording
+/// each user-tier file it finished under `files`.
 fn home_marker(home: &Path) -> Result<PathBuf, SandboxCleanupError> {
     let base = crate::core::config_base::try_config_base_under(home).map_err(|e| {
         SandboxCleanupError::Marker {
@@ -166,48 +170,83 @@ fn home_marker(home: &Path) -> Result<PathBuf, SandboxCleanupError> {
         .join(LAUNCH_KEYS_CLEANUP_MARKER_FILE))
 }
 
-/// Remove tm's `statusLine` from `<home>/.claude/settings.json`, once.
+/// Whether `dir` is tm's managed `claude-config`, whose seeded `statusLine` is
+/// intended and stays (#12077).
+fn is_managed_config_dir(home: &Path, dir: &Path) -> bool {
+    let same = |a: &Path, b: &Path| {
+        a == b
+            || matches!(
+                (std::fs::canonicalize(a), std::fs::canonicalize(b)),
+                (Ok(x), Ok(y)) if x == y
+            )
+    };
+    let under_home = crate::core::trusty_tools_config::managed_claude_config_dir_at(home);
+    same(dir, &under_home)
+        || crate::core::trusty_tools_config::managed_claude_config_dir()
+            .is_some_and(|managed| same(dir, &managed))
+}
+
+/// The user-tier settings files the retired statusLine writer could have
+/// written for this launch (#12077, #9846, #9999).
+///
+/// What: `<home>/.claude/settings.json`, and `<config_dir>/settings.json` when
+/// the launch names a config dir (the relocated `CLAUDE_CONFIG_DIR`), each
+/// through [`crate::core::session_launch::user_settings_for_write`], the
+/// writer's own resolution. tm's managed `claude-config` is left out.
+/// Test: `a_relocated_user_tier_statusline_is_removed_once_12077`.
+pub fn user_statusline_files(home: &Path, config_dir: Option<&Path>) -> Vec<PathBuf> {
+    use crate::core::session_launch::user_settings_for_write;
+    let mut files: Vec<PathBuf> = user_settings_for_write(Some(home), None)
+        .into_iter()
+        .collect();
+    if let Some(dir) = config_dir.filter(|dir| !is_managed_config_dir(home, dir))
+        && let Some(file) = user_settings_for_write(Some(home), Some(dir))
+        && !files.contains(&file)
+    {
+        files.push(file);
+    }
+    files
+}
+
+/// Remove tm's `statusLine` from the user-tier `file`, once per home.
 ///
 /// Why: see the module doc. One marker per home, not per workspace, so a tm
 /// `statusLine` the operator puts back after the pass stays.
-/// What: marker present → [`HomeStatuslineOutcome::AlreadyDone`]; a symlinked
-/// file → [`HomeStatuslineOutcome::SymlinkedSettings`], no marker; otherwise
-/// [`strip_tm_statusline`], then the marker (tier `user-statusline`, the file,
-/// what was removed and kept). An absent file is not created.
+/// What: the home's marker already lists `file` →
+/// [`HomeStatuslineOutcome::AlreadyDone`]; a symlinked file →
+/// [`HomeStatuslineOutcome::SymlinkedSettings`], not recorded; otherwise
+/// [`strip_tm_statusline`], then `file` is added to the marker's `files` with
+/// what was removed and kept. An absent file is not created.
 ///
 /// # Errors
 ///
-/// A read, lock, publish or marker failure; no marker is then written, so the
-/// next launch retries.
+/// A read, lock, publish or marker failure; `file` is then not recorded, so
+/// the next launch retries it.
 ///
 /// Test: `tms_user_tier_statusline_is_removed_once_12077`,
 /// `an_operator_user_tier_statusline_is_never_touched_12077`,
-/// `a_user_tier_statusline_write_failure_retries_next_launch_12077`.
+/// `a_user_tier_statusline_write_failure_retries_next_launch_12077`,
+/// `a_relocated_user_tier_statusline_is_removed_once_12077`.
 pub fn clean_tm_home_statusline_once(
     home: &Path,
+    file: &Path,
 ) -> Result<HomeStatuslineOutcome, SandboxCleanupError> {
     let marker = home_marker(home)?;
-    if marker.exists() {
+    let key = file.display().to_string();
+    let mut body =
+        read_object(&marker)?.unwrap_or_else(|| marker_body("user-statusline", &[], false));
+    if body.get("files").and_then(|f| f.get(&key)).is_some() {
         return Ok(HomeStatuslineOutcome::AlreadyDone);
     }
-    let file =
-        crate::core::session_record::default_claude_config_dir_under(home).join("settings.json");
-    if std::fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_symlink()) {
-        return Ok(HomeStatuslineOutcome::SymlinkedSettings(file));
+    if std::fs::symlink_metadata(file).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Ok(HomeStatuslineOutcome::SymlinkedSettings(file.to_path_buf()));
     }
-    let strip = strip_tm_statusline(&file)?;
+    let strip = strip_tm_statusline(file)?;
     let (removed, kept) = (strip == Strip::Removed, strip == Strip::Kept);
-    let label: Vec<String> = removed
-        .then(|| STATUSLINE_KEY.to_owned())
-        .into_iter()
-        .collect();
-    let mut body = marker_body("user-statusline", &label, false);
-    body["file"] = json!(file.display().to_string());
-    body["kept"] = json!(
-        kept.then_some(STATUSLINE_KEY)
-            .into_iter()
-            .collect::<Vec<_>>()
-    );
+    if !body.get("files").is_some_and(Value::is_object) {
+        body["files"] = json!({});
+    }
+    body["files"][key] = json!({"removed": removed, "kept": kept});
     crate::core::home_write_fence::check(&marker);
     write_marker(&marker, &body)?;
     Ok(HomeStatuslineOutcome::Done { removed, kept })
@@ -215,35 +254,36 @@ pub fn clean_tm_home_statusline_once(
 
 /// The user-tier `statusLine` run of a launch: never refuses it (#12077).
 ///
-/// What: [`clean_tm_home_statusline_once`]; a removal logs at info, a kept
-/// operator value, a symlink skip and a failure (naming the file) at warn.
-pub(super) fn clean_tm_home_statusline_on_launch(home: &Path) {
-    let file =
-        crate::core::session_record::default_claude_config_dir_under(home).join("settings.json");
-    // #8545: a test that reached a launch without pinning its home skips the
-    // operator's real file; the fence is never armed in production.
-    if crate::core::home_write_fence::is_fenced(&file) {
-        tracing::debug!(path = %file.display(), "#12077: fenced test home; statusLine cleanup skipped");
-        return;
-    }
-    match clean_tm_home_statusline_once(home) {
-        Ok(HomeStatuslineOutcome::Done { removed, kept }) => {
-            if removed {
-                tracing::info!(path = %file.display(), "#12077: removed the statusLine tm wrote into the user settings");
-            }
-            if kept {
-                tracing::warn!(path = %file.display(), "#12077: kept the user settings statusLine because it is not tm's");
-            }
+/// What: [`clean_tm_home_statusline_once`] for each of
+/// [`user_statusline_files`]; a removal logs at info, a kept operator value, a
+/// symlink skip and a failure (naming the file) at warn.
+pub(super) fn clean_tm_home_statusline_on_launch(home: &Path, config_dir: Option<&Path>) {
+    for file in user_statusline_files(home, config_dir) {
+        // #8545: a test that reached a launch without pinning its home skips
+        // the operator's real file; the fence is never armed in production.
+        if crate::core::home_write_fence::is_fenced(&file) {
+            tracing::debug!(path = %file.display(), "#12077: fenced test home; statusLine cleanup skipped");
+            continue;
         }
-        Ok(HomeStatuslineOutcome::SymlinkedSettings(path)) => tracing::warn!(
-            path = %path.display(),
-            "#12077: the user settings file is a symlink; its statusLine cleanup is skipped"
-        ),
-        Ok(HomeStatuslineOutcome::AlreadyDone) => {}
-        Err(err) => tracing::warn!(
-            path = %file.display(),
-            error = %err,
-            "#12077: user settings statusLine cleanup failed; the launch goes ahead and a later launch retries"
-        ),
+        match clean_tm_home_statusline_once(home, &file) {
+            Ok(HomeStatuslineOutcome::Done { removed, kept }) => {
+                if removed {
+                    tracing::info!(path = %file.display(), "#12077: removed the statusLine tm wrote into the user settings");
+                }
+                if kept {
+                    tracing::warn!(path = %file.display(), "#12077: kept the user settings statusLine because it is not tm's");
+                }
+            }
+            Ok(HomeStatuslineOutcome::SymlinkedSettings(path)) => tracing::warn!(
+                path = %path.display(),
+                "#12077: the user settings file is a symlink; its statusLine cleanup is skipped"
+            ),
+            Ok(HomeStatuslineOutcome::AlreadyDone) => {}
+            Err(err) => tracing::warn!(
+                path = %file.display(),
+                error = %err,
+                "#12077: user settings statusLine cleanup failed; the launch goes ahead and a later launch retries"
+            ),
+        }
     }
 }

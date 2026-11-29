@@ -229,8 +229,7 @@ impl RepairPlan {
             Self::Nothing => "nothing — the deployment is complete",
             Self::RerunPipeline => {
                 "re-run the session preparation pipeline, which may rewrite .claude/agents, \
-                 .claude/skills, .claude/settings.json (plugin allowlist) and the output \
-                 styles; the exact files are decided when it runs, \
+                 .claude/skills and the output styles; the exact files are decided when it runs, \
                  so this preview lists the gaps it must close, not each write"
             }
         }

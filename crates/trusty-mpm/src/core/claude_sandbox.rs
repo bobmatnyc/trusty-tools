@@ -55,6 +55,7 @@ pub use launch_keys_cleanup::{
 mod statusline_cleanup;
 pub use statusline_cleanup::{
     HomeStatuslineOutcome, STATUSLINE_KEY, clean_tm_home_statusline_once, is_tm_statusline_entry,
+    user_statusline_files,
 };
 
 /// The one opt-in switch: `TM_CLAUDE_SANDBOX=1` turns the sandbox on.

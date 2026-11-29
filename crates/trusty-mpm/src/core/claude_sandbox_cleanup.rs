@@ -296,7 +296,7 @@ pub fn clean_tm_sandbox_keys_on_launch(
         log_user_outcome(dir, clean_tm_user_sandbox_keys_once(dir, home));
     }
     // #12077: the `statusLine` tm wrote into `<home>/.claude/settings.json`.
-    super::statusline_cleanup::clean_tm_home_statusline_on_launch(home);
+    super::statusline_cleanup::clean_tm_home_statusline_on_launch(home, config_dir);
     // #12077 slice 3b: owner answer 2 — the record goes once the project tier
     // has read it and finished; an opted-in launch keeps it.
     let tm_dir = workspace.join(".trusty-mpm");
