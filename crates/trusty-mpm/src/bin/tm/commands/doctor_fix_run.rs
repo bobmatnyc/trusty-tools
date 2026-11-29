@@ -228,8 +228,12 @@ pub(crate) fn dispatch(id: &str) -> Option<RepairFn> {
         },
         "claude_json_secrets" => |c| {
             c.with_managed(|d| {
+                // #11195: the legacy root is tightened alongside the current one.
                 trusty_mpm::daemon::doctor_claude_json_secrets_repair::repair_claude_json_secrets(
-                    d, c.mode,
+                    d,
+                    trusty_mpm::daemon::doctor_claude_json_secrets::legacy_claude_config_dir()
+                        .as_deref(),
+                    c.mode,
                 )
             })
         },

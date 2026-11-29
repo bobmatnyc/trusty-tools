@@ -494,6 +494,10 @@ pub(crate) async fn index_status_report(
     // embed pass has run yet, or the embedder reports none (nothing counted).
     let embed_window = indexer.embed_window_stats();
     body["walk_refused"] = walk_refused.into();
+    // #12159: watcher writes refused by the index budget, and why.
+    let (budget_skipped, budget_reason) = crate::service::watch_budget::skipped(&index_id);
+    body["watcher"]["budget_skipped_total"] = budget_skipped.into();
+    body["watcher"]["budget_skip_reason"] = budget_reason.into();
     body["degraded_reason"] = degraded_reason.into();
     body["embed_window"] = serde_json::json!({
         "window": embed_window.window(),
