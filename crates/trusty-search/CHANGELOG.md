@@ -6,6 +6,30 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [1.1.3] — 2026-11-28
+
+### Breaking
+
+- trusty-search 1.1.1 ships a public-API break under the internal numbering
+  policy (docs/reference/semver-gate.md); recorded in `scripts/semver-accepted-breaks/trusty-search-1.1.1.txt` (Refs #8699).
+
+### Added
+
+- The daemon now pulls trusty-mpm's active-project set (`mpm.residency.active`) every `TRUSTY_RESIDENCY_PULL_SECS` (default 30 s). An index named in the set is never parked by the resident cap, and a cold-parked one is loaded before its first query. A resident index outside the set parks once it has been out of the set and unqueried for `TRUSTY_RESIDENCY_GRACE_SECS` (default 120 s). A set that is stale (`TRUSTY_RESIDENCY_STALE_SECS`, default 600 s), never fetched or empty changes nothing. An id the set names that this daemon has not registered is ignored, and a set naming none is untrusted. Grep, chunk pages and the all-index fan-out count as use, as a query or reindex does. Pre-wake leaves one resident slot for an index outside the set, and when the set fills the cap the most recently active other index stays resident; `/health` reports `residency_active_set` (`trusted`, `pinned_members`). `TRUSTY_RESIDENCY=off` turns the pull off. `lazy_loader::ids_to_park` takes the pinned ids as a third argument (Refs #10533).
+
+### Fixed
+
+- The usearch re-link sweep after an HNSW rebuild no longer reports exact-duplicate vectors as stranded: a key missing from its own top-10 self-search counts as reachable when all 10 hits hold its identical stored vector, so more than 10 duplicates no longer re-insert on every pass and warn "still stranded". A distinct stranded vector, and a stranded member of a smaller duplicate group, are still re-linked. Each sweep that sees a strand or a tie now logs one `re-link sweep` line with `path`, the per-pass strand counts (`passes`), `duplicate_ties`, `graph_stranded` and `left` (Refs #11891).
+- The usearch re-link warnings after an HNSW rebuild ("re-linked N stranded vectors", "N vectors still stranded") now carry a `path` field naming the index's snapshot file, so a warning can be traced to its index (Refs #11891).
+- the lifecycle test fixture copy is now installed through `write_executable` (Refs #11911)
+- An HNSW graph compaction on Linux no longer leaves a vector copy resident after it ends. The copy now uses 64 MiB pieces, above glibc's mmap threshold cap, so each piece is returned to the OS when freed; with 16 MiB pieces, every compaction after the first kept about one copy (~230 MB at 150K x 384) in the heap (#12007).
+- A deferred-embed pass now plans its owed chunks from the redb corpus, the same source the coverage check reads, and loads an owed chunk the in-memory chunk map lacks from redb, one wave at a time. A corpus row the map had lost was owed by the check but never planned, so every retry embedded nothing and the semantic stage stayed `failed`, serving BM25 only until a restart. One retry now embeds it and the stage leaves `failed`; a failed row read fails the pass instead of settling `ready` (#12064).
+- Memory-policy max-chunks tests no longer race on a shared process environment variable (Refs #12111).
+
+### Changed
+
+- The allowlist's fallback tm registry dir, used when `install.toml` does not parse, takes its name from `trusty_common::install_paths::MPM_DIR_NAME` instead of a copied literal; the path is unchanged (#11821).
+
 ## [1.1.1] — 2026-11-27
 
 ### Breaking
