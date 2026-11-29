@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 use trusty_mpm::session_manager::live_roots::{LiveHolder, LiveRoot};
 
-use super::live_root_removal::evaluate_live_root_removal;
+use super::evaluate_live_root_removal;
 
 /// A checkout-shaped worktree at `<tmp>/repo/.worktrees/ta`.
 fn worktree(dir: &TempDir) -> PathBuf {

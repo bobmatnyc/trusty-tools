@@ -1,0 +1,169 @@
+//! `tm hook --pm-guard` — never remove a live session's root (#12224).
+//!
+//! Why: on 2026-11-29 a merged-branch cleanup ran `git worktree remove` on
+//! `.worktrees/ta`, the project root of the live session tm-ta. The PM was
+//! exempt from every worktree-removal rule, and `version-control`'s ADR-0057
+//! re-checks asked only who was dispatched into the tree, never which session
+//! or tmux pane stood in it.
+//! What: [`evaluate_live_root_removal`] finds what a command would delete — the
+//! target of a `git worktree remove`, with or without `--force`, and each
+//! `rm`/`rmdir`/`unlink`/`find -delete` target that is an existing checkout (a
+//! directory holding `.git`) — and refuses when the census names a live
+//! session root or a live pane's directory at or under it. It binds every
+//! caller, the PM and the Architect included. A census that could not be taken
+//! refuses ([`removal_refusal`]'s fail-closed arm), and so does a removal the
+//! shell-group walk cannot place (#9127). The census is taken only
+//! when the command names such a target, so ordinary commands pay nothing.
+//!
+//! Residual, stated rather than hidden: the target is read from the command
+//! text with `cd` tracking, as the sibling worktree and delete rules read it. A
+//! removal inside a script file the command only runs (`bash cleanup.sh`) — the
+//! shape of the 2026-11-29 incident — is invisible to any text rule.
+//!
+//! Test: `live_root_removal_tests.rs`; end to end,
+//! `pm_guard_refuses_removing_a_live_sessions_root_12224`.
+
+use std::path::{Path, PathBuf};
+
+use trusty_mpm::session_manager::live_roots::{Census, live_roots, removal_refusal};
+
+use super::super::destructive_delete::{DELETE_VERBS, delete_targets, verb_name};
+use super::super::shell_groups;
+use super::super::{
+    DeleteTarget, PathEnv, evaluate_destructive_delete_command, resolve_target_path,
+    split_shell_segments,
+};
+use super::{is_worktree_remove, removal_target_path, worktree_remove_segment};
+use crate::commands::hook_rewrite::first_command_token;
+use trusty_mpm::core::guard_policy::{self, GuardPolicy};
+
+/// [`evaluate_live_root_removal`] against the real census: this user's session
+/// store and tmux servers.
+///
+/// Test: `pm_guard_refuses_removing_a_live_sessions_root_12224`.
+fn live_root_removal_deny(command: &str, cwd: &Path) -> Option<String> {
+    let framework_root = trusty_mpm::core::config_base::framework_root_dir();
+    evaluate_live_root_removal(command, cwd, &|| live_roots(framework_root.as_deref()))
+}
+
+/// The guard's two delete rules, in order (#12224, #4031).
+///
+/// Why: the live-root rule must run before the destructive-root denylist, or
+/// an `rm -rf` of a live `.worktrees/` entry is refused without naming who
+/// holds it. One call site in `pm_guard` keeps that file under its SLOC cap.
+/// What: the live-root refusal under [`guard_policy::LIVE_ROOT_REMOVAL`]; else
+/// the denylist's class under [`guard_policy::DESTRUCTIVE_DELETE`], with the
+/// worktree class waived for the Architect (#8878 D5), unchanged.
+/// Test: `pm_guard_refuses_removing_a_live_sessions_root_12224`,
+/// `pm_guard_denies_destructive_delete_of_a_worktree_root`.
+pub(crate) fn delete_refusal(
+    command: &str,
+    cwd: &Path,
+    is_architect: bool,
+) -> Option<(&'static GuardPolicy, String)> {
+    if let Some(reason) = live_root_removal_deny(command, cwd) {
+        return Some((&guard_policy::LIVE_ROOT_REMOVAL, reason));
+    }
+    let class = evaluate_destructive_delete_command(command, cwd)?;
+    if class == DeleteTarget::Worktree && is_architect {
+        return None;
+    }
+    Some((
+        &guard_policy::DESTRUCTIVE_DELETE,
+        class.reason().to_string(),
+    ))
+}
+
+/// Refuse a command that would delete a live session's root or a live pane's
+/// working directory.
+///
+/// Why: see the module doc. `census` is a parameter so tests supply a fixed
+/// one and production supplies `live_roots`.
+/// What: `None` when the command deletes no candidate, or when the census names
+/// nothing at or under any candidate; otherwise the deny reason, which names
+/// every holder found, or quotes why the census could not be taken.
+/// Test: `refuses_worktree_remove_of_a_live_sessions_root_naming_it_12224`,
+/// `refuses_worktree_remove_of_a_live_panes_cwd_naming_it_12224`,
+/// `refuses_with_and_without_force_12224`,
+/// `refuses_rm_of_a_live_root_naming_it_12224`,
+/// `an_unanswerable_census_refuses_12224`,
+/// `allows_removals_no_live_root_uses_12224`.
+pub(crate) fn evaluate_live_root_removal(
+    command: &str,
+    cwd: &Path,
+    census: &dyn Fn() -> Census,
+) -> Option<String> {
+    // #9127: a removal the shell-group walk cannot place has no knowable
+    // target, so it refuses for every caller rather than guessing one.
+    if let Some(reason) = shell_groups::unplaced_git_verb_reason(command, is_worktree_remove) {
+        return Some(reason);
+    }
+    let candidates = candidate_targets(command, cwd, &PathEnv::from_process());
+    if candidates.is_empty() {
+        return None;
+    }
+    let census = census();
+    let detail = candidates
+        .iter()
+        .find_map(|target| removal_refusal(target, &census))?;
+    Some(format!(
+        "Removal denied — {detail} A directory a live tm session uses as its project root, or \
+         a live tmux pane's working directory, is never removed by any caller, with or without \
+         `--force`. End that session or move that pane first, or report this path and refusal \
+         to the PM and stop. `rm -rf` on the directory is not the workaround."
+    ))
+}
+
+/// The directories `command` would delete that could be a live root.
+///
+/// What: the `git worktree remove` target, always — that verb only ever names
+/// a checkout. A delete verb's target only when it is an existing directory
+/// holding a `.git` entry: a file or a plain directory is no project root,
+/// and leaving them out keeps the census off ordinary cleanup.
+fn candidate_targets(command: &str, cwd: &Path, env: &PathEnv) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if let Some((dir, tail)) = worktree_remove_segment(command, cwd)
+        && let Some((_, target)) = removal_target_path(&tail, &dir)
+    {
+        out.push(target);
+    }
+    out.extend(
+        delete_verb_targets(command, cwd, env)
+            .into_iter()
+            .filter(|p| p.is_dir() && p.join(".git").exists()),
+    );
+    out
+}
+
+/// Every delete-verb target in `command`, resolved against a `cd`-tracked
+/// directory, the way the destructive-delete rule resolves them.
+fn delete_verb_targets(command: &str, cwd: &Path, env: &PathEnv) -> Vec<PathBuf> {
+    let mut effective = cwd.to_path_buf();
+    let mut out = Vec::new();
+    for segment in split_shell_segments(command) {
+        let trimmed = segment.trim();
+        let Some(argv) = shlex::split(trimmed) else {
+            continue;
+        };
+        if first_command_token(trimmed).as_deref() == Some("cd") {
+            if let Some(dest) = argv.get(1) {
+                effective = resolve_target_path(dest, &effective, env);
+            }
+            continue;
+        }
+        let Some(at) = argv
+            .iter()
+            .position(|tok| DELETE_VERBS.contains(&verb_name(tok)))
+        else {
+            continue;
+        };
+        for target in delete_targets(verb_name(&argv[at]), &argv[at + 1..]) {
+            out.push(resolve_target_path(&target, &effective, env));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+#[path = "live_root_removal_tests.rs"]
+mod tests;

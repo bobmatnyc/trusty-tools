@@ -37,6 +37,8 @@ pub mod index_shutdown;
 // #10989: a new session unparks its project's decommission park.
 pub mod index_restore;
 pub mod injection_status;
+// #12224: which directories a live session or tmux pane stands in.
+pub mod live_roots;
 // #9167 AC5: the inject path's `message` record.
 pub mod inject_record;
 /// The cross-process JSON-file mechanism `sessions.json` and its siblings share.

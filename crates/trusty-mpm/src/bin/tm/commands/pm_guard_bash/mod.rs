@@ -97,7 +97,8 @@ mod substitutions;
 // #9180: the forbidden-verb verdict on substitution and here-document bodies.
 mod substitution_verdicts;
 use substitution_verdicts::{Walk, classify_command_substitutions, judge_bodies};
-mod worktree_remove;
+// #12224: public so `pm_guard` reaches its `live_root_removal` child.
+pub(crate) mod worktree_remove;
 // #8849: the removal guard's ancestry route for a HEAD behind its merged head.
 mod worktree_remove_ancestry;
 mod worktree_remove_deadline;
@@ -1105,10 +1106,6 @@ fn resolves_under_denylisted_tmp(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests;
-
-// #12224: a live session's root or a live pane's cwd is never removed.
-#[cfg(test)]
-mod live_root_removal_tests;
 
 // #7498, #7479, #7499: reported false positives get their own test file, so
 // the allow case and the deny case bounding it sit side by side per issue.

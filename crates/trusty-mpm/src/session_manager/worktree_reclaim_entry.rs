@@ -8,8 +8,8 @@
 
 use std::path::{Path, PathBuf};
 
+use super::super::live_roots::pane_or_process_holding;
 use super::super::prune_progress::PruneCancel;
-use super::super::worktree_liveness::process_holding;
 use super::super::worktree_reclaim::{
     AgentStateProbe, KeepList, LiveClaims, ReclaimMode, ReclaimOutcome,
 };
@@ -62,7 +62,8 @@ pub(crate) fn reclaim_merged_pr_worktrees(
             keep_list,
             launched_from,
             // #7540: the real process table, read per candidate.
-            cwd_holder: &process_holding,
+            // #12224: a live tmux pane first, so the refusal names the pane.
+            cwd_holder: &pane_or_process_holding,
             prove: &reclaim_landed_proof,
         },
         mode,
