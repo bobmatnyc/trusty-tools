@@ -8,7 +8,7 @@
 //! in-project spawn paths make directly) and
 //! [`refresh_resume_compiled_prompt_in`] (the #4752 fatal compiled-prompt
 //! write the resume path needs because it never runs `prepare_session*`).
-//! Test: `prepare_inproject_session_writes_statusline`,
+//! Test: `prepare_inproject_session_runs_the_prep_12077`,
 //! `prepare_inproject_session_emits_stage_events_in_order`,
 //! `refresh_resume_compiled_prompt_writes_the_project_local_file`,
 //! `refresh_resume_compiled_prompt_reports_an_actionable_failure`.
@@ -39,7 +39,7 @@ use crate::session_manager::ManagedSessionId;
 /// #10025: the user tier lands under `host` — its home, relocated to its
 /// config dir — the same host the deployment repair uses.
 ///
-/// Test: `prepare_inproject_session_writes_statusline`,
+/// Test: `prepare_inproject_session_runs_the_prep_12077`,
 /// `prepare_inproject_session_writes_the_user_tier_under_the_config_dir_10025`.
 pub(super) fn prepare_inproject_session(
     fw: &crate::core::paths::FrameworkPaths,

@@ -33,7 +33,7 @@ use trusty_common::install_paths::TOOLS_DIR_NAME;
 /// `session_launch::prepare_session_with_repo_url`, which seeds
 /// `$HOME/.claude.json` via the REAL process `$HOME`, not via the `fw`
 /// parameter. Pairs with `#[serial_test::serial]`.
-/// Test: used by `prepare_inproject_session_writes_statusline` and
+/// Test: used by `prepare_inproject_session_runs_the_prep_12077` and
 /// `prepare_inproject_session_emits_stage_events_in_order`.
 struct HomeGuard(Option<String>);
 impl Drop for HomeGuard {
@@ -267,8 +267,9 @@ fn reconnect_candidate_reconnects_when_not_forced() {
 
 /// #1913 regression guard: [`prepare_inproject_session`] — the call this fix
 /// adds to [`spawn_managed_inproject`] BEFORE `adapter.spawn` — must actually
-/// run the preparation pipeline and land its most visible symptom (the
-/// reported bug): the `statusLine` key in `<worktree>/.claude/settings.json`.
+/// run the preparation pipeline. #12077: the proof is the launch-key record
+/// the prep writes; tm's `statusLine` rides on the `--settings` body, so
+/// `<worktree>/.claude/settings.json` stays absent.
 ///
 /// Why hermetic: `spawn_managed_inproject` itself needs a live `DaemonState`
 /// (tmux driver, session store) plus a real git worktree from
@@ -283,14 +284,12 @@ fn reconnect_candidate_reconnects_when_not_forced() {
 /// required, matching how `session_launch::tests` already exercises
 /// `prepare_session*` hermetically.
 /// What: calls `prepare_inproject_session` with a hermetic `fw` and a fresh
-/// temp "worktree" dir, then asserts `<worktree>/.claude/settings.json`
-/// exists and contains `"statusLine"` — proving the prep pipeline actually
-/// ran (before this fix, nothing in `spawn_managed_inproject` ever wrote
-/// this file).
+/// temp "worktree" dir, then asserts the launch-key record exists (the prep
+/// ran) and `<worktree>/.claude/settings.json` does not.
 /// Test: this function IS the test.
 #[test]
 #[serial_test::serial]
-fn prepare_inproject_session_writes_statusline() {
+fn prepare_inproject_session_runs_the_prep_12077() {
     let tmp_home = tempfile::TempDir::new().expect("tmp home");
     // #3965: `#[serial]` + `$HOME` override — see `HomeGuard` above.
     let _home = set_home(tmp_home.path());
@@ -308,17 +307,12 @@ fn prepare_inproject_session_writes_statusline() {
     )
     .expect("prep succeeds (#4752: only a compiled-prompt write failure is fatal)");
 
+    let record = crate::core::session_launch::launch_keys_record_path(worktree.path());
+    assert!(record.is_file(), "the prep ran: {}", record.display());
     let settings_path = worktree.path().join(".claude").join("settings.json");
-    let content = std::fs::read_to_string(&settings_path).unwrap_or_else(|e| {
-        panic!(
-            "prepare_inproject_session must write {}: {e}",
-            settings_path.display()
-        )
-    });
     assert!(
-        content.contains("statusLine"),
-        "prepared worktree settings.json must carry the statusLine key \
-         (the #1913 symptom); got: {content}"
+        !settings_path.exists(),
+        "#12077: the prep writes no project settings file"
     );
 }
 
@@ -354,9 +348,9 @@ fn prepare_inproject_session_writes_the_user_tier_under_the_config_dir_10025() {
     prepare_inproject_session(&fw, &id, worktree.path(), worktree.path(), None, &host)
         .expect("prep succeeds");
 
-    let user = std::fs::read_to_string(config_dir.path().join("settings.json"))
-        .expect("the user-tier settings.json lands in the config dir");
-    assert!(user.contains("statusLine"), "{user}");
+    // #12077: no `statusLine` in either tier; the `--settings` body carries it.
+    let user = std::fs::read_to_string(config_dir.path().join("settings.json")).unwrap_or_default();
+    assert!(!user.contains("statusLine"), "{user}");
     let claude_json = std::fs::read_to_string(config_dir.path().join(".claude.json"))
         .expect("the trust seed lands in <config_dir>/.claude.json");
     assert!(
@@ -382,7 +376,7 @@ fn prepare_inproject_session_writes_the_user_tier_under_the_config_dir_10025() {
 /// every in-project spawn — the dominant path since #1916.
 ///
 /// Why hermetic: same rationale as
-/// `prepare_inproject_session_writes_statusline` above —
+/// `prepare_inproject_session_runs_the_prep_12077` above —
 /// `spawn_managed_inproject` needs a live `DaemonState`/tmux/git worktree
 /// the crate's test suite deliberately avoids driving end-to-end, but
 /// `prepare_inproject_session` is the one new call #1913 added to that

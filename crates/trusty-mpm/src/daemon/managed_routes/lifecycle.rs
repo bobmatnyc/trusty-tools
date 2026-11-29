@@ -796,7 +796,7 @@ fn reconnect_candidate(
 /// (fail-open); (6) marks `Active`; (7) spawns the runtime. A spawn failure
 /// marks the record errored (non-fatal).
 /// Test: covered transitively by the in-project spawn integration tests;
-/// `prepare_inproject_session_writes_statusline` in this module's `tests`
+/// `prepare_inproject_session_runs_the_prep_12077` in this module's `tests`
 /// submodule exercises the new prep-call in isolation (hermetic — no daemon,
 /// tmux, or git required).
 pub(super) async fn spawn_managed_inproject(

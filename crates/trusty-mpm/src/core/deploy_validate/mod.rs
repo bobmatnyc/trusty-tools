@@ -41,7 +41,7 @@
 //! whether the repair actually closed them.
 //! Test: `validate_missing_agent_manifest_is_a_gap`,
 //! `validate_missing_agent_is_a_gap`, `validate_missing_skill_manifest_is_a_gap`,
-//! `validate_missing_skill_is_a_gap`, `validate_settings_missing_is_a_gap`,
+//! `validate_missing_skill_is_a_gap`, `an_absent_settings_file_is_not_a_gap_12077`,
 //! `validate_missing_output_style_key_is_a_gap`,
 //! `validate_unknown_output_style_id_is_a_gap`,
 //! `validate_output_style_file_missing_is_a_gap`,
@@ -102,7 +102,9 @@ pub enum DeploymentGap {
     SkillManifestCorrupt(String),
     /// A canonical bundled skill (`<name>/SKILL.md`) is not deployed on disk.
     SkillMissing(String),
-    /// `.claude/settings.json` itself does not exist.
+    /// `.claude/settings.json` itself does not exist. #12077: no longer
+    /// reported; an absent file reads as `{}`, since a launch writes nothing
+    /// there. Kept so a caller matching on it still builds.
     SettingsMissing,
     /// `.claude/settings.json` exists but is not valid JSON.
     SettingsMalformed(String),
@@ -227,8 +229,8 @@ impl RepairPlan {
             Self::Nothing => "nothing — the deployment is complete",
             Self::RerunPipeline => {
                 "re-run the session preparation pipeline, which may rewrite .claude/agents, \
-                 .claude/skills, .claude/settings.json (outputStyle, plugin allowlist, \
-                 statusLine) and the output styles; the exact files are decided when it runs, \
+                 .claude/skills, .claude/settings.json (plugin allowlist) and the output \
+                 styles; the exact files are decided when it runs, \
                  so this preview lists the gaps it must close, not each write"
             }
         }
@@ -350,15 +352,14 @@ fn validate_skills(fw: &FrameworkPaths, gaps: &mut Vec<DeploymentGap>) {
 /// Probe `.claude/settings.json` for a resolvable `outputStyle`.
 ///
 /// #12077: `outputStyle` is read from the launch-settings record first, then
-/// from the file; see [`effective_output_style`].
+/// from the file; see [`effective_output_style`]. An absent file reads as
+/// `{}`: a launch writes no key into it, so a clean project has none.
+/// Test: `an_absent_settings_file_is_not_a_gap_12077`.
 fn validate_settings(fw: &FrameworkPaths, settings_dir: &Path, gaps: &mut Vec<DeploymentGap>) {
     let settings_path = settings_dir.join("settings.json");
     let text = match std::fs::read_to_string(&settings_path) {
         Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            gaps.push(DeploymentGap::SettingsMissing);
-            return;
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => "{}".to_owned(),
         Err(e) => {
             gaps.push(DeploymentGap::SettingsMalformed(e.to_string()));
             return;
@@ -514,8 +515,8 @@ pub fn validate_and_repair(
 
 /// [`validate_and_repair`] with the user home and config dir named (#8545).
 ///
-/// Why: the repair's session preparation writes the user-tier statusLine and
-/// trust seed under a home; a daemon pinned to a test home must not reach `$HOME`.
+/// Why: the repair's session preparation writes the user-tier trust seed under
+/// a home (#12077: and no `statusLine`); a daemon pinned to a test home must not reach `$HOME`.
 /// #9999: the daemon's `RepairHost` also names the config dir, so the tier
 /// follows `CLAUDE_CONFIG_DIR` as `tm validate --repair` does (#9846).
 /// What: the same repair, with `home` and `claude_config_dir` handed to

@@ -921,12 +921,10 @@ fn prepare_session_sets_output_style() {
 
     prepare_session(&fw, project).expect("prep succeeds");
 
+    // #12127: the style rides the `--settings` flag tier, not the file;
+    // #12077: a clean project keeps no settings file at all.
     let settings_path = project.join(".claude").join("settings.json");
-    assert!(settings_path.exists(), ".claude/settings.json must exist");
-    // #12127: the style rides the `--settings` flag tier, not the file.
-    let file: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&settings_path).unwrap()).unwrap();
-    assert!(file.get("outputStyle").is_none(), "{file}");
+    assert!(!settings_path.exists(), "{}", settings_path.display());
     assert_eq!(
         effective_settings(project)["outputStyle"],
         serde_json::json!("trusty-mpm")
@@ -2610,7 +2608,8 @@ fn write_enabled_plugins_skips_without_a_config_dir() {
 }
 
 /// #10025: the isolated prep (`tm launch`, `tm connect`, `tm fleet init`, meta
-/// launch) writes the user tier under the named config dir, never `<home>/.claude`.
+/// launch) writes the user tier's trust seed under the named config dir, never
+/// `<home>/.claude`.
 ///
 /// What: [`prepare_isolated_session_in`] with one temp dir as the home and
 /// another as the config dir, both arguments; no process environment is written.
@@ -2629,9 +2628,9 @@ fn isolated_prep_writes_the_user_tier_under_the_config_dir_10025() {
     )
     .expect("prep succeeds");
 
-    let user = std::fs::read_to_string(config_dir.path().join("settings.json"))
-        .expect("the user-tier settings.json lands in the config dir");
-    assert!(user.contains("statusLine"), "{user}");
+    // #12077: no `statusLine` in either tier; the `--settings` body carries it.
+    let user = std::fs::read_to_string(config_dir.path().join("settings.json")).unwrap_or_default();
+    assert!(!user.contains("statusLine"), "{user}");
     let claude_json = std::fs::read_to_string(config_dir.path().join(".claude.json"))
         .expect("the trust seed lands in <config_dir>/.claude.json");
     assert!(

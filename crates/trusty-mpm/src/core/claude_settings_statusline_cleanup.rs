@@ -220,6 +220,12 @@ pub fn clean_tm_home_statusline_once(
 pub(super) fn clean_tm_home_statusline_on_launch(home: &Path) {
     let file =
         crate::core::session_record::default_claude_config_dir_under(home).join("settings.json");
+    // #8545: a test that reached a launch without pinning its home skips the
+    // operator's real file; the fence is never armed in production.
+    if crate::core::home_write_fence::is_fenced(&file) {
+        tracing::debug!(path = %file.display(), "#12077: fenced test home; statusLine cleanup skipped");
+        return;
+    }
     match clean_tm_home_statusline_once(home) {
         Ok(HomeStatuslineOutcome::Done { removed, kept }) => {
             if removed {
