@@ -136,9 +136,12 @@ fn the_isolated_launch_strips_only_the_exact_legacy_group_in_the_config_dir_1207
         .expect("prep succeeds")
     };
 
+    // #12077: the prep no longer seeds a `statusLine` here, so the file starts
+    // as the operator's own.
+    write_json(&settings, &json!({"theme": "dark"}));
     // Priming launch: the file then holds only what tm itself keeps there.
     launch();
-    let primed = std::fs::read(&settings).expect("the prep seeds the config dir");
+    let primed = std::fs::read(&settings).expect("the operator's file stays");
     assert!(
         !String::from_utf8_lossy(&primed).contains("trusty-memory"),
         "the primed file holds no legacy hook"
