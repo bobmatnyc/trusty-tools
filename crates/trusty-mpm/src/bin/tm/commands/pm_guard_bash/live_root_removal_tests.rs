@@ -267,7 +267,7 @@ fn refuses_a_glob_removal_target_12224() {
 }
 
 /// #12224 delta critic: a glob or brace outside the last component, and a
-/// glob behind a trailing `..`, are refused as unresolved expansions too.
+/// glob behind a trailing `..`, are refused as non-literal paths too.
 #[test]
 fn refuses_a_glob_or_brace_in_any_component_12224() {
     for target in [
@@ -278,7 +278,127 @@ fn refuses_a_glob_or_brace_in_any_component_12224() {
     ] {
         assert_refused_from_repo(
             &format!("git worktree remove {target}"),
-            &[target, "unresolved shell expansion", "in full"],
+            &[target, "not a plain literal path", "in full"],
         );
     }
+}
+
+/// Every target in `targets` that the guard does NOT refuse as a non-literal
+/// path, run from the repository root with tm-ta's tree live. Collects every
+/// miss, so one early failure cannot hide the next position.
+fn not_refused_as_non_literal(targets: &[&str]) -> Vec<String> {
+    let dir = TempDir::new().expect("tempdir");
+    let wt = worktree(&dir);
+    let repo = wt.parent().and_then(Path::parent).expect("repo");
+    let mut misses = Vec::new();
+    for target in targets {
+        let command = format!("git worktree remove {target}");
+        let reason = verdict(&command, repo, Ok(vec![session_at(&wt)]));
+        match reason {
+            Some(r) if r.contains("not a plain literal path") && r.contains("in full") => {}
+            other => misses.push(format!("`{command}` -> {other:?}")),
+        }
+    }
+    misses
+}
+
+/// Assert both positions of one shape are refused as non-literal.
+fn assert_non_literal_refused(non_last: &str, last: &str) {
+    let misses = not_refused_as_non_literal(&[non_last, last]);
+    assert!(misses.is_empty(), "not refused as non-literal: {misses:#?}");
+}
+
+/// #12224 fail-closed: `*` in a non-last and in the last component.
+#[test]
+fn refuses_a_star_target_12224() {
+    assert_non_literal_refused(".wor*/ta", ".worktrees/t*");
+}
+
+/// #12224 fail-closed: `?`.
+#[test]
+fn refuses_a_question_mark_target_12224() {
+    assert_non_literal_refused(".worktree?/ta", ".worktrees/t?");
+}
+
+/// #12224 fail-closed: `[`.
+#[test]
+fn refuses_a_bracket_target_12224() {
+    assert_non_literal_refused(".worktree[s]/ta", ".worktrees/[t]a");
+}
+
+/// #12224 fail-closed: `{`.
+#[test]
+fn refuses_a_brace_target_12224() {
+    assert_non_literal_refused(".{worktrees}/ta", ".worktrees/{ta,tb}");
+}
+
+/// #12224 fail-closed: a zsh `(` group, quoted so it reaches the guard as one
+/// target.
+#[test]
+fn refuses_a_paren_target_12224() {
+    assert_non_literal_refused(r#"".wor(ktrees)/ta""#, r#"".worktrees/(ta)""#);
+}
+
+/// #12224 fail-closed: a zsh `|` alternative, quoted so it reaches the guard
+/// as one target.
+#[test]
+fn refuses_a_pipe_target_12224() {
+    assert_non_literal_refused(r#"".worktrees|w/ta""#, r#"".worktrees/ta|tb""#);
+}
+
+/// #12224 fail-closed: an ANSI-C `$'…'` quote, which bash decodes to the live
+/// tree, and a quoted variable.
+#[test]
+fn refuses_a_quoted_dollar_target_12224() {
+    assert_non_literal_refused("$'.worktrees'/ta", ".worktrees/$'ta'");
+    assert_non_literal_refused(r#""$w"/ta"#, r#".worktrees/"$w""#);
+}
+
+/// #12224 fail-closed: `#`, on no earlier list. Under zsh `EXTENDED_GLOB`,
+/// `s#` means zero or more `s`, so `.worktrees/taa#` matches `ta`.
+#[test]
+fn refuses_an_unlisted_hash_target_12224() {
+    assert_non_literal_refused(".worktreess#/ta", ".worktrees/taa#");
+}
+
+/// #12224 fail-closed: ordinary literal paths still reach the census and are
+/// judged there. Not live: allowed. Live, with a space: refused by name.
+#[test]
+fn judges_plain_literal_targets_through_the_census_12224() {
+    let dir = TempDir::new().expect("tempdir");
+    let wt = worktree(&dir);
+    let repo = wt.parent().and_then(Path::parent).expect("repo");
+    let spaced = repo.join(".worktrees/my tree");
+    let elsewhere = repo.join(".worktrees/elsewhere");
+    let asked = Cell::new(0);
+    let census = || {
+        asked.set(asked.get() + 1);
+        Ok(vec![session_at(&elsewhere)])
+    };
+    let targets = [
+        ".worktrees/ta".to_string(),
+        wt.display().to_string(),
+        ".worktrees/fix+1_a-b.c".to_string(),
+        format!("\"{}\"", spaced.display()),
+    ];
+    for target in &targets {
+        let command = format!("git worktree remove {target}");
+        assert_eq!(
+            evaluate_live_root_removal(&command, repo, &census),
+            None,
+            "`{command}`"
+        );
+    }
+    assert_eq!(
+        asked.get(),
+        targets.len(),
+        "every literal reaches the census"
+    );
+
+    let command = format!("git worktree remove \"{}\"", spaced.display());
+    let reason = verdict(&command, repo, Ok(vec![session_at(&spaced)]));
+    assert!(
+        reason.as_deref().is_some_and(|r| r.contains("tm-ta")),
+        "`{command}` -> {reason:?}"
+    );
 }

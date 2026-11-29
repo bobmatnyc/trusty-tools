@@ -130,15 +130,22 @@ pub(crate) fn evaluate_live_root_removal(
 /// checkout. A delete verb's target only when it is an existing directory
 /// holding a `.git` entry: a file or a plain directory is no project root,
 /// and leaving them out keeps the census off ordinary cleanup. `Err` with the
-/// refusal when a `git worktree remove` target still carries an expansion the
-/// guard cannot perform.
+/// refusal when a `git worktree remove` target holds a character outside
+/// [`SAFE_TARGET_SET`], or resolves through an expansion the guard cannot
+/// perform.
 /// Test: `refuses_a_live_root_named_second_after_and_12224`,
 /// `refuses_a_live_root_named_second_after_semicolon_12224`,
 /// `refuses_a_live_root_reached_through_a_cd_branch_12224`,
 /// `refuses_a_variable_removal_target_12224`,
 /// `refuses_a_command_substitution_removal_target_12224`,
 /// `refuses_a_glob_removal_target_12224`,
-/// `refuses_a_glob_or_brace_in_any_component_12224`.
+/// `refuses_a_glob_or_brace_in_any_component_12224`,
+/// `refuses_a_star_target_12224`, `refuses_a_question_mark_target_12224`,
+/// `refuses_a_bracket_target_12224`, `refuses_a_brace_target_12224`,
+/// `refuses_a_paren_target_12224`, `refuses_a_pipe_target_12224`,
+/// `refuses_a_quoted_dollar_target_12224`,
+/// `refuses_an_unlisted_hash_target_12224`,
+/// `judges_plain_literal_targets_through_the_census_12224`.
 fn candidate_targets(command: &str, cwd: &Path, env: &PathEnv) -> Result<Vec<PathBuf>, String> {
     let mut out = Vec::new();
     // #12224 critic r5: every removal, not only the first one in the command.
@@ -146,16 +153,16 @@ fn candidate_targets(command: &str, cwd: &Path, env: &PathEnv) -> Result<Vec<Pat
         let Some((token, target)) = removal_target_path(&tail, &dir) else {
             continue;
         };
-        // #12224 critic r5: `"$w"` resolves to `<cwd>/$w`, which matches no
-        // root; refuse it for every caller instead of clearing it.
+        // #12224: fail closed. A deny-list of shell characters kept missing
+        // one (`*?[`, then `{`, then zsh `(`/`|`), so only a plain literal
+        // path reaches the census.
+        if !is_plain_literal_path(&token) {
+            return Err(non_literal_removal_reason(&token));
+        }
+        // #12224 critic r5: a `cd "$x"` before the removal leaves `$x` in the
+        // resolved directory even when the token itself is plain.
         if let Some(unresolved) = unresolved_target(&target) {
             return Err(unresolved_removal_reason(&token, &unresolved.token));
-        }
-        // #12224 delta critic: a glob or brace in ANY component (`.wor*/ta`,
-        // `.worktrees/{ta,tb}`, `.worktrees/t*/..`) matches no root as written,
-        // then the shell expands it to the live tree.
-        if token.contains(['*', '?', '[', '{']) {
-            return Err(unresolved_removal_reason(&token, &token));
         }
         if !out.contains(&target) {
             out.push(target);
@@ -167,6 +174,40 @@ fn candidate_targets(command: &str, cwd: &Path, env: &PathEnv) -> Result<Vec<Pat
             .filter(|p| p.is_dir() && p.join(".git").exists()),
     );
     Ok(out)
+}
+
+/// The characters a `git worktree remove` target may hold and still be judged
+/// by the live-root census, stated once for the check and the refusal (#12224).
+///
+/// Why: a target the shell would rewrite matches no live root as written and
+/// then expands to one, and a list of characters to refuse kept missing one.
+/// What: the safe set is ASCII letters and digits, `/`, `.`, `_`, `-`, `+` and
+/// a space. Bash and zsh treat none of them as glob, brace, quote, variable or
+/// history syntax, so the path the guard reads is the path the shell removes.
+/// Everything else is refused, `~`, `@`, `,`, `:`, `=` and non-ASCII letters
+/// included: `~` and a leading `=` expand, and the rest are left out because
+/// they gain nothing an ordinary worktree path needs. Expanded variables such
+/// as `$HOME` are refused too; the path must be written out in full.
+/// Test: `refuses_an_unlisted_hash_target_12224`,
+/// `judges_plain_literal_targets_through_the_census_12224`.
+const SAFE_TARGET_SET: &str = "ASCII letters and digits, `/`, `.`, `_`, `-`, `+` and a space";
+
+/// Whether every character of `token` is in [`SAFE_TARGET_SET`].
+fn is_plain_literal_path(token: &str) -> bool {
+    token
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-' | '+' | ' '))
+}
+
+/// The refusal for a target holding a character outside [`SAFE_TARGET_SET`].
+fn non_literal_removal_reason(token: &str) -> String {
+    format!(
+        "Removal denied — `git worktree remove {token}` is not a plain literal path. The guard \
+         judges a worktree-remove target against live tm sessions and tmux panes only when it \
+         holds nothing but {SAFE_TARGET_SET}; any other character may be a shell expansion, so \
+         the removal is refused for every caller. Write the worktree path out in full, one \
+         `git worktree remove /abs/path` per tree."
+    )
 }
 
 /// The refusal for a `git worktree remove` target the guard cannot resolve.
