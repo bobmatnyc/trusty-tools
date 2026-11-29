@@ -34,8 +34,8 @@ fn fake_cargo(tmp: &Path) -> PathBuf {
         log = log.display(),
         bin = bin.display()
     );
-    std::fs::write(&path, script).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // #12173: a write fd a sibling test's fork inherits made exec ETXTBSY.
+    trusty_common::exec_stub::write_executable(&path, script).unwrap();
     path
 }
 
@@ -357,8 +357,8 @@ fn fake_tctl(tmp: &Path, code: i32) -> PathBuf {
         "#!/bin/sh\necho \"$@\" >> '{}'\nexit {code}\n",
         log.display()
     );
-    std::fs::write(&path, script).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // #12173: same ETXTBSY race as `fake_cargo`; this test execs both.
+    trusty_common::exec_stub::write_executable(&path, script).unwrap();
     path
 }
 

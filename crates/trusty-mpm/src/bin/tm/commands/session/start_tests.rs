@@ -935,6 +935,9 @@ async fn run_inplace(
 }
 
 /// [`run_inplace`] with the user tier relocated to `config_dir` (#9999).
+///
+/// Pins the stand-in hook binary first, so the launch resolves tm's hooks
+/// on a host with no installed `tm`.
 async fn run_inplace_in(
     url: &str,
     target: &std::path::Path,
@@ -942,6 +945,9 @@ async fn run_inplace_in(
     config_dir: Option<&std::path::Path>,
     tmux_bin: std::path::PathBuf,
 ) -> anyhow::Result<()> {
+    // #12077: these starts use `tempfile::TempDir`, not `hermetic_temp_dir`, so
+    // nothing pinned the hook binary; a CI runner with no installed tm refused.
+    crate::test_support::pin_test_hook_exe();
     let fw = trusty_mpm::core::paths::FrameworkPaths::under(home);
     let daemon = trusty_mpm::client::DaemonClient::with_client(reqwest::Client::new(), url);
     trusty_mpm::core::tmux::with_tmux_binary(
