@@ -499,7 +499,8 @@ async fn revert_reactivation_restores_the_conversation_and_stop_cause() {
     let after = mgr
         .revert_reactivation(&prior, &marked)
         .await
-        .expect("revert");
+        .expect("revert")
+        .into_record();
 
     assert_eq!(after.state, ManagedSessionState::Stopped);
     assert_eq!(after.claude_session_id.as_deref(), Some("uuid-before"));
@@ -534,7 +535,8 @@ async fn revert_reactivation_from_an_active_prior_keeps_the_conversation() {
     let after = mgr
         .revert_reactivation(&prior, &marked)
         .await
-        .expect("revert");
+        .expect("revert")
+        .into_record();
 
     assert_eq!(after.state, ManagedSessionState::Stopped);
     assert_eq!(after.claude_session_id.as_deref(), Some("uuid-before"));
@@ -563,7 +565,8 @@ async fn revert_reactivation_leaves_a_record_that_left_active_alone() {
     let after = mgr
         .revert_reactivation(&prior, &marked)
         .await
-        .expect("revert");
+        .expect("revert")
+        .into_record();
 
     assert_eq!(after.state, ManagedSessionState::Decommissioned);
 }
@@ -587,9 +590,46 @@ async fn revert_reactivation_never_undoes_a_later_reactivate_12019() {
     let after = mgr
         .revert_reactivation(&prior, &first)
         .await
-        .expect("revert");
+        .expect("revert")
+        .into_record();
 
     assert_eq!(after.state, ManagedSessionState::Active);
     let stored = mgr.get(&id).await.expect("stored");
     assert_eq!(stored.state, ManagedSessionState::Active, "persisted");
+}
+
+/// #12019 (critic, fix bar): a decision that restamps `last_activity_at`
+/// between the mark and the rollback does not end the attempt, so the
+/// rollback still restores the prior state.
+/// Test: this function IS the test. Fails if the revert keys its token on the
+/// stored `last_activity_at`, where it returns the record `Active`.
+#[tokio::test]
+async fn revert_reactivation_rolls_back_after_a_pending_decision_restamp_12019() {
+    let dir = TempDir::new().unwrap();
+    let workspace = TempDir::new().unwrap();
+    let (mgr, _fake) = make_manager(&dir).await;
+    let id = session_with_conversation(&mgr, workspace.path()).await;
+    mgr.stop(&id).await.expect("stop");
+    let prior = mgr.get(&id).await.expect("prior");
+    let marked = mgr.mark_reactivated(&id).await.expect("reactivate");
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    mgr.set_pending_decision(&id, "proceed?", None)
+        .await
+        .expect("decision");
+    let restamped = mgr.get(&id).await.expect("restamped");
+    assert_ne!(
+        restamped.last_activity_at, marked.last_activity_at,
+        "premise: the decision restamps the record"
+    );
+
+    let after = mgr
+        .revert_reactivation(&prior, &marked)
+        .await
+        .expect("revert")
+        .into_record();
+
+    assert_eq!(after.state, ManagedSessionState::Stopped, "not rolled back");
+    let stored = mgr.get(&id).await.expect("stored");
+    assert_eq!(stored.state, ManagedSessionState::Stopped, "persisted");
+    assert_eq!(stored.stop_cause, prior.stop_cause);
 }

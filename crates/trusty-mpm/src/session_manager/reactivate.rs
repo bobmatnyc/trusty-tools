@@ -140,7 +140,11 @@ impl SessionManager {
         // re-sync gate — and prevents a lingering pre-reactivation id from
         // ever being compared against a later, unrelated report.
         record.claude_session_id = None;
-        self.store.write().await.upsert(record.clone()).await?;
+        let mut guard = self.store.write().await;
+        guard.upsert(record.clone()).await?;
+        // #12019: the token `revert_reactivation` compares, set under the guard.
+        guard.begin_reactivate_attempt(&record);
+        drop(guard);
         // #7087: Stopped/Decommissioned -> Active re-enters the active-project
         // set — a revived tombstone in particular is a project that was gone
         // from the set entirely one call ago.
@@ -164,12 +168,14 @@ impl SessionManager {
     /// restores `prior`'s `claude_session_id`, plus its `terminal_at` and
     /// `stop_cause` when the target is `prior.state`. A record that is no
     /// longer `Active` is returned unchanged: something else already moved it.
-    /// #12019: so is one whose `last_activity_at` differs from `marked`'s, the
-    /// stamp this attempt's [`Self::mark_reactivated`] wrote. Any later write
-    /// that restamps it (a second reactivate, a stop) means the record is no
-    /// longer this attempt's to undo.
+    /// #12019: so is one `marked` is no longer the live attempt on
+    /// ([`super::store::SessionStore::is_live_reactivate_attempt`]): it left
+    /// `Active` since, so a later reactivate or resume owns it. A rename or a
+    /// decision that restamps `last_activity_at` does not end the attempt.
+    /// The answer says which happened ([`Reverted`]).
     /// Test: `a_failed_unpark_rolls_the_reactivate_back_to_stopped`,
     /// `revert_reactivation_never_undoes_a_later_reactivate_12019`,
+    /// `revert_reactivation_rolls_back_after_a_pending_decision_restamp_12019`,
     /// `a_failed_project_reactivation_rolls_the_reactivate_back`,
     /// `revert_reactivation_restores_the_conversation_and_stop_cause`,
     /// `revert_reactivation_from_an_active_prior_keeps_the_conversation`,
@@ -178,16 +184,21 @@ impl SessionManager {
         &self,
         prior: &SessionRecord,
         marked: &SessionRecord,
-    ) -> Result<SessionRecord, ManagedError> {
+    ) -> Result<Reverted, ManagedError> {
         // #12012: one guard over read, check and write, so a decommission
         // landing in between is never overwritten (as #9034).
         let mut guard = self.store.write().await;
         let mut record = guard.get(&prior.id).await?;
+        if record.state != ManagedSessionState::Active {
+            let reason = format!("it already reads {}", record.state);
+            return Ok(Reverted::Kept { record, reason });
+        }
         // #12019: the per-attempt token, re-checked under the guard (as #9034).
-        if record.state != ManagedSessionState::Active
-            || record.last_activity_at != marked.last_activity_at
-        {
-            return Ok(record);
+        if !guard.is_live_reactivate_attempt(marked) {
+            let reason = "it left Active since this attempt, and a later reactivate \
+                          or resume owns it"
+                .to_string();
+            return Ok(Reverted::Kept { record, reason });
         }
         let target = match &prior.state {
             ManagedSessionState::Active => ManagedSessionState::Stopped,
@@ -206,6 +217,28 @@ impl SessionManager {
         // #7087: leaving Active changes the active-project set again.
         self.bump_residency_generation();
         info!(id = %prior.id, state = %record.state, "in-place reactivate rolled back (#12012)");
-        Ok(record)
+        Ok(Reverted::RolledBack(record))
+    }
+}
+
+/// What [`SessionManager::revert_reactivation`] did (#12019).
+#[derive(Debug)]
+pub(crate) enum Reverted {
+    /// The record was written back to the prior state; the stored record.
+    RolledBack(SessionRecord),
+    /// Nothing was written: the stored record, and why it was left alone.
+    Kept {
+        record: SessionRecord,
+        reason: String,
+    },
+}
+
+#[cfg(test)]
+impl Reverted {
+    /// The stored record after the call, either way.
+    pub(crate) fn into_record(self) -> SessionRecord {
+        match self {
+            Self::RolledBack(record) | Self::Kept { record, .. } => record,
+        }
     }
 }

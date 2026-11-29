@@ -11,6 +11,11 @@ Fixed
   so the runtime reaper never records a death for an aborted reactivate. A
   rollback only undoes its own attempt: a later reactivate of the same record
   is left `Active`.
+- A rename or a pending decision written while an in-place reactivate waits
+  no longer blocks its rollback: the attempt is tracked by an in-memory token
+  that only a write off `Active` ends, not by the record's activity stamp. A
+  rollback that writes nothing now says it did not roll back and why, instead
+  of reporting "rolled back to Active".
 - `tm` prints one line before an in-place reactivate that may wait for the
   daemon to restore the project index, so a long wait does not look like a
   hang (Refs #12019).

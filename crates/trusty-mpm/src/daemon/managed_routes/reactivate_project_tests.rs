@@ -565,4 +565,113 @@ async fn a_late_rollback_never_undoes_a_later_reactivate_12019() {
         ManagedSessionState::Active,
         "attempt 1's rollback undid attempt 2"
     );
+    // #12019: the answer never claims a rollback the guard declined.
+    let text = format!("{got:?}");
+    assert!(text.contains("was not rolled back"), "{text}");
+    assert!(!text.contains("rolled back to Active"), "{text}");
+}
+
+/// An `io::Write` over a shared buffer, handed to `tracing_subscriber::fmt`.
+#[derive(Clone, Default)]
+struct CaptureWriter(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for CaptureWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().expect("capture lock").extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for CaptureWriter {
+    type Writer = CaptureWriter;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+
+/// Mark `id` Active, detach its steps (with `prior`) against a 30 s unpark,
+/// hang up at once, and answer the warn/error log once it names `needle`.
+async fn hangup_log(
+    state: &Arc<DaemonState>,
+    id: &ManagedSessionId,
+    prior: Option<crate::session_manager::SessionRecord>,
+    before_hangup: impl std::future::Future<Output = ()>,
+    needle: &str,
+) -> String {
+    let logs = CaptureWriter::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(logs.clone())
+        .with_max_level(tracing::Level::WARN)
+        .with_ansi(false)
+        .finish();
+    // Current-thread runtime: the spawned steps task logs on this thread.
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let mgr = state.session_manager().await;
+    let marked = mgr.mark_reactivated(id).await.expect("mark");
+    before_hangup.await;
+    let detached = super::steps::detach(
+        Arc::clone(state),
+        mgr,
+        marked,
+        prior,
+        Duration::from_secs(60),
+    );
+    drop(detached); // the route is gone, as on a socket hang-up
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let text =
+            String::from_utf8(logs.0.lock().expect("capture lock").clone()).expect("utf-8 log");
+        if text.contains(needle) || tokio::time::Instant::now() >= deadline {
+            return text;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// #12019 (Fail-Open Check): a hang-up with no prior snapshot names the
+/// rollback it could not make and leaves the record as it is.
+/// Test: this function IS the test. Fails if the hang-up arm reports a
+/// rollback, or reports nothing, when `prior` is `None`.
+#[tokio::test]
+async fn a_socket_hangup_with_no_prior_record_names_the_missed_rollback_12019() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let search = unpark_search_after(Duration::from_secs(30), true).await;
+    let (state, id, _rig) = hangup_rig(dir.path(), &search).await;
+
+    let needle = "could not be rolled back (no prior record)";
+    let logs = hangup_log(&state, &id, None, async {}, needle).await;
+
+    assert!(logs.contains(needle), "{logs}");
+    assert!(!logs.contains("was rolled back to"), "{logs}");
+    assert_eq!(
+        session_state(&state, &id).await,
+        ManagedSessionState::Active
+    );
+}
+
+/// #12019 (Fail-Open Check): a hang-up whose `revert_reactivation` errors (the
+/// record is gone from the store) names the failed rollback.
+/// Test: this function IS the test. Fails if the hang-up arm drops the error
+/// or reports a rollback.
+#[tokio::test]
+async fn a_socket_hangup_whose_rollback_fails_names_the_failure_12019() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let search = unpark_search_after(Duration::from_secs(30), true).await;
+    let (state, id, _rig) = hangup_rig(dir.path(), &search).await;
+    let mgr = state.session_manager().await;
+    let prior = mgr.get(&id).await.expect("prior");
+
+    let needle = "rolling the session record back also failed";
+    let remove = async {
+        mgr.store.write().await.remove(&id).await.expect("remove");
+    };
+    let logs = hangup_log(&state, &id, Some(prior), remove, needle).await;
+
+    assert!(logs.contains(needle), "{logs}");
+    assert!(!logs.contains("was rolled back to"), "{logs}");
 }

@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use crate::daemon::rpc::managed::outcome::RouteOutcome;
 use crate::daemon::state::DaemonState;
+use crate::session_manager::reactivate::Reverted;
 use crate::session_manager::{SessionManager, SessionRecord};
 
 use super::super::record_to_summary;
@@ -151,9 +152,12 @@ async fn reactivate_project_and_index(
 ///
 /// What: [`SessionManager::revert_reactivation`] to the attempt's prior record,
 /// guarded by its marked record (#12019); a missing snapshot or a failed
-/// rollback is named in the text and logged.
+/// rollback is named in the text and logged. #12019: a revert that wrote
+/// nothing says so and why, never "rolled back".
 /// Test: `a_failed_unpark_rolls_the_reactivate_back_to_stopped`,
-/// `a_late_rollback_never_undoes_a_later_reactivate_12019`.
+/// `a_late_rollback_never_undoes_a_later_reactivate_12019`,
+/// `a_socket_hangup_with_no_prior_record_names_the_missed_rollback_12019`,
+/// `a_socket_hangup_whose_rollback_fails_names_the_failure_12019`.
 async fn roll_back(attempt: &Attempt, why: String) -> String {
     let Some(prior) = attempt.prior.as_ref() else {
         tracing::error!("in-place reactivate failed with no prior record to roll back to: {why}");
@@ -164,8 +168,13 @@ async fn roll_back(attempt: &Attempt, why: String) -> String {
         .revert_reactivation(prior, &attempt.marked)
         .await
     {
-        Ok(record) => format!(
+        Ok(Reverted::RolledBack(record)) => format!(
             "{why}; the session record was rolled back to {}",
+            record.state
+        ),
+        // #12019: true text when the guard kept the record as it was.
+        Ok(Reverted::Kept { record, reason }) => format!(
+            "{why}; the session record was not rolled back and still reads {}: {reason}",
             record.state
         ),
         Err(e) => {
