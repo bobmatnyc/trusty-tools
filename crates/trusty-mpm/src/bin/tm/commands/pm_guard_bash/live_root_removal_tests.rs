@@ -437,22 +437,125 @@ fn refuses_a_group_dash_c_directory_12224() {
     );
 }
 
-/// #12224: a plain `cd ..` out of the real cwd is no expansion; the removal
-/// reaches the census and, with no live holder, is allowed.
-#[test]
-fn judges_a_plain_cd_parent_through_the_census_12224() {
+/// Run `command` from `cwd` with tm-ta's tree live, and assert it is refused
+/// before the census is asked; the refusal names the accepted form and holds
+/// every string in `names`.
+fn assert_refused_before_census_from(command: &str, cwd_below_repo: &str, names: &[&str]) {
     let dir = TempDir::new().expect("tempdir");
     let wt = worktree(&dir);
     let repo = wt.parent().and_then(Path::parent).expect("repo");
-    let sub = repo.join("crates");
-    std::fs::create_dir_all(&sub).expect("mkdir crates");
+    let cwd = repo.join(cwd_below_repo);
+    std::fs::create_dir_all(&cwd).expect("mkdir cwd");
+    let asked = Cell::new(0);
+    let census = || {
+        asked.set(asked.get() + 1);
+        Ok(vec![session_at(&wt)])
+    };
+    let reason = evaluate_live_root_removal(command, &cwd, &census);
+    let reason = reason.unwrap_or_else(|| panic!("`{command}` must refuse"));
+    assert_eq!(
+        asked.get(),
+        0,
+        "`{command}` refused only by the census: {reason}"
+    );
+    for name in names
+        .iter()
+        .chain(&["at most one `-C`", "plain relative path"])
+    {
+        assert!(reason.contains(name), "names `{name}`: {reason}");
+    }
+}
+
+/// [`assert_refused_before_census_from`] run from the repository root.
+fn assert_refused_before_census(command: &str, names: &[&str]) {
+    assert_refused_before_census_from(command, "", names);
+}
+
+/// #12224 delta critic, DIRECT-AC3: a plain `cd ..` is refused now that `..`
+/// is refused in every raw operand. Replaces the earlier accept test
+/// `judges_a_plain_cd_parent_through_the_census_12224`.
+#[test]
+fn refuses_a_plain_cd_parent_12224() {
+    assert_refused_before_census_from(
+        "cd .. && git worktree remove .worktrees/ta",
+        "crates",
+        &["cd ..", "`..`"],
+    );
+}
+
+/// DIRECT-AC3 finding 1: `"$X/.."` cancels `$X` under lexical normalization,
+/// so the raw `cd` operand is judged before any resolution.
+#[test]
+fn refuses_a_cd_into_an_expansion_parent_12224() {
+    assert_refused_before_census(
+        r#"cd "$X/.." && git worktree remove ta"#,
+        &["$X/..", "not a plain literal path"],
+    );
+}
+
+/// DIRECT-AC3 finding 1: the same cancellation through a `git -C` operand.
+#[test]
+fn refuses_a_dash_c_substitution_parent_12224() {
+    assert_refused_before_census(
+        r#"git -C "$(x)/.." worktree remove ta"#,
+        &["$(x)/..", "not a plain literal path"],
+    );
+}
+
+/// DIRECT-AC3 finding 2: git applies `-C` flags cumulatively, so the removal
+/// runs in `.worktrees`, not at the last `-C`.
+#[test]
+fn refuses_a_repeated_dash_c_ending_at_dot_12224() {
+    assert_refused_before_census(
+        "git -C .worktrees -C . worktree remove ta",
+        &["more than one `-C`"],
+    );
+}
+
+/// DIRECT-AC3 finding 2: a glob in a `-C` the last-wins fold would discard.
+#[test]
+fn refuses_a_repeated_dash_c_with_a_glob_12224() {
+    assert_refused_before_census(
+        "git -C '.wor*' -C . worktree remove ta",
+        &["more than one `-C`"],
+    );
+}
+
+/// DIRECT-AC3 finding 2: two plain `-C` flags are refused, not folded.
+#[test]
+fn refuses_two_plain_dash_c_flags_12224() {
+    assert_refused_before_census("git -C a -C b worktree remove ta", &["more than one `-C`"]);
+}
+
+/// DIRECT-AC3 (c): a `..` component in the removal target itself is refused.
+#[test]
+fn refuses_a_parent_component_in_the_target_12224() {
+    assert_refused_before_census(
+        "git worktree remove .worktrees/x/../ta",
+        &[".worktrees/x/../ta", "`..`"],
+    );
+}
+
+/// DIRECT-AC3: one plain literal `-C` reaches the census and is judged there.
+/// Not live: allowed. Live: refused, naming the session.
+#[test]
+fn judges_a_single_plain_dash_c_through_the_census_12224() {
+    let dir = TempDir::new().expect("tempdir");
+    let wt = worktree(&dir);
+    let repo = wt.parent().and_then(Path::parent).expect("repo");
     let elsewhere = repo.join(".worktrees/elsewhere");
     let asked = Cell::new(0);
     let census = || {
         asked.set(asked.get() + 1);
         Ok(vec![session_at(&elsewhere)])
     };
-    let command = "cd .. && git worktree remove .worktrees/ta";
-    assert_eq!(evaluate_live_root_removal(command, &sub, &census), None);
-    assert!(asked.get() >= 1, "`{command}` must reach the census");
+    let command = "git -C .worktrees worktree remove ta";
+    assert_eq!(evaluate_live_root_removal(command, repo, &census), None);
+    assert_eq!(asked.get(), 1, "`{command}` must reach the census");
+
+    let reason = verdict(command, repo, Ok(vec![session_at(&wt)]));
+    assert!(
+        reason.as_deref().is_some_and(|r| r.contains("tm-ta")),
+        "`{command}` -> {reason:?}"
+    );
 }

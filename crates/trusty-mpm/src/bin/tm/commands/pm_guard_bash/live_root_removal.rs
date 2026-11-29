@@ -28,8 +28,10 @@ use std::path::{Path, PathBuf};
 use trusty_mpm::session_manager::live_roots::{Census, live_roots, removal_refusal};
 
 use super::super::destructive_delete::{DELETE_VERBS, delete_targets, verb_name};
+use super::super::main_checkout::cd_tracking::cd_destination;
 use super::super::main_checkout::git_verb_targets_with_tail;
-use super::super::shell_groups;
+use super::super::shell_groups::{self, Step};
+use super::super::shell_lex;
 use super::super::{
     DeleteTarget, PathEnv, evaluate_destructive_delete_command, resolve_target_path,
     split_shell_segments, unresolved_target,
@@ -83,8 +85,9 @@ pub(crate) fn delete_refusal(
 /// What: `None` when the command deletes no candidate, or when the census names
 /// nothing at or under any candidate; otherwise the deny reason, which names
 /// every holder found, or quotes why the census could not be taken. A
-/// `git worktree remove` target that does not resolve to a literal path
-/// refuses before the census is taken.
+/// `git worktree remove` outside the accepted form ([`accepted_form`]) — a
+/// non-literal or `..` operand, or more than one `-C` — refuses before the
+/// census is taken.
 /// Test: `refuses_worktree_remove_of_a_live_sessions_root_naming_it_12224`,
 /// `refuses_worktree_remove_of_a_live_panes_cwd_naming_it_12224`,
 /// `refuses_with_and_without_force_12224`,
@@ -102,6 +105,10 @@ pub(crate) fn evaluate_live_root_removal(
     // #9127: a removal the shell-group walk cannot place has no knowable
     // target, so it refuses for every caller rather than guessing one.
     if let Some(reason) = shell_groups::unplaced_git_verb_reason(command, is_worktree_remove) {
+        return Some(reason);
+    }
+    // #12224 DIRECT-AC3: the raw operands, before anything resolves them.
+    if let Some(reason) = raw_operand_refusal(command) {
         return Some(reason);
     }
     let candidates = match candidate_targets(command, cwd, &PathEnv::from_process()) {
@@ -132,8 +139,8 @@ pub(crate) fn evaluate_live_root_removal(
 /// and leaving them out keeps the census off ordinary cleanup. `Err` with the
 /// refusal when a `git worktree remove` target holds a character outside
 /// [`SAFE_TARGET_SET`], or resolves through an expansion the guard cannot
-/// perform, or runs in a `cd`/`git -C` directory whose part beyond the real
-/// cwd holds such a character.
+/// perform. The `cd` and `git -C` directories are judged raw, earlier, by
+/// [`raw_operand_refusal`].
 /// Test: `refuses_a_live_root_named_second_after_and_12224`,
 /// `refuses_a_live_root_named_second_after_semicolon_12224`,
 /// `refuses_a_live_root_reached_through_a_cd_branch_12224`,
@@ -148,8 +155,7 @@ pub(crate) fn evaluate_live_root_removal(
 /// `refuses_an_unlisted_hash_target_12224`,
 /// `judges_plain_literal_targets_through_the_census_12224`,
 /// `refuses_a_glob_cd_directory_12224`,
-/// `refuses_a_group_dash_c_directory_12224`,
-/// `judges_a_plain_cd_parent_through_the_census_12224`.
+/// `refuses_a_group_dash_c_directory_12224`.
 fn candidate_targets(command: &str, cwd: &Path, env: &PathEnv) -> Result<Vec<PathBuf>, String> {
     let mut out = Vec::new();
     // #12224 critic r5: every removal, not only the first one in the command.
@@ -167,12 +173,6 @@ fn candidate_targets(command: &str, cwd: &Path, env: &PathEnv) -> Result<Vec<Pat
         // resolved directory even when the token itself is plain.
         if let Some(unresolved) = unresolved_target(&target) {
             return Err(unresolved_removal_reason(&token, &unresolved.token));
-        }
-        // #12224 delta critic: `cd .wor* && git worktree remove ta` keeps the
-        // glob in the directory. Judge what the command adds to the real cwd.
-        let added = beyond_cwd(&dir, cwd);
-        if !is_plain_literal_path(&added) {
-            return Err(non_literal_directory_reason(&token, &added));
         }
         if !out.contains(&target) {
             out.push(target);
@@ -215,40 +215,8 @@ fn non_literal_removal_reason(token: &str) -> String {
         "Removal denied — `git worktree remove {token}` is not a plain literal path. The guard \
          judges a worktree-remove target against live tm sessions and tmux panes only when it \
          holds nothing but {SAFE_TARGET_SET}; any other character may be a shell expansion, so \
-         the removal is refused for every caller. Write the worktree path out in full, one \
-         `git worktree remove /abs/path` per tree."
-    )
-}
-
-/// The components of `dir` past its longest common prefix with `cwd`, joined.
-///
-/// Why: the real cwd is not the command's to choose, so a repository path
-/// holding `@` or `~` must not refuse every removal; only the part the command
-/// itself adds through `cd` or `git -C` is judged.
-fn beyond_cwd(dir: &Path, cwd: &Path) -> String {
-    let shared = dir
-        .components()
-        .zip(cwd.components())
-        .take_while(|(a, b)| a == b)
-        .count();
-    dir.components()
-        .skip(shared)
-        .collect::<PathBuf>()
-        .to_string_lossy()
-        .into_owned()
-}
-
-/// The refusal for a `cd` or `git -C` directory holding a character outside
-/// [`SAFE_TARGET_SET`].
-fn non_literal_directory_reason(token: &str, added: &str) -> String {
-    format!(
-        "Removal denied — `git worktree remove {token}` runs in a directory the command \
-         reaches through `{added}`, which is not a plain literal path. The guard judges a \
-         worktree removal against live tm sessions and tmux panes only when every directory \
-         the command changes into holds nothing but {SAFE_TARGET_SET}; any other character \
-         may be a shell expansion, so the removal is refused for every caller. Run from the \
-         repository root with a plain relative path, one `git worktree remove <path>` per \
-         tree."
+         the removal is refused for every caller. Write the worktree path out in full. {}",
+        accepted_form()
     )
 }
 
@@ -258,9 +226,148 @@ fn unresolved_removal_reason(token: &str, expansion: &str) -> String {
         "Removal denied — `git worktree remove {token}` names its target through the \
          unresolved shell expansion `{expansion}`. The guard cannot tell whether that path is a \
          live tm session's project root or a live tmux pane's working directory, so it refuses \
-         the removal for every caller. Write the worktree path out in full, one \
-         `git worktree remove /abs/path` per tree."
+         the removal for every caller. Write the worktree path out in full. {}",
+        accepted_form()
     )
+}
+
+/// The one form of `git worktree remove` the live-root rule judges, named by
+/// every refusal of this rule that is not a census verdict (#12224).
+fn accepted_form() -> String {
+    format!(
+        "Accepted form: one `git worktree remove <path>` per command, run from the repository \
+         root with a plain relative path (or the absolute path written out); the path and \
+         every `cd` or `git -C` directory hold nothing but {SAFE_TARGET_SET}, with at most \
+         one `-C` and no `..` component."
+    )
+}
+
+/// Whether `token` has a `..` path component.
+fn has_parent_component(token: &str) -> bool {
+    token.split('/').any(|c| c == "..")
+}
+
+/// The refusal for a raw operand outside the accepted form; `what` quotes the
+/// operand as written and `why` says what is wrong with it.
+fn operand_refusal(what: &str, why: &str) -> String {
+    format!(
+        "Removal denied — {what} {why}. The guard judges a worktree removal against live tm \
+         sessions and tmux panes only in the accepted form, so the removal is refused for every \
+         caller. {}",
+        accepted_form()
+    )
+}
+
+/// Why `operand`, a raw `cd` or `-C` directory or a removal target, is outside
+/// the accepted form; `None` when it is a plain literal path with no `..`.
+fn raw_operand_fault(operand: &str) -> Option<&'static str> {
+    if !is_plain_literal_path(operand) {
+        Some("is not a plain literal path")
+    } else if has_parent_component(operand) {
+        Some("holds a `..` component")
+    } else {
+        None
+    }
+}
+
+/// Judge the RAW operands of every `git worktree remove`, before any
+/// resolution or normalization (#12224 delta critic, DIRECT-AC3).
+///
+/// Why: lexical normalization lets a `..` cancel a non-literal component, so
+/// `cd "$X/.." && git worktree remove ta` resolved to a plain directory; and
+/// git applies repeated `-C` flags cumulatively while the shared walk keeps
+/// only the last one.
+/// What: walks the command's steps in order. Each `cd` operand before a
+/// removal, each `-C` operand of the removal and its target must be a plain
+/// literal path with no `..`; a bare `cd` or `cd -` names no directory and is
+/// refused; more than one `-C` is refused, not folded. Every `cd` before the
+/// removal is judged, including one a subshell scoped away (fail closed).
+/// Test: `refuses_a_cd_into_an_expansion_parent_12224`,
+/// `refuses_a_dash_c_substitution_parent_12224`,
+/// `refuses_a_repeated_dash_c_ending_at_dot_12224`,
+/// `refuses_a_repeated_dash_c_with_a_glob_12224`,
+/// `refuses_two_plain_dash_c_flags_12224`,
+/// `refuses_a_parent_component_in_the_target_12224`,
+/// `refuses_a_plain_cd_parent_12224`,
+/// `judges_a_single_plain_dash_c_through_the_census_12224`.
+fn raw_operand_refusal(command: &str) -> Option<String> {
+    let mut cds: Vec<(String, Option<String>)> = Vec::new();
+    for step in shell_groups::grouped_steps(command).steps {
+        let Step::Command(text) = step else {
+            continue;
+        };
+        let trimmed = text.trim();
+        if first_command_token(trimmed).as_deref() == Some("cd") {
+            cds.push((trimmed.to_string(), cd_destination(trimmed)));
+            continue;
+        }
+        let Some((argv, _)) = shell_lex::git_subcommand_candidates(trimmed) else {
+            continue;
+        };
+        let Some(at) = (0..argv.len()).find(|&i| is_worktree_remove(&argv[i], &argv[i + 1..]))
+        else {
+            continue;
+        };
+        if let Some(reason) = removal_operands_refusal(&cds, &argv, at) {
+            return Some(reason);
+        }
+    }
+    None
+}
+
+/// The refusal for one removal at `argv[at]`, given the `cd`s before it.
+fn removal_operands_refusal(
+    cds: &[(String, Option<String>)],
+    argv: &[String],
+    at: usize,
+) -> Option<String> {
+    for (segment, dest) in cds {
+        match dest.as_deref() {
+            None | Some("-") => {
+                return Some(operand_refusal(
+                    &format!("`{segment}` before `git worktree remove`"),
+                    "changes to a directory the command does not name",
+                ));
+            }
+            Some(dest) => {
+                if let Some(why) = raw_operand_fault(dest) {
+                    return Some(operand_refusal(
+                        &format!("`cd {dest}` before `git worktree remove`"),
+                        why,
+                    ));
+                }
+            }
+        }
+    }
+    let dash_c: Vec<Option<&String>> = (0..at)
+        .filter(|&i| argv[i] == "-C")
+        .map(|i| argv.get(i + 1).filter(|_| i + 1 < at))
+        .collect();
+    if dash_c.len() > 1 {
+        return Some(operand_refusal(
+            &format!("`{}`", argv[..at + 2].join(" ")),
+            "carries more than one `-C`, which git applies cumulatively",
+        ));
+    }
+    if let Some(op) = dash_c.first() {
+        let op = op.map_or("", String::as_str);
+        if let Some(why) = raw_operand_fault(op).or(op.is_empty().then_some("is empty")) {
+            return Some(operand_refusal(
+                &format!("the `git -C {op}` directory"),
+                why,
+            ));
+        }
+    }
+    let target = argv[at + 2..]
+        .iter()
+        .find(|t| !t.starts_with('-') && !t.is_empty())?;
+    // A non-literal target keeps the refusal `candidate_targets` gives it.
+    (is_plain_literal_path(target) && has_parent_component(target)).then(|| {
+        operand_refusal(
+            &format!("`git worktree remove {target}`"),
+            "holds a `..` component",
+        )
+    })
 }
 
 /// Every delete-verb target in `command`, resolved against a `cd`-tracked
