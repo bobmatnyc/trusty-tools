@@ -69,9 +69,9 @@ pub(crate) async fn bound_daemon_pid(socket: &Path) -> anyhow::Result<u32> {
     let stream =
         match tokio::time::timeout(DIAL_TIMEOUT, tokio::net::UnixStream::connect(socket)).await {
             Ok(Ok(stream)) => stream,
-            Ok(Err(e)) => anyhow::bail!(
-                "no trusty-mpm daemon is bound to {shown} ({e}); nothing was stopped"
-            ),
+            Ok(Err(e)) => {
+                anyhow::bail!("no trusty-mpm daemon is bound to {shown} ({e}); nothing was stopped")
+            }
             Err(_) => anyhow::bail!(
                 "no trusty-mpm daemon answered on {shown} within {}s; nothing was stopped",
                 DIAL_TIMEOUT.as_secs()
