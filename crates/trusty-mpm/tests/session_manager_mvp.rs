@@ -976,7 +976,7 @@ use trusty_mpm::session_manager::ManagedSessionId as ResumeSessionId;
 //
 // Why: `resolve_statusline_binary`'s PATH-lookup fallback (see
 // `core::session_launch::settings::STATUSLINE_BIN_NAMES`) is exercised by
-// `resume_managed_heals_stale_bare_status_line_command` below. `current_exe()`
+// `resume_managed_never_repoints_a_project_status_line_12077` below. `current_exe()`
 // is unconditionally an ephemeral `target/debug/deps/...` path inside a
 // `cargo test` binary, so that test ALWAYS falls through to the PATH-lookup
 // branch — whether it then finds a real `tm`/`trusty-mpm` binary depends
@@ -998,7 +998,7 @@ impl PathGuard {
     /// sufficient to make a fake binary the first hit.
     /// What: saves the current `PATH`, sets `PATH` to `<dir>:<old PATH>`,
     /// returns a guard.
-    /// Test: exercised by `resume_managed_heals_stale_bare_status_line_command`.
+    /// Test: exercised by `resume_managed_never_repoints_a_project_status_line_12077`.
     fn prepend(dir: &std::path::Path) -> Self {
         let prev = std::env::var("PATH").ok();
         let new_path = match &prev {
@@ -1029,7 +1029,7 @@ impl Drop for PathGuard {
 /// #7862: `claude` needs the identical stub, so the helper takes the name
 /// rather than growing a second copy of itself.
 /// What: writes a trivial shell script and chmods it `0o755`.
-/// Test: exercised by `resume_managed_heals_stale_bare_status_line_command`
+/// Test: exercised by `resume_managed_never_repoints_a_project_status_line_12077`
 /// and `resume_managed_errors_when_the_launch_is_typed_but_no_runtime_appears`.
 fn write_fake_binary(dir: &std::path::Path, name: &str) -> PathBuf {
     let bin = dir.join(name);
@@ -1039,29 +1039,20 @@ fn write_fake_binary(dir: &std::path::Path, name: &str) -> PathBuf {
     bin
 }
 
-/// #1913 self-heal: `resume_managed` must backfill a missing `statusLine` key
-/// in a resumed session's workspace, even though the workspace was never
-/// prepared by `prepare_session*` in the first place.
+/// #12077 (g): `resume_managed` writes no `statusLine` into a resumed
+/// session's workspace.
 ///
-/// Why: sessions spawned via the (pre-#1913) broken in-project worktree path
-/// never ran the prep pipeline at all, so their `.claude/settings.json` is
-/// permanently missing `statusLine` — and nothing else in the launch path
-/// would ever add it. `resume_managed` now defensively calls
-/// `ensure_status_line` on every resume so such a session self-heals the next
-/// time an operator resumes it, without re-running the (heavier, not fully
-/// idempotent) full prep pipeline.
-/// What: seeds a session whose `workspace_path` is a real temp directory with
-/// NO `.claude/settings.json` (simulating the pre-fix broken state), stops it
-/// (`Stopped` is resumable), calls `resume_managed`, and asserts
-/// `<workspace>/.claude/settings.json` now exists and contains `"statusLine"`.
-/// The runtime adapter spawn itself is allowed to fail in CI (no real
-/// `tmux`/`claude` binary) — `resume_managed` never propagates that failure —
-/// so this test only asserts on the self-heal side effect, not the spawn
-/// outcome.
+/// Why: tm's `statusLine` rides on the launch's `--settings` body, so a resume
+/// that wrote one into `.claude/settings.json` would rewrite a file tm no
+/// longer owns (the #1913 resume backfill this test used to assert is retired).
+/// What: seeds a session whose workspace has NO `.claude/settings.json`, stops
+/// it, calls `resume_managed`, and asserts the file is still absent. The
+/// runtime spawn may fail in CI (no real `tmux`/`claude`); `resume_managed`
+/// never propagates that, so only the file is asserted.
 /// Test: this function IS the test.
 #[tokio::test]
 #[serial_test::serial]
-async fn resume_managed_backfills_missing_status_line() {
+async fn resume_managed_writes_no_status_line_12077() {
     // Hermetic framework root with FakeNoopTmuxDriver — no real tmux sessions
     // are created, so nothing can escape into the production store (#1790).
     let root = TempDir::new().unwrap();
@@ -1102,20 +1093,13 @@ async fn resume_managed_backfills_missing_status_line() {
     mgr.stop(&id).await.expect("stop");
 
     // `resume_managed` never propagates a runtime-adapter spawn failure (CI has
-    // no real tmux/claude binary), so we don't assert on its Ok/Err — only on
-    // the self-heal side effect, which must land regardless of spawn outcome.
+    // no real tmux/claude binary), so we don't assert on its Ok/Err.
     let _ = resume_managed(&state, &id).await;
 
-    let content = std::fs::read_to_string(&settings_path).unwrap_or_else(|e| {
-        panic!(
-            "resume_managed must backfill {}: {e}",
-            settings_path.display()
-        )
-    });
     assert!(
-        content.contains("statusLine"),
-        "resumed workspace settings.json must carry the statusLine key \
-         (the #1913 self-heal); got: {content}"
+        !settings_path.exists(),
+        "resume_managed must not create {}",
+        settings_path.display()
     );
 }
 
@@ -1292,7 +1276,7 @@ async fn resume_managed_errors_when_the_launch_is_typed_but_no_runtime_appears()
 /// adapter itself is still allowed to fail in CI — no real `tmux`/`claude`
 /// binary on PATH — so this test does not assert the final state is
 /// `Active`; only that the deployment gate is never the terminal error,
-/// mirroring `resume_managed_backfills_missing_status_line`'s established
+/// mirroring `resume_managed_writes_no_status_line_12077`'s established
 /// pattern of not asserting on the spawn outcome.)
 /// Test: this function IS the test.
 #[tokio::test]
@@ -1380,29 +1364,20 @@ async fn resume_managed_launches_despite_incomplete_deployment() {
     );
 }
 
-/// #1914 self-heal: `resume_managed` must also upgrade a STALE bare
-/// `tm statusline` command already on disk to an absolute path, not just
-/// backfill a missing key.
+/// #12077 (g): `resume_managed` never rewrites a project file's `statusLine`
+/// to a resolved tm path.
 ///
-/// Why: a workspace prepared by a pre-#1914 build wrote the literal bare
-/// string `"tm statusline"`, which silently fails to render under a minimal
-/// `PATH` (e.g. launchd, Claude Code's own spawn environment). This extends
-/// the SAME resume self-heal entry point `resume_managed_backfills_missing_status_line`
-/// exercises (`ensure_status_line` → `write_status_line`) rather than adding a
-/// second hook, so both self-heal concerns land through one code path.
-/// What: seeds a workspace whose `.claude/settings.json` already has the exact
-/// pre-#1914 bare `statusLine.command`, resumes it, and asserts the on-disk
-/// command is upgraded to the fake, PATH-resolved `tm` binary this test seeds
-/// (see `PathGuard`/`write_fake_binary`) rather than merely checking for a
-/// `/` — #2229 made `current_exe()` always ineligible inside a `cargo test`
-/// binary (ephemeral `target/debug/deps/...`), so without a seeded PATH hit
-/// the outcome depends on whether the ambient environment happens to have
-/// `tm`/`trusty-mpm` installed, which is exactly what made this test pass
-/// locally and fail in CI.
+/// Why: the #1914 resume heal upgraded a bare `tm statusline` in the project
+/// file to an absolute path; tm's `statusLine` now rides on the `--settings`
+/// body, so the resume writes none.
+/// What: seeds a workspace whose `.claude/settings.json` holds the pre-#1914
+/// bare command, puts a fake `tm` first on `PATH` (the binary the retired heal
+/// resolved, see `PathGuard`/`write_fake_binary`), resumes, and asserts the
+/// command never names that binary.
 /// Test: this function IS the test.
 #[tokio::test]
 #[serial_test::serial]
-async fn resume_managed_heals_stale_bare_status_line_command() {
+async fn resume_managed_never_repoints_a_project_status_line_12077() {
     // #2229 CI determinism: `resolve_statusline_binary`'s `current_exe()`
     // branch is ALWAYS rejected inside a `cargo test` binary (it lives under
     // `target/debug/deps/...`, an ephemeral build path), so this test always
@@ -1455,25 +1430,11 @@ async fn resume_managed_heals_stale_bare_status_line_command() {
     let _ = resume_managed(&state, &id).await;
 
     let settings_path = claude_dir.join("settings.json");
-    let content = std::fs::read_to_string(&settings_path).unwrap_or_else(|e| {
-        panic!(
-            "resume_managed must rewrite {}: {e}",
-            settings_path.display()
-        )
-    });
-    let value: serde_json::Value = serde_json::from_str(&content).expect("valid JSON");
-    let command = value["statusLine"]["command"]
-        .as_str()
-        .expect("statusLine.command is a string");
-    // A single exact-equality assertion subsumes "was upgraded" (differs from
-    // the seeded bare literal), "resolves to an absolute path" (the fake
-    // binary's path is absolute), and "still invokes statusline" — no need for
-    // three separate weaker assertions.
-    let expected = format!("{} statusline", fake_tm.display());
-    assert_eq!(
-        command, expected,
-        "the stale bare command must be upgraded to the PATH-resolved fake `tm` \
-         binary seeded by this test, not left as-is; got: {content}"
+    let content = std::fs::read_to_string(&settings_path).unwrap_or_default();
+    let repointed = format!("{} statusline", fake_tm.display());
+    assert!(
+        !content.contains(&repointed),
+        "resume_managed must not repoint the project statusLine; got: {content}"
     );
 }
 

@@ -473,7 +473,9 @@ fn launch(project: &Path, home: &Path) -> Value {
     host.hook_exe = Some(Path::new(EXE));
     super::super::prepare_session_inner(&fw, project, None, true, None, None, host)
         .expect("the launch prepares");
-    let text = std::fs::read_to_string(project.join(".claude/settings.json")).unwrap();
+    // #12077: a clean project keeps no settings file at all.
+    let text = std::fs::read_to_string(project.join(".claude/settings.json"))
+        .unwrap_or_else(|_| "{}".to_owned());
     serde_json::from_str(&text).unwrap()
 }
 

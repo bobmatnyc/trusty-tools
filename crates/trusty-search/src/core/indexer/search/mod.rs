@@ -54,7 +54,7 @@ use drops::SearchDrops;
 use embed_degrade::PrecomputedQueryVector;
 use exact::ExactMatchReport;
 use materialize::PageFilters;
-use timings::{QueryPhase, SearchTimings, StageClock};
+use timings::{fetch_scoped, QueryPhase, SearchTimings, StageClock};
 
 /// #2203: a balanced intent (`Unknown`; `Keyword` since #9027) in `Code` mode
 /// down-ranks non-code files instead of dropping them, so a short NL query can
@@ -244,8 +244,8 @@ impl CodeIndexer {
         query_vector: Option<PrecomputedQueryVector<'_>>,
     ) -> Result<SearchOutcome> {
         // #10193: one short rehydrate wait per query, shared by every lane.
-        self.with_query_rehydrate_deadline(self.run_search(query, query_vector))
-            .await
+        let search = fetch_scoped(self.run_search(query, query_vector)); // #11964
+        self.with_query_rehydrate_deadline(search).await
     }
 
     /// The search pipeline behind [`Self::search_with_outcome_vec`].
@@ -316,7 +316,8 @@ impl CodeIndexer {
         let mut clock = StageClock::start(QueryPhase::Embed, rehydrate_ran, self.hnsw_promotions());
         // 1) Embed (cache-first).
         // #8348: an embed failure degrades an unpinned query to lexical.
-        let (embedding, mut vector_lane_error) = if lexical_only {
+        // #10664 D3b: an embedder-mismatched index answers from the text lanes only.
+        let (embedding, mut vector_lane_error) = if lexical_only || self.vector_gate.is_blocked() {
             (None, None)
         } else if let (Some(pre), Some(_)) = (query_vector, self.embedder.as_ref()) {
             // #9027: the fan-out already embedded this text once.
@@ -376,7 +377,7 @@ impl CodeIndexer {
         let bm25_fut = self.bm25_search(&query.text, lex_want, filter);
         clock.enter(QueryPhase::Vector);
         let hnsw_results = match &embedding {
-            Some(v) => self.vector_search_scoped(v, want, query).await?,
+            Some(v) => self.vector_search_timed(v, want, query, &mut clock).await?, // #12108
             None => Vec::new(),
         };
         clock.enter(QueryPhase::Lexical);
@@ -431,7 +432,7 @@ impl CodeIndexer {
         } else {
             fused_raw
         };
-        let fused = self.apply_mmr_rerank(fused_raw, want).await;
+        let fused = self.mmr_rerank_timed(fused_raw, want, &mut clock).await; // #11964
 
         // 4) KG expand (conditional). Issue #147: embed `refine_query` for
         // KG-neighbourhood reranking.
@@ -440,7 +441,8 @@ impl CodeIndexer {
         } else {
             match &query.refine_query {
                 // #8348: a refine embed failure drops the rerank, not the query.
-                Some(rq) if !rq.is_empty() => {
+                // #10664: the refine rerank compares against the same mismatched vectors.
+                Some(rq) if !rq.is_empty() && !self.vector_gate.is_blocked() => {
                     // #10195: the refine embed is embed time, not fusion time.
                     clock.enter(QueryPhase::Embed);
                     let (v, err) = self.embed_query_or_degrade(rq, false).await?;
@@ -454,13 +456,12 @@ impl CodeIndexer {
         let (all, kg_ids) = if skip_kg {
             (fused, HashSet::new())
         } else {
-            let effective_use_kg = use_kg_first || force_kg;
-            let effective_expand = query.expand_graph || force_kg;
-            self.expand_with_kg(
+            self.expand_with_kg_timed(
+                &mut clock, // #11964
                 fused,
                 &intent,
-                effective_use_kg,
-                effective_expand,
+                use_kg_first || force_kg,
+                query.expand_graph || force_kg,
                 refine_embedding.as_deref(),
             )
             .await
