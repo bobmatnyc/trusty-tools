@@ -467,10 +467,16 @@ pub(crate) fn write_gh_shim(
         return Ok(dir);
     }
     let temp = dir.join(format!(".gh.{}.tmp", std::process::id()));
-    std::fs::write(&temp, script.as_bytes()).map_err(|e| fail("write", &temp, e))?;
-    set_mode(&temp, 0o755).map_err(|e| fail("protect", &temp, e))?;
-    std::fs::rename(&temp, &target).map_err(|e| fail("install", &target, e))?;
-    Ok(dir)
+    let installed = std::fs::write(&temp, script.as_bytes())
+        .map_err(|e| fail("write", &temp, e))
+        .and_then(|()| set_mode(&temp, 0o755).map_err(|e| fail("protect", &temp, e)))
+        .and_then(|()| std::fs::rename(&temp, &target).map_err(|e| fail("install", &target, e)));
+    if installed.is_err() {
+        // #12107: a failed rewrite leaves the old shim and no stray temp file;
+        // the temp is ours, so a failed removal changes nothing reported.
+        let _ = std::fs::remove_file(&temp);
+    }
+    installed.map(|()| dir)
 }
 
 /// Set `path`'s permission bits.
