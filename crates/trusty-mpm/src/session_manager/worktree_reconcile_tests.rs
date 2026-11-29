@@ -634,6 +634,37 @@ fn report_unions_registry_and_session_records() {
     assert_eq!(report.counts.total, 3);
 }
 
+/// A scan told to stop answers no report and asks nothing more (#12218).
+///
+/// Why: on a 1327-worktree checkout the per-path classification ran past
+/// doctor's budget on a thread no timeout could cancel. The scan must end
+/// itself at the first stop, and must not hand back the rows it already had,
+/// which would read as a complete inventory.
+/// What: three worktrees; a stop that fires on its Nth question. Firing at the
+/// first classification (3rd question) or after one row (4th) both answer
+/// `None` with no further question; a stop that never fires answers every row.
+#[test]
+fn a_scan_told_to_stop_returns_no_report_and_classifies_nothing_more() {
+    let fx = GitWorktreeFixture::new();
+    for name in ["stop-a", "stop-b", "stop-c"] {
+        fx.add_worktree(name);
+    }
+    for fire_on in [1usize, 2, 3, 4] {
+        let asked = std::cell::Cell::new(0usize);
+        let stop = || {
+            asked.set(asked.get() + 1);
+            asked.get() >= fire_on
+        };
+        let report =
+            reconcile_worktrees_until(&fx.repos_root, &[], &[], Utc::now(), &[], &stop);
+        assert!(report.is_none(), "stop on question {fire_on} must answer None");
+        assert_eq!(asked.get(), fire_on, "the scan kept asking after the stop");
+    }
+    let full = reconcile_worktrees_until(&fx.repos_root, &[], &[], Utc::now(), &[], &|| false)
+        .expect("a stop that never fires answers a report");
+    assert_eq!(full.counts.admitted, 3, "{:?}", full.entries);
+}
+
 /// A nested worktree precedes its container, and the container is flagged
 /// (#4288 in-scope item 4).
 ///

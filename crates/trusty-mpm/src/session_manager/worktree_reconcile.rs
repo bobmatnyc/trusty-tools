@@ -403,6 +403,30 @@ pub fn reconcile_worktrees(
     // behaviour exactly.
     adopted: &[PathBuf],
 ) -> ReconcileReport {
+    reconcile_worktrees_until(repos_root, records, live_cwds, now, adopted, &|| false)
+        .expect("a stop test that never fires cannot end the scan early")
+}
+
+/// [`reconcile_worktrees`], stopped at the first `stop()` that answers true (#12218).
+///
+/// Why: on a 1327-worktree checkout the per-path `git rev-parse` probes ran far
+/// past `tm doctor`'s budget, and an outer timeout cannot cancel the blocking
+/// thread doing them, so the scan kept spawning `git` after doctor gave up.
+/// What: asks `stop` before the registry scan, after it, and before each
+/// path's classification. A stop answers `None` — never a partial report,
+/// because partial counts would read as a complete inventory. Reads only.
+/// Test: `a_scan_told_to_stop_returns_no_report_and_classifies_nothing_more`.
+pub(crate) fn reconcile_worktrees_until(
+    repos_root: &Path,
+    records: &[SessionRecord],
+    live_cwds: &[PathBuf],
+    now: DateTime<Utc>,
+    adopted: &[PathBuf],
+    stop: &dyn Fn() -> bool,
+) -> Option<ReconcileReport> {
+    if stop() {
+        return None;
+    }
     // Grouped by path, but every (path, registry root) CLAIM is kept. Collapsing
     // to one entry per path — which this did until the #4382 review — makes a
     // last-writer-wins map silently discard one registry's verdict, and a
@@ -411,6 +435,9 @@ pub fn reconcile_worktrees(
     let mut scanned: BTreeMap<PathBuf, Vec<ScannedWorktree>> = BTreeMap::new();
     for s in scan_registered_worktrees(repos_root, adopted) {
         scanned.entry(s.path.clone()).or_default().push(s);
+    }
+    if stop() {
+        return None;
     }
     let mut by_workspace: BTreeMap<PathBuf, Vec<&SessionRecord>> = BTreeMap::new();
     for r in records {
@@ -423,6 +450,10 @@ pub fn reconcile_worktrees(
 
     let mut entries: Vec<ReconciledWorktree> = Vec::new();
     for path in &universe {
+        // #12218: each classification runs `git` per path; check before each.
+        if stop() {
+            return None;
+        }
         let claims = scanned.get(path).map_or(&[][..], Vec::as_slice);
         let owners = by_workspace.get(path).map_or(&[][..], Vec::as_slice);
         if claims.is_empty() {
@@ -464,11 +495,11 @@ pub fn reconcile_worktrees(
 
     let proposed_adoptions = propose_adoptions(&entries, records);
     let counts = count(&entries);
-    ReconcileReport {
+    Some(ReconcileReport {
         entries,
         proposed_adoptions,
         counts,
-    }
+    })
 }
 
 /// Tally [`ReconcileCounts`] over the classified rows.
@@ -821,6 +852,27 @@ impl super::manager::SessionManager {
         // doctor entry point resolve them, this layer never does.
         adopted: &[PathBuf],
     ) -> Result<ReconcileReport, anyhow::Error> {
+        self.reconcile_worktree_inventory_until(repos_root, adopted, None)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("reconcile-worktrees: scan stopped with no deadline"))
+    }
+
+    /// [`Self::reconcile_worktree_inventory`], ended by the blocking thread
+    /// itself at `deadline` (#12218).
+    ///
+    /// Why: `tm doctor` bounds the inventory, and `tokio::time::timeout` cannot
+    /// cancel `spawn_blocking`; without a deadline inside the thread the scan
+    /// kept running `git` per worktree after doctor printed its timeout row.
+    /// What: the same scan, with the deadline checked before each tmux probe
+    /// and before each path's classification. `Ok(None)` means the deadline
+    /// passed first; no partial report is returned. Reads only.
+    /// Test: `an_inventory_past_its_deadline_answers_none`.
+    pub(crate) async fn reconcile_worktree_inventory_until(
+        &self,
+        repos_root: &Path,
+        adopted: &[PathBuf],
+        deadline: Option<std::time::Instant>,
+    ) -> Result<Option<ReconcileReport>, anyhow::Error> {
         let records = self.list().await;
         let tmux_driver = std::sync::Arc::clone(&self.tmux);
         let repos_root = repos_root.to_path_buf();
@@ -828,8 +880,13 @@ impl super::manager::SessionManager {
         // #11885: the per-record tmux probes spawn subprocesses, so they run on
         // the blocking thread too; on the worker they held a caller's timeout off.
         tokio::task::spawn_blocking(move || {
+            // #12218: the thread ends itself; an outer timeout cannot.
+            let stop = || deadline.is_some_and(|d| std::time::Instant::now() >= d);
             let mut live_cwds: Vec<PathBuf> = Vec::new();
             for r in &records {
+                if stop() {
+                    return None;
+                }
                 // #10101: each record's cwd is read on its own tmux server.
                 let Ok(tmux) = super::tmux_route::route(tmux_driver.as_ref(), r) else {
                     continue;
@@ -840,7 +897,14 @@ impl super::manager::SessionManager {
                     live_cwds.push(std::fs::canonicalize(&cwd).unwrap_or(cwd));
                 }
             }
-            reconcile_worktrees(&repos_root, &records, &live_cwds, Utc::now(), &adopted)
+            reconcile_worktrees_until(
+                &repos_root,
+                &records,
+                &live_cwds,
+                Utc::now(),
+                &adopted,
+                &stop,
+            )
         })
         .await
         .map_err(|e| anyhow::anyhow!("reconcile-worktrees: inventory scan panicked: {e}"))
