@@ -95,6 +95,19 @@ impl IdentityCheck {
         }
     }
 
+    /// Whether this outcome takes the index's vector lane away (#10664).
+    ///
+    /// Why: owner ruling D3b — vectors from another model or dimension rank
+    /// noise, while a precision difference alone (fp32 vs int8 of one model)
+    /// stays a warning.
+    /// What: `true` only for a `Mismatch` whose model or dimension differs.
+    /// `Unknown`, `Unreadable` and `ActiveUnknown` never block (owner ruling).
+    /// Test: `blocks_vectors_only_on_model_or_dimension`.
+    pub fn blocks_vectors(&self) -> bool {
+        matches!(self, Self::Mismatch { stored, active }
+            if stored.model != active.model || stored.dimension != active.dimension)
+    }
+
     /// The status label: `match`, `mismatch`, `unknown`, `unreadable` or `active_unknown`.
     pub fn status(&self) -> &'static str {
         match self {
@@ -138,7 +151,14 @@ impl IdentityCheck {
     /// `a_matching_stamp_reports_nothing`.
     pub fn log_at_load(&self, index_id: &str) {
         match self {
-            // #10664: report-only; the index loads and serves unchanged.
+            // #10664 D3b: a model or dimension mismatch is text-only until rebuilt.
+            Self::Mismatch { stored, active } if self.blocks_vectors() => tracing::warn!(
+                index_id,
+                "embedder identity mismatch for '{index_id}': vectors were stamped by \
+                 [{stored}], the running embedder is [{active}]. The vector lane is off \
+                 and an automatic rebuild is queued; see #10664"
+            ),
+            // #10664: a precision-only difference is report-only.
             Self::Mismatch { stored, active } => tracing::warn!(
                 index_id,
                 "embedder identity mismatch for '{index_id}': vectors were stamped by \

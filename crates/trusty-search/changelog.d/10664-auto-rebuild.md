@@ -1,0 +1,5 @@
+Changed
+
+- An index whose embedder stamp names another model or dimension than the running embedder now answers from the text lanes only: queries skip the vector lane, and `GET /indexes/:id/status` reports `vector_lane: "disabled"` with `vector_lane_block` (`reason: embedder_mismatch`, both identities, and the rebuild state). A precision-only difference, an unknown stamp and an unreadable stamp keep the vector lane (Refs #10664).
+- The daemon rebuilds such an index by itself after warm boot: one queue, one forced rebuild at a time, waiting for any other reindex of the index and never waking a parked or evicted one. The vector lane comes back only after a successful swap whose new stamp matches the embedder captured at the rebuild's start. After three failed attempts the index stays text-only with `rebuild: rebuild_failed` and is not retried (Refs #10664).
+- A full rebuild clears the stamp it carried into staging, and stamps only when the embedder did not change during the run, so a failed stamp write never leaves an old stamp on new vectors (Refs #10664).

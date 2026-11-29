@@ -510,6 +510,11 @@ pub(crate) async fn index_status_report(
         .embedder_identity_check()
         .await
         .to_json(indexer.active_embedder_identity().as_ref());
+    // #10664 D3b: `vector_lane` is `disabled` while a model or dimension
+    // mismatch blocks it; `vector_lane_block` names both identities and the rebuild.
+    let (vector_lane, vector_lane_block) = indexer.vector_gate.status_json();
+    body["vector_lane"] = vector_lane.into();
+    body["vector_lane_block"] = vector_lane_block;
     // #10738: `identity {instance_id, generation}`, or null plus `identity_error`.
     if let Some(obj) = body.as_object_mut() {
         crate::service::index_identity::insert_into(&index_id.0, obj);

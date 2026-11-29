@@ -56,6 +56,20 @@ impl CorpusStore {
         Ok(())
     }
 
+    /// Delete the stamp (#10664): a full rebuild clears what it carried, so a
+    /// later failed write leaves no stamp rather than the old one.
+    pub(crate) fn clear_embedder_identity_sync(&self) -> Result<()> {
+        let txn = self.db.begin_write().context("begin _meta write txn")?;
+        {
+            let mut table = txn.open_table(META_TABLE).context("open _meta table")?;
+            table
+                .remove(META_KEY_EMBEDDER_IDENTITY)
+                .context("remove embedder_identity")?;
+        }
+        txn.commit().context("commit _meta write txn")?;
+        Ok(())
+    }
+
     fn read_embedder_identity_bytes(&self) -> Result<Option<Vec<u8>>> {
         let txn = self.db.begin_read().context("begin _meta read txn")?;
         let table = match txn.open_table(META_TABLE) {

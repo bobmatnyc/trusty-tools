@@ -131,9 +131,10 @@ pub(super) struct FinishCtx {
     pub(super) quarantine: Option<ReindexQuarantine>,
     pub(super) mem_limit: Option<u64>,
     pub(super) force: bool,
-    /// #10664: the run started with an empty hash cache or was forced, so
-    /// every walked file was re-embedded and the embedder identity may be stamped.
-    pub(super) full_rebuild: bool,
+    /// #10664: `Some` when the run started with an empty hash cache or was
+    /// forced, so every walked file was re-embedded; the identity is the
+    /// embedder's at the run's start, the only one the run may stamp.
+    pub(super) stamp_identity: Option<crate::core::embedder_identity::EmbedderIdentity>,
     /// Issue #3979: this run adopted an interrupted run's staging corpus.
     ///
     /// Why: the chunks it inherited were embedded into the previous run's
@@ -203,7 +204,7 @@ pub(super) async fn finish_reindex(
         quarantine,
         mem_limit,
         force,
-        full_rebuild,
+        stamp_identity,
         resumed,
         producer_failure,
     } = ctx;
@@ -496,9 +497,13 @@ pub(super) async fn finish_reindex(
         // next boot compares against what was actually indexed, not live HEAD.
         crate::service::boot_markers::persist_indexed_head_sha(&handle.id.0, new_sha.as_deref());
         *handle.indexed_head_sha.write().await = new_sha;
-        // #10664: a full rebuild records the embedder that produced its vectors.
-        if full_rebuild && !handle.skip_vector && !handle.lexical_only {
-            handle.indexer.read().await.stamp_embedder_identity().await;
+        // #10664: a full rebuild records the embedder that produced its
+        // vectors, and only when that embedder is still the running one.
+        if let Some(expected) =
+            stamp_identity.filter(|_| !handle.skip_vector && !handle.lexical_only)
+        {
+            let indexer = handle.indexer.read().await;
+            indexer.stamp_embedder_identity(&expected).await;
         }
         // Issue #878: stamp the authoritative last-indexed timestamp.
         *handle.last_indexed_at.write().await = Some(now_rfc3339());
