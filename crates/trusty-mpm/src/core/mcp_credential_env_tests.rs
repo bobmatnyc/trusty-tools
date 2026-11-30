@@ -180,7 +180,7 @@ fn store_reading_commands_match_by_basename() {
         "`trusty-assistants` must read the store"
     );
     assert!(
-        reads_credential_store("/home/u/.cargo/bin/ta"),
+        reads_credential_store("/home/user/.cargo/bin/ta"),
         "a path ending in `/ta` must read the store"
     );
     assert!(reads_credential_store("tagent"));
