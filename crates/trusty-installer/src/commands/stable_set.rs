@@ -782,7 +782,8 @@ mod tests {
             !summarizer.required,
             "OPTIONAL: its absence must not fail the run"
         );
-        assert!(!summarizer.soft && !summarizer.internal, "{summarizer:?}");
+        let StableMember { soft, internal, .. } = summarizer;
+        assert!(!soft && !internal, "{summarizer:?}");
         assert!(pos("trusty-summarizer") < pos("trusty-mpm"));
 
         let bare = select_members_transitive(&[]);

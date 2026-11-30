@@ -572,7 +572,7 @@ jobs:
             AL2023_FEATURES=""
 
           elif [[ "$CRATE" == "trusty-summarizer" ]]; then
-            # #12262: 2.0.0 ships the summarizer (owner ruling 2026-11-29).
+            # See #12262: 2.0.0 ships the summarizer.
             # Single [[bin]] `trusty-summarizer` at src/main.rs, no
             # required-features. No UI embedding: no SKIP_UI_BUILD.
             # Bundles ORT: its fastembed dependency enables
