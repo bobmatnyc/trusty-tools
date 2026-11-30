@@ -22,6 +22,7 @@
 
 mod diff;
 mod fakes;
+mod install;
 mod record;
 mod sandbox;
 mod scrub;
