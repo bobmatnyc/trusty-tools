@@ -228,8 +228,11 @@ async fn assert_still_quarantined(h: &IndexHandle, kind: CorpusOpenFailure) {
 /// Run one re-open while a DELETE lands mid-attempt, and return its outcome.
 ///
 /// The re-open starts against a held lock, so it sits in its retry loop
-/// holding the teardown read guard; the DELETE then queues behind it; the
-/// holder is released, so the re-open succeeds before the DELETE tears down.
+/// holding the teardown read guard. The test holds an indexer read guard and
+/// releases the holder, so the re-open opens the corpus and parks on the
+/// indexer write lock, still inside its teardown guard. Only then is the
+/// DELETE spawned and queued behind it; dropping the indexer guard lets the
+/// re-open finish before the DELETE tears down.
 /// The returned guard keeps the sandbox, and `TRUSTY_DATA_DIR`, alive.
 async fn reopen_racing_a_delete(
     id: &str,
@@ -258,6 +261,21 @@ async fn reopen_racing_a_delete(
         );
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
+    // #10938: finish the re-open's open-and-backoff phase BEFORE the DELETE
+    // exists, so none of it runs on the DELETE's quiesce clock (1.5 s in test
+    // builds, after which a keep-data delete deregisters and the re-open
+    // answers `Superseded`). An indexer read guard parks the re-open on its
+    // write lock, after the open and before the registry check; a queued
+    // writer takes the free permits, so `try_read` fails once it is there.
+    let pin = h.indexer.read().await;
+    drop(holder);
+    while h.indexer.try_read().is_ok() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "#10938: the re-open never opened the corpus"
+        );
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
     let delete = {
         let state = Arc::clone(&state);
         let id = id.to_string();
@@ -269,10 +287,8 @@ async fn reopen_racing_a_delete(
             crate::service::server::delete_index_report(&state, &id, params).await
         })
     };
-    // #10938: release the holder once the DELETE is queued on the teardown
-    // lock's write side, not after a fixed sleep. A queued writer takes the
-    // free permits, so `try_read` fails from then on. Releasing at once keeps
-    // the re-open's retry well inside the DELETE's quiesce timeout.
+    // #10938: release the re-open only once the DELETE is queued on the
+    // teardown lock's write side. What remains of the re-open is in-memory.
     while lock.try_read().is_ok() {
         assert!(
             tokio::time::Instant::now() < deadline,
@@ -280,7 +296,7 @@ async fn reopen_racing_a_delete(
         );
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
-    drop(holder);
+    drop(pin);
     let outcome = reopen.await.expect("re-open task");
     let body = delete
         .await
