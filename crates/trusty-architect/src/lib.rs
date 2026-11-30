@@ -34,7 +34,8 @@
 //! `gh-session-track.py` port and its binary. #12030 P3a adds
 //! [`statusline_tee`], the `statusline-tee.sh` port and its binary.
 //! #12281 W2a adds [`mod@rc`], the Remote Control script ports and the
-//! `trusty-architect-rc` binary.
+//! `trusty-architect-rc` binary. #12286 W2f adds [`secondary`], the
+//! secondary-user guard and its `trusty-architect-secondary-guard` binary.
 //! Test: `manifest_has_no_trusty_mpm_dependency` (the leaf rule);
 //! `send_guarded_refuses_typed_and_sends_on_empty` (the send contract);
 //! `parse_pane_matches_python_goldens` (parity).
@@ -85,6 +86,7 @@ pub mod rc; // See #12281
 pub mod replay;
 pub mod ruling_pack; // See #12028 P1i
 mod scripted;
+pub mod secondary; // See #12286
 // MB1595: the Architect's one job scheduler and its binary.
 pub mod sched;
 mod secret;

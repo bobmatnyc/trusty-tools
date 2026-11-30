@@ -1,0 +1,31 @@
+//! The secondary-user guard: the port of `secondary_users.py`,
+//! `secondary_audit.py`, `secondary-guard.py` and `secondary-guard.sh` (#12286, W2f).
+//!
+//! Why: only the Architect may talk to non-primary users, and only inside
+//! Guard A (a per-user session whitelist) and Guard B (interaction classes;
+//! ops never); the PreToolUse hook is the control and must fail closed
+//! (SPEC-ARCHITECT-SECONDARY-USERS SU-18..24).
+//! What: [`cli::run`] is both scripts' command line (`pre-tool`, `prompt`,
+//! `reply-check`, `begin`, `sweep`); the rules live in `decide` and `bash`,
+//! the audit trail and burst suspension in `audit`, intake and prompt
+//! tagging in `intake`, the reply filter and retention in `reply`. Nothing
+//! here sends a message or touches a channel.
+//! Test: `secondary_cli_matches_python_goldens` (tests/secondary_parity.rs).
+
+mod audit;
+mod bash;
+pub mod cli;
+mod decide;
+mod fsio;
+mod intake;
+mod pyerr;
+mod registry;
+mod reply;
+mod session;
+mod shell;
+mod text;
+mod time;
+
+pub use decide::{Decision, Role};
+pub use pyerr::PyErr;
+pub use time::Stamp;

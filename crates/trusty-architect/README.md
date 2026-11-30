@@ -6,7 +6,7 @@ watches the other Claude Code sessions in tmux.
 Phases A1 and A2 of [#9171](https://github.com/bobmatnyc/trusty-tools/issues/9171)
 are here: the crate skeleton with its leaf contracts, and Rust ports of the
 poller's pure logic. The poller loop itself is ported in A3 and reached through
-`tm architect <verb>`. The crate's 27 `trusty-architect-*` binaries ship in
+`tm architect <verb>`. The crate's 28 `trusty-architect-*` binaries ship in
 the release archives and `tctl install` places them in `$CARGO_HOME/bin` (#12265).
 
 ## Parity baseline
@@ -96,6 +96,26 @@ the dashboard store and steering log stay in Python. `hook`, `check-dispatch`
 and `stamp` are not ported. `tests/il_golden.rs` replays a scripted session
 against the Python's output; `tests/il_parity.rs` (ignored) does the same on
 copies of the live ledgers.
+
+## Secondary guard (`secondary`, `trusty-architect-secondary-guard`)
+
+The port of `secondary-guard.sh`, `secondary-guard.py`, `secondary_users.py`
+and `secondary_audit.py`: the hook that limits what the Architect does for a
+secondary user (a per-user session whitelist and interaction classes; ops
+never) and denies the channel tools in PM sessions.
+
+```text
+trusty-architect-secondary-guard pre-tool --role architect   # PreToolUse hook
+SECONDARY_USERS_DIR=<checkout>/local/users trusty-architect-secondary-guard pre-tool --role pm
+trusty-architect-secondary-guard prompt                      # UserPromptSubmit hook
+echo "$REPLY" | trusty-architect-secondary-guard reply-check --user NAME
+```
+
+`pre-tool` allows at once when `current.json` is absent, and otherwise denies
+on any fault, nonzero exit or timeout (`SECONDARY_GUARD_TIMEOUT`, 4 s). Run it
+from the checkout, or set `SECONDARY_USERS_DIR`; without either it denies.
+`tests/secondary_parity.rs` replays the Python goldens;
+`tests/secondary_fail_closed.rs` covers each write failing.
 
 ## Dependency rule
 
