@@ -12,9 +12,11 @@
 
 use std::collections::HashSet;
 
+use parking_lot::MutexGuard;
 use redb::{Database, ReadableDatabase, ReadableTable};
 
 use super::groups::{check_drawer_key, encode_rows, remove_drawer_rows, write_group_rows};
+use super::op_budget::OpProgress;
 use super::{
     DELETED_VECTORS, HnswStore, HnswStoreError, Result, VECTOR_KEYS, VECTORS, replay, stranded,
 };
@@ -81,22 +83,28 @@ impl HnswStore {
     /// Why (#12271): a forced re-embed and the identity rebuild must replace
     /// ALL vectors and stamp them together; a failure before the commit leaves
     /// the old rows and the old stamp, so a blocked palace stays blocked.
-    /// What: validates every group (drawer key, chunk count, dimension) before
-    /// any write. Then writes each group with its stamp's precision, tombstones
+    /// What: a tripped breaker refuses it (#9487). Validates every group
+    /// (drawer key, chunk count, dimension), then takes the insert gate within
+    /// the op budget — a gate that does not come free fails here, before any
+    /// write. Then writes each group with its stamp's precision, tombstones
     /// each row whose drawer is not in `live` (a drawer added since the caller's
     /// snapshot is in `live` and keeps its rows), writes or removes the stamp,
-    /// commits, and rebuilds the graph from redb. Returns the rows written.
+    /// commits, and rebuilds the graph from redb. `progress` ticks after the
+    /// gate, the commit and the graph build. Returns the rows written.
     /// Test: `replace_all_rewrites_every_row_and_stamps`,
-    /// `forced_reembed_replaces_vectors_that_were_not_missing`.
+    /// `forced_reembed_replaces_vectors_that_were_not_missing`,
+    /// `a_rebuild_behind_a_parked_insert_gate_fails_within_the_budget`.
     pub(crate) fn replace_all(
         &self,
         groups: &[(String, Vec<Vec<f32>>)],
         live: &HashSet<String>,
         stamp: Option<&EmbedderIdentity>,
+        progress: &OpProgress,
     ) -> Result<usize> {
         if self.read_only {
             return Err(HnswStoreError::ReadOnly);
         }
+        self.refuse_if_tripped()?; // #12271: as `upsert_chunks` does.
         for (drawer, vectors) in groups {
             check_drawer_key(drawer)?;
             if vectors.is_empty() || vectors.len() > MAX_CHUNKS_PER_DRAWER {
@@ -117,6 +125,10 @@ impl HnswStore {
             .map(|(drawer, vectors)| Ok((drawer.as_str(), encode_rows(vectors)?)))
             .collect::<Result<Vec<_>>>()?;
         let precision = stamp.map(|s| s.precision.as_str());
+        // #12271: held from before the write to the graph swap, so no insert
+        // lands in a graph the swap discards.
+        let gate = self.bounded_gate("rebuild")?;
+        progress.advance();
         let wtx = self.db.begin_write()?;
         let mut rows = 0;
         for (drawer, enc) in &encoded {
@@ -141,7 +153,8 @@ impl HnswStore {
         write_stamp(&wtx, stamp)?;
         wtx.commit()?;
         self.keys.invalidate(); // #9141
-        self.reload_graph()?;
+        progress.advance();
+        self.reload_graph(gate, progress)?;
         Ok(rows)
     }
 
@@ -150,16 +163,19 @@ impl HnswStore {
     /// Why: after [`Self::replace_all`] every graph point is stale; shadowing
     /// each one (#5171) would double the graph, so the graph is rebuilt as
     /// `open` builds it.
-    /// What: builds the new graph and its stranded set with no lock held, then
-    /// swaps both under the insert gate and the graph write lock (graph, then
-    /// set, the order `ranked` takes) and clears the shadow set.
-    fn reload_graph(&self) -> Result<()> {
+    /// What: builds the new graph and its stranded set under the caller's
+    /// insert gate but no graph lock, then swaps both under the graph write
+    /// lock, taken within the op budget (graph, then set, the order `ranked`
+    /// takes), and clears the shadow set. A graph lock that does not come free
+    /// trips the breaker: the store then refuses every operation, and a reopen
+    /// rebuilds the graph from the committed rows and stamp.
+    fn reload_graph(&self, _gate: MutexGuard<'_, ()>, progress: &OpProgress) -> Result<()> {
         let (live, _) = load_live(&self.db, self.dim)?;
         let index = replay::new_index();
         replay::replay(&index, &live).map_err(HnswStoreError::StdoutGuard)?;
         let stranded = stranded::stranded_points(&index);
-        let _gate = self.insert_gate.lock();
-        let mut graph = self.index.write();
+        progress.advance();
+        let mut graph = self.bounded_graph_mut("rebuild")?;
         *graph = index;
         *self.stranded.write() = stranded;
         self.shadowed.write().clear();

@@ -249,3 +249,49 @@ async fn the_first_remember_into_a_fresh_palace_stamps_it() {
         StampRead::Stamped(a.id.clone())
     );
 }
+
+/// #9487: a rebuild behind a parked insert gate fails within the op budget,
+/// keeps the block, the old stamp and the old rows, and frees the rebuild
+/// permit for another palace.
+#[tokio::test]
+async fn a_rebuild_behind_a_parked_insert_gate_fails_within_the_budget() {
+    use crate::engine::store::hnsw_store::op_budget::op_budget_error;
+    let (dir_a, dir_b) = (tempfile::tempdir().expect("a"), tempfile::tempdir().expect("b"));
+    let (wedged, id) = stamped_handle(dir_a.path()).await;
+    let (other, _) = stamped_handle(dir_b.path()).await;
+    let (a, b) = (IdEmbedder::new("model-a", false), IdEmbedder::new("model-b", false));
+    let _ = wedged.vector_store.check_identity("wedged", b.identity());
+    assert!(wedged.vector_store.identity_blocked());
+    let store = wedged.vector_store.clone();
+    store
+        .op_breaker()
+        .set_budget_for_test(std::time::Duration::from_millis(300));
+    let outcome = {
+        let _parked = store.hnsw_for_test().park_insert_gate_for_test();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            wedged.rebuild_vectors(&b),
+        )
+        .await
+    };
+    let err = outcome
+        .expect("the rebuild must fail at the op budget, not hang")
+        .expect_err("the insert gate is parked");
+    assert!(op_budget_error(&*err).is_some(), "{err:#}");
+    assert!(wedged.vector_store.identity_blocked(), "block stays");
+    assert_eq!(
+        wedged.vector_store.read_stamp(),
+        StampRead::Stamped(a.id.clone())
+    );
+    let report = tokio::time::timeout(std::time::Duration::from_secs(30), other.rebuild_vectors(&b))
+        .await
+        .expect("the permit was released")
+        .expect("another palace rebuilds");
+    assert_eq!(report.stamp, b.identity());
+    drop((wedged, store));
+    let reopened = UsearchStore::new(dir_a.path().join("idx.usearch"), 384).expect("reopen");
+    let hits = reopened.search(&a.vector(TEXT).await, 3).await.expect("search");
+    let best = hits.first().expect("old row served");
+    assert_eq!(best.drawer_id, id);
+    assert!(best.score > 0.99, "old vector intact: {}", best.score);
+}

@@ -64,7 +64,8 @@ impl RebuildCtx {
     /// Re-embed every live drawer with `embedder` and replace all vectors.
     ///
     /// Why: the identity rebuild and the forced re-embed must both fail closed.
-    /// What: waits for a rebuild permit; embeds every live drawer with no lock
+    /// What: waits for a rebuild permit (bounded by
+    /// `TRUSTY_WRITE_LOCK_TIMEOUT_SECS`); embeds every live drawer with no lock
     /// held, and returns `Err` on the first failure with nothing written. Then,
     /// under `write_mutex` (bounded by `TRUSTY_WRITE_LOCK_TIMEOUT_SECS`), drops
     /// drawers edited or forgotten meanwhile and calls
@@ -72,11 +73,19 @@ impl RebuildCtx {
     /// in one transaction and clears the block on commit.
     /// Test: `a_same_dimension_model_change_blocks_then_rebuilds`,
     /// `a_failed_rebuild_keeps_the_block_and_the_old_vectors`,
-    /// `forced_reembed_replaces_vectors_that_were_not_missing`.
+    /// `forced_reembed_replaces_vectors_that_were_not_missing`,
+    /// `a_rebuild_behind_a_parked_insert_gate_fails_within_the_budget`.
     pub(crate) async fn run(&self, embedder: &dyn Embedder) -> Result<RebuildReport> {
-        let _permit = REBUILD_PERMITS
-            .acquire()
+        // #12271: bounded, so a stuck rebuild elsewhere costs an error here.
+        let slot_wait = timeouts::write_lock_timeout();
+        let _permit = tokio::time::timeout(slot_wait, REBUILD_PERMITS.acquire())
             .await
+            .map_err(|_| {
+                anyhow::anyhow!(
+                    "no rebuild slot within {slot_wait:?}: another palace's rebuild runs; \
+                     no vector was replaced"
+                )
+            })?
             .context("rebuild semaphore closed")?;
         if self.vector_store.is_read_only() {
             anyhow::bail!(
