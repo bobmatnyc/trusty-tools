@@ -59,12 +59,16 @@ globalThis.TrustyPages = (() => {
   //   (a cross-origin child, an embed, a fencedframe) answers NotTypable with a null origin, as does any
   //   exception: typing into cross-origin child frames is not supported yet. #12246: the element at `point`
   //   (top viewport CSS pixels), followed down the same shadow roots and readable frames, must be the focused
-  //   element or inside it; otherwise NotTypable with a null origin. Self-contained for injection.
+  //   element or inside it, or sit in a label whose control is focused, or sit under a delegatesFocus shadow
+  //   host whose tree holds the focus; otherwise NotTypable with a null origin. Self-contained for injection.
   // Test: tests/extension/test_secret_fields.py `test_focus_check_classifies_the_focused_field`,
   //   `test_focus_inside_an_object_document_is_classified`, `test_focus_on_an_unreadable_frame_owner_refuses`,
   //   `test_focus_that_does_not_hold_the_click_point_refuses`; tests/js/pages.test.mjs
   //   `page_type_at into a secret field needs a typing grant`,
-  //   `page_type_at refuses when the focus does not hold the click point`.
+  //   `page_type_at refuses when the focus does not hold the click point`,
+  //   `page_type_at types after a click on a label's text`,
+  //   `page_type_at types after a click in a delegatesFocus host's padding`,
+  //   `page_type_at refuses when a wrapper forwards focus by script`.
   function pageFocus(granted, point) {
     const SECRET = ["current-password","new-password","one-time-code"];
     const secret = node => {
@@ -114,9 +118,23 @@ globalThis.TrustyPages = (() => {
         if (!Number.isFinite(x) || !Number.isFinite(y)) return unknown;
         hit = doc.elementFromPoint(x, y);
       }
-      let n = hit;
-      while (n && n !== node) n = n.nodeType === 11 ? n.host : n.parentNode;
-      if (n !== node) return unknown;
+      // #12246: true when the composed path up from `from`, across shadow roots, reaches `to`.
+      const holds = (from, to) => {
+        let n = from;
+        while (n && n !== to) n = n.nodeType === 11 ? n.host : n.parentNode;
+        return n === to;
+      };
+      // #12246: two clicks move focus off the hit by design: a label's text focuses its control, and a click in
+      //   a delegatesFocus host's tree focuses inside that tree. Any other mismatch refuses.
+      const forwarded = () => {
+        if (hit.closest?.("label")?.control === node) return true;
+        for (let n = hit; n; n = n.nodeType === 11 ? n.host : n.parentNode) {
+          const root = n.nodeType === 1 ? rootOf(n) : null;
+          if (root?.delegatesFocus === true && holds(node, root)) return true;
+        }
+        return false;
+      };
+      if (!holds(hit, node) && !forwarded()) return unknown;
       if (!secret(node)) return {ok:true};
       const origin = node.ownerDocument?.defaultView?.origin ?? null;
       return Array.isArray(granted) && granted.includes(origin) ? {ok:true} : {error:"NotTypable", origin};

@@ -191,10 +191,14 @@ document is classified and which origin a refusal names.
   before the text is sent. `pageFocus` runs in the lease's top document and
   follows the focus down open and closed shadow roots and into same-origin
   child frames. It follows the element at the click point down the same
-  chain; when the focused element is not that element or one of its
-  ancestors (the focus lagged the click or moved after it), `page_type_at`
-  answers `NotTypable` with a null `origin`. Otherwise the field the focus
-  ends on is classified against its own document's origin, so a same-origin
+  chain. Two clicks move focus off that element by design and are accepted:
+  a click inside a `label` whose `control` is the focused element, and a
+  click under a shadow host whose `delegatesFocus` is true and whose shadow
+  tree holds the focused element. In every other case where the focused
+  element is not that element or one of its ancestors (the focus lagged the
+  click or moved after it, or a wrapper's script moved it with `focus()`),
+  `page_type_at` answers `NotTypable` with a null `origin`. Otherwise the
+  field the focus ends on is classified against its own document's origin, so a same-origin
   child's secret field needs a grant for that origin. `page_press` with a
   null `ref` sends keys to the top document's focused element. When the focus
   sits on a frame owner whose document is not readable (a cross-origin

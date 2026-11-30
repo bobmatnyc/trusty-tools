@@ -37,6 +37,8 @@ def pages(port):
         ("a.test", "/"): f"""<title>Top</title><style>body{{margin:0}} input{{position:absolute;width:200px}}</style>
 <input id="top-user" style="left:20px;top:20px">
 <input id="top-pw" type="password" style="left:20px;top:60px">
+<label id="top-label" for="top-name" style="position:absolute;left:480px;top:20px">Name</label>
+<input id="top-name" style="left:480px;top:60px">
 <div id="closed"></div>
 <iframe id="same" src="/same" style="{BOX.format(x=20, y=120)}"></iframe>
 <iframe id="cross" src="{child}/field" style="{BOX.format(x=20, y=260)}"></iframe>
@@ -190,11 +192,14 @@ def checks(worker, tab, page, port):
         ("cross-origin child plain", "cross", "#user", None),
         ("cross-origin child secret, granted", "cross", "#pw", [child]),
         ("object holding a cross-origin document", "obj", "#user", [child]),
+        # #12246: a click on a label's text focuses its control, so the text lands in the control.
+        ("top label text, plain", "top", "#top-label", None, "#top-name"),
     ]
     out = {}
-    for name, which, selector, granted in cases:
+    for name, which, selector, granted, *read in cases:
         frame = frame_of(page, port, which)
         box = frame.locator(selector).bounding_box()
+        selector = read[0] if read else selector
         metrics = ask("page_screenshot", {"document": document})["result"]["metrics"]
         fields = {"document": document, "x": box["x"] + box["width"] / 2, "y": box["y"] + box["height"] / 2,
                   "metrics": metrics, "dialog": "dismiss", "text": "typed"}
@@ -225,7 +230,8 @@ def test_page_type_at_types_only_in_readable_frames(site, tmp_path):
                   lambda worker, tab, page: checks(worker, tab, page, site))
     top = f"https://a.test:{site}"
     typed = lambda reply: reply.get("ok") is True and reply["result"] == {"document": reply["result"]["document"]}  # noqa: E731
-    for name in ["top plain", "same-origin child plain", "same-origin child secret, granted"]:
+    for name in ["top plain", "same-origin child plain", "same-origin child secret, granted",
+                 "top label text, plain"]:
         reply, value = got[name]
         assert typed(reply) and value == "typed", (name, reply, value)
     for name in ["top secret", "same-origin child secret"]:

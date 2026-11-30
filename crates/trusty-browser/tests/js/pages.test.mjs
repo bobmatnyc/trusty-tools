@@ -269,6 +269,59 @@ test("page_type_at refuses when the focus does not hold the click point", async 
   assert.ok(typed());
 });
 
+// #12246: a top document whose click point (150, 80) hits `hit(parts)` and whose focus is `focus(parts)`;
+//   each part is a plain text field or the element around it. `closest` follows the light tree only.
+const clickDom = build => {
+  const top = {nodeType:9, defaultView:{origin:"https://a.test"}, parentNode:null};
+  const el = (localName, parent, extra = {}) => ({nodeType:1, localName, ownerDocument:top, parentNode:parent,
+    parentElement:parent?.nodeType === 1 ? parent : null, isContentEditable:false, getAttribute:() => null,
+    closest(name) { let n = this; while (n && n.localName !== name) n = n.parentElement; return n ?? null; },
+    ...extra});
+  const body = el("body", top);
+  const {hit, focus} = build(el, body);
+  top.elementFromPoint = (x, y) => (x === 150 && y === 80 ? hit : null);
+  top.activeElement = focus;
+  return {top};
+};
+const typesAfter = async build => {
+  const {f, at, t, typed} = await typeAt();
+  t.byFunc = {pageFocus:realFocus(clickDom(build))};
+  return {r:await f.command("page_type_at", at), typed:typed()};
+};
+
+test("page_type_at types after a click on a label's text", async () => {
+  const {r, typed} = await typesAfter((el, body) => {
+    const field = el("input", body, {type:"text"});
+    const label = el("label", body, {control:field});
+    return {hit:el("span", label), focus:field};
+  });
+  assert.deepEqual(r.result, {document:"doc-7"});
+  assert.ok(typed);
+});
+
+test("page_type_at types after a click in a delegatesFocus host's padding", async () => {
+  const {r, typed} = await typesAfter((el, body) => {
+    const host = el("x-field", body);
+    const shadow = {nodeType:11, host, delegatesFocus:true};
+    const wrapper = el("div", shadow), field = el("input", wrapper, {type:"text"});
+    Object.assign(shadow, {activeElement:field, elementFromPoint:() => wrapper});
+    host.shadowRoot = shadow;
+    return {hit:host, focus:host};
+  });
+  assert.deepEqual(r.result, {document:"doc-7"});
+  assert.ok(typed);
+});
+
+// #12246: a script that moves focus is not a forwarding the check can see, so the click refuses (fail closed).
+test("page_type_at refuses when a wrapper forwards focus by script", async () => {
+  const {r, typed} = await typesAfter((el, body) => {
+    const wrapper = el("div", body), field = el("input", wrapper, {type:"text"});
+    return {hit:wrapper, focus:field};
+  });
+  assert.deepEqual(r, nullOrigin(r));
+  assert.ok(!typed);
+});
+
 test("the focus check is the last step before Input.insertText", async () => {
   const {f, at} = await typeAt();
   const order = [], exec = f.chrome.scripting.executeScript, cmd = f.chrome.debugger.sendCommand;
