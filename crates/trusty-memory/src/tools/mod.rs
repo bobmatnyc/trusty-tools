@@ -51,7 +51,9 @@ pub mod dream_ops;
 #[cfg(feature = "server")]
 pub mod embed_audit;
 pub mod embed_audit_definitions;
-// #12271: `palace_reembed`'s identity block and forced mode.
+// #12271: `palace_reembed`'s identity block and forced mode; its only caller
+// is `palace_ops`, so it builds under `server` too.
+#[cfg(feature = "server")]
 mod embedder_identity;
 // #10094: the `palace_migrate` schema; its handler is `palace_migrate`.
 #[cfg(feature = "server")]
