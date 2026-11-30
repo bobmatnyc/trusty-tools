@@ -41,6 +41,19 @@ language tiers, grants and the agent flag) and the planned console secrets
 service, tracked by epic [#7517](https://github.com/bobmatnyc/trusty-tools/issues/7517),
 which keeps the value out of the agent's reach.
 
+## Credential-print check: good-faith limit
+
+The credential-print check (`pm_guard_bash/credential_print.rs`) guards against
+an agent that prints a credential by accident while acting in good faith. It is
+not a defence against deliberate evasion. Owner ruling: "unless we find
+evidence otherwise, the pm guard should assume good faith. We are not trying to
+protect malicious action, just accidental."
+
+Obfuscated or constructed command shapes, such as those listed in
+[#12257](https://github.com/bobmatnyc/trusty-tools/issues/12257) (split from
+[#12011](https://github.com/bobmatnyc/trusty-tools/issues/12011)), are out of
+scope. Evidence of a non-deliberate occurrence of such a shape reopens #12257.
+
 ## Known defects
 
 Tracked in [#9037](https://github.com/bobmatnyc/trusty-tools/issues/9037):
