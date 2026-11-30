@@ -186,15 +186,24 @@ document is classified and which origin a refusal names.
   `test_a_frame_ref_into_a_cross_origin_secret_field_names_the_child_origin`,
   `test_a_frame_ref_under_an_exact_grant_types_only_into_its_field`.
 - **By focus** — `page_type_at`, and `page_press` with a null `ref`.
-  `page_type_at` clicks, then `pageFocus` runs in the lease's top document and
+  `page_type_at` clicks, then runs the `Input.insertText` checks (dialog
+  answered, same document and origin), then `pageFocus` as the last step
+  before the text is sent. `pageFocus` runs in the lease's top document and
   follows the focus down open and closed shadow roots and into same-origin
-  child frames. The field it ends on is classified against its own document's
-  origin, so a same-origin child's secret field needs a grant for that origin.
-  `page_press` with a null `ref` sends keys to the top document's focused
-  element. When the focus sits on a frame owner whose document is not
-  readable (a cross-origin `iframe` or `frame`, an `object` or `embed` holding
-  another origin, a `fencedframe`), both answer `NotTypable` with a null
-  `origin`, for a plain field too; any exception refuses the same way. Chrome
+  child frames. It follows the element at the click point down the same
+  chain; when the focused element is not that element or one of its
+  ancestors (the focus lagged the click or moved after it), `page_type_at`
+  answers `NotTypable` with a null `origin`. Otherwise the field the focus
+  ends on is classified against its own document's origin, so a same-origin
+  child's secret field needs a grant for that origin. `page_press` with a
+  null `ref` sends keys to the top document's focused element. When the focus
+  sits on a frame owner whose document is not readable (a cross-origin
+  `iframe` or `frame`, an `embed`, an `object` holding another origin, a
+  `fencedframe`), both answer `NotTypable` with a null `origin`, for a plain
+  field and for every key, Enter included. An `embed` refuses whatever its
+  origin, because it has no `contentDocument`. In `page_type_at` any
+  exception also refuses `NotTypable` with a null `origin`; in null-ref
+  `page_press` an exception answers `OutcomeUnknown`. Chrome
   has no API that names the frame an owner element hosts
   (`chrome.runtime.getFrameId` is Firefox-only), so typing into a
   cross-origin child through focus is #12311. Code:
@@ -447,7 +456,7 @@ Refusals on these ops (`{"ok": false, "error": <name>, ...}`):
 | `NavigationPending` | `tab` | `page_read`: the tab is still loading a navigation 3 s after the read arrived, so the new document has not committed. The lease stays; read again (#11354) |
 | `StaleElement` | `tab` | `ref` names no element of this document's registry, the element is no longer connected (the page removed or replaced it), or its role or name changed (#11355). Call `page_read` and use its refs |
 | `NotEditable` | `tab` | `page_type`: the element is not a supported editable target |
-| `NotTypable` | `tab`, `origin` | `page_type`, `page_type_at`, or a character `page_press`: the field is secret (computed `type` `password`, or an `autocomplete` token `current-password`, `new-password` or `one-time-code`) and the owner granted no typing for `origin`, the exact origin of the field's own document. Nothing was typed into it; the lease stays (#12246). `origin` is null when the focus sits on a frame owner whose document is not readable (a cross-origin child frame, an `object`, `embed` or `fencedframe`); cross-origin child typing through focus is refused for now (#12311). A frame-scoped ref names the child's own origin (see "Ref versus focus") |
+| `NotTypable` | `tab`, `origin` | `page_type`, `page_type_at`, or a character `page_press`: the field is secret (computed `type` `password`, or an `autocomplete` token `current-password`, `new-password` or `one-time-code`) and the owner granted no typing for `origin`, the exact origin of the field's own document. Nothing was typed into it; the lease stays (#12246). `origin` is null when the focus sits on a frame owner whose document is not readable (a cross-origin child frame, an `embed`, an `object` holding another origin, a `fencedframe`), or, for `page_type_at`, when the focus does not hold the click point; cross-origin child typing through focus is refused for now (#12311). A frame-scoped ref names the child's own origin (see "Ref versus focus") |
 | `NotSelectable` | `tab` | `page_select`: the element is not an enabled single-choice `select` |
 | `NoSuchOption` | `tab` | `page_select`: no enabled option has that value or label |
 | `Obscured` | `tab` | `page_click`: another element covers the element's centre; nothing was clicked |
