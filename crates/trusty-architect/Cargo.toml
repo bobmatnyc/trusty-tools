@@ -115,10 +115,12 @@ path = "src/bin/trusty-architect-usage.rs"
 [[bin]]
 name = "trusty-architect-usage-probe"
 path = "src/bin/trusty-architect-usage-probe.rs"
+
 # #12284: the build_pipeline.py port as a command (parity and replay).
 [[bin]]
 name = "trusty-architect-build-pipeline"
 path = "src/bin/trusty-architect-build-pipeline.rs"
+
 # #12282: the commit_hooks.py and install-commit-hooks.py port.
 [[bin]]
 name = "trusty-architect-commit-hooks"

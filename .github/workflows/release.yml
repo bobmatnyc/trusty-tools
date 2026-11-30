@@ -539,11 +539,14 @@ jobs:
             # and no AL2023 variant.
             # #12333: cli-profile and dream-catchup (#12328) were missing from this list.
             # #12288: inbox added with the W2h inbox notify port.
+            # #12282, #12284: commit-hooks (W2b) and build-pipeline (W2d) added.
             ARCHITECT_BINS=(
               trusty-architect-sched
               trusty-architect-aliases
               trusty-architect-brief-id
+              trusty-architect-build-pipeline
               trusty-architect-cli-profile
+              trusty-architect-commit-hooks
               trusty-architect-dashboard-db
               trusty-architect-dashboard-jsonl
               trusty-architect-dashboard-updates

@@ -318,11 +318,23 @@ const SIGNABLE_BINARIES: &[(&str, &str, &str)] = &[
         ARCHITECT_SET,
         "com.trusty.trusty-architect-brief-id",
     ),
+    // #12284 W2d: the build_pipeline port.
+    (
+        "trusty-architect-build-pipeline",
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-build-pipeline",
+    ),
     // #12333: cli-profile and dream-catchup (#12328) were not signed.
     (
         "trusty-architect-cli-profile",
         ARCHITECT_SET,
         "com.trusty.trusty-architect-cli-profile",
+    ),
+    // #12282 W2b: the commit_hooks port.
+    (
+        "trusty-architect-commit-hooks",
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-commit-hooks",
     ),
     (
         "trusty-architect-dashboard-db",

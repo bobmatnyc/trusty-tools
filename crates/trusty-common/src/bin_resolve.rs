@@ -573,7 +573,7 @@ const CRATE_BINARIES: &[(&str, &[&str])] = &[
     ("trusty-architect", ARCHITECT_BINARIES),
 ];
 
-/// The 28 binaries `cargo install trusty-architect` places (#12265).
+/// The 29 binaries `cargo install trusty-architect` places (#12265).
 ///
 /// Why: the installer's ownership guard and tarball allowlist must know every
 /// one, or a release install drops 23 of them and a cargo install collides.
@@ -582,11 +582,14 @@ const CRATE_BINARIES: &[(&str, &[&str])] = &[
 /// `architect_binaries_match_src_bin_and_release_yml` pins it to the crate.
 // #12333: added cli-profile and dream-catchup (#12328) that #12270 missed.
 // #12288: added inbox, the W2h inbox notify port.
+// #12282, #12284: added commit-hooks (W2b) and build-pipeline (W2d).
 const ARCHITECT_BINARIES: &[&str] = &[
     "trusty-architect-sched",
     "trusty-architect-aliases",
     "trusty-architect-brief-id",
+    "trusty-architect-build-pipeline", // #12284 W2d
     "trusty-architect-cli-profile",
+    "trusty-architect-commit-hooks", // #12282 W2b
     "trusty-architect-dashboard-db",
     "trusty-architect-dashboard-jsonl",
     "trusty-architect-dashboard-updates",
