@@ -157,6 +157,11 @@ path = "src/bin/trusty-architect-share-requests.rs"
 name = "trusty-architect-instructions"
 path = "src/bin/trusty-architect-instructions.rs"
 
+# #12286: the secondary-guard port (secondary-guard.sh / secondary-guard.py).
+[[bin]]
+name = "trusty-architect-secondary-guard"
+path = "src/bin/trusty-architect-secondary-guard.rs"
+
 [dependencies]
 # #9171 A1: dependencies are limited to std, serde, thiserror, tracing and
 # libc. A2 adds serde/serde_json for the parity JSON; regex and hashing are

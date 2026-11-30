@@ -97,6 +97,26 @@ and `stamp` are not ported. `tests/il_golden.rs` replays a scripted session
 against the Python's output; `tests/il_parity.rs` (ignored) does the same on
 copies of the live ledgers.
 
+## Secondary guard (`secondary`, `trusty-architect-secondary-guard`)
+
+The port of `secondary-guard.sh`, `secondary-guard.py`, `secondary_users.py`
+and `secondary_audit.py`: the hook that limits what the Architect does for a
+secondary user (a per-user session whitelist and interaction classes; ops
+never) and denies the channel tools in PM sessions.
+
+```text
+trusty-architect-secondary-guard pre-tool --role architect   # PreToolUse hook
+SECONDARY_USERS_DIR=<checkout>/local/users trusty-architect-secondary-guard pre-tool --role pm
+trusty-architect-secondary-guard prompt                      # UserPromptSubmit hook
+echo "$REPLY" | trusty-architect-secondary-guard reply-check --user NAME
+```
+
+`pre-tool` allows at once when `current.json` is absent, and otherwise denies
+on any fault, nonzero exit or timeout (`SECONDARY_GUARD_TIMEOUT`, 4 s). Run it
+from the checkout, or set `SECONDARY_USERS_DIR`; without either it denies.
+`tests/secondary_parity.rs` replays the Python goldens;
+`tests/secondary_fail_closed.rs` covers each write failing.
+
 ## Dependency rule
 
 The crate depends only on std, `serde`, `serde_json`, `thiserror`,
