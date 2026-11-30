@@ -77,6 +77,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `tm stop` removes the autostart pidfile only when it names the daemon it stopped (#12226).
 - The seeded Architect `scripts/pm_cursor.py` no longer tells the Architect to run `scripts/architect-mcp.py`, which `tm fleet init` does not ship; the refused-ack error and the hook block for an unreplied MCP message now name the seeded `pm_intake.py ack <id> --outcome ... --no-reply-needed` and say that no seeded command writes a reply yet ([#12249](https://github.com/bobmatnyc/trusty-tools/issues/12249))
 - The seeded Architect dashboard, `dashboard_projects.py`, `dashboard_store.py` and the `meta/gh_track` schema no longer name eight scripts `tm fleet init` does not ship: the Secrets pending note and the CLI Profiles note drop their `python3 scripts/...` run instructions, the per-document store error says "migrate it first", and the schema title names `trusty-architect-gh-session-track` ([#12254](https://github.com/bobmatnyc/trusty-tools/issues/12254))
+- The daemon's PR watch no longer spends the GraphQL quota. Each poll used `gh pr view`, a GraphQL query, for every watched PR every minute, which drained the 5000-point hourly quota within minutes of its reset. It now reads the pull, its head's check runs and its combined commit status through the REST API, with the same state, head, base and checks as before (#11233).
+- Those REST reads are conditional: the watch keeps each reply's `ETag` and sends `If-None-Match`, and a `304 Not Modified` reuses the cached reply and costs no quota. A 304, a REST error, a rate-limit refusal or an unparsable reply never reads as a closed PR and never drops the watch (#11233).
+- A watched PR whose reads all answer 304 is polled less often: after the first unchanged poll it waits 120 seconds, then 240 seconds (the cap), at the default interval. Any change puts it back on every tick (#11233).
+- The user_tier ambient-config-dir test is serialized with the tests that write CLAUDE_CONFIG_DIR, so it no longer flakes (#12312).
 
 ### Changed
 
