@@ -514,13 +514,18 @@ fn pane_text(above: &str, input: &str) -> String {
 /// the box read, the pre-send capture and the echo read, then `after` for
 /// every later capture. `(code, stdout, ledger)`.
 fn run_scripted(above: &str, after: &str) -> TestResult<(i32, String, Option<String>)> {
-    let c = Case::new("ok", "")?;
     let tmux = trusty_architect::ScriptedTmux::new()
         .script("capture-pane", &pane_text(above, ""))
         .script("capture-pane", &pane_text(above, ""))
         .script("capture-pane", &pane_text(above, "/usage"))
         .fallback("capture-pane", after)
         .fallback("send-keys", "");
+    run_probe(&tmux)
+}
+
+/// #12195: one probe run over `tmux`, with the waits at 2 x 0 s.
+fn run_probe(tmux: &trusty_architect::ScriptedTmux) -> TestResult<(i32, String, Option<String>)> {
+    let c = Case::new("ok", "")?;
     let env = |k: &str| {
         [
             ("RC_ECHO_TRIES", "2"),
@@ -536,7 +541,7 @@ fn run_scripted(above: &str, after: &str) -> TestResult<(i32, String, Option<Str
     let clock = FakeClock::new(now);
     let paths = c.paths();
     let p = Probe {
-        tmux: &tmux,
+        tmux,
         clock: &clock,
         env: &env,
         paths: &paths,
@@ -579,5 +584,33 @@ fn a_fresh_usage_screen_below_a_stale_one_is_recorded() -> TestResult {
         (&rec["pct5h"], &rec["pctwk"]),
         (&Value::from(9), &Value::from(84))
     );
+    Ok(())
+}
+
+/// #12195 Fail-Open Check: a pre-send capture that fails or comes back empty
+/// leaves no baseline. The probe skips (exit 2) before any key, so a stale
+/// `/usage` screen in a later capture is never read or recorded.
+#[test]
+fn a_failed_pre_send_capture_sends_and_records_nothing() -> TestResult {
+    let old = format!("earlier output\n{}", usage_screen(50, 60));
+    for name in ["failed", "empty"] {
+        let tmux =
+            trusty_architect::ScriptedTmux::new().script("capture-pane", &pane_text(&old, ""));
+        let tmux = match name {
+            "failed" => tmux.fail("capture-pane", "boom"),
+            _ => tmux.script("capture-pane", ""),
+        }
+        .script("capture-pane", &pane_text(&old, "/usage"))
+        .fallback("capture-pane", &pane_text(&old, ""))
+        .fallback("send-keys", "");
+        let (code, stdout, ledger) = run_probe(&tmux)?;
+        assert_eq!(code, 2, "{name}: {stdout}");
+        assert!(
+            stdout.ends_with("skip: no pre-send capture\n"),
+            "{name}: {stdout:?}"
+        );
+        assert!(tmux.sends().is_empty(), "{name}: {:?}", tmux.sends());
+        assert_eq!(ledger, None, "{name}: no reading");
+    }
     Ok(())
 }
