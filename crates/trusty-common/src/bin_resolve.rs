@@ -602,7 +602,7 @@ const ARCHITECT_BINARIES: &[&str] = &[
     "trusty-architect-replay",
     "trusty-architect-ruling-pack",
     "trusty-architect-secondary-guard", // #12286 W2f
-    "trusty-architect-share-requests", // #12279 W1b
+    "trusty-architect-share-requests",  // #12279 W1b
     "trusty-architect-spec-drift-check",
     "trusty-architect-stale-tasks",
     "trusty-architect-stalled-tasks",
