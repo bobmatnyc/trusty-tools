@@ -72,13 +72,17 @@ test("a screenshot naming an element ref is refused and a moved document is refu
   assert.equal(stale.error, "DocumentChanged");
 });
 
+// #12244: an attachment of ours that will not let go is named, after one detach and one retry.
 test("a screenshot whose attach fails on the same document answers DebuggerBusy", async () => {
   const f = await codeFixture();
   const {grant} = await connectGrant(f);
   withView(f);
   f.tabs.get(7).busy = true;
   const r = await f.command("page_screenshot", {grant, tab:7, document:"doc-7"});
-  assert.deepEqual(r, {id:r.id, ok:false, error:"DebuggerBusy", tab:7});
+  assert.deepEqual(r, {id:r.id, ok:false, error:"DebuggerBusy", tab:7, holder:"trusty-browser",
+    cause:"Another debugger is already attached", next:"a leftover Trusty Browser attachment would not detach; " +
+    "reload the Trusty Browser extension, then retry"});
+  assert.deepEqual(cdpSteps(f), ["detach"]);
   assert.equal(shots(f).length, 0);
 });
 

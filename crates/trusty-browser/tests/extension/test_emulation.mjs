@@ -23,11 +23,17 @@ function event() {
 }
 
 // A chrome.debugger that tracks attachments and the CDP commands each tab received.
-function debuggerMock({attached = [], slow = false} = {}) {
+// #12244: a second attach from this extension fails with Chrome 148's text; `refusals` maps a tab to the text
+//   Chrome gives for a page it will not let any extension debug.
+function debuggerMock({attached = [], slow = false, refusals = {}} = {}) {
   const on = new Set(), log = [];
-  return {on, log, api:{
+  return {on, log, refusals, api:{
     onDetach:event(), onEvent:event(),
-    async attach({tabId}) { if (on.has(tabId)) throw new Error("busy"); on.add(tabId); log.push(["attach", tabId]); },
+    async attach({tabId}) {
+      if (refusals[tabId]) throw new Error(refusals[tabId]);
+      if (on.has(tabId)) throw new Error(`Another debugger is already attached to the tab with id: ${tabId}.`);
+      on.add(tabId); log.push(["attach", tabId]);
+    },
     async detach({tabId}) { if (!on.delete(tabId)) throw new Error("not attached"); log.push(["detach", tabId]); },
     async sendCommand({tabId}, method, params) {
       if (!on.has(tabId)) throw new Error("not attached");
@@ -52,7 +58,7 @@ function pages() {
   const cmds = ctx.TrustyPages.commands({identity:async () => email, grant:async () => ({scope:"profile"}),
     ended:async () => {}, remember:async () => {}, originOf:async () => null});
   const ask = (op, fields, grant = "g") => cmds.command({id:1, op, email, grant, ...fields});
-  return {ctx, dbg, ask};
+  return {ctx, dbg, ask, cmds};
 }
 const methods = (dbg, tab) => dbg.log.filter(e => e[1] === tab).map(e => e[0]);
 
@@ -105,6 +111,64 @@ test("a click on an emulated tab shares the held attachment and keeps it", async
   // Without emulation, act() attaches and detaches on its own.
   await p.ask("page_click", {tab:3, document:"D1", ref:"1.0", dialog:"dismiss"});
   assert.deepEqual([methods(p.dbg, 3)[0], methods(p.dbg, 3).at(-1)], ["attach", "detach"]);
+});
+
+// #12244: the holder-naming paths of a refused attach. Each failed before the change with a bare
+//   {"error":"DebuggerBusy","tab":1} (or, for two clicks, a DebuggerBusy second click).
+const CLICK = {tab:1, document:"D1", ref:"1.0", dialog:"dismiss"};
+const refusal = async (p, op, fields) => {
+  try { return await p.ask(op, fields); } catch (error) { return p.cmds.failure({id:1, op}, error); }
+};
+
+test("a leftover attachment of ours is detached and the click lands", async () => {
+  const p = pages();
+  p.dbg.on.add(1); // a previous act's detach failed, or a worker restart lost track of it
+  const reply = await refusal(p, "page_click", CLICK);
+  assert.equal(reply.ok, true, JSON.stringify(reply));
+  assert.deepEqual(methods(p.dbg, 1).slice(0, 2), ["detach", "attach"]);
+  assert.equal(methods(p.dbg, 1).at(-1), "detach");
+  assert.ok(!p.dbg.on.has(1));
+});
+
+test("two clicks on one tab take turns instead of refusing DebuggerBusy", async () => {
+  const p = pages();
+  const replies = await Promise.all([refusal(p, "page_click", CLICK), refusal(p, "page_click", CLICK)]);
+  assert.deepEqual(replies.map(r => r.ok), [true, true], JSON.stringify(replies));
+  const turns = methods(p.dbg, 1).filter(m => m === "attach" || m === "detach");
+  assert.deepEqual(turns, ["attach", "detach", "attach", "detach"]);
+});
+
+test("a click behind a command still running is named and never detaches it", async () => {
+  const p = pages();
+  const running = await p.ctx.TrustyEmulation.claim(1); // holds its turn past the 2 s wait
+  const reply = await refusal(p, "page_click", CLICK);
+  assert.equal(reply.holder, "trusty-browser", JSON.stringify(reply));
+  assert.match(reply.next, /still running; retry after it returns/);
+  assert.ok(p.dbg.on.has(1), "the running command keeps its attachment");
+  await running.release(true);
+  assert.equal((await refusal(p, "page_click", CLICK)).ok, true);
+});
+
+test("an extension frame in the page names its holder and a next step", async () => {
+  const p = pages();
+  p.dbg.refusals[1] = "Cannot access a chrome-extension:// URL of different extension";
+  const reply = await refusal(p, "page_click", CLICK);
+  assert.equal(reply.error, "DebuggerBusy");
+  assert.equal(reply.holder, "extension-frame");
+  assert.equal(reply.cause, "Cannot access a chrome-extension:// URL of different extension");
+  assert.match(reply.next, /password manager.*then retry/);
+  assert.deepEqual(methods(p.dbg, 1), [], "no input was sent and nothing was detached");
+});
+
+test("an unknown attach refusal passes Chrome's text through without its URL", async () => {
+  const p = pages();
+  p.dbg.refusals[1] = 'Cannot access contents of url "https://a.test/secret?token=1". Extension manifest must request permission.';
+  const reply = await refusal(p, "page_click", CLICK);
+  assert.deepEqual({...reply}, {id:1, ok:false, error:"DebuggerBusy", tab:1, holder:"unknown",
+    cause:'Cannot access contents of url "<url>". Extension manifest must request permission.',
+    next:"Chrome refused the debugger for this page (see cause); reload the tab and retry"});
+  const emulate = await refusal(p, "page_emulate", {tab:1, ...DARK});
+  assert.equal(emulate.holder, "unknown", "page_emulate names the holder the same way");
 });
 
 test("grant_end resets the tabs that grant emulated", async () => {

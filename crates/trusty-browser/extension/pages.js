@@ -543,7 +543,8 @@ TrustyPages.commands = deps => {
     keyAllowed, modifiersAllowed} = TrustyPages;
   // #11352: a TextDropped refusal also says what was typed and what landed.
   // #11808: `frame` names the child a refused frame action had resolved.
-  const RELAYED = ["tab","origin","access","document","typed","accepted","entered","frame"];
+  // #12244: `holder`, `cause` and `next` say who refused the debugger and what to do.
+  const RELAYED = ["tab","origin","access","document","typed","accepted","entered","frame","holder","cause","next"];
   const REASONS = ["revoked","tab_closed","browser_gone","unenrolled","audit","closed","expired"];
   const REF = /^[0-9]{1,9}\.[0-9]{1,6}$/;
   const tab = v => Number.isInteger(v) && v >= 0;
@@ -865,6 +866,16 @@ TrustyPages.commands = deps => {
     return {document:req.document, changed:result.changed, value:result.value.slice(0, 8192), ...where};
   }
 
+  // #12244: the tab's debugger turn (TrustyEmulation.claim); a refused attach on a moved document is
+  //   DocumentChanged, on the lease's document the named DebuggerBusy.
+  async function claimed(req) {
+    try { return await TrustyEmulation.claim(req.tab); } catch (error) {
+      const now = await probe(req.tab);
+      if (now.access && now.document === req.document) throw error?.fields ? error : refuse("DebuggerBusy", {tab:req.tab});
+      throw refuse("DocumentChanged", {tab:req.tab, access:now.access, document:now.document});
+    }
+  }
+
   // Why: a click must arrive trusted, yet run only inside the lease's document and never report work it
   //   did not do (#11294).
   // What: probes first and attaches chrome.debugger only to an accessible tab still on the lease's document
@@ -909,12 +920,8 @@ TrustyPages.commands = deps => {
       return raw(method, params);
     };
     // #11371: an emulated tab keeps its attachment; act() shares it and leaves it attached.
-    let own = false;
-    try { own = await TrustyEmulation.attach(debuggee); } catch {
-      const now = await probe(req.tab);
-      if (now.access && now.document === req.document) throw refuse("DebuggerBusy", {tab:req.tab});
-      throw changed(now);
-    }
+    // #12244: a refused attach names its holder and a next step; our own leftover is freed and retried.
+    const {own, release} = await claimed(req);
     let seen = null, answered = Promise.resolve(true), timer;
     const answer = (source, method, params) => {
       if (source.tabId !== req.tab || method !== "Page.javascriptDialogOpening") return;
@@ -932,7 +939,7 @@ TrustyPages.commands = deps => {
       aborted = true;
       clearTimeout(timer);
       chrome.debugger.onEvent.removeListener(answer);
-      if (own) await chrome.debugger.detach(debuggee).catch(() => {});
+      await release(own);
     }
     const where = frame ? {frame:{id:frame.id, origin:frame.origin}} : {};
     return seen ? {document:req.document, dialog:seen, ...where} : {document:req.document, ...where};
@@ -1017,12 +1024,7 @@ TrustyPages.commands = deps => {
       return chrome.debugger.sendCommand(debuggee, "Page.captureScreenshot", params);
     };
     // #11371: as in act, an emulated tab's attachment is shared and left attached.
-    let own = false;
-    try { own = await TrustyEmulation.attach(debuggee); } catch {
-      const now = await probe(req.tab);
-      if (now.access && now.document === req.document) throw refuse("DebuggerBusy", {tab:req.tab});
-      throw changed(now);
-    }
+    const {own, release} = await claimed(req);
     let timer;
     const bound = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("capture")), 6000); });
     try {
@@ -1030,7 +1032,7 @@ TrustyPages.commands = deps => {
     } finally {
       aborted = true;
       clearTimeout(timer);
-      if (own) await chrome.debugger.detach(debuggee).catch(() => {});
+      await release(own);
     }
 
     async function shoot() {

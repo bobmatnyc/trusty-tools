@@ -101,6 +101,10 @@ include `OutOfScope`, `TabNotFound`, `PermissionNeeded`, `DocumentChanged`,
 `NavigationPending`, `StaleElement`, `NotEditable`, `NotSelectable`,
 `NoSuchOption`, `Obscured`, `DebuggerBusy`, `NoHistory`, `NotDraggable`,
 `InvalidUrl`, `InvalidRequest`, `BrowserDisconnected` and `OutcomeUnknown`.
+`DebuggerBusy` names its `holder` (`trusty-browser`, `extension-frame` for a
+page that carries another extension's frame, or `unknown`), Chrome's `cause`
+with any URL removed, and a `next` step (#12244). A leftover attachment of
+Trusty Browser's own is detached and the action retried once before that.
 
 **Audit log.** `~/.trusty/browser/audit.jsonl` is an append-only, owner-only
 (0600) JSON-lines file. It rotates at 5 MiB and keeps two older files. A line

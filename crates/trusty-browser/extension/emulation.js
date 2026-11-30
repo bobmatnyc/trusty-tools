@@ -3,13 +3,18 @@
 //   one attachment until its state returns to the defaults; and no emulation may outlive the lease or the
 //   grant that set it.
 // What: `apply` sets the whole state of a tab (JavaScript, prefers-color-scheme, viewport) and holds the
-//   attachment; the defaults reset the tab and detach. `attach`/`detach` let pages.js act() share a held
-//   attachment instead of failing with DebuggerBusy. `reset`, `resetGrant` and `resetAll` restore the
+//   attachment; the defaults reset the tab and detach. `claim` lets pages.js act() share a held
+//   attachment, one user per tab at a time (#12244). `reset`, `resetGrant` and `resetAll` restore the
 //   defaults and detach: on the broker's reset, `grant_end`, a command for the tab under another grant,
 //   a dropped native port, and (`sweep`) a worker start. Top-level code touches no `chrome` API.
 // Test: tests/extension/test_emulation.mjs.
 globalThis.TrustyEmulation = (() => {
   const held = new Map();
+  // #12244: Chrome refuses a second attach only from the extension that already holds the tab ("Another
+  //   debugger is already attached"); DevTools, another extension or a raw CDP client do not block it. Any
+  //   other refusal names the page itself, such as a frame of another extension.
+  const turns = new Map(), TURN_WAIT = 2000, ALREADY = /already attached/i;
+  const ours = "another Trusty Browser command on this tab is still running; retry after it returns";
   const DEFAULTS = {javascript:true, color_scheme:null, width:0, height:0};
   const side = v => Number.isInteger(v) && v >= 0 && v <= 10000;
   const spec = {javascript:v => typeof v === "boolean", color_scheme:v => v === null || v === "light" || v === "dark",
@@ -38,6 +43,64 @@ globalThis.TrustyEmulation = (() => {
     await send(tabId, DEFAULTS).catch(() => {});
     await chrome.debugger.detach({tabId}).catch(() => {});
   }
+  // #12244: what a refused attach can say about its holder, with Chrome's text minus any URL. `stuck` is our
+  //   own leftover that would not detach; otherwise "already attached" is our running command.
+  function busy(tabId, error, stuck) {
+    const text = String(error?.message ?? error ?? "");
+    const cause = text.replace(/[a-z][\w+.-]*:\/\/[^\s"']+/gi, "<url>").slice(0, 512);
+    const named = (holder, next) => refuse("DebuggerBusy", {tab:tabId, holder, cause, next});
+    if (ALREADY.test(text)) {
+      return named("trusty-browser", stuck ? "a leftover Trusty Browser attachment would not detach; reload the " +
+        "Trusty Browser extension, then retry" : ours);
+    }
+    if (/chrome-extension:\/\//i.test(text)) {
+      return named("extension-frame", "another extension, often a password manager, shows its own frame in this " +
+        "page and Chrome lets no extension debug such a page; close that extension's in-page menu or turn off its " +
+        "site access for this site, then retry");
+    }
+    return named("unknown", "Chrome refused the debugger for this page (see cause); reload the tab and retry");
+  }
+  // Why: one user of a tab's attachment at a time, and a leftover attachment of ours must not refuse every
+  //   later click (#12244).
+  // What: waits up to TURN_WAIT for the tab's earlier act, capture or apply to end (inside the broker's 8 s
+  //   PAGE_WAIT with act's 5 s bound), then shares a held emulation attachment (`own` false) or attaches.
+  //   "Already attached" after a clear turn is our own leftover: detach it and attach once more. Every other
+  //   refusal is `busy`'s named DebuggerBusy. `release(detach)` ends the turn, detaching first when asked.
+  // Test: tests/extension/test_emulation.mjs `a leftover attachment of ours is detached and the click lands`,
+  //   `two clicks on one tab take turns instead of refusing DebuggerBusy`,
+  //   `a click behind a command still running is named and never detaches it`,
+  //   `an extension frame in the page names its holder and a next step`,
+  //   `an unknown attach refusal passes Chrome's text through without its URL`; real Chromium in
+  //   tests/extension/test_debugger_uat.py.
+  async function claim(tabId) {
+    const before = turns.get(tabId);
+    let end, timer;
+    // A turn ends when this user and every earlier one have ended, so a later user that finds the tab
+    //   attached after a clear wait knows no running command of ours holds it.
+    const mine = new Promise(done => { end = done; }), queued = before ? Promise.all([before, mine]) : mine;
+    turns.set(tabId, queued);
+    const release = async detach => {
+      if (detach) await chrome.debugger.detach({tabId}).catch(() => {});
+      if (turns.get(tabId) === queued) turns.delete(tabId);
+      end();
+    };
+    const clear = !before || await Promise.race([before.then(() => true),
+      new Promise(done => { timer = setTimeout(() => done(false), TURN_WAIT); })]);
+    clearTimeout(timer);
+    if (held.has(tabId)) return {own:false, release};
+    for (let tries = 0; ; tries++) {
+      try {
+        await chrome.debugger.attach({tabId}, "1.3");
+        return {own:true, release};
+      } catch (error) {
+        if (!clear || tries > 0 || !ALREADY.test(String(error?.message ?? error))) {
+          await release(false);
+          throw busy(tabId, error, clear && tries > 0);
+        }
+        await chrome.debugger.detach({tabId}).catch(() => {});
+      }
+    }
+  }
   async function apply(req) {
     const state = {javascript:req.javascript, color_scheme:req.color_scheme, width:req.width, height:req.height};
     if ((state.width === 0) !== (state.height === 0)) throw refuse("InvalidRequest");
@@ -46,10 +109,10 @@ globalThis.TrustyEmulation = (() => {
       return state;
     }
     listen();
-    if (!held.has(req.tab)) {
-      try { await chrome.debugger.attach({tabId:req.tab}, "1.3"); } catch { throw refuse("DebuggerBusy", {tab:req.tab}); }
-      held.set(req.tab, {grant:req.grant});
-    }
+    // #12244: the attach takes the tab's turn, so it never races an act on the same tab.
+    const {own, release} = await claim(req.tab);
+    if (own) held.set(req.tab, {grant:req.grant});
+    await release(false);
     held.get(req.tab).grant = req.grant;
     try { await send(req.tab, state); } catch {
       await reset(req.tab);
@@ -75,11 +138,7 @@ globalThis.TrustyEmulation = (() => {
       await Promise.all(targets.filter(t => t.attached && Number.isInteger(t.tabId))
         .map(t => chrome.debugger.detach({tabId:t.tabId}).catch(() => {})));
     },
-    // act() shares a held attachment; it detaches only one it attached itself (returns true).
-    async attach(debuggee) {
-      if (held.has(debuggee.tabId)) return false;
-      await chrome.debugger.attach(debuggee, "1.3");
-      return true;
-    },
+    // act() and capture share a held attachment; `release(own)` detaches only one they attached (#12244).
+    claim,
   };
 })();

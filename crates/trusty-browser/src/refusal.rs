@@ -73,8 +73,10 @@ pub const MUTATING: &[&str] = &[
 ];
 
 /// The only worker refusal fields relayed to the agent, in relay order.
+// #12244: `holder`, `cause` and `next` name who refused the debugger and the next step.
 pub const REFUSAL_FIELDS: &[&str] = &[
-    "tab", "origin", "access", "document", "typed", "accepted", "entered",
+    "tab", "origin", "access", "document", "typed", "accepted", "entered", "holder", "cause",
+    "next",
 ];
 
 /// Worker names for a command it could not finish; relayed without fields.
