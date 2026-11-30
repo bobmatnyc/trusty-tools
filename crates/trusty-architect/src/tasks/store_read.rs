@@ -82,8 +82,9 @@ pub(crate) fn list_docs(root: &str, format: Format, coll: &str) -> Result<Vec<Py
             if !has_jsonl && Path::new(&cdir).is_dir() {
                 let names = names(&cdir)?.unwrap_or_default();
                 if names.iter().any(|n| n.ends_with(".json")) {
+                    // #12254: the seed ships no migrate script; mirrors dashboard_store.py.
                     return Err(format!(
-                        "{cdir} holds per-document files and no {coll}.jsonl: run scripts/dashboard-migrate.py"
+                        "{cdir} holds per-document files and no {coll}.jsonl: migrate it first"
                     ));
                 }
             }
