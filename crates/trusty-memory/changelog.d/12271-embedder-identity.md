@@ -1,0 +1,5 @@
+Added
+- Each palace records the embedder that built its vectors (model, dimension and precision) in its vector store, and each vector row records its precision. A full re-embed writes the stamp in the same transaction as the vectors (#12271).
+- When the running embedder's model or dimension differs from a palace's stamp, vector recall for that palace is turned off and a background re-embed replaces all its vectors; lexical and KG recall keep working. A failed re-embed leaves the old vectors and the block in place. A precision-only difference logs a warning; a palace with no stamp is not blocked (#12271).
+- `palace_reembed` takes `force: true` to re-embed every drawer, not only missing ones, and write the stamp. Every `palace_reembed` reply carries an `embedder_identity` block with the stamp status and the per-precision vector counts (#12271).
+- `trusty-memory doctor` reports each palace's embedder status (`match`, `mismatch`, `unstamped`, `unreadable`) and flags a palace whose vectors mix precisions (#12271).

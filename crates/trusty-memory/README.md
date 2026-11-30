@@ -292,7 +292,7 @@ this table is generated from it, not maintained by hand.
 | `palace_info` | `palace?` | Get metadata and stats for a single palace. |
 | `palace_list` | — | List all palaces on this machine. |
 | `palace_migrate` | `all?`, `mode?`, `palace?`, `yes?` | #10094: migrate a palace to this binary's format through the daemon's own migration chain, as `trusty-memory palace migrate` does. |
-| `palace_reembed` | `palace`, `dry_run?`, `limit?` | #4906: report drawers that have no vector (durable but unfindable), and optionally re-embed them. |
+| `palace_reembed` | `palace`, `dry_run?`, `limit?`, `force?` | #4906: report drawers that have no vector (durable but unfindable), and optionally re-embed them. |
 | `palace_rename` | `palace_id`, `new_id`, `replace_empty?` | Move a palace to a new id. |
 | `palace_unalias` | `palace`, `dry_run?` | #5005: free drawers whose vector was destroyed by an id collision (`palace_reembed` reports these as `aliased`), so a re-embed can repair… |
 | `palace_update` | `palace_id`, `name` | Update the display name of an existing palace. |
