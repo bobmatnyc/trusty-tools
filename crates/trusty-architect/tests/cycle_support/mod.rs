@@ -116,6 +116,12 @@ impl Env {
         Ok(out)
     }
 
+    /// The raw `alerts.jsonl` body, or `""` when absent; for failure messages.
+    // #12169: show the whole alert file when a no-alert assertion fails.
+    pub fn alerts_raw(&self) -> String {
+        fs::read_to_string(self.config.alerts()).unwrap_or_default()
+    }
+
     pub fn log(&self) -> String {
         fs::read_to_string(self.config.log()).unwrap_or_default()
     }

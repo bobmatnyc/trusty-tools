@@ -73,12 +73,33 @@ pub const MUTATING: &[&str] = &[
 ];
 
 /// The only worker refusal fields relayed to the agent, in relay order.
+// #12244: `holder`, `cause` and `next` name who refused the debugger and the next step.
 pub const REFUSAL_FIELDS: &[&str] = &[
-    "tab", "origin", "access", "document", "typed", "accepted", "entered",
+    "tab", "origin", "access", "document", "typed", "accepted", "entered", "holder", "cause",
+    "next",
 ];
 
-/// Worker names for a command it could not finish; relayed without fields.
+/// Worker names for a command it could not finish; relayed with only
+/// [`UNFINISHED_FIELDS`] (and a well-formed `frame`).
 pub const UNFINISHED: &[&str] = &["OutcomeUnknown", "BrowserDisconnected"];
+
+/// The only fields an unfinished refusal relays, in relay order, each a
+/// [`diagnostic_ok`] token.
+// #12255: `reason` and `site` name the check that could not confirm the outcome;
+// `landed` says where the top document saw a click a child frame missed.
+pub const UNFINISHED_FIELDS: &[&str] = &["reason", "site", "landed"];
+
+/// True for a short lowercase token (`[a-z0-9_.]`, 1 to 64 characters), the
+/// only shape a worker diagnostic takes, so no page text or URL is relayed.
+///
+/// Test: `unfinished_diagnostics_are_short_tokens`.
+pub fn diagnostic_ok(value: &Json) -> bool {
+    value.as_str().is_some_and(|s| {
+        (1..=64).contains(&s.len())
+            && s.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'.')
+    })
+}
 
 /// Worker error names relayed as-is; any other name becomes `BrowserRefused`.
 pub const PAGE_ERRORS: &[&str] = &[
@@ -107,6 +128,8 @@ pub const PAGE_ERRORS: &[&str] = &[
     "StaleCapture",
     "OutOfViewport",
     "CaptureTooLarge",
+    // #12246: a secret field without an owner typing grant for its origin.
+    "NotTypable",
 ];
 
 /// Broker refusal: a tab's emulation reset failed and is being retried; `select`
@@ -169,5 +192,17 @@ mod tests {
         let missing = need_request_id(&Json::object::<&str>([]), &["request_id"]).err();
         assert_eq!(missing.as_ref().map(wire).as_deref(), Some(named));
         assert!(need_request_id(&Json::object::<&str>([]), &["tab"]).is_ok());
+    }
+
+    #[test]
+    fn unfinished_diagnostics_are_short_tokens() {
+        let (max, long) = ("x".repeat(64), "x".repeat(65));
+        for ok in ["click_not_witnessed", "act.witness", "a", max.as_str()] {
+            assert!(diagnostic_ok(&Json::from(ok)), "{ok}");
+        }
+        for bad in ["", "https://a.test/x", "Upper", "a b", long.as_str()] {
+            assert!(!diagnostic_ok(&Json::from(bad)), "{bad}");
+        }
+        assert!(!diagnostic_ok(&Json::Int(1)));
     }
 }

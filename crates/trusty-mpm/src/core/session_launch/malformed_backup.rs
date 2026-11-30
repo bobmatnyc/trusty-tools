@@ -81,21 +81,8 @@ pub(crate) fn load_settings_object(settings_path: &Path) -> Result<Value, PrepEr
     load_settings_object_at(settings_path, Utc::now())
 }
 
-/// Preserve the file a writer is about to replace, without taking its contents.
-///
-/// Why: a writer that already holds the object it means to write still owes the
-/// copy — [`crate::core::session_launch::settings::write_enabled_plugins_with_trust`]
-/// planned its merge from a non-object file that was silently discarded. Calling
-/// [`load_settings_object`] for its side effect alone reads as dead code to the
-/// next editor; DELETING THIS CALL RESTORES #7780's SILENT OVERWRITE for that
-/// writer, so the name says what the call is for.
-/// What: [`load_settings_object`] with the loaded value dropped — the copy, the
-/// warning and the fail-closed refusal are the whole of the contract.
-/// Test: `write_enabled_plugins_backs_up_a_malformed_file_before_rewriting_it`,
-/// `preserve_if_malformed_copies_aside_and_refuses_when_it_cannot`.
-pub(super) fn preserve_if_malformed(settings_path: &Path) -> Result<(), PrepError> {
-    load_settings_object(settings_path).map(|_| ())
-}
+// #12077: `preserve_if_malformed` is retired with its one caller, the
+// project-tier `enabledPlugins` write, which now records on the launch record.
 
 /// [`load_settings_object`] with the clock supplied by the caller.
 ///

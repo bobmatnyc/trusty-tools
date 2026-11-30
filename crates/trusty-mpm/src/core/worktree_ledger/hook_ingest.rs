@@ -236,7 +236,24 @@ fn write_failure(ledger: &WorktreeLedger, error: &str, sticky: bool) -> std::io:
         sticky: sticky || previous.is_some_and(|f| f.sticky),
     };
     let body = serde_json::to_vec(&record).map_err(std::io::Error::other)?;
-    std::fs::write(path, body)
+    write_atomic(&path, &body)
+}
+
+/// Replace `path` with `bytes` so a reader sees the old file or the new one.
+///
+/// Why: #12212 — `std::fs::write` truncates first, so a concurrent
+/// [`read_ingest_failure`] could parse an empty or partial sidecar.
+/// What: writes a temp file in the same directory, then renames it over
+/// `path`; on any error the temp file is dropped, which deletes it.
+/// Test: `a_concurrent_reader_never_sees_a_torn_sidecar`.
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    tmp.write_all(bytes)?;
+    // #12212: rename over the target; never truncate the file a reader holds.
+    tmp.persist(path).map_err(|e| e.error)?;
+    Ok(())
 }
 
 /// Read the sidecar: `Ok(None)` when absent, `Err` when unreadable or corrupt.

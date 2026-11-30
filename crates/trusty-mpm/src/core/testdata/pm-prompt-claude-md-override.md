@@ -231,7 +231,7 @@ Violation trips the named Circuit Breaker. Every `Delegate To` is a deployed
 |P5|`sed`,`awk`,`patch`,`git apply`, pipe to file|`engineer`|14|
 |P6|ANY Issue operation, any tracker: every `gh issue` verb, the ticketing MCP/CLI families, labels/assignee/milestone/comments/state|`ticketing`|6|
 |P7|ANY Pull Request operation: every `gh pr` verb incl. `create`/`edit`/`checks`/`merge`, and the PR title and body; plus branch/push/rebase/tag|`version-control`|6|
-|P8|`mcp__chrome-devtools__*`, `mcp__claude-in-chrome__*`, `mcp__playwright__*`|`web-qa`|6|
+|P8|`mcp__trusty-browser-mcp__*`, `mcp__claude-in-chrome__*`, `mcp__chrome-devtools__*`, `mcp__playwright__*`|`web-qa` on trusty-browser only; claude-in-chrome only on explicit owner request|6|
 |P9|`rm`,`rmdir` on project files|`local-ops`|7|
 |P10|Any non-git Bash command (1 exception)|Appropriate agent|1/7|
 |P11|Instruct user to run commands|Appropriate agent|9|

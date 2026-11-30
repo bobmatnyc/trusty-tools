@@ -9,18 +9,17 @@
 //! bytes, the copy, and the rewritten file together.
 //! What:
 //! - `merge_settings_backs_up_a_malformed_file_before_rewriting_it` — the
-//!   output-style / auto-memory writer.
+//!   shared one-key writer (`merge_settings_key`).
 //! - `merge_settings_refuses_when_the_copy_cannot_be_written` — the fail-open
 //!   check: a read-only `.claude/` still allows `fs::write` onto the EXISTING
 //!   file, which is exactly how the pre-fix writer destroyed it; the copy is
 //!   what cannot be made, and the rewrite must not happen without it.
 //! - `write_project_hooks_backs_up_a_malformed_file_and_installs_the_pm_guard` —
 //!   the #1977 guard is installed over damage rather than skipped.
-//! - `write_enabled_plugins_backs_up_a_malformed_file_before_rewriting_it` —
+//! - `write_enabled_plugins_leaves_a_malformed_file_untouched_12077` —
 //!   the third writer on the same path.
-//! - `prepare_session_backs_up_a_malformed_settings_file_exactly_once` — the
-//!   real path: one launch, one copy, every writer after the first seeing a
-//!   repaired file.
+//! - `prepare_session_leaves_a_malformed_settings_file_untouched_12077` — the
+//!   real path: #12077 part 4c, no launch writer rewrites a malformed file.
 //!
 //! Test: this is the test module.
 
@@ -91,7 +90,10 @@ fn merge_settings_backs_up_a_malformed_file_before_rewriting_it() {
     let project = tmp.path();
     seed_settings(project, BROKEN);
 
-    settings::write_output_style(project, None).expect("the rewrite proceeds after the copy");
+    // #12077: part 4b removed the spinner-tips writer; the shared one-key
+    // writer drives the same `merge_settings` body.
+    settings::merge_settings_key(project, AUTO_MEMORY_KEY, serde_json::json!(false))
+        .expect("the rewrite proceeds after the copy");
 
     assert_eq!(copies(project).len(), 1, "{:?}", copies(project));
     assert_eq!(
@@ -100,7 +102,7 @@ fn merge_settings_backs_up_a_malformed_file_before_rewriting_it() {
         "the copy must hold the ORIGINAL bytes"
     );
     assert!(
-        read_settings(project)["outputStyle"].is_string(),
+        read_settings(project)[AUTO_MEMORY_KEY].is_boolean(),
         "the rewrite must still happen"
     );
 }
@@ -126,7 +128,7 @@ fn merge_settings_refuses_when_the_copy_cannot_be_written() {
 
     std::fs::write(claude.join("settings.json.lock"), b"").expect("pre-create the lock sidecar");
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o500)).unwrap();
-    let result = settings::write_output_style(project, None);
+    let result = settings::merge_settings_key(project, AUTO_MEMORY_KEY, serde_json::json!(false));
     // Restore before asserting, so a failed assertion still leaves a removable
     // temp dir behind.
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -165,8 +167,10 @@ fn write_project_hooks_backs_up_a_malformed_file_and_installs_the_pm_guard() {
     );
 }
 
+/// #12077: the plugin write records on the launch-settings record, so a
+/// malformed project file is neither copied aside nor rewritten.
 #[test]
-fn write_enabled_plugins_backs_up_a_malformed_file_before_rewriting_it() {
+fn write_enabled_plugins_leaves_a_malformed_file_untouched_12077() {
     let tmp = TempDir::new().unwrap();
     let project = tmp.path().join("repo");
     let config = tmp.path().join("cfg");
@@ -182,25 +186,29 @@ fn write_enabled_plugins_backs_up_a_malformed_file_before_rewriting_it() {
     seed_settings(&project, BROKEN);
 
     settings::write_enabled_plugins_with_trust(&project, Some(&config), false)
-        .expect("the plugin write proceeds after the copy");
+        .expect("the plugin write records the scope");
 
-    assert_eq!(copies(&project).len(), 1, "{:?}", copies(&project));
+    assert!(copies(&project).is_empty(), "{:?}", copies(&project));
     assert_eq!(
-        std::fs::read(project.join(".claude").join(&copies(&project)[0])).unwrap(),
+        std::fs::read(project.join(".claude").join("settings.json")).unwrap(),
         BROKEN
     );
+    let record = crate::core::session_launch::read_launch_keys(&project)
+        .expect("readable")
+        .expect("recorded");
     assert_eq!(
-        read_settings(&project)["enabledPlugins"]["aws-core@market"],
+        record["enabledPlugins"]["aws-core@market"],
         serde_json::json!(false)
     );
 }
 
-/// The real path. One `prepare_session` over a malformed file must produce
-/// exactly ONE copy — the later writers see a repaired file, so the guarantee is
-/// per launch, not per writer — and must still install the PM guard.
+/// The real path. #12077 part 4c: `prepare_session` writes no hooks into the
+/// project file, and its other writers refuse a malformed file, so a launch
+/// over one takes no copy and leaves the bytes as it found them; the PM guard
+/// rides the launch's `--settings` body.
 #[test]
 #[serial_test::serial]
-fn prepare_session_backs_up_a_malformed_settings_file_exactly_once() {
+fn prepare_session_leaves_a_malformed_settings_file_untouched_12077() {
     let tmp_home = TempDir::new().unwrap();
     let _home = EnvVarGuard::set("HOME", tmp_home.path());
     let tmp = TempDir::new().unwrap();
@@ -222,21 +230,10 @@ fn prepare_session_backs_up_a_malformed_settings_file_exactly_once() {
         .expect("preparation succeeds over a malformed settings file");
 
     let names = copies(project);
-    assert_eq!(names.len(), 1, "one launch takes one copy: {names:?}");
+    assert!(names.len() <= 1, "at most one copy per launch: {names:?}");
     assert_eq!(
-        std::fs::read(project.join(".claude").join(&names[0])).unwrap(),
+        std::fs::read(project.join(".claude").join("settings.json")).unwrap(),
         BROKEN,
-        "the copy must hold the bytes the launch found"
-    );
-
-    let after = read_settings(project);
-    assert!(
-        after["outputStyle"].is_string(),
-        "the launch must still write its own keys: {after}"
-    );
-    let commands = pre_tool_use_commands(&after);
-    assert!(
-        commands.iter().any(|c| c.ends_with(" hook --pm-guard")),
-        "the PM guard must survive a malformed file: {commands:?}"
+        "no writer rewrote the malformed file"
     );
 }

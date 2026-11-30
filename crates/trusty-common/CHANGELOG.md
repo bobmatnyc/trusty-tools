@@ -6,6 +6,32 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.70.12] — 2026-11-30
+
+### Added
+
+- `search_rpc::METHOD_PROJECT_HEALTH`, the `ProjectHealthCounts` reply type and the `project_health_at` client for trusty-search's new `search.project.health` counts (#10535). A reply without all five counts is an error, never zero counts.
+- `RpcRouter::mark_cancel_on_hangup` marks a cancel-safe method that has side
+  effects; the socket server drops its handler when the client hangs up, as it
+  does for a `mark_read_only` method. `ClientGone` now reads "client hung up;
+  cancelled method <name>" for either marker (Refs #12019).
+
+### Fixed
+
+- trusty-common tests that mutate process environment variables now serialise on `ENV_LOCK`, removing a test-only race that made them fail intermittently (#12082)
+- `linux_lifecycle`'s `/proc` scan no longer fails `start`, `stop` or `restart` with `InstanceUnreadable` when a matching process exits mid-scan: the kernel makes an exiting process's `environ` root-owned, and a denied `environ` read whose process has released its address space now counts as not running. An undumpable live process still fails closed (#12238)
+
+### Changed
+
+- Bedrock `chat_stream` errors now arrive as `InferenceError::Bedrock`, and callers that match `InferenceError::Provider` must change. A `chat_stream` that fails after the stream opened now returns `InferenceError::Bedrock(BedrockError)`, not `InferenceError::Provider(String)`, so a caller can tell a throttle (`Api` with the AWS error code), a timeout, a transport fault, a missing credential and an unreadable frame apart (#11228). The display text and the `is_retryable`/`is_alarm` results are unchanged. An identity-resolution timeout still surfaces as `Transport`.
+
+## [0.70.11] — 2026-11-28
+
+### Fixed
+
+- `bin_resolve::installed_binaries("trusty-browser")` names both binaries the crate installs, `trusty-browser` and `trusty-browser-mcp` (Refs #11587).
+- A daemon started through `daemon_guard::spawn_detached`, `spawn_current_exe` or their `_forwarding_parent_link` forms now starts with its cwd set to `$HOME` (or `/` when `HOME` is unset or missing), not the spawning CLI's cwd. A `trusty-memory serve --foreground` auto-started by a stdio bridge inside an agent worktree held that worktree as its cwd after the agent finished, so `tm pr cleanup` refused to reclaim it (#11904). Consequence: such a daemon's dotenv lookup, which walks up from cwd, no longer finds a project-level dotenv file; the dotenv file in `$HOME`, the secure store and the process environment still apply. Per-request caller cwd sent by the stdio bridge is unchanged.
+
 ## [0.70.10] — 2026-11-27
 
 ### Breaking

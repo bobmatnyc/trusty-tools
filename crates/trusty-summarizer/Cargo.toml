@@ -7,9 +7,11 @@ authors.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Fast, low-inference file summarizer and classifier with line-range outlines."
-# Not published yet. The converter worker that links Xberg lives in
-# `workers/summarizer-convert`, its own workspace (README, "Build").
-publish = false
+# #12262: publishable, like every other crate `tctl` installs. `tctl upgrade`
+# and the `cargo install` fallback read crates.io; the prebuilt archive comes
+# from release.yml. The converter worker that links Xberg lives in
+# `workers/summarizer-convert`, its own workspace (README, "Build"), and is
+# neither published nor in the archive.
 
 [lib]
 path = "src/lib.rs"

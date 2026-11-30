@@ -439,6 +439,7 @@ async fn register_10906(reg: &Path, name: &str, root: &Path) -> String {
             project_key: None,
             decommissioned_at: None,
             archived_at: None,
+            registered_via: None,
         })
         .await
         .expect("upsert");

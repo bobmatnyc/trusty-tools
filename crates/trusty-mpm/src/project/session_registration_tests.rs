@@ -650,3 +650,27 @@ async fn a_worktree_of_repo_a_never_resolves_to_repo_b_11217() {
     let rows = crate::project::store::read_projects(&registry).expect("read");
     assert_eq!(rows.len(), 2, "{rows:?}");
 }
+
+/// AC 1 (#12216): a session-start registration, from the client and from the
+/// daemon, writes a row that serialises with `registered_via: "auto"`.
+#[tokio::test]
+async fn session_start_registration_records_auto_origin_12216() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let registry = tmp.path().join("registry");
+    let client = checkout(&tmp.path().join("client"), "github.com:acme/client.git");
+    let daemon = checkout(&tmp.path().join("daemon"), "github.com:acme/daemon.git");
+
+    register_session_checkout(&registry, &client, None)
+        .await
+        .expect("client registration");
+    register_session_checkout_in(&registry, &daemon, None, None)
+        .await
+        .expect("daemon registration");
+
+    let rows = crate::project::store::read_projects(&registry).expect("read rows");
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    for row in &rows {
+        let value = serde_json::to_value(row).expect("serialise row");
+        assert_eq!(value["registered_via"], "auto", "{value}");
+    }
+}

@@ -1166,6 +1166,7 @@ fn new_session_targets_from_puts_the_path_escape_last() {
             name: "trusty-tools".to_string(),
             repo: "https://github.com/bobmatnyc/trusty-tools".to_string(),
             checkout: Some(fixture_checkout("trusty-tools")),
+            auto: false,
         })
     );
     assert_eq!(targets.last(), Some(&Target::Other));
@@ -1612,6 +1613,7 @@ fn target(name: &str, repo: &str) -> Target {
         name: name.to_string(),
         repo: repo.to_string(),
         checkout: local_checkout_for(&project(name, repo)),
+        auto: false,
     }
 }
 
@@ -1624,6 +1626,7 @@ fn stub_target(name: &str, repo: &str) -> Target {
         name: name.to_string(),
         repo: repo.to_string(),
         checkout: stub_checkout(&project(name, repo)),
+        auto: false,
     }
 }
 

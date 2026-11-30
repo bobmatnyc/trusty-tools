@@ -209,7 +209,7 @@ fn build_prompt_file_writes_resolved_prompt_for_project() {
 #[serial_test::serial]
 fn build_prompt_file_refreshes_the_compiled_prompt() {
     // Why (#4752 review, HIGH 3): `resume_managed` never calls `prepare_session*`
-    // on its healthy path — it goes `resume_self_heal` → `ensure_status_line` →
+    // on its healthy path — it goes `resume_self_heal` →
     // `ensure_deployment_complete` → `spawn_resume`, and `spawn_resume` builds
     // its prompt here. Before this fix, every resume, guided-resume and
     // crash-recovery launch ran a prompt that never reached the compiled path.
@@ -1105,22 +1105,16 @@ fn prepare_managed_config_writes_no_mcp_json_and_no_approval() {
     }
 }
 
-/// THE #7490 REGRESSION TEST at the seam every resume path shares — fails on
-/// the pre-fix code.
-///
-/// Why: `prepare_managed_config_with_exe` is what `spawn`, `spawn_resume` and
-/// the bare-`tm` in-place relaunch all reach, and before #7490 it provisioned
-/// the tm-owned config dir and left the PROJECT's `.claude/settings.json`
-/// exactly as it found it. A project whose `SessionStart` array predated the
-/// `tm hook` group therefore never gained it, however many times it was
-/// resumed — no savings row under the live Claude session id, no 💸 segment.
-/// What: seeds the incident file (memory hook only under `SessionStart`),
-/// runs the real function against a NAMED framework root (#8233) with a pinned
-/// installed-looking hook binary, and asserts the lifecycle entry arrived and
-/// the project's own entry stayed.
+/// #12077 part 4c: `prepare_managed_config_with_exe` — reached by `spawn`,
+/// `spawn_resume` and the bare-`tm` in-place relaunch — no longer merges tm's
+/// hook groups into the PROJECT's `.claude/settings.json` (the #7490 merge);
+/// each launch carries them on its `--settings` body instead.
+/// What: seeds a provisioned file, runs the real function against a NAMED
+/// framework root (#8233) with a pinned hook binary, and asserts the file is
+/// byte-identical.
 /// Test: itself.
 #[test]
-fn prepare_managed_config_merges_the_project_hook_group() {
+fn prepare_managed_config_writes_no_project_hooks_12077() {
     let root_dir = tempfile::tempdir().expect("root tempdir");
     let fw = crate::core::paths::FrameworkPaths::under(root_dir.path());
     let cwd_root = tempfile::tempdir().expect("tempdir");
@@ -1143,6 +1137,7 @@ fn prepare_managed_config_merges_the_project_hook_group() {
         .to_string(),
     )
     .expect("seed settings");
+    let before = std::fs::read(&settings).expect("read seed");
 
     prepare_managed_config_with_exe(
         &fw,
@@ -1152,17 +1147,10 @@ fn prepare_managed_config_merges_the_project_hook_group() {
     )
     .expect("a PM spawn prepares");
 
-    let after: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&settings).expect("read settings"))
-            .expect("settings is valid JSON");
-    let session_start = after["hooks"]["SessionStart"].to_string();
-    assert!(
-        session_start.contains(&format!("{} hook\"", crate::test_support::STABLE_HOOK_EXE)),
-        "every session-composition path must merge the SessionStart tm-hook group: {session_start}"
-    );
-    assert!(
-        session_start.contains("trusty-memory inbox-check"),
-        "the project's own SessionStart entry must survive: {session_start}"
+    assert_eq!(
+        std::fs::read(&settings).expect("read settings"),
+        before,
+        "#12077 part 4c: spawn, resume and relaunch write no project hooks"
     );
 }
 
@@ -2204,10 +2192,10 @@ fn an_architect_inplace_relaunch_carries_the_lockdown() {
     let carrier = tmp.path().join("owner.json");
     std::fs::write(&carrier, r#"{"deniedMcpServers":[{"serverName":"x"}]}"#).expect("carrier");
     for owner in [None, Some(carrier.as_path())] {
-        let args = super::inplace_tail_args(SessionProfile::Architect, owner).expect("argv");
+        let args = super::inplace_tail_args(SessionProfile::Architect, owner, None).expect("argv");
         assert_production_deny(&args);
     }
-    let pm = super::inplace_tail_args(SessionProfile::Pm, Some(&carrier)).expect("argv");
+    let pm = super::inplace_tail_args(SessionProfile::Pm, Some(&carrier), None).expect("argv");
     assert_eq!(
         pm,
         [
@@ -2218,7 +2206,7 @@ fn an_architect_inplace_relaunch_carries_the_lockdown() {
         ]
     );
     let missing = tmp.path().join("gone.json");
-    assert!(super::inplace_tail_args(SessionProfile::Architect, Some(&missing)).is_err());
+    assert!(super::inplace_tail_args(SessionProfile::Architect, Some(&missing), None).is_err());
 }
 
 /// #12077: `dir` carries no sandbox — its project settings, when present,
@@ -2393,7 +2381,350 @@ fn managed_sandbox_goes_ahead_with_no_home_12077() {
     std::fs::create_dir_all(&ws).expect("mkdir ws");
     let config = tmp.path().join("claude-config");
     let pm = crate::core::session_profile::SessionProfile::Pm;
-    super::managed_sandbox_at(&ws, None, &config, pm).expect("no home is not refused");
+    let payload =
+        super::managed_sandbox_at(&ws, None, &config, pm, false).expect("no home is not refused");
+    assert_eq!(payload, None);
     assert_no_sandbox_in(&ws);
     assert!(!config.join("settings.json").exists(), "no user-tier write");
+}
+
+/// #12077: the inline `--settings` JSON a spec's argv carries, if any.
+fn inline_settings(args: &[String]) -> Option<serde_json::Value> {
+    args.windows(2)
+        .filter(|w| w[0] == "--settings")
+        .find_map(|w| serde_json::from_str(&w[1]).ok())
+}
+
+/// #12077: the switch an opted-in spec assigns for the pane's own relaunch.
+fn sandbox_switch() -> (String, String) {
+    (
+        crate::core::claude_sandbox::SANDBOX_OPT_IN_ENV.to_owned(),
+        "1".to_owned(),
+    )
+}
+
+/// #12077: an opted-in adapter's spawn and resume carry the role's sandbox
+/// as inline `--settings` and set the switch for the pane's own relaunch; a
+/// default adapter carries neither; and no path writes a sandbox key.
+#[test]
+#[serial_test::serial]
+fn an_opted_in_spawn_and_resume_carry_the_sandbox_inline_12077() {
+    // #9123: the spawn resolves credentials, so it runs in the sandbox.
+    let _creds = trusty_common::credentials::test_sandbox::CredentialSandbox::enter();
+    let home = HomeGuard::set();
+    let bin_dir = home.home().join("bin");
+    std::fs::create_dir_all(&bin_dir).expect("mkdir bin");
+    plant_fake_claude(&bin_dir);
+    let _path = PathGuard::prepend(&bin_dir);
+    let root = home.home().join(MPM_DIR_NAME);
+    for on in [false, true] {
+        let spawned = FakeTmux::new();
+        ClaudeCodeAdapter::new(spawned.clone(), &root)
+            .with_claude_sandbox(on)
+            .spawn("tm-sess", home.home(), "task", TEST_SESSION_ID, &[])
+            .expect("spawn");
+        let resumed = FakeTmux::new();
+        ClaudeCodeAdapter::new(resumed.clone(), &root)
+            .with_claude_sandbox(on)
+            .spawn_resume(
+                "tm-sess",
+                None,
+                home.home(),
+                "task",
+                None,
+                TEST_SESSION_ID,
+                &[],
+            )
+            .expect("resume");
+        for fake in [&spawned, &resumed] {
+            let spec = sent_spec(&only_line(fake));
+            let inline = inline_settings(&spec.args);
+            if on {
+                let inline = inline.expect("an inline --settings");
+                assert_eq!(
+                    inline.pointer("/sandbox/enabled"),
+                    Some(&serde_json::json!(true))
+                );
+                assert!(
+                    inline.pointer("/sandbox/network/strictAllowlist").is_some(),
+                    "{inline}"
+                );
+                assert!(spec.env_set.contains(&sandbox_switch()));
+            } else {
+                assert!(
+                    inline.is_none_or(|v| v.get("sandbox").is_none()),
+                    "{:?}",
+                    spec.args
+                );
+                assert!(!spec.env_set.contains(&sandbox_switch()));
+            }
+        }
+    }
+    assert_no_sandbox_in(home.home());
+    let user = FrameworkPaths::from_root(&root)
+        .managed_claude_config_dir()
+        .join("settings.json");
+    if let Ok(raw) = std::fs::read_to_string(&user) {
+        let settings: serde_json::Value = serde_json::from_str(&raw).expect("json");
+        assert!(settings.get("sandbox").is_none(), "{user:?}: {raw}");
+    }
+    assert!(!home.home().join(".claude/settings.local.json").exists());
+}
+
+/// #12077 (d): `build_record_adapter` hands the record's opt-in to the
+/// adapter, so a daemon resume makes the spawn's choice again.
+#[test]
+#[serial_test::serial]
+fn a_record_adapter_carries_the_sandbox_opt_in_12077() {
+    // #9123: the spawn resolves credentials, so it runs in the sandbox.
+    let _creds = trusty_common::credentials::test_sandbox::CredentialSandbox::enter();
+    let home = HomeGuard::set();
+    let bin_dir = home.home().join("bin");
+    std::fs::create_dir_all(&bin_dir).expect("mkdir bin");
+    plant_fake_claude(&bin_dir);
+    let _path = PathGuard::prepend(&bin_dir);
+    let root = home.home().join(MPM_DIR_NAME);
+    for on in [false, true] {
+        let record: crate::session_manager::SessionRecord =
+            serde_json::from_value(serde_json::json!({
+                "id": "0708af71-2b5e-5dab-8c92-739ebdb04941",
+                "task": "PM",
+                "tmux_name": "tm-sess",
+                "cwd": "/",
+                "state": "stopped",
+                "created_at": "2026-09-30T00:00:00Z",
+                "claude_sandbox": on,
+            }))
+            .expect("record");
+        let fake = FakeTmux::new();
+        crate::runtime::build_record_adapter(&record, fake.clone(), &root)
+            .spawn("tm-sess", home.home(), "task", TEST_SESSION_ID, &[])
+            .expect("spawn");
+        let spec = sent_spec(&only_line(&fake));
+        let enabled =
+            inline_settings(&spec.args).and_then(|v| v.pointer("/sandbox/enabled").cloned());
+        assert_eq!(enabled, on.then_some(serde_json::json!(true)), "on = {on}");
+    }
+    assert_no_sandbox_in(home.home());
+}
+
+/// #12077: the in-place relaunch inside an opted-in pane (its spec set the
+/// switch) carries the sandbox inline; without the switch it carries none;
+/// neither writes a sandbox key.
+#[test]
+#[serial_test::serial]
+fn an_opted_in_inplace_relaunch_carries_the_sandbox_inline_12077() {
+    use crate::secret_source::test_env::EnvVarGuard;
+    // #9123: the relaunch resolves credentials, so it runs in the sandbox.
+    let _creds = trusty_common::credentials::test_sandbox::CredentialSandbox::enter();
+    let home = HomeGuard::set();
+    let bin_dir = home.home().join("bin");
+    std::fs::create_dir_all(&bin_dir).expect("mkdir bin");
+    plant_fake_claude(&bin_dir);
+    let _path = PathGuard::prepend(&bin_dir);
+    let fw = FrameworkPaths::from_root(home.home().join(crate::core::paths::FRAMEWORK_DIR_NAME));
+    let prompts = home.home().join("prompts");
+    let ws = home.home().join("ws");
+    std::fs::create_dir_all(&prompts).expect("mkdir prompts");
+    std::fs::create_dir_all(&ws).expect("mkdir ws");
+    let switch = crate::core::claude_sandbox::SANDBOX_OPT_IN_ENV;
+    {
+        let _off = EnvVarGuard::unset(switch);
+        let cmd = build_inplace_resume_command_with(&fw, &prompts, &ws, None).expect("off");
+        assert!(
+            inline_settings(&cmd.args).is_none_or(|v| v.get("sandbox").is_none()),
+            "{:?}",
+            cmd.args
+        );
+    }
+    let _on = EnvVarGuard::set(switch, "1");
+    let cmd = build_inplace_resume_command_with(&fw, &prompts, &ws, None).expect("on");
+    let inline = inline_settings(&cmd.args).expect("an inline --settings");
+    assert_eq!(
+        inline.pointer("/sandbox/enabled"),
+        Some(&serde_json::json!(true))
+    );
+    assert_no_sandbox_in(&ws);
+}
+
+/// #12077 Fail-Open Check: a managed spawn, resume or relaunch that opted in
+/// with no home is refused with an error naming the switch, and writes
+/// nothing; the same launch not opted in goes ahead.
+#[test]
+fn a_managed_launch_refuses_an_opt_in_with_no_home_12077() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let ws = tmp.path().join("ws");
+    std::fs::create_dir_all(&ws).expect("mkdir ws");
+    let config = tmp.path().join("claude-config");
+    let pm = crate::core::session_profile::SessionProfile::Pm;
+    let err = super::managed_sandbox_at(&ws, None, &config, pm, true).expect_err("refused");
+    let text = err.to_string();
+    assert!(text.contains("TM_CLAUDE_SANDBOX"), "{text}");
+    assert!(text.contains("home"), "{text}");
+    assert_no_sandbox_in(&ws);
+    assert!(!config.join("settings.json").exists(), "no user-tier write");
+}
+
+/// #12077: a workspace holding a 1.14.14 role record and a project file, and
+/// the home and config dir a managed launch hands the sandbox step.
+fn record_workspace() -> (
+    tempfile::TempDir,
+    std::path::PathBuf,
+    std::path::PathBuf,
+    std::path::PathBuf,
+) {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = std::fs::canonicalize(tmp.path()).expect("canonical");
+    let (ws, home, config) = (
+        root.join("ws"),
+        root.join("home"),
+        root.join("claude-config"),
+    );
+    for dir in [&ws.join(".claude"), &ws.join(".trusty-mpm"), &home, &config] {
+        std::fs::create_dir_all(dir).expect("mkdir");
+    }
+    std::fs::write(
+        ws.join(".trusty-mpm")
+            .join(crate::core::claude_sandbox::ROLE_RECORD_FILE),
+        serde_json::json!({"pm": {"sandbox": {"enabled": true}}}).to_string(),
+    )
+    .expect("record");
+    std::fs::write(
+        ws.join(".claude/settings.json"),
+        r#"{"sandbox":{"enabled":true},"model":"opus"}"#,
+    )
+    .expect("settings");
+    (tmp, ws, home, config)
+}
+
+/// #12077 (PR #12133 round 1): the role-record delete follows the launch's
+/// own opt-in, not the daemon's env. A resumed opted-in session under a
+/// daemon with no `TM_CLAUDE_SANDBOX` keeps the record.
+#[test]
+#[serial_test::serial]
+fn an_opted_in_managed_launch_keeps_the_role_record_without_the_env_12077() {
+    use crate::core::claude_sandbox::{ROLE_RECORD_FILE, SANDBOX_OPT_IN_ENV};
+    use crate::secret_source::test_env::EnvVarGuard;
+    let _unset = EnvVarGuard::unset(SANDBOX_OPT_IN_ENV);
+    let (_tmp, ws, home, config) = record_workspace();
+    let pm = crate::core::session_profile::SessionProfile::Pm;
+    super::managed_sandbox_at(&ws, Some(&home), &config, pm, true).expect("opted in");
+    assert!(
+        ws.join(".trusty-mpm").join(ROLE_RECORD_FILE).exists(),
+        "an opted-in launch keeps the record whatever the daemon's env says"
+    );
+}
+
+/// #12077 (PR #12133 round 1): the mirror — a launch that did not opt in
+/// deletes the record even when the daemon's env holds the switch.
+#[test]
+#[serial_test::serial]
+fn a_default_managed_launch_deletes_the_role_record_despite_the_env_12077() {
+    use crate::core::claude_sandbox::{ROLE_RECORD_FILE, SANDBOX_OPT_IN_ENV};
+    use crate::secret_source::test_env::EnvVarGuard;
+    let _on = EnvVarGuard::set(SANDBOX_OPT_IN_ENV, "1");
+    let (_tmp, ws, home, config) = record_workspace();
+    let pm = crate::core::session_profile::SessionProfile::Pm;
+    super::managed_sandbox_at(&ws, Some(&home), &config, pm, false).expect("default");
+    assert!(
+        !ws.join(".trusty-mpm").join(ROLE_RECORD_FILE).exists(),
+        "a launch that did not opt in deletes the record whatever the env says"
+    );
+}
+
+/// #12077 (criterion 4): a record that says OFF yields a spawn and resume
+/// spec that unset the switch, even with `TM_CLAUDE_SANDBOX=1` in the
+/// daemon's (and so the tmux server's) environment, so the pane's relaunch
+/// and divert worker see the record's choice.
+#[test]
+#[serial_test::serial]
+fn an_off_record_spec_unsets_a_stale_switch_12077() {
+    use crate::secret_source::test_env::EnvVarGuard;
+    // #9123: the spawn resolves credentials, so it runs in the sandbox.
+    let _creds = trusty_common::credentials::test_sandbox::CredentialSandbox::enter();
+    let home = HomeGuard::set();
+    let bin_dir = home.home().join("bin");
+    std::fs::create_dir_all(&bin_dir).expect("mkdir bin");
+    plant_fake_claude(&bin_dir);
+    let _path = PathGuard::prepend(&bin_dir);
+    let _stale = EnvVarGuard::set(crate::core::claude_sandbox::SANDBOX_OPT_IN_ENV, "1");
+    let root = home.home().join(MPM_DIR_NAME);
+    let record: crate::session_manager::SessionRecord = serde_json::from_value(serde_json::json!({
+        "id": "0708af71-2b5e-5dab-8c92-739ebdb04941",
+        "task": "PM",
+        "tmux_name": "tm-sess",
+        "cwd": "/",
+        "state": "stopped",
+        "created_at": "2026-09-30T00:00:00Z",
+    }))
+    .expect("an OFF record");
+    let spawned = FakeTmux::new();
+    crate::runtime::build_record_adapter(&record, spawned.clone(), &root)
+        .spawn("tm-sess", home.home(), "task", TEST_SESSION_ID, &[])
+        .expect("spawn");
+    let resumed = FakeTmux::new();
+    crate::runtime::build_record_adapter(&record, resumed.clone(), &root)
+        .spawn_resume(
+            "tm-sess",
+            None,
+            home.home(),
+            "task",
+            None,
+            TEST_SESSION_ID,
+            &[],
+        )
+        .expect("resume");
+    let switch = crate::core::claude_sandbox::SANDBOX_OPT_IN_ENV.to_owned();
+    for fake in [&spawned, &resumed] {
+        let spec = sent_spec(&only_line(fake));
+        assert!(spec.env_unset.contains(&switch), "{:?}", spec.env_unset);
+        assert!(
+            spec.env_set.iter().all(|(k, _)| k != &switch),
+            "{:?}",
+            spec.env_set
+        );
+        assert!(
+            inline_settings(&spec.args).is_none_or(|v| v.get("sandbox").is_none()),
+            "{:?}",
+            spec.args
+        );
+    }
+}
+
+/// #12077: the adapter `tm meta run` builds honours this process's switch —
+/// `TM_CLAUDE_SANDBOX=1` puts the sandbox on the spawn spec inline, and
+/// without it the spec carries none.
+#[test]
+#[serial_test::serial]
+fn a_cli_adapter_honours_the_process_switch_12077() {
+    use crate::secret_source::test_env::EnvVarGuard;
+    // #9123: the spawn resolves credentials, so it runs in the sandbox.
+    let _creds = trusty_common::credentials::test_sandbox::CredentialSandbox::enter();
+    let home = HomeGuard::set();
+    let bin_dir = home.home().join("bin");
+    std::fs::create_dir_all(&bin_dir).expect("mkdir bin");
+    plant_fake_claude(&bin_dir);
+    let _path = PathGuard::prepend(&bin_dir);
+    let root = home.home().join(MPM_DIR_NAME);
+    let switch = crate::core::claude_sandbox::SANDBOX_OPT_IN_ENV;
+    for on in [false, true] {
+        let _switch = if on {
+            EnvVarGuard::set(switch, "1")
+        } else {
+            EnvVarGuard::unset(switch)
+        };
+        let fake = FakeTmux::new();
+        crate::runtime::build_cli_adapter(
+            crate::runtime::RuntimeKind::ClaudeCode,
+            fake.clone(),
+            &root,
+        )
+        .spawn("tm-sess", home.home(), "task", TEST_SESSION_ID, &[])
+        .expect("spawn");
+        let spec = sent_spec(&only_line(&fake));
+        let enabled =
+            inline_settings(&spec.args).and_then(|v| v.pointer("/sandbox/enabled").cloned());
+        assert_eq!(enabled, on.then_some(serde_json::json!(true)), "on = {on}");
+    }
+    assert_no_sandbox_in(home.home());
 }

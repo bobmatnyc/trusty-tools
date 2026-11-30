@@ -129,6 +129,121 @@ fn is_integrity_failure_spots_a_downgrade_refusal() {
     assert!(is_integrity_failure(&e));
 }
 
+/// Run the cargo-fallback guard against a loopback crates.io that answers 404
+/// for trusty-summarizer (#12341), with `installed` as the build on disk.
+async fn guard_against_unpublished_crate(
+    installed: Option<&crate::download::version_guard::InstalledBuild>,
+) -> Result<(), crate::download::version_guard::DowngradeRefusal> {
+    use crate::download::test_fixture::{serve_fixture, Routes};
+    let mut routes: Routes = std::collections::HashMap::new();
+    routes.insert(
+        "/api/v1/crates/trusty-summarizer".to_owned(),
+        (
+            404,
+            br#"{"errors":[{"detail":"crate `trusty-summarizer` does not exist"}]}"#.to_vec(),
+        ),
+    );
+    let api = format!("{}/api/v1/crates", serve_fixture(routes).await);
+    let client = crate::download::http_client();
+    let limit = std::time::Duration::from_secs(10);
+    crate::download::version_guard::guard_cargo_fallback_at(
+        &client,
+        &api,
+        "trusty-summarizer",
+        installed,
+        limit,
+    )
+    .await
+}
+
+/// Run the cargo-fallback guard for a member whose binary is installed while
+/// crates.io answers 404, and classify the error as `install_all` does (#12341).
+/// Returns the error `install_one` propagates and its `integrity_ok` flag.
+async fn unpublished_installed_member_failure() -> (anyhow::Error, bool) {
+    let installed = crate::download::version_guard::InstalledBuild {
+        path: std::path::PathBuf::from("/bin/trusty-summarizer"),
+        version: "0.2.0".to_owned(),
+    };
+    let refusal = guard_against_unpublished_crate(Some(&installed))
+        .await
+        .expect_err("an absent crate must stop the cargo fallback before it runs");
+    let e = anyhow::Error::new(refusal);
+    let integrity_ok = !is_integrity_failure(&e);
+    (e, integrity_ok)
+}
+
+/// Why (#12341): an optional member with no release archive and no crates.io
+/// crate failed the whole install (exit 2) when its binary was already on
+/// disk — the guard read crates.io's 404 as a failed lookup.
+/// What: a 404 crates.io fixture and an installed build; asserts the failure is
+/// not an integrity failure and an optional outcome for it exits 0.
+/// Test: This is the test.
+#[tokio::test]
+async fn optional_member_with_no_archive_or_crate_is_skipped_when_installed() {
+    let (e, integrity_ok) = unpublished_installed_member_failure().await;
+    assert!(
+        integrity_ok,
+        "an absent crate is not an integrity failure: {e:#}"
+    );
+    let report = InstallReport::build(vec![
+        outcome("trusty-search", true, "installed"),
+        InstallOutcome {
+            integrity_ok,
+            ..optional_outcome("trusty-summarizer", false, &e.to_string())
+        },
+    ]);
+    assert!(report.all_ok, "{e:#}");
+    assert_eq!(report.exit_code(), 0);
+}
+
+/// Why (#12341): on a fresh host the same missing-archive, absent-crate member
+/// must keep skipping; the guard must not refuse when nothing is installed.
+/// What: a 404 crates.io fixture and no installed build; asserts the guard
+/// returns `Ok`, then that the `cargo install` failure that follows is a
+/// routine failure and an optional outcome for it exits 0.
+/// Test: This is the test.
+#[tokio::test]
+async fn optional_member_with_no_archive_or_crate_is_skipped_on_a_fresh_host() {
+    let guard = guard_against_unpublished_crate(None).await;
+    assert!(
+        guard.is_ok(),
+        "nothing installed, so nothing to refuse: {guard:?}"
+    );
+    // `install_one` then runs `cargo install`, which fails for an absent crate.
+    let e = anyhow::anyhow!(
+        "cargo install trusty-summarizer failed: \
+         could not find `trusty-summarizer` in registry `crates-io`"
+    );
+    let integrity_ok = !is_integrity_failure(&e);
+    assert!(integrity_ok, "a failed `cargo install` is routine: {e:#}");
+    let report = InstallReport::build(vec![
+        outcome("trusty-search", true, "installed"),
+        InstallOutcome {
+            integrity_ok,
+            ..optional_outcome("trusty-summarizer", false, &e.to_string())
+        },
+    ]);
+    assert!(report.all_ok, "{e:#}");
+    assert_eq!(report.exit_code(), 0);
+}
+
+/// Why (#12341): the optional skip must not reach a REQUIRED member.
+/// What: the same 404 state for a required member; asserts the run fails.
+/// Test: This is the test.
+#[tokio::test]
+async fn required_member_with_no_archive_or_crate_still_fails() {
+    let (e, integrity_ok) = unpublished_installed_member_failure().await;
+    let report = InstallReport::build(vec![
+        outcome("trusty-search", true, "installed"),
+        InstallOutcome {
+            integrity_ok,
+            ..outcome("trusty-summarizer", false, &e.to_string())
+        },
+    ]);
+    assert!(!report.all_ok, "{e:#}");
+    assert_eq!(report.exit_code(), 2);
+}
+
 /// Why: The JSON envelope is a public contract; pin its shape.
 /// What: Builds a report and asserts the serialised keys/values.
 /// Test: This is the test.
@@ -1084,6 +1199,7 @@ fn stable_member_for_test(crate_name: &str, binary: &str, manage: ManageStrategy
         required: true,
         soft: false,
         internal: false,
+        no_contract_verbs: false,
     }
 }
 
@@ -1800,4 +1916,45 @@ fn install_records_and_audits_what_it_placed_10607() {
     assert_eq!(audited.exit_code(), 2);
     let _ = report().finish_deployment(&placements, true, &finish);
     assert_eq!(*seen.borrow(), [(1, true), (1, false)]);
+}
+
+/// Why (#11587): the install contract for the sign step. A binary that fails
+/// to sign while an identity is configured must fail the run, and the footer
+/// must name it; a host with no identity is a supported install and only warns.
+/// What: folds one `Failed`, then one `NoIdentity`, outcome into an all-ok
+/// report; asserts exit 2 with a `signing:` footer line for the first and
+/// exit 0 for the second; JSON omits `signing` when it is empty.
+/// Test: This is the test.
+#[test]
+fn a_failed_signing_flips_all_ok_but_no_identity_does_not() {
+    use crate::commands::macos_signing::install_step::{BinarySigning, SignStatus};
+    let signing = |status, detail: &str| {
+        vec![BinarySigning {
+            binary: "trusty-secrets".to_owned(),
+            path: std::path::PathBuf::from("/bin/trusty-secrets"),
+            status,
+            detail: detail.to_owned(),
+        }]
+    };
+    let report = || InstallReport::build(vec![outcome("trusty-mpm", true, "installed")]);
+    let empty = serde_json::to_value(report()).expect("serialize");
+    assert!(empty.get("signing").is_none(), "{empty}");
+
+    let failed = report().with_signing(signing(SignStatus::Failed, "wrong Team ID"));
+    assert!(!failed.all_ok);
+    assert_eq!(failed.exit_code(), 2);
+    let lines = install_report::summary_lines(&failed);
+    assert!(
+        lines
+            .errors
+            .iter()
+            .any(|l| l.contains("signing: trusty-secrets: wrong Team ID")),
+        "{lines:?}"
+    );
+
+    let warned = report().with_signing(signing(SignStatus::NoIdentity, ""));
+    assert!(warned.all_ok);
+    assert_eq!(warned.exit_code(), 0);
+    let json = serde_json::to_value(&warned).expect("serialize");
+    assert_eq!(json["signing"][0]["status"], "no_identity", "{json}");
 }

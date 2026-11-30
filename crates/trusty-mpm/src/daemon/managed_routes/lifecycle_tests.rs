@@ -33,7 +33,7 @@ use trusty_common::install_paths::TOOLS_DIR_NAME;
 /// `session_launch::prepare_session_with_repo_url`, which seeds
 /// `$HOME/.claude.json` via the REAL process `$HOME`, not via the `fw`
 /// parameter. Pairs with `#[serial_test::serial]`.
-/// Test: used by `prepare_inproject_session_writes_statusline` and
+/// Test: used by `prepare_inproject_session_runs_the_prep_12077` and
 /// `prepare_inproject_session_emits_stage_events_in_order`.
 struct HomeGuard(Option<String>);
 impl Drop for HomeGuard {
@@ -150,6 +150,7 @@ fn stub_record(
             terminal_at: None,
             stop_cause: None,
             kind: Default::default(),
+        claude_sandbox: false,
     }
 }
 
@@ -266,8 +267,9 @@ fn reconnect_candidate_reconnects_when_not_forced() {
 
 /// #1913 regression guard: [`prepare_inproject_session`] — the call this fix
 /// adds to [`spawn_managed_inproject`] BEFORE `adapter.spawn` — must actually
-/// run the preparation pipeline and land its most visible symptom (the
-/// reported bug): the `statusLine` key in `<worktree>/.claude/settings.json`.
+/// run the preparation pipeline. #12077: the proof is the launch-key record
+/// the prep writes; tm's `statusLine` rides on the `--settings` body, so
+/// `<worktree>/.claude/settings.json` stays absent.
 ///
 /// Why hermetic: `spawn_managed_inproject` itself needs a live `DaemonState`
 /// (tmux driver, session store) plus a real git worktree from
@@ -282,14 +284,12 @@ fn reconnect_candidate_reconnects_when_not_forced() {
 /// required, matching how `session_launch::tests` already exercises
 /// `prepare_session*` hermetically.
 /// What: calls `prepare_inproject_session` with a hermetic `fw` and a fresh
-/// temp "worktree" dir, then asserts `<worktree>/.claude/settings.json`
-/// exists and contains `"statusLine"` — proving the prep pipeline actually
-/// ran (before this fix, nothing in `spawn_managed_inproject` ever wrote
-/// this file).
+/// temp "worktree" dir, then asserts the launch-key record exists (the prep
+/// ran) and `<worktree>/.claude/settings.json` does not.
 /// Test: this function IS the test.
 #[test]
 #[serial_test::serial]
-fn prepare_inproject_session_writes_statusline() {
+fn prepare_inproject_session_runs_the_prep_12077() {
     let tmp_home = tempfile::TempDir::new().expect("tmp home");
     // #3965: `#[serial]` + `$HOME` override — see `HomeGuard` above.
     let _home = set_home(tmp_home.path());
@@ -303,21 +303,66 @@ fn prepare_inproject_session_writes_statusline() {
         worktree.path(),
         worktree.path(),
         Some("https://github.com/owner/repo"),
+        &home_host(tmp_home.path()),
     )
     .expect("prep succeeds (#4752: only a compiled-prompt write failure is fatal)");
 
+    let record = crate::core::session_launch::launch_keys_record_path(worktree.path());
+    assert!(record.is_file(), "the prep ran: {}", record.display());
     let settings_path = worktree.path().join(".claude").join("settings.json");
-    let content = std::fs::read_to_string(&settings_path).unwrap_or_else(|e| {
-        panic!(
-            "prepare_inproject_session must write {}: {e}",
-            settings_path.display()
-        )
-    });
     assert!(
-        content.contains("statusLine"),
-        "prepared worktree settings.json must carry the statusLine key \
-         (the #1913 symptom); got: {content}"
+        !settings_path.exists(),
+        "#12077: the prep writes no project settings file"
     );
+}
+
+/// #10025: a host naming only `home`, the pre-#10025 prep layout.
+fn home_host(home: &std::path::Path) -> RepairHost {
+    RepairHost {
+        home: Some(home.to_path_buf()),
+        claude_config_dir: None,
+    }
+}
+
+/// #10025: the in-project prep writes the user tier under the host's config
+/// dir and leaves `<home>/.claude` and `<home>/.claude.json` untouched.
+///
+/// What: [`prepare_inproject_session`] with a [`RepairHost`] naming a temp
+/// home and a temp config dir, as `RepairHost::for_state` resolves them.
+/// Test: itself.
+#[test]
+#[serial_test::serial]
+fn prepare_inproject_session_writes_the_user_tier_under_the_config_dir_10025() {
+    let tmp_home = tempfile::TempDir::new().expect("tmp home");
+    // #3965: `#[serial]` + `$HOME` override — see `HomeGuard` above.
+    let _home = set_home(tmp_home.path());
+    let config_dir = tempfile::TempDir::new().expect("config dir");
+    let worktree = tempfile::TempDir::new().expect("tmp worktree");
+    let fw = crate::core::paths::FrameworkPaths::under(tmp_home.path());
+    let host = RepairHost {
+        home: Some(tmp_home.path().to_path_buf()),
+        claude_config_dir: Some(config_dir.path().to_path_buf()),
+    };
+
+    let id = ManagedSessionId::new();
+    prepare_inproject_session(&fw, &id, worktree.path(), worktree.path(), None, &host)
+        .expect("prep succeeds");
+
+    // #12077: no `statusLine` in either tier; the `--settings` body carries it.
+    let user = std::fs::read_to_string(config_dir.path().join("settings.json")).unwrap_or_default();
+    assert!(!user.contains("statusLine"), "{user}");
+    let claude_json = std::fs::read_to_string(config_dir.path().join(".claude.json"))
+        .expect("the trust seed lands in <config_dir>/.claude.json");
+    assert!(
+        claude_json.contains("hasTrustDialogAccepted"),
+        "{claude_json}"
+    );
+    for stray in [".claude/settings.json", ".claude.json"] {
+        assert!(
+            !tmp_home.path().join(stray).exists(),
+            "{stray} must not be written under the home when a config dir is named"
+        );
+    }
 }
 
 /// #1919 regression guard: [`spawn_managed_inproject`]'s call tree —
@@ -331,7 +376,7 @@ fn prepare_inproject_session_writes_statusline() {
 /// every in-project spawn — the dominant path since #1916.
 ///
 /// Why hermetic: same rationale as
-/// `prepare_inproject_session_writes_statusline` above —
+/// `prepare_inproject_session_runs_the_prep_12077` above —
 /// `spawn_managed_inproject` needs a live `DaemonState`/tmux/git worktree
 /// the crate's test suite deliberately avoids driving end-to-end, but
 /// `prepare_inproject_session` is the one new call #1913 added to that
@@ -369,6 +414,7 @@ async fn prepare_inproject_session_emits_stage_events_in_order() {
             worktree.path(),
             worktree.path(),
             Some("https://github.com/owner/repo"),
+            &home_host(tmp_home.path()),
         )
         .expect("prep succeeds (#4752: only a compiled-prompt write failure is fatal)");
     })
@@ -473,6 +519,7 @@ async fn reserve_inproject_worktree_uses_semantic_name_not_uuid() {
         // #5274: this test drives `reserve_inproject_worktree` directly — the
         // branch an explicit worktree request routes to.
         worktree: true,
+        claude_sandbox: false,
     };
 
     let config = crate::core::trusty_tools_config::TrustyToolsConfig::default();
@@ -550,6 +597,7 @@ async fn reserve_8994(base: &std::path::Path) -> Result<(std::path::PathBuf, Str
         deliverable_id: None,
         force_new: false,
         worktree: true,
+        claude_sandbox: false,
     };
     let config = crate::core::trusty_tools_config::TrustyToolsConfig::default();
     let id = ManagedSessionId::new();
@@ -691,8 +739,9 @@ fn ensure_deployment_complete_ok_when_already_complete() {
 }
 
 /// #9999: the daemon's deployment repair takes its user tier from the state —
-/// the config dir when one is set — so the statusLine and trust seed land
-/// there and nothing is written under `<home>/.claude`.
+/// the config dir when one is set — so the trust seed lands there and nothing
+/// is written under `<home>/.claude`. #12077: no `statusLine` is written into
+/// either; the launch's `--settings` body carries it.
 #[test]
 fn the_daemon_repair_writes_the_user_tier_under_the_config_dir_9999() {
     let root = tempfile::tempdir().unwrap();
@@ -709,9 +758,8 @@ fn the_daemon_repair_writes_the_user_tier_under_the_config_dir_9999() {
     let host = RepairHost::for_state(&state);
     let _ = ensure_deployment_complete(&fw, &workspace, None, &ManagedSessionId::new(), host);
 
-    let user = std::fs::read_to_string(config_dir.path().join("settings.json"))
-        .expect("the repair seeds the user tier in the config dir");
-    assert!(user.contains("statusLine"), "{user}");
+    let user = std::fs::read_to_string(config_dir.path().join("settings.json")).unwrap_or_default();
+    assert!(!user.contains("statusLine"), "{user}");
     assert!(config_dir.path().join(".claude.json").exists());
     for stray in [".claude", ".claude.json"] {
         assert!(
@@ -926,6 +974,7 @@ async fn spawn_managed_on_main_creates_record_without_worktree() {
         // #5274: this test drives `spawn_managed_on_main` directly, which is
         // the branch a spawn carrying no worktree request lands on.
         worktree: false,
+        claude_sandbox: false,
     };
 
     let record = spawn_managed_on_main(
@@ -1018,6 +1067,7 @@ async fn spawn_managed_on_main_never_writes_task_md_into_the_checkout() {
         deliverable_id: None,
         force_new: false,
         worktree: false,
+        claude_sandbox: false,
     };
 
     spawn_managed_on_main(
@@ -1059,8 +1109,8 @@ async fn spawn_managed_on_main_never_writes_task_md_into_the_checkout() {
 /// branch.
 /// What: points trusty-memory's socket at a path nothing listens on, drives the
 /// real `spawn_managed_on_main` (preparation, deployment gate and its repair),
-/// and reads the project-tier `autoMemoryEnabled` the launch left in the
-/// checkout.
+/// and reads the `autoMemoryEnabled` the launch recorded for its `--settings`
+/// flag tier (#12127).
 /// Test: itself.
 #[tokio::test]
 #[serial_test::serial]
@@ -1101,6 +1151,7 @@ async fn spawn_managed_on_main_writes_auto_memory_off_with_trusty_memory_down() 
         deliverable_id: None,
         force_new: false,
         worktree: false,
+        claude_sandbox: false,
     };
 
     spawn_managed_on_main(
@@ -1117,10 +1168,8 @@ async fn spawn_managed_on_main_writes_auto_memory_off_with_trusty_memory_down() 
     .await
     .expect("spawn_managed_on_main must succeed against a real git repo");
 
-    let settings = local_path.join(".claude").join("settings.json");
-    let value: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&settings).expect("settings written"))
-            .expect("settings parse");
+    // #12127: auto memory rides the launch's `--settings` flag tier.
+    let value = crate::core::session_launch::effective_settings(local_path);
     // #8436: auto-memory off for every session (Bob Db0 Q5a, 2026-10-14).
     assert_eq!(
         value["autoMemoryEnabled"],
@@ -1240,6 +1289,7 @@ fn on_main_params(checkout: &std::path::Path) -> SpawnParams {
         deliverable_id: None,
         force_new: true,
         worktree: false,
+        claude_sandbox: false,
     }
 }
 

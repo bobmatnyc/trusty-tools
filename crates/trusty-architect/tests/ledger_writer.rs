@@ -36,10 +36,38 @@ struct Store {
     paths: StorePaths,
 }
 
+/// Temp dir for a test that races real writers against `writer::LOCK_WAIT`.
+///
+/// Why: #12176 — each batch holds the store lock across about six fsyncs
+/// (journal, log, `state.json`, their directories). On the remote Linux build
+/// host's loaded ext4 disk, where the gate runner points `TMPDIR`, that fsync
+/// latency times ~35 queued batches pushed a starved writer past the 10 s
+/// bound. The test asserts the lock's mutual exclusion, not disk latency, so it
+/// runs on tmpfs where the host has one (the #12006 fix for trusty-review).
+/// What: a fresh tempdir under `/dev/shm` when that directory exists and
+/// accepts one; otherwise the platform default (macOS has no `/dev/shm`).
+/// `flock` behaves the same on tmpfs.
+/// Test: `ledger_writer_two_concurrent_writers_lose_no_update`.
+fn lock_race_tempdir() -> io::Result<tempfile::TempDir> {
+    let shm = Path::new("/dev/shm");
+    if shm.is_dir()
+        && let Ok(dir) = tempfile::Builder::new()
+            .prefix("trusty-architect-ledger-")
+            .tempdir_in(shm)
+    {
+        return Ok(dir);
+    }
+    tempfile::tempdir()
+}
+
 impl Store {
     /// `init` code `th`, then goal `th-G01` (the prototype tests' `Base`).
     fn new() -> Result<Self, Box<dyn std::error::Error>> {
-        let tmp = tempfile::tempdir()?;
+        Self::new_in(tempfile::tempdir()?)
+    }
+
+    /// [`Store::new`] inside `tmp`.
+    fn new_in(tmp: tempfile::TempDir) -> Result<Self, Box<dyn std::error::Error>> {
         let root = fs::canonicalize(tmp.path())?;
         let paths = init_store(
             &root.join("codes.json"),
@@ -640,7 +668,9 @@ fn ledger_writer_if_v_mismatch_is_a_conflict() -> R {
 /// lock is held across each read-modify-write, so no add is lost.
 #[test]
 fn ledger_writer_two_concurrent_writers_lose_no_update() -> R {
-    let s = Arc::new(Store::new()?);
+    // #12176: tmpfs, so host fsync latency cannot push a starved writer of
+    // forty serialised batches past the 10 s `LOCK_WAIT`.
+    let s = Arc::new(Store::new_in(lock_race_tempdir()?)?);
     let v0 = s.state()["v"].as_u64().ok_or("v")?;
     let handles: Vec<_> = (0..8)
         .map(|w| {

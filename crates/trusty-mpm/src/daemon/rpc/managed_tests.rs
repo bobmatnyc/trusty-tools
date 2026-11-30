@@ -1213,6 +1213,7 @@ async fn managed_fleet_slim_skips_only_the_stale_assets_probe() {
             project_key: None,
             decommissioned_at: None,
             archived_at: None,
+            registered_via: None,
         })
         .await
         .expect("register project");

@@ -48,6 +48,7 @@ pub(super) const PINNED_RULES: &[(&str, &[&str])] = &[
             "base-agent/ticket-pr-bodies-sparse",
             "base-agent/verbosity-scales",
             "base-agent/sparse-on-success-keeps-evidence",
+            "base-agent/summarizer-missing-fallback",
         ],
     ),
     (
@@ -67,7 +68,10 @@ pub(super) const PINNED_RULES: &[(&str, &[&str])] = &[
     ),
     (
         "content/agents/research.md",
-        &["research/report-carries-findings"],
+        &[
+            "research/report-carries-findings",
+            "research/summarizer-missing-fallback",
+        ],
     ),
     (
         "content/agents/ticketing.md",

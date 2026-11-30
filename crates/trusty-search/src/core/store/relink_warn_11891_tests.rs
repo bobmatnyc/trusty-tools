@@ -137,7 +137,8 @@ fn the_relinked_warning_names_the_index_path() {
     assert!(line.contains(&format!("path={path}")), "{line}");
 }
 
-/// #11891 criterion 1: the "still stranded" warning names the index. No
+/// #11891 criterion 1: the "still stranded" warning names the index, the
+/// count still stranded (`left`) and the per-pass counts (`passes`). No
 /// seeded build reliably fails to converge, so `finish` gets an outcome whose
 /// last sweep still found strands.
 #[test]
@@ -152,5 +153,14 @@ fn the_still_stranded_warning_names_the_index_path() {
         finish(&out, "f16", path, Instant::now());
     });
     let line = line_with(&logged, "vectors still stranded after");
-    assert!(line.contains(&format!("path={path}")), "{line}");
+    for field in [
+        format!("path={path}"),
+        "left=2".into(),
+        "passes=[5, 4, 3, 3, 2]".into(),
+    ] {
+        assert!(
+            line.contains(&field),
+            "the cap warning must carry `{field}`: {line}"
+        );
+    }
 }

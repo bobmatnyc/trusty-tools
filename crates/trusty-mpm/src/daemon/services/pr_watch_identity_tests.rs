@@ -22,13 +22,31 @@ const REPO: &str = "acme-labs/jev-matching";
 const ORIGIN: &str = "https://github.com/acme-labs/jev-matching";
 
 /// A stub `gh`: exit 4 unless an identity is bound; logs each call.
+///
+/// #11233: `api --include` calls get REST replies with an `ETag`, and a
+/// call carrying `If-None-Match` gets gh's real 304 shape (exit 1). Any other
+/// call — `pr view` included — still answers its JSON, so the pre-fix
+/// reader reads fine and only the logged calls tell them apart.
 const STUB: &str = r#"#!/bin/sh
 echo "$*" >> "$(dirname "$0")/calls.log"
 if [ -z "$GH_TOKEN" ] && [ -z "$GH_CONFIG_DIR" ]; then
   echo "To get started with GitHub CLI, please run:  gh auth login" >&2
   exit 4
 fi
-echo '{"state":"OPEN","headRefOid":"abc123","baseRefName":"main","statusCheckRollup":[]}'
+case "$*" in
+  *If-None-Match*)
+    printf 'HTTP/2.0 304 Not Modified\nEtag: "e1"\n\n'
+    echo "gh: HTTP 304" >&2
+    exit 1 ;;
+  *pulls/7*)
+    printf 'HTTP/2.0 200 OK\nEtag: "e1"\n\n{"state":"open","merged":false,"head":{"sha":"abc123"},"base":{"ref":"main"}}\n' ;;
+  *check-runs*)
+    printf 'HTTP/2.0 200 OK\nEtag: "e1"\n\n{"total_count":1,"check_runs":[{"name":"ci","status":"completed","conclusion":"success"}]}\n' ;;
+  *commits/abc123/status*)
+    printf 'HTTP/2.0 200 OK\nEtag: "e1"\n\n{"state":"success","total_count":0,"statuses":[]}\n' ;;
+  *)
+    echo '{"state":"OPEN","headRefOid":"abc123","baseRefName":"main","statusCheckRollup":[]}' ;;
+esac
 "#;
 
 /// The sandbox, the stub's directory and a registry directory.
@@ -105,9 +123,86 @@ fn a_pinned_repo_reads_through_its_bound_identity() {
         .view(REPO, 7)
         .unwrap_or_else(|e| panic!("a bound identity must authenticate gh; got: {e:#}"));
     assert_eq!(snap.head, "abc123");
+    // #11233: the read is REST; was `pr view 7 --repo acme-labs/jev-matching`.
     assert!(
         env.calls()
-            .contains("pr view 7 --repo acme-labs/jev-matching")
+            .contains("api --include repos/acme-labs/jev-matching/pulls/7"),
+        "{}",
+        env.calls()
+    );
+}
+
+/// The [`Launchd`] environment with [`REPO`] pinned to a bound gh config.
+fn pinned() -> Launchd {
+    let env = Launchd::enter();
+    let gh_dir = env.sandbox.root().join("gh-acme");
+    std::fs::create_dir_all(&gh_dir).expect("gh dir");
+    std::fs::write(
+        gh_dir.join("hosts.yml"),
+        "github.com:\n    git_protocol: https\n    user: acme-admin\n",
+    )
+    .expect("hosts.yml");
+    env.registry(&pin_body(&gh_dir));
+    env
+}
+
+/// 🔴 #11233 REGRESSION: the daemon's PR read issues no GraphQL request —
+/// no `gh pr view`, no `gh api graphql` — only REST `api` calls. Fails on
+/// the pre-fix reader, whose one call was `pr view 7 … --json …`.
+#[test]
+#[serial_test::serial]
+fn the_poll_path_issues_no_graphql() {
+    let _path = crate::test_support::lock_path_env();
+    let env = pinned();
+    let snap = env
+        .reader()
+        .view(REPO, 7)
+        .unwrap_or_else(|e| panic!("the read must succeed: {e:#}"));
+    assert_eq!(
+        (snap.state.as_str(), snap.head.as_str()),
+        ("OPEN", "abc123")
+    );
+    let calls = env.calls();
+    assert!(!calls.is_empty(), "the stub logged no call");
+    for call in calls.lines() {
+        assert!(
+            call.starts_with("api ") && !call.contains("graphql"),
+            "a non-REST call on the poll path: {call:?}"
+        );
+    }
+}
+
+/// 🔴 #11233: a second read of an unchanged PR sends `If-None-Match` on every
+/// path, and the 304s answer the same snapshot — never an error or a closed PR.
+#[test]
+#[serial_test::serial]
+fn an_unchanged_pr_is_read_with_etags_and_answered_from_the_cache() {
+    let _path = crate::test_support::lock_path_env();
+    let env = pinned();
+    let reader = env.reader();
+    let first = reader.view(REPO, 7).expect("first read");
+    assert!(first.fresh);
+    let second = reader
+        .view(REPO, 7)
+        .unwrap_or_else(|e| panic!("a 304 must not be an error: {e:#}"));
+    assert!(!second.fresh, "every read was a 304");
+    assert_eq!(
+        (
+            second.state.as_str(),
+            second.head.as_str(),
+            second.base.as_str()
+        ),
+        ("OPEN", "abc123", "main")
+    );
+    assert_eq!(second.rollup.len(), first.rollup.len());
+    let calls = env.calls();
+    let lines: Vec<&str> = calls.lines().collect();
+    assert_eq!(lines.len(), 6, "three reads each time: {calls}");
+    assert!(
+        lines[3..]
+            .iter()
+            .all(|l| l.contains("-H If-None-Match: \"e1\"")),
+        "{calls}"
     );
 }
 

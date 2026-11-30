@@ -115,12 +115,15 @@ pub const APPLY_LOCK: &str = "il-apply.lock";
 /// The dir, in the store dir, holding one file per packet ilio is running.
 pub const PENDING_DIR: &str = "il-pending";
 
-/// Holds [`APPLY_LOCK`] until the file drops, so two deliveries of one
+/// Holds [`APPLY_LOCK`] until the guard drops, so two deliveries of one
 /// packet never both apply it (G0b critic). `wait` bounds the wait.
 ///
 /// # Errors
 /// [`IlError::Write`]: the lock is held past `wait`, or cannot be opened.
-pub fn hold(paths: &StorePaths, wait: std::time::Duration) -> Result<std::fs::File, IlError> {
+pub fn hold(
+    paths: &StorePaths,
+    wait: std::time::Duration,
+) -> Result<crate::ledger::store::FlockGuard, IlError> {
     crate::ledger::store::lock(&paths.dir.join(APPLY_LOCK), Some(wait)).map_err(IlError::Write)
 }
 

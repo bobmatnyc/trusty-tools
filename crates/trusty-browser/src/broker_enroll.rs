@@ -130,7 +130,11 @@ pub async fn enrollment_request(core: &Arc<Core>, request: &Json) -> Result<Json
     if op == "pair" || op == "unpair" {
         return pairing_request(core, request, op);
     }
-    if op == "connect" || OPERATOR_OPS.contains(&op) {
+    // #12246: typing grants are created only here, by the popup's click.
+    if op == "connect"
+        || OPERATOR_OPS.contains(&op)
+        || crate::typing_grants::POPUP_OPS.contains(&op)
+    {
         let mut inner = core.lock();
         return core.popup_grants(&mut inner, request);
     }

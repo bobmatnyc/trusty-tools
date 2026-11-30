@@ -10,10 +10,11 @@ Acks append {ts, id, outcome} to inbox/pm-acks.jsonl; unread = every message not
 lists them (wake_only keeps classify()=="wake"); `ack`/`ack_through` write acks. `inject_block()` is the
 hook text: "PM MESSAGES UNREAD" plus one line per unacked wake message (cap 10 + "+N more"), a
 "WAKE FAILING since <ts> (<n> attempts)" line while pm-wake-alert.json exists, and a PUSH DUE line.
-It repeats on every call (no dedupe). MCP-channel messages (source "mcp" / session "mcp:*", from
-architect-mcp.py) with no row in mcp-replies.jsonl are listed first under their own "MCP MESSAGES UNREAD"
-header, tagged `[MCP]`, with the `architect-mcp.py reply` command; `ack` and `ack_through` refuse or skip
-them until a reply row exists (`no_reply_needed=True` is the explicit escape). `record_wake_result` writes/clears the alert file for fleet-poll.
+It repeats on every call (no dedupe). MCP-channel messages (source "mcp" / session "mcp:*", from an
+outside MCP sender) with no row in mcp-replies.jsonl are listed first under their own "MCP MESSAGES UNREAD"
+header, tagged `[MCP]`; `ack` and `ack_through` refuse or skip them until a reply row exists
+(`no_reply_needed=True` is the explicit escape: `pm_intake.py ack <id>... --outcome T --no-reply-needed`).
+No seeded script writes mcp-replies.jsonl yet (#12249: the reply writer is a follow-up). `record_wake_result` writes/clears the alert file for fleet-poll.
 `escalate` keeps ONE dashboard summary action for wake messages unacked 30+ min (since the first run, under 24 h) and records "push due" at 60+
 min in pm-escalation.json; it never sends a push (the Architect does, `pm_intake.py push-due --mark`).
 Test: scripts/test_pm_cursor.py
@@ -136,7 +137,7 @@ def _write_acks(ids, outcome, acks, now):
 
 
 def is_mcp(msg):
-    """True for a message queued by architect-mcp.py (an outside agent waiting on mcp-replies.jsonl)."""
+    """True for a message from an outside MCP sender (it waits on a row in mcp-replies.jsonl)."""
     return msg.get("source") == "mcp" or str(msg.get("session") or "").startswith("mcp:")
 
 
@@ -159,8 +160,9 @@ def needs_reply(msg, mid, replied):
     return is_mcp(msg) and mid not in replied
 
 
-def reply_command(mid):
-    return f'python3 scripts/architect-mcp.py reply {mid} "<text>"'
+def ack_command(mid):
+    # #12249: the seed ships no reply writer; name the seeded ack that records no reply.
+    return f'python3 scripts/pm_intake.py ack {mid} --outcome "<text>" --no-reply-needed'
 
 
 class ReplyRequired(ValueError):
@@ -185,9 +187,10 @@ def ack(ids, outcome, source=None, acks=None, now=None, no_reply_needed=False, r
     replied = replied_ids(replies)
     stranded = [i for i in todo if needs_reply(msgs[i], i, replied)]
     if stranded and not no_reply_needed:
-        raise ReplyRequired("MCP message has no reply; the sender would stay pending. Reply with: "
-                            + "; ".join(reply_command(i) for i in stranded)
-                            + " (it also acks), or ack with --no-reply-needed")
+        # #12249: no seeded command writes a reply yet; point at the seeded no-reply ack.
+        raise ReplyRequired("MCP message has no reply; the sender would stay pending. No seeded command "
+                            "writes a reply yet; to ack without one: "
+                            + "; ".join(ack_command(i) for i in stranded))
     plain = [i for i in todo if i not in stranded]
     _write_acks(plain, outcome, acks, now)
     _write_acks(stranded, NO_REPLY_PREFIX + outcome, acks, now)
@@ -367,8 +370,10 @@ def inject_block(source=None, acks=None, now=None, alert_path=None, esc_path=Non
     shown_mcp = [m for m in shown if m in mcp]
     shown_pm = [m for m in shown if m not in mcp]
     if shown_mcp:
-        lines.append("MCP MESSAGES UNREAD (outside agent waits on a reply; answer with: python3 "
-                     'scripts/architect-mcp.py reply <id> "<text>", which also acks; pm_intake.py ack is refused)')
+        # #12249: name only seeded commands; no seeded command writes a reply yet.
+        lines.append("MCP MESSAGES UNREAD (outside agent waits on a reply; no seeded command writes one yet; "
+                     "pm_intake.py ack is refused, so ack without a reply with: python3 scripts/pm_intake.py "
+                     "ack <id> --outcome ... --no-reply-needed)")
         lines += ["[MCP] " + _line(m) for m in shown_mcp]
     if shown_pm:
         lines.append("PM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)")

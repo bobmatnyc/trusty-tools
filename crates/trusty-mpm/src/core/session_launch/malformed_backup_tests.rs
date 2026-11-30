@@ -249,30 +249,3 @@ fn warns_with_the_path_of_the_copy_it_took() {
         copy.display()
     );
 }
-
-/// The named wrapper the writer that does not need the value calls. It must take
-/// the same copy and refuse on the same terms as the loader — a wrapper that
-/// quietly swallowed the error would re-open #7780 for its caller.
-#[test]
-fn preserve_if_malformed_copies_aside_and_refuses_when_it_cannot() {
-    let tmp = TempDir::new().unwrap();
-    let (dir, path) = seed(&tmp, b"{ broken");
-
-    preserve_if_malformed(&path).expect("a copied-aside file is not an error");
-    assert_eq!(copies(&dir).len(), 1, "the wrapper must take the copy");
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
-        let result = preserve_if_malformed(&path);
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-
-        let err = result.expect_err("an uncopyable original must refuse");
-        assert!(
-            matches!(err, PrepError::SettingsBackup { .. }),
-            "unexpected error: {err}"
-        );
-    }
-}

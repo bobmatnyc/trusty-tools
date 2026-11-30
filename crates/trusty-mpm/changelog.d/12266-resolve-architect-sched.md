@@ -1,0 +1,2 @@
+Added
+- `tm doctor` gains an `architect_sched` row: it warns when `trusty-architect-sched` is not installed, naming `tctl install` (or `cargo install trusty-architect`), passes when its `--version` equals the trusty-architect version this `tm` was built with, and warns on another version or when `--version` gives none ("version unknown — reinstall"). It never fails: the scheduler is needed only for the Architect's cutover (Refs [#12266](https://github.com/bobmatnyc/trusty-tools/issues/12266)).
