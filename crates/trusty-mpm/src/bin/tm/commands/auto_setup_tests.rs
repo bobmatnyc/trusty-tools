@@ -303,11 +303,12 @@ fn a_timeout_kills_the_whole_process_group() {
     // #12173: write via exec_stub so no write fd is open when cargo is exec'd.
     trusty_common::exec_stub::write_executable(&path, script).unwrap();
     let mut env = env_in(tmp.path(), Some(path));
-    env.install_timeout = Duration::from_secs(1);
+    // #12173: under load a 1 s deadline fired before the shell wrote the pid.
+    env.install_timeout = Duration::from_secs(5);
     let got = ensure_binary(&env, &SERVERS[0]);
     assert_eq!(
         got,
-        Install::Missing("cargo install timed out after 1 s".into())
+        Install::Missing("cargo install timed out after 5 s".into())
     );
     let pid: i32 = std::fs::read_to_string(&pidfile)
         .expect("fake cargo wrote the grandchild pid")
