@@ -442,6 +442,92 @@ fn worker_exits_0_when_every_step_succeeds() {
     assert!(dir.path().join("progress-calls.txt").exists());
 }
 
+// #12282: `post-commit` gives the detached worker an append log for its
+// failure lines (the script sent them to DEVNULL).
+
+fn run_post_commit(repo: &Path, scripts: &Path) -> Output {
+    git_env(
+        Command::new(BIN)
+            .arg("--repo")
+            .arg(repo)
+            .arg("--scripts")
+            .arg(scripts)
+            .arg("post-commit"),
+    )
+    .current_dir(repo)
+    .output()
+    .expect("bin runs")
+}
+
+fn worker_log(repo: &Path) -> PathBuf {
+    repo.join("local/cache/post-commit-worker.log")
+}
+
+/// Polls `done` every 50 ms for at most 20 s; the worker is detached.
+fn wait_until(done: impl Fn() -> bool) -> bool {
+    for _ in 0..400 {
+        if done() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    done()
+}
+
+#[test]
+fn post_commit_logs_a_failed_worker_step() {
+    let (dir, scripts) = worker_repo(1, 0);
+    let log = worker_log(dir.path());
+    std::fs::write(&log, "torn").expect("seed a torn tail");
+    let out = run_post_commit(dir.path(), scripts.path());
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let read = || std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        wait_until(|| read().contains("IL update failed")),
+        "no failure line in the worker log: {:?}",
+        read()
+    );
+    let text = read();
+    assert!(
+        text.starts_with("torn\npost-commit IL update failed: datg.py exited with"),
+        "{text:?}"
+    );
+    assert!(text.ends_with('\n'), "{text:?}");
+}
+
+#[test]
+fn post_commit_logs_nothing_when_the_worker_succeeds() {
+    let (dir, scripts) = worker_repo(0, 0);
+    let log = worker_log(dir.path());
+    std::fs::write(&log, "earlier\n").expect("seed");
+    let out = run_post_commit(dir.path(), scripts.path());
+    assert_eq!(out.status.code(), Some(0));
+    assert!(wait_until(|| dir
+        .path()
+        .join("progress-calls.txt")
+        .exists()));
+    std::thread::sleep(std::time::Duration::from_millis(500)); // the worker exits
+    assert_eq!(std::fs::read_to_string(&log).expect("log"), "earlier\n");
+}
+
+#[test]
+fn post_commit_fails_when_the_worker_log_cannot_be_opened() {
+    let (dir, scripts) = worker_repo(0, 0);
+    std::fs::create_dir(worker_log(dir.path())).expect("a dir where the log goes");
+    let out = run_post_commit(dir.path(), scripts.path());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(
+        err.starts_with("post-commit: cannot open the worker log"),
+        "{err}"
+    );
+}
+
 /// A message file in a directory the hook cannot write.
 fn locked_msg(repo: &Path, text: &str) -> PathBuf {
     use std::os::unix::fs::PermissionsExt as _;
