@@ -1,0 +1,17 @@
+{
+  "answered_at": "2026-11-23T09:00:00Z",
+  "id": "A05",
+  "kind": "question",
+  "options": [
+    {
+      "label": "Yes",
+      "recommended": true
+    },
+    {
+      "label": "No"
+    }
+  ],
+  "status": "answered",
+  "title": "Open",
+  "version": 1
+}

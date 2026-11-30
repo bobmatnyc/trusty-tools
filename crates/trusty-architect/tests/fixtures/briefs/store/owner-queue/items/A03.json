@@ -1,0 +1,18 @@
+{
+  "answer": "  something   else\n entirely ",
+  "answered_at": "2026-11-22T08:30:00+00:00",
+  "id": "A03",
+  "kind": "question",
+  "options": [
+    {
+      "label": "Yes",
+      "recommended": true
+    },
+    {
+      "label": "No"
+    }
+  ],
+  "status": "answered",
+  "title": "  Free\tform   question ",
+  "version": 1
+}
