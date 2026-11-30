@@ -1373,7 +1373,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
         </table>
         </div>
         <details class="viz-det" id="sx-pending-box" hidden><summary>Waiting for a PM proposal (<span id="sx-pending-n">0</span>)</summary>
-          <p class="sx-note">The rules found no confident label for these descriptions. A PM or the Architect answers with <code>python3 scripts/secrets_bridge.py propose --id &lt;id&gt; --label KEY [--group G]</code>; the form picks the proposal up.</p>
+          <p class="sx-note">The rules found no confident label for these descriptions. A PM or the Architect proposes a label for each one; the form picks the proposal up.</p>
           <ul id="sx-pending"></ul>
         </details>
         <p class="sx-note" id="sx-footer">Write-only. Viewing a value needs desktop biometric auth on the Mac; the dashboard never shows one.</p>
@@ -1394,7 +1394,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
         <div class="sx-scroll"><table class="cp-tbl" id="cp-owners" aria-label="Profile per GitHub owner"></table></div>
         <h3 class="cp-tool">Projects</h3>
         <div class="sx-scroll"><table class="cp-tbl" id="cp-projects" aria-label="Profile per project"></table></div>
-        <p class="sx-note">Most specific wins: project, then owner, then the tool default. A grey profile name is inherited from the owner or default. Manage with <code>python3 scripts/cli-profile.py</code> (map, map-owner, add, rm).</p>
+        <p class="sx-note">Most specific wins: project, then owner, then the tool default. A grey profile name is inherited from the owner or default.</p>
       </div>
     </div>
   </details>
@@ -7424,9 +7424,9 @@ html.lib-strip.rd-open body { padding-right: 0; }
 /* BEGIN secretsNav */
 /* Secrets nav (the owner 2026-10-24 09:2xZ): "the form and list of entered secrets (hidden)", architect and session modes.
    the owner sets scope and description. Project and owner come from the tm registry (the owner 09:3xZ), never typed. The key label is proposed
-   (rules in scripts/secrets_bridge.py, else a pending entry a PM answers). Storage is the backend trusty-secrets is configured to use,
+   (by rules, else a pending entry a PM answers). Storage is the backend trusty-secrets is configured to use,
    shown read-only (the owner 09:3xZ). All calls are POST /api/secrets/<verb> with the per-launch CSRF token from /api/secrets/session
-   (scripts/dashboard_secrets.py). The value input has no id (the reload stash keeps only id'd fields), is cleared on every submit and
+   (dashboard_secrets, an optional module this bundle does not ship). The value input has no id (the reload stash keeps only id'd fields), is cleared on every submit and
    on pagehide, and no response carries a value. */
 (function () {
   "use strict";
@@ -7959,7 +7959,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
 </script>
 <script>
 /* BEGIN cliProfilesNav */
-/* CLI Profiles nav (the owner 2026-10-28): GET /api/cli-profiles (scripts/cli_profiles.py), read-only; the server caches the auth checks for 60 s and "Re-check" asks for a
+/* CLI Profiles nav (the owner 2026-10-28): GET /api/cli-profiles, read-only; the server caches the auth checks for 60 s and "Re-check" asks for a
    fresh run (?refresh=1). No login runs from the page: the button copies the login command text for the user to run. Every string is set with textContent. */
 (function () {
   "use strict";
@@ -8375,7 +8375,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
 /* BEGIN projectsLifecycle */
 /* Archive / Decommission / Restore (ar-Tb3, the owner 2026-10-27 14:4xZ). Buttons sit only in an expanded project (the detail view) or an expanded archived
    row, and use the session-row vocabulary: `row cmd` with `rm` buttons, a `line` confirm sentence, `rm` yes/Cancel (the Park confirm), `err` text.
-   POST /api/projects/{session,plan,run,status} (scripts/dashboard_lifecycle.py over scripts/project_lifecycle.py). A click shows the dry-run plan and
+   POST /api/projects/{session,plan,run,status} (dashboard_lifecycle over project_lifecycle, optional modules this bundle does not ship, #10571). A click shows the dry-run plan and
    every refusal; the verb button then runs it live with the plan's token; decommission also needs the name typed. A project with no GitHub URL gets
    Archive only. Strings from the server are set with textContent only. */
 (function () {

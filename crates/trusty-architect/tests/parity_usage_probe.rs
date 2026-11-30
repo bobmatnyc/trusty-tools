@@ -495,3 +495,122 @@ fn a_hung_tmux_under_the_probe_is_killed_with_its_group_and_reaped() -> TestResu
     assert_eq!(c.ledger_text()?, None);
     Ok(())
 }
+
+/// #12195: a `/usage` screen in the pane, as the corpus fake draws it.
+fn usage_screen(pct5h: u32, pctwk: u32) -> String {
+    format!(
+        "  Current session\n  {pct5h}% used\n  Resets 4:50pm (America/New_York)\n  \
+         Current week (all models)\n  {pctwk}% used\n  Resets Oct 9 at 3am (America/New_York)\n"
+    )
+}
+
+/// #12195: `above`, then the input box holding `input`.
+fn pane_text(above: &str, input: &str) -> String {
+    let rule = "─".repeat(40);
+    format!("{above}{rule}\n❯ {input}\n{rule}\n")
+}
+
+/// #12195: one probe run over a scripted pane. The capture-pane answers are
+/// the box read, the pre-send capture and the echo read, then `after` for
+/// every later capture. `(code, stdout, ledger)`.
+fn run_scripted(above: &str, after: &str) -> TestResult<(i32, String, Option<String>)> {
+    let tmux = trusty_architect::ScriptedTmux::new()
+        .script("capture-pane", &pane_text(above, ""))
+        .script("capture-pane", &pane_text(above, ""))
+        .script("capture-pane", &pane_text(above, "/usage"))
+        .fallback("capture-pane", after)
+        .fallback("send-keys", "");
+    run_probe(&tmux)
+}
+
+/// #12195: one probe run over `tmux`, with the waits at 2 x 0 s.
+fn run_probe(tmux: &trusty_architect::ScriptedTmux) -> TestResult<(i32, String, Option<String>)> {
+    let c = Case::new("ok", "")?;
+    let env = |k: &str| {
+        [
+            ("RC_ECHO_TRIES", "2"),
+            ("RC_ECHO_SLEEP", "0"),
+            ("USAGE_WAIT_TRIES", "2"),
+            ("USAGE_WAIT_SLEEP", "0"),
+        ]
+        .iter()
+        .find(|(n, _)| *n == k)
+        .map(|(_, v)| (*v).to_owned())
+    };
+    let now = UtcTime::parse_iso(s(&corpus()?["probe_now"]))?.timestamp();
+    let clock = FakeClock::new(now);
+    let paths = c.paths();
+    let p = Probe {
+        tmux,
+        clock: &clock,
+        env: &env,
+        paths: &paths,
+    };
+    let args =
+        ProbeArgs::parse("p", &["tm-x", "%1", ACCT].map(str::to_owned)).map_err(|o| o.stderr)?;
+    let out = probe::run(&args, &p);
+    Ok((out.code, out.stdout, c.ledger_text()?))
+}
+
+/// #12195: an earlier `/usage` screen still in scrollback, and no new screen
+/// after the send (the pane unchanged, or scrolled by one line), records no
+/// figures and exits 1.
+#[test]
+fn a_stale_usage_screen_in_scrollback_records_nothing() -> TestResult {
+    let old = format!("earlier output\n{}", usage_screen(50, 60));
+    let scrolled = pane_text(&usage_screen(50, 60), "");
+    for (name, after) in [("unchanged", pane_text(&old, "")), ("scrolled", scrolled)] {
+        let (code, stdout, ledger) = run_scripted(&old, &after)?;
+        assert_eq!(code, 1, "{name}: {stdout}");
+        assert!(
+            stdout.ends_with("fail: no /usage figures in the capture\n"),
+            "{name}: {stdout:?}"
+        );
+        assert_eq!(ledger, None, "{name}: no reading");
+    }
+    Ok(())
+}
+
+/// #12195: a new `/usage` screen below an old one is recorded, with its own
+/// figures, even though its `Resets` lines repeat the old screen's.
+#[test]
+fn a_fresh_usage_screen_below_a_stale_one_is_recorded() -> TestResult {
+    let old = usage_screen(50, 60);
+    let after = pane_text(&format!("{old}{}", usage_screen(9, 84)), "");
+    let (code, stdout, ledger) = run_scripted(&old, &after)?;
+    assert_eq!(code, 0, "{stdout}");
+    let rec: Value = serde_json::from_str(ledger.as_deref().unwrap_or("").trim())?;
+    assert_eq!(
+        (&rec["pct5h"], &rec["pctwk"]),
+        (&Value::from(9), &Value::from(84))
+    );
+    Ok(())
+}
+
+/// #12195 Fail-Open Check: a pre-send capture that fails or comes back empty
+/// leaves no baseline. The probe skips (exit 2) before any key, so a stale
+/// `/usage` screen in a later capture is never read or recorded.
+#[test]
+fn a_failed_pre_send_capture_sends_and_records_nothing() -> TestResult {
+    let old = format!("earlier output\n{}", usage_screen(50, 60));
+    for name in ["failed", "empty"] {
+        let tmux =
+            trusty_architect::ScriptedTmux::new().script("capture-pane", &pane_text(&old, ""));
+        let tmux = match name {
+            "failed" => tmux.fail("capture-pane", "boom"),
+            _ => tmux.script("capture-pane", ""),
+        }
+        .script("capture-pane", &pane_text(&old, "/usage"))
+        .fallback("capture-pane", &pane_text(&old, ""))
+        .fallback("send-keys", "");
+        let (code, stdout, ledger) = run_probe(&tmux)?;
+        assert_eq!(code, 2, "{name}: {stdout}");
+        assert!(
+            stdout.ends_with("skip: no pre-send capture\n"),
+            "{name}: {stdout:?}"
+        );
+        assert!(tmux.sends().is_empty(), "{name}: {:?}", tmux.sends());
+        assert_eq!(ledger, None, "{name}: no reading");
+    }
+    Ok(())
+}

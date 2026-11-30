@@ -1,0 +1,20 @@
+{"type":"user","uuid":"t0","timestamp":"2026-11-30T03:47:27.123Z","message":{"role":"user","content":"2026-11-30T03:47:27.123Z"}}
+{"type":"user","uuid":"t1","timestamp":"2026-11-30T03:47:27Z","message":{"role":"user","content":"2026-11-30T03:47:27Z"}}
+{"type":"user","uuid":"t2","timestamp":"2026-11-30T03:47:27+02:00","message":{"role":"user","content":"2026-11-30T03:47:27+02:00"}}
+{"type":"user","uuid":"t3","timestamp":"2026-11-30T03:47:27","message":{"role":"user","content":"2026-11-30T03:47:27"}}
+{"type":"user","uuid":"t4","timestamp":"2026-11-30","message":{"role":"user","content":"2026-11-30"}}
+{"type":"user","uuid":"t5","timestamp":"2026-11-30T03:47","message":{"role":"user","content":"2026-11-30T03:47"}}
+{"type":"user","uuid":"t6","timestamp":"2026-11-30 03:47:27Z","message":{"role":"user","content":"2026-11-30 03:47:27Z"}}
+{"type":"user","uuid":"t7","timestamp":"2026-11-30T03:47:27.123456789Z","message":{"role":"user","content":"2026-11-30T03:47:27.123456789Z"}}
+{"type":"user","uuid":"t8","timestamp":"2026-11-30T03:47:27.1234567Z","message":{"role":"user","content":"2026-11-30T03:47:27.1234567Z"}}
+{"type":"user","uuid":"t9","timestamp":"2026-11-30T03:47:27,5Z","message":{"role":"user","content":"2026-11-30T03:47:27,5Z"}}
+{"type":"user","uuid":"t10","timestamp":"2026-11-30T03Z","message":{"role":"user","content":"2026-11-30T03Z"}}
+{"type":"user","uuid":"t11","timestamp":"2026-11-30T03:47:27-05:30","message":{"role":"user","content":"2026-11-30T03:47:27-05:30"}}
+{"type":"user","uuid":"t12","timestamp":"2026-11-30T03:47:27.5+01:00","message":{"role":"user","content":"2026-11-30T03:47:27.5+01:00"}}
+{"type":"user","uuid":"t13","timestamp":"2026-11-30T0347","message":{"role":"user","content":"2026-11-30T0347"}}
+{"type":"user","uuid":"t14","timestamp":"2026-02-30T00:00:00Z","message":{"role":"user","content":"2026-02-30T00:00:00Z"}}
+{"type":"user","uuid":"t15","timestamp":"2026-11-30T24:00:00Z","message":{"role":"user","content":"2026-11-30T24:00:00Z"}}
+{"type":"user","uuid":"t16","timestamp":"2026-11-30T03:47:27.Z","message":{"role":"user","content":"2026-11-30T03:47:27.Z"}}
+{"type":"user","uuid":"t17","timestamp":"x","message":{"role":"user","content":"x"}}
+{"type":"user","uuid":"t18","timestamp":"","message":{"role":"user","content":""}}
+{"type":"user","uuid":"t19","timestamp":"2026-1-30","message":{"role":"user","content":"2026-1-30"}}

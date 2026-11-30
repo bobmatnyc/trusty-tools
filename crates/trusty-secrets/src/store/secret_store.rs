@@ -22,6 +22,7 @@ use std::sync::Arc;
 use super::agent_deny::{
     self, AgentDenyMigration, ControlItem, DEFAULT_AGENT_DENY_MIGRATION, DenyAudit, change_deny,
 };
+use super::late_write::{self, LateRowAudit, late_row};
 use super::{
     Capabilities, NamesIndex, OpenedUnder, ScopeSet, SecretBackend, SecretCache, mask_length_only,
     mask_secret, platform,
@@ -49,6 +50,8 @@ pub struct SecretStore {
     migration: AgentDenyMigration,
     // #10386: records each deny change the store makes on its own.
     deny_audit: Option<DenyAudit>,
+    // #11429: records a late index row that could not be written.
+    late_audit: Option<LateRowAudit>,
 }
 
 /// Who a value write is judged as (#10459): the deny check and the mask.
@@ -79,6 +82,7 @@ impl SecretStore {
             opened_under: None,
             migration: DEFAULT_AGENT_DENY_MIGRATION,
             deny_audit: None,
+            late_audit: None,
         }
     }
 
@@ -90,6 +94,16 @@ impl SecretStore {
     /// `store_delete_records_the_deny_it_removes`.
     pub fn with_deny_audit(mut self, audit: DenyAudit) -> Self {
         self.deny_audit = Some(audit);
+        self
+    }
+
+    /// This store, recording through `audit` a `set` whose write landed
+    /// after its time-out but whose index row could not be written (#11429).
+    ///
+    /// Test: `late_row_records_a_permanent_index_lock_failure`.
+    #[cfg_attr(not(feature = "server"), allow(dead_code))]
+    pub(crate) fn with_late_row_audit(mut self, audit: LateRowAudit) -> Self {
+        self.late_audit = Some(audit);
         self
     }
 
@@ -216,7 +230,9 @@ impl SecretStore {
     /// `set` never touches a deny: an update keeps it, and a deny left from
     /// an earlier key of the same name stays (fail closed). A
     /// corrupt index or a lock timeout fails before the backend is touched; a
-    /// backend failure leaves the index untouched. If the index publish fails
+    /// backend failure leaves the index untouched; #11429: except a write cut
+    /// at the time limit that lands later, which then publishes its row
+    /// (`late_row`). If the index publish fails
     /// after a new key reached the backend, the entry is deleted again while
     /// the lock is held; the caller gets the publish error, or
     /// [`SecretsError::OrphanedBackendEntry`] when that delete fails too.
@@ -302,7 +318,16 @@ impl SecretStore {
                         vault: vault.to_string(),
                     });
                 }
-                self.backend.set(vault, key, value)
+                // #11429: a write abandoned at the time limit that lands once
+                // its prompt is approved still publishes its index row.
+                let late = late_row(
+                    self.index.clone(),
+                    vault,
+                    key,
+                    value.char_len(),
+                    self.late_audit.clone(),
+                );
+                late_write::scoped(late, || self.backend.set(vault, key, value))
             },
             |outcome, publish| self.compensate(vault, key, outcome, publish),
         )?;
