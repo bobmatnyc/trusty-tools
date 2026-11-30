@@ -148,3 +148,17 @@ async fn mixed_precision_is_reported() {
         .expect("unrecorded row");
     assert_eq!(store.precision_census().expect("census").unrecorded, 1);
 }
+
+/// Design default 5: a legacy palace whose vectors carry no stamp stays
+/// unstamped when a write lands; their provenance is unknown.
+#[tokio::test]
+async fn a_write_into_an_unstamped_palace_with_vectors_does_not_stamp() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let store = UsearchStore::new(dir.path().join("idx.usearch"), 384).expect("open");
+    store.upsert(Uuid::new_v4(), axis(0)).await.expect("legacy row");
+    store
+        .identity_gate()
+        .record(IdentityCheck::Unknown, Some(&ident("m", 384, false)));
+    store.upsert(Uuid::new_v4(), axis(1)).await.expect("new row");
+    assert_eq!(store.read_stamp(), StampRead::Absent);
+}

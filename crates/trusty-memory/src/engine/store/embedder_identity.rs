@@ -17,13 +17,14 @@ use std::time::{Duration, Instant};
 
 use parking_lot::{Mutex, RwLock};
 use redb::{
-    Database, ReadableDatabase, ReadableTable, TableDefinition, TableError, WriteTransaction,
+    Database, ReadableDatabase, ReadableTable, ReadableTableMetadata, TableDefinition, TableError,
+    WriteTransaction,
 };
 
 pub use trusty_common::embedder::EmbedderIdentity;
 
 use super::hnsw_store::{HnswStoreError, Result};
-use super::kg_store::{DELETED_VECTORS, VECTOR_KEYS};
+use super::kg_store::{DELETED_VECTORS, VECTOR_KEYS, VECTORS};
 
 /// The palace's embedder stamp: one row under [`STAMP_KEY`], JSON-encoded.
 pub(crate) const EMBEDDER_STAMP: TableDefinition<&str, &[u8]> =
@@ -176,6 +177,40 @@ pub(crate) fn read_stamp(db: &Database) -> StampRead {
     }
 }
 
+/// Stamp `active` inside `wtx` when the store has no stamp and no live row.
+///
+/// Why: AC1 — without it only a full rebuild wrote a stamp, so a palace built
+/// by ordinary writes was never stamped and a later model swap went unseen. A
+/// legacy palace that already holds unstamped vectors stays unstamped: their
+/// provenance is unknown (#12271 design default 5).
+/// What: a no-op for `None`, an existing stamp, a key row, or an untombstoned
+/// `VECTORS` row; otherwise writes the stamp. Call it before the write's own
+/// rows. Returns whether it stamped.
+/// Test: `the_first_remember_into_a_fresh_palace_stamps_it`,
+/// `a_write_into_an_unstamped_palace_with_vectors_does_not_stamp`.
+pub(crate) fn stamp_if_fresh(
+    wtx: &WriteTransaction,
+    active: Option<&EmbedderIdentity>,
+) -> Result<bool> {
+    let Some(active) = active else {
+        return Ok(false);
+    };
+    if wtx.open_table(EMBEDDER_STAMP)?.get(STAMP_KEY)?.is_some()
+        || !wtx.open_table(VECTOR_KEYS)?.is_empty()?
+    {
+        return Ok(false);
+    }
+    let tombstones = wtx.open_table(DELETED_VECTORS)?;
+    for entry in wtx.open_table(VECTORS)?.iter()? {
+        if tombstones.get(entry?.0.value())?.is_none() {
+            return Ok(false);
+        }
+    }
+    drop(tombstones);
+    write_stamp(wtx, Some(active))?;
+    Ok(true)
+}
+
 /// Write (or, for `None`, remove) the palace stamp inside `wtx`.
 pub(crate) fn write_stamp(wtx: &WriteTransaction, stamp: Option<&EmbedderIdentity>) -> Result<()> {
     let mut table = wtx.open_table(EMBEDDER_STAMP)?;
@@ -259,7 +294,7 @@ pub(crate) fn precision_census(db: &Database) -> Result<PrecisionCensus> {
 }
 
 /// Per-store identity state: whether a check ran, the vector-recall block, the
-/// precision a write records, and the rebuild slot (#12271).
+/// active identity a write records and stamps, and the rebuild slot (#12271).
 ///
 /// Why: the block must be seen by every vector search on the store, and the
 /// precision by every write, without threading the embedder through them.
@@ -270,7 +305,7 @@ pub(crate) fn precision_census(db: &Database) -> Result<PrecisionCensus> {
 pub(crate) struct IdentityGate {
     checked: AtomicBool,
     blocked: AtomicBool,
-    write_precision: RwLock<Option<String>>,
+    active: RwLock<Option<EmbedderIdentity>>,
     rebuild: Mutex<RebuildSlot>,
 }
 
@@ -292,14 +327,15 @@ impl IdentityGate {
         self.checked.load(Ordering::Acquire)
     }
 
-    /// The precision a vector write records now, if known.
-    pub(crate) fn write_precision(&self) -> Option<String> {
-        self.write_precision.read().clone()
+    /// The identity of the embedder last checked against this store, if known;
+    /// a write records its precision and stamps a fresh store with it.
+    pub(crate) fn active_identity(&self) -> Option<EmbedderIdentity> {
+        self.active.read().clone()
     }
 
-    /// Record a check: its outcome, the block it implies, and the active precision.
+    /// Record a check: its outcome, the block it implies, and the active identity.
     pub(crate) fn record(&self, check: IdentityCheck, active: Option<&EmbedderIdentity>) {
-        *self.write_precision.write() = active.map(|a| a.precision.clone());
+        *self.active.write() = active.cloned();
         self.blocked
             .store(check.blocks_vectors(), Ordering::Release);
         self.checked.store(true, Ordering::Release);

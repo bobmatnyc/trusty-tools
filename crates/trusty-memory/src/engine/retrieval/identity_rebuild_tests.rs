@@ -15,7 +15,7 @@ use uuid::Uuid;
 use super::embedder::seed_shared_embedder_with_mock;
 use super::handle::PalaceHandle;
 use crate::engine::embed::Embedder;
-use crate::engine::palace::{Drawer, PalaceId};
+use crate::engine::palace::{Drawer, PalaceId, RoomType};
 use crate::engine::store::embedder_identity::{EmbedderIdentity, IdentityCheck, StampRead};
 use crate::engine::store::vector::VectorStore;
 use crate::engine::store::{kg::KnowledgeGraph, vector::UsearchStore};
@@ -227,4 +227,25 @@ async fn the_first_recall_checks_a_palace_opened_before_the_embedder() {
         .expect("recall");
     assert!(handle.vector_store.identity_gate().is_checked());
     assert!(handle.vector_store.identity_blocked());
+}
+
+/// AC1: a palace checked against an identity-bearing embedder is stamped by
+/// its first remember, in the same write transaction.
+#[tokio::test]
+async fn the_first_remember_into_a_fresh_palace_stamps_it() {
+    seed_shared_embedder_with_mock();
+    let dir = tempfile::tempdir().expect("tmp");
+    let (_palace, handle) = super::tests::open_disk_palace(dir.path(), "fresh-12271");
+    let a = IdEmbedder::new("model-a", false);
+    let (check, _) = handle.check_embedder_identity(a.identity());
+    assert_eq!(check, IdentityCheck::Unknown);
+    assert_eq!(handle.vector_store.read_stamp(), StampRead::Absent);
+    handle
+        .remember(TEXT.into(), RoomType::General, vec![], 0.5)
+        .await
+        .expect("remember");
+    assert_eq!(
+        handle.vector_store.read_stamp(),
+        StampRead::Stamped(a.id.clone())
+    );
 }

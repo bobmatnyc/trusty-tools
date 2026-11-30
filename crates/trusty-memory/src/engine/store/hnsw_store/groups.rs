@@ -22,7 +22,7 @@ use super::{
     DELETED_VECTORS, HnswStore, HnswStoreError, Result, VECTOR_ID_SEQ, VECTOR_KEYS, VECTORS,
     allocate_vector_id, op_watch,
 };
-use crate::engine::store::embedder_identity::VECTOR_PRECISION;
+use crate::engine::store::embedder_identity::{VECTOR_PRECISION, stamp_if_fresh};
 use crate::engine::store::vector_key::{self, MAX_CHUNKS_PER_DRAWER};
 
 #[cfg(test)]
@@ -291,12 +291,16 @@ impl HnswStore {
     }
 
     /// The redb half of [`Self::replace_group`]: one write transaction.
+    /// Test: `the_first_remember_into_a_fresh_palace_stamps_it`.
     fn commit_group(&self, drawer: &str, vectors: &[Vec<f32>]) -> Result<Vec<(u64, bool)>> {
         let encoded = encode_rows(vectors)?;
         let wtx = self.db.begin_write()?;
-        // #12271: each row records the precision of the embedder that made it.
-        let precision = self.identity.write_precision();
-        let written = write_group_rows(&wtx, drawer, &encoded, precision.as_deref())?;
+        // #12271: each row records the precision of the embedder that made it,
+        // and the first write into a fresh store stamps it, in this transaction.
+        let active = self.identity.active_identity();
+        stamp_if_fresh(&wtx, active.as_ref())?;
+        let precision = active.as_ref().map(|a| a.precision.as_str());
+        let written = write_group_rows(&wtx, drawer, &encoded, precision)?;
         // #9735: the rows above are written; dropping `wtx` rolls them back.
         #[cfg(test)]
         take_group_commit_fault(drawer)?;
