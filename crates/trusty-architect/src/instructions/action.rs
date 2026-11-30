@@ -65,7 +65,8 @@ fn commit_adr(
         Ok(r) => r,
         Err(e) => {
             if let Some(d) = draft {
-                let _ = std::fs::remove_file(&d.path);
+                // #12283: a failed removal is logged; the write error still returns.
+                adr::discard(std::path::Path::new(&d.path));
             }
             return Err(e);
         }

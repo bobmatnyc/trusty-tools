@@ -11,7 +11,8 @@
 //! Superseded by, Rejected are superseded.
 //! Test: `instructions_steps_match_python_goldens` (the `apply-action` and `adr-link` steps).
 
-use std::io::Write;
+use std::fs::File;
+use std::io::{self, Write};
 use std::path::Path;
 
 use super::{Ctx, R, dict, int, list, refuse, s, text};
@@ -136,6 +137,58 @@ fn os<T>(path: &str, r: std::io::Result<T>) -> R<T> {
     r.map_err(|e| crate::dashboard::store::py::PyStoreError::os(path, &e).into())
 }
 
+/// Removes a partial or rolled-back file; a failed removal is logged, never raised over the caller's error.
+pub(crate) fn discard(path: &Path) {
+    if let Err(e) = std::fs::remove_file(path)
+        && e.kind() != io::ErrorKind::NotFound
+    {
+        tracing::warn!(error = %e, path = %path.display(), "partial file not removed");
+    }
+}
+
+/// Fills the just-created `f` at `path` and fsyncs it; on any error removes `path`.
+///
+/// Why: a write error after the exclusive create left a partial draft that
+/// the next-number scan then counted as whole (#12283).
+/// What: `fill`, then `sync_all`; on Err, [`discard`] and the write error.
+/// Test: `instructions_adr_partial_write_is_removed`.
+pub(super) fn fill_or_remove(
+    mut f: File,
+    path: &Path,
+    fill: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<()> {
+    let r = fill(&mut f).and_then(|()| f.sync_all());
+    if r.is_err() {
+        drop(f);
+        discard(path);
+    }
+    r
+}
+
+/// Creates `path` from `fill` when absent, never leaving a partial file there.
+///
+/// Why: `write` then `exists()` let one failed write skip a partial
+/// template, README or INDEX forever (#12283).
+/// What: fills and fsyncs a sibling `.<name>.<pid>.tmp`, hard-links it to
+/// `path` (no clobber: a file that appeared meanwhile, with any rows
+/// appended to it, is kept), then removes the temp.
+/// Test: `instructions_adr_layout_never_publishes_a_partial_file`.
+pub(super) fn publish_new(
+    path: &Path,
+    fill: impl FnOnce(&mut File) -> io::Result<()>,
+) -> io::Result<()> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let tmp = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
+    let f = File::create(&tmp)?;
+    fill_or_remove(f, &tmp, fill)?;
+    let linked = match std::fs::hard_link(&tmp, path) {
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        r => r,
+    };
+    discard(&tmp);
+    linked
+}
+
 fn ensure_layout(dir: &str, date: &str) -> R<()> {
     os(dir, std::fs::create_dir_all(dir))?;
     for (name, body) in [
@@ -145,7 +198,11 @@ fn ensure_layout(dir: &str, date: &str) -> R<()> {
     ] {
         let p = join(dir, name);
         if !Path::new(&p).exists() {
-            os(&p, std::fs::write(&p, body))?;
+            // #12283: temp + fsync + link, so a failure leaves no partial file.
+            os(
+                &p,
+                publish_new(Path::new(&p), |f| f.write_all(body.as_bytes())),
+            )?;
         }
     }
     Ok(())
@@ -275,10 +332,12 @@ pub(crate) fn convert(
             .create_new(true)
             .open(&path)
         {
-            Ok(mut f) => {
+            Ok(f) => {
+                let body = render(n, code, data, &slug, &date);
+                // #12283: fsynced; a failed write removes the partial draft.
                 os(
                     &path,
-                    f.write_all(render(n, code, data, &slug, &date).as_bytes()),
+                    fill_or_remove(f, Path::new(&path), |f| f.write_all(body.as_bytes())),
                 )?;
                 claimed = Some((n, path));
                 break;
@@ -315,13 +374,10 @@ pub(crate) fn convert(
     })
 }
 
-/// Appends the INDEX row of a draft.
+/// Appends the INDEX row of a draft, after ending a torn last line; fsynced.
 pub(crate) fn write_index((path, row): &(String, String)) -> R<()> {
-    let f = std::fs::OpenOptions::new()
-        .append(true)
-        .create(true)
-        .open(path);
-    os(path, f.and_then(|mut f| f.write_all(row.as_bytes())))
+    // #12283: the torn-tail repair and fsync of `append`.
+    os(path, super::append_repaired(Path::new(path), row, true))
 }
 
 /// `TITLE_RE`: `# NNNN. Title` on its own line; (number, title).

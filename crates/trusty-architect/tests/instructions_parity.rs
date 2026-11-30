@@ -349,3 +349,166 @@ fn instructions_binary_defaults_into_the_checkout() {
     assert_eq!(String::from_utf8_lossy(&out.stdout), "IN0011\n", "override");
     assert_eq!(listing(&cwd), Vec::<String>::new(), "nothing under the cwd");
 }
+
+/// A world after every golden step before the first `apply-action`, when
+/// IN0005 carries a new owner action `adr` for the Architect repo.
+fn seeded(g: &Value) -> World {
+    let w = World::new(g);
+    let env = |k: &str| w.env(k);
+    let o = opts(&w, g, &env);
+    for (n, step) in steps(g).iter().enumerate() {
+        if step["argv"][0] == "apply-action" {
+            break;
+        }
+        let _ = play(&w, &o, n, step);
+    }
+    w
+}
+
+/// The arguments of golden steps whose verb is `verb` and that exited 0.
+fn golden_args(w: &World, g: &Value, verb: &str) -> Vec<String> {
+    let step = steps(g)
+        .iter()
+        .find(|s| {
+            s["argv"][0] == verb
+                && s["code"] == 0
+                && !s["argv"]
+                    .as_array()
+                    .expect("argv")
+                    .contains(&"--dry-run".into())
+        })
+        .expect("a golden step");
+    step["argv"]
+        .as_array()
+        .expect("argv")
+        .iter()
+        .map(|a| w.unscrub(a.as_str().expect("arg")))
+        .collect()
+}
+
+fn run_in(w: &World, g: &Value, args: &[String]) -> trusty_architect::instructions::Outcome {
+    let env = |k: &str| w.env(k);
+    run(args, &mut std::io::empty(), &opts(w, g, &env))
+}
+
+/// Whether `dir` (mode 0o500) still refuses a new file; false under root.
+#[cfg(unix)]
+fn read_only(dir: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o500)).expect("chmod");
+    let probe = dir.join(".probe");
+    match std::fs::write(&probe, "") {
+        Ok(()) => {
+            let _ = std::fs::remove_file(&probe);
+            eprintln!("skipped: {} is writable at 0o500 (root)", dir.display());
+            false
+        }
+        Err(_) => true,
+    }
+}
+
+#[cfg(unix)]
+fn writable(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).expect("chmod back");
+}
+
+/// #12283: a registry whose last line lost its newline keeps that line, and
+/// the next record lands on a line of its own.
+#[test]
+fn instructions_registry_row_survives_a_torn_tail() {
+    let g = goldens();
+    let w = World::new(&g);
+    let torn = "{\"id\": \"IN00ee\", \"title\": \"half a ro";
+    w.write("local/instructions/registry.jsonl", torn);
+    let out = run_in(&w, &g, &golden_args(&w, &g, "create"));
+    assert_eq!(out.code, 0, "{out:?}");
+    let body = std::fs::read_to_string(w.path("local/instructions/registry.jsonl")).expect("reg");
+    let lines: Vec<&str> = body.lines().collect();
+    assert_eq!(lines.first(), Some(&torn), "the torn line is kept whole");
+    let last: Value = serde_json::from_str(lines.last().expect("a row")).expect("last row is JSON");
+    assert_eq!(last["id"], "IN0000", "the new record's row");
+    assert!(body.ends_with('\n'), "the file ends clean");
+}
+
+/// #12283: the draft ADR's INDEX row lands on its own line after a torn
+/// row, and after a stale partial INDEX.md that `ensure_layout` keeps.
+#[test]
+fn instructions_adr_row_survives_a_torn_index() {
+    let g = goldens();
+    let head = "# ADR Index — All Decisions\n\n| # | Title | Status | One-line decision | Scope |\n|---|---|---|---|---|\n";
+    let row = "| [0001](0001-full-suite-before-push.md) | Full suite before push | Proposed | Draft from instruction IN0005. | Project-wide |\n";
+    for seed in [
+        format!("{head}| [0000](0000-x.md) | Torn | Prop"),
+        "# ADR Index — All Dec".to_owned(),
+    ] {
+        let w = seeded(&g);
+        w.write("repo/docs/adr/INDEX.md", &seed);
+        let args = ["apply-action", "IN0005", "--reply", "drafted"].map(str::to_owned);
+        let out = run_in(&w, &g, &args);
+        assert_eq!(out.code, 0, "{out:?}");
+        let index = std::fs::read_to_string(w.path("repo/docs/adr/INDEX.md")).expect("index");
+        assert_eq!(index, format!("{seed}\n{row}"), "seed {seed:?}");
+        assert_eq!(
+            listing(&w.path("repo/docs/adr")),
+            [
+                "0001-full-suite-before-push.md",
+                "INDEX.md",
+                "README.md",
+                "template.md"
+            ],
+            "no temp file left"
+        );
+    }
+}
+
+/// #12283: an unwritable instructions folder fails the write with no
+/// partial registry, log or record.
+#[cfg(unix)]
+#[test]
+fn instructions_unwritable_dir_fails_closed() {
+    let g = goldens();
+    let w = World::new(&g);
+    let dir = w.path("local/instructions");
+    std::fs::create_dir_all(&dir).expect("dir");
+    if !read_only(&dir) {
+        writable(&dir);
+        return;
+    }
+    let out = run_in(&w, &g, &golden_args(&w, &g, "create"));
+    let left = listing(&dir);
+    writable(&dir);
+    assert_ne!(out.code, 0, "{out:?}");
+    assert_eq!(left, Vec::<String>::new(), "no partial file");
+    assert!(
+        !w.path("local/owner-queue/instructions/IN0000.json")
+            .exists(),
+        "no record"
+    );
+}
+
+/// #12283: when the record write fails, the draft ADR is removed again and
+/// no INDEX row is written.
+#[cfg(unix)]
+#[test]
+fn instructions_draft_is_rolled_back_when_the_store_write_fails() {
+    let g = goldens();
+    let w = seeded(&g);
+    let coll = w.path("local/owner-queue/instructions");
+    if !read_only(&coll) {
+        writable(&coll);
+        return;
+    }
+    let args = ["apply-action", "IN0005", "--reply", "drafted"].map(str::to_owned);
+    let out = run_in(&w, &g, &args);
+    writable(&coll);
+    assert_ne!(out.code, 0, "{out:?}");
+    let adr = w.path("repo/docs/adr");
+    assert!(
+        !listing(&adr).iter().any(|f| f.starts_with("0001-")),
+        "the draft is removed: {:?}",
+        listing(&adr)
+    );
+    let index = std::fs::read_to_string(adr.join("INDEX.md")).unwrap_or_default();
+    assert!(!index.contains("[0001]"), "no INDEX row: {index:?}");
+}

@@ -283,19 +283,46 @@ impl Ctx {
 
 /// Appends `line` and a newline to `path`, creating its folder; fsynced when `sync`.
 pub(crate) fn append(path: &str, line: &str, sync: bool) -> R<()> {
-    use std::io::Write;
     let os = |e: std::io::Error| InstructionsError::Store(PyStoreError::os(path, &e));
     if let Some(dir) = Path::new(path).parent() {
         std::fs::create_dir_all(dir).map_err(os)?;
     }
+    append_repaired(Path::new(path), &format!("{line}\n"), sync).map_err(os)
+}
+
+/// Appends `body` to `path`, first ending a torn last line.
+///
+/// Why: a crash or a full disk mid-append leaves a last line with no `\n`,
+/// and the next append glues its row onto it, losing both to a line reader.
+/// `instructions.py` has the same flaw; repairing it is a deliberate
+/// departure from the prototype. // #12283: W1c critic, HIGH (data loss).
+/// What: when the file is non-empty and its last byte is not `\n`, writes
+/// `\n` and `body` in one call; a clean file gets `body` alone, the
+/// prototype's bytes. Callers that hold `Ctx::lock` repair under it.
+/// Fsynced when `sync`.
+/// Test: `instructions_append_repairs_a_torn_tail`,
+/// `instructions_registry_row_survives_a_torn_tail`,
+/// `instructions_adr_row_survives_a_torn_index`.
+pub(crate) fn append_repaired(path: &Path, body: &str, sync: bool) -> std::io::Result<()> {
+    use std::io::{Read, Seek, SeekFrom, Write};
     let mut f = std::fs::OpenOptions::new()
+        .read(true)
         .append(true)
         .create(true)
-        .open(path)
-        .map_err(os)?;
-    f.write_all(format!("{line}\n").as_bytes()).map_err(os)?;
+        .open(path)?;
+    let mut buf = Vec::with_capacity(body.len() + 1);
+    if f.metadata()?.len() > 0 {
+        let mut last = [0u8; 1];
+        f.seek(SeekFrom::End(-1))?;
+        f.read_exact(&mut last)?;
+        if last[0] != b'\n' {
+            buf.push(b'\n');
+        }
+    }
+    buf.extend_from_slice(body.as_bytes());
+    f.write_all(&buf)?;
     if sync {
-        f.sync_all().map_err(os)?;
+        f.sync_all()?;
     }
     Ok(())
 }
