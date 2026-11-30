@@ -172,17 +172,15 @@ pub(crate) fn launch_from_spec(
 /// redeemed, `session` must answer a valid session name or the launch is
 /// refused with nothing spawned (fail closed). The spawn then calls
 /// [`bind_architect`](trusty_mpm::core::architect_session::bind_architect)
-/// with the child's pid before the wait. A failed write does not stop the
-/// running `claude`: it is printed at once and returned as an error when the
-/// child exits, and the caller's own bind, which stops an unbound Architect
-/// ([`require_bound`](trusty_mpm::runtime::architect_bind::require_bound)),
-/// still runs. A non-Architect launch never reads the session and writes no
-/// record.
+/// with the child's pid before the wait. A failed write fails closed: the
+/// shim sends SIGTERM to that spawned pid only, prints the failure and the
+/// record path, reaps the child and returns an error (non-zero exit). A
+/// non-Architect launch never reads the session and writes no record.
 /// Test: `an_architect_launch_records_the_spawned_pid_12308`,
 /// `a_failed_session_read_refuses_the_architect_and_spawns_nothing_12308`,
 /// `the_callers_later_bind_keeps_one_record_12308`,
 /// `a_non_architect_launch_writes_no_record_12308`,
-/// `a_failed_record_write_is_reported_not_silent_12308`,
+/// `a_failed_record_write_stops_the_child_and_fails_12308`,
 /// `a_spawn_failure_after_the_session_read_writes_no_record_12308`.
 pub(crate) fn launch_from_spec_with(
     path: &std::path::Path,
@@ -261,18 +259,28 @@ pub(crate) fn launch_from_spec_with(
         if let Err(why) =
             trusty_mpm::core::architect_session::bind_architect(root, pid, &spec.cwd, session)
         {
+            // #12308: fail closed (Architect ruling) — an unrecorded Architect
+            // must not run. SIGTERM only the pid this spawn returned; it is
+            // our unreaped child, so the pid cannot name another process.
+            let record = trusty_mpm::core::architect_launch::ARCHITECT_RECORDS.path(root, pid);
+            // SAFETY: kill(2) on our own unreaped child's pid.
+            let sent = unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) } == 0;
             eprintln!(
-                "error: the Architect `claude` (pid {pid}) is running WITHOUT a launch record \
-                 ({why}); pm-guard denies its trust-anchor writes. Run `tm fleet relaunch`"
+                "error: cannot write the Architect launch record {} ({why}); stopped the \
+                 Architect `claude` (pid {pid}, SIGTERM {}). Run `tm fleet relaunch`",
+                record.display(),
+                if sent { "sent" } else { "FAILED" }
             );
-            unrecorded = Some(why);
+            unrecorded = Some((why, record, pid));
         }
     })?;
-    // #12308 (Fail-Open Check): a failed record write is an error at exit too.
-    if let Some(why) = unrecorded {
+    // #12308 (Fail-Open Check): a failed record write always ends non-zero.
+    if let Some((why, record, pid)) = unrecorded {
         anyhow::bail!(
-            "the Architect `claude` ran without a launch record ({why}). Run `tm fleet relaunch` \
-             to start the Architect bound"
+            "managed launch failed: cannot write the Architect launch record {} ({why}), so the \
+             Architect `claude` (pid {pid}) was stopped. Run `tm fleet relaunch` to start the \
+             Architect bound",
+            record.display()
         );
     }
     Ok(launched)

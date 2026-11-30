@@ -92,7 +92,7 @@ impl Home {
             args: vec![
                 "-c".to_owned(),
                 format!(
-                    "echo $$ > '{}'; touch '{}'; sleep \"${{STUB_HOLD:-0}}\"",
+                    "echo $$ > '{}'; touch '{}'; exec sleep \"${{STUB_HOLD:-0}}\"",
                     self.pid_file().display(),
                     self.marker().display()
                 ),
@@ -400,12 +400,13 @@ fn a_spawn_failure_after_the_session_read_writes_no_record_12308() {
     assert_eq!(records_and_sidecars(&h), (0, 0), "{:?}", h.record_files());
 }
 
-/// #12308 Fail-Open Check: a record write that fails does not pass silently;
-/// the launch is an error naming the missing record and `tm fleet relaunch`.
+/// #12308 Fail-Open Check (fail closed): a record write that fails makes the
+/// shim SIGTERM the child it spawned and fail, naming the record path; the
+/// child is gone long before its 30 s hold ends.
 #[test]
-fn a_failed_record_write_is_reported_not_silent_12308() {
+fn a_failed_record_write_stops_the_child_and_fails_12308() {
     let h = Home::new("ordinary");
-    let path = granted_architect(&h, None, "1");
+    let path = granted_architect(&h, None, "30");
     // The record directory refuses new files; the grant in its own
     // subdirectory still redeems.
     use std::os::unix::fs::PermissionsExt as _;
@@ -413,12 +414,37 @@ fn a_failed_record_write_is_reported_not_silent_12308() {
     let mode = |m| std::fs::set_permissions(&records, std::fs::Permissions::from_mode(m));
     mode(0o500).expect("make the record dir read-only");
 
-    let result = h.launch(&path);
+    let root = h.root();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let r = launch_from_spec_with(&path, Some(&root), None, || Ok(SESSION.to_owned()));
+        let _ = tx.send(r.map_err(|e| format!("{e:#}")));
+    });
+    let result = rx.recv_timeout(std::time::Duration::from_secs(10));
     mode(0o700).expect("restore the record dir");
-    let err = result.expect_err("an unrecorded Architect is an error");
-    assert_eq!(records_and_sidecars(&h), (0, 0), "{:?}", h.record_files());
-    let text = format!("{err:#}");
-    assert!(text.contains("without a launch record"), "{text}");
+    let Ok(result) = result else {
+        if let Some(pid) = h.spawned_pid() {
+            // SAFETY: cleanup of the stub this test started.
+            unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+        }
+        panic!("the shim left the unrecorded Architect running past 10 s");
+    };
+
+    let text = result.expect_err("an unrecorded Architect is an error");
+    assert!(
+        text.contains("cannot write the Architect launch record"),
+        "{text}"
+    );
+    assert!(text.contains(&records.display().to_string()), "{text}");
     assert!(text.contains("tm fleet relaunch"), "{text}");
-    assert!(h.marker().exists(), "the stub never ran");
+    let pid: libc::pid_t = text
+        .split("(pid ")
+        .nth(1)
+        .and_then(|rest| rest.split(')').next())
+        .and_then(|p| p.parse().ok())
+        .unwrap_or_else(|| panic!("no stopped pid in: {text}"));
+    // SAFETY: signal 0 only probes whether the pid exists.
+    let alive = unsafe { libc::kill(pid, 0) } == 0;
+    assert!(!alive, "the spawned child {pid} is still running");
+    assert_eq!(records_and_sidecars(&h), (0, 0), "{:?}", h.record_files());
 }
