@@ -1,16 +1,21 @@
 //! #9092: the launch shim refuses a spec naming the supervisor session.
+//! #12308: it records the Architect `claude` it spawns.
 //!
 //! Hermetic: a scratch home holds the session store and the spec; the
-//! "claude" is `/bin/sh`, which touches a marker so a test can tell whether
-//! anything ran. No tmux, daemon or real `claude` is used.
+//! "claude" is `/bin/sh`, which writes its pid and touches a marker so a test
+//! can tell whether anything ran. The pane's tmux session is a stub provider.
+//! No tmux, daemon or real `claude` is used.
 
 use std::path::{Path, PathBuf};
 
 use trusty_mpm::runtime::launch_spec::LaunchSpec;
 
-use super::launch_from_spec;
+use super::launch_from_spec_with;
 
 const SESSION_ID: &str = "0708af71-2b5e-5dab-8c92-739ebdb04941";
+
+/// The tmux session the stub provider reports for the shim's pane (#12308).
+const SESSION: &str = "tm-architect";
 
 /// A scratch home: `~/.trusty-mpm`, a project and a spec dir.
 struct Home {
@@ -57,6 +62,20 @@ impl Home {
         self.dir.path().join("ran")
     }
 
+    /// The file the launched "claude" writes its own pid (`$$`) to.
+    fn pid_file(&self) -> PathBuf {
+        self.dir.path().join("pid")
+    }
+
+    /// The pid the launched "claude" wrote, once it has.
+    fn spawned_pid(&self) -> Option<u32> {
+        std::fs::read_to_string(self.pid_file())
+            .ok()?
+            .trim()
+            .parse()
+            .ok()
+    }
+
     /// A spec for `session_id` in `cwd` that touches [`Self::marker`].
     fn spec(&self, session_id: &str, cwd: &Path) -> PathBuf {
         self.spec_with(session_id, cwd, Vec::new())
@@ -69,9 +88,14 @@ impl Home {
             launch_id: "aaaabbbbccccddddeeeeffff00009092".to_owned(),
             cwd: cwd.to_path_buf(),
             program: "/bin/sh".to_owned(),
+            // #12308: `$$` is the spawned pid; STUB_HOLD keeps it alive for a bind.
             args: vec![
                 "-c".to_owned(),
-                format!("touch '{}'", self.marker().display()),
+                format!(
+                    "echo $$ > '{}'; touch '{}'; sleep \"${{STUB_HOLD:-0}}\"",
+                    self.pid_file().display(),
+                    self.marker().display()
+                ),
             ],
             env_unset: Vec::new(),
             env_set,
@@ -81,8 +105,9 @@ impl Home {
 
     /// Run the shim on `spec` under this home, as an operator pane would
     /// with the Claude Code markers stripped (`env -u CLAUDECODE ...`).
+    /// #12308: the pane's tmux session is stubbed as [`SESSION`].
     fn launch(&self, spec: &Path) -> anyhow::Result<(i32, Option<i32>)> {
-        launch_from_spec(spec, Some(&self.root()), None)
+        launch_from_spec_with(spec, Some(&self.root()), None, || Ok(SESSION.to_owned()))
     }
 
     /// Files in the launch-record directory; none when it is absent.
@@ -172,7 +197,11 @@ fn an_unreadable_store_refuses_a_spec_that_names_a_session_9092() {
 /// The Architect stamp the spawned `claude` would carry.
 fn architect_stamp() -> Vec<(String, String)> {
     use trusty_mpm::core::session_profile::{SessionProfile, launch_env};
-    vec![launch_env(SessionProfile::Architect)]
+    // #12308: the stub lives 1 s so the shim reads its start time.
+    vec![
+        launch_env(SessionProfile::Architect),
+        ("STUB_HOLD".to_owned(), "1".to_owned()),
+    ]
 }
 
 /// #11270 (Fail-Open Check): an Architect-stamped spec that no binding launch
@@ -189,8 +218,13 @@ fn an_architect_spec_without_a_grant_is_refused_before_exec_11270() {
 
     let stamp = architect_stamp().remove(0).1;
     let inherited = Some(std::ffi::OsStr::new(stamp.as_str()));
-    let err = launch_from_spec(&h.spec("", &h.project()), Some(&h.root()), inherited)
-        .expect_err("an inherited Architect stamp is refused too");
+    let err = launch_from_spec_with(
+        &h.spec("", &h.project()),
+        Some(&h.root()),
+        inherited,
+        || Ok(SESSION.to_owned()),
+    )
+    .expect_err("an inherited Architect stamp is refused too");
     assert!(format!("{err:#}").contains("tm fleet relaunch"), "{err:#}");
     assert!(!h.marker().exists(), "the Architect claude started");
 
@@ -226,4 +260,165 @@ fn a_granted_architect_spec_launches_once_11270() {
         .expect("the replayed spec");
     assert!(h.launch(&replay).is_err(), "a grant starts one claude");
     assert!(!h.marker().exists());
+}
+
+/// A granted Architect spec under `h` running `program` (the stub when
+/// `None`), whose stub lives `hold` seconds.
+fn granted_architect(h: &Home, program: Option<&Path>, hold: &str) -> PathBuf {
+    let mut env = architect_stamp();
+    env.retain(|(key, _)| key != "STUB_HOLD");
+    env.push(("STUB_HOLD".to_owned(), hold.to_owned()));
+    let path = h.spec_with("", &h.project(), env);
+    let mut spec = LaunchSpec::verify(&path).expect("the spec");
+    let path = match program {
+        None => path,
+        Some(program) => {
+            std::fs::remove_file(&path).expect("drop the stub spec");
+            spec.program = program.display().to_string();
+            spec.write_in(&h.specs()).expect("respec")
+        }
+    };
+    trusty_mpm::runtime::architect_grant::issue(&h.root(), &spec).expect("grant");
+    path
+}
+
+/// `.architect` records and `.architect-session` sidecars under `h`.
+fn records_and_sidecars(h: &Home) -> (usize, usize) {
+    let files = h.record_files();
+    let count = |ext: &str| files.iter().filter(|f| f.ends_with(ext)).count();
+    (count(".architect"), count(".architect-session"))
+}
+
+/// #12308 (a): the shim itself records the Architect it spawns, so the
+/// record exists even when no caller ever binds it.
+#[test]
+fn an_architect_launch_records_the_spawned_pid_12308() {
+    let h = Home::new("ordinary");
+    let (status, _) = h.launch(&granted_architect(&h, None, "1")).expect("launch");
+    assert_eq!(status, 0);
+    let pid = h.spawned_pid().expect("the stub wrote its pid");
+    assert_eq!(
+        trusty_mpm::core::architect_session::architect_session_name(&h.root(), pid),
+        Ok(SESSION.to_owned()),
+        "files: {:?}",
+        h.record_files()
+    );
+}
+
+/// #12308 (b): a session that cannot be read, or is not a valid name, refuses
+/// the Architect before the spawn; nothing runs and nothing is recorded.
+#[test]
+fn a_failed_session_read_refuses_the_architect_and_spawns_nothing_12308() {
+    for answer in [Err("no pane".to_owned()), Ok("bad:name".to_owned())] {
+        let h = Home::new("ordinary");
+        let path = granted_architect(&h, None, "0");
+        let err = launch_from_spec_with(&path, Some(&h.root()), None, || answer.clone())
+            .expect_err("an unreadable session refuses");
+        assert!(
+            format!("{err:#}").contains("tmux session cannot be read"),
+            "{err:#}"
+        );
+        assert!(!h.marker().exists(), "the Architect claude started");
+        assert_eq!(records_and_sidecars(&h), (0, 0), "{:?}", h.record_files());
+    }
+}
+
+/// #12308 (c): the typing caller's later bind of the same pid
+/// (`bind_profile`, as `bind_live_at` runs it) succeeds and leaves one record.
+#[test]
+fn the_callers_later_bind_keeps_one_record_12308() {
+    let h = Home::new("ordinary");
+    let path = granted_architect(&h, None, "4");
+    let root = h.root();
+    let shim = std::thread::spawn(move || {
+        launch_from_spec_with(&path, Some(&root), None, || Ok(SESSION.to_owned()))
+            .map_err(|e| format!("{e:#}"))
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let pid = loop {
+        if let Some(pid) = h.spawned_pid()
+            && records_and_sidecars(&h) == (1, 1)
+        {
+            break pid;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the shim wrote no record"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+
+    let binding = trusty_mpm::runtime::architect_bind::bind_profile(
+        Some(&h.root()),
+        true,
+        &h.project(),
+        SESSION,
+        || Some(pid),
+    );
+    assert!(
+        matches!(
+            binding,
+            trusty_mpm::runtime::architect_bind::Binding::Bound(_)
+        ),
+        "{binding:?}"
+    );
+    assert_eq!(records_and_sidecars(&h), (1, 1), "{:?}", h.record_files());
+    let (status, _) = shim.join().expect("shim thread").expect("launch");
+    assert_eq!(status, 0);
+}
+
+/// #12308 (d): a non-Architect launch never reads the session and writes no
+/// record.
+#[test]
+fn a_non_architect_launch_writes_no_record_12308() {
+    let pm = vec![trusty_mpm::core::session_profile::launch_env(
+        trusty_mpm::core::session_profile::SessionProfile::Pm,
+    )];
+    for env in [Vec::new(), pm] {
+        let h = Home::new("ordinary");
+        let path = h.spec_with("", &h.project(), env);
+        let (status, _) = launch_from_spec_with(&path, Some(&h.root()), None, || {
+            panic!("a non-Architect launch read the session")
+        })
+        .expect("launch");
+        assert_eq!(status, 0);
+        assert!(h.marker().exists(), "the claude did not run");
+        assert!(h.record_files().is_empty(), "{:?}", h.record_files());
+    }
+}
+
+/// #12308 failure path: a spawn that fails after the session read writes no
+/// record and errors.
+#[test]
+fn a_spawn_failure_after_the_session_read_writes_no_record_12308() {
+    let h = Home::new("ordinary");
+    let missing = h.dir.path().join("no-such-claude");
+    let err = h
+        .launch(&granted_architect(&h, Some(&missing), "0"))
+        .expect_err("an unspawnable program errors");
+    assert!(format!("{err:#}").contains("failed to spawn"), "{err:#}");
+    assert_eq!(records_and_sidecars(&h), (0, 0), "{:?}", h.record_files());
+}
+
+/// #12308 Fail-Open Check: a record write that fails does not pass silently;
+/// the launch is an error naming the missing record and `tm fleet relaunch`.
+#[test]
+fn a_failed_record_write_is_reported_not_silent_12308() {
+    let h = Home::new("ordinary");
+    let path = granted_architect(&h, None, "1");
+    // The record directory refuses new files; the grant in its own
+    // subdirectory still redeems.
+    use std::os::unix::fs::PermissionsExt as _;
+    let records = h.root().join("architect-launch");
+    let mode = |m| std::fs::set_permissions(&records, std::fs::Permissions::from_mode(m));
+    mode(0o500).expect("make the record dir read-only");
+
+    let result = h.launch(&path);
+    mode(0o700).expect("restore the record dir");
+    let err = result.expect_err("an unrecorded Architect is an error");
+    assert_eq!(records_and_sidecars(&h), (0, 0), "{:?}", h.record_files());
+    let text = format!("{err:#}");
+    assert!(text.contains("without a launch record"), "{text}");
+    assert!(text.contains("tm fleet relaunch"), "{text}");
+    assert!(h.marker().exists(), "the stub never ran");
 }

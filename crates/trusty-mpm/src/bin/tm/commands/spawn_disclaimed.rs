@@ -18,7 +18,9 @@
 //! #9092: a launch spec naming the supervisor session is refused before
 //! anything spawns; an Architect starts only via `tm fleet init|relaunch`
 //! ([`launch_from_spec`]). #11270: an Architect-stamped spec spawns only
-//! against the grant a binding launch path issued for it.
+//! against the grant a binding launch path issued for it. #12308: that spawn
+//! writes the Architect's launch record itself, for the spawned pid and the
+//! pane's tmux session ([`launch_from_spec_with`]).
 //! Test: `run_rejects_empty_argv`; the disclaim/spawn behaviour is covered by
 //! `trusty_mpm::core::spawn_disclaim`'s `disclaimed_status_*` tests, and the
 //! wrapped-pane PID discovery + signal topology by
@@ -77,7 +79,7 @@ pub(crate) fn run(argv: Vec<String>) -> anyhow::Result<()> {
     let rest: Vec<String> = it.collect();
     let mut cmd = std::process::Command::new(&program);
     cmd.args(&rest);
-    let status = spawn_and_wait(&mut cmd, &program)?.0;
+    let status = spawn_and_wait(&mut cmd, &program, |_| {})?.0;
     // Mirror a shell: propagate the child's exit code; use 127 when it was
     // terminated by a signal (no exit code available).
     std::process::exit(status);
@@ -158,6 +160,36 @@ pub(crate) fn launch_from_spec(
     root: Option<&std::path::Path>,
     inherited: Option<&std::ffi::OsStr>,
 ) -> anyhow::Result<(i32, Option<i32>)> {
+    launch_from_spec_with(path, root, inherited, own_tmux_session)
+}
+
+/// [`launch_from_spec`] with `session` the provider of the pane's tmux
+/// session name, read once for an Architect launch only.
+///
+/// Why: #12308 — the shim writes the Architect's launch record at spawn, and
+/// tests stub the tmux read.
+/// What: as [`launch_from_spec`]. For an Architect launch, after the grant is
+/// redeemed, `session` must answer a valid session name or the launch is
+/// refused with nothing spawned (fail closed). The spawn then calls
+/// [`bind_architect`](trusty_mpm::core::architect_session::bind_architect)
+/// with the child's pid before the wait. A failed write does not stop the
+/// running `claude`: it is printed at once and returned as an error when the
+/// child exits, and the caller's own bind, which stops an unbound Architect
+/// ([`require_bound`](trusty_mpm::runtime::architect_bind::require_bound)),
+/// still runs. A non-Architect launch never reads the session and writes no
+/// record.
+/// Test: `an_architect_launch_records_the_spawned_pid_12308`,
+/// `a_failed_session_read_refuses_the_architect_and_spawns_nothing_12308`,
+/// `the_callers_later_bind_keeps_one_record_12308`,
+/// `a_non_architect_launch_writes_no_record_12308`,
+/// `a_failed_record_write_is_reported_not_silent_12308`,
+/// `a_spawn_failure_after_the_session_read_writes_no_record_12308`.
+pub(crate) fn launch_from_spec_with(
+    path: &std::path::Path,
+    root: Option<&std::path::Path>,
+    inherited: Option<&std::ffi::OsStr>,
+    session: impl FnOnce() -> Result<String, String>,
+) -> anyhow::Result<(i32, Option<i32>)> {
     let spec = trusty_mpm::runtime::launch_spec::LaunchSpec::consume(path)
         .with_context(|| "managed launch aborted: its launch spec could not be used")?;
     // #8233: the pane's shell parsed and ran the launch line — record that before
@@ -190,9 +222,13 @@ pub(crate) fn launch_from_spec(
         );
     }
     // #11270: an Architect `claude` starts only from a launch path that binds it.
+    let mut bind_to = None;
     if trusty_mpm::runtime::architect_grant::launch_is_architect(&spec, inherited) {
-        root.ok_or_else(|| "the home directory cannot be resolved".to_owned())
-            .and_then(|root| trusty_mpm::runtime::architect_grant::redeem(root, &spec))
+        let root = root
+            .ok_or_else(|| "the home directory cannot be resolved".to_owned())
+            .and_then(|root| {
+                trusty_mpm::runtime::architect_grant::redeem(root, &spec).map(|()| root)
+            })
             .map_err(|why| {
                 anyhow::anyhow!(
                     "managed launch refused: it would start the Architect, and only a tm launch \
@@ -200,9 +236,74 @@ pub(crate) fn launch_from_spec(
                      relaunch` to start the Architect bound"
                 )
             })?;
+        // #12308: the record needs the pane's session; no session, no spawn.
+        let session = session()
+            .and_then(|s| {
+                trusty_mpm::core::architect_session::validate_session_name(&s).map(|()| s)
+            })
+            .map_err(|why| {
+                anyhow::anyhow!(
+                    "managed launch refused: it would start the Architect, and its tmux session \
+                     cannot be read for the launch record ({why}); nothing was started. Run `tm \
+                     fleet relaunch` to start the Architect bound"
+                )
+            })?;
+        bind_to = Some((root, session));
     }
     let mut cmd = spec.to_command();
-    spawn_and_wait(&mut cmd, &spec.program)
+    let mut unrecorded = None;
+    let launched = spawn_and_wait(&mut cmd, &spec.program, |pid| {
+        // #12308: record the Architect at spawn, so a typing caller that dies
+        // before its own bind cannot leave it unrecorded.
+        let Some((root, session)) = &bind_to else {
+            return;
+        };
+        if let Err(why) =
+            trusty_mpm::core::architect_session::bind_architect(root, pid, &spec.cwd, session)
+        {
+            eprintln!(
+                "error: the Architect `claude` (pid {pid}) is running WITHOUT a launch record \
+                 ({why}); pm-guard denies its trust-anchor writes. Run `tm fleet relaunch`"
+            );
+            unrecorded = Some(why);
+        }
+    })?;
+    // #12308 (Fail-Open Check): a failed record write is an error at exit too.
+    if let Some(why) = unrecorded {
+        anyhow::bail!(
+            "the Architect `claude` ran without a launch record ({why}). Run `tm fleet relaunch` \
+             to start the Architect bound"
+        );
+    }
+    Ok(launched)
+}
+
+/// The tmux session of the shim's own pane (`$TMUX_PANE`).
+///
+/// Why: #12308 — the shim writes the Architect's launch record, whose sidecar
+/// names the session; the pane the shim runs in is that session.
+/// What: `tmux display-message -p -t $TMUX_PANE '#{session_name}'`, trimmed.
+/// `Err` when `TMUX_PANE` is unset, tmux cannot run or fails, or the name is
+/// empty.
+/// Test: `a_failed_session_read_refuses_the_architect_and_spawns_nothing_12308`
+/// (through the injected provider; this live read needs a tmux pane).
+fn own_tmux_session() -> Result<String, String> {
+    let pane = std::env::var("TMUX_PANE")
+        .map_err(|_| "TMUX_PANE is not set, so this is not a tmux pane".to_owned())?;
+    let args = ["display-message", "-p", "-t", &pane, "#{session_name}"].map(str::to_owned);
+    let out = trusty_mpm::core::spawn_disclaim::disclaimed_output("tmux", &args)
+        .map_err(|e| format!("tmux display-message: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "tmux display-message -t {pane} failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    let name = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    if name.is_empty() {
+        return Err(format!("tmux names no session for pane {pane}"));
+    }
+    Ok(name)
 }
 
 /// Spawn `cmd` disclaimed, wait, and report its status two ways.
@@ -212,11 +313,13 @@ pub(crate) fn launch_from_spec(
 /// What: returns `(exit_code_for_process_exit, raw_exit_code)` — the first is
 /// 127 for a signal death (mirroring a shell), the second is `None` there so
 /// [`trusty_mpm::runtime::launch_report::report_exit`] can tell the cases apart.
+/// #12308: `on_spawn` gets the child's pid between the spawn and the wait.
 /// Test: exercised by both `run` forms; the disclaim behaviour by
 /// `trusty_mpm::core::spawn_disclaim`'s `disclaimed_status_*` tests.
 fn spawn_and_wait(
     cmd: &mut std::process::Command,
     program: &str,
+    on_spawn: impl FnOnce(u32),
 ) -> anyhow::Result<(i32, Option<i32>)> {
     // #2997 review: ignore SIGINT/SIGQUIT in the shim so a pane Ctrl-C (or
     // Ctrl-\) reaches only `claude` — which the disclaimed spawn resets to
@@ -236,7 +339,7 @@ fn spawn_and_wait(
         libc::signal(libc::SIGQUIT, libc::SIG_IGN);
     }
 
-    let status = trusty_mpm::core::spawn_disclaim::disclaimed_status(cmd)
+    let status = trusty_mpm::core::spawn_disclaim::disclaimed_status_with_pid(cmd, on_spawn)
         .with_context(|| format!("failed to spawn `{program}` (disclaimed)"))?;
 
     Ok((status.code().unwrap_or(127), status.code()))
