@@ -8,9 +8,11 @@
 //! nothing), refuses with exit 1, no gh call and no write when there is no
 //! checkout, and starts every gh child without `GH_TOKEN` or `GITHUB_TOKEN`.
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Output};
+
+// #12153: stubs go through the crate's one ETXTBSY-safe writer.
+mod exec_stub;
 
 const BIN: &str = env!("CARGO_BIN_EXE_trusty-architect-gh-session-track");
 
@@ -41,8 +43,8 @@ fn setup() -> (tempfile::TempDir, tempfile::TempDir) {
          echo '[{{\"number\": 7, \"url\": \"u\", \"labels\": [{{\"name\": \"ws/alpha\"}}], \"mergeStateStatus\": \"CLEAN\"}}]' ;;\n  \
          *) echo '[]' ;;\nesac\n"
     );
-    std::fs::write(&gh, script).unwrap();
-    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // #12153: no write fd a sibling test's fork can inherit, so exec never ETXTBSYs.
+    exec_stub::write_executable(&gh, script).unwrap();
     (co, stubs)
 }
 

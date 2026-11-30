@@ -13,6 +13,9 @@ use crate::clock::FakeClock;
 use crate::dashboard::store::writer::{WriterClass, claims};
 use crate::spec_drift::Outcome;
 
+// #12153: the crate's one stub writer, declared in `lib.rs`.
+use crate::exec_stub;
+
 type R = Result<(), Box<dyn std::error::Error>>;
 
 const NOW: f64 = 1_795_784_400.0;
@@ -417,7 +420,6 @@ fn fake_datg(
     stderr: &str,
     code: i32,
 ) -> Result<PathBuf, Box<dyn std::error::Error>> {
-    use std::os::unix::fs::PermissionsExt;
     let n = std::fs::read_dir(dir)?.count();
     let path = dir.join(format!("datg-{n}"));
     let (out, err) = (
@@ -432,8 +434,8 @@ fn fake_datg(
         out.display(),
         err.display()
     );
-    std::fs::write(&path, script)?;
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+    // #12153: no write fd a sibling test's fork can inherit, so exec never ETXTBSYs.
+    exec_stub::write_executable(&path, script)?;
     Ok(path)
 }
 

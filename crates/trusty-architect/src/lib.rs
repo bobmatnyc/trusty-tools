@@ -47,6 +47,11 @@ mod clock;
 pub mod dashboard;
 mod decimal_table;
 mod error;
+// #12153: one lib-build copy, so clippy's `duplicate_mod` stays quiet.
+/// The ETXTBSY-safe stub writer the lib's unit tests share with `tests/`.
+#[cfg(test)]
+#[path = "../tests/exec_stub/mod.rs"]
+pub(crate) mod exec_stub;
 mod fake;
 pub mod gh_session_track; // See #12087
 mod input;

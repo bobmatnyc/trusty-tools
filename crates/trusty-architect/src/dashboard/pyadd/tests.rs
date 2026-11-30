@@ -4,18 +4,20 @@
 
 use std::cell::RefCell;
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use super::cases::Scripted;
+
+// #12153: the crate's one stub writer, declared in `lib.rs`.
 use super::item::new_item;
 use super::ledger::{DashDb, InProcessDb, Ledger, PathDatg, Ran};
 use super::{Add, Reply, int_field, post, text_field};
 use crate::clock::FakeClock;
 use crate::dashboard::store::py::{PyStore, TEST_LOCK_WAIT};
 use crate::dashboard::store::writer::{WriterClass, claims};
+use crate::exec_stub;
 use crate::pyjson_load::{PyValue, loads};
 use crate::pyval::get;
 
@@ -423,8 +425,8 @@ fn datg_runs_from_path_end_to_end() -> R {
       "reminders": [{"n": 1, "at": "2026-11-28T09:00Z", "note": "call", "state": "fired", "every": null}]}]}"#;
     std::fs::write(bin.join("state.json"), state)?;
     let stub = "#!/bin/sh\nd=${0%/*}\necho \"$*\" >> \"$d/calls.log\"\ncase \"$3\" in\n  add) echo tt-T01 ;;\n  show) /bin/cat \"$d/state.json\" ;;\n  batch) /bin/cat > \"$d/batch.json\" ;;\n  *) echo ok ;;\nesac\n";
-    std::fs::write(bin.join("datg"), stub)?;
-    std::fs::set_permissions(bin.join("datg"), std::fs::Permissions::from_mode(0o755))?;
+    // #12153: no write fd a sibling test's fork can inherit, so exec never ETXTBSYs.
+    exec_stub::write_executable(&bin.join("datg"), stub)?;
     let live = PathDatg {
         path: Some(bin.to_string_lossy().into_owned()),
         cwd: tmp.path().to_path_buf(),

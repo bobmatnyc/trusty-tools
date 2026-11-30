@@ -23,6 +23,9 @@ use trusty_architect::FakeClock;
 use trusty_architect::poller::steps::usage::probe::{self, Probe, ProbeArgs, probe_tmux};
 use trusty_architect::poller::steps::usage::{ProbeLauncher, ScriptProbe, UsagePaths, UtcTime};
 
+// #12153: stubs go through the crate's one ETXTBSY-safe writer.
+mod exec_stub;
+
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 const BIN: &str = env!("CARGO_BIN_EXE_trusty-architect-usage-probe");
@@ -162,9 +165,8 @@ impl Case {
 }
 
 fn exe(path: &Path, body: &str) -> TestResult {
-    use std::os::unix::fs::PermissionsExt;
-    fs::write(path, body)?;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
+    // #12153: no write fd a sibling test's fork can inherit, so exec never ETXTBSYs.
+    exec_stub::write_executable(path, body)?;
     Ok(())
 }
 

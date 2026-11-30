@@ -13,6 +13,9 @@ use trusty_architect::FakeClock;
 use trusty_architect::questions::{LIVE_TMUX, QuestionsError, Socket, TmuxCli, rc, start};
 use trusty_architect::spec_drift::Outcome;
 
+// #12153: stubs go through the crate's one ETXTBSY-safe writer.
+mod exec_stub;
+
 /// The recordings' instant, 2026-11-27T13:00:00Z.
 const AT: f64 = 1_795_784_400.0;
 
@@ -23,13 +26,13 @@ struct Server {
 
 impl Server {
     fn new() -> Self {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().expect("temp dir");
         let src =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/questions/fake_server.sh");
         let prog = dir.path().join("tmux");
-        std::fs::copy(src, &prog).expect("copy the fake server");
-        std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        // #12153: `fs::copy` held a write fd a sibling test's fork could inherit (ETXTBSY).
+        let body = std::fs::read(src).expect("read the fake server");
+        exec_stub::write_executable(&prog, body).expect("copy the fake server");
         Self { dir }
     }
 
