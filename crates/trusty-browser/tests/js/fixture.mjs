@@ -161,7 +161,8 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
       const result = func.name === "pageProbe" ? [t.origin, t.title]
         : func.name === "pageInspect" ? t.readResult ?? {origin:t.origin, url:t.origin + "/secret-path?q=1", title:t.title,
           text:"private page text", elements:[{ref:"1.0", tag:"button", role:"button", name:"Go"}], truncated:false}
-        : t.result || (func.name === "pageDrag" ? {ok:true, dropped:true} : {ok:true, x:10, y:20});
+        // #12246: `t.byFunc` answers one injected function by name (pageFocus after a coordinate click).
+        : t.byFunc?.[func.name] ?? (t.result || (func.name === "pageDrag" ? {ok:true, dropped:true} : {ok:true, x:10, y:20}));
       if (t.throwAfterRun && func.name !== "pageProbe") throw new Error("script error");
       return [{frameId:0, documentId:t.doc, result}];
     }},

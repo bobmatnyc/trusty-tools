@@ -40,6 +40,17 @@ globalThis.TrustyPageRead = (() => {
       return text.slice(0, max);
     };
     const clean = value => String(value ?? "").replace(/\s+/g, " ").trim();
+    // #12246: the secret-field classifier; keep it identical to pages.js pageKeys's and pageFocus's copies.
+    const SECRET = ["current-password","new-password","one-time-code"];
+    const secret = node => {
+      if (!node || node.nodeType !== 1) return false;
+      if (node.localName === "input" && node.type === "password") return true;
+      for (let n = node; n && n.nodeType === 1; n = n.parentElement) {
+        if ((n.getAttribute("autocomplete") || "").toLowerCase().split(/[\t\n\f\r ]+/).some(t => SECRET.includes(t))) return true;
+        if (!n.isContentEditable || n.parentElement?.isContentEditable !== true) break;
+      }
+      return false;
+    };
     const selector = "a[href],button,input:not([type=hidden]),select,textarea,summary," +
       "[contenteditable]:not([contenteditable=false])," +
       ["button","link","checkbox","radio","tab","menuitem","option","switch","textbox","combobox","searchbox"]
@@ -174,7 +185,8 @@ globalThis.TrustyPageRead = (() => {
       const entry = {ref:refOf(el), tag, role:roleOf(el), name:accessibleName(el)}, path = hops(el);
       if (path) entry.within = path;
       if (tag === "input") entry.type = (el.getAttribute("type") || "text").toLowerCase();
-      if (["input","textarea","select"].includes(tag) && entry.type !== "password" &&
+      // #12246: a secret field (pageKeys's rule) never reports its value, in any frame.
+      if (["input","textarea","select"].includes(tag) && !secret(el) &&
           !["checkbox","radio","file"].includes(entry.type)) entry.value = cut(el.value, 512);
       // #11289: a file input reports the names it holds, never Chrome's C:\fakepath value.
       if (entry.type === "file") {

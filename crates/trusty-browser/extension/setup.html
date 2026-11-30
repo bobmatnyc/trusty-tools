@@ -23,6 +23,12 @@
     <section id="online" hidden aria-label="Connected">
       <p><span id="badge" class="badge">Connected</span> <span id="connected-email"></span></p>
       <p>Local agents can use every tab in this profile.</p>
+      <div id="typing" aria-label="Typing into password fields">
+        <p id="typing-help">Agents cannot type into password, new-password or one-time-code fields.
+          Allow it on <strong id="typing-site">this site</strong> until the browser closes or you disconnect.</p>
+        <button class="secondary" id="allow-typing" aria-describedby="typing-help" hidden>Allow on this site</button>
+        <ul id="typing-grants"></ul>
+      </div>
       <button class="secondary" id="disconnect">Disconnect</button>
       <p class="forget"><a href="#" id="forget">Forget this profile</a></p>
     </section>

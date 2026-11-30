@@ -29,6 +29,8 @@ pub const RELAYED: &[&str] = &[
     "BrowserDisconnected",
     "AuditUnavailable",
     "UnknownGrant",
+    // #12246: a typing grant needs the profile connected.
+    "NotConnected",
 ];
 
 /// One standing grant (`codes.Grant`).
@@ -311,6 +313,10 @@ impl Core {
         inner
             .claims
             .retain(|c| !grant.sessions.contains(&c.owner_session));
+        // #12246: a typing grant lasts only while the profile is connected.
+        if Core::live(inner, &grant.route.profile).is_empty() {
+            self.end_typing(&grant.route.profile, reason);
+        }
         // #11528: every grant end rewrites the store (deleted if the rewrite fails).
         self.persist_grants(inner);
     }
@@ -485,7 +491,12 @@ impl Core {
         let fields = pairing::triple(request);
         let (Some(fields), true) = (
             fields,
-            op.is_some_and(|o| o == "connect" || OPERATOR_OPS.contains(&o)),
+            // #12246: the popup's typing-grant ops share the credential check.
+            op.is_some_and(|o| {
+                o == "connect"
+                    || OPERATOR_OPS.contains(&o)
+                    || crate::typing_grants::POPUP_OPS.contains(&o)
+            }),
         ) else {
             return Err(Refusal::new("InvalidRequest").into());
         };
@@ -502,6 +513,9 @@ impl Core {
             ),
             _ => Json::Null,
         };
+        if op.is_some_and(|o| crate::typing_grants::POPUP_OPS.contains(&o)) {
+            return Ok(self.typing_request(inner, &route, &rest)?);
+        }
         if op == Some("connect") {
             if !pairing::key_set_is(&rest, &["op"]) {
                 return Err(Refusal::new("InvalidRequest").into());

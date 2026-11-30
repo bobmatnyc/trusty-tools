@@ -75,6 +75,8 @@ const KEEP_LEASE: &[&str] = &[
     "StaleCapture",
     "OutOfViewport",
     "CaptureTooLarge",
+    // #12246: a refused secret field keeps the lease.
+    "NotTypable",
 ];
 
 pub(crate) fn hosted(origin: Option<&str>) -> Result<Option<String>, Stop> {
@@ -123,6 +125,11 @@ pub(crate) async fn send(
             }
         }
     };
+    let mut args = args;
+    // #12246: the granted sites ride along only while the profile holds a typing grant.
+    if let Some(sites) = core.typing_args(&grant.route.profile, op) {
+        args.push(("secret_origins", sites));
+    }
     set_busy(true);
     let result = peer.page(&*core.entropy, op, &grant.ident, args).await;
     set_busy(false);

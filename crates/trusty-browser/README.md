@@ -98,7 +98,7 @@ guesses.
 
 **Refusals.** Replies are `{"ok":false,"error":<name>,...}`. Page-op names
 include `OutOfScope`, `TabNotFound`, `PermissionNeeded`, `DocumentChanged`,
-`NavigationPending`, `StaleElement`, `NotEditable`, `NotSelectable`,
+`NavigationPending`, `StaleElement`, `NotEditable`, `NotTypable`, `NotSelectable`,
 `NoSuchOption`, `Obscured`, `DebuggerBusy`, `NoHistory`, `NotDraggable`,
 `InvalidUrl`, `InvalidRequest`, `BrowserDisconnected` and `OutcomeUnknown`.
 `DebuggerBusy` names its `holder` (`trusty-browser`, `extension-frame` for a

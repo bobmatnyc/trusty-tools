@@ -178,3 +178,48 @@ test("a tab that fails after it is created is closed and answers OutcomeUnknown"
   assert.equal(created.length, 1);
   assert.deepEqual(removed, [12]);
 });
+
+// #12246: the click's focus is classified before Input.insertText; no grant, no text.
+test("page_type_at into a secret field needs a typing grant", async () => {
+  const f = await codeFixture();
+  const {grant} = await connectGrant(f);
+  withView(f);
+  const at = {grant, tab:7, document:"doc-7", x:5, y:5, metrics:{...M, zoom:1}, dialog:"dismiss", text:"typed-secret"};
+  const t = f.tabs.get(7);
+  t.byFunc = {pageFocus:{error:"NotTypable", origin:"https://a.test"}};
+  const refused = await f.command("page_type_at", at);
+  assert.deepEqual(refused, {id:refused.id, ok:false, error:"NotTypable", tab:7, origin:"https://a.test"});
+  assert.ok(!f.cdp.some(c => c.method === "Input.insertText"));
+  assert.equal(f.cdp.at(-1).method, "detach");
+  t.byFunc = {pageFocus:{ok:false}};
+  const unresolved = await f.command("page_type_at", at);
+  assert.deepEqual(unresolved, {id:unresolved.id, ok:false, error:"NotTypable", tab:7, origin:null});
+  assert.ok(!f.cdp.some(c => c.method === "Input.insertText"));
+  t.byFunc = {pageFocus:{ok:true}};
+  const typed = await f.command("page_type_at", {...at, secret_origins:["https://a.test"]});
+  assert.deepEqual(typed.result, {document:"doc-7"});
+  assert.deepEqual(plain(f.ran.filter(r => r.func === "pageFocus").map(r => r.args)),
+    [[[]], [[]], [["https://a.test"]]]);
+  assert.deepEqual(plain(f.cdp.find(c => c.method === "Input.insertText").params), {text:"typed-secret"});
+});
+
+test("typing ops pass the granted origins to the page and relay NotTypable", async () => {
+  const f = await codeFixture();
+  const {grant} = await connectGrant(f);
+  const base = {grant, tab:7, document:"doc-7", ref:"1.0"};
+  const ok = await f.command("page_type", {...base, text:"x", secret_origins:["https://a.test"]});
+  assert.equal(ok.ok, true, JSON.stringify(ok));
+  await f.command("page_press", {...base, key:"x", modifiers:[]});
+  assert.deepEqual(plain(f.ran.filter(r => r.func === "pageKeys").map(r => r.args[3])), [["https://a.test"], []]);
+  f.tabs.get(7).byFunc = {pageKeys:{error:"NotTypable", origin:"https://a.test"}};
+  const refused = await f.command("page_type", {...base, text:"typed-secret"});
+  assert.deepEqual(refused, {id:refused.id, ok:false, error:"NotTypable", tab:7, origin:"https://a.test"});
+  assert.ok(!JSON.stringify(refused).includes("typed-secret"));
+  // Only the broker sends secret_origins, only on typing ops, and only well-formed.
+  for (const bad of [[], ["ftp://a.test"], ["https://a.test/x"], "https://a.test"]) {
+    const r = await f.command("page_type", {...base, text:"x", secret_origins:bad});
+    assert.equal(r.error, "InvalidRequest", JSON.stringify(bad));
+  }
+  const click = await f.command("page_click", {...base, secret_origins:["https://a.test"]});
+  assert.equal(click.error, "InvalidRequest");
+});

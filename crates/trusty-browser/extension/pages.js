@@ -51,6 +51,41 @@ globalThis.TrustyPages = (() => {
       scroll_x:scrollX, scroll_y:scrollY}};
   }
 
+  // Why: page_type_at types into whatever its click focused, which may be a secret field (#12246).
+  // What: follows the focused element down open shadow roots and same-origin frames and classifies it with
+  //   pageKeys's rule. A secret field answers NotTypable with its document's origin unless `granted` lists
+  //   that origin; focus that ends on a cross-origin frame cannot be classified here and answers NotTypable
+  //   with a null origin. Self-contained for injection.
+  // Test: tests/extension/test_secret_fields.py `test_focus_check_classifies_the_focused_field`;
+  //   tests/js/pages.test.mjs `page_type_at into a secret field needs a typing grant`.
+  function pageFocus(granted) {
+    const SECRET = ["current-password","new-password","one-time-code"];
+    const secret = node => {
+      if (!node || node.nodeType !== 1) return false;
+      if (node.localName === "input" && node.type === "password") return true;
+      for (let n = node; n && n.nodeType === 1; n = n.parentElement) {
+        if ((n.getAttribute("autocomplete") || "").toLowerCase().split(/[\t\n\f\r ]+/).some(t => SECRET.includes(t))) return true;
+        if (!n.isContentEditable || n.parentElement?.isContentEditable !== true) break;
+      }
+      return false;
+    };
+    // A closed shadow root is reachable only through chrome.dom in the extension's isolated world.
+    const rootOf = el => el?.shadowRoot ?? globalThis.chrome?.dom?.openOrClosedShadowRoot?.(el) ?? null;
+    let node = document.activeElement;
+    for (;;) {
+      const root = rootOf(node);
+      if (root?.activeElement) { node = root.activeElement; continue; }
+      if (node?.localName !== "iframe" && node?.localName !== "frame") break;
+      let inner = null;
+      try { inner = node.contentDocument; } catch { inner = null; }
+      if (!inner) return {error:"NotTypable", origin:null};
+      node = inner.activeElement;
+    }
+    if (!secret(node)) return {ok:true};
+    const origin = node.ownerDocument?.defaultView?.origin ?? null;
+    return Array.isArray(granted) && granted.includes(origin) ? {ok:true} : {error:"NotTypable", origin};
+  }
+
   // Why: a drag must start and end on elements a read of this document reported (#11288).
   // What: resolves both refs through the read registry (StaleElement when either does not resolve, including
   //   one that left the top document through a shadow host or frame), then dispatches dragstart, drag and
@@ -107,7 +142,15 @@ globalThis.TrustyPages = (() => {
   //   `test_press_tab_and_shift_tab_follow_the_focus_order`,
   //   `test_press_edits_fields_and_honours_chords_and_prevent_default`,
   //   `test_type_sets_values_and_refuses_non_editable`.
-  function pageKeys(ref, action, input) {
+  //   #12246: a character key or typed text bound for a secret field (computed type password, or an
+  //   autocomplete token current-password, new-password or one-time-code on the field or its editing host)
+  //   answers NotTypable with the field document's origin unless `granted` lists that exact origin. The
+  //   check runs before focus, after focus and before every key into the node the key would reach, so a
+  //   Tab that moves focus into a secret field stops the typing there. A TextDropped reply that touched a
+  //   secret field carries an empty `entered`.
+  // Test: tests/extension/test_secret_fields.py `test_typing_into_a_secret_field_needs_a_grant_for_its_origin`,
+  //   `test_a_tab_into_a_secret_field_stops_the_typing`, `test_a_character_press_into_a_secret_field_needs_a_grant`.
+  function pageKeys(ref, action, input, granted = []) {
     let el = null;
     if (ref !== null) {
       el = globalThis.__trustyBrowserRefs?.resolve?.(ref);
@@ -117,7 +160,29 @@ globalThis.TrustyPages = (() => {
     const typeOf = node => (node.getAttribute("type") || "text").toLowerCase();
     const isField = node => node?.localName === "textarea" || (node?.localName === "input" && KINDS.includes(typeOf(node)));
     const writable = node => (isField(node) || node?.isContentEditable === true) && !node.disabled && !node.readOnly;
+    // #12246: the secret-field classifier; keep it identical to pageInspect's and pageFocus's copies.
+    const SECRET = ["current-password","new-password","one-time-code"];
+    const secret = node => {
+      if (!node || node.nodeType !== 1) return false;
+      if (node.localName === "input" && node.type === "password") return true;
+      for (let n = node; n && n.nodeType === 1; n = n.parentElement) {
+        if ((n.getAttribute("autocomplete") || "").toLowerCase().split(/[\t\n\f\r ]+/).some(t => SECRET.includes(t))) return true;
+        if (!n.isContentEditable || n.parentElement?.isContentEditable !== true) break;
+      }
+      return false;
+    };
+    const originOf = node => node?.ownerDocument?.defaultView?.origin ?? null;
+    const BLOCKED = {origin:null};
+    let touchedSecret = false;
+    const guard = node => {
+      if (!secret(node)) return;
+      if (Array.isArray(granted) && granted.includes(originOf(node))) { touchedSecret = true; return; }
+      BLOCKED.origin = originOf(node);
+      throw BLOCKED;
+    };
+    const notTypable = () => ({error:"NotTypable", origin:BLOCKED.origin});
     if (action === "type" && !writable(el)) return {error:"NotEditable"};
+    if (action === "type") { try { guard(el); } catch (error) { if (error === BLOCKED) return notTypable(); throw error; } }
     const NAMED = {Enter:["Enter",13], Tab:["Tab",9], Escape:["Escape",27], Backspace:["Backspace",8],
       Delete:["Delete",46], ArrowUp:["ArrowUp",38], ArrowDown:["ArrowDown",40], ArrowLeft:["ArrowLeft",37],
       ArrowRight:["ArrowRight",39], Home:["Home",36], End:["End",35], PageUp:["PageUp",33], PageDown:["PageDown",34]};
@@ -173,6 +238,7 @@ globalThis.TrustyPages = (() => {
     }
     function insert(node, data) {
       if (!writable(node)) return;
+      guard(node); // #12246: focus may have moved during the key's handlers.
       if (node.isContentEditable) { node.ownerDocument.execCommand("insertText", false, data); return; }
       const [from, to] = span(node);
       edit(node, from, to, data, "insertText");
@@ -295,6 +361,8 @@ globalThis.TrustyPages = (() => {
         [node] = follow(node, () => fire(node, "keydown", {key:m, code:MODS[m][0], keyCode:MODS[m][1]}, flags));
       }
       const d = describe(key, flags.shiftKey);
+      // #12246: a character key never reaches a secret field without a grant, not even as a keydown.
+      if (d.text !== undefined && !flags.ctrlKey && !flags.metaKey) guard(node);
       [node, go] = follow(node, () => fire(node, "keydown", d, flags));
       if (go && (d.text !== undefined || d.key === "Enter") && !flags.ctrlKey && !flags.metaKey) {
         [node, go] = follow(node, () => fire(node, "keypress", d, flags));
@@ -321,34 +389,45 @@ globalThis.TrustyPages = (() => {
     // The reply: ok (with the counts when maxlength cut the text), or TextDropped when a page handler refused text.
     const outcome = () => {
       const accepted = [...drops.entered].length;
-      if (drops.cancelled) return {error:"TextDropped", typed:drops.typed, accepted, entered:drops.entered.slice(0, 8192)};
+      // #12246: text that reached a secret field never comes back in a reply.
+      const entered = touchedSecret ? "" : drops.entered.slice(0, 8192);
+      if (drops.cancelled) return {error:"TextDropped", typed:drops.typed, accepted, entered};
       return drops.cut ? {ok:true, truncated:true, typed:drops.typed, accepted} : {ok:true};
     };
-    if (action === "press") {
-      pressOne(input.key, input.modifiers, node);
-      return outcome();
+    try {
+      if (action === "press") {
+        pressOne(input.key, input.modifiers, node);
+        return outcome();
+      }
+      guard(el); // #12246: the re-check after focus; a focus handler may have changed the field.
+      typeInto();
+    } catch (error) {
+      if (error === BLOCKED) return notTypable();
+      throw error;
     }
-    // "type": the text replaces the element's content, as one keystroke per character.
-    if (el.isContentEditable) {
-      // #11290: an element inside an iframe is selected and edited through its own document.
-      const doc = el.ownerDocument, range = doc.createRange();
-      range.selectNodeContents(el);
-      doc.getSelection().removeAllRanges();
-      doc.getSelection().addRange(range);
-      if (!input) doc.execCommand("delete");
-    } else {
-      whole = el;
-      if (!input) edit(el, 0, el.value.length, "", "deleteContentBackward");
-    }
-    const chars = [...input];
-    for (let i = 0; i < chars.length; i++) {
-      const ch = chars[i];
-      if (ch === "\r" && chars[i + 1] === "\n") continue;
-      const key = ch === "\n" || ch === "\r" ? "Enter" : ch === "\t" ? "Tab" : ch;
-      node = pressOne(key, /^[A-Z]$/.test(ch) ? ["Shift"] : [], node);
-    }
-    for (const touched of [...dirty]) commit(touched);
     return outcome();
+    // "type": the text replaces the element's content, as one keystroke per character.
+    function typeInto() {
+      if (el.isContentEditable) {
+        // #11290: an element inside an iframe is selected and edited through its own document.
+        const doc = el.ownerDocument, range = doc.createRange();
+        range.selectNodeContents(el);
+        doc.getSelection().removeAllRanges();
+        doc.getSelection().addRange(range);
+        if (!input) doc.execCommand("delete");
+      } else {
+        whole = el;
+        if (!input) edit(el, 0, el.value.length, "", "deleteContentBackward");
+      }
+      const chars = [...input];
+      for (let i = 0; i < chars.length; i++) {
+        const ch = chars[i];
+        if (ch === "\r" && chars[i + 1] === "\n") continue;
+        const key = ch === "\n" || ch === "\r" ? "Enter" : ch === "\t" ? "Tab" : ch;
+        node = pressOne(key, /^[A-Z]$/.test(ch) ? ["Shift"] : [], node);
+      }
+      for (const touched of [...dirty]) commit(touched);
+    }
   }
 
   // Why: offscreen content and infinite-scroll feeds load only when the page scrolls, and an agent needs
@@ -434,8 +513,8 @@ globalThis.TrustyPages = (() => {
     return {ok:true};
   }
   // In-page entry points for tests and the live check; the worker injects pageKeys itself.
-  const pageType = (ref, text) => pageKeys(ref, "type", text);
-  const pagePress = (ref, key, modifiers) => pageKeys(ref, "press", {key, modifiers});
+  const pageType = (ref, text, granted = []) => pageKeys(ref, "type", text, granted);
+  const pagePress = (ref, key, modifiers, granted = []) => pageKeys(ref, "press", {key, modifiers}, granted);
 
   // Why: a native <select> ignores synthetic clicks on its options and is not a typing target, so an agent
   //   had no way to choose a value (#11285).
@@ -528,7 +607,7 @@ globalThis.TrustyPages = (() => {
   const modifiersAllowed = value => Array.isArray(value) && value.every(m => MODIFIERS.includes(m)) &&
     new Set(value).size === value.length;
   const {pageInspect, pageRead, pageFind, pageFrames} = globalThis.TrustyPageRead;
-  return {pageProbe, pageInspect, pageRead, pageFind, pageFrames, pageTarget, pageView, pageHover, pageKeys, pageType,
+  return {pageProbe, pageInspect, pageRead, pageFind, pageFrames, pageTarget, pageView, pageFocus, pageHover, pageKeys, pageType,
     pagePress,
     pageScroll, pageSelect, pageSetFiles, pageDrag, trusted, urlAllowed, keyAllowed, modifiersAllowed};
 })();
@@ -538,7 +617,8 @@ globalThis.TrustyPages = (() => {
 //   then runs it against the explicit tab id. No path reads "the active tab".
 // Test: tests/test_worker.mjs `a tab grant never reaches another tab`, `stale document refuses before the page runs`.
 TrustyPages.commands = deps => {
-  const {pageProbe, pageInspect, pageFrames, pageTarget, pageView, pageHover, pageKeys, pageScroll, pageSelect, pageSetFiles,
+  const {pageProbe, pageInspect, pageFrames, pageTarget, pageView, pageFocus, pageHover, pageKeys, pageScroll, pageSelect,
+    pageSetFiles,
     pageDrag, trusted, urlAllowed,
     keyAllowed, modifiersAllowed} = TrustyPages;
   // #11352: a TextDropped refusal also says what was typed and what landed.
@@ -608,6 +688,12 @@ TrustyPages.commands = deps => {
       text:v => typeof v === "string" && v.length <= 8192},
     grant_end:{reason:v => REASONS.includes(v), last:v => typeof v === "boolean"},
   };
+  // #12246: the broker adds `secret_origins` to a typing op only while the profile holds an owner typing grant.
+  const TYPING = ["page_type","page_press","page_type_at"];
+  const ORIGIN = /^https?:\/\/[^/?#\s]{1,2040}$/;
+  const origins = v => Array.isArray(v) && v.length >= 1 && v.length <= 64 &&
+    v.every(o => typeof o === "string" && ORIGIN.test(o));
+  const grantedOf = req => Array.isArray(req.secret_origins) ? req.secret_origins : [];
   const refuse = (error, fields = {}) => Object.assign(new Error(error), {fields});
   // #12255: an OutcomeUnknown names a distinct `reason` and the `site` that raised it.
   const unknown = (reason, site, fields = {}) => refuse("OutcomeUnknown", {reason, site, ...fields});
@@ -850,6 +936,8 @@ TrustyPages.commands = deps => {
     if (["StaleElement","NotEditable","NotSelectable","NoSuchOption","NotDraggable"].includes(error)) {
       throw refuse(error, {tab:req.tab});
     }
+    // #12246: a secret field without a typing grant; nothing was typed into it.
+    if (error === "NotTypable") throw refuse(error, {tab:req.tab, origin:originField(result.origin)});
     const counts = Number.isInteger(result?.typed) && Number.isInteger(result?.accepted);
     if (error === "TextDropped" && counts && typeof result.entered === "string") {
       throw refuse(error, {tab:req.tab, typed:result.typed, accepted:result.accepted,
@@ -872,6 +960,22 @@ TrustyPages.commands = deps => {
       throw unknown("select_unreported", "inject.select");
     }
     return {document:req.document, changed:result.changed, value:result.value.slice(0, 8192), ...where};
+  }
+
+  const originField = v => typeof v === "string" && v.length <= 2048 ? v : null;
+  // Why: Input.insertText goes to whatever the click focused, which may be a secret field (#12246).
+  // What: injects pageFocus into the lease's document after the click; NotTypable (or any answer that does not
+  //   confirm a typable focus) refuses with the field's origin before any text is sent.
+  // Test: tests/js/pages.test.mjs `page_type_at into a secret field needs a typing grant`.
+  async function typable(req) {
+    let hit;
+    try {
+      [hit] = await chrome.scripting.executeScript({target:{tabId:req.tab, documentIds:[req.document]},
+        func:pageFocus, args:[grantedOf(req)]});
+    } catch { throw refuse("NotTypable", {tab:req.tab, origin:null}); }
+    const result = hit?.result;
+    if (result?.ok === true && hit.documentId === req.document) return;
+    throw refuse("NotTypable", {tab:req.tab, origin:result?.error === "NotTypable" ? originField(result.origin) : null});
   }
 
   // #12244: the tab's debugger turn (TrustyEmulation.claim); a refused attach on a moved document is
@@ -1138,6 +1242,8 @@ TrustyPages.commands = deps => {
     // #11211: a trusted click focuses the point, then CDP Input.insertText types as one trusted input.
     page_type_at:req => act(req, async (send, point) => {
       await trusted.click(send, point);
+      // #12246: the focus the click left is classified before any text is sent.
+      await typable(req);
       await send("Input.insertText", {text:req.text});
     }, atPoint(req)),
     page_screenshot:req => capture(req),
@@ -1166,8 +1272,9 @@ TrustyPages.commands = deps => {
       try { await chrome.tabs.remove(req.tab); } catch { throw refuse("TabNotFound", {tab:req.tab}); }
       return {closed:true};
     },
-    page_type:req => inject(req, pageKeys, at => [at, "type", req.text]),
-    page_press:req => inject(req, pageKeys, at => [at, "press", {key:req.key, modifiers:req.modifiers}]),
+    // #12246: the field's own document decides, against the owner's typing grants.
+    page_type:req => inject(req, pageKeys, at => [at, "type", req.text, grantedOf(req)]),
+    page_press:req => inject(req, pageKeys, at => [at, "press", {key:req.key, modifiers:req.modifiers}, grantedOf(req)]),
     page_scroll(req) {
       if ((req.to === "element") !== (req.ref !== null)) throw refuse("InvalidRequest");
       return inject(req, pageScroll, at => [req.to, at, req.wait_ms]);
@@ -1225,10 +1332,12 @@ TrustyPages.commands = deps => {
   async function command(req) {
     const spec = SPECS[req.op];
     if (!spec) throw refuse("InvalidOperation");
-    const keys = ["id","op","email","grant", ...Object.keys(spec)];
+    const extra = TYPING.includes(req.op) && Object.hasOwn(req, "secret_origins") ? ["secret_origins"] : [];
+    const keys = ["id","op","email","grant", ...Object.keys(spec), ...extra];
     if (Object.keys(req).length !== keys.length || !keys.every(k => Object.hasOwn(req, k)) ||
         typeof req.email !== "string" || typeof req.grant !== "string" || !req.grant ||
-        !Object.entries(spec).every(([k, ok]) => ok(req[k]))) throw refuse("InvalidRequest");
+        !Object.entries(spec).every(([k, ok]) => ok(req[k])) ||
+        (extra.length && !origins(req.secret_origins))) throw refuse("InvalidRequest");
     if (await deps.identity() !== req.email) throw refuse("ProfileMismatch");
     if (req.op === "grant_end") {
       // grant_end refuses only a malformed frame or another account; an unknown grant is already ended.
