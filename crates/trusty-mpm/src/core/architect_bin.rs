@@ -9,9 +9,11 @@
 //! [`trusty_common::bin_resolve::canonical_bin_dir`], where the release
 //! installs it. [`require`] turns a miss into [`ArchitectBinError::Missing`],
 //! which names the binary and [`INSTALL_COMMAND`]. [`probe_version`] reads
-//! `--version` under a bound; [`sched_command`] builds the command the start
-//! path runs. The poller and the IL run in-process through the
-//! `trusty_architect` library, so the scheduler is the only binary `tm` execs.
+//! `--version` under a bound; [`sched_command`] builds the scheduler command.
+//! The doctor row uses [`resolve`]. No start or cutover path calls [`require`]
+//! or [`sched_command`] yet (#9171). The poller and the IL run in-process
+//! through the `trusty_architect` library, so the scheduler is the only binary
+//! `tm` execs.
 //! Test: `core::architect_bin::tests` (`architect_bin_tests.rs`).
 
 use std::ffi::OsString;
