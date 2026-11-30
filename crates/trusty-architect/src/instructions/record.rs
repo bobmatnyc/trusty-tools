@@ -23,17 +23,46 @@ use crate::pyval::{dumps, get, py_str, truthy};
 pub(crate) const CLASS_TEST: &str = "Test: \"Can this be marked done?\" Yes = it is a task. No = it is an instruction. An instruction is a way to behave: it has no finish line and still applies after any piece of work is done. A task is a request to do a thing and can be marked done. A message holding both is split: the behaviour part becomes an instruction, the work part a task";
 const TASK_COMMANDS: &str = "File it as a task: python3 scripts/datg.py --project local/il add T --goal <G id> --title '<ask>' and python3 scripts/dashboard-db.py create items T --json '<task item>'";
 
+/// Every code number in the registry; a missing registry holds none.
+///
+/// Why: the registry is what keeps a burned code from being reissued, so a
+/// registry that cannot be read must stop `next_code`, not read as empty.
+/// What: `numbers()`'s registry half. A missing file is empty (the
+/// prototype's `os.path.isfile` check); any other read error, bytes that are
+/// not UTF-8, or a line that is not a row with a hex `id` fails with exit 1,
+/// where the prototype raises and exits 1 with a traceback.
+/// Test: `instructions_unreadable_registry_fails_closed`.
+fn registry_numbers(path: &str) -> R<Vec<u32>> {
+    // #12283: a read or parse failure fails closed; only NotFound is empty.
+    let body = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(PyStoreError::os(path, &e).into()),
+    };
+    let bad = |n: usize, why: &str| InstructionsError::Uncaught(format!("{path} line {n}: {why}"));
+    let body = String::from_utf8(body).map_err(|e| {
+        let at = e.utf8_error().valid_up_to();
+        InstructionsError::Uncaught(format!("{path}: not UTF-8 at byte {at}"))
+    })?;
+    let mut used = Vec::new();
+    for (i, line) in body.lines().enumerate() {
+        if strip(line).is_empty() {
+            continue;
+        }
+        let row = loads(line).map_err(|e| bad(i + 1, &e.py_str()))?;
+        let id = match get(&row, "id") {
+            Some(PyValue::Str(id)) => id,
+            _ => return Err(bad(i + 1, "no string \"id\"")),
+        };
+        let n = id.get(2..).and_then(|h| u32::from_str_radix(h, 16).ok());
+        used.push(n.ok_or_else(|| bad(i + 1, &format!("bad code {id:?}")))?);
+    }
+    Ok(used)
+}
+
 /// Every code number used, in the registry or the store.
 fn numbers(ctx: &Ctx) -> R<Vec<u32>> {
-    let mut used = Vec::new();
-    if let Ok(body) = std::fs::read_to_string(&ctx.registry) {
-        for line in body.lines().filter(|l| !strip(l).is_empty()) {
-            let id = loads(line)
-                .map(|v| text(&v, "id").to_owned())
-                .unwrap_or_default();
-            used.extend(id.get(2..).and_then(|h| u32::from_str_radix(h, 16).ok()));
-        }
-    }
+    let mut used = registry_numbers(&ctx.registry)?;
     for d in ctx.docs("instructions")? {
         if is_code(&d.id) {
             used.extend(u32::from_str_radix(&d.id[2..], 16).ok());

@@ -85,6 +85,9 @@ pub enum InstructionsError {
     /// A store exception.
     #[error("{0}")]
     Store(#[from] PyStoreError),
+    /// An exception the prototype does not catch (a traceback, exit 1).
+    #[error("{0}")]
+    Uncaught(String),
 }
 
 impl InstructionsError {
@@ -92,7 +95,9 @@ impl InstructionsError {
     pub fn code(&self) -> i32 {
         match self {
             Self::Refused(_) => 2,
-            Self::IntakeRefused(_) | Self::Store(PyStoreError::NotFound(_)) => 1,
+            Self::IntakeRefused(_) | Self::Uncaught(_) | Self::Store(PyStoreError::NotFound(_)) => {
+                1
+            }
             Self::Store(PyStoreError::Conflict(_)) => 3,
             Self::Store(PyStoreError::Store(_) | PyStoreError::SchemaInvalid(_)) => 2,
             Self::Store(_) => 1,

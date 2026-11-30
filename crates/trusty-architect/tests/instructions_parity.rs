@@ -413,13 +413,13 @@ fn writable(dir: &Path) {
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).expect("chmod back");
 }
 
-/// #12283: a registry whose last line lost its newline keeps that line, and
-/// the next record lands on a line of its own.
+/// #12283: a registry whose last row lost its newline keeps that row, its
+/// code stays burned, and the next record lands on a line of its own.
 #[test]
 fn instructions_registry_row_survives_a_torn_tail() {
     let g = goldens();
     let w = World::new(&g);
-    let torn = "{\"id\": \"IN00ee\", \"title\": \"half a ro";
+    let torn = "{\"id\": \"IN00ee\", \"title\": \"a whole row\"}";
     w.write("local/instructions/registry.jsonl", torn);
     let out = run_in(&w, &g, &golden_args(&w, &g, "create"));
     assert_eq!(out.code, 0, "{out:?}");
@@ -427,8 +427,66 @@ fn instructions_registry_row_survives_a_torn_tail() {
     let lines: Vec<&str> = body.lines().collect();
     assert_eq!(lines.first(), Some(&torn), "the torn line is kept whole");
     let last: Value = serde_json::from_str(lines.last().expect("a row")).expect("last row is JSON");
-    assert_eq!(last["id"], "IN0000", "the new record's row");
+    assert_eq!(last["id"], "IN00ef", "the new record's row");
     assert!(body.ends_with('\n'), "the file ends clean");
+}
+
+/// #12283: a registry that cannot be read (half a row, bytes that are not
+/// UTF-8, no read permission) stops `create` with exit 1, as the prototype's
+/// uncaught exception does, and writes no record or registry row.
+#[test]
+fn instructions_unreadable_registry_fails_closed() {
+    let g = goldens();
+    let seeds: [(&str, &[u8]); 3] = [
+        ("half row", b"{\"id\": \"IN00ee\", \"title\": \"half a ro"),
+        ("not utf-8", b"{\"id\": \"IN00ee\", \"title\": \"caf\xc3"),
+        ("no read", b"{\"id\": \"IN00ee\"}\n"),
+    ];
+    for (name, seed) in seeds {
+        let w = World::new(&g);
+        let reg = w.path("local/instructions/registry.jsonl");
+        std::fs::create_dir_all(reg.parent().expect("parent")).expect("mkdir");
+        std::fs::write(&reg, seed).expect("seed");
+        if name == "no read" && !unreadable(&reg) {
+            continue;
+        }
+        let out = run_in(&w, &g, &golden_args(&w, &g, "create"));
+        readable(&reg);
+        assert_eq!(out.code, 1, "{name}: {out:?}");
+        assert_eq!(std::fs::read(&reg).expect("reg"), seed, "{name}: registry");
+        assert!(
+            !w.path("local/owner-queue/instructions/IN0000.json")
+                .exists(),
+            "{name}: no record"
+        );
+    }
+}
+
+/// Mode 0o000 on `file`; false (and a skip note) when it stays readable (root).
+fn unreadable(file: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+        if std::fs::read(file).is_err() {
+            return true;
+        }
+    }
+    eprintln!(
+        "skipped: {} stays readable (root or not unix)",
+        file.display()
+    );
+    false
+}
+
+fn readable(file: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+    }
+    #[cfg(not(unix))]
+    let _ = file;
 }
 
 /// #12283: the draft ADR's INDEX row lands on its own line after a torn
