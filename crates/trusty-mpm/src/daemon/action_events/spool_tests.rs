@@ -747,11 +747,12 @@ fn only_file(spool_dir: &Path) -> PathBuf {
 }
 
 /// #10467: a spool file at the buffer's capacity, one event, then a
-/// delivered flush: that file retires, and a later start takes the file
-/// that was deferred behind it.
+/// delivered flush: that file retires, and the file deferred behind it
+/// follows. #10517: it follows mid-run, so the next start finds no spool.
 ///
 /// What: the bus is up from the start. The first flush runs right after the
-/// replay, so the event that follows evicts nothing.
+/// replay, so the event that follows evicts nothing; the hook is sent only
+/// once the deferred file is buffered, so the re-take sees an empty buffer.
 #[tokio::test]
 async fn a_capacity_spool_file_retires_after_a_hook_and_the_deferred_file_follows_10467() {
     use trusty_common::control_bus::DEFAULT_PUSH_BUFFER_CAPACITY;
@@ -780,17 +781,221 @@ async fn a_capacity_spool_file_retires_after_a_hook_and_the_deferred_file_follow
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     let publisher = first.action_events().publisher().expect("attached");
+    // #10517: the flush that retired the full file re-takes the deferred one.
+    while publisher.buffered_len() < later.len() && begun.elapsed() < Duration::from_secs(10) {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(
+        publisher.buffered_len(),
+        later.len(),
+        "the deferred file was not re-taken mid-run"
+    );
     publisher.publish_event(fresh_events(1).remove(0));
     let settled = first.action_events().shutdown().await;
     assert!(!full.exists(), "the full file was kept: {settled:?}");
+    assert_eq!(
+        (settled.sent, settled.lost),
+        (later.len() + 1, 0),
+        "{settled:?}"
+    );
+    assert!(
+        spooled(&spool_dir).is_empty(),
+        "the delivered deferred file stayed in the spool"
+    );
 
     let second = started(&sock, &spool_dir);
     let publisher = second.action_events().publisher().expect("attached");
     assert_eq!(
         publisher.buffered_len(),
-        later.len(),
-        "the deferred file was not taken"
+        0,
+        "a delivered deferred file replayed again"
     );
     second.action_events().shutdown().await;
+    bus.abort();
+}
+
+/// #10517: a bus on `sock` that hands each connection's frames to the
+/// receiver, one `Vec` per flush.
+fn recording_bus(
+    sock: &Path,
+) -> (
+    tokio::task::JoinHandle<()>,
+    tokio::sync::mpsc::UnboundedReceiver<Vec<HarnessEvent>>,
+) {
+    let listener = trusty_common::uds::bind_hardened(sock).expect("bind");
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let task = tokio::spawn(async move {
+        loop {
+            let Ok((mut conn, _)) = listener.accept().await else {
+                return;
+            };
+            let mut buf = Vec::new();
+            if conn.read_to_end(&mut buf).await.is_err() {
+                return;
+            }
+            let got: Vec<HarnessEvent> = String::from_utf8_lossy(&buf)
+                .lines()
+                .map(|l| serde_json::from_str(l).expect("frame"))
+                .collect();
+            if tx.send(got).is_err() {
+                return;
+            }
+        }
+    });
+    (task, rx)
+}
+
+/// The frames of the next connection `recording_bus` read.
+async fn next_delivery(
+    got: &mut tokio::sync::mpsc::UnboundedReceiver<Vec<HarnessEvent>>,
+) -> Vec<HarnessEvent> {
+    tokio::time::timeout(Duration::from_secs(10), got.recv())
+        .await
+        .expect("bus read")
+        .expect("bus open")
+}
+
+/// #10517: two two-event spool files and a publisher whose replay budget is
+/// two events, so its start takes the first file and defers the second.
+fn deferring(dir: &Path, sock: &Path) -> (ActionPublisher, Vec<HarnessEvent>, Vec<HarnessEvent>) {
+    let spool_dir = dir.join("spool");
+    let (first, second) = (fresh_events(2), fresh_events(2));
+    spool::persist(&spool_dir, &first).expect("persist the first file");
+    spool::persist(&spool_dir, &second).expect("persist the deferred file");
+    // #10748: drop any flock a sibling test's fork inherited from persist.
+    crate::test_support::relink_spool_files(&spool_dir);
+    let publisher = ActionPublisher::with_buffer(sock, 4, BUFFER_BYTES).with_spool(Some(spool_dir));
+    assert_eq!(
+        publisher.replay_spool(),
+        first.len(),
+        "the budget takes the first file only"
+    );
+    (publisher, first, second)
+}
+
+/// #10517: once a delivered flush retires the first claim, the deferred
+/// file is taken mid-run, delivered by the next flush, and its claim
+/// retired: the spool empties without a restart, each event sent once.
+#[tokio::test]
+async fn a_deferred_spool_file_is_retaken_after_a_delivered_flush_and_retired_10517() {
+    let _fds = SPOOL_FDS.lock().await;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let spool_dir = dir.path().join("spool");
+    let sock = dir.path().join("bus.sock");
+    let (publisher, first, second) = deferring(dir.path(), &sock);
+    let (bus, mut got) = recording_bus(&sock);
+
+    let delivered = publisher.flush().await;
+    assert_eq!(
+        (delivered.sent, delivered.error.is_none()),
+        (2, true),
+        "{delivered:?}"
+    );
+    assert_eq!(ids(&next_delivery(&mut got).await), ids(&first));
+    assert_eq!(
+        publisher.buffered_len(),
+        second.len(),
+        "the deferred file was not re-taken mid-run"
+    );
+    assert_eq!(
+        ids(&spooled(&spool_dir)),
+        ids(&second),
+        "the re-taken file left the disk before its delivery"
+    );
+
+    let delivered = publisher.flush().await;
+    assert_eq!(
+        (delivered.sent, delivered.error.is_none()),
+        (2, true),
+        "{delivered:?}"
+    );
+    assert_eq!(ids(&next_delivery(&mut got).await), ids(&second));
+    assert!(
+        spooled(&spool_dir).is_empty(),
+        "the re-taken file's claim was never retired"
+    );
+    let settled = publisher.final_flush().await;
+    assert_eq!(settled, Settled::default(), "a retired file replayed again");
+    assert!(spooled(&spool_dir).is_empty());
+    bus.abort();
+}
+
+/// #10517: a re-taken file, then the bus down again: the failed flush keeps
+/// the file. At the stop, an unwritable spool keeps it too and counts no
+/// loss; a writable one moves its events to one new file, never two copies.
+#[tokio::test]
+async fn a_retaken_file_survives_the_bus_going_down_again_and_an_unwritable_stop_10517() {
+    use std::os::unix::fs::PermissionsExt;
+    let _fds = SPOOL_FDS.lock().await;
+    for writable in [false, true] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let spool_dir = dir.path().join("spool");
+        let sock = dir.path().join("bus.sock");
+        let (publisher, first, second) = deferring(dir.path(), &sock);
+        let (bus, mut got) = recording_bus(&sock);
+        assert_eq!(publisher.flush().await.sent, 2);
+        assert_eq!(ids(&next_delivery(&mut got).await), ids(&first));
+        assert_eq!(
+            publisher.buffered_len(),
+            second.len(),
+            "precondition: the deferred file was re-taken mid-run"
+        );
+        bus.abort();
+        std::fs::remove_file(&sock).expect("take the bus away");
+
+        let failed = publisher.flush().await;
+        assert!(failed.error.is_some(), "the bus was gone: {failed:?}");
+        assert_eq!(
+            ids(&spooled(&spool_dir)),
+            ids(&second),
+            "a failed flush retired the re-taken file"
+        );
+
+        let set_mode = |mode| {
+            std::fs::set_permissions(&spool_dir, std::fs::Permissions::from_mode(mode))
+                .expect("chmod")
+        };
+        if !writable {
+            set_mode(0o500);
+        }
+        let settled = publisher.final_flush().await;
+        set_mode(0o700);
+        assert_eq!(
+            ids(&spooled(&spool_dir)),
+            ids(&second),
+            "writable={writable}: the re-taken events left the disk or doubled: {settled:?}"
+        );
+        assert_eq!(
+            (settled.sent, settled.spooled, settled.lost),
+            (0, second.len(), 0),
+            "writable={writable}: {settled:?}"
+        );
+    }
+}
+
+/// #10517: the stop's own flush delivers but never re-takes: the deferred
+/// file waits, untouched, for the next start, and nothing is spooled again.
+#[tokio::test]
+async fn the_stop_settle_never_retakes_deferred_files_10517() {
+    let _fds = SPOOL_FDS.lock().await;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let spool_dir = dir.path().join("spool");
+    let sock = dir.path().join("bus.sock");
+    let (publisher, first, second) = deferring(dir.path(), &sock);
+    let (bus, mut got) = recording_bus(&sock);
+
+    let settled = publisher.final_flush().await;
+
+    assert_eq!(ids(&next_delivery(&mut got).await), ids(&first));
+    assert_eq!(
+        (settled.sent, settled.spooled, settled.lost),
+        (first.len(), 0, 0),
+        "{settled:?}"
+    );
+    assert_eq!(
+        ids(&spooled(&spool_dir)),
+        ids(&second),
+        "the deferred file was touched by the stop"
+    );
     bus.abort();
 }

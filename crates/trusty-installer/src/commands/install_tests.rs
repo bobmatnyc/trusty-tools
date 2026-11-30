@@ -1084,6 +1084,7 @@ fn stable_member_for_test(crate_name: &str, binary: &str, manage: ManageStrategy
         required: true,
         soft: false,
         internal: false,
+        no_contract_verbs: false,
     }
 }
 

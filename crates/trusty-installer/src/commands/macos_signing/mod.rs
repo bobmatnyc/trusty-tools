@@ -217,6 +217,16 @@ pub const REVIEW_SET: &str = "trusty-review";
 /// the running process keeps its own inode.
 pub const INSTALLER_SET: &str = "trusty-installer";
 
+/// The `trusty-architect` signable set: every `trusty-architect-*` binary
+/// `cargo install trusty-architect` or its release archive places (#12265).
+///
+/// Why: same reason as [`CONSOLE_SET`] — no installed trusty binary stays
+/// ad-hoc. The scheduler runs as the Architect's launchd agent and spawns
+/// `claude`; a churning cdhash would re-prompt every grant it is given.
+/// Hardened Runtime: none of them loads a dylib, but none is tested under it,
+/// so the set takes the explicit-only policy.
+pub const ARCHITECT_SET: &str = "trusty-architect";
+
 /// The master table: every signable binary → (its set, its codesign identifier).
 ///
 /// Why: PR #2657 review (MEDIUM) — `binaries_for_set` and `codesign_identifier`
@@ -291,6 +301,129 @@ const SIGNABLE_BINARIES: &[(&str, &str, &str)] = &[
         "com.trusty.trusty-installer",
     ),
     ("tctl", INSTALLER_SET, "com.trusty.tctl"),
+    // #12265: the trusty-architect set, scheduler first (the binary guidance
+    // text names); the rest in trusty-common's ARCHITECT_BINARIES order.
+    (
+        "trusty-architect-sched",
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-sched",
+    ),
+    (
+        "trusty-architect-aliases",
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-aliases",
+    ),
+    (
+        "trusty-architect-brief-id",
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-brief-id",
+    ),
+    // #12333: cli-profile and dream-catchup (#12328) were not signed.
+    (
+        "trusty-architect-cli-profile",
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-cli-profile",
+    ),
+    (
+        "trusty-architect-dashboard-db",
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-dashboard-db",
+    ),
+    (
+        "trusty-architect-dashboard-jsonl",
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-dashboard-jsonl",
+    ),
+    (
+        "trusty-architect-dashboard-updates",
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-dashboard-updates",
+    ),
+    (
+        "trusty-architect-dream-catchup",
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-dream-catchup",
+    ),
+    (
+        "trusty-architect-gh-session-track",
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-gh-session-track",
+    ),
+    (
+        "trusty-architect-ids36",
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-ids36",
+    ),
+    (
+        "trusty-architect-il",
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-il",
+    ),
+    (
+        "trusty-architect-il-agent",
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-il-agent",
+    ),
+    (
+        "trusty-architect-level-lint",
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-level-lint",
+    ),
+    (
+        "trusty-architect-replay",
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-replay",
+    ),
+    (
+        "trusty-architect-ruling-pack",
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-ruling-pack",
+    ),
+    (
+        "trusty-architect-spec-drift-check",
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-spec-drift-check",
+    ),
+    (
+        "trusty-architect-stale-tasks",
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-stale-tasks",
+    ),
+    (
+        "trusty-architect-stalled-tasks",
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-stalled-tasks",
+    ),
+    (
+        "trusty-architect-state-archive",
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-state-archive",
+    ),
+    (
+        "trusty-architect-statusline-tee",
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-statusline-tee",
+    ),
+    (
+        "trusty-architect-task-wait-check",
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-task-wait-check",
+    ),
+    (
+        "trusty-architect-usage",
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-usage",
+    ),
+    (
+        "trusty-architect-usage-probe",
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-usage-probe",
+    ),
+    (
+        "trusty-architect-verify-claim",
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-verify-claim",
+    ),
 ];
 
 /// The signable set `binary` belongs to, or `None` when it is not signable.
@@ -893,7 +1026,8 @@ pub fn signing_persistence_tip() -> &'static str {
     // #11587: every set the install step signs is an advertised target.
     "Tip: install a Developer ID Application certificate (or set TRUSTY_SIGN_IDENTITY) \
      and run `tctl sign <trusty-search|trusty-mpm|trusty-assistants|trusty-memory|trusty-analyze|\
-     trusty-secrets|trusty-browser|trusty-console|trusty-review|trusty-installer>` to make \
+     trusty-secrets|trusty-browser|trusty-console|trusty-review|trusty-installer|\
+     trusty-architect>` to make \
      these grants persist across every future reinstall."
 }
 

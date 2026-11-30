@@ -11,7 +11,8 @@
 //! What: Defines [`StableMember`] (crate name + binary name + whether it is a
 //! supervised daemon) and [`stable_set`] — the ordered member list:
 //! trusty-search, trusty-memory, trusty-analyze, trusty-review, tga,
-//! trusty-events (#10042), trusty-console, trusty-mpm, and trusty-installer
+//! trusty-events (#10042), trusty-console, trusty-architect (#12265),
+//! trusty-mpm, and trusty-installer
 //! itself (#5805). Library
 //! crates (trusty-common, trusty-embedderd, …) are pulled in automatically as
 //! cargo dependencies of these binaries, so they are intentionally *not*
@@ -118,6 +119,15 @@ pub struct StableMember {
     /// `tests::soft_internal_member_is_dropped_from_the_selection`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub internal: bool,
+    /// Why (#12265): trusty-architect's scheduler CLI has a closed verb set
+    /// and rejects `config` (exit 2), so forwarding the contract verbs to it
+    /// made a bare `tctl config` fail on a healthy install.
+    /// What: a static marker. `true` means `tctl` never spawns this member's
+    /// binary for a contract verb; see [`StableMember::forwards_contract_verbs`].
+    /// Set by the one `.without_contract_verbs()` call in [`stable_set`].
+    /// Test: `tests::the_architect_forwards_no_contract_verb`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_contract_verbs: bool,
 }
 
 impl StableMember {
@@ -147,12 +157,20 @@ impl StableMember {
             required,
             soft: false,
             internal: false,
+            no_contract_verbs: false,
         }
     }
 
     /// Mark this member internal — see [`StableMember::internal`] (#10130).
     fn mark_internal(mut self) -> Self {
         self.internal = true;
+        self
+    }
+
+    /// Mark this member as not speaking the contract verbs — see
+    /// [`StableMember::no_contract_verbs`] (#12265).
+    fn without_contract_verbs(mut self) -> Self {
+        self.no_contract_verbs = true;
         self
     }
 
@@ -208,12 +226,14 @@ impl StableMember {
     /// read — see [`StableMember::is_control_plane`]. `tctl`'s own answer to
     /// `config` is the aggregate it is building, so there is nothing to fetch.
     ///
-    /// What: the negation of [`StableMember::is_control_plane`].
+    /// What: `false` for the control plane, and for a member that declares
+    /// [`StableMember::no_contract_verbs`] (#12265, trusty-architect).
     ///
     /// Test: `tests::the_control_plane_forwards_no_contract_verb`,
+    /// `tests::the_architect_forwards_no_contract_verb`,
     /// `super::config::tests::fan_out_never_targets_our_own_binaries`.
     pub fn forwards_contract_verbs(&self) -> bool {
-        !self.is_control_plane()
+        !self.is_control_plane() && !self.no_contract_verbs
     }
 
     /// Whether `name` refers to this member — its crate name or any of its
@@ -382,7 +402,7 @@ pub fn manage_strategy_for(binary: &str, daemon: bool) -> ManageStrategy {
 /// What: Returns the member list in install/topological order — trusty-search,
 /// trusty-memory, trusty-analyze, trusty-review, tga (binary `tga`,
 /// non-daemon), trusty-events (the event bus daemon, #10042),
-/// trusty-console (daemon), trusty-mpm (the orchestrator,
+/// trusty-console (daemon), trusty-architect (non-daemon, #12265), trusty-mpm (the orchestrator,
 /// process-managed via its own `start`/`stop` verbs), and trusty-installer
 /// itself, LAST. Library crates resolve as cargo dependencies and are not
 /// listed.
@@ -404,7 +424,7 @@ pub fn manage_strategy_for(binary: &str, daemon: bool) -> ManageStrategy {
 /// REQUIRED vs OPTIONAL (graceful-degrade policy, demo-critical fix): REQUIRED
 /// = trusty-mpm + its runtime deps trusty-search + trusty-memory +
 /// trusty-review — a from-scratch install on a Tier-1 platform must always be
-/// able to bring these up. OPTIONAL = trusty-analyze, trusty-events,
+/// able to bring these up. OPTIONAL = trusty-analyze, trusty-events, trusty-architect,
 /// trusty-console, tga, trusty-installer — members that may lack a prebuilt
 /// for a given platform on
 /// a host with no Rust toolchain to fall back to; their absence must not fail
@@ -447,6 +467,13 @@ pub fn stable_set() -> Vec<StableMember> {
         // 2026-10-02). Drop `.mark_internal()` once it publishes.
         StableMember::new("trusty-events", "trusty-events", true, false).mark_internal(),
         StableMember::new("trusty-console", "trusty-console", true, false),
+        // #12265: the Architect's scheduler and tools, placed before `tm`, which
+        // runs them. Non-daemon (its launchd agent is the Architect's own) and
+        // OPTIONAL (an Architect is opt-in). `trusty-architect-sched` answers
+        // `--version`, so it is the health-gate binary.
+        // Its sched CLI rejects `config`, so no contract verb is forwarded.
+        StableMember::new("trusty-architect", "trusty-architect-sched", false, false)
+            .without_contract_verbs(),
         StableMember::new("trusty-mpm", "trusty-mpm", true, true),
         // #5805: the control plane installs itself. Last, non-daemon, OPTIONAL
         // — see this function's doc for all three reasons.
@@ -715,6 +742,8 @@ mod tests {
                 // #10042: the event bus, before its reader (the console).
                 "trusty-events",
                 "trusty-console",
+                // #12265: the Architect's binaries, before the `tm` that runs them.
+                "trusty-architect",
                 "trusty-mpm",
                 "trusty-installer",
             ]
@@ -949,11 +978,26 @@ mod tests {
         for m in stable_set() {
             assert_eq!(
                 m.forwards_contract_verbs(),
-                !m.is_control_plane(),
+                !m.is_control_plane() && !m.no_contract_verbs,
                 "{} disagrees with itself about forwarding",
                 m.crate_name
             );
         }
+    }
+
+    /// Why (#12265): `trusty-architect-sched` rejects `config`; forwarding it
+    /// made bare `tctl config` exit 2.
+    /// What: asserts the architect, and only the architect, forwards no
+    /// contract verb besides the control plane.
+    /// Test: This is the test.
+    #[test]
+    fn the_architect_forwards_no_contract_verb() {
+        let non_forwarding: Vec<String> = stable_set()
+            .into_iter()
+            .filter(|m| !m.forwards_contract_verbs() && !m.is_control_plane())
+            .map(|m| m.crate_name)
+            .collect();
+        assert_eq!(non_forwarding, vec!["trusty-architect".to_owned()]);
     }
 
     /// Why (#5806): the gating rule two reports derive their verdict from.
@@ -1128,6 +1172,8 @@ mod tests {
         assert!(bins("trusty-installer").contains(&"tctl".to_owned()));
         assert!(bins("trusty-mpm").contains(&"tm".to_owned()));
         assert!(bins("trusty-search").contains(&"trusty-embedderd".to_owned()));
+        // #12265: the scheduler and the IL command, the two the issue names.
+        assert!(bins("trusty-architect").contains(&"trusty-architect-il".to_owned()));
     }
 
     /// Why (#5805): [`StableMember::matches_name`] resolves a caller's name
@@ -1167,6 +1213,8 @@ mod tests {
             ("tctl", "trusty-installer"),
             ("tm", "trusty-mpm"),
             ("trusty-embedderd", "trusty-search"),
+            // #12265: any Architect binary names its crate.
+            ("trusty-architect-il", "trusty-architect"),
         ] {
             let (sel, unknown) = select_members(&[typed.to_owned()]);
             assert!(unknown.is_empty(), "{typed} must resolve: {unknown:?}");
@@ -1426,6 +1474,8 @@ mod tests {
             "trusty-events",
             "trusty-console",
             "tga",
+            // #12265: an Architect is opt-in (one per user, `tm fleet init`).
+            "trusty-architect",
             // #5805: a bulk install runs FROM a working installer, so failing
             // to refresh that copy leaves the stack usable. Naming it
             // explicitly still exits nonzero — see
@@ -1456,6 +1506,8 @@ mod tests {
         assert!(daemon("trusty-console"));
         assert!(daemon("trusty-events"));
         assert!(!daemon("tga"));
+        // #12265: the scheduler's launchd agent is the Architect's, not tctl's.
+        assert!(!daemon("trusty-architect"));
     }
 
     /// Why: An empty selection means "the whole platform".

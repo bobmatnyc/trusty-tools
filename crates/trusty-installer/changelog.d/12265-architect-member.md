@@ -1,0 +1,4 @@
+Added
+- `tctl install` installs trusty-architect, an OPTIONAL non-daemon member placed before trusty-mpm: the release archive (or `cargo install trusty-architect`) puts all 22 `trusty-architect-*` binaries in `$CARGO_HOME/bin` (default `~/.cargo/bin`) with the other trusty binaries, health-gated through `trusty-architect-sched --version` (Refs [#12265](https://github.com/bobmatnyc/trusty-tools/issues/12265))
+- `tctl install` signs the trusty-architect binaries with the rest, each with identifier `com.trusty.<binary>`, and `tctl sign trusty-architect` signs them explicitly (Refs [#12265](https://github.com/bobmatnyc/trusty-tools/issues/12265))
+- `tctl config` skips trusty-architect, whose scheduler CLI has no `config` verb, so a bare `tctl config` with it installed no longer reports a failing row (Refs [#12265](https://github.com/bobmatnyc/trusty-tools/issues/12265))

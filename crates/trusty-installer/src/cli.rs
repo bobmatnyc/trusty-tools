@@ -138,7 +138,8 @@ pub enum AnalyzeCoreArg {
 /// `trusty-analyze` set, a single binary (both owner ruling 2026-08-06);
 /// `Secrets` → the `trusty-secrets` set, a single binary (#11587).
 /// #11587 (sign at install): `Browser`, `Console`, `Review` and `Installer`
-/// name the sets `tctl install` now signs as well.
+/// name the sets `tctl install` now signs as well. #12265: `Architect` names
+/// the `trusty-architect` set.
 ///
 /// Test: `cli_tests::parse_sign` round-trips each value.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]
@@ -175,6 +176,9 @@ pub enum SignTargetArg {
     /// `trusty-installer` and its `tctl` alias. (#11587)
     #[value(name = "trusty-installer")]
     Installer,
+    /// The 24 `trusty-architect-*` binaries. (#12265)
+    #[value(name = "trusty-architect")]
+    Architect,
 }
 
 impl SignTargetArg {
@@ -203,6 +207,8 @@ impl SignTargetArg {
             SignTargetArg::Console => "trusty-console",
             SignTargetArg::Review => "trusty-review",
             SignTargetArg::Installer => "trusty-installer",
+            // #12265
+            SignTargetArg::Architect => "trusty-architect",
         }
     }
 }
