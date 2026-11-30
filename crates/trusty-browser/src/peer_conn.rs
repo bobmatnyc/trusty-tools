@@ -17,7 +17,9 @@ use tokio::sync::{Notify, oneshot};
 
 use crate::entropy::{Entropy, token_urlsafe};
 use crate::pyjson::Json;
-use crate::refusal::{MUTATING, PAGE_ERRORS, REFUSAL_FIELDS, Refusal, UNFINISHED};
+use crate::refusal::{
+    MUTATING, PAGE_ERRORS, REFUSAL_FIELDS, Refusal, UNFINISHED, UNFINISHED_FIELDS, diagnostic_ok,
+};
 use crate::wire::write_frame;
 
 // `Peer.command`: the route-checked command behind the lease indicator (port phase 3).
@@ -112,12 +114,14 @@ impl Peer {
     /// Why: the contract's reply rules in one place (`Peer.page`).
     /// What: a lost reply, or the worker's own `OutcomeUnknown` /
     /// `BrowserDisconnected`, is `OutcomeUnknown` for a mutating op else
-    /// `BrowserDisconnected`; an unknown error name is `BrowserRefused`; a
+    /// `BrowserDisconnected`, keeping (#12255) the worker's `UNFINISHED_FIELDS`
+    /// tokens; an unknown error name is `BrowserRefused`; a
     /// known one keeps only `REFUSAL_FIELDS`, plus (#11808) a well-formed
     /// `frame` on any worker refusal; a wrong email is `IdentityMismatch`, a
     /// wrong tab `TabMismatch`.
     /// Test: `captured_exchanges_replay_byte_identically`,
-    /// `a_refused_frame_action_is_audited_with_the_frame_origin`.
+    /// `a_refused_frame_action_is_audited_with_the_frame_origin`,
+    /// `an_unknown_click_outcome_names_its_site_and_where_it_landed`.
     pub async fn page(
         &self,
         entropy: &dyn Entropy,
@@ -176,7 +180,14 @@ impl Peer {
                 .filter(|f| crate::pages_frames::frame_ok(f))
                 .cloned();
             let mut refusal = if UNFINISHED.contains(&code) {
-                lost(op)
+                // #12255: an unfinished refusal keeps the worker's reason, site and landing point.
+                let mut refusal = lost(op);
+                for k in UNFINISHED_FIELDS {
+                    if let Some(v) = observed.get(k).filter(|v| diagnostic_ok(v)) {
+                        refusal = refusal.with(*k, v.clone());
+                    }
+                }
+                refusal
             } else {
                 let mut refusal = Refusal::new(code);
                 for k in REFUSAL_FIELDS {

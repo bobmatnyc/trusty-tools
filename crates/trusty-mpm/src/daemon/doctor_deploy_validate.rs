@@ -182,8 +182,10 @@ mod tests {
             "message: {}",
             check.message
         );
+        // #12077: an absent project file is no gap of its own; the style it
+        // would carry is.
         assert!(
-            check.message.contains("settings.json is missing"),
+            check.message.contains("no outputStyle"),
             "{}",
             check.message
         );

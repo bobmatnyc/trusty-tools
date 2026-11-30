@@ -9,9 +9,10 @@
 //! at roughly 2,600 tokens per turn, because nothing compared the decision
 //! against the file. This module is that comparison.
 //!
-//! What: [`plan_enabled_plugins`] composes the exact settings object
-//! `crate::core::session_launch::write_enabled_plugins` would write and names
-//! every key the file on disk is missing or disagrees with. The writer is built
+//! What: [`plan_enabled_plugins`] composes the exact `enabledPlugins` map
+//! `crate::core::session_launch::write_enabled_plugins` records for the launch
+//! (#12077: on the `--settings` tier, not the project file) and names every
+//! key the record is missing or disagrees with. The writer is built
 //! on it, the doctor check reads it, and `tm doctor --fix` repairs from it — so
 //! the report and the write cannot disagree.
 //! Test: the `tests` module below.
@@ -61,15 +62,16 @@ impl PluginKeyDrift {
 /// Why: one value carries both halves the two consumers need — the merged
 /// object the writer serialises, and the per-key drift the check and the
 /// preview render — so neither has to re-derive the other's half.
-/// What: the settings file's path, the WHOLE settings object with the merged
-/// `enabledPlugins` key set (every other key preserved), and the drift list.
-/// An empty `drift` means the file already matches and no write is owed.
+/// What: the launch-settings record's path (#12077: the decision rides on the
+/// `--settings` tier, never in a project file), the `enabledPlugins` map to
+/// record, and the drift list. An empty `drift` means the record already
+/// matches and no write is owed.
 /// Test: `plan_is_empty_when_the_file_already_matches`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginSettingsPlan {
-    /// `<project>/.claude/settings.json`.
+    /// The launch-settings record (`launch_keys::record_path`).
     pub settings_path: PathBuf,
-    /// The full settings object to write, `enabledPlugins` merged in.
+    /// The `enabledPlugins` map to record.
     pub merged: Value,
     /// Every key the file is missing or disagrees with, in scope order.
     pub drift: Vec<PluginKeyDrift>,
@@ -99,11 +101,12 @@ pub fn plan_enabled_plugins(project_dir: &Path, config_dir: &Path) -> Option<Plu
 /// [`crate::core::session_mcp_scope::granted_plugins_with_trust`] — the trust
 /// bit lives under the operator's `$HOME`, so a test of the plan itself would
 /// otherwise have to redirect it.
-/// What: composes [`plugin_scope`] from the granted opt-in list, reads the
-/// project's `.claude/settings.json` (tolerating an absent, unreadable or
-/// non-object file as an empty object, exactly as the writer does), and reports
-/// both the merged object and the per-key drift. A key holding a non-boolean
-/// counts as divergent, because the merge replaces it with a boolean.
+/// What: composes [`plugin_scope`] from the granted opt-in list, drops each
+/// key the project's `settings.local.json` sets (#12077: the local choice keeps
+/// winning), and compares the rest against the launch-settings record's
+/// `enabledPlugins` (an absent or unreadable record reads as empty). A key
+/// holding a non-boolean counts as divergent. The project's `settings.json` is
+/// never read or written (#12077).
 /// Test: `drift_names_an_absent_key`, `drift_names_a_divergent_key`,
 /// `plan_is_empty_when_the_file_already_matches`,
 /// `plan_preserves_foreign_keys`, `plan_is_none_without_known_plugins`,
@@ -119,12 +122,25 @@ pub fn plan_enabled_plugins_with_trust(
         return None;
     }
 
-    let settings_path = project_dir.join(".claude").join("settings.json");
-    let mut settings = read_settings_object(&settings_path);
-    let existing = settings
-        .get(ENABLED_PLUGINS_KEY)
-        .and_then(Value::as_object)
-        .cloned();
+    // #12077: a plugin `settings.local.json` names keeps winning, as it did
+    // over the old project-file write, so the flag tier leaves it out.
+    let local = read_settings_object(&project_dir.join(".claude").join("settings.local.json"));
+    let local_keys = local.get(ENABLED_PLUGINS_KEY).and_then(Value::as_object);
+    let mut scope = scope;
+    scope.retain(|key, _| !local_keys.is_some_and(|map| map.contains_key(key)));
+
+    // #12077: the decision rides on the launch-settings record (the
+    // `--settings` tier), never in the project file. An unreadable record
+    // reads as empty here; the writer refuses it.
+    let settings_path = crate::core::session_launch::launch_keys::record_path(project_dir);
+    let existing = crate::core::session_launch::read_launch_keys(project_dir)
+        .ok()
+        .flatten()
+        .and_then(|keys| {
+            keys.get(ENABLED_PLUGINS_KEY)
+                .and_then(Value::as_object)
+                .cloned()
+        });
 
     // #7678: one clause per key, so the hint names what is actually wrong
     // rather than only that something is.
@@ -143,12 +159,12 @@ pub fn plan_enabled_plugins_with_trust(
         })
         .collect();
 
-    let (merged, _changed) = merge_enabled_plugins(existing.as_ref(), &scope);
-    settings[ENABLED_PLUGINS_KEY] = Value::Object(merged);
+    // #12077: the record holds tm's decision alone; no operator key lives there.
+    let (merged, _changed) = merge_enabled_plugins(None, &scope);
 
     Some(PluginSettingsPlan {
         settings_path,
-        merged: settings,
+        merged: Value::Object(merged),
         drift,
     })
 }

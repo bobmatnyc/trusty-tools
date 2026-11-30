@@ -27,7 +27,8 @@ const found = (origin, matches) => ({origin, matches:matches.map(m => ({...m, in
 // submits it, which sets the frame's text to "Echo: <value>". `cdp` shapes the top session's DOM: `owners`
 // are the <iframe> nodes ({node, frame, url}), `quad` the owner's content quad, `at` the hit-tested node, and
 // `hit` whether the child's witness saw the trusted click. `moving` lists the quads read before `quad`, the
-// owner still scrolling.
+// owner still scrolling. #12255: `drawn: false` is a child that draws no frame (pageSettle is logged in
+// `input`), and `landed` is where the top document's witness saw the click.
 function browser({frames, allowed = [TOP + "/*"], injected = null, cdp = {}}) {
   const calls = [], gone = new Set(), input = [];
   const view = {owners:[{node:50, frame:"F7", url:CHILD + "/"}], quad:[100, 200, 500, 200, 500, 500, 100, 500],
@@ -47,7 +48,14 @@ function browser({frames, allowed = [TOP + "/*"], injected = null, cdp = {}}) {
     if (func.name === "pageProbe") return [f.origin, "T", f.origin + "/"];
     if (func.name === "pageFrames") return {origin:f.origin, url:f.origin + "/", root:f.root ?? f.id !== 0,
       children:f.children ?? []};
-    if (func.name === "pageWitnessed") return {ok:true, hit:view.hit};
+    // #12255: the child's witness reports `hit`; the top's reports where it saw the click (`landed`).
+    if (func.name === "pageWitnessed") return f.id === 0 ? {ok:true, hit:false, landed:view.landed ?? null}
+      : {ok:true, hit:view.hit, landed:null};
+    if (func.name === "pageWitnessTop") return {ok:true};
+    if (func.name === "pageSettle") {
+      input.push(["pageSettle", f.document]);
+      return {ok:true, drawn:view.drawn !== false};
+    }
     const ACTS = {pageKeys:0, pageSelect:0, pageHover:0, pageTarget:0, pageScroll:1, pageDrag:0, pageSetFiles:0,
       pageWitness:0};
     if (func.name in ACTS) {
@@ -72,7 +80,13 @@ function browser({frames, allowed = [TOP + "/*"], injected = null, cdp = {}}) {
     tabs:{get:async id => ({id, status:"complete"}), onUpdated:{addListener(){}, removeListener(){}}},
     debugger:{attach:async () => {}, detach:async () => {}, onEvent:{addListener(){}, removeListener(){}},
       getTargets:async () => view.owners.map(o => ({id:o.frame, type:"other", url:o.url})),
-      sendCommand:async (_, method, params) => { input.push([method, params]); return DOMS[method]?.() ?? {}; }},
+      sendCommand:async (_, method, params) => {
+        input.push([method, params]);
+        // #12255: `slow` delays a CDP method by its ms; `throws` names one that fails.
+        if (view.slow?.[method]) await new Promise(done => setTimeout(done, view.slow[method]));
+        if (view.throws === method) throw new Error("CDP failed");
+        return DOMS[method]?.() ?? {};
+      }},
     permissions:{contains:async query => contains(query)},
     scripting:{async executeScript({target, func, args = []}) {
       calls.push({target, func:func.name, args});
@@ -87,7 +101,9 @@ function browser({frames, allowed = [TOP + "/*"], injected = null, cdp = {}}) {
       return [{frameId:f.id, documentId:f.document, result:answer(now, func, args)}];
     }},
   };
-  const ctx = vm.createContext({chrome, TextEncoder, URL, setTimeout, clearTimeout, crypto:globalThis.crypto});
+  // #12255: `cdp.bound` shortens act()'s 5 s bound, so a test can outlast it.
+  const timer = (f, ms, ...rest) => setTimeout(f, ms === 5000 && view.bound ? view.bound : ms, ...rest);
+  const ctx = vm.createContext({chrome, TextEncoder, URL, setTimeout:timer, clearTimeout, crypto:globalThis.crypto});
   for (const source of sources) vm.runInContext(source, ctx);
   return {ctx, chrome, calls, gone, input};
 }
@@ -250,7 +266,9 @@ function inspect(count, text, options) {
   const win = {getComputedStyle:() => ({visibility:"visible"}), frameElement:null};
   const doc = {nodeType:9, defaultView:win, title:"T", body:{innerText:text}};
   const els = Array.from({length:count}, (_, i) => ({nodeType:1, localName:"button", isConnected:true,
+    // #11359: hasAttribute and parentElement feed the hidden-state walk.
     ownerDocument:doc, shadowRoot:null, innerText:"Button number " + i, labels:[], getAttribute:() => null,
+    hasAttribute:() => false, parentElement:null,
     getRootNode:() => doc, getClientRects:() => [{}], getBoundingClientRect:() => ({left:0, right:9, top:0, bottom:9}),
     matches:css => css !== "[draggable=true]"}));
   doc.querySelectorAll = () => els;
@@ -301,7 +319,8 @@ test("a granted child frame is typed into, submitted and read back", async () =>
   const typed = plain(await act(cmds, "page_type", {ref:box.ref, text:"hello\n"}, top));
   assert.deepEqual(typed.result, {document:"D0", frame:{id:7, origin:CHILD}});
   const keys = ran(b, "pageKeys");
-  assert.deepEqual(keys.map(c => [c.target.documentIds, c.args]), [[["D7"], ["22.0", "type", "hello\n"]]]);
+  // #12246: the fourth argument is the owner's granted origins; none here.
+  assert.deepEqual(keys.map(c => [c.target.documentIds, c.args]), [[["D7"], ["22.0", "type", "hello\n", []]]]);
   const back = plain(await ask(cmds, "page_read", TEXT_READ)).result;
   assert.ok(back.text.includes("[frame 7]\nEcho: hello"), back.text);
   // The other actions reach the same child document with the child-local ref.
@@ -428,7 +447,122 @@ test("a click is refused when the owner is ambiguous, covered or unconfirmed", a
   assert.ok(pressed(b));
   const reply = plain(cmds.failure({id:1, op:"page_click"}, await act(cmds, "page_click",
     {ref:"7:22.1", dialog:"dismiss"}).catch(e => e)));
-  assert.deepEqual(reply, {id:1, ok:false, error:"OutcomeUnknown", frame:{id:7, origin:CHILD}});
+  assert.deepEqual(reply, {id:1, ok:false, error:"OutcomeUnknown", frame:{id:7, origin:CHILD},
+    reason:"click_not_witnessed", site:"act.witness", landed:"none"});
+});
+
+// #12255: on a cold start the browser routes input by the child's last drawn frame, so the child must draw,
+// and the owner's quad be read again, before the first input event.
+test("a click waits for the child to draw", async () => {
+  const b = browser({frames:form(), allowed:[TOP + "/*", CHILD + "/*"]});
+  const cmds = commands(b);
+  await act(cmds, "page_click", {ref:"7:22.1", dialog:"dismiss"}, await lease(cmds));
+  const steps = b.input.map(([m]) => m);
+  const settled = steps.indexOf("pageSettle"), first = steps.indexOf("Input.dispatchMouseEvent");
+  assert.deepEqual(b.input[settled], ["pageSettle", "D7"]);
+  assert.ok(settled >= 0 && settled < first, steps.join(","));
+  assert.ok(steps.slice(settled, first).includes("DOM.getBoxModel"), "the quad is read after the child drew");
+  // A child that draws no frame within the bound is not clicked.
+  const cold = browser({frames:form(), allowed:[TOP + "/*", CHILD + "/*"], cdp:{drawn:false}});
+  const cc = commands(cold);
+  await assert.rejects(act(cc, "page_click", {ref:"7:22.1", dialog:"dismiss"}, await lease(cc)),
+    e => e.message === "Obscured" && e.fields.frame?.id === 7);
+  assert.ok(!cold.input.some(([m]) => m === "Input.dispatchMouseEvent"));
+});
+
+// #12255: a click the child missed is never reported without saying whether the top document received it.
+test("a click the child missed names where it landed", async () => {
+  for (const landed of ["owner", "top"]) {
+    const b = browser({frames:form(), allowed:[TOP + "/*", CHILD + "/*"], cdp:{hit:false, landed}});
+    const cmds = commands(b);
+    const error = await act(cmds, "page_click", {ref:"7:22.1", dialog:"dismiss"}, await lease(cmds)).catch(e => e);
+    assert.deepEqual(plain(cmds.failure({id:1, op:"page_click"}, error)), {id:1, ok:false, error:"OutcomeUnknown",
+      reason:"click_not_witnessed", site:"act.witness", landed, frame:{id:7, origin:CHILD}});
+    // The top witness ran in the lease's top document only, and was read back after the click.
+    assert.deepEqual(ran(b, "pageWitnessTop").map(c => c.target.documentIds), [["D0"]]);
+    assert.deepEqual(ran(b, "pageWitnessed").map(c => c.target.documentIds), [["D7"], ["D0"]]);
+  }
+  // A child that saw the click succeeds whatever the top saw.
+  const ok = browser({frames:form(), allowed:[TOP + "/*", CHILD + "/*"], cdp:{landed:"owner"}});
+  const oc = commands(ok);
+  const reply = plain(await act(oc, "page_click", {ref:"7:22.1", dialog:"dismiss"}, await lease(oc)));
+  assert.deepEqual(reply.result, {document:"D0", frame:{id:7, origin:CHILD}});
+});
+
+// #12255: the child and top witnesses are read back, and so removed, exactly once on every way out of a click,
+// and none is installed once act() has returned.
+test("click witnesses are removed on every exit path", async () => {
+  const allowed = [TOP + "/*", CHILD + "/*"];
+  const cases = [
+    ["success", {}, null],
+    ["drive throws", {throws:"Input.dispatchMouseEvent"}, "OutcomeUnknown"],
+    ["dialog unanswered", {throws:"Page.handleJavaScriptDialog", dialog:true}, "OutcomeUnknown"],
+    ["not witnessed", {hit:false}, "OutcomeUnknown"],
+  ];
+  for (const [name, cdp, error] of cases) {
+    const b = browser({frames:form(), allowed, cdp});
+    const cmds = commands(b);
+    const top = await lease(cmds);
+    if (cdp.dialog) {
+      // A confirm() opens on the press, and Chrome rejects its answer.
+      let listener;
+      b.chrome.debugger.onEvent.addListener = f => { listener = f; };
+      const send = b.chrome.debugger.sendCommand;
+      b.chrome.debugger.sendCommand = async (d, method, params) => {
+        if (params?.type === "mousePressed") listener({tabId:1}, "Page.javascriptDialogOpening", {type:"confirm"});
+        return send(d, method, params);
+      };
+    }
+    const reply = await act(cmds, "page_click", {ref:"7:22.1", dialog:"dismiss"}, top).then(() => null, e => e.message);
+    assert.equal(reply, error, name);
+    assert.deepEqual(ran(b, "pageWitnessed").map(c => c.target.documentIds), [["D7"], ["D0"]], name);
+  }
+  // The bound fires while the hit test is still out: act() returns, and the late steps install no witness.
+  const late = browser({frames:form(), allowed, cdp:{bound:30, slow:{"DOM.getNodeForLocation":100}}});
+  const lc = commands(late);
+  await failed(act(lc, "page_click", {ref:"7:22.1", dialog:"dismiss"}, await lease(lc)), "OutcomeUnknown");
+  await new Promise(done => setTimeout(done, 250));
+  assert.deepEqual(ran(late, "pageWitness"), [], "no child witness after act returned");
+  assert.deepEqual(ran(late, "pageWitnessTop"), [], "no top witness after act returned");
+  assert.ok(!late.input.some(([m]) => m === "Input.dispatchMouseEvent"));
+});
+
+// #12255: every OutcomeUnknown a frame action raises names a distinct reason and site, plus the frame.
+test("each OutcomeUnknown of a frame action names its reason, site and frame", async () => {
+  const cases = [
+    // The witness could not be installed in the child.
+    [b => { b.fail = {pageWitness:{ok:false}}; }, "witness_not_installed", "frames.watch"],
+    // The top document's witness could not be installed.
+    [b => { b.fail = {pageWitnessTop:{ok:false}}; }, "top_witness_not_installed", "frames.watch_top"],
+    // The child answered no target, though it still answers a probe.
+    [b => { b.fail = {pageTarget:{ok:true, x:"x"}}; }, "target_unconfirmed", "act.target.reply"],
+  ];
+  const seen = new Set();
+  for (const [arrange, reason, site] of cases) {
+    const b = browser({frames:form(), allowed:[TOP + "/*", CHILD + "/*"]});
+    const cmds = commands(b);
+    const top = await lease(cmds);
+    const run = b.chrome.scripting.executeScript;
+    arrange(b);
+    b.chrome.scripting.executeScript = async q => {
+      const answer = b.fail[q.func.name];
+      return answer ? [{frameId:0, documentId:q.target.documentIds[0], result:answer}] : run(q);
+    };
+    const error = await act(cmds, "page_click", {ref:"7:22.1", dialog:"dismiss"}, top).catch(e => e);
+    assert.deepEqual(plain(cmds.failure({id:1, op:"page_click"}, error)),
+      {id:1, ok:false, error:"OutcomeUnknown", reason, site, frame:{id:7, origin:CHILD}}, site);
+    assert.ok(!b.input.some(([m]) => m === "Input.dispatchMouseEvent"), "no input for " + site);
+    seen.add(reason);
+  }
+  assert.equal(seen.size, cases.length);
+  // An unexpected exception inside a frame action is named too.
+  const b = browser({frames:form(), allowed:[TOP + "/*", CHILD + "/*"]});
+  const cmds = commands(b);
+  const top = await lease(cmds);
+  b.chrome.debugger.sendCommand = async () => { throw new TypeError("boom"); };
+  const error = await act(cmds, "page_click", {ref:"7:22.1", dialog:"dismiss"}, top).catch(e => e);
+  assert.deepEqual(plain(cmds.failure({id:1, op:"page_click"}, error)),
+    {id:1, ok:false, error:"OutcomeUnknown", reason:"frame_exception", site:"frames.tag", frame:{id:7, origin:CHILD}});
 });
 
 test("a refused frame action names the frame it had resolved", async () => {

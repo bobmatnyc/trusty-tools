@@ -188,7 +188,8 @@ tooling instead of delegating.
 `mcp__playwright__*`; `gh issue list/view/create/close`; `gh pr
 view/list/diff/review`.
 
-**Action**: delegate to **Web QA** (browser, on trusty-browser) or **Version Control** (PRs/git
+**Action**: delegate to **Web QA** (browser, on trusty-browser only;
+claude-in-chrome only on explicit owner request) or **Version Control** (PRs/git
 hosting operations). Ticket-shaped work (issue creation, ticket state
 transitions) delegates to the **ticketing** agent — see `tm-ticketing`.
 

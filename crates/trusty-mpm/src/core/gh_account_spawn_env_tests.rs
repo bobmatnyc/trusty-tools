@@ -288,6 +288,7 @@ fn project(name: &str, repo_url: &str, gh_account: Option<&str>) -> Project {
         project_key: Some(format!("local:{name}")),
         decommissioned_at: None,
         archived_at: None,
+        registered_via: None,
     }
 }
 

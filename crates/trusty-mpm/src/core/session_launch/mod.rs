@@ -20,6 +20,7 @@ mod asset_notices;
 // which was at the 500-SLOC production cap — see `entry.rs`'s own doc. The
 // re-exports below keep every `session_launch::prepare_session*` path intact.
 mod entry;
+mod prep_error;
 // `isolated_framework_paths` has no caller outside `entry` itself; the tests
 // that pin the layout reach it as `super::entry::isolated_framework_paths`.
 pub use entry::{
@@ -42,17 +43,12 @@ mod host_inputs;
 use host_inputs::HostInputs;
 // #6887: the bulk-read diversion `PreToolUse` groups.
 mod divert_hooks;
-// #7849: the read-only diff between a project's settings file and the hook
-// groups its CURRENT config asks for, shared by `deploy_validate` and
-// `tm doctor`.
-mod hook_group_diff;
 /// The ONE way a non-terminal launch path surfaces a `PrepReport`'s findings.
 ///
 /// Why: five spawn paths wrote the same two loops by hand, and a sixth would
 /// have surfaced only half of them. See [`asset_notices::log_prep_findings`].
 /// Test: covered by `asset_notices`' own tests (this is a plain re-export).
 pub use asset_notices::{PrepScope, log_prep_findings};
-pub(crate) use hook_group_diff::{ProjectHookGroupGaps, project_hook_group_gaps};
 mod palace_alias;
 // #11823: the alias then the palace create, shared by both launch paths.
 pub(crate) mod palace_create;
@@ -69,14 +65,9 @@ mod prompt_feedback_hooks;
 #[path = "prompt_feedback_hooks_tests.rs"]
 mod prompt_feedback_hooks_tests;
 mod quarantine_shadows;
-// #7490: the project-tier hook merge every resume and relaunch path was
-// missing, plus the read-only gap predicate `tm doctor` reports from.
-mod resume_hooks;
-pub use resume_hooks::{ensure_project_hooks, missing_lifecycle_hook_events};
-// #7849: `deploy_validate` repairs a toggle-driven hook gap through this exact
-// writer, and drives it from a hermetic `FrameworkPaths` so the repair never
-// reads the operator's `$HOME`.
-pub(crate) use resume_hooks::ensure_project_hooks_with;
+// #12077 part 4c: `resume_hooks` (the per-resume project-file merge) and
+// `hook_group_diff` (the project-file gap probe) are gone; tm's hooks ride each
+// launch's `--settings` body (`launch_hooks`).
 // #8928 step 5: the per-role sandbox settings generator; #10102 wires it
 // into every launch path through `sandbox_launch`.
 mod sandbox_settings;
@@ -89,13 +80,12 @@ mod search_index;
 pub(crate) use search_index::registered_project_for;
 mod settings;
 mod skills;
-// #7617: the launch-time `statusLine` guarantee, both tiers.
-mod statusline;
-pub use statusline::{ensure_status_line, ensure_status_line_in, user_settings_path_in};
+// #12077: the launch-time `statusLine` writer (`statusline.rs`) is retired;
+// the `--settings` body carries it (`launch_policy::carrier_hooks`).
 mod sync_assets;
 // #9846: the user-tier paths, relocated by `CLAUDE_CONFIG_DIR`.
 mod user_tier;
-pub use user_tier::user_tier_config_dir;
+pub use user_tier::{config_dir_for_home_in, user_settings_for_write, user_tier_config_dir};
 // #7688: the four `--append-system-prompt` composers, split out of this module
 // when the addendum pushed it over the 500-SLOC production cap. Re-exported so
 // every existing `session_launch::build_system_prompt_for*` call site is
@@ -108,6 +98,19 @@ pub use system_prompt::{
 };
 // #8453: the supervisor model key, written and removed by ownership.
 mod architect_model;
+// #12127: the four launch keys, recorded for the `--settings` flag tier.
+pub mod launch_keys;
+// #12077 part 4c: tm's hooks on the `--settings` body, and the project strip.
+pub mod launch_hooks;
+// #12077: the legacy global `trusty-memory` hook strip (row 11).
+mod legacy_memory_hooks;
+#[cfg(test)]
+pub(crate) use launch_keys::effective_settings;
+pub use launch_keys::{
+    LaunchKeysError, read_launch_keys, record_path as launch_keys_record_path, set_launch_key,
+};
+// #12077: part 4b — the one-time cleanup matches the same constants.
+pub(crate) use launch_keys::{COMPANION_KEYS, tm_companion_keys};
 #[cfg(test)]
 mod tests;
 mod workstream_label;
@@ -135,6 +138,11 @@ mod tests_search_index;
 #[cfg(test)]
 #[path = "tests_launch_trust_3926.rs"]
 mod tests_launch_trust_3926;
+// #12077 row 11: the legacy global `trusty-memory` hook strip writes only the
+// tm-owned config dir, and removes only tm's exact old groups.
+#[cfg(test)]
+#[path = "tests_legacy_hooks_12077.rs"]
+mod tests_legacy_hooks_12077;
 // Issue #4072 — concurrency coverage for the shared `~/.claude.json`
 // read-modify-write cycle both trust seeders perform. Its own file because
 // `settings.rs` (485/500 production SLOC) and `tests.rs` (1482/1500 test
@@ -183,6 +191,11 @@ mod tests_pm_guard_9018;
 #[path = "tests_catchup_root_8311.rs"]
 mod tests_catchup_root_8311;
 
+// #12166: the two `prepare_session` routes follow `CLAUDE_CONFIG_DIR`.
+#[cfg(test)]
+#[path = "tests_user_tier_12166.rs"]
+mod tests_user_tier_12166;
+
 use std::path::{Path, PathBuf};
 
 use crate::core::agent_deployer::{DeployResult, deploy_agents_filtered, retract_framework_agents};
@@ -193,14 +206,11 @@ use settings::{
     deploy_output_style,
     preseed_workspace_trust_home,
     remove_global_trusty_memory_hooks,
-    write_auto_memory_off,
-    write_output_style,
     // #9018: the launch builds its additions with every toggle resolved — the
     // #7688 capture and `[pm_guard] enabled` included — and hands them to the
     // shared writer.
     // write_enabled_plugins is not imported here: it is already brought into
     // scope by the pub(crate) re-export below (#7678).
-    write_project_hooks_with,
 };
 
 /// Re-export of the project-tier `enabledPlugins` writer (#7678).
@@ -235,10 +245,13 @@ pub(crate) use settings::{write_enabled_plugins, write_enabled_plugins_with_trus
 /// logic of its own).
 pub(crate) use settings::{OUTPUT_STYLE, is_stale_statusline_command, resolve_statusline_command};
 
-/// Re-export of the auto-memory settings key and the one-key settings merge
-/// (#7685), so `tm doctor`'s `auto_memory` check and its `--fix` repair read and
-/// write exactly what this launch path writes.
-pub(crate) use settings::{AUTO_MEMORY_KEY, merge_settings_key};
+/// Re-export of the auto-memory settings key (#7685), so `tm doctor`'s
+/// `auto_memory` check reads the key this launch path delivers. #12077: the
+/// one-key project-file merge is test-only now; the repair writes the
+/// launch-settings record through [`set_launch_key`].
+pub(crate) use settings::AUTO_MEMORY_KEY;
+#[cfg(test)]
+pub(crate) use settings::merge_settings_key;
 
 /// Re-export of the trusty-search project-index registration entry point and
 /// the trusty-memory palace-slug derivation.
@@ -339,12 +352,6 @@ pub struct PrepReport {
     /// `None` when the deploy write failed; the session still launches in
     /// that case, just with the operator's default style.
     pub output_style: Option<PathBuf>,
-    /// Whether the `trusty-memory` hook block was written to the project's
-    /// `.claude/settings.json`.
-    ///
-    /// `false` when writing the project hooks failed; a PM session still
-    /// launches without them, an Architect's is refused (#10612).
-    pub hooks_written: bool,
     /// Incremental catch-up context to inject as seed context for this session.
     ///
     /// Populated when `config.catchup.auto` is true; `None` otherwise or when
@@ -391,179 +398,7 @@ pub struct PrepReport {
     pub profile: crate::core::session_profile::SessionProfile,
 }
 
-/// A failure raised while preparing a session for launch.
-///
-/// Why: preparation performs agent deployment and filesystem I/O; callers need
-/// a single typed error surface that names which stage failed.
-/// What: variants for the agent-deploy stage and the instruction stage.
-/// Test: not exercised by the happy-path tests; surfaced on invalid paths.
-// #11443: new variants must not break downstream exhaustive matches.
-#[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
-pub enum PrepError {
-    /// Deploying composed agents to `~/.claude/agents/` failed.
-    #[error("agent deploy failed: {0}")]
-    Deploy(String),
-    /// Deploying skill files to `~/.claude/skills/` failed.
-    #[error("skill deploy failed: {0}")]
-    SkillDeploy(String),
-    /// A filesystem operation on the inspection stash failed.
-    #[error("io error for {path}: {source}")]
-    Io {
-        /// The path the failed operation targeted.
-        path: PathBuf,
-        /// The underlying IO error.
-        source: std::io::Error,
-    },
-    /// No stable installed `tm`/`trusty-mpm` binary could be resolved, so the
-    /// project's hooks were left untouched (#7244).
-    ///
-    /// Non-fatal, per #2149's rule that a preparation hiccup must not stop a
-    /// launch: the session still starts, without tm's project-tier hooks. What
-    /// it must NOT do is write hooks pointing at a build artifact, which is the
-    /// alternative this variant exists to replace.
-    /// Test: `write_project_hooks_writes_nothing_when_the_exe_cannot_be_resolved`.
-    #[error("could not resolve a stable hook binary: {source}")]
-    HookExe {
-        /// Which resolution step refused, and the path it refused.
-        #[source]
-        source: crate::core::standalone::hooks::StableHookExeError,
-    },
-    /// The pre-rewrite snapshot of the project's `settings.json` could not be
-    /// taken, so the hooks writer left the file alone (#7244, round 3).
-    ///
-    /// Why its own variant rather than [`Self::Io`]: the operator's next move
-    /// differs. A generic I/O failure is usually about the path; this one says
-    /// the CURRENT file survived and only the update was skipped, which is the
-    /// benign half of fail-closed and reads as alarming without that framing.
-    /// Non-fatal, for the same reason [`Self::HookExe`] is: the session starts
-    /// with the hooks already on disk.
-    /// Test: `write_project_hooks_aborts_when_the_snapshot_fails`.
-    #[error("could not snapshot {path} before rewriting it: {source}")]
-    HookSnapshot {
-        /// The settings file whose rewrite was abandoned.
-        path: PathBuf,
-        /// The underlying IO error.
-        source: std::io::Error,
-    },
-    /// The project's `.claude/settings.json` could not be preserved, so the
-    /// writer that was about to replace it left it alone (#7780).
-    ///
-    /// Why its own variant rather than [`Self::Io`]: like [`Self::HookSnapshot`]
-    /// this reports the benign half of fail-closed — the file on disk survived
-    /// and only tm's update was skipped — and a bare I/O error reads as if the
-    /// launch had lost the operator's settings, which is the opposite of what
-    /// happened. Raised for a file that cannot be READ at all as well as for a
-    /// preserved copy that cannot be written; neither leaves anything downstream
-    /// able to put the original bytes back. Non-fatal, for the reason
-    /// [`Self::HookExe`] is: the session still starts.
-    /// Test: `malformed_backup::tests::refuses_when_the_copy_cannot_be_written`,
-    /// `merge_settings_refuses_when_the_copy_cannot_be_written`.
-    #[error("refused to rewrite {path}: its current contents could not be preserved: {source}")]
-    SettingsBackup {
-        /// The settings file whose rewrite was abandoned.
-        path: PathBuf,
-        /// The underlying IO error.
-        source: std::io::Error,
-    },
-    /// The cross-process lock guarding a `settings.json` could not be acquired,
-    /// so the writer read nothing and wrote nothing (#7762).
-    ///
-    /// Why its own variant rather than [`Self::Io`]: this is the fail-closed arm
-    /// of [`crate::core::settings_lock`], and the remedy is specific — a stale
-    /// sidecar, a permissions problem on `.claude/`, or another `tm` holding the
-    /// file for longer than expected. The alternative it replaces is a writer
-    /// that proceeds unlocked and silently drops a concurrent writer's keys.
-    /// Non-fatal, for the reason [`Self::HookExe`] is: the session still starts,
-    /// with whatever is already on disk.
-    /// Test: `merge_settings_refuses_when_the_lock_cannot_be_acquired`.
-    #[error("could not acquire the settings lock for {path}: {source}")]
-    SettingsLock {
-        /// The settings file whose update was abandoned.
-        path: PathBuf,
-        /// The underlying IO error.
-        source: std::io::Error,
-    },
-    /// The session's instructions could not be established — the ONE fatal
-    /// preparation condition (#4752, owner ruling 2026-08-04).
-    ///
-    /// Covers BOTH instruction failures, because they are the same condition
-    /// reaching two sites, not two error classes:
-    ///   * [`build_instructions`] failing to compose or write the merged
-    ///     instructions, and
-    ///   * the compiled prompt write failing.
-    ///
-    /// Why it is its own variant rather than another [`Self::Io`]: #2149
-    /// deliberately made preparation failures non-fatal so a roster- or
-    /// skill-deploy hiccup could not stop a session launching, and every
-    /// production caller still logs-and-continues on those. This one is ruled
-    /// fatal — the session depends on its instructions, so a session that
-    /// cannot get them must not start. [`PrepError::is_fatal`] is that
-    /// discriminator; a blanket "all prep errors are fatal" would have reversed
-    /// #2149 wholesale and regressed exactly what it protected.
-    ///
-    /// Renamed from `CompiledPrompt` (round 4): the variant no longer describes
-    /// only the compiled-prompt write.
-    /// Test: `instruction_failure_is_fatal`,
-    /// `deploy_and_io_failures_stay_non_fatal`,
-    /// `prepare_session_refuses_when_the_instructions_cannot_be_built`.
-    #[error(
-        "{}",
-        crate::core::instruction_pipeline::instructions_failure_message(path, source)
-    )]
-    Instructions {
-        /// The instruction path the failed operation targeted.
-        path: PathBuf,
-        /// The underlying IO error.
-        source: std::io::Error,
-    },
-    /// No instructional content resolved, so the PM instructions cannot be
-    /// composed at all (#9012). Fatal for the same reason
-    /// [`Self::Instructions`] is; the message names `tm content install`.
-    /// Test: `content_failure_is_fatal`.
-    #[error("cannot compose the PM instructions: {source}")]
-    Content {
-        /// The content resolution or load failure.
-        source: crate::core::content_source::AgentContentError,
-    },
-    /// #10459: an Architect launch on a Claude Code below v2.1.295, or one
-    /// whose version cannot be read. Fatal: refused before any write.
-    #[error("{0}")]
-    ClaudeVersion(#[from] crate::core::architect_claude_version::ArchitectVersionError),
-    /// #10612: an Architect's project hooks could not be written, so it would
-    /// run without the exec-form pm-guard. Fatal: the launch is refused.
-    /// Test: `an_architect_launch_whose_hook_write_fails_is_refused_10612`.
-    #[error("refusing the Architect launch: pm-guard hooks not written to {path}: {source}")]
-    ArchitectHooks {
-        /// The project settings file the hooks belong in.
-        path: PathBuf,
-        /// The write failure.
-        source: Box<PrepError>,
-    },
-}
-
-impl PrepError {
-    /// Whether this failure must abort the launch rather than be logged.
-    ///
-    /// Why (#4752): the seven spawning call sites treat preparation as
-    /// best-effort (#2149). Exactly one CONDITION is ruled fatal — the session's
-    /// instructions could not be established — and this is the single place that
-    /// decides it, so a future variant does not silently inherit either policy.
-    /// What: `true` only for [`Self::Instructions`], whichever of the two
-    /// instruction sites raised it.
-    /// Test: `instruction_failure_is_fatal`,
-    /// `deploy_and_io_failures_stay_non_fatal`.
-    pub fn is_fatal(&self) -> bool {
-        // #9012: no content means no instructions — the same condition.
-        matches!(
-            self,
-            Self::Instructions { .. }
-                | Self::Content { .. }
-                | Self::ClaudeVersion(_)
-                | Self::ArchitectHooks { .. }
-        )
-    }
-}
+pub use prep_error::PrepError;
 
 /// Shared body for every `prepare_session*` entry point.
 ///
@@ -893,17 +728,13 @@ pub(super) fn prepare_session_inner(
         }
     };
 
-    // Set the Claude Code output style so the launched session's status bar
-    // reads `style:<active_style_id>`. A failure here is non-fatal: the session
-    // still launches, it just shows the operator's default style.
-    if let Err(err) = write_output_style(project_dir, Some(&active_style_id)) {
-        tracing::warn!("failed to set trusty-mpm output style: {err}");
-    }
-    // #8453: every launch path reads the project settings' `model`, including
-    // those that pass no `--model`; a supervisor runs on the Opus tier alias.
-    if let Err(err) = architect_model::write_architect_model(project_dir, profile) {
-        tracing::warn!("failed to update the supervisor model: {err}");
-    }
+    // #12127: the style, the supervisor model, auto memory off and the stack
+    // `skillOverrides` ride the launch's `--settings` flag tier, never the
+    // project file: remove what earlier releases wrote there, once, then record
+    // the values for the launch. A record that cannot be written refuses it.
+    // #12077: part 4b — the spinner tips and the attribution footer ride the
+    // same record; nothing writes them into the project file any more.
+    launch_keys::deliver_launch_keys(project_dir, &active_style_id, profile)?;
 
     // Stash the EXACT text the launch path passes to
     // `claude --append-system-prompt-file` — including the HR-4 output-style
@@ -952,14 +783,6 @@ pub(super) fn prepare_session_inner(
         ),
     }
 
-    // #8436: auto-memory off for every session (Bob Db0 Q5a, 2026-10-14) —
-    // whatever trusty-memory's state, so no launch probes it. Non-fatal for the
-    // same reason the write above is: a failure costs the project the setting,
-    // not its session; `tm doctor`'s `auto_memory` row reports it.
-    if let Err(err) = write_auto_memory_off(project_dir) {
-        tracing::warn!("failed to write Claude Code `{AUTO_MEMORY_KEY}: false`: {err}");
-    }
-
     // #7422: write the project-tier `enabledPlugins` allowlist beside the output
     // style. Default-deny: every plugin the managed config dir knows about is
     // written `false` unless this project's `[session] plugins` names it.
@@ -972,67 +795,14 @@ pub(super) fn prepare_session_inner(
         tracing::warn!("failed to write the project plugin allowlist: {err}");
     }
 
-    // #7751: turn off the skill families this project's detected stack cannot
-    // use (owner ruling 2026-09-13), merged into the same project-tier file. An
-    // unknown stack writes nothing, and so does a detection a scan bound cut
-    // short (#7781); a malformed file is warned about and left alone. Non-fatal
-    // — a failure costs listing tokens, not the session.
-    match crate::core::skill_overrides::write_skill_overrides(project_dir) {
-        Ok(crate::core::skill_overrides::SkillOverridesOutcome::Written(added)) => {
-            tracing::info!(
-                "turned off {} skill(s) this stack cannot use: {added:?}",
-                added.len()
-            );
-        }
-        Ok(_) => {}
-        Err(err) => tracing::warn!("failed to write stack-profile skillOverrides: {err}"),
-    }
+    // #12077: tm's `statusLine` is no longer written into the project's or the
+    // user's settings file; every launch carries it on its `--settings` body
+    // (`launch_policy::carrier_hooks::statusline_for_launch`).
 
-    // Inject `tm statusline` into the project's `.claude/settings.json` so
-    // Claude Code shows live context in its status bar. Only sets the key when
-    // absent (never clobbers the user's existing statusLine). Non-fatal.
-    // #7617: and into the user tier on the same call — provisioning owns both,
-    // so the `💸` segment is core setup rather than a project's to arrange.
-    // #8545: the injected home, not the ambient `$HOME` `ensure_status_line` reads.
-    // #9846: under `CLAUDE_CONFIG_DIR` when the caller named one.
-    // #9846: declines a relative config dir, as the trust seed does.
-    let user_settings = statusline::user_settings_path_in(home, host.claude_config_dir);
-    if let Err(err) = ensure_status_line_in(project_dir, user_settings.as_deref()) {
-        tracing::warn!("failed to write statusLine config: {err}");
-    }
-
-    // Write the project-tier trusty-mpm-owned hooks: the `trusty-memory`
-    // block, the PM-enforcement guard, and (issue #2003) the lifecycle triad
-    // (circuit breaker / audit log / dashboard) — folded in here because the
-    // daemon's managed launch excludes the user tier where that triad would
-    // otherwise be provisioned. Non-fatal: the session still launches, it
-    // just won't record memory or lifecycle events via the hooks.
-    //
-    // #5034: `[hooks] prompt_context = false` suppresses the per-prompt
-    // `trusty-memory prompt-context` injection (and strips one a prior launch
-    // wrote). Default `true` — every other hook is written either way.
-    //
-    // #9018: `[pm_guard] enabled = false` leaves the `hook --pm-guard` entry
-    // out and strips one a prior launch wrote; every other hook is unchanged.
-    let additions = project_hooks::project_managed_hook_additions_for_profile(
-        // #7244: `None` resolves the running installed binary. When nothing
-        // stable resolves this now returns an error and writes NOTHING, rather
-        // than wiring every hook to a build artifact. A test pins a stable path
-        // through `HostInputs::hook_exe` so it asserts the write, not the host.
-        host.hook_exe,
-        config.hooks.prompt_context,
-        plan.divert_enabled,
-        // #7688: register the `Stop`/`SubagentStop` capture only where the flag
-        // is on, so a project with the feature off spawns no process per turn.
-        crate::core::prompt_self_improvement::enabled_for(project_dir),
-        config.pm_guard.enabled,
-        // #10459: exec form + `onFailure: "block"` for the Architect only.
-        architect_hooks::ArchitectHooks::for_profile(profile, &config),
-    );
-    // #10612: an Architect whose hook write fails is refused, never launched
-    // without its exec-form guard.
-    let written = write_project_hooks_with(project_dir, additions);
-    let hooks_written = architect_hooks::require_hooks_written(profile, project_dir, written)?;
+    // #12077 part 4c: tm's hooks are no longer written into the project's
+    // `.claude/settings.json`; every launch builds them into its `--settings`
+    // body (`launch_policy::carrier_hooks`), and the carrier strips the copies
+    // an older launch left here. An Architect's body write refuses the launch.
 
     // #4181 (ADR-0042): tm no longer writes MCP config into the workspace. The
     // four framework builtins and every `tm mcp add` server are declared once in
@@ -1121,8 +891,8 @@ pub(super) fn prepare_session_inner(
     // PROJECT tier (`<project_dir>/.claude/output-styles/`). The daemon
     // managed-spawn path launches `claude --setting-sources project,local`,
     // which excludes the `user` tier the deploy above lands in — without a
-    // project-tier copy, the `outputStyle` id `write_output_style` writes into
-    // `<project_dir>/.claude/settings.json` cannot resolve under that flag, so
+    // project-tier copy, the `outputStyle` id the launch delivers (#12127: on
+    // the `--settings` flag tier, `launch_keys`) cannot resolve under that flag, so
     // Claude Code silently falls back to its own default (never applying the
     // PM delegation persona). Non-fatal: a failure here only leaves that one
     // carrier degraded — the home-tier deploy and the standalone `tm run`
@@ -1244,7 +1014,6 @@ pub(super) fn prepare_session_inner(
         stash,
         compiled_prompt: compiled,
         output_style,
-        hooks_written,
         catchup_context,
         roster_errors,
         asset_notices,

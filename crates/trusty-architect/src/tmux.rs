@@ -124,15 +124,22 @@ pub trait Tmux {
 
 /// A tmux key name the send path may press.
 ///
-/// Why: the poller presses only Enter (submit) and BSpace (remove its own
-/// typed text); a closed set keeps a key name from ever carrying text.
+/// Why: the poller presses Enter (submit) and BSpace (remove its own typed
+/// text); the `/usage` probe also presses Escape (close the screen) and C-u
+/// (clear its own text), as `usage-probe.sh` does (#12030 P3c4). A closed
+/// set keeps a key name from ever carrying text.
 /// What: each variant is the exact tmux key name.
+/// Test: `send_keys_presses_named_keys`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NamedKey {
     /// `Enter`: submit the input box.
     Enter,
     /// `BSpace`: delete one character before the cursor.
     BSpace,
+    /// `Escape`: close a screen such as `/usage`.
+    Escape,
+    /// `C-u`: clear the input line.
+    CtrlU,
 }
 
 impl NamedKey {
@@ -141,6 +148,8 @@ impl NamedKey {
         match self {
             Self::Enter => "Enter",
             Self::BSpace => "BSpace",
+            Self::Escape => "Escape",
+            Self::CtrlU => "C-u",
         }
     }
 }
@@ -362,11 +371,17 @@ mod tests {
         let pane = PaneId::parse("%3")?;
         send_keys(&fake, &pane, Keys::Named(&[NamedKey::Enter]))?;
         send_keys(&fake, &pane, Keys::Named(&[NamedKey::BSpace; 2]))?;
+        send_keys(
+            &fake,
+            &pane,
+            Keys::Named(&[NamedKey::Escape, NamedKey::CtrlU]),
+        )?;
         assert_eq!(
             fake.calls(),
             [
                 vec!["send-keys", "-t", "%3", "Enter"],
-                vec!["send-keys", "-t", "%3", "BSpace", "BSpace"]
+                vec!["send-keys", "-t", "%3", "BSpace", "BSpace"],
+                vec!["send-keys", "-t", "%3", "Escape", "C-u"]
             ]
         );
         Ok(())

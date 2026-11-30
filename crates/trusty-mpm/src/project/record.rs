@@ -212,6 +212,71 @@ pub struct Project {
     /// `upsert_keeps_a_stored_archived_state`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub archived_at: Option<chrono::DateTime<chrono::Utc>>,
+
+    /// How this row was first registered, or `None` on a legacy row (#12216).
+    ///
+    /// Why: owner ruling D3x — the new-session picker hides rows a session
+    /// start or the daemon wrote by itself, and nothing else on the record can
+    /// tell those from rows an operator registered.
+    /// What: every writer sets it; [`RegistrationSource::merged`] decides the
+    /// stored value on an upsert. A row written before this field loads as
+    /// `None` and is never hidden.
+    /// Test: `legacy_row_without_origin_loads_as_unknown_12216`,
+    /// `explicit_register_upgrades_an_auto_row_12216`.
+    // #12216: optional, so a legacy `projects.json` loads unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registered_via: Option<RegistrationSource>,
+}
+
+/// Which kind of writer registered a project row (#12216).
+///
+/// Why: the picker offers only rows an operator chose, so the store must
+/// remember who chose each row.
+/// What: `Explicit` for an operator command (`tm projects register`,
+/// `tm project init`, the `project_register` MCP tool), `Auto` for a session
+/// start or the daemon's own passes, `Config` for a `config.yaml` seed.
+/// `Other` is any value a newer build wrote; it loads instead of failing the
+/// whole registry, and it counts as visible.
+/// Test: `unrecognised_origin_value_still_loads_the_row_12216`,
+/// `automatic_upsert_never_downgrades_or_classifies_12216`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RegistrationSource {
+    /// An operator command registered the row.
+    Explicit,
+    /// A session start or a daemon pass registered the row.
+    Auto,
+    /// A `config.yaml` `projects:` entry seeded the row.
+    Config,
+    /// A value this build does not know (#12216 fail-open).
+    #[serde(other)]
+    Other,
+}
+
+impl RegistrationSource {
+    /// The origin an upsert stores, given the stored row's and the incoming one.
+    ///
+    /// Why: AC 4 of #12216 — an explicit registration upgrades an `auto` row,
+    /// and an automatic one never downgrades an `explicit` row. An automatic
+    /// write also never classifies a legacy row it did not create, because
+    /// out of scope is classifying legacy rows by heuristics.
+    /// What: `stored` is `None` for a new row, else the stored row's origin.
+    /// A new row takes `incoming`. On an existing row, `Explicit` always wins,
+    /// `Config` wins over everything but `Explicit`, and `Auto` or no origin
+    /// keeps the stored value.
+    /// Test: `explicit_register_upgrades_an_auto_row_12216`,
+    /// `automatic_upsert_never_downgrades_or_classifies_12216`,
+    /// `register_unless_present_upgrades_auto_and_never_downgrades_12216`.
+    pub fn merged(stored: Option<Option<Self>>, incoming: Option<Self>) -> Option<Self> {
+        let Some(stored) = stored else {
+            return incoming;
+        };
+        match incoming {
+            Some(Self::Explicit) => Some(Self::Explicit),
+            Some(Self::Config) if stored != Some(Self::Explicit) => Some(Self::Config),
+            _ => stored,
+        }
+    }
 }
 
 impl Project {
@@ -234,6 +299,11 @@ impl Project {
     /// Whether a session's project directory was archived (#10991).
     pub fn is_archived(&self) -> bool {
         self.archived_at.is_some()
+    }
+
+    /// Whether a session start or a daemon pass registered this row (#12216).
+    pub fn is_auto_registered(&self) -> bool {
+        self.registered_via == Some(RegistrationSource::Auto)
     }
 }
 
@@ -340,6 +410,7 @@ mod tests {
             project_key: None,
             decommissioned_at: None,
             archived_at: None,
+            registered_via: None,
         };
         let json = serde_json::to_string(&p).expect("serialize");
         assert!(json.contains("gh_user"), "json: {json}");
@@ -371,6 +442,7 @@ mod tests {
             project_key: None,
             decommissioned_at: None,
             archived_at: None,
+            registered_via: None,
         };
         let json = serde_json::to_string(&p).expect("serialize");
         assert!(
@@ -520,6 +592,7 @@ mod tests {
             project_key: None,
             decommissioned_at: None,
             archived_at: None,
+            registered_via: None,
         }
     }
 

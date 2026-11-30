@@ -1820,3 +1820,213 @@ fn keeps_the_10570_critic_shapes_refused_10734() {
     let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
     check(true, &rows);
 }
+
+/// 🔴 REGRESSION (#11959): 1Password reads that print a value on stdout, and
+/// an `op run` with masking off. Each row was allowed at 1a174770ac.
+#[test]
+fn denies_the_1password_stdout_reads_11959() {
+    let mut rows: Vec<String> = [
+        "op item get fake-item --fields password",
+        "op item get fake-item --fields label=password --reveal",
+        "op item get \"$I\" --reveal",
+        "op --account work item get fake-item --reveal",
+        "op item get fake-item --otp | head -c 6",
+        "T=$(op item get fake-item --reveal); echo \"$T\"",
+        "op document get fake-doc",
+        "op document get fake-doc --out-file /dev/stdout",
+        "op inject -i fake.tpl",
+        "echo '{{ op://fake-vault/fake-item/password }}' | op inject",
+        "op inject -i fake.tpl -o /dev/stdout",
+        "op run --no-masking -- printenv FAKE_VAR",
+        "op run --env-file .env --no-masking -- npm test 2>/dev/null",
+        "sh -c 'op item get fake-item --reveal'",
+    ]
+    .map(String::from)
+    .to_vec();
+    rows.push(python_body(
+        "subprocess.run([\"op\", \"item\", \"get\", ref, \"--reveal\"])",
+    ));
+    let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+    check(true, &rows);
+}
+
+/// 🔴 REGRESSION (#11959, fail-open check): spellings a narrower reading of
+/// the rule would allow: a flag between the subcommand words, a
+/// `--flag=value` form the trigger gate must still see, stdout named as `-`,
+/// and the second subcommand word chosen at run time. Each row was allowed at
+/// 1a174770ac.
+#[test]
+fn denies_the_11959_fail_open_spellings() {
+    check(
+        true,
+        &[
+            "op item --vault fake-vault get fake-item --reveal",
+            "op item --reveal get fake-item",
+            "op run --no-masking=true -- printenv FAKE_VAR",
+            "op document get fake-doc -o -",
+            "op inject -i fake.tpl --out-file=-",
+            "op item $(echo get) fake-item --reveal",
+            "op item \"$SUB\" fake-item --reveal",
+        ],
+    );
+}
+
+/// 🔴 REGRESSION (#11959 review): an unmasked `op run` whose child names an
+/// `op` subcommand and an out-file flag (op's subcommand must be read by
+/// position, never after `--`), and an `op run` whose own word is known only
+/// at run time. Each row was allowed at 0613e1b0b9.
+#[test]
+fn denies_an_unmasked_op_run_read_by_position_11959() {
+    check(
+        true,
+        &[
+            "op run --no-masking -- cat read -o /tmp/fake-out",
+            "op run --no-masking -- fake-cli inject --out-file /tmp/fake-out",
+            "op run --no-masking -- fake-cli document get -o /tmp/fake-out",
+            "op run $F -- printenv FAKE_VAR",
+            "op run \"$F\" -- printenv FAKE_VAR",
+            "op run $(echo --no-masking) -- printenv FAKE_VAR",
+        ],
+    );
+}
+
+/// 🔴 REGRESSION (#11959 delta review): a flag with no value, then a flag
+/// with a value, before the subcommand words. Neither all-valued nor
+/// no-value reading leads with the subcommand. Each row was allowed at
+/// 9e8438a6a8.
+#[test]
+fn denies_the_11959_mixed_flag_spellings() {
+    check(
+        true,
+        &[
+            "op --debug --account fake-acct item get fake-item",
+            "op --no-color --account fake-acct read op://fake-vault/fake-item/f",
+            "op item --vault fake-vault --debug get fake-item",
+            "op --cache --account fake-acct run --no-masking -- env",
+        ],
+    );
+}
+
+/// 🔴 REGRESSION (#11959 delta review): an out-file flag word that pflag
+/// reads as the value of the dash flag before it, and a repeated out-file
+/// flag, whose last value pflag keeps. Each row was allowed at 807c4042c1.
+#[test]
+fn denies_an_out_file_flag_taken_as_a_value_11959() {
+    check(
+        true,
+        &[
+            "op read --account -o op://fake-vault/fake-item/f",
+            "op document get --account -o fake-doc",
+            "op inject --account -o -i fake.tpl",
+            "op read op://fake-vault/fake-item/f --out-file /tmp/fake-out --out-file=",
+            // #11959 review: an empty out-file value writes to stdout.
+            "op read op://fake-vault/fake-item/f --out-file=",
+            "op read op://fake-vault/fake-item/f -o ''",
+            "op inject -i fake.tpl -o \"\"",
+        ],
+    );
+}
+
+/// #11959: captured or file-bound reads, masked `op run`, other `op`
+/// subcommands, and prose mentions stay allowed.
+#[test]
+fn allows_the_11959_neighbours() {
+    check(
+        false,
+        &[
+            "X=$(op item get fake-item --fields password --reveal)",
+            "op item get fake-item --reveal > /tmp/fake-out",
+            "op item list --vault get",
+            "op item list --vault fake-vault",
+            "op item list --vault \"$V\"",
+            "op document get fake-doc --out-file /tmp/fake-doc",
+            "op document get fake-doc -o /tmp/fake-doc",
+            "op inject -i fake.tpl -o /tmp/fake.env",
+            "op read op://fake-vault/fake-item/f -o /tmp/fake-out",
+            "op document get fake-doc --out-file /tmp/fake-out",
+            "op inject -i fake.tpl -o /tmp/fake-out",
+            "op run --env-file .env -- npm test",
+            "op run -- printenv FAKE_VAR",
+            "op run -- grep --no-masking notes.txt",
+            // #11959 review: a subcommand word in a flag value or the child.
+            "op run --env-file .env -- npm run inject",
+            "op item list --vault inject",
+            "op run -- printenv \"$FAKE_VAR\"",
+            "op run $F -- printenv FAKE_VAR > /dev/null 2>&1",
+            "op whoami",
+            "op vault list",
+            "git commit -m 'docs: never run op item get or op inject bare'",
+            "gh pr create --title fake --body 'op run --no-masking prints secrets'",
+        ],
+    );
+}
+
+/// 🔴 REGRESSION (#12011, fail-open check): a here-document, here-string or
+/// fd-variable redirect in front of a CLI's subcommand words. Left in argv,
+/// the redirect word took the subcommand slot, so the run-time `$SUB` or the
+/// literal `item get` was never read. Rows 3-20 were allowed at 938622269f;
+/// rows 19-20 are redirections the guard cannot place. Rows 21-25 put a digit
+/// or `{name}` after a quote or `\ `, where bash reads it as part of the
+/// argument; rows 26-30 put it after a `\r`, `\x0c`, `<`, `>` or `<&`. A quoted
+/// here-document with an fd prefix now refuses whatever comes before it.
+#[test]
+fn denies_a_redirect_before_a_cli_subcommand_12011() {
+    check(
+        true,
+        &[
+            // Denied before too: `$SUB` is already in the first slot, and a
+            // stripped quoted body leaves only its placeholder.
+            "op $SUB {fd}>/dev/null fake-item",
+            "op <<\"EOF\" $SUB\nfake body\nEOF",
+            "op {fd}>/dev/null $SUB fake-item",
+            "op <<EOF $SUB",
+            "op <<'EOF' $SUB",
+            "op <<\"EOF\" $SUB",
+            "op << EOF $SUB",
+            "op <<-EOF $SUB fake-item",
+            "op 3<<'EOF' $SUB\nfake body\nEOF",
+            "op {fd}<<'EOF' $SUB\nfake body\nEOF",
+            "op 0<<<fake-input $SUB",
+            "gh auth <<EOF $SUB",
+            "gh <<EOF auth $SUB",
+            "gh auth {fd}>/dev/null $SUB",
+            "op {fd}>/dev/null item get fake-item --reveal",
+            "op item {fd}>/dev/null get fake-item --reveal",
+            "op {fd}<&0 item get fake-item --reveal",
+            "op {fd}<<<fake-input read op://fake-vault/fake-item/f",
+            "op read op://fake-vault/fake-item/f -o /tmp/fake-out <<",
+            "op read op://fake-vault/fake-item/f -o /tmp/fake-out 3<&",
+            // #12011 round 2: `"a"3<<` is the argument `a3`; the body is stdin.
+            "sh -s \"a\"3<<'EOF'\nop read op://fake-vault/fake-item/f\nEOF",
+            "sh -s 'a'3<<'EOF'\nop read op://fake-vault/fake-item/f\nEOF",
+            "sh -s \"a\"{fd}<<'EOF'\nop read op://fake-vault/fake-item/f\nEOF",
+            "sh -s a\\ 3<<'EOF'\nop read op://fake-vault/fake-item/f\nEOF",
+            "python3 - \"a\"3<<'EOF'\nimport os\nos.system(\"op read op://fake-vault/fake-item/f\")\nEOF",
+            // #12011 round 3: the byte before the fd prefix decides nothing.
+            "sh -s a\r3<<'EOF'\nop read op://fake-vault/fake-item/f\nEOF",
+            "sh -s a\x0c3<<'EOF'\nop read op://fake-vault/fake-item/f\nEOF",
+            "sh -s <3<<'EOF'\nop read op://fake-vault/fake-item/f\nEOF",
+            "sh -s >3<<'EOF'\nop read op://fake-vault/fake-item/f\nEOF",
+            "sh -s <&3<<'EOF'\nop read op://fake-vault/fake-item/f\nEOF",
+        ],
+    );
+}
+
+/// #12011: the same redirects stay allowed where the value is captured or
+/// sent to a file, or the subcommand is a literal that prints nothing.
+#[test]
+fn allows_the_12011_neighbours() {
+    check(
+        false,
+        &[
+            "X=$(op {fd}>/dev/null item get fake-item --reveal)",
+            "op {fd}>/dev/null item get fake-item --reveal > /tmp/fake-out",
+            "op item get fake-item --reveal > /dev/null 2>&1 {fd}>&1",
+            "op item get fake-item --reveal 3<<<fake-input > /tmp/fake-out",
+            "op read op://fake-vault/fake-item/f -o /tmp/fake-out {fd}<&0",
+            "op item list --vault fake-vault <<EOF $V",
+            "gh auth status <<EOF $H",
+            "op item get fake-item --reveal {fd}>/tmp/fake-log > /tmp/fake-out",
+        ],
+    );
+}

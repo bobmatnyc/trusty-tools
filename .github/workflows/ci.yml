@@ -355,6 +355,11 @@ jobs:
       - name: Sandbox install-paths selftest (#11821)
         run: bash scripts/sandbox_install_paths_selftest.sh
 
+      # #12219: run_or_cargo execs a PATH binary only at the source version.
+      # Stub publish-guard and cargo; no build.
+      - name: run_or_cargo PATH-version selftest (#12219)
+        run: bash scripts/run_or_cargo_selftest.sh
+
       - name: Hard-coded project-home / config-dir path gate (#11821)
         run: python3 scripts/check_path_literals.py
 

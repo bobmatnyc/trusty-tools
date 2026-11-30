@@ -31,6 +31,7 @@ fn proj(name: &str, repo_url: &str) -> Project {
         project_key: None,
         decommissioned_at: None,
         archived_at: None,
+        registered_via: None,
     }
 }
 
@@ -51,6 +52,7 @@ fn proj_tagged(name: &str, repo_url: &str, tags: &[&str], desc: &str) -> Project
         project_key: None,
         decommissioned_at: None,
         archived_at: None,
+        registered_via: None,
     }
 }
 
@@ -91,6 +93,7 @@ fn session_with_repo(repo_url: &str) -> SessionRecord {
         terminal_at: None,
         stop_cause: None,
         kind: Default::default(),
+        claude_sandbox: false,
     }
 }
 
@@ -131,6 +134,7 @@ fn session_no_repo() -> SessionRecord {
         terminal_at: None,
         stop_cause: None,
         kind: Default::default(),
+        claude_sandbox: false,
     }
 }
 

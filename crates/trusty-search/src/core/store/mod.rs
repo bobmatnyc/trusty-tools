@@ -9,7 +9,9 @@
 
 // #9414: the search beam and query floor, scaled with index size.
 mod hnsw_tuning;
+// #12108: the cold vector-lane split the search log reports.
 pub(crate) mod path_match;
+pub(crate) mod search_split;
 // #2936: reaps staging files a SIGKILLed process left behind. Its own file so
 // `usearch_store.rs` stays under the 500-SLOC production cap.
 mod staging_reap;
@@ -37,6 +39,9 @@ mod relink_9450_tests;
 // #11891: the re-link warnings name the index's snapshot path.
 #[cfg(test)]
 mod relink_warn_11891_tests;
+// #11891: duplicate ties read as reachable; real strands still re-link.
+#[cfg(test)]
+mod relink_dup_11891_tests;
 #[cfg(test)]
 mod tests_close_8232;
 // #8778: a rewrite that collapses ids leaves no orphan vector.

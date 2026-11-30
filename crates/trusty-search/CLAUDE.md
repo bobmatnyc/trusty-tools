@@ -281,6 +281,14 @@ Socket-only, free lane. The map sits next to `indexes.toml` (with a
   index never wins, and the answer carries `pinned_by` (`null` when derived).
   Each duplicate carries `parked`.
 - `search.project.map` → `{path, schema, projects, parked}`.
+- `search.project.health` (#10535) → `{registered, resident, parked,
+  orphaned, never_queried}`: counts from `indexes.toml`, the resident handles
+  and the map. Loads no corpus and never migrates a missing map (nothing is
+  parked then). `parked` and `orphaned` count only registered ids;
+  `orphaned` is a park whose stored reason is `orphaned` (roots are not
+  re-checked). `never_queried` counts rows with no `last_queried_unix`, an
+  upper bound that includes pre-#993 rows. An unreadable registry or map is
+  `CODE_INTERNAL_ERROR` naming the file. Socket-only, free lane.
 - `search.project.park {index_id}` → `{index_id, parked, key, reason,
   canonical_index_id, unpinned, unloaded}`. A pin naming the parked index is
   dropped; `unpinned` lists the group keys it held. Only a worktree, an orphaned root, or an
@@ -670,6 +678,10 @@ Per-index stats.
     network-mounted; `degraded_reason` then carries the full actionable
     message (names the `index-file`/`remove-file` endpoints). Both are
     `false`/`null` for a normal local-disk index.
+    `budget_skipped_total` (#12159) counts watcher writes refused because a
+    new file would put the index over `TRUSTY_MAX_INDEX_FILES` /
+    `TRUSTY_MAX_INDEX_BYTES`; `budget_skip_reason` is `over_budget`,
+    `budget_check_failed` (the file set could not be read), or `null`.
   - `disk_bytes` (#4706): sum of all file sizes across BOTH storage layouts —
     the legacy global `<data_dir>/indexes/<id>/` and the colocated
     `<root_path>/.trusty-search/` of issue #403. `null` only when neither
@@ -871,7 +883,13 @@ Hybrid search (BM25 + vector + KG expansion + RRF fusion).
     `lexical_ms` and `ripgrep_ms`) and `total_ms`, equal to `latency_ms`, which now starts
     before the index is resolved. `rehydrate_ran` / `hnsw_promoted` say
     whether the query started a corpus rehydrate or ran while the vector index
-    promoted its mmap view. The `search` log line carries the same fields. A
+    promoted its mmap view. `vector_lock_ms`, `vector_traverse_ms` and
+    `vector_map_ms` split `vector_ms` into graph lock wait, HNSW traversal
+    (mmap page fault-in lands here) and key mapping; `hnsw_view` says the
+    traversal ran on the mmap view (#12108). `chunk_fetch_ms` (corpus chunk
+    fetches, blocking-pool queue wait included), `chunk_fetch_queue_ms` (that
+    wait alone), `kg_ms` (KG expansion) and `rerank_ms` (MMR) sit inside
+    `fusion_ms` (#11964). The `search` log line carries the same fields. A
     search the query deadline cancels logs one `query_timeout` line at WARN
     with `index_id`, `query`, `stage` and `elapsed_ms`; `search_all` logs one
     `info` line naming its target indexes.

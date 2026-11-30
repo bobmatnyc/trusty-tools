@@ -223,7 +223,7 @@ impl<'a> CwdTracker<'a> {
 
 /// The directory operand of a `cd` segment, past its options; `None` for a
 /// bare `cd` or a segment `shlex` cannot split.
-fn cd_destination(segment: &str) -> Option<String> {
+pub(in crate::commands::pm_guard_bash) fn cd_destination(segment: &str) -> Option<String> {
     let argv = shlex::split(segment)?;
     let mut args = argv.into_iter().skip(1);
     while let Some(arg) = args.next() {

@@ -29,7 +29,8 @@ use crate::output::render_json;
 /// member is what makes the exclusion checkable without spawning anything.
 ///
 /// What: partitions on [`StableMember::forwards_contract_verbs`], returning the
-/// spawn targets and the crate names skipped for being the control plane.
+/// spawn targets and the crate names skipped for having no contract verb to
+/// forward (the control plane, #5805, and trusty-architect, #12265).
 ///
 /// Test: `tests::fan_out_never_targets_our_own_binaries`,
 /// `tests::fan_out_over_the_whole_set_skips_only_the_installer`.
@@ -73,8 +74,9 @@ pub struct ConfigAggregate {
     pub command: &'static str,
     /// Per-member config outcomes in stable-set order.
     pub members: Vec<MemberConfig>,
-    /// Members resolved but never spawned because they are the control plane
-    /// itself (#5805) — see [`partition_forwardable`]. Absent when empty.
+    /// Members resolved but never spawned because they have no `config` verb
+    /// to forward: the control plane itself (#5805) and trusty-architect
+    /// (#12265) — see [`partition_forwardable`]. Absent when empty.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub skipped: Vec<String>,
     /// Whether every member's config was obtained.
@@ -139,8 +141,9 @@ pub fn run(members: &[String], json: bool) -> i32 {
     let (forward, skipped) = partition_forwardable(&selected);
     if forward.is_empty() {
         let msg = format!(
-            "{} is the control plane — `tctl config` IS its config surface, so there \
-             is nothing to forward to it. Name a member, or run `tctl config` bare.",
+            "{} has no `config` verb to forward to (the control plane, whose config \
+             surface is `tctl config` itself, or a member that does not speak the \
+             contract verbs). Name another member, or run `tctl config` bare.",
             skipped.join(", ")
         );
         if json {
@@ -204,7 +207,7 @@ fn print_human(aggregate: &ConfigAggregate) {
         }
     }
     for name in &aggregate.skipped {
-        println!("  {name:<18} skipped (this is the control plane)");
+        println!("  {name:<18} skipped (no config verb to forward)");
     }
 }
 
@@ -306,14 +309,20 @@ mod tests {
     /// real daemon from the fan-out would silently stop reporting its config,
     /// which reads as "that member has no config" rather than as a bug.
     /// What: asserts the whole stable set partitions into every member except
-    /// trusty-installer, plus exactly `["trusty-installer"]` skipped.
+    /// trusty-installer and trusty-architect (#12265), plus exactly those two
+    /// skipped.
     /// Test: This is the test.
     #[test]
     fn fan_out_over_the_whole_set_skips_only_the_installer() {
         let all = super::super::stable_set::stable_set();
         let (forward, skipped) = partition_forwardable(&all);
-        assert_eq!(skipped, vec!["trusty-installer".to_owned()]);
-        assert_eq!(forward.len(), all.len() - 1);
+        // #12265: trusty-architect's sched CLI rejects `config`, so it is
+        // skipped too and never reaches the spawn list.
+        assert_eq!(
+            skipped,
+            vec!["trusty-architect".to_owned(), "trusty-installer".to_owned()]
+        );
+        assert_eq!(forward.len(), all.len() - 2);
         let names: Vec<&str> = forward.iter().map(|m| m.crate_name.as_str()).collect();
         assert_eq!(
             names,
@@ -327,7 +336,7 @@ mod tests {
                 "trusty-console",
                 "trusty-mpm",
             ],
-            "the fan-out must lose the control plane and nothing else"
+            "the fan-out must lose the control plane and trusty-architect, nothing else"
         );
     }
 

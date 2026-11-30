@@ -74,8 +74,9 @@ reply with a `reason` code and a line in the audit log.
 **Grants.** A **Connect** click in the popup creates a standing grant for that
 one profile. Any local agent running as you can then attach to it. The grant
 ends when you disconnect, when you revoke it with `trusty-browser revoke-grant`
-or `revoke-grants`, or when the browser stays away longer than a 45 s
-reconnect grace. Grants live in memory only; a broker restart ends them.
+or `revoke-grants`, or when the browser restarts. Chrome stopping the idle
+extension worker does not end a grant: it waits, with no deadline, for the
+worker to return from the same browser session. A broker restart keeps grants.
 `trusty-browser grants` lists them.
 
 **Site reach.** The grant covers a profile, not a site. Which sites the agent
@@ -97,9 +98,18 @@ guesses.
 
 **Refusals.** Replies are `{"ok":false,"error":<name>,...}`. Page-op names
 include `OutOfScope`, `TabNotFound`, `PermissionNeeded`, `DocumentChanged`,
-`NavigationPending`, `StaleElement`, `NotEditable`, `NotSelectable`,
+`NavigationPending`, `StaleElement`, `NotEditable`, `NotTypable`, `NotSelectable`,
 `NoSuchOption`, `Obscured`, `DebuggerBusy`, `NoHistory`, `NotDraggable`,
 `InvalidUrl`, `InvalidRequest`, `BrowserDisconnected` and `OutcomeUnknown`.
+`DebuggerBusy` names its `holder` (`trusty-browser`, `extension-frame` for a
+page that carries another extension's frame, or `unknown`), Chrome's `cause`
+with any URL removed, and a `next` step (#12244). A leftover attachment of
+Trusty Browser's own is detached and the action retried once before that.
+An `OutcomeUnknown` from the extension names a `reason` and the `site` that
+raised it, and a frame action's names the `frame`. A click a cross-origin
+child frame did not see adds `landed`: `owner` or `top` when the top document
+received it instead, `none` when it did not, `unknown` when that could not be
+read (#12255).
 
 **Audit log.** `~/.trusty/browser/audit.jsonl` is an append-only, owner-only
 (0600) JSON-lines file. It rotates at 5 MiB and keeps two older files. A line
@@ -139,7 +149,7 @@ The mode you use with a profile connected in the popup. No code is needed.
 | `browser_tabs` | Lists the tabs this grant may address, with page access, origin and title. |
 | `browser_select` | Leases a tab by id for this session without focusing it. |
 | `browser_switch` | Brings the leased tab to the front and focuses its window. |
-| `page_read` | Reads the page as elements with refs. Options: `scope_ref`, `viewport_only`, `include_text`, `max_chars` (1000 to 250000). |
+| `page_read` | Reads the page as elements with refs. Options: `scope_ref`, `viewport_only`, `include_text`, `max_chars` (1000 to 250000). Lists `[onclick]`, `tabindex>=0` and `cursor:pointer` elements with `hint:"clickable"`, and marks entries `hidden` (`aria-hidden`, `inert`, `opacity`, `clipped`) or `covered:true`. |
 | `page_find` | Finds elements by `role`, `name` or `text`; each match names its nearest list, row, dialog, form, navigation or main. |
 | `page_click` | Clicks an element ref with a trusted mouse click. `dialog` answers a confirm, prompt or beforeunload dialog. |
 | `page_hover` | Moves the pointer onto an element so menus and tooltips open. |

@@ -161,9 +161,13 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
       const result = func.name === "pageProbe" ? [t.origin, t.title]
         : func.name === "pageInspect" ? t.readResult ?? {origin:t.origin, url:t.origin + "/secret-path?q=1", title:t.title,
           text:"private page text", elements:[{ref:"1.0", tag:"button", role:"button", name:"Go"}], truncated:false}
-        : t.result || (func.name === "pageDrag" ? {ok:true, dropped:true} : {ok:true, x:10, y:20});
+        // #12246: `t.byFunc` answers one injected function by name (pageFocus after a coordinate click); a
+        //   function there is called with (func, args) and may throw, as a failed injection rejects.
+        : typeof t.byFunc?.[func.name] === "function" ? t.byFunc[func.name](func, plain(args))
+        : t.byFunc?.[func.name] ?? (t.result || (func.name === "pageDrag" ? {ok:true, dropped:true} : {ok:true, x:10, y:20}));
       if (t.throwAfterRun && func.name !== "pageProbe") throw new Error("script error");
-      return [{frameId:0, documentId:t.doc, result}];
+      // #12246: `t.docOf` answers one injected function from another document id.
+      return [{frameId:0, documentId:t.docOf?.[func.name] ?? t.doc, result}];
     }},
     // #11294: CDP input. `t.dialog` opens one native dialog at the mouse press (`t.dialogFails` makes its
     // answer fail); `t.busy` refuses attach; `t.moveAt` names an event type after which the tab gets

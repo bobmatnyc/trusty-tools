@@ -477,6 +477,17 @@ pub static LOCKED_PATH_WRITE: GuardPolicy = policy(
     None,
 );
 
+// #12224: a cleanup removed `.worktrees/ta`, tm-ta's live project root.
+pub static LIVE_ROOT_REMOVAL: GuardPolicy = policy(
+    "GP-054",
+    "live-root-removal",
+    "No git worktree remove (with or without --force) or rm of a directory a live session uses as its root or a live tmux pane stands in; an untaken census refuses too.",
+    "#12224",
+    ALL,
+    true,
+    GUARD_STAYS_ON,
+);
+
 /// Every entry once, in id order.
 pub static POLICIES: &[&GuardPolicy] = &[
     &POLICY_LOOKUP_MISS,
@@ -533,4 +544,5 @@ pub static POLICIES: &[&GuardPolicy] = &[
     &FABLE_CAP,
     &STALE_INPUT_HASH,
     &LOCKED_PATH_WRITE,
+    &LIVE_ROOT_REMOVAL,
 ];

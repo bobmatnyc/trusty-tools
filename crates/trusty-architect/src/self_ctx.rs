@@ -50,7 +50,7 @@ pub fn default_dir(config_dir: &Path, repo_root: &str) -> PathBuf {
 }
 
 /// Python truthiness of a JSON value.
-fn truthy(v: &Value) -> bool {
+pub(crate) fn truthy(v: &Value) -> bool {
     match v {
         Value::Null => false,
         Value::Bool(b) => *b,
