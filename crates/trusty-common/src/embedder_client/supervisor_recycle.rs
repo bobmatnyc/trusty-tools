@@ -15,7 +15,8 @@
 //! on [`RecycleWatch`]; `supervisor_recycle_swap.rs` holds `perform_recycle`,
 //! which spawns the replacement before it drains and stops the old child.
 //! #10207: the hard footprint limit above the soft ceiling is judged here
-//! too, but its breach is a crash-path kill, not a recycle.
+//! too, but its breach is a crash-path kill, not a recycle. #12349: the batch
+//! in flight across that kill is re-sent (`supervisor_requeue.rs`).
 //! Test: `supervisor_recycle_tests.rs`.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -33,6 +34,12 @@ use crate::embedder_client::EmbedderError;
 #[path = "supervisor_recycle_swap.rs"]
 mod swap;
 pub(crate) use swap::{RecycleCtx, RecycleOutcome, perform_recycle};
+
+// #12349: the batch in flight across a supervisor kill is re-sent.
+#[path = "supervisor_requeue.rs"]
+mod requeue;
+use requeue::Handoff;
+pub(crate) use requeue::REQUEUE_MARGIN;
 
 /// Consecutive failed footprint reads that count as "cannot observe".
 const FOOTPRINT_UNREADABLE_LIMIT: u32 = 3;
@@ -398,6 +405,10 @@ pub(crate) struct TrackedClient {
     finished: AtomicU64,
     retired: AtomicBool,
     successor: OnceLock<Arc<dyn EmbedderClient>>,
+    /// #12349: set when the supervisor killed the sidecar; the requeue bound.
+    killed_wait: OnceLock<Duration>,
+    /// #12349: the killed sidecar's replacement, or why none will come.
+    handoff: watch::Sender<Handoff>,
 }
 
 impl TrackedClient {
@@ -409,6 +420,8 @@ impl TrackedClient {
             finished: AtomicU64::new(0),
             retired: AtomicBool::new(false),
             successor: OnceLock::new(),
+            killed_wait: OnceLock::new(),
+            handoff: watch::Sender::new(Handoff::Pending),
         })
     }
 
@@ -444,9 +457,19 @@ impl EmbedderClient for TrackedClient {
             self.in_flight.fetch_sub(1, Ordering::SeqCst);
             return next.embed_batch(texts).await;
         }
-        let _guard = InFlight(self);
-        self.calls.fetch_add(1, Ordering::Relaxed);
-        self.inner.embed_batch(texts).await
+        // #12349: the copy outlives the call, so a batch the supervisor's
+        // kill cut off can be re-sent; the in-flight guard ends before that.
+        let retry = texts.clone();
+        let result = {
+            let _guard = InFlight(self);
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            self.inner.embed_batch(texts).await
+        };
+        match result {
+            // #12349: only a transport error means the sidecar went away.
+            Err(cause @ EmbedderError::Stdio(_)) => self.requeue(retry, cause).await,
+            other => other,
+        }
     }
 
     fn last_reported_device(&self) -> Option<String> {
