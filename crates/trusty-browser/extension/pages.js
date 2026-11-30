@@ -57,11 +57,15 @@ globalThis.TrustyPages = (() => {
   //   then classifies it with pageKeys's rule: a secret field answers NotTypable with its document's origin
   //   unless `granted` lists that origin, anything else ok. Focus on a frame owner whose document it cannot read
   //   (a cross-origin child, an embed, a fencedframe) answers NotTypable with a null origin, as does any
-  //   exception: typing into cross-origin child frames is not supported yet. Self-contained for injection.
+  //   exception: typing into cross-origin child frames is not supported yet. #12246: the element at `point`
+  //   (top viewport CSS pixels), followed down the same shadow roots and readable frames, must be the focused
+  //   element or inside it; otherwise NotTypable with a null origin. Self-contained for injection.
   // Test: tests/extension/test_secret_fields.py `test_focus_check_classifies_the_focused_field`,
-  //   `test_focus_inside_an_object_document_is_classified`, `test_focus_on_an_unreadable_frame_owner_refuses`;
-  //   tests/js/pages.test.mjs `page_type_at into a secret field needs a typing grant`.
-  function pageFocus(granted) {
+  //   `test_focus_inside_an_object_document_is_classified`, `test_focus_on_an_unreadable_frame_owner_refuses`,
+  //   `test_focus_that_does_not_hold_the_click_point_refuses`; tests/js/pages.test.mjs
+  //   `page_type_at into a secret field needs a typing grant`,
+  //   `page_type_at refuses when the focus does not hold the click point`.
+  function pageFocus(granted, point) {
     const SECRET = ["current-password","new-password","one-time-code"];
     const secret = node => {
       if (!node || node.nodeType !== 1) return false;
@@ -93,6 +97,26 @@ globalThis.TrustyPages = (() => {
         if (!inner) return unknown;
         node = inner.activeElement;
       }
+      // #12246: the click point's element, followed down the same chain; a focus that lags the click (into an
+      //   out-of-process child) or moved after it does not contain that element, and refuses.
+      let x = point?.x, y = point?.y;
+      let hit = Number.isFinite(x) && Number.isFinite(y) ? document.elementFromPoint(x, y) : null;
+      for (;;) {
+        if (!hit) return unknown;
+        const inner = rootOf(hit)?.elementFromPoint?.(x, y);
+        if (inner && inner !== hit) { hit = inner; continue; }
+        if (!owner(hit)) break;
+        const doc = hit.contentDocument;
+        if (!doc) return unknown;
+        const box = hit.getBoundingClientRect(), css = hit.ownerDocument.defaultView.getComputedStyle(hit);
+        x -= box.left + hit.clientLeft + parseFloat(css.paddingLeft);
+        y -= box.top + hit.clientTop + parseFloat(css.paddingTop);
+        if (!Number.isFinite(x) || !Number.isFinite(y)) return unknown;
+        hit = doc.elementFromPoint(x, y);
+      }
+      let n = hit;
+      while (n && n !== node) n = n.nodeType === 11 ? n.host : n.parentNode;
+      if (n !== node) return unknown;
       if (!secret(node)) return {ok:true};
       const origin = node.ownerDocument?.defaultView?.origin ?? null;
       return Array.isArray(granted) && granted.includes(origin) ? {ok:true} : {error:"NotTypable", origin};
@@ -993,15 +1017,20 @@ TrustyPages.commands = deps => {
 
   const originField = v => typeof v === "string" && v.length <= 2048 ? v : null;
   // Why: Input.insertText goes to whatever the click focused, which may be a secret field (#12246).
-  // What: injects pageFocus into the lease's top document after the click. A secret field without a grant
-  //   refuses NotTypable with its origin; focus on a frame owner it cannot read, a malformed answer or a failed
-  //   injection refuses with a null origin. Nothing is typed before this returns.
-  // Test: tests/js/pages.test.mjs `page_type_at into a secret field needs a typing grant`.
-  async function typable(req) {
+  // What: injects pageFocus, with the click point, into the lease's top document after the click and after the
+  //   insertText's own dialog and document checks. A secret field without a grant refuses NotTypable with its
+  //   origin; focus on a frame owner it cannot read, focus that does not hold the click point, a malformed
+  //   answer or a failed injection refuses with a null origin. Nothing is typed before this returns.
+  // Test: tests/js/pages.test.mjs `page_type_at into a secret field needs a typing grant`,
+  //   `page_type_at refuses when the focus check injection fails`,
+  //   `page_type_at refuses when the focus check answers for another document`,
+  //   `the focus check is the last step before Input.insertText`.
+  async function typable(req, point) {
     let hit;
     try {
+      // #12246: the point lets pageFocus refuse a focus that lags or left the clicked element.
       [hit] = await chrome.scripting.executeScript({target:{tabId:req.tab, documentIds:[req.document]},
-        func:pageFocus, args:[grantedOf(req)]});
+        func:pageFocus, args:[grantedOf(req), {x:point.x, y:point.y}]});
     } catch { throw refuse("NotTypable", {tab:req.tab, origin:null}); }
     const result = hit?.result;
     if (result?.ok === true && hit.documentId === req.document) return;
@@ -1053,13 +1082,15 @@ TrustyPages.commands = deps => {
       return chrome.debugger.sendCommand(debuggee, method, params);
     };
     // Every input event runs only while the lease's document and origin are still the tab's top document.
-    const send = async (method, params = {}) => {
+    const send = async (method, params = {}, gate = null) => {
       if (method.startsWith("Input.")) {
         // An open dialog blocks the page probe, so its answer settles first.
         if (!(await answered)) throw unknown("dialog_unanswered", "act.send");
         const now = await probe(req.tab);
         if (!now.access || now.document !== req.document || now.origin !== first.origin) throw changed(now);
       }
+      // #12246: `gate` (page_type_at's focus check) runs last, so no other round trip sits before the command.
+      if (gate) await gate();
       return raw(method, params);
     };
     // #11371: an emulated tab keeps its attachment; act() shares it and leaves it attached.
@@ -1272,9 +1303,8 @@ TrustyPages.commands = deps => {
     // #11211: a trusted click focuses the point, then CDP Input.insertText types as one trusted input.
     page_type_at:req => act(req, async (send, point) => {
       await trusted.click(send, point);
-      // #12246: the focus the click left is classified before any text is sent.
-      await typable(req);
-      await send("Input.insertText", {text:req.text});
+      // #12246: the focus the click left is classified as the last step before the text is sent.
+      await send("Input.insertText", {text:req.text}, () => typable(req, point));
     }, atPoint(req)),
     page_screenshot:req => capture(req),
     // #11208: a new background tab; the broker leases it to the session that asked.

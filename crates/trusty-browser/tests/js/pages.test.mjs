@@ -2,6 +2,7 @@
 // Run: node --test crates/trusty-browser/tests/js/*.test.mjs
 import assert from "node:assert/strict";
 import test from "node:test";
+import vm from "node:vm";
 
 import {cdpSteps, codeFixture, connectGrant, plain, seedRow, settle} from "./fixture.mjs";
 
@@ -199,8 +200,84 @@ test("page_type_at into a secret field needs a typing grant", async () => {
   const typed = await f.command("page_type_at", {...at, secret_origins:["https://a.test"]});
   assert.deepEqual(typed.result, {document:"doc-7"});
   assert.deepEqual(plain(f.ran.filter(r => r.func === "pageFocus").map(r => r.args)),
-    [[[]], [[]], [["https://a.test"]]]);
+    [[[], {x:5, y:5}], [[], {x:5, y:5}], [["https://a.test"], {x:5, y:5}]]);
   assert.deepEqual(plain(f.cdp.find(c => c.method === "Input.insertText").params), {text:"typed-secret"});
+});
+
+// #12246: a page_type_at request at (150, 80) on tab 7, and whether any text was sent.
+const typeAt = async () => {
+  const f = await codeFixture();
+  const {grant} = await connectGrant(f);
+  withView(f);
+  const at = {grant, tab:7, document:"doc-7", x:150, y:80, metrics:{...M, zoom:1}, dialog:"dismiss", text:"typed-secret"};
+  return {f, at, t:f.tabs.get(7), typed:() => f.cdp.some(c => c.method === "Input.insertText")};
+};
+const nullOrigin = r => ({id:r.id, ok:false, error:"NotTypable", tab:7, origin:null});
+
+test("page_type_at refuses when the focus check injection fails", async () => {
+  const {f, at, t, typed} = await typeAt();
+  t.byFunc = {pageFocus:() => { throw new Error("Frame was removed"); }};
+  const r = await f.command("page_type_at", at);
+  assert.deepEqual(r, nullOrigin(r));
+  assert.ok(!typed());
+});
+
+test("page_type_at refuses when the focus check answers for another document", async () => {
+  const {f, at, t, typed} = await typeAt();
+  t.byFunc = {pageFocus:{ok:true}};
+  t.docOf = {pageFocus:"doc-7-other"};
+  const r = await f.command("page_type_at", at);
+  assert.deepEqual(r, nullOrigin(r));
+  assert.ok(!typed());
+});
+
+// #12246: the top document with a plain field and a same-origin iframe at (100, 50), border 2, holding a
+//   password field; `pageFocus` runs for real against it, serialized the way Chrome injects it.
+const frameDom = () => {
+  const view = {origin:"https://a.test", getComputedStyle:() => ({paddingLeft:"0px", paddingTop:"0px"})};
+  const top = {nodeType:9, defaultView:view, parentNode:null};
+  const el = (localName, doc, parent, extra = {}) => ({nodeType:1, localName, ownerDocument:doc, parentNode:parent,
+    parentElement:parent?.nodeType === 1 ? parent : null, isContentEditable:false, getAttribute:() => null, ...extra});
+  const body = el("body", top, top), user = el("input", top, body, {type:"text"});
+  const child = {nodeType:9, defaultView:{origin:"https://a.test"}, parentNode:null};
+  const frame = el("iframe", top, body, {contentDocument:child, clientLeft:2, clientTop:2,
+    getBoundingClientRect:() => ({left:100, top:50})});
+  const pw = el("input", child, el("body", child, child), {type:"password"});
+  top.elementFromPoint = (x, y) => (x >= 100 && y >= 50 ? frame : body);
+  child.elementFromPoint = (x, y) => (x === 48 && y === 28 ? pw : null);
+  return {top, child, user, frame, pw};
+};
+const realFocus = page => (func, args) => vm.runInNewContext(`(${func})(...args)`, {document:page.top, args});
+
+test("page_type_at refuses when the focus does not hold the click point", async () => {
+  const {f, at, t, typed} = await typeAt();
+  const page = frameDom();
+  t.byFunc = {pageFocus:realFocus(page)};
+  // The click landed on the child's password field; the top document's focus still names the earlier field.
+  page.top.activeElement = page.user;
+  const lag = await f.command("page_type_at", {...at, secret_origins:["https://a.test"]});
+  assert.deepEqual(lag, nullOrigin(lag));
+  assert.ok(!typed());
+  // Once the focus holds the point, the field is classified as before.
+  page.top.activeElement = page.frame;
+  page.child.activeElement = page.pw;
+  const refused = await f.command("page_type_at", at);
+  assert.deepEqual(refused, {id:refused.id, ok:false, error:"NotTypable", tab:7, origin:"https://a.test"});
+  assert.ok(!typed());
+  const ok = await f.command("page_type_at", {...at, secret_origins:["https://a.test"]});
+  assert.deepEqual(ok.result, {document:"doc-7"});
+  assert.ok(typed());
+});
+
+test("the focus check is the last step before Input.insertText", async () => {
+  const {f, at} = await typeAt();
+  const order = [], exec = f.chrome.scripting.executeScript, cmd = f.chrome.debugger.sendCommand;
+  f.chrome.scripting.executeScript = async o => { order.push(o.func.name); return exec(o); };
+  f.chrome.debugger.sendCommand = async (d, method, params) => { order.push(method); return cmd(d, method, params); };
+  const r = await f.command("page_type_at", at);
+  assert.deepEqual(r.result, {document:"doc-7"});
+  assert.deepEqual(order.slice(order.indexOf("Input.insertText") - 2, order.indexOf("Input.insertText") + 1),
+    ["pageProbe", "pageFocus", "Input.insertText"]);
 });
 
 test("typing ops pass the granted origins to the page and relay NotTypable", async () => {

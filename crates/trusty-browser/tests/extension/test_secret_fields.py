@@ -13,6 +13,7 @@ Test: `test_read_omits_the_value_of_every_secret_field`, `test_read_omits_a_secr
 `test_a_grant_for_the_top_origin_does_not_cover_a_cross_origin_child`,
 `test_focus_check_classifies_the_focused_field`, `test_focus_inside_an_object_document_is_classified`,
 `test_focus_on_an_unreadable_frame_owner_refuses`, `test_a_press_on_an_unreadable_frame_owner_refuses`,
+`test_focus_that_does_not_hold_the_click_point_refuses`,
 `test_no_name_or_find_match_carries_secret_content`,
 `test_include_text_redacts_secret_editing_hosts`, `test_a_secret_input_value_is_not_stripped_from_text`,
 `test_the_three_classifier_copies_are_identical`. No extension API is stubbed; the real-extension checks are in
@@ -53,6 +54,20 @@ FIND = """label => {
 }"""
 VALUE = "(label) => { const el = (" + FIND + ")(label); return el.isContentEditable ? el.textContent : el.value; }"
 FOCUS = "(label) => (" + FIND + ")(label).focus()"
+# #12246: pageFocus also takes the click point: the centre of the named element (aria-label, else id),
+# scrolled into view, in top-viewport CSS pixels.
+POINT = """label => {
+  const el = (""" + FIND + """)(label) || document.getElementById(label);
+  el.scrollIntoView({block: "center", inline: "center"});
+  const r = el.getBoundingClientRect();
+  let x = r.left + r.width / 2, y = r.top + r.height / 2;
+  for (let w = el.ownerDocument.defaultView; w.frameElement; w = w.parent) {
+    const f = w.frameElement, b = f.getBoundingClientRect(), s = f.ownerDocument.defaultView.getComputedStyle(f);
+    x += b.left + f.clientLeft + parseFloat(s.paddingLeft);
+    y += b.top + f.clientTop + parseFloat(s.paddingTop);
+  }
+  return {x, y};
+}"""
 @pytest.fixture(scope="module")
 def server():
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(FIXTURES))
@@ -177,8 +192,8 @@ def test_a_grant_for_the_top_origin_does_not_cover_a_cross_origin_child(tab, ser
     assert type_into(frame, ref, "s", [other]) == {"ok": True}
 
 
-def focus_answer(frame, granted):
-    return frame.evaluate("g => TrustyPages.pageFocus(g)", granted)
+def focus_answer(tab, granted, at):
+    return tab.evaluate("([g, p]) => TrustyPages.pageFocus(g, p)", [granted, tab.evaluate(POINT, at)])
 
 
 
@@ -187,15 +202,22 @@ def focus_answer(frame, granted):
                                           ("frame-pw", True), ("user", False), ("frame-user", False)])
 def test_focus_check_classifies_the_focused_field(tab, server, name, secret):
     tab.evaluate(FOCUS, name)
-    got = focus_answer(tab, [])
+    got = focus_answer(tab, [], name)
     assert got == ({"error": "NotTypable", "origin": top_origin(server)} if secret else {"ok": True})
-    assert focus_answer(tab, [top_origin(server)]) == {"ok": True}
+    assert focus_answer(tab, [top_origin(server)], name) == {"ok": True}
 
 
 def test_focus_inside_an_object_document_is_classified(tab, server):
     tab.evaluate(FOCUS, "object-pw")
-    assert focus_answer(tab, []) == {"error": "NotTypable", "origin": top_origin(server)}
-    assert focus_answer(tab, [top_origin(server)]) == {"ok": True}
+    assert focus_answer(tab, [], "object-pw") == {"error": "NotTypable", "origin": top_origin(server)}
+    assert focus_answer(tab, [top_origin(server)], "object-pw") == {"ok": True}
+
+
+# #12246: a focus that does not hold the click point (it lagged the click or moved after it) is not classified.
+def test_focus_that_does_not_hold_the_click_point_refuses(tab, server):
+    tab.evaluate(FOCUS, "user")
+    assert focus_answer(tab, [top_origin(server)], "pw") == {"error": "NotTypable", "origin": None}
+    assert focus_answer(tab, [top_origin(server)], "user") == {"ok": True}
 
 
 # #12246 rescope: a frame owner whose document is unreadable cannot be classified, so it is never typable.
@@ -206,8 +228,8 @@ def test_focus_on_an_unreadable_frame_owner_refuses(tab, server, owner):
     else:
         tab.evaluate("() => document.getElementById('xobj').focus()")
     assert tab.evaluate("() => document.activeElement.id") == owner
-    assert focus_answer(tab, [top_origin(server), f"http://child.test:{server}"]) == {"error": "NotTypable",
-                                                                                    "origin": None}
+    assert focus_answer(tab, [top_origin(server), f"http://child.test:{server}"], owner) == {
+        "error": "NotTypable", "origin": None}
 
 
 def test_a_press_on_an_unreadable_frame_owner_refuses(tab, server):
