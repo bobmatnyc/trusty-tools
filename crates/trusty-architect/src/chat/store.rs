@@ -12,7 +12,13 @@
 //! Not ported (no live caller; only the superseded `chat-serve.py` and
 //! `chat-channel.py` prototypes): `chat_dir`, `post_verdict`,
 //! `channel_status`, and `post_chat`'s outbox queue.
-//! Test: `chat_store_records_match_python`, `chat_store_token_and_reads`.
+//! Departs from Python (#12280): [`append`] first ends a torn last line with
+//! `\n`, so a record written after a failed write is not glued to the
+//! fragment and lost; [`ensure_token`] publishes through a temp file and
+//! regenerates an empty or short token instead of returning it. Both differ
+//! only for a file a failed write already damaged.
+//! Test: `chat_store_records_match_python`, `chat_store_token_and_reads`,
+//! `chat_append_repairs_torn_tail`, `chat_token_regenerates_empty_file`.
 
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
@@ -192,15 +198,35 @@ pub fn append(p: &Path, rec: &Rec) -> Result<(), ChatError> {
         fs::create_dir_all(dir)?;
     }
     let line = crate::to_python_json(rec, false)? + "\n";
-    let mut f = OpenOptions::new().append(true).create(true).open(p)?;
+    let mut f = OpenOptions::new()
+        .read(true)
+        .append(true)
+        .create(true)
+        .open(p)?;
     // SAFETY: flock on a descriptor this function owns for the call.
     if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) } != 0 {
         return Err(std::io::Error::last_os_error().into());
     }
-    let res = f.write_all(line.as_bytes()).and_then(|()| f.sync_all());
+    let res = end_line(&mut f)
+        .and_then(|()| f.write_all(line.as_bytes()))
+        .and_then(|()| f.sync_all());
     // SAFETY: as above; the lock is released before the file closes.
     unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_UN) };
     Ok(res?)
+}
+
+/// Ends a torn last line (a write cut short) with `\n`, so it reads as one
+/// skipped line and the next record starts on its own line.
+// #12280: departs from `chat_store.py`, which glued the next record to the
+// fragment and so lost it.
+fn end_line(f: &mut fs::File) -> std::io::Result<()> {
+    use std::os::unix::fs::FileExt as _;
+    let len = f.metadata()?.len();
+    let mut last = [0u8; 1];
+    if len > 0 && f.read_at(&mut last, len - 1)? == 1 && last[0] != b'\n' {
+        f.write_all(b"\n")?;
+    }
+    Ok(())
 }
 
 /// `(records, end offset)` from byte `offset`; a line without its newline is
@@ -244,31 +270,82 @@ fn bytes_lines(data: &[u8]) -> impl Iterator<Item = &[u8]> {
     })
 }
 
-/// The write token: read it, or create it mode 0600 with `O_EXCL`, so two
-/// starts never race to different values.
+/// Characters of a generated token (32 random bytes, urlsafe base64).
+const TOKEN_LEN: usize = 43;
+
+/// The write token: read it, or write a new one mode 0600 through a fsynced
+/// temp file. A missing token is published with a hard link, which fails
+/// when another start got there first, so two starts never race to different
+/// values; that start's token is read back instead. A token file shorter
+/// than a generated token is replaced by rename.
 ///
 /// # Errors
-/// The chat dir or the token file could not be made or read.
+/// The chat dir, the random source, or the token file failed. Never an
+/// empty token.
 pub fn ensure_token(d: &Path, env: &dyn ChatEnv) -> Result<String, ChatError> {
     let p = d.join("token");
     fs::create_dir_all(d)?;
-    let open = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&p);
-    let mut f = match open {
-        Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            return Ok(strip(&fs::read_to_string(&p)?).to_owned());
-        }
-        Err(e) => return Err(e.into()),
-    };
+    // #12280: departs from `chat_store.py`, whose `O_EXCL` create left an
+    // empty token when the fill or the write failed; every later call then
+    // returned "" as the token. A short token is now regenerated.
+    let old = read_token(&p)?;
+    if let Some(tok) = old.as_deref().filter(|t| is_token(t)) {
+        return Ok(tok.to_owned());
+    }
     let mut raw = [0u8; 32];
     env.fill(&mut raw)?;
     let tok = b64_urlsafe(&raw);
-    f.write_all(format!("{tok}\n").as_bytes())?;
-    Ok(tok)
+    let tmp = write_temp(d, &tok)?;
+    let res = if old.is_some() {
+        fs::rename(&tmp, &p)
+    } else {
+        fs::hard_link(&tmp, &p)
+    };
+    let _ = fs::remove_file(&tmp);
+    match res {
+        Ok(()) => Ok(tok),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            match read_token(&p)?.filter(|t| is_token(t)) {
+                Some(won) => Ok(won),
+                None => Err(e.into()),
+            }
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn is_token(t: &str) -> bool {
+    t.chars().count() >= TOKEN_LEN
+}
+
+/// The stripped token file, or `None` when there is none.
+fn read_token(p: &Path) -> Result<Option<String>, ChatError> {
+    match fs::read_to_string(p) {
+        Ok(s) => Ok(Some(strip(&s).to_owned())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// `tok\n` in a new mode-0600 temp file in `d`, fsynced; its path.
+fn write_temp(d: &Path, tok: &str) -> Result<PathBuf, ChatError> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let n = SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = d.join(format!(".token.{}.{n}.tmp", std::process::id()));
+    let mut f = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    let res = f
+        .write_all(format!("{tok}\n").as_bytes())
+        .and_then(|()| f.sync_all());
+    if let Err(e) = res {
+        let _ = fs::remove_file(&tmp);
+        return Err(e.into());
+    }
+    Ok(tmp)
 }
 
 fn b64_urlsafe(raw: &[u8]) -> String {
