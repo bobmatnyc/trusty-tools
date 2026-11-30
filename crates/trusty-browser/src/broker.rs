@@ -230,6 +230,8 @@ pub struct Core {
     pub(crate) store_stale: AtomicBool,
     /// #11371: emulated tabs, reset when their lease ends.
     pub(crate) emulation: crate::emulation::State,
+    /// #12246: owner grants to type into secret fields, in memory only.
+    pub(crate) typing: crate::typing_grants::State,
     /// Self, for spawned tasks.
     pub this: Weak<Core>,
     inner: Mutex<Inner>,
@@ -320,6 +322,7 @@ impl Broker {
             store_io,
             store_stale: AtomicBool::new(false),
             emulation: Default::default(),
+            typing: Default::default(),
             this: this.clone(),
             inner: Mutex::new(inner),
         });

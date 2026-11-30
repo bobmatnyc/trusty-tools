@@ -224,6 +224,20 @@ globalThis.TrustyCodes = deps => {
     if (msg.type === "unpair") return exclusive(unpair);
     const cred = await credential();
     if (msg.type === "grants") return {ok:true, grants:await listGrants(cred)};
+    // #12246: the owner's typing grants for secret fields; the broker validates the site and keeps them.
+    if (msg.type === "typing_grant") {
+      if (typeof msg.site !== "string" || !msg.site) throw new Error("InvalidRequest");
+      const {grant, site} = await bootstrap({op:"typing_grant", ...cred, site:msg.site});
+      return {ok:true, grant, site};
+    }
+    if (msg.type === "typing_grants") return {ok:true, grants:(await bootstrap({op:"typing_grants", ...cred})).grants};
+    if (msg.type === "revoke_typing_grant") {
+      if (typeof msg.grant !== "string" || !msg.grant) throw new Error("InvalidRequest");
+      return {ok:true, revoked:(await bootstrap({op:"revoke_typing_grant", ...cred, grant:msg.grant})).revoked};
+    }
+    if (msg.type === "revoke_typing_grants") {
+      return {ok:true, revoked:(await bootstrap({op:"revoke_typing_grants", ...cred})).revoked};
+    }
     if (msg.type === "revoke_grant") {
       if (typeof msg.grant !== "string" || !msg.grant) throw new Error("InvalidRequest");
       const drop = () => changeTable(t => { delete t[msg.grant]; return t; });

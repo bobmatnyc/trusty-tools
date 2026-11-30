@@ -128,6 +128,8 @@ pub const PAGE_ERRORS: &[&str] = &[
     "StaleCapture",
     "OutOfViewport",
     "CaptureTooLarge",
+    // #12246: a secret field without an owner typing grant for its origin.
+    "NotTypable",
 ];
 
 /// Broker refusal: a tab's emulation reset failed and is being retried; `select`
