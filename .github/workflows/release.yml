@@ -524,6 +524,53 @@ jobs:
             AL2023_NO_DEFAULT="false"
             AL2023_FEATURES=""
 
+          elif [[ "$CRATE" == "trusty-architect" ]]; then
+            # #12265: the Architect's scheduler and tools. Every `src/bin` target
+            # ships: `cargo install trusty-architect` places all 22, and the
+            # installer's tarball allowlist and ownership guard read the same
+            # list (trusty-common CRATE_BINARIES). The scheduler is FIRST: it is
+            # the formula's `test do` target and tctl's health-gate binary, and
+            # the only one that answers `--version`. The order must match
+            # CRATE_BINARIES; trusty-installer's
+            # `architect_binaries_match_src_bin_and_release_yml` checks it.
+            # Publishable to crates.io (a library tm depends on), like
+            # trusty-mpm; the real crates.io publish is manual. Pure Rust (libc,
+            # chrono-tz): no ORT, no UI, so the glibc-2.17 zigbuild Linux legs
+            # and no AL2023 variant.
+            ARCHITECT_BINS=(
+              trusty-architect-sched
+              trusty-architect-aliases
+              trusty-architect-brief-id
+              trusty-architect-dashboard-db
+              trusty-architect-dashboard-jsonl
+              trusty-architect-dashboard-updates
+              trusty-architect-gh-session-track
+              trusty-architect-ids36
+              trusty-architect-il
+              trusty-architect-il-agent
+              trusty-architect-level-lint
+              trusty-architect-replay
+              trusty-architect-ruling-pack
+              trusty-architect-spec-drift-check
+              trusty-architect-stale-tasks
+              trusty-architect-stalled-tasks
+              trusty-architect-state-archive
+              trusty-architect-statusline-tee
+              trusty-architect-task-wait-check
+              trusty-architect-usage
+              trusty-architect-usage-probe
+              trusty-architect-verify-claim
+            )
+            CARGO_PKG="trusty-architect"
+            BINARIES="${ARCHITECT_BINS[*]}"
+            SKIP_UI_BUILD="false"
+            CARGO_FEATURES=""
+            NO_DEFAULT_FEATURES="false"
+            NATIVE_LINUX_LINK="false"
+            AL2023_VARIANT="false"
+            AL2023_NO_DEFAULT="false"
+            AL2023_FEATURES=""
+
           # ── Library-only crates — GREEN-SKIP, never an error ─────────────────
           # The branches ABOVE are the authoritative ALLOWLIST of binary-producing
           # crates that ship a standalone distributable binary. Anything that does
@@ -560,6 +607,7 @@ jobs:
             echo "Binary-producing crates (built + released): trusty-search, trusty-memory,"
             echo "  trusty-analyze, trusty-review, trusty-mpm,"
             echo "  trusty-code, trusty-console, trusty-installer (+ tctl alias)."
+            echo "  trusty-architect (22 binaries, #12265)."
             echo "Library-only / internal crates (green-skip, no standalone binary):"
             echo "  trusty-common, trusty-embedderd, trusty-progress,"
             echo "  trusty-assistants, trusty-agents-common, tc-services,"
@@ -584,6 +632,9 @@ jobs:
             echo "al2023_best_effort=$AL2023_BEST_EFFORT"
             echo "bundled=false"
           } >> "$GITHUB_OUTPUT"
+          # #12265: name every binary this run packages, so a dry run's setup
+          # log lists the artifacts before any build leg starts.
+          echo "Resolved: crate=$CRATE cargo_pkg=$CARGO_PKG binaries=$BINARIES"
 
       # ── Build matrix generation ─────────────────────────────────────────────
       # Emits a JSON `include` array consumed by the `build` job's
