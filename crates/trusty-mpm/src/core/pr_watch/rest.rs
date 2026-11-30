@@ -335,11 +335,14 @@ pub fn parse_statuses(body: &str) -> anyhow::Result<(Vec<RollupEntry>, u64)> {
     Ok((entries, total))
 }
 
+/// A page parser: one response body to its rollup entries and the list total.
+type PageParser = fn(&str) -> anyhow::Result<(Vec<RollupEntry>, u64)>;
+
 /// Every page of a list read; `true` when any page was fresh.
 fn paged(
     path: &str,
     get: &mut dyn FnMut(&str) -> anyhow::Result<Fetched>,
-    parse: fn(&str) -> anyhow::Result<(Vec<RollupEntry>, u64)>,
+    parse: PageParser,
 ) -> anyhow::Result<(Vec<RollupEntry>, bool)> {
     let mut all = Vec::new();
     let mut fresh = false;
