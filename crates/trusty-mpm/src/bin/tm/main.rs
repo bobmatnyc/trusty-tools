@@ -241,6 +241,8 @@ async fn main() -> anyhow::Result<()> {
     // Why: parse via `try_parse` so we can attach the workspace-shared
     // "did you mean?" suggestion (issue #216) before exiting on a clap error.
     let argv: Vec<String> = std::env::args().collect();
+    // #9171: `tm architect sched` hands its raw tokens to the scheduler.
+    commands::architect_sched::exit_if_sched(&argv);
 
     // #2118: see this function's module doc for why this runs before parsing.
     // Requires BOTH stdin and stdout to be real terminals — stdout alone is

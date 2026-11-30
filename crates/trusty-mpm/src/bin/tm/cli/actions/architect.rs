@@ -187,7 +187,8 @@ pub(crate) enum ArchitectAction {
     /// Run the installed `trusty-architect-sched` with these arguments (#9171).
     ///
     /// Resolves the scheduler from `PATH`, then the cargo bin directory, and
-    /// passes every argument through (`plist` gains `--exe <resolved path>`).
+    /// passes every argument through verbatim, a leading `--help` included
+    /// (`plist` gains `--exe <resolved path>`).
     /// Exits with the scheduler's code. A missing scheduler exits 1 and names
     /// the install command; nothing is installed.
     Sched {

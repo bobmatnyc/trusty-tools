@@ -53,8 +53,37 @@ fn architect_help_lists_sched() {
     );
 }
 
+/// The raw-argv intercept hands the scheduler every token after `sched`,
+/// including a leading flag clap would take for tm's own; other argv is not
+/// intercepted.
+#[test]
+fn sched_args_take_every_token_after_sched_verbatim() {
+    let argv = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    for rest in [
+        &[][..],
+        &["--help"],
+        &["-h"],
+        &["--version"],
+        &["--url", "x"],
+        &["--account", "a", "status"],
+        &["plist", "--exe", "/x"],
+    ] {
+        let full = argv(&[&["tm", "architect", "sched"][..], rest].concat());
+        assert_eq!(sched_args(&full), Some(&argv(rest)[..]), "{rest:?}");
+    }
+    for other in [
+        &["tm"][..],
+        &["tm", "architect"],
+        &["tm", "architect", "poll", "sched"],
+        &["tm", "sched", "architect"],
+        &["tm", "--url", "u", "architect", "sched"],
+    ] {
+        assert_eq!(sched_args(&argv(other)), None, "{other:?}");
+    }
+}
+
 /// A missing scheduler is `require()`'s error: it names the binary and the
-/// install command, and nothing is spawned.
+/// install command, nothing is spawned, and `run`'s path exits non-zero.
 #[test]
 fn sched_missing_binary_reports_the_require_error() {
     let empty = tempfile::tempdir().expect("tempdir");
@@ -65,6 +94,21 @@ fn sched_missing_binary_reports_the_require_error() {
         "{err}"
     );
     assert!(err.contains(INSTALL_COMMAND), "{err}");
+    assert_eq!(run_with(&["status".to_owned()], &in_dir(empty.path())), 1);
+}
+
+/// A resolved scheduler that cannot be spawned (not executable) is reported
+/// with its path, and `run`'s path exits non-zero.
+#[cfg(unix)]
+#[test]
+fn sched_spawn_failure_exits_non_zero() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join(SCHED_BIN);
+    std::fs::write(&path, "#!/bin/sh\nexit 0\n").expect("write a non-executable file");
+    let err = status_with(&[], &in_dir(dir.path())).expect_err("spawn fails");
+    assert!(err.starts_with("cannot run "), "{err}");
+    assert!(err.contains(&path.display().to_string()), "{err}");
+    assert_eq!(run_with(&[], &in_dir(dir.path())), 1);
 }
 
 /// The resolved scheduler gets the arguments and its exit code is returned.
