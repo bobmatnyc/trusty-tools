@@ -264,6 +264,11 @@ pub(crate) const DOCTOR_CHECKS: &[(&str, &str)] = &[
         "rtk",
         "Warns when the `rtk` binary is not on PATH. `tm compress` shells out to rtk and falls back to a slower native compressor when it is absent, silently — so an install that never pulled rtk in reads exactly like one that did. Advisory: the fallback keeps compression working, so a missing rtk never turns `tm doctor` red. Remediation: install with `brew install rtk`; do not run `rtk init`, tm invokes rtk directly — `rtk init` / `rtk init -g` install a competing PreToolUse Bash hook. The Homebrew formula carries `depends_on \"rtk\"`, so only `cargo install` users have to install it themselves (issue #7311).",
     ),
+    // #12263: a doctor row for trusty-summarizer.
+    (
+        "summarizer",
+        "Warns when the `trusty-summarizer` binary is not on PATH. The shipped agent instructions tell agents to outline large files with it, and a host without it gave no sign. `Ok` names the resolved path and the version `trusty-summarizer --version` prints, probed under a 2 s bound so a wedged binary cannot hang `tm doctor`. Advisory: agents can still read files directly, so a missing summarizer never turns `tm doctor` red. Remediation: install with `tctl install trusty-summarizer` (issue #12263).",
+    ),
     (
         "architect_sched",
         "Whether the `trusty-architect-sched` binary the Architect's cutover runs is installed, resolved through the shared binary resolver (`PATH`, the well-known bin dirs, then `$CARGO_HOME/bin`), and whether its `--version` matches the trusty-architect release this `tm` was built with. `Warn` when absent, naming the install command (`tctl install`, or `cargo install trusty-architect`) — advisory, never `Fail`, since only the Architect's cutover needs the scheduler; `Warn` too when it reports another version, or none (`version unknown — reinstall`). Read-only (issue #12266).",

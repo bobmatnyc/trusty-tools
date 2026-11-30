@@ -177,6 +177,11 @@ use doctor_gh_account::check_gh_account;
 mod doctor_rtk;
 use doctor_rtk::check_rtk;
 
+// #12263: whether `trusty-summarizer` is on PATH.
+#[path = "doctor_summarizer.rs"]
+mod doctor_summarizer;
+use doctor_summarizer::check_summarizer;
+
 // #12266: the installed trusty-architect-sched and its release.
 #[path = "doctor_architect_sched.rs"]
 mod doctor_architect_sched;
@@ -420,8 +425,9 @@ use doctor_sidecars::{check_memory, check_search};
 /// (#gh-account-awareness — surfaces the active github.com identity and warns
 /// on the multi-account ambiguity), the `rtk` probe (issue #7311 — warns when
 /// the binary `tm compress` shells out to is absent and the slower native
-/// fallback is running silently), and the `oauth_token` probe (issue #2246 —
-/// warns when a managed session risks the `CLAUDE_CONFIG_DIR`-keyed Keychain
+/// fallback is running silently), the `summarizer` probe (issue #12263 —
+/// warns with the install command when `trusty-summarizer` is not on PATH),
+/// and the `oauth_token` probe (issue #2246 — warns when a managed session risks the `CLAUDE_CONFIG_DIR`-keyed Keychain
 /// login loop), the `skill_staleness` and `legacy_sources` probes (issue #2876
 /// — warn when deployed skills differ from the bundled assets, or when legacy
 /// global instruction sources linger), and the `agent_skills` /
@@ -495,7 +501,7 @@ use doctor_sidecars::{check_memory, check_search};
 /// the one tm-managed `CLAUDE_CONFIG_DIR` tier and nowhere else, so
 /// `check_agents`/`check_agent_skills` probe `paths.agent_deploy_dir()`, which
 /// is the same directory whether or not a `project_dir` was supplied.
-/// Test: `run_doctor_produces_eighty_two_checks`,
+/// Test: `run_doctor_produces_eighty_four_checks`,
 /// `agents_check_probes_the_managed_config_tier_not_the_workspace`.
 pub async fn run_doctor(
     project_dir: Option<&Path>,
@@ -691,6 +697,9 @@ pub(crate) async fn run_doctor_with_claims(
     // BINARY dependency — `rtk init` installs a competing PreToolUse hook and
     // is never run.
     checks.push(check_rtk());
+    // #12263: whether `trusty-summarizer`, which agents use to outline large
+    // files, is on PATH. Advisory: Warn with the install command when absent.
+    checks.push(check_summarizer());
     // #12266: whether the scheduler the Architect's cutover runs is installed,
     // and from this release. Advisory: Warn when absent, with the install
     // command; the version probe runs off the async worker.
@@ -1008,7 +1017,7 @@ fn replace_row(
 /// managed Claude config dir, then calls
 /// [`doctor_auto_memory::check_auto_memory`].
 /// Test: the three verdicts are covered directly in `doctor_auto_memory_tests`;
-/// this wiring is covered by `run_doctor_produces_eighty_two_checks`.
+/// this wiring is covered by `run_doctor_produces_eighty_four_checks`.
 async fn auto_memory_row(
     project_dir: Option<&Path>,
     home: &Path,
