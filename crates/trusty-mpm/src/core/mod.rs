@@ -155,6 +155,8 @@ pub mod dbatg;
 pub mod architect_dashboard;
 // #10944: the Architect directory and the dashboard store root the daemon resolves.
 pub mod architect_store;
+// #12266: the installed trusty-architect-sched path, version and command.
+pub mod architect_bin;
 pub mod delegation_authority;
 // #11001: the IL schedule preset and its one writer, `tm il config`.
 pub mod deploy_validate;

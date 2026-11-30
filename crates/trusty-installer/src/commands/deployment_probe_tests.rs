@@ -36,6 +36,22 @@ impl CommandRunner for Answers {
     }
 }
 
+/// Answers `--version` through [`Answers`] and hands every other verb to the
+/// wrapped runner (#12335).
+#[cfg(unix)]
+struct VersionAnswered<'a>(&'a dyn CommandRunner);
+
+#[cfg(unix)]
+impl CommandRunner for VersionAnswered<'_> {
+    fn run(&self, program: &Path, args: &[&str]) -> std::io::Result<RunOutput> {
+        if args == ["--version"] {
+            Answers.run(program, args)
+        } else {
+            self.0.run(program, args)
+        }
+    }
+}
+
 /// Writes an executable shell script `name` with `body` into `dir`.
 #[cfg(unix)]
 fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
@@ -61,26 +77,32 @@ fn none_running(_: &str) -> RunningVersion {
 /// nothing and was killed at 20s.
 /// What: a binary that hangs on `--version`, and a trusty-review that hangs on
 /// its content check, each finish inside the deadline as a check that could
-/// not run, which blocks an install and never reads clean.
+/// not run, which blocks an install and never reads clean. Each hung verb runs
+/// through the production runner; trusty-review's `--version` is answered by
+/// [`VersionAnswered`], so every timed process is one that never exits.
 /// Test: This is the test.
 #[cfg(unix)]
 #[test]
 fn a_hung_member_is_a_failed_check_not_a_stall_10607() {
     let runner = ProcessRunner::with_deadline(Duration::from_millis(500));
-    let cases = [
-        ("tool", "exec sleep 30", DriftKind::Unverified),
+    // #12335: a real `--version` that had to exit within 0.5 s timed out on a
+    // loaded host and added an Unverified finding. Every timed process here is
+    // `exec sleep 30`, which cannot exit before the deadline.
+    let version_answered = VersionAnswered(&runner);
+    let cases: [(&str, &dyn CommandRunner, DriftKind); 2] = [
+        ("tool", &runner, DriftKind::Unverified),
         (
             "trusty-review",
-            "case \"$1\" in --version) echo \"trusty-review 1.0.0\";; *) sleep 30;; esac",
+            &version_answered,
             DriftKind::ContentUnverified,
         ),
     ];
-    for (member, body, kind) in cases {
+    for (member, member_runner, kind) in cases {
         let dir = tempfile::tempdir().expect("tempdir");
-        let bin = script(dir.path(), member, body);
+        let bin = script(dir.path(), member, "exec sleep 30");
         let loaded = record_of(dir.path(), member, &bin);
         let started = Instant::now();
-        let result = audit(&loaded, &[], &runner, &none_running);
+        let result = audit(&loaded, &[], member_runner, &none_running);
         assert!(
             started.elapsed() < Duration::from_secs(10),
             "{member}: the audit waited {:?} on a hung binary",

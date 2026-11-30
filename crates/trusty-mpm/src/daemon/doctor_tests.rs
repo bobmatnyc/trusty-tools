@@ -425,7 +425,7 @@ fn an_absent_path_still_matches_the_recorded_spelling_of_itself() {
 }
 
 #[tokio::test]
-async fn run_doctor_produces_eighty_three_checks() {
+async fn run_doctor_produces_eighty_four_checks() {
     // Issue #2158 added the `deployment` probe (nine → ten); issue #2246
     // adds `oauth_token` (ten → eleven); issue #2876 adds `skill_staleness`
     // and `legacy_sources` (eleven → thirteen); DOC-42 / issue #2889 adds
@@ -485,6 +485,8 @@ async fn run_doctor_produces_eighty_three_checks() {
     // #10041 adds claude_json_secrets (seventy-nine → eighty).
     // #12267 adds launchd_addr_flag (eighty-one → eighty-two).
     // #12263 adds summarizer (eighty-two → eighty-three).
+    // #12266 adds architect_sched (eighty-three → eighty-four; the tally above
+    // missed one addition, the list below is the count).
     //
     // The test NAME had drifted four additions behind the tally above by the
     // time #6586 landed — it still read `thirty_two`. Renaming it is part of
@@ -572,6 +574,8 @@ async fn run_doctor_produces_eighty_three_checks() {
         "rtk",
         // #12263: whether trusty-summarizer is on PATH.
         "summarizer",
+        // #12266: the installed trusty-architect-sched and its release.
+        "architect_sched",
         // #7097: whether the issues opened this week carry the milestone,
         // project and component label the ticketing standard requires.
         "issue_audit_recent",

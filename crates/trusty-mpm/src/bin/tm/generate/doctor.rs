@@ -270,6 +270,10 @@ pub(crate) const DOCTOR_CHECKS: &[(&str, &str)] = &[
         "Warns when the `trusty-summarizer` binary is not on PATH. The shipped agent instructions tell agents to outline large files with it, and a host without it gave no sign. `Ok` names the resolved path and the version `trusty-summarizer --version` prints, probed under a 2 s bound so a wedged binary cannot hang `tm doctor`. Advisory: agents can still read files directly, so a missing summarizer never turns `tm doctor` red. Remediation: install with `tctl install trusty-summarizer` (issue #12263).",
     ),
     (
+        "architect_sched",
+        "Whether the `trusty-architect-sched` binary the Architect's cutover runs is installed, resolved through the shared binary resolver (`PATH`, the well-known bin dirs, then `$CARGO_HOME/bin`), and whether its `--version` matches the trusty-architect release this `tm` was built with. `Warn` when absent, naming the install command (`tctl install`, or `cargo install trusty-architect`) — advisory, never `Fail`, since only the Architect's cutover needs the scheduler; `Warn` too when it reports another version, or none (`version unknown — reinstall`). Read-only (issue #12266).",
+    ),
+    (
         "issue_audit_recent",
         "Warns when an OPEN issue created in the last 7 days misses what the ticketing standard requires — a GitHub Project, a milestone (or a `no-milestone: <reason>` comment), or a component label — naming the failing issue numbers and the requirement each missed. Advisory: ticket hygiene never turns `tm doctor` red. A `gh` that is absent, unauthenticated, or erroring reports UNDETERMINED rather than a pass, since an audit that did not run has not found the tickets clean. Run `tm issue audit <N>` for one issue's detail (issue #7097).",
     ),
