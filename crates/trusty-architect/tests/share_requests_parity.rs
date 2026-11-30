@@ -12,6 +12,7 @@ use std::process::Command;
 use serde_json::Value;
 use trusty_architect::share::requests::{alert_rows, enqueue, last_shares, queued};
 use trusty_architect::share::requests_cli::{Options, run};
+use trusty_architect::writers::find_checkout;
 
 const NOW: &str = "2026-11-01T12:00:00Z";
 
@@ -191,4 +192,80 @@ fn share_requests_binary_lists_an_empty_inbox() {
         .expect("binary runs");
     assert_eq!(out.status.code(), Some(0));
     assert!(out.stdout.is_empty() && out.stderr.is_empty());
+}
+
+/// The installed binary with neither path variable set, run in `cwd`.
+fn bare_binary(cwd: &Path, args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_trusty-architect-share-requests"))
+        .args(args)
+        .env_remove("SUPERVISOR_INBOX_DIR")
+        .env_remove("SHARE_LOG")
+        .current_dir(cwd)
+        .output()
+        .expect("binary runs")
+}
+
+/// #12279: outside a checkout the defaults have no root, so the binary
+/// refuses before it reads the queue or takes the lock.
+#[test]
+fn share_requests_binary_refuses_outside_a_checkout() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    assert!(
+        find_checkout(tmp.path()).is_none(),
+        "the temp dir must sit outside any checkout"
+    );
+    let refusal = "share_requests.py: no Architect checkout (ARCHITECT.md) at or above \
+                   the working directory; set SUPERVISOR_INBOX_DIR and SHARE_LOG\n";
+    for args in [
+        &["list"][..],
+        &["done", "sr00000001", "--url", "U", "--ext-id", "E"][..],
+    ] {
+        let out = bare_binary(tmp.path(), args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: exit code");
+        assert_eq!(String::from_utf8_lossy(&out.stderr), refusal, "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}: stdout");
+        assert!(!tmp.path().join("inbox").exists(), "{args:?}: no inbox/");
+        assert_eq!(
+            listing(tmp.path()),
+            Vec::<String>::new(),
+            "{args:?}: no lock"
+        );
+    }
+}
+
+/// #12279: from a directory below a checkout, the default inbox and share
+/// log are the checkout's `inbox/` and `local/share-log.jsonl`.
+#[test]
+fn share_requests_binary_defaults_into_the_checkout() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path();
+    fs::write(root.join("ARCHITECT.md"), "synthetic checkout marker\n").expect("marker");
+    fs::create_dir_all(root.join("inbox")).expect("inbox");
+    fs::write(
+        root.join("inbox/share-requests.jsonl"),
+        concat!(
+            r#"{"id": "sr00000001", "ts": "t", "target": "slack", "project": "p", "path": "a.md", "mb_id": "", "title": "T", "status": "queued"}"#,
+            "\n"
+        ),
+    )
+    .expect("seed queue");
+    let cwd = root.join("proj/sub");
+    fs::create_dir_all(&cwd).expect("cwd");
+    let out = bare_binary(&cwd, &["list"]);
+    assert_eq!(out.status.code(), Some(0), "list: {out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "sr00000001 slack - p/a.md T\n"
+    );
+    let out = bare_binary(&cwd, &["done", "sr00000001", "--url", "U", "--ext-id", "E"]);
+    assert_eq!(out.status.code(), Some(0), "done: {out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "sr00000001 done slack U\n"
+    );
+    assert!(
+        root.join("local/share-log.jsonl").is_file(),
+        "the share log lands in the checkout"
+    );
+    assert_eq!(listing(&cwd), Vec::<String>::new(), "nothing under the cwd");
 }

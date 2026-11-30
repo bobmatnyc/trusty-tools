@@ -103,6 +103,7 @@ mod tmux;
 pub mod transcript; // See #12277
 pub mod verbs;
 pub mod verify_claim; // See #12028 P1g
+mod word_table; // See #12279
 pub mod writers; // See #12028 P1e
 
 pub use classify::input_state_for_send;
