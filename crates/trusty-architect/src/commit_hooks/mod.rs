@@ -81,11 +81,11 @@ impl HookOutcome {
 /// A bounded run that must have started, finished and exited 0.
 ///
 /// Why: every persisted write of the hooks runs a child (`git`, `sqlite3`,
-/// `datg.py`, `task_progress.py`); a dropped result let state advance past
-/// a failed write (#12282 fail-closed).
+/// `datg.py`, `task_progress.py`); a dropped result hid a failed write
+/// (#12282).
 /// What: `Ok` with the output on exit 0; otherwise `Err` naming `what`, the
 /// exit status and the first 200 chars of the child's stderr.
-/// Test: `worker_fails_closed_when_the_ledger_update_fails`.
+/// Test: `worker_runs_task_progress_after_the_ledger_update_fails`.
 pub(crate) fn checked(
     what: &str,
     run: Result<crate::process::Finished, crate::process::RunFailure>,

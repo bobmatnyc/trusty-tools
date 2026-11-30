@@ -7,14 +7,15 @@
 //! id with its date, and appends the trailers with `git interpret-trailers`.
 //! [`post_commit`] detaches [`post_commit_worker`], which records the
 //! `commit` event, runs `datg.py update --note` with the changed paths and
-//! then `task_progress.py`. Fail-closed (#12282): a trailer write that fails
-//! refuses the commit; a worker step that fails stops the worker, which
-//! exits 1 naming it, and no later step runs.
+//! then `task_progress.py`. #12282: a trailer write that fails lets the
+//! commit through with a warning naming the missing trailers, as the script
+//! does; a worker step that fails is an error on stderr, the later steps
+//! still run, and the worker exits 1.
 //! Edges: `datg.py` and `task_progress.py` run from the checkout's
 //! `scripts/` as the script runs them (their ports are W3e and W3d1).
 //! Test: `commit_msg_matches_python_goldens`, `post_commit_worker_runs_its_steps`,
-//! `commit_msg_refuses_when_the_trailers_cannot_be_written`,
-//! `worker_fails_closed_when_the_event_write_fails`.
+//! `commit_msg_warns_when_the_trailers_cannot_be_written`,
+//! `worker_runs_every_step_after_the_event_write_fails`.
 // #12282: the W2b commit hooks port.
 
 use std::path::Path;
@@ -39,7 +40,7 @@ fn git(repo: &Path, args: &[&str]) -> Option<String> {
         .map(|d| String::from_utf8_lossy(&d.stdout).into_owned())
 }
 
-/// A git read the worker writes from: it must exit 0 (#12282 fail-closed).
+/// A git read the worker writes from; a non-zero exit is an error (#12282).
 fn git_checked(repo: &Path, args: &[&str]) -> Result<String, String> {
     let mut cmd = Command::new("git");
     cmd.args(args).current_dir(repo);
@@ -66,6 +67,14 @@ fn reject(msg: String) -> HookOutcome {
 }
 
 /// `commit_msg(path, repo, db, il_dir)`.
+///
+/// Why: a commit names its task and carries the `Task:`/`Tokens:` trailers.
+/// What: exit 1 on a missing or unknown task id or an unwritable stamped
+/// message; a trailer write that fails exits 0 with a stderr warning naming
+/// both trailers, as the script lets the commit through.
+/// Test: `commit_msg_matches_python_goldens`,
+/// `commit_msg_refuses_when_the_stamped_message_cannot_be_written`,
+/// `commit_msg_warns_when_the_trailers_cannot_be_written`.
 pub(crate) fn commit_msg(path: &Path, paths: &Paths) -> HookOutcome {
     let msg = match crate::pyjson_file::read_text(path) {
         Ok(m) => m,
@@ -132,13 +141,16 @@ pub(crate) fn commit_msg(path: &Path, paths: &Paths) -> HookOutcome {
     ])
     .arg(path)
     .current_dir(&paths.repo);
-    // #12282: the trailers are the commit's task record; a commit without
-    // them is refused, not let through.
+    // #12282: as the script, a trailer write never blocks the commit; the
+    // failure is a warning naming the missing trailers, not a silent pass.
     match checked("git interpret-trailers", run_bounded(cmd, GIT_TIMEOUT)) {
         Ok(_) => HookOutcome::ok(),
-        Err(e) => reject(format!(
-            "commit hook: cannot add the Task/Tokens trailers: {e}\n"
-        )),
+        Err(e) => HookOutcome {
+            code: 0,
+            stderr: format!(
+                "commit hook: warning: the commit has no `{task_t}` and no `{tokens_t}` trailer: {e}\n"
+            ),
+        },
     }
 }
 
@@ -191,7 +203,24 @@ impl WorkerSteps for RealSteps<'_> {
     }
 }
 
+/// Appends `post-commit <what> failed: <e>` to the worker's error text.
+fn failed(errors: &mut String, what: &str, e: &str) {
+    errors.push_str(&format!("post-commit {what} failed: {e}\n"));
+}
+
 /// `post_commit_worker(repo)`.
+///
+/// Why: the commit's event row, ledger note and progress run must not drop
+/// a failure silently, and one failed step must not cost the others.
+/// What: runs every step the script ran, in its order: `git rev-parse` and
+/// the `%ct` read, the `tasks.db` `commit` event, `git diff-tree`, the
+/// `datg.py` ledger note and `task_progress.py`. Each failure adds a
+/// `post-commit <step> failed: ...` line to stderr and the next step runs;
+/// the exit is 1 when any step failed, else 0.
+/// Test: `worker_runs_every_step_after_the_event_write_fails`,
+/// `worker_runs_task_progress_after_the_ledger_update_fails`,
+/// `worker_reports_every_failed_step_and_exits_1`,
+/// `worker_exits_0_when_every_step_succeeds`.
 pub(crate) fn post_commit_worker(paths: &Paths, steps: &mut dyn WorkerSteps) -> HookOutcome {
     let repo = &paths.repo;
     let Some(msg) = git(repo, &["log", "-1", "--format=%B"]) else {
@@ -203,27 +232,23 @@ pub(crate) fn post_commit_worker(paths: &Paths, steps: &mut dyn WorkerSteps) -> 
     let Some((tid, date)) = task_ref(&msg) else {
         return HookOutcome::ok();
     };
-    // #12282 fail-closed: the first failed step stops the worker with exit 1;
-    // no later write runs on a missing or failed earlier one.
-    let fail = |what: &str, e: String| HookOutcome {
-        code: 1,
-        stderr: format!("post-commit {what} failed: {e}\n"),
-    };
-    let sha = match git_checked(repo, &["rev-parse", "HEAD"]) {
-        Ok(s) => strip(&s).to_owned(),
-        Err(e) => return fail("event", e),
-    };
-    let ct = match git_checked(repo, &["log", "-1", "--format=%ct", &sha]) {
-        Ok(c) => c,
-        Err(e) => return fail("event", e),
-    };
+    // #12282: every step runs as the script ran it; a failed one is an
+    // error on stderr and makes the exit 1, never a skip.
+    let mut errors = String::new();
     let (task, src) = match &date {
         Some(d) => (format!("{tid}@{d}"), "stamp"),
         None => (tid.clone(), "inferred"),
     };
-    if let Err(e) = steps.record_event(strip(&ct), &task, src, &sha) {
-        return fail("event", e);
+    let sha = git_checked(repo, &["rev-parse", "HEAD"]).map(|s| strip(&s).to_owned());
+    let event = sha.clone().and_then(|sha| {
+        let ct = git_checked(repo, &["log", "-1", "--format=%ct", &sha])?;
+        steps.record_event(strip(&ct), &task, src, &sha)
+    });
+    if let Err(e) = event {
+        failed(&mut errors, "event", &e);
     }
+    // The script goes on with an empty sha when `rev-parse` fails.
+    let sha = sha.unwrap_or_default();
     let diff = [
         "diff-tree",
         "--no-commit-id",
@@ -232,22 +257,25 @@ pub(crate) fn post_commit_worker(paths: &Paths, steps: &mut dyn WorkerSteps) -> 
         "--root",
         "HEAD",
     ];
-    let names = match git_checked(repo, &diff) {
-        Ok(n) => n,
-        Err(e) => return fail("IL update", e),
-    };
+    let names = git_checked(repo, &diff).unwrap_or_else(|e| {
+        failed(&mut errors, "changed-paths read", &e);
+        String::new()
+    });
     let changed: Vec<String> = names.split_whitespace().map(str::to_owned).collect();
     if let Err(e) = steps.il_update(&tid, &il_note(&sha, &changed)) {
-        return fail("IL update", e);
+        failed(&mut errors, "IL update", &e);
     }
     if let Err(e) = steps.task_progress() {
-        return fail("task progress", e);
+        failed(&mut errors, "task progress", &e);
     }
-    HookOutcome::ok()
+    HookOutcome {
+        code: i32::from(!errors.is_empty()),
+        stderr: errors,
+    }
 }
 
 /// `post_commit(repo)`: start the worker detached so the commit returns at once.
-/// A worker that cannot start exits 1 naming the error (#12282 fail-closed).
+/// A worker that cannot start exits 1 naming the error (#12282).
 // The worker outlives this process by design (start_new_session in the script).
 #[allow(clippy::zombie_processes)]
 pub(crate) fn post_commit(worker: &mut Command) -> HookOutcome {
