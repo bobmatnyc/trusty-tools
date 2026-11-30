@@ -1,0 +1,2 @@
+Changed
+- The ADR-0044 source-write denial names the cross-repo case. When the write lands in a main checkout the session is not standing in, the text says `isolation: "worktree"` cannot help there and gives the remedy: the PM runs `git -C <target> worktree add .claude/worktrees/<name>` and re-dispatches with that worktree's absolute path (Refs [#7737](https://github.com/bobmatnyc/trusty-tools/issues/7737))

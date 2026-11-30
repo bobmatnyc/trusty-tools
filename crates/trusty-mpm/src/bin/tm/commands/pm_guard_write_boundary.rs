@@ -244,8 +244,11 @@ fn deny_reason_for_target(target: &str, cwd: &Path, home: Option<&str>) -> Optio
     if is_documents_repo(&root) {
         return None;
     }
+    // #7737: a checkout the caller is not standing in is another repository,
+    // where `isolation: "worktree"` (a worktree of the session's repo) cannot help.
+    let cross_repo = (!cwd.starts_with(&root)).then_some(root.as_path());
     // The message quotes the spelling the caller used, not the expansion.
-    Some(deny_reason(target))
+    Some(deny_reason(target, cross_repo))
 }
 
 /// The directory name the agent harness gives each session's scratch space.
@@ -537,18 +540,46 @@ fn resolve_write_target(target: &str, cwd: &Path) -> PathBuf {
 /// agent can write to, and the two remedies that actually exist. It says what
 /// IS still writable in the same breath, because "read-only" reads as "you can
 /// do nothing here" and that is not what ADR-0044 decided.
-/// Test: `deny_reason_names_the_file_and_both_remedies`.
-fn deny_reason(target: &str) -> String {
+///
+/// `cross_repo` is the target's checkout root when the caller's cwd is not
+/// inside it (#7737). `isolation: "worktree"` makes a worktree of the SESSION's
+/// repository, so for another repository that remedy is replaced by the one
+/// that works: the PM runs `git -C <root> worktree add .claude/worktrees/<name>`
+/// (ADR-0036's location) and re-dispatches with the worktree's absolute path.
+/// Test: `deny_reason_names_the_file_and_both_remedies`,
+/// `deny_reason_names_the_cross_repo_case_and_its_remedy`,
+/// `denies_a_cross_repo_source_write_with_the_cross_repo_remedy`.
+fn deny_reason(target: &str, cross_repo: Option<&Path>) -> String {
+    // #7737: the same-repo remedy cannot reach another repository's checkout.
+    let remedy = match cross_repo {
+        None => "Do this work in a worktree instead: if you are a dispatched agent, ask the PM \
+                 to re-dispatch you with `isolation: \"worktree\"`, which gets you your own \
+                 tree; if you are the PM, dispatch the change to an agent rather than writing \
+                 it here."
+            .to_string(),
+        Some(root) => {
+            let root = root.display();
+            format!(
+                "This checkout (`{root}`) is a different repository from the one this session \
+                 stands in (cross-repo), so `isolation: \"worktree\"` cannot help: it makes a \
+                 worktree of the session's repository, and `EnterWorktree` refuses a path \
+                 outside it. Do this work in a worktree of THIS repository instead: the PM \
+                 provisions one with `git -C {root} worktree add .claude/worktrees/<name>` and \
+                 re-dispatches you with that worktree's absolute path \
+                 (`{root}/.claude/worktrees/<name>`); if you are a dispatched agent, report \
+                 this to the PM rather than retrying; if you are the PM, provision it that way \
+                 and dispatch the change to an agent."
+            )
+        }
+    };
     format!(
         "Source write denied in a main checkout (ADR-0044): `{target}` is a source file in a \
          project's main checkout, which is read-only apart from documents and configuration. \
          Other sessions stand in this same directory — the reported failure is branches \
          switching under each other and a commit landing on a workstream it did not belong to, \
-         with no error at any step. Do this work in a worktree instead: if you are a dispatched \
-         agent, ask the PM to re-dispatch you with `isolation: \"worktree\"`, which gets you \
-         your own tree; if you are the PM, dispatch the change to an agent rather than writing \
-         it here. Documents (`.md`), configuration (`.toml`, `.json`, `.yaml`), and everything \
-         under `.claude/worktrees/**` stay writable and are not affected by this rule."
+         with no error at any step. {remedy} Documents (`.md`), configuration (`.toml`, \
+         `.json`, `.yaml`), and everything under `.claude/worktrees/**` stay writable and are \
+         not affected by this rule."
     )
 }
 
@@ -1522,9 +1553,77 @@ mod tests {
 
     #[test]
     fn deny_reason_names_the_file_and_both_remedies() {
-        let reason = deny_reason("src/lib.rs");
+        let reason = deny_reason("src/lib.rs", None);
         assert!(reason.contains("src/lib.rs"), "{reason}");
         assert!(reason.contains(r#"isolation: "worktree""#), "{reason}");
         assert!(reason.contains("Documents"), "{reason}");
+        // #7737: a same-repo deny keeps the dispatch remedy, not the cross-repo one.
+        assert!(!reason.contains("cross-repo"), "{reason}");
+    }
+
+    #[test]
+    fn deny_reason_names_the_cross_repo_case_and_its_remedy() {
+        // #7737: `isolation: "worktree"` worktrees the SESSION's repo, so the
+        // deny for another repository must name that case and the PM-provisioned
+        // worktree of the target repository as the remedy.
+        let root = Path::new("/repos/other");
+        let reason = deny_reason("/repos/other/src/lib.rs", Some(root));
+        assert!(reason.contains("ADR-0044"), "{reason}");
+        assert!(reason.contains("cross-repo"), "{reason}");
+        assert!(reason.contains("different repository"), "{reason}");
+        assert!(
+            reason.contains("git -C /repos/other worktree add .claude/worktrees/<name>"),
+            "{reason}"
+        );
+        assert!(
+            reason.contains("/repos/other/.claude/worktrees/<name>"),
+            "{reason}"
+        );
+        assert!(reason.contains("re-dispatches you"), "{reason}");
+        assert!(reason.contains("Documents"), "{reason}");
+    }
+
+    #[test]
+    fn denies_a_cross_repo_source_write_with_the_cross_repo_remedy() {
+        // #7737: the session stands in one main checkout and writes into
+        // another; the deny comes through the real evaluation path.
+        let session = main_checkout();
+        let other = main_checkout();
+        let target = other.path().join("scripts/reading_audio.py");
+        let reason =
+            evaluate_main_checkout_write("Write", Some(&write_input(&target)), session.path())
+                .expect("a source write into another main checkout must be denied");
+        assert!(reason.contains("cross-repo"), "{reason}");
+        let provision = format!(
+            "git -C {} worktree add .claude/worktrees/<name>",
+            other.path().display()
+        );
+        assert!(reason.contains(&provision), "{reason}");
+
+        // The same write from inside that checkout keeps the same-repo remedy.
+        let same = evaluate_main_checkout_write("Write", Some(&write_input(&target)), other.path())
+            .expect("a source write into the cwd's own main checkout must be denied");
+        assert!(!same.contains("cross-repo"), "{same}");
+        assert!(same.contains(r#"isolation: "worktree""#), "{same}");
+    }
+
+    #[test]
+    fn allows_a_cross_repo_write_into_a_pm_provisioned_worktree() {
+        // #7737 acceptance: the remedy the deny names works — a linked worktree
+        // at `<other>/.claude/worktrees/<name>` is writable from a session
+        // standing in a different repository.
+        let session = main_checkout();
+        let other = main_checkout();
+        let tree = other.path().join(".claude/worktrees/fix-7737");
+        std::fs::create_dir_all(&tree).expect("mkdir worktree");
+        std::fs::write(tree.join(".git"), "gitdir: /elsewhere").expect("write .git");
+        assert_eq!(
+            evaluate_main_checkout_write(
+                "Write",
+                Some(&write_input(&tree.join("scripts/reading_audio.py"))),
+                session.path()
+            ),
+            None
+        );
     }
 }
