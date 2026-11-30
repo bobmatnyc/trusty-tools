@@ -132,51 +132,58 @@ fn opts<'a>(w: &World, g: &Value, env: &'a dyn Fn(&str) -> Option<String>) -> Op
     }
 }
 
+/// Runs golden step `n` on `w`; the difference from the golden, if any.
+fn play(w: &World, o: &Options<'_>, n: usize, step: &Value) -> Option<String> {
+    if let Some(argv) = step["argv"].as_array() {
+        let args: Vec<String> = argv
+            .iter()
+            .map(|a| w.unscrub(a.as_str().expect("arg")))
+            .collect();
+        let out = run(&args, &mut std::io::empty(), o);
+        let got = (
+            i64::from(out.code),
+            w.scrub(&out.stdout),
+            w.scrub(&out.stderr),
+        );
+        let want = (
+            step["code"].as_i64().expect("code"),
+            step["stdout"].as_str().expect("out").to_owned(),
+            step["stderr"].as_str().expect("err").to_owned(),
+        );
+        return (got != want)
+            .then(|| format!("step {n} {:?}\n  want {want:?}\n  got  {got:?}", argv));
+    } else if let Some(rel) = step["write"].as_str() {
+        w.write(rel, step["content"].as_str().expect("content"));
+    } else if let Some(rel) = step["remove"].as_str() {
+        std::fs::remove_file(w.path(rel)).expect("remove");
+    } else if let Some(from) = step["copy"].as_str() {
+        w.copy(from, step["to"].as_str().expect("to"));
+    } else {
+        let got = w.scrub(&intake_line(o).unwrap_or_else(|e| format!("error: {e}")));
+        if got != step["line"].as_str().expect("line") {
+            return Some(format!(
+                "step {n} line\n  want {:?}\n  got  {got:?}",
+                step["line"]
+            ));
+        }
+    }
+    None
+}
+
+fn steps(g: &Value) -> &Vec<Value> {
+    g["steps"].as_array().expect("steps")
+}
+
 /// Runs every golden step on a fresh world; returns one line per difference.
 fn replay(g: &Value) -> Vec<String> {
     let w = World::new(g);
     let env = |k: &str| w.env(k);
     let o = opts(&w, g, &env);
-    let mut diffs = Vec::new();
-    for (n, step) in g["steps"].as_array().expect("steps").iter().enumerate() {
-        if let Some(argv) = step["argv"].as_array() {
-            let args: Vec<String> = argv
-                .iter()
-                .map(|a| w.unscrub(a.as_str().expect("arg")))
-                .collect();
-            let out = run(&args, &mut std::io::empty(), &o);
-            let got = (
-                i64::from(out.code),
-                w.scrub(&out.stdout),
-                w.scrub(&out.stderr),
-            );
-            let want = (
-                step["code"].as_i64().expect("code"),
-                step["stdout"].as_str().expect("out").to_owned(),
-                step["stderr"].as_str().expect("err").to_owned(),
-            );
-            if got != want {
-                diffs.push(format!(
-                    "step {n} {:?}\n  want {want:?}\n  got  {got:?}",
-                    argv
-                ));
-            }
-        } else if let Some(rel) = step["write"].as_str() {
-            w.write(rel, step["content"].as_str().expect("content"));
-        } else if let Some(rel) = step["remove"].as_str() {
-            std::fs::remove_file(w.path(rel)).expect("remove");
-        } else if let Some(from) = step["copy"].as_str() {
-            w.copy(from, step["to"].as_str().expect("to"));
-        } else {
-            let got = w.scrub(&intake_line(&o).unwrap_or_else(|e| format!("error: {e}")));
-            if got != step["line"].as_str().expect("line") {
-                diffs.push(format!(
-                    "step {n} line\n  want {:?}\n  got  {got:?}",
-                    step["line"]
-                ));
-            }
-        }
-    }
+    let mut diffs: Vec<String> = steps(g)
+        .iter()
+        .enumerate()
+        .filter_map(|(n, step)| play(&w, &o, n, step))
+        .collect();
     let want: BTreeMap<String, String> = g["final"]
         .as_object()
         .expect("final")
@@ -238,4 +245,107 @@ fn instructions_cli_refuses_a_bad_command_line() {
         &o,
     );
     assert_eq!(out.code, 2, "{out:?}");
+}
+
+/// Every file and folder under `dir`, relative, sorted.
+fn listing(dir: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).expect("read_dir").flatten() {
+            let p = e.path();
+            out.push(
+                p.strip_prefix(dir)
+                    .expect("inside")
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+            if p.is_dir() {
+                stack.push(p);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// The binary with an empty environment plus `env`, run in `cwd`.
+fn bare_binary(cwd: &Path, args: &[&str], env: &[(&str, PathBuf)]) -> std::process::Output {
+    std::process::Command::new(env!("CARGO_BIN_EXE_trusty-architect-instructions"))
+        .args(args)
+        .env_clear()
+        .envs(env.iter().map(|(k, v)| (*k, v)))
+        .current_dir(cwd)
+        .output()
+        .expect("binary runs")
+}
+
+/// #12073: outside a checkout the binary refuses before any file or lock,
+/// with or without the path overrides (schemas and ADRs still need it).
+#[test]
+fn instructions_binary_refuses_outside_a_checkout() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let t = tmp.path();
+    assert!(
+        trusty_architect::writers::find_checkout(t).is_none(),
+        "the temp dir must sit outside any checkout"
+    );
+    let refusal = "instructions.py: no Architect checkout (ARCHITECT.md) at or above \
+                   the working directory\n";
+    let overrides = [
+        ("DASHBOARD_ROOT", t.join("q")),
+        ("INSTRUCTIONS_DIR", t.join("i")),
+        ("INSTRUCTIONS_TRANSCRIPTS", t.join("tr")),
+        ("INSTRUCTIONS_INBOX", t.join("inbox.jsonl")),
+        ("ARCHITECT_REPO", t.join("repo")),
+    ];
+    for env in [&[][..], &overrides[..]] {
+        for args in [
+            &["next"][..],
+            &["create", "--json", "{}"][..],
+            &[
+                "dispose",
+                "--through",
+                "2026-01-01T00:00:00Z",
+                "--note",
+                "x",
+            ][..],
+        ] {
+            let out = bare_binary(t, args, env);
+            assert_eq!(out.status.code(), Some(1), "{args:?} {env:?}: exit code");
+            assert_eq!(String::from_utf8_lossy(&out.stderr), refusal, "{args:?}");
+            assert!(out.stdout.is_empty(), "{args:?}: stdout");
+            assert_eq!(
+                listing(t),
+                Vec::<String>::new(),
+                "{args:?}: no file or lock"
+            );
+        }
+    }
+}
+
+/// #12073: below a checkout the defaults resolve into it, and an override
+/// still wins.
+#[test]
+fn instructions_binary_defaults_into_the_checkout() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path();
+    std::fs::write(root.join("ARCHITECT.md"), "synthetic checkout marker\n").expect("marker");
+    for (dir, id) in [("local/instructions", "IN0007"), ("other", "IN0010")] {
+        std::fs::create_dir_all(root.join(dir)).expect("dir");
+        std::fs::write(
+            root.join(dir).join("registry.jsonl"),
+            format!("{{\"id\": \"{id}\"}}\n"),
+        )
+        .expect("registry");
+    }
+    let cwd = root.join("proj/sub");
+    std::fs::create_dir_all(&cwd).expect("cwd");
+    let out = bare_binary(&cwd, &["next"], &[]);
+    assert_eq!(out.status.code(), Some(0), "default: {out:?}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "IN0008\n", "default");
+    let out = bare_binary(&cwd, &["next"], &[("INSTRUCTIONS_DIR", root.join("other"))]);
+    assert_eq!(out.status.code(), Some(0), "override: {out:?}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "IN0011\n", "override");
+    assert_eq!(listing(&cwd), Vec::<String>::new(), "nothing under the cwd");
 }
