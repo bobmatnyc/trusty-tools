@@ -604,6 +604,33 @@ async fn a_refused_frame_action_is_audited_with_the_frame_origin() {
     broker.close().await;
 }
 
+/// #12244: a `DebuggerBusy` refusal reaches the agent with the worker's
+/// `holder`, `cause` and `next` (in `REFUSAL_FIELDS` order, an unlisted field
+/// dropped), and keeps the lease, so the next click still reaches the worker.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_debugger_busy_click_names_the_holder_and_keeps_the_lease() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("select-reply")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    let click = |id: &str| {
+        format!(r#"{{"op":"page_click","lease":"{A_LEASE}","request_id":"{id}","ref":"e1"}}"#)
+    };
+    send_json(&mut a, &click("b1")).await;
+    let worker_fields = r#","next":"close it, then retry","stray":1,"cause":"Cannot access a chrome-extension:// URL of different extension","holder":"extension-frame","tab":7"#;
+    refuse_next(&mut worker, "DebuggerBusy", worker_fields).await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":false,"error":"DebuggerBusy","tab":7,"holder":"extension-frame","cause":"Cannot access a chrome-extension:// URL of different extension","next":"close it, then retry"}"#
+    );
+    send_json(&mut a, &click("b2")).await;
+    let cmd = recv_json(&mut worker).await;
+    assert_eq!(cmd.get("op"), Some(&Json::from("page_click")));
+    broker.close().await;
+}
+
 /// #11211 AC2: `page_screenshot` on a tab this session does not lease (another
 /// session's live lease, or no lease) is refused `StaleLease` by `leased` and
 /// sends the worker no capture; the holder's own lease does reach the worker.
