@@ -256,7 +256,7 @@ pub(crate) fn precision_census(db: &Database) -> Result<PrecisionCensus> {
     Ok(census)
 }
 
-/// Per-store identity state: the last check, the vector-recall block, the
+/// Per-store identity state: whether a check ran, the vector-recall block, the
 /// precision a write records, and the rebuild slot (#12271).
 ///
 /// Why: the block must be seen by every vector search on the store, and the
@@ -269,7 +269,6 @@ pub(crate) struct IdentityGate {
     checked: AtomicBool,
     blocked: AtomicBool,
     write_precision: RwLock<Option<String>>,
-    last: Mutex<Option<IdentityCheck>>,
     rebuild: Mutex<RebuildSlot>,
 }
 
@@ -296,17 +295,11 @@ impl IdentityGate {
         self.write_precision.read().clone()
     }
 
-    /// The last check's outcome, if one ran.
-    pub(crate) fn last(&self) -> Option<IdentityCheck> {
-        self.last.lock().clone()
-    }
-
     /// Record a check: its outcome, the block it implies, and the active precision.
     pub(crate) fn record(&self, check: IdentityCheck, active: Option<&EmbedderIdentity>) {
         *self.write_precision.write() = active.map(|a| a.precision.clone());
         self.blocked
             .store(check.blocks_vectors(), Ordering::Release);
-        *self.last.lock() = Some(check);
         self.checked.store(true, Ordering::Release);
     }
 

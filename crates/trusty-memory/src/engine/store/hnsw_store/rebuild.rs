@@ -24,12 +24,15 @@ use crate::engine::store::embedder_identity::{
 };
 use crate::engine::store::vector_key::{self, MAX_CHUNKS_PER_DRAWER};
 
+/// Live `(vector, graph id)` rows, as the graph replay takes them.
+pub(super) type LiveRows = Vec<(Vec<f32>, usize)>;
+
 /// Every live `(vector, id)` row in `db`, and the largest id in `VECTORS`.
 ///
 /// What: reads tombstones first, so a deleted point is never returned; a row
 /// whose length is not `dim` is [`HnswStoreError::DimensionMismatch`].
 /// Test: `hydration_restores_index`, `replace_all_rewrites_every_row_and_stamps`.
-pub(super) fn load_live(db: &Database, dim: usize) -> Result<(Vec<(Vec<f32>, usize)>, u64)> {
+pub(super) fn load_live(db: &Database, dim: usize) -> Result<(LiveRows, u64)> {
     let rtx = db.begin_read()?;
     let mut tombstones = HashSet::new();
     for entry in rtx.open_table(DELETED_VECTORS)?.iter()? {
