@@ -223,3 +223,39 @@ test("typing ops pass the granted origins to the page and relay NotTypable", asy
   const click = await f.command("page_click", {...base, secret_origins:["https://a.test"]});
   assert.equal(click.error, "InvalidRequest");
 });
+
+// #12246 review: focus on a frame the top cannot read is decided by the one focused child that answers.
+test("page_type_at classifies focus inside a cross-origin child frame", async () => {
+  const f = await codeFixture();
+  const {grant} = await connectGrant(f);
+  withView(f);
+  const at = {grant, tab:7, document:"doc-7", x:5, y:5, metrics:{...M, zoom:1}, dialog:"dismiss", text:"typed-secret"};
+  const t = f.tabs.get(7);
+  const child = (result, frameId = 3) => ({frameId, documentId:"c" + frameId, result});
+  const inserts = () => f.cdp.filter(c => c.method === "Input.insertText").length;
+  t.byFunc = {pageFocus:{host:true, focused:true}};
+  const cases = [
+    // A secret child field: refused with the child's origin, typed under the child's own grant.
+    [[child({error:"NotTypable", origin:"https://b.test", focused:true})], {}, "https://b.test"],
+    [[child({ok:true, focused:true})], {secret_origins:["https://b.test"]}, true],
+    // A plain child field needs no grant.
+    [[child({ok:true, focused:true})], {}, true],
+    // No focused child, two focused children, or only another host: unclassified.
+    [[child({ok:true, focused:false})], {}, null],
+    [[child({ok:true, focused:true}), child({ok:true, focused:true}, 4)], {}, null],
+    [[child({host:true, focused:true})], {}, null],
+    [[], {}, null],
+  ];
+  for (const [frames, extra, want] of cases) {
+    t.frames = {pageFocus:frames};
+    const before = inserts();
+    const r = await f.command("page_type_at", {...at, ...extra});
+    if (want === true) {
+      assert.deepEqual(r.result, {document:"doc-7"}, JSON.stringify(frames));
+      assert.equal(inserts(), before + 1);
+    } else {
+      assert.deepEqual(r, {id:r.id, ok:false, error:"NotTypable", tab:7, origin:want}, JSON.stringify(frames));
+      assert.equal(inserts(), before);
+    }
+  }
+});

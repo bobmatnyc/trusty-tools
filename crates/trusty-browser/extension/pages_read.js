@@ -51,6 +51,22 @@ globalThis.TrustyPageRead = (() => {
       }
       return false;
     };
+    // #12246: an element's innerText with the content of every secret field inside it removed, so no read, name
+    //   or text match carries a secret contenteditable's or textarea's content. The secret list is built once.
+    let secretList = null;
+    const redacted = node => {
+      const text = node?.innerText ?? "";
+      if (!text) return "";
+      secretList ??= [...walk(document)].filter(secret);
+      let out = text;
+      for (const el of secretList) {
+        if (el !== node && !node.contains(el)) continue;
+        for (const part of [el.innerText, el.textContent, el.value]) {
+          if (typeof part === "string" && part.trim()) out = out.split(part).join("");
+        }
+      }
+      return out;
+    };
     const selector = "a[href],button,input:not([type=hidden]),select,textarea,summary," +
       "[contenteditable]:not([contenteditable=false])," +
       ["button","link","checkbox","radio","tab","menuitem","option","switch","textbox","combobox","searchbox"]
@@ -77,10 +93,11 @@ globalThis.TrustyPageRead = (() => {
     // `own` false skips the element's own text: a field's content is what an agent edits, not its identity.
     function accessibleName(el, own = true) {
       const labelled = (el.getAttribute("aria-labelledby") || "").split(/\s+/).filter(Boolean)
-        .map(id => el.getRootNode().getElementById?.(id)?.innerText || "").join(" ");
-      const labels = [...(el.labels || [])].map(label => label.innerText).join(" ");
+        .map(id => redacted(el.getRootNode().getElementById?.(id))).join(" ");
+      const labels = [...(el.labels || [])].map(redacted).join(" ");
+      // #12246: a secret field's own content is never its name.
       for (const value of [el.getAttribute("aria-label"), labelled, labels, el.getAttribute("placeholder"),
-        own ? el.innerText : "", el.getAttribute("title"), el.getAttribute("alt")]) {
+        own ? redacted(el) : "", el.getAttribute("title"), el.getAttribute("alt")]) {
         const name = clean(value);
         if (name) return name.slice(0, 200);
       }
@@ -220,9 +237,9 @@ globalThis.TrustyPageRead = (() => {
     // A container's name: its label, else a row's own text, else its first heading, legend or caption.
     function containerName(box, kind) {
       const labelled = (box.getAttribute("aria-labelledby") || "").split(/\s+/).filter(Boolean)
-        .map(id => box.getRootNode().getElementById?.(id)?.innerText || "").join(" ");
+        .map(id => redacted(box.getRootNode().getElementById?.(id))).join(" ");
       const heading = kind === "row" ? box : box.querySelector("h1,h2,h3,h4,h5,h6,legend,caption,[role=heading]");
-      for (const value of [box.getAttribute("aria-label"), labelled, heading?.innerText]) {
+      for (const value of [box.getAttribute("aria-label"), labelled, redacted(heading)]) {
         const name = clean(value);
         if (name) return name.slice(0, 200);
       }
@@ -249,7 +266,7 @@ globalThis.TrustyPageRead = (() => {
         if (options.role != null && roleOf(el) !== options.role) continue;
         if (options.name != null && !fold(accessibleName(el)).includes(fold(options.name))) continue;
         const box = el.parentElement?.closest(ANY_CONTAINER);
-        if (options.text != null && ![el, box].some(n => n && fold(n.innerText).includes(fold(options.text)))) continue;
+        if (options.text != null && ![el, box].some(n => n && fold(redacted(n)).includes(fold(options.text)))) continue;
         if (result.matches.length === options.limit) { result.truncated = true; break; }
         result.matches.push({...describe(el), in:container(el)});
       }
@@ -318,7 +335,7 @@ globalThis.TrustyPageRead = (() => {
     let text = "";
     if (options.include_text) {
       const source = scope ?? document.body;
-      text = cut(source ? source.innerText : "", 65536);
+      text = cut(source ? redacted(source) : "", 65536); // #12246
     }
     const share = Math.min(Math.floor(budget / 2), bytes(text) - 2);
     // Elements fill the budget nearest the viewport first, then return in document order.

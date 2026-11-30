@@ -164,7 +164,8 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
         // #12246: `t.byFunc` answers one injected function by name (pageFocus after a coordinate click).
         : t.byFunc?.[func.name] ?? (t.result || (func.name === "pageDrag" ? {ok:true, dropped:true} : {ok:true, x:10, y:20}));
       if (t.throwAfterRun && func.name !== "pageProbe") throw new Error("script error");
-      return [{frameId:0, documentId:t.doc, result}];
+      // #12246: `t.frames[func]` adds child-frame answers to an allFrames injection.
+      return [{frameId:0, documentId:t.doc, result}, ...(target.allFrames ? t.frames?.[func.name] ?? [] : [])];
     }},
     // #11294: CDP input. `t.dialog` opens one native dialog at the mouse press (`t.dialogFails` makes its
     // answer fail); `t.busy` refuses attach; `t.moveAt` names an event type after which the tab gets

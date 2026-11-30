@@ -11,7 +11,9 @@ Test: `test_read_omits_the_value_of_every_secret_field`, `test_read_omits_a_secr
 `test_typing_into_a_secret_field_needs_a_grant_for_its_origin`, `test_a_tab_into_a_secret_field_stops_the_typing`,
 `test_a_character_press_into_a_secret_field_needs_a_grant`,
 `test_a_grant_for_the_top_origin_does_not_cover_a_cross_origin_child`,
-`test_focus_check_classifies_the_focused_field`, `test_the_three_classifier_copies_are_identical`.
+`test_focus_check_classifies_the_focused_field`, `test_focus_inside_an_object_document_is_classified`,
+`test_focus_in_a_cross_origin_child_answers_from_the_child`, `test_no_name_or_find_match_carries_secret_content`,
+`test_include_text_redacts_secret_editing_hosts`, `test_the_three_classifier_copies_are_identical`.
 """
 
 import functools
@@ -36,7 +38,7 @@ FIND = """label => {
     if (hit) return hit;
     for (const el of doc.querySelectorAll("*")) {
       if (el.shadowRoot) { const h = scan(el.shadowRoot); if (h) return h; }
-      if (el.localName === "iframe") {
+      if (el.localName === "iframe" || el.localName === "object") {
         let d = null;
         try { d = el.contentDocument; } catch { d = null; }
         if (d) { const h = scan(d); if (h) return h; }
@@ -94,7 +96,8 @@ def top_origin(server):
 
 
 def child(tab):
-    frame = next(f for f in tab.frames if f.url.startswith("http://child.test:"))
+    frame = next(f for f in tab.frames
+                 if f.url.startswith("http://child.test:") and f.url.endswith("/secret_child.html"))
     load(frame)
     return frame
 
@@ -173,18 +176,58 @@ def test_a_grant_for_the_top_origin_does_not_cover_a_cross_origin_child(tab, ser
     assert type_into(frame, ref, "s", [other]) == {"ok": True}
 
 
+def focus_answer(frame, granted):
+    got = frame.evaluate("g => TrustyPages.pageFocus(g)", granted)
+    assert isinstance(got.pop("focused"), bool), got
+    return got
+
+
 @pytest.mark.parametrize("name, secret", [("pw", True), ("otp-edit", True), ("shadow-pw", True),
                                           ("frame-pw", True), ("user", False), ("frame-user", False)])
 def test_focus_check_classifies_the_focused_field(tab, server, name, secret):
     tab.evaluate(FOCUS, name)
-    got = tab.evaluate("g => TrustyPages.pageFocus(g)", [])
+    got = focus_answer(tab, [])
     assert got == ({"error": "NotTypable", "origin": top_origin(server)} if secret else {"ok": True})
-    assert tab.evaluate("g => TrustyPages.pageFocus(g)", [top_origin(server)]) == {"ok": True}
+    assert focus_answer(tab, [top_origin(server)]) == {"ok": True}
 
 
-def test_focus_in_a_cross_origin_child_cannot_be_classified(tab):
-    tab.evaluate("() => document.getElementById('cross').focus()")
-    assert tab.evaluate("g => TrustyPages.pageFocus(g)", []) == {"error": "NotTypable", "origin": None}
+def test_focus_inside_an_object_document_is_classified(tab, server):
+    tab.evaluate(FOCUS, "object-pw")
+    assert focus_answer(tab, []) == {"error": "NotTypable", "origin": top_origin(server)}
+    assert focus_answer(tab, [top_origin(server)]) == {"ok": True}
+    # A nested document the top cannot read is left to that document's own answer.
+    tab.evaluate("() => document.getElementById('xobj').focus()")
+    assert tab.evaluate("() => document.activeElement.id") == "xobj"
+    assert focus_answer(tab, [top_origin(server)]) == {"host": True}
+
+
+def test_focus_in_a_cross_origin_child_answers_from_the_child(tab, server):
+    frame = child(tab)
+    other = f"http://child.test:{server}"
+    frame.evaluate("() => document.querySelector('[aria-label=frame-pw]').focus()")
+    assert tab.evaluate("() => document.activeElement.id") == "cross"
+    assert focus_answer(tab, [top_origin(server)]) == {"host": True}
+    assert focus_answer(frame, [top_origin(server)]) == {"error": "NotTypable", "origin": other}
+    assert focus_answer(frame, [other]) == {"ok": True}
+    assert frame.evaluate("() => document.hasFocus()") == frame.evaluate("g => TrustyPages.pageFocus(g)", [])["focused"]
+    frame.evaluate("() => document.querySelector('[aria-label=frame-user]').focus()")
+    assert focus_answer(frame, []) == {"ok": True}
+
+
+def test_no_name_or_find_match_carries_secret_content(tab):
+    read = tab.main_frame.evaluate("() => JSON.stringify(TrustyPageRead.pageRead(512, {}))")
+    assert "leak-" not in read
+    for terms in [{"name": "leak"}, {"text": "leak-unlabelled"}, {"text": "leak-row"}]:
+        found = tab.evaluate("t => TrustyPageRead.pageFind(t)", terms)
+        assert found["matches"] == [], (terms, found)
+    row = tab.evaluate("() => TrustyPageRead.pageFind({name:'Row button'})")["matches"]
+    assert len(row) == 1 and "leak-" not in str(row), row
+
+
+def test_include_text_redacts_secret_editing_hosts(tab):
+    text = tab.evaluate("() => TrustyPageRead.pageRead(512, {include_text:true}).text")
+    assert "Plain marker text" in text
+    assert "leak-" not in text, text
 
 
 def test_the_three_classifier_copies_are_identical():

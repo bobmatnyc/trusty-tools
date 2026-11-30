@@ -52,11 +52,14 @@ globalThis.TrustyPages = (() => {
   }
 
   // Why: page_type_at types into whatever its click focused, which may be a secret field (#12246).
-  // What: follows the focused element down open shadow roots and same-origin frames and classifies it with
-  //   pageKeys's rule. A secret field answers NotTypable with its document's origin unless `granted` lists
-  //   that origin; focus that ends on a cross-origin frame cannot be classified here and answers NotTypable
-  //   with a null origin. Self-contained for injection.
-  // Test: tests/extension/test_secret_fields.py `test_focus_check_classifies_the_focused_field`;
+  // What: runs in one frame's document. Follows the focused element down shadow roots (closed ones through
+  //   chrome.dom) and readable nested documents (iframe, frame, object, embed) and classifies it with pageKeys's
+  //   rule: a secret field answers NotTypable with its document's origin unless `granted` lists that origin,
+  //   anything else ok. Focus that ends on a nested browsing context this document cannot read answers
+  //   `host:true`: that frame answers for itself (typable in the worker). Every answer carries `focused`,
+  //   document.hasFocus(). Self-contained for injection.
+  // Test: tests/extension/test_secret_fields.py `test_focus_check_classifies_the_focused_field`,
+  //   `test_focus_inside_an_object_document_is_classified`, `test_focus_in_a_cross_origin_child_answers_from_the_child`;
   //   tests/js/pages.test.mjs `page_type_at into a secret field needs a typing grant`.
   function pageFocus(granted) {
     const SECRET = ["current-password","new-password","one-time-code"];
@@ -71,19 +74,23 @@ globalThis.TrustyPages = (() => {
     };
     // A closed shadow root is reachable only through chrome.dom in the extension's isolated world.
     const rootOf = el => el?.shadowRoot ?? globalThis.chrome?.dom?.openOrClosedShadowRoot?.(el) ?? null;
+    const focused = document.hasFocus();
+    // #12246 review: every element that can hold a nested document, not only iframe and frame.
+    const NESTED = ["iframe","frame","object","embed"];
     let node = document.activeElement;
     for (;;) {
       const root = rootOf(node);
       if (root?.activeElement) { node = root.activeElement; continue; }
-      if (node?.localName !== "iframe" && node?.localName !== "frame") break;
+      if (!NESTED.includes(node?.localName)) break;
       let inner = null;
       try { inner = node.contentDocument; } catch { inner = null; }
-      if (!inner) return {error:"NotTypable", origin:null};
+      if (!inner) return {host:true, focused};
       node = inner.activeElement;
     }
-    if (!secret(node)) return {ok:true};
+    if (!secret(node)) return {ok:true, focused};
     const origin = node.ownerDocument?.defaultView?.origin ?? null;
-    return Array.isArray(granted) && granted.includes(origin) ? {ok:true} : {error:"NotTypable", origin};
+    return Array.isArray(granted) && granted.includes(origin) ? {ok:true, focused}
+      : {error:"NotTypable", origin, focused};
   }
 
   // Why: a drag must start and end on elements a read of this document reported (#11288).
@@ -364,6 +371,8 @@ globalThis.TrustyPages = (() => {
       // #12246: a character key never reaches a secret field without a grant, not even as a keydown.
       if (d.text !== undefined && !flags.ctrlKey && !flags.metaKey) guard(node);
       [node, go] = follow(node, () => fire(node, "keydown", d, flags));
+      // #12246 review: a keydown handler may move focus into a secret field before keypress.
+      if (d.text !== undefined && !flags.ctrlKey && !flags.metaKey) guard(node);
       if (go && (d.text !== undefined || d.key === "Enter") && !flags.ctrlKey && !flags.metaKey) {
         [node, go] = follow(node, () => fire(node, "keypress", d, flags));
       }
@@ -964,18 +973,33 @@ TrustyPages.commands = deps => {
 
   const originField = v => typeof v === "string" && v.length <= 2048 ? v : null;
   // Why: Input.insertText goes to whatever the click focused, which may be a secret field (#12246).
-  // What: injects pageFocus into the lease's document after the click; NotTypable (or any answer that does not
-  //   confirm a typable focus) refuses with the field's origin before any text is sent.
-  // Test: tests/js/pages.test.mjs `page_type_at into a secret field needs a typing grant`.
+  // What: injects pageFocus into every frame after the click. The top frame must answer from the lease's
+  //   document. When its focus ends on a frame it cannot read, the one other frame that has focus and answers
+  //   for a field of its own decides, against that frame's origin. No such frame, several, a malformed answer
+  //   or a failed injection refuses NotTypable with a null origin; a secret field refuses with its origin.
+  //   Nothing is typed before this returns.
+  // Test: tests/js/pages.test.mjs `page_type_at into a secret field needs a typing grant`,
+  //   `page_type_at classifies focus inside a cross-origin child frame`.
   async function typable(req) {
-    let hit;
+    const unknown = () => refuse("NotTypable", {tab:req.tab, origin:null});
+    let hits;
     try {
-      [hit] = await chrome.scripting.executeScript({target:{tabId:req.tab, documentIds:[req.document]},
-        func:pageFocus, args:[grantedOf(req)]});
-    } catch { throw refuse("NotTypable", {tab:req.tab, origin:null}); }
-    const result = hit?.result;
-    if (result?.ok === true && hit.documentId === req.document) return;
-    throw refuse("NotTypable", {tab:req.tab, origin:result?.error === "NotTypable" ? originField(result.origin) : null});
+      hits = await chrome.scripting.executeScript({target:{tabId:req.tab, allFrames:true}, func:pageFocus,
+        args:[grantedOf(req)]});
+    } catch { throw unknown(); }
+    const list = Array.isArray(hits) ? hits : [];
+    const top = list.find(h => h?.frameId === 0);
+    if (!top || top.documentId !== req.document) throw unknown();
+    const leaf = r => r !== null && typeof r === "object" && r.host !== true;
+    let answer = top.result;
+    if (!leaf(answer)) {
+      if (answer?.host !== true) throw unknown();
+      const owners = list.filter(h => h && h.frameId !== 0 && leaf(h.result) && h.result.focused === true);
+      if (owners.length !== 1) throw unknown();
+      answer = owners[0].result;
+    }
+    if (answer.ok === true) return;
+    throw refuse("NotTypable", {tab:req.tab, origin:answer.error === "NotTypable" ? originField(answer.origin) : null});
   }
 
   // #12244: the tab's debugger turn (TrustyEmulation.claim); a refused attach on a moved document is
