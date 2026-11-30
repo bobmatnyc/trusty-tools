@@ -116,6 +116,16 @@ path = "src/bin/trusty-architect-usage.rs"
 name = "trusty-architect-usage-probe"
 path = "src/bin/trusty-architect-usage-probe.rs"
 
+# #12285: the cli-profile.py port.
+[[bin]]
+name = "trusty-architect-cli-profile"
+path = "src/bin/trusty-architect-cli-profile.rs"
+
+# #12285: the dream_catchup.py port.
+[[bin]]
+name = "trusty-architect-dream-catchup"
+path = "src/bin/trusty-architect-dream-catchup.rs"
+
 [dependencies]
 # #9171 A1: dependencies are limited to std, serde, thiserror, tracing and
 # libc. A2 adds serde/serde_json for the parity JSON; regex and hashing are
