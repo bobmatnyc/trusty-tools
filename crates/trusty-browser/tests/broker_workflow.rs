@@ -54,12 +54,16 @@ fn open_attaches_to_the_connect_grant_and_audits_it() {
 fn a_malformed_open_is_refused_and_opens_no_session() {
     let dir = state_dir();
     let live = Live::start(dir.path(), json!([tab(7, true)]));
+    // The ticket is checked for shape only: missing, non-string, null, empty
+    // and over-long tickets are each refused (#11207, Architect condition).
     let bad = [
         json!({"op": "open", "workflow": "fixture"}),
+        json!({"op": "open", "workflow": "fixture", "ticket": 7}),
+        json!({"op": "open", "workflow": "fixture", "ticket": null}),
+        json!({"op": "open", "workflow": "fixture", "ticket": ""}),
+        json!({"op": "open", "workflow": "fixture", "ticket": "t".repeat(8193)}),
         json!({"op": "open", "workflow": "fixture", "ticket": "t", "profile": PROFILE}),
         json!({"op": "open", "workflow": "Bad Name", "ticket": "t"}),
-        json!({"op": "open", "workflow": "fixture", "ticket": ""}),
-        json!({"op": "open", "workflow": "fixture", "ticket": 7}),
     ];
     for frame in bad {
         let mut s = live.agent();
@@ -262,6 +266,34 @@ fn a_snapshot_retry_rereads_and_a_changed_retry_conflicts() {
     live.close();
 }
 
+/// Refusals raised before the read still leave an `operation` audit line.
+#[test]
+fn snapshot_refusals_before_the_read_are_audited() {
+    let dir = state_dir();
+    let live = Live::start(dir.path(), json!([tab(7, true)]));
+    let mut s = live.open();
+    let lease = claim(&mut s);
+    let snap = json!({"op": "snapshot", "lease": lease, "request_id": "s1"});
+    assert_eq!(call(&mut s, &snap)["ok"], json!(true));
+    let changed = json!({"op": "snapshot", "lease": "someone-else", "request_id": "s1"});
+    assert_eq!(error(&call(&mut s, &changed)), "Conflict");
+    for rid in [json!(""), json!(null), json!(7)] {
+        let bad = json!({"op": "snapshot", "lease": lease, "request_id": rid});
+        let reply = call(&mut s, &bad);
+        assert_eq!(error(&reply), "InvalidRequest", "{bad}");
+        assert_eq!(reply["field"], json!("request_id"), "{reply}");
+    }
+    let audit = live.audit();
+    let count = |outcome: &str| {
+        let needle = format!(r#""op":"page_read","outcome":"{outcome}""#);
+        audit.lines().filter(|l| l.contains(&needle)).count()
+    };
+    assert_eq!(count("Conflict"), 1, "{audit}");
+    assert_eq!(count("InvalidRequest"), 3, "{audit}");
+    assert_eq!(live.ops().iter().filter(|o| *o == "page_read").count(), 1);
+    live.close();
+}
+
 #[test]
 fn snapshot_past_the_journal_limit_is_session_full() {
     let dir = state_dir();
@@ -274,6 +306,12 @@ fn snapshot_past_the_journal_limit_is_session_full() {
     }
     let full = json!({"op": "snapshot", "lease": lease, "request_id": "one-more"});
     assert_eq!(error(&call(&mut s, &full)), "SessionFull");
+    let audited = live
+        .audit()
+        .lines()
+        .filter(|l| l.contains(r#""op":"page_read","outcome":"SessionFull""#))
+        .count();
+    assert_eq!(audited, 1, "SessionFull is audited");
     live.close();
 }
 

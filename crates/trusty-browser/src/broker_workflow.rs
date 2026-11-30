@@ -1,7 +1,6 @@
 //! Workflow mode on `agent.sock`: `open`, `claim`, `snapshot`, `click`, `release`.
 //!
-//! Why: the owner restored workflow mode (#11207, ruling 2026-11-30) under
-//! design B: each workflow verb runs as an existing page op under a Connect
+//! Why: workflow mode is restored (#11207) under design B: each workflow verb runs as an existing page op under a Connect
 //! grant, so a workflow session gets no access a code session lacks, and no
 //! `routes` row or ticket digest authorizes anything.
 //! What: [`open`] checks the hello's shape and attaches to the one live grant
@@ -121,7 +120,8 @@ async fn claim(core: &Arc<Core>, session: &mut Session) -> Result<Json, Stop> {
     let listed = broker_agent::dispatch(core, session, &tabs).await?;
     let entries = match listed.get("tabs") {
         Some(Json::Array(entries)) => entries.as_slice(),
-        _ => return Ok(listed),
+        // #11207: a listing with no `tabs` fails closed; no lease is implied.
+        _ => return Err(Refusal::new("BrowserRefused").into()),
     };
     let active: Vec<&Json> = entries
         .iter()
@@ -140,26 +140,33 @@ async fn claim(core: &Arc<Core>, session: &mut Session) -> Result<Json, Stop> {
 ///
 /// Why: a read may repeat, but one `request_id` must name one request, so a
 /// changed retry is a `Conflict` and never a read of something else.
-/// What: a known `request_id` with a different request is `Conflict`; a new
-/// one past the journal limit is `SessionFull`; otherwise the read runs
-/// again (so a lease that went stale answers `StaleLease`) and is journaled.
+/// What: the grant checks run first (`GrantEnded`, `BrowserDisconnected`);
+/// then a missing or empty `request_id` is `InvalidRequest`, a known one with
+/// a different request `Conflict`, a new one past the journal limit
+/// `SessionFull`, each with a best-effort `operation` audit line; otherwise
+/// the read runs again (so a stale lease answers `StaleLease`). The journal
+/// keeps only the request: a retry re-reads, so the reply is never stored.
 /// Test: `a_snapshot_retry_rereads_and_a_changed_retry_conflicts`,
+/// `snapshot_refusals_before_the_read_are_audited`,
 /// `snapshot_and_click_with_a_foreign_or_released_lease_are_stale`,
 /// `snapshot_past_the_journal_limit_is_session_full`.
 async fn snapshot(core: &Arc<Core>, session: &mut Session, request: &Json) -> Result<Json, Stop> {
-    let rid = request_string(request, "request_id")?.to_owned();
+    let grant = broker_agent::live_grant(core, session)?;
     let lease = request.get("lease").cloned().unwrap_or(Json::Null);
     let read = Json::object([("op", Json::from("page_read")), ("lease", lease)]);
-    let mut copy = read.clone();
-    copy.insert("request_id", Json::from(rid.as_str()));
-    match session.journal.get(&rid) {
-        Some((seen, _)) if !py_eq(seen, &copy) => return Err(Refusal::new("Conflict").into()),
-        None if session.journal.len() >= JOURNAL_LIMIT => {
-            return Err(Refusal::new("SessionFull").into());
+    let checked = request_string(request, "request_id").and_then(|rid| {
+        let mut copy = read.clone();
+        copy.insert("request_id", Json::from(rid));
+        match session.journal.get(rid) {
+            Some((seen, _)) if !py_eq(seen, &copy) => Err(Refusal::new("Conflict")),
+            None if session.journal.len() >= JOURNAL_LIMIT => Err(Refusal::new("SessionFull")),
+            _ => Ok((rid.to_owned(), copy)),
         }
-        _ => {}
-    }
+    });
+    let (rid, copy) =
+        checked.inspect_err(|exc| broker_agent::refused_before(core, &grant, "page_read", exc))?;
     let reply = broker_agent::dispatch(core, session, &read).await?;
-    session.journal.insert(rid, (copy, reply.clone()));
+    // #11207: a retry re-reads, so the journal holds no page content.
+    session.journal.insert(rid, (copy, Json::Null));
     Ok(reply)
 }

@@ -5,7 +5,7 @@
   "frames": [
    {
     "request": "{\"op\": \"open\", \"workflow\": \"fixture\", \"ticket\": \"plain-ticket\"}",
-    "reply": "{\"ok\":true,\"grant\":\"<grant>\",\"scope\":\"profile\",\"profile\":\"0dcdaf05-6de3-4872-9ad0-186105244c23\",\"email\":\"alpha@example.test\"}"
+    "reply": "{\"ok\":true,\"grant\":\"<grant>\",\"scope\":\"profile\",\"profile\":\"0dcdaf05-6de3-4872-9ad0-186105244c23\",\"email\":\"alpha@example.com\"}"
    }
   ]
  },

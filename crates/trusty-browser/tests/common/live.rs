@@ -23,11 +23,11 @@ use crate::common::{fixture_key, fixture_service};
 
 /// The first profile's credential.
 pub const PROFILE: &str = "0dcdaf05-6de3-4872-9ad0-186105244c23";
-pub const EMAIL: &str = "alpha@example.test";
+pub const EMAIL: &str = "alpha@example.com";
 pub const KEY: &str = "bc1755f18c664ce836300569acb31692fca2cbfa21aeb25edf99aa8127951418";
 /// A second profile, for `ProfileChoiceRequired`.
 pub const PROFILE_B: &str = "1f2e3d4c-5b6a-4978-8a1b-2c3d4e5f6a7b";
-pub const EMAIL_B: &str = "beta@example.test";
+pub const EMAIL_B: &str = "beta@example.com";
 pub const KEY_B: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const NONCE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const WAIT: Duration = Duration::from_secs(10);

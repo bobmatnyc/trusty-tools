@@ -228,14 +228,7 @@ pub(crate) async fn dispatch(
     session: &mut Session,
     request: &Json,
 ) -> Result<Json, Stop> {
-    {
-        let mut inner = core.lock();
-        core.check_live(&mut inner, &session.grant).map_err(fault)?;
-    }
-    let grant = current(core, &session.grant)?;
-    if !grant.active {
-        return Err(gone(&grant).into());
-    }
+    let grant = live_grant(core, session)?;
     let op = request.get("op").and_then(Json::as_str);
     let name = op
         .filter(|o| pages::op_entry(o).is_some())
@@ -318,6 +311,32 @@ pub(crate) async fn dispatch(
         return unknown(session, name, request).ok_or_else(|| gone(&ended).into());
     }
     Ok(reply)
+}
+
+/// The session's grant once the worker and pairing stand and the grant is active.
+///
+/// Why: every op, and every refusal before one, answers `GrantEnded` or
+/// `BrowserDisconnected` first (#11207). What: `check_live`, then the grant,
+/// which must be active. Test: `a_revoked_grant_ends_the_workflow_session`.
+pub(crate) fn live_grant(core: &Core, session: &Session) -> Result<Grant, Stop> {
+    {
+        let mut inner = core.lock();
+        core.check_live(&mut inner, &session.grant).map_err(fault)?;
+    }
+    let grant = current(core, &session.grant)?;
+    if !grant.active {
+        return Err(gone(&grant).into());
+    }
+    Ok(grant)
+}
+
+/// #11207: the best-effort `operation` line of a refusal raised before `op` runs.
+pub(crate) fn refused_before(core: &Core, grant: &Grant, op: &str, exc: &Refusal) {
+    let extra = vec![
+        ("op", Some(Json::from(op))),
+        ("outcome", Some(Json::from(exc.code.as_str()))),
+    ];
+    core.audit.best_effort("operation", &line(grant, extra));
 }
 
 /// A mutating op's journaled `OutcomeUnknown`; `None` for a read.
