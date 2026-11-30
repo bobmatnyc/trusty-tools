@@ -1,2 +1,0 @@
-Fixed
-- The new-session picker no longer lists projects that a session start or the daemon registered by itself, unless the project is the repo in the current directory, which the picker still offers and preselects. Each `projects.json` row now records `registered_via` (`explicit`, `auto` or `config`). An explicit registration upgrades an `auto` row, and an automatic one never downgrades an `explicit` row. Rows written before this field have none and stay visible, and `tm project list` still shows every row ([#12216](https://github.com/bobmatnyc/trusty-tools/issues/12216))

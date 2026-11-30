@@ -6,6 +6,42 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [1.2.0] — 2026-11-30
+
+### Added
+
+- The daemon now deletes a duplicate or unregistered index, corpus included, once it has been idle for 30 days. Duplicate means a worktree root, so a worktree session's own index is covered, or an index parked as `worktree` or `operator`; unregistered means parked as `decommissioned`. Idle time runs from the latest of `last_queried_unix` and `last_indexed_unix` in `indexes.toml`, or from the park time when that is later; grep, global grep, chunk pages and the `search.query.all` fan-out now write `last_queried_unix` too, as search already did. An index with neither stamp (a stamp of 0 counts as none), a main checkout or other registered non-duplicate index, an index named in tm's active set, and a loaded, warm-pinned or reindexing index are kept. Each delete decides again from fresh inputs under the index's teardown lock, so an index loaded, named in the active set or used after the pass read it is kept. A missing root stays with the orphan reaper and its 7-day grace. Nothing is deleted when the active set is not trusted or when `indexes.toml` or `project-map.toml` cannot be read; the error is logged. The pass runs on the orphan-reaper ticker, so `TRUSTY_ORPHAN_REAP_SECS=0` turns it off too (Refs #10534).
+- `search.project.health`, a read-only socket method that answers `{registered, resident, parked, orphaned, never_queried}` from `indexes.toml`, the loaded indexes and `project-map.toml` (#10535). It loads no index and never writes a missing project map. `orphaned` counts parks whose stored reason is `orphaned`; `never_queried` counts rows with no query stamp, which also includes rows written before query stamps existed. An unreadable registry or map answers an internal error naming the file.
+- A full rebuild (first build or forced reindex) stamps the embedder that produced the index's vectors (model, dimension, precision) into the corpus `_meta` table. An incremental reindex keeps the existing stamp (Refs #10664).
+- A load compares the stamp exactly with the running embedder and logs one WARN on a mismatch or an unreadable stamp. The index still loads; nothing is re-embedded or deleted. `GET /indexes/:id/status` reports `embedder_identity` with `status` set to `match`, `mismatch`, `unknown` (no stamp, such as an index built before this change), `unreadable` or `active_unknown` (Refs #10664).
+- The `search` log line and `meta.timings` split `vector_ms` into
+  `vector_lock_ms` (graph lock wait), `vector_traverse_ms` (HNSW traversal,
+  where mmap page fault-in lands) and `vector_map_ms` (key-to-chunk-id
+  mapping), plus `hnsw_view` for a traversal on the mmap view. Ranking and
+  latency are unchanged (Refs #12108).
+- The same line and `meta.timings` split `fusion_ms` into `chunk_fetch_ms`
+  (every corpus chunk fetch, from submit to the blocking pool to the result),
+  `chunk_fetch_queue_ms` (the blocking-pool queue wait inside it), `kg_ms`
+  (KG expansion) and `rerank_ms` (the MMR pass). `fusion_ms` stays. Ranking
+  and latency are unchanged (Refs #11964).
+
+### Fixed
+
+- An incremental reindex no longer promotes a staging corpus that misses a write, or brings back a delete, committed to the live corpus while the carryover copy ran. Such a run now stops before its swap: the staging copy is deleted, the live corpus stays attached with every write, and the reindex is reported failed with a reason naming the window write. The index's stages are put back to what they were before the run, so the index does not report degraded, and the stop does not count toward reindex quarantine. Nothing schedules a retry: the next reindex, from the next daemon start's reconcile or the next reindex request, runs it again. Deletes and content-hash changes now count as live writes, as puts already did (#12064).
+- The file watcher now indexes a new file only while the index stays inside the same `IndexBudget` the reindex walk uses (`TRUSTY_MAX_INDEX_FILES`, `TRUSTY_MAX_INDEX_BYTES`), so a bulk drop into a watched root no longer grows the index past it. The dropped-event rescan follows the same rule. An edit to a file the index already holds is always indexed. Each burst of refusals logs one WARN naming the index, the limits and the skipped count, and `GET /indexes/:id/status` reports `watcher.budget_skipped_total` and `watcher.budget_skip_reason` (`over_budget` or `budget_check_failed`). If the index's file set cannot be read, a new file is refused (Refs #12159).
+- `trusty-search index <path> -i <id>` now registers and indexes under `<id>` instead of silently using the path basename. A typed `-i` that differs from `--name` is refused with an error naming both; an env-only `TRUSTY_INDEX` does not rename the registration. In a repo with a `trusty-search.yaml` manifest, `-i <id>` also selects that one declared index, as `--name` does (#12161).
+- Stabilised the dead-entries budget test in the `trusty-search` start command tests (closes [#12170](https://github.com/bobmatnyc/trusty-tools/issues/12170))
+
+### Changed
+
+- An index whose embedder stamp names another model or dimension than the running embedder now answers from the text lanes only: queries skip the vector lane, and `GET /indexes/:id/status` reports `vector_lane: "disabled"` with `vector_lane_block` (`reason: embedder_mismatch`, both identities, and the rebuild state). A precision-only difference, an unknown stamp and an unreadable stamp keep the vector lane (Refs #10664).
+- The daemon rebuilds such an index by itself after warm boot: one queue, one forced rebuild at a time, waiting for any other reindex of the index and never waking a parked or evicted one. The vector lane comes back only after a successful swap whose new stamp matches the embedder captured at the rebuild's start. After three failed attempts the index stays text-only with `rebuild: rebuild_failed` and is not retried. Each retry first checks again that the index is still resident, unparked and the same handle. The queue is held in memory, so a daemon restart or an index reload starts the attempt count again (Refs #10664).
+- `search_similar` on such an index answers 503 `vector_lane_blocked` with the `vector_lane_block` body instead of reading the old model's vectors (Refs #10664).
+- A full rebuild clears the stamp it carried into staging, and stamps only when the embedder did not change during the run, so a failed stamp write never leaves an old stamp on new vectors (Refs #10664).
+- The "vectors still stranded after N re-link passes" warning now carries
+  `left=` (the count still stranded) and `passes=` (the stranded count of
+  each sweep) beside `path=` (Refs #11891).
+
 ## [1.1.3] — 2026-11-28
 
 ### Breaking
