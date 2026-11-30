@@ -4,7 +4,8 @@
 //! so every case injects its resolver; the present case runs a real stub
 //! binary to prove the bounded `--version` probe end to end.
 //! What: the present row carries the stub's version, the missing row warns
-//! with the install command, and a hanging binary cannot hold the row open.
+//! with the install command, and a hanging binary cannot hold the row open
+//! or outlive it.
 //! Test: this is the test file.
 
 use std::time::{Duration, Instant};
@@ -94,5 +95,39 @@ fn a_summarizer_that_hangs_on_version_is_bounded() {
         check.message.contains("version probe did not answer"),
         "{}",
         check.message
+    );
+}
+
+/// Why: a cap that only stops the wait leaked one `trusty-summarizer` and one
+/// waiter thread per `tm doctor` call (#12263 critic round 1).
+/// What: the stub records its pid, then `exec`s a long sleep under that pid.
+/// Once the probe returns, `kill(pid, 0)` must report the pid gone: killed AND
+/// reaped, since an unreaped zombie still answers `kill(pid, 0)`.
+/// Test: this is the test.
+#[cfg(unix)]
+#[test]
+fn a_timed_out_version_probe_leaves_no_process_behind() {
+    let (_dir, stub) = stub_summarizer("#!/bin/sh\necho $$ > \"$0.pid\"\nexec sleep 30\n");
+    let pidfile = stub.with_extension("pid");
+    assert_eq!(
+        probe_summarizer_version(&stub),
+        None,
+        "a hung probe must answer None"
+    );
+    let pid: i32 = std::fs::read_to_string(&pidfile)
+        .expect("the stub must have recorded its pid")
+        .trim()
+        .parse()
+        .expect("a pid");
+    // SAFETY: signal 0 sends nothing; it only probes whether `pid` exists.
+    let alive = unsafe { libc::kill(pid, 0) } == 0;
+    if alive {
+        // Never leave the 30-second sleep behind, whatever the verdict.
+        // SAFETY: `pid` names the stub this test itself started.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+    }
+    assert!(
+        !alive,
+        "the timed-out probe left pid {pid} running or unreaped"
     );
 }

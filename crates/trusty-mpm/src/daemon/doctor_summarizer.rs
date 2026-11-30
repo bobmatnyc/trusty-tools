@@ -6,7 +6,8 @@
 //! missing command with no diagnostic.
 //! What: [`check_summarizer`] resolves the binary through the shared
 //! [`trusty_common::bin_resolve::resolve_binary`], probes `--version` under
-//! [`SUMMARIZER_VERSION_TIMEOUT`], and folds both via
+//! [`SUMMARIZER_VERSION_TIMEOUT`] (killing and reaping a child that overruns
+//! it), and folds both via
 //! [`build_summarizer_check`]. Advisory only — `Warn` with the install command
 //! when absent, never `Fail`: agents can still read files directly.
 //! Test: `doctor_summarizer_tests.rs` — an injected resolver plus a stub binary,
@@ -83,24 +84,25 @@ pub(super) fn build_summarizer_check(
 /// Run `<path> --version` under [`SUMMARIZER_VERSION_TIMEOUT`] and return its
 /// first stdout line.
 ///
-/// What: bounded spawn via `run_bounded`; `None` on spawn failure, non-zero
-/// exit, empty output, or timeout.
+/// Why: a wedged binary must not stall `tm doctor`, and a cap that only stops
+/// the wait leaks the child and its waiter thread on every call.
+/// What: [`crate::core::bounded_proc::run_bounded`] runs the child in its own
+/// process group and, past the cap, SIGKILLs the group and reaps it before
+/// returning. `None` on spawn failure, non-zero exit, empty output, or timeout.
 /// Test: `summarizer_present_reports_its_version`,
-/// `a_summarizer_that_hangs_on_version_is_bounded`.
+/// `a_summarizer_that_hangs_on_version_is_bounded`,
+/// `a_timed_out_version_probe_leaves_no_process_behind`.
+// #12263: kill and reap on timeout, not just stop waiting (critic round 1).
 pub(super) fn probe_summarizer_version(path: &Path) -> Option<String> {
-    let path = path.to_path_buf();
-    crate::core::gh_account::run_bounded(SUMMARIZER_VERSION_TIMEOUT, move || {
-        let out = std::process::Command::new(&path)
-            .arg("--version")
-            .output()
-            .ok()?;
-        if !out.status.success() {
-            return None;
-        }
-        let text = String::from_utf8_lossy(&out.stdout);
-        let first = text.lines().next()?.trim().to_owned();
-        (!first.is_empty()).then_some(first)
-    })
+    let mut cmd = std::process::Command::new(path);
+    // `output()` gave the child a null stdin; keep it off the operator's tty.
+    cmd.arg("--version").stdin(std::process::Stdio::null());
+    let out = crate::core::bounded_proc::run_bounded(cmd, SUMMARIZER_VERSION_TIMEOUT).ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let first = out.stdout.lines().next()?.trim().to_owned();
+    (!first.is_empty()).then_some(first)
 }
 
 #[cfg(test)]
