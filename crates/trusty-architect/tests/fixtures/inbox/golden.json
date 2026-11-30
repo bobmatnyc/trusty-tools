@@ -1,4 +1,70 @@
 {
+ "source": {
+  "repo": "architect",
+  "sha": "0fbbc81eedbd44359fd8f6b884d6cb018abc7908",
+  "scripts": {
+   "scripts/brief_ids.py": {
+    "repo": "architect",
+    "sha": "0fbbc81eedbd44359fd8f6b884d6cb018abc7908",
+    "blob": "7c6c44b92136f1aa12be7e84fb17c5d00aa11422"
+   },
+   "scripts/dashboard_derive.py": {
+    "repo": "architect",
+    "sha": "0fbbc81eedbd44359fd8f6b884d6cb018abc7908",
+    "blob": "4bf3d43b4018339f4c909f825ad63df273204459"
+   },
+   "scripts/dashboard_ids.py": {
+    "repo": "architect",
+    "sha": "0fbbc81eedbd44359fd8f6b884d6cb018abc7908",
+    "blob": "522357261d275fbc8f68669d64edb3c8c4919561"
+   },
+   "scripts/dashboard_jsonl.py": {
+    "repo": "architect",
+    "sha": "0fbbc81eedbd44359fd8f6b884d6cb018abc7908",
+    "blob": "871099de2c1734a6a8e855578b3dedbb0dccfba2"
+   },
+   "scripts/dashboard_schema.py": {
+    "repo": "architect",
+    "sha": "0fbbc81eedbd44359fd8f6b884d6cb018abc7908",
+    "blob": "86d88516d389eaa4ed6c154b2e704f0f3fa22a22"
+   },
+   "scripts/dashboard_store.py": {
+    "repo": "architect",
+    "sha": "0fbbc81eedbd44359fd8f6b884d6cb018abc7908",
+    "blob": "88086b86edac333febeb2f4078bbf4769d6e41e3"
+   },
+   "scripts/ids36.py": {
+    "repo": "architect",
+    "sha": "0fbbc81eedbd44359fd8f6b884d6cb018abc7908",
+    "blob": "c33da18526c2d101be65b915c9b4436b9880d36b"
+   },
+   "scripts/install-notify-hook.sh": {
+    "repo": "architect",
+    "sha": "0fbbc81eedbd44359fd8f6b884d6cb018abc7908",
+    "blob": "41e558ced5acef14272de13e6b9b6c0e72c7a08b"
+   },
+   "scripts/notify-supervisor.sh": {
+    "repo": "architect",
+    "sha": "0fbbc81eedbd44359fd8f6b884d6cb018abc7908",
+    "blob": "52a8cc271d2f99b4924719e648ec204616867850"
+   },
+   "scripts/pm_cursor.py": {
+    "repo": "architect",
+    "sha": "0fbbc81eedbd44359fd8f6b884d6cb018abc7908",
+    "blob": "a32285d00d7c4e9aa82399c8095430e19a23feaf"
+   },
+   "scripts/pm_intake.py": {
+    "repo": "architect",
+    "sha": "0fbbc81eedbd44359fd8f6b884d6cb018abc7908",
+    "blob": "dc68d01a8abf3531d644ca6d1db4749daf75bbf6"
+   },
+   "scripts/task_tag.py": {
+    "repo": "architect",
+    "sha": "0fbbc81eedbd44359fd8f6b884d6cb018abc7908",
+    "blob": "cecf5a0671cf8eb9e88dca28a9a49063d9de4d9e"
+   }
+  }
+ },
  "now": 1796040000.0,
  "ops": [
   {

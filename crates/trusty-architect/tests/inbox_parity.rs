@@ -4,7 +4,8 @@
 //! (clock pinned per step), `notify-supervisor.sh` and
 //! `install-notify-hook.sh` on temp copies. Message ids read `@N` (the Nth
 //! entry of the message list), temp paths `ROOT`, hook stamps `TS`, the
-//! receiver command `NOTIFY_CMD`.
+//! receiver command `NOTIFY_CMD`. `source` names the Architect freeze commit
+//! the scripts came from (P2 `0fbbc81eed`) and each script's blob id.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -26,6 +27,60 @@ fn fixtures() -> PathBuf {
 
 fn golden() -> Value {
     serde_json::from_str(&std::fs::read_to_string(fixtures().join("golden.json")).unwrap()).unwrap()
+}
+
+/// Why: a golden is parity evidence only against the script it came from;
+/// the parity target is the Architect checkout at a phase freeze commit.
+/// What: every `*.json` golden here carries `source` with a portable repo
+/// label (no path), a 40-hex freeze sha, and one entry per script that ran,
+/// covering the four scripts these tests replay.
+/// Test: this test.
+#[test]
+fn every_golden_records_its_source() {
+    let hex40 = |v: &Value| {
+        v.as_str()
+            .is_some_and(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+    };
+    let mut seen = 0;
+    for e in std::fs::read_dir(fixtures()).unwrap() {
+        let path = e.unwrap().path();
+        if path.extension().is_none_or(|x| x != "json") {
+            continue;
+        }
+        seen += 1;
+        let doc: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let src = &doc["source"];
+        let label = src["repo"].as_str().unwrap_or_default();
+        assert!(
+            !label.is_empty() && !label.contains(['/', '\\', '~']),
+            "{}: no portable source repo label: {src}",
+            path.display()
+        );
+        assert!(
+            hex40(&src["sha"]),
+            "{}: no freeze sha: {src}",
+            path.display()
+        );
+        let scripts = src["scripts"].as_object().cloned().unwrap_or_default();
+        for want in [
+            "scripts/pm_cursor.py",
+            "scripts/pm_intake.py",
+            "scripts/notify-supervisor.sh",
+            "scripts/install-notify-hook.sh",
+        ] {
+            assert!(
+                scripts.contains_key(want),
+                "{}: {want} has no source",
+                path.display()
+            );
+        }
+        for (name, s) in &scripts {
+            assert_eq!(s["repo"], src["repo"], "{name}");
+            assert_eq!(s["sha"], src["sha"], "{name}");
+            assert!(hex40(&s["blob"]), "{name}: no blob id");
+        }
+    }
+    assert!(seen > 0, "no goldens found");
 }
 
 fn copy_tree(from: &Path, to: &Path) {
