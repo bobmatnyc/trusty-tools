@@ -89,6 +89,7 @@ mod scripted;
 pub mod sched;
 mod secret;
 pub mod self_ctx;
+pub mod share; // See #12279
 // #9779: `tm architect serve`, the event-driven cycle.
 pub mod serve;
 mod sha1;
@@ -102,6 +103,7 @@ mod tmux;
 pub mod transcript; // See #12277
 pub mod verbs;
 pub mod verify_claim; // See #12028 P1g
+mod word_table; // See #12279
 pub mod writers; // See #12028 P1e
 
 pub use classify::input_state_for_send;

@@ -137,6 +137,11 @@ path = "src/bin/trusty-architect-rc.rs"
 name = "trusty-architect-inbox"
 path = "src/bin/trusty-architect-inbox.rs"
 
+# #12279: the share_requests.py port.
+[[bin]]
+name = "trusty-architect-share-requests"
+path = "src/bin/trusty-architect-share-requests.rs"
+
 [dependencies]
 # #9171 A1: dependencies are limited to std, serde, thiserror, tracing and
 # libc. A2 adds serde/serde_json for the parity JSON; regex and hashing are

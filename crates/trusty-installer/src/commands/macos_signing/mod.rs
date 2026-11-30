@@ -391,6 +391,12 @@ const SIGNABLE_BINARIES: &[(&str, &str, &str)] = &[
         ARCHITECT_SET,
         "com.trusty.trusty-architect-ruling-pack",
     ),
+    // #12279 W1b: the share_requests port.
+    (
+        "trusty-architect-share-requests",
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-share-requests",
+    ),
     (
         "trusty-architect-spec-drift-check",
         ARCHITECT_SET,
