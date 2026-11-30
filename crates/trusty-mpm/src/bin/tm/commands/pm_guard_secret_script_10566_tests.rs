@@ -460,26 +460,49 @@ fn a_toplevel_inherits_the_invoking_git_environment_10622() {
     }
 }
 
-/// 🔴 REGRESSION (#10622 round 2, bounded time): a body near the script size
-/// bound made of toplevel idioms resolves in linear time.
+/// Fastest of three `resolve_self_paths` runs over `lines` toplevel idioms,
+/// each run checked to resolve every idiom to `root`.
+fn min_resolve_time(lines: usize, script: &Path, root: &str) -> std::time::Duration {
+    let body = "echo \"$(git rev-parse --show-toplevel)\"\n".repeat(lines);
+    (0..3)
+        .map(|_| {
+            let started = std::time::Instant::now();
+            let resolved = resolve_self_paths(&body, script);
+            let elapsed = started.elapsed();
+            assert_eq!(
+                resolved.matches(root).count(),
+                lines,
+                "every idiom resolves"
+            );
+            elapsed
+        })
+        .min()
+        .unwrap_or_default()
+}
+
+/// 🔴 REGRESSION (#10622 round 2, bounded time).
+/// Why: a quadratic resolver lets a near-cap script stall the guard (#10622).
+/// What: doubling the idiom count to the size cap must not triple the time.
+/// Test: this test; a quadratic resolver gives a ratio near 4.
 #[test]
 fn a_body_full_of_toplevel_idioms_resolves_in_linear_time_10622() {
     let (_dir, scripts, target) = checkout();
     let line = "echo \"$(git rev-parse --show-toplevel)\"\n";
-    let lines = MAX_SCRIPT_BYTES as usize / line.len() - 1;
-    let body = line.repeat(lines);
-    let started = std::time::Instant::now();
-    let resolved = resolve_self_paths(&body, &scripts.join("gate.sh"));
-    let elapsed = started.elapsed();
-    let root = target.trim_end_matches("/scripts/x.sh");
-    assert_eq!(
-        resolved.matches(root).count(),
-        lines,
-        "every idiom resolves"
+    // #12241: a ratio of N and 2N lines, min of 3, replaces the 500 ms
+    // wall-clock bound that a loaded runner broke; 2N stays under the cap.
+    let n = (MAX_SCRIPT_BYTES as usize / line.len() - 1) / 2;
+    let (script, root) = (
+        scripts.join("gate.sh"),
+        target.trim_end_matches("/scripts/x.sh"),
     );
+    let small = min_resolve_time(n, &script, root);
+    let large = min_resolve_time(2 * n, &script, root);
+    let ratio = large.as_secs_f64() / small.as_secs_f64().max(f64::EPSILON);
+    eprintln!("#12241 n={n} t(n)={small:?} t(2n)={large:?} ratio={ratio:.2}");
     assert!(
-        elapsed < std::time::Duration::from_millis(500),
-        "{lines} idioms took {elapsed:?}"
+        large < small * 3 || large < std::time::Duration::from_millis(5),
+        "{n} idioms took {small:?}, {} took {large:?}: ratio {ratio:.2} is super-linear",
+        2 * n
     );
 }
 
