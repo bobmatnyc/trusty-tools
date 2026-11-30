@@ -618,6 +618,8 @@ pub struct WarmBootSummary {
     pub indexes_loaded: usize,
     /// Number of indexes skipped because their volume was TCC-denied
     /// (PermissionDenied error or probe timeout on an external volume).
+    /// #12365: `/health` reports the LIVE count of entries still parked from a
+    /// probe stall; one that later loaded or failed is no longer counted.
     pub indexes_skipped_tcc: usize,
     /// Number of indexes skipped due to scan timeout (not TCC — slow or
     /// network-backed filesystem). Issue #1091: these are counted in

@@ -129,6 +129,10 @@ pub enum ColdReason {
     /// was slow, not wrong, and nothing else will come along to name this id —
     /// so it must be retried rather than left waiting for a query (#4250).
     TimedOut,
+    /// Skipped at warm boot because its volume probe stalled (#12365). A lazy
+    /// load re-probes the root first, so a still-stalled volume answers 503
+    /// rather than hanging a request or failing the entry for good.
+    ProbeSkipped,
 }
 
 /// A cold entry paired with an opaque identity token (issue #3995 round 5).
@@ -349,6 +353,51 @@ impl ColdIndexStore {
              recorded as a TIMEOUT so the recovery pass retries it on a backoff rather \
              than waiting for a query that may never name it (issue #4250)."
         );
+    }
+
+    /// Park entries whose warm-boot volume probe stalled (#12365).
+    ///
+    /// Why: the boot used to drop these entries outright, so they reached
+    /// neither the registry nor this store and answered index-not-found until
+    /// a restart — on Linux, where every path shares one volume key, that was
+    /// every index after one stall.
+    /// What: inserts each entry as [`ColdReason::ProbeSkipped`] and logs one
+    /// WARN per entry. `resolve_or_load_index` re-probes the root before it
+    /// loads one of these.
+    /// Test: `probe_stalled_entry_is_parked_cold_not_dropped`,
+    /// `probe_skipped_index_waits_for_its_volume_then_loads`.
+    pub fn park_probe_skipped(&self, entries: Vec<PersistedIndex>) {
+        for entry in &entries {
+            tracing::warn!(
+                index_id = %entry.id,
+                "warm-boot: index '{}' skipped because its volume probe stalled — PARKED \
+                 cold; the first request after the volume answers loads it (#12365)",
+                entry.id,
+            );
+        }
+        self.register_with_reason(entries, ColdReason::ProbeSkipped);
+    }
+
+    /// True when `id` is parked because its warm-boot volume probe stalled.
+    ///
+    /// Test: `probe_skipped_index_waits_for_its_volume_then_loads`.
+    pub fn is_probe_skipped(&self, id: &IndexId) -> bool {
+        self.entries
+            .get(id)
+            .is_some_and(|e| e.value().reason == ColdReason::ProbeSkipped)
+    }
+
+    /// How many entries are still parked from a warm-boot probe stall.
+    ///
+    /// Why (#12365): `/health` reports `indexes_skipped_tcc` from this live
+    /// count, so an index that came back stops being reported as skipped.
+    /// What: counts `ProbeSkipped` entries; a loaded or failed one has left.
+    /// Test: `health_clears_the_probe_skip_once_the_index_loads`.
+    pub fn probe_skipped_len(&self) -> usize {
+        self.entries
+            .iter()
+            .filter(|kv| kv.value().reason == ColdReason::ProbeSkipped)
+            .count()
     }
 
     /// True when `id` is in the cold store (registered but not yet loaded).

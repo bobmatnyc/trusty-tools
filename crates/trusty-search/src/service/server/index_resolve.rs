@@ -25,7 +25,8 @@ use axum::Json;
 use crate::core::registry::{IndexHandle, IndexId};
 use crate::service::lazy_loader::{cold_reload_timeout, get_or_load_index, LazyLoadError};
 use crate::service::lazy_restore::restore_index_on_demand;
-use crate::service::warm_boot::restore_one_index_bounded;
+use crate::service::warm_boot::reprobe::root_answers;
+use crate::service::warm_boot::{restore_one_index_bounded, volume_probe_timeout};
 
 use super::state::SearchAppState;
 
@@ -43,7 +44,9 @@ use super::state::SearchAppState;
 /// rebuilding the vector lane needs one; (4) `get_or_load_index`, whose
 /// per-index loading gate serialises concurrent callers so N simultaneous
 /// requests drive at most one restore — the losers re-check the hot registry
-/// after the gate and get the handle the winner registered.
+/// after the gate and get the handle the winner registered. Before (4), an
+/// index parked by a warm-boot probe stall (#12365) must answer a bounded
+/// re-probe; a still-stalled root renders `503 index_loading`.
 ///
 /// A failed load NEVER yields `Ok`: `RestoreFailed` and `NotFound` render the
 /// residency verdict, and a load still in flight renders
@@ -53,7 +56,8 @@ use super::state::SearchAppState;
 ///
 /// Test: `cold_parked_index_accepts_a_write_by_driving_the_load`,
 /// `write_against_an_unloadable_cold_index_fails_loudly`,
-/// `concurrent_writes_on_a_cold_index_both_land_in_one_loaded_index`.
+/// `concurrent_writes_on_a_cold_index_both_land_in_one_loaded_index`,
+/// `probe_skipped_index_waits_for_its_volume_then_loads`.
 pub(super) async fn resolve_or_load_index(
     state: &Arc<SearchAppState>,
     index_id: &IndexId,
@@ -91,6 +95,16 @@ pub(super) async fn resolve_or_load_index(
             })),
         ));
     };
+    // #12365: a probe-skipped index loads only once its root answers a stat;
+    // a still-stalled volume gets a retryable 503 and stays parked.
+    if let Some(entry) = state.cold_store.get_persisted(index_id) {
+        if state.cold_store.is_probe_skipped(index_id) && !root_answers(&entry.root_path).await {
+            return Err(index_loading_response(
+                index_id,
+                volume_probe_timeout().as_secs(),
+            ));
+        }
+    }
     let s = Arc::clone(state);
     let load_result = get_or_load_index(
         index_id,
@@ -126,16 +140,26 @@ pub(super) async fn resolve_or_load_index(
         // A load in flight is not a residency miss — the index is neither
         // absent nor failed, it is arriving. Its own body carries the same
         // `retryable` / `index_id` contract.
-        Err(LazyLoadError::Loading { retry_after_secs }) => Err((
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(serde_json::json!({
-                "error": "index_loading",
-                "index_id": index_id.0,
-                "retryable": true,
-                "retry_after_secs": retry_after_secs,
-            })),
-        )),
+        Err(LazyLoadError::Loading { retry_after_secs }) => {
+            Err(index_loading_response(index_id, retry_after_secs))
+        }
     }
+}
+
+/// The `503 index_loading` body: the index is arriving, retry after the hint.
+fn index_loading_response(
+    index_id: &IndexId,
+    retry_after_secs: u64,
+) -> (StatusCode, Json<serde_json::Value>) {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(serde_json::json!({
+            "error": "index_loading",
+            "index_id": index_id.0,
+            "retryable": true,
+            "retry_after_secs": retry_after_secs,
+        })),
+    )
 }
 
 /// #10195 test hook: an extra cold-load cost for one index id, so a test can
