@@ -444,12 +444,7 @@ type Frames = Mutex<Vec<(String, Option<String>)>>;
 /// Minted values and their placeholders.
 type Minted = Mutex<Vec<(String, &'static str)>>;
 
-fn forward(
-    mut client: UnixStream,
-    upstream: &Path,
-    frames: &Frames,
-    minted: &Minted,
-) {
+fn forward(mut client: UnixStream, upstream: &Path, frames: &Frames, minted: &Minted) {
     let mut broker = UnixStream::connect(upstream).expect("broker agent.sock");
     while let Some(request) = live::read_frame(&mut client) {
         let reply = live::write_frame(&mut broker, &request)
