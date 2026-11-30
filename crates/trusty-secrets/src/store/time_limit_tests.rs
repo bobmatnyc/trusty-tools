@@ -444,6 +444,69 @@ fn time_limited_item_with_an_abandoned_call_fails_fast_until_that_call_ends() {
     }
 }
 
+/// Why: #11429 — a `set` abandoned at the limit that lands once its prompt
+/// is approved must still publish its index row, and nothing else may.
+/// What: under [`late_write::scoped`], a `set` that times out runs its hook
+/// only after the write lands, on the call's thread; a timed-out `set` that
+/// then fails (here, panics) and a `set` that returns in time drop the hook
+/// unrun. A hook parked for a call that never takes it is dropped too.
+/// Test: itself.
+#[test]
+fn time_limited_set_that_lands_after_its_timeout_runs_its_late_hook() {
+    // A hook that reports on `rx` when it runs; a dropped hook disconnects.
+    let hook = || -> (LateHook, mpsc::Receiver<()>) {
+        let (tx, rx) = mpsc::channel();
+        let hook: LateHook = Box::new(move || {
+            let _ = tx.send(());
+        });
+        (hook, rx)
+    };
+    let (vault, key) = names();
+    let value = SecretValue::new("sk-fake-11429");
+    for panic_on_release in [false, true] {
+        let backend = Arc::new(FirstCallBlocks {
+            panic_on_release,
+            ..FirstCallBlocks::default()
+        });
+        let limited = TimeLimited::new(Arc::clone(&backend) as Arc<dyn SecretBackend>, LIMIT);
+        let (late, ran) = hook();
+        let (b, v, k, val) = (limited.clone(), vault.clone(), key.clone(), value.clone());
+        let (first, _) = returns_in_time(move || late_write::scoped(late, || b.set(&v, &k, &val)));
+        assert!(
+            matches!(
+                first,
+                Err(SecretsError::Timeout {
+                    operation: "set",
+                    ..
+                })
+            ),
+            "{first:?}"
+        );
+        assert_eq!(ran.try_recv(), Err(mpsc::TryRecvError::Empty), "ran early");
+        backend.release();
+        let want = if panic_on_release {
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        } else {
+            Ok(())
+        };
+        assert_eq!(ran.recv_timeout(MARGIN), want, "panic={panic_on_release}");
+    }
+
+    let in_time = TimeLimited::new(Arc::new(MemoryBackend::new()), LIMIT);
+    let (late, ran) = hook();
+    late_write::scoped(late, || in_time.set(&vault, &key, &value)).unwrap();
+    assert_eq!(
+        ran.recv_timeout(MARGIN),
+        Err(mpsc::RecvTimeoutError::Disconnected),
+        "a set that returned in time ran its hook"
+    );
+
+    let (late, ran) = hook();
+    late_write::scoped(late, || in_time.get(&vault, &key)).unwrap();
+    assert_eq!(ran.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+    assert!(late_write::take().is_none(), "the hook outlived its scope");
+}
+
 /// A backend whose every call panics.
 #[derive(Debug)]
 struct Panics;

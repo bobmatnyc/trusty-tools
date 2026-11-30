@@ -22,6 +22,7 @@ use std::sync::Arc;
 use super::agent_deny::{
     self, AgentDenyMigration, ControlItem, DEFAULT_AGENT_DENY_MIGRATION, DenyAudit, change_deny,
 };
+use super::late_write::{self, LateHook};
 use super::{
     Capabilities, NamesIndex, OpenedUnder, ScopeSet, SecretBackend, SecretCache, mask_length_only,
     mask_secret, platform,
@@ -57,6 +58,28 @@ enum Writer {
     Person,
     Agent,
     Architect,
+}
+
+/// The index row a `set` of `key` still owes if its backend write lands
+/// after the caller gave up on it (#11429).
+///
+/// Why: the reply to a Keychain time-out says to verify with
+/// `tm secrets list`, which reads only the index; without the row, an
+/// approved write still looked failed.
+/// What: a [`LateHook`] that upserts `key`'s row (`length`, the time it runs)
+/// in `vault`. A failed upsert is written to stderr, names only, because no
+/// caller is left to answer. Holds no value.
+/// Test: `set_approved_after_its_keychain_timeout_is_listed`.
+fn late_row(index: NamesIndex, vault: &VaultName, key: &SecretKey, length: usize) -> LateHook {
+    let (vault, key) = (vault.clone(), key.clone());
+    Box::new(move || {
+        if let Err(e) = index.upsert(&vault, &key, length, platform::now_unix()) {
+            eprintln!(
+                "trusty-secrets: {key} in {vault} landed after its set timed out, \
+                 but its index row was not written: {e}"
+            );
+        }
+    })
 }
 
 impl fmt::Debug for SecretStore {
@@ -216,7 +239,9 @@ impl SecretStore {
     /// `set` never touches a deny: an update keeps it, and a deny left from
     /// an earlier key of the same name stays (fail closed). A
     /// corrupt index or a lock timeout fails before the backend is touched; a
-    /// backend failure leaves the index untouched. If the index publish fails
+    /// backend failure leaves the index untouched; #11429: except a write cut
+    /// at the time limit that lands later, which then publishes its row
+    /// (`late_row`). If the index publish fails
     /// after a new key reached the backend, the entry is deleted again while
     /// the lock is held; the caller gets the publish error, or
     /// [`SecretsError::OrphanedBackendEntry`] when that delete fails too.
@@ -302,7 +327,10 @@ impl SecretStore {
                         vault: vault.to_string(),
                     });
                 }
-                self.backend.set(vault, key, value)
+                // #11429: a write abandoned at the time limit that lands once
+                // its prompt is approved still publishes its index row.
+                let late = late_row(self.index.clone(), vault, key, value.char_len());
+                late_write::scoped(late, || self.backend.set(vault, key, value))
             },
             |outcome, publish| self.compensate(vault, key, outcome, publish),
         )?;

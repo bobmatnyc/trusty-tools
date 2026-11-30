@@ -987,3 +987,74 @@ async fn keychain_prompt_timeout_on_set_answers_its_own_kind_with_outcome_unknow
     );
     assert_eq!(ErrorKind::from(timeout("file")).as_str(), "backend_timeout");
 }
+
+/// Why: #11429 — a `set` cut at the Keychain time limit is abandoned, not
+/// stopped. Once its prompt was approved the value landed, but the index row
+/// was never written, so `tm secrets list`, the check the
+/// `keychain_access_prompt` reply names, still showed the key missing and
+/// the approved write looked failed.
+/// What: behind the real [`TimeLimited`] wrapper, a `set` of a new key that
+/// hangs answers `keychain_access_prompt`, and `list` does not show the key;
+/// once the hang ends (the prompt is approved) and the write lands, `list`
+/// shows the key with its length within a bounded wait, and no value.
+/// Red before the fix: `list` never showed the key.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn set_approved_after_its_keychain_timeout_is_listed() {
+    use crate::store::time_limit::TimeLimited;
+    let fx = fixture();
+    let (hung, release) = HungValues::new();
+    let limited: Arc<dyn SecretBackend> = Arc::new(TimeLimited::new(
+        Arc::clone(&hung) as Arc<dyn SecretBackend>,
+        HUNG_LIMIT,
+    ));
+    let base = fx.backends();
+    let factory: BackendFactory = Arc::new(move |id: &BackendId| match id.as_str() {
+        "keychain" => Ok(Arc::clone(&limited)),
+        _ => base(id),
+    });
+    let server = fx.start_with(factory).await;
+    let socket = &fx.settings.socket;
+    let vault = "trusty/acme/web";
+    let listed = || json!({"project": fx.project(), "vault": vault});
+    let params = json!({"project": fx.project(), "vault": vault,
+        "key": "PROMPT_KEY", "value": FAKE_VALUE});
+    let reply = call(socket, method::SET, params).await;
+    let kind = reply.error.as_ref().and_then(|e| e.data.as_ref());
+    assert_eq!(
+        kind.map(|d| &d["kind"]),
+        Some(&json!("keychain_access_prompt")),
+        "{reply:?}"
+    );
+    let before = ok(call(socket, method::LIST, listed()).await);
+    assert_eq!(before["keys"], json!([]), "listed before it landed");
+
+    // The prompt is approved: the abandoned write lands.
+    drop(release);
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    let after = loop {
+        let list = ok(call(socket, method::LIST, listed()).await);
+        if list["keys"] != json!([]) || std::time::Instant::now() >= until {
+            break list;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    server.stop().await;
+
+    assert_eq!(after["keys"][0]["name"], json!("PROMPT_KEY"), "{after}");
+    assert_eq!(
+        after["keys"][0]["length"],
+        json!(FAKE_VALUE.chars().count()),
+        "{after}"
+    );
+    assert!(!after.to_string().contains(FAKE_VALUE), "{after}");
+    let stored = hung
+        .inner
+        .get(
+            &VaultName::new(vault).unwrap(),
+            &SecretKey::new("PROMPT_KEY").unwrap(),
+        )
+        .unwrap()
+        .expect("the approved write landed");
+    assert_eq!(stored.expose(), FAKE_VALUE);
+}
