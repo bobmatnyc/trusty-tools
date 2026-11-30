@@ -15,7 +15,7 @@
 //! `PATH`; the fake tmux answers "no such session" to `has-session` and
 //! accepts every other call. The test asserts the child exits 0, registered
 //! once, typed one start line, and that the spec file the line names carries
-//! exactly one `--settings` whose JSON equals the PM role's
+//! exactly one `--settings` whose JSON contains the PM role's
 //! `inline_sandbox_settings` for that workspace and home.
 //! Test: `an_opted_in_connect_starts_claude_with_the_pm_sandbox_8928`,
 //! `an_opted_in_session_start_starts_claude_with_the_pm_sandbox_8928`.
@@ -174,7 +174,26 @@ fn assert_started_with_the_pm_sandbox(s: &Scratch, daemon: &StubDaemon, ok: bool
         }
     }
     let want = inline_sandbox_settings(SandboxRole::Pm, &inputs);
-    assert_eq!(inline, want, "the PM sandbox policy, inline");
+    // #10102: since #12150/#12151/#12178 the one `--settings` is the composed
+    // carrier body (launch keys, attribution, hooks) with the policy merged in
+    // last, so the policy is contained in it rather than equal to it.
+    assert_contains(&inline, &want, "");
+    assert_eq!(
+        inline.get("sandbox"),
+        want.get("sandbox"),
+        "the PM sandbox, exactly: {inline}"
+    );
+    let deny = inline
+        .pointer("/permissions/deny")
+        .and_then(serde_json::Value::as_array)
+        .unwrap_or_else(|| panic!("permissions.deny: {inline}"));
+    for entry in want
+        .pointer("/permissions/deny")
+        .and_then(serde_json::Value::as_array)
+        .expect("the policy's permissions.deny")
+    {
+        assert!(deny.contains(entry), "deny {entry} missing: {inline}");
+    }
     assert_eq!(
         inline.pointer("/sandbox/enabled"),
         Some(&serde_json::json!(true)),
@@ -182,6 +201,29 @@ fn assert_started_with_the_pm_sandbox(s: &Scratch, daemon: &StubDaemon, ok: bool
     );
     let switch = (SANDBOX_OPT_IN_ENV.to_owned(), "1".to_owned());
     assert!(spec.env_set.contains(&switch), "{:?}", spec.env_set);
+}
+
+/// Assert every key and value of `want` appears in `got`: objects by key,
+/// arrays by entry, scalars equal. `at` is the JSON pointer for the message.
+fn assert_contains(got: &serde_json::Value, want: &serde_json::Value, at: &str) {
+    use serde_json::Value;
+    match (got, want) {
+        (Value::Object(got), Value::Object(want)) => {
+            for (key, value) in want {
+                let path = format!("{at}/{key}");
+                let Some(have) = got.get(key) else {
+                    panic!("the PM sandbox policy key {path} is missing");
+                };
+                assert_contains(have, value, &path);
+            }
+        }
+        (Value::Array(got), Value::Array(want)) => {
+            for entry in want {
+                assert!(got.contains(entry), "{at}: {entry} missing from {got:?}");
+            }
+        }
+        _ => assert_eq!(got, want, "the PM sandbox policy value at {at}"),
+    }
 }
 
 /// #10102 criterion 3, `tm connect`: an opted-in connect starts `claude` with
