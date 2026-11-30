@@ -4,8 +4,8 @@
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
 
 use super::cli::{Kick, Options, run};
 use super::normalize::{question_title, reader_path};
@@ -373,11 +373,20 @@ fn kick_runs_after_the_write_and_never_changes_the_exit_code() -> R {
 fn a_kick_slower_than_its_bound_is_one_warning_and_exit_0() -> R {
     let tmp = checkout()?;
     let root = tmp.path();
-    let (tx, rx) = std::sync::mpsc::channel::<()>();
-    let rx = std::sync::Mutex::new(rx);
-    // Blocks until the test ends (the sender drops), far past the bound.
+    // #12193: ordering, not wall clock. The kick is held until the test
+    // releases it after `update` returns; a load-dependent `took < 2s` failed.
+    // `HOLD` only ends the deadlock a caller that waits for the kick causes.
+    const HOLD: Duration = Duration::from_secs(60);
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let held = std::sync::Mutex::new(held);
+    let (done_tx, done) = std::sync::mpsc::channel::<()>();
+    let done_tx = std::sync::Mutex::new(done_tx);
+    let finished = Arc::new(AtomicBool::new(false));
+    let fin = Arc::clone(&finished);
     let kick: Kick = Arc::new(move || {
-        let _ = rx.lock().map(|r| r.recv_timeout(Duration::from_secs(5)));
+        let _ = held.lock().map(|r| r.recv_timeout(HOLD));
+        fin.store(true, Ordering::SeqCst);
+        let _ = done_tx.lock().map(|t| t.send(()));
         Ok(())
     });
     let args = [
@@ -389,7 +398,6 @@ fn a_kick_slower_than_its_bound_is_one_warning_and_exit_0() -> R {
         "--json",
         r#"{"status": "answered"}"#,
     ];
-    let start = Instant::now();
     let out = go_bounded(
         root,
         &args,
@@ -398,15 +406,18 @@ fn a_kick_slower_than_its_bound_is_one_warning_and_exit_0() -> R {
         kick,
         Duration::from_millis(50),
     );
-    let took = start.elapsed();
-    drop(tx);
+    // The kick cannot finish before `release` drops, so `update` returned first.
+    let returned_before_kick = !finished.load(Ordering::SeqCst);
+    drop(release);
+    assert!(returned_before_kick, "update waited for the slow kick");
     assert_eq!(out.code, 0, "{}", out.stderr);
     assert_eq!(
         out.stderr,
         "questions_rc kick failed: timed out after 0.05 seconds\n"
     );
     assert!(out.stdout.contains("\"version\": 2"), "{}", out.stdout);
-    assert!(took < Duration::from_secs(2), "{took:?}");
+    // The kick did run, and ends once released.
+    done.recv_timeout(HOLD)?;
     let doc = std::fs::read_to_string(root.join("local/owner-queue/items/D04.json"))?;
     assert!(doc.contains("\"answered\""), "{doc}");
     Ok(())
