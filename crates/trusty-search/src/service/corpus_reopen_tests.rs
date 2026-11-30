@@ -246,14 +246,19 @@ async fn reopen_racing_a_delete(
     let root = isolated.path().join("root");
     let (state, redb, holder) = contended_index(id, &root).await;
     let h = handle(&state, id);
+    // #10938: the open-retry budget and every wait below share one generous
+    // bound. A 3 s budget let the retry give up (`elapsed + delay > budget`,
+    // ~1.55 s of backoff) before a loaded test task dropped the holder; the
+    // re-open then returned `StillUnavailable` without touching the write
+    // lock and the wait below timed out. No DELETE exists yet while the open
+    // retries, so the budget does not touch the race. Each wait exits at once.
+    const BOUND: Duration = Duration::from_secs(60);
     let reopen = {
         let (state, h) = (Arc::clone(&state), Arc::clone(&h));
-        tokio::spawn(
-            async move { reopen_guarded(&state.registry, &h, Duration::from_secs(3)).await },
-        )
+        tokio::spawn(async move { reopen_guarded(&state.registry, &h, BOUND).await })
     };
     let lock = crate::service::reindex::index_teardown_lock(&IndexId::new(id));
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let deadline = tokio::time::Instant::now() + BOUND;
     while lock.try_write().is_ok() {
         assert!(
             tokio::time::Instant::now() < deadline,
@@ -270,6 +275,11 @@ async fn reopen_racing_a_delete(
     let pin = h.indexer.read().await;
     drop(holder);
     while h.indexer.try_read().is_ok() {
+        // #10938: a re-open that gave up fails here at once, not at the bound.
+        assert!(
+            !reopen.is_finished(),
+            "#10938: the re-open ended before it opened the corpus"
+        );
         assert!(
             tokio::time::Instant::now() < deadline,
             "#10938: the re-open never opened the corpus"
