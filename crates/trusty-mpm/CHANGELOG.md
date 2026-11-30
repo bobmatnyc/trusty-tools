@@ -76,6 +76,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `tm stop` and `tm restart` stop only the daemon listening on the current environment's socket, so a stop run under a sandbox env no longer stops the host daemon (#12226). `tm stop` resolves that socket like every other command, so `TRUSTY_MPM_SOCKET` picks the daemon to stop and a `--url` naming another host is refused. With no daemon on that socket, `tm stop` stops nothing, names the socket, and exits non-zero; a daemon that survives SIGKILL is now an error too.
 - `tm stop` removes the autostart pidfile only when it names the daemon it stopped (#12226).
 - The seeded Architect `scripts/pm_cursor.py` no longer tells the Architect to run `scripts/architect-mcp.py`, which `tm fleet init` does not ship; the refused-ack error and the hook block for an unreplied MCP message now name the seeded `pm_intake.py ack <id> --outcome ... --no-reply-needed` and say that no seeded command writes a reply yet ([#12249](https://github.com/bobmatnyc/trusty-tools/issues/12249))
+- The seeded Architect dashboard, `dashboard_projects.py`, `dashboard_store.py` and the `meta/gh_track` schema no longer name eight scripts `tm fleet init` does not ship: the Secrets pending note and the CLI Profiles note drop their `python3 scripts/...` run instructions, the per-document store error says "migrate it first", and the schema title names `trusty-architect-gh-session-track` ([#12254](https://github.com/bobmatnyc/trusty-tools/issues/12254))
 
 ### Changed
 
