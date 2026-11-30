@@ -7,6 +7,10 @@
 //! rebuild, the forced re-embed, and the first-use check.
 //! Test: this file IS the tests.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
+
 use anyhow::Result;
 use async_trait::async_trait;
 use trusty_common::embedder::MockEmbedder;
@@ -26,7 +30,8 @@ const TEXT: &str = "the kettle is in the left cupboard";
 /// vector, so two models give two different vectors for one text.
 struct IdEmbedder {
     id: EmbedderIdentity,
-    fail: bool,
+    fail: AtomicBool,
+    calls: AtomicUsize,
     inner: MockEmbedder,
 }
 
@@ -34,13 +39,14 @@ impl IdEmbedder {
     fn new(model: &str, int8: bool) -> Self {
         Self {
             id: EmbedderIdentity::new(model, 384, int8),
-            fail: false,
+            fail: AtomicBool::new(false),
+            calls: AtomicUsize::new(0),
             inner: MockEmbedder::new(384),
         }
     }
     fn failing(model: &str) -> Self {
         Self {
-            fail: true,
+            fail: AtomicBool::new(true),
             ..Self::new(model, false)
         }
     }
@@ -53,7 +59,8 @@ impl IdEmbedder {
 #[async_trait]
 impl Embedder for IdEmbedder {
     async fn embed_batch(&self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
-        if self.fail {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        if self.fail.load(Ordering::SeqCst) {
             anyhow::bail!("simulated embedder outage");
         }
         let mut out = self.inner.embed_batch(texts).await?;
@@ -294,4 +301,51 @@ async fn a_rebuild_behind_a_parked_insert_gate_fails_within_the_budget() {
     let best = hits.first().expect("old row served");
     assert_eq!(best.drawer_id, id);
     assert!(best.score > 0.99, "old vector intact: {}", best.score);
+}
+
+/// Wait, bounded, until no background identity rebuild runs on `handle`.
+async fn settle(handle: &PalaceHandle) {
+    for _ in 0..1500 {
+        if !handle.identity_rebuild_running() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the background rebuild did not finish within 30 s");
+}
+
+/// A failed background rebuild is retried by a recall once its backoff has
+/// passed, and not before; the retry, run by an embedder that reports an
+/// identity, clears the block and serves the rebuilt vectors.
+#[tokio::test]
+async fn a_recall_after_the_backoff_retries_a_failed_rebuild() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let (handle, id) = stamped_handle(dir.path()).await;
+    let rebuilder = Arc::new(IdEmbedder::failing("model-b"));
+    super::identity_rebuild::set_rebuild_embedder_for_test(&handle.id, rebuilder.clone());
+    let b = IdEmbedder::new("model-b", false);
+    let (_, spawned) = handle.check_embedder_identity(b.identity());
+    assert!(spawned, "the block schedules a rebuild");
+    settle(&handle).await;
+    assert_eq!(rebuilder.calls.load(Ordering::SeqCst), 1, "one drawer embedded");
+    assert!(handle.vector_store.identity_blocked(), "the failure keeps the block");
+
+    // Inside the backoff a recall schedules nothing.
+    super::layers::recall(&handle, &b, "kettle", 3).await.expect("recall");
+    settle(&handle).await;
+    assert_eq!(rebuilder.calls.load(Ordering::SeqCst), 1, "no retry yet");
+
+    rebuilder.fail.store(false, Ordering::SeqCst);
+    handle.vector_store.identity_gate().expire_rebuild_backoff_for_test();
+    super::layers::recall(&handle, &b, "kettle", 3).await.expect("recall");
+    settle(&handle).await;
+    assert_eq!(rebuilder.calls.load(Ordering::SeqCst), 2, "the recall retried");
+    assert!(!handle.vector_store.identity_blocked(), "the retry cleared the block");
+    assert_eq!(
+        handle.vector_store.read_stamp(),
+        StampRead::Stamped(b.id.clone())
+    );
+    let (hit, score) = top(&handle, &b.vector(TEXT).await).await.expect("hit");
+    assert_eq!(hit, id);
+    assert!(score > 0.99, "served the rebuilt vector: {score}");
 }

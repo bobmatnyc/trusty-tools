@@ -6,7 +6,8 @@
 //! warns; a missing or unreadable stamp never blocks.
 //! What: [`PalaceHandle::ensure_embedder_identity`] runs the check once per
 //! handle (at open when the shared embedder is ready, else at the first recall
-//! or write) and, on a block, starts a background rebuild.
+//! or write) and, on a block, starts a background rebuild; while the block
+//! stays, each later call retries a failed rebuild once its backoff passes.
 //! [`RebuildCtx::run`] is that rebuild and the forced `palace_reembed`: it
 //! embeds every live drawer first, then replaces all vectors and writes the
 //! stamp in one transaction, so a failure leaves the block and the old vectors.
@@ -196,15 +197,23 @@ impl PalaceHandle {
         (check, spawned)
     }
 
-    /// Run [`Self::check_embedder_identity`] once per handle, with `embedder`.
+    /// Run [`Self::check_embedder_identity`] once per handle, with `embedder`,
+    /// and retry a failed rebuild while the palace stays blocked.
     ///
-    /// What: a no-op after the first check; recall and the write path call it
-    /// before their vector work, so a palace opened before the embedder was
-    /// ready is checked on its first use.
-    /// Test: `the_first_recall_checks_a_palace_opened_before_the_embedder`.
+    /// What: recall and the write path call it before their vector work, so a
+    /// palace opened before the embedder was ready is checked on its first
+    /// use. After the first check, a blocked palace asks for a rebuild against
+    /// the checked identity; the gate's rebuild slot refuses while one runs or
+    /// within the backoff after a failure, so this costs one lock per call.
+    /// Test: `the_first_recall_checks_a_palace_opened_before_the_embedder`,
+    /// `a_recall_after_the_backoff_retries_a_failed_rebuild`.
     pub(crate) fn ensure_embedder_identity(&self, embedder: &dyn Embedder) {
-        if !self.vector_store.identity_gate().is_checked() {
+        let gate = self.vector_store.identity_gate();
+        if !gate.is_checked() {
             let _ = self.check_embedder_identity(embedder.identity());
+        } else if gate.is_blocked() {
+            // #12271: without this a failed rebuild left recall off until restart.
+            let _ = self.spawn_identity_rebuild(gate.active_identity());
         }
     }
 
@@ -224,7 +233,7 @@ impl PalaceHandle {
         }
         let ctx = self.rebuild_ctx();
         rt.spawn(async move {
-            let outcome = match shared_embedder().await {
+            let outcome = match rebuild_embedder(&ctx.palace_id).await {
                 Ok(e) if e.identity() == active => ctx.run(e.as_ref()).await,
                 Ok(_) => Err(anyhow::anyhow!(
                     "the shared embedder is not the checked one"
@@ -256,6 +265,50 @@ impl PalaceHandle {
     pub(crate) fn identity_rebuild_running(&self) -> bool {
         self.vector_store.identity_gate().rebuild_running()
     }
+}
+
+/// The embedder a background rebuild re-embeds with: the shared one, or in a
+/// test the one [`set_rebuild_embedder_for_test`] set for the palace.
+async fn rebuild_embedder(
+    palace: &PalaceId,
+) -> std::result::Result<Arc<dyn Embedder + Send + Sync>, crate::engine::EngineError> {
+    #[cfg(test)]
+    if let Some(e) = test_embedder(palace) {
+        return Ok(e);
+    }
+    let _ = palace;
+    shared_embedder().await
+}
+
+/// Test-only: embedders that background rebuilds use, by palace id.
+#[cfg(test)]
+type TestEmbedders = Vec<(String, Arc<dyn Embedder + Send + Sync>)>;
+
+#[cfg(test)]
+static REBUILD_EMBEDDERS: std::sync::Mutex<TestEmbedders> = std::sync::Mutex::new(Vec::new());
+
+/// Test seam: background rebuilds of `palace` use `embedder`, not the
+/// process-wide shared one, which the first seeding test fixes for the run.
+#[cfg(test)]
+pub(crate) fn set_rebuild_embedder_for_test(
+    palace: &PalaceId,
+    embedder: Arc<dyn Embedder + Send + Sync>,
+) {
+    REBUILD_EMBEDDERS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push((palace.as_str().to_string(), embedder));
+}
+
+#[cfg(test)]
+fn test_embedder(palace: &PalaceId) -> Option<Arc<dyn Embedder + Send + Sync>> {
+    REBUILD_EMBEDDERS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .rev()
+        .find(|(p, _)| p == palace.as_str())
+        .map(|(_, e)| e.clone())
 }
 
 /// Check a freshly opened palace when the shared embedder is already ready.

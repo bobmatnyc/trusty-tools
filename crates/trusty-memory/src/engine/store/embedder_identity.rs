@@ -38,7 +38,8 @@ pub(crate) const STAMP_KEY: &str = "palace";
 pub(crate) const VECTOR_PRECISION: TableDefinition<u64, &str> =
     TableDefinition::new("vector_precision");
 
-/// How long a failed rebuild waits before recall may schedule another.
+/// How long a failed rebuild waits before the next recall or write on the
+/// blocked palace schedules another (`PalaceHandle::ensure_embedder_identity`).
 const REBUILD_RETRY_AFTER: Duration = Duration::from_secs(600);
 
 /// What a palace holds under the stamp key.
@@ -323,11 +324,11 @@ pub(crate) struct IdentityGate {
     rebuild: Mutex<RebuildSlot>,
 }
 
-/// Whether a rebuild runs, and when the last one failed.
+/// Whether a rebuild runs, and when a failed one may be retried.
 #[derive(Debug, Default)]
 struct RebuildSlot {
     running: bool,
-    failed_at: Option<Instant>,
+    retry_at: Option<Instant>,
 }
 
 impl IdentityGate {
@@ -359,9 +360,7 @@ impl IdentityGate {
     /// [`REBUILD_RETRY_AFTER`] of a failed one.
     pub(crate) fn try_claim_rebuild(&self) -> bool {
         let mut slot = self.rebuild.lock();
-        let cooling = slot
-            .failed_at
-            .is_some_and(|t| t.elapsed() < REBUILD_RETRY_AFTER);
+        let cooling = slot.retry_at.is_some_and(|t| Instant::now() < t);
         if slot.running || cooling {
             return false;
         }
@@ -373,7 +372,14 @@ impl IdentityGate {
     pub(crate) fn finish_rebuild(&self, ok: bool) {
         let mut slot = self.rebuild.lock();
         slot.running = false;
-        slot.failed_at = (!ok).then(Instant::now);
+        slot.retry_at = (!ok).then(|| Instant::now() + REBUILD_RETRY_AFTER);
+    }
+
+    /// Test seam: end the retry wait of a failed rebuild now.
+    #[cfg(test)]
+    pub(crate) fn expire_rebuild_backoff_for_test(&self) {
+        let mut slot = self.rebuild.lock();
+        slot.retry_at = slot.retry_at.map(|_| Instant::now());
     }
 
     /// Whether a rebuild is running now.
