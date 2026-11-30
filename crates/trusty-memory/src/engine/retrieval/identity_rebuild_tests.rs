@@ -259,6 +259,44 @@ async fn the_first_remember_into_a_fresh_palace_stamps_it() {
     );
 }
 
+/// AC1: a palace opened before the embedder was ready, whose first vector
+/// write goes through the deferred embed lane, is stamped by that write and
+/// its rows record their precision.
+#[tokio::test]
+async fn the_first_deferred_embed_into_a_fresh_palace_stamps_it() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let vs = UsearchStore::new(dir.path().join("idx.usearch"), 384).expect("vectors");
+    let kg = KnowledgeGraph::open(&dir.path().join("kg.db")).expect("kg");
+    let mut handle = PalaceHandle::new(PalaceId::new("deferred-12271"), String::new(), vs, kg);
+    handle.data_dir = Some(dir.path().to_path_buf());
+    let drawer = Drawer::new(Uuid::new_v4(), TEXT);
+    let id = drawer.id;
+    handle.add_drawer(drawer);
+    assert!(!handle.vector_store.identity_gate().is_checked());
+    let a = IdEmbedder::new("model-a", false);
+    let stamp = a.id.clone();
+    let embedder: Arc<dyn Embedder + Send + Sync> = Arc::new(a);
+    super::deferred_embed::embed_store_or_record(
+        &handle.deferred_embed_ctx(),
+        &embedder,
+        id,
+        TEXT,
+        &super::deferred_embed::RetryPolicy::instant(1),
+    )
+    .await;
+    assert_eq!(
+        handle.vector_store.read_stamp(),
+        StampRead::Stamped(stamp.clone())
+    );
+    let census = handle.vector_store.precision_census().expect("census");
+    assert_eq!(
+        census.counts.keys().collect::<Vec<_>>(),
+        vec![&stamp.precision],
+        "every row records the active precision"
+    );
+    assert_eq!(census.unrecorded, 0);
+}
+
 /// #9487: a rebuild behind a parked insert gate fails within the op budget,
 /// keeps the block, the old stamp and the old rows, and frees the rebuild
 /// permit for another palace.
