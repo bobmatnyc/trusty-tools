@@ -3,17 +3,22 @@
 //!
 //! Why: the `.git/hooks` wrappers exec this binary once the cutover lands.
 //! What: `[--repo DIR] [--scripts DIR] commit-msg <file> | post-commit |
-//! post-commit-worker | install [--python]`. `--repo` defaults to the working
-//! directory (git runs a hook at the worktree's top), `--scripts` to
-//! `<repo>/scripts`. `install` writes wrappers that exec this binary with
-//! `--repo`; `install --python` writes the script's own wrappers.
-//! Test: `shipped_commit_hooks_install_and_commit_msg`.
+//! post-commit-worker | install [--python]`. `--repo` defaults to the
+//! Architect checkout at or above the working directory (the script's
+//! `REPO` is its own checkout); with none and no `--repo` the binary exits 1
+//! and touches nothing (#12073). `--scripts` defaults to `<repo>/scripts`.
+//! `install` writes wrappers that exec this binary with `--repo`;
+//! `install --python` writes the script's own wrappers.
+//! Test: `shipped_commit_hooks_install_and_commit_msg`,
+//! `commit_hooks_binary_refuses_outside_a_checkout`,
+//! `commit_hooks_binary_defaults_into_the_checkout`.
 
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 
 use trusty_architect::commit_hooks::{Paths, install, run};
+use trusty_architect::writers::checkout_from_cwd;
 
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args_os()
@@ -30,12 +35,16 @@ fn main() -> ExitCode {
             scripts = Some(v)
         }
     }
-    let repo = match repo.map_or_else(std::env::current_dir, Ok) {
-        Ok(r) => r,
-        Err(e) => {
-            eprintln!("commit hooks: no working directory: {e}");
-            return ExitCode::from(1);
-        }
+    // #12073: the checkout is found above the working directory, never taken as it.
+    let repo = match repo {
+        Some(r) => r,
+        None => match checkout_from_cwd("commit_hooks.py", "; pass --repo DIR") {
+            Ok((_, root)) => root,
+            Err(refused) => {
+                let _ = std::io::stderr().write_all(refused.stderr.as_bytes());
+                return ExitCode::from(u8::try_from(refused.code).unwrap_or(1));
+            }
+        },
     };
     let mut paths = Paths::for_repo(&repo);
     if let Some(s) = scripts {

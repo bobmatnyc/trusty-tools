@@ -147,6 +147,15 @@ pub enum BuildError {
     /// A required field is missing or has the wrong type.
     #[error("input field `{0}` is missing or not a number")]
     Field(&'static str),
+    /// The audit row of a decided cancel request was not written; the
+    /// reply (`status`) is withheld (#12284 fail-closed).
+    #[error("cancel audit row not written (reply {status} withheld): {error}")]
+    Audit {
+        /// The status the reply would have had.
+        status: u16,
+        /// The append failure, naming the log's path.
+        error: String,
+    },
 }
 
 /// `json.dumps(build_pipeline.pipeline(now, since, rows, events, ext))`.
@@ -227,10 +236,13 @@ pub struct CancelReply {
 /// items as a JSON list (text that is not JSON reads as no items), `cancel` the run cancel ([`gh_cancel`] in production).
 /// An audit row goes to `<inbox>/build-cancels.jsonl` for every request
 /// that passes validation, as the script writes it.
-/// Test: `build_cancel_matches_python_goldens`.
+/// Test: `build_cancel_matches_python_goldens`,
+/// `cancel_reply_fails_closed_when_the_audit_log_is_unwritable`.
 ///
 /// # Errors
-/// [`BuildError::Json`] when `body` is not JSON.
+/// [`BuildError::Json`] when `body` is not JSON; [`BuildError::Audit`] when
+/// the audit row was not appended, whatever the decision (the caller answers
+/// 500, never the withheld reply).
 pub fn cancel_reply(
     body: &str,
     lookup: impl FnOnce() -> String,
@@ -247,7 +259,10 @@ pub fn cancel_reply(
     };
     let d = cancel::decide(&b, items, cancel, ts, who);
     if let Some(row) = &d.audit {
-        cancel::audit(inbox, row);
+        cancel::audit(inbox, row).map_err(|error| BuildError::Audit {
+            status: d.status,
+            error,
+        })?;
     }
     Ok(CancelReply {
         status: d.status,
