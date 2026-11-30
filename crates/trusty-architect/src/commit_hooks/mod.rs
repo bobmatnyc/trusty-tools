@@ -35,6 +35,9 @@ pub struct Paths {
     pub db: PathBuf,
     /// `local/il/.trusty-mpm/datg`.
     pub il_dir: PathBuf,
+    /// `local/cache/post-commit-worker.log`: the detached worker's failure
+    /// lines (#12282).
+    pub worker_log: PathBuf,
     /// `scripts/` (where `datg.py` and `task_progress.py` live).
     pub scripts: PathBuf,
     /// The example id the refusal and the wrappers name: `<code>-T5n` with
@@ -53,6 +56,10 @@ impl Paths {
         Self {
             repo: repo.to_path_buf(),
             db: repo.join("local").join("cache").join("tasks.db"),
+            worker_log: repo
+                .join("local")
+                .join("cache")
+                .join("post-commit-worker.log"),
             il_dir: il_dir.clone(),
             scripts: repo.join("scripts"),
             example_id: ledger::example_id(&il_dir),
@@ -130,7 +137,7 @@ pub fn il_note(sha: &str, paths: &[String]) -> String {
 pub fn run(args: &[String], paths: &Paths, worker: impl FnOnce() -> Command) -> HookOutcome {
     match (args.first().map(String::as_str), args.get(1)) {
         (Some("commit-msg"), Some(file)) => hook::commit_msg(Path::new(file), paths),
-        (Some("post-commit"), _) => hook::post_commit(&mut worker()),
+        (Some("post-commit"), _) => hook::post_commit(&mut worker(), &paths.worker_log),
         (Some("post-commit-worker"), _) => hook::post_commit_worker(paths, &mut hook::RealSteps(paths)),
         _ => HookOutcome {
             code: 2,
@@ -204,8 +211,9 @@ mod tests {
 
     #[test]
     fn post_commit_fails_when_the_worker_cannot_start() {
+        let dir = tempfile::tempdir().expect("tempdir");
         let mut cmd = Command::new("/nonexistent/trusty-architect-commit-hooks");
-        let out = hook::post_commit(&mut cmd);
+        let out = hook::post_commit(&mut cmd, &dir.path().join("w.log"));
         assert_eq!(out.code, 1);
         assert!(
             out.stderr
@@ -232,6 +240,23 @@ mod tests {
             .status()
             .expect("git runs");
         assert!(st.success(), "git {args:?}");
+    }
+
+    // #12282: an unreadable commit message is an error, not a silent exit 0.
+    #[test]
+    fn worker_fails_when_the_commit_message_cannot_be_read() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        git(dir.path(), &["init", "-q"]); // no commit: `git log` exits 128
+        let mut fake = Fake(Vec::new());
+        let out = hook::post_commit_worker(&Paths::for_repo(dir.path()), &mut fake);
+        assert_eq!(out.code, 1, "{}", out.stderr);
+        assert!(
+            out.stderr
+                .starts_with("post-commit commit message read failed: git log exited with"),
+            "{}",
+            out.stderr
+        );
+        assert!(fake.0.is_empty(), "no step runs without a message");
     }
 
     #[test]

@@ -10,14 +10,19 @@
 //! then `task_progress.py`. #12282: a trailer write that fails lets the
 //! commit through with a warning naming the missing trailers, as the script
 //! does; a worker step that fails is an error on stderr, the later steps
-//! still run, and the worker exits 1.
+//! still run, and the worker exits 1. The script sent the detached worker's
+//! stderr to `DEVNULL`; the port appends it (failure lines only) to
+//! `local/cache/post-commit-worker.log`.
 //! Edges: `datg.py` and `task_progress.py` run from the checkout's
 //! `scripts/` as the script runs them (their ports are W3e and W3d1).
 //! Test: `commit_msg_matches_python_goldens`, `post_commit_worker_runs_its_steps`,
 //! `commit_msg_warns_when_the_trailers_cannot_be_written`,
-//! `worker_runs_every_step_after_the_event_write_fails`.
+//! `worker_runs_every_step_after_the_event_write_fails`,
+//! `post_commit_logs_a_failed_worker_step`.
 // #12282: the W2b commit hooks port.
 
+use std::fs::{File, OpenOptions};
+use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -216,18 +221,27 @@ fn failed(errors: &mut String, what: &str, e: &str) {
 /// the `%ct` read, the `tasks.db` `commit` event, `git diff-tree`, the
 /// `datg.py` ledger note and `task_progress.py`. Each failure adds a
 /// `post-commit <step> failed: ...` line to stderr and the next step runs;
-/// the exit is 1 when any step failed, else 0.
+/// the exit is 1 when any step failed, else 0. A commit message that cannot
+/// be read is `post-commit commit message read failed: ...` and exit 1; the
+/// later steps are skipped, since the task id comes from the message.
 /// Test: `worker_runs_every_step_after_the_event_write_fails`,
+/// `worker_fails_when_the_commit_message_cannot_be_read`,
 /// `worker_runs_task_progress_after_the_ledger_update_fails`,
 /// `worker_reports_every_failed_step_and_exits_1`,
 /// `worker_exits_0_when_every_step_succeeds`.
 pub(crate) fn post_commit_worker(paths: &Paths, steps: &mut dyn WorkerSteps) -> HookOutcome {
     let repo = &paths.repo;
-    let Some(msg) = git(repo, &["log", "-1", "--format=%B"]) else {
-        return HookOutcome {
-            code: 0,
-            stderr: "post-commit IL update skipped: git did not run\n".to_owned(),
-        };
+    // #12282: an unreadable message is an error, never a silent exit 0.
+    let msg = match git_checked(repo, &["log", "-1", "--format=%B"]) {
+        Ok(m) => m,
+        Err(e) => {
+            let mut errors = String::new();
+            failed(&mut errors, "commit message read", &e);
+            return HookOutcome {
+                code: 1,
+                stderr: errors,
+            };
+        }
     };
     let Some((tid, date)) = task_ref(&msg) else {
         return HookOutcome::ok();
@@ -274,16 +288,61 @@ pub(crate) fn post_commit_worker(paths: &Paths, steps: &mut dyn WorkerSteps) -> 
     }
 }
 
+/// Opens `log` for append (creating it and its directory) and ends a torn
+/// last line, so the next failure line starts on a fresh line.
+fn open_worker_log(log: &Path) -> std::io::Result<File> {
+    if let Some(dir) = log.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut f = OpenOptions::new()
+        .read(true)
+        .append(true)
+        .create(true)
+        .open(log)?;
+    if f.metadata()?.len() > 0 {
+        let mut last = [0u8; 1];
+        f.seek(SeekFrom::End(-1))?;
+        f.read_exact(&mut last)?;
+        if last[0] != b'\n' {
+            f.write_all(b"\n")?;
+        }
+    }
+    Ok(f)
+}
+
 /// `post_commit(repo)`: start the worker detached so the commit returns at once.
-/// A worker that cannot start exits 1 naming the error (#12282).
+///
+/// Why: the worker's `post-commit <step> failed: ...` lines and exit 1 must
+/// reach someone; the script sent them to `DEVNULL` (#12282).
+/// What: opens `log` for append (see [`open_worker_log`]) and gives it to
+/// the worker as stderr, so only failure lines land there and a clean run
+/// writes nothing. A log that cannot be opened, or a worker that cannot
+/// start, exits 1 naming the error; the commit has already happened.
+/// Test: `post_commit_logs_a_failed_worker_step`,
+/// `post_commit_logs_nothing_when_the_worker_succeeds`,
+/// `post_commit_fails_when_the_worker_log_cannot_be_opened`,
+/// `post_commit_fails_when_the_worker_cannot_start`.
 // The worker outlives this process by design (start_new_session in the script).
 #[allow(clippy::zombie_processes)]
-pub(crate) fn post_commit(worker: &mut Command) -> HookOutcome {
+pub(crate) fn post_commit(worker: &mut Command, log: &Path) -> HookOutcome {
     use std::os::unix::process::CommandExt as _;
+    // #12282: the worker's failure lines go to an append log, not DEVNULL.
+    let log_file = match open_worker_log(log) {
+        Ok(f) => f,
+        Err(e) => {
+            return HookOutcome {
+                code: 1,
+                stderr: format!(
+                    "post-commit: cannot open the worker log {}: {e}\n",
+                    log.display()
+                ),
+            };
+        }
+    };
     worker
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(log_file)
         .process_group(0);
     match worker.spawn() {
         Ok(_) => HookOutcome::ok(),
