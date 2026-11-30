@@ -23,7 +23,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
-- A Bedrock `chat_stream` that fails after the stream opened now returns `InferenceError::Bedrock(BedrockError)`, not `InferenceError::Provider(String)`, so a caller can tell a throttle (`Api` with the AWS error code), a timeout, a transport fault, a missing credential and an unreadable frame apart (#11228). The display text and the `is_retryable`/`is_alarm` results are unchanged. An identity-resolution timeout still surfaces as `Transport`.
+- Bedrock `chat_stream` errors now arrive as `InferenceError::Bedrock`, and callers that match `InferenceError::Provider` must change. A `chat_stream` that fails after the stream opened now returns `InferenceError::Bedrock(BedrockError)`, not `InferenceError::Provider(String)`, so a caller can tell a throttle (`Api` with the AWS error code), a timeout, a transport fault, a missing credential and an unreadable frame apart (#11228). The display text and the `is_retryable`/`is_alarm` results are unchanged. An identity-resolution timeout still surfaces as `Transport`.
 
 ## [0.70.11] — 2026-11-28
 
