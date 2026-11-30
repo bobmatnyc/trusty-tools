@@ -10,7 +10,7 @@
 //! `ack_through` unless `no_reply_needed`, which prefixes the outcome
 //! `no-reply-needed: `. [`Inbox::record_wake_result`] keeps
 //! `pm-wake-alert.json`; [`Inbox::push_due`] lists (and marks) the escalation
-//! file's push-due ids. [`line`] is the one-line rendering every list uses.
+//! file's push-due ids. [`fn@line`] is the one-line rendering every list uses.
 //! Known gap: the classification reason (`pm_intake.classify`'s second
 //! element) is not carried; nothing in this slice prints it.
 //! Test: `inbox_cursor_matches_python_goldens` (tests/inbox_parity.rs).
