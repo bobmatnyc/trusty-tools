@@ -1,0 +1,2 @@
+Added
+- `instructions` and the `trusty-architect-instructions` binary: the port of `instructions.py`, `instructions_adr.py`, `instructions_intake.py` and `instructions_verify.py`. It files, amends, supersedes and reclassifies dashboard instruction records, applies the owner's page clicks (confirm, correct, convert to a draft ADR), links ADRs, re-runs the citation checks, and lists unfiled owner input, writing the same store files, registry and logs as the scripts. Goldens from the scripts on a synthetic world hold it to their output (#12283).
