@@ -11,6 +11,7 @@
 
 // #4906: the deferred-embed lane — retry, then durably record what was lost.
 use super::deferred_embed;
+use super::identity_rebuild::after_open;
 use super::types::{ForgetOutcome, RememberOptions};
 // #6366: the bounded write critical section this handle's `remember` runs in.
 use super::write_pipeline;
@@ -638,10 +639,7 @@ impl PalaceHandle {
             fail_next_verify_record: Arc::default(),
         };
         // #12271: check the embedder stamp now if the embedder is ready.
-        Ok(super::identity_rebuild::after_open(
-            Arc::new(handle),
-            intent,
-        ))
+        Ok(after_open(Arc::new(handle), intent))
     }
 
     /// Persist the L1 cache snapshot and identity.txt for this palace.
