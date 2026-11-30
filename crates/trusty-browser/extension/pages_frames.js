@@ -19,12 +19,38 @@ globalThis.TrustyFrameActs = (() => {
     (globalThis.__trustyWitness ??= new Map()).set(nonce, {view, seen, listen});
     return {ok:true};
   }
+  // Why: a click the child never saw can reach the top document instead, the owner <iframe> element or what
+  //   lies under it, and the refusal must say so (#12255).
+  // What: isolated-world capture listeners on the top window for trusted pointerdown, mousedown and click;
+  //   `landed` is "owner" when the event targets an <iframe>/<frame> element, else "top". Reads no page content.
+  // Test: tests/extension/test_frames_uat.py `test_click_the_child_misses_names_where_it_landed`,
+  //   tests/extension/test_frames.mjs `a click the child missed names where it landed`.
+  function pageWitnessTop(nonce) {
+    const seen = {hit:false, landed:null};
+    const listen = event => {
+      if (!event.isTrusted || seen.landed === "owner") return;
+      const name = event.composedPath()[0]?.nodeName;
+      seen.landed = name === "IFRAME" || name === "FRAME" ? "owner" : "top";
+    };
+    for (const type of ["pointerdown", "mousedown", "click"]) addEventListener(type, listen, true);
+    (globalThis.__trustyWitness ??= new Map()).set(nonce, {view:globalThis, seen, listen});
+    return {ok:true};
+  }
   function pageWitnessed(nonce) {
     const entry = globalThis.__trustyWitness?.get(nonce);
-    if (!entry) return {ok:true, hit:false};
+    if (!entry) return {ok:true, hit:false, landed:null};
     globalThis.__trustyWitness.delete(nonce);
     for (const type of ["pointerdown", "mousedown", "click"]) entry.view.removeEventListener(type, entry.listen, true);
-    return {ok:true, hit:entry.seen.hit};
+    return {ok:true, hit:entry.seen.hit, landed:entry.seen.landed ?? null};
+  }
+  // #12255: the browser routes input to an out-of-process child by the last frame the child drew, so a cold
+  //   child must draw before it is clicked. Resolves {drawn:true} after two of the child's own animation
+  //   frames, or {drawn:false} after `bound` ms. Test: test_frames.mjs `a click waits for the child to draw`.
+  function pageSettle(bound) {
+    return new Promise(done => {
+      const timer = setTimeout(() => done({ok:true, drawn:false}), bound);
+      requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(timer); done({ok:true, drawn:true}); }));
+    });
   }
 
   // #11808: the frame-scoped ref grammar a read hands out (pages.js FRAME_REF).
@@ -33,6 +59,8 @@ globalThis.TrustyFrameActs = (() => {
   // Resolves after two drawn frames, or after 200 ms where the tab draws none.
   const SETTLE = "new Promise(done => { requestAnimationFrame(() => requestAnimationFrame(done)); " +
     "setTimeout(done, 200); })";
+  // #12255: the longest wait for a child's own drawn frames; act() bounds the whole click at 5 s.
+  const CHILD_DRAW_MS = 1000;
   // The <iframe>/<frame> owners the top debugger session sees: the top document and same-process documents.
   function owners(node, out = []) {
     if ((node?.nodeName === "IFRAME" || node?.nodeName === "FRAME") && typeof node.frameId === "string") {
@@ -56,14 +84,17 @@ globalThis.TrustyFrameActs = (() => {
   //   re-checks the child origin's permission (PermissionNeeded naming the frame) and answers
   //   {id, childRef, document, origin}. `tag` adds `frame` to any later refusal. `lost` turns a failed injection
   //   into StaleElement (the child is gone; nothing ran) or OutcomeUnknown. `locate` maps a child point to
-  //   top-frame CSS pixels through CDP: the one owner whose frame URL is the child's, its transformed content
-  //   quad once it holds still across drawn frames, and a CDP hit test; any doubt answers Obscured.
-  //   `watch`/`witnessed` confirm a trusted pointer event reached the target in the child.
+  //   top-frame CSS pixels through CDP: the one owner whose frame URL is the child's, (#12255) a child that has
+  //   drawn two frames of its own, its transformed content quad once it holds still across drawn frames, and a
+  //   CDP hit test; any doubt answers Obscured. `watch`/`witnessed` confirm a trusted pointer event reached the
+  //   target in the child and (#12255) record whether the top document received it instead. Every
+  //   OutcomeUnknown carries a distinct `reason` and `site`.
   // Test: tests/extension/test_frames.mjs `a granted child frame is typed into, submitted and read back`,
   //   `an action on a child origin without permission is refused and never reaches the top`,
   //   `a trusted click in a child frame lands at the top-frame point`,
   //   `a click is refused when the owner is ambiguous, covered or unconfirmed`,
-  //   `a click waits for a scrolling owner to hold still`.
+  //   `a click waits for a scrolling owner to hold still`, `a click waits for the child to draw`,
+  //   `a click the child missed names where it landed`.
   function worker({refuse, probe, granted, frameDocs, frameKey, pageProbe}) {
     const named = frame => ({id:frame.id, origin:frame.origin});
     async function of(req) {
@@ -81,10 +112,12 @@ globalThis.TrustyFrameActs = (() => {
       }
       return frame;
     }
+    // #12255: each OutcomeUnknown names its own reason and site.
+    const unknown = (reason, site) => refuse("OutcomeUnknown", {reason, site});
     // A refusal raised after the frame resolved names it; an unexpected exception is OutcomeUnknown.
     function tag(error, frame) {
       if (!frame) return error;
-      if (!error?.fields) return refuse("OutcomeUnknown", {frame:named(frame)});
+      if (!error?.fields) return refuse("OutcomeUnknown", {reason:"frame_exception", site:"frames.tag", frame:named(frame)});
       error.fields.frame = named(frame);
       return error;
     }
@@ -95,7 +128,16 @@ globalThis.TrustyFrameActs = (() => {
         frameDocs.delete(frameKey(req.tab, frame.id));
         return refuse("StaleElement", {tab:req.tab});
       }
-      return refuse("OutcomeUnknown");
+      return unknown("child_injection_failed", "frames.lost");
+    }
+    // #12255: true once the child drew two frames of its own; a child gone meanwhile is `lost`.
+    async function drawn(req, frame) {
+      let hit;
+      try {
+        [hit] = await chrome.scripting.executeScript({target:{tabId:req.tab, documentIds:[frame.document]},
+          func:pageSettle, args:[CHILD_DRAW_MS]});
+      } catch { throw await lost(req, frame); }
+      return hit?.result?.drawn === true;
     }
     async function locate(req, frame, point, cdp) {
       const blocked = () => refuse("Obscured", {tab:req.tab});
@@ -118,6 +160,8 @@ globalThis.TrustyFrameActs = (() => {
       const [owner] = hits;
       await cdp("DOM.scrollIntoViewIfNeeded", {backendNodeId:owner.node,
         rect:{x:point.x, y:point.y, width:1, height:1}}).catch(() => {});
+      // #12255: layout alone is not enough; the child must have drawn, and the quad is read after it did.
+      if (!await drawn(req, frame)) throw blocked();
       const quad = async () => {
         let content;
         try { content = (await cdp("DOM.getBoxModel", {backendNodeId:owner.node})).model.content; }
@@ -147,26 +191,42 @@ globalThis.TrustyFrameActs = (() => {
       if (at?.backendNodeId !== owner.node && at?.frameId !== owner.frame) throw blocked();
       return {x, y};
     }
+    // #12255: the top document is watched too, so a click the child missed says whether the top received it.
     async function watch(req, frame) {
-      const nonce = crypto.randomUUID();
+      const nonce = {child:crypto.randomUUID(), top:crypto.randomUUID()};
       let hit;
       try {
         [hit] = await chrome.scripting.executeScript({target:{tabId:req.tab, documentIds:[frame.document]},
-          func:pageWitness, args:[frame.childRef, nonce]});
+          func:pageWitness, args:[frame.childRef, nonce.child]});
       } catch { throw await lost(req, frame); }
       if (hit?.result?.error === "StaleElement") throw refuse("StaleElement", {tab:req.tab});
-      if (hit?.result?.ok !== true) throw refuse("OutcomeUnknown");
+      if (hit?.result?.ok !== true) throw unknown("witness_not_installed", "frames.watch");
+      let top;
+      try {
+        [top] = await chrome.scripting.executeScript({target:{tabId:req.tab, documentIds:[req.document]},
+          func:pageWitnessTop, args:[nonce.top]});
+      } catch { top = null; }
+      if (top?.result?.ok !== true || top.documentId !== req.document) {
+        await witnessed(req, frame, nonce);
+        throw unknown("top_witness_not_installed", "frames.watch_top");
+      }
       return nonce;
     }
+    // {hit, landed}: `hit` when the child saw the trusted click reach the target; `landed` is where the top
+    //   document saw it ("owner", "top" or "none"), or "unknown" when the top could not be read.
     async function witnessed(req, frame, nonce) {
-      try {
-        const [hit] = await chrome.scripting.executeScript({target:{tabId:req.tab, documentIds:[frame.document]},
-          func:pageWitnessed, args:[nonce]});
-        return hit?.result?.hit === true;
-      } catch { return false; }
+      const read = async (document, id) => {
+        try {
+          const [hit] = await chrome.scripting.executeScript({target:{tabId:req.tab, documentIds:[document]},
+            func:pageWitnessed, args:[id]});
+          return hit?.result?.ok === true ? hit.result : null;
+        } catch { return null; }
+      };
+      const child = await read(frame.document, nonce.child), top = await read(req.document, nonce.top);
+      return {hit:child?.hit === true, landed:top ? top.landed ?? "none" : "unknown"};
     }
     return {of, tag, lost, locate, watch, witnessed};
   }
 
-  return {pageWitness, pageWitnessed, FRAME_REF, worker};
+  return {pageWitness, pageWitnessTop, pageWitnessed, pageSettle, FRAME_REF, worker};
 })();

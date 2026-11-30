@@ -24,8 +24,9 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// #11211: pins the embedded Rust tree (tabs, screenshots and coordinate input in pages.js);
 /// update it with every extension change (#11570: the worker lost its quiet-period table wipe;
 /// #11359: pages_read.js lists clickables and reports hidden and covered state;
-/// #12244: pages.js and emulation.js name the debugger holder on a refused attach).
-const EMBEDDED_SIGNATURE: &str = "dd73fecc12f86ef74dc327a6b11404ee16ed6fb03772d745fbeb0603a48184de";
+/// #12244: pages.js and emulation.js name the debugger holder on a refused attach;
+/// #12255: pages_frames.js settles the child before a click, and each OutcomeUnknown names its site).
+const EMBEDDED_SIGNATURE: &str = "75d8894572fd7233b4cddf603473380375ecc8b1a0b209cebf9023088a77343b";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";

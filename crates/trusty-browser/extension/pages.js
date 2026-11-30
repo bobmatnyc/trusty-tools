@@ -544,7 +544,9 @@ TrustyPages.commands = deps => {
   // #11352: a TextDropped refusal also says what was typed and what landed.
   // #11808: `frame` names the child a refused frame action had resolved.
   // #12244: `holder`, `cause` and `next` say who refused the debugger and what to do.
-  const RELAYED = ["tab","origin","access","document","typed","accepted","entered","frame","holder","cause","next"];
+  // #12255: `reason`, `site` and `landed` say which check could not confirm an outcome, and where a click went.
+  const RELAYED = ["tab","origin","access","document","typed","accepted","entered","frame","holder","cause","next",
+    "reason","site","landed"];
   const REASONS = ["revoked","tab_closed","browser_gone","unenrolled","audit","closed","expired"];
   const REF = /^[0-9]{1,9}\.[0-9]{1,6}$/;
   const tab = v => Number.isInteger(v) && v >= 0;
@@ -607,6 +609,8 @@ TrustyPages.commands = deps => {
     grant_end:{reason:v => REASONS.includes(v), last:v => typeof v === "boolean"},
   };
   const refuse = (error, fields = {}) => Object.assign(new Error(error), {fields});
+  // #12255: an OutcomeUnknown names a distinct `reason` and the `site` that raised it.
+  const unknown = (reason, site, fields = {}) => refuse("OutcomeUnknown", {reason, site, ...fields});
   const none = {access:false, document:null, origin:null, title:null};
 
   // `withUrl` adds the top document's url (#11301); page_tab's PROBE result carries none.
@@ -807,7 +811,9 @@ TrustyPages.commands = deps => {
     } catch {
       wait.cancel();
       try { await chrome.tabs.get(tabId); } catch { throw refuse("TabNotFound", {tab:tabId}); }
-      throw refuse(method === "reload" ? "OutcomeUnknown" : "NoHistory", {tab:tabId});
+      // #12255: each OutcomeUnknown names its reason and site.
+      throw method === "reload" ? unknown("reload_failed", "history.reload", {tab:tabId})
+        : refuse("NoHistory", {tab:tabId});
     }
     return arrived(tabId, wait);
   }
@@ -837,7 +843,7 @@ TrustyPages.commands = deps => {
       if (frame) throw await frameActs.lost(req, frame);
       const now = await probe(req.tab);
       // The lease's document is still current, so the failure came from the page: the outcome is unknown.
-      if (now.access && now.document === req.document) throw refuse("OutcomeUnknown");
+      if (now.access && now.document === req.document) throw unknown("injection_failed", "inject");
       throw refuse("DocumentChanged", {tab:req.tab, access:now.access, document:now.document});
     }
     const result = hit?.result, error = result?.error;
@@ -849,20 +855,22 @@ TrustyPages.commands = deps => {
       throw refuse(error, {tab:req.tab, typed:result.typed, accepted:result.accepted,
         entered:result.entered.slice(0, 8192)});
     }
-    if (result?.ok !== true || hit.documentId !== target) throw refuse("OutcomeUnknown");
+    if (result?.ok !== true || hit.documentId !== target) throw unknown("reply_unconfirmed", "inject.reply");
     const where = frame ? {frame:{id:frame.id, origin:frame.origin}} : {};
     // #11352: maxlength cut the typed text; the typing still succeeded.
     if (func === pageKeys && result.truncated === true) {
-      if (!counts) throw refuse("OutcomeUnknown");
+      if (!counts) throw unknown("truncation_uncounted", "inject.keys");
       return {document:req.document, truncated:true, typed:result.typed, accepted:result.accepted, ...where};
     }
     if (func === pageDrag) {
-      if (typeof result.dropped !== "boolean") throw refuse("OutcomeUnknown");
+      if (typeof result.dropped !== "boolean") throw unknown("drop_unreported", "inject.drag");
       return {document:req.document, dropped:result.dropped};
     }
     if (func !== pageSelect) return {document:req.document, ...(result.view || {}), ...where};
     // #11285: a select reply must say whether the value moved; anything else cannot show what ran.
-    if (typeof result.changed !== "boolean" || typeof result.value !== "string") throw refuse("OutcomeUnknown");
+    if (typeof result.changed !== "boolean" || typeof result.value !== "string") {
+      throw unknown("select_unreported", "inject.select");
+    }
     return {document:req.document, changed:result.changed, value:result.value.slice(0, 8192), ...where};
   }
 
@@ -885,7 +893,8 @@ TrustyPages.commands = deps => {
   //   native dialog is answered by `req.dialog` (an alert is always acknowledged); an answer Chrome
   //   rejects, or a command outlasting its time bound, answers OutcomeUnknown. It waits 100 ms in the page
   //   for a late dialog, then always detaches; after that its leftover work sends no CDP command. The
-  //   reply names the last dialog seen.
+  //   reply names the last dialog seen. (#12255) Each OutcomeUnknown names its `reason` and `site`; a click a
+  //   child frame did not see adds `landed`, where the top document saw it ("owner", "top", "none", "unknown").
   // Test: tests/test_worker.mjs `click drives trusted input and answers dialogs`,
   //   `stale document refuses before the page runs`, `trusted input rechecks the document before every event`,
   //   `a no-access tab is never debugger-attached`, `a failed dialog answer or a hung command answers OutcomeUnknown`,
@@ -906,14 +915,14 @@ TrustyPages.commands = deps => {
     // #11294: once act returns, its leftover work must not reach a later attachment to this tab.
     let aborted = false;
     const debuggee = {tabId:req.tab}, raw = async (method, params = {}) => {
-      if (aborted) throw refuse("OutcomeUnknown");
+      if (aborted) throw unknown("after_return", "act.raw");
       return chrome.debugger.sendCommand(debuggee, method, params);
     };
     // Every input event runs only while the lease's document and origin are still the tab's top document.
     const send = async (method, params = {}) => {
       if (method.startsWith("Input.")) {
         // An open dialog blocks the page probe, so its answer settles first.
-        if (!(await answered)) throw refuse("OutcomeUnknown");
+        if (!(await answered)) throw unknown("dialog_unanswered", "act.send");
         const now = await probe(req.tab);
         if (!now.access || now.document !== req.document || now.origin !== first.origin) throw changed(now);
       }
@@ -931,7 +940,7 @@ TrustyPages.commands = deps => {
     };
     chrome.debugger.onEvent.addListener(answer);
     const bound = new Promise((_, reject) => {
-      timer = setTimeout(() => reject(refuse("OutcomeUnknown")), 5000);
+      timer = setTimeout(() => reject(unknown("timed_out", "act.bound")), 5000);
     });
     try {
       await Promise.race([bound, steps()]);
@@ -955,8 +964,10 @@ TrustyPages.commands = deps => {
       await raw("Runtime.evaluate", {expression:"new Promise(done => setTimeout(done, 100))", awaitPromise:true})
         .catch(() => {});
       // A dialog Chrome would not close leaves the page blocked: the outcome is not the one reported.
-      if (!(await answered)) throw refuse("OutcomeUnknown");
-      if (frame && !await frameActs.witnessed(req, frame, witness)) throw refuse("OutcomeUnknown");
+      if (!(await answered)) throw unknown("dialog_left_open", "act.dialog");
+      // #12255: a click the child did not see says where the top document saw it land, if anywhere.
+      const seen = frame ? await frameActs.witnessed(req, frame, witness) : null;
+      if (seen && !seen.hit) throw unknown("click_not_witnessed", "act.witness", {landed:seen.landed});
     }
 
     async function byRef() {
@@ -968,13 +979,13 @@ TrustyPages.commands = deps => {
         if (frame) throw await frameActs.lost(req, frame);
         const now = await probe(req.tab);
         // The lease's document is still current, so the failure came from the page: the outcome is unknown.
-        if (now.access && now.document === req.document) throw refuse("OutcomeUnknown");
+        if (now.access && now.document === req.document) throw unknown("target_injection_failed", "act.target");
         throw changed(now);
       }
       const point = hit?.result, error = point?.error;
       if (["StaleElement","Obscured"].includes(error)) throw refuse(error, {tab:req.tab});
       if (point?.ok !== true || hit.documentId !== target || !Number.isFinite(point.x) ||
-          !Number.isFinite(point.y)) throw refuse("OutcomeUnknown");
+          !Number.isFinite(point.y)) throw unknown("target_unconfirmed", "act.target.reply");
       return point;
     }
   }
@@ -987,15 +998,15 @@ TrustyPages.commands = deps => {
         func:pageView});
     } catch {
       const now = await probe(req.tab);
-      if (now.access && now.document === req.document) throw refuse("OutcomeUnknown");
+      if (now.access && now.document === req.document) throw unknown("view_injection_failed", "view");
       throw refuse("DocumentChanged", {tab:req.tab, access:now.access, document:now.document});
     }
     const result = hit?.result, m = result?.metrics;
-    if (result?.ok !== true || hit.documentId !== req.document || !m) throw refuse("OutcomeUnknown");
+    if (result?.ok !== true || hit.documentId !== req.document || !m) throw unknown("view_unconfirmed", "view.reply");
     const zoom = await chrome.tabs.getZoom(req.tab);
     const metrics = {css_width:m.css_width, css_height:m.css_height, device_pixel_ratio:m.device_pixel_ratio, zoom,
       scroll_x:m.scroll_x, scroll_y:m.scroll_y};
-    if (!view(metrics)) throw refuse("OutcomeUnknown");
+    if (!view(metrics)) throw unknown("view_malformed", "view.metrics");
     return metrics;
   }
 
@@ -1020,7 +1031,7 @@ TrustyPages.commands = deps => {
     // #11294: as in act, a timed-out capture sends nothing after it returns.
     let aborted = false;
     const shotOf = params => {
-      if (aborted) throw refuse("OutcomeUnknown");
+      if (aborted) throw unknown("capture_after_return", "capture.raw");
       return chrome.debugger.sendCommand(debuggee, "Page.captureScreenshot", params);
     };
     // #11371: as in act, an emulated tab's attachment is shared and left attached.
@@ -1236,7 +1247,9 @@ TrustyPages.commands = deps => {
       const acting = ["page_click","page_hover","page_type","page_press","page_select","page_scroll","page_navigate",
         "page_upload","page_back","page_forward","page_reload","page_drag","page_emulate","page_open_tab",
         "page_close_tab","page_click_at","page_type_at"].includes(req.op);
-      return {id:req.id, ok:false, error:acting ? "OutcomeUnknown" : "BrowserDisconnected"};
+      // #12255: the unexpected exception is named by its site, never by Chrome's text.
+      return acting ? {id:req.id, ok:false, error:"OutcomeUnknown", reason:"exception", site:"failure"}
+        : {id:req.id, ok:false, error:"BrowserDisconnected"};
     }
     const fields = Object.fromEntries(Object.entries(error.fields || {}).filter(([k]) => RELAYED.includes(k)));
     return {id:req.id, ok:false, error:error.message, ...fields};

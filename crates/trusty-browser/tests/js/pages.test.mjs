@@ -173,7 +173,8 @@ test("a tab that fails after it is created is closed and answers OutcomeUnknown"
   const {created, removed} = tabSeams(f);
   f.chrome.tabs.onUpdated.addListener = () => { throw new Error("listener"); };
   const r = await f.command("page_open_tab", {grant, url:"https://a.test/x"});
-  assert.deepEqual(r, {id:r.id, ok:false, error:"OutcomeUnknown"});
+  // #12255: the unexpected exception is named by its site, never by Chrome's text.
+  assert.deepEqual(r, {id:r.id, ok:false, error:"OutcomeUnknown", reason:"exception", site:"failure"});
   assert.equal(created.length, 1);
   assert.deepEqual(removed, [12]);
 });
