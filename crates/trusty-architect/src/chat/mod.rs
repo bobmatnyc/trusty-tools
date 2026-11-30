@@ -1,5 +1,5 @@
 //! The dashboard chat's storage and data model (W1c port of the Architect's
-//! `chat_*.py` scripts).
+//! `chat_*.py` scripts; #12280, epic #12025).
 //!
 //! Why: the Architect dashboard chat (`dashboard-serve.py --chat`) keeps its
 //! threads in files and reads its sessions' transcripts; this port moves the

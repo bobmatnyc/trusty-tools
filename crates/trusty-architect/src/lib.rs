@@ -35,6 +35,7 @@
 //! [`statusline_tee`], the `statusline-tee.sh` port and its binary.
 //! #12281 W2a adds [`mod@rc`], the Remote Control script ports and the
 //! `trusty-architect-rc` binary.
+//! #12280 W1c adds [`chat`], the dashboard chat's storage and data model.
 //! Test: `manifest_has_no_trusty_mpm_dependency` (the leaf rule);
 //! `send_guarded_refuses_typed_and_sends_on_empty` (the send contract);
 //! `parse_pane_matches_python_goldens` (parity).
@@ -46,7 +47,7 @@ mod argparse;
 mod argparse_sub; // See #12028 P1e
 pub mod briefs; // See #12285
 pub mod build; // See #12284
-pub mod chat;
+pub mod chat; // See #12280
 pub mod classify;
 mod clock;
 pub mod commit_hooks; // See #12282
