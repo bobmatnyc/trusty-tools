@@ -338,8 +338,11 @@ impl Gate<'_> {
     /// `decision` deny, and the reason the error's kind (`index_busy` for a
     /// lock time-out); names only, never a value. It runs after the call
     /// answered, so a log that cannot take it is reported on stderr. A
-    /// machine config that turns the audit off writes nothing.
-    /// Test: `late_row_records_a_permanent_index_lock_failure`.
+    /// machine config that turns the audit off writes nothing. When this
+    /// record is written the value may be stored in the backend: only its
+    /// index row is missing.
+    /// Test: `late_row_records_a_permanent_index_lock_failure`,
+    /// `late_row_audit_records_a_set_deny_and_never_panics_or_writes_when_off`.
     pub(crate) fn late_row_audit(&self) -> LateRowAudit {
         let sink = Arc::clone(&self.state.audit);
         let suppressed = self.suppressed;

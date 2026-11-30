@@ -1058,3 +1058,93 @@ async fn set_approved_after_its_keychain_timeout_is_listed() {
         .expect("the approved write landed");
     assert_eq!(stored.expose(), FAKE_VALUE);
 }
+
+/// Run `Gate::late_row_audit`'s record for a `secrets.set` of
+/// `LATE_KEY` that answered `keychain_access_prompt`, with a lock time-out.
+fn record_a_late_row_failure(state: &State) {
+    use crate::server::gate::{Recording, audited};
+    use crate::server::methods::Caller;
+    let (vault, key) = (
+        vault("trusty/acme/web"),
+        SecretKey::new("LATE_KEY").unwrap(),
+    );
+    let replied = audited(
+        state,
+        Caller::new(Some(4242)),
+        AuditMethod::Set,
+        Recording::Once,
+        |gate| {
+            gate.name(&vault, Some(&key));
+            let late = gate.late_row_audit();
+            late(
+                &vault,
+                &key,
+                SecretsError::LockTimeout {
+                    path: PathBuf::from("/tmp/index/trusty-acme-web.json.lock"),
+                    waited: Duration::from_secs(10),
+                },
+            );
+            Err(ErrorKind::KeychainAccessPrompt)
+        },
+    );
+    assert_eq!(replied, Err(ErrorKind::KeychainAccessPrompt));
+}
+
+/// The fixture's `index_busy` records.
+fn late_row_records(fx: &Fixture) -> Vec<AuditRecord> {
+    records(fx)
+        .into_iter()
+        .filter(|r| r.reason.as_ref().map(AuditReason::as_str) == Some("index_busy"))
+        .collect()
+}
+
+/// Why: #11429 F1 — no test ran the closure `Gate::late_row_audit` returns:
+/// its field mapping, a failed append, or a suppressed audit.
+/// What: (a) the record is `secrets.set`, deny, `index_busy`, naming the
+/// vault, the key and the caller pid, with no value or length field;
+/// (b) with every `secrets.set` append failing, the closure returns without
+/// a panic and no `index_busy` record lands (the stderr line is not
+/// captured here); (c) with the machine config turning the audit off,
+/// nothing is written at all.
+/// Red when the closure maps a field wrongly, panics on a failed append, or
+/// writes while suppressed.
+/// Test: itself.
+#[test]
+fn late_row_audit_records_a_set_deny_and_never_panics_or_writes_when_off() {
+    let fx = fixture();
+    record_a_late_row_failure(&fx.state(fx.backends()));
+    let late = late_row_records(&fx);
+    assert_eq!(late.len(), 1, "{late:?}");
+    let record = &late[0];
+    assert_eq!(
+        shape(record),
+        (AuditMethod::Set, AuditDecision::Deny, Some("index_busy"))
+    );
+    assert_eq!(record.vault, Some(vault("trusty/acme/web")));
+    assert_eq!(record.key, Some(SecretKey::new("LATE_KEY").unwrap()));
+    assert_eq!(record.caller_pid, Some(4242));
+    let text = std::fs::read_to_string(audit_log(&fx)).unwrap();
+    let line = text.lines().find(|l| l.contains("index_busy")).unwrap();
+    let fields: serde_json::Map<String, Value> = serde_json::from_str(line).unwrap();
+    for absent in ["value", "length", "masked"] {
+        assert!(!fields.contains_key(absent), "{absent:?} in {line}");
+    }
+
+    let failing = fixture();
+    let state = failing.state(failing.backends());
+    state.audit.fail_appends_of(AuditMethod::Set);
+    record_a_late_row_failure(&state);
+    assert!(late_row_records(&failing).is_empty());
+
+    let off = fixture();
+    std::fs::write(
+        &off.settings.machine_config,
+        "secrets:\n  default_backend: keychain\n  audit: false\n",
+    )
+    .unwrap();
+    record_a_late_row_failure(&off.state(off.backends()));
+    assert!(
+        !audit_log(&off).exists(),
+        "a suppressed audit wrote a record"
+    );
+}
