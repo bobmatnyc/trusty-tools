@@ -102,6 +102,7 @@ impl IdentityCheck {
             if stored.model != active.model || stored.dimension != active.dimension)
     }
 
+    #[cfg_attr(not(feature = "server"), allow(dead_code))] // #12271: read by tools and doctor
     /// The status label: `match`, `mismatch`, `unstamped`, `unreadable` or `active_unknown`.
     pub fn status(&self) -> &'static str {
         match self {
@@ -114,6 +115,7 @@ impl IdentityCheck {
     }
 
     /// The stored stamp, when one decoded.
+    #[cfg_attr(not(feature = "server"), allow(dead_code))] // #12271: read by tools and doctor
     pub fn stored(&self) -> Option<&EmbedderIdentity> {
         match self {
             Self::Match(s) | Self::ActiveUnknown(s) | Self::Mismatch { stored: s, .. } => Some(s),
@@ -325,6 +327,7 @@ impl IdentityGate {
     }
 
     /// Whether a rebuild is running now.
+    #[cfg_attr(not(feature = "server"), allow(dead_code))] // #12271: read by tools and doctor
     pub(crate) fn rebuild_running(&self) -> bool {
         self.rebuild.lock().running
     }

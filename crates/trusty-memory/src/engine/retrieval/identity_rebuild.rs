@@ -39,6 +39,7 @@ static REBUILD_PERMITS: Semaphore = Semaphore::const_new(MAX_CONCURRENT_REBUILDS
 
 /// What a completed rebuild wrote.
 #[derive(Debug, Clone)]
+#[cfg_attr(not(feature = "server"), allow(dead_code))] // #12271: read by tools and doctor
 pub(crate) struct RebuildReport {
     /// Drawers whose vectors were replaced.
     pub(crate) reembedded: usize,
@@ -148,6 +149,7 @@ impl PalaceHandle {
     }
 
     /// Re-embed every drawer with `embedder` now and stamp it (forced re-embed).
+    #[cfg_attr(not(feature = "server"), allow(dead_code))] // #12271: read by tools and doctor
     /// Test: `forced_reembed_replaces_vectors_that_were_not_missing`.
     pub(crate) async fn rebuild_vectors(&self, embedder: &dyn Embedder) -> Result<RebuildReport> {
         self.rebuild_ctx().run(embedder).await
@@ -241,6 +243,7 @@ impl PalaceHandle {
     }
 
     /// Whether a background identity rebuild runs now.
+    #[cfg_attr(not(feature = "server"), allow(dead_code))] // #12271: read by tools and doctor
     pub(crate) fn identity_rebuild_running(&self) -> bool {
         self.vector_store.identity_gate().rebuild_running()
     }
