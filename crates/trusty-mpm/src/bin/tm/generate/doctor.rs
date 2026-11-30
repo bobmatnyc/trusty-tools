@@ -264,6 +264,11 @@ pub(crate) const DOCTOR_CHECKS: &[(&str, &str)] = &[
         "rtk",
         "Warns when the `rtk` binary is not on PATH. `tm compress` shells out to rtk and falls back to a slower native compressor when it is absent, silently — so an install that never pulled rtk in reads exactly like one that did. Advisory: the fallback keeps compression working, so a missing rtk never turns `tm doctor` red. Remediation: install with `brew install rtk`; do not run `rtk init`, tm invokes rtk directly — `rtk init` / `rtk init -g` install a competing PreToolUse Bash hook. The Homebrew formula carries `depends_on \"rtk\"`, so only `cargo install` users have to install it themselves (issue #7311).",
     ),
+    // #12263: a doctor row for trusty-summarizer.
+    (
+        "summarizer",
+        "Warns when the `trusty-summarizer` binary is not on PATH. The shipped agent instructions tell agents to outline large files with it, and a host without it gave no sign. `Ok` names the resolved path and the version `trusty-summarizer --version` prints, probed under a 2 s bound so a wedged binary cannot hang `tm doctor`. Advisory: agents can still read files directly, so a missing summarizer never turns `tm doctor` red. Remediation: install with `tctl install trusty-summarizer` (issue #12263).",
+    ),
     (
         "issue_audit_recent",
         "Warns when an OPEN issue created in the last 7 days misses what the ticketing standard requires — a GitHub Project, a milestone (or a `no-milestone: <reason>` comment), or a component label — naming the failing issue numbers and the requirement each missed. Advisory: ticket hygiene never turns `tm doctor` red. A `gh` that is absent, unauthenticated, or erroring reports UNDETERMINED rather than a pass, since an audit that did not run has not found the tickets clean. Run `tm issue audit <N>` for one issue's detail (issue #7097).",

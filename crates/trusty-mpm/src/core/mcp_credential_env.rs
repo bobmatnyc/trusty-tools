@@ -28,10 +28,15 @@ use trusty_common::launchd_secrets::is_credential_env_key;
 ///
 /// #10041: only these may have a credential moved out of their env block.
 /// `slack-mcp`/`telegram-mcp`: trusty-channels' API clients; `tagent`: its
-/// LLM credential resolver; `tcode`: its LLM client.
+/// LLM credential resolver (`ta`/`trusty-assistants`, alias `tagent`);
+/// `tcode`: its LLM client. The doctor's `.claude.json` secrets check reads
+/// this same list through [`reads_credential_store`].
 const STORE_READING_COMMANDS: &[&str] = &[
     "slack-mcp",
     "telegram-mcp",
+    // #11669: trusty-assistants ships as `ta`; `tagent` stays as its alias.
+    "ta",
+    "trusty-assistants",
     "tagent",
     "trusty-agents",
     "tcode",
