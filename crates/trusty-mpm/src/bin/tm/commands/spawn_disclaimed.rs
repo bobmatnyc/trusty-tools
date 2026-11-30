@@ -160,11 +160,12 @@ pub(crate) fn launch_from_spec(
     root: Option<&std::path::Path>,
     inherited: Option<&std::ffi::OsStr>,
 ) -> anyhow::Result<(i32, Option<i32>)> {
-    launch_from_spec_with(path, root, inherited, own_tmux_session)
+    launch_from_spec_with(path, root, inherited, own_tmux_session, note_on_session)
 }
 
 /// [`launch_from_spec`] with `session` the provider of the pane's tmux
-/// session name, read once for an Architect launch only.
+/// session name, read once for an Architect launch only, and `note` the tmux
+/// runner for the failure note (#12308).
 ///
 /// Why: #12308 — the shim writes the Architect's launch record at spawn, and
 /// tests stub the tmux read.
@@ -173,7 +174,9 @@ pub(crate) fn launch_from_spec(
 /// refused with nothing spawned (fail closed). The spawn then calls
 /// [`bind_architect`](trusty_mpm::core::architect_session::bind_architect)
 /// with the child's pid before the wait. A failed write fails closed: the
-/// shim sends SIGTERM to that spawned pid only, prints the failure and the
+/// shim notes the failure on the session (`note`, argv from
+/// `fleet::shim_record::set_argv`) so the typing caller fails too, then
+/// sends SIGTERM to that spawned pid only, prints the failure and the
 /// record path, reaps the child and returns an error (non-zero exit). A
 /// non-Architect launch never reads the session and writes no record.
 /// Test: `an_architect_launch_records_the_spawned_pid_12308`,
@@ -187,6 +190,7 @@ pub(crate) fn launch_from_spec_with(
     root: Option<&std::path::Path>,
     inherited: Option<&std::ffi::OsStr>,
     session: impl FnOnce() -> Result<String, String>,
+    note: impl FnOnce(&[String]) -> Result<(), String>,
 ) -> anyhow::Result<(i32, Option<i32>)> {
     let spec = trusty_mpm::runtime::launch_spec::LaunchSpec::consume(path)
         .with_context(|| "managed launch aborted: its launch spec could not be used")?;
@@ -263,11 +267,16 @@ pub(crate) fn launch_from_spec_with(
             // must not run. SIGTERM only the pid this spawn returned; it is
             // our unreaped child, so the pid cannot name another process.
             let record = trusty_mpm::core::architect_launch::ARCHITECT_RECORDS.path(root, pid);
+            // #12308: note first, so the caller that never sees this `claude`
+            // still fails; the note cannot outlive a running `claude`.
+            let argv = super::fleet::shim_record::set_argv(session, pid, &why);
+            let noted = note(&argv).map_or_else(|e| format!("NOT noted: {e}"), |()| "noted".into());
             // SAFETY: kill(2) on our own unreaped child's pid.
             let sent = unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) } == 0;
             eprintln!(
                 "error: cannot write the Architect launch record {} ({why}); stopped the \
-                 Architect `claude` (pid {pid}, SIGTERM {}). Run `tm fleet relaunch`",
+                 Architect `claude` (pid {pid}, SIGTERM {}; tmux session {session} {noted}). \
+                 Run `tm fleet relaunch`",
                 record.display(),
                 if sent { "sent" } else { "FAILED" }
             );
@@ -284,6 +293,24 @@ pub(crate) fn launch_from_spec_with(
         );
     }
     Ok(launched)
+}
+
+/// Run the shim's failure note `argv` on the pane's own tmux server (#12308).
+///
+/// What: `tmux <argv>` with the pane's `$TMUX`, as [`own_tmux_session`];
+/// `Err` when tmux cannot run or fails.
+/// Test: `a_failed_record_write_stops_the_child_and_fails_12308` (through the
+/// injected runner; this live call needs a tmux pane).
+fn note_on_session(argv: &[String]) -> Result<(), String> {
+    let out = trusty_mpm::core::spawn_disclaim::disclaimed_output("tmux", argv)
+        .map_err(|e| format!("tmux set-environment: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "tmux set-environment failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(())
 }
 
 /// The tmux session of the shim's own pane (`$TMUX_PANE`).

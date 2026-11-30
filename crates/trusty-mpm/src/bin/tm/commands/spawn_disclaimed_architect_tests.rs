@@ -17,6 +17,11 @@ const SESSION_ID: &str = "0708af71-2b5e-5dab-8c92-739ebdb04941";
 /// The tmux session the stub provider reports for the shim's pane (#12308).
 const SESSION: &str = "tm-architect";
 
+/// #12308: the failure-note runner of a launch that must not fail its record.
+fn no_note(argv: &[String]) -> Result<(), String> {
+    panic!("a launch whose record landed noted a failure: {argv:?}")
+}
+
 /// A scratch home: `~/.trusty-mpm`, a project and a spec dir.
 struct Home {
     dir: tempfile::TempDir,
@@ -107,7 +112,13 @@ impl Home {
     /// with the Claude Code markers stripped (`env -u CLAUDECODE ...`).
     /// #12308: the pane's tmux session is stubbed as [`SESSION`].
     fn launch(&self, spec: &Path) -> anyhow::Result<(i32, Option<i32>)> {
-        launch_from_spec_with(spec, Some(&self.root()), None, || Ok(SESSION.to_owned()))
+        launch_from_spec_with(
+            spec,
+            Some(&self.root()),
+            None,
+            || Ok(SESSION.to_owned()),
+            no_note,
+        )
     }
 
     /// Files in the launch-record directory; none when it is absent.
@@ -223,6 +234,7 @@ fn an_architect_spec_without_a_grant_is_refused_before_exec_11270() {
         Some(&h.root()),
         inherited,
         || Ok(SESSION.to_owned()),
+        no_note,
     )
     .expect_err("an inherited Architect stamp is refused too");
     assert!(format!("{err:#}").contains("tm fleet relaunch"), "{err:#}");
@@ -312,7 +324,7 @@ fn a_failed_session_read_refuses_the_architect_and_spawns_nothing_12308() {
     for answer in [Err("no pane".to_owned()), Ok("bad:name".to_owned())] {
         let h = Home::new("ordinary");
         let path = granted_architect(&h, None, "0");
-        let err = launch_from_spec_with(&path, Some(&h.root()), None, || answer.clone())
+        let err = launch_from_spec_with(&path, Some(&h.root()), None, || answer.clone(), no_note)
             .expect_err("an unreadable session refuses");
         assert!(
             format!("{err:#}").contains("tmux session cannot be read"),
@@ -331,7 +343,7 @@ fn the_callers_later_bind_keeps_one_record_12308() {
     let path = granted_architect(&h, None, "4");
     let root = h.root();
     let shim = std::thread::spawn(move || {
-        launch_from_spec_with(&path, Some(&root), None, || Ok(SESSION.to_owned()))
+        launch_from_spec_with(&path, Some(&root), None, || Ok(SESSION.to_owned()), no_note)
             .map_err(|e| format!("{e:#}"))
     });
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
@@ -377,9 +389,13 @@ fn a_non_architect_launch_writes_no_record_12308() {
     for env in [Vec::new(), pm] {
         let h = Home::new("ordinary");
         let path = h.spec_with("", &h.project(), env);
-        let (status, _) = launch_from_spec_with(&path, Some(&h.root()), None, || {
-            panic!("a non-Architect launch read the session")
-        })
+        let (status, _) = launch_from_spec_with(
+            &path,
+            Some(&h.root()),
+            None,
+            || panic!("a non-Architect launch read the session"),
+            no_note,
+        )
         .expect("launch");
         assert_eq!(status, 0);
         assert!(h.marker().exists(), "the claude did not run");
@@ -416,8 +432,14 @@ fn a_failed_record_write_stops_the_child_and_fails_12308() {
 
     let root = h.root();
     let (tx, rx) = std::sync::mpsc::channel();
+    let (note_tx, note_rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let r = launch_from_spec_with(&path, Some(&root), None, || Ok(SESSION.to_owned()));
+        // #12308: the note's argv is captured, never run against tmux.
+        let note = move |argv: &[String]| {
+            let _ = note_tx.send(argv.to_vec());
+            Ok(())
+        };
+        let r = launch_from_spec_with(&path, Some(&root), None, || Ok(SESSION.to_owned()), note);
         let _ = tx.send(r.map_err(|e| format!("{e:#}")));
     });
     let result = rx.recv_timeout(std::time::Duration::from_secs(10));
@@ -447,4 +469,12 @@ fn a_failed_record_write_stops_the_child_and_fails_12308() {
     let alive = unsafe { libc::kill(pid, 0) } == 0;
     assert!(!alive, "the spawned child {pid} is still running");
     assert_eq!(records_and_sidecars(&h), (0, 0), "{:?}", h.record_files());
+    // #12308: the failure is noted on the pane's session, for the caller.
+    let argv = note_rx.try_recv().expect("the shim noted no failure");
+    let key = crate::commands::fleet::shim_record::KEY;
+    assert_eq!(argv[..4], ["set-environment", "-t", "=tm-architect", key]);
+    assert!(
+        argv[4].starts_with(&format!("{pid} cannot write the Architect launch record")),
+        "{argv:?}"
+    );
 }

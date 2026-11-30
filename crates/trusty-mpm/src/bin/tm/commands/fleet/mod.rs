@@ -51,6 +51,8 @@ mod seed_agents;
 // #11773: the read-only drift report and `up --strict`'s classifier.
 pub(crate) mod seed_drift;
 mod session_name;
+// #12308: the launch shim's failed record write, relayed to init/relaunch.
+pub(crate) mod shim_record;
 pub(crate) mod up; // #11364
 // #8939: `tm env` checks the same binding `tm fleet status` reports.
 pub(crate) mod status;
