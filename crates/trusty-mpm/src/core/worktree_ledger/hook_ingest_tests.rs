@@ -223,3 +223,50 @@ fn a_sticky_failure_survives_later_records_and_old_records_parse() {
     std::fs::write(ingest_failure_path(&ledger), old).unwrap();
     assert!(!read_ingest_failure(&ledger).unwrap().unwrap().sticky);
 }
+
+/// #12212: a reader racing repeated sidecar writes never sees a torn file, and
+/// a failed write leaves no temp file behind.
+#[test]
+fn a_concurrent_reader_never_sees_a_torn_sidecar() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let dir = tempfile::tempdir().unwrap();
+    let ledger = WorktreeLedger::at(dir.path().join("worktrees.jsonl"));
+    record_ingest_failure(&ledger, "seed").unwrap();
+    let done = Arc::new(AtomicBool::new(false));
+    let reader = {
+        let (ledger, done) = (ledger.clone(), Arc::clone(&done));
+        std::thread::spawn(move || {
+            let mut torn = Vec::new();
+            while !done.load(Ordering::Relaxed) {
+                if let Err(e) = read_ingest_failure(&ledger) {
+                    torn.push(e);
+                }
+            }
+            torn
+        })
+    };
+    let error = "observe failed: ".repeat(256);
+    for _ in 0..2000 {
+        record_ingest_failure(&ledger, &error).unwrap();
+    }
+    done.store(true, Ordering::Relaxed);
+    let torn = reader.join().unwrap();
+    assert!(
+        torn.is_empty(),
+        "{} torn reads, first: {:?}",
+        torn.len(),
+        torn.first()
+    );
+    // A write that cannot land leaves only the target behind, no temp file.
+    let sidecar = ingest_failure_path(&ledger);
+    std::fs::remove_file(&sidecar).unwrap();
+    std::fs::create_dir(&sidecar).unwrap();
+    assert!(record_ingest_failure(&ledger, "blocked").is_err());
+    let names: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names, vec![std::ffi::OsString::from(INGEST_FAILURE_FILE)]);
+}
