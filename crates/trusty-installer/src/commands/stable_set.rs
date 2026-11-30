@@ -12,8 +12,8 @@
 //! supervised daemon) and [`stable_set`] — the ordered member list:
 //! trusty-search, trusty-memory, trusty-analyze, trusty-review, tga,
 //! trusty-events (#10042), trusty-console, trusty-architect (#12265),
-//! trusty-mpm, and trusty-installer
-//! itself (#5805). Library
+//! trusty-summarizer (#12262), trusty-mpm, and trusty-installer itself
+//! (#5805). Library
 //! crates (trusty-common, trusty-embedderd, …) are pulled in automatically as
 //! cargo dependencies of these binaries, so they are intentionally *not*
 //! listed here. `tga` is an EXTERNAL member: it builds and releases from
@@ -125,7 +125,8 @@ pub struct StableMember {
     /// What: a static marker. `true` means `tctl` never spawns this member's
     /// binary for a contract verb; see [`StableMember::forwards_contract_verbs`].
     /// Set by the one `.without_contract_verbs()` call in [`stable_set`].
-    /// Test: `tests::the_architect_forwards_no_contract_verb`.
+    /// Test: `tests::the_architect_forwards_no_contract_verb`
+    /// (covers the architect and the summarizer).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_contract_verbs: bool,
 }
@@ -402,7 +403,8 @@ pub fn manage_strategy_for(binary: &str, daemon: bool) -> ManageStrategy {
 /// What: Returns the member list in install/topological order — trusty-search,
 /// trusty-memory, trusty-analyze, trusty-review, tga (binary `tga`,
 /// non-daemon), trusty-events (the event bus daemon, #10042),
-/// trusty-console (daemon), trusty-architect (non-daemon, #12265), trusty-mpm (the orchestrator,
+/// trusty-console (daemon), trusty-architect (non-daemon, #12265),
+/// trusty-summarizer (CLI, non-daemon, #12262), trusty-mpm (the orchestrator,
 /// process-managed via its own `start`/`stop` verbs), and trusty-installer
 /// itself, LAST. Library crates resolve as cargo dependencies and are not
 /// listed.
@@ -424,11 +426,11 @@ pub fn manage_strategy_for(binary: &str, daemon: bool) -> ManageStrategy {
 /// REQUIRED vs OPTIONAL (graceful-degrade policy, demo-critical fix): REQUIRED
 /// = trusty-mpm + its runtime deps trusty-search + trusty-memory +
 /// trusty-review — a from-scratch install on a Tier-1 platform must always be
-/// able to bring these up. OPTIONAL = trusty-analyze, trusty-events, trusty-architect,
-/// trusty-console, tga, trusty-installer — members that may lack a prebuilt
-/// for a given platform on
-/// a host with no Rust toolchain to fall back to; their absence must not fail
-/// the run or print a scary FAILED/exit-2 verdict. trusty-installer is
+/// able to bring these up. OPTIONAL = trusty-analyze, trusty-events,
+/// trusty-architect, trusty-console, trusty-summarizer, tga, trusty-installer
+/// — members that may lack a prebuilt for a given platform on a host with no
+/// Rust toolchain to fall back to; their absence must not fail the run or
+/// print a scary FAILED/exit-2 verdict. trusty-installer is
 /// OPTIONAL for a second reason: a bulk `tctl install` runs FROM a working
 /// installer, so failing to refresh that copy leaves the stack usable. Naming
 /// it explicitly is the different case, and `install::install_report`'s
@@ -454,7 +456,8 @@ pub fn manage_strategy_for(binary: &str, daemon: bool) -> ManageStrategy {
 /// Test: `tests::stable_set_is_pinned`, `tests::tga_crate_and_binary_names`,
 /// `tests::daemon_flags_match_spec`, `tests::mpm_uses_own_verb`,
 /// `tests::required_vs_optional_classification`,
-/// `tests::internal_flag_is_only_trusty_events`.
+/// `tests::internal_flag_is_only_trusty_events`,
+/// `tests::summarizer_is_an_optional_cli_member_before_mpm`.
 pub fn stable_set() -> Vec<StableMember> {
     vec![
         StableMember::new("trusty-search", "trusty-search", true, true),
@@ -473,6 +476,11 @@ pub fn stable_set() -> Vec<StableMember> {
         // `--version`, so it is the health-gate binary.
         // Its sched CLI rejects `config`, so no contract verb is forwarded.
         StableMember::new("trusty-architect", "trusty-architect-sched", false, false)
+            .without_contract_verbs(),
+        // #12262: 2.0.0 ships the summarizer the agents call. A CLI, not a
+        // daemon; OPTIONAL like tga; before trusty-mpm, whose agents use it.
+        // #12262: its CLI has no `config` verb, so no contract verb is forwarded.
+        StableMember::new("trusty-summarizer", "trusty-summarizer", false, false)
             .without_contract_verbs(),
         StableMember::new("trusty-mpm", "trusty-mpm", true, true),
         // #5805: the control plane installs itself. Last, non-daemon, OPTIONAL
@@ -744,9 +752,49 @@ mod tests {
                 "trusty-console",
                 // #12265: the Architect's binaries, before the `tm` that runs them.
                 "trusty-architect",
+                // #12262: the summarizer CLI, before the agents that call it.
+                "trusty-summarizer",
                 "trusty-mpm",
                 "trusty-installer",
             ]
+        );
+    }
+
+    /// Why (#12262): a fresh 2.0.0 install placed no `trusty-summarizer`,
+    /// though the shipped agent instructions call it. A bare `tctl install`
+    /// installs exactly [`stable_set`] minus internal members, so the
+    /// summarizer must be a published, non-internal row.
+    /// What: the member exists with binary `trusty-summarizer`; it is a
+    /// non-daemon with no lifecycle strategy, OPTIONAL, not soft, not
+    /// internal; it sorts before trusty-mpm; and the full-set selection a bare
+    /// `tctl install` resolves contains it.
+    /// Test: This is the test.
+    #[test]
+    fn summarizer_is_an_optional_cli_member_before_mpm() {
+        let set = stable_set();
+        let pos = |c: &str| {
+            set.iter()
+                .position(|m| m.crate_name == c)
+                .unwrap_or_else(|| panic!("{c} must be a stable-set member"))
+        };
+        let summarizer = &set[pos("trusty-summarizer")];
+        assert_eq!(summarizer.binary, "trusty-summarizer");
+        assert!(!summarizer.daemon, "the summarizer is a CLI, not a daemon");
+        assert_eq!(summarizer.manage, ManageStrategy::None);
+        assert!(
+            !summarizer.required,
+            "OPTIONAL: its absence must not fail the run"
+        );
+        let StableMember { soft, internal, .. } = summarizer;
+        assert!(!soft && !internal, "{summarizer:?}");
+        assert!(pos("trusty-summarizer") < pos("trusty-mpm"));
+
+        let bare = select_members_transitive(&[]);
+        assert!(
+            bare.members
+                .iter()
+                .any(|m| m.crate_name == "trusty-summarizer"),
+            "a bare `tctl install` must place the summarizer: {bare:?}"
         );
     }
 
@@ -985,10 +1033,10 @@ mod tests {
         }
     }
 
-    /// Why (#12265): `trusty-architect-sched` rejects `config`; forwarding it
-    /// made bare `tctl config` exit 2.
-    /// What: asserts the architect, and only the architect, forwards no
-    /// contract verb besides the control plane.
+    /// Why (#12265, #12262): `trusty-architect-sched` and `trusty-summarizer`
+    /// reject `config`; forwarding it made bare `tctl config` exit 2.
+    /// What: asserts those two, and only those two, forward no contract verb
+    /// besides the control plane.
     /// Test: This is the test.
     #[test]
     fn the_architect_forwards_no_contract_verb() {
@@ -997,7 +1045,14 @@ mod tests {
             .filter(|m| !m.forwards_contract_verbs() && !m.is_control_plane())
             .map(|m| m.crate_name)
             .collect();
-        assert_eq!(non_forwarding, vec!["trusty-architect".to_owned()]);
+        // #12262: the summarizer CLI has no `config` verb either.
+        assert_eq!(
+            non_forwarding,
+            vec![
+                "trusty-architect".to_owned(),
+                "trusty-summarizer".to_owned()
+            ]
+        );
     }
 
     /// Why (#5806): the gating rule two reports derive their verdict from.
@@ -1473,6 +1528,8 @@ mod tests {
             // #10042: a soft member — ADR-0065 decision 4.
             "trusty-events",
             "trusty-console",
+            // #12262: a host with no prebuilt for it still installs the stack.
+            "trusty-summarizer",
             "tga",
             // #12265: an Architect is opt-in (one per user, `tm fleet init`).
             "trusty-architect",

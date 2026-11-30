@@ -201,6 +201,8 @@ export const STABLE_SET = [
 	'trusty-console',
 	// #12265: the Architect's scheduler and tools, optional and non-daemon, before trusty-mpm.
 	'trusty-architect',
+	// #12262: a CLI the agents call; installed before trusty-mpm.
+	'trusty-summarizer',
 	'trusty-mpm',
 	// #5805: the control plane installs itself, and is last in the Rust order.
 	'trusty-installer'
