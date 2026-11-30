@@ -21,7 +21,7 @@ async fn palace_reembed_force_reembeds_every_drawer() {
     dispatch_tool(
         &state,
         "memory_remember",
-        json!({"palace": "force-12271", "text": "the kettle is in the left cupboard"}),
+        json!({"palace": "force-12271", "text": "Harbour keeps the copper kettle in the left cupboard beside the tea tins, an embedded fact about the kitchen."}),
     )
     .await
     .expect("memory_remember");
