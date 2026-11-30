@@ -10,12 +10,13 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::fs;
-use std::io::Cursor;
-use std::path::Path;
+use std::io::{Cursor, Read, Write as _};
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, TimeZone as _, Utc};
 use serde_json::{Value, json};
-use trusty_architect::chat::store::{self, BlockRef, ChatEnv, Image, Post, PostFile, Rec};
+use trusty_architect::chat::store::{self, BlockRef, ChatEnv, Image, Post, PostFile, Rec, RecVal};
 use trusty_architect::chat::{
     ChatError, Served, blobs, files, no_redact, thr, thread, tree, turns,
 };
@@ -295,7 +296,6 @@ fn chat_store_records_match_python() -> TestResult {
 
 #[test]
 fn chat_store_token_and_reads() -> TestResult {
-    use std::os::unix::fs::PermissionsExt as _;
     let tmp = tempfile::tempdir()?;
     let env = TestEnv::at(0);
     let tok = store::ensure_token(tmp.path(), &env)?;
@@ -414,7 +414,6 @@ fn chat_blobs_match_python() -> TestResult {
 
 #[test]
 fn chat_blob_store_dedupes_and_refuses() -> TestResult {
-    use std::os::unix::fs::PermissionsExt as _;
     let tmp = tempfile::tempdir()?;
     let env = TestEnv::at(0);
     let a = blobs::save(
@@ -798,5 +797,359 @@ fn chat_thr_matches_python() -> TestResult {
     assert_eq!(Value::Object(folded), g["thr_names"]);
     assert_eq!(json!(thr::default_name(env.now())), g["thr_default_name"]);
     assert_eq!(json!(fs::read_to_string(&msgs)?), g["thr_text"]);
+    Ok(())
+}
+
+// Write failure paths (#12280 fix round): temp dirs only, synthetic records.
+
+/// A one-key record `{"n": n}`, with `pad` when given.
+fn rec(n: u64, pad: Option<&str>) -> Rec {
+    let mut r = Rec(vec![("n", RecVal::V(json!(n)))]);
+    if let Some(p) = pad {
+        r.0.push(("pad", RecVal::V(json!(p))));
+    }
+    r
+}
+
+fn ns(recs: &[Value]) -> Vec<u64> {
+    recs.iter().filter_map(|r| r["n"].as_u64()).collect()
+}
+
+/// Sets `p`'s mode; true when a write there is now refused. Root ignores
+/// permission bits, so a caller skips its read-only assertion on false.
+fn deny_writes(p: &Path, mode: u32) -> std::io::Result<bool> {
+    fs::set_permissions(p, fs::Permissions::from_mode(mode))?;
+    if p.is_dir() {
+        let probe = p.join(".probe");
+        match fs::write(&probe, b"") {
+            Ok(()) => fs::remove_file(&probe).map(|()| false),
+            Err(_) => Ok(true),
+        }
+    } else {
+        Ok(fs::OpenOptions::new().append(true).open(p).is_err())
+    }
+}
+
+fn is_io<T: std::fmt::Debug>(r: Result<T, ChatError>, what: &str) {
+    match r {
+        Err(ChatError::Io(_)) => {}
+        other => panic!("{what}: want ChatError::Io, got {other:?}"),
+    }
+}
+
+#[test]
+fn chat_append_repairs_torn_tail() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let p = store::messages(tmp.path());
+    fs::write(&p, "{\"n\": 0}\n{\"n\": 1}\n{\"n\": 7, \"te")?;
+    store::append(&p, &rec(2, None))?;
+    let (recs, end) = store::read_jsonl(&p, 0)?;
+    assert_eq!(
+        ns(&recs),
+        vec![0, 1, 2],
+        "an acknowledged append survives a torn tail"
+    );
+    assert_eq!(end, fs::metadata(&p)?.len());
+    Ok(())
+}
+
+#[test]
+fn chat_append_after_interrupted_write_keeps_records() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let p = store::messages(tmp.path());
+    store::append(&p, &rec(0, None))?;
+    let (first, off) = store::read_jsonl(&p, 0)?;
+    assert_eq!(ns(&first), vec![0]);
+    // A write cut off mid-record, as ENOSPC or a crash leaves it.
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&p)?
+        .write_all(b"{\"n\": 9, \"pad")?;
+    assert_eq!(store::read_jsonl(&p, off)?, (Vec::new(), off));
+    store::append(&p, &rec(1, None))?;
+    store::append(&p, &rec(2, None))?;
+    let (rest, _) = store::read_jsonl(&p, off)?;
+    assert_eq!(
+        ns(&rest),
+        vec![1, 2],
+        "the tail reader gets every new record"
+    );
+    assert_eq!(ns(&store::read_jsonl(&p, 0)?.0), vec![0, 1, 2]);
+    Ok(())
+}
+
+#[test]
+fn chat_append_refuses_unwritable_paths() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    // The chat dir cannot be made: its parent is a regular file.
+    let plain = tmp.path().join("plain");
+    fs::write(&plain, "x")?;
+    is_io(
+        store::append(&store::messages(&plain.join("chat")), &rec(0, None)),
+        "parent is a file",
+    );
+    assert_eq!(fs::read_to_string(&plain)?, "x");
+    // A read-only chat dir: the log cannot be created, and none is left.
+    let ro = tmp.path().join("ro");
+    fs::create_dir(&ro)?;
+    if deny_writes(&ro, 0o500)? {
+        is_io(
+            store::append(&store::messages(&ro), &rec(0, None)),
+            "read-only dir",
+        );
+        assert_eq!(fs::read_dir(&ro)?.count(), 0, "no partial log is left");
+    }
+    fs::set_permissions(&ro, fs::Permissions::from_mode(0o700))?;
+    // A read-only log: the earlier records stay byte for byte.
+    let p = store::messages(&tmp.path().join("chat"));
+    store::append(&p, &rec(0, None))?;
+    let before = fs::read(&p)?;
+    if deny_writes(&p, 0o400)? {
+        is_io(store::append(&p, &rec(1, None)), "read-only log");
+        assert_eq!(fs::read(&p)?, before);
+    }
+    Ok(())
+}
+
+#[test]
+fn chat_append_concurrent_lines_stay_whole() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let p = store::messages(tmp.path());
+    let (threads, each) = (4u64, 10u64);
+    let pad = "x".repeat(16 * 1024);
+    std::thread::scope(|s| {
+        for t in 0..threads {
+            let (p, pad) = (&p, pad.as_str());
+            s.spawn(move || {
+                for i in 0..each {
+                    store::append(p, &rec(t * 100 + i, Some(pad))).expect("append");
+                }
+            });
+        }
+    });
+    let (recs, end) = store::read_jsonl(&p, 0)?;
+    assert_eq!(end, fs::metadata(&p)?.len(), "no torn tail");
+    assert_eq!(recs.len() as u64, threads * each, "every line is whole");
+    assert!(recs.iter().all(|r| r["pad"] == json!(pad)));
+    for t in 0..threads {
+        let mine: Vec<u64> = ns(&recs).into_iter().filter(|n| n / 100 == t).collect();
+        let want: Vec<u64> = (0..each).map(|i| t * 100 + i).collect();
+        assert_eq!(mine, want, "thread {t} keeps its order");
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn chat_append_write_error_is_err() {
+    // `/dev/full` fails every write with ENOSPC (Linux only).
+    is_io(
+        store::append(Path::new("/dev/full"), &rec(0, None)),
+        "ENOSPC",
+    );
+}
+
+/// A random source that always fails.
+struct NoEntropy;
+
+impl ChatEnv for NoEntropy {
+    fn now(&self) -> DateTime<Utc> {
+        TestEnv::at(0).now()
+    }
+    fn fill(&self, _: &mut [u8]) -> std::io::Result<()> {
+        Err(std::io::Error::other("no entropy"))
+    }
+}
+
+#[test]
+fn chat_token_regenerates_empty_file() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let p = tmp.path().join("token");
+    for stale in ["", "\n", "short\n"] {
+        fs::write(&p, stale)?;
+        let got = store::ensure_token(tmp.path(), &TestEnv::at(0));
+        assert!(
+            !matches!(&got, Ok(t) if t.is_empty()),
+            "a stale token file {stale:?} must never read as Ok(\"\")"
+        );
+        let tok = got?;
+        assert_eq!(tok.len(), 43, "a regenerated token, not {tok:?}");
+        assert_eq!(fs::read_to_string(&p)?, format!("{tok}\n"));
+        assert_eq!(fs::metadata(&p)?.permissions().mode() & 0o777, 0o600);
+        assert_eq!(store::ensure_token(tmp.path(), &NoEntropy)?, tok);
+    }
+    assert_eq!(fs::read_dir(tmp.path())?.count(), 1, "no temp file is left");
+    Ok(())
+}
+
+#[test]
+fn chat_token_fill_failure_leaves_no_file() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    is_io(store::ensure_token(tmp.path(), &NoEntropy), "fill fails");
+    assert_eq!(
+        fs::read_dir(tmp.path())?.count(),
+        0,
+        "no empty token is left"
+    );
+    let tok = store::ensure_token(tmp.path(), &TestEnv::at(0))?;
+    assert_eq!(tok.len(), 43);
+    // A read-only chat dir: the token cannot be written, and none is left.
+    let ro = tmp.path().join("ro");
+    fs::create_dir(&ro)?;
+    if deny_writes(&ro, 0o500)? {
+        is_io(store::ensure_token(&ro, &TestEnv::at(0)), "read-only dir");
+        assert_eq!(fs::read_dir(&ro)?.count(), 0);
+    }
+    fs::set_permissions(&ro, fs::Permissions::from_mode(0o700))?;
+    Ok(())
+}
+
+fn parts_left(d: &Path) -> usize {
+    fs::read_dir(blobs::root(d).join("tmp")).map_or(0, Iterator::count)
+}
+
+/// Yields `data`, then unlinks every `.part` once the last byte is read, so
+/// the hard link that follows fails.
+struct VanishingPart {
+    data: Cursor<Vec<u8>>,
+    tmp: PathBuf,
+}
+
+impl Read for VanishingPart {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.data.read(buf)?;
+        if self.data.position() == self.data.get_ref().len() as u64 {
+            for e in fs::read_dir(&self.tmp)? {
+                fs::remove_file(e?.path())?;
+            }
+        }
+        Ok(n)
+    }
+}
+
+#[test]
+fn chat_blob_save_failure_arms_clean_up() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let (d, env) = (tmp.path(), TestEnv::at(0));
+    let save = |name: &str, data: &[u8], len: i64| {
+        blobs::save(d, name, &mut Cursor::new(data.to_vec()), len, &env)
+    };
+    let err = save("s.txt", b"abc", 5).expect_err("cut short");
+    assert!(matches!(&err, ChatError::Invalid(m) if m == "upload cut short"));
+    assert_eq!(parts_left(d), 0, "no .part after a cut-short save");
+    // A directory where the blob should go.
+    let ok = save("a.txt", b"slot", 4)?;
+    fs::remove_file(&ok.path)?;
+    fs::create_dir(&ok.path)?;
+    let err = save("a.txt", b"slot", 4).expect_err("non-file slot");
+    assert!(matches!(&err, ChatError::Invalid(m) if m == "blob slot holds a non-file"));
+    assert_eq!(parts_left(d), 0, "no .part after a non-file slot");
+    // The link fails: its source is gone.
+    let mut rfile = VanishingPart {
+        data: Cursor::new(b"link".to_vec()),
+        tmp: blobs::root(d).join("tmp"),
+    };
+    is_io(blobs::save(d, "l.txt", &mut rfile, 4, &env), "link error");
+    assert_eq!(parts_left(d), 0, "no .part after a link error");
+    // The store is full: a sparse file as big as the whole store.
+    let fill = blobs::root(d).join("sha256").join("ff");
+    fs::create_dir_all(&fill)?;
+    fs::File::create(fill.join("fill"))?.set_len(blobs::MAX_DIR)?;
+    let err = save("f.txt", b"full", 4).expect_err("store full");
+    assert!(matches!(&err, ChatError::TooLarge(m) if m == "the chat blob store is full"));
+    assert_eq!(parts_left(d), 0, "no .part after a full store");
+    Ok(())
+}
+
+#[test]
+fn chat_blob_save_refuses_symlinked_store() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let (real, d) = (tmp.path().join("real"), tmp.path().join("chat"));
+    fs::create_dir(&real)?;
+    fs::create_dir(&d)?;
+    std::os::unix::fs::symlink(&real, blobs::root(&d))?;
+    let err = blobs::save(
+        &d,
+        "a.txt",
+        &mut Cursor::new(b"ab".to_vec()),
+        2,
+        &TestEnv::at(0),
+    )
+    .expect_err("symlinked store");
+    assert!(matches!(&err, ChatError::Invalid(m) if m == "blob store path is not a directory"));
+    assert_eq!(
+        fs::read_dir(&real)?.count(),
+        0,
+        "nothing lands behind the link"
+    );
+    Ok(())
+}
+
+#[test]
+fn chat_save_upload_fails_on_unwritable_dir() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let env = TestEnv::at(0);
+    let png = "iVBORw0KGgo=";
+    // `uploads` is a regular file: the directory cannot be made.
+    let a = tmp.path().join("a");
+    fs::create_dir(&a)?;
+    fs::write(a.join("uploads"), "x")?;
+    is_io(
+        store::save_upload(&a, "p.png", png, &env),
+        "uploads is a file",
+    );
+    // A read-only `uploads/`: no image, and the post records nothing.
+    let b = tmp.path().join("b");
+    let up = b.join("uploads");
+    fs::create_dir_all(&up)?;
+    if deny_writes(&up, 0o500)? {
+        is_io(
+            store::save_upload(&b, "p.png", png, &env),
+            "read-only uploads",
+        );
+        let mut p = post("T99", "hi", None);
+        p.image = Some(Image {
+            name: "p.png",
+            data: png,
+        });
+        is_io(store::post_chat(&b, p, &env), "post with an image");
+        assert_eq!(fs::read_dir(&up)?.count(), 0, "no image is left");
+        assert!(!store::messages(&b).exists(), "no record is written");
+    }
+    fs::set_permissions(&up, fs::Permissions::from_mode(0o700))?;
+    Ok(())
+}
+
+#[test]
+fn chat_writers_fail_when_the_log_cannot_be_written() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let (d, env) = (tmp.path(), TestEnv::at(0));
+    let tid = thr::create(d, "tm-a", &[], &env)?.to_value()?["thread"]
+        .as_str()
+        .expect("tid")
+        .to_owned();
+    let recs = store::read_jsonl(&store::messages(d), 0)?.0;
+    // The log becomes a directory: every append fails.
+    fs::remove_file(store::messages(d))?;
+    fs::create_dir(store::messages(d))?;
+    is_io(thr::create(d, "tm-a", &[], &env), "thr::create");
+    is_io(
+        thr::rename(d, &tid, &json!("x"), &recs, "owner", &env),
+        "thr::rename",
+    );
+    is_io(
+        store::post_chat(d, post("T99", "hi", None), &env),
+        "post_chat",
+    );
+    is_io(store::open_thread(d, "T98", None, &env), "open_thread");
+    is_io(
+        store::set_target(d, "T99", Some("tm-a"), &env),
+        "set_target",
+    );
+    is_io(
+        store::post_model(d, "T99", "opus", Some("tm-a"), &["opus"], "owner", &env),
+        "post_model",
+    );
+    assert_eq!(fs::read_dir(store::messages(d))?.count(), 0);
     Ok(())
 }
