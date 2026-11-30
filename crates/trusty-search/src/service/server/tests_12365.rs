@@ -141,3 +141,39 @@ async fn health_clears_the_probe_skip_once_the_index_loads() {
         "nothing else is degraded, so the flag clears"
     );
 }
+
+/// Why (#12365 round 2): the re-probe's error arm. A TCC-denied root answers
+/// the stat (with an error) but cannot be restored; the entry must fail once
+/// and move to `indexes_failed`, not stay parked and re-probed forever.
+/// What: parks a probe-skipped entry whose root does not exist (the stat
+/// answers `ENOENT`, as a TCC denial answers `EPERM`), requests it, and
+/// asserts `index_restore_failed`, `is_failed`, an empty probe-skip cohort,
+/// and `/health` moving the signal to `indexes_failed`.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::serial]
+async fn probe_skipped_index_that_answers_but_cannot_restore_fails_once() {
+    let state = mock_state().await;
+    let (_dir, base) = super::test_support::allowlisted_index_root("ts-12365-denied-");
+    let id = IndexId::new("probe-skipped-denied-12365".to_string());
+    state
+        .cold_store
+        .park_probe_skipped(vec![colocated_entry(&id.0, base.join("denied"))]);
+    {
+        let mut summary = state.warmboot_summary.lock().expect("lock");
+        summary.indexes_skipped_tcc = 1;
+        summary.warm_boot_degraded = true;
+    }
+
+    let Err((status, body)) = super::index_resolve::resolve_or_load_index(&state, &id).await else {
+        panic!("a root that cannot be restored must not load");
+    };
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["error"], "index_restore_failed", "{}", body.0);
+    assert!(state.cold_store.is_failed(&id), "the entry failed once");
+    assert_eq!(state.cold_store.probe_skipped_len(), 0, "no longer parked");
+
+    let health = super::health::health_report(Arc::clone(&state)).await;
+    assert_eq!(health["warmboot_summary"]["indexes_failed"], 1);
+    assert_eq!(health["warmboot_summary"]["indexes_skipped_tcc"], 0);
+}

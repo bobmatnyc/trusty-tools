@@ -16,6 +16,8 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
+use crate::service::persistence::PersistedIndex;
+
 /// Roots with a probe thread still outstanding.
 static IN_FLIGHT: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
 
@@ -75,5 +77,39 @@ fn clear_in_flight(root: &Path) {
         .as_mut()
     {
         set.remove(root);
+    }
+}
+
+/// Scan one skipped `roots.toml` root for colocated indexes, bounded (#12365).
+///
+/// Why: a root the boot discovery scan skipped has no known index ids, so the
+/// only way back is to scan it once its volume answers.
+/// What: runs the boot's per-root scan on the blocking pool under the
+/// warm-boot per-index deadline. `None` on timeout or a panicked scan (the
+/// caller keeps the root for the next pass); otherwise one colocated entry per
+/// discovered index.
+/// Test: `stalled_colocated_root_is_counted_then_rescanned`.
+pub(crate) async fn rescan_root(root: &Path) -> Option<Vec<PersistedIndex>> {
+    let owned = root.to_path_buf();
+    let scan = tokio::task::spawn_blocking(move || super::scan::scan_one_root(&owned));
+    match tokio::time::timeout(super::warmboot_index_timeout(), scan).await {
+        Ok(Ok(found)) => Some(
+            found
+                .into_iter()
+                .map(|d| PersistedIndex {
+                    id: d.id,
+                    root_path: d.root_path,
+                    colocated: true,
+                    ..Default::default()
+                })
+                .collect(),
+        ),
+        _ => {
+            tracing::warn!(
+                root = %root.display(),
+                "skipped-root rescan did not finish — kept for the next pass (#12365)"
+            );
+            None
+        }
     }
 }

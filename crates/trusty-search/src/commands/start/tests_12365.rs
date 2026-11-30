@@ -99,3 +99,78 @@ async fn probe_stalled_entry_is_parked_cold_not_dropped() {
          load it; it was dropped, so it answers index-not-found until a restart"
     );
 }
+
+/// Why (#12365 round 2): a colocated-only index — a `.trusty-search/` under a
+/// `roots.toml` root with no `indexes.toml` row, the shape
+/// `warm_boot_registers_one_corpus_under_exactly_one_id` boots — on a stalled
+/// volume was partitioned out before the discovery scan, so it was neither
+/// counted nor ever scanned again.
+/// What: hangs the probe for a tracked root holding one colocated index,
+/// boots with discovery on, and asserts the root is counted as a probe skip.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::serial]
+async fn stalled_colocated_root_is_counted_then_rescanned() {
+    let data = tempfile::tempdir().expect("data dir");
+    let work = tempfile::tempdir().expect("work dir");
+    // SAFETY: `#[serial]` with every other env mutator.
+    unsafe {
+        std::env::set_var("TRUSTY_DATA_DIR", data.path());
+        std::env::set_var("TRUSTY_DISABLE_WATCHER", "1");
+        std::env::set_var(crate::service::lazy_loader::WARMBOOT_MAX_AGE_HOURS_ENV, "0");
+        std::env::set_var("TRUSTY_WARMBOOT_VOLUME_PROBE_SECS", "1");
+    }
+    let root = work.path().join("colocated-only");
+    let dir = root.join(crate::service::colocated_storage::COLOCATED_DIR_NAME);
+    std::fs::create_dir_all(&dir).expect("colocated dir");
+    std::fs::write(dir.join("index.redb"), b"not-a-redb").expect("redb");
+    crate::service::roots_registry::upsert_root(root.clone()).expect("track root");
+    crate::service::persistence::save_index_registry(&[]).expect("empty indexes.toml");
+
+    let embedder: Arc<dyn Embedder> = Arc::new(MockEmbedder::new(16));
+    let state = Arc::new(
+        SearchAppState::new(IndexRegistry::new())
+            .with_allowlist_paths(approving(data.path(), &[&root])),
+    );
+
+    let stall = StallProbe::stalling(&root);
+    super::restore::restore_indexes(&state, &embedder, false).await;
+    let skipped_tcc = state
+        .warmboot_summary
+        .lock()
+        .map(|s| s.indexes_skipped_tcc)
+        .unwrap_or_default();
+    drop(stall);
+    // SAFETY: as above.
+    unsafe {
+        std::env::remove_var("TRUSTY_WARMBOOT_VOLUME_PROBE_SECS");
+        std::env::remove_var(crate::service::lazy_loader::WARMBOOT_MAX_AGE_HOURS_ENV);
+    }
+
+    assert!(
+        state.registry.list().is_empty(),
+        "the stalled root was not scanned"
+    );
+    assert_eq!(
+        skipped_tcc, 1,
+        "#12365: a colocated root skipped by a probe stall must count as skipped"
+    );
+    assert_eq!(state.cold_store.probe_skipped_len(), 1, "the root is held");
+
+    // The volume answers again: one recovery pass rescans the root and parks
+    // its index cold, where a request's lazy load finds it.
+    let cleared = crate::service::skipped_root_recovery::recover_skipped_roots(&state).await;
+    assert_eq!(cleared, 1, "the answering root is rescanned");
+    assert_eq!(state.cold_store.probe_skipped_len(), 0, "no longer skipped");
+    let parked: Vec<_> = state
+        .cold_store
+        .snapshot()
+        .into_iter()
+        .filter(|e| e.colocated && e.root_path.ends_with("colocated-only"))
+        .collect();
+    assert_eq!(
+        parked.len(),
+        1,
+        "the colocated index is parked cold: {parked:?}"
+    );
+}

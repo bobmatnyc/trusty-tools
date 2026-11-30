@@ -75,6 +75,8 @@ pub mod stall_tracker;
 // #8438: the registry-resolved storage layout every write path resolves through.
 pub(crate) mod storage_layout;
 pub mod timeout_recovery;
+// #12365: rescan of roots.toml roots a warm-boot probe stall skipped.
+pub mod skipped_root_recovery;
 pub mod ui;
 // #10551: embed only the chunks with no vector, by hand or on a backoff.
 pub mod embed_missing;
