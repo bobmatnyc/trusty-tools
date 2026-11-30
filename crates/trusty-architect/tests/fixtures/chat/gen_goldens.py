@@ -1,7 +1,11 @@
 """Writes goldens.json: the Architect chat_*.py scripts' answers on synthetic input (W1c parity corpus).
 
 Run from the repository root (read-only use of the Architect checkout's scripts dir):
-  python3 -I crates/trusty-architect/tests/fixtures/chat/gen_goldens.py <architect>/scripts
+  python3 -I crates/trusty-architect/tests/fixtures/chat/gen_goldens.py --scrub-pattern <regex> <architect>/scripts
+  or: ARCHITECT_GOLDENS_SCRUB_PATTERN=<regex> python3 -I .../gen_goldens.py <architect>/scripts
+<regex> matches the owner name the scripts hard-code (a default `by=`, the mid-turn source and label). It is not
+stored here, so the script refuses to run without it; every whole-word match in the goldens, in any case, becomes
+OWNER ("owner" for a lower-case match).
 
 Seams pinned here, mirrored by tests/chat_parity.rs:
   time        every gmtime() is 2026-01-02T03:04:05Z
@@ -9,14 +13,58 @@ Seams pinned here, mirrored by tests/chat_parity.rs:
   redact      chat_activity.redact is the identity (the redactor is out of the W1c slice)
 Paths under the temporary chat dir are written as <D>.
 """
+import argparse
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import time
 
-sys.path.insert(0, os.path.abspath(sys.argv[1]))
+# #12280: the owner's name is never written in this file; the caller supplies the pattern that matches it.
+SCRUB_ENV = "ARCHITECT_GOLDENS_SCRUB_PATTERN"
+OWNER = "Owner"
+
+
+def parse_args(argv):
+    ap = argparse.ArgumentParser(description="Write goldens.json from the Architect checkout's scripts dir.")
+    ap.add_argument("scripts", help="path to <architect>/scripts")
+    ap.add_argument("--scrub-pattern", default=os.environ.get(SCRUB_ENV, ""),
+                    help=f"regex for the owner name the scripts hard-code (default: ${SCRUB_ENV})")
+    a = ap.parse_args(argv)
+    if not a.scrub_pattern.strip():
+        ap.error(f"no scrub pattern: pass --scrub-pattern or set {SCRUB_ENV}; "
+                 "without one the owner's real name would be written into goldens.json")
+    try:
+        re.compile(a.scrub_pattern)
+    except re.error as e:
+        ap.error(f"--scrub-pattern is not a valid regex: {e}")
+    return a
+
+
+ARGS = parse_args(sys.argv[1:])
+# Case-insensitive: chat_turns.classify returns the name lower-cased as the mid-turn source and as-is as its label.
+HARD_CODED = re.compile(r"\b(?:" + ARGS.scrub_pattern + r")\b", re.IGNORECASE)
+
+
+def _owner(m):
+    return OWNER.lower() if m.group(0).islower() else OWNER
+
+
+def scrub(v):
+    """v with every whole-word match of the hard-coded owner name replaced by OWNER (lower-case for a lower-case
+    match), keys included."""
+    if isinstance(v, str):
+        return HARD_CODED.sub(_owner, v)
+    if isinstance(v, list):
+        return [scrub(x) for x in v]
+    if isinstance(v, dict):
+        return {scrub(k): scrub(x) for k, x in v.items()}
+    return v
+
+
+sys.path.insert(0, os.path.abspath(ARGS.scripts))
 sys.dont_write_bytecode = True
 
 import secrets  # noqa: E402
@@ -276,5 +324,5 @@ for k in ("transcript", "conv_turns"):
     OUT[k] = norm(OUT[k])
 OUT["conv_path"] = "<D>/conv.jsonl"
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "goldens.json"), "w", encoding="utf-8") as f:
-    json.dump(OUT, f, ensure_ascii=False, indent=1, sort_keys=True)
+    json.dump(scrub(OUT), f, ensure_ascii=False, indent=1, sort_keys=True)
     f.write("\n")

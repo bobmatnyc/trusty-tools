@@ -265,7 +265,7 @@ fn chat_store_records_match_python() -> TestResult {
             tmp.path(),
         ),
         rec_verdict(
-            store::post_model(&sd, "main", "gpt", Some("tm-y"), &menu, "Bob", &env),
+            store::post_model(&sd, "main", "gpt", Some("tm-y"), &menu, "Owner", &env),
             tmp.path(),
         ),
     ];
@@ -555,7 +555,7 @@ fn turn_json(t: &turns::Turn) -> Value {
 /// The `chat_activity.Tail` seam: each complete line that parses as a JSON
 /// object, at its byte offset.
 fn conversation(text: &str) -> turns::Conversation {
-    let mut conv = turns::Conversation::new("Bob");
+    let mut conv = turns::Conversation::new("Owner");
     let mut off = 0;
     for line in text.split_inclusive('\n').filter(|l| l.ends_with('\n')) {
         if let Ok(rec @ Value::Object(_)) = serde_json::from_str::<Value>(line) {
@@ -578,7 +578,7 @@ fn chat_turns_match_python() {
                 c[0].as_str().expect("text"),
                 &c[1],
                 c[2].as_bool().expect("mid"),
-                "Bob",
+                "Owner",
             );
             json!([s, l, t])
         })
@@ -774,11 +774,11 @@ fn chat_thr_matches_python() -> TestResult {
             tmp.path(),
         ),
         rec_verdict(
-            thr::rename(&td, "T99", &json!("x"), &recs, "Bob", &env),
+            thr::rename(&td, "T99", &json!("x"), &recs, "Owner", &env),
             tmp.path(),
         ),
         rec_verdict(
-            thr::rename(&td, &tid, &json!(""), &recs, "Bob", &env),
+            thr::rename(&td, &tid, &json!(""), &recs, "Owner", &env),
             tmp.path(),
         ),
     ];
