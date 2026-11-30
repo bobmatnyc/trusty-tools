@@ -98,7 +98,7 @@ pub enum DowngradeRefusal {
     /// Not an integrity failure: nothing exists that could replace the
     /// installed build, so an optional member reports it as a routine skip.
     #[error(
-        "not installing {crate_name}: no release archive is available and crates.io has no \
+        "not installing {crate_name}: no release archive was placed and crates.io has no \
          crate named {crate_name}; the installed build at {} ({installed}) was left in place",
         path.display()
     )]
@@ -262,6 +262,7 @@ async fn read_version_line(path: &Path, limit: Duration) -> Result<String, Strin
 /// Test: `version_guard_tests::cargo_fallback_refuses_an_older_crates_io_release`,
 /// `version_guard_tests::cargo_fallback_refuses_when_crates_io_is_unreachable`,
 /// `install_tests::optional_member_with_no_archive_or_crate_is_skipped_when_installed`,
+/// `install_tests::optional_member_with_no_archive_or_crate_is_skipped_on_a_fresh_host`,
 /// `install_tests::required_member_with_no_archive_or_crate_still_fails`.
 pub(crate) async fn guard_cargo_fallback(
     crate_name: &str,

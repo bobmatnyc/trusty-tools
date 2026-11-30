@@ -129,12 +129,12 @@ fn is_integrity_failure_spots_a_downgrade_refusal() {
     assert!(is_integrity_failure(&e));
 }
 
-/// Run the cargo-fallback guard for a member whose binary is installed while
-/// crates.io answers 404, and classify the error as `install_all` does (#12341).
-/// Returns the error `install_one` propagates and its `integrity_ok` flag.
-async fn unpublished_installed_member_failure() -> (anyhow::Error, bool) {
+/// Run the cargo-fallback guard against a loopback crates.io that answers 404
+/// for trusty-summarizer (#12341), with `installed` as the build on disk.
+async fn guard_against_unpublished_crate(
+    installed: Option<&crate::download::version_guard::InstalledBuild>,
+) -> Result<(), crate::download::version_guard::DowngradeRefusal> {
     use crate::download::test_fixture::{serve_fixture, Routes};
-    use crate::download::version_guard::{guard_cargo_fallback_at, InstalledBuild};
     let mut routes: Routes = std::collections::HashMap::new();
     routes.insert(
         "/api/v1/crates/trusty-summarizer".to_owned(),
@@ -144,16 +144,29 @@ async fn unpublished_installed_member_failure() -> (anyhow::Error, bool) {
         ),
     );
     let api = format!("{}/api/v1/crates", serve_fixture(routes).await);
-    let installed = InstalledBuild {
+    let client = crate::download::http_client();
+    let limit = std::time::Duration::from_secs(10);
+    crate::download::version_guard::guard_cargo_fallback_at(
+        &client,
+        &api,
+        "trusty-summarizer",
+        installed,
+        limit,
+    )
+    .await
+}
+
+/// Run the cargo-fallback guard for a member whose binary is installed while
+/// crates.io answers 404, and classify the error as `install_all` does (#12341).
+/// Returns the error `install_one` propagates and its `integrity_ok` flag.
+async fn unpublished_installed_member_failure() -> (anyhow::Error, bool) {
+    let installed = crate::download::version_guard::InstalledBuild {
         path: std::path::PathBuf::from("/bin/trusty-summarizer"),
         version: "0.2.0".to_owned(),
     };
-    let client = crate::download::http_client();
-    let limit = std::time::Duration::from_secs(10);
-    let refusal =
-        guard_cargo_fallback_at(&client, &api, "trusty-summarizer", Some(&installed), limit)
-            .await
-            .expect_err("an absent crate must stop the cargo fallback before it runs");
+    let refusal = guard_against_unpublished_crate(Some(&installed))
+        .await
+        .expect_err("an absent crate must stop the cargo fallback before it runs");
     let e = anyhow::Error::new(refusal);
     let integrity_ok = !is_integrity_failure(&e);
     (e, integrity_ok)
@@ -172,6 +185,37 @@ async fn optional_member_with_no_archive_or_crate_is_skipped_when_installed() {
         integrity_ok,
         "an absent crate is not an integrity failure: {e:#}"
     );
+    let report = InstallReport::build(vec![
+        outcome("trusty-search", true, "installed"),
+        InstallOutcome {
+            integrity_ok,
+            ..optional_outcome("trusty-summarizer", false, &e.to_string())
+        },
+    ]);
+    assert!(report.all_ok, "{e:#}");
+    assert_eq!(report.exit_code(), 0);
+}
+
+/// Why (#12341): on a fresh host the same missing-archive, absent-crate member
+/// must keep skipping; the guard must not refuse when nothing is installed.
+/// What: a 404 crates.io fixture and no installed build; asserts the guard
+/// returns `Ok`, then that the `cargo install` failure that follows is a
+/// routine failure and an optional outcome for it exits 0.
+/// Test: This is the test.
+#[tokio::test]
+async fn optional_member_with_no_archive_or_crate_is_skipped_on_a_fresh_host() {
+    let guard = guard_against_unpublished_crate(None).await;
+    assert!(
+        guard.is_ok(),
+        "nothing installed, so nothing to refuse: {guard:?}"
+    );
+    // `install_one` then runs `cargo install`, which fails for an absent crate.
+    let e = anyhow::anyhow!(
+        "cargo install trusty-summarizer failed: \
+         could not find `trusty-summarizer` in registry `crates-io`"
+    );
+    let integrity_ok = !is_integrity_failure(&e);
+    assert!(integrity_ok, "a failed `cargo install` is routine: {e:#}");
     let report = InstallReport::build(vec![
         outcome("trusty-search", true, "installed"),
         InstallOutcome {
