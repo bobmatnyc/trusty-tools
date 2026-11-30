@@ -6,6 +6,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.9.4] — 2026-11-30
+
+### Fixed
+
+- `secrets.doctor` now also reads an existing Keychain control item (an indexed vault's `trusty-secrets.agents-deny-migrated` marker) within the probe's 5 s bound. When that read waits on a Keychain authorization prompt, the `keychain` row is unavailable with the new reason `authorization_pending`, and its detail names the item and the prompt to answer on the console. It no longer reads `available`. With no marker to read, the row stays available and its detail says no control item was read (#11786).
+- A Keychain time-out reply (`keychain_access_prompt`, code -32089, unchanged) now names the Keychain item that did not answer, and the vault blob when the item may live in it. It says a Keychain authorization prompt on this Mac's console is the likely cause and to answer it there (#11786).
+- A Keychain time-out error (`SecretsError::Timeout`) now names the Keychain item that did not answer by its service, and says a macOS Keychain authorization prompt on this Mac's console is the likely cause. A control-item time-out carries the item's own service and account (for example `trusty-secrets.agents-deny-migrated`) instead of the vault and `(none)`, and a `tm secrets doctor` probe time-out names the probe item (#11786).
+
 ## [0.9.3] — 2026-11-24
 
 ### Security
