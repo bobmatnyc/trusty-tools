@@ -1,0 +1,12 @@
+{"ts": "2026-11-30T11:00:00Z", "session": "tm-alpha-01", "kind": "decision", "pr": 12, "head": "abcdef1234567", "text": "Approve   the\nplan?"}
+{"ts": "2026-11-30T11:50:00Z", "session": "tm-beta-02", "kind": "progress", "text": "all good"}
+{"ts": "2026-11-30T11:20:00Z", "session": "mcp:codex", "source": "mcp", "kind": "decision", "text": "outside ask"}
+{"ts": "2026-11-30T11:00:00Z", "session": "tm-alpha-01", "kind": "decision", "pr": 12, "head": "abcdef1234567", "text": "Approve   the\nplan?"}
+{not json
+{"ts": "2026-11-30T11:40:00Z", "session": "tm-gamma-01", "kind": "fyi", "text": "which one wins"}
+{"ts": "yesterday", "session": "tm-delta-01", "kind": "progress", "urgent": "prod", "text": "  urgent   thing  "}
+{"ts": "2026-11-28T10:00:00Z", "session": "tm-eps-01", "kind": "blocker", "text": "old blocker"}
+{"ts": "2026-11-30T11:55:00Z", "kind": "done", "text": "café long text long text long text long text long text long text long text long text long text long text long text long text long text long text long text long text long text long text long text long text "}
+[1, 2]
+{"ts": "2026-11-30T11:56:00Z", "session": "tm-zeta-01", "kind": "head", "head": "zzz", "pr": 0, "text": ""}
+{"ts": "2026-11-30T11:57:00Z", "session": "", "kind": "ack", "pr": true, "text": "done, approve?"}

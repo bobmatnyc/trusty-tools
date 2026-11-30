@@ -176,7 +176,7 @@ pub enum SignTargetArg {
     /// `trusty-installer` and its `tctl` alias. (#11587)
     #[value(name = "trusty-installer")]
     Installer,
-    /// The 24 `trusty-architect-*` binaries. (#12265)
+    /// The 25 `trusty-architect-*` binaries. (#12265, #12288)
     #[value(name = "trusty-architect")]
     Architect,
 }

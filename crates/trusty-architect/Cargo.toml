@@ -126,6 +126,12 @@ path = "src/bin/trusty-architect-cli-profile.rs"
 name = "trusty-architect-dream-catchup"
 path = "src/bin/trusty-architect-dream-catchup.rs"
 
+# #12288: the inbox scripts' port (notify-supervisor.sh, pm-notify.sh,
+# install-notify-hook.sh, pm_cursor.py).
+[[bin]]
+name = "trusty-architect-inbox"
+path = "src/bin/trusty-architect-inbox.rs"
+
 [dependencies]
 # #9171 A1: dependencies are limited to std, serde, thiserror, tracing and
 # libc. A2 adds serde/serde_json for the parity JSON; regex and hashing are
