@@ -1,0 +1,2 @@
+Fixed
+- The seeded Architect `scripts/pm_cursor.py` no longer tells the Architect to run `scripts/architect-mcp.py`, which `tm fleet init` does not ship; the refused-ack error and the hook block for an unreplied MCP message now name the seeded `pm_intake.py ack <id> --outcome ... --no-reply-needed` and say that no seeded command writes a reply yet ([#12249](https://github.com/bobmatnyc/trusty-tools/issues/12249))
