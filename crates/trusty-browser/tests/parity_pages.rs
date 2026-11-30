@@ -604,6 +604,42 @@ async fn a_refused_frame_action_is_audited_with_the_frame_origin() {
     broker.close().await;
 }
 
+/// #12255: an `OutcomeUnknown` click reaches the agent with the worker's
+/// `reason`, `site` and `landed` (in `UNFINISHED_FIELDS` order, then `frame`);
+/// an unlisted field, or a value that is not a short token, is dropped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unknown_click_outcome_names_its_site_and_where_it_landed() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("select-reply")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    let frame = r#"{"id":7,"origin":"https://b.test:8443"}"#;
+    let click = |id: &str| {
+        format!(r#"{{"op":"page_click","lease":"{A_LEASE}","request_id":"{id}","ref":"7:22.1"}}"#)
+    };
+    send_json(&mut a, &click("u1")).await;
+    let fields = format!(
+        r#","frame":{frame},"landed":"top","stray":1,"site":"act.witness","reason":"click_not_witnessed""#
+    );
+    refuse_next(&mut worker, "OutcomeUnknown", &fields).await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        format!(
+            r#"{{"ok":false,"error":"OutcomeUnknown","reason":"click_not_witnessed","site":"act.witness","landed":"top","frame":{frame}}}"#
+        )
+    );
+    send_json(&mut a, &click("u2")).await;
+    let malformed = r#","reason":"https://a.test/secret","site":7,"landed":"top""#;
+    refuse_next(&mut worker, "OutcomeUnknown", malformed).await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":false,"error":"OutcomeUnknown","landed":"top"}"#
+    );
+    broker.close().await;
+}
+
 /// #12244: a `DebuggerBusy` refusal reaches the agent with the worker's
 /// `holder`, `cause` and `next` (in `REFUSAL_FIELDS` order, an unlisted field
 /// dropped), and keeps the lease, so the next click still reaches the worker.
