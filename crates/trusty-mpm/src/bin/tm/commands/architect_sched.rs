@@ -13,9 +13,9 @@
 //! [`architect_bin::sched_command`](trusty_mpm::core::architect_bin::sched_command)
 //! (`plist` gains `--exe <resolved path>`), runs it with inherited stdio and
 //! returns its exit code (128 + the signal when a signal ended it). A missing
-//! binary or a failed spawn prints `tm architect sched: <reason>` and returns
-//! 1. No install step. A form clap still parses (`tm --url u architect
-//! sched ...`) reaches [`run`] through `ArchitectAction::Sched`.
+//! binary or a failed spawn prints `tm architect sched: <reason>` and exits
+//! with code 1. No install step. A form clap still parses (`tm --url u
+//! architect sched ...`) reaches [`run`] through `ArchitectAction::Sched`.
 //! Test: `sched_args_take_every_token_after_sched_verbatim`,
 //! `sched_missing_binary_reports_the_require_error`,
 //! `sched_spawn_failure_exits_non_zero`,
