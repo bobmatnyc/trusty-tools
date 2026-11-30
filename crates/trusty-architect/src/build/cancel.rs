@@ -228,10 +228,22 @@ pub(crate) fn audit(inbox: &Path, row: &PyValue) -> Result<(), String> {
     write().map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// The child environment: ours without the token variables, plus the
+/// The child environment: `env` without the token variables, plus the
 /// owner's `GH_CONFIG_DIR`.
-pub(crate) fn gh_env(repo: &str, dirs: &GhDirs) -> Vec<(String, String)> {
-    let mut env: Vec<(String, String)> = std::env::vars()
+///
+/// Why: `gh run cancel` must act as the owner's gh login, never a token
+/// inherited from the server's environment.
+/// What: drops `GH_TOKEN`, `GITHUB_TOKEN` and any `GH_CONFIG_DIR` from `env`
+/// and appends `GH_CONFIG_DIR` for the repo's owner. #12284: `env` is passed
+/// in (the caller gives the process env) so the rule is testable.
+/// Test: `gh_env_drops_the_tokens_and_sets_the_owner_config_dir`.
+pub(crate) fn gh_env(
+    repo: &str,
+    dirs: &GhDirs,
+    env: impl IntoIterator<Item = (String, String)>,
+) -> Vec<(String, String)> {
+    let mut env: Vec<(String, String)> = env
+        .into_iter()
         .filter(|(k, _)| k != "GH_TOKEN" && k != "GITHUB_TOKEN" && k != "GH_CONFIG_DIR")
         .collect();
     env.push(("GH_CONFIG_DIR".to_owned(), dirs.for_repo(repo).to_owned()));
@@ -242,7 +254,7 @@ pub(crate) fn gh_env(repo: &str, dirs: &GhDirs) -> Vec<(String, String)> {
 pub fn gh_cancel(repo: &str, run_id: &str, dirs: &GhDirs) -> (bool, String) {
     let mut cmd = Command::new("gh");
     cmd.args(["run", "cancel", run_id, "-R", repo]).env_clear();
-    cmd.envs(gh_env(repo, dirs));
+    cmd.envs(gh_env(repo, dirs, std::env::vars()));
     match run_bounded(cmd, Duration::from_secs(30)) {
         Ok(done) => {
             let text = format!(

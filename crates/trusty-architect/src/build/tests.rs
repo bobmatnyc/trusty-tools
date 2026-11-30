@@ -3,7 +3,7 @@
 //! `build_waits.py` (`re_cases.py` in tests/fixtures/build/README.md).
 // #12284: the W2d build port.
 
-use super::cancel::{GhDirs, id_ok, repo_ok};
+use super::cancel::{GhDirs, gh_env, id_ok, repo_ok};
 use super::stages::runner_where;
 use super::text::{classify, deploy_wf, has_pin, names_pr, pr_numbers, release_wf, verdict};
 use super::{BuildRig, iso_epoch, st, ts_of};
@@ -139,4 +139,28 @@ fn gh_dirs_pick_the_owner_dir() {
             && !repo_ok("a/b/c")
     );
     assert!(id_ok("123") && id_ok("1\n") && !id_ok("") && !id_ok("1a") && !id_ok(&"9".repeat(21)));
+}
+
+// #12284: the cancel child never inherits a token and acts as the owner's login.
+#[test]
+fn gh_env_drops_the_tokens_and_sets_the_owner_config_dir() {
+    let dirs = GhDirs {
+        default: "/cfg/a".into(),
+        by_owner: vec![("OrgB".into(), "/cfg/b".into())],
+    };
+    let input = [
+        ("PATH", "/usr/bin"),
+        ("GH_TOKEN", "t1"),
+        ("GITHUB_TOKEN", "t2"),
+        ("GH_CONFIG_DIR", "/cfg/old"),
+    ]
+    .map(|(k, v)| (k.to_owned(), v.to_owned()));
+    let env = gh_env("orgb/x", &dirs, input);
+    assert_eq!(
+        env,
+        [
+            ("PATH".to_owned(), "/usr/bin".to_owned()),
+            ("GH_CONFIG_DIR".to_owned(), "/cfg/b".to_owned()),
+        ]
+    );
 }
