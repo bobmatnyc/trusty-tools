@@ -264,7 +264,7 @@ pub(crate) fn dispatch(id: &str) -> Option<RepairFn> {
                 Err(e) => RepairRun::NotEvaluated(format!("repos root unresolved: {e}")),
             }
         },
-        // #12267: drops `--addr` from the daemon plist, then restarts the job.
+        // #12267: drops `--addr` from the daemon plist; the file only (#8562).
         "launchd_addr_flag" => |c| {
             c.with_home(|h| {
                 trusty_mpm::daemon::doctor_launchd_addr_flag::repair_launchd_addr_flag(h, c.mode)

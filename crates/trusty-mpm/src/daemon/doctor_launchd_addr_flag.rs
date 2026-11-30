@@ -12,10 +12,14 @@
 //! parses its `ProgramArguments`, and fails when a `trusty-mpm daemon` or
 //! `tm daemon` invocation passes `--addr`; the message lists exactly what
 //! `tm doctor --fix --yes` would remove. [`repair_launchd_addr_flag`] removes
-//! those array elements and nothing else, writes the file atomically, then
-//! restarts the job through an injected launchctl call. A plist it cannot
-//! parse, a symlink, or one that does not run the tm daemon is refused and left
-//! byte-identical. No backup is taken: a plist may carry credentials (#8236).
+//! those array elements and nothing else, and writes the file atomically.
+//! It ONLY rewrites the file (#8562, owner ruling: a plist repair must not
+//! restart the daemon, as `launchd_process_type` does): it never runs
+//! `launchctl`. The step is Applied with a "pending reload" note; launchd reads
+//! the new plist when it next loads the label (login, or `launchctl bootout`
+//! then `bootstrap`). A plist it cannot parse, a symlink, or one that does not
+//! run the tm daemon is refused and left byte-identical. No backup is taken: a
+//! plist may carry credentials (#8236).
 //!
 //! Test: `doctor_launchd_addr_flag_tests.rs`.
 
@@ -26,7 +30,9 @@ use trusty_common::atomic_file::write_atomic;
 use trusty_common::launchd_labels::MPM;
 
 use super::doctor_launchd_process_type::repair::outside_comments;
-use super::doctor_launchd_process_type::{AgentsDir, LAUNCH_AGENTS_DIR_ENV, launch_agents_dir};
+use super::doctor_launchd_process_type::{
+    AgentsDir, LAUNCH_AGENTS_DIR_ENV, launch_agents_dir, load_note,
+};
 use crate::core::doctor::{CheckStatus, DoctorCheck};
 use crate::core::doctor_repair::{RepairMode, RepairStep, StepStatus};
 
@@ -72,6 +78,13 @@ impl ProgramArgs {
             .skip(1)
             .position(|a| a.value == "daemon")
             .map(|i| i + 1)
+    }
+
+    /// Whether any element is `--addr` or `--addr=<value>`, wherever it sits.
+    fn mentions_addr(&self) -> bool {
+        self.args
+            .iter()
+            .any(|a| a.value == FLAG || a.value.starts_with("--addr="))
     }
 
     /// Indices of the `--addr` elements after the `daemon` subcommand: the flag
@@ -174,8 +187,9 @@ pub(crate) enum AddrReading {
         removed: Vec<String>,
         edited: String,
     },
-    /// Its `ProgramArguments` does not run `trusty-mpm daemon` or `tm daemon`.
-    NotTmDaemon,
+    /// Its `ProgramArguments` does not run `trusty-mpm daemon` or `tm daemon`;
+    /// `has_addr` is whether it carries an `--addr` element anyway.
+    NotTmDaemon { has_addr: bool },
     /// It could not be read or parsed, and why.
     Unjudged(String),
 }
@@ -244,7 +258,9 @@ pub(crate) fn read_addr_flag(path: &Path) -> AddrReading {
     };
     match parse_program_args(&xml) {
         Err(why) => AddrReading::Unjudged(why),
-        Ok(parsed) if parsed.tm_daemon_index().is_none() => AddrReading::NotTmDaemon,
+        Ok(parsed) if parsed.tm_daemon_index().is_none() => AddrReading::NotTmDaemon {
+            has_addr: parsed.mentions_addr(),
+        },
         Ok(_) => match strip_addr_flag(&xml) {
             Ok(None) => AddrReading::Clean,
             Ok(Some((edited, removed))) => AddrReading::PassesAddr { removed, edited },
@@ -278,11 +294,12 @@ pub(crate) fn build_addr_flag_check(path: &Path, reading: &AddrReading) -> Docto
                 "`{MPM}` (`{shown}`) still passes `{}` to the daemon. 2.0.x ignores it, but \
                  the release that removes the flag (3.0.0) would make launchd restart-loop \
                  the daemon. `tm doctor --fix --yes` would remove those ProgramArguments \
-                 elements, leave every other byte unchanged, and restart `{MPM}`",
+                 elements and leave every other byte unchanged; it does not restart \
+                 `{MPM}`, so launchd applies it when it next loads the label",
                 removed.join(" ")
             ),
         ),
-        AddrReading::NotTmDaemon => (
+        AddrReading::NotTmDaemon { .. } => (
             CheckStatus::Unknown,
             format!(
                 "`{shown}` does not run `trusty-mpm daemon` or `tm daemon`; not judged, \
@@ -317,41 +334,33 @@ pub(crate) fn check_launchd_addr_flag_in(dir: &AgentsDir) -> DoctorCheck {
     row
 }
 
-/// Restart one launchd job: `(label, plist) -> Ok(note) | Err(why)`.
-///
-/// Why: injected so no test reaches the real launchd.
-pub(crate) type Restart<'a> = dyn FnMut(&str, &Path) -> Result<String, String> + 'a;
-
-/// Remove `--addr` from the tm daemon plist and restart the job.
+/// Remove `--addr` from the tm daemon plist; the file only, no restart.
 ///
 /// Why/What: see the module docs. Reads the same LaunchAgents directory the
-/// row reads, and restarts through the real `launchctl`.
+/// row reads.
 /// Test: as [`repair_addr_flag_in`].
 pub fn repair_launchd_addr_flag(home: &Path, mode: RepairMode) -> Vec<RepairStep> {
-    repair_addr_flag_in(&launch_agents_dir(home).path, mode, &mut launchctl_restart)
+    repair_addr_flag_in(&launch_agents_dir(home).path, mode)
 }
 
-/// [`repair_launchd_addr_flag`] against an explicit directory and restart.
+/// [`repair_launchd_addr_flag`] against an explicit directory.
 ///
-/// What: no step when the plist is absent or clean. Otherwise one step:
-/// [`StepStatus::Planned`] under [`RepairMode::DryRun`], which never restarts;
+/// What: no step when the plist is absent or clean, or does not run the tm
+/// daemon and carries no `--addr`. Otherwise one step:
+/// [`StepStatus::Planned`] under [`RepairMode::DryRun`];
 /// [`StepStatus::Refused`] for a symlink, a plist that cannot be parsed or
-/// does not run the tm daemon, all left byte-identical;
-/// [`StepStatus::Failed`] when the write fails (the plist is unchanged, no
-/// restart) or the restart fails (the step says the plist WAS rewritten);
-/// [`StepStatus::Applied`] only when the write and the restart both succeed.
+/// does not run the tm daemon but passes `--addr`, all left byte-identical;
+/// [`StepStatus::Failed`] when the write fails (the plist is unchanged);
+/// [`StepStatus::Applied`] once written, its text saying the change is pending
+/// until launchd next loads the label. No launchctl call is made (#8562).
 /// Test: `the_row_is_red_before_the_fix_and_green_after`,
-/// `a_dry_run_writes_nothing_and_restarts_nothing`,
+/// `a_dry_run_writes_nothing`,
 /// `an_unparseable_plist_is_refused_and_left_unchanged`,
 /// `a_plist_that_runs_something_else_is_never_touched`,
+/// `a_foreign_plist_without_addr_yields_no_step`,
 /// `a_symlinked_plist_is_refused`,
-/// `a_failed_restart_is_reported_as_failed_not_applied`,
-/// `a_failed_write_leaves_the_plist_and_skips_the_restart`.
-pub(crate) fn repair_addr_flag_in(
-    agents: &Path,
-    mode: RepairMode,
-    restart: &mut Restart<'_>,
-) -> Vec<RepairStep> {
+/// `a_failed_write_leaves_the_plist_unchanged`.
+pub(crate) fn repair_addr_flag_in(agents: &Path, mode: RepairMode) -> Vec<RepairStep> {
     let path = agents.join(format!("{MPM}.plist"));
     let step = |what: String, status| RepairStep {
         check: CHECK_NAME,
@@ -367,7 +376,9 @@ pub(crate) fn repair_addr_flag_in(
     };
     let (edited, removed) = match read_addr_flag(&path) {
         AddrReading::NotInstalled | AddrReading::Clean => return Vec::new(),
-        AddrReading::NotTmDaemon => {
+        // A foreign plist without `--addr` has nothing for this repair to do.
+        AddrReading::NotTmDaemon { has_addr: false } => return Vec::new(),
+        AddrReading::NotTmDaemon { has_addr: true } => {
             return vec![refused(
                 "the plist does not run `trusty-mpm daemon` or `tm daemon`".to_owned(),
             )];
@@ -380,10 +391,12 @@ pub(crate) fn repair_addr_flag_in(
             "the plist is a symlink, and rewriting it would sever the link".to_owned(),
         )];
     }
+    // #8562: the file only — launchd is never told; the note says when it applies.
     let what = format!(
-        "remove `{}` from the ProgramArguments of `{MPM}`, every other byte unchanged, then \
-         restart `{MPM}`",
-        removed.join(" ")
+        "remove `{}` from the ProgramArguments of `{MPM}`, every other byte unchanged; the \
+         plist file only, written; pending reload — `{MPM}` is not restarted. {}",
+        removed.join(" "),
+        load_note(MPM, &path)
     );
     if mode == RepairMode::DryRun {
         return vec![step(what, StepStatus::Planned)];
@@ -394,76 +407,7 @@ pub(crate) fn repair_addr_flag_in(
             StepStatus::Failed(format!("could not write it, plist unchanged: {e}")),
         )];
     }
-    // #12267: the plist is now correct; a failed restart is reported as a
-    // failure that names the rewritten file, never as success.
-    match restart(MPM, &path) {
-        Ok(note) => vec![step(
-            format!("{what}: {note}"),
-            StepStatus::Applied { backup: None },
-        )],
-        Err(why) => vec![step(
-            what,
-            StepStatus::Failed(format!(
-                "the plist WAS rewritten without `{FLAG}`, but restarting `{MPM}` failed: \
-                 {why}; load it with `launchctl bootout gui/$(id -u)/{MPM}` then \
-                 `launchctl bootstrap gui/$(id -u) '{}'`",
-                path.display()
-            )),
-        )],
-    }
-}
-
-/// Reload `label` from `plist` through the real `launchctl` (macOS).
-///
-/// What: refuses a plist that is not the one launchd loads for `label` (a
-/// `TRUSTY_MPM_LAUNCH_AGENTS_DIR` override); leaves a label launchd has not
-/// loaded unloaded; otherwise boots it out and back in with
-/// [`trusty_common::launchd::LaunchdConfig::restart_gracefully`], which waits
-/// out the unload (#6618), and checks launchd reports it loaded again.
-/// Test: side-effecting; the repair's tests inject a fake in its place.
-#[cfg(target_os = "macos")]
-fn launchctl_restart(label: &str, plist: &Path) -> Result<String, String> {
-    use trusty_common::launchd::{KeepAlive, LaunchdConfig, label_is_loaded, plist_path_for_label};
-    if plist_path_for_label(label).as_deref() != Some(plist) {
-        return Err(format!(
-            "`{}` is not the plist launchd loads for `{label}`, so it was not restarted",
-            plist.display()
-        ));
-    }
-    if !label_is_loaded(label) {
-        return Ok(format!(
-            "`{label}` is not loaded; launchd reads the new plist when it next loads it"
-        ));
-    }
-    // Only `label` matters for bootout and bootstrap; the rest is inert here.
-    let cfg = LaunchdConfig {
-        label: label.to_owned(),
-        exe_path: std::path::PathBuf::new(),
-        args: Vec::new(),
-        log_dir: std::path::PathBuf::from("/tmp"),
-        keep_alive: KeepAlive::Always,
-        throttle_interval: 0,
-        env_vars: Vec::new(),
-        fd_limit: None,
-        working_directory: None,
-    };
-    let restarted = cfg.restart_gracefully().map_err(|e| format!("{e:#}"))?;
-    if !label_is_loaded(label) {
-        return Err(format!(
-            "bootstrapped, but launchd does not report `{label}` loaded"
-        ));
-    }
-    Ok(format!(
-        "restarted `{label}` (waited {}s for launchd to unload; {} bootstrap attempt(s))",
-        restarted.unload.waited_secs(),
-        restarted.attempts
-    ))
-}
-
-/// launchd is macOS-only; elsewhere there is no job to restart.
-#[cfg(not(target_os = "macos"))]
-fn launchctl_restart(label: &str, _plist: &Path) -> Result<String, String> {
-    Err(format!("launchd is macOS-only; restart `{label}` by hand"))
+    vec![step(what, StepStatus::Applied { backup: None })]
 }
 
 #[cfg(test)]

@@ -1,8 +1,8 @@
 //! Tests for the `launchd_addr_flag` row and repair (#12267).
 //!
 //! Every fixture is a temp directory; no test reads or writes the real
-//! `~/Library/LaunchAgents`, and every restart is a recording fake — no test
-//! reaches `launchctl`.
+//! `~/Library/LaunchAgents`. The repair has no restart hook (#8562), so no test
+//! can reach `launchctl`.
 
 use std::path::PathBuf;
 
@@ -65,20 +65,9 @@ fn row_for(dir: &tempfile::TempDir) -> DoctorCheck {
     })
 }
 
-/// Run the repair with a fake restart that answers `reply`; return the steps
-/// and every `(label, plist)` the restart was called with.
-fn run(
-    dir: &tempfile::TempDir,
-    mode: RepairMode,
-    reply: Result<&str, &str>,
-) -> (Vec<RepairStep>, Vec<(String, PathBuf)>) {
-    let mut calls = Vec::new();
-    let mut fake = |label: &str, plist: &Path| -> Result<String, String> {
-        calls.push((label.to_owned(), plist.to_path_buf()));
-        reply.map(str::to_owned).map_err(str::to_owned)
-    };
-    let steps = repair_addr_flag_in(dir.path(), mode, &mut fake);
-    (steps, calls)
+/// Run the repair against the fixture directory.
+fn run(dir: &tempfile::TempDir, mode: RepairMode) -> Vec<RepairStep> {
+    repair_addr_flag_in(dir.path(), mode)
 }
 
 #[test]
@@ -163,13 +152,17 @@ fn reading_classifies_every_plist_shape() {
             .replace("trusty-mpm</string>", "other</string>")
             .as_bytes(),
     );
-    assert_eq!(read_addr_flag(&plist(&other)), AddrReading::NotTmDaemon);
+    assert_eq!(
+        read_addr_flag(&plist(&other)),
+        AddrReading::NotTmDaemon { has_addr: true }
+    );
     assert_eq!(row_for(&other).status, CheckStatus::Unknown);
 }
 
 /// REGRESSION (#12267): the row is red for a plist passing `--addr`, names
 /// what the fix would remove (the dry run `tm doctor` lists), and is green
-/// after `--fix --yes`, with every other key byte-identical and one restart.
+/// after `--fix --yes`, which rewrites the file only: the step is Applied and
+/// says the change is pending until launchd next loads the label (#8562).
 #[test]
 fn the_row_is_red_before_the_fix_and_green_after() {
     let dir = agents_with(OWNER_PLIST.as_bytes());
@@ -183,35 +176,40 @@ fn the_row_is_red_before_the_fix_and_green_after() {
         before.message
     );
 
-    let (steps, calls) = run(&dir, RepairMode::Apply, Ok("restarted (fake)"));
+    let steps = run(&dir, RepairMode::Apply);
     assert_eq!(steps.len(), 1, "{steps:?}");
     assert_eq!(steps[0].status, StepStatus::Applied { backup: None });
-    assert_eq!(calls, vec![(MPM.to_owned(), plist(&dir))], "one restart");
+    assert!(
+        steps[0].what.contains("pending reload")
+            && steps[0].what.contains("is not restarted")
+            && steps[0].what.contains("launchctl bootout")
+            && steps[0].what.contains("at login"),
+        "the step says when launchd applies it: {}",
+        steps[0].what
+    );
     assert_eq!(
         std::fs::read_to_string(plist(&dir)).expect("read"),
         migrated(),
-        "only the --addr elements may change"
+        "the file equals the original minus the --addr lines"
     );
     let after = row_for(&dir);
     assert_eq!(after.status, CheckStatus::Ok, "{}", after.message);
 
-    let (again, calls) = run(&dir, RepairMode::Apply, Ok("restarted (fake)"));
     assert!(
-        again.is_empty() && calls.is_empty(),
+        run(&dir, RepairMode::Apply).is_empty(),
         "a second run is silent"
     );
 }
 
 #[test]
-fn a_dry_run_writes_nothing_and_restarts_nothing() {
+fn a_dry_run_writes_nothing() {
     let dir = agents_with(OWNER_PLIST.as_bytes());
-    let (steps, calls) = run(&dir, RepairMode::DryRun, Ok("restarted (fake)"));
+    let steps = run(&dir, RepairMode::DryRun);
     assert!(
         matches!(&steps[..], [s] if s.status == StepStatus::Planned),
         "{steps:?}"
     );
     assert!(steps[0].what.contains("--addr 127.0.0.1:7880"), "{steps:?}");
-    assert!(calls.is_empty(), "a dry run never restarts");
     assert_eq!(
         std::fs::read_to_string(plist(&dir)).expect("read"),
         OWNER_PLIST
@@ -219,7 +217,7 @@ fn a_dry_run_writes_nothing_and_restarts_nothing() {
 }
 
 /// The error arm: a plist the repair cannot parse is refused, left
-/// byte-identical, and never restarted.
+/// byte-identical.
 #[test]
 fn an_unparseable_plist_is_refused_and_left_unchanged() {
     let duplicated = OWNER_PLIST.replace(
@@ -239,12 +237,11 @@ fn an_unparseable_plist_is_refused_and_left_unchanged() {
     ];
     for body in cases {
         let dir = agents_with(body);
-        let (steps, calls) = run(&dir, RepairMode::Apply, Ok("restarted (fake)"));
+        let steps = run(&dir, RepairMode::Apply);
         assert!(
             matches!(&steps[..], [s] if matches!(s.status, StepStatus::Refused(_))),
             "{steps:?}"
         );
-        assert!(calls.is_empty(), "a refused plist is never restarted");
         assert_eq!(
             std::fs::read(plist(&dir)).expect("read"),
             body,
@@ -258,13 +255,28 @@ fn an_unparseable_plist_is_refused_and_left_unchanged() {
 fn a_plist_that_runs_something_else_is_never_touched() {
     let other = OWNER_PLIST.replace("trusty-mpm</string>", "other-daemon</string>");
     let dir = agents_with(other.as_bytes());
-    let (steps, calls) = run(&dir, RepairMode::Apply, Ok("restarted (fake)"));
+    let steps = run(&dir, RepairMode::Apply);
     assert!(
         matches!(&steps[..], [s] if matches!(s.status, StepStatus::Refused(_))),
         "{steps:?}"
     );
-    assert!(calls.is_empty());
     assert_eq!(std::fs::read_to_string(plist(&dir)).expect("read"), other);
+}
+
+/// A foreign plist with no `--addr` has nothing for this repair: no step on
+/// `--fix`, though the row still reads Unknown.
+#[test]
+fn a_foreign_plist_without_addr_yields_no_step() {
+    let foreign = migrated().replace("trusty-mpm</string>", "other-daemon</string>");
+    let dir = agents_with(foreign.as_bytes());
+    assert_eq!(
+        read_addr_flag(&plist(&dir)),
+        AddrReading::NotTmDaemon { has_addr: false }
+    );
+    assert!(run(&dir, RepairMode::Apply).is_empty());
+    assert!(run(&dir, RepairMode::DryRun).is_empty());
+    assert_eq!(std::fs::read_to_string(plist(&dir)).expect("read"), foreign);
+    assert_eq!(row_for(&dir).status, CheckStatus::Unknown);
 }
 
 #[test]
@@ -273,55 +285,29 @@ fn a_symlinked_plist_is_refused() {
     let target = dir.path().join("real.plist");
     std::fs::write(&target, OWNER_PLIST).expect("write");
     std::os::unix::fs::symlink(&target, plist(&dir)).expect("symlink");
-    let (steps, calls) = run(&dir, RepairMode::Apply, Ok("restarted (fake)"));
+    let steps = run(&dir, RepairMode::Apply);
     assert!(
         matches!(&steps[..], [s] if matches!(s.status, StepStatus::Refused(_))),
         "{steps:?}"
     );
-    assert!(calls.is_empty());
     assert_eq!(std::fs::read_to_string(&target).expect("read"), OWNER_PLIST);
 }
 
-/// Fail-Open Check: a restart that fails after the write is reported as
-/// `Failed`, naming the rewritten plist, never as `Applied`.
+/// Fail-Open Check: a failed write is `Failed` and leaves the plist unchanged.
 #[test]
-fn a_failed_restart_is_reported_as_failed_not_applied() {
-    let dir = agents_with(OWNER_PLIST.as_bytes());
-    let (steps, calls) = run(&dir, RepairMode::Apply, Err("bootstrap refused"));
-    assert_eq!(calls.len(), 1);
-    match &steps[..] {
-        [s] => match &s.status {
-            StepStatus::Failed(why) => {
-                assert!(why.contains("WAS rewritten"), "{why}");
-                assert!(why.contains("bootstrap refused"), "{why}");
-            }
-            other => panic!("a failed restart must not read as success: {other:?}"),
-        },
-        other => panic!("one step expected: {other:?}"),
-    }
-    assert_eq!(
-        std::fs::read_to_string(plist(&dir)).expect("read"),
-        migrated()
-    );
-}
-
-/// Fail-Open Check: a failed write leaves the plist unchanged and never
-/// restarts the job.
-#[test]
-fn a_failed_write_leaves_the_plist_and_skips_the_restart() {
+fn a_failed_write_leaves_the_plist_unchanged() {
     use std::os::unix::fs::PermissionsExt;
     let dir = agents_with(OWNER_PLIST.as_bytes());
     let set_mode = |mode| {
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(mode)).expect("chmod");
     };
     set_mode(0o555);
-    let (steps, calls) = run(&dir, RepairMode::Apply, Ok("restarted (fake)"));
+    let steps = run(&dir, RepairMode::Apply);
     set_mode(0o755);
     assert!(
         matches!(&steps[..], [s] if matches!(s.status, StepStatus::Failed(_))),
         "{steps:?}"
     );
-    assert!(calls.is_empty(), "no restart after a failed write");
     assert_eq!(
         std::fs::read_to_string(plist(&dir)).expect("read"),
         OWNER_PLIST
