@@ -155,10 +155,16 @@ async fn mixed_precision_is_reported() {
 async fn a_write_into_an_unstamped_palace_with_vectors_does_not_stamp() {
     let dir = tempfile::tempdir().expect("tmp");
     let store = UsearchStore::new(dir.path().join("idx.usearch"), 384).expect("open");
-    store.upsert(Uuid::new_v4(), axis(0)).await.expect("legacy row");
+    store
+        .upsert(Uuid::new_v4(), axis(0))
+        .await
+        .expect("legacy row");
     store
         .identity_gate()
         .record(IdentityCheck::Unknown, Some(&ident("m", 384, false)));
-    store.upsert(Uuid::new_v4(), axis(1)).await.expect("new row");
+    store
+        .upsert(Uuid::new_v4(), axis(1))
+        .await
+        .expect("new row");
     assert_eq!(store.read_stamp(), StampRead::Absent);
 }

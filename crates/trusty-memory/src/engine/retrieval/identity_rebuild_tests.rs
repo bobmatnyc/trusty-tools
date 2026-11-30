@@ -82,7 +82,9 @@ async fn stamped_handle(dir: &std::path::Path) -> (PalaceHandle, Uuid) {
     seed_shared_embedder_with_mock();
     let vs = UsearchStore::new(dir.join("idx.usearch"), 384).expect("vectors");
     let kg = KnowledgeGraph::open(&dir.join("kg.db")).expect("kg");
-    let mut handle = PalaceHandle::new(PalaceId::new("identity-12271"), String::new(), vs, kg);
+    // Unique per handle: the rebuild-embedder seam is keyed by palace id.
+    let palace = PalaceId::new(format!("identity-12271-{}", Uuid::new_v4()));
+    let mut handle = PalaceHandle::new(palace, String::new(), vs, kg);
     handle.data_dir = Some(dir.to_path_buf());
     let drawer = Drawer::new(Uuid::new_v4(), TEXT);
     let id = drawer.id;
@@ -261,12 +263,19 @@ async fn the_first_remember_into_a_fresh_palace_stamps_it() {
 /// keeps the block, the old stamp and the old rows, and frees the rebuild
 /// permit for another palace.
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // #12271: holding the parked insert gate is the point
 async fn a_rebuild_behind_a_parked_insert_gate_fails_within_the_budget() {
     use crate::engine::store::hnsw_store::op_budget::op_budget_error;
-    let (dir_a, dir_b) = (tempfile::tempdir().expect("a"), tempfile::tempdir().expect("b"));
+    let (dir_a, dir_b) = (
+        tempfile::tempdir().expect("a"),
+        tempfile::tempdir().expect("b"),
+    );
     let (wedged, id) = stamped_handle(dir_a.path()).await;
     let (other, _) = stamped_handle(dir_b.path()).await;
-    let (a, b) = (IdEmbedder::new("model-a", false), IdEmbedder::new("model-b", false));
+    let (a, b) = (
+        IdEmbedder::new("model-a", false),
+        IdEmbedder::new("model-b", false),
+    );
     let _ = wedged.vector_store.check_identity("wedged", b.identity());
     assert!(wedged.vector_store.identity_blocked());
     let store = wedged.vector_store.clone();
@@ -290,14 +299,20 @@ async fn a_rebuild_behind_a_parked_insert_gate_fails_within_the_budget() {
         wedged.vector_store.read_stamp(),
         StampRead::Stamped(a.id.clone())
     );
-    let report = tokio::time::timeout(std::time::Duration::from_secs(30), other.rebuild_vectors(&b))
-        .await
-        .expect("the permit was released")
-        .expect("another palace rebuilds");
+    let report = tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        other.rebuild_vectors(&b),
+    )
+    .await
+    .expect("the permit was released")
+    .expect("another palace rebuilds");
     assert_eq!(report.stamp, b.identity());
     drop((wedged, store));
     let reopened = UsearchStore::new(dir_a.path().join("idx.usearch"), 384).expect("reopen");
-    let hits = reopened.search(&a.vector(TEXT).await, 3).await.expect("search");
+    let hits = reopened
+        .search(&a.vector(TEXT).await, 3)
+        .await
+        .expect("search");
     let best = hits.first().expect("old row served");
     assert_eq!(best.drawer_id, id);
     assert!(best.score > 0.99, "old vector intact: {}", best.score);
@@ -327,20 +342,41 @@ async fn a_recall_after_the_backoff_retries_a_failed_rebuild() {
     let (_, spawned) = handle.check_embedder_identity(b.identity());
     assert!(spawned, "the block schedules a rebuild");
     settle(&handle).await;
-    assert_eq!(rebuilder.calls.load(Ordering::SeqCst), 1, "one drawer embedded");
-    assert!(handle.vector_store.identity_blocked(), "the failure keeps the block");
+    assert_eq!(
+        rebuilder.calls.load(Ordering::SeqCst),
+        1,
+        "one drawer embedded"
+    );
+    assert!(
+        handle.vector_store.identity_blocked(),
+        "the failure keeps the block"
+    );
 
     // Inside the backoff a recall schedules nothing.
-    super::layers::recall(&handle, &b, "kettle", 3).await.expect("recall");
+    super::layers::recall(&handle, &b, "kettle", 3)
+        .await
+        .expect("recall");
     settle(&handle).await;
     assert_eq!(rebuilder.calls.load(Ordering::SeqCst), 1, "no retry yet");
 
     rebuilder.fail.store(false, Ordering::SeqCst);
-    handle.vector_store.identity_gate().expire_rebuild_backoff_for_test();
-    super::layers::recall(&handle, &b, "kettle", 3).await.expect("recall");
+    handle
+        .vector_store
+        .identity_gate()
+        .expire_rebuild_backoff_for_test();
+    super::layers::recall(&handle, &b, "kettle", 3)
+        .await
+        .expect("recall");
     settle(&handle).await;
-    assert_eq!(rebuilder.calls.load(Ordering::SeqCst), 2, "the recall retried");
-    assert!(!handle.vector_store.identity_blocked(), "the retry cleared the block");
+    assert_eq!(
+        rebuilder.calls.load(Ordering::SeqCst),
+        2,
+        "the recall retried"
+    );
+    assert!(
+        !handle.vector_store.identity_blocked(),
+        "the retry cleared the block"
+    );
     assert_eq!(
         handle.vector_store.read_stamp(),
         StampRead::Stamped(b.id.clone())
