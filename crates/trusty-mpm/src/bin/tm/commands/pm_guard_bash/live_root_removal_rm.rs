@@ -15,12 +15,23 @@
 //! `mktemp` path or sits under a temp root ([`under_temp_root`]). The refusal
 //! fails closed: a form the guard cannot read is an expansion it cannot
 //! perform.
+//! A `cd` through an expansion marks every directory it leaves, and a later
+//! relative `cd ..` keeps the mark; only an absolute literal `cd` clears it
+//! ([`marked_cd`]). A command the step walk cannot place (a `case`, a
+//! function) has every recursive delete in it judged, against every directory
+//! any `cd` in it named.
 //! Residual: an expansion's VALUE is never seen, so `/tmp/$x` with `x=../..`
-//! leaves the temp root; a delete inside a script, `xargs`, `sh -c "$v"` or an
-//! `eval` of a variable is invisible to any text rule (#12224).
+//! leaves the temp root. Globs and braces (`.worktrees/t*`, `{a,b}`) are not
+//! expanded against the census. A delete inside a script, `xargs`,
+//! `find … -exec rm -rf {} +`, `sh -c "$v"`, `bash <<< '…'`, `trap '…'` or an
+//! `eval` of a variable is invisible to any text rule (#12224); so are the
+//! GNU abbreviation `rm --rec` and a rebinding through `eval`, `declare -n` or
+//! `eval "$(…)"`.
 //! Test: `refuses_a_recursive_delete_through_an_unresolved_expansion_12231`,
 //! `refuses_a_recursive_delete_of_a_live_root_through_a_cd_branch_12231`,
 //! `fails_closed_on_expansions_the_guard_cannot_perform_12231`,
+//! `refuses_a_recursive_delete_in_a_case_arm_12231`,
+//! `refuses_a_relative_cd_parent_after_an_unresolved_cd_12231`,
 //! `allows_deletes_the_rule_keeps_12231`.
 //!
 //! [`CwdTracker`]: crate::commands::pm_guard_bash::main_checkout::cd_tracking::CwdTracker
@@ -61,37 +72,67 @@ pub(super) fn delete_verb_targets(
     let trust = Trust::new(command, &groups.steps, groups.parsed);
     let mut vars = VarTracker::new(command, trust, env);
     let mut tracker = CwdTracker::new(cwd, env);
-    // #12231: a `cd "$x/.."` normalizes `$x` away, so the tracker's
-    // directory looks resolved; a relative target after it is not.
-    let mut cancelled_cd: Option<String> = None;
+    // #12231: an unplaced command loses the operators between its `cd`s, so
+    // every directory any of them named is a candidate.
+    let mut seen: Vec<PathBuf> = vec![cwd.to_path_buf()];
     let mut out = Vec::new();
     for step in groups.steps {
         vars.step(&step);
         let step = match step {
             Step::Command(text) if first_command_token(text.trim()).as_deref() == Some("cd") => {
                 let text = substitute_all(&text, &vars);
-                if let Some(dest) = cd_destination(&text)
-                    && dest.split('/').any(|c| c == "..")
-                    && let Some(exp) = first_expansion(&expand_known(&dest, cwd, env, &vars))
-                {
-                    cancelled_cd.get_or_insert(exp);
-                }
-                Step::Command(text)
+                Step::Command(marked_cd(&text, tracker.cwds(), env, &vars).unwrap_or(text))
             }
             other => other,
         };
-        let Some(segment) = tracker.step(step) else {
+        let segment = tracker.step(step);
+        for dir in tracker.cwds() {
+            if !seen.contains(dir) {
+                seen.push(dir.clone());
+            }
+        }
+        let Some(segment) = segment else {
             continue;
         };
         let ctx = Ctx {
             vars: &vars,
             env,
-            cwds: tracker.cwds(),
-            cancelled_cd: cancelled_cd.as_deref(),
+            cwds: if groups.parsed { tracker.cwds() } else { &seen },
+            parsed: groups.parsed,
         };
         ctx.judge_segment(segment.trim(), &mut out)?;
     }
     Ok(out)
+}
+
+/// A `cd` segment rewritten so an unresolved directory keeps its mark
+/// (#12231); `None` when the `cd` needs no rewrite.
+///
+/// Why: `cd "$x" && cd .. && rm -rf t` and `cd "$x/.."` normalize `$x` away,
+/// so the delete would be judged from a clean directory it may not run in.
+/// What: when the destination has a `..` component and either it or a
+/// directory the walk may stand in holds an expansion, the destination gains
+/// that expansion as a last component, so the directory it leads to is still
+/// unresolved. An absolute destination with no expansion is never rewritten,
+/// so it replaces the mark.
+/// Test: `refuses_a_relative_cd_parent_after_an_unresolved_cd_12231`,
+/// `fails_closed_on_expansions_the_guard_cannot_perform_12231`.
+fn marked_cd(text: &str, cwds: &[PathBuf], env: &PathEnv, vars: &VarTracker<'_>) -> Option<String> {
+    let dest = cd_destination(text)?;
+    if !dest.split('/').any(|c| c == "..") {
+        return None;
+    }
+    let expanded = expand_known(&dest, Path::new("/"), env, vars);
+    let exp = first_expansion(&expanded).or_else(|| {
+        (!Path::new(&expanded).is_absolute())
+            .then(|| {
+                cwds.iter()
+                    .find_map(|d| first_expansion(&d.to_string_lossy()))
+            })
+            .flatten()
+    })?;
+    let marked = format!("{dest}/{exp}");
+    Some(format!("cd -- '{}'", marked.replace('\'', "'\\''")))
 }
 
 /// What one delete is judged against.
@@ -99,7 +140,8 @@ struct Ctx<'a> {
     vars: &'a VarTracker<'a>,
     env: &'a PathEnv,
     cwds: &'a [PathBuf],
-    cancelled_cd: Option<&'a str>,
+    /// The step walk placed every command (#12231).
+    parsed: bool,
 }
 
 impl Ctx<'_> {
@@ -136,8 +178,10 @@ impl Ctx<'_> {
         };
         let verb = verb_name(&argv[at]);
         let tail = &argv[at + 1..];
-        // #12231: judge expansions only where the verb surely runs.
-        let judged = (program_at.is_some() || resolved.is_err()) && is_recursive_delete(verb, tail);
+        // #12231: judge expansions only where the verb surely runs, or
+        // anywhere in a command the step walk could not place.
+        let judged = (program_at.is_some() || resolved.is_err() || !self.parsed)
+            && is_recursive_delete(verb, tail);
         let refuse =
             |exp: &str| unresolved_delete_reason(&format!("{verb} {}", tail.join(" ")), exp);
         for target in delete_targets(verb, tail) {
@@ -182,7 +226,7 @@ impl Ctx<'_> {
         if Path::new(&expanded).is_absolute() {
             return None;
         }
-        first_expansion(&cwd.to_string_lossy()).or_else(|| self.cancelled_cd.map(str::to_string))
+        first_expansion(&cwd.to_string_lossy())
     }
 }
 

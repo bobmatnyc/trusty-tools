@@ -10,10 +10,13 @@
 //! name binds only when the command assigns it exactly once, as a plain
 //! `NAME=value` step, and nothing else in the command can assign it
 //! ([`Trust`]). A value binds when it is literal after the known
-//! substitutions, or when it is exactly `$(mktemp …)`.
+//! substitutions, or when it is exactly `$(mktemp …)`. A binding made after
+//! `then`, `else`, `elif` or `do` ([`Step::Branch`]) holds only until that
+//! arm or body ends, since the branch may not run.
 //! Test: `refuses_a_literal_variable_naming_a_live_root_12231`,
 //! `allows_a_literal_variable_naming_no_live_root_12231`,
-//! `refuses_a_variable_reassigned_or_not_surely_assigned_12231`.
+//! `refuses_a_variable_reassigned_or_not_surely_assigned_12231`,
+//! `refuses_a_variable_bound_only_inside_a_branch_12231`.
 //!
 //! [`CwdTracker`]: crate::commands::pm_guard_bash::main_checkout::cd_tracking::CwdTracker
 
@@ -21,7 +24,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::commands::hook_rewrite::first_command_token;
 use crate::commands::pm_guard_bash::PathEnv;
-use crate::commands::pm_guard_bash::shell_groups::{Sep, Step};
+use crate::commands::pm_guard_bash::shell_groups::{Branch, Sep, Step};
 
 /// The variables `resolve_target_path` expands from the environment.
 pub(super) const ENV_NAMES: &[&str] = &["TMPDIR", "TMP", "HOME", "PWD"];
@@ -224,6 +227,10 @@ pub(super) struct VarTracker<'a> {
     stack: Vec<Frame>,
     /// One entry per open brace group: whether it may not run at all.
     groups: Vec<bool>,
+    /// How many `then`/`do` bodies are open (#12231).
+    depth: usize,
+    /// Names bound inside a branch, with the depth they were bound at.
+    scoped: Vec<(usize, String)>,
 }
 
 impl<'a> VarTracker<'a> {
@@ -238,6 +245,8 @@ impl<'a> VarTracker<'a> {
             pending: None,
             stack: Vec::new(),
             groups: Vec::new(),
+            depth: 0,
+            scoped: Vec::new(),
         }
     }
 
@@ -282,8 +291,27 @@ impl<'a> VarTracker<'a> {
             Step::CloseGroup => {
                 self.groups.pop();
             }
+            // #12231: a branch may not run, so what it binds ends with it.
+            Step::Branch(branch) => {
+                self.settle(None);
+                match branch {
+                    Branch::Opens => self.depth += 1,
+                    Branch::Else => self.unscope(self.depth),
+                    Branch::Elif => {
+                        self.unscope(self.depth);
+                        self.depth = self.depth.saturating_sub(1);
+                    }
+                }
+            }
             Step::Command(text) => {
                 self.settle(None);
+                if matches!(
+                    first_command_token(text.trim()).as_deref(),
+                    Some("fi" | "done")
+                ) {
+                    self.unscope(self.depth);
+                    self.depth = self.depth.saturating_sub(1);
+                }
                 self.assign(text);
             }
         }
@@ -347,6 +375,27 @@ impl<'a> VarTracker<'a> {
             .then_some(out)
     }
 
+    /// Unbind every name bound at `level` or deeper.
+    fn unscope(&mut self, level: usize) {
+        let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.scoped)
+            .into_iter()
+            .partition(|(at, _)| *at >= level);
+        self.scoped = kept;
+        for (_, name) in gone {
+            self.bound.remove(&name);
+        }
+    }
+
+    /// Bind `pairs`, remembering those bound inside a branch.
+    fn bind(&mut self, pairs: Vec<(String, Value)>) {
+        if self.depth > 0 {
+            let depth = self.depth;
+            self.scoped
+                .extend(pairs.iter().map(|(name, _)| (depth, name.clone())));
+        }
+        self.bound.extend(pairs);
+    }
+
     fn may_not_run(&self) -> bool {
         self.groups.last().copied().unwrap_or(false)
     }
@@ -356,11 +405,11 @@ impl<'a> VarTracker<'a> {
         if let Some(pending) = self.pending.take() {
             match sep {
                 Some(Sep::Pipe | Sep::Background) => {}
-                _ if pending.sure => self.bound.extend(pending.pairs),
+                _ if pending.sure => self.bind(pending.pairs),
                 Some(Sep::And) if pending.head => {
                     self.broken
                         .extend(pending.pairs.iter().map(|(n, _)| n.clone()));
-                    self.bound.extend(pending.pairs);
+                    self.bind(pending.pairs);
                 }
                 _ => {}
             }

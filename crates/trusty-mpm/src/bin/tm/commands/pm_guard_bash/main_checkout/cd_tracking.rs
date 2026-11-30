@@ -142,6 +142,9 @@ impl<'a> CwdTracker<'a> {
                 self.groups.pop();
                 None
             }
+            // #12231: read by the variable tracker; the `cd` residual on
+            // `then`/`do` in the module doc is unchanged.
+            Step::Branch(_) => None,
             Step::Command(text) => {
                 self.settle(None);
                 let trimmed = text.trim();

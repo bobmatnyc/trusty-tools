@@ -814,3 +814,74 @@ fn refuses_a_variable_assigned_in_another_command_12231() {
     assert_unresolved_refusal(r#"rm -rf -- "$d""#, "$d");
     assert_unresolved_refusal(r#"FOO=build rm -rf "$FOO""#, "$FOO");
 }
+
+/// #12231 review HIGH-1: a command the step walk cannot place — a `case` arm,
+/// a function body — has its recursive deletes judged wherever they stand,
+/// and against every directory any `cd` in it named.
+#[test]
+fn refuses_a_recursive_delete_in_a_case_arm_12231() {
+    for command in [
+        r#"case "$k" in a) rm -rf "$w";; esac"#,
+        r#"case "$k" in (a) rm -rf "$w";; esac"#,
+        r#"f() { rm -rf "$w"; }; f"#,
+    ] {
+        assert_unresolved_refusal(command, "$w");
+    }
+    let dir = TempDir::new().expect("tempdir");
+    let wt = worktree(&dir);
+    let repo = wt.parent().and_then(Path::parent).expect("repo");
+    let elsewhere = dir.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).expect("mkdir elsewhere");
+    let command = format!(
+        "case \"$k\" in a) true;; esac; cd {} || cd {} && rm -rf .worktrees/ta",
+        repo.display(),
+        elsewhere.display()
+    );
+    let reason = verdict(&command, dir.path(), Ok(vec![session_at(&wt)]));
+    assert!(
+        reason.as_deref().is_some_and(|r| r.contains("tm-ta")),
+        "`{command}` -> {reason:?}"
+    );
+}
+
+/// #12231 review HIGH-2: a relative `cd ..` after a `cd` through an
+/// expansion keeps the directory unresolved, in the `&&` and `;` forms.
+#[test]
+fn refuses_a_relative_cd_parent_after_an_unresolved_cd_12231() {
+    for command in [
+        r#"cd "$x" && cd .. && rm -rf ta"#,
+        r#"cd "$x"; cd ..; rm -rf ta"#,
+        r#"cd "$x" && cd sub/../.. && rm -rf ta"#,
+    ] {
+        assert_unresolved_refusal(command, "$x");
+    }
+}
+
+/// #12231 review HIGH-3: `find`'s leading options no longer hide an
+/// unresolved search root behind the default `.`.
+#[test]
+fn fails_closed_on_find_leading_options_12231() {
+    for command in [
+        r#"find -L "$w" -delete"#,
+        r#"find -H -P "$w" -name x -delete"#,
+        r#"find -D stat -O3 "$w" -delete"#,
+    ] {
+        assert_unresolved_refusal(command, "$w");
+    }
+}
+
+/// #12231 review MEDIUM-4: a binding made after `then`, `else`, `elif` or
+/// `do` ends with that arm or body; inside it, it still holds.
+#[test]
+fn refuses_a_variable_bound_only_inside_a_branch_12231() {
+    for command in [
+        r#"if true; then d=build; fi; rm -rf "$d""#,
+        r#"if false; then :; else d=build; fi; rm -rf "$d""#,
+        r#"if false; then :; elif true; then d=build; fi; rm -rf "$d""#,
+        r#"for x in a; do d=build; done; rm -rf "$d""#,
+        r#"if true; then d=build; else rm -rf "$d"; fi"#,
+    ] {
+        assert_unresolved_refusal(command, "$d");
+    }
+    assert_allowed_from_repo(&[r#"if true; then d=build; rm -rf "$d"; fi"#]);
+}
