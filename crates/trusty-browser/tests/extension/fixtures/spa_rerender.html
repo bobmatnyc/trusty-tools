@@ -1,0 +1,29 @@
+<!doctype html>
+<!-- #11358: element-finding fixture. `rerender()` replaces the form's nodes with new ones of the same role and
+     name, as a client-side framework does on a state change, so refs taken before it no longer name a live
+     element. Read by tests/extension/test_element_finding.py. -->
+<html>
+<head>
+<meta charset="utf-8">
+<title>SPA re-render QA</title>
+<style>body { margin: 0; font: 14px sans-serif; } #app { margin: 8px; }</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+  let renders = 0;
+  function rerender() {
+    renders += 1;
+    const app = document.getElementById("app");
+    app.replaceChildren();
+    app.insertAdjacentHTML("beforeend",
+      '<h1>Profile</h1>' +
+      '<label>Display name <input name="display" value="Ada"></label> ' +
+      '<button type="button">Save</button> ' +
+      '<button type="button">Cancel</button>' +
+      '<p>Render ' + renders + '</p>');
+  }
+  rerender();
+</script>
+</body>
+</html>
