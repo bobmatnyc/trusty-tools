@@ -825,6 +825,10 @@ pub(crate) async fn run_doctor_with_claims(
             &super::doctor_launchd_process_type::launch_agents_dir(&home),
         ),
     );
+    // #12267: a daemon plist still passing `--addr`. Read-only; `--fix` writes.
+    checks.push(super::doctor_launchd_addr_flag::check_launchd_addr_flag_in(
+        &super::doctor_launchd_process_type::launch_agents_dir(&home),
+    ));
     checks.push(super::doctor_tmux_priority::check_tmux_priority());
     // #8926: only trusty-console may listen on TCP (ADR-0032). Read-only.
     checks.push(super::doctor_tcp_listeners::check_tcp_listeners());

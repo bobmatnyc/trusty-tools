@@ -11,7 +11,9 @@
 //! miss, an empty value or a success. With no time left the call is not
 //! started at all. While an abandoned call on an item is still running, a
 //! later call on that item fails at once with the same error, so the late
-//! write can never land after a newer one.
+//! write can never land after a newer one. #11429: a `set` that lands after
+//! its caller gave up runs the hook its caller parked (`store::late_write`)
+//! before the item is released.
 //! Test: `time_limit_tests.rs` beside this file.
 
 use std::collections::HashMap;
@@ -19,6 +21,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use super::late_write::{self, LateHook};
 use super::{Capabilities, ControlItem, SecretBackend};
 use crate::api::{BackendId, SecretKey, SecretValue, SecretsError, VaultName};
 
@@ -29,7 +32,8 @@ use crate::api::{BackendId, SecretKey, SecretValue, SecretsError, VaultName};
 /// new thread and waits for the result up to the limit.
 /// Test: `time_limited_call_that_never_returns_times_out_on_every_operation`,
 /// `time_limited_call_passes_results_and_errors_through`,
-/// `time_limited_item_with_an_abandoned_call_fails_fast_until_that_call_ends`.
+/// `time_limited_item_with_an_abandoned_call_fails_fast_until_that_call_ends`,
+/// `time_limited_set_that_lands_after_its_timeout_runs_its_late_hook`.
 #[derive(Debug, Clone)]
 pub(crate) struct TimeLimited {
     inner: Arc<dyn SecretBackend>,
@@ -73,17 +77,32 @@ fn lock(phase: &Mutex<Phase>) -> MutexGuard<'_, Phase> {
 }
 
 /// Ends a call on its own thread: marks it done and, if its caller gave up
-/// on it, clears its item. Runs on return and on panic alike.
+/// on it, runs its late hook when the call landed, then clears its item.
+/// Runs on return and on panic alike.
 struct Finish {
     phase: Arc<Mutex<Phase>>,
     abandoned: Arc<Abandoned>,
     item: Item,
+    /// #11429: run when the caller gave up and the call then returned `Ok`.
+    late: Option<LateHook>,
+    /// Set once the call returned `Ok`.
+    landed: bool,
 }
 
 impl Drop for Finish {
     fn drop(&mut self) {
         let mut phase = lock(&self.phase);
         if *phase == Phase::Abandoned {
+            // #11429: under the phase lock and before the item is cleared, so
+            // no later call on the item starts before the hook has run. A
+            // call its caller still waits for (`Running`) owes no hook: that
+            // caller gets the result. A panicking hook must not keep the item
+            // refused for good. Its caller no longer waits on this phase lock,
+            // and a later call on the item is refused at once, never blocked;
+            // `late_write::late_row` bounds its own run.
+            if let (true, Some(hook)) = (self.landed, self.late.take()) {
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(hook));
+            }
             let mut items = self.abandoned.items();
             if let Some(count) = items.get_mut(&self.item) {
                 *count -= 1;
@@ -114,7 +133,9 @@ impl TimeLimited {
     /// limit the caller gets [`SecretsError::Timeout`], and a call that
     /// panics is a [`SecretsError::Backend`] failure. While an abandoned
     /// call on the same item is still running, the call is not started and
-    /// the caller gets [`SecretsError::Timeout`] at once.
+    /// the caller gets [`SecretsError::Timeout`] at once. #11429: `late`
+    /// runs on the call's thread only if the caller gave up and the call
+    /// then returned `Ok`; on every other path it is dropped unrun.
     // See #7524: a timed-out call's thread is abandoned, not stopped. It
     // stays blocked until the OS call returns (for the Keychain, until its
     // prompt is answered or dismissed), and a write it carries may still
@@ -129,6 +150,7 @@ impl TimeLimited {
         part: Part,
         vault: &VaultName,
         key: Option<&SecretKey>,
+        late: Option<LateHook>,
         call: impl FnOnce(&dyn SecretBackend) -> Result<T, SecretsError> + Send + 'static,
     ) -> Result<T, SecretsError> {
         let item: Item = (part, vault.clone(), key.cloned());
@@ -145,6 +167,8 @@ impl TimeLimited {
             phase: Arc::clone(&phase),
             abandoned: Arc::clone(&self.abandoned),
             item: item.clone(),
+            late,
+            landed: false,
         };
         // Capacity 1: a late result is sent without blocking, then dropped.
         let (tx, rx) = mpsc::sync_channel(1);
@@ -152,9 +176,11 @@ impl TimeLimited {
         std::thread::Builder::new()
             .name("trusty-secrets-backend-call".to_string())
             .spawn(move || {
-                let _finish = finish;
+                let mut finish = finish;
+                let result = call(inner.as_ref());
+                finish.landed = result.is_ok();
                 // The receiver is gone after a timeout; nothing to report.
-                let _ = tx.send(call(inner.as_ref()));
+                let _ = tx.send(result);
             })
             .map_err(|e| self.failure(vault, key, format!("cannot start the call thread: {e}")))?;
         let ended = || {
@@ -272,7 +298,9 @@ impl SecretBackend for TimeLimited {
 
     fn get(&self, vault: &VaultName, key: &SecretKey) -> Result<Option<SecretValue>, SecretsError> {
         let (v, k) = (vault.clone(), key.clone());
-        self.run("get", Part::Value, vault, Some(key), move |b| b.get(&v, &k))
+        self.run("get", Part::Value, vault, Some(key), None, move |b| {
+            b.get(&v, &k)
+        })
     }
 
     fn set(
@@ -282,21 +310,24 @@ impl SecretBackend for TimeLimited {
         value: &SecretValue,
     ) -> Result<(), SecretsError> {
         let (v, k, value) = (vault.clone(), key.clone(), value.clone());
-        self.run("set", Part::Value, vault, Some(key), move |b| {
+        // #11429: a write that lands after its caller gave up still runs
+        // the hook its caller parked.
+        let late = late_write::take();
+        self.run("set", Part::Value, vault, Some(key), late, move |b| {
             b.set(&v, &k, &value)
         })
     }
 
     fn delete(&self, vault: &VaultName, key: &SecretKey) -> Result<bool, SecretsError> {
         let (v, k) = (vault.clone(), key.clone());
-        self.run("delete", Part::Value, vault, Some(key), move |b| {
+        self.run("delete", Part::Value, vault, Some(key), None, move |b| {
             b.delete(&v, &k)
         })
     }
 
     fn list_names(&self, vault: &VaultName) -> Result<Vec<SecretKey>, SecretsError> {
         let v = vault.clone();
-        self.run("list_names", Part::Vault, vault, None, move |b| {
+        self.run("list_names", Part::Vault, vault, None, None, move |b| {
             b.list_names(&v)
         })
     }
@@ -312,9 +343,14 @@ impl SecretBackend for TimeLimited {
         key: Option<&SecretKey>,
     ) -> Result<bool, SecretsError> {
         let (v, k) = (vault.clone(), key.cloned());
-        self.run("control_item", Part::Control(item), vault, key, move |b| {
-            b.control_item(item, &v, k.as_ref())
-        })
+        self.run(
+            "control_item",
+            Part::Control(item),
+            vault,
+            key,
+            None,
+            move |b| b.control_item(item, &v, k.as_ref()),
+        )
     }
 
     fn set_control_item(
@@ -330,6 +366,7 @@ impl SecretBackend for TimeLimited {
             Part::Control(item),
             vault,
             key,
+            None,
             move |b| b.set_control_item(item, &v, k.as_ref(), present),
         )
     }

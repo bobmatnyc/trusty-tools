@@ -1,0 +1,8 @@
+{
+  "id": "settings",
+  "version": 1,
+  "tz": "America/New_York",
+  "morning_brief": {
+    "time": "07:30"
+  }
+}

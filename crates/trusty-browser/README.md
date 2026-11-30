@@ -98,13 +98,18 @@ guesses.
 
 **Refusals.** Replies are `{"ok":false,"error":<name>,...}`. Page-op names
 include `OutOfScope`, `TabNotFound`, `PermissionNeeded`, `DocumentChanged`,
-`NavigationPending`, `StaleElement`, `NotEditable`, `NotSelectable`,
+`NavigationPending`, `StaleElement`, `NotEditable`, `NotTypable`, `NotSelectable`,
 `NoSuchOption`, `Obscured`, `DebuggerBusy`, `NoHistory`, `NotDraggable`,
 `InvalidUrl`, `InvalidRequest`, `BrowserDisconnected` and `OutcomeUnknown`.
 `DebuggerBusy` names its `holder` (`trusty-browser`, `extension-frame` for a
 page that carries another extension's frame, or `unknown`), Chrome's `cause`
 with any URL removed, and a `next` step (#12244). A leftover attachment of
 Trusty Browser's own is detached and the action retried once before that.
+An `OutcomeUnknown` from the extension names a `reason` and the `site` that
+raised it, and a frame action's names the `frame`. A click a cross-origin
+child frame did not see adds `landed`: `owner` or `top` when the top document
+received it instead, `none` when it did not, `unknown` when that could not be
+read (#12255).
 
 **Audit log.** `~/.trusty/browser/audit.jsonl` is an append-only, owner-only
 (0600) JSON-lines file. It rotates at 5 MiB and keeps two older files. A line

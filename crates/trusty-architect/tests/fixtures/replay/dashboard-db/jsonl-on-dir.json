@@ -42,7 +42,7 @@
     "local/owner-queue/items/T03.json"
   ],
   "stdout": "",
-  "stderr": "dashboard-db: invalid_argument: {ROOT}/local/owner-queue/items holds per-document files and no items.jsonl: run scripts/dashboard-migrate.py\n",
+  "stderr": "dashboard-db: invalid_argument: {ROOT}/local/owner-queue/items holds per-document files and no items.jsonl: migrate it first\n",
   "exit": 2,
   "writes": {},
   "clock": 1795784400

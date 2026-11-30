@@ -42,6 +42,7 @@
 pub mod architect_config;
 mod argparse;
 mod argparse_sub; // See #12028 P1e
+pub mod briefs; // See #12285
 pub mod classify;
 mod clock;
 pub mod dashboard;
@@ -67,6 +68,7 @@ pub mod level_lint;
 mod pointer;
 pub mod poller;
 mod process;
+pub mod profiles; // See #12285
 mod pyjson;
 mod pyjson_file; // See #12028 P1f
 mod pyjson_load;
@@ -93,6 +95,7 @@ pub mod statusline_tee; // See #12030 P3a
 pub mod tasks; // See #12028 P1d
 pub mod technical_level;
 mod tmux;
+pub mod transcript; // See #12277
 pub mod verbs;
 pub mod verify_claim; // See #12028 P1g
 pub mod writers; // See #12028 P1e

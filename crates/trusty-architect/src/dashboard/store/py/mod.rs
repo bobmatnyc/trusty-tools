@@ -428,8 +428,9 @@ impl PyStore {
             ))),
             Fmt::Jsonl if !has_jsonl && Path::new(&cdir).is_dir() => {
                 if listdir(&cdir)?.iter().any(|n| n.ends_with(".json")) {
+                    // #12254: the seed ships no migrate script; mirrors dashboard_store.py.
                     return Err(PyStoreError::Store(format!(
-                        "{cdir} holds per-document files and no {coll}.jsonl: run scripts/dashboard-migrate.py"
+                        "{cdir} holds per-document files and no {coll}.jsonl: migrate it first"
                     )));
                 }
                 Ok(coll)

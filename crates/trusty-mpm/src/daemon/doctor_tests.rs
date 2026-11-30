@@ -483,7 +483,8 @@ async fn run_doctor_produces_eighty_two_checks() {
     // #8928 step 3 adds sccache_socket (seventy-seven → seventy-eight).
     // #10037 adds gh_account_dir_tokens (seventy-eight → seventy-nine).
     // #10041 adds claude_json_secrets (seventy-nine → eighty).
-    // #12266 adds architect_sched (eighty-one → eighty-two; the tally above
+    // #12267 adds launchd_addr_flag (eighty-one → eighty-two).
+    // #12266 adds architect_sched (eighty-two → eighty-three; the tally above
     // missed one addition, the list below is the count).
     //
     // The test NAME had drifted four additions behind the tally above by the
@@ -616,6 +617,8 @@ async fn run_doctor_produces_eighty_two_checks() {
         "tmux_options",
         // #8415: the launchd ProcessType of the jobs that start tmux servers.
         "launchd_process_type",
+        // #12267: a daemon plist still passing the deprecated `--addr`.
+        "launchd_addr_flag",
         // #8415: the observed priority of the running tmux server.
         "tmux_priority",
         // #8926: trusty-* TCP listeners against the ADR-0032 allowlist.

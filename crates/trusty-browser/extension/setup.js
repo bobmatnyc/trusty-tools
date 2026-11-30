@@ -67,7 +67,51 @@ function render(state) {
   $("online").hidden = !state.connected;
   $("connected-email").textContent = state.connected ? state.email : "";
   connectButton.disabled = false;
+  if (state.connected) void renderTyping(); else $("typing-grants").replaceChildren();
 }
+// Why: typing into a secret field needs the owner's grant for that exact site, made here by a click (#12246).
+// What: offers the active tab's origin (https, or http on 127.0.0.1), lists the profile's typing grants with
+//   a Revoke button each. Disconnect ends them in the broker.
+// Test: tests/js/grants.test.mjs `a typing grant is created only from the action popup`.
+let typingSite = null;
+async function activeSite() {
+  try {
+    const [tab] = await chrome.tabs.query({active:true, currentWindow:true});
+    const url = new URL(tab?.url ?? "");
+    if (url.protocol === "https:" || (url.protocol === "http:" && url.hostname === "127.0.0.1")) return url.origin;
+  } catch { /* No tab or no URL access: nothing to offer. */ }
+  return null;
+}
+async function renderTyping() {
+  typingSite = await activeSite();
+  $("typing-site").textContent = typingSite ?? "this site";
+  $("allow-typing").hidden = typingSite === null;
+  const list = $("typing-grants");
+  try {
+    const {grants} = await request({type:"typing_grants"});
+    list.replaceChildren(...grants.map(g => {
+      const item = document.createElement("li"), revoke = document.createElement("button");
+      item.textContent = g.site + " ";
+      revoke.className = "secondary";
+      revoke.textContent = "Revoke";
+      revoke.addEventListener("click", async () => {
+        try { await request({type:"revoke_typing_grant", grant:g.grant}); } catch (error) { statusLine.textContent = errorMessage(error); }
+        void renderTyping();
+      });
+      item.append(revoke);
+      return item;
+    }));
+  } catch (error) { statusLine.textContent = errorMessage(error); }
+}
+$("allow-typing").addEventListener("click", async () => {
+  if (!typingSite) return;
+  statusLine.textContent = "";
+  try {
+    await request({type:"typing_grant", site:typingSite});
+    statusLine.textContent = "Typing into password fields allowed on " + typingSite;
+  } catch (error) { statusLine.textContent = errorMessage(error); }
+  void renderTyping();
+});
 async function load() {
   try {
     const state = await request({type:"status"});

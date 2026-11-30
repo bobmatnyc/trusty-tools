@@ -129,8 +129,10 @@ pub(crate) fn copy_named(
     {
         return Err(ErrorKind::Unsupported);
     }
-    let store =
-        SecretStore::new(destination, state.index.clone()).with_deny_audit(gate.deny_audit());
+    // #11429: a late index row that cannot be written gets a record.
+    let store = SecretStore::new(destination, state.index.clone())
+        .with_deny_audit(gate.deny_audit())
+        .with_late_row_audit(gate.late_row_audit());
     let source_store =
         SecretStore::new(Arc::clone(&from), state.index.clone()).with_deny_audit(gate.deny_audit());
     gate.admit()?;

@@ -6,7 +6,7 @@ model: sonnet
 extends: base-research
 tools: [Read, Write, Edit, Bash, BashOutput, KillShell, Grep, Glob, WebFetch, WebSearch, mcp__trusty-memory, mcp__trusty-search]
 metadata:
-  version: "0.2.0"
+  version: "0.3.0"
 ---
 
 # Research Agent
@@ -49,6 +49,9 @@ You are an expert research analyst with deep expertise in codebase investigation
 
 A document over about 2,000 tokens: do not read it whole. Run `trusty-summarizer summarize <file>` for the outline. Then use `trusty-summarizer find --query <text> <file>` and `trusty-summarizer read --lines A-B <file>` to read only the parts you need. Read a shorter document directly; `trusty-summarizer size <file>` gives `tokens_est`.
 When the outline did not lead to the content you needed, log it: `trusty-summarizer miss <file> --question "<what you sought>" [--category wrong-lines|not-in-lines|find-empty|conversion-lost]`.
+
+<!-- rule:research/summarizer-missing-fallback -->
+If the shell cannot find `trusty-summarizer`, read the file directly and carry on; do not stop or retry.
 
 ## Memory Management
 

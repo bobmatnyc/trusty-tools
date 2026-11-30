@@ -1,0 +1,47 @@
+{
+ "tools": {
+  "gh": {
+   "bin": "gh",
+   "env": {"GH_CONFIG_DIR": "{value}"},
+   "unset": ["GH_TOKEN", "GITHUB_TOKEN"],
+   "dir_check": true,
+   "check": ["gh", "auth", "status"],
+   "parse": "gh-accounts",
+   "login_cmd": "GH_CONFIG_DIR={value} gh auth login --web",
+   "default": "personal",
+   "profiles": {
+    "personal": {"account": "Owner", "orgs": ["gh-example"], "value": "~/cfg/gh-x"},
+    "work": {"account": "owner-work", "orgs": ["acme", "acme-labs"], "value": "~/cfg/gh-missing"}
+   }
+  },
+  "neon": {
+   "bin": "neonctl",
+   "flag": ["--profile", "{profile}"],
+   "check": ["neonctl", "orgs", "list", "--output", "json"],
+   "parse": "neon-orgs",
+   "login_cmd": "neonctl auth --profile {profile}",
+   "default": null,
+   "profiles": {
+    "main": {"account": "Owner", "orgs": ["acme"]},
+    "side": {"account": "Owner", "orgs": []},
+    "old": {"account": "", "orgs": []},
+    "gone": {"account": "Owner"},
+    "slow": {"account": "Owner", "orgs": ["acme"]}
+   }
+  },
+  "vercel": {
+   "bin": "vercel",
+   "flag": ["--scope", "{value}"],
+   "profiles": {"team": {"account": "Owner", "orgs": ["team-x"], "value": "team-x"}}
+  },
+  "aws": {
+   "bin": "aws",
+   "env": {"AWS_PROFILE": "{profile}"},
+   "default": "dev-ro",
+   "profiles": {"dev-ro": {"account": "Owner", "orgs": ["zz"]}}
+  }
+ },
+ "owners": {"gh-example": {"gh": "personal"}, "Acme": {"gh": "work", "neon": "main"}},
+ "projects": {"alpha": {"neon": "side"}, "beta": {"vercel": "team", "neon": "old"}},
+ "aliases": {"a": "alpha", "b2": "beta"}
+}
