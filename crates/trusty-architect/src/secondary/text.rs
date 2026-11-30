@@ -185,14 +185,7 @@ pub(crate) fn neutralise(text: &str) -> String {
 
 /// `lit` at `s[p..]`.
 fn lit(s: &[char], p: usize, lit: &str) -> bool {
-    let mut k = p;
-    for c in lit.chars() {
-        if s.get(k) != Some(&c) {
-            return false;
-        }
-        k += 1;
-    }
-    true
+    (p..).zip(lit.chars()).all(|(k, c)| s.get(k) == Some(&c))
 }
 
 /// `\b(a|b)\s+(c)...` at `i`: each slot's alternatives in order, `\s+`

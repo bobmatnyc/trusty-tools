@@ -144,10 +144,10 @@ pub(crate) fn on_prompt(d: &Path, now: Stamp) -> Result<String, PyErr> {
         )));
     };
     let udir = d.join(&user);
-    if let Err(e) = std::fs::create_dir(&udir) {
-        if !(e.kind() == std::io::ErrorKind::AlreadyExists && udir.is_dir()) {
-            return Err(os(&udir)(e));
-        }
+    if let Err(e) = std::fs::create_dir(&udir)
+        && !(e.kind() == std::io::ErrorKind::AlreadyExists && udir.is_dir())
+    {
+        return Err(os(&udir)(e));
     }
     let PyValue::Str(text) = text else {
         let t = type_name(&text);

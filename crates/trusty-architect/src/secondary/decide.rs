@@ -240,15 +240,15 @@ fn decide_pm(tool: &str, inp: &PyValue, g: &Guard<'_>) -> Result<Decision, PyErr
     }
     if tool == "Agent" || tool == "Task" {
         let ctx = load_context(g.dir, g.now).ok().flatten();
-        if let (Some(ctx), Some(t)) = (ctx, str_of(get(inp, "subagent_type"))) {
-            if is_ops_agent(t) {
-                let why = "ops agents are excluded while a secondary-user request is active";
-                let mut d = Decision::new("deny", "SU-21", why);
-                d.user = ctx.user;
-                d.request_id = ctx.request_id;
-                d.agent_type = t.to_owned();
-                return Ok(d);
-            }
+        if let (Some(ctx), Some(t)) = (ctx, str_of(get(inp, "subagent_type")))
+            && is_ops_agent(t)
+        {
+            let why = "ops agents are excluded while a secondary-user request is active";
+            let mut d = Decision::new("deny", "SU-21", why);
+            d.user = ctx.user;
+            d.request_id = ctx.request_id;
+            d.agent_type = t.to_owned();
+            return Ok(d);
         }
         return Ok(Decision::inactive());
     }
