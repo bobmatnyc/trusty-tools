@@ -6,7 +6,8 @@
 //! `trusty-browser-mcp` in connect mode for `tools/list`, `browser_connect`,
 //! `browser_select` and one `page_read`, then `browser_tabs`, `page_screenshot`,
 //! `browser_open_tab` and `browser_close_tab` (#11208, #11211 AC5), and a clean
-//! shutdown that leaves no child process and no socket behind.
+//! shutdown that leaves no child process and no socket behind. A second case
+//! runs workflow mode (`--credential`): claim, snapshot, click, release (#11207).
 //!
 //! macOS only: pairing runs through popup enrollment, whose native-host side
 //! (`peer_darwin::verify_enrollment_service`, Darwin `LOCAL_PEERPID`/libproc)
@@ -232,37 +233,39 @@ fn sockets(state: &Path) -> Vec<String> {
         .collect()
 }
 
-#[test]
-fn smoke_serve_pair_connect_page_op_shutdown() {
-    let (_root, state, home) = private_tree();
-    let mut kids = Children::default();
-
+/// Steps 1 to 4: `serve`, pairing, the worker's native port and Connect.
+/// Returns the fake worker's thread; `kids` holds `serve` then the worker host.
+fn serve_paired_connected(
+    state: &Path,
+    home: &Path,
+    kids: &mut Children,
+) -> JoinHandle<Vec<String>> {
     // 1. serve, argv exactly as launchd runs it so the host's broker pin passes.
     let mut cmd = Command::new(BROWSER);
     cmd.arg("--state")
-        .arg(&state)
+        .arg(state)
         .arg("serve")
         .stdin(Stdio::null())
         .stdout(Stdio::null());
-    env_for(&mut cmd, &home);
+    env_for(&mut cmd, home);
     cmd.env("TRUSTY_BROWSER_TEST_SEAMS", "1");
     kids.0.push(cmd.spawn().expect("spawn serve"));
     let start = Instant::now();
-    while sockets(&state).len() < 4 {
+    while sockets(state).len() < 4 {
         assert!(
             start.elapsed() < WAIT,
             "broker sockets: {:?}",
-            sockets(&state)
+            sockets(state)
         );
         std::thread::sleep(Duration::from_millis(20));
     }
 
     // 2. pairing through the native host, as the popup does it.
-    let paired = popup(&state, &home, "pair");
+    let paired = popup(state, home, "pair");
     assert_eq!(paired, json!({"ok": true, "profile": PROFILE}));
 
     // 3. the worker's native port: hello, challenge, proof, ack.
-    let (worker_child, mut worker_in, worker_rx) = host(&state, &home, "service.sock");
+    let (worker_child, mut worker_in, worker_rx) = host(state, home, "service.sock");
     kids.0.push(worker_child);
     write_frame(
         &mut worker_in,
@@ -284,16 +287,20 @@ fn smoke_serve_pair_connect_page_op_shutdown() {
     let worker = fake_worker(worker_in, worker_rx);
 
     // 4. the popup's connect grants this profile to agents.
-    let connected = popup(&state, &home, "connect");
+    let connected = popup(state, home, "connect");
     assert_eq!(connected["ok"], json!(true), "{connected}");
+    worker
+}
 
-    // 5. trusty-browser-mcp in connect mode.
+/// Step 5: `trusty-browser-mcp` with `args`, initialized; returns it and its tool names.
+fn mcp_server(state: &Path, home: &Path, args: &[&Path]) -> (Mcp, Vec<String>) {
     let mut cmd = Command::new(MCP);
     cmd.arg("--state")
-        .arg(&state)
+        .arg(state)
+        .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped());
-    env_for(&mut cmd, &home);
+    env_for(&mut cmd, home);
     let mut child = cmd.spawn().expect("spawn mcp");
     let stdin = child.stdin.take().expect("stdin");
     let stdout = child.stdout.take().expect("stdout");
@@ -323,14 +330,56 @@ fn smoke_serve_pair_connect_page_op_shutdown() {
     );
     mcp.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
     let tools = mcp.call("tools/list", json!({}));
-    let names: Vec<&str> = tools["result"]["tools"]
+    let names = tools["result"]["tools"]
         .as_array()
         .expect("tools")
         .iter()
-        .filter_map(|t| t["name"].as_str())
+        .filter_map(|t| t["name"].as_str().map(str::to_owned))
         .collect();
+    (mcp, names)
+}
+
+/// Step 6: clean shutdown (MCP on EOF, broker on SIGTERM, worker host on broker
+/// loss) leaving no child and no socket; returns the ops the worker answered.
+fn shut_down(
+    mcp: Mcp,
+    mut kids: Children,
+    worker: JoinHandle<Vec<String>>,
+    state: &Path,
+) -> Vec<String> {
+    let Mcp {
+        mut child, stdin, ..
+    } = mcp;
+    drop(stdin);
+    let status = wait_exit(&mut child, "trusty-browser-mcp");
+    assert!(status.success(), "trusty-browser-mcp exited {status}");
+
+    let serve_pid = kids.0[0].id() as libc::pid_t;
+    // SAFETY: kill on our own live child's pid.
+    assert_eq!(unsafe { libc::kill(serve_pid, libc::SIGTERM) }, 0);
+    let status = wait_exit(&mut kids.0[0], "serve");
+    assert!(status.success(), "serve exited {status}");
+    let status = wait_exit(&mut kids.0[1], "worker native-host");
+    assert!(status.success(), "worker native-host exited {status}");
+    let ops = worker.join().expect("worker thread");
+
+    assert_eq!(sockets(state), Vec::<String>::new(), "leaked sockets");
+    for c in &mut kids.0 {
+        assert!(c.try_wait().expect("try_wait").is_some(), "leaked child");
+    }
+    ops
+}
+
+#[test]
+fn smoke_serve_pair_connect_page_op_shutdown() {
+    let (_root, state, home) = private_tree();
+    let mut kids = Children::default();
+    let worker = serve_paired_connected(&state, &home, &mut kids);
+
+    // 5. trusty-browser-mcp in connect mode.
+    let (mut mcp, names) = mcp_server(&state, &home, &[]);
     assert!(
-        names.contains(&"browser_connect") && names.contains(&"page_read"),
+        names.iter().any(|n| n == "browser_connect") && names.iter().any(|n| n == "page_read"),
         "{names:?}"
     );
 
@@ -370,22 +419,8 @@ fn smoke_serve_pair_connect_page_op_shutdown() {
     let closed: Value = serde_json::from_str(&closed).expect("close json");
     assert_eq!(closed["closed"], json!(true), "{closed}");
 
-    // 6. clean shutdown: MCP on EOF, broker on SIGTERM, worker host on broker loss.
-    let Mcp {
-        mut child, stdin, ..
-    } = mcp;
-    drop(stdin);
-    let status = wait_exit(&mut child, "trusty-browser-mcp");
-    assert!(status.success(), "trusty-browser-mcp exited {status}");
-
-    let serve_pid = kids.0[0].id() as libc::pid_t;
-    // SAFETY: kill on our own live child's pid.
-    assert_eq!(unsafe { libc::kill(serve_pid, libc::SIGTERM) }, 0);
-    let status = wait_exit(&mut kids.0[0], "serve");
-    assert!(status.success(), "serve exited {status}");
-    let status = wait_exit(&mut kids.0[1], "worker native-host");
-    assert!(status.success(), "worker native-host exited {status}");
-    let ops = worker.join().expect("worker thread");
+    // 6. clean shutdown.
+    let ops = shut_down(mcp, kids, worker, &state);
     assert_eq!(
         ops,
         [
@@ -397,9 +432,46 @@ fn smoke_serve_pair_connect_page_op_shutdown() {
             "page_close_tab"
         ]
     );
+}
 
-    assert_eq!(sockets(&state), Vec::<String>::new(), "leaked sockets");
-    for c in &mut kids.0 {
-        assert!(c.try_wait().expect("try_wait").is_some(), "leaked child");
-    }
+/// #11207: workflow mode through the binaries: `open` with a credential file
+/// attaches to the Connect grant, then claim, snapshot, click and release.
+#[test]
+fn smoke_workflow_open_claim_snapshot_click_release() {
+    let (_root, state, home) = private_tree();
+    let mut kids = Children::default();
+    let worker = serve_paired_connected(&state, &home, &mut kids);
+
+    let cred = home.join("smoke.json");
+    fs::write(&cred, br#"{"workflow": "smoke", "ticket": "smoke-ticket"}"#).expect("cred");
+    fs::set_permissions(&cred, fs::Permissions::from_mode(0o600)).expect("chmod");
+    let (mut mcp, names) = mcp_server(&state, &home, &[Path::new("--credential"), &cred]);
+    assert_eq!(
+        names,
+        [
+            "browser_claim",
+            "browser_snapshot",
+            "browser_click",
+            "browser_release"
+        ]
+    );
+
+    let claimed: Value =
+        serde_json::from_str(&mcp.tool("browser_claim", json!({}))).expect("claim json");
+    assert_eq!(claimed["tab"], json!(7), "{claimed}");
+    let lease = claimed["lease"].clone();
+    assert!(lease.is_string(), "{claimed}");
+    let snapshot = mcp.tool("browser_snapshot", json!({"lease": lease}));
+    assert!(snapshot.contains("https://example.test/a"), "{snapshot}");
+    let clicked: Value =
+        serde_json::from_str(&mcp.tool("browser_click", json!({"lease": lease, "marker": "e1"})))
+            .expect("click json");
+    assert_eq!(clicked["document"], json!("doc-1"), "{clicked}");
+    let released: Value =
+        serde_json::from_str(&mcp.tool("browser_release", json!({"lease": lease})))
+            .expect("release json");
+    assert_eq!(released, json!({"ok": true}));
+
+    let ops = shut_down(mcp, kids, worker, &state);
+    assert_eq!(ops, ["page_tabs", "page_tab", "page_read", "page_click"]);
 }

@@ -242,10 +242,26 @@ impl Core {
             Some(_) => Some(request_string(hello, "profile")?.to_owned()),
             None => None,
         };
+        self.attach_to(inner, wanted.as_deref(), None)
+    }
+
+    /// Attach a session to the one live grant `wanted` selects; `op` tags the audit line.
+    ///
+    /// Why: a workflow `open` must end in the same grant, refusals and
+    /// fail-closed `attach` line as `attach` (#11207 design B).
+    /// What: none live is `NotConnected`, several `ProfileChoiceRequired`; the
+    /// `attach` line carries `op` when given and must be written first.
+    /// Test: `open_attaches_to_the_connect_grant_and_audits_it` in `tests/broker_workflow.rs`.
+    pub(crate) fn attach_to(
+        &self,
+        inner: &mut Inner,
+        wanted: Option<&str>,
+        op: Option<&str>,
+    ) -> Result<(String, u64), Refusal> {
         let live: Vec<usize> = (0..inner.grants.len())
             .filter(|i| {
                 let g = &inner.grants[*i];
-                g.active && wanted.as_ref().is_none_or(|w| &g.route.profile == w)
+                g.active && wanted.is_none_or(|w| g.route.profile == w)
             })
             .collect();
         match live.as_slice() {
@@ -253,7 +269,7 @@ impl Core {
             [i] => {
                 let fields = with(
                     inner.grants[*i].fields(),
-                    vec![("outcome", Some("ok".into()))],
+                    vec![("op", op.map(Json::from)), ("outcome", Some("ok".into()))],
                 );
                 self.record("attach", &fields)?;
                 inner.next_session += 1;

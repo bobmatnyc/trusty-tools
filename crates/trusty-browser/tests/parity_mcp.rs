@@ -5,9 +5,13 @@
 //! and `capture/capture_mcp.py` (tool-call exchanges against a scripted
 //! `agent.sock`, and the argument-validation table). Each replay runs the Rust
 //! binary against the same scripted socket and compares every MCP line and
-//! every frame it sends. No broker, vault or keychain is involved.
+//! every frame it sends. No broker, vault or keychain is involved, except in
+//! the workflow replay, which runs against the real broker through a
+//! recording relay (#11207; that fixture is hand-authored, #11571).
 
 mod common;
+#[path = "common/live.rs"]
+mod live;
 
 use std::collections::VecDeque;
 use std::fs;
@@ -70,6 +74,37 @@ impl FakeBroker {
     /// New connections fail from now on, as after Python's `stop()`.
     fn stop(&self) {
         fs::remove_file(&self.path).expect("unlink agent.sock");
+    }
+}
+
+/// What a replay talks to on `agent.sock`: the scripted socket or the live relay.
+trait AgentSock {
+    /// Queue the step's scripted replies (the relay answers from the broker).
+    fn queue(&self, replies: Vec<Option<String>>);
+    /// The frames seen since the last call, and the scripted replies left.
+    fn take(&self) -> (Vec<(String, Option<String>)>, usize);
+    /// A step's `action` before its message is sent.
+    fn act(&self, action: &str);
+    /// Replace minted values with their fixture placeholders.
+    fn mask(&self, text: &str) -> String {
+        text.to_owned()
+    }
+    /// Replace fixture placeholders with the minted values.
+    fn unmask(&self, text: &str) -> String {
+        text.to_owned()
+    }
+}
+
+impl AgentSock for FakeBroker {
+    fn queue(&self, replies: Vec<Option<String>>) {
+        FakeBroker::queue(self, replies);
+    }
+    fn take(&self) -> (Vec<(String, Option<String>)>, usize) {
+        FakeBroker::take(self)
+    }
+    fn act(&self, action: &str) {
+        assert_eq!(action, "stop", "unknown action");
+        self.stop();
     }
 }
 
@@ -199,7 +234,7 @@ impl Roots {
 }
 
 /// Replay one captured session; returns every fresh uuid4 the binary generated.
-fn replay(name: &str, args: &[&str], broker: &FakeBroker, roots: &Roots) -> Vec<String> {
+fn replay(name: &str, args: &[&str], broker: &dyn AgentSock, roots: &Roots) -> Vec<String> {
     let steps = json(&format!("mcp/{name}.exchange.json"));
     let steps = items(&steps);
     let replies = |step: &Json| -> Vec<Option<String>> {
@@ -212,17 +247,17 @@ fn replay(name: &str, args: &[&str], broker: &FakeBroker, roots: &Roots) -> Vec<
     let mut mcp = Mcp::spawn(args);
     let mut seen = Vec::new();
     for (n, step) in steps.iter().enumerate() {
-        if step.get("action").and_then(Json::as_str) == Some("stop") {
-            broker.stop();
+        if let Some(action) = step.get("action").and_then(Json::as_str) {
+            broker.act(action);
         }
         if n > 0 {
             broker.queue(replies(step));
         }
         let send = common::s(step, "send").replace("<ROOT>", &roots.shown);
-        mcp.send(&send);
+        mcp.send(&broker.unmask(&send));
         let want = step.get("recv").and_then(Json::as_str);
         if let Some(want) = want {
-            let got = roots.norm(&mcp.recv(), &mut seen);
+            let got = roots.norm(&broker.mask(&mcp.recv()), &mut seen);
             assert_eq!(got, want, "{name} step {n}: {send}");
         }
         let (frames, left) = broker.take();
@@ -239,7 +274,10 @@ fn replay(name: &str, args: &[&str], broker: &FakeBroker, roots: &Roots) -> Vec<
             .collect();
         let got: Vec<(String, Option<String>)> = frames
             .into_iter()
-            .map(|(r, rep)| (roots.norm(&r, &mut seen), rep))
+            .map(|(r, rep)| {
+                let rep = rep.map(|x| broker.mask(&x));
+                (roots.norm(&broker.mask(&r), &mut seen), rep)
+            })
             .collect();
         assert_eq!(got, want, "{name} step {n}: agent.sock frames for {send}");
     }
@@ -367,6 +405,105 @@ fn noroot_exchange_replays_byte_identically() {
     );
 }
 
+/// A recording relay from the MCP's `agent.sock` to a live broker's (#11207).
+///
+/// Each request is forwarded and answered by the broker; the pair is recorded.
+/// A `lease` or `grant` the broker mints is learned from its reply, so the
+/// fixture names it `<lease>` or `<grant>`.
+struct Relay {
+    frames: Arc<Frames>,
+    minted: Arc<Minted>,
+    live: live::Live,
+}
+
+impl Relay {
+    fn start(path: &Path, live: live::Live) -> Relay {
+        let listener = UnixListener::bind(path).expect("bind agent.sock");
+        let upstream = live.state.join("agent.sock");
+        let frames = Arc::new(Mutex::new(Vec::new()));
+        let minted = Arc::new(Mutex::new(Vec::new()));
+        let (seen, learned) = (Arc::clone(&frames), Arc::clone(&minted));
+        std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                let Ok(conn) = conn else { return };
+                let (seen, learned, upstream) =
+                    (Arc::clone(&seen), Arc::clone(&learned), upstream.clone());
+                std::thread::spawn(move || forward(conn, &upstream, &seen, &learned));
+            }
+        });
+        Relay {
+            frames,
+            minted,
+            live,
+        }
+    }
+}
+
+/// Recorded `(request, reply)` pairs; `None` is a closed connection.
+type Frames = Mutex<Vec<(String, Option<String>)>>;
+/// Minted values and their placeholders.
+type Minted = Mutex<Vec<(String, &'static str)>>;
+
+fn forward(
+    mut client: UnixStream,
+    upstream: &Path,
+    frames: &Frames,
+    minted: &Minted,
+) {
+    let mut broker = UnixStream::connect(upstream).expect("broker agent.sock");
+    while let Some(request) = live::read_frame(&mut client) {
+        let reply = live::write_frame(&mut broker, &request)
+            .ok()
+            .and_then(|()| live::read_frame(&mut broker))
+            .map(|r| String::from_utf8(r).expect("utf-8 reply"));
+        if let Some(parsed) = reply
+            .as_deref()
+            .and_then(|r| Json::parse(r.as_bytes()).ok())
+        {
+            let mut known = minted.lock().expect("lock");
+            for (key, placeholder) in [("lease", "<lease>"), ("grant", "<grant>")] {
+                if let Some(value) = parsed.get(key).and_then(Json::as_str)
+                    && !known.iter().any(|(v, _)| v == value)
+                {
+                    known.push((value.to_owned(), placeholder));
+                }
+            }
+        }
+        let request = String::from_utf8(request).expect("utf-8 request");
+        frames.lock().expect("lock").push((request, reply.clone()));
+        let Some(reply) = reply else { return };
+        if live::write_frame(&mut client, reply.as_bytes()).is_err() {
+            return;
+        }
+    }
+}
+
+impl AgentSock for Relay {
+    fn queue(&self, _: Vec<Option<String>>) {}
+    fn take(&self) -> (Vec<(String, Option<String>)>, usize) {
+        (std::mem::take(&mut *self.frames.lock().expect("lock")), 0)
+    }
+    fn act(&self, action: &str) {
+        assert_eq!(action, "revoke", "unknown action");
+        self.live.revoke();
+    }
+    fn mask(&self, text: &str) -> String {
+        let known = self.minted.lock().expect("lock");
+        known.iter().fold(text.to_owned(), |t, (value, ph)| {
+            t.replace(value.as_str(), ph)
+        })
+    }
+    fn unmask(&self, text: &str) -> String {
+        let known = self.minted.lock().expect("lock");
+        known
+            .iter()
+            .fold(text.to_owned(), |t, (value, ph)| t.replace(ph, value))
+    }
+}
+
+/// #11207: the workflow exchange against the real broker, through `Relay`:
+/// open, claim, snapshot, click (journal replay and `Conflict`), release,
+/// `StaleLease`, then the owner's Disconnect (`GrantEnded`) and the closed socket.
 #[test]
 fn workflow_exchange_replays_byte_identically() {
     let dir = private_dir();
@@ -377,7 +514,12 @@ fn workflow_exchange_replays_byte_identically() {
     )
     .expect("write");
     fs::set_permissions(&cred, fs::Permissions::from_mode(0o600)).expect("chmod");
-    let broker = FakeBroker::start(&dir.path().join("agent.sock"));
+    let broker_state = dir.path().join("broker");
+    fs::create_dir(&broker_state).expect("mkdir");
+    fs::set_permissions(&broker_state, fs::Permissions::from_mode(0o700)).expect("chmod");
+    let tabs = serde_json::json!([live::tab(5, false), live::tab(7, true)]);
+    let live = live::Live::start(&broker_state, tabs);
+    let relay = Relay::start(&dir.path().join("agent.sock"), live);
     let roots = Roots {
         shown: "<unused>".into(),
         real: "<unused>".into(),
@@ -391,11 +533,28 @@ fn workflow_exchange_replays_byte_identically() {
             "--credential",
             cred.to_str().expect("utf-8"),
         ],
-        &broker,
+        &relay,
         &roots,
     );
-    assert_eq!(fresh.len(), 2, "fresh ids: {fresh:?}");
-    assert_ne!(fresh[0], fresh[1]);
+    assert_eq!(fresh.len(), 1, "fresh ids: {fresh:?}");
+    let ops: Vec<String> = relay
+        .live
+        .ops()
+        .into_iter()
+        .filter(|o| o != "grant_end")
+        .collect();
+    // The click retry answered from the journal; Conflict and StaleLease sent nothing.
+    let want = [
+        "page_tabs",
+        "page_tab",
+        "page_read",
+        "page_read",
+        "page_click",
+        "page_read",
+        "page_tabs",
+        "page_tab",
+    ];
+    assert_eq!(ops, want);
 }
 
 #[test]

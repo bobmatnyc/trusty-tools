@@ -29,7 +29,8 @@ pub fn digest(secret: &str) -> String {
     hex::encode(Sha256::digest(secret.as_bytes()))
 }
 
-fn workflow_ok(w: &str) -> bool {
+/// A workflow name: `[a-z0-9][a-z0-9_-]{0,63}`.
+pub(crate) fn workflow_ok(w: &str) -> bool {
     let b = w.as_bytes();
     let ok = |c: &u8| c.is_ascii_lowercase() || c.is_ascii_digit();
     !b.is_empty()

@@ -23,6 +23,7 @@ pub mod broker;
 mod broker_agent;
 mod broker_enroll;
 mod broker_service;
+mod broker_workflow;
 pub mod casefold;
 // #11371: leased-tab emulation.
 pub mod cli;

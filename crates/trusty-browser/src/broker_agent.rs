@@ -1,10 +1,12 @@
-//! `agent.sock`: `profiles`, `attach`, and the session's op loop (`Broker.agent`, `Pages.dispatch`).
+//! `agent.sock`: `profiles`, `attach` or a workflow `open`, and the session's op loop
+//! (`Broker.agent`, `Pages.dispatch`).
 //!
 //! Why: a local agent reaches a profile only through a grant Connect made;
 //! every op is admitted and resolved in the fail-closed audit log, and a
 //! grant that ended answers `GrantEnded` and closes the session.
-//! What: [`agent`] serves one connection (`profiles`, or `attach` then the
-//! op loop); [`dispatch`] is the check order of `Pages.dispatch` (liveness,
+//! What: [`agent`] serves one connection (`profiles`, or `attach` or `open`
+//! then the op loop; an `open` session runs only the workflow verbs of
+//! `broker_workflow`, #11207); [`dispatch`] is the check order of `Pages.dispatch` (liveness,
 //! the fail-closed `admitted` line, validation, the op in `pages_ops`, the
 //! result line). A mutating op whose grant ended mid-flight, or whose result
 //! line failed, answers a journaled `OutcomeUnknown` instead of `GrantEnded`.
@@ -17,7 +19,7 @@ use tokio::net::UnixStream;
 use tokio::net::unix::OwnedWriteHalf;
 use tokio::sync::Notify;
 
-use crate::broker::{Core, SessionRef, peer_ok, relayed};
+use crate::broker::{Core, Inner, SessionRef, peer_ok, relayed};
 use crate::entropy::token_urlsafe;
 use crate::grants::{Grant, gone, with};
 use crate::leases::clear;
@@ -55,37 +57,16 @@ pub async fn agent(core: Arc<Core>, stream: UnixStream) {
         let _ = write_frame(&mut writer, &reply).await;
         return;
     }
-    let attached = if op == Some("attach") {
+    // #11207: a workflow `open` ends in the same attach-style grant session.
+    let workflow = op == Some("open");
+    let attached = {
         let mut inner = core.lock();
-        core.attach(&mut inner, &hello).map(|(grant, id)| {
-            let owner = token_urlsafe(&*core.entropy, 12);
-            let kill = Arc::new(Notify::new());
-            let profile = inner
-                .grant(&grant)
-                .map(|g| g.route.profile.clone())
-                .unwrap_or_default();
-            inner.sessions.push(SessionRef {
-                id,
-                profile,
-                kill: Arc::clone(&kill),
-            });
-            let ack = inner.grant(&grant).map(ack_of).unwrap_or(Json::Null);
-            let journal = Default::default();
-            (
-                Session {
-                    id,
-                    owner,
-                    grant,
-                    journal,
-                    captures: Vec::new(),
-                    opened: Vec::new(),
-                },
-                kill,
-                ack,
-            )
-        })
-    } else {
-        Err(Refusal::new("InvalidRequest"))
+        let found = match op {
+            Some("attach") => core.attach(&mut inner, &hello),
+            Some("open") => crate::broker_workflow::open(&core, &mut inner, &hello),
+            _ => Err(Refusal::new("InvalidRequest")),
+        };
+        found.map(|(grant, id)| session_for(&core, &mut inner, grant, id))
     };
     let (mut session, kill, ack) = match attached {
         Ok(found) => found,
@@ -107,7 +88,12 @@ pub async fn agent(core: Arc<Core>, stream: UnixStream) {
                     break;
                 }
             };
-            let response = match dispatch(&core, &mut session, &request).await {
+            let ran = if workflow {
+                crate::broker_workflow::dispatch(&core, &mut session, &request).await
+            } else {
+                dispatch(&core, &mut session, &request).await
+            };
+            let response = match ran {
                 Ok(reply) => reply,
                 Err(Stop::Refused(r)) => r.response(),
                 // A Python ValueError (a malformed worker origin) closes the session.
@@ -149,6 +135,36 @@ pub async fn agent(core: Arc<Core>, stream: UnixStream) {
         clear(&core, peer.as_deref(), &claim).await;
     }
     crate::emulation::reconcile(&core).await; // #11371: reset the session's emulated tabs.
+}
+
+/// The attached session, its kill switch and the attach acknowledgement.
+fn session_for(
+    core: &Core,
+    inner: &mut Inner,
+    grant: String,
+    id: u64,
+) -> (Session, Arc<Notify>, Json) {
+    let owner = token_urlsafe(&*core.entropy, 12);
+    let kill = Arc::new(Notify::new());
+    let profile = inner
+        .grant(&grant)
+        .map(|g| g.route.profile.clone())
+        .unwrap_or_default();
+    inner.sessions.push(SessionRef {
+        id,
+        profile,
+        kill: Arc::clone(&kill),
+    });
+    let ack = inner.grant(&grant).map(ack_of).unwrap_or(Json::Null);
+    let session = Session {
+        id,
+        owner,
+        grant,
+        journal: Default::default(),
+        captures: Vec::new(),
+        opened: Vec::new(),
+    };
+    (session, kill, ack)
 }
 
 async fn refuse_wire(e: WireError, writer: &mut OwnedWriteHalf) {
@@ -207,7 +223,11 @@ fn touch(core: &Core, ident: &str) {
 /// failed result line ends the grant with `audit`.
 /// Test: `page_ops_replay_byte_identically`, `a_failed_result_line_ends_the_grant`
 /// in `tests/parity_pages.rs`.
-async fn dispatch(core: &Arc<Core>, session: &mut Session, request: &Json) -> Result<Json, Stop> {
+pub(crate) async fn dispatch(
+    core: &Arc<Core>,
+    session: &mut Session,
+    request: &Json,
+) -> Result<Json, Stop> {
     {
         let mut inner = core.lock();
         core.check_live(&mut inner, &session.grant).map_err(fault)?;
