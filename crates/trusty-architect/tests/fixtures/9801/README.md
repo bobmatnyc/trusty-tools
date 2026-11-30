@@ -123,6 +123,13 @@ Each one is a named ruling in `rulings.jsonl`;
 - Not a ruling (#12030 P3c4, compared after normalising): the port's tmux
   argv carries a leading `-u` (#11543) and `--` after `send-keys -l`; the
   golden comparison drops both.
+- Divergence pending the prototype fix (#12195): the port reads only the
+  capture lines below the capture taken before the send, so a `/usage`
+  screen already in scrollback is never recorded again. The script at the
+  freeze still reads the whole `-S -200` capture. No `probe` case has a
+  screen before the send, so no golden byte differs. Tests:
+  `a_stale_usage_screen_in_scrollback_records_nothing`,
+  `a_fresh_usage_screen_below_a_stale_one_is_recorded`.
 - Not a ruling (#12030 P3c4, no golden differs): the binary refuses a pane
   that is not `%N` before any tmux call (exit 2); finds the checkout before
   typing (exit 1 without one); names itself, not a script path and line, in

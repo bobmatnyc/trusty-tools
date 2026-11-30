@@ -9,8 +9,9 @@
 //! What: [`run`] reads the box as `input-state.py` does and skips (exit 2)
 //! unless it is `empty` or `suggestion` and no turn runs; types `/usage`,
 //! presses Enter once the box echoes it (else C-u when the box holds only
-//! its own text, exit 1); waits for a `Resets` line; presses Escape; and
-//! ingests the capture with `--source usage-cmd`: exit 0 when a reading was
+//! its own text, exit 1); waits for a `Resets` line below the capture taken
+//! before the send (`fresh_lines`, #12195); presses Escape; and ingests
+//! only those new lines with `--source usage-cmd`: exit 0 when a reading was
 //! recorded, else 1. Log lines go to stdout as `<UTC> usage-probe <s> <pane>:
 //! <msg>`. `RC_ECHO_TRIES`/`RC_ECHO_SLEEP` (20 x 1 s) and
 //! `USAGE_WAIT_TRIES`/`USAGE_WAIT_SLEEP` (10 x 1 s) set the waits;
@@ -18,14 +19,18 @@
 //! Lifecycle: the only children are tmux calls, each bounded and reaped by
 //! [`SystemTmux`]'s timeout; the poller's [`super::ScriptProbe`] bounds the
 //! whole run.
-//! Fail-Open Check: a failed capture reads as no box (`missing`, exit 2) or
+//! Fail-Open Check: a failed capture reads as no box (`missing`, exit 2), no
+//! pre-send baseline (an empty one too: exit 2 before any key, #12195) or
 //! no `/usage` screen; a tmux timeout is a failed capture; only an ingest
 //! that recorded a reading exits 0.
 //! Divergences (tests/fixtures/9801/README.md): keys go through
 //! [`send_guarded`], so a box [`input_state_for_send`] cannot read is
 //! skipped (`probe_send_reading_fails_closed`); a pane that is not `%N` is
-//! skipped before any tmux call.
-//! Test: `probe_matches_python_goldens`, `a_tmux_timeout_is_reaped_and_records_nothing`
+//! skipped before any tmux call; a `/usage` screen already in the pre-send
+//! capture is not read (#12195, the script still reads it).
+//! Test: `probe_matches_python_goldens`, `a_tmux_timeout_is_reaped_and_records_nothing`,
+//! `a_stale_usage_screen_in_scrollback_records_nothing`,
+//! `a_failed_pre_send_capture_sends_and_records_nothing`
 //! (`tests/parity_usage_probe.rs`).
 
 use super::cli;
@@ -142,7 +147,14 @@ impl Run<'_, '_> {
             self.log(&format!("skip: input box is {}", first.state))?;
             return Ok(2);
         }
-        if self.cap(&pane).contains("esc to interrupt") {
+        // #12195: the pre-send capture; any `/usage` screen in it is an old one.
+        // A failed or empty one leaves no baseline, so every later line would
+        // read as new: skip before any key.
+        let Some(before) = self.cap(&pane).filter(|c| !c.trim().is_empty()) else {
+            self.log("skip: no pre-send capture")?;
+            return Ok(2);
+        };
+        if before.contains("esc to interrupt") {
             self.log("skip: turn running")?;
             return Ok(2);
         }
@@ -159,7 +171,8 @@ impl Run<'_, '_> {
         let mut cap = String::new();
         for _ in 0..self.tries("USAGE_WAIT_TRIES", 10) {
             self.sleep("USAGE_WAIT_SLEEP");
-            cap = self.cap(&pane);
+            // #12195: only lines below the pre-send capture count.
+            cap = fresh_lines(&before, &self.cap(&pane).unwrap_or_default());
             if cap.contains("Resets") {
                 break;
             }
@@ -243,8 +256,8 @@ impl Run<'_, '_> {
         }
     }
 
-    /// `_rc_cap`: the joined screen with history; a failed capture is empty.
-    fn cap(&self, pane: &PaneId) -> String {
+    /// `_rc_cap`: the joined screen with history; `None` when the capture failed.
+    fn cap(&self, pane: &PaneId) -> Option<String> {
         let args = [
             "capture-pane",
             "-t",
@@ -254,7 +267,7 @@ impl Run<'_, '_> {
             "-S",
             "-200",
         ];
-        self.p.tmux.run(&args).unwrap_or_default()
+        self.p.tmux.run(&args).ok()
     }
 
     /// `seq 1 "${NAME:-default}"`: the whole part of a number, none below 1.
@@ -288,6 +301,25 @@ impl Run<'_, '_> {
             .push_str(&format!("{stamp} usage-probe {s} {pane}: {msg}\n"));
         Ok(())
     }
+}
+
+/// Why: `-S -200` keeps an earlier `/usage` screen in scrollback, and its
+/// `Resets` lines would pass for this send's screen (#12195).
+/// What: the lines of `after` below its overlap with `before`: the longest
+/// run of `after`'s first lines that equals `before` from some line `d` on,
+/// over every `d`. Both lose trailing newlines first, as a shell `$(...)`
+/// does; the result is joined with `\n`. A fresh screen drawn in place whose
+/// leading lines equal `before`'s tail loses those lines (fails closed).
+/// Test: `fresh_lines_drop_the_overlap_with_the_pre_send_capture`,
+/// `a_stale_usage_screen_in_scrollback_records_nothing`.
+fn fresh_lines(before: &str, after: &str) -> String {
+    let b: Vec<&str> = before.trim_end_matches('\n').split('\n').collect();
+    let a: Vec<&str> = after.trim_end_matches('\n').split('\n').collect();
+    let seen = (0..b.len())
+        .map(|d| b[d..].iter().zip(&a).take_while(|(x, y)| x == y).count())
+        .max()
+        .unwrap_or(0);
+    a[seen..].join("\n")
 }
 
 /// `_rc_echoed`: the box shows exactly the command, or the command and the
@@ -352,6 +384,20 @@ mod tests {
         assert!(!box_is_ours("typed | /usage draft"));
         assert!(!box_is_ours("typed | "));
         assert!(!box_is_ours("empty | "));
+    }
+
+    #[test]
+    fn fresh_lines_drop_the_overlap_with_the_pre_send_capture() {
+        let before = "old\n  Resets 1pm\n──\n❯ \n──\n";
+        // Unchanged, and scrolled by one line: nothing is new.
+        assert_eq!(fresh_lines(before, before), "");
+        assert_eq!(fresh_lines(before, "  Resets 1pm\n──\n❯ \n──"), "");
+        // A screen drawn after the send is kept, even when its text repeats.
+        let after = "old\n  Resets 1pm\n  Resets 1pm\n──\n❯ \n──\n";
+        assert_eq!(fresh_lines(before, after), "  Resets 1pm\n──\n❯ \n──");
+        // No overlap: every line is new; a failed capture is empty.
+        assert_eq!(fresh_lines("──\n❯ \n──", "a\n──"), "a\n──");
+        assert_eq!(fresh_lines(before, ""), "");
     }
 
     #[test]
