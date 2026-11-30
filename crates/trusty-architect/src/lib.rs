@@ -33,6 +33,8 @@
 //! access, and its binary. #12087 adds [`gh_session_track`], the
 //! `gh-session-track.py` port and its binary. #12030 P3a adds
 //! [`statusline_tee`], the `statusline-tee.sh` port and its binary.
+//! #12281 W2a adds [`mod@rc`], the Remote Control script ports and the
+//! `trusty-architect-rc` binary.
 //! Test: `manifest_has_no_trusty_mpm_dependency` (the leaf rule);
 //! `send_guarded_refuses_typed_and_sends_on_empty` (the send contract);
 //! `parse_pane_matches_python_goldens` (parity).
@@ -78,6 +80,7 @@ mod pystrptime; // See #12028
 mod pyval; // See #12028
 pub mod questions; // See #12029 P2f
 pub mod quiet;
+pub mod rc; // See #12281
 // #12026: record-then-replay parity tool for the script ports.
 pub mod replay;
 pub mod ruling_pack; // See #12028 P1i

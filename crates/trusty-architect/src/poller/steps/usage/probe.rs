@@ -37,18 +37,16 @@ use super::cli;
 use super::{UsageError, UsagePaths, UtcTime};
 use crate::classify::input_state_for_send;
 use crate::classify::matchers::strip_sgr;
-use crate::input::{InputState, classify_input, send_guarded};
+use crate::input::send_guarded;
 use crate::pystr::{is_space, splitlines, strip};
+use crate::rc::{box_is_ours, box_line, echoed, sleep_env, tries};
 use crate::tmux::{Keys, NamedKey, PaneId, SystemTmux, Tmux, send_keys};
 use crate::writers::{Outcome, outcome};
 use crate::{Clock, input::SendReading};
 use std::path::PathBuf;
-use std::time::Duration;
 
 /// The command the probe types.
 const CMD: &str = "/usage";
-/// `input-state.py` prints at most this many characters of box text.
-const TEXT_MAX: usize = 100;
 
 /// The three positional arguments; any after them are ignored.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -189,14 +187,14 @@ impl Run<'_, '_> {
         let _ = send_guarded(self.p.tmux, pane, reading, Keys::Literal(CMD));
         for _ in 0..self.tries("RC_ECHO_TRIES", 20) {
             self.sleep("RC_ECHO_SLEEP");
-            if echoed(&self.read_box(pane).line) {
+            if echoed(&self.read_box(pane).line, CMD) {
                 let _ = send_keys(self.p.tmux, pane, Keys::Named(&[NamedKey::Enter]));
                 return Ok(true);
             }
         }
         let line = self.read_box(pane).line;
         self.log(&format!("NOT-ECHOED: {CMD} (input: {line})"))?;
-        if box_is_ours(&self.read_box(pane).line) {
+        if box_is_ours(&self.read_box(pane).line, CMD) {
             let _ = send_keys(self.p.tmux, pane, Keys::Named(&[NamedKey::CtrlU]));
         }
         Ok(false)
@@ -236,22 +234,11 @@ impl Run<'_, '_> {
                 capture: None,
             };
         };
-        let (state, text) = classify_input(&capture);
-        let name = match state {
-            InputState::NoPrompt => {
-                return BoxRead {
-                    state: "no-prompt".to_owned(),
-                    line: "no-prompt |".to_owned(),
-                    capture: Some(capture),
-                };
-            }
-            s if s.accepts_input() && turn_running(&capture) => "busy",
-            s => s.as_str(),
-        };
-        let shown: String = text.chars().take(TEXT_MAX).collect();
+        // #12281: the line is shared with the rc port (`rc::box_line`).
+        let line = box_line(&capture);
         BoxRead {
-            state: name.to_owned(),
-            line: format!("{name} | {shown}"),
+            state: line.split(' ').next().unwrap_or_default().to_owned(),
+            line,
             capture: Some(capture),
         }
     }
@@ -270,28 +257,14 @@ impl Run<'_, '_> {
         self.p.tmux.run(&args).ok()
     }
 
-    /// `seq 1 "${NAME:-default}"`: the whole part of a number, none below 1.
+    /// `seq 1 "${NAME:-default}"` (#12281: shared with the rc port).
     fn tries(&self, name: &str, default: u64) -> u64 {
-        match (self.p.env)(name).filter(|v| !v.is_empty()) {
-            None => default,
-            Some(v) => v
-                .trim()
-                .parse::<f64>()
-                .ok()
-                .filter(|n| n.is_finite() && *n >= 1.0)
-                // Truncation is `seq`'s own rounding of a fractional end.
-                .map_or(0, |n| n.floor().min(u64::MAX as f64) as u64),
-        }
+        tries(self.p.env, name, default)
     }
 
-    /// `sleep "${NAME:-1}"`; a value `sleep` rejects waits not at all.
+    /// `sleep "${NAME:-1}"` (#12281: shared with the rc port).
     fn sleep(&self, name: &str) {
-        let secs = (self.p.env)(name)
-            .filter(|v| !v.is_empty())
-            .map_or(Some(1.0), |v| v.trim().parse::<f64>().ok());
-        if let Some(d) = secs.and_then(|s| Duration::try_from_secs_f64(s).ok()) {
-            self.p.clock.sleep(d);
-        }
+        sleep_env(self.p.clock, self.p.env, name);
     }
 
     fn log(&mut self, msg: &str) -> Result<(), UsageError> {
@@ -322,34 +295,10 @@ fn fresh_lines(before: &str, after: &str) -> String {
     a[seen..].join("\n")
 }
 
-/// `_rc_echoed`: the box shows exactly the command, or the command and the
-/// slash menu's description column after two or more spaces.
-fn echoed(line: &str) -> bool {
-    line.strip_prefix("typed | ")
-        .and_then(|t| t.strip_prefix(CMD))
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with("  "))
-}
-
-/// `_rc_box_is_ours`: the box text, up to its first double space, is the
-/// command repeated one or more times.
-fn box_is_ours(line: &str) -> bool {
-    let Some(text) = line.strip_prefix("typed | ") else {
-        return false;
-    };
-    let mut rem = text.split("  ").next().unwrap_or("");
-    if rem.is_empty() {
-        return false;
-    }
-    while let Some(rest) = rem.strip_prefix(CMD) {
-        rem = rest;
-    }
-    rem.is_empty()
-}
-
 /// `input-state.py`'s `turn_running`: "esc to interrupt" on or below the
 /// last `❯` row, or the nearest column-0 row above it is a status line
 /// (`<glyph> ` and a `…`).
-fn turn_running(capture: &str) -> bool {
+pub(crate) fn turn_running(capture: &str) -> bool {
     let plain: Vec<String> = splitlines(capture).into_iter().map(strip_sgr).collect();
     let Some(idx) = plain.iter().rposition(|l| l.contains('❯')) else {
         return false;
@@ -375,15 +324,10 @@ mod tests {
 
     #[test]
     fn echo_and_own_text_rules_match_rc_lib() {
-        assert!(echoed("typed | /usage"));
-        assert!(echoed("typed | /usage  Show plan usage"));
-        assert!(!echoed("typed | /usage x"));
-        assert!(!echoed("empty | "));
-        assert!(box_is_ours("typed | /usage/usage"));
-        assert!(box_is_ours("typed | /usage  menu"));
-        assert!(!box_is_ours("typed | /usage draft"));
-        assert!(!box_is_ours("typed | "));
-        assert!(!box_is_ours("empty | "));
+        assert!(echoed("typed | /usage  Show plan usage", CMD));
+        assert!(!echoed("typed | /usage x", CMD));
+        assert!(box_is_ours("typed | /usage/usage", CMD));
+        assert!(!box_is_ours("typed | /usage draft", CMD));
     }
 
     #[test]

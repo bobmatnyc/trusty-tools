@@ -126,6 +126,11 @@ path = "src/bin/trusty-architect-cli-profile.rs"
 name = "trusty-architect-dream-catchup"
 path = "src/bin/trusty-architect-dream-catchup.rs"
 
+# #12281 W2a: the rc-restore.sh, rc-disconnect.sh and rc_urls.py port.
+[[bin]]
+name = "trusty-architect-rc"
+path = "src/bin/trusty-architect-rc.rs"
+
 # #12288: the inbox scripts' port (notify-supervisor.sh, pm-notify.sh,
 # install-notify-hook.sh, pm_cursor.py).
 [[bin]]

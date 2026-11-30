@@ -13,7 +13,10 @@
 //! and compares both with `installed_binaries("trusty-architect")`: the same
 //! set as the crate, the same order as release.yml (the first name is the
 //! formula's test target and the installer's health-gate binary).
-//! Test: `architect_binaries_match_src_bin_and_release_yml`.
+//! #12281: a fourth list, the installer's `SIGNABLE_BINARIES`, drifted once
+//! (#12333); `every_architect_binary_is_signable` pins it to the crate too.
+//! Test: `architect_binaries_match_src_bin_and_release_yml`,
+//! `every_architect_binary_is_signable`.
 
 use std::collections::BTreeSet;
 use std::process::Command;
@@ -109,4 +112,34 @@ fn architect_binaries_match_src_bin_and_release_yml() {
         table[0], "trusty-architect-sched",
         "the scheduler goes first"
     );
+}
+
+/// #12281: every crate bin is in the installer's trusty-architect signing set,
+/// under its own `com.trusty.<bin>` identifier, and the set holds nothing else.
+#[test]
+fn every_architect_binary_is_signable() {
+    use trusty_installer::commands::macos_signing::{
+        binaries_for_set, codesign_identifier, ARCHITECT_SET,
+    };
+    let crate_set = crate_bins();
+    let signed: BTreeSet<String> = binaries_for_set(ARCHITECT_SET)
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let missing: Vec<&String> = crate_set.difference(&signed).collect();
+    assert!(
+        missing.is_empty(),
+        "SIGNABLE_BINARIES misses trusty-architect bins: {missing:?}"
+    );
+    assert_eq!(
+        signed, crate_set,
+        "the signing set names a bin the crate lacks"
+    );
+    for bin in &crate_set {
+        assert_eq!(
+            codesign_identifier(bin),
+            format!("com.trusty.{bin}"),
+            "{bin}"
+        );
+    }
 }
