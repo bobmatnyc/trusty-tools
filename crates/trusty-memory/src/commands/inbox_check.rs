@@ -495,7 +495,7 @@ mod tests {
 
     /// Why: #11949 — the two handler tests above read the test binary's own
     /// stdin to EOF while holding `env_test_lock`. Under a gate whose stdin is
-    /// a pipe that never closes (the EVO `ssh` gate) the read never returned,
+    /// a pipe that never closes (a remote `ssh` gate) the read never returned,
     /// and every later env-locked test queued behind it for 6506 s.
     /// What: runs those two tests in a child copy of this binary whose stdin is
     /// a pipe held open for the whole run, and fails if the child has not
