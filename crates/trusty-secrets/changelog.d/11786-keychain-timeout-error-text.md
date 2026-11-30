@@ -1,0 +1,2 @@
+Fixed
+- A Keychain time-out error (`SecretsError::Timeout`) now names the Keychain item that did not answer by its service, and says a macOS Keychain authorization prompt on this Mac's console is the likely cause. A control-item time-out carries the item's own service and account (for example `trusty-secrets.agents-deny-migrated`) instead of the vault and `(none)`, and a `tm secrets doctor` probe time-out names the probe item (#11786).
