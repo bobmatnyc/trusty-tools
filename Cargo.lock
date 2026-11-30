@@ -11343,6 +11343,7 @@ version = "0.4.7"
 dependencies = [
  "chrono",
  "chrono-tz",
+ "fd-lock",
  "libc",
  "serde",
  "serde_json",
