@@ -576,6 +576,26 @@ jobs:
             AL2023_NO_DEFAULT="false"
             AL2023_FEATURES=""
 
+          elif [[ "$CRATE" == "trusty-summarizer" ]]; then
+            # See #12262: 2.0.0 ships the summarizer.
+            # Single [[bin]] `trusty-summarizer` at src/main.rs, no
+            # required-features. No UI embedding: no SKIP_UI_BUILD.
+            # Bundles ORT: its fastembed dependency enables
+            # `ort-download-binaries-native-tls`, the prebuilt GNU-ABI ONNX
+            # Runtime archive trusty-memory links (#5682), so both Linux legs
+            # link natively. No `load-dynamic` feature, so no AL2023 asset.
+            # The PDF/Office converter worker (workers/summarizer-convert) is a
+            # separate workspace and is not in this archive.
+            CARGO_PKG="trusty-summarizer"
+            BINARIES="trusty-summarizer"
+            SKIP_UI_BUILD="false"
+            CARGO_FEATURES=""
+            NO_DEFAULT_FEATURES="false"
+            NATIVE_LINUX_LINK="true"
+            AL2023_VARIANT="false"
+            AL2023_NO_DEFAULT="false"
+            AL2023_FEATURES=""
+
           # ── Library-only crates — GREEN-SKIP, never an error ─────────────────
           # The branches ABOVE are the authoritative ALLOWLIST of binary-producing
           # crates that ship a standalone distributable binary. Anything that does
@@ -611,7 +631,8 @@ jobs:
             echo "::notice title=Library-only crate — release skipped::Crate '$CRATE' is not in the binary-release allowlist; treating it as library-only and skipping the binary release gracefully (green, not an error)."
             echo "Binary-producing crates (built + released): trusty-search, trusty-memory,"
             echo "  trusty-analyze, trusty-review, trusty-mpm,"
-            echo "  trusty-code, trusty-console, trusty-installer (+ tctl alias)."
+            echo "  trusty-code, trusty-console, trusty-summarizer,"
+            echo "  trusty-installer (+ tctl alias)."
             echo "  trusty-architect (22 binaries, #12265)."
             echo "Library-only / internal crates (green-skip, no standalone binary):"
             echo "  trusty-common, trusty-embedderd, trusty-progress,"
