@@ -332,6 +332,11 @@ pub fn shape_ok(st: &Json) -> bool {
         )
 }
 
+// #12153: the crate's one stub writer, shared with the integration tests.
+#[cfg(test)]
+#[path = "../../tests/exec_stub/mod.rs"]
+mod exec_stub;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -412,11 +417,10 @@ mod tests {
 
     /// Writes an executable `tmux` running `body` into a fresh directory.
     fn stub_tmux(body: &str) -> tempfile::TempDir {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tmp();
         let path = dir.path().join("tmux");
-        fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        // #12153: no write fd a sibling test's fork can inherit, so exec never ETXTBSYs.
+        super::exec_stub::write_executable(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
         dir
     }
 
