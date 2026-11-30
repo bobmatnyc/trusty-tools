@@ -7,9 +7,12 @@ and an <object> holding a b.test document) and b.test; Chromium maps both names 
 of the shipped extension whose manifest only adds `host_permissions` for both origins. [`probe`] reports the
 extension APIs the typing path calls, by `typeof` and a real call; [`checks`] drives page_tab,
 page_screenshot and page_type_at through TrustyPages.commands in the service worker, as the native port would,
-and reads each field back. Only the worker's own deps (identity, grant table) are filled in.
+and reads each field back; [`ref_checks`] finds a b.test password field on /refs by name and types into it by its
+frame ref with page_type. Only the worker's own deps (identity, grant table) are filled in.
 Run: python3 -m pytest crates/trusty-browser/tests/extension/test_secret_fields_live.py
-Test: `test_the_typing_path_extension_apis_exist`, `test_page_type_at_types_only_in_readable_frames`.
+Test: `test_the_typing_path_extension_apis_exist`, `test_page_type_at_types_only_in_readable_frames`,
+`test_a_frame_ref_into_a_cross_origin_secret_field_names_the_child_origin`,
+`test_a_frame_ref_under_an_exact_grant_types_only_into_its_field`.
 """
 
 import json
@@ -41,6 +44,14 @@ def pages(port):
 <script>document.getElementById("closed").attachShadow({{mode:"closed"}}).innerHTML = "<input>";</script>""",
         ("a.test", "/same"): FIELDS,
         ("b.test", "/field"): FIELDS,
+        # #12246: the ref cases; each field has a name page_find can match, so the test types by ref.
+        ("a.test", "/refs"): f"""<title>Refs</title><style>body{{margin:0}} input{{position:absolute;width:200px}}</style>
+<input id="top-user" aria-label="Top user" style="left:20px;top:20px">
+<input id="top-pw" type="password" aria-label="Top password" style="left:20px;top:60px">
+<iframe id="cross" src="{child}/login" style="{BOX.format(x=20, y=120)}"></iframe>""",
+        ("b.test", "/login"): """<title>Login</title><style>body{margin:0} input{position:absolute;left:10px;width:200px}</style>
+<input id="user" aria-label="Child user" style="top:10px">
+<input id="pw" type="password" aria-label="Child password" style="top:50px">""",
     }
 
 
@@ -132,8 +143,8 @@ PROBE = """async tab => {
 }"""
 
 
-def session(profile, extension_copy, port, body):
-    """Load the extension copy, open a.test, and run `body(worker, tab_id, page)`."""
+def session(profile, extension_copy, port, body, path="/"):
+    """Load the extension copy, open a.test `path`, and run `body(worker, tab_id, page)`."""
     shutil.rmtree(extension_copy, ignore_errors=True)
     shutil.rmtree(profile, ignore_errors=True)
     shutil.copytree(EXTENSION, extension_copy)
@@ -149,7 +160,7 @@ def session(profile, extension_copy, port, body):
         try:
             worker = context.service_workers[0] if context.service_workers else context.wait_for_event("serviceworker")
             page = context.pages[0] if context.pages else context.new_page()
-            page.goto(f"https://a.test:{port}/")
+            page.goto(f"https://a.test:{port}{path}")
             page.wait_for_function("document.readyState === 'complete'")
             for frame in page.frames:
                 frame.wait_for_selector("input", state="attached")
@@ -226,3 +237,60 @@ def test_page_type_at_types_only_in_readable_frames(site, tmp_path):
         reply, value = got[name]
         assert {k: reply.get(k) for k in ["error", "origin"]} == {"error": "NotTypable", "origin": None}, (name, reply)
         assert value == "", (name, value)
+
+
+# #12246: typing by ref runs pageKeys in the ref's own document, so a frame ref is classified against the
+#   child's origin, not the top's (docs/activation-codes.md, "Ref versus focus").
+FIND = {"role": None, "text": None, "within_ref": None, "limit": 10}
+VALUES = """() => Object.fromEntries([...document.querySelectorAll("input")].map(el => [el.id, el.value]))"""
+
+
+def ref_checks(worker, tab, page, port):
+    """Type by the child password field's frame ref, under a top-only grant and then under the child's own.
+
+    Returns {"match", "document", "refused", "typed"}; each reply is paired with every field's value after it.
+    """
+    ask = lambda op, fields: worker.evaluate(ASK, [tab, op, fields])  # noqa: E731
+    top, child = f"https://a.test:{port}", f"https://b.test:{port}"
+    found = ask("page_find", {**FIND, "document": None, "name": "Child password"})
+    assert "result" in found, found
+    cross = frame_of(page, port, "cross")
+    values = lambda: {"top": page.main_frame.evaluate(VALUES), "child": cross.evaluate(VALUES)}  # noqa: E731
+    match = next(m for m in found["result"]["matches"] if m["frame"] != 0)
+    document = found["result"]["document"]
+    typing = {"document": document, "ref": match["ref"], "text": "typed"}
+    refused = ask("page_type", {**typing, "secret_origins": [top]})
+    after_refused = values()
+    typed = ask("page_type", {**typing, "secret_origins": [child]})
+    return {"match": match, "document": document, "refused": (refused, after_refused), "typed": (typed, values())}
+
+
+@pytest.fixture(scope="module")
+def by_ref(site, tmp_path_factory):
+    """One browser session over /refs, shared by the two ref cases."""
+    tmp = tmp_path_factory.mktemp("refs")
+    return session(tmp / "profile", tmp / "extension", site,
+                   lambda worker, tab, page: ref_checks(worker, tab, page, site), path="/refs")
+
+
+EMPTY = {"top": {"top-user": "", "top-pw": ""}, "child": {"user": "", "pw": ""}}
+
+
+def test_a_frame_ref_into_a_cross_origin_secret_field_names_the_child_origin(by_ref, site):
+    child = f"https://b.test:{site}"
+    match = by_ref["match"]
+    assert ":" in match["ref"], match
+    reply, values = by_ref["refused"]
+    # A grant for the top origin does not cover the child's field; the refusal names the child's origin.
+    assert {k: reply.get(k) for k in ["error", "origin", "frame"]} == {
+        "error": "NotTypable", "origin": child, "frame": {"id": match["frame"], "origin": child}}, reply
+    assert values == EMPTY, values
+
+
+def test_a_frame_ref_under_an_exact_grant_types_only_into_its_field(by_ref, site):
+    child = f"https://b.test:{site}"
+    match = by_ref["match"]
+    reply, values = by_ref["typed"]
+    assert reply.get("ok") is True, reply
+    assert reply["result"] == {"document": by_ref["document"], "frame": {"id": match["frame"], "origin": child}}, reply
+    assert values == {"top": EMPTY["top"], "child": {"user": "", "pw": "typed"}}, values

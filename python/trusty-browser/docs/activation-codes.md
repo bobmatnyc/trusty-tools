@@ -161,16 +161,52 @@ typing for that exact origin (scheme, host, port). A grant for the top
 document does not cover a cross-origin child frame. `page_read` and
 `page_find` never report a secret field's `value`, and no name, `text`
 match or `include_text` text carries a secret field's content.
-`page_type_at` classifies the focus in the top document, following it down
-open and closed shadow roots and into same-origin child frames. Typing into a
-cross-origin child frame through focus is refused for now: when the focus sits
-on a frame owner whose document is not readable (a cross-origin iframe or
-frame, an `object` or `embed` holding another origin, a `fencedframe`),
-`page_type_at`, `page_type` and `page_press` answer `NotTypable` with a null
-`origin`, and any exception refuses the same way. Chrome offers no API that
-names the frame an owner element hosts, so this case is left to a follow-up
-issue. A frame-scoped ref (#11808) still types in the child's own document,
-classified against the child's own origin.
+
+### Ref versus focus
+
+A typing op reaches its field one of two ways. The way decides which frame's
+document is classified and which origin a refusal names.
+
+- **By ref** — `page_type`, and `page_press` with a `ref`. The worker runs
+  `pageKeys` in the ref's own document only: the lease's top document for a
+  plain ref, or the child `documentId` a read recorded for a frame-scoped ref
+  (#11808, "Actions in child frames"). The field is classified there, against
+  that document's own origin. A secret field refuses `NotTypable` with that
+  origin unless `secret_origins` lists that exact origin. For a frame ref the
+  refusal also carries `frame` (`id`, `origin`), and a grant for the top
+  origin does not cover the child. A grant for the child's exact origin types
+  into the child's field only. The popup grants only the active tab's top
+  origin, so a child-origin grant exists only when the owner granted that
+  origin while it was a tab's top document. Code:
+  `crates/trusty-browser/extension/pages.js` — `inject` and `injected` pick
+  the target document, `pageKeys` (`guard`) classifies; the frame ref
+  resolves in `crates/trusty-browser/extension/pages_frames.js`
+  (`TrustyFrameActs.worker`, `of`). Live test:
+  `crates/trusty-browser/tests/extension/test_secret_fields_live.py`
+  `test_a_frame_ref_into_a_cross_origin_secret_field_names_the_child_origin`,
+  `test_a_frame_ref_under_an_exact_grant_types_only_into_its_field`.
+- **By focus** — `page_type_at`, and `page_press` with a null `ref`.
+  `page_type_at` clicks, then `pageFocus` runs in the lease's top document and
+  follows the focus down open and closed shadow roots and into same-origin
+  child frames. The field it ends on is classified against its own document's
+  origin, so a same-origin child's secret field needs a grant for that origin.
+  `page_press` with a null `ref` sends keys to the top document's focused
+  element. When the focus sits on a frame owner whose document is not
+  readable (a cross-origin `iframe` or `frame`, an `object` or `embed` holding
+  another origin, a `fencedframe`), both answer `NotTypable` with a null
+  `origin`, for a plain field too; any exception refuses the same way. Chrome
+  has no API that names the frame an owner element hosts
+  (`chrome.runtime.getFrameId` is Firefox-only), so typing into a
+  cross-origin child through focus is #12311. Code:
+  `crates/trusty-browser/extension/pages.js` — `typable` and `pageFocus`
+  (`page_type_at`), `pageKeys` (`unreadableOwner`, null-ref `page_press`).
+  Live test: `test_secret_fields_live.py`
+  `test_page_type_at_types_only_in_readable_frames`.
+
+Use a frame-scoped ref from `page_read` or `page_find` to type into a
+cross-origin child frame.
+
+### Grant lifecycle
 
 - Only a click in the action popup creates a grant: the popup sends
   `typing_grant` with `site` and the credential on `enrollment.sock`. No
@@ -411,7 +447,7 @@ Refusals on these ops (`{"ok": false, "error": <name>, ...}`):
 | `NavigationPending` | `tab` | `page_read`: the tab is still loading a navigation 3 s after the read arrived, so the new document has not committed. The lease stays; read again (#11354) |
 | `StaleElement` | `tab` | `ref` names no element of this document's registry, the element is no longer connected (the page removed or replaced it), or its role or name changed (#11355). Call `page_read` and use its refs |
 | `NotEditable` | `tab` | `page_type`: the element is not a supported editable target |
-| `NotTypable` | `tab`, `origin` | `page_type`, `page_type_at`, or a character `page_press`: the field is secret (computed `type` `password`, or an `autocomplete` token `current-password`, `new-password` or `one-time-code`) and the owner granted no typing for `origin`, the exact origin of the field's own document. Nothing was typed into it; the lease stays (#12246). `origin` is null when the focus sits on a frame owner whose document is not readable (a cross-origin child frame, an `object`, `embed` or `fencedframe`); cross-origin child typing through focus is refused for now (follow-up issue) |
+| `NotTypable` | `tab`, `origin` | `page_type`, `page_type_at`, or a character `page_press`: the field is secret (computed `type` `password`, or an `autocomplete` token `current-password`, `new-password` or `one-time-code`) and the owner granted no typing for `origin`, the exact origin of the field's own document. Nothing was typed into it; the lease stays (#12246). `origin` is null when the focus sits on a frame owner whose document is not readable (a cross-origin child frame, an `object`, `embed` or `fencedframe`); cross-origin child typing through focus is refused for now (#12311). A frame-scoped ref names the child's own origin (see "Ref versus focus") |
 | `NotSelectable` | `tab` | `page_select`: the element is not an enabled single-choice `select` |
 | `NoSuchOption` | `tab` | `page_select`: no enabled option has that value or label |
 | `Obscured` | `tab` | `page_click`: another element covers the element's centre; nothing was clicked |
@@ -756,8 +792,9 @@ input, the child must confirm that a trusted pointerdown, mousedown or click
 reached the target; otherwise the click answers `OutcomeUnknown`.
 
 `page_press` with a null `ref` while focus sits inside a cross-origin child
-frame answers `NotEditable`: the keys would reach the `<iframe>` element in the
-top document. Pass the child's frame-scoped ref instead.
+frame answers `NotTypable` with a null `origin`: the keys would reach the
+`<iframe>` element in the top document (#12246, "Ref versus focus"). Pass the
+child's frame-scoped ref instead.
 
 The reply (worker `result` and agent reply) adds `"frame": {"id": int,
 "origin": str}`, the child it ran in. The broker refuses a `frame` that is not
