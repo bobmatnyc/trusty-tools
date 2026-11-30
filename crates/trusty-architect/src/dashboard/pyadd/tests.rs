@@ -10,15 +10,14 @@ use std::time::Duration;
 
 use super::cases::Scripted;
 
-// #12153: the crate's one stub writer, shared with the integration tests.
-#[path = "../../../tests/exec_stub/mod.rs"]
-mod exec_stub;
+// #12153: the crate's one stub writer, declared in `lib.rs`.
 use super::item::new_item;
 use super::ledger::{DashDb, InProcessDb, Ledger, PathDatg, Ran};
 use super::{Add, Reply, int_field, post, text_field};
 use crate::clock::FakeClock;
 use crate::dashboard::store::py::{PyStore, TEST_LOCK_WAIT};
 use crate::dashboard::store::writer::{WriterClass, claims};
+use crate::exec_stub;
 use crate::pyjson_load::{PyValue, loads};
 use crate::pyval::get;
 

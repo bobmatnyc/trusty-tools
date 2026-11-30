@@ -13,9 +13,8 @@ use crate::clock::FakeClock;
 use crate::dashboard::store::writer::{WriterClass, claims};
 use crate::spec_drift::Outcome;
 
-// #12153: the crate's one stub writer, shared with the integration tests.
-#[path = "../../../tests/exec_stub/mod.rs"]
-mod exec_stub;
+// #12153: the crate's one stub writer, declared in `lib.rs`.
+use crate::exec_stub;
 
 type R = Result<(), Box<dyn std::error::Error>>;
 

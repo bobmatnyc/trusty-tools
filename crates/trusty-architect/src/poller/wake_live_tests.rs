@@ -21,8 +21,8 @@ use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
 // The one copy of the stub writer lives with the integration tests (#10248).
-#[path = "../../tests/exec_stub/mod.rs"]
-mod exec_stub;
+// #12153: declared once in `lib.rs`; a second `mod` trips `duplicate_mod`.
+use crate::exec_stub;
 
 use super::Waker;
 use crate::poller::{Pane, capture};
