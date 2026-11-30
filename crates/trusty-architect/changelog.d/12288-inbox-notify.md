@@ -1,0 +1,2 @@
+Added
+- `trusty-architect-inbox`, the Rust port of the Architect's inbox scripts: `notify-supervisor` (the push hook, fail-open, exit 0 always), `install-hook` (`install-notify-hook.sh`, writing a hook that points at this binary), `pm-notify` (`pm-notify.sh`) and the `pm_cursor.py` cursor verbs `unread`, `ack`, `ack-through`, `push-due`, `inject` and `record-wake`, in the library module `inbox`. Parity tests replay goldens recorded from the scripts on synthetic fixtures (#12288).

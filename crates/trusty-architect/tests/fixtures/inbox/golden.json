@@ -1,0 +1,1729 @@
+{
+ "now": 1796040000.0,
+ "ops": [
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "unread"
+    ],
+    "now": 1796040000.0
+   },
+   "got": {
+    "stdout": "@0 2026-11-30T11:00:00Z tm-alpha-01 decision PR#12 abcdef1234 Approve the plan? [wake]\n@1 2026-11-30T11:50:00Z tm-beta-02 progress all good [hold]\n@2 2026-11-30T11:20:00Z mcp:codex decision outside ask [wake]\n@3 2026-11-30T11:40:00Z tm-gamma-01 fyi which one wins [wake]\n@4 yesterday tm-delta-01 progress urgent thing [wake]\n@5 2026-11-28T10:00:00Z tm-eps-01 blocker old blocker [wake]\n@6 2026-11-30T11:55:00Z ? done café long text long text long text long text long text long text long text long text long text long text long text long  [wake]\n@7 2026-11-30T11:56:00Z tm-zeta-01 head zzz  [wake]\n@8 2026-11-30T11:57:00Z ? ack PR#True done, approve? [wake]\n",
+    "stderr": "",
+    "code": 0
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n",
+    "pm-escalation.json": null,
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 12
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "unread",
+     "--wake-only"
+    ],
+    "now": 1796040000.0
+   },
+   "got": {
+    "stdout": "@0 2026-11-30T11:00:00Z tm-alpha-01 decision PR#12 abcdef1234 Approve the plan? [wake]\n@2 2026-11-30T11:20:00Z mcp:codex decision outside ask [wake]\n@3 2026-11-30T11:40:00Z tm-gamma-01 fyi which one wins [wake]\n@4 yesterday tm-delta-01 progress urgent thing [wake]\n@5 2026-11-28T10:00:00Z tm-eps-01 blocker old blocker [wake]\n@6 2026-11-30T11:55:00Z ? done café long text long text long text long text long text long text long text long text long text long text long text long  [wake]\n@7 2026-11-30T11:56:00Z tm-zeta-01 head zzz  [wake]\n@8 2026-11-30T11:57:00Z ? ack PR#True done, approve? [wake]\n",
+    "stderr": "",
+    "code": 0
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n",
+    "pm-escalation.json": null,
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 12
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "ack",
+     "@1",
+     "--outcome",
+     "seen"
+    ],
+    "now": 1796040000.0
+   },
+   "got": {
+    "stdout": "acked 1 first=@1 last=@1\n",
+    "stderr": "",
+    "code": 0
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n",
+    "pm-escalation.json": null,
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 12
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "ack",
+     "@2",
+     "--outcome",
+     "x"
+    ],
+    "now": 1796040000.0
+   },
+   "got": {
+    "stdout": "",
+    "stderr": "pm_intake: MCP message has no reply; the sender would stay pending. Reply with: python3 scripts/architect-mcp.py reply @2 \"<text>\" (it also acks), or ack with --no-reply-needed\n",
+    "code": 1
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n",
+    "pm-escalation.json": null,
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 12
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "ack",
+     "0000deadbeef",
+     "@1",
+     "zz",
+     "--outcome",
+     "x"
+    ],
+    "now": 1796040000.0
+   },
+   "got": {
+    "stdout": "",
+    "stderr": "pm_intake: unknown message id: 0000deadbeef zz\n",
+    "code": 1
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n",
+    "pm-escalation.json": null,
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 12
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "ack",
+     "@3",
+     "@3",
+     "@1",
+     "--outcome",
+     "dup é"
+    ],
+    "now": 1796040001.0
+   },
+   "got": {
+    "stdout": "acked 1 first=@3 last=@3\n",
+    "stderr": "",
+    "code": 0
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n",
+    "pm-escalation.json": null,
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 12
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "ack-through",
+     "@4",
+     "--outcome",
+     "sweep"
+    ],
+    "now": 1796040002.0
+   },
+   "got": {
+    "stdout": "acked 2 first=@0 last=@4\n",
+    "stderr": "pm_intake: skipped 1 unreplied MCP message(s): @2; reply with architect-mcp.py reply <id> \"<text>\" or rerun with --no-reply-needed\n",
+    "code": 0
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n",
+    "pm-escalation.json": null,
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 12
+   }
+  },
+  {
+   "op": {
+    "op": "inject",
+    "now": 1796040000.0,
+    "sync": []
+   },
+   "got": {
+    "block": "MCP MESSAGES UNREAD (outside agent waits on a reply; answer with: python3 scripts/architect-mcp.py reply <id> \"<text>\", which also acks; pm_intake.py ack is refused)\n[MCP] @2 2026-11-30T11:20:00Z mcp:codex decision outside ask\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\n@5 2026-11-28T10:00:00Z tm-eps-01 blocker old blocker\n@6 2026-11-30T11:55:00Z ? done café long text long text long text long text long text long text long text long text long text long text long text long \n@7 2026-11-30T11:56:00Z tm-zeta-01 head zzz \n@8 2026-11-30T11:57:00Z ? ack PR#True done, approve?",
+    "calls": []
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 0.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 12
+   }
+  },
+  {
+   "op": {
+    "op": "add_message",
+    "line": {
+     "ts": "2026-11-30T12:01:00Z",
+     "session": "tm-new-01",
+     "kind": "blocker",
+     "text": "fresh blocker"
+    },
+    "raw": "{\"ts\": \"2026-11-30T12:01:00Z\", \"session\": \"tm-new-01\", \"kind\": \"blocker\", \"text\": \"fresh blocker\"}"
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 0.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 13
+   }
+  },
+  {
+   "op": {
+    "op": "inject",
+    "now": 1796041860.0,
+    "sync": [
+     "A42"
+    ]
+   },
+   "got": {
+    "block": "MCP MESSAGES UNREAD (outside agent waits on a reply; answer with: python3 scripts/architect-mcp.py reply <id> \"<text>\", which also acks; pm_intake.py ack is refused)\n[MCP] @2 2026-11-30T11:20:00Z mcp:codex decision outside ask\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\n@5 2026-11-28T10:00:00Z tm-eps-01 blocker old blocker\n@6 2026-11-30T11:55:00Z ? done café long text long text long text long text long text long text long text long text long text long text long text long \n@7 2026-11-30T11:56:00Z tm-zeta-01 head zzz \n@8 2026-11-30T11:57:00Z ? ack PR#True done, approve?\n@9 2026-11-30T12:01:00Z tm-new-01 blocker fresh blocker",
+    "calls": [
+     [
+      null,
+      1,
+      "@9"
+     ]
+    ]
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": \"A42\", \"summary_key\": \"1:['@9']\", \"push_due\": {}, \"retry_at\": 0.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 13
+   }
+  },
+  {
+   "op": {
+    "op": "inject",
+    "now": 1796041960.0,
+    "sync": []
+   },
+   "got": {
+    "block": "MCP MESSAGES UNREAD (outside agent waits on a reply; answer with: python3 scripts/architect-mcp.py reply <id> \"<text>\", which also acks; pm_intake.py ack is refused)\n[MCP] @2 2026-11-30T11:20:00Z mcp:codex decision outside ask\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\n@5 2026-11-28T10:00:00Z tm-eps-01 blocker old blocker\n@6 2026-11-30T11:55:00Z ? done café long text long text long text long text long text long text long text long text long text long text long text long \n@7 2026-11-30T11:56:00Z tm-zeta-01 head zzz \n@8 2026-11-30T11:57:00Z ? ack PR#True done, approve?\n@9 2026-11-30T12:01:00Z tm-new-01 blocker fresh blocker",
+    "calls": []
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": \"A42\", \"summary_key\": \"1:['@9']\", \"push_due\": {}, \"retry_at\": 0.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 13
+   }
+  },
+  {
+   "op": {
+    "op": "inject",
+    "now": 1796043660.0,
+    "sync": []
+   },
+   "got": {
+    "block": "MCP MESSAGES UNREAD (outside agent waits on a reply; answer with: python3 scripts/architect-mcp.py reply <id> \"<text>\", which also acks; pm_intake.py ack is refused)\n[MCP] @2 2026-11-30T11:20:00Z mcp:codex decision outside ask\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\n@5 2026-11-28T10:00:00Z tm-eps-01 blocker old blocker\n@6 2026-11-30T11:55:00Z ? done café long text long text long text long text long text long text long text long text long text long text long text long \n@7 2026-11-30T11:56:00Z tm-zeta-01 head zzz \n@8 2026-11-30T11:57:00Z ? ack PR#True done, approve?\n@9 2026-11-30T12:01:00Z tm-new-01 blocker fresh blocker\nPUSH DUE (60+ min unacked; PushNotification unless user state Sleeping, then `pm_intake.py push-due --mark`): @9",
+    "calls": []
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": \"A42\", \"summary_key\": \"1:['@9']\", \"push_due\": {\"@9\": {\"at\": \"2026-11-30T13:01:00Z\", \"pushed\": null}}, \"retry_at\": 0.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 13
+   }
+  },
+  {
+   "op": {
+    "op": "record_wake",
+    "result": "failed: pane gone",
+    "now": 1796043700.0
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": \"A42\", \"summary_key\": \"1:['@9']\", \"push_due\": {\"@9\": {\"at\": \"2026-11-30T13:01:00Z\", \"pushed\": null}}, \"retry_at\": 0.0}",
+    "pm-wake-alert.json": "{\"first_ts\": \"2026-11-30T13:01:40Z\", \"attempts\": 1, \"last_ts\": \"2026-11-30T13:01:40Z\"}",
+    "pm-messages.jsonl": 13
+   }
+  },
+  {
+   "op": {
+    "op": "record_wake",
+    "result": "failed again",
+    "now": 1796043760.0
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": \"A42\", \"summary_key\": \"1:['@9']\", \"push_due\": {\"@9\": {\"at\": \"2026-11-30T13:01:00Z\", \"pushed\": null}}, \"retry_at\": 0.0}",
+    "pm-wake-alert.json": "{\"first_ts\": \"2026-11-30T13:01:40Z\", \"attempts\": 2, \"last_ts\": \"2026-11-30T13:02:40Z\"}",
+    "pm-messages.jsonl": 13
+   }
+  },
+  {
+   "op": {
+    "op": "record_wake",
+    "result": "skipped: busy",
+    "now": 1796043770.0
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": \"A42\", \"summary_key\": \"1:['@9']\", \"push_due\": {\"@9\": {\"at\": \"2026-11-30T13:01:00Z\", \"pushed\": null}}, \"retry_at\": 0.0}",
+    "pm-wake-alert.json": "{\"first_ts\": \"2026-11-30T13:01:40Z\", \"attempts\": 2, \"last_ts\": \"2026-11-30T13:02:40Z\"}",
+    "pm-messages.jsonl": 13
+   }
+  },
+  {
+   "op": {
+    "op": "inject",
+    "now": 1796043780.0,
+    "sync": []
+   },
+   "got": {
+    "block": "WAKE FAILING since 2026-11-30T13:01:40Z (2 attempts)\nMCP MESSAGES UNREAD (outside agent waits on a reply; answer with: python3 scripts/architect-mcp.py reply <id> \"<text>\", which also acks; pm_intake.py ack is refused)\n[MCP] @2 2026-11-30T11:20:00Z mcp:codex decision outside ask\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\n@5 2026-11-28T10:00:00Z tm-eps-01 blocker old blocker\n@6 2026-11-30T11:55:00Z ? done café long text long text long text long text long text long text long text long text long text long text long text long \n@7 2026-11-30T11:56:00Z tm-zeta-01 head zzz \n@8 2026-11-30T11:57:00Z ? ack PR#True done, approve?\n@9 2026-11-30T12:01:00Z tm-new-01 blocker fresh blocker\nPUSH DUE (60+ min unacked; PushNotification unless user state Sleeping, then `pm_intake.py push-due --mark`): @9",
+    "calls": []
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": \"A42\", \"summary_key\": \"1:['@9']\", \"push_due\": {\"@9\": {\"at\": \"2026-11-30T13:01:00Z\", \"pushed\": null}}, \"retry_at\": 0.0}",
+    "pm-wake-alert.json": "{\"first_ts\": \"2026-11-30T13:01:40Z\", \"attempts\": 2, \"last_ts\": \"2026-11-30T13:02:40Z\"}",
+    "pm-messages.jsonl": 13
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "push-due"
+    ],
+    "now": 1796043790.0
+   },
+   "got": {
+    "stdout": "@9\n",
+    "stderr": "",
+    "code": 0
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": \"A42\", \"summary_key\": \"1:['@9']\", \"push_due\": {\"@9\": {\"at\": \"2026-11-30T13:01:00Z\", \"pushed\": null}}, \"retry_at\": 0.0}",
+    "pm-wake-alert.json": "{\"first_ts\": \"2026-11-30T13:01:40Z\", \"attempts\": 2, \"last_ts\": \"2026-11-30T13:02:40Z\"}",
+    "pm-messages.jsonl": 13
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "push-due",
+     "--mark"
+    ],
+    "now": 1796043800.0
+   },
+   "got": {
+    "stdout": "@9\n",
+    "stderr": "",
+    "code": 0
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": \"A42\", \"summary_key\": \"1:['@9']\", \"push_due\": {\"@9\": {\"at\": \"2026-11-30T13:01:00Z\", \"pushed\": \"2026-11-30T13:03:20Z\"}}, \"retry_at\": 0.0}",
+    "pm-wake-alert.json": "{\"first_ts\": \"2026-11-30T13:01:40Z\", \"attempts\": 2, \"last_ts\": \"2026-11-30T13:02:40Z\"}",
+    "pm-messages.jsonl": 13
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "push-due"
+    ],
+    "now": 1796043810.0
+   },
+   "got": {
+    "stdout": "\n",
+    "stderr": "",
+    "code": 0
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": \"A42\", \"summary_key\": \"1:['@9']\", \"push_due\": {\"@9\": {\"at\": \"2026-11-30T13:01:00Z\", \"pushed\": \"2026-11-30T13:03:20Z\"}}, \"retry_at\": 0.0}",
+    "pm-wake-alert.json": "{\"first_ts\": \"2026-11-30T13:01:40Z\", \"attempts\": 2, \"last_ts\": \"2026-11-30T13:02:40Z\"}",
+    "pm-messages.jsonl": 13
+   }
+  },
+  {
+   "op": {
+    "op": "add_message",
+    "line": {
+     "ts": "2026-11-30T13:01:40Z",
+     "session": "tm-new-02",
+     "kind": "decision",
+     "pr": 3,
+     "text": "second"
+    },
+    "raw": "{\"ts\": \"2026-11-30T13:01:40Z\", \"session\": \"tm-new-02\", \"kind\": \"decision\", \"pr\": 3, \"text\": \"second\"}"
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": \"A42\", \"summary_key\": \"1:['@9']\", \"push_due\": {\"@9\": {\"at\": \"2026-11-30T13:01:00Z\", \"pushed\": \"2026-11-30T13:03:20Z\"}}, \"retry_at\": 0.0}",
+    "pm-wake-alert.json": "{\"first_ts\": \"2026-11-30T13:01:40Z\", \"attempts\": 2, \"last_ts\": \"2026-11-30T13:02:40Z\"}",
+    "pm-messages.jsonl": 14
+   }
+  },
+  {
+   "op": {
+    "op": "inject",
+    "now": 1796045500.0,
+    "sync": [
+     null
+    ]
+   },
+   "got": {
+    "block": "WAKE FAILING since 2026-11-30T13:01:40Z (2 attempts)\nMCP MESSAGES UNREAD (outside agent waits on a reply; answer with: python3 scripts/architect-mcp.py reply <id> \"<text>\", which also acks; pm_intake.py ack is refused)\n[MCP] @2 2026-11-30T11:20:00Z mcp:codex decision outside ask\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\n@5 2026-11-28T10:00:00Z tm-eps-01 blocker old blocker\n@6 2026-11-30T11:55:00Z ? done café long text long text long text long text long text long text long text long text long text long text long text long \n@7 2026-11-30T11:56:00Z tm-zeta-01 head zzz \n@8 2026-11-30T11:57:00Z ? ack PR#True done, approve?\n@9 2026-11-30T12:01:00Z tm-new-01 blocker fresh blocker\n@10 2026-11-30T13:01:40Z tm-new-02 decision PR#3 second",
+    "calls": [
+     [
+      "A42",
+      2,
+      "@9"
+     ]
+    ]
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": \"A42\", \"summary_key\": \"1:['@9']\", \"push_due\": {\"@9\": {\"at\": \"2026-11-30T13:01:00Z\", \"pushed\": \"2026-11-30T13:03:20Z\"}}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": "{\"first_ts\": \"2026-11-30T13:01:40Z\", \"attempts\": 2, \"last_ts\": \"2026-11-30T13:02:40Z\"}",
+    "pm-messages.jsonl": 14
+   }
+  },
+  {
+   "op": {
+    "op": "inject",
+    "now": 1796045560.0,
+    "sync": []
+   },
+   "got": {
+    "block": "WAKE FAILING since 2026-11-30T13:01:40Z (2 attempts)\nMCP MESSAGES UNREAD (outside agent waits on a reply; answer with: python3 scripts/architect-mcp.py reply <id> \"<text>\", which also acks; pm_intake.py ack is refused)\n[MCP] @2 2026-11-30T11:20:00Z mcp:codex decision outside ask\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\n@5 2026-11-28T10:00:00Z tm-eps-01 blocker old blocker\n@6 2026-11-30T11:55:00Z ? done café long text long text long text long text long text long text long text long text long text long text long text long \n@7 2026-11-30T11:56:00Z tm-zeta-01 head zzz \n@8 2026-11-30T11:57:00Z ? ack PR#True done, approve?\n@9 2026-11-30T12:01:00Z tm-new-01 blocker fresh blocker\n@10 2026-11-30T13:01:40Z tm-new-02 decision PR#3 second",
+    "calls": []
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": \"A42\", \"summary_key\": \"1:['@9']\", \"push_due\": {\"@9\": {\"at\": \"2026-11-30T13:01:00Z\", \"pushed\": \"2026-11-30T13:03:20Z\"}}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": "{\"first_ts\": \"2026-11-30T13:01:40Z\", \"attempts\": 2, \"last_ts\": \"2026-11-30T13:02:40Z\"}",
+    "pm-messages.jsonl": 14
+   }
+  },
+  {
+   "op": {
+    "op": "inject",
+    "now": 1796045900.0,
+    "sync": [
+     "A42"
+    ]
+   },
+   "got": {
+    "block": "WAKE FAILING since 2026-11-30T13:01:40Z (2 attempts)\nMCP MESSAGES UNREAD (outside agent waits on a reply; answer with: python3 scripts/architect-mcp.py reply <id> \"<text>\", which also acks; pm_intake.py ack is refused)\n[MCP] @2 2026-11-30T11:20:00Z mcp:codex decision outside ask\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\n@5 2026-11-28T10:00:00Z tm-eps-01 blocker old blocker\n@6 2026-11-30T11:55:00Z ? done café long text long text long text long text long text long text long text long text long text long text long text long \n@7 2026-11-30T11:56:00Z tm-zeta-01 head zzz \n@8 2026-11-30T11:57:00Z ? ack PR#True done, approve?\n@9 2026-11-30T12:01:00Z tm-new-01 blocker fresh blocker\n@10 2026-11-30T13:01:40Z tm-new-02 decision PR#3 second",
+    "calls": [
+     [
+      "A42",
+      2,
+      "@9"
+     ]
+    ]
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": \"A42\", \"summary_key\": \"2:['@9']\", \"push_due\": {\"@9\": {\"at\": \"2026-11-30T13:01:00Z\", \"pushed\": \"2026-11-30T13:03:20Z\"}}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": "{\"first_ts\": \"2026-11-30T13:01:40Z\", \"attempts\": 2, \"last_ts\": \"2026-11-30T13:02:40Z\"}",
+    "pm-messages.jsonl": 14
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "ack",
+     "@9",
+     "@10",
+     "--outcome",
+     "handled"
+    ],
+    "now": 1796046000.0
+   },
+   "got": {
+    "stdout": "acked 2 first=@9 last=@10\n",
+    "stderr": "",
+    "code": 0
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": \"A42\", \"summary_key\": \"2:['@9']\", \"push_due\": {\"@9\": {\"at\": \"2026-11-30T13:01:00Z\", \"pushed\": \"2026-11-30T13:03:20Z\"}}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": "{\"first_ts\": \"2026-11-30T13:01:40Z\", \"attempts\": 2, \"last_ts\": \"2026-11-30T13:02:40Z\"}",
+    "pm-messages.jsonl": 14
+   }
+  },
+  {
+   "op": {
+    "op": "inject",
+    "now": 1796046010.0,
+    "sync": [
+     "A42"
+    ]
+   },
+   "got": {
+    "block": "WAKE FAILING since 2026-11-30T13:01:40Z (2 attempts)\nMCP MESSAGES UNREAD (outside agent waits on a reply; answer with: python3 scripts/architect-mcp.py reply <id> \"<text>\", which also acks; pm_intake.py ack is refused)\n[MCP] @2 2026-11-30T11:20:00Z mcp:codex decision outside ask\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\n@5 2026-11-28T10:00:00Z tm-eps-01 blocker old blocker\n@6 2026-11-30T11:55:00Z ? done café long text long text long text long text long text long text long text long text long text long text long text long \n@7 2026-11-30T11:56:00Z tm-zeta-01 head zzz \n@8 2026-11-30T11:57:00Z ? ack PR#True done, approve?",
+    "calls": [
+     [
+      "A42",
+      0,
+      null
+     ]
+    ]
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": "{\"first_ts\": \"2026-11-30T13:01:40Z\", \"attempts\": 2, \"last_ts\": \"2026-11-30T13:02:40Z\"}",
+    "pm-messages.jsonl": 14
+   }
+  },
+  {
+   "op": {
+    "op": "record_wake",
+    "result": "sent ok",
+    "now": 1796046020.0
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 14
+   }
+  },
+  {
+   "op": {
+    "op": "add_reply",
+    "id": "@2"
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 14
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "ack",
+     "@2",
+     "--outcome",
+     "replied"
+    ],
+    "now": 1796046030.0
+   },
+   "got": {
+    "stdout": "acked 1 first=@2 last=@2\n",
+    "stderr": "",
+    "code": 0
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 14
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "ack",
+     "@5",
+     "--outcome",
+     "nr",
+     "--no-reply-needed"
+    ],
+    "now": 1796046040.0
+   },
+   "got": {
+    "stdout": "acked 1 first=@5 last=@5\n",
+    "stderr": "",
+    "code": 0
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 14
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "ack-through",
+     "@6",
+     "--outcome",
+     "rest"
+    ],
+    "now": 1796046050.0
+   },
+   "got": {
+    "stdout": "acked 1 first=@6 last=@6\n",
+    "stderr": "",
+    "code": 0
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n{\"ts\": \"2026-11-30T13:40:50Z\", \"id\": \"@6\", \"outcome\": \"rest\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 14
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "unread"
+    ],
+    "now": 1796046060.0
+   },
+   "got": {
+    "stdout": "@7 2026-11-30T11:56:00Z tm-zeta-01 head zzz  [wake]\n@8 2026-11-30T11:57:00Z ? ack PR#True done, approve? [wake]\n",
+    "stderr": "",
+    "code": 0
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n{\"ts\": \"2026-11-30T13:40:50Z\", \"id\": \"@6\", \"outcome\": \"rest\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 14
+   }
+  },
+  {
+   "op": {
+    "op": "inject",
+    "now": 1796046070.0,
+    "sync": []
+   },
+   "got": {
+    "block": "PM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\n@7 2026-11-30T11:56:00Z tm-zeta-01 head zzz \n@8 2026-11-30T11:57:00Z ? ack PR#True done, approve?",
+    "calls": []
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n{\"ts\": \"2026-11-30T13:40:50Z\", \"id\": \"@6\", \"outcome\": \"rest\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 14
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "ack",
+     "--outcome",
+     "x"
+    ],
+    "now": 1796040000.0
+   },
+   "got": {
+    "stdout": "",
+    "stderr": "usage: pm_intake.py ack [-h] --outcome OUTCOME [--no-reply-needed]\n                        ids [ids ...]\npm_intake.py ack: error: the following arguments are required: ids\n",
+    "code": 2
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n{\"ts\": \"2026-11-30T13:40:50Z\", \"id\": \"@6\", \"outcome\": \"rest\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 14
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "ack",
+     "@0"
+    ],
+    "now": 1796040000.0
+   },
+   "got": {
+    "stdout": "",
+    "stderr": "usage: pm_intake.py ack [-h] --outcome OUTCOME [--no-reply-needed]\n                        ids [ids ...]\npm_intake.py ack: error: the following arguments are required: --outcome\n",
+    "code": 2
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n{\"ts\": \"2026-11-30T13:40:50Z\", \"id\": \"@6\", \"outcome\": \"rest\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 14
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "ack"
+    ],
+    "now": 1796040000.0
+   },
+   "got": {
+    "stdout": "",
+    "stderr": "usage: pm_intake.py ack [-h] --outcome OUTCOME [--no-reply-needed]\n                        ids [ids ...]\npm_intake.py ack: error: the following arguments are required: ids, --outcome\n",
+    "code": 2
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n{\"ts\": \"2026-11-30T13:40:50Z\", \"id\": \"@6\", \"outcome\": \"rest\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 14
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "ack-through",
+     "--outcome",
+     "x"
+    ],
+    "now": 1796040000.0
+   },
+   "got": {
+    "stdout": "",
+    "stderr": "usage: pm_intake.py ack-through [-h] --outcome OUTCOME [--no-reply-needed] ids\npm_intake.py ack-through: error: the following arguments are required: ids\n",
+    "code": 2
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n{\"ts\": \"2026-11-30T13:40:50Z\", \"id\": \"@6\", \"outcome\": \"rest\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 14
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "ack-through",
+     "@0",
+     "@1",
+     "--outcome",
+     "x"
+    ],
+    "now": 1796040000.0
+   },
+   "got": {
+    "stdout": "",
+    "stderr": "usage: pm_intake.py ack-through [-h] --outcome OUTCOME [--no-reply-needed] ids\npm_intake.py ack-through: error: unrecognized arguments: @1\n",
+    "code": 2
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n{\"ts\": \"2026-11-30T13:40:50Z\", \"id\": \"@6\", \"outcome\": \"rest\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 14
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "unread",
+     "--bogus"
+    ],
+    "now": 1796040000.0
+   },
+   "got": {
+    "stdout": "",
+    "stderr": "usage: pm_intake.py unread [-h] [--wake-only]\npm_intake.py unread: error: unrecognized arguments: --bogus\n",
+    "code": 2
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n{\"ts\": \"2026-11-30T13:40:50Z\", \"id\": \"@6\", \"outcome\": \"rest\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 14
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "unread",
+     "-h"
+    ],
+    "now": 1796040000.0
+   },
+   "got": {
+    "stdout": "usage: pm_intake.py unread [-h] [--wake-only]\n\noptions:\n  -h, --help   show this help message and exit\n  --wake-only\n",
+    "stderr": "",
+    "code": 0
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n{\"ts\": \"2026-11-30T13:40:50Z\", \"id\": \"@6\", \"outcome\": \"rest\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 14
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "ack",
+     "-h"
+    ],
+    "now": 1796040000.0
+   },
+   "got": {
+    "stdout": "usage: pm_intake.py ack [-h] --outcome OUTCOME [--no-reply-needed]\n                        ids [ids ...]\n\npositional arguments:\n  ids\n\noptions:\n  -h, --help         show this help message and exit\n  --outcome OUTCOME\n  --no-reply-needed  ack an MCP-channel message that needs no reply (recorded\n                     in the outcome)\n",
+    "stderr": "",
+    "code": 0
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n{\"ts\": \"2026-11-30T13:40:50Z\", \"id\": \"@6\", \"outcome\": \"rest\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 14
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "push-due",
+     "extra"
+    ],
+    "now": 1796040000.0
+   },
+   "got": {
+    "stdout": "",
+    "stderr": "usage: pm_intake.py push-due [-h] [--mark]\npm_intake.py push-due: error: unrecognized arguments: extra\n",
+    "code": 2
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n{\"ts\": \"2026-11-30T13:40:50Z\", \"id\": \"@6\", \"outcome\": \"rest\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 14
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "pm-notify",
+     "--kind",
+     "decision",
+     "--session",
+     "tm-x-01",
+     "approve",
+     "this?"
+    ],
+    "now": 1796047000.0
+   },
+   "got": {
+    "stdout": "queued\n",
+    "stderr": "",
+    "code": 0
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n{\"ts\": \"2026-11-30T13:40:50Z\", \"id\": \"@6\", \"outcome\": \"rest\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 15
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "pm-notify",
+     "--kind",
+     "head",
+     "--session",
+     "tm-x-01",
+     "--pr",
+     " 7 ",
+     "--head",
+     "abc1234",
+     "--urgent",
+     "ready"
+    ],
+    "now": 1796047001.0
+   },
+   "got": {
+    "stdout": "",
+    "stderr": "usage: pm-notify.sh [-h] --kind KIND --session SESSION [--pr PR] [--head HEAD]\n                    [--urgent [URGENT]]\n                    text [text ...]\npm-notify.sh: error: the following arguments are required: text\n",
+    "code": 2
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n{\"ts\": \"2026-11-30T13:40:50Z\", \"id\": \"@6\", \"outcome\": \"rest\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 15
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "pm-notify",
+     "--urgent",
+     "prod",
+     "--kind",
+     "fyi",
+     "--session",
+     "s",
+     "café",
+     " x"
+    ],
+    "now": 1796047002.0
+   },
+   "got": {
+    "stdout": "queued\n",
+    "stderr": "",
+    "code": 0
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n{\"ts\": \"2026-11-30T13:40:50Z\", \"id\": \"@6\", \"outcome\": \"rest\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 17
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "pm-notify",
+     "--kind=ack",
+     "--ses",
+     "s",
+     "--urgent=",
+     "--",
+     "-5",
+     "--x"
+    ],
+    "now": 1796047003.0
+   },
+   "got": {
+    "stdout": "queued\n",
+    "stderr": "",
+    "code": 0
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n{\"ts\": \"2026-11-30T13:40:50Z\", \"id\": \"@6\", \"outcome\": \"rest\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 18
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "pm-notify",
+     "--kind",
+     "ack",
+     "--session",
+     "s",
+     "--urgent"
+    ],
+    "now": 1796040000.0
+   },
+   "got": {
+    "stdout": "",
+    "stderr": "usage: pm-notify.sh [-h] --kind KIND --session SESSION [--pr PR] [--head HEAD]\n                    [--urgent [URGENT]]\n                    text [text ...]\npm-notify.sh: error: the following arguments are required: text\n",
+    "code": 2
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n{\"ts\": \"2026-11-30T13:40:50Z\", \"id\": \"@6\", \"outcome\": \"rest\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 18
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "pm-notify",
+     "--session",
+     "s",
+     "t"
+    ],
+    "now": 1796040000.0
+   },
+   "got": {
+    "stdout": "",
+    "stderr": "usage: pm-notify.sh [-h] --kind KIND --session SESSION [--pr PR] [--head HEAD]\n                    [--urgent [URGENT]]\n                    text [text ...]\npm-notify.sh: error: the following arguments are required: --kind\n",
+    "code": 2
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n{\"ts\": \"2026-11-30T13:40:50Z\", \"id\": \"@6\", \"outcome\": \"rest\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 18
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "pm-notify",
+     "t"
+    ],
+    "now": 1796040000.0
+   },
+   "got": {
+    "stdout": "",
+    "stderr": "usage: pm-notify.sh [-h] --kind KIND --session SESSION [--pr PR] [--head HEAD]\n                    [--urgent [URGENT]]\n                    text [text ...]\npm-notify.sh: error: the following arguments are required: --kind, --session\n",
+    "code": 2
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n{\"ts\": \"2026-11-30T13:40:50Z\", \"id\": \"@6\", \"outcome\": \"rest\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 18
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "pm-notify",
+     "--kind",
+     "ack",
+     "--session",
+     "s",
+     "--pr",
+     "x",
+     "t"
+    ],
+    "now": 1796040000.0
+   },
+   "got": {
+    "stdout": "",
+    "stderr": "usage: pm-notify.sh [-h] --kind KIND --session SESSION [--pr PR] [--head HEAD]\n                    [--urgent [URGENT]]\n                    text [text ...]\npm-notify.sh: error: argument --pr: invalid int value: 'x'\n",
+    "code": 2
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n{\"ts\": \"2026-11-30T13:40:50Z\", \"id\": \"@6\", \"outcome\": \"rest\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 18
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "pm-notify",
+     "--kind",
+     "ack",
+     "--session",
+     "s",
+     "--bogus",
+     "t"
+    ],
+    "now": 1796040000.0
+   },
+   "got": {
+    "stdout": "",
+    "stderr": "usage: pm-notify.sh [-h] --kind KIND --session SESSION [--pr PR] [--head HEAD]\n                    [--urgent [URGENT]]\n                    text [text ...]\npm-notify.sh: error: unrecognized arguments: --bogus\n",
+    "code": 2
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n{\"ts\": \"2026-11-30T13:40:50Z\", \"id\": \"@6\", \"outcome\": \"rest\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 18
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "pm-notify",
+     "--kind",
+     "ack",
+     "--session"
+    ],
+    "now": 1796040000.0
+   },
+   "got": {
+    "stdout": "",
+    "stderr": "usage: pm-notify.sh [-h] --kind KIND --session SESSION [--pr PR] [--head HEAD]\n                    [--urgent [URGENT]]\n                    text [text ...]\npm-notify.sh: error: argument --session: expected one argument\n",
+    "code": 2
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n{\"ts\": \"2026-11-30T13:40:50Z\", \"id\": \"@6\", \"outcome\": \"rest\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 18
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "pm-notify",
+     "a",
+     "--kind",
+     "ack",
+     "--session",
+     "s",
+     "b"
+    ],
+    "now": 1796040000.0
+   },
+   "got": {
+    "stdout": "",
+    "stderr": "usage: pm-notify.sh [-h] --kind KIND --session SESSION [--pr PR] [--head HEAD]\n                    [--urgent [URGENT]]\n                    text [text ...]\npm-notify.sh: error: unrecognized arguments: b\n",
+    "code": 2
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n{\"ts\": \"2026-11-30T13:40:50Z\", \"id\": \"@6\", \"outcome\": \"rest\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 18
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "pm-notify",
+     "-h"
+    ],
+    "now": 1796040000.0
+   },
+   "got": {
+    "stdout": "usage: pm-notify.sh [-h] --kind KIND --session SESSION [--pr PR] [--head HEAD]\n                    [--urgent [URGENT]]\n                    text [text ...]\n\nQueue a message for the Architect.\n\npositional arguments:\n  text\n\noptions:\n  -h, --help         show this help message and exit\n  --kind KIND        decision|blocker|head|done|ack|progress|fyi\n  --session SESSION  the sending PM's tmux session\n  --pr PR\n  --head HEAD        head SHA (7+ hex); required for kind head\n  --urgent [URGENT]  wake whatever the kind (e.g. --urgent prod)\n",
+    "stderr": "",
+    "code": 0
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n{\"ts\": \"2026-11-30T13:40:50Z\", \"id\": \"@6\", \"outcome\": \"rest\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 18
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "unread",
+     "--wake-only"
+    ],
+    "now": 1796048000.0
+   },
+   "got": {
+    "stdout": "@7 2026-11-30T11:56:00Z tm-zeta-01 head zzz  [wake]\n@8 2026-11-30T11:57:00Z ? ack PR#True done, approve? [wake]\n@11 2026-11-30T13:56:40Z tm-x-01 decision approve this? [wake]\n",
+    "stderr": "",
+    "code": 0
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n{\"ts\": \"2026-11-30T13:40:50Z\", \"id\": \"@6\", \"outcome\": \"rest\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 18
+   }
+  }
+ ],
+ "summary": [
+  {
+   "sid": null,
+   "count": 1,
+   "oldest": "@7",
+   "oldest_session_none": false,
+   "free": 20,
+   "reply": [
+    0,
+    "{\"id\": \"A07\"}"
+   ],
+   "got": "A07",
+   "calls": [
+    [
+     "create",
+     "items",
+     "A",
+     "--json",
+     "{\"kind\": \"action\", \"status\": \"open\", \"rank\": 1, \"urgent\": true, \"goal\": null, \"session\": \"tm-zeta-01\", \"updated\": \"2026-11-30T12:34:56Z\", \"title\": \"1 PM messages unacked 30+ min: oldest 8edd0f672b9f tm-zeta-01\", \"detail\": \"8edd0f672b9f 2026-11-30T11:56:00Z tm-zeta-01 head zzz \\nList: python3 scripts/pm_intake.py unread --wake-only\\nAck: python3 scripts/pm_intake.py ack <id> --outcome '<text>'\", \"created\": \"2026-11-30T12:34:56Z\"}"
+    ]
+   ],
+   "stderr": ""
+  },
+  {
+   "sid": null,
+   "count": 1,
+   "oldest": "@7",
+   "oldest_session_none": false,
+   "free": 3,
+   "reply": [
+    0,
+    "{}"
+   ],
+   "got": null,
+   "calls": [],
+   "stderr": "pm_cursor: fewer than 16 free A ids; no escalation item created\n"
+  },
+  {
+   "sid": "A42",
+   "count": 2,
+   "oldest": "@7",
+   "oldest_session_none": false,
+   "free": 20,
+   "reply": [
+    0,
+    ""
+   ],
+   "got": "A42",
+   "calls": [
+    [
+     "update",
+     "items",
+     "A42",
+     "--json",
+     "{\"kind\": \"action\", \"status\": \"open\", \"rank\": 1, \"urgent\": true, \"goal\": null, \"session\": \"tm-zeta-01\", \"updated\": \"2026-11-30T12:34:56Z\", \"title\": \"2 PM messages unacked 30+ min: oldest 8edd0f672b9f tm-zeta-01\", \"detail\": \"8edd0f672b9f 2026-11-30T11:56:00Z tm-zeta-01 head zzz \\nList: python3 scripts/pm_intake.py unread --wake-only\\nAck: python3 scripts/pm_intake.py ack <id> --outcome '<text>'\"}"
+    ]
+   ],
+   "stderr": ""
+  },
+  {
+   "sid": "A42",
+   "count": 0,
+   "oldest": null,
+   "oldest_session_none": false,
+   "free": 20,
+   "reply": [
+    0,
+    ""
+   ],
+   "got": "A42",
+   "calls": [
+    [
+     "update",
+     "items",
+     "A42",
+     "--json",
+     "{\"status\": \"done\", \"done_at\": \"2026-11-30T12:34:56Z\", \"updated\": \"2026-11-30T12:34:56Z\", \"outcome\": \"all escalated PM messages acked\"}"
+    ]
+   ],
+   "stderr": ""
+  },
+  {
+   "sid": null,
+   "count": 0,
+   "oldest": null,
+   "oldest_session_none": false,
+   "free": 20,
+   "reply": [
+    0,
+    ""
+   ],
+   "got": null,
+   "calls": [],
+   "stderr": ""
+  },
+  {
+   "sid": "A42",
+   "count": 1,
+   "oldest": "@7",
+   "oldest_session_none": false,
+   "free": 20,
+   "reply": [
+    1,
+    ""
+   ],
+   "got": null,
+   "calls": [
+    [
+     "update",
+     "items",
+     "A42",
+     "--json",
+     "{\"kind\": \"action\", \"status\": \"open\", \"rank\": 1, \"urgent\": true, \"goal\": null, \"session\": \"tm-zeta-01\", \"updated\": \"2026-11-30T12:34:56Z\", \"title\": \"1 PM messages unacked 30+ min: oldest 8edd0f672b9f tm-zeta-01\", \"detail\": \"8edd0f672b9f 2026-11-30T11:56:00Z tm-zeta-01 head zzz \\nList: python3 scripts/pm_intake.py unread --wake-only\\nAck: python3 scripts/pm_intake.py ack <id> --outcome '<text>'\"}"
+    ]
+   ],
+   "stderr": ""
+  },
+  {
+   "sid": null,
+   "count": 2,
+   "oldest": "@7",
+   "oldest_session_none": true,
+   "free": 20,
+   "reply": [
+    0,
+    "nope"
+   ],
+   "got": null,
+   "calls": [
+    [
+     "create",
+     "items",
+     "A",
+     "--json",
+     "{\"kind\": \"action\", \"status\": \"open\", \"rank\": 1, \"urgent\": true, \"goal\": null, \"session\": \"tm-architect\", \"updated\": \"2026-11-30T12:34:56Z\", \"title\": \"2 PM messages unacked 30+ min: oldest 8edd0f672b9f None\", \"detail\": \"8edd0f672b9f 2026-11-30T11:56:00Z ? head zzz \\nList: python3 scripts/pm_intake.py unread --wake-only\\nAck: python3 scripts/pm_intake.py ack <id> --outcome '<text>'\", \"created\": \"2026-11-30T12:34:56Z\"}"
+    ]
+   ],
+   "stderr": ""
+  }
+ ],
+ "hook": [
+  {
+   "name": "basic",
+   "env": {},
+   "payload": "{\"session_id\":\"s1\",\"cwd\":\"/work/proj-a\",\"notification_type\":\"idle_prompt\",\"message\":\"Claude is waiting\"}",
+   "code": 0,
+   "stdout": "",
+   "stderr": "",
+   "events": "{\"ts\":\"TS\",\"session_id\":\"s1\",\"cwd\":\"/work/proj-a\",\"project\":\"proj-a\",\"tmux_session\":null,\"tmux_pane\":null,\"type\":\"idle_prompt\",\"message\":\"Claude is waiting\",\"display\":\"[proj-a]: Claude is waiting\"}\n"
+  },
+  {
+   "name": "project-dir",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "/x/my-app/"
+   },
+   "payload": "{\"cwd\":\"/x/my-app/services\",\"message\":\"m\"}",
+   "code": 0,
+   "stdout": "",
+   "stderr": "",
+   "events": "{\"ts\":\"TS\",\"session_id\":null,\"cwd\":\"/x/my-app/services\",\"project\":\"my-app\",\"tmux_session\":null,\"tmux_pane\":null,\"type\":null,\"message\":\"m\",\"display\":\"[my-app]: m\"}\n"
+  },
+  {
+   "name": "pane",
+   "env": {
+    "TMUX_PANE": "%3",
+    "TMUX": "/tmp/t,1,0"
+   },
+   "payload": "{\"session_id\":\"s2\",\"cwd\":\"/w/p\",\"message\":\"perm?\"}",
+   "code": 0,
+   "stdout": "",
+   "stderr": "",
+   "events": "{\"ts\":\"TS\",\"session_id\":\"s2\",\"cwd\":\"/w/p\",\"project\":\"p\",\"tmux_session\":\"fleet-sess\",\"tmux_pane\":\"%3\",\"type\":null,\"message\":\"perm?\",\"display\":\"[fleet-sess]: perm?\"}\n"
+  },
+  {
+   "name": "client",
+   "env": {
+    "TMUX": "/tmp/t,1,0"
+   },
+   "payload": "{\"message\":\"m2\"}",
+   "code": 0,
+   "stdout": "",
+   "stderr": "",
+   "events": "{\"ts\":\"TS\",\"session_id\":null,\"cwd\":null,\"project\":null,\"tmux_session\":\"client-sess\",\"tmux_pane\":\"%9\",\"type\":null,\"message\":\"m2\",\"display\":\"[client-sess]: m2\"}\n"
+  },
+  {
+   "name": "pane-no-tmux",
+   "env": {
+    "TMUX_PANE": "%3",
+    "NO_TMUX": "1"
+   },
+   "payload": "{\"message\":\"m3\",\"cwd\":\"/w/q\"}",
+   "code": 0,
+   "stdout": "",
+   "stderr": "",
+   "events": "{\"ts\":\"TS\",\"session_id\":null,\"cwd\":\"/w/q\",\"project\":\"q\",\"tmux_session\":null,\"tmux_pane\":null,\"type\":null,\"message\":\"m3\",\"display\":\"[q]: m3\"}\n"
+  },
+  {
+   "name": "cwd-empty",
+   "env": {},
+   "payload": "{\"cwd\":\"\",\"message\":\"m\"}",
+   "code": 0,
+   "stdout": "",
+   "stderr": "",
+   "events": "{\"ts\":\"TS\",\"session_id\":null,\"cwd\":\"\",\"project\":null,\"tmux_session\":null,\"tmux_pane\":null,\"type\":null,\"message\":\"m\",\"display\":\"[unknown-session]: m\"}\n"
+  },
+  {
+   "name": "cwd-missing",
+   "env": {},
+   "payload": "{\"message\":\"m\"}",
+   "code": 0,
+   "stdout": "",
+   "stderr": "",
+   "events": "{\"ts\":\"TS\",\"session_id\":null,\"cwd\":null,\"project\":null,\"tmux_session\":null,\"tmux_pane\":null,\"type\":null,\"message\":\"m\",\"display\":\"[unknown-session]: m\"}\n"
+  },
+  {
+   "name": "cwd-slash",
+   "env": {},
+   "payload": "{\"cwd\":\"/a/b/\",\"message\":\"m\"}",
+   "code": 0,
+   "stdout": "",
+   "stderr": "",
+   "events": "{\"ts\":\"TS\",\"session_id\":null,\"cwd\":\"/a/b/\",\"project\":\"\",\"tmux_session\":null,\"tmux_pane\":null,\"type\":null,\"message\":\"m\",\"display\":\"[unknown-session]: m\"}\n"
+  },
+  {
+   "name": "cwd-number",
+   "env": {},
+   "payload": "{\"cwd\":5,\"message\":\"m\"}",
+   "code": 0,
+   "stdout": "",
+   "stderr": "",
+   "events": null
+  },
+  {
+   "name": "cwd-number-project",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "/p/named"
+   },
+   "payload": "{\"cwd\":5,\"message\":\"m\"}",
+   "code": 0,
+   "stdout": "",
+   "stderr": "",
+   "events": "{\"ts\":\"TS\",\"session_id\":null,\"cwd\":5,\"project\":\"named\",\"tmux_session\":null,\"tmux_pane\":null,\"type\":null,\"message\":\"m\",\"display\":\"[named]: m\"}\n"
+  },
+  {
+   "name": "message-number",
+   "env": {},
+   "payload": "{\"message\":5}",
+   "code": 0,
+   "stdout": "",
+   "stderr": "",
+   "events": null
+  },
+  {
+   "name": "message-false",
+   "env": {},
+   "payload": "{\"message\":false,\"session_id\":false,\"notification_type\":null}",
+   "code": 0,
+   "stdout": "",
+   "stderr": "",
+   "events": "{\"ts\":\"TS\",\"session_id\":null,\"cwd\":null,\"project\":null,\"tmux_session\":null,\"tmux_pane\":null,\"type\":null,\"message\":null,\"display\":\"[unknown-session]: \"}\n"
+  },
+  {
+   "name": "null",
+   "env": {},
+   "payload": "null",
+   "code": 0,
+   "stdout": "",
+   "stderr": "",
+   "events": "{\"ts\":\"TS\",\"session_id\":null,\"cwd\":null,\"project\":null,\"tmux_session\":null,\"tmux_pane\":null,\"type\":null,\"message\":null,\"display\":\"[unknown-session]: \"}\n"
+  },
+  {
+   "name": "array",
+   "env": {},
+   "payload": "[1]",
+   "code": 0,
+   "stdout": "",
+   "stderr": "",
+   "events": null
+  },
+  {
+   "name": "two",
+   "env": {},
+   "payload": "{\"message\":\"a\"}\n{\"message\":\"b\"}",
+   "code": 0,
+   "stdout": "",
+   "stderr": "",
+   "events": "{\"ts\":\"TS\",\"session_id\":null,\"cwd\":null,\"project\":null,\"tmux_session\":null,\"tmux_pane\":null,\"type\":null,\"message\":\"a\",\"display\":\"[unknown-session]: a\"}\n{\"ts\":\"TS\",\"session_id\":null,\"cwd\":null,\"project\":null,\"tmux_session\":null,\"tmux_pane\":null,\"type\":null,\"message\":\"b\",\"display\":\"[unknown-session]: b\"}\n"
+  },
+  {
+   "name": "then-error",
+   "env": {},
+   "payload": "{\"message\":\"a\"} [",
+   "code": 0,
+   "stdout": "",
+   "stderr": "",
+   "events": "{\"ts\":\"TS\",\"session_id\":null,\"cwd\":null,\"project\":null,\"tmux_session\":null,\"tmux_pane\":null,\"type\":null,\"message\":\"a\",\"display\":\"[unknown-session]: a\"}\n"
+  },
+  {
+   "name": "empty",
+   "env": {},
+   "payload": "",
+   "code": 0,
+   "stdout": "",
+   "stderr": "",
+   "events": null
+  },
+  {
+   "name": "blank",
+   "env": {},
+   "payload": "   \n\n",
+   "code": 0,
+   "stdout": "",
+   "stderr": "",
+   "events": null
+  },
+  {
+   "name": "garbage",
+   "env": {},
+   "payload": "not json",
+   "code": 0,
+   "stdout": "",
+   "stderr": "",
+   "events": null
+  },
+  {
+   "name": "trailing-newlines",
+   "env": {},
+   "payload": "{\"message\":\"t\"}\n\n\n",
+   "code": 0,
+   "stdout": "",
+   "stderr": "",
+   "events": "{\"ts\":\"TS\",\"session_id\":null,\"cwd\":null,\"project\":null,\"tmux_session\":null,\"tmux_pane\":null,\"type\":null,\"message\":\"t\",\"display\":\"[unknown-session]: t\"}\n"
+  },
+  {
+   "name": "escapes",
+   "env": {},
+   "payload": "{\"message\":\"tab\\there \\u0001 \\u007f caf\\u00e9 \\\"q\\\" \\\\ /\"}",
+   "code": 0,
+   "stdout": "",
+   "stderr": "",
+   "events": "{\"ts\":\"TS\",\"session_id\":null,\"cwd\":null,\"project\":null,\"tmux_session\":null,\"tmux_pane\":null,\"type\":null,\"message\":\"tab\\there \\u0001 \\u007f café \\\"q\\\" \\\\ /\",\"display\":\"[unknown-session]: tab\\there \\u0001 \\u007f café \\\"q\\\" \\\\ /\"}\n"
+  },
+  {
+   "name": "nested",
+   "env": {},
+   "payload": "{\"session_id\":{\"z\":1,\"a\":[1,2,{\"k\":null}]},\"message\":\"n\",\"cwd\":\"/r/x\"}",
+   "code": 0,
+   "stdout": "",
+   "stderr": "",
+   "events": "{\"ts\":\"TS\",\"session_id\":{\"z\":1,\"a\":[1,2,{\"k\":null}]},\"cwd\":\"/r/x\",\"project\":\"x\",\"tmux_session\":null,\"tmux_pane\":null,\"type\":null,\"message\":\"n\",\"display\":\"[x]: n\"}\n"
+  },
+  {
+   "name": "float",
+   "env": {},
+   "payload": "{\"session_id\":1.5,\"message\":\"f\"}",
+   "code": 0,
+   "stdout": "",
+   "stderr": "",
+   "events": "{\"ts\":\"TS\",\"session_id\":1.5,\"cwd\":null,\"project\":null,\"tmux_session\":null,\"tmux_pane\":null,\"type\":null,\"message\":\"f\",\"display\":\"[unknown-session]: f\"}\n"
+  },
+  {
+   "name": "dup-keys",
+   "env": {},
+   "payload": "{\"message\":\"one\",\"message\":\"two\",\"cwd\":\"/d/e\"}",
+   "code": 0,
+   "stdout": "",
+   "stderr": "",
+   "events": "{\"ts\":\"TS\",\"session_id\":null,\"cwd\":\"/d/e\",\"project\":\"e\",\"tmux_session\":null,\"tmux_pane\":null,\"type\":null,\"message\":\"two\",\"display\":\"[e]: two\"}\n"
+  },
+  {
+   "name": "nul",
+   "env": {},
+   "payload": "{\"message\":\"a\u0000b\"}",
+   "code": 0,
+   "stdout": "",
+   "stderr": "",
+   "events": "{\"ts\":\"TS\",\"session_id\":null,\"cwd\":null,\"project\":null,\"tmux_session\":null,\"tmux_pane\":null,\"type\":null,\"message\":\"ab\",\"display\":\"[unknown-session]: ab\"}\n"
+  },
+  {
+   "name": "project-root",
+   "env": {
+    "CLAUDE_PROJECT_DIR": "/"
+   },
+   "payload": "{\"message\":\"r\"}",
+   "code": 0,
+   "stdout": "",
+   "stderr": "",
+   "events": "{\"ts\":\"TS\",\"session_id\":null,\"cwd\":null,\"project\":\"/\",\"tmux_session\":null,\"tmux_pane\":null,\"type\":null,\"message\":\"r\",\"display\":\"[/]: r\"}\n"
+  }
+ ],
+ "install": [
+  {
+   "args": [
+    "fresh"
+   ],
+   "code": 0,
+   "stdout": "installed: ROOT/fresh/.claude/settings.json\n",
+   "stderr": [],
+   "settings": "{\n  \"hooks\": {\n    \"Notification\": [\n      {\n        \"matcher\": \"permission_prompt|idle_prompt|agent_needs_input\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"NOTIFY_CMD\",\n            \"timeout\": 5\n          }\n        ]\n      }\n    ]\n  }\n}\n"
+  },
+  {
+   "args": [
+    "fresh"
+   ],
+   "code": 0,
+   "stdout": "installed: ROOT/fresh/.claude/settings.json\n",
+   "stderr": [],
+   "settings": "{\n  \"hooks\": {\n    \"Notification\": [\n      {\n        \"matcher\": \"permission_prompt|idle_prompt|agent_needs_input\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"NOTIFY_CMD\",\n            \"timeout\": 5\n          }\n        ]\n      }\n    ]\n  }\n}\n"
+  },
+  {
+   "args": [
+    "empty"
+   ],
+   "code": 0,
+   "stdout": "installed: ROOT/empty/.claude/settings.json\n",
+   "stderr": [],
+   "settings": "{\n  \"hooks\": {\n    \"Notification\": [\n      {\n        \"matcher\": \"permission_prompt|idle_prompt|agent_needs_input\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"NOTIFY_CMD\",\n            \"timeout\": 5\n          }\n        ]\n      }\n    ]\n  }\n}\n"
+  },
+  {
+   "args": [
+    "mixed"
+   ],
+   "code": 0,
+   "stdout": "installed: ROOT/mixed/.claude/settings.json\n",
+   "stderr": [],
+   "settings": "{\n  \"model\": \"opus\",\n  \"hooks\": {\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"x\"\n          }\n        ]\n      }\n    ],\n    \"Notification\": [\n      {\n        \"matcher\": \"permission_prompt\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"/usr/local/bin/other-hook\",\n            \"timeout\": 3\n          }\n        ]\n      },\n      {\n        \"matcher\": \"permission_prompt|idle_prompt|agent_needs_input\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"NOTIFY_CMD\",\n            \"timeout\": 5\n          }\n        ]\n      }\n    ]\n  },\n  \"env\": {\n    \"K\": \"café\"\n  }\n}\n"
+  },
+  {
+   "args": [
+    "mixed"
+   ],
+   "code": 0,
+   "stdout": "installed: ROOT/mixed/.claude/settings.json\n",
+   "stderr": [],
+   "settings": "{\n  \"model\": \"opus\",\n  \"hooks\": {\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"x\"\n          }\n        ]\n      }\n    ],\n    \"Notification\": [\n      {\n        \"matcher\": \"permission_prompt\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"/usr/local/bin/other-hook\",\n            \"timeout\": 3\n          }\n        ]\n      },\n      {\n        \"matcher\": \"permission_prompt|idle_prompt|agent_needs_input\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"NOTIFY_CMD\",\n            \"timeout\": 5\n          }\n        ]\n      }\n    ]\n  },\n  \"env\": {\n    \"K\": \"café\"\n  }\n}\n"
+  },
+  {
+   "args": [
+    "only-ours",
+    "--remove"
+   ],
+   "code": 0,
+   "stdout": "removed: ROOT/only-ours/.claude/settings.json\n",
+   "stderr": [],
+   "settings": "{\n  \"theme\": \"dark\"\n}\n"
+  },
+  {
+   "args": [
+    "only-ours-more",
+    "--remove"
+   ],
+   "code": 0,
+   "stdout": "removed: ROOT/only-ours-more/.claude/settings.json\n",
+   "stderr": [],
+   "settings": "{\n  \"hooks\": {\n    \"Stop\": []\n  }\n}\n"
+  },
+  {
+   "args": [
+    "no-hooks",
+    "--remove"
+   ],
+   "code": 0,
+   "stdout": "removed: ROOT/no-hooks/.claude/settings.json\n",
+   "stderr": [],
+   "settings": "{\n  \"theme\": \"dark\"\n}\n"
+  },
+  {
+   "args": [
+    "no-hooks"
+   ],
+   "code": 0,
+   "stdout": "installed: ROOT/no-hooks/.claude/settings.json\n",
+   "stderr": [],
+   "settings": "{\n  \"theme\": \"dark\",\n  \"hooks\": {\n    \"Notification\": [\n      {\n        \"matcher\": \"permission_prompt|idle_prompt|agent_needs_input\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"NOTIFY_CMD\",\n            \"timeout\": 5\n          }\n        ]\n      }\n    ]\n  }\n}\n"
+  },
+  {
+   "args": [
+    "mixed",
+    "--remove"
+   ],
+   "code": 0,
+   "stdout": "removed: ROOT/mixed/.claude/settings.json\n",
+   "stderr": [],
+   "settings": "{\n  \"model\": \"opus\",\n  \"hooks\": {\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"x\"\n          }\n        ]\n      }\n    ],\n    \"Notification\": [\n      {\n        \"matcher\": \"permission_prompt\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"/usr/local/bin/other-hook\",\n            \"timeout\": 3\n          }\n        ]\n      }\n    ]\n  },\n  \"env\": {\n    \"K\": \"café\"\n  }\n}\n"
+  },
+  {
+   "args": [
+    "broken"
+   ],
+   "code": 1,
+   "stdout": "",
+   "stderr": [
+    "json.decoder.JSONDecodeError: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)"
+   ],
+   "settings": "{not json"
+  },
+  {
+   "args": [
+    "list"
+   ],
+   "code": 1,
+   "stdout": "",
+   "stderr": [
+    "AttributeError: 'list' object has no attribute 'get'"
+   ],
+   "settings": "[1]"
+  },
+  {
+   "args": [
+    "noclaude"
+   ],
+   "code": 1,
+   "stdout": "",
+   "stderr": [
+    "error: ROOT/noclaude/.claude does not exist — not a Claude Code project"
+   ],
+   "settings": null
+  },
+  {
+   "args": [],
+   "code": 1,
+   "stdout": "",
+   "stderr": [
+    "install-notify-hook.sh: line 11: 1: usage: install-notify-hook.sh <project-dir> [--remove]"
+   ],
+   "settings": null
+  },
+  {
+   "args": [
+    ""
+   ],
+   "code": 1,
+   "stdout": "",
+   "stderr": [
+    "install-notify-hook.sh: line 11: 1: usage: install-notify-hook.sh <project-dir> [--remove]"
+   ],
+   "settings": null
+  },
+  {
+   "args": [
+    "fresh",
+    "--other"
+   ],
+   "code": 0,
+   "stdout": "installed: ROOT/fresh/.claude/settings.json\n",
+   "stderr": [],
+   "settings": "{\n  \"hooks\": {\n    \"Notification\": [\n      {\n        \"matcher\": \"permission_prompt|idle_prompt|agent_needs_input\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"NOTIFY_CMD\",\n            \"timeout\": 5\n          }\n        ]\n      }\n    ]\n  }\n}\n"
+  },
+  {
+   "args": [
+    "fresh",
+    "--remove"
+   ],
+   "code": 0,
+   "stdout": "removed: ROOT/fresh/.claude/settings.json\n",
+   "stderr": [],
+   "settings": "{}\n"
+  },
+  {
+   "args": [
+    "fresh",
+    "--remove"
+   ],
+   "code": 0,
+   "stdout": "removed: ROOT/fresh/.claude/settings.json\n",
+   "stderr": [],
+   "settings": "{}\n"
+  }
+ ]
+}

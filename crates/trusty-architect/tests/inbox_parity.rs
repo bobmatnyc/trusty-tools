@@ -1,0 +1,501 @@
+//! #12288: the inbox goldens replay against the port.
+//!
+//! `fixtures/inbox/gen.py` ran `pm_cursor.py` / `pm_intake.py` step by step
+//! (clock pinned per step), `notify-supervisor.sh` and
+//! `install-notify-hook.sh` on temp copies. Message ids read `@N` (the Nth
+//! entry of the message list), temp paths `ROOT`, hook stamps `TS`, the
+//! receiver command `NOTIFY_CMD`.
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+use trusty_architect::FakeClock;
+use trusty_architect::inbox::cli::{Options, run};
+use trusty_architect::inbox::cursor::{Inbox, Message};
+use trusty_architect::inbox::escalate::{DbCommandSync, SummarySync};
+use trusty_architect::inbox::hook::{HookEnv, notify_supervisor};
+use trusty_architect::inbox::install::install_hook;
+use trusty_architect::profiles::{RunReply, Runner};
+
+fn fixtures() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/inbox")
+}
+
+fn golden() -> Value {
+    serde_json::from_str(&std::fs::read_to_string(fixtures().join("golden.json")).unwrap()).unwrap()
+}
+
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let name = e.file_name();
+        let dest = to.join(if name == "claude" {
+            ".claude".into()
+        } else {
+            name
+        });
+        if e.file_type().unwrap().is_dir() {
+            copy_tree(&e.path(), &dest);
+        } else {
+            std::fs::copy(e.path(), dest).unwrap();
+        }
+    }
+}
+
+/// The scripted `_dashboard_sync` of one `inject` step.
+struct Scripted {
+    replies: RefCell<Vec<Value>>,
+    calls: RefCell<Vec<Value>>,
+    ids: RefCell<Vec<String>>,
+}
+
+impl SummarySync for Scripted {
+    fn sync(
+        &self,
+        item: Option<&str>,
+        count: usize,
+        oldest: Option<&Message>,
+        _now: f64,
+    ) -> Option<String> {
+        let name = |id: &str| {
+            self.ids
+                .borrow()
+                .iter()
+                .position(|i| i == id)
+                .map_or(id.to_owned(), |n| format!("@{n}"))
+        };
+        self.calls.borrow_mut().push(serde_json::json!([
+            item,
+            count,
+            oldest.map(|m| name(&m.id))
+        ]));
+        let mut r = self.replies.borrow_mut();
+        if r.is_empty() {
+            None
+        } else {
+            r.remove(0).as_str().map(str::to_owned)
+        }
+    }
+}
+
+/// `len(text.splitlines())`: Python also breaks lines at `\x0b`, `\x0c`, `\x1c`-`\x1e`, `\x85`, U+2028 and U+2029.
+fn py_line_count(text: &str) -> usize {
+    let breaks = [
+        '\n', '\r', '\u{0b}', '\u{0c}', '\u{1c}', '\u{1d}', '\u{1e}', '\u{85}', '\u{2028}',
+        '\u{2029}',
+    ];
+    let t = text.replace("\r\n", "\n");
+    let n = t.chars().filter(|c| breaks.contains(c)).count();
+    if t.is_empty() || t.ends_with(&breaks[..]) {
+        n
+    } else {
+        n + 1
+    }
+}
+
+fn named(text: &str, ids: &[String], root: &str) -> String {
+    let mut s = text.to_owned();
+    for (n, id) in ids.iter().enumerate() {
+        s = s.replace(id, &format!("@{n}"));
+    }
+    s.replace(root, "ROOT")
+}
+
+#[test]
+fn inbox_cursor_matches_python_goldens() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path())
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let dir = PathBuf::from(&root).join("inbox");
+    std::fs::create_dir_all(&dir).unwrap();
+    for f in ["pm-messages.jsonl", "pm-acks.jsonl"] {
+        std::fs::copy(fixtures().join(f), dir.join(f)).unwrap();
+    }
+    let inbox = Inbox { dir: dir.clone() };
+    let environ = vec![(
+        "ARCHITECT_INBOX_DIR".to_owned(),
+        dir.to_string_lossy().into_owned(),
+    )];
+    let hook = |p: &Path| format!("NOTIFY_CMD {}", p.display());
+    let mut failed = Vec::new();
+    for (n, row) in golden()["ops"].as_array().unwrap().iter().enumerate() {
+        let op = &row["op"];
+        let now = op["now"].as_f64().unwrap_or(0.0);
+        let ids: Vec<String> = inbox.messages().into_iter().map(|m| m.id).collect();
+        let expand = |a: &str| {
+            a.strip_prefix('@')
+                .and_then(|k| k.parse::<usize>().ok())
+                .and_then(|k| ids.get(k).cloned())
+                .unwrap_or_else(|| a.to_owned())
+        };
+        let sync = Scripted {
+            replies: RefCell::new(op["sync"].as_array().cloned().unwrap_or_default()),
+            calls: RefCell::new(Vec::new()),
+            ids: RefCell::new(ids.clone()),
+        };
+        let opts = Options {
+            checkout: None,
+            environ: environ.clone(),
+            clock: Arc::new(FakeClock::new(now)),
+            hook_command: &hook,
+            sync: &sync,
+        };
+        let got = match op["op"].as_str().unwrap() {
+            "cli" => {
+                let argv: Vec<String> = op["argv"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|a| expand(a.as_str().unwrap()))
+                    .collect();
+                let out = run(&argv, &opts);
+                Some(
+                    serde_json::json!({"stdout": named(&out.stdout, &ids, &root), "stderr": named(&out.stderr, &ids, &root), "code": out.code}),
+                )
+            }
+            "inject" => {
+                let out = run(&["inject".to_owned()], &opts);
+                let block = out.stdout.strip_suffix('\n').map(|b| named(b, &ids, &root));
+                Some(serde_json::json!({"block": block, "calls": sync.calls.borrow().clone()}))
+            }
+            "record_wake" => {
+                inbox
+                    .record_wake_result(op["result"].as_str().unwrap(), now)
+                    .unwrap();
+                None
+            }
+            "add_message" => {
+                let mut f = std::fs::OpenOptions::new()
+                    .append(true)
+                    .open(dir.join("pm-messages.jsonl"))
+                    .unwrap();
+                std::io::Write::write_all(
+                    &mut f,
+                    format!("{}\n", op["raw"].as_str().unwrap()).as_bytes(),
+                )
+                .unwrap();
+                None
+            }
+            _ => {
+                let line = format!(
+                    "{{\"id\": \"{}\", \"text\": \"r\"}}\n",
+                    expand(op["id"].as_str().unwrap())
+                );
+                let mut f = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(dir.join("mcp-replies.jsonl"))
+                    .unwrap();
+                std::io::Write::write_all(&mut f, line.as_bytes()).unwrap();
+                None
+            }
+        };
+        if let Some(g) = got
+            && g != row["got"]
+        {
+            failed.push(format!("op {n} {op}:\n  want {}\n  got  {g}", row["got"]));
+        }
+        let ids: Vec<String> = inbox.messages().into_iter().map(|m| m.id).collect();
+        for (f, want) in row["files"].as_object().unwrap() {
+            let p = dir.join(f);
+            let got = if f == "pm-messages.jsonl" {
+                std::fs::read_to_string(&p).map_or(Value::Null, |t| Value::from(py_line_count(&t)))
+            } else {
+                std::fs::read_to_string(&p)
+                    .map_or(Value::Null, |t| Value::String(named(&t, &ids, &root)))
+            };
+            if &got != want {
+                failed.push(format!(
+                    "op {n} {op} file {f}:\n  want {want}\n  got  {got}"
+                ));
+            }
+        }
+    }
+    assert!(
+        failed.is_empty(),
+        "{} mismatches:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
+}
+
+/// A dashboard-db stand-in: records each argv after the prefix, answers one reply.
+struct Db {
+    reply: (i32, String),
+    calls: Mutex<Vec<Vec<String>>>,
+}
+
+impl Runner for Db {
+    fn run(&self, argv: &[String], _env: Option<&[(String, String)]>, _t: Duration) -> RunReply {
+        if let Ok(mut c) = self.calls.lock() {
+            c.push(argv[1..].to_vec());
+        }
+        RunReply::Done {
+            code: self.reply.0,
+            stdout: self.reply.1.clone(),
+            stderr: String::new(),
+        }
+    }
+}
+
+#[test]
+fn summary_doc_matches_python_goldens() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("inbox");
+    std::fs::create_dir_all(&dir).unwrap();
+    let line = std::fs::read_to_string(fixtures().join("pm-messages.jsonl"))
+        .unwrap()
+        .lines()
+        .find(|l| l.contains("tm-zeta-01"))
+        .unwrap()
+        .to_owned();
+    let no_session = line.replace("\"session\": \"tm-zeta-01\", ", "\"session\": null, ");
+    std::fs::write(
+        dir.join("pm-messages.jsonl"),
+        format!("{line}\n{no_session}\n"),
+    )
+    .unwrap();
+    let msgs = Inbox { dir }.messages();
+    let (zeta, bare) = (&msgs[0], &msgs[1]);
+    // 2026-11-30T12:34:56Z, the golden's pinned iso().
+    let now = 1_796_042_096.0;
+    for case in golden()["summary"].as_array().unwrap() {
+        let reply = case["reply"].as_array().unwrap();
+        let db = Db {
+            reply: (
+                reply[0].as_i64().unwrap() as i32,
+                reply[1].as_str().unwrap().to_owned(),
+            ),
+            calls: Mutex::new(Vec::new()),
+        };
+        let free = case["free"].as_u64().unwrap() as usize;
+        let free_ids = move || Some(free);
+        let warned = Mutex::new(String::new());
+        let warn = |m: &str| warned.lock().unwrap().push_str(&format!("{m}\n"));
+        let sync = DbCommandSync {
+            prefix: vec!["dashboard-db".into()],
+            free_ids: &free_ids,
+            runner: &db,
+            architect: "tm-architect".into(),
+            warn: &warn,
+        };
+        let oldest = match (
+            case["oldest"].is_null(),
+            case["oldest_session_none"].as_bool().unwrap(),
+        ) {
+            (true, _) => None,
+            (false, false) => Some(zeta),
+            (false, true) => Some(bare),
+        };
+        let got = sync.sync(
+            case["sid"].as_str(),
+            case["count"].as_u64().unwrap() as usize,
+            oldest,
+            now,
+        );
+        assert_eq!(got.as_deref(), case["got"].as_str(), "{case}");
+        let calls: Vec<Vec<String>> = db
+            .calls
+            .into_inner()
+            .unwrap()
+            .into_iter()
+            .map(|c| {
+                c.into_iter()
+                    .map(|a| a.replace(&bare.id, &zeta.id))
+                    .collect()
+            })
+            .collect();
+        assert_eq!(serde_json::json!(calls), case["calls"], "{case}");
+        assert_eq!(
+            warned.into_inner().unwrap(),
+            case["stderr"].as_str().unwrap(),
+            "{case}"
+        );
+    }
+}
+
+fn fake_tmux(args: &[&str]) -> Option<String> {
+    let all = args.join(" ");
+    Some(
+        if all.contains("-t") {
+            "fleet-sess\n"
+        } else if all.contains("pane_id") {
+            "%9\n"
+        } else {
+            "client-sess\n"
+        }
+        .to_owned(),
+    )
+}
+
+#[test]
+fn notify_supervisor_matches_the_shell_goldens() {
+    let tmp = tempfile::tempdir().unwrap();
+    for case in golden()["hook"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let inbox = tmp.path().join(format!("hook-{name}"));
+        let mut env: Vec<(String, String)> = case["env"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_owned()))
+            .collect();
+        let has_tmux = !env.iter().any(|(k, _)| k == "NO_TMUX");
+        env.push((
+            "ARCHITECT_INBOX_DIR".into(),
+            inbox.to_string_lossy().into_owned(),
+        ));
+        let lookup = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+        let h = HookEnv {
+            env: &lookup,
+            inbox: None,
+            now: 1_796_040_000.0,
+            has_tmux,
+            tmux: &fake_tmux,
+        };
+        notify_supervisor(case["payload"].as_str().unwrap().as_bytes(), &h);
+        let got = std::fs::read_to_string(inbox.join("events.jsonl"))
+            .ok()
+            .map(|t| t.replace("\"ts\":\"2026-11-30T12:00:00Z\"", "\"ts\":\"TS\""));
+        assert_eq!(got.as_deref(), case["events"].as_str(), "hook case {name}");
+    }
+}
+
+fn hook_bin(payload: &[u8], inbox: &Path) -> (std::process::Output, Duration) {
+    let start = Instant::now();
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_trusty-architect-inbox"))
+        .args(["notify-supervisor", "--inbox"])
+        .arg(inbox)
+        .env_remove("ARCHITECT_INBOX_DIR")
+        .env_remove("SUPERVISOR_INBOX_DIR")
+        .env_remove("TMUX")
+        .env_remove("TMUX_PANE")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(child.stdin.as_mut().unwrap(), payload).unwrap();
+    drop(child.stdin.take());
+    let out = child.wait_with_output().unwrap();
+    (out, start.elapsed())
+}
+
+#[test]
+fn notify_supervisor_fails_open_on_malformed_input() {
+    let tmp = tempfile::tempdir().unwrap();
+    let inbox = tmp.path().join("inbox");
+    for payload in [
+        &b"not json"[..],
+        b"{\"cwd\": 5}",
+        b"[1, 2",
+        b"",
+        b"\xff\xfe{",
+        b"{\"message\": {\"a\": 1}}",
+    ] {
+        let (out, _) = hook_bin(payload, &inbox);
+        assert_eq!(out.status.code(), Some(0), "{payload:?}");
+        assert!(
+            out.stdout.is_empty() && out.stderr.is_empty(),
+            "{payload:?}"
+        );
+    }
+    assert!(!inbox.join("events.jsonl").exists());
+    // An inbox that cannot be created still exits 0, silently.
+    let (out, _) = hook_bin(b"{\"message\": \"m\"}", Path::new("/dev/null/inbox"));
+    assert_eq!(out.status.code(), Some(0));
+    assert!(out.stdout.is_empty() && out.stderr.is_empty());
+    let (out, _) = hook_bin(b"{\"message\": \"m\"}", &inbox);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        std::fs::read_to_string(inbox.join("events.jsonl"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn notify_supervisor_starts_faster_than_a_shell() {
+    let tmp = tempfile::tempdir().unwrap();
+    let inbox = tmp.path().join("inbox");
+    let payload = b"{\"session_id\":\"s\",\"cwd\":\"/w/p\",\"message\":\"m\"}";
+    let (mut bin, mut shell) = (Vec::new(), Vec::new());
+    for _ in 0..15 {
+        bin.push(hook_bin(payload, &inbox).1);
+        let start = Instant::now();
+        let mut sh = std::process::Command::new("/bin/bash")
+            .args(["-c", "payload=\"$(cat)\"; [ -n \"$payload\" ]"])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::io::Write::write_all(sh.stdin.as_mut().unwrap(), payload).unwrap();
+        drop(sh.stdin.take());
+        sh.wait().unwrap();
+        shell.push(start.elapsed());
+    }
+    bin.sort();
+    shell.sort();
+    let (b, s) = (bin[bin.len() / 2], shell[shell.len() / 2]);
+    eprintln!("notify-supervisor median {b:?}; bash start plus read median {s:?}");
+    assert!(b < s, "hook median {b:?} is not under the shell's {s:?}");
+}
+
+#[test]
+fn install_hook_matches_the_shell_goldens() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap().join("projects");
+    copy_tree(&fixtures().join("projects"), &root);
+    let shown = root.to_string_lossy().into_owned();
+    for case in golden()["install"].as_array().unwrap() {
+        let mut args: Vec<String> = case["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a.as_str().unwrap().to_owned())
+            .collect();
+        if let Some(first) = args.first_mut().filter(|a| !a.is_empty()) {
+            *first = root.join(&*first).to_string_lossy().into_owned();
+        }
+        let out = install_hook(&args, "NOTIFY_CMD", "install-hook");
+        assert_eq!(
+            out.code as i64,
+            case["code"].as_i64().unwrap(),
+            "{args:?}: {}",
+            out.stderr
+        );
+        assert_eq!(
+            out.stdout.replace(&shown, "ROOT"),
+            case["stdout"].as_str().unwrap(),
+            "{args:?}"
+        );
+        let usage = args.first().is_none_or(String::is_empty);
+        if out.code != 0 && !usage {
+            let want: Vec<&str> = case["stderr"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| s.as_str().unwrap())
+                .collect();
+            assert_eq!(
+                out.stderr.replace(&shown, "ROOT").trim_end(),
+                want.join("\n"),
+                "{args:?}"
+            );
+        }
+        let name = case["args"]
+            .get(0)
+            .and_then(Value::as_str)
+            .filter(|a| !a.is_empty());
+        let body = name
+            .and_then(|n| std::fs::read_to_string(root.join(n).join(".claude/settings.json")).ok());
+        assert_eq!(body.as_deref(), case["settings"].as_str(), "{args:?}");
+    }
+}
