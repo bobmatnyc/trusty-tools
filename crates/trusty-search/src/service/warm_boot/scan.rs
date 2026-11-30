@@ -37,12 +37,10 @@ pub(super) struct ColocatedDiscovery {
 /// Test: `scan_one_root_nonexistent_returns_empty`,
 ///       `scan_one_root_finds_colocated_index`.
 pub(super) fn scan_one_root(root: &std::path::Path) -> Vec<ColocatedDiscovery> {
-    use crate::service::fs_discovery::{scan_roots_for_colocated_indexes, DEFAULT_SCAN_DEPTH};
-
-    // Pre-flight: check if the root exists before we walk it, so we can emit
-    // a better error than a cryptic `canonicalize` failure.
-    match std::fs::metadata(root) {
-        Ok(_) => {}
+    // #12365: the stat moved into `try_scan_one_root`; this keeps the
+    // log-and-empty contract for the boot scan.
+    match try_scan_one_root(root) {
+        Ok(found) => found,
         Err(e) => {
             let kind = e.kind();
             if kind == std::io::ErrorKind::PermissionDenied {
@@ -64,22 +62,40 @@ pub(super) fn scan_one_root(root: &std::path::Path) -> Vec<ColocatedDiscovery> {
                     root.display()
                 );
             }
-            return Vec::new();
+            Vec::new()
         }
     }
+}
+
+/// Per-root scan that reports a failed root stat instead of an empty result.
+///
+/// Why (#12365): the skipped-root rescan may clear a held root only on a scan
+/// that ran; an empty `Vec` from [`scan_one_root`] cannot tell "no indexes"
+/// from "the stat failed".
+/// What: `Err` with the stat error when `root` cannot be stat-ed; otherwise
+/// `Ok` with one discovery per `.trusty-search/` found (possibly none).
+/// Test: `skipped_root_whose_stat_errors_stays_held`.
+pub(super) fn try_scan_one_root(
+    root: &std::path::Path,
+) -> std::io::Result<Vec<ColocatedDiscovery>> {
+    use crate::service::fs_discovery::{scan_roots_for_colocated_indexes, DEFAULT_SCAN_DEPTH};
+
+    // Pre-flight: check if the root exists before we walk it, so the caller
+    // gets the stat error rather than a cryptic `canonicalize` failure.
+    std::fs::metadata(root)?;
 
     let entries = scan_roots_for_colocated_indexes(
         std::slice::from_ref(&root.to_path_buf()),
         DEFAULT_SCAN_DEPTH,
     );
 
-    entries
+    Ok(entries
         .into_iter()
         .map(|e| ColocatedDiscovery {
             id: e.id,
             root_path: e.root_path,
         })
-        .collect()
+        .collect())
 }
 
 /// Heuristic: returns `true` when `path` is likely on an external or removable

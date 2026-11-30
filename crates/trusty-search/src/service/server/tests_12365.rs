@@ -177,3 +177,34 @@ async fn probe_skipped_index_that_answers_but_cannot_restore_fails_once() {
     assert_eq!(health["warmboot_summary"]["indexes_failed"], 1);
     assert_eq!(health["warmboot_summary"]["indexes_skipped_tcc"], 0);
 }
+
+/// Why (#12365 round 3): the rescan's error arm. A held root whose stat
+/// answers with an error (TCC `EPERM`, `ENOENT`) was scanned as "empty" and
+/// cleared, so `/health` dropped the skip and the degraded flag with nothing
+/// parked and nothing failed.
+/// What: holds a root that does not exist, runs one recovery pass, and asserts
+/// nothing cleared, the root is still held and counted, and `/health` still
+/// reports it as skipped and degraded.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::serial]
+async fn skipped_root_whose_stat_errors_stays_held() {
+    let state = mock_state().await;
+    let (_dir, base) = super::test_support::allowlisted_index_root("ts-12365-rescan-err-");
+    let root = base.join("absent-volume");
+    state.cold_store.park_skipped_roots(vec![root.clone()]);
+    {
+        let mut summary = state.warmboot_summary.lock().expect("lock");
+        summary.indexes_skipped_tcc = 1;
+        summary.warm_boot_degraded = true;
+    }
+
+    let cleared = crate::service::skipped_root_recovery::recover_skipped_roots(&state).await;
+
+    assert_eq!(cleared, 0, "a scan that errored must not clear the root");
+    assert_eq!(state.cold_store.skipped_roots(), vec![root], "still held");
+    assert_eq!(state.cold_store.probe_skipped_len(), 1, "still counted");
+    let health = super::health::health_report(Arc::clone(&state)).await;
+    assert_eq!(health["warmboot_summary"]["indexes_skipped_tcc"], 1);
+    assert_eq!(health["warmboot_summary"]["warm_boot_degraded"], true);
+}

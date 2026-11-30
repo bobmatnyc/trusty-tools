@@ -9,9 +9,10 @@
 //! held root it re-probes (one probe thread per root at most, see
 //! `warm_boot::reprobe`), and once the root answers it scans it under the
 //! warm-boot deadline and parks each admissible discovery cold for a lazy load
-//! on first request. A root that still stalls, or whose scan times out, is kept
-//! for the next pass.
-//! Test: `stalled_colocated_root_is_counted_then_rescanned`.
+//! on first request. A root that still stalls, whose stat errors, or whose
+//! scan times out or is still running, is kept for the next pass.
+//! Test: `stalled_colocated_root_is_counted_then_rescanned`,
+//! `skipped_root_whose_stat_errors_stays_held`.
 
 use crate::core::registry::IndexId;
 use crate::service::persistence::PersistedIndex;
@@ -22,13 +23,15 @@ use crate::service::SearchAppState;
 /// Rescan every held skipped root that now answers; return how many cleared.
 ///
 /// Why/What: see the module doc.
-/// Test: `stalled_colocated_root_is_counted_then_rescanned`.
+/// Test: `stalled_colocated_root_is_counted_then_rescanned`,
+/// `skipped_root_whose_stat_errors_stays_held`.
 pub async fn recover_skipped_roots(state: &SearchAppState) -> usize {
     let mut cleared = 0;
     for root in state.cold_store.skipped_roots() {
         if !root_answers(&root).await {
             continue;
         }
+        // #12365: `None` covers a stat error too, so only a scan that ran clears.
         let Some(found) = rescan_root(&root).await else {
             continue;
         };
