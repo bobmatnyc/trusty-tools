@@ -425,6 +425,8 @@ async fn prune_orphaned_worktrees_reclaims_terminal_owner() {
     )
     .await
     .expect("manager");
+    // #12339: a fixture `origin` is no GitHub repository; inject "no PR".
+    assert!(mgr.install_pr_state_probe(no_open_pr));
 
     let fx = GitWorktreeFixture::new();
     let wt = fx.add_worktree("ownerless-gone");
@@ -482,6 +484,8 @@ async fn prune_orphaned_worktrees_reclaims_owned_husk_at_an_unwalked_location() 
     )
     .await
     .expect("manager");
+    // #12339: a fixture `origin` is no GitHub repository; inject "no PR".
+    assert!(mgr.install_pr_state_probe(no_open_pr));
 
     let fx = GitWorktreeFixture::new();
     let husk = fx.add_worktree_at(&fx.repo.join("agents").join("scratch"), "husk");
@@ -880,12 +884,30 @@ fn canonicalize_streak_evicts_paths_no_longer_active() {
 // what the #4091 gate does with it. No live worktree is ever touched.
 
 use crate::session_manager::worktree_git_fixture::GitWorktreeFixture;
+use crate::session_manager::worktree_open_pr_gate::tests::{
+    OPEN_PR, lookup_fails, no_open_pr, open_pr,
+};
 
 /// Build a manager plus a fixture whose worktree `name` is fully reclaimable
 /// as far as the #3649 ownership gate is concerned — so the ONLY thing that
 /// can still spare it is the #4091 dirty gate.
 async fn reclaimable_fixture(
     name: &str,
+) -> (
+    SessionManager,
+    tempfile::TempDir,
+    GitWorktreeFixture,
+    std::path::PathBuf,
+) {
+    // #12339: a fixture `origin` names no GitHub repository, so the real PR
+    // lookup fails and the open-PR gate would keep every tree.
+    reclaimable_fixture_with(name, no_open_pr).await
+}
+
+/// [`reclaimable_fixture`], with `probe` as the manager's PR lookup (#12339).
+async fn reclaimable_fixture_with(
+    name: &str,
+    probe: crate::session_manager::worktree_open_pr_gate::PrStateProbe,
 ) -> (
     SessionManager,
     tempfile::TempDir,
@@ -899,6 +921,7 @@ async fn reclaimable_fixture(
     )
     .await
     .expect("manager");
+    assert!(mgr.install_pr_state_probe(probe));
     let fx = GitWorktreeFixture::new();
     let wt = fx.add_worktree(name);
     GitWorktreeFixture::stamp_reclaimable_sentinel(&wt);
@@ -1467,6 +1490,7 @@ async fn a_scanned_path_replaced_by_a_symlink_is_not_removed() {
         DirtyWorktreePolicy::Skip,
         &WorktreeScope::all(),
         crate::session_manager::git_ceiling::GIT_CALL_TIMEOUT,
+        no_open_pr,
     )
     .await;
     assert!(
@@ -1502,6 +1526,7 @@ async fn orphan_sweep_keeps_a_worktree_a_live_process_stands_in_9444() {
         DirtyWorktreePolicy::Skip,
         &WorktreeScope::all(),
         crate::session_manager::git_ceiling::GIT_CALL_TIMEOUT,
+        no_open_pr,
     )
     .await;
 
@@ -1531,6 +1556,7 @@ async fn orphan_sweep_keeps_a_worktree_when_the_holder_probe_fails_9444() {
         &WorktreeScope::all(),
         crate::session_manager::git_ceiling::GIT_CALL_TIMEOUT,
         crate::session_manager::worktree_git_fixture::probe_cannot_answer,
+        no_open_pr,
     )
     .await;
 
@@ -1539,4 +1565,92 @@ async fn orphan_sweep_keeps_a_worktree_when_the_holder_probe_fails_9444() {
         "{outcome:?}"
     );
     assert!(wt.exists(), "an unanswered probe must not permit removal");
+}
+
+// ── #12339: the open-PR gate ─────────────────────────────────────────────────
+
+/// 🔴 #12339 REGRESSION: the orphan sweep keeps a clean, owner-gone orphan
+/// whose branch has an open PR, and reports the skip with the PR number.
+/// Fails before the fix: the sweep had no open-PR check and removed the tree.
+#[tokio::test]
+async fn orphan_sweep_keeps_a_worktree_whose_branch_has_an_open_pr_12339() {
+    let (mgr, _store, fx, wt) = reclaimable_fixture_with("open-pr-12339", open_pr).await;
+
+    let outcome = mgr
+        .prune_orphaned_worktrees(&fx.repos_root, &[], false, DirtyWorktreePolicy::Skip, &[])
+        .await
+        .expect("prune must not error");
+
+    assert!(
+        !outcome.removed.iter().any(|p| p == &wt),
+        "an open-PR tree must not be removed; got {:?}",
+        outcome.removed
+    );
+    assert!(wt.exists(), "the open-PR tree must survive the sweep");
+    let skip = outcome
+        .skipped_open_pr
+        .iter()
+        .find(|s| s.path == wt)
+        .unwrap_or_else(|| panic!("the skip must be reported: {:?}", outcome.skipped_open_pr));
+    assert_eq!(skip.pr, Some(OPEN_PR), "{skip:?}");
+}
+
+/// 🔴 #12339 Q3: the dry-run preview lists an open-PR tree as kept, with the
+/// reason, and not as a tree it would remove. Fails before the fix: the
+/// preview listed it under `removed`.
+#[tokio::test]
+async fn orphan_preview_names_the_open_pr_skip_12339() {
+    let (mgr, _store, fx, wt) = reclaimable_fixture_with("preview-open-pr-12339", open_pr).await;
+
+    let preview = mgr
+        .prune_orphaned_worktrees(&fx.repos_root, &[], true, DirtyWorktreePolicy::Skip, &[])
+        .await
+        .expect("preview must not error");
+
+    assert!(
+        !preview.removed.iter().any(|p| p == &wt),
+        "the preview must not list an open-PR tree for removal; got {:?}",
+        preview.removed
+    );
+    let skip = preview
+        .skipped_open_pr
+        .iter()
+        .find(|s| s.path == wt)
+        .unwrap_or_else(|| {
+            panic!(
+                "the preview must name the skip: {:?}",
+                preview.skipped_open_pr
+            )
+        });
+    assert!(skip.reason.contains("#4242"), "{}", skip.reason);
+}
+
+/// 🔴 #12339 fail-closed, at action time: a PR lookup that fails immediately
+/// before the removal keeps the tree. Fails before the fix: the action-time
+/// step removed it.
+#[tokio::test]
+async fn orphan_removal_keeps_a_worktree_when_the_pr_lookup_fails_12339() {
+    let fx = GitWorktreeFixture::new();
+    let wt = fx.add_worktree("lookup-fails-12339");
+    GitWorktreeFixture::stamp_reclaimable_sentinel(&wt);
+
+    let outcome = super::orphan_remove::remove_candidate_with(
+        &wt,
+        &std::collections::HashSet::new(),
+        DirtyWorktreePolicy::Skip,
+        &WorktreeScope::all(),
+        crate::session_manager::git_ceiling::GIT_CALL_TIMEOUT,
+        crate::session_manager::worktree_liveness::process_holding,
+        lookup_fails,
+    )
+    .await;
+
+    let CandidateRemoval::KeptOpenPr(skip) = &outcome else {
+        panic!("an unreadable PR state must keep the tree; got {outcome:?}");
+    };
+    assert_eq!(skip.pr, None, "{skip:?}");
+    assert!(
+        wt.exists(),
+        "an unreadable PR state must not permit removal"
+    );
 }

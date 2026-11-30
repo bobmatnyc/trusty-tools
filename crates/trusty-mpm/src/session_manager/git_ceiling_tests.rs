@@ -262,6 +262,10 @@ fn a_sweep_keeps_a_wedged_tree_and_reclaims_the_next() {
                 )
                 .await
                 .expect("manager");
+                // #12339: a fixture `origin` is no GitHub repository.
+                assert!(mgr.install_pr_state_probe(
+                    crate::session_manager::worktree_open_pr_gate::tests::no_open_pr
+                ));
                 mgr.prune_orphaned_worktrees(
                     &repos_root,
                     &[],
