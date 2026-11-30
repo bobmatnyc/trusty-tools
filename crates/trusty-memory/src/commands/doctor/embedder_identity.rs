@@ -70,7 +70,13 @@ fn palace_line(name: &str, dir: &Path, active: &EmbedderIdentity) -> Option<(Str
     }
     match &report.census {
         Ok(c) if c.is_mixed() => {
-            line.push_str(&format!("; MIXED precision: {}", c.summary()));
+            // #12271: unrecorded rows beside recorded ones cannot be verified.
+            let kind = if c.is_unverifiable() {
+                " (unverifiable: some rows record no precision)"
+            } else {
+                ""
+            };
+            line.push_str(&format!("; MIXED precision{kind}: {}", c.summary()));
             warn = true;
         }
         Ok(c) => line.push_str(&format!("; precision: {}", c.summary())),

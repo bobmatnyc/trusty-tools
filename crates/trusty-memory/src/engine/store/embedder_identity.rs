@@ -241,9 +241,23 @@ pub struct PrecisionCensus {
 }
 
 impl PrecisionCensus {
-    /// Whether live rows carry more than one recorded precision.
+    /// Whether live rows carry more than one precision, counting a row with
+    /// none recorded as unverifiable against a recorded one.
+    ///
+    /// Why: AC3 — new fp32 rows written into a legacy palace (every older row
+    /// unrecorded) read as healthy when only recorded labels were compared.
+    /// What: two or more recorded labels, or one recorded label with
+    /// `unrecorded > 0` (see [`Self::is_unverifiable`]). A precision-class
+    /// difference: reported, never a block.
+    /// Test: `mixed_precision_is_reported`,
+    /// `a_legacy_palace_with_new_fp32_rows_is_reported_as_mixed`.
     pub fn is_mixed(&self) -> bool {
-        self.counts.len() > 1
+        self.counts.len() > 1 || self.is_unverifiable()
+    }
+
+    /// Whether recorded rows sit beside rows with no recorded precision.
+    pub fn is_unverifiable(&self) -> bool {
+        !self.counts.is_empty() && self.unrecorded > 0
     }
 
     /// `fp32 12, int8 3` (plus `unrecorded N` when any), for logs and doctor.

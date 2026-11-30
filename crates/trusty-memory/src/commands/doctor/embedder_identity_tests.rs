@@ -99,3 +99,22 @@ async fn an_unstamped_palace_passes_and_is_named() {
     assert!(matches!(r.status, CheckStatus::Pass), "{detail}");
     assert!(detail.contains("only: unstamped"), "{detail}");
 }
+
+/// AC3: a legacy palace (unrecorded rows, no stamp) that gains fp32 rows is
+/// an unverifiable mix: named and warned, never read as healthy.
+#[tokio::test]
+async fn a_legacy_palace_with_new_fp32_rows_is_reported_as_mixed() {
+    let root = tempfile::tempdir().expect("tmp");
+    let fp32 = EmbedderIdentity::new("all-MiniLM-L6-v2", 384, false);
+    palace(root.path(), "legacy", &[None, None, Some(&fp32)], None).await;
+    let r = embedder_identity_verdict(root.path(), &fp32);
+    let detail = r.detail.clone().unwrap_or_default();
+    assert!(matches!(r.status, CheckStatus::Warn), "{detail}");
+    assert!(
+        detail.contains(
+            "legacy: unstamped; MIXED precision (unverifiable: some rows record no \
+             precision): fp32 1, unrecorded 2"
+        ),
+        "{detail}"
+    );
+}
