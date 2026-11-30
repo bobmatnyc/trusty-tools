@@ -1,0 +1,5 @@
+[
+ {"name": "ok", "metas": [["s1", "ledgers/s1.json"], ["s2", "ledgers/missing.json"], ["s3", "ledgers/bad.json"], ["s4", "ledgers/empty.json"]]},
+ {"name": "discover-fails", "metas": "boom"},
+ {"name": "bad-store", "store": "store-bad", "metas": []}
+]
