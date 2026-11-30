@@ -1,8 +1,8 @@
 //! Owner grants to type into secret fields, one per profile and exact origin (#12246).
 //!
 //! Why: typing into a password, new-password or one-time-code field is refused
-//! unless the owner granted it for the field's site (owner ruling 2026-11-30
-//! 03:26Z, "Allow with an owner grant"). Only a click in the extension popup can
+//! unless the owner granted it for the field's site (owner ruling on #12246,
+//! "Allow with an owner grant"). Only a click in the extension popup can
 //! create a grant; the agent socket, the operator socket and MCP have no verb for it.
 //! What: [`State`] holds the grants in memory only, never in the grant store. The
 //! popup ops in [`POPUP_OPS`] reach [`Core::typing_request`] on `enrollment.sock`
@@ -134,7 +134,7 @@ impl Core {
     /// The popup's typing-grant ops inside one enrolled credential's profile.
     ///
     /// Why: the owner's popup click is the one path a same-uid agent cannot drive
-    /// (owner ruling 2026-11-30 03:26Z; Architect defaults 03:40Z).
+    /// (owner ruling and Architect defaults on #12246).
     /// What: `rest` is the request without its credential. `typing_grant` with
     /// `site` needs the profile's live Connect grant (`NotConnected`), reuses the
     /// site's grant or writes the fail-closed `typing_grant` line before creating
@@ -275,7 +275,7 @@ mod tests {
             ("http://127.0.0.1:80", Some("http://127.0.0.1")),
             ("http://example.test", None),
             ("https://example.test/", None),
-            ("https://user@example.test", None),
+            ("https://user@example.com", None),
             ("https://example.test:0", None),
             ("https://example.test:70000", None),
             ("https://", None),

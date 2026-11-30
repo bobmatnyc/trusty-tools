@@ -150,8 +150,8 @@ sweep when the broker closes. A sweep that raises is logged and still re-arms.
 
 ## Typing grants (#12246, Rust broker only)
 
-Owner ruling 2026-11-30 03:26Z, "Allow with an owner grant"; Architect
-defaults 03:40Z. A field is secret when its computed `type` is `password`, or
+Owner ruling on #12246, "Allow with an owner grant"; Architect defaults on
+#12246. A field is secret when its computed `type` is `password`, or
 any `autocomplete` token (case-insensitive) on the field or its editing host is
 `current-password`, `new-password` or `one-time-code`. The worker classifies
 the field when the action runs, in the field's own document, and again after

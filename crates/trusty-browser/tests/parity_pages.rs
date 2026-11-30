@@ -1014,16 +1014,27 @@ async fn open_tab_opens_no_tab_without_a_held_grant() {
 
 // #12246: owner typing grants for secret fields. Python has no counterpart, so
 // these frames are hand-authored against the Rust broker.
-const CREDENTIAL: &str = r#""profile":"0dcdaf05-6de3-4872-9ad0-186105244c23","email":"alpha@example.test","key":"bc1755f18c664ce836300569acb31692fca2cbfa21aeb25edf99aa8127951418""#;
 const TYPED: &str = "typed-secret-12246";
 const SITE: &str = "https://example.test";
+
+/// The credential the replay enrolled: the captured `pair` frame without `op`.
+/// The broker matches profile, email and key exactly, so it is read from the
+/// capture rather than retyped (see #12246).
+fn credential() -> String {
+    let frame = fs::read(fixtures().join("frames_pages/001-enroll-pair.bin")).expect("pair frame");
+    let text = std::str::from_utf8(&frame[4..]).expect("utf8 pair frame");
+    text.strip_prefix(r#"{"op":"pair","#)
+        .and_then(|rest| rest.strip_suffix('}'))
+        .expect("pair frame shape")
+        .to_owned()
+}
 
 /// One popup frame on `enrollment.sock`: `body` plus the enrolled credential.
 async fn popup(state: &Path, body: &str) -> Json {
     let mut sock = UnixStream::connect(state.join("enrollment.sock"))
         .await
         .expect("enrollment");
-    send_json(&mut sock, &format!("{{{body},{CREDENTIAL}}}")).await;
+    send_json(&mut sock, &format!("{{{body},{}}}", credential())).await;
     recv_json(&mut sock).await
 }
 
