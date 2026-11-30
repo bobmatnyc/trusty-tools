@@ -67,8 +67,8 @@ pub struct Replay {
     pub swept_tmp: usize,
     /// The taken files, oldest first, each still locked (#10467).
     pub claims: Vec<Claim>,
-    /// Complete files left untaken because the [`Budget`] was full; a later
-    /// start takes them (#10467).
+    /// Complete files left untaken because the [`Budget`] was full (#10467);
+    /// #10517: a later take, mid-run or at a start, takes them.
     pub deferred: usize,
 }
 

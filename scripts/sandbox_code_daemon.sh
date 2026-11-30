@@ -60,6 +60,16 @@
 #   lease points cargo at a pool slot only in the build child. Sources: the
 #   workspace crates `cargo tree -p trusty-code` names, under SANDBOX_SRC_ROOT
 #   (default: this script's checkout); see bin_fresh.sh.
+#   Content (#11793): tcode reads its agents from an installed bundle under
+#   <config dir>/.trusty-mpm/content, and the sandbox HOME starts empty. Each
+#   launch packages this checkout's content/ with scripts/package_content.sh
+#   (tag content-v999.0.0-sandbox) into <dir>/content-build, copies the tarball
+#   into the cache of the config dir the daemon resolves (<dir>/home, or
+#   `config_dir` from <dir>/home/.trusty-tools/install.toml), and writes a
+#   content-lock.toml with the sha256 this script computes from that tarball.
+#   A missing content/, a failed packer or a cache resolving outside <dir>
+#   refuses before the daemon starts. The real home's ~/.trusty-mpm/content is
+#   never read: no path here is derived from $HOME.
 #
 # Usage: scripts/sandbox_code_daemon.sh [--bin PATH] [--dir DIR]
 #                                       [--project PATH] [--allow-stale]
@@ -96,6 +106,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FORWARDED="RUST_LOG TCODE_MOCK_LLM TCODE_PERMISSION_MODE LANG LC_ALL TMPDIR"
 SANDBOX_PATH="/usr/bin:/bin"
 SOCKET_WAIT_SECS="${SANDBOX_SOCKET_WAIT_SECS:-60}"
+# #11793: above any published tag, so a minimum-release check never refuses it.
+CONTENT_VERSION="999.0.0-sandbox"
+CONTENT_TAG="content-v$CONTENT_VERSION"
 
 die() {
   echo "sandbox_code_daemon: refused: $*" >&2
@@ -199,6 +212,48 @@ stop_recorded() {
   terminate_owned "$pid" "$project" || return 1
   rm -f "$dir/sandbox.pid"
   echo "sandbox_code_daemon: stopped pid $pid"
+}
+
+# sha256_of FILE: the lowercase hex sha256 of FILE.
+sha256_of() {
+  python3 -I -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$1"
+}
+
+# in_sandbox PATH: PATH exists and resolves to <dir> or below it.
+in_sandbox() {
+  resolve "$1"
+  [ -n "$RESOLVED" ] || return 1
+  case "$RESOLVED" in "$SANDBOX"|"$SANDBOX"/*) return 0 ;; *) return 1 ;; esac
+}
+
+# install_content: #11793 — package content/ and pin it in the sandbox's
+# content cache; any failure refuses before the daemon starts.
+install_content() {
+  local build="$SANDBOX/content-build" cache sum side p bundle="$CONTENT_TAG.tar.gz" rc=0
+  sip_config_dir sandbox_code_daemon "$SANDBOX" || exit 1
+  cache="$SIP_CONFIG_DIR/.trusty-mpm/content"
+  # A symlink left in a reused --dir must not carry a write out of it.
+  for p in "$build" "$SIP_CONFIG_DIR/.trusty-mpm" "$cache"; do
+    [ ! -L "$p" ] || die "$p is a symlink; the sandbox must own its content paths"
+  done
+  mkdir -p "$build" "$cache"
+  in_sandbox "$build" || die "$build resolves outside the sandbox dir"
+  in_sandbox "$cache" || die "the content cache $cache resolves outside the sandbox dir"
+  cache="$RESOLVED"
+  rm -f "$cache/.$bundle.tmp" "$cache/.content-lock.toml.tmp"
+  bash "$SCRIPT_DIR/package_content.sh" --version "$CONTENT_VERSION" --out-dir "$build" || rc=$?
+  [ "$rc" -eq 0 ] || die "packaging $CONTENT_ROOT failed (scripts/package_content.sh exit $rc); no daemon started"
+  sum="$(sha256_of "$build/$bundle")" || die "cannot hash $build/$bundle"
+  side=""
+  read -r side _ < "$build/$bundle.sha256" || true
+  [ "$sum" = "$side" ] || die "$build/$bundle hashes to $sum, its sidecar says '$side'"
+  cp "$build/$bundle" "$cache/.$bundle.tmp"
+  [ "$(sha256_of "$cache/.$bundle.tmp")" = "$sum" ] || die "the copy of $bundle in $cache does not hash to $sum"
+  mv -f "$cache/.$bundle.tmp" "$cache/$bundle"
+  printf '# Written by scripts/sandbox_code_daemon.sh (#11793) from content/. Do not edit.\ntag = "%s"\nsha256 = "%s"\n' \
+    "$CONTENT_TAG" "$sum" > "$cache/.content-lock.toml.tmp"
+  mv -f "$cache/.content-lock.toml.tmp" "$cache/content-lock.toml"
+  echo "sandbox_code_daemon: content: $CONTENT_TAG (sha256 $sum) installed in $cache"
 }
 
 BIN=""
@@ -322,6 +377,12 @@ echo "sandbox_code_daemon: env -i:"
 for w in "${ENV_WORDS[@]}"; do echo "  $w"; done
 echo "sandbox_code_daemon: argv: ${ARGV[*]}"
 
+# #11793: the bundle comes from this checkout's content/, never from a home.
+resolve "$SCRIPT_DIR/.."
+CONTENT_ROOT="$RESOLVED/content"
+[ -d "$CONTENT_ROOT" ] || die "no content tree at $CONTENT_ROOT; the daemon needs a bundle packaged from this checkout's content/"
+echo "sandbox_code_daemon: content: $CONTENT_ROOT, packaged as $CONTENT_TAG at launch"
+
 # #11821 P6a: admit only install paths inside the sandbox dir.
 sip_check sandbox_code_daemon "$SANDBOX" || exit 1
 if [ "$DRY_RUN" -eq 1 ]; then
@@ -341,6 +402,7 @@ if [ -f "$SANDBOX/sandbox.pid" ] && [ -f "$SANDBOX/sandbox.project" ]; then
     die "pid $prev is a running sandbox daemon of this dir; stop it with --stop $SANDBOX first"
   fi
 fi
+install_content
 printf '%s\n' "$PROJECT" > "$SANDBOX/sandbox.project"
 
 CHILD=""
