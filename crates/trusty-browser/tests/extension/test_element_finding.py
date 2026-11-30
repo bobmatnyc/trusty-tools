@@ -13,10 +13,12 @@ gated: a miss is a table cell, and only a harness error (a fixture that fails to
 an error, a CDP call that fails) fails a test. page_read byte counts vary by a few bytes per run, since a
 ref carries a random epoch.
 Run: python3 -m pytest -s crates/trusty-browser/tests/extension/test_element_finding.py
-Test: `test_targets_are_measured`, `test_rerender_is_measured`.
+Test: `test_targets_are_measured`, `test_rerender_is_measured`,
+`test_stale_node_verdict_raises_unexpected_cdp_errors`, `test_stale_node_verdict_records_the_stale_node_refusal`.
 """
 
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -235,13 +237,58 @@ def test_rerender_is_measured(open_fixture):
     stale = tab.evaluate("ref => TrustyPageRead.pageFind({within_ref: ref})", old_ref)
     read_stale, find_stale = ("yes (StaleElement)" if r.get("error") == "StaleElement" else "no (resolves)"
                               for r in (stale_read, stale))
+    record("spa_rerender.html", "stale pre-render Save handle", read_stale, find_stale,
+           stale_node_verdict(cdp, old_node), size(stale_read), size(stale), ax_before.bytes)
+
+
+def stale_node_verdict(cdp, backend_node_id):
+    """The AX-tree cell for a pre-render backend node id: refused, or what it resolves to.
+
+    Only DOM.resolveNode's "No node with given id" refusal is a data cell; any other CDP error propagates
+    and fails the test as a harness error.
+    """
     try:
-        handle = cdp.send("DOM.resolveNode", {"backendNodeId": old_node})["object"]["objectId"]
-        connected = cdp.send("Runtime.callFunctionOn", {
-            "objectId": handle, "returnByValue": True,
-            "functionDeclaration": "function () { return this.isConnected; }"})
-        ax_stale = "no (resolves, connected)" if connected["result"]["value"] else "no (resolves to detached node)"
+        handle = cdp.send("DOM.resolveNode", {"backendNodeId": backend_node_id})["object"]["objectId"]
     except sync_api.Error as error:
-        ax_stale = f"yes (resolveNode refused: {str(error).splitlines()[0][:40]})"
-    record("spa_rerender.html", "stale pre-render Save handle", read_stale, find_stale, ax_stale,
-           size(stale_read), size(stale), ax_before.bytes)
+        if STALE_NODE not in str(error):
+            raise
+        return f"yes (resolveNode refused: {STALE_NODE})"
+    connected = cdp.send("Runtime.callFunctionOn", {
+        "objectId": handle, "returnByValue": True,
+        "functionDeclaration": "function () { return this.isConnected; }"})
+    return "no (resolves, connected)" if connected["result"]["value"] else "no (resolves to detached node)"
+
+
+# Chromium's DOM.resolveNode refusal for a backend node id it no longer holds.
+STALE_NODE = "No node with given id"
+
+
+class FailingCdp:
+    """A CDP session whose `method` call fails with `message`; every other call answers `answers[method]`."""
+
+    def __init__(self, method, message, answers):
+        self.method, self.message, self.answers = method, message, answers
+
+    def send(self, method, params=None):
+        if method == self.method:
+            raise sync_api.Error(self.message)
+        return self.answers[method]
+
+
+RESOLVED = {"DOM.resolveNode": {"object": {"objectId": "1"}},
+            "Runtime.callFunctionOn": {"result": {"value": False}}}
+
+
+@pytest.mark.parametrize("method, message", [
+    ("DOM.resolveNode", "Target page, context or browser has been closed"),
+    ("Runtime.callFunctionOn", "Protocol error (Runtime.callFunctionOn): Cannot find context with specified id"),
+])
+def test_stale_node_verdict_raises_unexpected_cdp_errors(method, message):
+    # Only DOM.resolveNode's "No node with given id" refusal is data; any other CDP error is a harness error.
+    with pytest.raises(sync_api.Error, match=re.escape(message)):
+        stale_node_verdict(FailingCdp(method, message, RESOLVED), 7)
+
+
+def test_stale_node_verdict_records_the_stale_node_refusal():
+    cdp = FailingCdp("DOM.resolveNode", "Protocol error (DOM.resolveNode): No node with given id found", RESOLVED)
+    assert stale_node_verdict(cdp, 7).startswith("yes (resolveNode refused")
