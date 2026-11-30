@@ -115,6 +115,10 @@ path = "src/bin/trusty-architect-usage.rs"
 [[bin]]
 name = "trusty-architect-usage-probe"
 path = "src/bin/trusty-architect-usage-probe.rs"
+# #12282: the commit_hooks.py and install-commit-hooks.py port.
+[[bin]]
+name = "trusty-architect-commit-hooks"
+path = "src/bin/trusty-architect-commit-hooks.rs"
 
 # #12285: the cli-profile.py port.
 [[bin]]
