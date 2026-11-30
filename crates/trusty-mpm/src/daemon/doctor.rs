@@ -177,6 +177,11 @@ use doctor_gh_account::check_gh_account;
 mod doctor_rtk;
 use doctor_rtk::check_rtk;
 
+// #12263: whether `trusty-summarizer` is on PATH.
+#[path = "doctor_summarizer.rs"]
+mod doctor_summarizer;
+use doctor_summarizer::check_summarizer;
+
 // #7097: the `issue_audit_recent` sweep — the unprompted half of the ticketing
 // standard's mechanical read-back. Its own file for the same 500-SLOC reason.
 #[path = "doctor_issue_audit.rs"]
@@ -416,8 +421,9 @@ use doctor_sidecars::{check_memory, check_search};
 /// (#gh-account-awareness — surfaces the active github.com identity and warns
 /// on the multi-account ambiguity), the `rtk` probe (issue #7311 — warns when
 /// the binary `tm compress` shells out to is absent and the slower native
-/// fallback is running silently), and the `oauth_token` probe (issue #2246 —
-/// warns when a managed session risks the `CLAUDE_CONFIG_DIR`-keyed Keychain
+/// fallback is running silently), the `summarizer` probe (issue #12263 —
+/// warns with the install command when `trusty-summarizer` is not on PATH),
+/// and the `oauth_token` probe (issue #2246 — warns when a managed session risks the `CLAUDE_CONFIG_DIR`-keyed Keychain
 /// login loop), the `skill_staleness` and `legacy_sources` probes (issue #2876
 /// — warn when deployed skills differ from the bundled assets, or when legacy
 /// global instruction sources linger), and the `agent_skills` /
@@ -687,6 +693,9 @@ pub(crate) async fn run_doctor_with_claims(
     // BINARY dependency — `rtk init` installs a competing PreToolUse hook and
     // is never run.
     checks.push(check_rtk());
+    // #12263: whether `trusty-summarizer`, which agents use to outline large
+    // files, is on PATH. Advisory: Warn with the install command when absent.
+    checks.push(check_summarizer());
     // #7097: whether the issues opened this week actually carry the milestone,
     // project and component label the ticketing standard requires. Advisory —
     // Warn at worst, and UNDETERMINED (never Ok) when `gh` could not answer,
