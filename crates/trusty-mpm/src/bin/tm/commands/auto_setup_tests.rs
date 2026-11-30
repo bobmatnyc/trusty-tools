@@ -95,8 +95,8 @@ fn cargo_install_failure_is_reported() {
 fn a_failed_cargo_install_of_a_published_server_is_missing() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("failing-cargo");
-    std::fs::write(&path, "#!/bin/sh\nexit 101\n").unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // #12173: write via exec_stub so no write fd is open when cargo is exec'd.
+    trusty_common::exec_stub::write_executable(&path, "#!/bin/sh\nexit 101\n").unwrap();
     let env = env_in(tmp.path(), Some(path));
     let out = ensure(&env);
     let Install::Missing(why) = &out[0].install else {
@@ -271,8 +271,8 @@ fn a_hung_cargo_install_is_killed_at_the_deadline() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("hung-cargo");
     // `exec` so the sleep is the child itself: killing it leaves no orphan.
-    std::fs::write(&path, "#!/bin/sh\nexec sleep 20\n").unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // #12173: write via exec_stub so no write fd is open when cargo is exec'd.
+    trusty_common::exec_stub::write_executable(&path, "#!/bin/sh\nexec sleep 20\n").unwrap();
     let mut env = env_in(tmp.path(), Some(path));
     env.install_timeout = Duration::from_secs(1);
     let start = Instant::now();
@@ -300,14 +300,15 @@ fn a_timeout_kills_the_whole_process_group() {
         "#!/bin/sh\nsleep 30 &\necho $! > '{}'\nwait\n",
         pidfile.display()
     );
-    std::fs::write(&path, script).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // #12173: write via exec_stub so no write fd is open when cargo is exec'd.
+    trusty_common::exec_stub::write_executable(&path, script).unwrap();
     let mut env = env_in(tmp.path(), Some(path));
-    env.install_timeout = Duration::from_secs(1);
+    // #12173: under load a 1 s deadline fired before the shell wrote the pid.
+    env.install_timeout = Duration::from_secs(5);
     let got = ensure_binary(&env, &SERVERS[0]);
     assert_eq!(
         got,
-        Install::Missing("cargo install timed out after 1 s".into())
+        Install::Missing("cargo install timed out after 5 s".into())
     );
     let pid: i32 = std::fs::read_to_string(&pidfile)
         .expect("fake cargo wrote the grandchild pid")
