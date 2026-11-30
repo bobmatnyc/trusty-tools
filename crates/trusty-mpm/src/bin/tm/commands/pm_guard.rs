@@ -213,7 +213,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::commands::hook_stdin::read_stdin_payload_or_deny;
-use crate::commands::misc::{DISABLE_HOOKS_ENV, SUB_AGENT_ENV};
+use crate::commands::misc::{DISABLE_HOOKS_ENV, DIVERT_WORKER_ENV, SUB_AGENT_ENV};
 use crate::commands::pm_guard_accounts;
 use crate::commands::pm_guard_bash::worktree_remove::live_root_removal::delete_refusal;
 use crate::commands::pm_guard_bash::{
@@ -370,8 +370,11 @@ pub(crate) async fn pm_guard(url: &str, started: std::time::Instant) -> anyhow::
     // remainder runs here for every call; under a bypass so do the trust
     // anchors, `rm -rf` of a root and secret values, which the guarded path
     // reaches at their own sites below, in their original order.
-    let bypassed =
+    let operator_bypass =
         std::env::var_os(DISABLE_HOOKS_ENV).is_some() || pm_guard_floor::pm_unrestricted();
+    // #11536: a divert worker lifts enforcement too, but keeps the rules carrier.
+    let divert_worker = std::env::var_os(DIVERT_WORKER_ENV).is_some();
+    let bypassed = operator_bypass || divert_worker;
     let architect = ArchitectGate::ambient(&payload);
     if pm_guard_floor::deny_floors(url, &payload, &hook_cwd, &architect, bypassed).await {
         return Ok(());
@@ -401,6 +404,12 @@ pub(crate) async fn pm_guard(url: &str, started: std::time::Instant) -> anyhow::
     // #7684: an operator escape hatch means hooks off, so the project-rules
     // carrier yields too and the hook prints nothing.
     if bypassed {
+        // #11536: an operator hatch beside it still wins and prints nothing.
+        if !operator_bypass
+            && let Some(carrier) = pm_guard_accounts::rules_carrier_response(&payload, &hook_cwd)
+        {
+            emit(carrier);
+        }
         return Ok(());
     }
     // #7975 round 2: and a parsed payload that names no classifiable tool call
