@@ -160,6 +160,8 @@ mod tm_hook_opportunity_10973;
 mod tm_hook_pretooluse_rewrite;
 // #7684: the project-rules carrier under each bypass and with pm-guard off.
 mod tm_hook_rules_carrier_7684;
+// #11536: the divert worker's narrower variable keeps the rules carrier.
+mod tm_hook_divert_worker_11536;
 mod tm_hook_session_end_8980;
 mod tm_hook_session_start_8531;
 // #8433 P0 (D09): a tainted session's new id reads tainted at SessionStart.
