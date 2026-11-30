@@ -325,6 +325,8 @@ mod tests {
                 "tga",
                 "trusty-events",
                 "trusty-console",
+                // #12265
+                "trusty-architect",
                 "trusty-mpm",
             ],
             "the fan-out must lose the control plane and nothing else"

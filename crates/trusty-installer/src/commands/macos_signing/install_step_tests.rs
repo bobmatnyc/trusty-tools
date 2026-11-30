@@ -118,6 +118,9 @@ fn signable_names_only_table_binaries() {
         "trusty-review",
         "trusty-installer",
         "tctl",
+        // #12265
+        "trusty-architect-sched",
+        "trusty-architect-il",
     ] {
         assert!(all.contains(&b), "{b} is not signed at install");
         assert!(set_of(b).is_some(), "{b}");

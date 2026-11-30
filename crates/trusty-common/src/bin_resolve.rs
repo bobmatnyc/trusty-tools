@@ -568,6 +568,41 @@ const CRATE_BINARIES: &[(&str, &[&str])] = &[
     // #11587: `cargo install trusty-browser` places both; the install sign
     // step must sign both, and its table test reads this row.
     ("trusty-browser", &["trusty-browser", "trusty-browser-mcp"]),
+    // #12265: every `src/bin` target of trusty-architect, scheduler first (the
+    // installer's health-gate binary). Mirrors release.yml's BINARIES list.
+    ("trusty-architect", ARCHITECT_BINARIES),
+];
+
+/// The 22 binaries `cargo install trusty-architect` places (#12265).
+///
+/// Why: the installer's ownership guard and tarball allowlist must know every
+/// one, or a release install drops 20 of them and a cargo install collides.
+/// What: the scheduler, then the other `src/bin` targets in name order.
+/// Test: `installed_binaries_covers_multi_binary_crates`; the installer's
+/// `architect_binaries_match_src_bin_and_release_yml` pins it to the crate.
+const ARCHITECT_BINARIES: &[&str] = &[
+    "trusty-architect-sched",
+    "trusty-architect-aliases",
+    "trusty-architect-brief-id",
+    "trusty-architect-dashboard-db",
+    "trusty-architect-dashboard-jsonl",
+    "trusty-architect-dashboard-updates",
+    "trusty-architect-gh-session-track",
+    "trusty-architect-ids36",
+    "trusty-architect-il",
+    "trusty-architect-il-agent",
+    "trusty-architect-level-lint",
+    "trusty-architect-replay",
+    "trusty-architect-ruling-pack",
+    "trusty-architect-spec-drift-check",
+    "trusty-architect-stale-tasks",
+    "trusty-architect-stalled-tasks",
+    "trusty-architect-state-archive",
+    "trusty-architect-statusline-tee",
+    "trusty-architect-task-wait-check",
+    "trusty-architect-usage",
+    "trusty-architect-usage-probe",
+    "trusty-architect-verify-claim",
 ];
 
 /// The binary names `cargo install <crate_name>` writes into the bin dir.
@@ -1126,6 +1161,9 @@ mod tests {
             ("trusty-search", "trusty-embedderd-py"),
             ("trusty-assistants", "ta"),
             ("trusty-assistants", "tagent"),
+            // #12265: the two the Architect cannot run without.
+            ("trusty-architect", "trusty-architect-sched"),
+            ("trusty-architect", "trusty-architect-il"),
         ] {
             assert!(
                 installed_binaries(krate).iter().any(|b| b == alias),

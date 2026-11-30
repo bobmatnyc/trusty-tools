@@ -14,7 +14,9 @@
 //! `--root`, else `ARCHITECT_PROJECT_DIR`, else the current directory. An
 //! empty, unreadable or invalid config is an error and a non-zero exit.
 //! `run` takes the daemon's lock first (`run_once_refuses_while_another_scheduler_holds_the_lock`).
-//! Test: `tests/sched_cli.rs` (one test per verb), `tests/sched_daemon.rs`.
+//! A lone `--version` (or `-V`) prints `trusty-architect-sched <version>` (#12265).
+//! Test: `tests/sched_cli.rs` (one test per verb), `tests/sched_daemon.rs`,
+//! `sched_version_flag_prints_the_crate_version`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -82,6 +84,16 @@ fn tally(reg: &Registry) -> (usize, usize, usize, usize) {
 /// # Errors
 /// [`SchedError`]; its [`SchedError::exit_code`] is the exit code.
 pub fn execute(argv: &[String], d: &Deps<'_>) -> Result<Outcome, SchedError> {
+    // #12265: `tctl install` health-gates this binary, and reads the installed
+    // build's version, with `--version`; it must print `<name> <semver>`.
+    if let [flag] = argv
+        && matches!(flag.as_str(), "--version" | "-V")
+    {
+        return ok(format!(
+            "trusty-architect-sched {}\n",
+            env!("CARGO_PKG_VERSION")
+        ));
+    }
     let args = parse(argv)?;
     let get = |n: &str| d.env.iter().find(|(k, _)| k == n).map(|(_, v)| v.clone());
     let root = crate::verbs::project_root(
