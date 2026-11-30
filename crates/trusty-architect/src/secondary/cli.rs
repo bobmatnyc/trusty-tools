@@ -381,17 +381,22 @@ fn prompt(opts: &Options) -> Outcome {
     }
 }
 
-/// The `SECONDARY_GUARD_TIMEOUT` budget; an unreadable value is no time at
-/// all (the wrapper's `sleep` fails and the guard is killed at once).
+/// Why: the wrapper must deny, never crash, on any `SECONDARY_GUARD_TIMEOUT`.
+/// What: the budget in seconds; an unreadable, negative, non-finite or
+/// out-of-range value is no time at all (the wrapper's `sleep` fails and the
+/// guard is killed at once), so the call is denied.
+/// Test: `pre_tool_denies_on_timeout`, `pre_tool_denies_on_out_of_range_timeout`
 fn limit(opts: &Options) -> Duration {
     match opts.env("SECONDARY_GUARD_TIMEOUT") {
         None => Duration::from_secs(4),
+        // #12286: `from_secs_f64` panics on `1e300` before the deny path;
+        // the checked form maps every unrepresentable value to zero.
         Some(v) => v
             .trim()
             .parse::<f64>()
             .ok()
-            .filter(|s| s.is_finite() && *s >= 0.0)
-            .map_or(Duration::ZERO, Duration::from_secs_f64),
+            .and_then(|s| Duration::try_from_secs_f64(s).ok())
+            .unwrap_or(Duration::ZERO),
     }
 }
 
@@ -486,8 +491,9 @@ mod tests {
         a.iter().map(|s| (*s).to_owned()).collect()
     }
 
-    #[test]
-    fn pre_tool_denies_on_timeout() {
+    /// Runs `pre-tool` once per budget with the audit log locked, so the guard
+    /// stalls, and asserts each run ends in the wrapper's deny.
+    fn assert_budgets_deny(budgets: &[&str]) {
         use std::os::fd::AsRawFd;
         let dir = tempfile::tempdir().unwrap();
         let d = dir.path();
@@ -503,7 +509,7 @@ mod tests {
         assert_eq!(unsafe { libc::flock(held.as_raw_fd(), libc::LOCK_EX) }, 0);
         let call = br#"{"tool_name": "TodoWrite", "tool_input": {}}"#;
         let mut stdin = || Ok(call.to_vec());
-        for budget in ["0.2", "soon"] {
+        for &budget in budgets {
             let now = ("SECONDARY_GUARD_NOW", "2026-11-30T12:00:00Z");
             let o = opts(d, &[("SECONDARY_GUARD_TIMEOUT", budget), now]);
             let out = run(&args(&["pre-tool"]), &mut stdin, &o);
@@ -514,6 +520,17 @@ mod tests {
             );
         }
         drop(held);
+    }
+
+    #[test]
+    fn pre_tool_denies_on_timeout() {
+        assert_budgets_deny(&["0.2", "soon"]);
+    }
+
+    // #12286: a value `Duration` cannot hold denies instead of panicking.
+    #[test]
+    fn pre_tool_denies_on_out_of_range_timeout() {
+        assert_budgets_deny(&["1e300", "-1", "-1e300", "nan", "inf", "-inf"]);
     }
 
     #[test]
