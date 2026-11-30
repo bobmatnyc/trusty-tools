@@ -651,17 +651,23 @@ async fn install_all(
 /// (#5518).
 ///
 /// What: Walks the error's source chain for a `download::ChecksumMismatch` or
-/// a `version_guard::DowngradeRefusal` (#10584). The chain, not just the head,
-/// because a caller may add context above it.
+/// a `version_guard::DowngradeRefusal` (#10584) other than `NotPublished`
+/// (#12341). The chain, not just the head, because a caller may add context
+/// above it.
 ///
 /// Test: `tests::is_integrity_failure_spots_a_checksum_mismatch_through_context`,
 /// `tests::is_integrity_failure_ignores_a_routine_failure`,
-/// `tests::is_integrity_failure_spots_a_downgrade_refusal`.
+/// `tests::is_integrity_failure_spots_a_downgrade_refusal`,
+/// `tests::optional_member_with_no_archive_or_crate_is_skipped_when_installed`.
 fn is_integrity_failure(e: &anyhow::Error) -> bool {
+    use crate::download::version_guard::DowngradeRefusal;
     // #10584: a downgrade refusal must not render as an optional skip either.
     e.chain().any(|c| {
         c.is::<crate::download::ChecksumMismatch>()
-            || c.is::<crate::download::version_guard::DowngradeRefusal>()
+            // #12341: no archive and no crate means nothing could replace the
+            // installed build — a routine failure, so an optional member skips.
+            || c.downcast_ref::<DowngradeRefusal>()
+                .is_some_and(|r| !matches!(r, DowngradeRefusal::NotPublished { .. }))
     })
 }
 

@@ -93,6 +93,23 @@ pub enum DowngradeRefusal {
         /// What went wrong determining the target.
         reason: String,
     },
+    /// No release archive was placed and crates.io has no such crate (#12341).
+    ///
+    /// Not an integrity failure: nothing exists that could replace the
+    /// installed build, so an optional member reports it as a routine skip.
+    #[error(
+        "not installing {crate_name}: no release archive is available and crates.io has no \
+         crate named {crate_name}; the installed build at {} ({installed}) was left in place",
+        path.display()
+    )]
+    NotPublished {
+        /// The crate being installed.
+        crate_name: String,
+        /// The installed build's version.
+        installed: String,
+        /// The installed binary's path.
+        path: PathBuf,
+    },
 }
 
 /// Refuse to replace `installed` with an older `target`.
@@ -240,9 +257,12 @@ async fn read_version_line(path: &Path, limit: Duration) -> Result<String, Strin
 /// be older than a dev build exactly as a GitHub release can.
 /// What: with nothing installed, `Ok`. Otherwise reads crates.io's newest
 /// stable version and applies [`check_no_downgrade`]; a failed lookup is
-/// `UnknownTarget` (fail closed).
+/// `UnknownTarget` (fail closed). A crates.io 404 (no such crate) is
+/// `NotPublished`, so `cargo install` never runs for a crate that is absent.
 /// Test: `version_guard_tests::cargo_fallback_refuses_an_older_crates_io_release`,
-/// `version_guard_tests::cargo_fallback_refuses_when_crates_io_is_unreachable`.
+/// `version_guard_tests::cargo_fallback_refuses_when_crates_io_is_unreachable`,
+/// `install_tests::optional_member_with_no_archive_or_crate_is_skipped_when_installed`,
+/// `install_tests::required_member_with_no_archive_or_crate_still_fails`.
 pub(crate) async fn guard_cargo_fallback(
     crate_name: &str,
     installed: Option<&InstalledBuild>,
@@ -271,7 +291,7 @@ pub(crate) async fn guard_cargo_fallback_at(
     let Some(installed) = installed else {
         return Ok(());
     };
-    let target = crates_io_latest_at(client, api_base, crate_name, limit)
+    let lookup = crates_io_latest_at(client, api_base, crate_name, limit)
         .await
         .map_err(|e| DowngradeRefusal::UnknownTarget {
             crate_name: crate_name.to_owned(),
@@ -279,16 +299,26 @@ pub(crate) async fn guard_cargo_fallback_at(
             path: installed.path.clone(),
             reason: format!("crates.io lookup failed: {e:#}"),
         })?;
+    // #12341: crates.io's 404 is a definite "no such crate", not a failed
+    // lookup; `cargo install` would place nothing, so nothing can be downgraded.
+    let Some(target) = lookup else {
+        return Err(DowngradeRefusal::NotPublished {
+            crate_name: crate_name.to_owned(),
+            installed: installed.version.clone(),
+            path: installed.path.clone(),
+        });
+    };
     check_no_downgrade(crate_name, installed, &target)
 }
 
-/// crates.io's newest stable version of `crate_name`.
+/// crates.io's newest stable version of `crate_name`; `None` when crates.io
+/// answers 404 (no such crate, #12341).
 async fn crates_io_latest_at(
     client: &reqwest::Client,
     api_base: &str,
     crate_name: &str,
     limit: Duration,
-) -> anyhow::Result<String> {
+) -> anyhow::Result<Option<String>> {
     use anyhow::Context;
 
     #[derive(serde::Deserialize)]
@@ -302,7 +332,7 @@ async fn crates_io_latest_at(
     }
 
     let url = format!("{api_base}/{crate_name}");
-    let body: Body = client
+    let resp = client
         .get(&url)
         // #10584 review: the shared client has no timeout; a stall is a hang.
         .timeout(limit)
@@ -313,15 +343,23 @@ async fn crates_io_latest_at(
         )
         .send()
         .await
-        .with_context(|| format!("fetching {url}"))?
+        .with_context(|| format!("fetching {url}"))?;
+    // #12341: only 404 means "no such crate"; every other error status stays
+    // a failed lookup (fail closed).
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    let body: Body = resp
         .error_for_status()
         .with_context(|| format!("{url} returned an error status"))?
         .json()
         .await
         .with_context(|| format!("parsing {url}"))?;
-    body.krate
+    let version = body
+        .krate
         .max_stable_version
-        .with_context(|| format!("{url} lists no stable version"))
+        .with_context(|| format!("{url} lists no stable version"))?;
+    Ok(Some(version))
 }
 
 #[cfg(test)]

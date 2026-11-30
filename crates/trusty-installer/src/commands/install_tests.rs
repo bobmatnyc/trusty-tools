@@ -129,6 +129,77 @@ fn is_integrity_failure_spots_a_downgrade_refusal() {
     assert!(is_integrity_failure(&e));
 }
 
+/// Run the cargo-fallback guard for a member whose binary is installed while
+/// crates.io answers 404, and classify the error as `install_all` does (#12341).
+/// Returns the error `install_one` propagates and its `integrity_ok` flag.
+async fn unpublished_installed_member_failure() -> (anyhow::Error, bool) {
+    use crate::download::test_fixture::{serve_fixture, Routes};
+    use crate::download::version_guard::{guard_cargo_fallback_at, InstalledBuild};
+    let mut routes: Routes = std::collections::HashMap::new();
+    routes.insert(
+        "/api/v1/crates/trusty-summarizer".to_owned(),
+        (
+            404,
+            br#"{"errors":[{"detail":"crate `trusty-summarizer` does not exist"}]}"#.to_vec(),
+        ),
+    );
+    let api = format!("{}/api/v1/crates", serve_fixture(routes).await);
+    let installed = InstalledBuild {
+        path: std::path::PathBuf::from("/bin/trusty-summarizer"),
+        version: "0.2.0".to_owned(),
+    };
+    let client = crate::download::http_client();
+    let limit = std::time::Duration::from_secs(10);
+    let refusal =
+        guard_cargo_fallback_at(&client, &api, "trusty-summarizer", Some(&installed), limit)
+            .await
+            .expect_err("an absent crate must stop the cargo fallback before it runs");
+    let e = anyhow::Error::new(refusal);
+    let integrity_ok = !is_integrity_failure(&e);
+    (e, integrity_ok)
+}
+
+/// Why (#12341): an optional member with no release archive and no crates.io
+/// crate failed the whole install (exit 2) when its binary was already on
+/// disk — the guard read crates.io's 404 as a failed lookup.
+/// What: a 404 crates.io fixture and an installed build; asserts the failure is
+/// not an integrity failure and an optional outcome for it exits 0.
+/// Test: This is the test.
+#[tokio::test]
+async fn optional_member_with_no_archive_or_crate_is_skipped_when_installed() {
+    let (e, integrity_ok) = unpublished_installed_member_failure().await;
+    assert!(
+        integrity_ok,
+        "an absent crate is not an integrity failure: {e:#}"
+    );
+    let report = InstallReport::build(vec![
+        outcome("trusty-search", true, "installed"),
+        InstallOutcome {
+            integrity_ok,
+            ..optional_outcome("trusty-summarizer", false, &e.to_string())
+        },
+    ]);
+    assert!(report.all_ok, "{e:#}");
+    assert_eq!(report.exit_code(), 0);
+}
+
+/// Why (#12341): the optional skip must not reach a REQUIRED member.
+/// What: the same 404 state for a required member; asserts the run fails.
+/// Test: This is the test.
+#[tokio::test]
+async fn required_member_with_no_archive_or_crate_still_fails() {
+    let (e, integrity_ok) = unpublished_installed_member_failure().await;
+    let report = InstallReport::build(vec![
+        outcome("trusty-search", true, "installed"),
+        InstallOutcome {
+            integrity_ok,
+            ..outcome("trusty-summarizer", false, &e.to_string())
+        },
+    ]);
+    assert!(!report.all_ok, "{e:#}");
+    assert_eq!(report.exit_code(), 2);
+}
+
 /// Why: The JSON envelope is a public contract; pin its shape.
 /// What: Builds a report and asserts the serialised keys/values.
 /// Test: This is the test.
