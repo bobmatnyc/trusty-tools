@@ -16,7 +16,7 @@
 //! the owner profile and exits 1 without it; an uncaught exception prints
 //! the traceback's last line only.
 //! Test: `secondary_cli_matches_python_goldens` (tests/secondary_parity.rs),
-//! `pre_tool_denies_on_timeout`, `pre_tool_denies_without_a_users_dir`.
+//! `pre_tool_denies_on_timeout`, `missing_users_dir_messages_name_the_setting`.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -38,6 +38,9 @@ use crate::writers::{Outcome, no_checkout, outcome};
 const PROG: &str = "secondary-guard.py";
 /// The wrapper's own deny line (`secondary-guard.sh`), byte for byte.
 pub const WRAPPER_DENY: &str = "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"secondary-guard: SU-20 guard failed or timed out, denied\"}}\n";
+/// #12286: what a missing users directory lacks, named in the pre-tool deny
+/// reason and the held-reply message so the user knows what to set.
+const NO_USERS_DIR: &str = "no users directory (set SECONDARY_USERS_DIR)";
 
 /// What the caller supplies besides argv and stdin.
 #[derive(Debug, Clone, Default)]
@@ -291,6 +294,14 @@ pub fn run(args: &[String], stdin: ReadStdin<'_>, opts: &Options) -> Outcome {
         return prompt(opts);
     }
     let Some(d) = users_dir(opts) else {
+        if index == 2 {
+            // #12286: the held reply names the missing setting.
+            return outcome(
+                String::new(),
+                format!("{PROG}: reply held: {NO_USERS_DIR}\n"),
+                1,
+            );
+        }
         return no_checkout(PROG, "; set SECONDARY_USERS_DIR");
     };
     match index {
@@ -388,9 +399,11 @@ fn limit(opts: &Options) -> Duration {
 /// under the timeout; anything but a clean exit 0 is the wrapper's deny.
 fn wrapped_pre_tool(args: &[String], stdin: ReadStdin<'_>, opts: &Options) -> Outcome {
     let Some(d) = users_dir(opts) else {
-        // #12286: no users directory to check; fail closed with the reason on stderr.
+        // #12286: no users directory to check; fail closed, the deny reason
+        // naming the missing setting, the checkout reason on stderr.
+        let deny = WRAPPER_DENY.replace("guard failed or timed out", NO_USERS_DIR);
         let why = no_checkout(PROG, "; set SECONDARY_USERS_DIR").stderr;
-        return outcome(WRAPPER_DENY.to_owned(), why, 0);
+        return outcome(deny, why, 0);
     };
     if !d.join("current.json").exists() {
         return outcome(String::new(), String::new(), 0);
@@ -504,16 +517,23 @@ mod tests {
     }
 
     #[test]
-    fn pre_tool_denies_without_a_users_dir() {
+    fn missing_users_dir_messages_name_the_setting() {
         let o = Options::default();
         let mut stdin = || Ok(b"{}".to_vec());
         let out = run(&args(&["pre-tool", "--role", "pm"]), &mut stdin, &o);
-        assert_eq!(out.stdout, WRAPPER_DENY);
+        assert_eq!(
+            out.stdout,
+            "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"secondary-guard: SU-20 no users directory (set SECONDARY_USERS_DIR), denied\"}}\n"
+        );
         assert!(out.stderr.contains("SECONDARY_USERS_DIR"));
         assert_eq!(run(&args(&["sweep"]), &mut stdin, &o).code, 1);
+        let held = run(&args(&["reply-check", "--user", "u"]), &mut stdin, &o);
         assert_eq!(
-            run(&args(&["reply-check", "--user", "u"]), &mut stdin, &o).code,
-            1
+            (held.stderr.as_str(), held.code),
+            (
+                "secondary-guard.py: reply held: no users directory (set SECONDARY_USERS_DIR)\n",
+                1
+            )
         );
     }
 
