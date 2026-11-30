@@ -481,7 +481,7 @@ pub static LOCKED_PATH_WRITE: GuardPolicy = policy(
 pub static LIVE_ROOT_REMOVAL: GuardPolicy = policy(
     "GP-054",
     "live-root-removal",
-    "No git worktree remove (with or without --force) or rm of a directory a live session uses as its root or a live tmux pane stands in; an untaken census refuses too.",
+    "No git worktree remove (with or without --force) or rm of a directory a live session uses as its root or a live tmux pane stands in; an untaken census or an unresolved recursive delete target refuses too.",
     "#12224",
     ALL,
     true,

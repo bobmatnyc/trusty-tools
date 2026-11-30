@@ -1,0 +1,408 @@
+//! Variables a command assigns itself, for the live-root delete rule (#12231).
+//!
+//! Why: `d=/x; rm -rf "$d"` names its target as surely as `rm -rf /x`, and
+//! refusing it would refuse the most common way a cleanup is written. A
+//! variable assigned anywhere else — an earlier command, a loop, `read`, a
+//! branch that may not run — holds a value the guard cannot know.
+//! What: [`VarTracker`] follows the plain assignments of one command in walk
+//! order, with the same operator rules [`CwdTracker`] applies to a `cd`: a
+//! binding counts only when it surely ran for the command that reads it. A
+//! name binds only when the command assigns it exactly once, as a plain
+//! `NAME=value` step, and nothing else in the command can assign it
+//! ([`Trust`]). A value binds when it is literal after the known
+//! substitutions, or when it is exactly `$(mktemp …)`.
+//! Test: `refuses_a_literal_variable_naming_a_live_root_12231`,
+//! `allows_a_literal_variable_naming_no_live_root_12231`,
+//! `refuses_a_variable_reassigned_or_not_surely_assigned_12231`.
+//!
+//! [`CwdTracker`]: crate::commands::pm_guard_bash::main_checkout::cd_tracking::CwdTracker
+
+use std::collections::{HashMap, HashSet};
+
+use crate::commands::hook_rewrite::first_command_token;
+use crate::commands::pm_guard_bash::PathEnv;
+use crate::commands::pm_guard_bash::shell_groups::{Sep, Step};
+
+/// The variables `resolve_target_path` expands from the environment.
+pub(super) const ENV_NAMES: &[&str] = &["TMPDIR", "TMP", "HOME", "PWD"];
+
+/// Builtins that assign a variable named by a bare word (`for d in`,
+/// `read d`, `unset d`, `printf -v d`).
+const ASSIGNING_WORDS: &[&str] = &[
+    "for",
+    "select",
+    "read",
+    "mapfile",
+    "readarray",
+    "getopts",
+    "unset",
+    "declare",
+    "typeset",
+    "local",
+    "export",
+    "readonly",
+    "let",
+    "printf",
+    "wait",
+];
+
+/// What a bound variable holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Value {
+    /// A literal path text; `$TMPDIR`, `$TMP` and `$HOME` already expanded.
+    Literal(String),
+    /// A fresh directory or file `mktemp` made in this command.
+    Mktemp,
+}
+
+/// Which names the command may bind: assigned exactly once, as a plain step,
+/// and by nothing else in the command.
+pub(super) struct Trust {
+    plain: HashMap<String, usize>,
+    /// A `source`/`.` step can assign any name.
+    poisoned: bool,
+    parsed: bool,
+    words: HashSet<String>,
+    assigning: bool,
+}
+
+impl Trust {
+    /// Read `command` once, before the walk.
+    pub(super) fn new(command: &str, steps: &[Step], parsed: bool) -> Self {
+        let mut plain: HashMap<String, usize> = HashMap::new();
+        let mut poisoned = false;
+        for step in steps {
+            let Step::Command(text) = step else { continue };
+            if matches!(
+                first_command_token(text.trim()).as_deref(),
+                Some("source" | ".")
+            ) {
+                poisoned = true;
+            }
+            for (name, _) in parse_assignment(text).unwrap_or_default() {
+                *plain.entry(name).or_default() += 1;
+            }
+        }
+        let words: HashSet<String> = command
+            .split(|c: char| c.is_whitespace() || ";&|(){}\"'`".contains(c))
+            .filter(|w| !w.is_empty())
+            .map(str::to_string)
+            .collect();
+        let assigning = ASSIGNING_WORDS.iter().any(|w| words.contains(*w));
+        Self {
+            plain,
+            poisoned,
+            parsed,
+            words,
+            assigning,
+        }
+    }
+
+    /// Whether `name` may bind: one plain assignment, and no other form in
+    /// `command` that could assign it.
+    pub(super) fn trusted(&self, command: &str, name: &str) -> bool {
+        self.parsed
+            && !self.poisoned
+            && self.plain.get(name) == Some(&1)
+            && assignment_mentions(command, name) == 1
+            && !(self.assigning && self.words.contains(name))
+    }
+
+    /// Whether `command` assigns `name` in any form at all.
+    pub(super) fn assigns(&self, command: &str, name: &str) -> bool {
+        self.poisoned
+            || self.plain.contains_key(name)
+            || assignment_mentions(command, name) > 0
+            || (self.assigning && self.words.contains(name))
+    }
+}
+
+/// How many times `name` appears in `command` in an assigning position:
+/// `name=`, `name+=`, `name:=` (inside `${…}`) or `name[`, not preceded by a
+/// name character, `$` or `-`.
+fn assignment_mentions(command: &str, name: &str) -> usize {
+    let bytes = command.as_bytes();
+    command
+        .match_indices(name)
+        .filter(|(at, _)| {
+            let before = at.checked_sub(1).map(|i| bytes[i]);
+            if before.is_some_and(|b| is_name_byte(b) || b == b'$' || b == b'-') {
+                return false;
+            }
+            let rest = &command[at + name.len()..];
+            rest.starts_with('=')
+                || rest.starts_with("+=")
+                || rest.starts_with(":=")
+                || rest.starts_with('[')
+        })
+        .count()
+}
+
+fn is_name_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+/// Whether `s` is a shell variable name.
+pub(super) fn is_name(s: &str) -> bool {
+    s.bytes().next().is_some_and(|b| !b.is_ascii_digit()) && s.bytes().all(is_name_byte)
+}
+
+/// An assignment's right-hand side as written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Raw {
+    /// Unquoted by `shlex`.
+    Text(String),
+    /// Exactly `$(mktemp …)`, quoted or not, or the backtick form.
+    Mktemp,
+}
+
+/// The `NAME=value` pairs of a step that is nothing but assignments.
+///
+/// What: `None` for any other step. `tmp=$(mktemp -d)` and its quoted and
+/// backtick forms come back as [`Raw::Mktemp`] when the substitution holds no
+/// other expansion or operator.
+pub(super) fn parse_assignment(text: &str) -> Option<Vec<(String, Raw)>> {
+    let trimmed = text.trim();
+    let (name, rhs) = trimmed.split_once('=')?;
+    if is_name(name) && is_mktemp(rhs) {
+        return Some(vec![(name.to_string(), Raw::Mktemp)]);
+    }
+    let argv = shlex::split(trimmed)?;
+    if argv.is_empty() {
+        return None;
+    }
+    argv.iter()
+        .map(|word| {
+            let (name, value) = word.split_once('=')?;
+            is_name(name).then(|| (name.to_string(), Raw::Text(value.to_string())))
+        })
+        .collect()
+}
+
+/// Whether `rhs` is exactly one `mktemp` substitution with plain arguments.
+fn is_mktemp(rhs: &str) -> bool {
+    let rhs = rhs
+        .strip_prefix('"')
+        .and_then(|r| r.strip_suffix('"'))
+        .unwrap_or(rhs);
+    let body = rhs
+        .strip_prefix("$(")
+        .and_then(|r| r.strip_suffix(')'))
+        .or_else(|| rhs.strip_prefix('`').and_then(|r| r.strip_suffix('`')));
+    body.is_some_and(|body| {
+        (body == "mktemp" || body.starts_with("mktemp "))
+            && !body.contains(['$', '`', '(', ')', ';', '&', '|', '<', '>', '"', '\''])
+    })
+}
+
+/// An assignment waiting for the operator after it.
+struct Pending {
+    pairs: Vec<(String, Value)>,
+    /// Ran unconditionally: not behind `&&`/`||` or in a skippable group.
+    sure: bool,
+    /// Not the right operand of `||`.
+    head: bool,
+}
+
+/// The state a child shell restores when it ends.
+struct Frame {
+    bound: HashMap<String, Value>,
+    broken: Vec<String>,
+    prev: Option<Sep>,
+}
+
+/// The names surely bound before each command of a walk (#12231).
+pub(super) struct VarTracker<'a> {
+    command: &'a str,
+    trust: Trust,
+    env: &'a PathEnv,
+    bound: HashMap<String, Value>,
+    /// Bound after `&&`; unbound again at the first other operator.
+    broken: Vec<String>,
+    prev: Option<Sep>,
+    pending: Option<Pending>,
+    stack: Vec<Frame>,
+    /// One entry per open brace group: whether it may not run at all.
+    groups: Vec<bool>,
+}
+
+impl<'a> VarTracker<'a> {
+    pub(super) fn new(command: &'a str, trust: Trust, env: &'a PathEnv) -> Self {
+        Self {
+            command,
+            trust,
+            env,
+            bound: HashMap::new(),
+            broken: Vec::new(),
+            prev: None,
+            pending: None,
+            stack: Vec::new(),
+            groups: Vec::new(),
+        }
+    }
+
+    /// What `name` surely holds here, if the command bound it.
+    pub(super) fn bound(&self, name: &str) -> Option<&Value> {
+        self.bound.get(name)
+    }
+
+    /// Whether the command assigns `name` in any form.
+    pub(super) fn assigns(&self, name: &str) -> bool {
+        self.trust.assigns(self.command, name)
+    }
+
+    /// Read one step, before the `cd` tracker consumes it.
+    pub(super) fn step(&mut self, step: &Step) {
+        match step {
+            Step::Enter => {
+                self.settle(None);
+                self.stack.push(Frame {
+                    bound: self.bound.clone(),
+                    broken: std::mem::take(&mut self.broken),
+                    prev: self.prev.take(),
+                });
+            }
+            Step::Leave => {
+                self.settle(None);
+                if let Some(frame) = self.stack.pop() {
+                    self.bound = frame.bound;
+                    self.broken = frame.broken;
+                    self.prev = frame.prev;
+                }
+            }
+            Step::Then(sep) => {
+                self.settle(Some(*sep));
+                self.prev = Some(*sep);
+            }
+            Step::Not => {}
+            Step::OpenGroup => {
+                let skippable = self.may_not_run() || self.prev.is_some_and(|s| s != Sep::Seq);
+                self.groups.push(skippable);
+            }
+            Step::CloseGroup => {
+                self.groups.pop();
+            }
+            Step::Command(text) => {
+                self.settle(None);
+                self.assign(text);
+            }
+        }
+    }
+
+    /// Record the assignments of `text`, if it is nothing else.
+    fn assign(&mut self, text: &str) {
+        // A pipeline stage runs in a subshell; its assignment ends there.
+        if self.prev == Some(Sep::Pipe) {
+            return;
+        }
+        let Some(pairs) = parse_assignment(text) else {
+            return;
+        };
+        let pairs = pairs
+            .into_iter()
+            .filter(|(name, _)| self.trust.trusted(self.command, name))
+            .filter_map(|(name, raw)| {
+                let value = match raw {
+                    Raw::Mktemp => Value::Mktemp,
+                    Raw::Text(text) => Value::Literal(self.literal(&text)?),
+                };
+                Some((name, value))
+            })
+            .collect();
+        self.pending = Some(Pending {
+            pairs,
+            sure: !self.may_not_run() && !matches!(self.prev, Some(Sep::And | Sep::Or)),
+            head: self.prev != Some(Sep::Or),
+        });
+    }
+
+    /// `text` as a literal path once bound names and the environment are
+    /// substituted; `None` when anything else would expand.
+    fn literal(&self, text: &str) -> Option<String> {
+        let mut out = text.to_string();
+        if out == "~" || out.starts_with("~/") {
+            out = format!("{}{}", self.env.home.as_deref()?, &out[1..]);
+        }
+        let mut names: Vec<String> = Vec::new();
+        for (at, _) in out.match_indices('$') {
+            let (name, _) = reference_at(&out[at..])?;
+            names.push(name);
+        }
+        for name in names {
+            let value = match self.bound.get(&name) {
+                Some(Value::Literal(v)) => v.clone(),
+                Some(Value::Mktemp) => return None,
+                None if self.assigns(&name) || name == "PWD" => return None,
+                None => match name.as_str() {
+                    "TMPDIR" => self.env.tmpdir.clone()?,
+                    "TMP" => self.env.tmp.clone()?,
+                    "HOME" => self.env.home.clone()?,
+                    _ => return None,
+                },
+            };
+            out = replace_reference(&out, &name, &value);
+        }
+        let unsafe_char = |c: char| c.is_whitespace() || "$`*?[]{}()|;&<>\"'\\".contains(c);
+        (!out.contains(unsafe_char) && !out.split([':', '/']).any(|c| c.starts_with('~')))
+            .then_some(out)
+    }
+
+    fn may_not_run(&self) -> bool {
+        self.groups.last().copied().unwrap_or(false)
+    }
+
+    /// Apply a pending assignment now that the operator after it is known.
+    fn settle(&mut self, sep: Option<Sep>) {
+        if let Some(pending) = self.pending.take() {
+            match sep {
+                Some(Sep::Pipe | Sep::Background) => {}
+                _ if pending.sure => self.bound.extend(pending.pairs),
+                Some(Sep::And) if pending.head => {
+                    self.broken
+                        .extend(pending.pairs.iter().map(|(n, _)| n.clone()));
+                    self.bound.extend(pending.pairs);
+                }
+                _ => {}
+            }
+        }
+        if sep.is_some_and(|sep| sep != Sep::And) {
+            for name in std::mem::take(&mut self.broken) {
+                self.bound.remove(&name);
+            }
+        }
+    }
+}
+
+/// The variable `$NAME` or `${NAME}` at the start of `text`, and its length;
+/// `None` for any other `$` form.
+pub(super) fn reference_at(text: &str) -> Option<(String, usize)> {
+    let rest = text.strip_prefix('$')?;
+    if let Some(inner) = rest.strip_prefix('{') {
+        let end = inner.find('}')?;
+        let name = &inner[..end];
+        return is_name(name).then(|| (name.to_string(), end + 3));
+    }
+    let len = rest.bytes().take_while(|b| is_name_byte(*b)).count();
+    let name = &rest[..len];
+    is_name(name).then(|| (name.to_string(), len + 1))
+}
+
+/// `text` with every `$name` and `${name}` replaced by `value`.
+pub(super) fn replace_reference(text: &str, name: &str, value: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < text.len() {
+        if text[i..].starts_with('$')
+            && let Some((found, len)) = reference_at(&text[i..])
+            && found == name
+        {
+            out.push_str(value);
+            i += len;
+            continue;
+        }
+        let ch = text[i..].chars().next().unwrap_or_default();
+        out.push(ch);
+        i += ch.len_utf8().max(1);
+    }
+    out
+}

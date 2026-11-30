@@ -63,7 +63,7 @@ struct Frame {
 }
 
 /// The candidate working directories across a walk of [`Step`]s (#9146).
-pub(super) struct CwdTracker<'a> {
+pub(in crate::commands::pm_guard_bash) struct CwdTracker<'a> {
     env: &'a PathEnv,
     cwds: Vec<PathBuf>,
     /// Where a later command may stand if the `&&` chain after an uncertain
@@ -81,7 +81,7 @@ pub(super) struct CwdTracker<'a> {
 
 impl<'a> CwdTracker<'a> {
     /// A tracker standing in `cwd`.
-    pub(super) fn new(cwd: &Path, env: &'a PathEnv) -> Self {
+    pub(in crate::commands::pm_guard_bash) fn new(cwd: &Path, env: &'a PathEnv) -> Self {
         Self {
             env,
             cwds: vec![cwd.to_path_buf()],
@@ -95,13 +95,13 @@ impl<'a> CwdTracker<'a> {
     }
 
     /// Every directory the next command may run in; never empty.
-    pub(super) fn cwds(&self) -> &[PathBuf] {
+    pub(in crate::commands::pm_guard_bash) fn cwds(&self) -> &[PathBuf] {
         &self.cwds
     }
 
     /// Read one step. A command other than `cd` comes back for the caller to
     /// judge against [`Self::cwds`]; everything else is absorbed.
-    pub(super) fn step(&mut self, step: Step) -> Option<String> {
+    pub(in crate::commands::pm_guard_bash) fn step(&mut self, step: Step) -> Option<String> {
         match step {
             Step::Enter => {
                 self.settle(None);

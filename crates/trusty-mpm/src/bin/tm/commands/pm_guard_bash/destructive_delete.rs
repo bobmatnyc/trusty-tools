@@ -62,7 +62,11 @@
 //!
 //! Residual bypasses accepted, stated rather than hidden:
 //! - Indirection through a shell variable (`X=/; rm -rf "$X"`) or a command
-//!   substitution (`rm -rf "$(mktemp -d)"`) is not resolved.
+//!   substitution (`rm -rf "$(mktemp -d)"`) is not resolved by this rule. The
+//!   GP-054 live-root rule runs first and refuses a recursive delete through
+//!   an expansion it cannot resolve, for every caller, unless the target is
+//!   a same-command `mktemp` or literal variable or sits under a temp root
+//!   (#12231).
 //! - A verb reached via `xargs` or a genuine shell function/alias override of
 //!   `rm` itself (not the `\`/`command`/`builtin` bypass idioms, which this
 //!   module resolves) is not detected — this scans the command TEXT, it does
