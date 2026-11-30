@@ -1,7 +1,7 @@
 //! The `tm doctor` `summarizer` check — is `trusty-summarizer` on PATH (#12263).
 //!
 //! Why: the shipped agent instructions tell agents to outline large files with
-//! `trusty-summarizer`, and 2.0.0 includes it (owner ruling 2026-11-29). A host
+//! `trusty-summarizer`, and 2.0.0 includes it (#12262). A host
 //! without the binary gave no sign of it, so every agent run there hit a
 //! missing command with no diagnostic.
 //! What: [`check_summarizer`] resolves the binary through the shared
