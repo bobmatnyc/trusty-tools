@@ -40,6 +40,8 @@ pub mod rss;
 // #9275: token-exact chunking for embedders with a bounded input window.
 mod chunk;
 mod fast_embedder;
+// #12271: model, dimension and precision of a backend's vectors.
+mod identity;
 // #10662: shared with trusty-agents, which owned this retry since #812.
 mod init_retry;
 mod types;
@@ -77,6 +79,7 @@ mod chunk_tests;
 
 pub use chunk::{CHUNK_OVERLAP_PERCENT, ChunkError, ChunkTokenizer, TextChunk, chunk_text};
 pub use fast_embedder::{FASTEMBED_MAX_LENGTH, FastEmbedder};
+pub use identity::{EmbedderIdentity, PRECISION_FP32, PRECISION_INT8, fastembed_identity};
 pub use init_retry::{InitRetryPolicy, retry_transient_init};
 pub use types::{
     CudaOptions, DEFAULT_CACHE_CAPACITY, DEFAULT_CUDA_GPU_MEM_LIMIT_BYTES,
