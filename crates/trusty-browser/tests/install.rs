@@ -22,8 +22,9 @@ use trusty_browser::launchd::{Launchctl, Layout, Outcome};
 // #11529, #11284, #11371, #11808: the tree published before #11211, as an upgraded install still carries it.
 const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97ba3fbdb3cf69";
 /// #11211: pins the embedded Rust tree (tabs, screenshots and coordinate input in pages.js);
-/// update it with every extension change (#11570: the worker lost its quiet-period table wipe).
-const EMBEDDED_SIGNATURE: &str = "b8cafb5a851145dbd6d5ea4c9b39d5b8f8c53201b03b4a11854e88aa2ffd0e17";
+/// update it with every extension change (#11570: the worker lost its quiet-period table wipe;
+/// #11359: pages_read.js lists clickables and reports hidden and covered state).
+const EMBEDDED_SIGNATURE: &str = "5cb3cc5c29a5fa65d1b0a0931fd64e92865915965507ea40d778b88a3b76cfb2";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";
