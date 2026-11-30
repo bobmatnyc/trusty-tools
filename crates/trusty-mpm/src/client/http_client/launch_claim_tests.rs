@@ -449,6 +449,68 @@ async fn a_live_legacy_record_refuses_the_launch_10101() {
     assert!(logged(&log).is_empty(), "tmux ran: {:?}", logged(&log));
 }
 
+/// A fake `tmux` under `dir` that writes `stderr` and exits `code`.
+fn probe_tmux(dir: &Path, label: &str, code: i32, stderr: &str) -> PathBuf {
+    let bin = dir.join(format!("tmux-{label}"));
+    let script = format!("#!/bin/sh\nprintf '%s\\n' '{stderr}' >&2\nexit {code}\n");
+    trusty_common::exec_stub::write_executable(&bin, script).expect("fake tmux");
+    bin
+}
+
+/// #12210: a legacy holder whose tmux session runs, or whose probe cannot
+/// tell, is named as live (directory, attach command, what `--force` kills)
+/// before any delete command. Red before: the refusal printed the `--force`
+/// delete with no word that the session may be live.
+#[serial_test::serial]
+#[tokio::test]
+async fn a_live_or_unknown_legacy_holder_is_warned_before_force_12210() {
+    let project = crate::test_support::hermetic_temp_dir();
+    let name = "tm-held-12210";
+    let row = legacy(name, Some("Active"), "/elsewhere");
+    let (_seen, url) = spawn_stub(vec![], vec![row], resumed("x", "active")).await;
+    let client = DaemonClient::new(&url);
+    let denied = "error connecting to /tmp/x (Permission denied)";
+    let cases = [
+        (
+            "running",
+            probe_tmux(project.path(), "up", 0, ""),
+            "is running",
+        ),
+        (
+            "unreadable",
+            probe_tmux(project.path(), "denied", 1, denied),
+            "Permission denied",
+        ),
+        (
+            "no binary",
+            project.path().join("no-such-tmux"),
+            "could not be run",
+        ),
+    ];
+    for (case, bin, said) in cases {
+        let err = crate::core::tmux::with_tmux_binary(
+            bin,
+            client.claim_launch_name(name, project.path()),
+        )
+        .await
+        .expect_err(case)
+        .to_string();
+        let delete = err.find("tm sessions delete");
+        let warning = err.find(said);
+        assert!(
+            matches!((warning, delete), (Some(w), Some(d)) if w < d),
+            "{case}: the liveness word must precede the delete: {err}"
+        );
+        for part in [
+            "in /elsewhere",
+            "attach-session",
+            "kills that tmux session and anything running in it",
+        ] {
+            assert!(err.contains(part), "{case}: missing {part:?}: {err}");
+        }
+    }
+}
+
 /// #10101 D3c: a TUI `/connect` under a name a `Stopped` managed record
 /// holds resumes that record (its id) and registers and creates nothing.
 /// Red before: the TUI registered a new record and launched a second PM.

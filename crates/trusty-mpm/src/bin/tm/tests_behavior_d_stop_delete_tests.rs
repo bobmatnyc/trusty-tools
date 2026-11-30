@@ -686,7 +686,8 @@ async fn picker_and_verb_route_each_state_identically() {
 // ── the launch refusal's delete hint runs verbatim (#12210) ─────────────────
 
 /// #12210: the command a `tm launch` refusal prints for a leftover legacy
-/// record must run when copied verbatim. Red before: the hint named the tmux
+/// record whose tmux session is gone must run when copied verbatim. The live
+/// branch is `a_live_or_unknown_legacy_holder_is_warned_before_force_12210`. Red before: the hint named the tmux
 /// name (`tm session delete tm-…`), which the managed delete leg rejects with
 /// `400 invalid session id`, so the copied command exited 1.
 ///
@@ -717,12 +718,26 @@ async fn launch_refusal_delete_hint_runs_verbatim_12210() {
     let (url, handle) = serve_stub(trusty_mpm::daemon::api::router(state)).await;
     let daemon = trusty_mpm::client::DaemonClient::with_client(reqwest::Client::new(), &url);
 
+    // The record's tmux session is gone: a fake tmux answers `has-session`
+    // the way tmux does for a missing session.
     let project = crate::test_support::hermetic_temp_dir();
-    let refusal = daemon
-        .claim_launch_name(&name, project.path())
-        .await
-        .expect_err("a live legacy record refuses the launch")
-        .to_string();
+    let gone = project.path().join("tmux-gone");
+    trusty_common::exec_stub::write_executable(
+        &gone,
+        "#!/bin/sh\necho \"can't find session: x\" >&2\nexit 1\n",
+    )
+    .expect("fake tmux");
+    let refusal = trusty_mpm::core::tmux::with_tmux_binary(
+        gone,
+        daemon.claim_launch_name(&name, project.path()),
+    )
+    .await
+    .expect_err("a live legacy record refuses the launch")
+    .to_string();
+    assert!(
+        !refusal.contains("running"),
+        "a gone holder is not live: {refusal}"
+    );
     let hint = refusal
         .split('`')
         .find(|seg| seg.starts_with("tm ") && seg.contains(" delete "))
