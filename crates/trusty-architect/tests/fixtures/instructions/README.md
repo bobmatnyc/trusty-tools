@@ -22,7 +22,13 @@ owner `Pat`. The schema's descriptions get the same treatment.
 
 From this directory, with CPython 3.14 and the Architect checkout:
 
-    python3 -I gen_goldens.py <architect checkout>
+    python3 -I gen_goldens.py --scrub-pattern <regex> <architect checkout>
+
+`<regex>` matches the owner name the scripts hard-code; the generator
+replaces it with `Pat`. You can set `ARCHITECT_GOLDENS_SCRUB_PATTERN`
+instead of passing the flag. The name is not stored in this repository, so
+the generator exits with status 2 when neither is set: a run without the
+pattern would write the real name into `goldens.json`.
 
 It imports `scripts/instructions.py` (which imports the other three scripts,
 `dashboard_store.py` and `dashboard_schema.py`) and only reads the checkout.

@@ -1,11 +1,15 @@
 """Write goldens.json: what the Architect's instructions scripts do with a synthetic world (#12283).
 
-Run: python3 -I gen_goldens.py <architect checkout>
+Run: python3 -I gen_goldens.py --scrub-pattern <regex> <architect checkout>
+  or: ARCHITECT_GOLDENS_SCRUB_PATTERN=<regex> python3 -I gen_goldens.py <architect checkout>
+<regex> matches the owner name the scripts hard-code. It is not stored here, so the script refuses to run
+without it: a run with no pattern would write the real name into goldens.json.
 It imports instructions.py (and through it instructions_adr.py, instructions_intake.py, instructions_verify.py,
 dashboard_store.py, dashboard_schema.py) from <checkout>/scripts and only reads that checkout. Every name, id, quote
 and path in the world is made up. The world is built in a temporary folder W; recorded text has W replaced by "<W>"
 and the owner name the scripts hard-code replaced by OWNER, so no real name or home path reaches the goldens.
 """
+import argparse
 import contextlib
 import io
 import json
@@ -15,7 +19,28 @@ import shutil
 import sys
 import tempfile
 
-CHECKOUT = os.path.abspath(sys.argv[1])
+# #12283: the owner's name is never written in this file; the caller supplies the pattern that matches it.
+SCRUB_ENV = "ARCHITECT_GOLDENS_SCRUB_PATTERN"
+
+
+def parse_args(argv):
+    ap = argparse.ArgumentParser(description="Write goldens.json from an Architect checkout.")
+    ap.add_argument("checkout", help="path to the Architect checkout")
+    ap.add_argument("--scrub-pattern", default=os.environ.get(SCRUB_ENV, ""),
+                    help=f"regex for the owner name the scripts hard-code (default: ${SCRUB_ENV})")
+    a = ap.parse_args(argv)
+    if not a.scrub_pattern.strip():
+        ap.error(f"no scrub pattern: pass --scrub-pattern or set {SCRUB_ENV}; "
+                 "without one the owner's real name would be written into goldens.json")
+    try:
+        re.compile(a.scrub_pattern)
+    except re.error as e:
+        ap.error(f"--scrub-pattern is not a valid regex: {e}")
+    return a
+
+
+ARGS = parse_args(sys.argv[1:])
+CHECKOUT = os.path.abspath(ARGS.checkout)
 sys.path.insert(0, os.path.join(CHECKOUT, "scripts"))
 import dashboard_schema as dsch  # noqa: E402
 import dashboard_store as ds  # noqa: E402
@@ -25,7 +50,8 @@ import instructions_verify as iv  # noqa: E402
 
 NOW = "2026-01-20T12:00:00Z"
 OWNER = "Pat"
-HARD_CODED = re.compile(r"\bBob\b")   # the owner name instructions.py writes into its own sentences
+HARD_CODED = re.compile(r"\b(?:" + ARGS.scrub_pattern + r")\b")   # the owner name instructions.py writes into its own sentences
+SCHEMA_NOTE = re.compile(r"\s*\((?:" + ARGS.scrub_pattern + r") [^)]*\)")   # the schema's parenthesised owner notes
 S1 = "11111111-2222-4333-8444-555555555555"
 S2 = "66666666-7777-4888-9999-aaaaaaaaaaaa"
 
@@ -204,7 +230,7 @@ def seed(w):
         "home/.keep": "",
     }
     with open(os.path.join(CHECKOUT, "schemas", "dashboard", "instructions.schema.json"), encoding="utf-8") as f:
-        files["schemas/dashboard/instructions.schema.json"] = HARD_CODED.sub("the owner", re.sub(r"\s*\(Bob [^)]*\)", "", f.read()))   # descriptions only
+        files["schemas/dashboard/instructions.schema.json"] = HARD_CODED.sub("the owner", SCHEMA_NOTE.sub("", f.read()))   # descriptions only
     for rel, body in files.items():
         p = os.path.join(w, rel)
         os.makedirs(os.path.dirname(p), exist_ok=True)
