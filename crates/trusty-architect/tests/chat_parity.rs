@@ -1153,3 +1153,52 @@ fn chat_writers_fail_when_the_log_cannot_be_written() -> TestResult {
     assert_eq!(fs::read_dir(store::messages(d))?.count(), 0);
     Ok(())
 }
+
+// #12280: a sync failure on the blob `.part` cannot be forced on a regular
+// file, so this pins the published result: a multi-chunk save leaves the
+// whole file under its hash name, `read` serves it, and no `.part` is left.
+#[test]
+fn chat_blob_save_publishes_whole_synced_file() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let d = tmp.path();
+    let data: Vec<u8> = (0..(2 << 16) + 7).map(|i| (i % 251) as u8).collect();
+    let len = i64::try_from(data.len())?;
+    let f = blobs::save(
+        d,
+        "big.bin",
+        &mut Cursor::new(data.clone()),
+        len,
+        &TestEnv::at(0),
+    )?;
+    assert_eq!(Some(PathBuf::from(&f.path)), blobs::blob_path(d, &f.blob));
+    assert_eq!(fs::read(&f.path)?, data, "the whole upload is published");
+    let served = blobs::read(d, &json!({"blob": f.blob, "name": "big.bin"}));
+    assert_eq!(served.map(|s| s.data), Some(data), "read serves it");
+    assert_eq!(parts_left(d), 0, "no .part is left");
+    Ok(())
+}
+
+// #12280: the upload path is a link to `/dev/null`, where the write succeeds
+// and `sync_all` fails (EINVAL on Linux, ENODEV from F_FULLFSYNC on macOS):
+// the save must return Err and leave nothing under the upload name.
+#[test]
+fn chat_save_upload_sync_error_is_err() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let png = "iVBORw0KGgo=";
+    let probe = tmp.path().join("probe");
+    let name = store::save_upload(&probe, "p.png", png, &TestEnv::at(0))?;
+    let name = Path::new(&name)
+        .file_name()
+        .expect("upload name")
+        .to_owned();
+    let d = tmp.path().join("chat");
+    let up = d.join("uploads");
+    fs::create_dir_all(&up)?;
+    std::os::unix::fs::symlink("/dev/null", up.join(&name))?;
+    is_io(
+        store::save_upload(&d, "p.png", png, &TestEnv::at(0)),
+        "sync error",
+    );
+    assert_eq!(fs::read_dir(&up)?.count(), 0, "no upload is left");
+    Ok(())
+}
