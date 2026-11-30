@@ -1,0 +1,2 @@
+Fixed
+- The seeded Architect dashboard, `dashboard_projects.py`, `dashboard_store.py` and the `meta/gh_track` schema no longer name eight scripts `tm fleet init` does not ship: the Secrets pending note and the CLI Profiles note drop their `python3 scripts/...` run instructions, the per-document store error says "migrate it first", and the schema title names `trusty-architect-gh-session-track` ([#12254](https://github.com/bobmatnyc/trusty-tools/issues/12254))

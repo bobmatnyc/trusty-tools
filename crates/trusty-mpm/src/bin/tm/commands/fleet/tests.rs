@@ -769,20 +769,12 @@ fn every_script_a_seeded_script_loads_by_path_is_seeded() {
     assert!(checked >= 4, "found only {checked} load-by-path calls");
 }
 
-/// Script names seeded text already cites that the seed does not ship. Each is
-/// a prototype-only script, left for its own fix; this list only shrinks.
+/// Script names seeded text may cite that the seed does not ship. Each entry
+/// needs a `// reason` comment; this list only shrinks.
 // #12249: listed so the guard catches a new unshipped name without first
 // rewriting every older dashboard note.
-const KNOWN_UNSHIPPED_SCRIPTS: &[&str] = &[
-    "cli-profile.py",
-    "cli_profiles.py",
-    "dashboard-migrate.py",
-    "dashboard_lifecycle.py",
-    "dashboard_secrets.py",
-    "gh-session-track.py",
-    "project_lifecycle.py",
-    "secrets_bridge.py",
-];
+// #12254: empty; the seeded text no longer names any of the eight.
+const KNOWN_UNSHIPPED_SCRIPTS: &[&str] = &[];
 
 /// Every `scripts/<name>.py` or `.sh` that `text` names, at a word boundary.
 fn script_names_in(text: &str) -> Vec<&str> {
