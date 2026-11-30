@@ -179,6 +179,20 @@ impl<'a> Pane<'a> {
         let args = ["send-keys", "-t", self.window.as_target(), key];
         self.tmux.tmux(Via::Lib, &args).map(drop)
     }
+
+    /// Why: #12281: once keys are sent, a failure must not leave the pane
+    /// changed; the scripts reach their C-u or Escape because a failed
+    /// capture reads as empty.
+    /// What: runs `steps`; on an error, presses `key` best-effort (its own
+    /// error dropped) and returns the original error unchanged.
+    /// Test: `a_failure_after_keys_were_sent_cleans_up_the_pane`.
+    pub(crate) fn or_press<T>(
+        &self,
+        key: &str,
+        steps: impl FnOnce() -> Result<T, RcError>,
+    ) -> Result<T, RcError> {
+        steps().inspect_err(|_| drop(self.press(key)))
+    }
 }
 
 #[cfg(test)]

@@ -74,19 +74,23 @@ pub(crate) fn send_cmd(
     cmd: &str,
 ) -> Result<bool, RcError> {
     pane.type_text(cmd)?;
-    for _ in 0..tries(ctx.env, "RC_ECHO_TRIES", 20) {
-        sleep_env(ctx.clock, ctx.env, "RC_ECHO_SLEEP");
-        if echoed(&pane.box_line()?, cmd) {
-            pane.press("Enter")?;
-            return Ok(true);
+    // #12281: the callers gate the box empty before typing, so the text is
+    // ours to clear when any later step fails.
+    pane.or_press("C-u", || {
+        for _ in 0..tries(ctx.env, "RC_ECHO_TRIES", 20) {
+            sleep_env(ctx.clock, ctx.env, "RC_ECHO_SLEEP");
+            if echoed(&pane.box_line()?, cmd) {
+                pane.press("Enter")?;
+                return Ok(true);
+            }
         }
-    }
-    let line = pane.box_line()?;
-    ctx.log(s, &format!("NOT-ECHOED: {cmd} (input: {line})"))?;
-    if box_is_ours(&pane.box_line()?, cmd) {
-        pane.press("C-u")?;
-    }
-    Ok(false)
+        let line = pane.box_line()?;
+        ctx.log(s, &format!("NOT-ECHOED: {cmd} (input: {line})"))?;
+        if box_is_ours(&pane.box_line()?, cmd) {
+            pane.press("C-u")?;
+        }
+        Ok(false)
+    })
 }
 
 /// `_rc_url`: `grep -o 'https://claude.ai/code/session_[A-Za-z0-9]*' | tail -1`.
@@ -152,24 +156,33 @@ pub(crate) fn connect(
     if !send_cmd(ctx, pane, s, &format!("/remote-control {s}"))? {
         return Ok(Err("/remote-control not echoed"));
     }
-    ctx.clock.sleep(Duration::from_secs(4));
-    if dialog(&pane.cap()?) {
-        ctx.log(s, "rc: already active (dialog), left alone")?;
-        pane.press("Escape")?;
-        return Ok(Ok(kept()));
-    }
-    for _ in 0..8 {
-        if pane.cap()?.contains("❯ Continue") {
-            pane.press("Enter")?;
+    // #12281: a failure after the submit closes what it opened with Escape.
+    // `None` is the dialog, closed; its log line follows the key, so a log
+    // failure cannot skip the Escape nor send a second one.
+    let seen = pane.or_press("Escape", || {
+        ctx.clock.sleep(Duration::from_secs(4));
+        if dialog(&pane.cap()?) {
+            pane.press("Escape")?;
+            return Ok(None);
+        }
+        for _ in 0..8 {
+            if pane.cap()?.contains("❯ Continue") {
+                pane.press("Enter")?;
+                ctx.clock.sleep(Duration::from_secs(2));
+            }
+            let url = last_url(&pane.cap()?);
+            if !url.is_empty() && url != before {
+                return Ok(Some(Ok(url)));
+            }
             ctx.clock.sleep(Duration::from_secs(2));
         }
-        let url = last_url(&pane.cap()?);
-        if !url.is_empty() && url != before {
-            return Ok(Ok(url));
-        }
-        ctx.clock.sleep(Duration::from_secs(2));
+        Ok(Some(Err("rc not confirmed (no new session URL)")))
+    })?;
+    if let Some(done) = seen {
+        return Ok(done);
     }
-    Ok(Err("rc not confirmed (no new session URL)"))
+    ctx.log(s, "rc: already active (dialog), left alone")?;
+    Ok(Ok(kept()))
 }
 
 #[cfg(test)]

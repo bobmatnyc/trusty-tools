@@ -59,25 +59,32 @@ fn steps(ctx: &Ctx<'_>, s: &str, out: &mut String) -> Result<i32, RcError> {
         return Ok(1);
     }
     ctx.clock.sleep(Duration::from_secs(3));
-    for _ in 0..5 {
-        if !dialog(&pane.cap()?) {
-            ctx.clock.sleep(Duration::from_secs(1));
-            continue;
-        }
-        if on_disconnect(&pane.cap()?) {
-            pane.press("Enter")?;
-            ctx.clock.sleep(Duration::from_secs(3));
-            if active(&pane.cap()?) {
-                ctx.log(s, "rc-disconnect FAILED: still active")?;
-                say("failed still active");
-                return Ok(1);
+    // #12281: a failure while the dialog may be open closes it with Escape.
+    let done = pane.or_press("Escape", || {
+        for _ in 0..5 {
+            if !dialog(&pane.cap()?) {
+                ctx.clock.sleep(Duration::from_secs(1));
+                continue;
             }
-            ctx.log(s, "rc-disconnect: RC off")?;
-            say("disconnected");
-            return Ok(0);
+            if on_disconnect(&pane.cap()?) {
+                pane.press("Enter")?;
+                ctx.clock.sleep(Duration::from_secs(3));
+                if active(&pane.cap()?) {
+                    ctx.log(s, "rc-disconnect FAILED: still active")?;
+                    say("failed still active");
+                    return Ok(Some(1));
+                }
+                ctx.log(s, "rc-disconnect: RC off")?;
+                say("disconnected");
+                return Ok(Some(0));
+            }
+            pane.press("Down")?;
+            ctx.clock.sleep(Duration::from_secs(1));
         }
-        pane.press("Down")?;
-        ctx.clock.sleep(Duration::from_secs(1));
+        Ok(None)
+    })?;
+    if let Some(code) = done {
+        return Ok(code);
     }
     pane.press("Escape")?;
     ctx.log(s, "rc-disconnect FAILED: no Disconnect option")?;

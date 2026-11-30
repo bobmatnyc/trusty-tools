@@ -14,9 +14,12 @@
 //! ([`Via::Raw`]).
 //! Divergences, each fail-closed: tmux is taken from a fixed directory list,
 //! never `PATH`; a tmux call that cannot run or times out fails the session
-//! (`<s> failed tmux ...`); the log is opened before any tmux call, and a log
-//! that cannot be opened is exit 1 with no tmux call.
-//! Test: `tests/rc_parity.rs`.
+//! (`<s> failed tmux ...`), and once keys were sent it first presses C-u
+//! (typed, not submitted) or Escape (after the submit) best-effort, as the
+//! scripts reach that key on an empty read; the log is opened before any
+//! tmux call, and a log that cannot be opened is exit 1 with no tmux call.
+//! Test: `tests/rc_parity.rs`,
+//! `a_failure_after_keys_were_sent_cleans_up_the_pane`.
 
 pub mod cli;
 mod connect;

@@ -94,8 +94,11 @@ struct Fake {
     socket: Option<String>,
     calls: Calls,
     next_cap: Cell<usize>,
-    /// A verb whose call fails as a tmux that cannot run or times out.
-    fail: Option<&'static str>,
+    /// `(verb, n)`: that verb's calls fail from its `n`th (1-based) on, as a
+    /// tmux that cannot run or times out.
+    fail: Option<(&'static str, usize)>,
+    /// How many calls the failing verb has had so far.
+    fail_seen: Cell<usize>,
 }
 
 /// tmux's capture without `-e`: SGR escapes removed.
@@ -128,7 +131,9 @@ impl RcTmux for Fake {
         }
         argv.extend(args.iter().map(|a| (*a).to_owned()));
         self.calls.borrow_mut().push(argv);
-        if self.fail == Some(args[0]) {
+        if let Some((_, from)) = self.fail.filter(|(v, _)| *v == args[0])
+            && self.fail_seen.replace(self.fail_seen.get() + 1) + 1 >= from
+        {
             return Err(RcError::Tmux {
                 verb: args[0].to_owned(),
                 detail: "timed out after 10s".to_owned(),
@@ -211,7 +216,12 @@ struct Ran {
     log: String,
 }
 
-fn run_case(case: &Value, screens: &Value, url_log: &[u8], fail: Option<&'static str>) -> Ran {
+fn run_case(
+    case: &Value,
+    screens: &Value,
+    url_log: &[u8],
+    fail: Option<(&'static str, usize)>,
+) -> Ran {
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("logs/relaunch.log");
     std::fs::create_dir_all(log.parent().unwrap()).unwrap();
@@ -242,6 +252,7 @@ fn run_case(case: &Value, screens: &Value, url_log: &[u8], fail: Option<&'static
         calls: calls.clone(),
         next_cap: Cell::new(0),
         fail,
+        fail_seen: Cell::new(0),
     };
     let clock = RecClock(calls.clone());
     let mut argv = vec![case["verb"].as_str().unwrap().to_owned()];
@@ -383,7 +394,7 @@ fn tmux_socket_reaches_only_the_rc_lib_calls() {
 fn a_tmux_failure_fails_the_session_closed() {
     let doc = golden();
     let case = find(&doc, "restore_restored");
-    let ran = run_case(&case, &doc["screens"], &[], Some("send-keys"));
+    let ran = run_case(&case, &doc["screens"], &[], Some(("send-keys", 1)));
     assert_eq!(ran.code, 1);
     assert_eq!(
         ran.stdout,
@@ -397,10 +408,15 @@ fn a_tmux_failure_fails_the_session_closed() {
     assert_eq!(
         ran.calls.last().unwrap()[0],
         "send-keys",
-        "no call after the failure"
+        "no call after a failed type: nothing was typed to clear"
     );
     for name in ["restore_restored", "disconnect_disconnected"] {
-        let ran = run_case(&find(&doc, name), &doc["screens"], &[], Some("has-session"));
+        let ran = run_case(
+            &find(&doc, name),
+            &doc["screens"],
+            &[],
+            Some(("has-session", 1)),
+        );
         assert_eq!(ran.code, 1, "{name}");
         assert_eq!(ran.calls.len(), 1, "{name}");
         assert!(
@@ -408,6 +424,52 @@ fn a_tmux_failure_fails_the_session_closed() {
                 .ends_with("failed tmux has-session: timed out after 10s\n")
         );
     }
+}
+
+/// Why: #12281: a failure after keys were sent must not leave the pane
+/// changed. The scripts read a failed capture as empty and fall through to
+/// C-u or the final Escape; the port fails closed but sends that key first.
+/// What: a `capture-pane` that fails from its `n`th call on, in the
+/// `send_cmd` echo poll, the connect dialog check, and the disconnect loop
+/// (before and after `Down`): exit 1 with the same `failed tmux` line, and
+/// the one call after the failing capture is the cleanup key.
+/// Test: this test.
+#[test]
+fn a_failure_after_keys_were_sent_cleans_up_the_pane() {
+    let doc = golden();
+    let cases = [
+        // Captures 1-2 are pre-type; the 3rd is the `/rename` echo poll.
+        ("restore_restored", 3, "C-u"),
+        // The 7th capture is the dialog check after `/remote-control`.
+        ("restore_restored", 7, "Escape"),
+        // The 4th capture is the first dialog check of the loop.
+        ("disconnect_disconnected", 4, "Escape"),
+        // The 6th capture is the dialog check after `Down`.
+        ("disconnect_disconnected", 6, "Escape"),
+    ];
+    let mut failed = Vec::new();
+    for (name, from, key) in cases {
+        let ran = run_case(
+            &find(&doc, name),
+            &doc["screens"],
+            &[],
+            Some(("capture-pane", from)),
+        );
+        let n = ran.calls.len();
+        let tail = &ran.calls[n.saturating_sub(2)..];
+        let ok = ran.code == 1
+            && ran.stdout == "tm-demo-01 failed tmux capture-pane: timed out after 10s\n"
+            && tail.len() == 2
+            && tail[0][0] == "capture-pane"
+            && tail[1] == ["send-keys", "-t", "=tm-demo-01:", key];
+        if !ok {
+            failed.push(format!(
+                "{name} capture #{from}: want exit 1 then {key}; got exit {} {:?} last calls {tail:?}",
+                ran.code, ran.stdout
+            ));
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
 /// Why: the scripts append to the log after keys are sent; a log that cannot
@@ -428,6 +490,7 @@ fn an_unwritable_log_refuses_before_any_tmux_call() {
         calls: calls.clone(),
         next_cap: Cell::new(0),
         fail: None,
+        fail_seen: Cell::new(0),
     };
     let clock = RecClock(calls.clone());
     for verb in ["restore", "disconnect"] {
