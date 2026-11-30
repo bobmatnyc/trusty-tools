@@ -430,7 +430,8 @@ async fn a_failed_tui_create_removes_the_registration_10101() {
 }
 
 /// #10101 D3c: a TUI `/connect` under a name a live legacy record of another
-/// directory holds is refused before any registration or tmux call. Red
+/// directory holds is refused before any registration or tmux call other
+/// than the read-only `has-session` probe (#12210). Red
 /// before: the TUI registered a second record and launched.
 #[serial_test::serial]
 #[tokio::test]
@@ -446,7 +447,12 @@ async fn a_live_legacy_record_refuses_the_launch_10101() {
         .expect_err("a held name is refused");
     assert!(err.to_string().contains("-legacy-id"), "{err}");
     assert!(seen.lock().expect("seen").posts.is_empty(), "registered");
-    assert!(logged(&log).is_empty(), "tmux ran: {:?}", logged(&log));
+    // #12210: the read-only `has-session` liveness probe is the one tmux call.
+    let calls = logged(&log);
+    assert!(
+        calls.iter().all(|c| c.starts_with("has-session ")),
+        "tmux ran more than the probe: {calls:?}"
+    );
 }
 
 /// A fake `tmux` under `dir` that writes `stderr` and exits `code`.
