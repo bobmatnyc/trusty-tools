@@ -89,7 +89,7 @@ mod scripted;
 pub mod sched;
 mod secret;
 pub mod self_ctx;
-pub mod share;
+pub mod share; // See #12279
 // #9779: `tm architect serve`, the event-driven cycle.
 pub mod serve;
 mod sha1;

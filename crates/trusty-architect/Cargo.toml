@@ -115,10 +115,6 @@ path = "src/bin/trusty-architect-usage.rs"
 [[bin]]
 name = "trusty-architect-usage-probe"
 path = "src/bin/trusty-architect-usage-probe.rs"
-# W1b: the share_requests.py port.
-[[bin]]
-name = "trusty-architect-share-requests"
-path = "src/bin/trusty-architect-share-requests.rs"
 
 # #12285: the cli-profile.py port.
 [[bin]]
@@ -140,6 +136,11 @@ path = "src/bin/trusty-architect-rc.rs"
 [[bin]]
 name = "trusty-architect-inbox"
 path = "src/bin/trusty-architect-inbox.rs"
+
+# #12279: the share_requests.py port.
+[[bin]]
+name = "trusty-architect-share-requests"
+path = "src/bin/trusty-architect-share-requests.rs"
 
 [dependencies]
 # #9171 A1: dependencies are limited to std, serde, thiserror, tracing and

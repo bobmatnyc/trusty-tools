@@ -1,4 +1,4 @@
-//! Ports of the Architect's brief-share scripts (W1b of the stable-script port).
+//! Ports of the Architect's brief-share scripts (#12279, epic #12025).
 //!
 //! Why: the dashboard's share buttons queue requests the Architect closes by
 //! hand (`share_requests.py`), and the share poller keeps one link record per
