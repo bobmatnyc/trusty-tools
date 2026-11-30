@@ -14,7 +14,9 @@
 //! line ([`Waker`]) — each marked done on the row under the transition's
 //! dedupe key, so a retry resumes at the failed step and a restart or a bus
 //! replay repeats nothing. A shim rate-limit refusal ends the tick and pauses
-//! the loop until the reset ([`backoff_secs`]).
+//! the loop until the reset ([`backoff_secs`]). #11233: the reads are REST
+//! with `ETag`s, never GraphQL; a PR whose reads all answered 304 is backed
+//! off ([`Pace`]), and any change puts it back on every tick.
 //!
 //! # Fail direction
 //!
@@ -27,6 +29,7 @@
 //! wake back forever (#12112).
 //! Test: `pr_watch_loop_tests.rs`.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -36,13 +39,14 @@ use trusty_common::control_bus::{EventId, HarnessEvent, HarnessPayload, HarnessS
 
 use crate::core::gh_rate_limit::{backoff_secs, classify_any};
 use crate::core::pr_watch::gh::{IdentityError, PrReader};
+use crate::core::pr_watch::pace::Pace;
 use crate::core::pr_watch::table::{Table, WatchRow};
 use crate::core::pr_watch::verdict::{Kind, Verdict, dedupe_key, detect, judge};
 
 /// Rows read per tick; the rest wait for the next tick, round-robin.
 ///
-/// Why: each row costs one GraphQL read (three on a new head), and the loop
-/// shares the host's `gh` budget with every PM.
+/// Why: each row costs three conditional REST reads (five on a new head),
+/// and the loop shares the host's `gh` budget with every PM (#11233).
 pub const MAX_ROWS_PER_TICK: usize = 8;
 
 /// Environment variable that disables the loop: `0`/`false`/`off`/`no`.
@@ -125,6 +129,8 @@ pub struct TickReport {
     pub identity_failed: usize,
     /// Whether a rate-limit refusal ended the tick.
     pub rate_limited: bool,
+    /// #11233: rows skipped because their unchanged PR is backed off.
+    pub deferred: usize,
 }
 
 /// The loop state: the table, the ports, the round-robin cursor and backoff.
@@ -135,6 +141,8 @@ pub struct PrWatchLoop {
     cursor: usize,
     paused_until: u64,
     streak: u32,
+    // #11233: per-(repo, PR) back-off; in memory, so a restart polls all.
+    pace: HashMap<(String, u64), Pace>,
 }
 
 impl PrWatchLoop {
@@ -147,6 +155,7 @@ impl PrWatchLoop {
             cursor: 0,
             paused_until: 0,
             streak: 0,
+            pace: HashMap::new(),
         }
     }
 
@@ -155,7 +164,9 @@ impl PrWatchLoop {
     /// Test: `a_green_head_wakes_the_owner_once_across_ticks_and_restart`,
     /// `a_merged_pr_row_is_removed`, `each_tick_reads_at_most_the_bound`,
     /// `a_rate_limited_read_pauses_the_watch_until_the_reset`,
-    /// `an_unbound_tick_reports_one_identity_failure_for_every_row`.
+    /// `an_unbound_tick_reports_one_identity_failure_for_every_row`,
+    /// `an_unchanged_pr_backs_off_to_the_cap_and_resets_on_change`,
+    /// `a_failed_read_keeps_the_row_and_retries_next_tick`.
     pub async fn tick(&mut self, now: u64) -> TickReport {
         let mut report = TickReport::default();
         if now < self.paused_until {
@@ -173,15 +184,39 @@ impl PrWatchLoop {
         if rows.is_empty() {
             return report;
         }
-        let start = self.cursor % rows.len();
-        let take = rows.len().min(MAX_ROWS_PER_TICK);
-        self.cursor = (start + take) % rows.len();
+        let n = rows.len();
+        let live: Vec<(String, u64)> = rows.iter().map(pace_key).collect();
+        self.pace.retain(|k, _| live.contains(k));
+        let start = self.cursor % n;
         let mut unbound = Vec::new();
-        for i in 0..take {
-            let row = rows[(start + i) % rows.len()].clone();
+        for i in 0..n {
+            if report.read == MAX_ROWS_PER_TICK {
+                break;
+            }
+            let row = rows[(start + i) % n].clone();
+            self.cursor = (start + i + 1) % n;
+            let key = pace_key(&row);
+            // #11233: a backed-off row waits; it does not use up the bound.
+            if self
+                .pace
+                .get(&key)
+                .is_some_and(|p| !p.due(now, self.interval_s))
+            {
+                report.deferred += 1;
+                continue;
+            }
             report.read += 1;
             match self.check_row(&row, &mut report).await {
-                Ok(()) => self.streak = 0,
+                Ok(changed) => {
+                    self.streak = 0;
+                    let base = self.interval_s;
+                    self.pace
+                        .entry(key)
+                        .or_default()
+                        .after_poll(now, base, changed);
+                }
+                // #11233: every Err arm below leaves the pace as it was, so the
+                // row is due again next tick; it is never dropped or advanced.
                 // #11673: no identity is one host-wide fault; reported once below.
                 Err(e) if e.downcast_ref::<IdentityError>().is_some() => {
                     report.identity_failed += 1;
@@ -210,7 +245,10 @@ impl PrWatchLoop {
     }
 
     /// Read one row's PR and deliver any transition. `Err` is a read error.
-    async fn check_row(&self, row: &WatchRow, report: &mut TickReport) -> anyhow::Result<()> {
+    ///
+    /// #11233: `Ok(true)` when anything changed — a fresh read or a
+    /// transition still to deliver — so the row's back-off resets.
+    async fn check_row(&self, row: &WatchRow, report: &mut TickReport) -> anyhow::Result<bool> {
         let reader = Arc::clone(&self.ports.reader);
         let (repo, pr) = (row.repo.clone(), row.pr);
         let snap = blocking(move || reader.view(&repo, pr)).await?;
@@ -227,8 +265,9 @@ impl PrWatchLoop {
                 }
                 Err(e) => warn!("pr watch: cannot remove {}#{}: {e:#}", row.repo, row.pr),
             }
-            return Ok(());
+            return Ok(true);
         }
+        let fresh = snap.fresh;
         let new_head = !snap.head.eq_ignore_ascii_case(&row.head);
         let required = if new_head {
             // #11673: the required contexts are re-read on each new head.
@@ -245,7 +284,7 @@ impl PrWatchLoop {
             if row.verdict != Some(verdict) {
                 self.record(row, move |r| r.verdict = Some(verdict)).await;
             }
-            return Ok(());
+            return Ok(fresh);
         };
         let t = Transition {
             kind,
@@ -260,7 +299,7 @@ impl PrWatchLoop {
         } else {
             report.failed += 1;
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Deliver `t` in its three steps; `true` once the wake is recorded.
@@ -379,6 +418,11 @@ pub fn unbound_summary(failures: &[(String, String)]) -> Option<String> {
         failures.len(),
         prs.join(", ")
     ))
+}
+
+/// A row's back-off key: the repo lower-cased, as the table matches it.
+fn pace_key(row: &WatchRow) -> (String, u64) {
+    (row.repo.to_ascii_lowercase(), row.pr)
 }
 
 /// Log [`unbound_summary`] at `error`, when there is one.
