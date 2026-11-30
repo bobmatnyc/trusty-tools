@@ -47,6 +47,7 @@ mod argparse_sub; // See #12028 P1e
 pub mod briefs; // See #12285
 pub mod classify;
 mod clock;
+pub mod commit_hooks; // See #12282
 pub mod dashboard;
 mod decimal_table;
 mod error;
