@@ -1,5 +1,5 @@
-//! #11826, parity window 8: the target is `fleet-poll.py` (owner ruling via
-//! the Architect, 2026-11-25). One regression test per change, each red on
+//! #11826, parity window 8: the target is `fleet-poll.py`.
+//! One regression test per change, each red on
 //! origin/main 7cdf60451d. Synthetic panes and rows only.
 
 mod common;
