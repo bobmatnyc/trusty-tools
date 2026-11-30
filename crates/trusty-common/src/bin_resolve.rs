@@ -573,20 +573,23 @@ const CRATE_BINARIES: &[(&str, &[&str])] = &[
     ("trusty-architect", ARCHITECT_BINARIES),
 ];
 
-/// The 22 binaries `cargo install trusty-architect` places (#12265).
+/// The 24 binaries `cargo install trusty-architect` places (#12265).
 ///
 /// Why: the installer's ownership guard and tarball allowlist must know every
-/// one, or a release install drops 20 of them and a cargo install collides.
+/// one, or a release install drops 22 of them and a cargo install collides.
 /// What: the scheduler, then the other `src/bin` targets in name order.
 /// Test: `installed_binaries_covers_multi_binary_crates`; the installer's
 /// `architect_binaries_match_src_bin_and_release_yml` pins it to the crate.
+// #12333: added cli-profile and dream-catchup (#12328) that #12270 missed.
 const ARCHITECT_BINARIES: &[&str] = &[
     "trusty-architect-sched",
     "trusty-architect-aliases",
     "trusty-architect-brief-id",
+    "trusty-architect-cli-profile",
     "trusty-architect-dashboard-db",
     "trusty-architect-dashboard-jsonl",
     "trusty-architect-dashboard-updates",
+    "trusty-architect-dream-catchup",
     "trusty-architect-gh-session-track",
     "trusty-architect-ids36",
     "trusty-architect-il",
