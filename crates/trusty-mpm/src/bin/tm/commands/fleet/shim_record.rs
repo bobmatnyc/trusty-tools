@@ -15,6 +15,7 @@
 
 use std::process::Output;
 
+use trusty_mpm::core::tmux::exact_session_target;
 use trusty_mpm::core::twin_identity::ArmingRecord;
 
 use super::launch::Unbound;
@@ -25,16 +26,28 @@ pub(crate) const KEY: &str = "TM_ARCHITECT_RECORD_FAILED";
 /// tmux argv that notes on `session` that the record for `pid` failed (`why`).
 pub(crate) fn set_argv(session: &str, pid: u32, why: &str) -> Vec<String> {
     let value = format!("{pid} {why}");
-    ["set-environment", "-t", &format!("={session}"), KEY, &value]
-        .map(str::to_owned)
-        .to_vec()
+    [
+        "set-environment",
+        "-t",
+        &exact_session_target(session),
+        KEY,
+        &value,
+    ]
+    .map(str::to_owned)
+    .to_vec()
 }
 
 /// tmux argv that drops an earlier launch's note from `session`.
 pub(crate) fn clear_argv(session: &str) -> Vec<String> {
-    ["set-environment", "-u", "-t", &format!("={session}"), KEY]
-        .map(str::to_owned)
-        .to_vec()
+    [
+        "set-environment",
+        "-u",
+        "-t",
+        &exact_session_target(session),
+        KEY,
+    ]
+    .map(str::to_owned)
+    .to_vec()
 }
 
 /// `binding`, overridden by the shim's note on `session` when there is one.
