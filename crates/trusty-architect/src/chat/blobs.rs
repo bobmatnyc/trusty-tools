@@ -238,10 +238,14 @@ fn store_part(
         hs.update(&buf[..n]);
         got += n as u64;
     }
-    drop(f);
     if got != length {
         return Err(invalid("upload cut short"));
     }
+    // #12280: the data is durable before the link publishes it, so a crash
+    // never leaves a truncated blob under a valid hash. `save` removes the
+    // `.part` on this error as on every other arm.
+    f.sync_all()?;
+    drop(f);
     let h = hs.hex();
     mkdir(&r.join("sha256"))?;
     let final_path = mkdir(&r.join("sha256").join(&h[..2]))?.join(&h);

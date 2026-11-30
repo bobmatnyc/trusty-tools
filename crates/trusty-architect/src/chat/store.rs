@@ -439,7 +439,14 @@ pub fn save_upload(
         s => s,
     };
     let p = up.join(format!("{}-{stem}{ext}", new_id(env)?));
-    fs::write(&p, raw)?;
+    // #12280: the image is fsynced before its path is returned; a failed
+    // write or sync removes it, so no partial image is left.
+    let mut f = fs::File::create(&p)?;
+    if let Err(e) = f.write_all(&raw).and_then(|()| f.sync_all()) {
+        drop(f);
+        let _ = fs::remove_file(&p);
+        return Err(e.into());
+    }
     Ok(abspath(&p)?)
 }
 
