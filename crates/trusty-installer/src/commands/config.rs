@@ -334,6 +334,8 @@ mod tests {
                 "tga",
                 "trusty-events",
                 "trusty-console",
+                // #12262: a stable-set member, so it is forwarded like tga.
+                "trusty-summarizer",
                 "trusty-mpm",
             ],
             "the fan-out must lose the control plane and trusty-architect, nothing else"
