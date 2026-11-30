@@ -1,14 +1,21 @@
 """Records the inbox goldens for tests/inbox_parity.rs (#12288).
 
-Usage: python3 gen.py <architect scripts dir> > golden.json
-Runs pm_cursor.py / pm_intake.py in process (clock pinned per step) and
+Usage: python3 gen.py <architect checkout> <freeze sha> > golden.json
+Exports `scripts/` at the freeze commit (`git archive`) and runs that copy:
+pm_cursor.py / pm_intake.py in process (clock pinned per step) and
 notify-supervisor.sh / install-notify-hook.sh as subprocesses on temp copies.
 Message ids are written `@N` (the Nth entry of JsonlSource().messages()).
+The golden's `source` records the repo (the checkout's directory name, never
+a path), the full freeze sha, and every script that ran with its blob id.
 """
 import contextlib, io, json, os, shutil, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SCRIPTS = sys.argv[1]
+REPO, SHA = sys.argv[1], subprocess.check_output(["git", "-C", sys.argv[1], "rev-parse", sys.argv[2] + "^{commit}"], text=True).strip()
+LABEL = os.path.basename(subprocess.check_output(["git", "-C", REPO, "rev-parse", "--show-toplevel"], text=True).strip())
+EXPORT = os.path.realpath(tempfile.mkdtemp())
+subprocess.run(f"git -C '{REPO}' archive {SHA} scripts | tar -x -C '{EXPORT}'", shell=True, check=True)
+SCRIPTS = os.path.join(EXPORT, "scripts")
 sys.path.insert(0, SCRIPTS)
 TMP = os.path.realpath(tempfile.mkdtemp())
 INBOX = os.path.join(TMP, "inbox")
@@ -249,6 +256,19 @@ def install_runs():
     return out
 
 
+def source(ran):
+    """The provenance block: repo label, freeze sha, and each script run with its blob id at that sha."""
+    def blob(rel):
+        return subprocess.check_output(["git", "-C", REPO, "rev-parse", f"{SHA}:{rel}"], text=True).strip()
+    return {"repo": LABEL, "sha": SHA,
+            "scripts": {rel: {"repo": LABEL, "sha": SHA, "blob": blob(rel)} for rel in sorted(ran)}}
+
+
 rows = run_ops()
-print(json.dumps({"now": NOW, "ops": rows, "summary": summary_docs(), "hook": hook_runs(), "install": install_runs()}, indent=1, ensure_ascii=False))
+doc = {"now": NOW, "ops": rows, "summary": summary_docs(), "hook": hook_runs(), "install": install_runs()}
+ran = {"scripts/notify-supervisor.sh", "scripts/install-notify-hook.sh"}
+ran |= {"scripts/" + os.path.basename(m.__file__) for m in list(sys.modules.values())
+        if getattr(m, "__file__", None) and os.path.realpath(m.__file__).startswith(SCRIPTS + os.sep)}
+print(json.dumps({"source": source(ran), **doc}, indent=1, ensure_ascii=False))
 shutil.rmtree(TMP)
+shutil.rmtree(EXPORT)
