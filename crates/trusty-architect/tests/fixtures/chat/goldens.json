@@ -483,8 +483,8 @@
    null
   ],
   [
-   "bob",
-   "Bob",
+   "owner",
+   "Owner",
    null
   ],
   [
@@ -824,14 +824,14 @@
    "ids": null,
    "il": null,
    "images": 0,
-   "label": "Bob",
+   "label": "Owner",
    "mid": true,
    "off": 747,
    "re": null,
    "reply": "",
    "reply_ts": "",
    "said": "",
-   "source": "bob",
+   "source": "owner",
    "suggest": [],
    "text": "queued words",
    "thread": null,

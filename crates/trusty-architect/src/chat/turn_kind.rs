@@ -177,7 +177,8 @@ fn command_name(c: &[char]) -> Option<String> {
 
 /// `(source, label, thread)` of one user turn's text. `rec` is the transcript
 /// record (or a queued_command attachment); `mid` marks a message absorbed
-/// mid-turn, labelled `owner`.
+/// mid-turn: its source is `owner` lower-cased and its label `owner`, the
+/// instance's owner name (never a literal in the crate).
 pub fn classify(
     text: &str,
     rec: &Value,
@@ -256,7 +257,8 @@ pub fn classify(
         return r("system", "system reminder");
     }
     if mid {
-        return r("bob", owner);
+        // #12280: the source is the configured owner name lower-cased, never a literal.
+        return r(&owner.to_lowercase(), owner);
     }
     if truthy(rec.get("queueSkipSlashCommands")) {
         r("app", "app")
