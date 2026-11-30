@@ -6,7 +6,7 @@ watches the other Claude Code sessions in tmux.
 Phases A1 and A2 of [#9171](https://github.com/bobmatnyc/trusty-tools/issues/9171)
 are here: the crate skeleton with its leaf contracts, and Rust ports of the
 poller's pure logic. The poller loop itself is ported in A3 and reached through
-`tm architect <verb>`. The crate's 24 `trusty-architect-*` binaries ship in
+`tm architect <verb>`. The crate's 25 `trusty-architect-*` binaries ship in
 the release archives and `tctl install` places them in `$CARGO_HOME/bin` (#12265).
 
 ## Parity baseline

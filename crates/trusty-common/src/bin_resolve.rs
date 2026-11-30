@@ -573,10 +573,10 @@ const CRATE_BINARIES: &[(&str, &[&str])] = &[
     ("trusty-architect", ARCHITECT_BINARIES),
 ];
 
-/// The 24 binaries `cargo install trusty-architect` places (#12265).
+/// The 25 binaries `cargo install trusty-architect` places (#12265).
 ///
 /// Why: the installer's ownership guard and tarball allowlist must know every
-/// one, or a release install drops 22 of them and a cargo install collides.
+/// one, or a release install drops 23 of them and a cargo install collides.
 /// What: the scheduler, then the other `src/bin` targets in name order.
 /// Test: `installed_binaries_covers_multi_binary_crates`; the installer's
 /// `architect_binaries_match_src_bin_and_release_yml` pins it to the crate.
@@ -595,6 +595,7 @@ const ARCHITECT_BINARIES: &[&str] = &[
     "trusty-architect-il",
     "trusty-architect-il-agent",
     "trusty-architect-level-lint",
+    "trusty-architect-rc", // #12281 W2a
     "trusty-architect-replay",
     "trusty-architect-ruling-pack",
     "trusty-architect-spec-drift-check",
