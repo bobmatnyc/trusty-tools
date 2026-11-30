@@ -276,7 +276,8 @@ impl DaemonClient {
     /// Test: `a_held_name_refuses_the_launch_before_tmux_or_registration`,
     /// `a_stopped_holder_of_another_project_is_refused_10101`,
     /// `a_live_legacy_record_refuses_the_launch_10101`,
-    /// `a_stopped_holder_is_resumed_not_launched_10101`.
+    /// `a_stopped_holder_is_resumed_not_launched_10101`,
+    /// `launch_refusal_delete_hint_runs_verbatim_12210` (the hint runs as printed).
     pub async fn claim_launch_name(
         &self,
         name: &str,
@@ -315,14 +316,17 @@ impl DaemonClient {
                     socket: row.tmux_socket.clone(),
                 });
             }
+            // #12210: the hint names the record id, which the delete verb
+            // accepts (the name 400s on its managed leg), and `--force`, since
+            // a holder is never `Stopped` and the local delete refuses it bare.
             anyhow::bail!(
-                "tmux session name {name} is already held by session {} (status {}, in {}); \
-                 refusing to launch a second session under it. Remove that record \
-                 (`tm session delete {name}`) or launch from another directory; a record \
-                 whose tmux session is gone is reaped within a minute.",
-                row.id,
+                "tmux session name {name} is already held by session {id} (status {}, in {}); \
+                 refusing to launch a second session under it. Remove that record and end its \
+                 tmux session (`tm sessions delete {id} --force`) or launch from another \
+                 directory; a record whose tmux session is gone is reaped within a minute.",
                 row.status.as_deref().unwrap_or("unknown"),
-                row.workdir
+                row.workdir,
+                id = row.id,
             );
         }
         Ok(resume.map_or(LaunchClaim::Free, LaunchClaim::Resume))
