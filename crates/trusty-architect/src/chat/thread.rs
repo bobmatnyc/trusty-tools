@@ -5,7 +5,7 @@
 //! and every reply shows its ```` ```il ```` block as a card and its
 //! ```` ```suggestions ```` as chips; the text shown carries neither fence.
 //! What: [`parse_transcript`], [`parse_block`], [`parse_suggestions`],
-//! [`strip_blocks`], [`strip_reminders`] and [`cross_attrs`] (the
+//! [`strip_blocks`], [`strip_reminders`] and [`cross_tags`] (the
 //! `<cross-session-message ...>` tag). Pure over their inputs.
 //! Not ported, no live caller (only the superseded `chat-serve.py`):
 //! `ids_in`, `event_ids`, `aliases_from_ledger`, `build_threads`,
