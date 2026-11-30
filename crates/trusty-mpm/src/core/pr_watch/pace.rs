@@ -7,14 +7,19 @@
 //! What: [`Pace`] counts a PR's consecutive unchanged polls. The wait after
 //! one is the base interval doubled per unchanged poll, capped at
 //! [`BACKOFF_MAX_SECS`]; any change resets it to the base interval, where the
-//! PR is polled every tick as before. Pure: the caller passes `now`.
+//! PR is polled every tick as before. At the 60 s default the waits after the
+//! first, second and later unchanged polls are 120, 240 and 240 s: a poll
+//! records its result before waiting, so the count is already 1 for the first
+//! wait. Pure: the caller passes `now`.
 //! Test: `an_unchanged_pr_backs_off_to_the_cap_and_resets_on_change`,
 //! `pace_waits_double_to_the_cap`.
 
 /// The longest wait between two polls of an unchanged PR, in seconds.
 ///
-/// Why: at the 60 s default the waits run 60, 120, 240, 240 s, so a merge or a
-/// push on a quiet PR is noticed within four minutes plus one tick.
+/// Why: at the 60 s default the first unchanged poll is followed by a 120 s
+/// wait, then 240 s (this cap) thereafter, so a merge or a push on a quiet PR
+/// is noticed within four minutes plus one tick. A changed poll resets to
+/// every tick.
 pub const BACKOFF_MAX_SECS: u64 = 240;
 
 /// One PR's back-off state.

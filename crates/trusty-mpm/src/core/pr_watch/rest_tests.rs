@@ -272,6 +272,8 @@ fn a_pr_unchanged_on_every_path_is_not_fresh() {
     assert_eq!(snap.rollup.len(), 1);
 }
 
+// `wait_secs(60, 0)` is the every-tick base. The loop's first back-off poll
+// has `unchanged == 1`, so its real waits are the n = 1.. values: 120, 240, 240.
 #[test]
 fn pace_waits_double_to_the_cap() {
     assert_eq!(

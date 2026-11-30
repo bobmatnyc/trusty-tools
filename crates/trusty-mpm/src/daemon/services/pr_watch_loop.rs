@@ -16,7 +16,8 @@
 //! replay repeats nothing. A shim rate-limit refusal ends the tick and pauses
 //! the loop until the reset ([`backoff_secs`]). #11233: the reads are REST
 //! with `ETag`s, never GraphQL; a PR whose reads all answered 304 is backed
-//! off ([`Pace`]), and any change puts it back on every tick.
+//! off ([`Pace`]: waits of 120 s, then 240 s, at the default 60 s interval),
+//! and any change puts it back on every tick.
 //!
 //! # Fail direction
 //!
