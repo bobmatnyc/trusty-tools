@@ -79,7 +79,10 @@ mod chunk_tests;
 
 pub use chunk::{CHUNK_OVERLAP_PERCENT, ChunkError, ChunkTokenizer, TextChunk, chunk_text};
 pub use fast_embedder::{FASTEMBED_MAX_LENGTH, FastEmbedder};
-pub use identity::{EmbedderIdentity, PRECISION_FP32, PRECISION_INT8, fastembed_identity};
+pub use identity::{
+    EmbedderIdentity, PRECISION_FP32, PRECISION_INT8, configured_fastembed_identity,
+    fastembed_identity,
+};
 pub use init_retry::{InitRetryPolicy, retry_transient_init};
 pub use types::{
     CudaOptions, DEFAULT_CACHE_CAPACITY, DEFAULT_CUDA_GPU_MEM_LIMIT_BYTES,

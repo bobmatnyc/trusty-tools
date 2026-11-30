@@ -68,6 +68,22 @@ pub fn fastembed_identity(model_name: &str, dimension: usize) -> EmbedderIdentit
     }
 }
 
+/// The identity a `FastEmbedder` built in this process environment would report.
+///
+/// Why: `trusty-memory doctor` compares stamps without loading the model.
+/// What: the model `TRUSTY_EMBEDDER_MODEL` selects (fp32 unless it asks for
+/// int8), at [`super::EMBED_DIM`]. A primary model that fails to load and
+/// falls back is not seen here; the loaded embedder's
+/// [`super::Embedder::identity`] is authoritative.
+/// Test: `configured_identity_follows_the_model_env`.
+pub fn configured_fastembed_identity() -> EmbedderIdentity {
+    let model = super::fast_embedder::resolve_default_embedding_model();
+    fastembed_identity(
+        super::fast_embedder::embedding_model_name(&model),
+        super::EMBED_DIM,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -80,6 +96,24 @@ mod tests {
         assert_eq!(f.model, q.model, "one model, two precisions");
         assert_eq!(f.precision, PRECISION_FP32);
         assert_eq!(f.to_string(), "all-MiniLM-L6-v2 fp32 384d");
+    }
+
+    #[test]
+    fn configured_identity_follows_the_model_env() {
+        use super::super::test_env::{EnvVarGuard, env_lock};
+        let _lock = env_lock();
+        let int8 = {
+            let _g = EnvVarGuard::apply("TRUSTY_EMBEDDER_MODEL", Some("int8"));
+            configured_fastembed_identity()
+        };
+        let fp32 = {
+            let _g = EnvVarGuard::apply("TRUSTY_EMBEDDER_MODEL", None);
+            configured_fastembed_identity()
+        };
+        assert_eq!(int8.precision, PRECISION_INT8);
+        assert_eq!(fp32.precision, PRECISION_FP32);
+        assert_eq!(int8.model, fp32.model);
+        assert_eq!(fp32.dimension, super::super::EMBED_DIM);
     }
 
     #[test]

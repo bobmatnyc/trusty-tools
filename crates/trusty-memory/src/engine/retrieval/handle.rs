@@ -637,7 +637,11 @@ impl PalaceHandle {
             #[cfg(any(test, feature = "embedder-test-support"))]
             fail_next_verify_record: Arc::default(),
         };
-        Ok(Arc::new(handle))
+        // #12271: check the embedder stamp now if the embedder is ready.
+        Ok(super::identity_rebuild::after_open(
+            Arc::new(handle),
+            intent,
+        ))
     }
 
     /// Persist the L1 cache snapshot and identity.txt for this palace.

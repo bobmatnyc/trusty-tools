@@ -7,7 +7,7 @@
 //! visibility widened to `pub(crate)` so the dispatcher (in `tools::mod`) and
 //! the test module can reach them.
 //! Test: `dispatch_palace_create_persists`, `dispatch_palace_delete_*`,
-//! `dispatch_palace_update_*` in `tools::tests`.
+//! `dispatch_palace_update_*` in `tools::embedder_identity_tests`.
 
 use crate::{ActivitySource, AppState};
 use anyhow::{Context, Result, anyhow};
@@ -265,7 +265,9 @@ pub(crate) async fn handle_palace_info(state: &AppState, args: Value) -> Result<
 /// without touching the embedder; `dry_run: false` re-embeds them through the
 /// same primitive the write path uses. Idempotent — a second run over a
 /// repaired palace reports zero missing and does no work.
-/// Test: `dispatch_palace_reembed_dry_run_reports_counts` in `tools::tests`.
+/// #12271: `force: true` re-embeds every drawer and writes the embedder stamp.
+/// Test: `dispatch_palace_reembed_dry_run_reports_counts`,
+/// `palace_reembed_force_reembeds_every_drawer` in `tools::embedder_identity_tests`.
 pub(crate) async fn handle_palace_reembed(state: &AppState, args: Value) -> Result<Value> {
     use crate::engine::retrieval::VectorBackfillOptions;
     let palace = resolve_palace(state, &args, "palace_reembed")?;
@@ -280,6 +282,10 @@ pub(crate) async fn handle_palace_reembed(state: &AppState, args: Value) -> Resu
         .get("limit")
         .and_then(|v| v.as_u64())
         .map(|n| n as usize);
+    // #12271: `force` replaces every vector, not only missing ones, and stamps.
+    if args.get("force").and_then(Value::as_bool).unwrap_or(false) {
+        return super::embedder_identity::reembed_forced(&handle, dry_run).await;
+    }
     let report = handle
         .backfill_missing_vectors(VectorBackfillOptions {
             dry_run,
@@ -329,6 +335,8 @@ pub(crate) async fn handle_palace_reembed(state: &AppState, args: Value) -> Resu
         "aliased": report.alias_audit.aliased_drawer_ids().map(<[Uuid]>::len),
         "aliased_ids": report.alias_audit.aliased_drawer_ids()
             .map(|ids| ids.iter().map(|i| i.to_string()).collect::<Vec<_>>()),
+        // #12271: the stamp against the running embedder, and mixed precision.
+        "embedder_identity": super::embedder_identity::identity_json(&handle).await,
     }))
 }
 
@@ -419,7 +427,7 @@ pub(crate) async fn handle_palace_unalias(state: &AppState, args: Value) -> Resu
 /// failed and nothing is known" without inspecting counts — the second must
 /// never read as the first.
 /// What: `"clean"`, `"aliased"`, or `"unavailable"`.
-/// Test: `dispatch_palace_reembed_dry_run_reports_counts` in `tools::tests`.
+/// Test: `dispatch_palace_reembed_dry_run_reports_counts` in `tools::embedder_identity_tests`.
 fn alias_audit_state(audit: &crate::engine::retrieval::AliasAudit) -> &'static str {
     if audit.unavailable_reason().is_some() {
         "unavailable"

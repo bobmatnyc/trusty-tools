@@ -51,6 +51,8 @@ pub mod dream_ops;
 #[cfg(feature = "server")]
 pub mod embed_audit;
 pub mod embed_audit_definitions;
+// #12271: `palace_reembed`'s identity block and forced mode.
+mod embedder_identity;
 // #10094: the `palace_migrate` schema; its handler is `palace_migrate`.
 #[cfg(feature = "server")]
 pub mod helpers;
@@ -348,3 +350,6 @@ mod byte_cap_tests;
 // #10643: the near-duplicate window gate against Tier C slot rewrites.
 #[cfg(all(test, feature = "server"))]
 mod slot_gate_tests;
+// #12271: `palace_reembed`'s forced mode and identity block.
+#[cfg(all(test, feature = "server"))]
+mod embedder_identity_tests;
