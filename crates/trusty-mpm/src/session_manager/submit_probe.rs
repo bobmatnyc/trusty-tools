@@ -23,7 +23,7 @@
 //! `send_input_gate_tests.rs`; `session_send_reports_an_unsubmitted_paste` in
 //! `daemon::mcp_session`.
 
-use super::manager::{ManagedError, SessionManager};
+use super::manager::{ManagedError, ManagedTmuxDriver, SessionManager};
 use super::record::ManagedSessionId;
 use crate::core::sm::control::Submit;
 
@@ -55,6 +55,15 @@ const ECHO_DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Rows the echo check reads; the input box sits at the bottom of the pane.
 const ECHO_PROBE_LINES: usize = 40;
+
+/// Interval between box reads while clearing an unechoed send (#12236).
+const CLEAR_POLL: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Longest wait for the box to read empty after an unechoed send (#12236).
+///
+/// Why: a paste that renders late lands after the first `C-u`; one second
+/// covers a busy pane's render and bounds the send when the box never clears.
+const CLEAR_DEADLINE: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Interval between post-Enter reads while a paste still shows (#11798).
 const SUBMIT_POLL: std::time::Duration = std::time::Duration::from_millis(250);
@@ -91,8 +100,12 @@ pub enum SubmitState {
     /// established, so the sender must not resend.
     Unverified,
     /// #10747: the input box never showed the typed text (or a paste
-    /// placeholder for it), so Enter was NOT pressed and the box was cleared.
+    /// placeholder for it), so Enter was NOT pressed; #12236: a read after
+    /// the clear showed the box empty.
     NotEchoed,
+    /// #12236: as [`Self::NotEchoed`], but no read after the clear showed
+    /// the box empty, so the text may still sit in it.
+    NotEchoedUncleared,
     /// #10747: the input box already held text (a user draft or a stale
     /// paste placeholder) or could not be read, so nothing was typed.
     InputNotEmpty,
@@ -106,6 +119,7 @@ impl SubmitState {
             Self::UnsubmittedPaste => "unsubmitted_paste",
             Self::Unverified => "unverified",
             Self::NotEchoed => "not_echoed",
+            Self::NotEchoedUncleared => "not_echoed_uncleared",
             Self::InputNotEmpty => "input_not_empty",
         }
     }
@@ -118,6 +132,12 @@ impl SubmitState {
             Self::NotEchoed => Some(
                 "the input box did not show the full text before Enter; nothing was \
                  submitted and the box was cleared",
+            ),
+            // #12236: never claim a clear no read confirmed.
+            Self::NotEchoedUncleared => Some(
+                "not_echoed_uncleared: the input box did not show the full text before \
+                 Enter, so nothing was submitted, but no read after clearing showed the \
+                 box empty; it may still hold the text - read the pane before sending again",
             ),
             Self::InputNotEmpty => Some(
                 "input_not_empty: the input box was not provably empty before typing; \
@@ -144,7 +164,10 @@ impl SubmitState {
     pub fn delivered(self) -> bool {
         !matches!(
             self,
-            Self::UnsubmittedPaste | Self::NotEchoed | Self::InputNotEmpty
+            Self::UnsubmittedPaste
+                | Self::NotEchoed
+                | Self::NotEchoedUncleared
+                | Self::InputNotEmpty
         )
     }
 }
@@ -192,8 +215,9 @@ impl SessionManager {
     /// [`trusty_architect::input_state_for_send`] accepts input. It then polls
     /// the input box every [`ECHO_POLL`] for up to [`ECHO_DEADLINE`] until
     /// [`trusty_architect::box_holds_text`] holds; only then is Enter pressed.
-    /// No echo by the deadline: `C-u` clears the box and the answer is
-    /// [`SubmitState::NotEchoed`]. After Enter it re-captures the tail of the
+    /// No echo by the deadline: [`clear_unechoed_box`] clears the box and the
+    /// answer is [`SubmitState::NotEchoed`], or (#12236)
+    /// [`SubmitState::NotEchoedUncleared`] when no read shows it empty. After Enter it re-captures the tail of the
     /// pane that gate proved (#9101: never a fresh, ungated lookup) and runs
     /// [`classify_submit`] over it, re-reading while a paste lingers (#11798,
     /// [`Self::probe_after_enter`]). A send that was REFUSED never reaches the
@@ -243,9 +267,13 @@ impl SessionManager {
             }
             if tokio::time::Instant::now() >= deadline {
                 // #10747: an unverified box is never submitted; clear it.
-                key("C-u")?;
-                tracing::warn!(session = %id, "session_send: text did not echo; not submitted (#10747)");
-                return Ok(SubmitState::NotEchoed);
+                // #12236: and report the clear only once a read confirms it.
+                if clear_unechoed_box(&*tmux, &name, &pane).await? {
+                    tracing::warn!(session = %id, "session_send: text did not echo; not submitted (#10747)");
+                    return Ok(SubmitState::NotEchoed);
+                }
+                tracing::warn!(session = %id, "session_send: text did not echo and the box did not clear (#12236)");
+                return Ok(SubmitState::NotEchoedUncleared);
             }
         }
         key("Enter")?;
@@ -280,6 +308,42 @@ impl SessionManager {
                 return settle_paste(&tail);
             }
             tokio::time::sleep(SUBMIT_POLL).await;
+        }
+    }
+}
+
+/// Clears the box after a send that did not echo; `true` once a read shows
+/// it empty (#12236).
+///
+/// Why: one unchecked `C-u` left the text in the box while the answer said
+/// it was cleared, and a later Enter in that session would submit it
+/// (#12236). A paste that renders after the key survives a single clear.
+/// What: presses `C-u`, waits [`CLEAR_POLL`], and reads the box with
+/// escapes; [`trusty_architect::input_state_for_send`] accepting input
+/// answers `true`. Otherwise it clears and reads again until
+/// [`CLEAR_DEADLINE`], then answers `false`. A failed read is never an empty
+/// box. A failed key press is `Err`.
+/// Test: `send_input_observed_reports_a_box_the_clear_did_not_empty`,
+/// `send_input_observed_reports_an_unreadable_box_after_the_clear`,
+/// `send_input_observed_clears_again_when_the_first_clear_misses` in
+/// `send_input_gate_tests.rs`.
+async fn clear_unechoed_box(
+    tmux: &dyn ManagedTmuxDriver,
+    name: &str,
+    pane: &str,
+) -> Result<bool, ManagedError> {
+    let deadline = tokio::time::Instant::now() + CLEAR_DEADLINE;
+    loop {
+        tmux.send_key_to_pane(name, pane, "C-u")?;
+        tokio::time::sleep(CLEAR_POLL).await;
+        let cap = tmux
+            .capture_pane_escaped(name, pane, ECHO_PROBE_LINES)
+            .unwrap_or_default();
+        if trusty_architect::input_state_for_send(&cap).accepts_input() {
+            return Ok(true);
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Ok(false);
         }
     }
 }

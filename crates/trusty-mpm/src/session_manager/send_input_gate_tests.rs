@@ -543,3 +543,94 @@ async fn send_input_observed_is_unverified_when_a_busy_receiver_keeps_the_paste(
         "the pane was re-read after Enter"
     );
 }
+
+/// #12236: the box after a clear that did not take, as an escaped capture.
+const HELD_TAIL: &str =
+    "out\n────────────\n❯ to avoid chasing the guard by trial edits.\n────────────\n";
+
+/// #12236: an Active session whose box never echoes the head of [`LONG`], so
+/// every send reaches the clear; `after_clear` scripts the escaped reads
+/// that follow the empty pre-type read.
+async fn unechoed_session(
+    dir: &tempfile::TempDir,
+    after_clear: &[&str],
+) -> (
+    super::manager::SessionManager,
+    std::sync::Arc<super::tests::FakeTmuxDriver>,
+    crate::session_manager::ManagedSessionId,
+) {
+    let (mgr, fake, id) = active_session_showing(
+        dir,
+        "● Bash(cargo test)\n❯ to avoid chasing the guard by trial edits.\n",
+    )
+    .await;
+    {
+        let mut script = fake.escaped_capture_script.lock().unwrap();
+        script.push_back(EMPTY_BOX.into());
+        script.extend(after_clear.iter().map(|s| s.to_string()));
+    }
+    (mgr, fake, id)
+}
+
+/// The `C-u` keys a send pressed; a send that was not echoed never presses Enter.
+fn clear_keys(fake: &super::tests::FakeTmuxDriver) -> usize {
+    let keys = fake.pane_key_calls.lock().unwrap();
+    assert!(!keys.iter().any(|(_, k)| k == "Enter"), "Enter: {keys:?}");
+    keys.iter().filter(|(_, k)| k == "C-u").count()
+}
+
+/// #12236: the clear never empties the box. The verdict must not claim the
+/// box was cleared. Pre-fix `send_input_observed` pressed `C-u` once, never
+/// re-read the box, and answered `not_echoed` ("the box was cleared") while
+/// the text stayed in the box.
+/// Test: this function IS the test.
+#[tokio::test(start_paused = true)]
+async fn send_input_observed_reports_a_box_the_clear_did_not_empty() {
+    let dir = crate::test_support::hermetic_temp_dir();
+    let (mgr, fake, id) = unechoed_session(&dir, &[]).await;
+    fake.escaped_capture_responses
+        .lock()
+        .unwrap()
+        .insert("%1".to_string(), HELD_TAIL.into());
+
+    let state = mgr.send_input_observed(&id, LONG).await.expect("send");
+
+    assert_eq!(state.as_str(), "not_echoed_uncleared");
+    assert!(!state.delivered());
+    let reason = state.reason().unwrap_or_default();
+    assert!(!reason.contains("box was cleared"), "{reason}");
+    assert!(reason.contains("may still hold"), "{reason}");
+    assert!(clear_keys(&fake) > 1, "the clear was retried");
+}
+
+/// #12236 error arm: the box cannot be read after the clear, so the clear
+/// is unverified and the verdict must say so, never `not_echoed`.
+/// Test: this function IS the test.
+#[tokio::test(start_paused = true)]
+async fn send_input_observed_reports_an_unreadable_box_after_the_clear() {
+    let dir = crate::test_support::hermetic_temp_dir();
+    let (mgr, fake, id) = unechoed_session(&dir, &[]).await;
+    // Every escaped read after the scripted pre-type read fails.
+    fake.escaped_capture_responses.lock().unwrap().clear();
+
+    let state = mgr.send_input_observed(&id, LONG).await.expect("send");
+
+    assert_eq!(state.as_str(), "not_echoed_uncleared");
+    assert!(!state.delivered());
+}
+
+/// #12236: the first `C-u` leaves the text (a late paste lands after it);
+/// the send clears again and reports `not_echoed` only once a read shows
+/// the box empty. Pre-fix one `C-u` was pressed and never checked.
+/// Test: this function IS the test.
+#[tokio::test(start_paused = true)]
+async fn send_input_observed_clears_again_when_the_first_clear_misses() {
+    let dir = crate::test_support::hermetic_temp_dir();
+    let (mgr, fake, id) = unechoed_session(&dir, &[HELD_TAIL]).await;
+
+    let state = mgr.send_input_observed(&id, LONG).await.expect("send");
+
+    assert_eq!(state.as_str(), "not_echoed");
+    assert!(!state.delivered());
+    assert_eq!(clear_keys(&fake), 2, "cleared, re-read, cleared again");
+}
