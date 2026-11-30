@@ -188,7 +188,7 @@ export const INSTALL_OPTIONS: InstallOption[] = [
 	}
 ];
 
-/** The nine `stable_set.rs` members, in order. `tctl install` skips trusty-events. */
+/** The ten `stable_set.rs` members, in order. `tctl install` skips trusty-events. */
 export const STABLE_SET = [
 	'trusty-search',
 	'trusty-memory',
@@ -199,6 +199,8 @@ export const STABLE_SET = [
 	// `tctl install` and `tctl upgrade` skip it (#10130).
 	'trusty-events',
 	'trusty-console',
+	// #12265: the Architect's scheduler and tools, optional and non-daemon, before trusty-mpm.
+	'trusty-architect',
 	'trusty-mpm',
 	// #5805: the control plane installs itself, and is last in the Rust order.
 	'trusty-installer'
