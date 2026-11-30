@@ -159,13 +159,14 @@ fn inbox_write_triggers_one_cycle_within_debounce() -> TestResult {
 /// writer's sleeps stretched past it and a late write started a second
 /// cycle. The burst now starts behind a rendezvous barrier, so the
 /// post-start baseline scan cannot absorb it; a trial whose measured burst
-/// is not shorter than half the debounce did not set up the case and is
+/// is not shorter than half the debounce (500 ms of 1000 ms; the burst
+/// measured 240-310 ms on an idle Mac) did not set up the case and is
 /// re-run; the cycle is awaited by condition. The other half is margin: the
 /// loop reads the clock before its scan (`ServeLoop::run`), so a stall there
 /// opens the window before the first write.
 #[test]
 fn burst_of_inbox_writes_is_one_cycle() -> TestResult {
-    const DEBOUNCE_MS: u64 = 500;
+    const DEBOUNCE_MS: u64 = 1000;
     const TRIALS: usize = 5;
     let debounce = Duration::from_millis(DEBOUNCE_MS);
     for trial in 1..=TRIALS {
