@@ -50,6 +50,21 @@ pub(super) struct SettleState {
     late: AtomicU64,
 }
 
+impl SettleState {
+    /// The closed lock, held, while no stop has begun; `None` once the
+    /// settle is at the bus or has drained.
+    ///
+    /// #10517: a mid-run re-take buffers under this guard, so the settle
+    /// sees its events and claims together or not at all.
+    pub(super) fn lock_open(&self) -> Option<parking_lot::MutexGuard<'_, bool>> {
+        let closed = self.closed.lock();
+        if *closed || self.at_bus.load(Ordering::Relaxed) {
+            return None;
+        }
+        Some(closed)
+    }
+}
+
 impl ActionPublisher {
     /// Buffer `event`, or count it as late once the stop has drained.
     ///
