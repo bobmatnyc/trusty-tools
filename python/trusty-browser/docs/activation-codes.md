@@ -162,8 +162,10 @@ document does not cover a cross-origin child frame. `page_read` and
 `page_find` never report a secret field's `value`, and no name, `text`
 match or `include_text` text carries a secret field's content.
 `page_type_at` classifies the focus in every frame: when the top's focus ends
-on a nested document it cannot read (iframe, frame, object, embed), the one
-child frame with focus answers against its own origin.
+on a frame it cannot read, it names that frame's id
+(`chrome.runtime.getFrameId`) and the worker follows the ids, at most 8 hops,
+to the frame whose document holds the field, which answers against its own
+origin. Window focus plays no part, so a background tab types the same way.
 
 - Only a click in the action popup creates a grant: the popup sends
   `typing_grant` with `site` and the credential on `enrollment.sock`. No
@@ -404,7 +406,7 @@ Refusals on these ops (`{"ok": false, "error": <name>, ...}`):
 | `NavigationPending` | `tab` | `page_read`: the tab is still loading a navigation 3 s after the read arrived, so the new document has not committed. The lease stays; read again (#11354) |
 | `StaleElement` | `tab` | `ref` names no element of this document's registry, the element is no longer connected (the page removed or replaced it), or its role or name changed (#11355). Call `page_read` and use its refs |
 | `NotEditable` | `tab` | `page_type`: the element is not a supported editable target |
-| `NotTypable` | `tab`, `origin` | `page_type`, `page_type_at`, or a character `page_press`: the field is secret (computed `type` `password`, or an `autocomplete` token `current-password`, `new-password` or `one-time-code`) and the owner granted no typing for `origin`, the exact origin of the field's own document. Nothing was typed into it; the lease stays (#12246). `origin` is null when `page_type_at` cannot classify the focus: focus is in a frame that does not answer (no host permission) or no single frame holds it |
+| `NotTypable` | `tab`, `origin` | `page_type`, `page_type_at`, or a character `page_press`: the field is secret (computed `type` `password`, or an `autocomplete` token `current-password`, `new-password` or `one-time-code`) and the owner granted no typing for `origin`, the exact origin of the field's own document. Nothing was typed into it; the lease stays (#12246). `origin` is null when `page_type_at` cannot classify the focus: focus is in a frame that does not answer (no host permission) or the chain of frame ids from the top does not resolve |
 | `NotSelectable` | `tab` | `page_select`: the element is not an enabled single-choice `select` |
 | `NoSuchOption` | `tab` | `page_select`: no enabled option has that value or label |
 | `Obscured` | `tab` | `page_click`: another element covers the element's centre; nothing was clicked |

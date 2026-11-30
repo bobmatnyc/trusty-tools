@@ -53,13 +53,15 @@ globalThis.TrustyPages = (() => {
 
   // Why: page_type_at types into whatever its click focused, which may be a secret field (#12246).
   // What: runs in one frame's document. Follows the focused element down shadow roots (closed ones through
-  //   chrome.dom) and readable nested documents (iframe, frame, object, embed) and classifies it with pageKeys's
-  //   rule: a secret field answers NotTypable with its document's origin unless `granted` lists that origin,
-  //   anything else ok. Focus that ends on a nested browsing context this document cannot read answers
-  //   `host:true`: that frame answers for itself (typable in the worker). Every answer carries `focused`,
-  //   document.hasFocus(). Self-contained for injection.
+  //   chrome.dom) and down every element that hosts a frame (chrome.runtime.getFrameId(el) >= 0: iframe, frame,
+  //   object, embed, fencedframe) whose document it can read, then classifies it with pageKeys's rule: a secret
+  //   field answers NotTypable with its document's origin unless `granted` lists that origin, anything else
+  //   ok. Focus on a frame it cannot read answers `{host:<that frame's id>}`, which the page cannot forge;
+  //   focusTarget follows it. Without getFrameId nothing can be classified: NotTypable, null origin.
+  //   Self-contained for injection.
   // Test: tests/extension/test_secret_fields.py `test_focus_check_classifies_the_focused_field`,
-  //   `test_focus_inside_an_object_document_is_classified`, `test_focus_in_a_cross_origin_child_answers_from_the_child`;
+  //   `test_focus_inside_an_object_document_is_classified`, `test_focus_in_a_cross_origin_child_answers_from_the_child`,
+  //   `test_cross_origin_child_typing_works_in_a_background_tab`;
   //   tests/js/pages.test.mjs `page_type_at into a secret field needs a typing grant`.
   function pageFocus(granted) {
     const SECRET = ["current-password","new-password","one-time-code"];
@@ -74,23 +76,53 @@ globalThis.TrustyPages = (() => {
     };
     // A closed shadow root is reachable only through chrome.dom in the extension's isolated world.
     const rootOf = el => el?.shadowRoot ?? globalThis.chrome?.dom?.openOrClosedShadowRoot?.(el) ?? null;
-    const focused = document.hasFocus();
-    // #12246 review: every element that can hold a nested document, not only iframe and frame.
-    const NESTED = ["iframe","frame","object","embed"];
+    const getFrameId = globalThis.chrome?.runtime?.getFrameId;
+    if (typeof getFrameId !== "function") return {error:"NotTypable", origin:null};
+    // #12246 review: any element that hosts a frame, as Chrome itself reports it.
+    const frameOf = el => { try { const id = getFrameId.call(globalThis.chrome.runtime, el); return Number.isInteger(id) ? id : -1; } catch { return -1; } };
     let node = document.activeElement;
     for (;;) {
       const root = rootOf(node);
       if (root?.activeElement) { node = root.activeElement; continue; }
-      if (!NESTED.includes(node?.localName)) break;
+      const id = node ? frameOf(node) : -1;
+      if (id < 0) break;
       let inner = null;
       try { inner = node.contentDocument; } catch { inner = null; }
-      if (!inner) return {host:true, focused};
+      if (!inner) return {host:id};
       node = inner.activeElement;
     }
-    if (!secret(node)) return {ok:true, focused};
+    if (!secret(node)) return {ok:true};
     const origin = node.ownerDocument?.defaultView?.origin ?? null;
-    return Array.isArray(granted) && granted.includes(origin) ? {ok:true, focused}
-      : {error:"NotTypable", origin, focused};
+    return Array.isArray(granted) && granted.includes(origin) ? {ok:true} : {error:"NotTypable", origin};
+  }
+
+  // Why: the field page_type_at would type into lives in the frame its focus chain ends in, whatever the
+  //   window's focus state (a background tab has none) (#12246).
+  // What: `hits` are pageFocus's executeScript results for every frame. Starts at frameId 0, which must be
+  //   `document`, and follows each `host` frame id to the next answer until one is a leaf. A duplicate frame id,
+  //   a missing or repeated id, a malformed answer or more than 8 hops answers null (unclassified); a leaf
+  //   answers itself. Pure, so the e2e test runs it on real answers.
+  // Test: tests/js/pages.test.mjs `page_type_at follows the focus chain by frame id`;
+  //   tests/extension/test_secret_fields.py `test_cross_origin_child_typing_works_in_a_background_tab`.
+  function focusTarget(hits, document) {
+    const byId = new Map();
+    for (const h of Array.isArray(hits) ? hits : []) {
+      if (!Number.isInteger(h?.frameId)) continue;
+      if (byId.has(h.frameId)) return null;
+      byId.set(h.frameId, h);
+    }
+    let hit = byId.get(0);
+    if (!hit || hit.documentId !== document) return null;
+    const seen = new Set([0]);
+    for (let hops = 0; ; hops++) {
+      const answer = hit.result;
+      if (answer === null || typeof answer !== "object") return null;
+      if (!Object.hasOwn(answer, "host")) return answer;
+      const next = answer.host;
+      if (hops >= 8 || !Number.isInteger(next) || next < 0 || seen.has(next) || !byId.has(next)) return null;
+      seen.add(next);
+      hit = byId.get(next);
+    }
   }
 
   // Why: a drag must start and end on elements a read of this document reported (#11288).
@@ -616,7 +648,8 @@ globalThis.TrustyPages = (() => {
   const modifiersAllowed = value => Array.isArray(value) && value.every(m => MODIFIERS.includes(m)) &&
     new Set(value).size === value.length;
   const {pageInspect, pageRead, pageFind, pageFrames} = globalThis.TrustyPageRead;
-  return {pageProbe, pageInspect, pageRead, pageFind, pageFrames, pageTarget, pageView, pageFocus, pageHover, pageKeys, pageType,
+  return {pageProbe, pageInspect, pageRead, pageFind, pageFrames, pageTarget, pageView, pageFocus, focusTarget, pageHover,
+    pageKeys, pageType,
     pagePress,
     pageScroll, pageSelect, pageSetFiles, pageDrag, trusted, urlAllowed, keyAllowed, modifiersAllowed};
 })();
@@ -626,7 +659,8 @@ globalThis.TrustyPages = (() => {
 //   then runs it against the explicit tab id. No path reads "the active tab".
 // Test: tests/test_worker.mjs `a tab grant never reaches another tab`, `stale document refuses before the page runs`.
 TrustyPages.commands = deps => {
-  const {pageProbe, pageInspect, pageFrames, pageTarget, pageView, pageFocus, pageHover, pageKeys, pageScroll, pageSelect,
+  const {pageProbe, pageInspect, pageFrames, pageTarget, pageView, pageFocus, focusTarget, pageHover, pageKeys, pageScroll,
+    pageSelect,
     pageSetFiles,
     pageDrag, trusted, urlAllowed,
     keyAllowed, modifiersAllowed} = TrustyPages;
@@ -973,13 +1007,12 @@ TrustyPages.commands = deps => {
 
   const originField = v => typeof v === "string" && v.length <= 2048 ? v : null;
   // Why: Input.insertText goes to whatever the click focused, which may be a secret field (#12246).
-  // What: injects pageFocus into every frame after the click. The top frame must answer from the lease's
-  //   document. When its focus ends on a frame it cannot read, the one other frame that has focus and answers
-  //   for a field of its own decides, against that frame's origin. No such frame, several, a malformed answer
-  //   or a failed injection refuses NotTypable with a null origin; a secret field refuses with its origin.
-  //   Nothing is typed before this returns.
+  // What: injects pageFocus into every frame after the click; focusTarget follows the chain from the top
+  //   frame by frame id to the frame whose own document holds the field, which classifies it against its own
+  //   origin. An unresolved chain or a failed injection refuses NotTypable with a null origin; a secret field
+  //   refuses with its origin. Nothing is typed before this returns.
   // Test: tests/js/pages.test.mjs `page_type_at into a secret field needs a typing grant`,
-  //   `page_type_at classifies focus inside a cross-origin child frame`.
+  //   `page_type_at follows the focus chain by frame id`.
   async function typable(req) {
     const unknown = () => refuse("NotTypable", {tab:req.tab, origin:null});
     let hits;
@@ -987,17 +1020,8 @@ TrustyPages.commands = deps => {
       hits = await chrome.scripting.executeScript({target:{tabId:req.tab, allFrames:true}, func:pageFocus,
         args:[grantedOf(req)]});
     } catch { throw unknown(); }
-    const list = Array.isArray(hits) ? hits : [];
-    const top = list.find(h => h?.frameId === 0);
-    if (!top || top.documentId !== req.document) throw unknown();
-    const leaf = r => r !== null && typeof r === "object" && r.host !== true;
-    let answer = top.result;
-    if (!leaf(answer)) {
-      if (answer?.host !== true) throw unknown();
-      const owners = list.filter(h => h && h.frameId !== 0 && leaf(h.result) && h.result.focused === true);
-      if (owners.length !== 1) throw unknown();
-      answer = owners[0].result;
-    }
+    const answer = focusTarget(hits, req.document);
+    if (!answer) throw unknown();
     if (answer.ok === true) return;
     throw refuse("NotTypable", {tab:req.tab, origin:answer.error === "NotTypable" ? originField(answer.origin) : null});
   }

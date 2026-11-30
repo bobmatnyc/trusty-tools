@@ -57,7 +57,8 @@ globalThis.TrustyPageRead = (() => {
     const redacted = node => {
       const text = node?.innerText ?? "";
       if (!text) return "";
-      secretList ??= [...walk(document)].filter(secret);
+      // #12246 review: an <input> value is never in innerText, so it is never a replacement part.
+      secretList ??= [...walk(document)].filter(el => el.localName !== "input" && secret(el));
       let out = text;
       for (const el of secretList) {
         if (el !== node && !node.contains(el)) continue;

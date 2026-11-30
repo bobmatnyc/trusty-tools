@@ -224,38 +224,46 @@ test("typing ops pass the granted origins to the page and relay NotTypable", asy
   assert.equal(click.error, "InvalidRequest");
 });
 
-// #12246 review: focus on a frame the top cannot read is decided by the one focused child that answers.
-test("page_type_at classifies focus inside a cross-origin child frame", async () => {
+// #12246 review: the typing frame is found by following frame ids from the top, never by focus state, so a
+//   background tab (no frame has focus) types like a foreground one.
+test("page_type_at follows the focus chain by frame id", async () => {
   const f = await codeFixture();
   const {grant} = await connectGrant(f);
   withView(f);
   const at = {grant, tab:7, document:"doc-7", x:5, y:5, metrics:{...M, zoom:1}, dialog:"dismiss", text:"typed-secret"};
   const t = f.tabs.get(7);
-  const child = (result, frameId = 3) => ({frameId, documentId:"c" + frameId, result});
+  const hit = (frameId, result) => ({frameId, documentId:"c" + frameId, result});
   const inserts = () => f.cdp.filter(c => c.method === "Input.insertText").length;
-  t.byFunc = {pageFocus:{host:true, focused:true}};
+  // A chain top -> 1 -> 2 -> ... -> n ending on a plain field.
+  const chain = n => Array.from({length:n}, (_, i) => hit(i + 1, i + 1 < n ? {host:i + 2} : {ok:true}));
   const cases = [
-    // A secret child field: refused with the child's origin, typed under the child's own grant.
-    [[child({error:"NotTypable", origin:"https://b.test", focused:true})], {}, "https://b.test"],
-    [[child({ok:true, focused:true})], {secret_origins:["https://b.test"]}, true],
-    // A plain child field needs no grant.
-    [[child({ok:true, focused:true})], {}, true],
-    // No focused child, two focused children, or only another host: unclassified.
-    [[child({ok:true, focused:false})], {}, null],
-    [[child({ok:true, focused:true}), child({ok:true, focused:true}, 4)], {}, null],
-    [[child({host:true, focused:true})], {}, null],
-    [[], {}, null],
+    // Top -> cross-origin A (3) -> B (5): B's own answer decides, against B's origin.
+    ["two-level secret", {host:3}, [hit(3, {host:5}), hit(5, {error:"NotTypable", origin:"https://c.test"})], {},
+      "https://c.test"],
+    ["two-level granted", {host:3}, [hit(3, {host:5}), hit(5, {ok:true})], {secret_origins:["https://c.test"]}, true],
+    // A plain child field in a background tab: the answers carry no focus state at all.
+    ["plain child", {host:3}, [hit(3, {ok:true})], {}, true],
+    // Cross-origin A reads its same-origin child B itself; B's own answer is not on the chain (was two owners).
+    ["nested same-origin", {host:3}, [hit(3, {ok:true}), hit(5, {ok:true})], {}, true],
+    ["duplicate id", {host:3}, [hit(3, {ok:true}), hit(3, {ok:true})], {}, null],
+    ["missing frame", {host:9}, [hit(3, {ok:true})], {}, null],
+    ["cycle", {host:3}, [hit(3, {host:5}), hit(5, {host:3})], {}, null],
+    ["back to the top", {host:0}, [], {}, null],
+    ["malformed host", {host:"3"}, [hit(3, {ok:true})], {}, null],
+    ["eight hops", {host:1}, chain(8), {}, true],
+    ["nine hops", {host:1}, chain(9), {}, null],
   ];
-  for (const [frames, extra, want] of cases) {
+  for (const [name, top, frames, extra, want] of cases) {
+    t.byFunc = {pageFocus:top};
     t.frames = {pageFocus:frames};
     const before = inserts();
     const r = await f.command("page_type_at", {...at, ...extra});
     if (want === true) {
-      assert.deepEqual(r.result, {document:"doc-7"}, JSON.stringify(frames));
-      assert.equal(inserts(), before + 1);
+      assert.deepEqual(r.result, {document:"doc-7"}, name + " " + JSON.stringify(r));
+      assert.equal(inserts(), before + 1, name);
     } else {
-      assert.deepEqual(r, {id:r.id, ok:false, error:"NotTypable", tab:7, origin:want}, JSON.stringify(frames));
-      assert.equal(inserts(), before);
+      assert.deepEqual(r, {id:r.id, ok:false, error:"NotTypable", tab:7, origin:want}, name);
+      assert.equal(inserts(), before, name);
     }
   }
 });
