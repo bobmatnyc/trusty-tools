@@ -1,0 +1,14 @@
+{
+  "answer": "x",
+  "answered_at": "2026-11-24T12:00:00-05:00",
+  "id": "A10",
+  "kind": "question",
+  "options": [
+    {
+      "recommended": true
+    }
+  ],
+  "status": "answered",
+  "title": "Rec label blank",
+  "version": 1
+}

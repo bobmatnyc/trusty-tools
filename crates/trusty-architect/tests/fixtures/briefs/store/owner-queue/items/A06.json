@@ -1,0 +1,18 @@
+{
+  "answer": "Yes",
+  "answered_at": "soon",
+  "id": "A06",
+  "kind": "question",
+  "options": [
+    {
+      "label": "Yes",
+      "recommended": true
+    },
+    {
+      "label": "No"
+    }
+  ],
+  "status": "answered",
+  "title": "Bad stamp",
+  "version": 1
+}

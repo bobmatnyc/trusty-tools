@@ -1,0 +1,2 @@
+Added
+- `trusty-architect-cli-profile` and `trusty-architect-dream-catchup`, the Rust ports of the Architect's `cli-profile.py` / `cli_profiles.py` and `dream_catchup.py`, with the library modules `profiles` (profile table, project > owner > default resolution, read-only auth checks, the dashboard snapshot) and `briefs` (the `morning_brief.py` schedule and the dream digest). Parity tests replay goldens recorded from the scripts on synthetic fixtures (#12285).

@@ -1,0 +1,912 @@
+{
+ "cases": [
+  {
+   "argv": [
+    "list"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "gh  (default: personal)\n  personal     Owner  [gh-example]\n  work         owner-work  [acme, acme-labs]\nneon  (default: -)\n  main         Owner  [acme]\n  side         Owner  []\n  old            []\n  gone         Owner  []\n  slow         Owner  [acme]\nvercel  (default: -)\n  team         Owner  [team-x]\naws  (default: dev-ro)\n  dev-ro       Owner  [zz]\nowners\n  gh-example       gh=personal\n  Acme             gh=work  neon=main\nprojects\n  alpha            neon=side\n  beta             vercel=team  neon=old\n",
+   "stderr": "",
+   "code": 0,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "list",
+    "--json"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "{\n \"tools\": {\n  \"gh\": {\n   \"bin\": \"gh\",\n   \"env\": {\n    \"GH_CONFIG_DIR\": \"{value}\"\n   },\n   \"unset\": [\n    \"GH_TOKEN\",\n    \"GITHUB_TOKEN\"\n   ],\n   \"dir_check\": true,\n   \"check\": [\n    \"gh\",\n    \"auth\",\n    \"status\"\n   ],\n   \"parse\": \"gh-accounts\",\n   \"login_cmd\": \"GH_CONFIG_DIR={value} gh auth login --web\",\n   \"default\": \"personal\",\n   \"profiles\": {\n    \"personal\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"gh-example\"\n     ],\n     \"value\": \"~/cfg/gh-x\"\n    },\n    \"work\": {\n     \"account\": \"owner-work\",\n     \"orgs\": [\n      \"acme\",\n      \"acme-labs\"\n     ],\n     \"value\": \"~/cfg/gh-missing\"\n    }\n   }\n  },\n  \"neon\": {\n   \"bin\": \"neonctl\",\n   \"flag\": [\n    \"--profile\",\n    \"{profile}\"\n   ],\n   \"check\": [\n    \"neonctl\",\n    \"orgs\",\n    \"list\",\n    \"--output\",\n    \"json\"\n   ],\n   \"parse\": \"neon-orgs\",\n   \"login_cmd\": \"neonctl auth --profile {profile}\",\n   \"default\": null,\n   \"profiles\": {\n    \"main\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"acme\"\n     ]\n    },\n    \"side\": {\n     \"account\": \"Owner\",\n     \"orgs\": []\n    },\n    \"old\": {\n     \"account\": \"\",\n     \"orgs\": []\n    },\n    \"gone\": {\n     \"account\": \"Owner\"\n    },\n    \"slow\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"acme\"\n     ]\n    }\n   }\n  },\n  \"vercel\": {\n   \"bin\": \"vercel\",\n   \"flag\": [\n    \"--scope\",\n    \"{value}\"\n   ],\n   \"profiles\": {\n    \"team\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"team-x\"\n     ],\n     \"value\": \"team-x\"\n    }\n   }\n  },\n  \"aws\": {\n   \"bin\": \"aws\",\n   \"env\": {\n    \"AWS_PROFILE\": \"{profile}\"\n   },\n   \"default\": \"dev-ro\",\n   \"profiles\": {\n    \"dev-ro\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"zz\"\n     ]\n    }\n   }\n  }\n },\n \"owners\": {\n  \"gh-example\": {\n   \"gh\": \"personal\"\n  },\n  \"Acme\": {\n   \"gh\": \"work\",\n   \"neon\": \"main\"\n  }\n },\n \"projects\": {\n  \"alpha\": {\n   \"neon\": \"side\"\n  },\n  \"beta\": {\n   \"vercel\": \"team\",\n   \"neon\": \"old\"\n  }\n },\n \"aliases\": {\n  \"a\": \"alpha\",\n  \"b2\": \"beta\"\n }\n}\n",
+   "stderr": "",
+   "code": 0,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "show",
+    "alpha"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "target=alpha project=alpha owner=gh-example repo=alpha path=ROOT/tree/projects/gh-example/alpha\n  gh      personal     owner (gh-example)\n  neon    side         project (alpha)\n  vercel  -            none\n  aws     dev-ro       default (aws)\n",
+   "stderr": "",
+   "code": 0,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "show",
+    "a"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "target=a project=alpha owner=gh-example repo=alpha path=ROOT/tree/projects/gh-example/alpha\n  gh      personal     owner (gh-example)\n  neon    side         project (alpha)\n  vercel  -            none\n  aws     dev-ro       default (aws)\n",
+   "stderr": "",
+   "code": 0,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "show",
+    "tm-alpha-03"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "target=tm-alpha-03 project=alpha owner=gh-example repo=alpha path=ROOT/tree/projects/gh-example/alpha\n  gh      personal     owner (gh-example)\n  neon    side         project (alpha)\n  vercel  -            none\n  aws     dev-ro       default (aws)\n",
+   "stderr": "",
+   "code": 0,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "show",
+    "tm-b2"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "target=tm-b2 project=beta owner=acme repo=beta path=ROOT/tree/projects/acme/beta\n  gh      work         owner (acme)\n  neon    old          project (beta)\n  vercel  team         project (beta)\n  aws     dev-ro       default (aws)\n",
+   "stderr": "",
+   "code": 0,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "show",
+    "gh-example/alpha"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "target=gh-example/alpha project=alpha owner=gh-example repo=alpha path=-\n  gh      personal     owner (gh-example)\n  neon    side         project (alpha)\n  vercel  -            none\n  aws     dev-ro       default (aws)\n",
+   "stderr": "",
+   "code": 0,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "show",
+    "acme"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "target=acme project=- owner=acme repo=- path=-\n  gh      work         owner (acme)\n  neon    main         owner (acme)\n  vercel  -            none\n  aws     dev-ro       default (aws)\n",
+   "stderr": "",
+   "code": 0,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "show",
+    "gamma"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "target=gamma project=- owner=- repo=- path=-\n  gh      personal     default (gh)\n  neon    -            none\n  vercel  -            none\n  aws     dev-ro       default (aws)\n",
+   "stderr": "",
+   "code": 0,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "show",
+    "delta"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "target=delta project=- owner=solo-owner repo=delta path=ROOT/tree/projects/solo-owner/delta\n  gh      personal     default (gh)\n  neon    -            none\n  vercel  -            none\n  aws     dev-ro       default (aws)\n",
+   "stderr": "",
+   "code": 0,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "show",
+    "nothing"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "target=nothing project=- owner=- repo=- path=-\n  gh      personal     default (gh)\n  neon    -            none\n  vercel  -            none\n  aws     dev-ro       default (aws)\n",
+   "stderr": "",
+   "code": 0,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "show",
+    "--json",
+    "beta"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "{\n \"target\": \"beta\",\n \"project\": \"beta\",\n \"owner\": \"acme\",\n \"repo\": \"beta\",\n \"path\": \"ROOT/tree/projects/acme/beta\",\n \"tools\": {\n  \"gh\": {\n   \"profile\": \"work\",\n   \"level\": \"owner\",\n   \"via\": \"acme\"\n  },\n  \"neon\": {\n   \"profile\": \"old\",\n   \"level\": \"project\",\n   \"via\": \"beta\"\n  },\n  \"vercel\": {\n   \"profile\": \"team\",\n   \"level\": \"project\",\n   \"via\": \"beta\"\n  },\n  \"aws\": {\n   \"profile\": \"dev-ro\",\n   \"level\": \"default\",\n   \"via\": \"aws\"\n  }\n }\n}\n",
+   "stderr": "",
+   "code": 0,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "show",
+    "ROOT/tree/projects/gh-example/alpha"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "target=ROOT/tree/projects/gh-example/alpha project=alpha owner=gh-example repo=alpha path=ROOT/tree/projects/gh-example/alpha\n  gh      personal     owner (gh-example)\n  neon    side         project (alpha)\n  vercel  -            none\n  aws     dev-ro       default (aws)\n",
+   "stderr": "",
+   "code": 0,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "show",
+    "ROOT/tree/projects/acme/beta"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "target=ROOT/tree/projects/acme/beta project=beta owner=acme repo=beta path=ROOT/tree/projects/acme/beta\n  gh      work         owner (acme)\n  neon    old          project (beta)\n  vercel  team         project (beta)\n  aws     dev-ro       default (aws)\n",
+   "stderr": "",
+   "code": 0,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "show",
+    "ROOT/tree/projects/acme/gamma"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "target=ROOT/tree/projects/acme/gamma project=- owner=Acme repo=gamma-svc path=ROOT/tree/projects/acme/gamma\n  gh      work         owner (Acme)\n  neon    main         owner (Acme)\n  vercel  -            none\n  aws     dev-ro       default (aws)\n",
+   "stderr": "",
+   "code": 0,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "show",
+    "--json",
+    "ROOT/tree/projects/solo-owner/delta"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "{\n \"target\": \"ROOT/tree/projects/solo-owner/delta\",\n \"project\": null,\n \"owner\": \"solo-owner\",\n \"repo\": \"delta\",\n \"path\": \"ROOT/tree/projects/solo-owner/delta\",\n \"tools\": {\n  \"gh\": {\n   \"profile\": \"personal\",\n   \"level\": \"default\",\n   \"via\": \"gh\"\n  },\n  \"neon\": {\n   \"profile\": null,\n   \"level\": \"none\",\n   \"via\": null\n  },\n  \"vercel\": {\n   \"profile\": null,\n   \"level\": \"none\",\n   \"via\": null\n  },\n  \"aws\": {\n   \"profile\": \"dev-ro\",\n   \"level\": \"default\",\n   \"via\": \"aws\"\n  }\n }\n}\n",
+   "stderr": "",
+   "code": 0,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "show",
+    "x/y/z"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "target=x/y/z project=- owner=x repo=y/z path=-\n  gh      personal     default (gh)\n  neon    -            none\n  vercel  -            none\n  aws     dev-ro       default (aws)\n",
+   "stderr": "",
+   "code": 0,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "env",
+    "alpha"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "unset GH_TOKEN\nunset GITHUB_TOKEN\nexport GH_CONFIG_DIR=ROOT/tree/hd/cfg/gh-x\nexport AWS_PROFILE=dev-ro\n",
+   "stderr": "",
+   "code": 0,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "env",
+    "gh-example/alpha",
+    "--tool",
+    "gh"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "unset GH_TOKEN\nunset GITHUB_TOKEN\nexport GH_CONFIG_DIR=ROOT/tree/hd/cfg/gh-x\n",
+   "stderr": "",
+   "code": 0,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "env",
+    "beta",
+    "--tool",
+    "aws"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "export AWS_PROFILE=dev-ro\n",
+   "stderr": "",
+   "code": 0,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "status"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "gh      personal     ok        Owner\ngh      work         missing   \nneon    main         ok        acme, acme-two\nneon    side         missing   \nneon    old          expired   \nneon    gone         missing   neonctl not installed\nneon    slow         expired   check timed out\nvercel  team         unchecked \naws     dev-ro       unchecked \n",
+   "stderr": "",
+   "code": 1,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "status",
+    "--json"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "[\n {\n  \"tool\": \"gh\",\n  \"profile\": \"personal\",\n  \"status\": \"ok\",\n  \"names\": [\n   \"Owner\"\n  ]\n },\n {\n  \"tool\": \"gh\",\n  \"profile\": \"work\",\n  \"status\": \"missing\",\n  \"names\": []\n },\n {\n  \"tool\": \"neon\",\n  \"profile\": \"main\",\n  \"status\": \"ok\",\n  \"names\": [\n   \"acme\",\n   \"acme-two\"\n  ]\n },\n {\n  \"tool\": \"neon\",\n  \"profile\": \"side\",\n  \"status\": \"missing\",\n  \"names\": []\n },\n {\n  \"tool\": \"neon\",\n  \"profile\": \"old\",\n  \"status\": \"expired\",\n  \"names\": []\n },\n {\n  \"tool\": \"neon\",\n  \"profile\": \"gone\",\n  \"status\": \"missing\",\n  \"names\": [\n   \"neonctl not installed\"\n  ]\n },\n {\n  \"tool\": \"neon\",\n  \"profile\": \"slow\",\n  \"status\": \"expired\",\n  \"names\": [\n   \"check timed out\"\n  ]\n },\n {\n  \"tool\": \"vercel\",\n  \"profile\": \"team\",\n  \"status\": \"unchecked\",\n  \"names\": []\n },\n {\n  \"tool\": \"aws\",\n  \"profile\": \"dev-ro\",\n  \"status\": \"unchecked\",\n  \"names\": []\n }\n]\n",
+   "stderr": "",
+   "code": 0,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "status",
+    "--tool",
+    "vercel"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "vercel  team         unchecked \n",
+   "stderr": "",
+   "code": 0,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "status",
+    "--tool",
+    "nope"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "",
+   "stderr": "cli-profile: unknown tool nope\n",
+   "code": 2,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "status",
+    "--tool",
+    "aws"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "aws     dev-ro       unchecked \n",
+   "stderr": "",
+   "code": 0,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "login-cmd",
+    "gh",
+    "personal"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "GH_CONFIG_DIR=$HOME/cfg/gh-x gh auth login --web\n",
+   "stderr": "",
+   "code": 0,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "login-cmd",
+    "neon",
+    "main"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "neonctl auth --profile main\n",
+   "stderr": "",
+   "code": 0,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "login-cmd",
+    "vercel",
+    "team"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "",
+   "stderr": "cli-profile: vercel has no login_cmd\n",
+   "code": 2,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "login-cmd",
+    "gh",
+    "nope"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "",
+   "stderr": "cli-profile: gh has no profile nope\n",
+   "code": 2,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "login-cmd",
+    "nope",
+    "x"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "",
+   "stderr": "cli-profile: unknown tool nope; known: aws, gh, neon, vercel\n",
+   "code": 2,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "add",
+    "aws",
+    "dev",
+    "--account",
+    "Owner",
+    "--orgs",
+    "a,,b",
+    "--value",
+    "~/x"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "",
+   "stderr": "",
+   "code": 0,
+   "written": "{\n \"tools\": {\n  \"gh\": {\n   \"bin\": \"gh\",\n   \"env\": {\n    \"GH_CONFIG_DIR\": \"{value}\"\n   },\n   \"unset\": [\n    \"GH_TOKEN\",\n    \"GITHUB_TOKEN\"\n   ],\n   \"dir_check\": true,\n   \"check\": [\n    \"gh\",\n    \"auth\",\n    \"status\"\n   ],\n   \"parse\": \"gh-accounts\",\n   \"login_cmd\": \"GH_CONFIG_DIR={value} gh auth login --web\",\n   \"default\": \"personal\",\n   \"profiles\": {\n    \"personal\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"gh-example\"\n     ],\n     \"value\": \"~/cfg/gh-x\"\n    },\n    \"work\": {\n     \"account\": \"owner-work\",\n     \"orgs\": [\n      \"acme\",\n      \"acme-labs\"\n     ],\n     \"value\": \"~/cfg/gh-missing\"\n    }\n   }\n  },\n  \"neon\": {\n   \"bin\": \"neonctl\",\n   \"flag\": [\n    \"--profile\",\n    \"{profile}\"\n   ],\n   \"check\": [\n    \"neonctl\",\n    \"orgs\",\n    \"list\",\n    \"--output\",\n    \"json\"\n   ],\n   \"parse\": \"neon-orgs\",\n   \"login_cmd\": \"neonctl auth --profile {profile}\",\n   \"default\": null,\n   \"profiles\": {\n    \"main\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"acme\"\n     ]\n    },\n    \"side\": {\n     \"account\": \"Owner\",\n     \"orgs\": []\n    },\n    \"old\": {\n     \"account\": \"\",\n     \"orgs\": []\n    },\n    \"gone\": {\n     \"account\": \"Owner\"\n    },\n    \"slow\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"acme\"\n     ]\n    }\n   }\n  },\n  \"vercel\": {\n   \"bin\": \"vercel\",\n   \"flag\": [\n    \"--scope\",\n    \"{value}\"\n   ],\n   \"profiles\": {\n    \"team\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"team-x\"\n     ],\n     \"value\": \"team-x\"\n    }\n   }\n  },\n  \"aws\": {\n   \"bin\": \"aws\",\n   \"env\": {\n    \"AWS_PROFILE\": \"{profile}\"\n   },\n   \"default\": \"dev-ro\",\n   \"profiles\": {\n    \"dev-ro\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"zz\"\n     ]\n    },\n    \"dev\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"a\",\n      \"b\"\n     ],\n     \"value\": \"~/x\"\n    }\n   }\n  }\n },\n \"owners\": {\n  \"gh-example\": {\n   \"gh\": \"personal\"\n  },\n  \"Acme\": {\n   \"gh\": \"work\",\n   \"neon\": \"main\"\n  }\n },\n \"projects\": {\n  \"alpha\": {\n   \"neon\": \"side\"\n  },\n  \"beta\": {\n   \"vercel\": \"team\",\n   \"neon\": \"old\"\n  }\n },\n \"aliases\": {\n  \"a\": \"alpha\",\n  \"b2\": \"beta\"\n }\n}\n",
+   "exec": []
+  },
+  {
+   "argv": [
+    "add",
+    "gh",
+    "personal",
+    "--account",
+    "New"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "",
+   "stderr": "",
+   "code": 0,
+   "written": "{\n \"tools\": {\n  \"gh\": {\n   \"bin\": \"gh\",\n   \"env\": {\n    \"GH_CONFIG_DIR\": \"{value}\"\n   },\n   \"unset\": [\n    \"GH_TOKEN\",\n    \"GITHUB_TOKEN\"\n   ],\n   \"dir_check\": true,\n   \"check\": [\n    \"gh\",\n    \"auth\",\n    \"status\"\n   ],\n   \"parse\": \"gh-accounts\",\n   \"login_cmd\": \"GH_CONFIG_DIR={value} gh auth login --web\",\n   \"default\": \"personal\",\n   \"profiles\": {\n    \"personal\": {\n     \"account\": \"New\",\n     \"orgs\": []\n    },\n    \"work\": {\n     \"account\": \"owner-work\",\n     \"orgs\": [\n      \"acme\",\n      \"acme-labs\"\n     ],\n     \"value\": \"~/cfg/gh-missing\"\n    }\n   }\n  },\n  \"neon\": {\n   \"bin\": \"neonctl\",\n   \"flag\": [\n    \"--profile\",\n    \"{profile}\"\n   ],\n   \"check\": [\n    \"neonctl\",\n    \"orgs\",\n    \"list\",\n    \"--output\",\n    \"json\"\n   ],\n   \"parse\": \"neon-orgs\",\n   \"login_cmd\": \"neonctl auth --profile {profile}\",\n   \"default\": null,\n   \"profiles\": {\n    \"main\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"acme\"\n     ]\n    },\n    \"side\": {\n     \"account\": \"Owner\",\n     \"orgs\": []\n    },\n    \"old\": {\n     \"account\": \"\",\n     \"orgs\": []\n    },\n    \"gone\": {\n     \"account\": \"Owner\"\n    },\n    \"slow\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"acme\"\n     ]\n    }\n   }\n  },\n  \"vercel\": {\n   \"bin\": \"vercel\",\n   \"flag\": [\n    \"--scope\",\n    \"{value}\"\n   ],\n   \"profiles\": {\n    \"team\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"team-x\"\n     ],\n     \"value\": \"team-x\"\n    }\n   }\n  },\n  \"aws\": {\n   \"bin\": \"aws\",\n   \"env\": {\n    \"AWS_PROFILE\": \"{profile}\"\n   },\n   \"default\": \"dev-ro\",\n   \"profiles\": {\n    \"dev-ro\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"zz\"\n     ]\n    }\n   }\n  }\n },\n \"owners\": {\n  \"gh-example\": {\n   \"gh\": \"personal\"\n  },\n  \"Acme\": {\n   \"gh\": \"work\",\n   \"neon\": \"main\"\n  }\n },\n \"projects\": {\n  \"alpha\": {\n   \"neon\": \"side\"\n  },\n  \"beta\": {\n   \"vercel\": \"team\",\n   \"neon\": \"old\"\n  }\n },\n \"aliases\": {\n  \"a\": \"alpha\",\n  \"b2\": \"beta\"\n }\n}\n",
+   "exec": []
+  },
+  {
+   "argv": [
+    "add",
+    "gh",
+    "bad name!"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "",
+   "stderr": "cli-profile: bad profile name\n",
+   "code": 2,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "add",
+    "aws",
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "",
+   "stderr": "cli-profile: bad profile name\n",
+   "code": 2,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "rm",
+    "gh",
+    "personal"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "removed; 2 mapping(s) dropped\n",
+   "stderr": "",
+   "code": 0,
+   "written": "{\n \"tools\": {\n  \"gh\": {\n   \"bin\": \"gh\",\n   \"env\": {\n    \"GH_CONFIG_DIR\": \"{value}\"\n   },\n   \"unset\": [\n    \"GH_TOKEN\",\n    \"GITHUB_TOKEN\"\n   ],\n   \"dir_check\": true,\n   \"check\": [\n    \"gh\",\n    \"auth\",\n    \"status\"\n   ],\n   \"parse\": \"gh-accounts\",\n   \"login_cmd\": \"GH_CONFIG_DIR={value} gh auth login --web\",\n   \"default\": null,\n   \"profiles\": {\n    \"work\": {\n     \"account\": \"owner-work\",\n     \"orgs\": [\n      \"acme\",\n      \"acme-labs\"\n     ],\n     \"value\": \"~/cfg/gh-missing\"\n    }\n   }\n  },\n  \"neon\": {\n   \"bin\": \"neonctl\",\n   \"flag\": [\n    \"--profile\",\n    \"{profile}\"\n   ],\n   \"check\": [\n    \"neonctl\",\n    \"orgs\",\n    \"list\",\n    \"--output\",\n    \"json\"\n   ],\n   \"parse\": \"neon-orgs\",\n   \"login_cmd\": \"neonctl auth --profile {profile}\",\n   \"default\": null,\n   \"profiles\": {\n    \"main\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"acme\"\n     ]\n    },\n    \"side\": {\n     \"account\": \"Owner\",\n     \"orgs\": []\n    },\n    \"old\": {\n     \"account\": \"\",\n     \"orgs\": []\n    },\n    \"gone\": {\n     \"account\": \"Owner\"\n    },\n    \"slow\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"acme\"\n     ]\n    }\n   }\n  },\n  \"vercel\": {\n   \"bin\": \"vercel\",\n   \"flag\": [\n    \"--scope\",\n    \"{value}\"\n   ],\n   \"profiles\": {\n    \"team\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"team-x\"\n     ],\n     \"value\": \"team-x\"\n    }\n   }\n  },\n  \"aws\": {\n   \"bin\": \"aws\",\n   \"env\": {\n    \"AWS_PROFILE\": \"{profile}\"\n   },\n   \"default\": \"dev-ro\",\n   \"profiles\": {\n    \"dev-ro\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"zz\"\n     ]\n    }\n   }\n  }\n },\n \"owners\": {\n  \"Acme\": {\n   \"gh\": \"work\",\n   \"neon\": \"main\"\n  }\n },\n \"projects\": {\n  \"alpha\": {\n   \"neon\": \"side\"\n  },\n  \"beta\": {\n   \"vercel\": \"team\",\n   \"neon\": \"old\"\n  }\n },\n \"aliases\": {\n  \"a\": \"alpha\",\n  \"b2\": \"beta\"\n }\n}\n",
+   "exec": []
+  },
+  {
+   "argv": [
+    "rm",
+    "neon",
+    "old"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "removed; 1 mapping(s) dropped\n",
+   "stderr": "",
+   "code": 0,
+   "written": "{\n \"tools\": {\n  \"gh\": {\n   \"bin\": \"gh\",\n   \"env\": {\n    \"GH_CONFIG_DIR\": \"{value}\"\n   },\n   \"unset\": [\n    \"GH_TOKEN\",\n    \"GITHUB_TOKEN\"\n   ],\n   \"dir_check\": true,\n   \"check\": [\n    \"gh\",\n    \"auth\",\n    \"status\"\n   ],\n   \"parse\": \"gh-accounts\",\n   \"login_cmd\": \"GH_CONFIG_DIR={value} gh auth login --web\",\n   \"default\": \"personal\",\n   \"profiles\": {\n    \"personal\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"gh-example\"\n     ],\n     \"value\": \"~/cfg/gh-x\"\n    },\n    \"work\": {\n     \"account\": \"owner-work\",\n     \"orgs\": [\n      \"acme\",\n      \"acme-labs\"\n     ],\n     \"value\": \"~/cfg/gh-missing\"\n    }\n   }\n  },\n  \"neon\": {\n   \"bin\": \"neonctl\",\n   \"flag\": [\n    \"--profile\",\n    \"{profile}\"\n   ],\n   \"check\": [\n    \"neonctl\",\n    \"orgs\",\n    \"list\",\n    \"--output\",\n    \"json\"\n   ],\n   \"parse\": \"neon-orgs\",\n   \"login_cmd\": \"neonctl auth --profile {profile}\",\n   \"default\": null,\n   \"profiles\": {\n    \"main\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"acme\"\n     ]\n    },\n    \"side\": {\n     \"account\": \"Owner\",\n     \"orgs\": []\n    },\n    \"gone\": {\n     \"account\": \"Owner\"\n    },\n    \"slow\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"acme\"\n     ]\n    }\n   }\n  },\n  \"vercel\": {\n   \"bin\": \"vercel\",\n   \"flag\": [\n    \"--scope\",\n    \"{value}\"\n   ],\n   \"profiles\": {\n    \"team\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"team-x\"\n     ],\n     \"value\": \"team-x\"\n    }\n   }\n  },\n  \"aws\": {\n   \"bin\": \"aws\",\n   \"env\": {\n    \"AWS_PROFILE\": \"{profile}\"\n   },\n   \"default\": \"dev-ro\",\n   \"profiles\": {\n    \"dev-ro\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"zz\"\n     ]\n    }\n   }\n  }\n },\n \"owners\": {\n  \"gh-example\": {\n   \"gh\": \"personal\"\n  },\n  \"Acme\": {\n   \"gh\": \"work\",\n   \"neon\": \"main\"\n  }\n },\n \"projects\": {\n  \"alpha\": {\n   \"neon\": \"side\"\n  },\n  \"beta\": {\n   \"vercel\": \"team\"\n  }\n },\n \"aliases\": {\n  \"a\": \"alpha\",\n  \"b2\": \"beta\"\n }\n}\n",
+   "exec": []
+  },
+  {
+   "argv": [
+    "rm",
+    "neon",
+    "nope"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "",
+   "stderr": "cli-profile: neon has no profile nope\n",
+   "code": 2,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "map",
+    "beta",
+    "gh",
+    "work"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "",
+   "stderr": "",
+   "code": 0,
+   "written": "{\n \"tools\": {\n  \"gh\": {\n   \"bin\": \"gh\",\n   \"env\": {\n    \"GH_CONFIG_DIR\": \"{value}\"\n   },\n   \"unset\": [\n    \"GH_TOKEN\",\n    \"GITHUB_TOKEN\"\n   ],\n   \"dir_check\": true,\n   \"check\": [\n    \"gh\",\n    \"auth\",\n    \"status\"\n   ],\n   \"parse\": \"gh-accounts\",\n   \"login_cmd\": \"GH_CONFIG_DIR={value} gh auth login --web\",\n   \"default\": \"personal\",\n   \"profiles\": {\n    \"personal\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"gh-example\"\n     ],\n     \"value\": \"~/cfg/gh-x\"\n    },\n    \"work\": {\n     \"account\": \"owner-work\",\n     \"orgs\": [\n      \"acme\",\n      \"acme-labs\"\n     ],\n     \"value\": \"~/cfg/gh-missing\"\n    }\n   }\n  },\n  \"neon\": {\n   \"bin\": \"neonctl\",\n   \"flag\": [\n    \"--profile\",\n    \"{profile}\"\n   ],\n   \"check\": [\n    \"neonctl\",\n    \"orgs\",\n    \"list\",\n    \"--output\",\n    \"json\"\n   ],\n   \"parse\": \"neon-orgs\",\n   \"login_cmd\": \"neonctl auth --profile {profile}\",\n   \"default\": null,\n   \"profiles\": {\n    \"main\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"acme\"\n     ]\n    },\n    \"side\": {\n     \"account\": \"Owner\",\n     \"orgs\": []\n    },\n    \"old\": {\n     \"account\": \"\",\n     \"orgs\": []\n    },\n    \"gone\": {\n     \"account\": \"Owner\"\n    },\n    \"slow\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"acme\"\n     ]\n    }\n   }\n  },\n  \"vercel\": {\n   \"bin\": \"vercel\",\n   \"flag\": [\n    \"--scope\",\n    \"{value}\"\n   ],\n   \"profiles\": {\n    \"team\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"team-x\"\n     ],\n     \"value\": \"team-x\"\n    }\n   }\n  },\n  \"aws\": {\n   \"bin\": \"aws\",\n   \"env\": {\n    \"AWS_PROFILE\": \"{profile}\"\n   },\n   \"default\": \"dev-ro\",\n   \"profiles\": {\n    \"dev-ro\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"zz\"\n     ]\n    }\n   }\n  }\n },\n \"owners\": {\n  \"gh-example\": {\n   \"gh\": \"personal\"\n  },\n  \"Acme\": {\n   \"gh\": \"work\",\n   \"neon\": \"main\"\n  }\n },\n \"projects\": {\n  \"alpha\": {\n   \"neon\": \"side\"\n  },\n  \"beta\": {\n   \"vercel\": \"team\",\n   \"neon\": \"old\",\n   \"gh\": \"work\"\n  }\n },\n \"aliases\": {\n  \"a\": \"alpha\",\n  \"b2\": \"beta\"\n }\n}\n",
+   "exec": []
+  },
+  {
+   "argv": [
+    "map-owner",
+    "newowner",
+    "neon",
+    "main"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "",
+   "stderr": "",
+   "code": 0,
+   "written": "{\n \"tools\": {\n  \"gh\": {\n   \"bin\": \"gh\",\n   \"env\": {\n    \"GH_CONFIG_DIR\": \"{value}\"\n   },\n   \"unset\": [\n    \"GH_TOKEN\",\n    \"GITHUB_TOKEN\"\n   ],\n   \"dir_check\": true,\n   \"check\": [\n    \"gh\",\n    \"auth\",\n    \"status\"\n   ],\n   \"parse\": \"gh-accounts\",\n   \"login_cmd\": \"GH_CONFIG_DIR={value} gh auth login --web\",\n   \"default\": \"personal\",\n   \"profiles\": {\n    \"personal\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"gh-example\"\n     ],\n     \"value\": \"~/cfg/gh-x\"\n    },\n    \"work\": {\n     \"account\": \"owner-work\",\n     \"orgs\": [\n      \"acme\",\n      \"acme-labs\"\n     ],\n     \"value\": \"~/cfg/gh-missing\"\n    }\n   }\n  },\n  \"neon\": {\n   \"bin\": \"neonctl\",\n   \"flag\": [\n    \"--profile\",\n    \"{profile}\"\n   ],\n   \"check\": [\n    \"neonctl\",\n    \"orgs\",\n    \"list\",\n    \"--output\",\n    \"json\"\n   ],\n   \"parse\": \"neon-orgs\",\n   \"login_cmd\": \"neonctl auth --profile {profile}\",\n   \"default\": null,\n   \"profiles\": {\n    \"main\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"acme\"\n     ]\n    },\n    \"side\": {\n     \"account\": \"Owner\",\n     \"orgs\": []\n    },\n    \"old\": {\n     \"account\": \"\",\n     \"orgs\": []\n    },\n    \"gone\": {\n     \"account\": \"Owner\"\n    },\n    \"slow\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"acme\"\n     ]\n    }\n   }\n  },\n  \"vercel\": {\n   \"bin\": \"vercel\",\n   \"flag\": [\n    \"--scope\",\n    \"{value}\"\n   ],\n   \"profiles\": {\n    \"team\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"team-x\"\n     ],\n     \"value\": \"team-x\"\n    }\n   }\n  },\n  \"aws\": {\n   \"bin\": \"aws\",\n   \"env\": {\n    \"AWS_PROFILE\": \"{profile}\"\n   },\n   \"default\": \"dev-ro\",\n   \"profiles\": {\n    \"dev-ro\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"zz\"\n     ]\n    }\n   }\n  }\n },\n \"owners\": {\n  \"gh-example\": {\n   \"gh\": \"personal\"\n  },\n  \"Acme\": {\n   \"gh\": \"work\",\n   \"neon\": \"main\"\n  },\n  \"newowner\": {\n   \"neon\": \"main\"\n  }\n },\n \"projects\": {\n  \"alpha\": {\n   \"neon\": \"side\"\n  },\n  \"beta\": {\n   \"vercel\": \"team\",\n   \"neon\": \"old\"\n  }\n },\n \"aliases\": {\n  \"a\": \"alpha\",\n  \"b2\": \"beta\"\n }\n}\n",
+   "exec": []
+  },
+  {
+   "argv": [
+    "map",
+    "x",
+    "gh",
+    "missing"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "",
+   "stderr": "cli-profile: gh has no profile missing\n",
+   "code": 2,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "map",
+    "-bad",
+    "gh",
+    "work"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "",
+   "stderr": "usage: cli-profile.py map [-h] key tool profile\ncli-profile.py map: error: the following arguments are required: profile\n",
+   "code": 2,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "unmap",
+    "alpha",
+    "neon"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "",
+   "stderr": "",
+   "code": 0,
+   "written": "{\n \"tools\": {\n  \"gh\": {\n   \"bin\": \"gh\",\n   \"env\": {\n    \"GH_CONFIG_DIR\": \"{value}\"\n   },\n   \"unset\": [\n    \"GH_TOKEN\",\n    \"GITHUB_TOKEN\"\n   ],\n   \"dir_check\": true,\n   \"check\": [\n    \"gh\",\n    \"auth\",\n    \"status\"\n   ],\n   \"parse\": \"gh-accounts\",\n   \"login_cmd\": \"GH_CONFIG_DIR={value} gh auth login --web\",\n   \"default\": \"personal\",\n   \"profiles\": {\n    \"personal\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"gh-example\"\n     ],\n     \"value\": \"~/cfg/gh-x\"\n    },\n    \"work\": {\n     \"account\": \"owner-work\",\n     \"orgs\": [\n      \"acme\",\n      \"acme-labs\"\n     ],\n     \"value\": \"~/cfg/gh-missing\"\n    }\n   }\n  },\n  \"neon\": {\n   \"bin\": \"neonctl\",\n   \"flag\": [\n    \"--profile\",\n    \"{profile}\"\n   ],\n   \"check\": [\n    \"neonctl\",\n    \"orgs\",\n    \"list\",\n    \"--output\",\n    \"json\"\n   ],\n   \"parse\": \"neon-orgs\",\n   \"login_cmd\": \"neonctl auth --profile {profile}\",\n   \"default\": null,\n   \"profiles\": {\n    \"main\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"acme\"\n     ]\n    },\n    \"side\": {\n     \"account\": \"Owner\",\n     \"orgs\": []\n    },\n    \"old\": {\n     \"account\": \"\",\n     \"orgs\": []\n    },\n    \"gone\": {\n     \"account\": \"Owner\"\n    },\n    \"slow\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"acme\"\n     ]\n    }\n   }\n  },\n  \"vercel\": {\n   \"bin\": \"vercel\",\n   \"flag\": [\n    \"--scope\",\n    \"{value}\"\n   ],\n   \"profiles\": {\n    \"team\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"team-x\"\n     ],\n     \"value\": \"team-x\"\n    }\n   }\n  },\n  \"aws\": {\n   \"bin\": \"aws\",\n   \"env\": {\n    \"AWS_PROFILE\": \"{profile}\"\n   },\n   \"default\": \"dev-ro\",\n   \"profiles\": {\n    \"dev-ro\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"zz\"\n     ]\n    }\n   }\n  }\n },\n \"owners\": {\n  \"gh-example\": {\n   \"gh\": \"personal\"\n  },\n  \"Acme\": {\n   \"gh\": \"work\",\n   \"neon\": \"main\"\n  }\n },\n \"projects\": {\n  \"beta\": {\n   \"vercel\": \"team\",\n   \"neon\": \"old\"\n  }\n },\n \"aliases\": {\n  \"a\": \"alpha\",\n  \"b2\": \"beta\"\n }\n}\n",
+   "exec": []
+  },
+  {
+   "argv": [
+    "unmap",
+    "Acme",
+    "gh",
+    "--owner"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "",
+   "stderr": "",
+   "code": 0,
+   "written": "{\n \"tools\": {\n  \"gh\": {\n   \"bin\": \"gh\",\n   \"env\": {\n    \"GH_CONFIG_DIR\": \"{value}\"\n   },\n   \"unset\": [\n    \"GH_TOKEN\",\n    \"GITHUB_TOKEN\"\n   ],\n   \"dir_check\": true,\n   \"check\": [\n    \"gh\",\n    \"auth\",\n    \"status\"\n   ],\n   \"parse\": \"gh-accounts\",\n   \"login_cmd\": \"GH_CONFIG_DIR={value} gh auth login --web\",\n   \"default\": \"personal\",\n   \"profiles\": {\n    \"personal\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"gh-example\"\n     ],\n     \"value\": \"~/cfg/gh-x\"\n    },\n    \"work\": {\n     \"account\": \"owner-work\",\n     \"orgs\": [\n      \"acme\",\n      \"acme-labs\"\n     ],\n     \"value\": \"~/cfg/gh-missing\"\n    }\n   }\n  },\n  \"neon\": {\n   \"bin\": \"neonctl\",\n   \"flag\": [\n    \"--profile\",\n    \"{profile}\"\n   ],\n   \"check\": [\n    \"neonctl\",\n    \"orgs\",\n    \"list\",\n    \"--output\",\n    \"json\"\n   ],\n   \"parse\": \"neon-orgs\",\n   \"login_cmd\": \"neonctl auth --profile {profile}\",\n   \"default\": null,\n   \"profiles\": {\n    \"main\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"acme\"\n     ]\n    },\n    \"side\": {\n     \"account\": \"Owner\",\n     \"orgs\": []\n    },\n    \"old\": {\n     \"account\": \"\",\n     \"orgs\": []\n    },\n    \"gone\": {\n     \"account\": \"Owner\"\n    },\n    \"slow\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"acme\"\n     ]\n    }\n   }\n  },\n  \"vercel\": {\n   \"bin\": \"vercel\",\n   \"flag\": [\n    \"--scope\",\n    \"{value}\"\n   ],\n   \"profiles\": {\n    \"team\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"team-x\"\n     ],\n     \"value\": \"team-x\"\n    }\n   }\n  },\n  \"aws\": {\n   \"bin\": \"aws\",\n   \"env\": {\n    \"AWS_PROFILE\": \"{profile}\"\n   },\n   \"default\": \"dev-ro\",\n   \"profiles\": {\n    \"dev-ro\": {\n     \"account\": \"Owner\",\n     \"orgs\": [\n      \"zz\"\n     ]\n    }\n   }\n  }\n },\n \"owners\": {\n  \"gh-example\": {\n   \"gh\": \"personal\"\n  },\n  \"Acme\": {\n   \"neon\": \"main\"\n  }\n },\n \"projects\": {\n  \"alpha\": {\n   \"neon\": \"side\"\n  },\n  \"beta\": {\n   \"vercel\": \"team\",\n   \"neon\": \"old\"\n  }\n },\n \"aliases\": {\n  \"a\": \"alpha\",\n  \"b2\": \"beta\"\n }\n}\n",
+   "exec": []
+  },
+  {
+   "argv": [
+    "unmap",
+    "alpha",
+    "gh"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "",
+   "stderr": "cli-profile: alpha has no gh mapping\n",
+   "code": 2,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "run",
+    "alpha",
+    "--",
+    "neonctl",
+    "projects",
+    "list"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "",
+   "stderr": "",
+   "code": 0,
+   "written": null,
+   "exec": [
+    {
+     "path": "neonctl",
+     "argv": [
+      "neonctl",
+      "--profile",
+      "side",
+      "projects",
+      "list"
+     ],
+     "env": {
+      "GH_TOKEN": "t0",
+      "HOME": "ROOT/tree/hd",
+      "KEEP": "1"
+     }
+    }
+   ]
+  },
+  {
+   "argv": [
+    "run",
+    "gh-example/alpha",
+    "--",
+    "gh",
+    "pr",
+    "list"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "",
+   "stderr": "",
+   "code": 0,
+   "written": null,
+   "exec": [
+    {
+     "path": "gh",
+     "argv": [
+      "gh",
+      "pr",
+      "list"
+     ],
+     "env": {
+      "GH_CONFIG_DIR": "ROOT/tree/hd/cfg/gh-x",
+      "HOME": "ROOT/tree/hd",
+      "KEEP": "1"
+     }
+    }
+   ]
+  },
+  {
+   "argv": [
+    "run",
+    "beta",
+    "--tool",
+    "neon",
+    "--",
+    "/opt/neonctl",
+    "x"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "",
+   "stderr": "",
+   "code": 0,
+   "written": null,
+   "exec": [
+    {
+     "path": "/opt/neonctl",
+     "argv": [
+      "/opt/neonctl",
+      "--profile",
+      "old",
+      "x"
+     ],
+     "env": {
+      "GH_TOKEN": "t0",
+      "HOME": "ROOT/tree/hd",
+      "KEEP": "1"
+     }
+    }
+   ]
+  },
+  {
+   "argv": [
+    "run",
+    "alpha"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "",
+   "stderr": "cli-profile: run needs a command after --\n",
+   "code": 2,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "run",
+    "beta",
+    "--",
+    "vercel",
+    "--",
+    "ls"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "",
+   "stderr": "",
+   "code": 0,
+   "written": null,
+   "exec": [
+    {
+     "path": "vercel",
+     "argv": [
+      "vercel",
+      "--scope",
+      "team-x",
+      "--",
+      "ls"
+     ],
+     "env": {
+      "GH_TOKEN": "t0",
+      "HOME": "ROOT/tree/hd",
+      "KEEP": "1"
+     }
+    }
+   ]
+  },
+  {
+   "argv": [],
+   "file": "cli-profiles.json",
+   "stdout": "",
+   "stderr": "usage: cli-profile.py [-h] [--file FILE]\n                      {list,show,env,run,status,login-cmd,add,rm,map,map-owner,unmap} ...\ncli-profile.py: error: the following arguments are required: verb\n",
+   "code": 2,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "bogus"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "",
+   "stderr": "usage: cli-profile.py [-h] [--file FILE]\n                      {list,show,env,run,status,login-cmd,add,rm,map,map-owner,unmap} ...\ncli-profile.py: error: argument verb: invalid choice: 'bogus' (choose from 'list', 'show', 'env', 'run', 'status', 'login-cmd', 'add', 'rm', 'map', 'map-owner', 'unmap')\n",
+   "code": 2,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "show"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "",
+   "stderr": "usage: cli-profile.py show [-h] [--json] target\ncli-profile.py show: error: the following arguments are required: target\n",
+   "code": 2,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "-h"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "usage: cli-profile.py [-h] [--file FILE]\n                      {list,show,env,run,status,login-cmd,add,rm,map,map-owner,unmap} ...\n\nCLI auth profiles per tool, owner and project. Logins are run by the user.\n\npositional arguments:\n  {list,show,env,run,status,login-cmd,add,rm,map,map-owner,unmap}\n\noptions:\n  -h, --help            show this help message and exit\n  --file FILE\n",
+   "stderr": "",
+   "code": 0,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "show",
+    "-h"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "usage: cli-profile.py show [-h] [--json] target\n\npositional arguments:\n  target\n\noptions:\n  -h, --help  show this help message and exit\n  --json\n",
+   "stderr": "",
+   "code": 0,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "add",
+    "-h"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "usage: cli-profile.py add [-h] [--account ACCOUNT] [--orgs ORGS]\n                          [--value VALUE]\n                          tool profile\n\npositional arguments:\n  tool\n  profile\n\noptions:\n  -h, --help         show this help message and exit\n  --account ACCOUNT\n  --orgs ORGS\n  --value VALUE\n",
+   "stderr": "",
+   "code": 0,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "--file"
+   ],
+   "file": "cli-profiles.json",
+   "stdout": "",
+   "stderr": "usage: cli-profile.py [-h] [--file FILE]\n                      {list,show,env,run,status,login-cmd,add,rm,map,map-owner,unmap} ...\ncli-profile.py: error: argument --file: expected one argument\n",
+   "code": 2,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "list"
+   ],
+   "file": "bare.json",
+   "stdout": "gh  (default: -)\n  (no profiles)\nowners\nprojects\n",
+   "stderr": "",
+   "code": 0,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "add",
+    "gh",
+    "p1"
+   ],
+   "file": "bare.json",
+   "stdout": "",
+   "stderr": "",
+   "code": 0,
+   "written": "{\n \"tools\": {\n  \"gh\": {\n   \"bin\": \"gh\",\n   \"profiles\": {\n    \"p1\": {\n     \"account\": \"\",\n     \"orgs\": []\n    }\n   }\n  }\n },\n \"zeta\": 1,\n \"owners\": {},\n \"projects\": {},\n \"aliases\": {}\n}\n",
+   "exec": []
+  },
+  {
+   "argv": [
+    "list"
+   ],
+   "file": "notools.json",
+   "stdout": "",
+   "stderr": "cli-profile: ROOT/case/cli-profiles.json has no tools table\n",
+   "code": 2,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "add",
+    "gh",
+    "p1"
+   ],
+   "file": "notools.json",
+   "stdout": "",
+   "stderr": "cli-profile: ROOT/case/cli-profiles.json has no tools table\n",
+   "code": 2,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "list"
+   ],
+   "file": "broken.json",
+   "stdout": "",
+   "stderr": "cli-profile: ROOT/case/cli-profiles.json is not valid JSON\n",
+   "code": 2,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "add",
+    "gh",
+    "p1"
+   ],
+   "file": "broken.json",
+   "stdout": "",
+   "stderr": "cli-profile: ROOT/case/cli-profiles.json is not valid JSON\n",
+   "code": 2,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "list"
+   ],
+   "file": "absent.json",
+   "stdout": "",
+   "stderr": "cli-profile: ROOT/case/cli-profiles.json does not exist\n",
+   "code": 2,
+   "written": null,
+   "exec": []
+  },
+  {
+   "argv": [
+    "add",
+    "gh",
+    "p1"
+   ],
+   "file": "absent.json",
+   "stdout": "",
+   "stderr": "cli-profile: ROOT/case/cli-profiles.json does not exist\n",
+   "code": 2,
+   "written": null,
+   "exec": []
+  }
+ ],
+ "snapshot": [
+  {
+   "now": 1000.0,
+   "refresh": false,
+   "edit": false,
+   "checks": 6,
+   "body": "{\"tools\": {\"gh\": {\"default\": \"personal\", \"profiles\": [{\"name\": \"personal\", \"account\": \"Owner\", \"orgs\": [\"gh-example\"], \"status\": \"ok\", \"names\": [\"Owner\"], \"login_cmd\": \"GH_CONFIG_DIR=$HOME/cfg/gh-x gh auth login --web\"}, {\"name\": \"work\", \"account\": \"owner-work\", \"orgs\": [\"acme\", \"acme-labs\"], \"status\": \"missing\", \"names\": [], \"login_cmd\": \"GH_CONFIG_DIR=$HOME/cfg/gh-missing gh auth login --web\"}]}, \"neon\": {\"default\": null, \"profiles\": [{\"name\": \"main\", \"account\": \"Owner\", \"orgs\": [\"acme\"], \"status\": \"ok\", \"names\": [\"acme\", \"acme-two\"], \"login_cmd\": \"neonctl auth --profile main\"}, {\"name\": \"side\", \"account\": \"Owner\", \"orgs\": [], \"status\": \"missing\", \"names\": [], \"login_cmd\": \"neonctl auth --profile side\"}, {\"name\": \"old\", \"account\": \"\", \"orgs\": [], \"status\": \"expired\", \"names\": [], \"login_cmd\": \"neonctl auth --profile old\"}, {\"name\": \"gone\", \"account\": \"Owner\", \"orgs\": [], \"status\": \"missing\", \"names\": [\"neonctl not installed\"], \"login_cmd\": \"neonctl auth --profile gone\"}, {\"name\": \"slow\", \"account\": \"Owner\", \"orgs\": [\"acme\"], \"status\": \"expired\", \"names\": [\"check timed out\"], \"login_cmd\": \"neonctl auth --profile slow\"}]}, \"vercel\": {\"default\": null, \"profiles\": [{\"name\": \"team\", \"account\": \"Owner\", \"orgs\": [\"team-x\"], \"status\": \"unchecked\", \"names\": [], \"login_cmd\": \"\"}]}, \"aws\": {\"default\": \"dev-ro\", \"profiles\": [{\"name\": \"dev-ro\", \"account\": \"Owner\", \"orgs\": [\"zz\"], \"status\": \"unchecked\", \"names\": [], \"login_cmd\": \"\"}]}}, \"checked_at\": 1000.0, \"ttl\": 60, \"owners\": [{\"owner\": \"gh-example\", \"tools\": {\"gh\": {\"profile\": \"personal\", \"level\": \"owner\"}, \"aws\": {\"profile\": \"dev-ro\", \"level\": \"default\"}}}, {\"owner\": \"Acme\", \"tools\": {\"gh\": {\"profile\": \"work\", \"level\": \"owner\"}, \"neon\": {\"profile\": \"main\", \"level\": \"owner\"}, \"aws\": {\"profile\": \"dev-ro\", \"level\": \"default\"}}}], \"projects\": [{\"project\": \"alpha\", \"owner\": \"gh-example\", \"tools\": {\"gh\": {\"profile\": \"personal\", \"level\": \"owner\"}, \"neon\": {\"profile\": \"side\", \"level\": \"project\"}, \"aws\": {\"profile\": \"dev-ro\", \"level\": \"default\"}}}, {\"project\": \"beta\", \"owner\": \"acme\", \"tools\": {\"gh\": {\"profile\": \"work\", \"level\": \"owner\"}, \"neon\": {\"profile\": \"old\", \"level\": \"project\"}, \"vercel\": {\"profile\": \"team\", \"level\": \"project\"}, \"aws\": {\"profile\": \"dev-ro\", \"level\": \"default\"}}}]}"
+  },
+  {
+   "now": 1030.0,
+   "refresh": false,
+   "edit": true,
+   "checks": 6,
+   "body": "{\"tools\": {\"gh\": {\"default\": \"personal\", \"profiles\": [{\"name\": \"personal\", \"account\": \"Owner\", \"orgs\": [\"gh-example\"], \"status\": \"ok\", \"names\": [\"Owner\"], \"login_cmd\": \"GH_CONFIG_DIR=$HOME/cfg/gh-x gh auth login --web\"}, {\"name\": \"work\", \"account\": \"owner-work\", \"orgs\": [\"acme\", \"acme-labs\"], \"status\": \"missing\", \"names\": [], \"login_cmd\": \"GH_CONFIG_DIR=$HOME/cfg/gh-missing gh auth login --web\"}]}, \"neon\": {\"default\": null, \"profiles\": [{\"name\": \"main\", \"account\": \"Owner\", \"orgs\": [\"acme\"], \"status\": \"ok\", \"names\": [\"acme\", \"acme-two\"], \"login_cmd\": \"neonctl auth --profile main\"}, {\"name\": \"side\", \"account\": \"Owner\", \"orgs\": [], \"status\": \"missing\", \"names\": [], \"login_cmd\": \"neonctl auth --profile side\"}, {\"name\": \"old\", \"account\": \"\", \"orgs\": [], \"status\": \"expired\", \"names\": [], \"login_cmd\": \"neonctl auth --profile old\"}, {\"name\": \"gone\", \"account\": \"Owner\", \"orgs\": [], \"status\": \"missing\", \"names\": [\"neonctl not installed\"], \"login_cmd\": \"neonctl auth --profile gone\"}, {\"name\": \"slow\", \"account\": \"Owner\", \"orgs\": [\"acme\"], \"status\": \"expired\", \"names\": [\"check timed out\"], \"login_cmd\": \"neonctl auth --profile slow\"}]}, \"vercel\": {\"default\": null, \"profiles\": [{\"name\": \"team\", \"account\": \"Owner\", \"orgs\": [\"team-x\"], \"status\": \"unchecked\", \"names\": [], \"login_cmd\": \"\"}]}, \"aws\": {\"default\": \"dev-ro\", \"profiles\": [{\"name\": \"dev-ro\", \"account\": \"Owner\", \"orgs\": [\"zz\"], \"status\": \"unchecked\", \"names\": [], \"login_cmd\": \"\"}]}}, \"checked_at\": 1000.0, \"ttl\": 60, \"owners\": [{\"owner\": \"gh-example\", \"tools\": {\"gh\": {\"profile\": \"personal\", \"level\": \"owner\"}, \"aws\": {\"profile\": \"dev-ro\", \"level\": \"default\"}}}, {\"owner\": \"Acme\", \"tools\": {\"gh\": {\"profile\": \"work\", \"level\": \"owner\"}, \"neon\": {\"profile\": \"main\", \"level\": \"owner\"}, \"aws\": {\"profile\": \"dev-ro\", \"level\": \"default\"}}}], \"projects\": [{\"project\": \"alpha\", \"owner\": \"gh-example\", \"tools\": {\"gh\": {\"profile\": \"personal\", \"level\": \"owner\"}, \"neon\": {\"profile\": \"side\", \"level\": \"project\"}, \"aws\": {\"profile\": \"dev-ro\", \"level\": \"default\"}}}, {\"project\": \"beta\", \"owner\": \"acme\", \"tools\": {\"gh\": {\"profile\": \"work\", \"level\": \"owner\"}, \"neon\": {\"profile\": \"old\", \"level\": \"project\"}, \"vercel\": {\"profile\": \"team\", \"level\": \"project\"}, \"aws\": {\"profile\": \"dev-ro\", \"level\": \"default\"}}}, {\"project\": \"delta\", \"owner\": \"solo-owner\", \"tools\": {\"gh\": {\"profile\": \"work\", \"level\": \"project\"}, \"aws\": {\"profile\": \"dev-ro\", \"level\": \"default\"}}}]}"
+  },
+  {
+   "now": 1040.0,
+   "refresh": true,
+   "edit": false,
+   "checks": 12,
+   "body": "{\"tools\": {\"gh\": {\"default\": \"personal\", \"profiles\": [{\"name\": \"personal\", \"account\": \"Owner\", \"orgs\": [\"gh-example\"], \"status\": \"ok\", \"names\": [\"Owner\"], \"login_cmd\": \"GH_CONFIG_DIR=$HOME/cfg/gh-x gh auth login --web\"}, {\"name\": \"work\", \"account\": \"owner-work\", \"orgs\": [\"acme\", \"acme-labs\"], \"status\": \"missing\", \"names\": [], \"login_cmd\": \"GH_CONFIG_DIR=$HOME/cfg/gh-missing gh auth login --web\"}]}, \"neon\": {\"default\": null, \"profiles\": [{\"name\": \"main\", \"account\": \"Owner\", \"orgs\": [\"acme\"], \"status\": \"ok\", \"names\": [\"acme\", \"acme-two\"], \"login_cmd\": \"neonctl auth --profile main\"}, {\"name\": \"side\", \"account\": \"Owner\", \"orgs\": [], \"status\": \"missing\", \"names\": [], \"login_cmd\": \"neonctl auth --profile side\"}, {\"name\": \"old\", \"account\": \"\", \"orgs\": [], \"status\": \"expired\", \"names\": [], \"login_cmd\": \"neonctl auth --profile old\"}, {\"name\": \"gone\", \"account\": \"Owner\", \"orgs\": [], \"status\": \"missing\", \"names\": [\"neonctl not installed\"], \"login_cmd\": \"neonctl auth --profile gone\"}, {\"name\": \"slow\", \"account\": \"Owner\", \"orgs\": [\"acme\"], \"status\": \"expired\", \"names\": [\"check timed out\"], \"login_cmd\": \"neonctl auth --profile slow\"}]}, \"vercel\": {\"default\": null, \"profiles\": [{\"name\": \"team\", \"account\": \"Owner\", \"orgs\": [\"team-x\"], \"status\": \"unchecked\", \"names\": [], \"login_cmd\": \"\"}]}, \"aws\": {\"default\": \"dev-ro\", \"profiles\": [{\"name\": \"dev-ro\", \"account\": \"Owner\", \"orgs\": [\"zz\"], \"status\": \"unchecked\", \"names\": [], \"login_cmd\": \"\"}]}}, \"checked_at\": 1040.0, \"ttl\": 60, \"owners\": [{\"owner\": \"gh-example\", \"tools\": {\"gh\": {\"profile\": \"personal\", \"level\": \"owner\"}, \"aws\": {\"profile\": \"dev-ro\", \"level\": \"default\"}}}, {\"owner\": \"Acme\", \"tools\": {\"gh\": {\"profile\": \"work\", \"level\": \"owner\"}, \"neon\": {\"profile\": \"main\", \"level\": \"owner\"}, \"aws\": {\"profile\": \"dev-ro\", \"level\": \"default\"}}}], \"projects\": [{\"project\": \"alpha\", \"owner\": \"gh-example\", \"tools\": {\"gh\": {\"profile\": \"personal\", \"level\": \"owner\"}, \"neon\": {\"profile\": \"side\", \"level\": \"project\"}, \"aws\": {\"profile\": \"dev-ro\", \"level\": \"default\"}}}, {\"project\": \"beta\", \"owner\": \"acme\", \"tools\": {\"gh\": {\"profile\": \"work\", \"level\": \"owner\"}, \"neon\": {\"profile\": \"old\", \"level\": \"project\"}, \"vercel\": {\"profile\": \"team\", \"level\": \"project\"}, \"aws\": {\"profile\": \"dev-ro\", \"level\": \"default\"}}}, {\"project\": \"delta\", \"owner\": \"solo-owner\", \"tools\": {\"gh\": {\"profile\": \"work\", \"level\": \"project\"}, \"aws\": {\"profile\": \"dev-ro\", \"level\": \"default\"}}}]}"
+  },
+  {
+   "now": 1101.0,
+   "refresh": false,
+   "edit": false,
+   "checks": 18,
+   "body": "{\"tools\": {\"gh\": {\"default\": \"personal\", \"profiles\": [{\"name\": \"personal\", \"account\": \"Owner\", \"orgs\": [\"gh-example\"], \"status\": \"ok\", \"names\": [\"Owner\"], \"login_cmd\": \"GH_CONFIG_DIR=$HOME/cfg/gh-x gh auth login --web\"}, {\"name\": \"work\", \"account\": \"owner-work\", \"orgs\": [\"acme\", \"acme-labs\"], \"status\": \"missing\", \"names\": [], \"login_cmd\": \"GH_CONFIG_DIR=$HOME/cfg/gh-missing gh auth login --web\"}]}, \"neon\": {\"default\": null, \"profiles\": [{\"name\": \"main\", \"account\": \"Owner\", \"orgs\": [\"acme\"], \"status\": \"ok\", \"names\": [\"acme\", \"acme-two\"], \"login_cmd\": \"neonctl auth --profile main\"}, {\"name\": \"side\", \"account\": \"Owner\", \"orgs\": [], \"status\": \"missing\", \"names\": [], \"login_cmd\": \"neonctl auth --profile side\"}, {\"name\": \"old\", \"account\": \"\", \"orgs\": [], \"status\": \"expired\", \"names\": [], \"login_cmd\": \"neonctl auth --profile old\"}, {\"name\": \"gone\", \"account\": \"Owner\", \"orgs\": [], \"status\": \"missing\", \"names\": [\"neonctl not installed\"], \"login_cmd\": \"neonctl auth --profile gone\"}, {\"name\": \"slow\", \"account\": \"Owner\", \"orgs\": [\"acme\"], \"status\": \"expired\", \"names\": [\"check timed out\"], \"login_cmd\": \"neonctl auth --profile slow\"}]}, \"vercel\": {\"default\": null, \"profiles\": [{\"name\": \"team\", \"account\": \"Owner\", \"orgs\": [\"team-x\"], \"status\": \"unchecked\", \"names\": [], \"login_cmd\": \"\"}]}, \"aws\": {\"default\": \"dev-ro\", \"profiles\": [{\"name\": \"dev-ro\", \"account\": \"Owner\", \"orgs\": [\"zz\"], \"status\": \"unchecked\", \"names\": [], \"login_cmd\": \"\"}]}}, \"checked_at\": 1101.0, \"ttl\": 60, \"owners\": [{\"owner\": \"gh-example\", \"tools\": {\"gh\": {\"profile\": \"personal\", \"level\": \"owner\"}, \"aws\": {\"profile\": \"dev-ro\", \"level\": \"default\"}}}, {\"owner\": \"Acme\", \"tools\": {\"gh\": {\"profile\": \"work\", \"level\": \"owner\"}, \"neon\": {\"profile\": \"main\", \"level\": \"owner\"}, \"aws\": {\"profile\": \"dev-ro\", \"level\": \"default\"}}}], \"projects\": [{\"project\": \"alpha\", \"owner\": \"gh-example\", \"tools\": {\"gh\": {\"profile\": \"personal\", \"level\": \"owner\"}, \"neon\": {\"profile\": \"side\", \"level\": \"project\"}, \"aws\": {\"profile\": \"dev-ro\", \"level\": \"default\"}}}, {\"project\": \"beta\", \"owner\": \"acme\", \"tools\": {\"gh\": {\"profile\": \"work\", \"level\": \"owner\"}, \"neon\": {\"profile\": \"old\", \"level\": \"project\"}, \"vercel\": {\"profile\": \"team\", \"level\": \"project\"}, \"aws\": {\"profile\": \"dev-ro\", \"level\": \"default\"}}}, {\"project\": \"delta\", \"owner\": \"solo-owner\", \"tools\": {\"gh\": {\"profile\": \"work\", \"level\": \"project\"}, \"aws\": {\"profile\": \"dev-ro\", \"level\": \"default\"}}}]}"
+  }
+ ]
+}
