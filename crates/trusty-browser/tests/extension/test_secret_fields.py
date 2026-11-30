@@ -12,12 +12,11 @@ Test: `test_read_omits_the_value_of_every_secret_field`, `test_read_omits_a_secr
 `test_a_character_press_into_a_secret_field_needs_a_grant`,
 `test_a_grant_for_the_top_origin_does_not_cover_a_cross_origin_child`,
 `test_focus_check_classifies_the_focused_field`, `test_focus_inside_an_object_document_is_classified`,
-`test_focus_in_a_cross_origin_child_answers_from_the_child`, `test_no_name_or_find_match_carries_secret_content`,
+`test_focus_on_an_unreadable_frame_owner_refuses`, `test_a_press_on_an_unreadable_frame_owner_refuses`,
+`test_no_name_or_find_match_carries_secret_content`,
 `test_include_text_redacts_secret_editing_hosts`, `test_a_secret_input_value_is_not_stripped_from_text`,
-`test_cross_origin_child_typing_works_in_a_background_tab`, `test_an_unreadable_frame_id_refuses`,
-`test_the_three_classifier_copies_are_identical`.
-pageFocus needs chrome.runtime.getFrameId, which a plain page lacks; STUB stands in for it, giving each
-frame-hosting element a fixed id.
+`test_the_three_classifier_copies_are_identical`. No extension API is stubbed; the real-extension checks are in
+test_secret_fields_live.py.
 """
 
 import functools
@@ -54,19 +53,6 @@ FIND = """label => {
 }"""
 VALUE = "(label) => { const el = (" + FIND + ")(label); return el.isContentEditable ? el.textContent : el.value; }"
 FOCUS = "(label) => (" + FIND + ")(label).focus()"
-STUB = """() => {
-  const ids = new WeakMap();
-  let next = 100;
-  const getFrameId = el => {
-    if (!el || !["iframe", "frame", "object", "embed"].includes(el.localName)) return -1;
-    if (!ids.has(el)) ids.set(el, next++);
-    return ids.get(el);
-  };
-  globalThis.chrome = globalThis.chrome || {};
-  Object.defineProperty(globalThis.chrome, "runtime", {value: {getFrameId}, configurable: true});
-}"""
-
-
 @pytest.fixture(scope="module")
 def server():
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(FIXTURES))
@@ -93,7 +79,6 @@ def browser():
 def load(frame):
     frame.add_script_tag(path=str(EXTENSION / "pages_read.js"))
     frame.add_script_tag(path=str(EXTENSION / "pages.js"))
-    frame.evaluate(STUB)
 
 
 @pytest.fixture()
@@ -196,8 +181,6 @@ def focus_answer(frame, granted):
     return frame.evaluate("g => TrustyPages.pageFocus(g)", granted)
 
 
-def is_host(answer):
-    return list(answer) == ["host"] and isinstance(answer["host"], int) and answer["host"] >= 0
 
 
 @pytest.mark.parametrize("name, secret", [("pw", True), ("otp-edit", True), ("shadow-pw", True),
@@ -213,22 +196,27 @@ def test_focus_inside_an_object_document_is_classified(tab, server):
     tab.evaluate(FOCUS, "object-pw")
     assert focus_answer(tab, []) == {"error": "NotTypable", "origin": top_origin(server)}
     assert focus_answer(tab, [top_origin(server)]) == {"ok": True}
-    # A nested document the top cannot read is left to that document's own answer.
-    tab.evaluate("() => document.getElementById('xobj').focus()")
-    assert tab.evaluate("() => document.activeElement.id") == "xobj"
-    assert is_host(focus_answer(tab, [top_origin(server)]))
 
 
-def test_focus_in_a_cross_origin_child_answers_from_the_child(tab, server):
+# #12246 rescope: a frame owner whose document is unreadable cannot be classified, so it is never typable.
+@pytest.mark.parametrize("owner", ["cross", "xobj"])
+def test_focus_on_an_unreadable_frame_owner_refuses(tab, server, owner):
+    if owner == "cross":
+        child(tab).evaluate("() => document.querySelector('[aria-label=frame-user]').focus()")
+    else:
+        tab.evaluate("() => document.getElementById('xobj').focus()")
+    assert tab.evaluate("() => document.activeElement.id") == owner
+    assert focus_answer(tab, [top_origin(server), f"http://child.test:{server}"]) == {"error": "NotTypable",
+                                                                                    "origin": None}
+
+
+def test_a_press_on_an_unreadable_frame_owner_refuses(tab, server):
     frame = child(tab)
-    other = f"http://child.test:{server}"
-    frame.evaluate("() => document.querySelector('[aria-label=frame-pw]').focus()")
-    assert tab.evaluate("() => document.activeElement.id") == "cross"
-    assert is_host(focus_answer(tab, [top_origin(server)]))
-    assert focus_answer(frame, [top_origin(server)]) == {"error": "NotTypable", "origin": other}
-    assert focus_answer(frame, [other]) == {"ok": True}
     frame.evaluate("() => document.querySelector('[aria-label=frame-user]').focus()")
-    assert focus_answer(frame, []) == {"ok": True}
+    for key in ["x", "Enter"]:
+        got = tab.evaluate("k => TrustyPages.pagePress(null, k, [], [])", key)
+        assert got == {"error": "NotTypable", "origin": None}, key
+    assert frame.evaluate("() => document.querySelector('[aria-label=frame-user]').value") == "plain-frame-user"
 
 
 def test_no_name_or_find_match_carries_secret_content(tab):
@@ -258,48 +246,3 @@ def test_the_three_classifier_copies_are_identical():
 def test_a_secret_input_value_is_not_stripped_from_text(tab):
     text = tab.evaluate("() => TrustyPageRead.pageRead(512, {include_text:true}).text")
     assert "Order 7777 shipped" in text, text
-
-
-def resolve(tab, child_frame, granted):
-    """The worker's decision for the current focus: pageFocus in the top and the child, focusTarget on both."""
-    top = focus_answer(tab, granted)
-    assert is_host(top), top
-    hits = [{"frameId": 0, "documentId": "D0", "result": top},
-            {"frameId": top["host"], "documentId": "D1", "result": focus_answer(child_frame, granted)}]
-    return tab.evaluate("h => TrustyPages.focusTarget(h, 'D0')", hits)
-
-
-def test_cross_origin_child_typing_works_in_a_background_tab(browser, tab, server):
-    frame = child(tab)
-    other = f"http://child.test:{server}"
-    front = browser.new_page()
-    try:
-        front.bring_to_front()
-        # The tab is in the background: its child frame reports no focus, which used to refuse every child
-        # field. (Playwright's focus emulation keeps the top frame's hasFocus() true.)
-        assert frame.evaluate("() => document.hasFocus()") is False
-        cdp = tab.context.new_cdp_session(tab)
-        value = "label => document.querySelector('[aria-label=' + label + ']').value"
-        frame.evaluate("() => document.querySelector('[aria-label=frame-pw]').focus()")
-        assert resolve(tab, frame, []) == {"error": "NotTypable", "origin": other}
-        assert resolve(tab, frame, [other]) == {"ok": True}
-        cdp.send("Input.insertText", {"text": "granted-typing"})
-        assert "granted-typing" in frame.evaluate(value, "frame-pw")
-        frame.evaluate("() => document.querySelector('[aria-label=frame-user]').focus()")
-        assert resolve(tab, frame, []) == {"ok": True}
-        cdp.send("Input.insertText", {"text": "-plain"})
-        assert "-plain" in frame.evaluate(value, "frame-user")
-    finally:
-        front.close()
-
-
-@pytest.mark.parametrize("runtime", [
-    "undefined",
-    "{getFrameId: () => { throw new Error('no frame id'); }}",
-])
-def test_an_unreadable_frame_id_refuses(tab, runtime):
-    # Focus on the cross-origin iframe's owner element, with chrome.runtime absent or getFrameId throwing.
-    tab.evaluate("() => document.getElementById('cross').focus()")
-    tab.evaluate("() => Object.defineProperty(globalThis.chrome, 'runtime', {value: " + runtime
-                 + ", configurable: true})")
-    assert focus_answer(tab, []) == {"error": "NotTypable", "origin": None}

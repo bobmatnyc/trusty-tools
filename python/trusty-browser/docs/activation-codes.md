@@ -161,11 +161,16 @@ typing for that exact origin (scheme, host, port). A grant for the top
 document does not cover a cross-origin child frame. `page_read` and
 `page_find` never report a secret field's `value`, and no name, `text`
 match or `include_text` text carries a secret field's content.
-`page_type_at` classifies the focus in every frame: when the top's focus ends
-on a frame it cannot read, it names that frame's id
-(`chrome.runtime.getFrameId`) and the worker follows the ids, at most 8 hops,
-to the frame whose document holds the field, which answers against its own
-origin. Window focus plays no part, so a background tab types the same way.
+`page_type_at` classifies the focus in the top document, following it down
+open and closed shadow roots and into same-origin child frames. Typing into a
+cross-origin child frame through focus is refused for now: when the focus sits
+on a frame owner whose document is not readable (a cross-origin iframe or
+frame, an `object` or `embed` holding another origin, a `fencedframe`),
+`page_type_at`, `page_type` and `page_press` answer `NotTypable` with a null
+`origin`, and any exception refuses the same way. Chrome offers no API that
+names the frame an owner element hosts, so this case is left to a follow-up
+issue. A frame-scoped ref (#11808) still types in the child's own document,
+classified against the child's own origin.
 
 - Only a click in the action popup creates a grant: the popup sends
   `typing_grant` with `site` and the credential on `enrollment.sock`. No
@@ -406,7 +411,7 @@ Refusals on these ops (`{"ok": false, "error": <name>, ...}`):
 | `NavigationPending` | `tab` | `page_read`: the tab is still loading a navigation 3 s after the read arrived, so the new document has not committed. The lease stays; read again (#11354) |
 | `StaleElement` | `tab` | `ref` names no element of this document's registry, the element is no longer connected (the page removed or replaced it), or its role or name changed (#11355). Call `page_read` and use its refs |
 | `NotEditable` | `tab` | `page_type`: the element is not a supported editable target |
-| `NotTypable` | `tab`, `origin` | `page_type`, `page_type_at`, or a character `page_press`: the field is secret (computed `type` `password`, or an `autocomplete` token `current-password`, `new-password` or `one-time-code`) and the owner granted no typing for `origin`, the exact origin of the field's own document. Nothing was typed into it; the lease stays (#12246). `origin` is null when `page_type_at` cannot classify the focus: focus is in a frame that does not answer (no host permission) or the chain of frame ids from the top does not resolve |
+| `NotTypable` | `tab`, `origin` | `page_type`, `page_type_at`, or a character `page_press`: the field is secret (computed `type` `password`, or an `autocomplete` token `current-password`, `new-password` or `one-time-code`) and the owner granted no typing for `origin`, the exact origin of the field's own document. Nothing was typed into it; the lease stays (#12246). `origin` is null when the focus sits on a frame owner whose document is not readable (a cross-origin child frame, an `object`, `embed` or `fencedframe`); cross-origin child typing through focus is refused for now (follow-up issue) |
 | `NotSelectable` | `tab` | `page_select`: the element is not an enabled single-choice `select` |
 | `NoSuchOption` | `tab` | `page_select`: no enabled option has that value or label |
 | `Obscured` | `tab` | `page_click`: another element covers the element's centre; nothing was clicked |
@@ -551,7 +556,7 @@ build:
 | `DocumentChanged` | `tab`, `access`, `document` | `page_click`, `page_type`, `page_press`: the top document differs from `document`, or `document` is null |
 | `StaleElement` | `tab` | See "Element addressing" |
 | `NotEditable`, `NotSelectable`, `NoSuchOption`, `NotDraggable` | `tab` | See "Element addressing" |
-| `NotTypable` | `tab`, `origin` | A secret field whose document's origin is not in the command's `secret_origins` (#12246) |
+| `NotTypable` | `tab`, `origin` | A secret field whose document's origin is not in the command's `secret_origins`; or (`origin` null) focus on a frame owner whose document is not readable (#12246) |
 | `Obscured` | `tab` | See "Element addressing" |
 | `DebuggerBusy` | `tab` | `chrome.debugger.attach` failed while the lease's document is current |
 | `InvalidUrl` | none | `page_navigate`: the URL fails the URL floor |
