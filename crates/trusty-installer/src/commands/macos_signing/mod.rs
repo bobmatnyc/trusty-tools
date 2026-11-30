@@ -318,6 +318,12 @@ const SIGNABLE_BINARIES: &[(&str, &str, &str)] = &[
         ARCHITECT_SET,
         "com.trusty.trusty-architect-brief-id",
     ),
+    // #12333: cli-profile and dream-catchup (#12328) were not signed.
+    (
+        "trusty-architect-cli-profile",
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-cli-profile",
+    ),
     (
         "trusty-architect-dashboard-db",
         ARCHITECT_SET,
@@ -332,6 +338,11 @@ const SIGNABLE_BINARIES: &[(&str, &str, &str)] = &[
         "trusty-architect-dashboard-updates",
         ARCHITECT_SET,
         "com.trusty.trusty-architect-dashboard-updates",
+    ),
+    (
+        "trusty-architect-dream-catchup",
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-dream-catchup",
     ),
     (
         "trusty-architect-gh-session-track",
