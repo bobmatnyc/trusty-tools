@@ -533,9 +533,10 @@ jobs:
             # the only one that answers `--version`. The order must match
             # CRATE_BINARIES; trusty-installer's
             # `architect_binaries_match_src_bin_and_release_yml` checks it.
-            # Also published to crates.io (a library tm depends on), like
-            # trusty-mpm. Pure Rust (libc, chrono-tz): no ORT, no UI, so the
-            # glibc-2.17 zigbuild Linux legs and no AL2023 variant.
+            # Publishable to crates.io (a library tm depends on), like
+            # trusty-mpm; the real crates.io publish is manual. Pure Rust (libc,
+            # chrono-tz): no ORT, no UI, so the glibc-2.17 zigbuild Linux legs
+            # and no AL2023 variant.
             ARCHITECT_BINS=(
               trusty-architect-sched
               trusty-architect-aliases

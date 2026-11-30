@@ -119,6 +119,15 @@ pub struct StableMember {
     /// `tests::soft_internal_member_is_dropped_from_the_selection`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub internal: bool,
+    /// Why (#12265): trusty-architect's scheduler CLI has a closed verb set
+    /// and rejects `config` (exit 2), so forwarding the contract verbs to it
+    /// made a bare `tctl config` fail on a healthy install.
+    /// What: a static marker. `true` means `tctl` never spawns this member's
+    /// binary for a contract verb; see [`StableMember::forwards_contract_verbs`].
+    /// Set by the one `.without_contract_verbs()` call in [`stable_set`].
+    /// Test: `tests::the_architect_forwards_no_contract_verb`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_contract_verbs: bool,
 }
 
 impl StableMember {
@@ -148,12 +157,20 @@ impl StableMember {
             required,
             soft: false,
             internal: false,
+            no_contract_verbs: false,
         }
     }
 
     /// Mark this member internal — see [`StableMember::internal`] (#10130).
     fn mark_internal(mut self) -> Self {
         self.internal = true;
+        self
+    }
+
+    /// Mark this member as not speaking the contract verbs — see
+    /// [`StableMember::no_contract_verbs`] (#12265).
+    fn without_contract_verbs(mut self) -> Self {
+        self.no_contract_verbs = true;
         self
     }
 
@@ -209,12 +226,14 @@ impl StableMember {
     /// read — see [`StableMember::is_control_plane`]. `tctl`'s own answer to
     /// `config` is the aggregate it is building, so there is nothing to fetch.
     ///
-    /// What: the negation of [`StableMember::is_control_plane`].
+    /// What: `false` for the control plane, and for a member that declares
+    /// [`StableMember::no_contract_verbs`] (#12265, trusty-architect).
     ///
     /// Test: `tests::the_control_plane_forwards_no_contract_verb`,
+    /// `tests::the_architect_forwards_no_contract_verb`,
     /// `super::config::tests::fan_out_never_targets_our_own_binaries`.
     pub fn forwards_contract_verbs(&self) -> bool {
-        !self.is_control_plane()
+        !self.is_control_plane() && !self.no_contract_verbs
     }
 
     /// Whether `name` refers to this member — its crate name or any of its
@@ -452,7 +471,9 @@ pub fn stable_set() -> Vec<StableMember> {
         // runs them. Non-daemon (its launchd agent is the Architect's own) and
         // OPTIONAL (an Architect is opt-in). `trusty-architect-sched` answers
         // `--version`, so it is the health-gate binary.
-        StableMember::new("trusty-architect", "trusty-architect-sched", false, false),
+        // Its sched CLI rejects `config`, so no contract verb is forwarded.
+        StableMember::new("trusty-architect", "trusty-architect-sched", false, false)
+            .without_contract_verbs(),
         StableMember::new("trusty-mpm", "trusty-mpm", true, true),
         // #5805: the control plane installs itself. Last, non-daemon, OPTIONAL
         // — see this function's doc for all three reasons.
@@ -957,11 +978,26 @@ mod tests {
         for m in stable_set() {
             assert_eq!(
                 m.forwards_contract_verbs(),
-                !m.is_control_plane(),
+                !m.is_control_plane() && !m.no_contract_verbs,
                 "{} disagrees with itself about forwarding",
                 m.crate_name
             );
         }
+    }
+
+    /// Why (#12265): `trusty-architect-sched` rejects `config`; forwarding it
+    /// made bare `tctl config` exit 2.
+    /// What: asserts the architect, and only the architect, forwards no
+    /// contract verb besides the control plane.
+    /// Test: This is the test.
+    #[test]
+    fn the_architect_forwards_no_contract_verb() {
+        let non_forwarding: Vec<String> = stable_set()
+            .into_iter()
+            .filter(|m| !m.forwards_contract_verbs() && !m.is_control_plane())
+            .map(|m| m.crate_name)
+            .collect();
+        assert_eq!(non_forwarding, vec!["trusty-architect".to_owned()]);
     }
 
     /// Why (#5806): the gating rule two reports derive their verdict from.
