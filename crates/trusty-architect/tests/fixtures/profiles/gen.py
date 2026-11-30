@@ -1,17 +1,24 @@
 """Records the cli-profile.py / cli_profiles.py goldens for tests/profiles_parity.rs (#12285).
 
-Usage: python3 gen.py <architect scripts dir> > golden.json
+Usage: python3 gen.py <architect checkout> <freeze sha> > golden.json
+Runs the scripts at the phase freeze commit (#12285: never the in-repo
+python/ copy) and records them in the golden's `source` (freeze_source.py).
 Copies this fixture directory to a temp root, fakes git and the auth checks
 from fakes.json, and runs each case; ROOT in the output is the temp root.
 """
 import contextlib, importlib.util, io, json, os, shutil, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, os.path.dirname(HERE))
+import freeze_source  # noqa: E402
+CHECKOUT, FREEZE = sys.argv[1], sys.argv[2]
+SRC = freeze_source.extract(CHECKOUT, FREEZE)
+sys.path.insert(0, SRC)
 import cli_profiles as cp  # noqa: E402
-spec = importlib.util.spec_from_file_location("cli_profile", os.path.join(sys.argv[1], "cli-profile.py"))
+spec = importlib.util.spec_from_file_location("cli_profile", os.path.join(SRC, "cli-profile.py"))
 cli = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cli)
+SOURCE = freeze_source.source(CHECKOUT, FREEZE, ["cli-profile.py"], SRC)   # before subprocess.run is faked
 FAKES = json.load(open(os.path.join(HERE, "fakes.json")))
 TMP = tempfile.mkdtemp()
 ROOT = os.path.realpath(TMP)
@@ -140,8 +147,9 @@ def main():
             json.dump(d, open(path, "w"), indent=1)
         body = cp.snapshot(path, ttl=60, runner=counted, now=now, refresh=refresh)
         snaps.append({"now": now, "refresh": refresh, "edit": edit, "checks": calls[0], "body": sub(json.dumps(body))})
-    print(json.dumps({"cases": cases, "snapshot": snaps}, indent=1, ensure_ascii=False))
+    print(json.dumps({"source": SOURCE, "cases": cases, "snapshot": snaps}, indent=1, ensure_ascii=False))
     shutil.rmtree(TMP)
+    shutil.rmtree(os.path.dirname(SRC))
 
 
 main()

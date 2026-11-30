@@ -12,9 +12,12 @@
 //! transcript directory defaults to `<claude_config_dir>/projects/<the
 //! checkout path, non-alphanumerics as ->`, the owner's name to
 //! `Config::owner_name` (#12277).
+//! A transcript or pruned log that exists but cannot be read exits 1 with the
+//! traceback's last line and writes no digest (#12285).
 //! Divergence: a failed store read prints `RuntimeError: dashboard-db list
 //! items failed: <error>` with the port's error text.
-//! Test: `dream_cli_matches_python_goldens` (tests/briefs_parity.rs).
+//! Test: `dream_cli_matches_python_goldens` (tests/briefs_parity.rs),
+//! `dream_cli_fails_closed_on_unreadable_transcript` (tests/dream_fail_closed.rs).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -145,7 +148,11 @@ pub fn run(args: &[String], opts: &Options) -> Outcome {
         Some(s) => parse_ts(&s),
         None => last_logged(&log),
     };
-    let (prompts, dropped) = owner_prompts(&transcripts, since);
+    // #12285: an unreadable input fails the run before the digest is written.
+    let (prompts, dropped) = match owner_prompts(&transcripts, since) {
+        Ok(p) => p,
+        Err(e) => return outcome(String::new(), format!("{e}\n"), 1),
+    };
     let format = match env("DASHBOARD_FORMAT").as_deref() {
         None | Some("" | "dir") => Format::Dir,
         Some("jsonl") => Format::Jsonl,
@@ -167,7 +174,10 @@ pub fn run(args: &[String], opts: &Options) -> Outcome {
             );
         }
     };
-    let answers = answered_items(&live, &pruned_path(&root), since);
+    let answers = match answered_items(&live, &pruned_path(&root), since) {
+        Ok(a) => a,
+        Err(e) => return outcome(String::new(), format!("{e}\n"), 1),
+    };
     let zone = host_zone(env("TZ").as_deref(), localtime_target().as_deref());
     let day = UtcTime::from_unix(opts.clock.now_unix())
         .ok()

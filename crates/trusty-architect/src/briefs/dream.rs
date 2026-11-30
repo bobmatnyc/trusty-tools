@@ -11,11 +11,15 @@
 //! `(id, answered_at)`) as took-rec, other option or free text;
 //! [`render`] is the digest; [`due`] is the poller's once-a-local-day clock.
 //! The owner's name is the caller's input (`Config::owner_name`, #12277).
+//! A transcript or `pruned.jsonl` that exists but cannot be read is a
+//! [`ReadError`], as the script's `open` raises (#12285).
 //! Known gap: a naive timestamp reads as UTC where the script uses the host
-//! zone; prompts with equal timestamps in two files keep file-name order.
-//! Test: `dream_digest_matches_python_goldens` (tests/briefs_parity.rs).
+//! zone; prompts with equal timestamps in two files keep file-name order; a
+//! dream-log head with non-ASCII digits is skipped where the script raises.
+//! Test: `dream_digest_matches_python_goldens` (tests/briefs_parity.rs),
+//! `dream_cli_fails_closed_on_unreadable_transcript` (tests/dream_fail_closed.rs).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
@@ -33,6 +37,29 @@ const SKIP_PREFIXES: [&str; 4] = [
     "Resume from the Architect handoff",
     "Caveat:",
 ];
+
+/// Why: an unreadable dream input must stop the run, so the dream log does not advance past unread turns (#12285).
+/// What: the path and the I/O error; `Display` is the traceback's last line the script prints.
+/// Test: `dream_cli_fails_closed_on_unreadable_transcript`, `dream_cli_fails_closed_on_unreadable_pruned_log`.
+#[derive(Debug, thiserror::Error)]
+#[error("{}", traceback_line(.source, .path))]
+pub struct ReadError {
+    /// The file that could not be read.
+    pub path: PathBuf,
+    /// The read's error.
+    pub source: std::io::Error,
+}
+
+fn traceback_line(e: &std::io::Error, path: &Path) -> String {
+    crate::writers::os_error(e, &path.to_string_lossy())
+}
+
+fn read(path: &Path) -> Result<Vec<u8>, ReadError> {
+    std::fs::read(path).map_err(|source| ReadError {
+        path: path.to_path_buf(),
+        source,
+    })
+}
 
 /// One answered decision.
 #[derive(Debug, Clone, PartialEq)]
@@ -57,16 +84,20 @@ fn ascii_digits(s: &str) -> bool {
 
 /// Why: the digest starts where the last dreaming pass stopped.
 /// What: the newest line head `YYYY-MM-DDTHH:M[0-9x]Z` as epoch seconds; `None` when the log is absent or has none.
-/// Test: the `last-logged` golden.
+/// Test: the `last-logged` golden, `last_logged_never_panics_on_multibyte_heads`.
 pub fn last_logged(log: &Path) -> Option<f64> {
     let text = String::from_utf8_lossy(&std::fs::read(log).ok()?).into_owned();
     let mut best: Option<f64> = None;
     for line in splitlines(&text) {
-        let b = line.as_bytes();
-        if b.len() < 17 || b[10] != b'T' || b[13] != b':' || b[16] != b'Z' {
+        // #12285: only an ASCII head is sliced, so a multibyte character cannot split a slice.
+        let Some(head) = line.get(..17).filter(|h| h.is_ascii()) else {
+            continue;
+        };
+        let b = head.as_bytes();
+        if b[10] != b'T' || b[13] != b':' || b[16] != b'Z' {
             continue;
         }
-        let (date, hh, m1, m2) = (&line[..10], &line[11..13], &line[14..15], &line[15..16]);
+        let (date, hh, m1, m2) = (&head[..10], &head[11..13], &head[14..15], &head[15..16]);
         let date_ok = ascii_digits(&date[..4])
             && &date[4..5] == "-"
             && ascii_digits(&date[5..7])
@@ -119,8 +150,13 @@ fn human_prompt(v: &Map<String, Value>) -> Option<&str> {
 
 /// Why: `bob_prompts(transcripts, since)`; the owner's own words feed the owner model.
 /// What: as the module doc says; `(epoch, shown text)` oldest first, and the dropped count.
-/// Test: the `prompts` golden.
-pub fn owner_prompts(dir: &Path, since: Option<f64>) -> (Vec<(f64, String)>, usize) {
+/// A missing or unlistable directory is no transcripts, as `glob` returns `[]`; a listed
+/// file that cannot be read is a [`ReadError`].
+/// Test: the `prompts` golden, `dream_cli_fails_closed_on_unreadable_transcript`.
+pub fn owner_prompts(
+    dir: &Path,
+    since: Option<f64>,
+) -> Result<(Vec<(f64, String)>, usize), ReadError> {
     let mut files: Vec<_> = std::fs::read_dir(dir)
         .map(|r| r.filter_map(Result::ok).map(|e| e.path()).collect())
         .unwrap_or_default();
@@ -133,9 +169,8 @@ pub fn owner_prompts(dir: &Path, since: Option<f64>) -> (Vec<(f64, String)>, usi
     files.sort();
     let (mut out, mut dropped) = (Vec::new(), 0);
     for path in files {
-        let Ok(mut data) = std::fs::read(&path) else {
-            continue;
-        };
+        // #12285: fail closed, as the script's `open` raises.
+        let mut data = read(&path)?;
         if !data.ends_with(b"\n") {
             data.push(b'\n');
         }
@@ -174,7 +209,7 @@ pub fn owner_prompts(dir: &Path, since: Option<f64>) -> (Vec<(f64, String)>, usi
         }
     }
     out.sort_by(|a, b| a.0.total_cmp(&b.0));
-    (out, dropped)
+    Ok((out, dropped))
 }
 
 /// `str(v)` for the JSON scalars a document holds.
@@ -221,17 +256,20 @@ pub fn pruned_path(root: &Path) -> std::path::PathBuf {
 
 /// Why: `answered_items(root, since)`; uptake of the recommended option is the owner-model signal.
 /// What: `live` (the store's items) then the pruned items, as the module doc says, sorted by `answered_at`.
-/// Test: the `answers` golden.
+/// `pruned` is read when `os.path.exists` would say it exists; a failed read is a [`ReadError`].
+/// Test: the `answers` golden, `dream_cli_fails_closed_on_unreadable_pruned_log`.
 pub fn answered_items(
     live: &[(String, Map<String, Value>)],
     pruned: &Path,
     since: Option<f64>,
-) -> Vec<Answer> {
+) -> Result<Vec<Answer>, ReadError> {
     let mut docs: Vec<(Option<String>, Map<String, Value>)> = live
         .iter()
         .map(|(i, d)| (Some(i.clone()), d.clone()))
         .collect();
-    if let Ok(text) = std::fs::read(pruned) {
+    // #12285: fail closed on a pruned log that exists but cannot be read.
+    if std::fs::metadata(pruned).is_ok() {
+        let text = read(pruned)?;
         for line in String::from_utf8_lossy(&text).split('\n') {
             let Ok(Value::Object(r)) = serde_json::from_str::<Value>(line) else {
                 continue;
@@ -277,7 +315,7 @@ pub fn answered_items(
         });
     }
     out.sort_by(|a, b| a.at.total_cmp(&b.at));
-    out
+    Ok(out)
 }
 
 /// Why: `due(state, now, root)`; the 06:30 local dream alert fires once a local day, no late limit.

@@ -1,4 +1,13 @@
 {
+ "source": {
+  "repo": "architect",
+  "commit": "0fbbc81eedbd44359fd8f6b884d6cb018abc7908",
+  "scripts_tree": "0d88d5becd12cf8dccff96a2c2277101c0967fa9",
+  "scripts": {
+   "cli-profile.py": "6193f03c9d86cb5e474b7dea10aff7580ba80578",
+   "cli_profiles.py": "0dcd3abf9456139b60b776114163927e09b54dc6"
+  }
+ },
  "cases": [
   {
    "argv": [

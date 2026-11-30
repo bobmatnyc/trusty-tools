@@ -3,12 +3,16 @@
 //! `fixtures/briefs/gen.py` recorded the scripts on this fixture tree (host
 //! zone `America/Chicago`); the owner's name reads `Owner` and temp paths
 //! `ROOT`. The dream digest's store is read through the crate's `Store`, as
-//! the binary reads it.
+//! the binary reads it. The golden's `source` names the Architect freeze
+//! commit the scripts came from (#12285).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
+
+mod golden_source;
+use golden_source::source_problems;
 use trusty_architect::FakeClock;
 use trusty_architect::briefs::cred::looks_like_credential;
 use trusty_architect::briefs::dream::{
@@ -113,7 +117,7 @@ fn dream_digest_matches_python_goldens() {
     assert_eq!(since.map_or(Value::Null, |s| json!(s)), g["last_logged"]);
     for (label, want) in g["prompts"].as_object().unwrap() {
         let s = want["since"].as_f64();
-        let (p, d) = owner_prompts(&tr, s);
+        let (p, d) = owner_prompts(&tr, s).unwrap();
         let got = json!({"since": s, "prompts": p.iter().map(|(t, x)| json!([t, x])).collect::<Vec<_>>(), "dropped": d});
         assert_eq!(&got, want, "prompts {label}");
     }
@@ -126,13 +130,13 @@ fn dream_digest_matches_python_goldens() {
     let pruned = pruned_path(&store);
     for (label, s) in [("none", None), ("logged", since)] {
         assert_eq!(
-            answers_json(&answered_items(&live, &pruned, s)),
+            answers_json(&answered_items(&live, &pruned, s).unwrap()),
             g["answers"][label],
             "answers {label}"
         );
     }
-    let (p, d) = owner_prompts(&tr, since);
-    let rows = answered_items(&live, &pruned, since);
+    let (p, d) = owner_prompts(&tr, since).unwrap();
+    let rows = answered_items(&live, &pruned, since).unwrap();
     assert_eq!(
         render("2026-11-30", since, &p, d, &rows, "Owner"),
         g["render"]["logged"].as_str().unwrap()
@@ -237,4 +241,13 @@ fn dream_cli_matches_python_goldens() {
             }
         }
     }
+}
+
+#[test]
+fn briefs_golden_records_its_source() {
+    assert_eq!(source_problems(&golden()), Vec::<String>::new());
+    assert!(
+        !source_problems(&json!({})).is_empty(),
+        "a golden with no source must fail"
+    );
 }

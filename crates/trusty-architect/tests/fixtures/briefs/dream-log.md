@@ -5,3 +5,4 @@
 2026-11-1xT05:30Z bad
 not a line
 2026-11-19T23:59Z earlier
+2026-11-20T10:éZ multibyte where the minutes belong

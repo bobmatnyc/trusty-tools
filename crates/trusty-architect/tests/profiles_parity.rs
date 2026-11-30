@@ -3,16 +3,20 @@
 //! `fixtures/profiles/gen.py` ran the scripts on a temp copy of this
 //! fixture tree with git and every auth check faked from `fakes.json`; here
 //! the same tree, the same fakes and the same argv run through
-//! `profiles::cli::run`. `ROOT` in a golden is the temp root.
+//! `profiles::cli::run`. `ROOT` in a golden is the temp root. The golden's
+//! `source` names the Architect freeze commit the scripts came from (#12285).
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use trusty_architect::profiles::cli::{Options, run};
 use trusty_architect::profiles::{RunReply, Runner, SnapshotArgs, SnapshotCache};
+
+mod golden_source;
+use golden_source::source_problems;
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/profiles")
@@ -252,4 +256,13 @@ fn profiles_snapshot_matches_python_goldens() {
             step["now"]
         );
     }
+}
+
+#[test]
+fn profiles_golden_records_its_source() {
+    assert_eq!(source_problems(&golden()), Vec::<String>::new());
+    assert!(
+        !source_problems(&json!({})).is_empty(),
+        "a golden with no source must fail"
+    );
 }

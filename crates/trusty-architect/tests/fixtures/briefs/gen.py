@@ -1,12 +1,18 @@
 """Records the morning_brief.py / dream_catchup.py goldens for tests/briefs_parity.rs (#12285).
 
-Usage: OWNER_NAME=<name the script prints> python3 gen.py <architect scripts dir> > golden.json
+Usage: OWNER_NAME=<name the script prints> python3 gen.py <architect checkout> <freeze sha> > golden.json
+Runs the scripts at the phase freeze commit (#12285: never the in-repo
+python/ copy) and records them in the golden's `source` (freeze_source.py).
 The owner's name the script prints is replaced by `Owner`; temp paths by ROOT.
 """
 import contextlib, datetime as dt, io, json, os, re, shutil, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, sys.argv[1])
+sys.path.insert(0, os.path.dirname(HERE))
+import freeze_source  # noqa: E402
+CHECKOUT, FREEZE = sys.argv[1], sys.argv[2]
+SRC = freeze_source.extract(CHECKOUT, FREEZE)
+sys.path.insert(0, SRC)
 os.environ["TZ"] = "America/Chicago"
 time.tzset()
 import morning_brief as mb  # noqa: E402
@@ -34,7 +40,8 @@ RESOLVE = [None, {}, {"morning_brief": "x"}, {"morning_brief": {"enabled": "yes"
            {"morning_brief": {"days": ["Mon", " tuesday ", "SAT"]}}, {"morning_brief": {"days": ["xyz"]}}, {"morning_brief": {"days": []}},
            {"morning_brief": {"days": "weekend"}}, {"morning_brief": {"days": [1]}}, {"morning_brief": {"tz": "Europe/Paris"}},
            {"morning_brief": {"tz": "Bad/Zone"}, "tz": "Asia/Tokyo"}, {"morning_brief": {"tz": 5}, "tz": "nope"}, {"tz": ""},
-           {"morning_brief": {"tz": "/etc/x", "enabled": None}}, {"morning_brief": {"enabled": [1, "a"], "time": None, "days": {"k": 1}}}]
+           {"morning_brief": {"tz": "/etc/x", "enabled": None}}, {"morning_brief": {"enabled": [1, "a"], "time": None, "days": {"k": 1}}},
+           {"morning_brief": None}]   # #12285: a null morning_brief warns nothing
 
 ET = {"tz": "America/New_York"}
 STEP = [
@@ -58,7 +65,7 @@ def epoch(s):
 
 
 def main():
-    out = {"resolve": [], "host": [], "step": [], "due": [], "cred": []}
+    out = {"source": None, "resolve": [], "host": [], "step": [], "due": [], "cred": []}
     for s in RESOLVE:
         out["resolve"].append({"settings": s, "got": cfg_out(mb.resolve(s))})
     real = mb._localtime_name
@@ -128,8 +135,11 @@ def main():
             except SystemExit as e:
                 out["cli"].append({"argv": argv, "code": e.code, "stdout": sub(buf.getvalue()), "stderr": sub(err.getvalue())})
                 buf.seek(0); buf.truncate(); err.seek(0); err.truncate()
+    # dashboard-db.py runs as a child process; the scripts tree id pins its imports.
+    out["source"] = freeze_source.source(CHECKOUT, FREEZE, ["dashboard-db.py"], SRC)
     print(json.dumps(out, indent=1, ensure_ascii=False))
     shutil.rmtree(TMP)
+    shutil.rmtree(os.path.dirname(SRC))
 
 
 main()

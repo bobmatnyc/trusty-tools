@@ -135,7 +135,8 @@ pub fn resolve(settings: Option<&Value>, host: Zone) -> BriefConfig {
     let mut warnings = Vec::new();
     let raw = match data.get("morning_brief") {
         Some(Value::Object(m)) => m,
-        None => &empty,
+        // #12285: the script warns only when the value is not None and not a dict.
+        None | Some(Value::Null) => &empty,
         Some(_) => {
             warnings.push("morning_brief is not an object; defaults used".to_owned());
             &empty

@@ -1,4 +1,17 @@
 {
+ "source": {
+  "repo": "architect",
+  "commit": "0fbbc81eedbd44359fd8f6b884d6cb018abc7908",
+  "scripts_tree": "0d88d5becd12cf8dccff96a2c2277101c0967fa9",
+  "scripts": {
+   "dashboard-db.py": "6e40812af82386572a9d8fd766cadf2c22fd616a",
+   "dashboard_jsonl.py": "871099de2c1734a6a8e855578b3dedbb0dccfba2",
+   "dashboard_schema.py": "86d88516d389eaa4ed6c154b2e704f0f3fa22a22",
+   "dashboard_store.py": "88086b86edac333febeb2f4078bbf4769d6e41e3",
+   "dream_catchup.py": "257b20766d67c643b980043cde08150914da8ed8",
+   "morning_brief.py": "70c7a7f795f89c0d5d215a645eac4c9514697c1e"
+  }
+ },
  "resolve": [
   {
    "settings": null,
@@ -447,6 +460,24 @@
      "time None is not HH:MM; default 07:30 used",
      "days {'k': 1} is not weekdays, daily or a list of mon..sun; default weekdays used"
     ]
+   }
+  },
+  {
+   "settings": {
+    "morning_brief": null
+   },
+   "got": {
+    "enabled": true,
+    "time": "07:30",
+    "days": [
+     0,
+     1,
+     2,
+     3,
+     4
+    ],
+    "tz": "America/Chicago",
+    "warnings": []
    }
   }
  ],
