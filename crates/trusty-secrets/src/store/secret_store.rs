@@ -22,7 +22,7 @@ use std::sync::Arc;
 use super::agent_deny::{
     self, AgentDenyMigration, ControlItem, DEFAULT_AGENT_DENY_MIGRATION, DenyAudit, change_deny,
 };
-use super::late_write::{self, LateHook};
+use super::late_write::{self, LateRowAudit, late_row};
 use super::{
     Capabilities, NamesIndex, OpenedUnder, ScopeSet, SecretBackend, SecretCache, mask_length_only,
     mask_secret, platform,
@@ -50,6 +50,8 @@ pub struct SecretStore {
     migration: AgentDenyMigration,
     // #10386: records each deny change the store makes on its own.
     deny_audit: Option<DenyAudit>,
+    // #11429: records a late index row that could not be written.
+    late_audit: Option<LateRowAudit>,
 }
 
 /// Who a value write is judged as (#10459): the deny check and the mask.
@@ -58,28 +60,6 @@ enum Writer {
     Person,
     Agent,
     Architect,
-}
-
-/// The index row a `set` of `key` still owes if its backend write lands
-/// after the caller gave up on it (#11429).
-///
-/// Why: the reply to a Keychain time-out says to verify with
-/// `tm secrets list`, which reads only the index; without the row, an
-/// approved write still looked failed.
-/// What: a [`LateHook`] that upserts `key`'s row (`length`, the time it runs)
-/// in `vault`. A failed upsert is written to stderr, names only, because no
-/// caller is left to answer. Holds no value.
-/// Test: `set_approved_after_its_keychain_timeout_is_listed`.
-fn late_row(index: NamesIndex, vault: &VaultName, key: &SecretKey, length: usize) -> LateHook {
-    let (vault, key) = (vault.clone(), key.clone());
-    Box::new(move || {
-        if let Err(e) = index.upsert(&vault, &key, length, platform::now_unix()) {
-            eprintln!(
-                "trusty-secrets: {key} in {vault} landed after its set timed out, \
-                 but its index row was not written: {e}"
-            );
-        }
-    })
 }
 
 impl fmt::Debug for SecretStore {
@@ -102,6 +82,7 @@ impl SecretStore {
             opened_under: None,
             migration: DEFAULT_AGENT_DENY_MIGRATION,
             deny_audit: None,
+            late_audit: None,
         }
     }
 
@@ -113,6 +94,16 @@ impl SecretStore {
     /// `store_delete_records_the_deny_it_removes`.
     pub fn with_deny_audit(mut self, audit: DenyAudit) -> Self {
         self.deny_audit = Some(audit);
+        self
+    }
+
+    /// This store, recording through `audit` a `set` whose write landed
+    /// after its time-out but whose index row could not be written (#11429).
+    ///
+    /// Test: `late_row_records_a_permanent_index_lock_failure`.
+    #[cfg_attr(not(feature = "server"), allow(dead_code))]
+    pub(crate) fn with_late_row_audit(mut self, audit: LateRowAudit) -> Self {
+        self.late_audit = Some(audit);
         self
     }
 
@@ -329,7 +320,13 @@ impl SecretStore {
                 }
                 // #11429: a write abandoned at the time limit that lands once
                 // its prompt is approved still publishes its index row.
-                let late = late_row(self.index.clone(), vault, key, value.char_len());
+                let late = late_row(
+                    self.index.clone(),
+                    vault,
+                    key,
+                    value.char_len(),
+                    self.late_audit.clone(),
+                );
                 late_write::scoped(late, || self.backend.set(vault, key, value))
             },
             |outcome, publish| self.compensate(vault, key, outcome, publish),

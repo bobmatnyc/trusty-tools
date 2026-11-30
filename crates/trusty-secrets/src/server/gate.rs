@@ -29,7 +29,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use super::audit::{AuditFile, AuditMethod, AuditRecord};
+use super::audit::{AuditDecision, AuditFile, AuditMethod, AuditRecord};
 use super::errors::ErrorKind;
 use super::methods::Caller;
 use super::project::ProjectContext;
@@ -37,6 +37,7 @@ use super::router::State;
 use crate::api::{BackendId, SecretKey, SecretsError, VaultName};
 use crate::store::agent_deny::DenyAudit;
 use crate::store::config::{ProjectSecretsConfig, load_machine_at};
+use crate::store::late_write::LateRowAudit;
 use crate::store::platform::now_unix;
 
 /// Whether an allowed change is refused when its audit record cannot be
@@ -325,6 +326,44 @@ impl Gate<'_> {
                 None => unaudited_allow().map_err(|_| SecretsError::AuditUnavailable),
             }
         })
+    }
+
+    /// A store hook that appends one deny record when a `set` or `copy`
+    /// write landed after its Keychain time-out but its index row could not
+    /// be written (#11429).
+    ///
+    /// Why: that row was reported on stderr only, while the reply had told
+    /// the user to verify with `tm secrets list`, which then missed the key.
+    /// What: the record is this call's subject with the vault and key named,
+    /// `decision` deny, and the reason the error's kind (`index_busy` for a
+    /// lock time-out); names only, never a value. It runs after the call
+    /// answered, so a log that cannot take it is reported on stderr. A
+    /// machine config that turns the audit off writes nothing.
+    /// Test: `late_row_records_a_permanent_index_lock_failure`.
+    pub(crate) fn late_row_audit(&self) -> LateRowAudit {
+        let sink = Arc::clone(&self.state.audit);
+        let suppressed = self.suppressed;
+        let template = self.record(None);
+        Arc::new(
+            move |vault: &VaultName, key: &SecretKey, error: SecretsError| {
+                if suppressed {
+                    return;
+                }
+                let mut record = template.clone();
+                record.ts = now_unix();
+                record.decision = AuditDecision::Deny;
+                record.reason = Some(ErrorKind::from(error).into());
+                record.vault = Some(vault.clone());
+                record.key = Some(key.clone());
+                record.default_policy = None;
+                let appended = sink.open().ok().and_then(|mut f| f.append(&record).ok());
+                if appended.is_none() {
+                    eprintln!(
+                        "trusty-secrets: no audit record for the late row of {key} in {vault}"
+                    );
+                }
+            },
+        )
     }
 
     /// Open the audit log and append this call's allow record, before the

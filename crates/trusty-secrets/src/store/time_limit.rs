@@ -97,7 +97,9 @@ impl Drop for Finish {
             // no later call on the item starts before the hook has run. A
             // call its caller still waits for (`Running`) owes no hook: that
             // caller gets the result. A panicking hook must not keep the item
-            // refused for good.
+            // refused for good. Its caller no longer waits on this phase lock,
+            // and a later call on the item is refused at once, never blocked;
+            // `late_write::late_row` bounds its own run.
             if let (true, Some(hook)) = (self.landed, self.late.take()) {
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(hook));
             }

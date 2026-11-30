@@ -61,7 +61,7 @@ mod index;
 pub mod keeper;
 mod keychain;
 // #11429: the index row a `set` abandoned at the time limit still owes.
-mod late_write;
+pub(crate) mod late_write;
 // #10998: a named copy's read of any Keychain item; only the server copies.
 #[cfg(feature = "server")]
 pub(crate) mod keychain_item;
