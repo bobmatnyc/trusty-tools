@@ -581,6 +581,7 @@ const CRATE_BINARIES: &[(&str, &[&str])] = &[
 /// Test: `installed_binaries_covers_multi_binary_crates`; the installer's
 /// `architect_binaries_match_src_bin_and_release_yml` pins it to the crate.
 // #12333: added cli-profile and dream-catchup (#12328) that #12270 missed.
+// #12288: added inbox, the W2h inbox notify port.
 const ARCHITECT_BINARIES: &[&str] = &[
     "trusty-architect-sched",
     "trusty-architect-aliases",
@@ -594,6 +595,7 @@ const ARCHITECT_BINARIES: &[&str] = &[
     "trusty-architect-ids36",
     "trusty-architect-il",
     "trusty-architect-il-agent",
+    "trusty-architect-inbox",
     "trusty-architect-level-lint",
     "trusty-architect-rc", // #12281 W2a
     "trusty-architect-replay",

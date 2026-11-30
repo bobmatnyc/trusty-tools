@@ -538,6 +538,7 @@ jobs:
             # chrono-tz): no ORT, no UI, so the glibc-2.17 zigbuild Linux legs
             # and no AL2023 variant.
             # #12333: cli-profile and dream-catchup (#12328) were missing from this list.
+            # #12288: inbox added with the W2h inbox notify port.
             ARCHITECT_BINS=(
               trusty-architect-sched
               trusty-architect-aliases
@@ -551,6 +552,7 @@ jobs:
               trusty-architect-ids36
               trusty-architect-il
               trusty-architect-il-agent
+              trusty-architect-inbox
               trusty-architect-level-lint
               trusty-architect-rc
               trusty-architect-replay

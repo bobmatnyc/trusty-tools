@@ -364,6 +364,12 @@ const SIGNABLE_BINARIES: &[(&str, &str, &str)] = &[
         ARCHITECT_SET,
         "com.trusty.trusty-architect-il-agent",
     ),
+    // #12288: inbox (W2h inbox notify port).
+    (
+        "trusty-architect-inbox",
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-inbox",
+    ),
     (
         "trusty-architect-level-lint",
         ARCHITECT_SET,
