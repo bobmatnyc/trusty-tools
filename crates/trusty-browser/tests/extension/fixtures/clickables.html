@@ -1,0 +1,57 @@
+<!doctype html>
+<!-- #11359: page_read element-finding fixture. Each element's text is its expected accessible name; the
+     cases are read by tests/extension/test_read_clickables.py and are meant for reuse by #11358. -->
+<html>
+<head>
+<meta charset="utf-8">
+<title>Clickables QA</title>
+<style>
+  body { margin: 0; font: 14px sans-serif; }
+  section { margin: 4px 8px; }
+  .card { cursor: pointer; }
+  .box { position: relative; width: 240px; height: 40px; }
+  .box > * { position: absolute; inset: 0; }
+</style>
+</head>
+<body>
+<!-- Non-semantic clickables (F6): listed with hint "clickable". -->
+<section id="clickables">
+  <div onclick="void 0">Onclick div</div>
+  <div tabindex="0">Tab stop div</div>
+  <div class="card">Pointer card <span>card detail</span></div>
+  <span style="cursor:pointer">Pointer span</span>
+</section>
+<!-- Not clickable, or already semantic: no extra entry and no hint. -->
+<section id="controls">
+  <button>Plain button</button>
+  <a href="#next">Plain link</a>
+  <div>Plain div</div>
+  <div tabindex="-1">Negative tab div</div>
+  <button><span style="cursor:pointer">Nested pointer</span></button>
+  <div onclick="void 0" style="visibility:hidden">Invisible onclick</div>
+</section>
+<!-- Hidden state (F7): listed with hidden set to the reason. -->
+<section id="hidden">
+  <div aria-hidden="true"><button>Aria hidden button</button></div>
+  <div inert><button>Inert button</button></div>
+  <div style="opacity:0"><button>Faded button</button></div>
+  <button style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Clipped button</button>
+  <div style="position:relative;overflow:hidden;width:240px;height:24px">
+    <div style="height:24px">spacer</div><button>Overflow button</button>
+  </div>
+  <!-- An absolute child of a static overflow box escapes its clip: shown, not hidden. -->
+  <div style="overflow:hidden;width:240px;height:4px">
+    <button style="position:absolute;left:900px;top:8px">Escaped button</button>
+  </div>
+  <div aria-hidden="false"><button>Aria shown button</button></div>
+</section>
+<!-- Covered state (F7): an overlay sits over the button's centre. -->
+<section id="covered">
+  <div class="box"><button>Covered button</button><div style="background:#fff">overlay</div></div>
+  <div class="box"><div style="background:#fff">underlay</div><button>Uncovered button</button></div>
+  <div id="host"><template shadowrootmode="open"><button>Shadow button</button></template></div>
+</section>
+<!-- Off the viewport: the centre cannot be hit-tested, so no covered key. -->
+<button style="position:absolute;top:4000px">Far button</button>
+</body>
+</html>

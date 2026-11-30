@@ -14,7 +14,11 @@ globalThis.TrustyPageRead = (() => {
   //   `max_chars` bounds the encoded result. With `include_text` the text keeps up to half the bound (#11284);
   //   elements fill the rest in order of distance from the viewport; any cut sets `truncated`. An entry outside the top light DOM carries
   //   `within`, its hop path ("iframe/shadow"); viewport distance is measured in top-document coordinates.
-  // Test: tests/test_pages_dom.py `test_read_reports_elements_and_bounds_size`,
+  //   #11359: an entry listed only for onclick, tabindex >= 0 or its own cursor:pointer carries
+  //   `hint:"clickable"`; `hidden` names why an entry shows nothing; `covered:true` when its centre hits another.
+  // Test: tests/extension/test_read_clickables.py `test_read_lists_non_semantic_clickables_with_a_hint`,
+  //   `test_read_reports_hidden_state`, `test_read_reports_covered_from_the_centre_hit_test` (#11359);
+  //   tests/test_pages_dom.py `test_read_reports_elements_and_bounds_size`,
   //   `test_refs_survive_reads_and_go_stale_when_the_element_changes`,
   //   `test_read_scopes_bounds_and_truncates_in_viewport_order`,
   //   `test_read_and_act_inside_iframes_and_shadow_roots`, `test_scope_ref_and_find_cross_shadow_roots`,
@@ -108,6 +112,63 @@ globalThis.TrustyPageRead = (() => {
       const el = entry.el.deref();
       if (!el || hops(el) === null) state.refs.delete(ref);
     }
+    // #11359 (F7): a `clip` rect (on a positioned element) or an `inset(50%)` clip-path that leaves no area.
+    function collapsed(css) {
+      const clip = /^rect\((.*)\)$/.exec(css.clip)?.[1].split(/[\s,]+/).map(parseFloat);
+      if (["absolute","fixed"].includes(css.position) && clip?.length === 4 && !clip.some(Number.isNaN) &&
+          (clip[1] <= clip[3] || clip[2] <= clip[0])) return true;
+      return /^inset\(50%/.test(css.clipPath);
+    }
+    // True when `node`'s overflow:hidden or overflow:clip cuts all of `box` on either axis.
+    function outside(box, node, css) {
+      const cuts = value => value === "hidden" || value === "clip", at = node.getBoundingClientRect();
+      return cuts(css.overflowX) && (box.right <= at.left || box.left >= at.right) ||
+        cuts(css.overflowY) && (box.bottom <= at.top || box.top >= at.bottom);
+    }
+    // #11359 (F7): why `el` shows nothing, or null. "aria-hidden" or "inert" for the attribute on it or an
+    // ancestor, "opacity" for a zero opacity, "clipped" for a collapsed clip or an overflow ancestor its box
+    // lies outside. Ancestors cross shadow hosts and frame elements. Overflow counts only inside el's document
+    // below <body>, and only on ancestors that clip it: an absolute box escapes static ones, a fixed box all.
+    function hiddenBy(el) {
+      const box = el.getBoundingClientRect(), doc = el.ownerDocument;
+      let escape = "";
+      for (let node = el; node;) {
+        const css = node.ownerDocument.defaultView.getComputedStyle(node);
+        if (node.getAttribute("aria-hidden") === "true") return "aria-hidden";
+        if (node.hasAttribute("inert")) return "inert";
+        if (css.opacity === "0") return "opacity";
+        if (collapsed(css)) return "clipped";
+        if (node !== el && node.ownerDocument === doc && node !== doc.body && node !== doc.documentElement &&
+            escape !== "fixed" && !(escape === "absolute" && css.position === "static")) {
+          if (outside(box, node, css)) return "clipped";
+          escape = "";
+        }
+        if (css.position === "absolute" || css.position === "fixed") escape = css.position;
+        node = node.parentElement ?? node.getRootNode().host ?? node.ownerDocument.defaultView.frameElement;
+      }
+      return null;
+    }
+    // #11359 (F7): true when another element answers the hit test at el's centre, in its own root and each root
+    // above it (shadow root, then host; frame document, then frame element), as pages.js pageTarget does. A
+    // centre outside a viewport has no hit test, so it answers false.
+    function covered(el) {
+      const box = el.getBoundingClientRect();
+      let x = box.left + box.width / 2, y = box.top + box.height / 2;
+      for (let node = el; ;) {
+        const root = node.getRootNode(), view = node.ownerDocument.defaultView;
+        if (x < 0 || y < 0 || x >= view.innerWidth || y >= view.innerHeight) return false;
+        const hit = root.elementFromPoint?.(x, y);
+        if (!hit) return false;
+        if (hit !== node && !node.contains(hit)) return true;
+        if (root.host) { node = root.host; continue; }
+        const frame = view.frameElement;
+        if (!frame || root === document) return false;
+        const at = frame.getBoundingClientRect(), css = frame.ownerDocument.defaultView.getComputedStyle(frame);
+        x += at.left + frame.clientLeft + parseFloat(css.paddingLeft);
+        y += at.top + frame.clientTop + parseFloat(css.paddingTop);
+        node = frame;
+      }
+    }
     function describe(el) {
       const tag = el.localName;
       const entry = {ref:refOf(el), tag, role:roleOf(el), name:accessibleName(el)}, path = hops(el);
@@ -131,6 +192,11 @@ globalThis.TrustyPageRead = (() => {
       }
       if (el.disabled === true || el.getAttribute("aria-disabled") === "true") entry.disabled = true;
       if (el.getAttribute("draggable") === "true") entry.draggable = true;
+      // #11359: a clickable listed for its handler, tabindex or cursor alone, and why it may not take a click.
+      if (!semantic(el)) entry.hint = "clickable";
+      const hidden = hiddenBy(el);
+      if (hidden) entry.hidden = hidden;
+      if (covered(el)) entry.covered = true;
       return entry;
     }
     const bytes = value => new TextEncoder().encode(JSON.stringify(value)).length;
@@ -196,11 +262,17 @@ globalThis.TrustyPageRead = (() => {
     // #11288: drop-named elements count once any walked node, light DOM, open shadow root or same-origin
     // frame, is draggable; the check covers the whole document, so a scoped read sees the same set.
     let reported = null;
-    const reports = el => {
+    const semantic = el => {
       reported ??= [...walk(document)].some(node => node.matches("[draggable=true]")) ?
         selector + "," + DROP_NAMED : selector;
       return el.matches(reported);
     };
+    // #11359 (F6): an element with an onclick attribute or a tabindex >= 0 is clickable, and so is one that sets
+    // cursor:pointer itself (its parent's cursor differs), unless it sits inside a semantic control.
+    const pointer = el => !!el && el.ownerDocument.defaultView.getComputedStyle(el).cursor === "pointer";
+    const clickable = el => el.hasAttribute("onclick") || Number.parseInt(el.getAttribute("tabindex"), 10) >= 0 ||
+      pointer(el) && !pointer(el.parentElement ?? el.getRootNode().host) && !el.parentElement?.closest(selector);
+    const reports = el => semantic(el) || clickable(el);
     // Reported elements under `root` (itself included), in document order.
     const within = root => [...walk(root)].filter(el => reports(el) && shown(el));
     // CSS pixels from the element's box to the top viewport; 0 when they overlap. #11290: a box inside a
