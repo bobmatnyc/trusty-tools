@@ -45,9 +45,10 @@ which keeps the value out of the agent's reach.
 
 The credential-print check (`pm_guard_bash/credential_print.rs`) guards against
 an agent that prints a credential by accident while acting in good faith. It is
-not a defence against deliberate evasion. Owner ruling: "unless we find
-evidence otherwise, the pm guard should assume good faith. We are not trying to
-protect malicious action, just accidental."
+not a defence against deliberate evasion. Project policy: the PM guard assumes
+good faith unless evidence shows otherwise. It protects against accidental
+actions, not malicious ones. The record is in
+[#12257](https://github.com/bobmatnyc/trusty-tools/issues/12257).
 
 Obfuscated or constructed command shapes, such as those listed in
 [#12257](https://github.com/bobmatnyc/trusty-tools/issues/12257) (split from
