@@ -144,7 +144,7 @@ The mode you use with a profile connected in the popup. No code is needed.
 | `browser_tabs` | Lists the tabs this grant may address, with page access, origin and title. |
 | `browser_select` | Leases a tab by id for this session without focusing it. |
 | `browser_switch` | Brings the leased tab to the front and focuses its window. |
-| `page_read` | Reads the page as elements with refs. Options: `scope_ref`, `viewport_only`, `include_text`, `max_chars` (1000 to 250000). |
+| `page_read` | Reads the page as elements with refs. Options: `scope_ref`, `viewport_only`, `include_text`, `max_chars` (1000 to 250000). Lists `[onclick]`, `tabindex>=0` and `cursor:pointer` elements with `hint:"clickable"`, and marks entries `hidden` (`aria-hidden`, `inert`, `opacity`, `clipped`) or `covered:true`. |
 | `page_find` | Finds elements by `role`, `name` or `text`; each match names its nearest list, row, dialog, form, navigation or main. |
 | `page_click` | Clicks an element ref with a trusted mouse click. `dialog` answers a confirm, prompt or beforeunload dialog. |
 | `page_hover` | Moves the pointer onto an element so menus and tooltips open. |

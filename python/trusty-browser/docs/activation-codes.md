@@ -894,6 +894,15 @@ element, elements whose `id` or `class` contains `drop` (case-insensitive),
 `[data-drop]` and `[data-dropzone]` are reported too, so a bare-`div` drop
 zone has a ref.
 
+Reads and finds from the shipped extension (`crates/trusty-browser/extension`, #11359) also report an
+element with an `onclick` attribute, a `tabindex` of 0 or more, or a `cursor:pointer` it sets itself (its
+parent's cursor differs and no reported control contains it). Such an entry carries `"hint": "clickable"`.
+Any entry may carry `"hidden"`: `"aria-hidden"` or `"inert"` when it or an ancestor has the attribute,
+`"opacity"` for a zero opacity on it or an ancestor, `"clipped"` for a collapsed `clip` rect, an
+`inset(50%)` clip-path, or an `overflow: hidden`/`clip` ancestor that cuts its whole box. An entry carries
+`"covered": true` when `elementFromPoint` at its centre answers another element in its root or a root
+above it. A centre outside the viewport is not tested.
+
 ## Tab incarnation and documentId
 
 - **Tab incarnation (broker)**: a lease is keyed by `(peer.generation, tab)`,
