@@ -7,10 +7,14 @@
 //! id with its date, and appends the trailers with `git interpret-trailers`.
 //! [`post_commit`] detaches [`post_commit_worker`], which records the
 //! `commit` event, runs `datg.py update --note` with the changed paths and
-//! then `task_progress.py`; it never fails the commit.
+//! then `task_progress.py`. Fail-closed (#12282): a trailer write that fails
+//! refuses the commit; a worker step that fails stops the worker, which
+//! exits 1 naming it, and no later step runs.
 //! Edges: `datg.py` and `task_progress.py` run from the checkout's
 //! `scripts/` as the script runs them (their ports are W3e and W3d1).
-//! Test: `commit_msg_matches_python_goldens`, `post_commit_worker_runs_its_steps`.
+//! Test: `commit_msg_matches_python_goldens`, `post_commit_worker_runs_its_steps`,
+//! `commit_msg_refuses_when_the_trailers_cannot_be_written`,
+//! `worker_fails_closed_when_the_event_write_fails`.
 // #12282: the W2b commit hooks port.
 
 use std::path::Path;
@@ -20,7 +24,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use super::ledger::il_task_dates;
 use super::refs::{exempt_subject, has_tokens_line, stamp, task_ref};
 use super::tasks_db::{record_commit, tokens_line};
-use super::{HookOutcome, Paths, il_note};
+use super::{HookOutcome, Paths, checked, il_note};
 use crate::process::run_bounded;
 use crate::pystr::strip;
 
@@ -33,6 +37,14 @@ fn git(repo: &Path, args: &[&str]) -> Option<String> {
     run_bounded(cmd, GIT_TIMEOUT)
         .ok()
         .map(|d| String::from_utf8_lossy(&d.stdout).into_owned())
+}
+
+/// A git read the worker writes from: it must exit 0 (#12282 fail-closed).
+fn git_checked(repo: &Path, args: &[&str]) -> Result<String, String> {
+    let mut cmd = Command::new("git");
+    cmd.args(args).current_dir(repo);
+    let done = checked(&format!("git {}", args[0]), run_bounded(cmd, GIT_TIMEOUT))?;
+    Ok(String::from_utf8_lossy(&done.stdout).into_owned())
 }
 
 /// `last_commit_ts(tid, repo)`: committer time of the newest commit whose
@@ -120,8 +132,14 @@ pub(crate) fn commit_msg(path: &Path, paths: &Paths) -> HookOutcome {
     ])
     .arg(path)
     .current_dir(&paths.repo);
-    let _ = run_bounded(cmd, GIT_TIMEOUT); // never block the commit on the trailer
-    HookOutcome::ok()
+    // #12282: the trailers are the commit's task record; a commit without
+    // them is refused, not let through.
+    match checked("git interpret-trailers", run_bounded(cmd, GIT_TIMEOUT)) {
+        Ok(_) => HookOutcome::ok(),
+        Err(e) => reject(format!(
+            "commit hook: cannot add the Task/Tokens trailers: {e}\n"
+        )),
+    }
 }
 
 /// The steps of the post-commit worker, behind a seam for tests.
@@ -129,9 +147,9 @@ pub(crate) trait WorkerSteps {
     /// `record_event`: one `commit` event; `ct` is the commit's `%ct` text.
     fn record_event(&mut self, ct: &str, task: &str, src: &str, sha: &str) -> Result<(), String>;
     /// `run_il_update(tid, note)`.
-    fn il_update(&mut self, tid: &str, note: &str);
+    fn il_update(&mut self, tid: &str, note: &str) -> Result<(), String>;
     /// The `task_progress.py` run.
-    fn task_progress(&mut self);
+    fn task_progress(&mut self) -> Result<(), String>;
 }
 
 /// The production steps: `tasks.db` and the checkout's scripts.
@@ -146,26 +164,30 @@ impl WorkerSteps for RealSteps<'_> {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs_f64())
             .unwrap_or(0.0);
-        record_commit(&self.0.db, ts, task, src, sha, now);
-        Ok(())
+        record_commit(&self.0.db, ts, task, src, sha, now).map(|_| ())
     }
 
-    fn il_update(&mut self, tid: &str, note: &str) {
+    fn il_update(&mut self, tid: &str, note: &str) -> Result<(), String> {
         let mut cmd = Command::new("python3");
         cmd.arg(self.0.scripts.join("datg.py"))
             .arg("--project")
             .arg(self.0.repo.join("local").join("il"));
         cmd.args(["update", tid, "--note", note])
             .current_dir(&self.0.repo);
-        let _ = run_bounded(cmd, Duration::from_secs(30));
+        checked("datg.py", run_bounded(cmd, Duration::from_secs(30))).map(|_| ())
     }
 
-    fn task_progress(&mut self) {
+    fn task_progress(&mut self) -> Result<(), String> {
         let mut cmd = Command::new("python3");
         cmd.arg("-I")
             .arg(self.0.scripts.join("task_progress.py"))
             .current_dir(&self.0.repo);
-        let _ = run_bounded(cmd, Duration::from_secs(60)); // the commit moves the task's progress
+        // The commit moves the task's progress.
+        checked(
+            "task_progress.py",
+            run_bounded(cmd, Duration::from_secs(60)),
+        )
+        .map(|_| ())
     }
 }
 
@@ -181,35 +203,51 @@ pub(crate) fn post_commit_worker(paths: &Paths, steps: &mut dyn WorkerSteps) -> 
     let Some((tid, date)) = task_ref(&msg) else {
         return HookOutcome::ok();
     };
-    let sha = strip(&git(repo, &["rev-parse", "HEAD"]).unwrap_or_default()).to_owned();
-    let mut stderr = String::new();
-    let ct = git(repo, &["log", "-1", "--format=%ct", &sha]).unwrap_or_default();
+    // #12282 fail-closed: the first failed step stops the worker with exit 1;
+    // no later write runs on a missing or failed earlier one.
+    let fail = |what: &str, e: String| HookOutcome {
+        code: 1,
+        stderr: format!("post-commit {what} failed: {e}\n"),
+    };
+    let sha = match git_checked(repo, &["rev-parse", "HEAD"]) {
+        Ok(s) => strip(&s).to_owned(),
+        Err(e) => return fail("event", e),
+    };
+    let ct = match git_checked(repo, &["log", "-1", "--format=%ct", &sha]) {
+        Ok(c) => c,
+        Err(e) => return fail("event", e),
+    };
     let (task, src) = match &date {
         Some(d) => (format!("{tid}@{d}"), "stamp"),
         None => (tid.clone(), "inferred"),
     };
     if let Err(e) = steps.record_event(strip(&ct), &task, src, &sha) {
-        stderr.push_str(&format!("post-commit event skipped: {e}\n"));
+        return fail("event", e);
     }
-    let names = git(
-        repo,
-        &[
-            "diff-tree",
-            "--no-commit-id",
-            "--name-only",
-            "-r",
-            "--root",
-            "HEAD",
-        ],
-    )
-    .unwrap_or_default();
+    let diff = [
+        "diff-tree",
+        "--no-commit-id",
+        "--name-only",
+        "-r",
+        "--root",
+        "HEAD",
+    ];
+    let names = match git_checked(repo, &diff) {
+        Ok(n) => n,
+        Err(e) => return fail("IL update", e),
+    };
     let changed: Vec<String> = names.split_whitespace().map(str::to_owned).collect();
-    steps.il_update(&tid, &il_note(&sha, &changed));
-    steps.task_progress();
-    HookOutcome { code: 0, stderr }
+    if let Err(e) = steps.il_update(&tid, &il_note(&sha, &changed)) {
+        return fail("IL update", e);
+    }
+    if let Err(e) = steps.task_progress() {
+        return fail("task progress", e);
+    }
+    HookOutcome::ok()
 }
 
 /// `post_commit(repo)`: start the worker detached so the commit returns at once.
+/// A worker that cannot start exits 1 naming the error (#12282 fail-closed).
 // The worker outlives this process by design (start_new_session in the script).
 #[allow(clippy::zombie_processes)]
 pub(crate) fn post_commit(worker: &mut Command) -> HookOutcome {
@@ -219,6 +257,11 @@ pub(crate) fn post_commit(worker: &mut Command) -> HookOutcome {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .process_group(0);
-    let _ = worker.spawn();
-    HookOutcome::ok()
+    match worker.spawn() {
+        Ok(_) => HookOutcome::ok(),
+        Err(e) => HookOutcome {
+            code: 1,
+            stderr: format!("post-commit: cannot start the worker: {e}\n"),
+        },
+    }
 }

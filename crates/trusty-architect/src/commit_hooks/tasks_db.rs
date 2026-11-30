@@ -6,7 +6,8 @@
 //! with every value written as a SQL literal; a missing `sqlite3`, a locked
 //! or unreadable database reads as the script's "unavailable" or `False`.
 //! What: [`tokens_line`] is `commit_hooks.tokens_line`; [`record_commit`] is
-//! `track_events.record("commit", ...)` (schema ensured, `INSERT OR IGNORE`).
+//! `track_events.record("commit", ...)` (schema ensured, `INSERT OR IGNORE`);
+//! its failure is an error, never a silent `False` (#12282 fail-closed).
 //! Edge: `track_events.py` belongs to the tasks slice (W3d1); this is the
 //! one call the hook needs, not that module's port.
 //! Test: `commit_msg_matches_python_goldens`, `post_commit_worker_matches_python_golden`.
@@ -76,7 +77,12 @@ pub(crate) fn tokens_line(tid: &str, since_ts: Option<f64>, db: &Path) -> String
 }
 
 /// `track_events.record("commit", ts, True, task, src, ref=sha, db=db)`:
-/// true when a new row was written.
+/// `Ok(true)` when a new row was written, `Ok(false)` when the row was
+/// already there (`INSERT OR IGNORE`).
+///
+/// # Errors
+/// The text of the failure when the directory, `sqlite3` or the write
+/// fails; the script's `False` for those cases dropped the event (#12282).
 pub(crate) fn record_commit(
     db: &Path,
     ts: f64,
@@ -84,11 +90,9 @@ pub(crate) fn record_commit(
     src: &str,
     sha: &str,
     now: f64,
-) -> bool {
-    if let Some(dir) = db.parent()
-        && std::fs::create_dir_all(dir).is_err()
-    {
-        return false;
+) -> Result<bool, String> {
+    if let Some(dir) = db.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     let script = format!(
         "{SCHEMA}INSERT OR IGNORE INTO events (ts, ingested, kind, real, task, session, msg_id, ref, src) VALUES ({}, {}, 'commit', 1, {}, NULL, '', {}, {});\nSELECT changes();\n",
@@ -101,8 +105,9 @@ pub(crate) fn record_commit(
     let mut cmd = Command::new("sqlite3");
     cmd.args(["-batch", "-noheader", "-cmd", ".timeout 5000"])
         .arg(db);
-    match run_bounded_input(cmd, Some(script.into_bytes()), Duration::from_secs(10)) {
-        Ok(done) => done.status.success() && String::from_utf8_lossy(&done.stdout).trim() == "1",
-        Err(_) => false,
-    }
+    let done = super::checked(
+        "sqlite3",
+        run_bounded_input(cmd, Some(script.into_bytes()), Duration::from_secs(10)),
+    )?;
+    Ok(String::from_utf8_lossy(&done.stdout).trim() == "1")
 }

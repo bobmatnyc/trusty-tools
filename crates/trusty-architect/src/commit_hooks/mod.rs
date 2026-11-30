@@ -78,6 +78,32 @@ impl HookOutcome {
     }
 }
 
+/// A bounded run that must have started, finished and exited 0.
+///
+/// Why: every persisted write of the hooks runs a child (`git`, `sqlite3`,
+/// `datg.py`, `task_progress.py`); a dropped result let state advance past
+/// a failed write (#12282 fail-closed).
+/// What: `Ok` with the output on exit 0; otherwise `Err` naming `what`, the
+/// exit status and the first 200 chars of the child's stderr.
+/// Test: `worker_fails_closed_when_the_ledger_update_fails`.
+pub(crate) fn checked(
+    what: &str,
+    run: Result<crate::process::Finished, crate::process::RunFailure>,
+) -> Result<crate::process::Finished, String> {
+    use crate::process::RunFailure;
+    match run {
+        Ok(done) if done.status.success() => Ok(done),
+        Ok(done) => {
+            let err = String::from_utf8_lossy(&done.stderr);
+            let err: String = err.trim().chars().take(200).collect();
+            Err(format!("{what} exited with {}: {err}", done.status))
+        }
+        Err(RunFailure::Spawn(e)) => Err(format!("{what} did not start: {e}")),
+        Err(RunFailure::Timeout) => Err(format!("{what} timed out")),
+        Err(RunFailure::Wait(e)) => Err(format!("{what} could not be waited on: {e}")),
+    }
+}
+
 /// `il_note(sha, paths)`: `commit <sha9>: a, b +N more`, at most 200 chars.
 pub fn il_note(sha: &str, paths: &[String]) -> String {
     let head = format!("commit {}: ", sha.chars().take(9).collect::<String>());
@@ -163,15 +189,30 @@ mod tests {
                 .push(format!("event {ct} {task} {src} {}", sha.len()));
             Ok(())
         }
-        fn il_update(&mut self, tid: &str, note: &str) {
+        fn il_update(&mut self, tid: &str, note: &str) -> Result<(), String> {
             self.0.push(format!(
                 "il {tid} {}",
                 note.split(": ").nth(1).unwrap_or("")
             ));
+            Ok(())
         }
-        fn task_progress(&mut self) {
+        fn task_progress(&mut self) -> Result<(), String> {
             self.0.push("progress".to_owned());
+            Ok(())
         }
+    }
+
+    #[test]
+    fn post_commit_fails_when_the_worker_cannot_start() {
+        let mut cmd = Command::new("/nonexistent/trusty-architect-commit-hooks");
+        let out = hook::post_commit(&mut cmd);
+        assert_eq!(out.code, 1);
+        assert!(
+            out.stderr
+                .starts_with("post-commit: cannot start the worker:"),
+            "{}",
+            out.stderr
+        );
     }
 
     fn git(repo: &Path, args: &[&str]) {

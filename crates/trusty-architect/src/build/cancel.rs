@@ -190,19 +190,42 @@ pub(crate) fn decide(
     }
 }
 
-/// `audit(inbox, row)`: append one JSON line; a failure goes to stderr.
-pub(crate) fn audit(inbox: &Path, row: &PyValue) {
+/// `audit(inbox, row)`: append one JSON line to `<inbox>/build-cancels.jsonl`.
+///
+/// Why: the log is the record of who cancelled what; the script printed a
+/// failed append and replied as if it had been written (#12284 fail-closed).
+/// What: a torn last line (no final newline) is terminated first, so the
+/// row starts a line of its own; then the row and its newline.
+/// Test: `cancel_reply_fails_closed_when_the_audit_log_is_unwritable`,
+/// `cancel_audit_terminates_a_torn_tail`.
+///
+/// # Errors
+/// The directory, open, read or write failure, with the log's path.
+pub(crate) fn audit(inbox: &Path, row: &PyValue) -> Result<(), String> {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    let path = inbox.join(LOG);
     let write = || -> std::io::Result<()> {
         std::fs::create_dir_all(inbox)?;
         let mut f = std::fs::OpenOptions::new()
             .create(true)
+            .read(true)
             .append(true)
-            .open(inbox.join(LOG))?;
-        f.write_all(format!("{}\n", dumps(row, None, true)).as_bytes())
+            .open(&path)?;
+        let mut line = String::new();
+        if f.seek(SeekFrom::End(0))? > 0 {
+            let mut last = [0u8; 1];
+            f.seek(SeekFrom::End(-1))?;
+            f.read_exact(&mut last)?;
+            if last[0] != b'\n' {
+                line.push('\n'); // #12284: terminate a torn tail
+            }
+        }
+        line.push_str(&dumps(row, None, true));
+        line.push('\n');
+        f.write_all(line.as_bytes())?;
+        f.flush()
     };
-    if let Err(e) = write() {
-        eprintln!("build-cancels log write failed: {e:?}");
-    }
+    write().map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// The child environment: ours without the token variables, plus the
