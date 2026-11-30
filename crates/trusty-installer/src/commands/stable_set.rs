@@ -125,7 +125,8 @@ pub struct StableMember {
     /// What: a static marker. `true` means `tctl` never spawns this member's
     /// binary for a contract verb; see [`StableMember::forwards_contract_verbs`].
     /// Set by the one `.without_contract_verbs()` call in [`stable_set`].
-    /// Test: `tests::the_architect_forwards_no_contract_verb`.
+    /// Test: `tests::the_architect_forwards_no_contract_verb`
+    /// (covers the architect and the summarizer).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_contract_verbs: bool,
 }
@@ -478,7 +479,9 @@ pub fn stable_set() -> Vec<StableMember> {
             .without_contract_verbs(),
         // #12262: 2.0.0 ships the summarizer the agents call. A CLI, not a
         // daemon; OPTIONAL like tga; before trusty-mpm, whose agents use it.
-        StableMember::new("trusty-summarizer", "trusty-summarizer", false, false),
+        // #12262: its CLI has no `config` verb, so no contract verb is forwarded.
+        StableMember::new("trusty-summarizer", "trusty-summarizer", false, false)
+            .without_contract_verbs(),
         StableMember::new("trusty-mpm", "trusty-mpm", true, true),
         // #5805: the control plane installs itself. Last, non-daemon, OPTIONAL
         // — see this function's doc for all three reasons.
@@ -1030,10 +1033,10 @@ mod tests {
         }
     }
 
-    /// Why (#12265): `trusty-architect-sched` rejects `config`; forwarding it
-    /// made bare `tctl config` exit 2.
-    /// What: asserts the architect, and only the architect, forwards no
-    /// contract verb besides the control plane.
+    /// Why (#12265, #12262): `trusty-architect-sched` and `trusty-summarizer`
+    /// reject `config`; forwarding it made bare `tctl config` exit 2.
+    /// What: asserts those two, and only those two, forward no contract verb
+    /// besides the control plane.
     /// Test: This is the test.
     #[test]
     fn the_architect_forwards_no_contract_verb() {
@@ -1042,7 +1045,14 @@ mod tests {
             .filter(|m| !m.forwards_contract_verbs() && !m.is_control_plane())
             .map(|m| m.crate_name)
             .collect();
-        assert_eq!(non_forwarding, vec!["trusty-architect".to_owned()]);
+        // #12262: the summarizer CLI has no `config` verb either.
+        assert_eq!(
+            non_forwarding,
+            vec![
+                "trusty-architect".to_owned(),
+                "trusty-summarizer".to_owned()
+            ]
+        );
     }
 
     /// Why (#5806): the gating rule two reports derive their verdict from.
