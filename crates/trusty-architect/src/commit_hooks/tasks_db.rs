@@ -7,7 +7,7 @@
 //! or unreadable database reads as the script's "unavailable" or `False`.
 //! What: [`tokens_line`] is `commit_hooks.tokens_line`; [`record_commit`] is
 //! `track_events.record("commit", ...)` (schema ensured, `INSERT OR IGNORE`);
-//! its failure is an error, never a silent `False` (#12282 fail-closed).
+//! its failure is an error, never a silent `False` (#12282).
 //! Edge: `track_events.py` belongs to the tasks slice (W3d1); this is the
 //! one call the hook needs, not that module's port.
 //! Test: `commit_msg_matches_python_goldens`, `post_commit_worker_matches_python_golden`.

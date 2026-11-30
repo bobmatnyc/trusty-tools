@@ -335,9 +335,10 @@ fn shipped_commit_hooks_install_and_commit_msg() {
     assert_eq!(usage.status.code(), Some(2));
 }
 
-// Fail-closed arms of every persisted write (#12282): the stamped message,
-// the trailers, the `commit` event in tasks.db, the ledger note (datg.py),
-// the progress run and the installed wrappers.
+// Failure arms of every persisted write (#12282): the stamped message and
+// the installed wrappers refuse; the trailers warn and let the commit
+// through; the worker's `commit` event, ledger note (datg.py) and progress
+// run each report an error, the later steps still run, and the exit is 1.
 
 /// A repo with one task commit and a scripts dir whose `datg.py` and
 /// `task_progress.py` exit with the given codes (0 logs like the fixture).
@@ -379,43 +380,66 @@ fn run_worker(repo: &Path, scripts: &Path) -> Output {
     .expect("bin runs")
 }
 
-#[test]
-fn worker_fails_closed_when_the_event_write_fails() {
-    let (dir, scripts) = worker_repo(0, 0);
-    let repo = dir.path();
-    // A directory where tasks.db should be: sqlite3 cannot open it.
+/// A directory where tasks.db should be: sqlite3 cannot open it.
+fn break_tasks_db(repo: &Path) {
     std::fs::remove_file(repo.join("local/cache/tasks.db")).expect("rm db");
     std::fs::create_dir(repo.join("local/cache/tasks.db")).expect("mkdir db");
+}
+
+#[test]
+fn worker_runs_every_step_after_the_event_write_fails() {
+    let (dir, scripts) = worker_repo(0, 0);
+    let repo = dir.path();
+    break_tasks_db(repo);
     let out = run_worker(repo, scripts.path());
     let err = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{err}");
     assert!(err.contains("post-commit event failed"), "{err}");
+    assert!(!err.contains("skipped"), "{err}");
     assert!(
-        !repo.join("datg-calls.jsonl").exists(),
-        "no ledger note after a failed event write"
+        repo.join("datg-calls.jsonl").exists(),
+        "the ledger note still runs after a failed event write"
+    );
+    assert!(
+        repo.join("progress-calls.txt").exists(),
+        "task_progress.py still runs after a failed event write"
     );
 }
 
 #[test]
-fn worker_fails_closed_when_the_ledger_update_fails() {
+fn worker_runs_task_progress_after_the_ledger_update_fails() {
     let (dir, scripts) = worker_repo(1, 0);
     let out = run_worker(dir.path(), scripts.path());
     let err = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{err}");
     assert!(err.contains("post-commit IL update failed"), "{err}");
     assert!(
-        !dir.path().join("progress-calls.txt").exists(),
-        "no progress run after a failed ledger update"
+        dir.path().join("progress-calls.txt").exists(),
+        "task_progress.py still runs after a failed ledger update"
     );
 }
 
 #[test]
-fn worker_fails_closed_when_task_progress_fails() {
-    let (dir, scripts) = worker_repo(0, 3);
+fn worker_reports_every_failed_step_and_exits_1() {
+    let (dir, scripts) = worker_repo(1, 3);
+    break_tasks_db(dir.path());
     let out = run_worker(dir.path(), scripts.path());
     let err = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{err}");
-    assert!(err.contains("post-commit task progress failed"), "{err}");
+    for step in ["event", "IL update", "task progress"] {
+        assert!(err.contains(&format!("post-commit {step} failed")), "{err}");
+    }
+}
+
+#[test]
+fn worker_exits_0_when_every_step_succeeds() {
+    let (dir, scripts) = worker_repo(0, 0);
+    let out = run_worker(dir.path(), scripts.path());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{err}");
+    assert!(err.is_empty(), "{err}");
+    assert!(dir.path().join("datg-calls.jsonl").exists());
+    assert!(dir.path().join("progress-calls.txt").exists());
 }
 
 /// A message file in a directory the hook cannot write.
@@ -461,18 +485,17 @@ fn commit_msg_refuses_when_the_stamped_message_cannot_be_written() {
 }
 
 #[test]
-fn commit_msg_refuses_when_the_trailers_cannot_be_written() {
+fn commit_msg_warns_when_the_trailers_cannot_be_written() {
     let dir = make_repo(&serde_json::json!({}));
     // Already dated: no stamp write, so the trailer write is the first one.
     let msg = locked_msg(dir.path(), "feat: x (zz-Tab@1116)\n");
     let out = commit_msg(dir.path(), &msg);
     unlock(dir.path());
     let err = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(1), "{err}");
-    assert!(
-        err.starts_with("commit hook: cannot add the Task/Tokens trailers"),
-        "{err}"
-    );
+    assert_eq!(out.status.code(), Some(0), "the commit goes through: {err}");
+    assert!(err.starts_with("commit hook: warning:"), "{err}");
+    assert!(err.contains("`Task: zz-Tab@1116`"), "{err}");
+    assert!(err.contains("`Tokens: "), "{err}");
     assert_eq!(
         std::fs::read_to_string(&msg).expect("msg"),
         "feat: x (zz-Tab@1116)\n"
