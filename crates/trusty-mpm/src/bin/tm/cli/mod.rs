@@ -791,7 +791,9 @@ pub(crate) enum Command {
         /// DEPRECATED, ignored (#6288 S3a): the daemon serves its Unix socket
         /// only and binds no TCP port. Accepted, with one deprecation log line,
         /// so a launchd plist that still passes `--addr` keeps starting the
-        /// daemon rather than crash-looping it; removed in 2.0.0.
+        /// daemon rather than crash-looping it. #12267: kept through every
+        /// 2.0.x release; removal waits for 3.0.0, after the `tm doctor --fix`
+        /// plist migration (`launchd_addr_flag`) has shipped.
         #[arg(long, env = "TRUSTY_MPM_ADDR")]
         addr: Option<String>,
         /// DEPRECATED (issue #3330, ADR-0011 loopback-only doctrine): the

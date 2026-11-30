@@ -8,6 +8,18 @@ Unreleased changes live as fragments in `changelog.d/`.
 
 ---
 
+## [0.10.1] — 2026-11-30
+
+### Added
+
+- `page_read` and `page_find` list elements with an `onclick` attribute, a `tabindex` of 0 or more, or a `cursor:pointer` they set themselves, marked `hint: "clickable"`. Entries report `hidden` (`aria-hidden`, `inert`, `opacity` or `clipped`) and `covered: true` when `elementFromPoint` at the element's centre answers another element (#11359)
+
+### Fixed
+
+- A standing grant no longer ends with `browser_gone` when Chrome stops the idle MV3 extension worker while the browser stays open. The 45 s reconnect grace is gone: a grant whose worker left waits with no deadline, ops answer `BrowserDisconnected` meanwhile, and the grant ends only on revoke, unenroll, or a worker hello from a new browser incarnation (a browser restart). Grants restored after a broker restart follow the same rule. The extension worker no longer empties its grant table and drops the `https://*/*` permission after 105 s without a broker answer; the broker's next acknowledgement is the only prune (#11570)
+- A Keychain read that raises a prompt nobody answers no longer hangs the broker sockets: the read fails with a named `KeychainTimeout` error after 10 s, a second read while it is still blocked fails at once with `KeychainBusy`, and the socket answers its usual error (#12110)
+- `page_click` and the other trusted-input actions, `page_screenshot` and `page_emulate` no longer answer a bare `DebuggerBusy` when Chrome refuses the debugger attach. A leftover attachment of Trusty Browser's own is detached and the attach retried once, and two commands on one tab take turns (a later one waits up to 2 s) instead of the second being refused. Any refusal that remains names its `holder` (`trusty-browser`, `extension-frame` for a page that carries another extension's frame, such as a password manager's menu on a sign-in page, or `unknown`), Chrome's `cause` with any URL removed, and a `next` step (#12244)
+
 ## [0.10.0] — 2026-11-28
 
 ### Added

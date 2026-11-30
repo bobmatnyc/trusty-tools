@@ -16,7 +16,7 @@
     "q/items/T01.json"
   ],
   "stdout": "",
-  "stderr": "stale-tasks: cannot read store: {ROOT}/q/items holds per-document files and no items.jsonl: run scripts/dashboard-migrate.py\n",
+  "stderr": "stale-tasks: cannot read store: {ROOT}/q/items holds per-document files and no items.jsonl: migrate it first\n",
   "exit": 2,
   "writes": {},
   "clock": 1795784400

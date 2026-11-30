@@ -20,6 +20,7 @@ Test: `test_granted_child_is_read_and_found_with_attribution`,
 `test_action_on_an_ungranted_child_origin_is_refused`,
 `test_click_is_not_redirected_by_a_page_relaying_messages`,
 `test_click_lands_in_a_transformed_child_frame`,
+`test_click_the_child_misses_names_where_it_landed`,
 `test_press_without_a_ref_never_lands_on_the_iframe_element`.
 """
 
@@ -58,6 +59,10 @@ def pages(port):
         '<iframe src="https://b.test:%d/form" style="width:520px;height:320px;border:0;'
         'transform:translate(60px,40px) scale(0.6) rotate(12deg);transform-origin:0 0"></iframe>' % port,
         # #11808 review: a page that hijacks a postMessage handshake and relays it through a sibling frame.
+        # #12255: an owner the browser's input routing passes over, so a click aimed at the child lands in the top.
+        ("a.test", "/inert"): '<title>Top</title><p id="log"></p><iframe src="https://b.test:%d/form" '
+        'style="width:520px;height:320px;border:0;pointer-events:none"></iframe><script>addEventListener('
+        '"click", e => { log.textContent = "top clicked " + e.isTrusted; }, true);</script>' % port,
         ("a.test", "/spoof"): SPOOF % port,
         ("a.test", "/sibling"): SIBLING,
     }
@@ -127,13 +132,14 @@ SETUP = """async () => {
   const [tab] = await chrome.tabs.query({url:"https://a.test/*"});
   return tab.id;
 }"""
+# #12255: a refusal comes back with its fields (reason, site, landed, frame), so a failure names its site.
 ASK = """async ([tab, op, fields]) => {
   try {
     return await __qa.command({id:1, op, email:"qa@example.org", grant:"g", tab, document:null, ...fields});
-  } catch (error) { return {error:error.message}; }
+  } catch (error) { return {error:error.message, ...error.fields}; }
 }"""
-# #11808: ASK plus a refusal's relayed fields, and a `revoke` seam: Chrome cannot drop a manifest host
-# permission at runtime, so the worker's own permission check is made to answer false for `pattern`.
+# #11808: ASK plus a `revoke` seam: Chrome cannot drop a manifest host permission at runtime, so the
+# worker's own permission check is made to answer false for `pattern`.
 ASK_FIELDS = """async ([tab, op, fields]) => {
   if (op === "revoke") {
     const contains = chrome.permissions.contains.bind(chrome.permissions);
@@ -144,6 +150,8 @@ ASK_FIELDS = """async ([tab, op, fields]) => {
     return await __qa.command({id:1, op, email:"qa@example.org", grant:"g", tab, document:null, ...fields});
   } catch (error) { return {error:error.message, ...error.fields}; }
 }"""
+# #12255: two drawn frames in the child, awaited before a test's first click.
+DRAWN = "() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))"
 READ = {"scope_ref": None, "max_chars": 50000, "viewport_only": False, "include_text": False}
 FIND = {"role": None, "name": LABEL, "text": None, "within_ref": None, "limit": 10}
 
@@ -210,8 +218,8 @@ def test_child_ref_is_refused_after_the_frame_navigates(site, tmp_path):
         child.evaluate("location.href = '/next'")
         child.wait_for_url("**/next")
         child.wait_for_selector("text=After navigation")
-        assert ask("page_read", {**READ, "scope_ref": form["ref"]}) == {"error": "StaleElement"}
-        assert ask("page_find", {**FIND, "within_ref": form["ref"]}) == {"error": "StaleElement"}
+        assert ask("page_read", {**READ, "scope_ref": form["ref"]})["error"] == "StaleElement"
+        assert ask("page_find", {**FIND, "within_ref": form["ref"]})["error"] == "StaleElement"
     browse(tmp_path, site, ["a.test", "b.test"], body)
 
 
@@ -254,6 +262,7 @@ def test_type_submit_and_read_back_in_a_granted_child_frame(site, tmp_path):
 def test_click_in_a_granted_child_frame_lands_trusted(site, tmp_path):
     def body(ask, child):
         top, probe = find(ask, "Trusted probe")
+        assert child.evaluate(DRAWN)
         clicked = ask("page_click", {"document": top, "ref": probe["ref"], "dialog": "dismiss"})
         assert "result" in clicked, clicked
         assert clicked["result"]["frame"]["origin"] == f"https://b.test:{site}", clicked
@@ -268,7 +277,7 @@ def test_action_on_an_ungranted_child_origin_is_refused(site, tmp_path):
         # No read recorded the child, so any frame ref names nothing; nothing is typed anywhere.
         for frame_id in range(1, 6):
             reply = ask("page_type", {"document": result["document"], "ref": f"{frame_id}:1.0", "text": "x"})
-            assert reply == {"error": "StaleElement"}, reply
+            assert reply["error"] == "StaleElement" and "frame" not in reply, reply
         assert child.evaluate("document.querySelector('input').value") == ""
     browse(tmp_path, site, ["a.test"], ungranted, "/form")
 
@@ -289,6 +298,7 @@ def test_action_on_an_ungranted_child_origin_is_refused(site, tmp_path):
 def test_click_is_not_redirected_by_a_page_relaying_messages(site, tmp_path):
     def body(ask, child):
         top, probe = find(ask, "Trusted probe")
+        assert child.evaluate(DRAWN)
         clicked = ask("page_click", {"document": top, "ref": probe["ref"], "dialog": "dismiss"})
         assert "result" in clicked, clicked
         assert clicked.get("result", {}).get("frame", {}).get("origin") == f"https://b.test:{site}", clicked
@@ -302,11 +312,26 @@ def test_click_is_not_redirected_by_a_page_relaying_messages(site, tmp_path):
 def test_click_lands_in_a_transformed_child_frame(site, tmp_path):
     def body(ask, child):
         top, probe = find(ask, "Trusted probe")
+        assert child.evaluate(DRAWN)
         clicked = ask("page_click", {"document": top, "ref": probe["ref"], "dialog": "dismiss"})
         assert "result" in clicked, clicked
         assert clicked.get("result", {}).get("frame", {}).get("origin") == f"https://b.test:{site}", clicked
         child.wait_for_selector("text=clicked trusted=true", timeout=3000)
     browse(tmp_path, site, ["a.test", "b.test"], body, "/transformed")
+
+
+# #12255: a click the child never saw, which the top document received instead, says where it landed.
+def test_click_the_child_misses_names_where_it_landed(site, tmp_path):
+    def body(ask, child):
+        top, probe = find(ask, "Trusted probe")
+        assert child.evaluate(DRAWN)
+        clicked = ask("page_click", {"document": top, "ref": probe["ref"], "dialog": "dismiss"})
+        frame = {"id": probe["frame"], "origin": f"https://b.test:{site}"}
+        assert clicked == {"error": "OutcomeUnknown", "reason": "click_not_witnessed", "site": "act.witness",
+                           "landed": "top", "frame": frame}, clicked
+        assert child.page.evaluate("document.getElementById('log').textContent") == "top clicked true"
+        assert child.evaluate("document.getElementById('trust').textContent") == ""
+    browse(tmp_path, site, ["a.test", "b.test"], body, "/inert")
 
 
 # #11808 review: with focus inside the child, a null-ref press would reach the <iframe> element in the top.
@@ -315,6 +340,6 @@ def test_press_without_a_ref_never_lands_on_the_iframe_element(site, tmp_path):
         top, _ = find(ask, "Question")
         child.focus("input")
         refused = ask("page_press", {"document": top, "ref": None, "key": "a", "modifiers": []})
-        assert refused == {"error": "NotEditable"}, refused
+        assert refused["error"] == "NotEditable" and "frame" not in refused, refused
         assert child.evaluate("document.querySelector('input').value") == ""
     browse(tmp_path, site, ["a.test", "b.test"], body, "/form")

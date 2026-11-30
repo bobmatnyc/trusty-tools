@@ -425,7 +425,7 @@ fn an_absent_path_still_matches_the_recorded_spelling_of_itself() {
 }
 
 #[tokio::test]
-async fn run_doctor_produces_eighty_checks() {
+async fn run_doctor_produces_eighty_three_checks() {
     // Issue #2158 added the `deployment` probe (nine → ten); issue #2246
     // adds `oauth_token` (ten → eleven); issue #2876 adds `skill_staleness`
     // and `legacy_sources` (eleven → thirteen); DOC-42 / issue #2889 adds
@@ -483,7 +483,8 @@ async fn run_doctor_produces_eighty_checks() {
     // #8928 step 3 adds sccache_socket (seventy-seven → seventy-eight).
     // #10037 adds gh_account_dir_tokens (seventy-eight → seventy-nine).
     // #10041 adds claude_json_secrets (seventy-nine → eighty).
-    // #12263 adds summarizer (the list below grows from 81 to 82).
+    // #12267 adds launchd_addr_flag (eighty-one → eighty-two).
+    // #12263 adds summarizer (eighty-two → eighty-three).
     //
     // The test NAME had drifted four additions behind the tally above by the
     // time #6586 landed — it still read `thirty_two`. Renaming it is part of
@@ -615,6 +616,8 @@ async fn run_doctor_produces_eighty_checks() {
         "tmux_options",
         // #8415: the launchd ProcessType of the jobs that start tmux servers.
         "launchd_process_type",
+        // #12267: a daemon plist still passing the deprecated `--addr`.
+        "launchd_addr_flag",
         // #8415: the observed priority of the running tmux server.
         "tmux_priority",
         // #8926: trusty-* TCP listeners against the ADR-0032 allowlist.

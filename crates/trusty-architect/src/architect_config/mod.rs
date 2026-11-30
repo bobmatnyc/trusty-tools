@@ -18,6 +18,10 @@
 //! Test: `architect_config_recordings_replay_clean_against_the_port`.
 
 mod paths;
+// #12277: the rig table (`local/rig.json`), one place for rig names.
+mod rig;
+
+pub use rig::{RIG_ENV, Rig, load_rig, rig_path};
 
 use std::path::Path;
 

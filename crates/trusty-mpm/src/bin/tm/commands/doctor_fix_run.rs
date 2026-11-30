@@ -56,6 +56,8 @@ pub(crate) const FIX_REPAIR_IDS: &[&str] = &[
     "claude_json_secrets",
     "notification_hook",
     "worktree_markers",
+    // #12267: last, because it restarts the daemon once its plist is rewritten.
+    "launchd_addr_flag",
 ];
 
 /// What one repair produced.
@@ -261,6 +263,12 @@ pub(crate) fn dispatch(id: &str) -> Option<RepairFn> {
                 ),
                 Err(e) => RepairRun::NotEvaluated(format!("repos root unresolved: {e}")),
             }
+        },
+        // #12267: drops `--addr` from the daemon plist; the file only (#8562).
+        "launchd_addr_flag" => |c| {
+            c.with_home(|h| {
+                trusty_mpm::daemon::doctor_launchd_addr_flag::repair_launchd_addr_flag(h, c.mode)
+            })
         },
         _ => return None,
     };

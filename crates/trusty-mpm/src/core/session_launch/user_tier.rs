@@ -170,6 +170,8 @@ mod tests {
     /// #9999: a pinned home takes only the pinned config dir, never the
     /// ambient `CLAUDE_CONFIG_DIR` this test process may carry.
     #[test]
+    // #12312: reads CLAUDE_CONFIG_DIR, serialize with its writers
+    #[serial_test::serial]
     fn a_pinned_home_never_reads_the_ambient_config_dir() {
         let home = Path::new("/h");
         let cfg = Path::new("/cfg");
