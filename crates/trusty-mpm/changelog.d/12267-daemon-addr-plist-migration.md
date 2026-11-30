@@ -1,0 +1,4 @@
+Added
+- `tm doctor` has a `launchd_addr_flag` row. It fails when the `com.trusty.mpm` LaunchAgent plist still passes the deprecated `--addr` to `trusty-mpm daemon` or `tm daemon`, and names the change `tm doctor --fix --yes` would make (#12267).
+- `tm doctor --fix --yes` (or `--only launchd_addr_flag`) removes the `--addr` elements from that plist's `ProgramArguments`, leaves every other byte unchanged, writes the file atomically and restarts the job. It refuses, and leaves untouched, a plist it cannot parse, a symlink, or one that does not run the tm daemon. A restart that fails after the write is reported as failed (#12267).
+- `tm daemon --addr` stays accepted and ignored, and the daemon lock file keeps its `addr` key, through every 2.0.x release, so an older launchd plist keeps starting the daemon and a rollback to 1.15.x can still read the lock. Their removal is now planned for 3.0.0 (#12267).
