@@ -237,12 +237,14 @@ pub struct CancelReply {
 /// An audit row goes to `<inbox>/build-cancels.jsonl` for every request
 /// that passes validation, as the script writes it.
 /// Test: `build_cancel_matches_python_goldens`,
-/// `cancel_reply_fails_closed_when_the_audit_log_is_unwritable`.
+/// `cancel_reply_fails_closed_when_the_audit_log_is_unwritable`,
+/// `cancel_audit_terminates_a_torn_tail`.
 ///
 /// # Errors
 /// [`BuildError::Json`] when `body` is not JSON; [`BuildError::Audit`] when
-/// the audit row was not appended, whatever the decision (the caller answers
-/// 500, never the withheld reply).
+/// the audit row was not appended, whatever the decision. #12284: on
+/// `Audit` the server caller (W5b) must answer HTTP 500, never the withheld
+/// reply's status or body.
 pub fn cancel_reply(
     body: &str,
     lookup: impl FnOnce() -> String,

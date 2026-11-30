@@ -64,10 +64,10 @@ fn build_pipeline_bin_prints_the_golden() {
         read(&dir("pipeline").join("with-ext.expected.json"))
     );
     let bad = Command::new(env!("CARGO_BIN_EXE_trusty-architect-build-pipeline"))
-        .args(["--owner-label", "Owner"])
+        .arg(&input)
         .output()
         .expect("run the bin");
-    assert_eq!(bad.status.code(), Some(2), "the input is required");
+    assert_eq!(bad.status.code(), Some(2), "the rig names are required");
 }
 
 #[test]
@@ -216,23 +216,11 @@ fn cancel_audit_terminates_a_torn_tail() {
 
 const PIPELINE_BIN: &str = env!("CARGO_BIN_EXE_trusty-architect-build-pipeline");
 
-fn pipeline_cmd(cwd: &Path) -> Command {
-    let mut c = Command::new(PIPELINE_BIN);
-    c.current_dir(cwd).env_remove("ARCHITECT_RIG_CONFIG");
-    c
-}
-
+/// #12284: a missing rig flag is a usage error in any directory, a checkout
+/// with a rig table included; no name is inferred.
 #[test]
-fn build_pipeline_bin_takes_rig_names_from_the_checkout() {
+fn build_pipeline_bin_requires_every_rig_flag() {
     let input = dir("pipeline").join("with-ext.input.json");
-    let outside = tempfile::tempdir().expect("tempdir");
-    let refused = pipeline_cmd(outside.path())
-        .arg(&input)
-        .output()
-        .expect("run");
-    assert_eq!(refused.status.code(), Some(1), "no checkout, no rig flags");
-    assert!(String::from_utf8_lossy(&refused.stderr).contains("no Architect checkout"));
-
     let co = tempfile::tempdir().expect("tempdir");
     std::fs::write(co.path().join("ARCHITECT.md"), "x\n").expect("marker");
     std::fs::create_dir(co.path().join("local")).expect("mkdir");
@@ -241,47 +229,28 @@ fn build_pipeline_bin_takes_rig_names_from_the_checkout() {
         r#"{"owner_handles": ["Owner"], "runner_name": "GATE"}"#,
     )
     .expect("rig");
-    // The owner label from the rig; the runner names from the flags: the golden.
-    let out = pipeline_cmd(co.path())
-        .arg(&input)
-        .args(["--runner-host", "GATE", "--runner-match", "evo"])
+    let flags = [
+        ["--owner-label", "Owner"],
+        ["--runner-host", "GATE"],
+        ["--runner-match", "evo"],
+    ];
+    for missing in 0..flags.len() {
+        let mut cmd = Command::new(PIPELINE_BIN);
+        cmd.current_dir(co.path()).arg(&input);
+        for (i, f) in flags.iter().enumerate() {
+            if i != missing {
+                cmd.args(f);
+            }
+        }
+        let out = cmd.output().expect("run");
+        assert_eq!(out.status.code(), Some(2), "missing {}", flags[missing][0]);
+        assert!(out.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&out.stderr).starts_with("usage:"));
+    }
+    let no_input = Command::new(PIPELINE_BIN)
+        .current_dir(co.path())
+        .args(flags.concat())
         .output()
         .expect("run");
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&out.stdout),
-        read(&dir("pipeline").join("with-ext.expected.json"))
-    );
-    // All three from the rig equal the same names given as flags.
-    let from_rig = pipeline_cmd(co.path()).arg(&input).output().expect("run");
-    let flags = pipeline_cmd(co.path())
-        .arg(&input)
-        .args([
-            "--owner-label",
-            "Owner",
-            "--runner-host",
-            "GATE",
-            "--runner-match",
-            "gate",
-        ])
-        .output()
-        .expect("run");
-    assert!(
-        from_rig.status.success(),
-        "{}",
-        String::from_utf8_lossy(&from_rig.stderr)
-    );
-    assert_eq!(from_rig.stdout, flags.stdout);
-
-    std::fs::write(co.path().join("local/rig.json"), "{}").expect("empty rig");
-    let empty = pipeline_cmd(co.path()).arg(&input).output().expect("run");
-    assert_eq!(
-        empty.status.code(),
-        Some(2),
-        "an empty rig name is a usage error"
-    );
+    assert_eq!(no_input.status.code(), Some(2), "the input is required");
 }
