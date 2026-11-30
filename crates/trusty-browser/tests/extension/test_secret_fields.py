@@ -14,7 +14,8 @@ Test: `test_read_omits_the_value_of_every_secret_field`, `test_read_omits_a_secr
 `test_focus_check_classifies_the_focused_field`, `test_focus_inside_an_object_document_is_classified`,
 `test_focus_in_a_cross_origin_child_answers_from_the_child`, `test_no_name_or_find_match_carries_secret_content`,
 `test_include_text_redacts_secret_editing_hosts`, `test_a_secret_input_value_is_not_stripped_from_text`,
-`test_cross_origin_child_typing_works_in_a_background_tab`, `test_the_three_classifier_copies_are_identical`.
+`test_cross_origin_child_typing_works_in_a_background_tab`, `test_an_unreadable_frame_id_refuses`,
+`test_the_three_classifier_copies_are_identical`.
 pageFocus needs chrome.runtime.getFrameId, which a plain page lacks; STUB stands in for it, giving each
 frame-hosting element a fixed id.
 """
@@ -290,3 +291,15 @@ def test_cross_origin_child_typing_works_in_a_background_tab(browser, tab, serve
         assert "-plain" in frame.evaluate(value, "frame-user")
     finally:
         front.close()
+
+
+@pytest.mark.parametrize("runtime", [
+    "undefined",
+    "{getFrameId: () => { throw new Error('no frame id'); }}",
+])
+def test_an_unreadable_frame_id_refuses(tab, runtime):
+    # Focus on the cross-origin iframe's owner element, with chrome.runtime absent or getFrameId throwing.
+    tab.evaluate("() => document.getElementById('cross').focus()")
+    tab.evaluate("() => Object.defineProperty(globalThis.chrome, 'runtime', {value: " + runtime
+                 + ", configurable: true})")
+    assert focus_answer(tab, []) == {"error": "NotTypable", "origin": None}

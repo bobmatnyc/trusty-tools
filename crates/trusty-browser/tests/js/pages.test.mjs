@@ -249,6 +249,7 @@ test("page_type_at follows the focus chain by frame id", async () => {
     ["missing frame", {host:9}, [hit(3, {ok:true})], {}, null],
     ["cycle", {host:3}, [hit(3, {host:5}), hit(5, {host:3})], {}, null],
     ["back to the top", {host:0}, [], {}, null],
+    ["undefined answer", {host:3}, [hit(3, undefined)], {}, null],
     ["malformed host", {host:"3"}, [hit(3, {ok:true})], {}, null],
     ["eight hops", {host:1}, chain(8), {}, true],
     ["nine hops", {host:1}, chain(9), {}, null],

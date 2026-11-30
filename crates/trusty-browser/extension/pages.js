@@ -57,7 +57,8 @@ globalThis.TrustyPages = (() => {
   //   object, embed, fencedframe) whose document it can read, then classifies it with pageKeys's rule: a secret
   //   field answers NotTypable with its document's origin unless `granted` lists that origin, anything else
   //   ok. Focus on a frame it cannot read answers `{host:<that frame's id>}`, which the page cannot forge;
-  //   focusTarget follows it. Without getFrameId nothing can be classified: NotTypable, null origin.
+  //   focusTarget follows it. Without getFrameId, when it throws or answers a non-integer, or when focus ends
+  //   on a frame owner it gave no id for, nothing can be classified: NotTypable, null origin.
   //   Self-contained for injection.
   // Test: tests/extension/test_secret_fields.py `test_focus_check_classifies_the_focused_field`,
   //   `test_focus_inside_an_object_document_is_classified`, `test_focus_in_a_cross_origin_child_answers_from_the_child`,
@@ -79,17 +80,36 @@ globalThis.TrustyPages = (() => {
     const getFrameId = globalThis.chrome?.runtime?.getFrameId;
     if (typeof getFrameId !== "function") return {error:"NotTypable", origin:null};
     // #12246 review: any element that hosts a frame, as Chrome itself reports it.
-    const frameOf = el => { try { const id = getFrameId.call(globalThis.chrome.runtime, el); return Number.isInteger(id) ? id : -1; } catch { return -1; } };
+    // #12246 review: a frame id that cannot be read (a throw, a non-integer) refuses; it never means "no frame".
+    const UNREAD = {};
+    const frameOf = el => {
+      let id;
+      try { id = getFrameId.call(globalThis.chrome.runtime, el); } catch { throw UNREAD; }
+      if (!Number.isInteger(id)) throw UNREAD;
+      return id;
+    };
     let node = document.activeElement;
-    for (;;) {
-      const root = rootOf(node);
-      if (root?.activeElement) { node = root.activeElement; continue; }
-      const id = node ? frameOf(node) : -1;
-      if (id < 0) break;
-      let inner = null;
-      try { inner = node.contentDocument; } catch { inner = null; }
-      if (!inner) return {host:id};
-      node = inner.activeElement;
+    try {
+      for (;;) {
+        const root = rootOf(node);
+        if (root?.activeElement) { node = root.activeElement; continue; }
+        const id = node ? frameOf(node) : -1;
+        if (id < 0) break;
+        let inner = null;
+        try { inner = node.contentDocument; } catch { inner = null; }
+        if (!inner) return {host:id};
+        node = inner.activeElement;
+      }
+    } catch (error) {
+      if (error === UNREAD) return {error:"NotTypable", origin:null};
+      throw error;
+    }
+    // #12246 review: focus left on a frame owner Chrome gave no id for is never typable.
+    const view = node?.ownerDocument?.defaultView;
+    const OWNERS = ["HTMLIFrameElement","HTMLFrameElement","HTMLObjectElement","HTMLEmbedElement"];
+    if (["iframe","frame","object","embed"].includes(node?.localName) ||
+        OWNERS.some(name => typeof view?.[name] === "function" && node instanceof view[name])) {
+      return {error:"NotTypable", origin:null};
     }
     if (!secret(node)) return {ok:true};
     const origin = node.ownerDocument?.defaultView?.origin ?? null;

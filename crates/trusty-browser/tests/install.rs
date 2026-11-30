@@ -26,7 +26,7 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// #11359: pages_read.js lists clickables and reports hidden and covered state;
 /// #12244: pages.js and emulation.js name the debugger holder on a refused attach;
 /// #12255: pages_frames.js settles the child before a click, and each OutcomeUnknown names its site).
-const EMBEDDED_SIGNATURE: &str = "6a838778e8e279c222c92d3a69ec3c6494a9f3831bad50e126c00b421fbd05ce";
+const EMBEDDED_SIGNATURE: &str = "3029d3a67e9a46d276cdf485305a7844a87d2daa4a7345e4823ab2616103ff17";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";
