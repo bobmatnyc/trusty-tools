@@ -111,3 +111,9 @@ pub use input::{
 pub use pyjson::to_python_json;
 pub use scripted::ScriptedTmux;
 pub use tmux::{Keys, NamedKey, PaneId, Permit, SystemTmux, TMUX_TIMEOUT, Tmux};
+
+/// This crate's release version, which its binaries print for `--version`.
+///
+/// Why: #12266 — `tm doctor` compares the installed `trusty-architect-sched`
+/// against the trusty-architect release this `tm` was built with.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

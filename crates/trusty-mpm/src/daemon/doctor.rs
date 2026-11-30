@@ -177,6 +177,10 @@ use doctor_gh_account::check_gh_account;
 mod doctor_rtk;
 use doctor_rtk::check_rtk;
 
+// #12266: the installed trusty-architect-sched and its release.
+#[path = "doctor_architect_sched.rs"]
+mod doctor_architect_sched;
+
 // #7097: the `issue_audit_recent` sweep — the unprompted half of the ticketing
 // standard's mechanical read-back. Its own file for the same 500-SLOC reason.
 #[path = "doctor_issue_audit.rs"]
@@ -491,7 +495,7 @@ use doctor_sidecars::{check_memory, check_search};
 /// the one tm-managed `CLAUDE_CONFIG_DIR` tier and nowhere else, so
 /// `check_agents`/`check_agent_skills` probe `paths.agent_deploy_dir()`, which
 /// is the same directory whether or not a `project_dir` was supplied.
-/// Test: `run_doctor_produces_eighty_checks`,
+/// Test: `run_doctor_produces_eighty_two_checks`,
 /// `agents_check_probes_the_managed_config_tier_not_the_workspace`.
 pub async fn run_doctor(
     project_dir: Option<&Path>,
@@ -687,6 +691,10 @@ pub(crate) async fn run_doctor_with_claims(
     // BINARY dependency — `rtk init` installs a competing PreToolUse hook and
     // is never run.
     checks.push(check_rtk());
+    // #12266: whether the scheduler the Architect's cutover runs is installed,
+    // and from this release. Advisory: Warn when absent, with the install
+    // command; the version probe runs off the async worker.
+    checks.push(doctor_architect_sched::check_architect_sched_async().await);
     // #7097: whether the issues opened this week actually carry the milestone,
     // project and component label the ticketing standard requires. Advisory —
     // Warn at worst, and UNDETERMINED (never Ok) when `gh` could not answer,
@@ -996,7 +1004,7 @@ fn replace_row(
 /// managed Claude config dir, then calls
 /// [`doctor_auto_memory::check_auto_memory`].
 /// Test: the three verdicts are covered directly in `doctor_auto_memory_tests`;
-/// this wiring is covered by `run_doctor_produces_eighty_checks`.
+/// this wiring is covered by `run_doctor_produces_eighty_two_checks`.
 async fn auto_memory_row(
     project_dir: Option<&Path>,
     home: &Path,

@@ -1429,6 +1429,8 @@ async fn doctor_endpoint_returns_report() {
         "gh_account",
         // #7311: rtk is an install dependency; never run rtk init.
         "rtk",
+        // #12266: the installed trusty-architect-sched and its release.
+        "architect_sched",
         // #7097: whether the issues opened this week carry the milestone,
         // project and component label the ticketing standard requires.
         "issue_audit_recent",
