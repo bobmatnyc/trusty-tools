@@ -1,4 +1,4 @@
-//! `share_requests.py`: the brief share queue (ar-T83).
+//! `share_requests.py`: the brief share queue (#12279).
 //!
 //! Why: only the Architect's main session may start the Slack and Notion MCP
 //! servers, so the dashboard queues a share and the Architect sends it, then
