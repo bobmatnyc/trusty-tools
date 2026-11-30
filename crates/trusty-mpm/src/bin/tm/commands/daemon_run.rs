@@ -233,7 +233,8 @@ fn refresh_gh_shims_at_start() {
 /// Why (#6288 S3a): the daemon binds no TCP port, but the host
 /// launchd plist still passes `--addr 127.0.0.1:7880` and restarts a failed
 /// daemon every 10 s. A hard error would crash-loop it, so the value is
-/// accepted, ignored and named once in the log. Removal is due in 2.0.0.
+/// accepted, ignored and named once in the log. #12267: kept through 2.0.x;
+/// removal waits for 3.0.0, after the `launchd_addr_flag` plist fix ships.
 /// What: `Some(line)` naming the ignored value when `addr` is set, else `None`.
 /// Test: `addr_deprecation_notice_names_the_ignored_value`;
 /// `a_busy_addr_flag_is_ignored_and_logged_once` proves it is logged once.
@@ -242,7 +243,8 @@ fn addr_deprecation_notice(addr: Option<&str>) -> Option<String> {
         format!(
             "--addr / TRUSTY_MPM_ADDR is deprecated and ignored (got {value:?}): the \
              daemon serves its Unix socket only (#6288, ADR-0032); the flag is \
-             removed in 2.0.0"
+             removed in 3.0.0 — run `tm doctor --fix --yes` to drop it from the \
+             launchd plist"
         )
     })
 }
@@ -625,7 +627,13 @@ mod tests {
             "the line says the value is ignored: {line}"
         );
         assert!(line.contains("127.0.0.1:7880"), "names the value: {line}");
-        assert!(line.contains("2.0.0"), "names the removal release: {line}");
+        // #12267: the flag survives every 2.0.x release.
+        assert!(line.contains("3.0.0"), "names the removal release: {line}");
+        assert!(!line.contains("2.0.0"), "2.0.x keeps the flag: {line}");
+        assert!(
+            line.contains("tm doctor --fix"),
+            "names the migration: {line}"
+        );
     }
 
     /// `run_daemon` must refuse `--tailscale` before doing anything else —

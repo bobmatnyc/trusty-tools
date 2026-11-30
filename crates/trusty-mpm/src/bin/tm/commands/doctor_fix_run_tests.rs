@@ -27,6 +27,8 @@ const HERMETIC: &[&str] = &[
     "rust_build_env",
     "legacy_sources",
     "launchd_process_type",
+    // #12267: a dry run reads `<home>/Library/LaunchAgents` and never restarts.
+    "launchd_addr_flag",
 ];
 
 /// The repairs that read or write a project or user settings file (#12077).

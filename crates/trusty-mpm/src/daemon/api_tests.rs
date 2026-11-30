@@ -1473,6 +1473,8 @@ async fn doctor_endpoint_returns_report() {
         "tmux_options",
         // #8415: the launchd ProcessType of the jobs that start tmux servers.
         "launchd_process_type",
+        // #12267: a daemon plist still passing the deprecated `--addr`.
+        "launchd_addr_flag",
         // #8415: the observed priority of the running tmux server.
         "tmux_priority",
         // #8926: trusty-* TCP listeners against the ADR-0032 allowlist.
