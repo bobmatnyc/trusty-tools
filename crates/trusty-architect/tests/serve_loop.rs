@@ -159,8 +159,10 @@ fn inbox_write_triggers_one_cycle_within_debounce() -> TestResult {
 /// writer's sleeps stretched past it and a late write started a second
 /// cycle. The burst now starts behind a rendezvous barrier, so the
 /// post-start baseline scan cannot absorb it; a trial whose measured burst
-/// is not shorter than the debounce did not set up the case and is re-run;
-/// the cycle is awaited by condition.
+/// is not shorter than half the debounce did not set up the case and is
+/// re-run; the cycle is awaited by condition. The other half is margin: the
+/// loop reads the clock before its scan (`ServeLoop::run`), so a stall there
+/// opens the window before the first write.
 #[test]
 fn burst_of_inbox_writes_is_one_cycle() -> TestResult {
     const DEBOUNCE_MS: u64 = 500;
@@ -196,7 +198,7 @@ fn burst_of_inbox_writes_is_one_cycle() -> TestResult {
         let Some((first, last)) = burst else {
             return Err("the serve loop never reached its event wait".into());
         };
-        if last.duration_since(first) >= debounce {
+        if last.duration_since(first) >= debounce / 2 {
             eprintln!("trial {trial}: burst took {:?}; re-run", last - first);
             continue;
         }
@@ -208,7 +210,10 @@ fn burst_of_inbox_writes_is_one_cycle() -> TestResult {
         );
         return Ok(());
     }
-    Err(format!("no trial of {TRIALS} wrote the burst within {debounce:?}").into())
+    Err(
+        format!("no trial of {TRIALS} wrote the burst within half the {debounce:?} debounce")
+            .into(),
+    )
 }
 
 /// A cycle's own inbox writes are the new baseline, not an event.
