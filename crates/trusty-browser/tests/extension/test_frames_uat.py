@@ -152,7 +152,7 @@ ASK_FIELDS = """async ([tab, op, fields]) => {
 }"""
 # #12255: two drawn frames in the child, awaited before a test's first click.
 DRAWN = "() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))"
-READ ={"scope_ref": None, "max_chars": 50000, "viewport_only": False, "include_text": False}
+READ = {"scope_ref": None, "max_chars": 50000, "viewport_only": False, "include_text": False}
 FIND = {"role": None, "name": LABEL, "text": None, "within_ref": None, "limit": 10}
 
 

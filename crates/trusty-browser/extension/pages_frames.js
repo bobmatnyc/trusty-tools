@@ -94,7 +94,7 @@ globalThis.TrustyFrameActs = (() => {
   //   `a trusted click in a child frame lands at the top-frame point`,
   //   `a click is refused when the owner is ambiguous, covered or unconfirmed`,
   //   `a click waits for a scrolling owner to hold still`, `a click waits for the child to draw`,
-  //   `a click the child missed names where it landed`.
+  //   `a click the child missed names where it landed`, `click witnesses are removed on every exit path`.
   function worker({refuse, probe, granted, frameDocs, frameKey, pageProbe}) {
     const named = frame => ({id:frame.id, origin:frame.origin});
     async function of(req) {
@@ -192,7 +192,10 @@ globalThis.TrustyFrameActs = (() => {
       return {x, y};
     }
     // #12255: the top document is watched too, so a click the child missed says whether the top received it.
-    async function watch(req, frame) {
+    //   `aborted()` true (act() already returned) installs nothing, or removes what it installed at once.
+    async function watch(req, frame, aborted = () => false) {
+      const late = () => unknown("watch_after_return", "frames.watch_late");
+      if (aborted()) throw late();
       const nonce = {child:crypto.randomUUID(), top:crypto.randomUUID()};
       let hit;
       try {
@@ -201,14 +204,17 @@ globalThis.TrustyFrameActs = (() => {
       } catch { throw await lost(req, frame); }
       if (hit?.result?.error === "StaleElement") throw refuse("StaleElement", {tab:req.tab});
       if (hit?.result?.ok !== true) throw unknown("witness_not_installed", "frames.watch");
-      let top;
-      try {
-        [top] = await chrome.scripting.executeScript({target:{tabId:req.tab, documentIds:[req.document]},
-          func:pageWitnessTop, args:[nonce.top]});
-      } catch { top = null; }
-      if (top?.result?.ok !== true || top.documentId !== req.document) {
+      let top = null;
+      if (!aborted()) {
+        try {
+          [top] = await chrome.scripting.executeScript({target:{tabId:req.tab, documentIds:[req.document]},
+            func:pageWitnessTop, args:[nonce.top]});
+        } catch { top = null; }
+      }
+      const installed = top?.result?.ok === true && top.documentId === req.document;
+      if (!installed || aborted()) {
         await witnessed(req, frame, nonce);
-        throw unknown("top_witness_not_installed", "frames.watch_top");
+        throw installed || aborted() ? late() : unknown("top_witness_not_installed", "frames.watch_top");
       }
       return nonce;
     }

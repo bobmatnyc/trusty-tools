@@ -80,7 +80,13 @@ function browser({frames, allowed = [TOP + "/*"], injected = null, cdp = {}}) {
     tabs:{get:async id => ({id, status:"complete"}), onUpdated:{addListener(){}, removeListener(){}}},
     debugger:{attach:async () => {}, detach:async () => {}, onEvent:{addListener(){}, removeListener(){}},
       getTargets:async () => view.owners.map(o => ({id:o.frame, type:"other", url:o.url})),
-      sendCommand:async (_, method, params) => { input.push([method, params]); return DOMS[method]?.() ?? {}; }},
+      sendCommand:async (_, method, params) => {
+        input.push([method, params]);
+        // #12255: `slow` delays a CDP method by its ms; `throws` names one that fails.
+        if (view.slow?.[method]) await new Promise(done => setTimeout(done, view.slow[method]));
+        if (view.throws === method) throw new Error("CDP failed");
+        return DOMS[method]?.() ?? {};
+      }},
     permissions:{contains:async query => contains(query)},
     scripting:{async executeScript({target, func, args = []}) {
       calls.push({target, func:func.name, args});
@@ -95,7 +101,9 @@ function browser({frames, allowed = [TOP + "/*"], injected = null, cdp = {}}) {
       return [{frameId:f.id, documentId:f.document, result:answer(now, func, args)}];
     }},
   };
-  const ctx = vm.createContext({chrome, TextEncoder, URL, setTimeout, clearTimeout, crypto:globalThis.crypto});
+  // #12255: `cdp.bound` shortens act()'s 5 s bound, so a test can outlast it.
+  const timer = (f, ms, ...rest) => setTimeout(f, ms === 5000 && view.bound ? view.bound : ms, ...rest);
+  const ctx = vm.createContext({chrome, TextEncoder, URL, setTimeout:timer, clearTimeout, crypto:globalThis.crypto});
   for (const source of sources) vm.runInContext(source, ctx);
   return {ctx, chrome, calls, gone, input};
 }
@@ -478,6 +486,44 @@ test("a click the child missed names where it landed", async () => {
   const oc = commands(ok);
   const reply = plain(await act(oc, "page_click", {ref:"7:22.1", dialog:"dismiss"}, await lease(oc)));
   assert.deepEqual(reply.result, {document:"D0", frame:{id:7, origin:CHILD}});
+});
+
+// #12255: the child and top witnesses are read back, and so removed, exactly once on every way out of a click,
+// and none is installed once act() has returned.
+test("click witnesses are removed on every exit path", async () => {
+  const allowed = [TOP + "/*", CHILD + "/*"];
+  const cases = [
+    ["success", {}, null],
+    ["drive throws", {throws:"Input.dispatchMouseEvent"}, "OutcomeUnknown"],
+    ["dialog unanswered", {throws:"Page.handleJavaScriptDialog", dialog:true}, "OutcomeUnknown"],
+    ["not witnessed", {hit:false}, "OutcomeUnknown"],
+  ];
+  for (const [name, cdp, error] of cases) {
+    const b = browser({frames:form(), allowed, cdp});
+    const cmds = commands(b);
+    const top = await lease(cmds);
+    if (cdp.dialog) {
+      // A confirm() opens on the press, and Chrome rejects its answer.
+      let listener;
+      b.chrome.debugger.onEvent.addListener = f => { listener = f; };
+      const send = b.chrome.debugger.sendCommand;
+      b.chrome.debugger.sendCommand = async (d, method, params) => {
+        if (params?.type === "mousePressed") listener({tabId:1}, "Page.javascriptDialogOpening", {type:"confirm"});
+        return send(d, method, params);
+      };
+    }
+    const reply = await act(cmds, "page_click", {ref:"7:22.1", dialog:"dismiss"}, top).then(() => null, e => e.message);
+    assert.equal(reply, error, name);
+    assert.deepEqual(ran(b, "pageWitnessed").map(c => c.target.documentIds), [["D7"], ["D0"]], name);
+  }
+  // The bound fires while the hit test is still out: act() returns, and the late steps install no witness.
+  const late = browser({frames:form(), allowed, cdp:{bound:30, slow:{"DOM.getNodeForLocation":100}}});
+  const lc = commands(late);
+  await failed(act(lc, "page_click", {ref:"7:22.1", dialog:"dismiss"}, await lease(lc)), "OutcomeUnknown");
+  await new Promise(done => setTimeout(done, 250));
+  assert.deepEqual(ran(late, "pageWitness"), [], "no child witness after act returned");
+  assert.deepEqual(ran(late, "pageWitnessTop"), [], "no top witness after act returned");
+  assert.ok(!late.input.some(([m]) => m === "Input.dispatchMouseEvent"));
 });
 
 // #12255: every OutcomeUnknown a frame action raises names a distinct reason and site, plus the frame.

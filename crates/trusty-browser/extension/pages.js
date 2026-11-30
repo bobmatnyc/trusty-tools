@@ -959,14 +959,21 @@ TrustyPages.commands = deps => {
       // #11808: a child's point is in its own viewport; CDP maps it through the owner iframe's quad, and the
       //   child must then confirm a trusted pointer event reached the target.
       const at = frame ? await frameActs.locate(req, frame, point, raw) : point;
-      const witness = frame ? await frameActs.watch(req, frame) : null;
-      await drive(send, at);
-      await raw("Runtime.evaluate", {expression:"new Promise(done => setTimeout(done, 100))", awaitPromise:true})
-        .catch(() => {});
-      // A dialog Chrome would not close leaves the page blocked: the outcome is not the one reported.
-      if (!(await answered)) throw unknown("dialog_left_open", "act.dialog");
-      // #12255: a click the child did not see says where the top document saw it land, if anywhere.
-      const seen = frame ? await frameActs.witnessed(req, frame, witness) : null;
+      // #12255: no witness is installed once act() has returned.
+      const witness = frame ? await frameActs.watch(req, frame, () => aborted) : null;
+      let seen = null;
+      try {
+        await drive(send, at);
+        await raw("Runtime.evaluate", {expression:"new Promise(done => setTimeout(done, 100))", awaitPromise:true})
+          .catch(() => {});
+        // A dialog Chrome would not close leaves the page blocked: the outcome is not the one reported.
+        if (!(await answered)) throw unknown("dialog_left_open", "act.dialog");
+        // #12255: a click the child did not see says where the top document saw it land, if anywhere.
+        if (witness) seen = await frameActs.witnessed(req, frame, witness);
+      } finally {
+        // #12255: every other way out removes the witnesses too; witnessed uses executeScript, not raw.
+        if (witness && !seen) await frameActs.witnessed(req, frame, witness);
+      }
       if (seen && !seen.hit) throw unknown("click_not_witnessed", "act.witness", {landed:seen.landed});
     }
 
