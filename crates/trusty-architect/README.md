@@ -448,6 +448,39 @@ Departures from the scripts:
 - The checkout is the one at or above the working directory; none refuses,
   exit 1. The scripts use their own location.
 
+## Read-only database queries (`secrets_client::dbro`, `trusty-architect-cli-profile db-ro`)
+
+The port of `db-ro.py` (#12295 W3f-1): one read-only Postgres statement,
+`whereis`, or one command run under a read-only URL, without the caller ever
+reading the credential.
+
+```text
+trusty-architect-cli-profile db-ro whereis|query SQL|exec --env-var NAME --cwd DIR [--timeout S] -- CMD [ARGS...]
+    --source secrets|vercel|neon [--project-path DIR] [--key NAME] [--env production] [--git-branch B]
+    [--neon-project ID --branch NAME --role R --database D --neon-profile P] [--limit N] [--json]
+```
+
+The credential reaches `psql` only in `PG*` variables. A statement runs
+read-only three ways: the guard refuses any write keyword before a source
+is read, `PGOPTIONS` sets `default_transaction_read_only=on`, and the
+statement runs inside `BEGIN READ ONLY ... ROLLBACK`. `exec` proves the
+option holds with `SHOW default_transaction_read_only` before the child
+starts. Every captured byte is scrubbed of the URL, its credentials and the
+password. `tests/dbro_parity.rs` replays the frozen script's goldens;
+`tests/dbro_fail_closed.rs` holds the departures and the no-leak checks.
+
+Departures from the Python:
+
+- SECURITY (HOLD D78): the `secrets` source never reads the Keychain. The
+  script ran `tm secrets list` and `security find-generic-password`; the
+  port runs the command named by `ARCHITECT_SECRET_CMD` as
+  `<cmd> <project path> <key>` and reads the value from its stdout. Unset,
+  the source refuses with exit 2. The command's stderr is never forwarded.
+  The Project-then-Owner scope pick is now that command's job.
+- A client that cannot start for a reason other than "not found", and a
+  `neonctl ... list` of an unexpected JSON shape, refuse with exit 2 and a
+  fixed text; the script raised a traceback (exit 1).
+
 ## Dependency rule
 
 The crate depends only on std, `serde`, `serde_json`, `thiserror`,

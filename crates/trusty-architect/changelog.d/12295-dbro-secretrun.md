@@ -1,0 +1,2 @@
+Added
+- `trusty-architect-cli-profile db-ro`, the port of `db-ro.py` (#12295 W3f-1): one read-only Postgres statement, `whereis` or `exec` under a read-only URL, with the credential only in the child's environment and every captured byte scrubbed. Security departure (HOLD D78): the `secrets` source runs `ARCHITECT_SECRET_CMD` and never reads the Keychain; unset, it refuses with exit 2. A client that cannot start for a reason other than "not found", and a `neonctl` list of an unexpected shape, refuse with exit 2 where the script raised a traceback.
