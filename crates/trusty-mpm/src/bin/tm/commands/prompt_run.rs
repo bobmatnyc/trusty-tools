@@ -162,7 +162,8 @@ pub(crate) async fn run_child(
         let shutdown = shutdown;
         tokio::pin!(shutdown);
         tokio::select! {
-            status = &mut drive => Ok(status?),
+            // #9879: a failed reap is kept until the group is killed below.
+            status = &mut drive => Ok(status),
             () = tokio::time::sleep(timeout) => Err(RunEnd::TimedOut(timeout)),
             sig = &mut shutdown => Err(RunEnd::Signalled(sig)),
         }
@@ -170,6 +171,7 @@ pub(crate) async fn run_child(
     kill_group(pgid);
     match outcome {
         Ok(status) => {
+            let status = status?;
             // A descendant outside the group may hold stderr; wait briefly.
             let stderr_tail = match tokio::time::timeout(DRAIN_GRACE, stderr_task).await {
                 Ok(Ok(tail)) => tail,

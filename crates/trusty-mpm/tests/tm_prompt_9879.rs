@@ -23,6 +23,14 @@ printf '%s\n' "$@" > "$here/argv"
 echo $$ > "$here/pid"
 mode=$(cat "$here/mode")
 if [ "$mode" = hang ]; then exec sleep 300; fi
+if [ "$mode" = hook ]; then
+  # The `--settings` body must carry a plain `<exe> hook` command; it is run
+  # as the built tm, which the carrier never names (it refuses a build path).
+  grep -q '"command": *"[^"]* hook"' "$(awk 'p { print; exit } $0 == "--settings" { p = 1 }' "$here/argv")" || exit 7
+  printf '{"hook_event_name":"SessionStart","session_id":"11111111-2222-4333-8444-555555555555","cwd":"%s","source":"startup"}' "$PWD" \
+    | "$TM_9879_HOOK_BIN" hook > /dev/null 2>&1
+  mode=success
+fi
 cat > "$here/stdin"
 echo '{"type":"system","subtype":"init"}'
 case "$mode" in
@@ -75,6 +83,19 @@ impl Scratch {
     /// Run `tm prompt <project> <args>` with `stdin`; returns the output and
     /// every call the stub daemon saw.
     fn tm(&self, args: &[&str], stdin: &str) -> (Output, Vec<String>) {
+        let (child, daemon) = self.start(args, stdin, &[]);
+        let out = child.wait_with_output().expect("wait tm");
+        (out, daemon.calls())
+    }
+
+    /// Start `tm prompt <project> <args>` with `stdin` written and closed.
+    /// `env` is applied last, so it may repoint the daemon socket.
+    fn start(
+        &self,
+        args: &[&str],
+        stdin: &str,
+        env: &[(&str, &Path)],
+    ) -> (std::process::Child, StubDaemon) {
         let sock = self.root.join("sock");
         std::fs::create_dir_all(&sock).expect("sock dir");
         let daemon = StubDaemon::start(&sock);
@@ -101,14 +122,16 @@ impl Scratch {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        for (key, value) in env {
+            cmd.env(key, value);
+        }
         let mut child = cmd.spawn().expect("spawn tm");
         {
             use std::io::Write as _;
             let mut pipe = child.stdin.take().expect("stdin");
             pipe.write_all(stdin.as_bytes()).expect("write stdin");
         }
-        let out = child.wait_with_output().expect("wait tm");
-        (out, daemon.calls())
+        (child, daemon)
     }
 
     fn read(&self, name: &str) -> String {
@@ -144,7 +167,7 @@ fn assert_failed_without_result(out: &Output, code: i32, why: &str) {
 #[test]
 fn a_success_prints_the_result_and_exits_zero() {
     let s = Scratch::new("success");
-    let (out, calls) = s.tm(&["Reply with PONG"], "");
+    let (out, calls) = s.tm(&["Reply with PONG", "--timeout-secs", "120"], "");
     let stderr = text(&out.stderr);
     assert_eq!(out.status.code(), Some(0), "stderr: {stderr}");
     assert_eq!(text(&out.stdout), "PONG\n");
@@ -181,7 +204,7 @@ fn a_success_prints_the_result_and_exits_zero() {
 #[test]
 fn a_stdin_prompt_and_json_output() {
     let s = Scratch::new("success");
-    let (out, _) = s.tm(&["-", "--json"], "from stdin\n");
+    let (out, _) = s.tm(&["-", "--json", "--timeout-secs", "120"], "from stdin\n");
     assert_eq!(out.status.code(), Some(0), "stderr: {}", text(&out.stderr));
     assert_eq!(s.read("stdin"), "from stdin\n");
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).expect("one JSON object");
@@ -195,7 +218,7 @@ fn a_stdin_prompt_and_json_output() {
 #[test]
 fn an_error_result_exits_nonzero_and_prints_no_result() {
     let s = Scratch::new("error");
-    let (out, _) = s.tm(&["go", "--json"], "");
+    let (out, _) = s.tm(&["go", "--json", "--timeout-secs", "120"], "");
     assert_failed_without_result(&out, 1, "an error result");
     assert!(text(&out.stderr).contains("it broke"));
 }
@@ -203,7 +226,7 @@ fn an_error_result_exits_nonzero_and_prints_no_result() {
 #[test]
 fn a_nonzero_claude_exit_fails_with_its_stderr() {
     let s = Scratch::new("exit");
-    let (out, _) = s.tm(&["go"], "");
+    let (out, _) = s.tm(&["go", "--timeout-secs", "120"], "");
     assert_failed_without_result(&out, 1, "a non-zero exit");
     assert!(text(&out.stderr).contains("claude blew up"));
 }
@@ -212,7 +235,7 @@ fn a_nonzero_claude_exit_fails_with_its_stderr() {
 fn a_hung_claude_is_killed_on_timeout() {
     let s = Scratch::new("hang");
     let started = Instant::now();
-    let (out, _) = s.tm(&["go", "--timeout-secs", "1"], "");
+    let (out, _) = s.tm(&["go", "--timeout-secs", "15"], "");
     assert!(started.elapsed() < Duration::from_secs(60));
     assert_failed_without_result(&out, 124, "a timeout");
     let pid: i32 = s.read("pid").trim().parse().expect("fake claude pid");
@@ -228,7 +251,126 @@ fn a_hung_claude_is_killed_on_timeout() {
 #[test]
 fn an_empty_prompt_is_refused_before_anything_runs() {
     let s = Scratch::new("success");
-    let (out, _) = s.tm(&[], "   \n");
+    let (out, _) = s.tm(&["--timeout-secs", "120"], "   \n");
     assert_failed_without_result(&out, 2, "an empty prompt");
     assert!(s.argv().is_empty(), "claude was started");
+}
+
+/// Signal `tm` once its fake `claude` is running; assert the run ends with
+/// `code`, prints nothing, and leaves neither the child nor the prompt file.
+fn assert_signal_ends_the_run(signal: &str, code: i32) {
+    let s = Scratch::new("hang");
+    let (child, _daemon) = s.start(&["go", "--timeout-secs", "120"], "", &[]);
+    let started = Instant::now();
+    while s.read("pid").trim().is_empty() {
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "claude never started"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let sent = Command::new("kill")
+        .args([signal, &child.id().to_string()])
+        .status()
+        .expect("kill");
+    assert!(sent.success(), "kill {signal}");
+    let out = child.wait_with_output().expect("wait tm");
+    assert_failed_without_result(&out, code, signal);
+    let pid = s.read("pid").trim().to_owned();
+    let alive = Command::new("kill")
+        .args(["-0", &pid])
+        .stderr(Stdio::null())
+        .status()
+        .expect("kill -0");
+    assert!(!alive.success(), "claude pid {pid} survived {signal}");
+    let prompt_file = flag_value(&s.argv(), "--append-system-prompt-file")
+        .expect("PM prompt")
+        .to_owned();
+    assert!(
+        !Path::new(&prompt_file).exists(),
+        "{signal} left the prompt file"
+    );
+}
+
+#[test]
+fn sigterm_kills_claude_and_exits_143() {
+    assert_signal_ends_the_run("-TERM", 143);
+}
+
+#[test]
+fn sighup_kills_claude_and_exits_129() {
+    assert_signal_ends_the_run("-HUP", 129);
+}
+
+/// A socket stand-in that keeps every request line and answers each with an
+/// accepting JSON-RPC result.
+fn recording_socket(dir: &Path) -> (PathBuf, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use std::io::{BufRead as _, BufReader, Write as _};
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::create_dir_all(dir).expect("socket dir");
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+    let socket = dir.join("trusty-mpm.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).expect("bind");
+    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+    let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = std::sync::Arc::clone(&lines);
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut line = String::new();
+            if BufReader::new(&stream).read_line(&mut line).is_err() {
+                continue;
+            }
+            let id = serde_json::from_str::<serde_json::Value>(&line)
+                .map(|v| v["id"].clone())
+                .unwrap_or(serde_json::Value::Null);
+            seen.lock().expect("lines").push(line);
+            let reply = serde_json::json!({
+                "jsonrpc": "2.0", "id": id, "result": { "accepted": "SessionStart" }
+            });
+            let _ = (&stream).write_all(format!("{reply}\n").as_bytes());
+        }
+    });
+    (socket, lines)
+}
+
+/// The hook path: a `SessionStart` hook run under the child's environment
+/// posts a payload carrying the headless mark, so the daemon registers no
+/// session for the run (#9879, `a_headless_session_start_registers_no_session_9879`).
+/// The fake checks the `--settings` body names a `<exe> hook` command, then
+/// runs the built `tm` as that hook: the carrier names only an installed
+/// binary, never a build path.
+#[test]
+fn the_session_start_hook_marks_the_run_headless() {
+    let s = Scratch::new("hook");
+    let (socket, lines) = recording_socket(&s.root.join("hooksock"));
+    let hook_bin = PathBuf::from(crate::common::tm_bin());
+    let (child, _daemon) = s.start(
+        &["go", "--timeout-secs", "120"],
+        "",
+        &[
+            ("TRUSTY_MPM_SOCKET", socket.as_path()),
+            ("TM_9879_HOOK_BIN", hook_bin.as_path()),
+        ],
+    );
+    let out = child.wait_with_output().expect("wait tm");
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", text(&out.stderr));
+    let lines = lines.lock().expect("lines").clone();
+    let starts: Vec<serde_json::Value> = lines
+        .iter()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter(|v| v.to_string().contains("\"SessionStart\""))
+        .collect();
+    assert!(
+        !starts.is_empty(),
+        "no SessionStart reached the daemon: {lines:?}"
+    );
+    for start in &starts {
+        assert!(
+            start.to_string().contains(&format!(
+                "\"{}\":true",
+                trusty_mpm::core::headless_prompt::HEADLESS_PAYLOAD_KEY
+            )),
+            "a SessionStart without the headless mark: {start}"
+        );
+    }
 }

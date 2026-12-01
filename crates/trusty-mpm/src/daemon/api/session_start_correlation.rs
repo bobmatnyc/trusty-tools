@@ -132,7 +132,10 @@ pub(crate) async fn correlate_session_start(
         .filter(|r| matches!(r.state, crate::session_manager::ManagedSessionState::Active))
         .filter(|r| r.kind != crate::session_manager::SessionKind::ArchitectAux)
         .collect();
-    link_claude_session(state, &mgr, &matched, &hook_cwd, cwd_str, claude_session_id).await;
+    // #9879: a `tm prompt` id is never linked to a record sharing its cwd.
+    if !crate::core::headless_prompt::payload_is_headless(payload) {
+        link_claude_session(state, &mgr, &matched, &hook_cwd, cwd_str, claude_session_id).await;
+    }
     taint
 }
 

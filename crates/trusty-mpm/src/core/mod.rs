@@ -225,6 +225,8 @@ pub mod git_identity;
 // #8511: keep the harness's own files out of every registered project's `git status`.
 pub(crate) mod harness_exclude;
 pub mod harness_root;
+// #9879: the mark a `tm prompt` run's hooks carry.
+pub mod headless_prompt;
 pub mod home_trust_seed;
 // #8545: a test binary's fence around the operator's home config paths.
 pub mod home_write_fence;

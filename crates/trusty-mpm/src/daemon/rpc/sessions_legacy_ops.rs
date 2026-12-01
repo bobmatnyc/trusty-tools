@@ -739,7 +739,9 @@ pub async fn ingest_hook(
     // using the incoming UUID, so discovery and `POST /sessions` are not the
     // only ways a session enters state. The workdir is left empty here and
     // enriched later by a snapshot or subsequent events.
-    if post.event == HookEvent::SessionStart && state.session(session).is_none() {
+    // #9879: a `tm prompt` run leaves no session behind.
+    let headless = crate::core::headless_prompt::payload_is_headless(&post.payload);
+    if post.event == HookEvent::SessionStart && !headless && state.session(session).is_none() {
         let mut new_session = Session::new(session, String::new(), ControlModel::Tmux, None);
         new_session.status = SessionStatus::Active;
         state.register_session(new_session);
@@ -753,7 +755,7 @@ pub async fn ingest_hook(
     if post.event == HookEvent::SessionStart {
         taint = correlate_session_start(state, &post.session_id, &post.payload).await;
     }
-    if post.event == HookEvent::SessionEnd {
+    if post.event == HookEvent::SessionEnd && !headless {
         handle_session_end(state, &post.session_id).await;
     }
 

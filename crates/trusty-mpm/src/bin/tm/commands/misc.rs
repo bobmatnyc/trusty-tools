@@ -647,6 +647,7 @@ pub(crate) async fn hook(client: &reqwest::Client, url: &str) -> anyhow::Result<
     // documented above is preserved.
     let mut payload =
         super::hook_payload::build_hook_payload(&cwd, stdin_payload.as_ref(), idle_parking);
+    trusty_mpm::core::headless_prompt::mark_payload_from_env(&mut payload); // #9879
     // #8392: push a `Notification` to the configured inbox; bounded, never fails the hook.
     super::hook_notify::forward_notification(&event, stdin_payload.as_ref(), &cwd, &mut payload);
     // #11674: the stop carries its dispatch's tool_use_id for the daemon join.

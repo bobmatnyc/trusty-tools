@@ -213,7 +213,9 @@ fn compose(dir: &Path, home: Option<&Path>) -> Result<Composed> {
 /// The flags that turn the interactive launch into one print-mode run.
 pub(crate) const HEADLESS_ARGS: [&str; 4] = ["-p", "--output-format", "stream-json", "--verbose"];
 
-/// `spec`'s command with [`HEADLESS_ARGS`] appended; the prompt goes to stdin.
+/// `spec`'s command with [`HEADLESS_ARGS`] appended and the headless mark
+/// ([`trusty_mpm::core::headless_prompt::HEADLESS_PROMPT_ENV`]) set; the
+/// prompt goes to stdin.
 ///
 /// Test: `headless_command_appends_print_mode_flags`.
 pub(crate) fn headless_command(
@@ -221,10 +223,16 @@ pub(crate) fn headless_command(
 ) -> std::process::Command {
     let mut cmd = spec.to_command();
     cmd.args(HEADLESS_ARGS);
+    // #9879: every hook the child runs tells the daemon to record no session.
+    cmd.env(
+        trusty_mpm::core::headless_prompt::HEADLESS_PROMPT_ENV,
+        trusty_mpm::core::headless_prompt::HEADLESS_PROMPT_VALUE,
+    );
     cmd
 }
 
-/// A future resolving to the number of the first SIGINT or SIGTERM.
+/// A future resolving to the number of the first SIGINT, SIGTERM, SIGHUP
+/// or SIGQUIT.
 ///
 /// # Errors
 ///
@@ -232,12 +240,20 @@ pub(crate) fn headless_command(
 /// without a way to end its child on a signal.
 fn shutdown_signal() -> Result<impl std::future::Future<Output = i32>> {
     use tokio::signal::unix::{SignalKind, signal};
-    let mut int = signal(SignalKind::interrupt()).context("could not install SIGINT handler")?;
-    let mut term = signal(SignalKind::terminate()).context("could not install SIGTERM handler")?;
+    let install = |kind: SignalKind, name: &str| {
+        signal(kind).with_context(|| format!("could not install {name} handler"))
+    };
+    let mut int = install(SignalKind::interrupt(), "SIGINT")?;
+    let mut term = install(SignalKind::terminate(), "SIGTERM")?;
+    // #9879: a hangup or quit would otherwise end tm and orphan the group.
+    let mut hup = install(SignalKind::hangup(), "SIGHUP")?;
+    let mut quit = install(SignalKind::quit(), "SIGQUIT")?;
     Ok(async move {
         tokio::select! {
             _ = int.recv() => libc::SIGINT,
             _ = term.recv() => libc::SIGTERM,
+            _ = hup.recv() => libc::SIGHUP,
+            _ = quit.recv() => libc::SIGQUIT,
         }
     })
 }
