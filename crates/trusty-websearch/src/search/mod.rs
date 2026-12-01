@@ -6,11 +6,11 @@
 //! What: runs every engine in `config::ENGINES` at once, each under
 //! `ENGINE_TIMEOUT`; keeps whatever answered (partial results); merges with
 //! `merge::merge`; cuts to `limit` (default 8, at most 20); cleans snippets to
-//! 500 characters; reads the snippet date. An engine that refused us is
-//! skipped for `ENGINE_SUSPENSION`, one that timed out for
-//! `TIMEOUT_SUSPENSION`, so a blocked engine does not cost every search its
-//! full timeout.
-//! Test: `resolve_reports_all_failed_and_empty`, `ranks_and_cleans_results`;
+//! 500 characters; reads the snippet date. An engine that failed is skipped
+//! for a while (`skip`), unless `SearchOptions::skip_failed_engines` is off.
+//! Test: `resolve_reports_all_failed_and_empty`, `ranks_and_cleans_results`,
+//! `skipped_engine_is_not_asked`, `skip_off_asks_a_skipped_engine`,
+//! `expired_skip_asks_again`;
 //! network: `tests/queries.rs` (`all_queries_return_results`).
 
 mod cse;
@@ -18,6 +18,7 @@ pub mod date;
 mod duckduckgo;
 mod engine;
 mod merge;
+mod skip;
 mod yahoo;
 
 use std::sync::Mutex;
@@ -26,11 +27,12 @@ use chrono::{DateTime, NaiveDate, Utc};
 use tokio::time::Instant;
 
 use crate::config::{
-    DEFAULT_LIMIT, DUCKDUCKGO, ENGINE_SUSPENSION, ENGINE_TIMEOUT, ENGINES, Engine, GOOGLE_CSE,
-    MAX_LIMIT, MAX_SNIPPET, TIMEOUT_SUSPENSION, YAHOO,
+    DEFAULT_LIMIT, DUCKDUCKGO, ENGINE_TIMEOUT, ENGINES, Engine, GOOGLE_CSE, MAX_LIMIT, MAX_SNIPPET,
+    YAHOO,
 };
 use crate::error::{EngineFailure, SearchError};
 use engine::{EngineError, Hit};
+use skip::{Failure, SKIPS, Skips};
 
 /// One ranked search result.
 #[derive(Debug, Clone, PartialEq)]
@@ -58,6 +60,25 @@ pub struct SearchReport {
     pub failed: Vec<EngineFailure>,
 }
 
+/// How one search runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SearchOptions {
+    /// Results wanted; `None` means 8, any value is clamped to 1..=20.
+    pub limit: Option<usize>,
+    /// Skip an engine that recently timed out (60 s) or refused us (600 s).
+    /// On by default; turn it off to measure every engine on every call.
+    pub skip_failed_engines: bool,
+}
+
+impl Default for SearchOptions {
+    fn default() -> Self {
+        SearchOptions {
+            limit: None,
+            skip_failed_engines: true,
+        }
+    }
+}
+
 /// Why: the crate's search entry point.
 /// What: [`search_report`] without the failed-engine list.
 /// Test: `all_queries_return_results` (network, ignored).
@@ -72,21 +93,38 @@ pub async fn search(query: &str, limit: Option<usize>) -> Result<Vec<SearchResul
 /// clamped to 1..=20.
 /// Test: `all_queries_return_results` (network, ignored).
 pub async fn search_report(query: &str, limit: Option<usize>) -> Result<SearchReport, SearchError> {
+    search_with(
+        query,
+        SearchOptions {
+            limit,
+            ..SearchOptions::default()
+        },
+    )
+    .await
+}
+
+/// Why: callers that need to set [`SearchOptions`], such as the criterion-1
+/// measurement with the engine skip off.
+/// What: see the module docs.
+/// Test: `all_queries_return_results` (network, ignored).
+pub async fn search_with(query: &str, options: SearchOptions) -> Result<SearchReport, SearchError> {
     let query = query.trim();
     if query.is_empty() {
         return Err(SearchError::EmptyQuery);
     }
-    let limit = limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
-    let answers = futures::future::join_all(ENGINES.iter().map(|engine| ask(*engine, query))).await;
+    let limit = options.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
+    let skips = options.skip_failed_engines.then_some(&SKIPS);
+    let answers =
+        futures::future::join_all(ENGINES.iter().map(|engine| ask(*engine, query, skips))).await;
     resolve(answers, limit, Utc::now())
 }
 
 /// Sends `query` to one engine from `config::ENGINES`.
-async fn ask(engine: Engine, query: &str) -> Answer {
+async fn ask(engine: Engine, query: &str, skips: Option<&Mutex<Skips>>) -> Answer {
     match engine.name {
-        name if name == DUCKDUCKGO.name => run(engine, duckduckgo::search(query)).await,
-        name if name == YAHOO.name => run(engine, yahoo::search(query)).await,
-        name if name == GOOGLE_CSE.name => run(engine, cse::search(query)).await,
+        name if name == DUCKDUCKGO.name => run(engine, duckduckgo::search(query), skips).await,
+        name if name == YAHOO.name => run(engine, yahoo::search(query), skips).await,
+        name if name == GOOGLE_CSE.name => run(engine, cse::search(query), skips).await,
         _ => (
             engine,
             Err(EngineError::failed("no client for this engine")),
@@ -96,36 +134,38 @@ async fn ask(engine: Engine, query: &str) -> Answer {
 
 type Answer = (Engine, Result<Vec<Hit>, EngineError>);
 
-static SUSPENDED: Mutex<Vec<(&'static str, Instant)>> = Mutex::new(Vec::new());
-
+/// Asks one engine under `ENGINE_TIMEOUT`; with `skips`, an engine still
+/// skipped is not asked, and a timeout or refusal starts a skip.
 async fn run(
     engine: Engine,
     request: impl Future<Output = Result<Vec<Hit>, EngineError>>,
+    skips: Option<&Mutex<Skips>>,
 ) -> Answer {
-    if let Some(left) = suspended_for(engine.name) {
+    if let Some(table) = skips
+        && let Some(left) = lock(table).remaining(engine.name, Instant::now())
+    {
         let reason = format!("skipped for {} s after a failure", left.as_secs());
         return (engine, Err(EngineError::failed(reason)));
     }
-    let (answer, pause) = match tokio::time::timeout(ENGINE_TIMEOUT, request).await {
-        Ok(Err(error)) if error.refused => (Err(error), Some(ENGINE_SUSPENSION)),
+    let (answer, failure) = match tokio::time::timeout(ENGINE_TIMEOUT, request).await {
+        Ok(Err(error)) if error.refused => (Err(error), Some(Failure::Refused)),
         Ok(answer) => (answer, None),
         Err(_) => (
             Err(EngineError::failed("timed out")),
-            Some(TIMEOUT_SUSPENSION),
+            Some(Failure::Timeout),
         ),
     };
-    if let Some(pause) = pause {
-        let mut suspended = SUSPENDED.lock().unwrap_or_else(|p| p.into_inner());
-        suspended.retain(|(name, _)| *name != engine.name);
-        suspended.push((engine.name, Instant::now() + pause));
+    if let (Some(table), Some(failure)) = (skips, failure) {
+        lock(table).record(engine.name, failure, Instant::now());
     }
     (engine, answer)
 }
 
-fn suspended_for(name: &str) -> Option<std::time::Duration> {
-    let suspended = SUSPENDED.lock().unwrap_or_else(|p| p.into_inner());
-    let (_, until) = suspended.iter().find(|(n, _)| *n == name)?;
-    until.checked_duration_since(Instant::now())
+/// The skip table, recovering from a poisoned lock (the table stays valid).
+fn lock(table: &Mutex<Skips>) -> std::sync::MutexGuard<'_, Skips> {
+    table
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Turns the engines' answers into results or a typed error.
@@ -189,7 +229,49 @@ fn clean(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
+
+    fn table_with(failure: Failure, at: Instant) -> Mutex<Skips> {
+        let mut skips = Skips::default();
+        skips.record(YAHOO.name, failure, at);
+        Mutex::new(skips)
+    }
+
+    async fn answered() -> Result<Vec<Hit>, EngineError> {
+        Ok(vec![hit("T", "https://t.example/", "s")])
+    }
+
+    #[tokio::test]
+    async fn skipped_engine_is_not_asked() {
+        let table = table_with(Failure::Timeout, Instant::now());
+        let (_, answer) = run(YAHOO, answered(), Some(&table)).await;
+        let reason = answer.map_err(|e| e.reason).expect_err("skipped");
+        assert!(reason.starts_with("skipped for "), "{reason}");
+    }
+
+    #[tokio::test]
+    async fn skip_off_asks_a_skipped_engine() {
+        let table = table_with(Failure::Refused, Instant::now());
+        let (_, answer) = run(YAHOO, answered(), None).await;
+        assert_eq!(answer.map(|hits| hits.len()), Ok(1));
+        assert!(lock_remaining(&table).is_some(), "the table is untouched");
+    }
+
+    #[tokio::test]
+    async fn expired_skip_asks_again() {
+        let past = Instant::now()
+            .checked_sub(Duration::from_secs(61))
+            .expect("the monotonic clock is past 61 s");
+        let table = table_with(Failure::Timeout, past);
+        let (_, answer) = run(YAHOO, answered(), Some(&table)).await;
+        assert_eq!(answer.map(|hits| hits.len()), Ok(1));
+    }
+
+    fn lock_remaining(table: &Mutex<Skips>) -> Option<Duration> {
+        lock(table).remaining(YAHOO.name, Instant::now())
+    }
 
     fn hit(title: &str, url: &str, snippet: &str) -> Hit {
         Hit {

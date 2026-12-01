@@ -4,7 +4,8 @@
 //! Why: the port must match upstream's measured search behaviour (median
 //! 0.75 s) on the same query set.
 //! What: `fixtures/queries.tsv` holds the 24 queries (kind, query).
-//! `all_queries_return_results` runs them one after another with limit 8,
+//! `all_queries_return_results` runs them one after another with limit 8 and
+//! the engine skip off (every engine asked every time),
 //! prints one line per query and the median, and needs the network, so it is
 //! ignored by default.
 //! Test: `fixture_has_24_queries` checks the fixture offline.
@@ -38,7 +39,12 @@ async fn all_queries_return_results() {
     let mut empty = Vec::new();
     for (kind, query) in queries() {
         let started = Instant::now();
-        let outcome = trusty_websearch::search_report(query, None).await;
+        // #12413: skip off, so every engine is asked on every query.
+        let options = trusty_websearch::SearchOptions {
+            limit: None,
+            skip_failed_engines: false,
+        };
+        let outcome = trusty_websearch::search_with(query, options).await;
         let elapsed = started.elapsed();
         times.push(elapsed);
         match outcome {
