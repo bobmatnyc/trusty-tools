@@ -309,11 +309,8 @@ async fn daemon_rows(daemon: &trusty_mpm::client::DaemonClient) -> Vec<DoctorChe
         debug_assert_eq!(reachability, DaemonReachability::Reachable);
         // #4230: the restart hint is resolved from this host's launchd state,
         // because `tm restart` is a hard error where launchd owns the daemon.
-        let restart_hint = super::launchd_probe::daemon_restart_command();
-        rows.push(super::doctor_stale::stale_daemon_check(
-            snapshot,
-            &restart_hint,
-        ));
+        // #12412: except in an isolated environment, which skips the lookup.
+        rows.push(super::doctor_stale::stale_daemon_row(snapshot));
         rows.push(super::doctor_orphan::orphan_daemon_check(Some(snapshot)));
     }
     // #9007: the records live in the daemon's memory; no answer is a Warn, never Ok.

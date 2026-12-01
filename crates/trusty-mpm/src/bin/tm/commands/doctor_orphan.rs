@@ -59,7 +59,8 @@ pub(crate) const CHECK_NAME: &str = "daemon_orphan";
 /// unreachable daemon is explained in detail by the report's own checks, and an
 /// undetermined check must not read as a pass (#4005 precedent). This is also what
 /// keeps the documented `bootout → install → bootstrap` window from producing a
-/// spurious `Fail`.
+/// spurious `Fail`. In an isolated environment (#12412) the row is skipped
+/// before either launchd probe runs.
 /// Test: the decision table is covered by `doctor_orphan_tests.rs`; the two live
 /// probes are thin wrappers tested in `launchd_probe`.
 pub(crate) fn orphan_daemon_check(snapshot: Option<&HealthSnapshot>) -> DoctorCheck {

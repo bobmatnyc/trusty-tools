@@ -561,3 +561,29 @@ fn isolated_environment_never_prescribes_killing_the_host_daemon_12412() {
     assert!(check.message.contains("isolated"), "{}", check.message);
     assert!(!probed.get(), "a sandbox client queried the host's launchd");
 }
+
+/// #12412: outside isolation the same pid mismatch still fails, and both launchd
+/// probes run, so a guard stuck at `true` fails this test.
+#[test]
+fn host_environment_still_probes_launchd_and_fails_the_mismatch_12412() {
+    let snapshot: HealthSnapshot =
+        serde_json::from_str(r#"{"status":"ok","pid":222,"supervised":false,"version":"1.3.0"}"#)
+            .expect("a /health payload parses");
+    let (label_probed, ownership_probed) =
+        (std::cell::Cell::new(false), std::cell::Cell::new(false));
+    let check = orphan_check_with(
+        Some(&snapshot),
+        false,
+        || {
+            label_probed.set(true);
+            launchd_probe::DaemonLabelProbe::Registered(LABEL.to_string())
+        },
+        |_| {
+            ownership_probed.set(true);
+            Ownership::Running(111)
+        },
+    );
+    assert_eq!(check.status, CheckStatus::Fail, "{}", check.message);
+    assert!(label_probed.get(), "the label probe was not called");
+    assert!(ownership_probed.get(), "the ownership probe was not called");
+}
