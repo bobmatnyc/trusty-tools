@@ -7,8 +7,9 @@
 //! job is through its label.
 //! What: [`stop_with_unit`] asks the `com.trusty.memory` unit for its pid
 //! first. A running unit gets `launchctl kill SIGTERM gui/<uid>/<label>` and up
-//! to the termination grace to drain; then the table scan stops any daemon the
-//! unit does not own. The unit is never booted out: the plist's
+//! to the termination grace to drain. #12227: only when that pid is the one
+//! bound to this env's socket; any other daemon, the unit's included, is left
+//! running. The unit is never booted out: the plist's
 //! `KeepAlive = { SuccessfulExit = false }` leaves a cleanly exited daemon
 //! down, and the unit stays loaded for `service start` and the next login.
 //! That keeps the per-crate stop policy #4113 and #4230 rely on; `service stop`
@@ -17,6 +18,7 @@
 //! it; [`start_loaded_unit`] kickstarts it by label instead. The module is
 //! compiled on macOS only; elsewhere `stop` is the process-table scan alone.
 //! Test: `stop_terminates_a_launchd_daemon_the_process_table_misses`,
+//! `stop_spares_a_launchd_daemon_that_does_not_own_the_socket`,
 //! `stop_propagates_a_failed_launchd_kill`,
 //! `stop_fails_when_the_launchd_daemon_outlives_the_grace`,
 //! `stop_does_not_report_no_daemon_when_launchd_cannot_be_queried`,
@@ -27,7 +29,8 @@ use anyhow::{Context, Result, bail};
 use colored::Colorize;
 use std::time::{Duration, Instant};
 
-use super::{ProcInfo, daemon_pids_in, pid_alive, stop_daemons_in};
+use super::{ProcInfo, daemon_pids_in, pid_alive, stop_owner_in};
+use std::path::Path;
 
 /// launchd's view of the daemon's LaunchAgent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -155,30 +158,32 @@ impl LaunchdUnit for UserLaunchAgent {
     }
 }
 
-/// Stop the launchd unit's daemon, then every other daemon in `procs`.
+/// Stop `owner`, the daemon bound to `socket`: by label when the unit runs it.
 ///
-/// Why: see the module doc.
-/// What: when `unit` reports a live pid (not `me`), terminates it by label and
-/// waits up to `unit_grace`. It is never SIGKILLed: a signal death is a
-/// non-zero exit, which `KeepAlive` answers with a respawn. The remaining
-/// table daemons go through [`stop_daemons_in`] with `grace`. A unit whose
-/// state cannot be read does not count as "no daemon": with nothing in the
-/// table either, the launchd error is the result.
+/// Why: see the module doc; #12227 for the socket scope.
+/// What: when `unit` reports a live pid equal to `owner`, terminates it by
+/// label and waits up to `unit_grace`. It is never SIGKILLed: a signal death
+/// is a non-zero exit, which `KeepAlive` answers with a respawn. Otherwise
+/// `owner` goes through [`stop_owner_in`] with `grace`, and a unit pid that is
+/// not `owner` is never signalled. A unit whose state cannot be read is a
+/// warning when `owner` is a table daemon, and the error otherwise.
 ///
 /// # Errors
 ///
 /// A failed `launchctl kill`, naming the label; a launchd daemon still alive
-/// after `unit_grace`; an unreadable unit with an empty table; and every
-/// [`stop_daemons_in`] error. "No daemon running" only when launchd answered
-/// and neither it nor the table holds a daemon.
+/// after `unit_grace`; an unreadable unit with an owner the table does not
+/// show as a daemon; and every [`stop_owner_in`] error.
 ///
 /// Test: `stop_terminates_a_launchd_daemon_the_process_table_misses`,
+/// `stop_spares_a_launchd_daemon_that_does_not_own_the_socket`,
 /// `stop_propagates_a_failed_launchd_kill`,
 /// `stop_fails_when_the_launchd_daemon_outlives_the_grace`,
 /// `stop_does_not_report_no_daemon_when_launchd_cannot_be_queried`.
 pub(crate) fn stop_with_unit(
     procs: &[ProcInfo],
     me: u32,
+    socket: &Path,
+    owner: u32,
     grace: Duration,
     unit: &dyn LaunchdUnit,
     unit_grace: Duration,
@@ -189,10 +194,11 @@ pub(crate) fn stop_with_unit(
         Ok(UnitState::NotLoaded) => None,
         Err(e) => {
             // #8750: unknown is not "nothing running" — keep the error.
-            if daemon_pids_in(procs, me).is_empty() {
+            if !daemon_pids_in(procs, me).contains(&owner) {
                 return Err(e.context(format!(
-                    "could not query launchd unit {label}, and the process table \
-                     holds no trusty-memory daemon"
+                    "could not query launchd unit {label}, and pid {owner} on {} is not \
+                     a trusty-memory daemon in the process table",
+                    socket.display()
                 )));
             }
             eprintln!(
@@ -202,8 +208,19 @@ pub(crate) fn stop_with_unit(
             None
         }
     };
-    let Some(pid) = unit_pid else {
-        return stop_daemons_in(procs, me, grace);
+    // #12227: the unit is stopped by label only when it runs the socket owner.
+    let pid = match unit_pid {
+        Some(pid) if pid == owner => pid,
+        Some(pid) => {
+            eprintln!(
+                "{} launchd unit {label} runs pid {pid}, but {} is served by pid {owner}; \
+                 stopping only pid {owner} (#12227)",
+                "⚠".yellow(),
+                socket.display()
+            );
+            return stop_owner_in(socket, owner, procs, me, grace);
+        }
+        None => return stop_owner_in(socket, owner, procs, me, grace),
     };
     println!(
         "{} Stopping launchd unit {label} (pid {pid}; up to {}s to drain)…",
@@ -219,11 +236,7 @@ pub(crate) fn stop_with_unit(
         );
     }
     println!("{} {}", "✓".green(), stopped_message(&label));
-    let rest: Vec<ProcInfo> = procs.iter().filter(|p| p.pid != pid).cloned().collect();
-    if daemon_pids_in(&rest, me).is_empty() {
-        return Ok(());
-    }
-    stop_daemons_in(&rest, me, grace)
+    Ok(())
 }
 
 /// What `stop` tells the operator once the launchd daemon is down.

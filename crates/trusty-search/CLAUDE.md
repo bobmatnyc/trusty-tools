@@ -1738,7 +1738,7 @@ Additional internal caps (not env-tunable):
 
 ```bash
 trusty-search start                                  # start the socket-only daemon (background)
-trusty-search stop                                   # stop daemon (SIGTERM via PID lockfile)
+trusty-search stop                                   # stop the daemon bound to this env's socket (#12227)
 trusty-search index [path] [--name <id>] [--force]  # register + index (primary command)
                                                      # auto-detects ./trusty-search.yaml for multi-index repos
                                                      # (see docs/trusty-search/examples/trusty-search.yaml)
@@ -1772,8 +1772,8 @@ The daemon serves every method on its Unix socket and binds no TCP port
   registers none. A stale file or entry it cannot remove is logged as a
   warning naming its path, and the daemon keeps serving;
 - reports `transport.http_addr: null` from `search.health`;
-- runs every background ticker, and `trusty-search stop` finds it through the
-  lockfile pid;
+- runs every background ticker, and `trusty-search stop` finds it as the
+  listener on its socket (#12227);
 - runs auto-discovery over the socket.
 
 #9536 removed `--port` and `--no-http` from `start`: clap rejects either as
