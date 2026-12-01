@@ -116,9 +116,22 @@ pub(crate) enum ArchitectAction {
     /// Idempotent and locked: starts what is missing, never stops or
     /// restarts a live `claude`. Inside Claude Code it only ensures a bound
     /// Architect. Before any launch it deploys this binary's Architect bundle
-    /// (#11368), keeps each replaced file for `tm architect restore`, and
-    /// restarts a running poller or dashboard once when one of its scripts
-    /// changed (never inside Claude Code). A failed deploy launches nothing.
+    /// (#11368) and restarts a running poller or dashboard once when one of
+    /// its scripts changed (never inside Claude Code). A failed deploy
+    /// launches nothing.
+    ///
+    /// Refreshing seeded scripts (#12406): a missing seeded file is written
+    /// (scripts at mode 0755). A seeded file whose sha256 differs from this
+    /// binary's bundle but matches an earlier shipped version is stale: it is
+    /// replaced, and its old bytes are kept first under
+    /// `.trusty-mpm/architect-bundle/<tm version>/` for `tm architect
+    /// restore`. A file no shipped version matches is edited: it is left as
+    /// is, the shipped copy goes beside it as `<file>.shipped`, and the report
+    /// names it. `--replace-edited` replaces an edited `scripts/` file too,
+    /// after keeping its bytes the same way. A failed backup writes nothing.
+    /// An up-to-date Architect changes nothing. `tm architect drift` lists
+    /// each file's state without writing. `tm architect restart` deploys the
+    /// same way, without `--replace-edited`.
     /// Exit codes: 0 up, 1 a step failed, 2 refused.
     Up(UpArgs),
     /// Attach to the Architect's tmux session (switch-client inside tmux).
@@ -217,4 +230,10 @@ pub(crate) struct UpArgs {
     /// edited; see `tm architect drift` (#11773).
     #[arg(long)]
     pub(crate) strict: bool,
+    /// Also replace each edited `scripts/` file with this binary's copy,
+    /// after keeping its bytes for `tm architect restore` (#12406). Files
+    /// under `local/`, docs and skills keep every edit.
+    // #12406: `--strict` refuses an edited script, so the two exclude.
+    #[arg(long, conflicts_with = "strict")]
+    pub(crate) replace_edited: bool,
 }

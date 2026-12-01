@@ -139,6 +139,7 @@ fn deploy(dir: &Path, host: &FakeHost, mode: Mode, version: &str) -> anyhow::Res
 pub(crate) const LIVE: Mode = Mode {
     dry_run: false,
     restart: true,
+    replace_edited: false,
 };
 
 /// Every file below `dir` and its bytes; symlinks by their target.
@@ -394,6 +395,7 @@ fn inside_claude_code_the_deploy_restarts_nothing_11368() {
     let inside = Mode {
         dry_run: false,
         restart: false,
+        replace_edited: false,
     };
     let steps = deploy(dir, &host, inside, VERSION).expect("deploy");
     assert_eq!((host.restarts.get(), host.kickstarts.get()), (0, 0));
@@ -438,6 +440,7 @@ fn dry_run_writes_nothing_11368() {
     let dry = Mode {
         dry_run: true,
         restart: true,
+        replace_edited: false,
     };
     let steps = deploy(dir, &host, dry, VERSION).expect("plan");
     let text: Vec<String> = steps.iter().map(|s| s.render_line()).collect();
@@ -677,3 +680,7 @@ fn a_failed_deploy_names_the_failed_step_11961() {
     );
     assert_eq!(failed_text(&steps[..1]), None);
 }
+
+// #12406: the stale, current, missing and `--replace-edited` cases.
+#[path = "launch_deploy_12406_tests.rs"]
+mod replace_edited_12406;

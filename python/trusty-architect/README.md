@@ -160,6 +160,31 @@ shipped version (an unedited copy, listed in trusty-mpm's `seed_history.tsv`
 beside the fleet seed table), so a re-run
 of `tm fleet init` is the refresh path for an existing install. Any other bytes
 are an edit: the file is kept and reported as skipped ("custom copy kept").
+
+Every `tm architect up` and `tm architect restart` runs the same refresh
+before it launches anything (#11368, #12406):
+
+- A missing seeded file is written; a script gets mode 0755.
+- A stale file, whose sha256 differs from this binary's bundle but matches an
+  earlier shipped version, is replaced. Its old bytes are kept first under
+  `.trusty-mpm/architect-bundle/<tm version>/` with a `manifest.tsv`, and
+  `tm architect restore` puts them back. A failed backup writes nothing and
+  launches nothing.
+- An edited file, whose sha256 matches no shipped version, is left as is. The
+  shipped copy is written beside it as `<file>.shipped`, and the report names
+  each edited script and the flag that replaces it.
+- `tm architect up --replace-edited` also replaces an edited `scripts/` file,
+  after keeping its bytes the same way, so `tm architect restore` returns them
+  unchanged. When the release already kept a copy of that file, the edit goes
+  to its own slot under `edits/` instead, listed in `edits.tsv`; no kept copy
+  is overwritten, and the report names where the edit was kept. A file that
+  changes between the plan and the write is left as is and reported. Files
+  under `local/`, docs, templates and skills keep every edit.
+- An up-to-date Architect changes nothing. The refresh never starts a second
+  Architect: `up` acts on the one recorded Architect directory.
+
+`tm architect up --dry-run` prints the planned writes and changes nothing;
+`tm architect drift` lists each file's state without writing.
 `provenance.json`, seeded as `docs/architect/bundle-provenance.json`, records the
 prototype commit, the export manifest's sha256 and each shipped file's sha256;
 `tm fleet init` and `tm fleet status` print it. After changing a shipped file,
