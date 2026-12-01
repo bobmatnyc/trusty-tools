@@ -43,7 +43,7 @@ fn main() -> ExitCode {
         let ports = SystemPorts::new(environ.clone(), rig.gh_config_dirs);
         Ok(Ctx::new(
             Box::new(ports),
-            &format!("{home}/trusty-mpm-projects/archives"), // path-literal: allow (#12287 Python parity)
+            &format!("{home}/trusty-mpm-projects/archives"), // path-literal: allow (#11821; #12287 Python parity)
             &format!("{home}/.trusty-memory/archives"),
             &local.join("project-lifecycle.json").to_string_lossy(),
             &local.join("project-lifecycle.jsonl").to_string_lossy(),
