@@ -254,7 +254,7 @@ fn legacy_refusal(row: &LegacyRow, name: &str, live: &Liveness) -> anyhow::Error
             return anyhow::anyhow!(
                 "{head}; refusing to launch a second session under it. Its tmux session is \
                  gone: remove the record (`tm sessions delete {id} --force`) or launch from \
-                 another directory; such a record is reaped within a minute."
+                 another directory; the daemon's reaper removes it once it can reach tmux."
             );
         }
         Liveness::Running => "its tmux session is running".to_owned(),
