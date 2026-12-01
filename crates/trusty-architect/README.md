@@ -411,6 +411,40 @@ Departures from the Python:
 - An exception the script does not catch is one `hydrate: error: <Class>:
   <text>` line, exit 1; the script prints a traceback.
 
+## Checkout setup (`bootstrap`, `trusty-architect-session init | doctor | architect-start`)
+
+The ports of `init.sh`, `doctor.sh` and `architect-start.sh` (#12290 W3b-1),
+run against the checkout at or above the working directory.
+
+```text
+trusty-architect-session init [--start]          # create local/, owner/, ledgers; merge two settings keys; doctor
+trusty-architect-session doctor [--no-host]      # OK/FAIL per check; exit 1 on any FAIL
+trusty-architect-session architect-start [--rc]  # start the 600 s poller; RC restore with --rc
+```
+
+`init` copies the templates without overwriting, links `inbox/briefs` to
+`local/briefs`, sets `env.TRUSTY_MPM_PM_UNRESTRICTED=1` and the status line
+in `.claude/settings.json` only when absent, installs the notify hook
+(`scripts/install-notify-hook.sh`) in each watch-set project tmux can show,
+prints the tm supervisor grant, then runs the doctor (whose failure does not
+stop it). The poller and RC steps run the checkout's
+`scripts/start-fleet-poll.sh` and `scripts/rc-restore.sh`; the doctor's IL
+check runs `DATG_CMD`. `tests/bootstrap_parity.rs` replays the frozen
+scripts' goldens; `tests/bootstrap_fail_closed.rs` holds the departures.
+
+Departures from the scripts:
+
+- `architect-start` exits 1 when `start-fleet-poll.sh` or `rc-restore.sh`
+  fails or cannot run, after the rest of its output; the script exits 0.
+  `init --start` therefore stops there with exit 1, before the Next block.
+- A `.claude/settings.json` that does not parse or has the wrong shape is
+  one `init: .claude/settings.json: <reason>` line, exit 1; the script
+  prints a Python traceback. Both leave the file as it was.
+- The doctor's IL check runs `DATG_CMD`, by default `trusty-architect-il`
+  beside the binary; the script runs `python3 scripts/datg.py`.
+- The checkout is the one at or above the working directory; none refuses,
+  exit 1. The scripts use their own location.
+
 ## Dependency rule
 
 The crate depends only on std, `serde`, `serde_json`, `thiserror`,

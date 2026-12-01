@@ -40,7 +40,10 @@
 //! Test: `tests/hydrate_parity.rs`, `tests/bootstrap_parity.rs` (the frozen
 //! scripts' goldens), `tests/hydrate_fail_closed.rs` and `tests/bootstrap_fail_closed.rs`.
 
+pub mod doctor;
 pub mod hydrate;
+pub mod init;
+pub mod start;
 
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
@@ -143,3 +146,45 @@ pub(crate) fn done(stdout: String, stderr: String, code: i32) -> crate::spec_dri
     }
 }
 
+/// What the three checkout scripts read.
+pub struct Deps<'a> {
+    /// The environment (`HOME`, `DATG_CMD`).
+    pub env: &'a dyn Fn(&str) -> Option<String>,
+    /// The whole environment, passed to every child.
+    pub environ: &'a [(String, String)],
+    /// The Architect checkout (the scripts' `ROOT`).
+    pub checkout: Option<&'a Path>,
+    /// The datg command when `DATG_CMD` is unset (the il port).
+    pub datg: Vec<String>,
+}
+
+/// The checkout, or the refusal to print.
+/// #12290: no checkout at or above the working directory refuses (the scripts use their own location).
+pub(crate) fn root<'a>(d: &Deps<'a>, prog: &str) -> Result<&'a Path, crate::spec_drift::Outcome> {
+    d.checkout
+        .ok_or_else(|| crate::writers::no_checkout(prog, ""))
+}
+
+/// `grep -qs PATTERN FILE`: a line matches the basic regex `pattern`, read as
+/// literal text with `.` matching any character (a checkout path has no other
+/// regex character); a file that cannot be read never matches.
+pub(crate) fn grep_qs(file: &Path, pattern: &str) -> bool {
+    let Ok(bytes) = std::fs::read(file) else {
+        return false;
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    let pat: Vec<char> = pattern.chars().collect();
+    text.split('\n').any(|line| {
+        let c: Vec<char> = line.chars().collect();
+        pat.is_empty()
+            || c.windows(pat.len())
+                .any(|w| w.iter().zip(&pat).all(|(x, p)| *p == '.' || x == p))
+    })
+}
+
+/// `tmux ARGS` with the scripts' environment; `None` when tmux cannot run.
+pub(crate) fn tmux(environ: &[(String, String)], args: &[&str]) -> Option<Ran> {
+    let mut argv = vec!["tmux".to_owned()];
+    argv.extend(args.iter().map(|a| (*a).to_owned()));
+    run_child(&argv, None, environ, None).ok()
+}
