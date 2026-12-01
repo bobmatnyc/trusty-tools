@@ -553,9 +553,12 @@ jobs:
               trusty-architect-il
               trusty-architect-il-agent
               trusty-architect-inbox
+              trusty-architect-instructions
               trusty-architect-level-lint
+              trusty-architect-rc
               trusty-architect-replay
               trusty-architect-ruling-pack
+              trusty-architect-share-requests
               trusty-architect-spec-drift-check
               trusty-architect-stale-tasks
               trusty-architect-stalled-tasks

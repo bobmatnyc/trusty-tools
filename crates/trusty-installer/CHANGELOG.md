@@ -6,6 +6,23 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.17.5] — 2026-11-30
+
+### Added
+
+- `tctl install` places `trusty-summarizer` with the rest of the stack: it is an optional, non-daemon stable-set member, so a fresh install puts it on PATH and a host with no prebuilt for it still installs everything else ([#12262](https://github.com/bobmatnyc/trusty-tools/issues/12262)).
+- `tctl install` installs trusty-architect, an OPTIONAL non-daemon member placed before trusty-mpm: the release archive (or `cargo install trusty-architect`) puts all 22 `trusty-architect-*` binaries in `$CARGO_HOME/bin` (default `~/.cargo/bin`) with the other trusty binaries, health-gated through `trusty-architect-sched --version` (Refs [#12265](https://github.com/bobmatnyc/trusty-tools/issues/12265))
+- `tctl install` signs the trusty-architect binaries with the rest, each with identifier `com.trusty.<binary>`, and `tctl sign trusty-architect` signs them explicitly (Refs [#12265](https://github.com/bobmatnyc/trusty-tools/issues/12265))
+- `tctl config` skips trusty-architect, whose scheduler CLI has no `config` verb, so a bare `tctl config` with it installed no longer reports a failing row (Refs [#12265](https://github.com/bobmatnyc/trusty-tools/issues/12265))
+- The macOS signing set signs `trusty-architect-share-requests`, the `share_requests.py` port (#12279)
+- The macOS signing set signs `trusty-architect-rc`, and the `architect_release_12265` guard now fails when any `trusty-architect` binary is missing from the signing set (#12281)
+
+### Fixed
+
+- The macOS signing set now signs `trusty-architect-inbox`, so every one of the 26 `trusty-architect` binaries is signed (Refs [#12288](https://github.com/bobmatnyc/trusty-tools/issues/12288))
+- The macOS signing set now signs `trusty-architect-cli-profile` and `trusty-architect-dream-catchup`, so every one of the 24 `trusty-architect` binaries is signed (Refs [#12333](https://github.com/bobmatnyc/trusty-tools/issues/12333))
+- `tctl install` skips an optional member that has no release archive and no crates.io crate even when its binary is already installed, and exits 0; a required member in that state still fails the install ([#12341](https://github.com/bobmatnyc/trusty-tools/issues/12341)).
+
 ## [0.17.4] — 2026-11-28
 
 ### Breaking

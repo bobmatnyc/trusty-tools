@@ -370,10 +370,22 @@ const SIGNABLE_BINARIES: &[(&str, &str, &str)] = &[
         ARCHITECT_SET,
         "com.trusty.trusty-architect-inbox",
     ),
+    // #12283 W2c: the instructions port.
+    (
+        "trusty-architect-instructions",
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-instructions",
+    ),
     (
         "trusty-architect-level-lint",
         ARCHITECT_SET,
         "com.trusty.trusty-architect-level-lint",
+    ),
+    // #12281 W2a: the rc script port.
+    (
+        "trusty-architect-rc",
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-rc",
     ),
     (
         "trusty-architect-replay",
@@ -384,6 +396,12 @@ const SIGNABLE_BINARIES: &[(&str, &str, &str)] = &[
         "trusty-architect-ruling-pack",
         ARCHITECT_SET,
         "com.trusty.trusty-architect-ruling-pack",
+    ),
+    // #12279 W1b: the share_requests port.
+    (
+        "trusty-architect-share-requests",
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-share-requests",
     ),
     (
         "trusty-architect-spec-drift-check",

@@ -3,7 +3,7 @@
 # `tests/dependency_boundary.rs` fails the build if one appears here.
 [package]
 name = "trusty-architect"
-version = "0.4.7"
+version = "0.4.8"
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
@@ -126,11 +126,26 @@ path = "src/bin/trusty-architect-cli-profile.rs"
 name = "trusty-architect-dream-catchup"
 path = "src/bin/trusty-architect-dream-catchup.rs"
 
+# #12281 W2a: the rc-restore.sh, rc-disconnect.sh and rc_urls.py port.
+[[bin]]
+name = "trusty-architect-rc"
+path = "src/bin/trusty-architect-rc.rs"
+
 # #12288: the inbox scripts' port (notify-supervisor.sh, pm-notify.sh,
 # install-notify-hook.sh, pm_cursor.py).
 [[bin]]
 name = "trusty-architect-inbox"
 path = "src/bin/trusty-architect-inbox.rs"
+
+# #12279: the share_requests.py port.
+[[bin]]
+name = "trusty-architect-share-requests"
+path = "src/bin/trusty-architect-share-requests.rs"
+
+# #12283: the instructions.py port.
+[[bin]]
+name = "trusty-architect-instructions"
+path = "src/bin/trusty-architect-instructions.rs"
 
 [dependencies]
 # #9171 A1: dependencies are limited to std, serde, thiserror, tracing and
@@ -148,6 +163,8 @@ serde = { workspace = true }
 # document re-renders to the prototype's bytes (no new dependency).
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 thiserror = { workspace = true }
+# #12283: NFKC for quote matching (instructions_verify.py's unicodedata.normalize); already in the workspace lock.
+unicode-normalization = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]

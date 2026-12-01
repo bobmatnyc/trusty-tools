@@ -641,22 +641,47 @@ fn window_change_forces_a_rescan() {
     );
 }
 
+/// Why: two writers racing on one marker must leave a whole, parseable file.
+/// What: two threads write 50 rounds each. #12316: they meet at a barrier
+/// after every round, so both still contend for the flock each round, but a
+/// waiter is behind ONE of the other's writes rather than its whole loop. The
+/// lock's 20 ms polling is not fair; unsynchronised, the looping holder starved
+/// the waiter past `file_lock::DEFAULT_LOCK_TIMEOUT` (10 s) on a loaded host.
+/// Test: this is the test.
 #[test]
 fn two_writers_do_not_corrupt_the_marker() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Barrier};
+
     let dir = tempfile::tempdir().unwrap();
+    // #12316: per-round barrier; `failed` lets both threads leave together.
+    let round = Arc::new(Barrier::new(2));
+    let failed = Arc::new(AtomicBool::new(false));
     let writers: Vec<_> = [Some(WINDOW), Some(512)]
         .into_iter()
         .map(|w| {
             let path = dir.path().to_path_buf();
-            std::thread::spawn(move || {
+            let (round, failed) = (Arc::clone(&round), Arc::clone(&failed));
+            std::thread::spawn(move || -> anyhow::Result<()> {
                 for _ in 0..50 {
-                    complete_marker(w).write(&path).unwrap();
+                    let written = complete_marker(w).write(&path);
+                    if written.is_err() {
+                        failed.store(true, Ordering::SeqCst);
+                    }
+                    round.wait();
+                    written?;
+                    if failed.load(Ordering::SeqCst) {
+                        break;
+                    }
                 }
+                Ok(())
             })
         })
         .collect();
     for w in writers {
-        w.join().unwrap();
+        w.join()
+            .expect("writer thread")
+            .expect("each marker write takes the lock");
     }
     let m = ChunkMarker::read(dir.path()).expect("a whole marker");
     assert!(m.window == Some(WINDOW) || m.window == Some(512));
