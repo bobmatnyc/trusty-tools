@@ -15,11 +15,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   effects; the socket server drops its handler when the client hangs up, as it
   does for a `mark_read_only` method. `ClientGone` now reads "client hung up;
   cancelled method <name>" for either marker (Refs #12019).
+- `bin_resolve::installed_binaries("trusty-architect")` lists all 22 `trusty-architect-*` binaries, scheduler first, so the cargo ownership guard and the installer's tarball allowlist cover every binary a trusty-architect install places (Refs [#12265](https://github.com/bobmatnyc/trusty-tools/issues/12265))
+- `bin_resolve::installed_binaries("trusty-architect")` lists `trusty-architect-share-requests`, so all 27 `src/bin` targets are placed and kept from a release archive (#12279)
+- `bin_resolve::installed_binaries("trusty-architect")` lists `trusty-architect-rc`, so all 26 `src/bin` targets are placed and kept from a release archive (#12281)
 
 ### Fixed
 
 - trusty-common tests that mutate process environment variables now serialise on `ENV_LOCK`, removing a test-only race that made them fail intermittently (#12082)
 - `linux_lifecycle`'s `/proc` scan no longer fails `start`, `stop` or `restart` with `InstanceUnreadable` when a matching process exits mid-scan: the kernel makes an exiting process's `environ` root-owned, and a denied `environ` read whose process has released its address space now counts as not running. An undumpable live process still fails closed (#12238)
+- `bin_resolve::installed_binaries("trusty-architect")` now lists `trusty-architect-inbox`, so all 26 `src/bin` targets are placed, signed and kept from a release archive (Refs [#12288](https://github.com/bobmatnyc/trusty-tools/issues/12288))
+- `bin_resolve::installed_binaries("trusty-architect")` now lists `trusty-architect-cli-profile` and `trusty-architect-dream-catchup`, so all 24 `src/bin` targets are placed, signed and kept from a release archive (Refs [#12333](https://github.com/bobmatnyc/trusty-tools/issues/12333))
 
 ### Changed
 
