@@ -1,0 +1,25 @@
+[package]
+name = "trusty-websearch"
+version = "0.0.1"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Web search and page fetch library, a port of Belluxx/sharp-search (MIT) (issue #12413)."
+homepage = "https://trustytools.dev"
+# #12413: standalone library used by the research agent; never published.
+publish = false
+
+[dependencies]
+# #12413: TLS client with browser impersonation. Default features are off so
+# the system-proxy lookup and the unused json/form/multipart layers stay out;
+# cookies carry a session across manual redirects, the decoders match the
+# Accept-Encoding the Safari profile sends.
+primp = { version = "2.0.1", default-features = false, features = ["cookies", "gzip", "brotli", "zstd", "deflate"] }
+scraper = { workspace = true }
+# Already in the graph through scraper; named so the tree walk can take a NodeRef.
+ego-tree = "0.9"
+thiserror = { workspace = true }
+tokio = { workspace = true }
+url = { workspace = true }
