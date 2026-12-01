@@ -70,7 +70,7 @@ pub(super) fn delete_verb_targets(
 ) -> Result<Vec<PathBuf>, String> {
     let groups = shell_groups::grouped_steps(command);
     let trust = Trust::new(command, &groups.steps, groups.parsed);
-    let mut vars = VarTracker::new(command, trust, env);
+    let mut vars = VarTracker::new(trust, env);
     let mut tracker = CwdTracker::new(cwd, env);
     // #12231: an unplaced command loses the operators between its `cd`s, so
     // every directory any of them named is a candidate.

@@ -62,6 +62,9 @@ pub(super) enum Value {
 /// and by nothing else in the command.
 pub(super) struct Trust {
     plain: HashMap<String, usize>,
+    /// Per name, how many times the command names it in an assigning position
+    /// ([`assignment_mentions`]).
+    mentions: HashMap<String, usize>,
     /// A `source`/`.` step can assign any name.
     poisoned: bool,
     parsed: bool,
@@ -94,6 +97,7 @@ impl Trust {
         let assigning = ASSIGNING_WORDS.iter().any(|w| words.contains(*w));
         Self {
             plain,
+            mentions: assignment_mentions(command),
             poisoned,
             parsed,
             words,
@@ -102,43 +106,57 @@ impl Trust {
     }
 
     /// Whether `name` may bind: one plain assignment, and no other form in
-    /// `command` that could assign it.
-    pub(super) fn trusted(&self, command: &str, name: &str) -> bool {
+    /// the command that could assign it.
+    pub(super) fn trusted(&self, name: &str) -> bool {
         self.parsed
             && !self.poisoned
             && self.plain.get(name) == Some(&1)
-            && assignment_mentions(command, name) == 1
+            && self.mentions.get(name) == Some(&1)
             && !(self.assigning && self.words.contains(name))
     }
 
-    /// Whether `command` assigns `name` in any form at all.
-    pub(super) fn assigns(&self, command: &str, name: &str) -> bool {
+    /// Whether the command assigns `name` in any form at all.
+    pub(super) fn assigns(&self, name: &str) -> bool {
         self.poisoned
             || self.plain.contains_key(name)
-            || assignment_mentions(command, name) > 0
+            || self.mentions.contains_key(name)
             || (self.assigning && self.words.contains(name))
     }
 }
 
-/// How many times `name` appears in `command` in an assigning position:
-/// `name=`, `name+=`, `name:=` (inside `${…}`) or `name[`, not preceded by a
-/// name character, `$` or `-`.
-fn assignment_mentions(command: &str, name: &str) -> usize {
+/// Per name, how many times `command` names it in an assigning position:
+/// `name=`, `name+=`, `name:=` (inside `${…}`) or `name[`, not preceded by
+/// `$` or `-`. A name is a whole run of name characters.
+///
+/// What: one pass over `command`, so the guard's cost stays linear in it.
+/// #12231: the per-name rescan this replaces ran once per delete target and
+/// made a 2.3 MB `rm` take minutes.
+/// Test: `assignment_mentions_counts_assigning_positions_only_12231`;
+/// end to end, `pm_guard_reads_a_megabyte_tool_input_and_decides_on_its_content`.
+fn assignment_mentions(command: &str) -> HashMap<String, usize> {
     let bytes = command.as_bytes();
-    command
-        .match_indices(name)
-        .filter(|(at, _)| {
-            let before = at.checked_sub(1).map(|i| bytes[i]);
-            if before.is_some_and(|b| is_name_byte(b) || b == b'$' || b == b'-') {
-                return false;
-            }
-            let rest = &command[at + name.len()..];
-            rest.starts_with('=')
+    let mut out: HashMap<String, usize> = HashMap::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        if !is_name_byte(bytes[at]) {
+            at += 1;
+            continue;
+        }
+        let end = at + bytes[at..].iter().take_while(|b| is_name_byte(**b)).count();
+        let before = at.checked_sub(1).map(|i| bytes[i]);
+        let rest = &command[end..];
+        if !before.is_some_and(|b| b == b'$' || b == b'-')
+            && (rest.starts_with('=')
                 || rest.starts_with("+=")
                 || rest.starts_with(":=")
-                || rest.starts_with('[')
-        })
-        .count()
+                || rest.starts_with('['))
+            && is_name(&command[at..end])
+        {
+            *out.entry(command[at..end].to_string()).or_default() += 1;
+        }
+        at = end;
+    }
+    out
 }
 
 fn is_name_byte(b: u8) -> bool {
@@ -216,7 +234,6 @@ struct Frame {
 
 /// The names surely bound before each command of a walk (#12231).
 pub(super) struct VarTracker<'a> {
-    command: &'a str,
     trust: Trust,
     env: &'a PathEnv,
     bound: HashMap<String, Value>,
@@ -234,9 +251,8 @@ pub(super) struct VarTracker<'a> {
 }
 
 impl<'a> VarTracker<'a> {
-    pub(super) fn new(command: &'a str, trust: Trust, env: &'a PathEnv) -> Self {
+    pub(super) fn new(trust: Trust, env: &'a PathEnv) -> Self {
         Self {
-            command,
             trust,
             env,
             bound: HashMap::new(),
@@ -257,7 +273,7 @@ impl<'a> VarTracker<'a> {
 
     /// Whether the command assigns `name` in any form.
     pub(super) fn assigns(&self, name: &str) -> bool {
-        self.trust.assigns(self.command, name)
+        self.trust.assigns(name)
     }
 
     /// Read one step, before the `cd` tracker consumes it.
@@ -328,7 +344,7 @@ impl<'a> VarTracker<'a> {
         };
         let pairs = pairs
             .into_iter()
-            .filter(|(name, _)| self.trust.trusted(self.command, name))
+            .filter(|(name, _)| self.trust.trusted(name))
             .filter_map(|(name, raw)| {
                 let value = match raw {
                     Raw::Mktemp => Value::Mktemp,
@@ -454,4 +470,28 @@ pub(super) fn replace_reference(text: &str, name: &str, value: &str) -> String {
         i += ch.len_utf8().max(1);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::assignment_mentions;
+
+    /// #12231: the one-pass count keeps the per-name rule — `=`, `+=`, `:=`
+    /// and `[` after a whole name, never after `$` or `-` or inside a longer
+    /// name.
+    #[test]
+    fn assignment_mentions_counts_assigning_positions_only_12231() {
+        let counts = assignment_mentions(
+            "d=/x; d+=y; ${e:=1} f[0]=a; $g=1 -h=1 xd=1 dx=1 é=1 9n=1 d ==1 rm -rf $d",
+        );
+        let count = |name: &str| counts.get(name).copied().unwrap_or(0);
+        assert_eq!(count("d"), 2);
+        assert_eq!(count("e"), 1);
+        assert_eq!(count("f"), 1);
+        assert_eq!(count("xd"), 1);
+        assert_eq!(count("dx"), 1);
+        for name in ["g", "h", "9n", "rm", "x"] {
+            assert_eq!(count(name), 0, "`{name}`");
+        }
+    }
 }
