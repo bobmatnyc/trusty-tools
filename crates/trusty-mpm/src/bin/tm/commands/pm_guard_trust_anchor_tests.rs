@@ -14,7 +14,7 @@ pub(crate) struct Fixture {
 }
 
 pub(crate) fn fixture() -> Fixture {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = tempfile::tempdir_in(fixture_base()).expect("tempdir");
     let root = std::fs::canonicalize(dir.path()).expect("canonical tempdir");
     let home = root.join("home");
     std::fs::create_dir_all(home.join(ANCHOR_ROOT)).expect("mkdir anchor root");
@@ -38,6 +38,37 @@ pub(crate) fn fixture() -> Fixture {
         anchor,
         project,
     }
+}
+
+/// Why: the tests name `/tmp/...` as a path outside every anchor. A fixture
+/// under `/tmp` (Linux with TMPDIR unset, or TMPDIR=/tmp) puts `/tmp` above
+/// the anchor, and the guard rightly refuses it.
+/// What: the system temp dir, unless it is `/tmp` or sits under it; then
+/// `/var/tmp`, which no test names.
+/// Test: `fixture_base_is_never_under_tmp`.
+// #12419: tests independent of TMPDIR (CI /tmp)
+fn fixture_base() -> PathBuf {
+    let tmp = std::env::temp_dir();
+    let under_tmp = |p: &Path| {
+        let canon = |q: &Path| std::fs::canonicalize(q).unwrap_or_else(|_| q.to_path_buf());
+        canon(p).starts_with(canon(Path::new("/tmp")))
+    };
+    if under_tmp(&tmp) {
+        PathBuf::from("/var/tmp")
+    } else {
+        tmp
+    }
+}
+
+#[test]
+fn fixture_base_is_never_under_tmp() {
+    let fx = fixture();
+    let tmp = std::fs::canonicalize("/tmp").unwrap_or_else(|_| PathBuf::from("/tmp"));
+    assert!(
+        !fx.home.starts_with(&tmp),
+        "fixture home under /tmp: {:?}",
+        fx.home
+    );
 }
 
 /// A PM session: a known home, no supervisor stamp.
