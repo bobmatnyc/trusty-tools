@@ -125,6 +125,8 @@ pub const INHERITED_SESSION_MARKERS: &[&str] = &[
 pub const INHERITED_TM_STAMPS: &[&str] = &[
     crate::core::session_profile::SESSION_PROFILE_ENV,
     crate::core::session_profile::LAUNCH_MODEL_ENV,
+    // #9879: a session started inside a `tm prompt` run is not headless.
+    crate::core::headless_prompt::HEADLESS_PROMPT_ENV,
 ];
 
 /// Toolchain overrides a child spawn must never inherit (#8583).
