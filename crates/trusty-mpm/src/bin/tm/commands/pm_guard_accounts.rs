@@ -87,15 +87,17 @@ fn rules_rewrite(tool_name: &str, input: Option<&Value>, cwd: &Path) -> Option<V
 /// The `PreToolUse` response that carries the project rules on a dispatch, or `None`.
 ///
 /// Why (#7684): deployed agents start with `omitClaudeMd: true`, so the rules
-/// carrier must run on every hook-running tm path. A pm-guard bypass
-/// (`TRUSTY_MPM_DISABLE_HOOKS`, `TRUSTY_MPM_PM_UNRESTRICTED`, divert workers)
-/// is hooks off and skips it, and `[pm_guard] enabled = false` removes the
-/// pm-guard entry, where the always-installed egress guard carries the rules.
+/// carrier must run on every hook-running tm path. An operator bypass
+/// (`TRUSTY_MPM_DISABLE_HOOKS`, `TRUSTY_MPM_PM_UNRESTRICTED`) is hooks off and
+/// skips it; a divert worker's `TRUSTY_MPM_DIVERT_WORKER` lifts enforcement and
+/// keeps it (#11536). `[pm_guard] enabled = false` removes the pm-guard entry,
+/// where the always-installed egress guard carries the rules.
 /// What: [`rules_rewrite`] over the payload's `tool_name`/`tool_input`, with
 /// the hook `cwd` (falling back to `fallback_cwd`), rendered as one
 /// `updatedInput` object with no permission decision.
 /// Test: `an_unbypassed_dispatch_carries_the_rules`,
-/// `the_egress_carrier_runs_only_when_pm_guard_is_off`.
+/// `the_egress_carrier_runs_only_when_pm_guard_is_off`,
+/// `a_divert_worker_dispatch_carries_the_rules_11536`.
 pub(crate) fn rules_carrier_response(payload: &Value, fallback_cwd: &Path) -> Option<Value> {
     let tool_name = payload.get("tool_name").and_then(Value::as_str)?;
     let cwd = payload
@@ -106,6 +108,26 @@ pub(crate) fn rules_carrier_response(payload: &Value, fallback_cwd: &Path) -> Op
     Some(serde_json::json!({
         "hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": input}
     }))
+}
+
+/// What pm-guard prints under a bypass (#11536).
+///
+/// Why: a divert worker's `TRUSTY_MPM_DIVERT_WORKER` lifts enforcement but must
+/// keep the project rules; the operator hatches stay hooks off (#7684).
+/// What: nothing when `TRUSTY_MPM_DISABLE_HOOKS` or `TRUSTY_MPM_PM_UNRESTRICTED`
+/// is set, even beside the divert variable; otherwise the
+/// [`rules_carrier_response`] for the payload, when there is one.
+/// Test: `a_divert_worker_dispatch_carries_the_rules_11536`,
+/// `a_divert_worker_dispatch_without_rules_is_allowed_silently_11536`,
+/// `an_operator_hatch_beside_the_divert_worker_prints_nothing_11536`.
+pub(crate) fn emit_bypass_carrier(payload: &Value, cwd: &Path) {
+    use crate::commands::{misc::DISABLE_HOOKS_ENV, pm_guard_floor::pm_unrestricted};
+    if std::env::var_os(DISABLE_HOOKS_ENV).is_some() || pm_unrestricted() {
+        return;
+    }
+    if let Some(carrier) = rules_carrier_response(payload, cwd) {
+        crate::commands::pm_guard_refusal::emit(carrier);
+    }
 }
 
 /// The egress guard's share of the rules carrier (#7684).

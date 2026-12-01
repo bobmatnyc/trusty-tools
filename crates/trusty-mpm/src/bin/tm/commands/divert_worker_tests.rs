@@ -532,3 +532,28 @@ async fn an_opted_in_worker_with_no_home_is_refused_12077() {
         "no project write"
     );
 }
+
+/// #11536: the worker carries its own narrower variable, which keeps the
+/// project-rules carrier, and never stamps `TRUSTY_MPM_DISABLE_HOOKS` itself.
+/// Fails before the fix: the stand-in sees `TRUSTY_MPM_DIVERT_WORKER` unset
+/// and `TRUSTY_MPM_DISABLE_HOOKS=1`, so the reply reads `divert= disable=1`.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_worker_carries_the_divert_worker_variable_11536() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = tmp.path().join("env-claude");
+    // #9718, #10248: the shared writer installs the stand-in.
+    trusty_common::exec_stub::write_executable(
+        &fake,
+        "#!/bin/sh\ncat >/dev/null\n\
+         printf '{\"result\":\"divert=%s disable=%s\"}\\n' \
+         \"$TRUSTY_MPM_DIVERT_WORKER\" \"$TRUSTY_MPM_DISABLE_HOOKS\"\n",
+    )
+    .expect("install the stand-in worker");
+    let reply = spawn_worker_at(&fake, "m", "p", Duration::from_secs(10), None)
+        .await
+        .expect("the stand-in answers");
+    // An operator's own export reaches the worker unchanged; tm adds none.
+    let inherited = std::env::var(crate::commands::misc::DISABLE_HOOKS_ENV).unwrap_or_default();
+    assert_eq!(reply.text, format!("divert=1 disable={inherited}"));
+}

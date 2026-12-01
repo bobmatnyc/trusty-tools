@@ -41,6 +41,23 @@ pub(crate) const SUB_AGENT_ENV: &str = trusty_common::claude_config::CLAUDE_MPM_
 /// Test: `hook_disable_env_short_circuits` in `tests_behavior_a_tests.rs`.
 pub(crate) const DISABLE_HOOKS_ENV: &str = "TRUSTY_MPM_DISABLE_HOOKS";
 
+/// The divert worker's narrower hook opt-out (#11536).
+///
+/// Why: `TRUSTY_MPM_DISABLE_HOOKS` also turns off the #7684 project-rules
+/// carrier, so a worker that carried it ran without the project's rules.
+/// What: presence (any value) turns off every hook `DISABLE_HOOKS_ENV` turns
+/// off and lifts pm-guard enforcement, but `tm hook --pm-guard` still carries
+/// the project rules onto an `Agent`/`Task` dispatch. `divert_worker` stamps it.
+/// Test: `a_divert_worker_dispatch_carries_the_rules_11536`,
+/// `a_divert_worker_observability_hook_stays_silent_11536`.
+pub(crate) const DIVERT_WORKER_ENV: &str = "TRUSTY_MPM_DIVERT_WORKER";
+
+/// Whether this hook process runs with tm's hooks off: either opt-out is set.
+pub(crate) fn hooks_disabled() -> bool {
+    // #11536: the divert worker's variable switches the hooks off too.
+    std::env::var_os(DISABLE_HOOKS_ENV).is_some() || std::env::var_os(DIVERT_WORKER_ENV).is_some()
+}
+
 /// Catalog status message shown when the catalog has never been synced.
 ///
 /// Why: extracting this as a constant lets tests import the canonical string
@@ -529,8 +546,8 @@ pub(crate) async fn hook(client: &reqwest::Client, url: &str) -> anyhow::Result<
         return Ok(());
     }
     // Guard 2: universal opt-out for build shells / CI that can't remove the
-    // hook from settings.json without a restart.
-    if std::env::var_os(DISABLE_HOOKS_ENV).is_some() {
+    // hook from settings.json without a restart. #11536: or a divert worker.
+    if hooks_disabled() {
         return Ok(());
     }
 

@@ -3,7 +3,7 @@
 //! Why: the carrier is the one `--settings` body every launch path writes, so
 //! building tm's hooks into it on every launch reaches every path, keeps a
 //! fresh exe path, and keeps the hooks out of the stored launch-settings
-//! record, which the divert worker reads under `TRUSTY_MPM_DISABLE_HOOKS`.
+//! record, which the divert worker reads under `TRUSTY_MPM_DIVERT_WORKER` (#11536).
 //! What: [`LaunchHooks`] names the framework layout and the resolved hook
 //! binary; [`resolve_launch_hooks`] resolves both for a production launch and
 //! refuses when no stable binary resolves (Q2); [`hooks_for_launch`] strips
