@@ -29,6 +29,12 @@ async fn a_pause_prunes_only_its_own_projects_orphans() {
     )
     .await
     .expect("manager");
+    // #12339: a fixture `origin` is no GitHub repository; inject "no PR".
+    assert!(
+        mgr.install_pr_state_probe(
+            crate::session_manager::worktree_open_pr_gate::tests::no_open_pr
+        )
+    );
     let adopted = vec![b.repo.clone()];
 
     // CONTROL (dry run): the unscoped prune reaches both projects' orphans.
@@ -68,6 +74,12 @@ async fn a_pause_outside_a_checkout_prunes_nothing() {
     )
     .await
     .expect("manager");
+    // #12339: a fixture `origin` is no GitHub repository; inject "no PR".
+    assert!(
+        mgr.install_pr_state_probe(
+            crate::session_manager::worktree_open_pr_gate::tests::no_open_pr
+        )
+    );
     // #8782: hermetic, so a `TMPDIR` inside a git repository cannot make this
     // directory a checkout and mask the error arm.
     let elsewhere = crate::test_support::hermetic_temp_dir();

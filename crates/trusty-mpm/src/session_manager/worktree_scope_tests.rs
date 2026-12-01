@@ -418,6 +418,12 @@ async fn the_orphan_preview_names_unsaved_work_that_discard_dirty_destroys() {
     )
     .await
     .expect("manager");
+    // #12339: a fixture `origin` is no GitHub repository; inject "no PR".
+    assert!(
+        mgr.install_pr_state_probe(
+            crate::session_manager::worktree_open_pr_gate::tests::no_open_pr
+        )
+    );
     let fx = GitWorktreeFixture::new();
     let (dirty, clean) = (fx.add_worktree("dirty-8782"), fx.add_worktree("clean-8782"));
     for wt in [&dirty, &clean] {
@@ -475,6 +481,12 @@ async fn a_tree_dirtied_after_a_clean_preview_is_not_discarded() {
     )
     .await
     .expect("manager");
+    // #12339: a fixture `origin` is no GitHub repository; inject "no PR".
+    assert!(
+        mgr.install_pr_state_probe(
+            crate::session_manager::worktree_open_pr_gate::tests::no_open_pr
+        )
+    );
     let fx = GitWorktreeFixture::new();
     let (late, listed) = (fx.add_worktree("late-8782"), fx.add_worktree("listed-8782"));
     for wt in [&late, &listed] {

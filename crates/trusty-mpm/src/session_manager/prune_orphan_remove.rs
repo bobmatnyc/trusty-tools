@@ -24,6 +24,7 @@ use super::super::decommission::WorktreeRemoval;
 use super::super::git_ceiling::with_git_ceiling;
 use super::super::record::SessionRecord;
 use super::super::worktree_liveness::process_holding;
+use super::super::worktree_open_pr_gate::{OpenPrSkip, PrStateProbe, open_pr_skip_blocking};
 use super::super::worktree_removal_integrity::identity_refusal;
 use super::super::worktree_safety::{
     DirtVerdict, DirtyWorktree, DirtyWorktreePolicy, dirt_verdict,
@@ -258,6 +259,8 @@ pub(super) enum CandidateRemoval {
     Kept(Option<DirtyWorktree>),
     /// Git failed after deleting some or all of it (#8782); the report says what.
     PartiallyRemoved(String),
+    /// #12339: kept for its pull-request state; reported in `skipped_open_pr`.
+    KeptOpenPr(OpenPrSkip),
 }
 
 /// Re-check one reclaimable candidate at action time, then remove it (#8782).
@@ -268,8 +271,9 @@ pub(super) enum CandidateRemoval {
 /// replaced path acts on whatever the path now names.
 /// What: in order, and keeping the candidate on the first refusal: the path
 /// must still exist (#1845 item 8); no record in `fresh_in_use` may claim it
-/// (#1845); and [`allowed_dirt_verdict`] must not block it (#4118). Then
-/// `remove_session_worktree_guarded`, whose guard refuses a path that no
+/// (#1845); [`allowed_dirt_verdict`] must not block it (#4118); and #12339:
+/// [`open_pr_skip_blocking`] with `pr_probe` must find no open PR, failing
+/// closed. Then `remove_session_worktree_guarded`, whose guard refuses a path that no
 /// longer resolves to itself (scanned candidates are canonical, so a
 /// difference means the path was replaced since the scan) immediately before
 /// git runs, and #9444: then a live process standing in the tree, asked of
@@ -279,13 +283,15 @@ pub(super) enum CandidateRemoval {
 /// Test: `a_scanned_path_replaced_by_a_symlink_is_not_removed`,
 /// `a_tree_dirtied_after_a_clean_preview_is_not_discarded`,
 /// `prune_orphaned_worktrees_store_snapshot_blocks_deletion`,
-/// `orphan_sweep_keeps_a_worktree_a_live_process_stands_in_9444`.
+/// `orphan_sweep_keeps_a_worktree_a_live_process_stands_in_9444`,
+/// `orphan_sweep_keeps_a_worktree_whose_branch_has_an_open_pr_12339`.
 pub(super) async fn remove_candidate(
     candidate: &Path,
     fresh_in_use: &HashSet<PathBuf>,
     policy: DirtyWorktreePolicy,
     scope: &WorktreeScope,
     ceiling: std::time::Duration,
+    pr_probe: PrStateProbe,
 ) -> CandidateRemoval {
     remove_candidate_with(
         candidate,
@@ -294,6 +300,7 @@ pub(super) async fn remove_candidate(
         scope,
         ceiling,
         process_holding,
+        pr_probe,
     )
     .await
 }
@@ -306,7 +313,9 @@ pub(super) async fn remove_candidate(
 /// What: as [`remove_candidate`]; `cwd_holder` runs in the last-moment guard
 /// after the identity check. `Some(reason)` keeps the tree, whether it names a
 /// holder or says the probe could not complete (ADR-0045).
-/// Test: `orphan_sweep_keeps_a_worktree_when_the_holder_probe_fails_9444`.
+/// `pr_probe` is the open-PR gate's lookup (#12339).
+/// Test: `orphan_sweep_keeps_a_worktree_when_the_holder_probe_fails_9444`,
+/// `orphan_removal_keeps_a_worktree_when_the_pr_lookup_fails_12339`.
 pub(super) async fn remove_candidate_with(
     candidate: &Path,
     fresh_in_use: &HashSet<PathBuf>,
@@ -314,6 +323,7 @@ pub(super) async fn remove_candidate_with(
     scope: &WorktreeScope,
     ceiling: std::time::Duration,
     cwd_holder: fn(&Path) -> Option<String>,
+    pr_probe: PrStateProbe,
 ) -> CandidateRemoval {
     // #1845 item 8: a path that is gone is a skip, not a removal.
     if !candidate.exists() {
@@ -339,6 +349,11 @@ pub(super) async fn remove_candidate_with(
         DirtVerdict::Discards(dirt) => Some(dirt),
         DirtVerdict::Clean => None,
     };
+    // #12339: re-asked at action time — a PR can open after the scan. An
+    // unreadable PR state or a detached HEAD keeps the tree too.
+    if let Some(skip) = open_pr_skip_blocking(candidate, pr_probe, ceiling).await {
+        return CandidateRemoval::KeptOpenPr(skip);
+    }
     info!(path = %candidate.display(), "prune-worktrees: removing orphaned worktree");
     let owned = candidate.to_path_buf();
     // #7885: name the route in the audit line. #8534: `--discard-dirty`

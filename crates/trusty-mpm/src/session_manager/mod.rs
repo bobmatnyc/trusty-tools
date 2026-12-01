@@ -131,6 +131,9 @@ pub(crate) mod worktree_liveness;
 // `worktree_reclaim::classify`'s first gate.
 pub(crate) mod worktree_keep_list;
 pub(crate) mod worktree_nested;
+// #12339: the reap and the orphan sweep keep a worktree whose branch has an
+// open PR, or whose PR state cannot be read.
+pub(crate) mod worktree_open_pr_gate;
 // #7771, #8301: the session-safe ownership rule prune and `tm pr cleanup` share.
 pub(crate) mod worktree_owner_gate;
 pub(crate) mod worktree_ownership;

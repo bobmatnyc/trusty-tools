@@ -122,6 +122,12 @@ fn agent_tree(fx: &GitWorktreeFixture, name: &str, agent: &str, parent: SessionI
 #[tokio::test]
 async fn session_end_reap_records_only_the_tree_it_removed() {
     let (state, _dir) = hermetic();
+    // #12339: a fixture `origin` is no GitHub repository; inject "no PR".
+    assert!(
+        state.session_manager().await.install_pr_state_probe(
+            crate::session_manager::worktree_open_pr_gate::tests::no_open_pr
+        )
+    );
     let session = SessionId(uuid::Uuid::new_v4());
     let fx = GitWorktreeFixture::new();
     let clean = agent_tree(&fx, "agent-s2c-clean", "a-s2c-1", session);
