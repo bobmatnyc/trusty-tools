@@ -1,2 +1,2 @@
 Added
-- `parity` prints one information line: the unmatched `pm_message` alerts the live triage held as `mcp message already acked or replied` at most 120 s after the shadow cycle start, scheduler-only and poller-only. The verdict and both match percentages do not change (#11826).
+- `parity` prints one information line counting ack-raced `pm_message` alerts. A scheduler-only one counts when the live triage held its id as `mcp message already acked or replied` and its earliest row in `pm-acks.jsonl` or `mcp-replies.jsonl` came 0-120 s after the shadow cycle start; a poller-only one counts when that held row came 0-120 s after the start of its shadow window. The verdict and both match percentages do not change (#11826).

@@ -21,8 +21,8 @@
 //! debounce file, so whichever runs first raises it); the [`UNRAISED`] kinds
 //! only in `unraised_excluded` (#11826); the [`KNOWN_ABSENT`] owner kinds
 //! only in `known_absent` (#11826, window 8). Unmatched `pm_message` alerts
-//! the live triage held as already answered soon after the shadow cycle are
-//! counted in `ack_raced`, information only (#11826). `idle` pairs on the
+//! the live triage held as already answered, acked soon after the shadow
+//! cycle, are counted in `ack_raced`, information only (#11826). `idle` pairs on the
 //! screen hash, since-epochs within 300 s; `idle_relaxed` counts those. The report
 //! keeps both numbers, identity-only and identity plus fallback, and the
 //! pairs each method made; [`Report::passes`] uses identity plus fallback
@@ -113,7 +113,7 @@ pub struct Report {
     /// Wakes per kind, identity plus fallback (#11826).
     pub wakes_by_kind: ByKind,
     /// Unmatched `pm_message` alerts the live triage held as [`ANSWERED`]
-    /// within [`ACK_RACE_S`] of the shadow cycle start: (scheduler-only,
+    /// and an ack raced, per [`parity_kind::ack_raced`]: (scheduler-only,
     /// poller-only). Information only; the verdict counts them (#11826).
     pub ack_raced: (u64, u64),
 }
@@ -446,7 +446,12 @@ pub fn load(layout: &Layout, since: i64) -> Result<Report, SchedError> {
         .filter(|r| r.ok)
         .map(|r| (r.slot, r.slot + r.interval_s as i64))
         .collect();
-    rep.ack_raced = parity_kind::ack_raced(&rep.alerts_by_kind.unmatched, &answered, &windows);
+    // #11826 fix round: the ack time is the earliest ack or reply row.
+    let inbox = layout.root.join("inbox");
+    let acked =
+        parity_kind::earliest_acks(&[inbox.join("pm-acks.jsonl"), inbox.join("mcp-replies.jsonl")]);
+    let unmatched = &rep.alerts_by_kind.unmatched;
+    rep.ack_raced = parity_kind::ack_raced(unmatched, &answered, &acked, &windows);
     Ok(rep)
 }
 
@@ -531,7 +536,7 @@ pub fn render_with(r: &Report, th: &Thresholds) -> String {
         absent.join(", "),
     );
     s += &format!(
-        "pm_message ack-raced, not discounted: scheduler-only {}, poller-only {} (live triage held the id as `{ANSWERED}` at most {ACK_RACE_S} s after the shadow cycle start)\n",
+        "pm_message ack-raced, not discounted: scheduler-only {}, poller-only {} (held by the live triage as `{ANSWERED}`; scheduler-only: earliest ack or reply 0-{ACK_RACE_S} s after the shadow cycle start; poller-only: the held row 0-{ACK_RACE_S} s after its shadow window start)\n",
         r.ack_raced.0, r.ack_raced.1,
     );
     s += &format!(

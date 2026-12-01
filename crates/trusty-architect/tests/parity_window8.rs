@@ -126,19 +126,22 @@ fn window8_known_absent_owner_kinds_are_counted_apart() -> TestResult {
     Ok(())
 }
 
-/// Writes the window-8 ack race: two scheduler-only `pm_message` alerts (one
-/// held by the live triage 30 s after its cycle, one 500 s after) and one
-/// poller-only (held 40 s after its cycle). `raced` false leaves the held
-/// rows out.
+/// Writes the window-8 ack race. Scheduler-only `pm_message` alerts at T0,
+/// each held by the live triage as answered except `f`: `a`'s ack comes
+/// 500 s after the cycle start; `b`'s earliest ack or reply 45 s after (a
+/// reply, its ack later); `e`'s earliest 60 s before (a reply), though its
+/// ack is 50 s after; `f` has an ack 20 s after but no held row. Poller-only
+/// `c` is held 40 s after its window starts. `raced` false writes no held,
+/// ack or reply rows.
 fn ack_race_fixture(dir: &std::path::Path, raced: bool) -> TestResult<parity::Report> {
     let l = layout(dir);
     fs::create_dir_all(dir.join("inbox"))?;
     let (a, b, c) = ("aaaaaaaaaaaa", "bbbbbbbbbbbb", "cccccccccccc");
-    let first = vec![
-        key("tm-a", "ctx", "31"),
-        key("mcp:a", "pm_message", a),
-        key("mcp:b", "pm_message", b),
-    ];
+    let (e, f) = ("eeeeeeeeeeee", "ffffffffffff");
+    let mut first = vec![key("tm-a", "ctx", "31")];
+    for (s, id) in [("mcp:a", a), ("mcp:b", b), ("mcp:e", e), ("mcp:f", f)] {
+        first.push(key(s, "pm_message", id));
+    }
     let mut log = String::new();
     for i in 0..3 {
         let alerts = if i == 0 { first.clone() } else { vec![] };
@@ -161,12 +164,25 @@ fn ack_race_fixture(dir: &std::path::Path, raced: bool) -> TestResult<parity::Re
              \"reason\": \"mcp message already acked or replied\"}}\n"
         )
     };
-    let triage = if raced {
-        held("00:30", "mcp:a", a) + &held("08:20", "mcp:b", b) + &held("01:40", "mcp:c", c)
-    } else {
-        String::new()
+    let ack = |ts: &str, id: &str| {
+        format!("{{\"ts\": \"{ts}\", \"id\": \"{id}\", \"outcome\": \"o\"}}\n")
     };
+    let (mut triage, mut acks, mut replies) = (String::new(), String::new(), String::new());
+    if raced {
+        triage = held("00:30", "mcp:a", a)
+            + &held("08:20", "mcp:b", b)
+            + &held("00:30", "mcp:e", e)
+            + &held("01:40", "mcp:c", c);
+        acks = ack("2023-11-15T00:08:20Z", a)
+            + &ack("2023-11-15T00:09:00Z", b)
+            + &ack("2023-11-15T00:00:50Z", e)
+            + &ack("2023-11-15T00:00:20Z", f)
+            + &ack("2023-11-15T00:01:50Z", c);
+        replies = ack("2023-11-15T00:00:45Z", b) + &ack("2023-11-14T23:59:00Z", e);
+    }
     fs::write(dir.join("inbox/triage.jsonl"), triage)?;
+    fs::write(dir.join("inbox/pm-acks.jsonl"), acks)?;
+    fs::write(dir.join("inbox/mcp-replies.jsonl"), replies)?;
     Ok(parity::load(&l, T0)?)
 }
 
@@ -184,10 +200,12 @@ fn verdict_lines(text: &str) -> Vec<&str> {
         .collect()
 }
 
-/// #11826 window 8: a `pm_message` the live triage held as already acked
-/// within 120 s of the shadow cycle start is counted on one information
-/// line, each direction; the verdict and both percentages do not move.
-/// Red on origin/main: the report had no such line.
+/// #11826 window 8: a scheduler-only `pm_message` the live triage held as
+/// answered, whose earliest ack or reply came 0-120 s after the shadow cycle
+/// start, is counted on one information line (and the poller-only one held
+/// within 120 s of its window start); the verdict and both percentages do
+/// not move. Red on origin/main: the report had no such line. Red on
+/// 4d31d49674: it timed the triage row, not the ack, and counted `a` and `e`.
 #[test]
 fn window8_ack_raced_pm_messages_are_counted_but_not_discounted() -> TestResult {
     let (with, without) = (tempfile::tempdir()?, tempfile::tempdir()?);
@@ -198,7 +216,7 @@ fn window8_ack_raced_pm_messages_are_counted_but_not_discounted() -> TestResult 
     assert!(text.contains(&format!("{line} 1, poller-only 1")), "{text}");
     assert!(base.contains(&format!("{line} 0, poller-only 0")), "{base}");
     assert_eq!((raced.alerts, raced.wakes), (plain.alerts, plain.wakes));
-    assert_eq!(raced.alerts.scheduler_only, 2, "{text}");
+    assert_eq!(raced.alerts.scheduler_only, 4, "{text}");
     assert_eq!(raced.alerts.poller_only, 1, "{text}");
     assert_eq!(verdict_lines(&text), verdict_lines(&base));
     assert_eq!(verdict_lines(&text).len(), 5, "{text}");
