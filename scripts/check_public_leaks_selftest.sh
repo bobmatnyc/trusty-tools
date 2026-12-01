@@ -127,6 +127,11 @@ EMAIL|mail jdoe@${J}corp.io
 SLACK_ID|ping U0123${J}ABCD9 now
 EOF
 
+# #12286: a host named under .env.local still fires; only a bare file name passes.
+new_repo host-env-local
+w planted.md "ssh host.env.${J}local now"
+expect new-hit-host-env-local 1 "FAIL HOSTNAME: planted.md:1"
+
 # #11720: PUB_* classes bind published paths (docs/, website/src/content/) only.
 while IFS='|' read -r id line; do
   new_repo "pub-$id"
