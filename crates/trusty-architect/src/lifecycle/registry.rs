@@ -20,7 +20,7 @@ use crate::pyjson_load::{PyValue, loads};
 pub fn mpm_root(env: &dyn Fn(&str) -> Option<String>) -> String {
     env("TRUSTY_MPM_ROOT")
         .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| super::pyos::join(&env("HOME").unwrap_or_default(), ".trusty-mpm")) // path-literal: allow (#12287 Python parity)
+        .unwrap_or_else(|| super::pyos::join(&env("HOME").unwrap_or_default(), ".trusty-mpm")) // path-literal: allow (#11821; #12287 Python parity)
 }
 
 fn bridge(path: &str) -> LifecycleError {
