@@ -58,10 +58,15 @@
 #   Helpers (#12423): the children spawn helpers no pidfile records (search,
 #   memory, analyze, the embedder). Before signalling, the script takes the
 #   recorded children's process tree; after, it stops that tree and every
-#   orphan (ppid 1) holding a cwd, file or socket under <dir>, naming each pid
-#   first (scripts/lib/sandbox_sweep.sh). Any other holder of <dir> is named,
-#   never signalled, and the exit is 1. The script itself leaves <dir>/home
-#   once the children start.
+#   orphan (ppid 1) holding a cwd, file or socket under <dir>/home or
+#   <dir>/data, naming each pid first (scripts/lib/sandbox_sweep.sh). Any
+#   other holder of <dir> is named, never signalled, and the exit is 1. The
+#   script itself leaves <dir>/home once the children start.
+#   Guard (#12423): the script writes <dir>/.trusty-sandbox at start. `--stop`
+#   refuses (exit 1, nothing signalled) a <dir> without it, and a <dir> that
+#   is /, the real home or an ancestor of it, $TMPDIR or a system root; --dir
+#   refuses the same broad dirs. A marked <dir> with no pidfile is not swept.
+#   A survivor probe that cannot run refuses before any signal.
 #   Output names variables and paths this script chose; it never prints a
 #   value it inherited.
 #
@@ -218,9 +223,15 @@ token_for() {
 # stop_recorded DIR: stop every recorded child; a pidfile goes only once
 # its process is dead. Then stop the helpers they spawned. 0 when all are dead.
 stop_recorded() {
-  local dir="$1" status=0 role pid token roots=""
-  # #12423: the children spawn helpers no pidfile records; take their tree
-  # while the children still own it, then sweep it and <dir>'s orphans.
+  local dir="$1" status=0 role pid token roots="" recorded=0
+  for role in console events secrets; do [ ! -f "$dir/$role.pid" ] || recorded=1; done
+  # #12423: no pidfile, nothing recorded: no signal and no sweep.
+  [ "$recorded" -eq 1 ] || return 0
+  # #12423: a probe that cannot run refuses before any signal.
+  sbx_held_pairs "$dir" > /dev/null || return 1
+  # #12423: the children spawn helpers no pidfile records; take their tree,
+  # stamped with start times, while the children still own it, then sweep
+  # it and <dir>'s orphans.
   for role in console events secrets; do
     [ -f "$dir/$role.pid" ] || continue
     pid=""
@@ -228,8 +239,8 @@ stop_recorded() {
     is_alive "$pid" && owned "$pid" "$(token_for "$role" "$dir")" && roots="$roots $pid"
   done
   local tracked=""
-  # shellcheck disable=SC2086  # $roots is a word list of pids
-  [ -z "${roots// /}" ] || tracked="$(sbx_descendants $roots)"
+  # shellcheck disable=SC2046,SC2086  # word lists of pids
+  [ -z "${roots// /}" ] || tracked="$(sbx_stamped $(sbx_descendants $roots))"
   for role in console events secrets; do
     [ -f "$dir/$role.pid" ] || continue
     pid=""
@@ -243,7 +254,7 @@ stop_recorded() {
   done
   # Off <dir>, so this script is no holder of it.
   cd / || true
-  sbx_sweep "$dir" "$tracked" || status=1
+  sbx_sweep "$dir" "$tracked" "$ME" || status=1
   return "$status"
 }
 
@@ -279,6 +290,9 @@ done
 if [ -n "$STOP_DIR" ]; then
   resolve "$STOP_DIR"
   [ -n "$RESOLVED" ] || die "--stop is not an existing directory: $STOP_DIR"
+  # #12423: only a dir this launcher marked, never /, the home or above it.
+  if why="$(sbx_broad "$RESOLVED")"; then die "--stop: $why; nothing signalled"; fi
+  sbx_marked "$RESOLVED" "$ME" || die "--stop: $RESOLVED has no $SBX_MARKER marker from $ME; nothing signalled"
   stop_recorded "$RESOLVED" || exit 1
   echo "$ME: stopped the children recorded in $RESOLVED"
   exit 0
@@ -337,6 +351,8 @@ if [ -n "$DIR" ]; then
   SANDBOX="$RESOLVED"
   [ -n "$SANDBOX" ] || die "--dir is not an existing directory: $DIR"
   [ "$SANDBOX" != "$REAL_HOME_RESOLVED" ] || die "--dir resolves to the real home"
+  # #12423: teardown sweeps <dir>, so a broad one refuses up front.
+  if why="$(sbx_broad "$SANDBOX")"; then die "--dir: $why"; fi
   if [ -d "$SANDBOX/home" ]; then
     resolve "$SANDBOX/home"
     [ "$RESOLVED" != "$REAL_HOME_RESOLVED" ] || die "<dir>/home resolves to the real home"
@@ -404,6 +420,8 @@ if [ "$DRY_RUN" -eq 1 ]; then
   exit 0
 fi
 sip_write sandbox_secrets_console "$SANDBOX" || exit 1
+# #12423: the marker --stop and teardown require before any sweep.
+sbx_mark "$SANDBOX" "$ME" || die "cannot write the sandbox marker in $SANDBOX"
 
 for role in secrets console events; do
   if [ -f "$SANDBOX/$role.pid" ]; then

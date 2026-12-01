@@ -49,9 +49,12 @@
 #   <dir>/data/tmux or tmux-<uid> (or one that resolves elsewhere) refuses the
 #   tmux step with exit 1, and a symlinked socket entry is skipped. Then
 #   (#12423) it stops the helpers the daemon spawned: every orphan (ppid 1)
-#   holding a cwd, file or socket under <dir>, each pid named first
-#   (scripts/lib/sandbox_sweep.sh). A holder that is no orphan, such as a
-#   shell cd'd into <dir>, is never signalled. Last it
+#   holding a cwd, file or socket under <dir>/home or <dir>/data, each pid
+#   named first (scripts/lib/sandbox_sweep.sh). A holder that is no orphan,
+#   such as a shell cd'd into <dir>, is never signalled. The sweep runs only
+#   in a <dir> holding the .trusty-sandbox marker this script writes at
+#   start; --dir refuses /, the real home or an ancestor of it, $TMPDIR and
+#   the system roots, so that marker never lands in one. Last it
 #   confirms that no tmux server answers under that dir and that no process of
 #   this user holds a cwd, an open file or a bound unix socket under <dir>
 #   (/proc and /proc/net/unix on Linux, /usr/sbin/lsof on macOS); a survivor
@@ -249,6 +252,8 @@ if [ -n "$DIR" ]; then
   SANDBOX="$(resolve "$DIR")"
   [ -n "$SANDBOX" ] || die "--dir is not an existing directory: $DIR"
   [ "$SANDBOX" != "$REAL_HOME_RESOLVED" ] || die "--dir resolves to the real home"
+  # #12423: teardown sweeps <dir>, so a broad one refuses up front.
+  if why="$(sbx_broad "$SANDBOX")"; then die "--dir: $why"; fi
   if [ -d "$SANDBOX/home" ] && [ "$(resolve "$SANDBOX/home")" = "$REAL_HOME_RESOLVED" ]; then
     die "<dir>/home resolves to the real home"
   fi
@@ -339,6 +344,8 @@ fi
 
 mkdir -p "$SANDBOX/home" "$SANDBOX/data"
 sip_write sandbox_daemon "$SANDBOX" || exit 1
+# #12423: the marker teardown requires before it sweeps <dir>.
+sbx_mark "$SANDBOX" sandbox_daemon || die "cannot write the sandbox marker in $SANDBOX"
 # #9161: never the caller's cwd; see the Working directory note in the header.
 # CDPATH stays set: the path is absolute, and CDPATH never rewrites one.
 cd "$SANDBOX/home" || die "cannot enter <dir>/home: $SANDBOX/home"
@@ -409,8 +416,9 @@ teardown() {
     sleep 0.3
   done
   # #12423: the daemon is reaped, so the helpers it spawned are orphans
-  # (ppid 1); stop those holding <dir>. The confirm below names the rest.
-  sbx_sweep "$SANDBOX" "" || true
+  # (ppid 1); stop those holding <dir>/home or <dir>/data, in a <dir> this
+  # script marked. The confirm below names the rest.
+  sbx_sweep "$SANDBOX" "" sandbox_daemon || true
   # Confirm: no server answers under <dir>, and no process of this user holds
   # a cwd, an open file or a bound socket under <dir>.
   for s in ${sockets[@]+"${sockets[@]}"}; do

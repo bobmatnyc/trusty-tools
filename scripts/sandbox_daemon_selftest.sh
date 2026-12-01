@@ -59,6 +59,8 @@
 #                   with its cwd under <dir>; teardown stops it, exit 0
 #     teardown-foreign  (#10922, #12423) a holder of <dir> the daemon did not
 #                   spawn is named, left running, exit 1
+#     dir-broad     (#12423) --dir / or the real home's parent refuses (dry
+#                   run), so teardown never sweeps a broad dir
 #     teardown-symlink-entry  (#10922) a socket entry symlinked to a scratch
 #                   decoy socket is skipped: no tmux call names it or its target
 #     teardown-symlink-dir  (#10922) tmux-<uid> symlinked to a scratch decoy
@@ -304,6 +306,10 @@ else
   ln -s "$REAL" "$TMP_ROOT/home-link"
   expect_refusal symlink-home 1 "resolves to the real home" \
     --bin "$STUB" --dir "$TMP_ROOT/home-link" --dry-run
+  # #12423: teardown sweeps <dir>; a broad one refuses before anything runs.
+  REALP="$(cd "$REAL" && pwd -P)"
+  expect_refusal "dir-broad /" 1 "refused: --dir: / is a system directory" --bin "$STUB" --dir / --dry-run
+  expect_refusal "dir-broad ${REALP%/*}" 1 "refused: --dir: ${REALP%/*} is" --bin "$STUB" --dir "${REALP%/*}" --dry-run
 fi
 
 expect_refusal missing-dir 1 "not an existing directory" \
