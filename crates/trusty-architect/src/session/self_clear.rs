@@ -20,6 +20,7 @@ use std::path::Path;
 use super::control::{ControlDeps, done, first_word, sleep_text, stamp, var, would};
 use super::host::Bridge;
 use crate::input::{InputState, classify_input};
+use crate::questions::ExactTarget;
 use crate::rc::{Pane, Via, tries};
 use crate::spec_drift::Outcome;
 use crate::writers::no_checkout;
@@ -31,7 +32,8 @@ struct Run<'a, 'b> {
     d: &'a ControlDeps<'b>,
     bridge: &'a Bridge<'a>,
     pane: Pane<'a>,
-    t: String,
+    /// `=<s>:`, the Architect pane's exact target (#8443).
+    t: ExactTarget,
     log_path: String,
     out: String,
     err: String,
@@ -90,7 +92,7 @@ impl Run<'_, '_> {
     /// `input-state.py --clear-poll <t>`: C-u only when the box still holds
     /// exactly a poller wake line.
     fn clear_poll(&self) -> Step<()> {
-        let args = ["capture-pane", "-t", &self.t, "-p", "-e"];
+        let args = ["capture-pane", "-t", self.t.as_target(), "-p", "-e"];
         let (_, raw) = self.bridge.call(Via::Lib, &args).map_err(e2s)?;
         // A capture that is not UTF-8 crashes the script before its send.
         let Ok(text) = std::str::from_utf8(&raw) else {
@@ -106,7 +108,15 @@ impl Run<'_, '_> {
     fn idle(&self, fresh: bool) -> Step<bool> {
         let mut ok = 0;
         for _ in 0..tries(self.d.env, "SELF_CLEAR_TRIES", 360) {
-            let cap = self.raw(&["capture-pane", "-t", &self.t, "-e", "-p", "-S", "-80"])?;
+            let cap = self.raw(&[
+                "capture-pane",
+                "-t",
+                self.t.as_target(),
+                "-e",
+                "-p",
+                "-S",
+                "-80",
+            ])?;
             let cap = String::from_utf8_lossy(&cap.1)
                 .trim_end_matches('\n')
                 .to_owned();
@@ -143,12 +153,12 @@ impl Run<'_, '_> {
             return Ok(false);
         }
         let t = self.t.clone();
-        self.raw(&["send-keys", "-t", &t, "-l", text])?;
+        self.raw(&["send-keys", "-t", t.as_target(), "-l", text])?;
         self.sleep_var("SELF_CLEAR_ECHO", "1.5");
         let p: String = text.chars().take(60).collect();
         if !self.box_line()?.starts_with(&format!("typed | {p}")) {
             self.log(&format!("echo mismatch for {p}"));
-            self.raw(&["send-keys", "-t", &t, "C-u"])?;
+            self.raw(&["send-keys", "-t", t.as_target(), "C-u"])?;
             self.sleep_var("SELF_CLEAR_ECHO", "1.5");
             let st = first_word(&self.box_line()?);
             if matches!(st.as_str(), "empty" | "suggestion" | "busy") {
@@ -161,7 +171,7 @@ impl Run<'_, '_> {
             }
             return Ok(false);
         }
-        Ok(self.raw(&["send-keys", "-t", &t, "Enter"])?.0 == 0)
+        Ok(self.raw(&["send-keys", "-t", t.as_target(), "Enter"])?.0 == 0)
     }
 
     /// `il_ok`: `datg fresh` exit 0, then a digest with a SESSION block.
@@ -260,7 +270,7 @@ pub(crate) fn run(prog: &str, args: &[String], d: &ControlDeps<'_>) -> Outcome {
         d,
         bridge: &bridge,
         pane: Pane::new(&bridge, &s),
-        t: format!("={s}:"),
+        t: ExactTarget::active_window(&s),
         log_path: format!("{root_s}/inbox/self-clear.log"),
         out: String::new(),
         err: String::new(),
@@ -272,7 +282,7 @@ pub(crate) fn run(prog: &str, args: &[String], d: &ControlDeps<'_>) -> Outcome {
     if !live {
         let line = format!(
             "dry run (pass --live to clear): IL fresh and SESSION recorded; would wait for idle in {}, send /clear, wait for idle, send the resume prompt\n",
-            r.t
+            r.t.as_target()
         );
         return done(line, r.err, 0);
     }
@@ -280,7 +290,7 @@ pub(crate) fn run(prog: &str, args: &[String], d: &ControlDeps<'_>) -> Outcome {
         // #12289 AC1: the binary stops before the lock and its first key.
         let t = r.t.clone();
         let keys = |k: &[&str]| -> Vec<String> {
-            ["send-keys", "-t", &t]
+            ["send-keys", "-t", t.as_target()]
                 .iter()
                 .chain(k)
                 .map(|a| (*a).to_owned())

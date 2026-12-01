@@ -19,6 +19,7 @@ use std::cell::RefCell;
 
 use super::control::{ControlDeps, done, sleep_text, var};
 use super::host::Bridge;
+use crate::questions::ExactTarget;
 use crate::rc::{Ctx, Log, Pane, Via, rc_connect, send_cmd};
 use crate::spec_drift::Outcome;
 use crate::writers::no_checkout;
@@ -113,8 +114,11 @@ impl Run<'_, '_> {
     }
 
     /// Waits for `=<s>:` to show the Claude banner and a prompt (60 x 3 s).
-    fn prompt(&self, t: &str) -> bool {
-        let shows = |needle: &str| self.text(&["capture-pane", "-t", t, "-p"]).contains(needle);
+    fn prompt(&self, t: &ExactTarget) -> bool {
+        let shows = |needle: &str| {
+            self.text(&["capture-pane", "-t", t.as_target(), "-p"])
+                .contains(needle)
+        };
         for _ in 0..60 {
             if shows("Claude Code") && shows("❯") {
                 return true;
@@ -125,13 +129,15 @@ impl Run<'_, '_> {
     }
 
     /// The `--rc` steps for one session: `/rename`, `rename-window`, connect.
-    fn remote(&self, s: &str, t: &str) {
+    fn remote(&self, s: &str, t: &ExactTarget) {
         let pane = Pane::new(self.bridge, s);
         if send_cmd(self.ctx, &pane, s, &format!("/rename {s}")).unwrap_or(false) {
             self.note(&format!("sent /rename {s}"));
         }
         sleep_text(self.d.clock, "3");
-        let _ = self.bridge.call(Via::Raw, &["rename-window", "-t", t, s]);
+        let _ = self
+            .bridge
+            .call(Via::Raw, &["rename-window", "-t", t.as_target(), s]);
         match rc_connect(self.ctx, &pane, s) {
             Ok(Ok(url)) => self.note(&format!("rc: {url}")),
             Ok(Err(why)) => self.note(&format!("rc: NOT-CONFIRMED ({why})")),
@@ -241,7 +247,7 @@ fn flow(
         sleep_text(r.d.clock, "4");
     }
     for s in &o.sessions {
-        let t = format!("={s}:");
+        let t = ExactTarget::active_window(s);
         if !r.prompt(&t) {
             r.note(&format!(
                 "TIMEOUT waiting for Claude prompt in {s}; nothing sent"
@@ -254,17 +260,19 @@ fn flow(
         }
         let _ = r.bridge.call(
             Via::Raw,
-            &["send-keys", "-t", &t, "-l", "/tm-session-resume"],
+            &["send-keys", "-t", t.as_target(), "-l", "/tm-session-resume"],
         );
         sleep_text(r.d.clock, "1");
-        let _ = r.bridge.call(Via::Raw, &["send-keys", "-t", &t, "Enter"]);
+        let _ = r
+            .bridge
+            .call(Via::Raw, &["send-keys", "-t", t.as_target(), "Enter"]);
         r.note(&format!("sent /tm-session-resume to {s}"));
     }
     let spid = r.text(&["display-message", "-p", "#{pid}"]);
     r.note(&format!("new server pid={spid} pri={}", r.pri(&spid)));
     for s in &o.sessions {
-        let t = format!("={s}:");
-        let pp = r.text(&["display-message", "-p", "-t", &t, "#{pane_pid}"]);
+        let t = ExactTarget::active_window(s);
+        let pp = r.text(&["display-message", "-p", "-t", t.as_target(), "#{pane_pid}"]);
         r.note(&format!("{s} pane_pid={pp} pri={}", r.pri(&pp)));
     }
     // The script's status is its last command's: `log "done"`.

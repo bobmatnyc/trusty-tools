@@ -13,6 +13,7 @@
 use super::effort::LEVELS;
 use super::{PaneSender, SessionError, SessionTmux};
 use crate::Clock;
+use crate::questions::ExactTarget;
 use crate::rc::{box_line, sleep_env};
 use crate::spec_drift::Outcome;
 
@@ -36,8 +37,8 @@ fn out(stdout: String, stderr: String, code: i32) -> Outcome {
 
 /// `box`: `input-state.py <t> | cut -d' ' -f2-`. A failed capture is
 /// `missing |`; a capture that is not UTF-8 crashes the script: no line.
-fn read_box(tmux: &dyn SessionTmux, t: &str) -> Result<String, SessionError> {
-    let (code, raw) = tmux.read(&["capture-pane", "-t", t, "-p", "-e"])?;
+fn read_box(tmux: &dyn SessionTmux, t: &ExactTarget) -> Result<String, SessionError> {
+    let (code, raw) = tmux.read(&["capture-pane", "-t", t.as_target(), "-p", "-e"])?;
     let shown = if code != 0 {
         "missing |".to_owned()
     } else {
@@ -47,7 +48,7 @@ fn read_box(tmux: &dyn SessionTmux, t: &str) -> Result<String, SessionError> {
         }
     };
     // `cut -f2-` of `<t> <shown>`: everything after the first space.
-    let line = format!("{t} {shown}");
+    let line = format!("{} {shown}", t.as_target());
     Ok(line
         .split_once(' ')
         .map_or(line.clone(), |(_, r)| r.to_owned()))
@@ -107,20 +108,23 @@ pub(crate) fn effort_send(prog: &str, argv: &[String], c: &SendCtx<'_>) -> Outco
 type Step = Result<(String, String), (String, String)>;
 
 fn gated(s: &str, level: &str, c: &SendCtx<'_>) -> Result<Step, SessionError> {
-    let t = format!("={s}:");
+    // #12289: `=<s>:` through the exact-target type (#8443 lint).
+    let t = ExactTarget::active_window(s);
     let skip = |why: String| Ok(Err((why, String::new())));
     let first = read_box(c.tmux, &t)?;
     let state = first.split(' ').next().unwrap_or_default();
     if !matches!(state, "empty" | "suggestion") {
         return skip(format!("input box is {state}"));
     }
-    let (_, joined) = c.tmux.read(&["capture-pane", "-t", &t, "-p", "-J"])?;
+    let (_, joined) = c
+        .tmux
+        .read(&["capture-pane", "-t", t.as_target(), "-p", "-J"])?;
     if turn_running(&joined) {
         return skip("turn running".to_owned());
     }
     let cmd = format!("/effort {level}");
-    let typed: [&str; 5] = ["send-keys", "-t", &t, "-l", &cmd];
-    let enter: [&str; 4] = ["send-keys", "-t", &t, "Enter"];
+    let typed: [&str; 5] = ["send-keys", "-t", t.as_target(), "-l", &cmd];
+    let enter: [&str; 4] = ["send-keys", "-t", t.as_target(), "Enter"];
     if !c.sender.live() {
         // #12289 AC1: dry run until the Architect clears the live sender.
         let would = [typed.join(" "), enter.join(" ")]

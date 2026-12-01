@@ -16,6 +16,7 @@ use std::path::Path;
 
 use super::control::{ControlDeps, done, first_word, sleep_text, stamp, var, would};
 use super::host::{Bridge, script};
+use crate::questions::ExactTarget;
 use crate::rc::{Ctx, Log, Pane, RcError, Via, rc_connect, send_cmd};
 use crate::spec_drift::Outcome;
 use crate::writers::no_checkout;
@@ -82,7 +83,8 @@ struct Run<'a, 'b> {
     bridge: &'a Bridge<'a>,
     ctx: &'a Ctx<'a>,
     o: &'a Opts,
-    t: String,
+    /// `=<session>:`, the pane's exact target (#8443).
+    t: ExactTarget,
     /// The relay marker's owner name; empty without `--il`.
     owner: String,
     out: String,
@@ -110,7 +112,13 @@ impl Run<'_, '_> {
     }
 
     fn fg(&self) -> Step<String> {
-        self.raw(&["display", "-p", "-t", &self.t, "#{pane_current_command}"])
+        self.raw(&[
+            "display",
+            "-p",
+            "-t",
+            self.t.as_target(),
+            "#{pane_current_command}",
+        ])
     }
 
     /// `python3 relaunch_brief.py <args>`: stdout; its streams pass through.
@@ -296,7 +304,7 @@ fn send_long(r: &Run<'_, '_>, pane: &Pane<'_>, line: &str) -> Result<bool, RcErr
 /// The keys a dry run would send from `at_shell` on, in order.
 fn plan(r: &Run<'_, '_>, at_shell: bool, resume: Option<&str>) -> Vec<Vec<String>> {
     let s = &r.o.session;
-    let t = &r.t;
+    let t = r.t.as_target();
     let keys = |k: &[&str]| -> Vec<String> {
         ["send-keys", "-t", t]
             .iter()
@@ -360,9 +368,9 @@ fn flow(r: &mut Run<'_, '_>) -> Step<i32> {
         return Ok(1);
     }
     if !at_shell {
-        r.send(&["send-keys", "-t", &t, "-l", "/exit"])?;
+        r.send(&["send-keys", "-t", t.as_target(), "-l", "/exit"])?;
         sleep_text(r.d.clock, "1");
-        r.send(&["send-keys", "-t", &t, "Enter"])?;
+        r.send(&["send-keys", "-t", t.as_target(), "Enter"])?;
         let mut ok = false;
         for _ in 0..20 {
             sleep_text(r.d.clock, "2");
@@ -370,27 +378,27 @@ fn flow(r: &mut Run<'_, '_>) -> Step<i32> {
                 ok = true;
                 break;
             }
-            if stop_dialog(&r.raw(&["capture-pane", "-t", &t, "-p"])?) {
+            if stop_dialog(&r.raw(&["capture-pane", "-t", t.as_target(), "-p"])?) {
                 if !r.o.stop {
                     r.log("STOPPED: background work running; rerun with --stop-tasks or Esc")?;
                     return Ok(1);
                 }
-                r.send(&["send-keys", "-t", &t, "Enter"])?;
+                r.send(&["send-keys", "-t", t.as_target(), "Enter"])?;
             }
         }
         if !ok {
-            let rows = last_rows(&r.raw(&["capture-pane", "-t", &t, "-p"])?);
+            let rows = last_rows(&r.raw(&["capture-pane", "-t", t.as_target(), "-p"])?);
             r.log(&format!("EXIT-FAILED: {rows}"))?;
             return Ok(1);
         }
         r.log("exited")?;
     }
-    r.send(&["send-keys", "-t", &t, "-l", "tm"])?;
-    r.send(&["send-keys", "-t", &t, "Enter"])?;
+    r.send(&["send-keys", "-t", t.as_target(), "-l", "tm"])?;
+    r.send(&["send-keys", "-t", t.as_target(), "Enter"])?;
     let mut ok = false;
     for _ in 0..40 {
         sleep_text(r.d.clock, "3");
-        let c = r.raw(&["capture-pane", "-t", &t, "-p"])?;
+        let c = r.raw(&["capture-pane", "-t", t.as_target(), "-p"])?;
         if r.fg()? != "zsh" && c.split('\n').any(|l| l.starts_with('❯')) {
             ok = true;
             break;
@@ -498,7 +506,7 @@ pub(crate) fn run(prog: &str, args: &[String], d: &ControlDeps<'_>) -> Outcome {
         d,
         bridge: &bridge,
         ctx: &ctx,
-        t: format!("={}:", o.session),
+        t: ExactTarget::active_window(&o.session),
         o: &o,
         owner,
         out: String::new(),
