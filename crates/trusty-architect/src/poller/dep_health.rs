@@ -96,7 +96,7 @@ pub fn read_tm_health(path: &Path) -> Reading {
         stream.set_read_timeout(Some(TIMEOUT))?;
         stream.set_write_timeout(Some(TIMEOUT))?;
         stream.write_all(format!("{req}\n").as_bytes())?;
-        stream.shutdown(std::net::Shutdown::Write)?;
+        half_close(&stream)?;
         let mut buf = Vec::new();
         let mut chunk = [0u8; 65536];
         while !buf.contains(&b'\n') && buf.len() <= MAX_FRAME {
@@ -127,6 +127,22 @@ pub fn read_tm_health(path: &Path) -> Reading {
             let why = err.unwrap_or_else(|| "reply has no result".to_owned());
             Reading::Error("rpc_error", why.chars().take(200).collect())
         }
+    }
+}
+
+/// Shuts the write half once the request frame is written.
+///
+/// Why: the peer reads to EOF to know the request is complete.
+/// What: `shutdown(Write)`, with ENOTCONN as success: the peer has already
+/// replied and closed, and the read that follows decides the outcome (the
+/// buffered reply, or an empty read that parses as `unparseable`).
+/// Test: `half_close_after_the_peer_replied_and_closed_still_reads_the_reply`.
+fn half_close(stream: &UnixStream) -> std::io::Result<()> {
+    match stream.shutdown(std::net::Shutdown::Write) {
+        // #12417: macOS answers ENOTCONN when the peer replied and closed
+        // before this call ran (same race as #8464 in trusty-common uds).
+        Err(e) if e.kind() == std::io::ErrorKind::NotConnected => Ok(()),
+        other => other,
     }
 }
 
@@ -278,4 +294,51 @@ pub fn tm_socket_path(home: &Path, get: &dyn Fn(&str) -> Option<String>) -> std:
         base.join("trusty-mpm")
     };
     dir.join("trusty-mpm.sock")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::net::UnixListener;
+
+    use super::*;
+
+    /// #12417: the interleaving behind the `wire_read_parses_a_real_socket_and_garbage`
+    /// flake, forced. The peer reads the request, replies and closes before the
+    /// half-close runs; the reply is buffered, so the read must still get it.
+    #[test]
+    fn half_close_after_the_peer_replied_and_closed_still_reads_the_reply() -> std::io::Result<()> {
+        let dir = tempfile::Builder::new().prefix("pd").tempdir_in("/tmp")?;
+        let path = dir.path().join("fast.sock");
+        let listener = UnixListener::bind(&path)?;
+        let server = std::thread::spawn(move || -> std::io::Result<()> {
+            let (conn, _) = listener.accept()?;
+            let mut reader = BufReader::new(conn);
+            reader.read_until(b'\n', &mut Vec::new())?;
+            reader.into_inner().write_all(b"{\"result\":{}}\n")
+            // the connection drops here, before the client's half-close
+        });
+        let mut stream = UnixStream::connect(&path)?;
+        stream.write_all(b"{}\n")?;
+        server.join().expect("server thread")?;
+        half_close(&stream)?;
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply)?;
+        assert_eq!(reply, "{\"result\":{}}\n");
+        Ok(())
+    }
+
+    /// #12417: the fail-open check on the swallowed ENOTCONN. A peer that
+    /// closes without replying is still an error, never a reading.
+    #[test]
+    fn a_peer_that_closed_without_replying_is_an_error() -> std::io::Result<()> {
+        let dir = tempfile::Builder::new().prefix("pd").tempdir_in("/tmp")?;
+        let path = dir.path().join("rude.sock");
+        let listener = UnixListener::bind(&path)?;
+        let server = std::thread::spawn(move || listener.accept().map(drop));
+        let got = read_tm_health(&path);
+        server.join().expect("server thread")?;
+        assert!(matches!(got, Reading::Error(..)), "{got:?}");
+        Ok(())
+    }
 }
