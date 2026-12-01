@@ -1,2 +1,2 @@
 Added
-- `trusty-architect-il-jobs ctx-watch`, the port of `ctx-watch.py`: the clear signals S1-S5 per scheduled session, with the debounce state written in the bytes the Python poller writes, and the readers `ctx-cycle` will reuse (#12294).
+- `trusty-architect-il-jobs ctx-watch`, the port of `ctx-watch.py`: the clear signals S1-S5 per scheduled session, with the debounce state written in the bytes the Python poller writes, and the readers `ctx-cycle` will reuse (#12294). A debounce state that exists but does not load is not overwritten: S2 and S4 are withheld and the run exits 1 with one error line (Architect ruling, fail closed).

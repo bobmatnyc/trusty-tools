@@ -221,17 +221,24 @@ Departures from the Python:
 - The session registry and transcripts default under the install's config
   dir (#11821), not `~`; a default under the checkout with no checkout
   refuses the run (exit 1).
+- The debounce state fails closed (#12294 ruling, Architect 12:14Z): when
+  `ctx-watch-state.json` exists but does not load (unreadable, bad JSON, not
+  an object), the port does not write it, withholds the S2 and S4
+  candidates (and drops them from the proxy row's `fired`), prints one
+  `ctx-watch: error: debounce state ...` line and exits 1. The script reads
+  it as `{}`, re-fires every S2/S4 alert and overwrites it. A missing file
+  still starts as `{}`.
 - Each silent fallback keeps its value and warns once on stderr
-  (`ctx-watch: warning: ...`): a missing or broken schedule, a broken
-  debounce state, an IL `state.json` that does not load, an unreadable
+  (`ctx-watch: warning: ...`): a missing or broken schedule, an IL
+  `state.json` that does not load, an unreadable
   registry directory, a registry file that does not load or has no integer
   pid, an unreadable `ctx-cycle.jsonl` and its malformed lines.
 - Input the script crashes on is skipped with a warning: a registry file or
   `ctx-cycle.jsonl` line that is not an object, a transcript `message`,
   `usage` or `content` of the wrong type, a usage count that is not an
   integer, a pid outside the pid range.
-- An error the script does not catch (a bad threshold type, a broken
-  debounce state, a schedule of the wrong shape) is one
+- An error the script does not catch (a bad threshold type, a debounce
+  state whose `s2_last` or `s4` is the wrong shape, a schedule of the wrong shape) is one
   `ctx-watch: <Class>: <text>` line, exit 1, with nothing written; the
   script prints a traceback.
 - The `pane_idle` argument of `evaluate` is not ported: no caller passes it.

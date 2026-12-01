@@ -17,11 +17,12 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use super::eval::{Paths, Reads};
-use super::{Candidate, CtxWatchError, Warn, ascii, evaluate, load_json, load_schedule, parse_iso};
+use super::{Candidate, CtxWatchError, Warn, ascii, evaluate, load_schedule, parse_iso};
 use crate::Clock;
 use crate::argparse::{self, HELP, Opt, Parsed};
 use crate::il::json::Json;
 use crate::install_paths;
+use crate::pyjson_file::{LoadError, load};
 use crate::self_ctx::projects_dir;
 use crate::spec_drift::Outcome;
 use crate::writers::no_checkout;
@@ -158,8 +159,42 @@ fn save_json_atomic(path: &Path, obj: &Json) -> Result<(), CtxWatchError> {
     std::fs::rename(&tmp, path).map_err(|e| os_fatal(&e, path))
 }
 
+/// One cycle's result: the candidates, and the error that withheld the
+/// debounce state when `ctx-watch-state.json` exists but does not load.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stepped {
+    /// The candidates to print.
+    pub candidates: Vec<Candidate>,
+    /// Why the debounce state was not loaded nor written, S2 and S4 withheld.
+    pub state_error: Option<String>,
+}
+
+/// The signals whose debounce lives in `ctx-watch-state.json`.
+const DEBOUNCED: [&str; 2] = ["S2", "S4"];
+
+/// The debounce state: `{}` when the file is missing, the object it holds,
+/// or `Err` naming why a file that exists does not load as an object.
+// #12294: departure: fail closed on an unreadable debounce state (Architect 12:14Z)
+fn load_state(path: &Path) -> Result<Json, String> {
+    match load(path) {
+        Ok(v @ Json::Obj(_)) => Ok(v),
+        Ok(_) => Err(format!("{} is not a JSON object", path.display())),
+        Err(LoadError::NotFound(_)) => Ok(Json::Obj(Vec::new())),
+        Err(LoadError::Other(why)) => Err(format!("{} does not load ({why})", path.display())),
+    }
+}
+
 /// `step(now, only, write)`: this cycle's candidates; with `write`, the
 /// debounce state and the proxy rows are persisted.
+///
+/// Why: #12294 ruling (Architect 12:14Z): a debounce state that exists but
+/// does not load would read as `{}` and re-fire every S2/S4 alert.
+/// What: a missing state starts as `{}`. A state that exists but does not
+/// load as an object is never written, the S2 and S4 candidates are
+/// withheld (from the proxy rows' `fired` too), and [`Stepped::state_error`]
+/// names the cause; the proxy rows are still appended.
+/// Test: `a_corrupt_debounce_state_fails_closed`,
+/// `a_missing_debounce_state_starts_empty_and_is_written`.
 ///
 /// # Errors
 /// [`CtxWatchError::Fatal`] from [`evaluate`] or a failed write.
@@ -168,13 +203,24 @@ pub fn step(
     only: Option<&str>,
     write: bool,
     r: &Reads<'_>,
-) -> Result<Vec<Candidate>, CtxWatchError> {
+) -> Result<Stepped, CtxWatchError> {
     let p = r.paths;
     let sched = load_schedule(&p.schedule, r.warn);
-    let mut wstate = load_json(&p.state, false, r.warn).unwrap_or(Json::Obj(Vec::new()));
-    let (cands, rows) = evaluate(&sched, now, &mut wstate, only, r)?;
+    // #12294: departure: fail closed on an unreadable debounce state (Architect 12:14Z)
+    let (mut wstate, state_error) = match load_state(&p.state) {
+        Ok(v) => (v, None),
+        Err(e) => (Json::Obj(Vec::new()), Some(e)),
+    };
+    let (mut cands, mut rows) = evaluate(&sched, now, &mut wstate, only, r)?;
+    if state_error.is_some() {
+        cands.retain(|c| !DEBOUNCED.contains(&c.signal));
+        rows.iter_mut()
+            .for_each(|row| row.fired.retain(|s| !DEBOUNCED.contains(s)));
+    }
     if write {
-        save_json_atomic(&p.state, &wstate)?;
+        if state_error.is_none() {
+            save_json_atomic(&p.state, &wstate)?;
+        }
         if !rows.is_empty() {
             if let Some(dir) = p.proxy.parent() {
                 std::fs::create_dir_all(dir).map_err(|e| os_fatal(&e, dir))?;
@@ -190,7 +236,10 @@ pub fn step(
             }
         }
     }
-    Ok(cands)
+    Ok(Stepped {
+        candidates: cands,
+        state_error,
+    })
 }
 
 /// `main(argv)`: see the module doc.
@@ -224,7 +273,10 @@ pub fn run(args: &[String], d: &Deps<'_>) -> Outcome {
     };
     let only = a.values[4].as_deref();
     match step(now, only, !a.flags[3], &reads) {
-        Ok(cands) => {
+        Ok(Stepped {
+            candidates: cands,
+            state_error,
+        }) => {
             let stdout = if a.flags[1] {
                 let list = Json::Arr(cands.iter().map(Candidate::to_json).collect());
                 format!("{}\n", ascii(&list.dump_pretty()))
@@ -234,7 +286,17 @@ pub fn run(args: &[String], d: &Deps<'_>) -> Outcome {
                     .map(|c| format!("{}\n", ascii(&c.to_json().dump_spaced())))
                     .collect()
             };
-            done(stdout, stderr.into_inner(), 0)
+            let mut err = stderr.into_inner();
+            match state_error {
+                None => done(stdout, err, 0),
+                // #12294: departure: fail closed on an unreadable debounce state (Architect 12:14Z)
+                Some(e) => {
+                    err.push_str(&format!(
+                        "ctx-watch: error: debounce state {e}: not written, S2/S4 withheld\n"
+                    ));
+                    done(stdout, err, 1)
+                }
+            }
         }
         // #12294: departure: one line where the script prints a traceback.
         Err(e) => {

@@ -29,7 +29,7 @@ fn golden() -> Value {
 }
 
 /// The port's warning lines, by case: each listed text must appear.
-const WARNINGS: [(&str, &[&str]); 6] = [
+const WARNINGS: [(&str, &[&str]); 5] = [
     (
         "registry-dead-pid-and-other-session",
         &["4.json skipped", "5.json skipped: no integer pid"],
@@ -39,10 +39,6 @@ const WARNINGS: [(&str, &[&str]); 6] = [
         &["session registry <W>/no-such-dir is unreadable"],
     ),
     ("il-state-unreadable", &["datg/state.json does not load"]),
-    (
-        "state-malformed-reads-empty",
-        &["ctx-watch-state.json does not load"],
-    ),
     ("schedule-missing", &["il-schedule.json is missing"]),
     (
         "s1-consumed-by-a-live-clear",
@@ -53,6 +49,12 @@ const WARNINGS: [(&str, &[&str]); 6] = [
 /// Cases where the script crashes with a traceback; the port prints one
 /// `ctx-watch: <Class>: ...` line instead. Stdout, code and files still match.
 const DEPARTURES: [&str; 1] = ["schedule-bad-threshold-stops"];
+
+/// #12294 ruling (Architect 12:14Z): cases whose debounce state exists but
+/// does not load. The script reads it as `{}`, re-fires S2/S4 and
+/// overwrites it; the port leaves the file as it was, withholds S2/S4,
+/// prints one `ctx-watch: error: ` line and exits 1.
+const FAIL_CLOSED: [&str; 1] = ["state-malformed-reads-empty"];
 
 const WARN: &str = "ctx-watch: warning: ";
 
@@ -165,6 +167,12 @@ fn ctxwatch_goldens_replay_against_the_port() {
                     problems.push(format!("{tag}: {what}: got {got} want {exp}"));
                 }
             };
+            if FAIL_CLOSED.contains(&name) {
+                fail_closed(case, want, &scrub(&out.stdout), &script_err, out.code, w)
+                    .into_iter()
+                    .for_each(|p| problems.push(format!("{tag}: {p}")));
+                continue;
+            }
             check("code", Value::from(out.code), &want["code"]);
             check("stdout", Value::String(scrub(&out.stdout)), &want["stdout"]);
             if DEPARTURES.contains(&name) {
@@ -217,6 +225,44 @@ fn ctxwatch_goldens_replay_against_the_port() {
         "a WARNINGS case is missing from the golden"
     );
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// What a [`FAIL_CLOSED`] run must show instead of the script's answer:
+/// stdout without the S2/S4 lines, the state file's bytes unchanged, the
+/// proxy log as recorded but with S2 out of `fired`, one error line, exit 1.
+fn fail_closed(
+    case: &Value,
+    want: &Value,
+    stdout: &str,
+    err: &str,
+    code: i32,
+    w: &str,
+) -> Vec<String> {
+    let mut problems = Vec::new();
+    let kept: String = want["stdout"]
+        .as_str()
+        .expect("stdout")
+        .split_inclusive('\n')
+        .filter(|l| !l.contains(r#""signal": "S2""#) && !l.contains(r#""signal": "S4""#))
+        .collect();
+    if stdout != kept {
+        problems.push(format!("stdout: got {stdout:?} want {kept:?}"));
+    }
+    let before = &case["files"]["inbox/ctx-watch-state.json"];
+    let after = read(&format!("{w}/inbox/ctx-watch-state.json"));
+    if &after != before {
+        problems.push(format!("state: got {after} want unchanged {before}"));
+    }
+    let proxy = want["proxy"]
+        .as_str()
+        .map(|t| t.replace(r#""fired": ["S2"]"#, r#""fired": []"#));
+    if read(&format!("{w}/usage/ctx-proxy.jsonl")) != proxy.map_or(Value::Null, Value::String) {
+        problems.push("proxy differs from the golden with S2 withheld".to_owned());
+    }
+    if code != 1 || !err.starts_with("ctx-watch: error: debounce state ") {
+        problems.push(format!("code {code}, stderr {err:?}"));
+    }
+    problems
 }
 
 /// Why: a bad command line must read as the script's.

@@ -209,6 +209,8 @@ pub(crate) fn floordiv(a: f64, b: f64) -> Result<f64, CtxWatchError> {
 /// `load_json(path, default)`: the parsed file, or `None` where the script
 /// falls back to its default. #12294: a file that exists but does not load
 /// warns once (the script is silent); a missing file warns only when `warn_missing`.
+// #12294: departure: fail closed on an unreadable debounce state (Architect 12:14Z):
+// `ctx-watch-state.json` is read by `cli::load_state`, never through this fallback.
 pub(crate) fn load_json(path: &Path, warn_missing: bool, warn: Warn<'_>) -> Option<Json> {
     match load(path) {
         Ok(v) => Some(v),
