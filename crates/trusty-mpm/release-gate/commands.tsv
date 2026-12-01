@@ -248,6 +248,9 @@ statusline	SAFE	$H	statusline	$FX/empty.json	0	-	stdin JSON
 commit-trailers	SAFE	$H	commit-trailers	-	0	-	reads local stores
 banner	SAFE	$H	banner	-	0	-	seeds $H/.trusty-mpm/banner.txt
 whats-new	SAFE	$H	whats-new	-	0	What's new in trusty-mpm	prints embedded text; writes nothing (#11003)
+channels routes list	SAFE	$H	channels routes list	-	0	routes in effect: 0	reads only; no host config in temp HOME, so no route is in effect (#10119)
+channels routes add	SAFE	$H	channels routes add --project $H/proj --channel gchat --name gate --recipient gate@example.com	-	1	the default branch is unknown	negative case: $H/proj has no commit or origin/HEAD, so it cannot take a route PR; refused before the audit log and the write (#10119)
+channels routes remove	SAFE	$H	channels routes remove --project $H/proj --channel gchat --name gate	-	1	the default branch is unknown	negative case, as add (#10119)
 mcp share	SAFE	$H	mcp share gate-m	-	0	-	retired (#7892), prints why
 mcp unshare	SAFE	$H	mcp unshare gate-m	-	0	-	retired
 mcp list	SAFE	$H	mcp list --json	-	0	-	
