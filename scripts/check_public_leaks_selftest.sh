@@ -9,6 +9,8 @@
 #   clean                 no hit, empty baseline              OK
 #   new-hit               a planted hit, not baselined        FAIL
 #   new-hit-<ID>          one planted line per pattern id     FAIL naming the id
+#   host-<form>           a host under .local.<label>         FAIL HOSTNAME
+#                         self.local.x, threading.local       OK
 #   pub-hit-<ID>          a PUB_* line under docs/            FAIL naming the id
 #   pub-unscoped-<ID>     the same line outside docs/         OK
 #   pub-clean             ADR/issue/SPEC ids, a SHA, D-words  OK
@@ -125,6 +127,22 @@ E${J}VO_HOST|build on E${J}VO tonight
 ORG_ALIAS|git clone git@github${J}-work:org/repo
 EMAIL|mail jdoe@${J}corp.io
 SLACK_ID|ping U0123${J}ABCD9 now
+EOF
+
+# #12397: a host under `.local.<label>` fires HOSTNAME; dotted code still passes.
+while IFS='|' read -r name want line; do
+  new_repo "host-$name"
+  w planted.md "$(eval "printf '%s' \"$line\"")"
+  if [[ "$want" == 1 ]]; then
+    expect "host-$name" 1 "FAIL HOSTNAME: planted.md:1"
+  else
+    expect "host-$name" 0 "0 baselined hit(s) — OK"
+  fi
+done <<'EOF'
+local-lan|1|ssh mybox.${J}local.${J}lan
+local-fqdn|1|see host.${J}local.${J}example.com
+self-attr|0|v = self.${J}local.${J}x
+threading-local|0|v = threading.${J}local()
 EOF
 
 # #11720: PUB_* classes bind published paths (docs/, website/src/content/) only.
