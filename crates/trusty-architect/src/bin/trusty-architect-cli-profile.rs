@@ -6,8 +6,9 @@
 //! process environment, the system runner, and `exec` for `run`. The
 //! Architect checkout is the nearest directory at or above the working
 //! directory holding `ARCHITECT.md` (the default table is under it).
-//! #12295 W3f-1: one more verb runs the secrets client instead of the
-//! profile table: `db-ro ARGS` (`db-ro.py`); their exit code is the low byte of the script's, as
+//! #12295 W3f-1: two more verbs run the secrets client instead of the
+//! profile table: `db-ro ARGS` (`db-ro.py`) and `secret-run ARGS`
+//! (`secret-run.py`); their exit code is the low byte of the script's, as
 //! `sys.exit(n)` gives.
 //! Test: `profiles_cli_matches_python_goldens` (tests/profiles_parity.rs),
 //! `the_binary_runs_db_ro` (tests/dbro_parity.rs).
@@ -47,6 +48,7 @@ fn secrets_verb(
     };
     match first.as_str() {
         "db-ro" => Some(secrets_client::dbro::run(rest, &opts)),
+        "secret-run" => Some(secrets_client::secret_run::run(rest, &opts)),
         _ => None,
     }
 }

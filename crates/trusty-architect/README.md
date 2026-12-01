@@ -481,6 +481,36 @@ Departures from the Python:
   `neonctl ... list` of an unexpected JSON shape, refuse with exit 2 and a
   fixed text; the script raised a traceback (exit 1).
 
+## Secrets in a child's environment (`secrets_client::secret_run`, `trusty-architect-cli-profile secret-run`)
+
+The port of `secret-run.py` (#12295 W3f-1): one command runs with secrets
+only in its environment, and its output is scrubbed before it is printed.
+
+```text
+trusty-architect-cli-profile secret-run --project DIR --env NAME[=KEY] [--env ...] [--unset VAR ...]
+    [--private-section MARKER] [--timeout SECONDS] -- CMD [ARGS...]
+```
+
+Each KEY resolves through `ARCHITECT_SECRET_CMD` (as for db-ro); `CI` and
+`GITHUB_ACTIONS` are always unset. The child runs in its own process group
+with stdin closed; on timeout the group is killed (exit 124) and the output
+so far is kept. Every value, every 8-character window of one, and any
+`scheme://user:pass@` credential become `[REDACTED]`. The exit code is the
+child's (a signal reads as `sys.exit` gives it, e.g. 247 for SIGKILL).
+`tests/secret_run_parity.rs` replays the frozen script's goldens;
+`tests/secret_run_fail_closed.rs` holds the departures and the no-leak checks.
+
+Departures from the Python:
+
+- SECURITY (HOLD D78): the resolver is `ARCHITECT_SECRET_CMD`, never the
+  Keychain; unset, every `--env` refuses with exit 2.
+- SECURITY: a URL-shaped value (`scheme://user:password@...`) also has its
+  password and `user:password` scrubbed whole. The script scrubbed only
+  8-character windows, so a password shorter than 8 characters printed apart
+  from its URL reached the caller.
+- A `--timeout` of `nan` or `inf`, and an OS error other than not-found or
+  not-executable, refuse with exit 2; the script raised a traceback.
+
 ## Dependency rule
 
 The crate depends only on std, `serde`, `serde_json`, `thiserror`,

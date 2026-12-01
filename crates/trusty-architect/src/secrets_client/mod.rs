@@ -1,10 +1,12 @@
-//! The secrets client: the port of `db-ro.py` (#12295 W3f-1).
+//! The secrets client: the port of `db-ro.py` and `secret-run.py` (#12295 W3f-1).
 //!
 //! Why: the Architect queries a project database and runs measurement
 //! scripts that need a credential without ever reading the credential
 //! itself; the value lives only in a child process's environment.
 //! What: [`dbro`] is `db-ro.py` (one read-only statement through `psql`,
-//! `whereis`, and `exec` under a read-only URL). Every child process goes through the [`Proc`] seam.
+//! `whereis`, and `exec` under a read-only URL); [`secret_run`] is
+//! `secret-run.py` (one command with secrets in its environment, output
+//! scrubbed). Every child process goes through the [`Proc`] seam.
 //!
 //! Departures (each also in the README and the changelog fragment):
 //! - SECURITY (#12295, HOLD D78): the port never reads the Keychain. The
@@ -17,15 +19,17 @@
 //! - A process that fails to start for a reason other than "not found"
 //!   refuses with exit 2 and a fixed text, where the script raised a
 //!   traceback.
-//! - See [`dbro`] for the per-script departures.
+//! - See [`dbro`] and [`secret_run`] for the per-script departures.
 //!
-//! Test: `tests/dbro_parity.rs`, `tests/dbro_fail_closed.rs`.
+//! Test: `tests/dbro_parity.rs`, `tests/dbro_fail_closed.rs`,
+//! `tests/secret_run_parity.rs`, `tests/secret_run_fail_closed.rs`.
 
 pub mod dbro;
 mod dbro_guard;
 mod dbro_source;
 mod dbro_url;
 mod proc;
+pub mod secret_run;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
