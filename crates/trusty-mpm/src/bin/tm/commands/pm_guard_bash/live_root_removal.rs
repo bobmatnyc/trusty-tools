@@ -14,6 +14,9 @@
 //! refuses ([`removal_refusal`]'s fail-closed arm), and so does a removal the
 //! shell-group walk cannot place (#9127). The census is taken only
 //! when the command names such a target, so ordinary commands pay nothing.
+//! #12231: a delete target is judged in every directory a `cd` branch may
+//! leave, and a recursive delete whose target the guard cannot expand is
+//! refused for every caller ([`rm_targets`]).
 //!
 //! Residual, stated rather than hidden: the target is read from the command
 //! text with `cd` tracking, as the sibling worktree and delete rules read it. A
@@ -23,19 +26,20 @@
 //! Test: `live_root_removal_tests.rs`; end to end,
 //! `pm_guard_refuses_removing_a_live_sessions_root_12224`.
 
+#[path = "live_root_removal_rm.rs"]
+mod rm_targets;
+#[path = "live_root_removal_vars.rs"]
+mod vars;
+
 use std::path::{Path, PathBuf};
 
 use trusty_mpm::session_manager::live_roots::{Census, live_roots, removal_refusal};
 
-use super::super::destructive_delete::{DELETE_VERBS, delete_targets, verb_name};
 use super::super::main_checkout::cd_tracking::cd_destination;
 use super::super::main_checkout::git_verb_targets_with_tail;
 use super::super::shell_groups::{self, Step};
 use super::super::shell_lex;
-use super::super::{
-    DeleteTarget, PathEnv, evaluate_destructive_delete_command, resolve_target_path,
-    split_shell_segments, unresolved_target,
-};
+use super::super::{DeleteTarget, PathEnv, evaluate_destructive_delete_command, unresolved_target};
 use super::{is_worktree_remove, removal_target_path};
 use crate::commands::hook_rewrite::first_command_token;
 use trusty_mpm::core::guard_policy::{self, GuardPolicy};
@@ -96,10 +100,22 @@ pub(crate) fn delete_refusal(
 /// `refuses_a_variable_removal_target_12224`,
 /// `refuses_rm_of_a_live_root_naming_it_12224`,
 /// `an_unanswerable_census_refuses_12224`,
-/// `allows_removals_no_live_root_uses_12224`.
+/// `allows_removals_no_live_root_uses_12224`,
+/// `refuses_a_recursive_delete_through_an_unresolved_expansion_12231`.
 pub(crate) fn evaluate_live_root_removal(
     command: &str,
     cwd: &Path,
+    census: &dyn Fn() -> Census,
+) -> Option<String> {
+    evaluate_live_root_removal_in(command, cwd, &PathEnv::from_process(), census)
+}
+
+/// [`evaluate_live_root_removal`] with the environment as data, so a test can
+/// pin `$TMPDIR`, `$TMP` and `$HOME` (#12231, see [`PathEnv`]).
+fn evaluate_live_root_removal_in(
+    command: &str,
+    cwd: &Path,
+    env: &PathEnv,
     census: &dyn Fn() -> Census,
 ) -> Option<String> {
     // #9127: a removal the shell-group walk cannot place has no knowable
@@ -111,7 +127,7 @@ pub(crate) fn evaluate_live_root_removal(
     if let Some(reason) = raw_operand_refusal(command) {
         return Some(reason);
     }
-    let candidates = match candidate_targets(command, cwd, &PathEnv::from_process()) {
+    let candidates = match candidate_targets(command, cwd, env) {
         Ok(candidates) => candidates,
         Err(reason) => return Some(reason),
     };
@@ -139,8 +155,9 @@ pub(crate) fn evaluate_live_root_removal(
 /// and leaving them out keeps the census off ordinary cleanup. `Err` with the
 /// refusal when a `git worktree remove` target holds a character outside
 /// [`SAFE_TARGET_SET`], or resolves through an expansion the guard cannot
-/// perform. The `cd` and `git -C` directories are judged raw, earlier, by
-/// [`raw_operand_refusal`].
+/// perform, and when a recursive delete does the same (#12231,
+/// [`rm_targets::delete_verb_targets`]). The `cd` and `git -C` directories of
+/// a `git worktree remove` are judged raw, earlier, by [`raw_operand_refusal`].
 /// Test: `refuses_a_live_root_named_second_after_and_12224`,
 /// `refuses_a_live_root_named_second_after_semicolon_12224`,
 /// `refuses_a_live_root_reached_through_a_cd_branch_12224`,
@@ -155,7 +172,8 @@ pub(crate) fn evaluate_live_root_removal(
 /// `refuses_an_unlisted_hash_target_12224`,
 /// `judges_plain_literal_targets_through_the_census_12224`,
 /// `refuses_a_glob_cd_directory_12224`,
-/// `refuses_a_group_dash_c_directory_12224`.
+/// `refuses_a_group_dash_c_directory_12224`,
+/// `refuses_a_recursive_delete_of_a_live_root_through_a_cd_branch_12231`.
 fn candidate_targets(command: &str, cwd: &Path, env: &PathEnv) -> Result<Vec<PathBuf>, String> {
     let mut out = Vec::new();
     // #12224 critic r5: every removal, not only the first one in the command.
@@ -178,11 +196,13 @@ fn candidate_targets(command: &str, cwd: &Path, env: &PathEnv) -> Result<Vec<Pat
             out.push(target);
         }
     }
-    out.extend(
-        delete_verb_targets(command, cwd, env)
-            .into_iter()
-            .filter(|p| p.is_dir() && p.join(".git").exists()),
-    );
+    // #12231: every directory a `cd` branch may leave, and a recursive delete
+    // through an unresolved expansion refuses.
+    for target in rm_targets::delete_verb_targets(command, cwd, env)? {
+        if target.is_dir() && target.join(".git").exists() && !out.contains(&target) {
+            out.push(target);
+        }
+    }
     Ok(out)
 }
 
@@ -370,35 +390,10 @@ fn removal_operands_refusal(
     })
 }
 
-/// Every delete-verb target in `command`, resolved against a `cd`-tracked
-/// directory, the way the destructive-delete rule resolves them.
-fn delete_verb_targets(command: &str, cwd: &Path, env: &PathEnv) -> Vec<PathBuf> {
-    let mut effective = cwd.to_path_buf();
-    let mut out = Vec::new();
-    for segment in split_shell_segments(command) {
-        let trimmed = segment.trim();
-        let Some(argv) = shlex::split(trimmed) else {
-            continue;
-        };
-        if first_command_token(trimmed).as_deref() == Some("cd") {
-            if let Some(dest) = argv.get(1) {
-                effective = resolve_target_path(dest, &effective, env);
-            }
-            continue;
-        }
-        let Some(at) = argv
-            .iter()
-            .position(|tok| DELETE_VERBS.contains(&verb_name(tok)))
-        else {
-            continue;
-        };
-        for target in delete_targets(verb_name(&argv[at]), &argv[at + 1..]) {
-            out.push(resolve_target_path(&target, &effective, env));
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 #[path = "live_root_removal_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "live_root_removal_replay_tests.rs"]
+mod replay_tests;

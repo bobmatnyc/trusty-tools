@@ -11,7 +11,8 @@ use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 use trusty_mpm::session_manager::live_roots::{LiveHolder, LiveRoot};
 
-use super::evaluate_live_root_removal;
+use super::{evaluate_live_root_removal, evaluate_live_root_removal_in};
+use crate::commands::pm_guard_bash::PathEnv;
 
 /// A checkout-shaped worktree at `<tmp>/repo/.worktrees/ta`.
 fn worktree(dir: &TempDir) -> PathBuf {
@@ -558,4 +559,329 @@ fn judges_a_single_plain_dash_c_through_the_census_12224() {
         reason.as_deref().is_some_and(|r| r.contains("tm-ta")),
         "`{command}` -> {reason:?}"
     );
+}
+
+/// #12231 (a): a recursive delete whose target the guard cannot expand is
+/// refused for every caller. Before the fix the unresolved path matched no
+/// existing checkout, so the census never saw it and the delete was allowed.
+#[test]
+fn refuses_a_recursive_delete_through_an_unresolved_expansion_12231() {
+    for (command, expansion) in [
+        (r#"rm -rf "$w""#, "$w"),
+        (r#"rm -r -f "$w""#, "$w"),
+        (r#"rm --recursive "${w}""#, "${w}"),
+        (r#"rm -rf "$(cat /tmp/stale-trees)""#, "$("),
+        ("rm -rf `cat /tmp/stale-trees`", "`"),
+        (r#"find "$w" -delete"#, "$w"),
+        (r#"cd "$x" && rm -rf ta"#, "$x"),
+    ] {
+        let reason = verdict_from_repo_with_ta_live(command)
+            .unwrap_or_else(|| panic!("`{command}` must refuse"));
+        assert!(
+            reason.contains(&format!("unresolved shell expansion `{expansion}`")),
+            "`{command}`: {reason}"
+        );
+        assert!(reason.contains("every caller"), "{reason}");
+    }
+}
+
+/// #12231 (b): `cd a || cd b && rm -rf t` may run the delete in either
+/// directory. Before the fix the `rm` path followed the `cd`s in order and
+/// judged it from `b` only, where `t` names no checkout.
+#[test]
+fn refuses_a_recursive_delete_of_a_live_root_through_a_cd_branch_12231() {
+    let dir = TempDir::new().expect("tempdir");
+    let wt = worktree(&dir);
+    let repo = wt.parent().and_then(Path::parent).expect("repo");
+    let elsewhere = dir.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).expect("mkdir elsewhere");
+    for command in [
+        format!(
+            "cd {} || cd {} && rm -rf .worktrees/ta",
+            repo.display(),
+            elsewhere.display()
+        ),
+        format!(
+            "cd {} || cd {} && find .worktrees/ta -delete",
+            repo.display(),
+            elsewhere.display()
+        ),
+    ] {
+        let reason = verdict(&command, dir.path(), Ok(vec![session_at(&wt)]));
+        assert!(
+            reason.as_deref().is_some_and(|r| r.contains("tm-ta")),
+            "`{command}` -> {reason:?}"
+        );
+    }
+}
+
+/// #12231 criterion (A): a variable assigned from a literal in the same
+/// command is resolved and judged by the census, in the `;`, `&&` and newline
+/// forms.
+#[test]
+fn refuses_a_literal_variable_naming_a_live_root_12231() {
+    for command in [
+        r#"d=.worktrees/ta; rm -rf "$d""#,
+        r#"d=.worktrees/ta && rm -rf "$d""#,
+        "d=.worktrees/ta\nrm -rf \"$d\"",
+        r#"d=.worktrees; rm -rf "${d}/ta""#,
+    ] {
+        let reason = verdict_from_repo_with_ta_live(command);
+        assert!(
+            reason.as_deref().is_some_and(|r| r.contains("tm-ta")),
+            "`{command}` -> {reason:?}"
+        );
+    }
+}
+
+/// Assert `command`, run from the repository root with tm-ta live, is refused
+/// as a recursive delete through the unresolved expansion `expansion`.
+fn assert_unresolved_refusal(command: &str, expansion: &str) {
+    let reason = verdict_from_repo_with_ta_live(command)
+        .unwrap_or_else(|| panic!("`{command}` must refuse"));
+    assert!(
+        reason.contains(&format!("unresolved shell expansion `{expansion}`")),
+        "`{command}`: {reason}"
+    );
+}
+
+/// #12231 fail closed: an expansion the guard cannot perform refuses, even
+/// where an older detector read it as a plain path (`${x:-…}`, `$@`, `$1`,
+/// `$HOMEX`), or where a `..` normalized it away. An unanswerable census
+/// still refuses a delete reached through a `cd` branch.
+#[test]
+fn fails_closed_on_expansions_the_guard_cannot_perform_12231() {
+    for (command, expansion) in [
+        (r#"rm -rf "${w:-.worktrees/ta}""#, "${w:-.worktrees/ta}"),
+        (r#"rm -rf "$@""#, "$@"),
+        (r#"rm -rf "$1""#, "$1"),
+        (r#"rm -rf "$HOMEX""#, "$HOMEX"),
+        (r#"rm -rf "$w/../.worktrees/ta""#, "$w"),
+        (r#"cd "$x/.." && rm -rf ta"#, "$x"),
+        (r#"rm -rf "/tmp/$x/../../etc""#, "$x"),
+        (r#"HOME=$(cat /tmp/h); rm -rf "$HOME/x""#, "$HOME"),
+        // An unbalanced quote: the segment cannot be split, so fail closed.
+        (r#"rm -rf "$w"#, "$w"),
+    ] {
+        assert_unresolved_refusal(command, expansion);
+    }
+
+    let dir = TempDir::new().expect("tempdir");
+    let wt = worktree(&dir);
+    let repo = wt.parent().and_then(Path::parent).expect("repo");
+    let elsewhere = dir.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).expect("mkdir elsewhere");
+    let command = format!(
+        "cd {} || cd {} && rm -rf .worktrees/ta",
+        repo.display(),
+        elsewhere.display()
+    );
+    let reason = verdict(&command, dir.path(), Err("tmux did not answer".into()));
+    assert!(
+        reason
+            .as_deref()
+            .is_some_and(|r| r.contains("tmux did not answer")),
+        "`{command}` -> {reason:?}"
+    );
+}
+
+/// #12231 failure paths: a quoted literal reaches the census, a single-quoted
+/// `$` is refused (fail closed), and a subshell's `cd` binds only inside it.
+#[test]
+fn judges_quoted_targets_and_subshell_cds_12231() {
+    for command in [
+        "rm -rf '.worktrees/ta'",
+        r#"rm -rf ".worktrees/ta""#,
+        r#"(cd .worktrees && rm -rf ta)"#,
+    ] {
+        let reason = verdict_from_repo_with_ta_live(command);
+        assert!(
+            reason.as_deref().is_some_and(|r| r.contains("tm-ta")),
+            "`{command}` -> {reason:?}"
+        );
+    }
+    assert_unresolved_refusal("rm -rf '$w'", "$w");
+    assert_unresolved_refusal(r#"(cd "$x" && rm -rf ta)"#, "$x");
+    assert_unresolved_refusal(r#"cd .worktrees && (cd "$x" || exit; rm -rf ta)"#, "$x");
+    // The subshell's `cd` ends with it; `build` names no checkout.
+    assert_eq!(
+        verdict_from_repo_with_ta_live(r#"(cd "$x"); rm -rf build"#),
+        None
+    );
+    // Partial commands delete nothing nameable and are not this rule's.
+    for command in ["rm -rf", "rm -rf --", "find . -delete -name x"] {
+        assert_eq!(verdict_from_repo_with_ta_live(command), None, "`{command}`");
+    }
+}
+
+/// A fixed environment: `$TMPDIR`, `$TMP` and `$HOME` under fixture roots that
+/// no live root uses.
+fn fixture_env(home: &Path) -> PathEnv {
+    PathEnv {
+        tmpdir: Some("/fixture/tmpdir/".into()),
+        tmp: Some("/fixture/tmp".into()),
+        home: Some(home.display().to_string()),
+    }
+}
+
+/// Run each of `commands` from the repository root with tm-ta live and a
+/// fixed environment; assert none is refused.
+fn assert_allowed_from_repo(commands: &[&str]) {
+    let dir = TempDir::new().expect("tempdir");
+    let wt = worktree(&dir);
+    let repo = wt.parent().and_then(Path::parent).expect("repo");
+    let env = fixture_env(&dir.path().join("home"));
+    let census = || Ok(vec![session_at(&wt)]);
+    for command in commands {
+        assert_eq!(
+            evaluate_live_root_removal_in(command, repo, &env, &census),
+            None,
+            "`{command}`"
+        );
+    }
+}
+
+/// #12231 design item 4: what stays allowed. Non-recursive deletes, a target
+/// under a temp root, a `mktemp` variable, an expandable path no live root
+/// uses, and a delete verb that is not the program.
+#[test]
+fn allows_deletes_the_rule_keeps_12231() {
+    assert_allowed_from_repo(&[
+        r#"rm "$f""#,
+        r#"rm -f "$f""#,
+        r#"rmdir "$d""#,
+        r#"unlink "$f""#,
+        r#"rm -rf "$TMPDIR/build-$x""#,
+        r#"rm -rf "${TMPDIR}build-$x""#,
+        r#"rm -rf "$TMP/a/$x""#,
+        r#"rm -rf "/tmp/$x""#,
+        r#"rm -rf "/private/tmp/x-$(date +%s)""#,
+        r#"find "/tmp/$x" -delete"#,
+        r#"tmp=$(mktemp -d); rm -rf "$tmp""#,
+        r#"tmp="$(mktemp -d -t x.XXXX)" && rm -rf "$tmp/sub""#,
+        "t=`mktemp -d`\nrm -rf \"$t\"",
+        r#"rm -rf "$HOME/scratch-12231""#,
+        "rm -rf ~/scratch-12231",
+        r#"rm -rf "$PWD/build""#,
+        "rm -rf build",
+        "find . -name '*.o' -delete",
+        r#"echo rm -rf "$x""#,
+        r#"git rm -r --cached "$x""#,
+    ]);
+}
+
+/// #12231 criterion (A): a literal variable naming no live root is allowed,
+/// in the `;`, `&&` and newline forms, after a `cd`, and through a second
+/// literal variable.
+#[test]
+fn allows_a_literal_variable_naming_no_live_root_12231() {
+    assert_allowed_from_repo(&[
+        r#"d=build; rm -rf "$d""#,
+        r#"d=build && rm -rf "$d""#,
+        "d=build\nrm -rf \"$d\"",
+        r#"d=.worktrees/old; rm -rf "${d}""#,
+        r#"cd .worktrees && d=old && rm -rf "$d""#,
+        r#"a=.worktrees; b=$a/old; rm -rf "$b""#,
+        r#"d=$HOME/scratch; rm -rf "$d""#,
+    ]);
+}
+
+/// #12231 criterion (A): a variable the command reassigns, assigns from an
+/// unresolved value, or may not have assigned when the delete runs, is
+/// refused.
+#[test]
+fn refuses_a_variable_reassigned_or_not_surely_assigned_12231() {
+    for command in [
+        r#"d=build; d=$(cat list); rm -rf "$d""#,
+        r#"d=$(cat list); rm -rf "$d""#,
+        r#"d=build; for d in a b; do rm -rf "$d"; done"#,
+        r#"d=build; read d; rm -rf "$d""#,
+        r#"false && d=build; rm -rf "$d""#,
+        r#"true || d=build && rm -rf "$d""#,
+        r#"(d=build); rm -rf "$d""#,
+        r#"d=build | true; rm -rf "$d""#,
+        r#"rm -rf "$d"; d=build"#,
+        r#"export d=build; rm -rf "$d""#,
+    ] {
+        assert_unresolved_refusal(command, "$d");
+    }
+}
+
+/// #12231 criterion (A): a variable the command never assigns — set by an
+/// earlier command, or only as a prefix to the delete itself — is refused.
+#[test]
+fn refuses_a_variable_assigned_in_another_command_12231() {
+    assert_unresolved_refusal(r#"rm -rf -- "$d""#, "$d");
+    assert_unresolved_refusal(r#"FOO=build rm -rf "$FOO""#, "$FOO");
+}
+
+/// #12231 review HIGH-1: a command the step walk cannot place — a `case` arm,
+/// a function body — has its recursive deletes judged wherever they stand,
+/// and against every directory any `cd` in it named.
+#[test]
+fn refuses_a_recursive_delete_in_a_case_arm_12231() {
+    for command in [
+        r#"case "$k" in a) rm -rf "$w";; esac"#,
+        r#"case "$k" in (a) rm -rf "$w";; esac"#,
+        r#"f() { rm -rf "$w"; }; f"#,
+    ] {
+        assert_unresolved_refusal(command, "$w");
+    }
+    let dir = TempDir::new().expect("tempdir");
+    let wt = worktree(&dir);
+    let repo = wt.parent().and_then(Path::parent).expect("repo");
+    let elsewhere = dir.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).expect("mkdir elsewhere");
+    let command = format!(
+        "case \"$k\" in a) true;; esac; cd {} || cd {} && rm -rf .worktrees/ta",
+        repo.display(),
+        elsewhere.display()
+    );
+    let reason = verdict(&command, dir.path(), Ok(vec![session_at(&wt)]));
+    assert!(
+        reason.as_deref().is_some_and(|r| r.contains("tm-ta")),
+        "`{command}` -> {reason:?}"
+    );
+}
+
+/// #12231 review HIGH-2: a relative `cd ..` after a `cd` through an
+/// expansion keeps the directory unresolved, in the `&&` and `;` forms.
+#[test]
+fn refuses_a_relative_cd_parent_after_an_unresolved_cd_12231() {
+    for command in [
+        r#"cd "$x" && cd .. && rm -rf ta"#,
+        r#"cd "$x"; cd ..; rm -rf ta"#,
+        r#"cd "$x" && cd sub/../.. && rm -rf ta"#,
+    ] {
+        assert_unresolved_refusal(command, "$x");
+    }
+}
+
+/// #12231 review HIGH-3: `find`'s leading options no longer hide an
+/// unresolved search root behind the default `.`.
+#[test]
+fn fails_closed_on_find_leading_options_12231() {
+    for command in [
+        r#"find -L "$w" -delete"#,
+        r#"find -H -P "$w" -name x -delete"#,
+        r#"find -D stat -O3 "$w" -delete"#,
+    ] {
+        assert_unresolved_refusal(command, "$w");
+    }
+}
+
+/// #12231 review MEDIUM-4: a binding made after `then`, `else`, `elif` or
+/// `do` ends with that arm or body; inside it, it still holds.
+#[test]
+fn refuses_a_variable_bound_only_inside_a_branch_12231() {
+    for command in [
+        r#"if true; then d=build; fi; rm -rf "$d""#,
+        r#"if false; then :; else d=build; fi; rm -rf "$d""#,
+        r#"if false; then :; elif true; then d=build; fi; rm -rf "$d""#,
+        r#"for x in a; do d=build; done; rm -rf "$d""#,
+        r#"if true; then d=build; else rm -rf "$d"; fi"#,
+    ] {
+        assert_unresolved_refusal(command, "$d");
+    }
+    assert_allowed_from_repo(&[r#"if true; then d=build; rm -rf "$d"; fi"#]);
 }

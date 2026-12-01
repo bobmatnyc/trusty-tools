@@ -62,7 +62,11 @@
 //!
 //! Residual bypasses accepted, stated rather than hidden:
 //! - Indirection through a shell variable (`X=/; rm -rf "$X"`) or a command
-//!   substitution (`rm -rf "$(mktemp -d)"`) is not resolved.
+//!   substitution (`rm -rf "$(mktemp -d)"`) is not resolved by this rule. The
+//!   GP-054 live-root rule runs first and refuses a recursive delete through
+//!   an expansion it cannot resolve, for every caller, unless the target is
+//!   a same-command `mktemp` or literal variable or sits under a temp root
+//!   (#12231).
 //! - A verb reached via `xargs` or a genuine shell function/alias override of
 //!   `rm` itself (not the `\`/`command`/`builtin` bypass idioms, which this
 //!   module resolves) is not detected — this scans the command TEXT, it does
@@ -610,12 +614,16 @@ fn segment_mentions_a_delete_verb(text: &str) -> bool {
 /// `.` (find's own default search root) when none precede the first flag, and
 /// only when `-delete` appears somewhere in `tail` — a `find` with no
 /// `-delete` action never deletes anything and is not this rule's business.
+/// `find`'s leading options `-H`, `-L`, `-P`, `-D <debugopts>` and `-O<n>`
+/// are skipped first (#12231), so `find -L "$w" -delete` names `$w`, not `.`.
+/// Test: `fails_closed_on_find_leading_options_12231`,
+/// `find_leading_options_do_not_hide_the_search_root_12231`.
 pub(super) fn delete_targets(program: &str, tail: &[String]) -> Vec<String> {
     if program == "find" {
         if !tail.iter().any(|t| t == "-delete") {
             return Vec::new();
         }
-        let paths: Vec<String> = tail
+        let paths: Vec<String> = find_operands(tail)
             .iter()
             .take_while(|t| !t.starts_with('-'))
             .cloned()
@@ -639,6 +647,26 @@ pub(super) fn delete_targets(program: &str, tail: &[String]) -> Vec<String> {
         out.push(tok.clone());
     }
     out
+}
+
+/// `find`'s argv tail past its leading options (#12231): `-H`, `-L`, `-P`,
+/// `-D <debugopts>` and `-O<level>`, which precede the search roots.
+fn find_operands(tail: &[String]) -> &[String] {
+    let mut rest = tail;
+    loop {
+        rest = match rest.first().map(String::as_str) {
+            Some("-H" | "-L" | "-P") => &rest[1..],
+            Some("-D") => rest.get(2..).unwrap_or_default(),
+            Some(o)
+                if o.len() > 2
+                    && o.starts_with("-O")
+                    && o[2..].bytes().all(|b| b.is_ascii_digit()) =>
+            {
+                &rest[1..]
+            }
+            _ => return rest,
+        };
+    }
 }
 
 /// Which destructive-root category issue #4031 denylists `path` falls in,
@@ -982,6 +1010,27 @@ mod tests {
             ),
             Some(DESTRUCTIVE_DELETE_REASON)
         );
+    }
+
+    /// #12231: `find`'s leading `-H`/`-L`/`-P`/`-D x`/`-O<n>` options no
+    /// longer hide the search root, which read as `.` before.
+    #[test]
+    fn find_leading_options_do_not_hide_the_search_root_12231() {
+        let env = env_with_home("/Users/agent");
+        for command in [
+            "find -L /repo/.git -delete",
+            "find -H -P /repo/.git -delete",
+            "find -D stat -O3 /repo/.git -delete",
+        ] {
+            assert_eq!(
+                evaluate_destructive_delete_command_in(command, Path::new("/work"), &env),
+                Some(DESTRUCTIVE_DELETE_REASON),
+                "`{command}`"
+            );
+        }
+        let tail = |s: &str| s.split(' ').map(str::to_string).collect::<Vec<_>>();
+        assert_eq!(delete_targets("find", &tail("-L a b -delete")), ["a", "b"]);
+        assert_eq!(delete_targets("find", &tail("-L -delete")), ["."]);
     }
 
     #[test]
