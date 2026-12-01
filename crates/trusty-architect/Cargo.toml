@@ -116,6 +116,16 @@ path = "src/bin/trusty-architect-usage.rs"
 name = "trusty-architect-usage-probe"
 path = "src/bin/trusty-architect-usage-probe.rs"
 
+# #12284: the build_pipeline.py port as a command (parity and replay).
+[[bin]]
+name = "trusty-architect-build-pipeline"
+path = "src/bin/trusty-architect-build-pipeline.rs"
+
+# #12282: the commit_hooks.py and install-commit-hooks.py port.
+[[bin]]
+name = "trusty-architect-commit-hooks"
+path = "src/bin/trusty-architect-commit-hooks.rs"
+
 # #12285: the cli-profile.py port.
 [[bin]]
 name = "trusty-architect-cli-profile"
@@ -147,6 +157,16 @@ path = "src/bin/trusty-architect-share-requests.rs"
 name = "trusty-architect-instructions"
 path = "src/bin/trusty-architect-instructions.rs"
 
+# #12286: the secondary-guard port (secondary-guard.sh / secondary-guard.py).
+[[bin]]
+name = "trusty-architect-secondary-guard"
+path = "src/bin/trusty-architect-secondary-guard.rs"
+
+# #12287 W2g: the project_lifecycle.py port.
+[[bin]]
+name = "trusty-architect-project-lifecycle"
+path = "src/bin/trusty-architect-project-lifecycle.rs"
+
 [dependencies]
 # #9171 A1: dependencies are limited to std, serde, thiserror, tracing and
 # libc. A2 adds serde/serde_json for the parity JSON; regex and hashing are
@@ -168,6 +188,8 @@ unicode-normalization = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+# #12146: the cross-process lock around the replay tests' example build.
+fd-lock = { workspace = true }
 # Temporary transcript and quiet-list directories in the ported tests.
 tempfile = { workspace = true }
 # Parses this crate's own Cargo.toml in `tests/dependency_boundary.rs`.

@@ -86,15 +86,19 @@ pub(crate) fn errno_text(e: &io::Error, path: &str) -> String {
 
 /// The traceback's last line for an `OSError` `e` raised on `path`.
 pub(crate) fn os_error(e: &io::Error, path: &str) -> String {
-    let class = match e.raw_os_error() {
+    format!("{}: {}", os_class(e), errno_text(e, path))
+}
+
+/// The `OSError` subclass Python raises for `e` (#12286: one table).
+pub(crate) fn os_class(e: &io::Error) -> &'static str {
+    match e.raw_os_error() {
         Some(libc::ENOENT) => "FileNotFoundError",
         Some(libc::EISDIR) => "IsADirectoryError",
         Some(libc::ENOTDIR) => "NotADirectoryError",
         Some(libc::EACCES | libc::EPERM) => "PermissionError",
         Some(libc::EEXIST) => "FileExistsError",
         _ => "OSError",
-    };
-    format!("{class}: {}", errno_text(e, path))
+    }
 }
 
 /// Why a text file could not be read.

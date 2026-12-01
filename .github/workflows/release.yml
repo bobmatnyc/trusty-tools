@@ -539,11 +539,16 @@ jobs:
             # and no AL2023 variant.
             # #12333: cli-profile and dream-catchup (#12328) were missing from this list.
             # #12288: inbox added with the W2h inbox notify port.
+            # #12282, #12284: commit-hooks (W2b) and build-pipeline (W2d) added.
+            # #12286: secondary-guard added with the W2f secondary guard port.
+            # #12287: project-lifecycle added with the W2g project lifecycle port.
             ARCHITECT_BINS=(
               trusty-architect-sched
               trusty-architect-aliases
               trusty-architect-brief-id
+              trusty-architect-build-pipeline
               trusty-architect-cli-profile
+              trusty-architect-commit-hooks
               trusty-architect-dashboard-db
               trusty-architect-dashboard-jsonl
               trusty-architect-dashboard-updates
@@ -555,9 +560,11 @@ jobs:
               trusty-architect-inbox
               trusty-architect-instructions
               trusty-architect-level-lint
+              trusty-architect-project-lifecycle
               trusty-architect-rc
               trusty-architect-replay
               trusty-architect-ruling-pack
+              trusty-architect-secondary-guard
               trusty-architect-share-requests
               trusty-architect-spec-drift-check
               trusty-architect-stale-tasks
@@ -636,7 +643,7 @@ jobs:
             echo "  trusty-analyze, trusty-review, trusty-mpm,"
             echo "  trusty-code, trusty-console, trusty-summarizer,"
             echo "  trusty-installer (+ tctl alias)."
-            echo "  trusty-architect (22 binaries, #12265)."
+            echo "  trusty-architect (32 binaries, #12265)."
             echo "Library-only / internal crates (green-skip, no standalone binary):"
             echo "  trusty-common, trusty-embedderd, trusty-progress,"
             echo "  trusty-assistants, trusty-agents-common, tc-services,"

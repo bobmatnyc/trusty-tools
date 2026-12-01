@@ -34,7 +34,12 @@
 //! `gh-session-track.py` port and its binary. #12030 P3a adds
 //! [`statusline_tee`], the `statusline-tee.sh` port and its binary.
 //! #12281 W2a adds [`mod@rc`], the Remote Control script ports and the
-//! `trusty-architect-rc` binary.
+//! `trusty-architect-rc` binary. #12286 W2f adds [`secondary`], the
+//! secondary-user guard and its `trusty-architect-secondary-guard` binary.
+//! #12280 W1c adds [`chat`], the dashboard chat's storage and data model.
+//! #12287 W2g adds [`lifecycle`], the project
+//! archive/decommission/restore port and its `trusty-architect-project-lifecycle`
+//! binary.
 //! Test: `manifest_has_no_trusty_mpm_dependency` (the leaf rule);
 //! `send_guarded_refuses_typed_and_sends_on_empty` (the send contract);
 //! `parse_pane_matches_python_goldens` (parity).
@@ -45,8 +50,11 @@ pub mod architect_config;
 mod argparse;
 mod argparse_sub; // See #12028 P1e
 pub mod briefs; // See #12285
+pub mod build; // See #12284
+pub mod chat; // See #12280
 pub mod classify;
 mod clock;
+pub mod commit_hooks; // See #12282
 pub mod dashboard;
 mod decimal_table;
 mod error;
@@ -69,6 +77,7 @@ pub mod inbox; // See #12288
 pub mod instructions; // See #12283
 pub mod ledger;
 pub mod level_lint;
+pub mod lifecycle; // See #12287
 mod pointer;
 pub mod poller;
 mod process;
@@ -86,6 +95,7 @@ pub mod rc; // See #12281
 pub mod replay;
 pub mod ruling_pack; // See #12028 P1i
 mod scripted;
+pub mod secondary; // See #12286
 // MB1595: the Architect's one job scheduler and its binary.
 pub mod sched;
 mod secret;
