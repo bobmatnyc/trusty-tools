@@ -10,6 +10,10 @@ use crate::daemon::orphan_gc::AlwaysIdleProbe;
 /// and nothing else.
 const READY_ARG: &str = "--fake-tmux-ready";
 
+/// #12427: a listing budget for a test that proves routing, not timing; it
+/// only turns a fake that never answers into a failure.
+const UNTIMED_BUDGET: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// Run the fake tmux once with [`READY_ARG`] and wait for it to exit.
 ///
 /// Why (#12427): the gate's listing is bounded by [`PROBE_BUDGET`]. Under
@@ -46,13 +50,19 @@ fn fake_tmux() -> (tempfile::TempDir, std::path::PathBuf) {
 #[tokio::test]
 async fn the_session_end_gate_reads_the_workspace_server_11175() {
     let (_dir, bin) = fake_tmux();
-    let socket = crate::core::tmux_server::ambient_socket_dir().join("tm-ws-proj-abc");
-    // #12427: the workspace listing below must answer within PROBE_BUDGET;
-    // pay the fake's first-exec cost here, outside the budget.
-    wait_until_exec_ready(&bin);
+    let socket_dir = crate::core::tmux_server::ambient_socket_dir();
+    let socket = socket_dir.join("tm-ws-proj-abc");
+    // #12427: this test proves which server the gate lists, not its timing,
+    // so the workspace listing runs under a budget no loaded host reaches.
     let (on_server, on_default) = crate::core::tmux::with_tmux_binary(bin, async {
         (
-            session_end_defers("tm-proj", Some(&socket), &AlwaysIdleProbe),
+            super::session_end_defers_in(
+                "tm-proj",
+                Some(&socket),
+                &socket_dir,
+                &AlwaysIdleProbe,
+                UNTIMED_BUDGET,
+            ),
             session_end_defers("tm-proj", None, &AlwaysIdleProbe),
         )
     })
@@ -92,7 +102,14 @@ async fn an_unroutable_socket_defers_without_running_tmux_11175() {
     let (dir, bin, log) = logging_tmux("");
     let socket = std::path::Path::new("/elsewhere/tm-ws-x");
     let defers = crate::core::tmux::with_tmux_binary(bin, async {
-        super::session_end_defers_in("tm-proj", Some(socket), dir.path(), &AlwaysIdleProbe)
+        super::session_end_defers_in(
+            "tm-proj",
+            Some(socket),
+            dir.path(),
+            &AlwaysIdleProbe,
+            // #12427: the production budget; no tmux runs on this path.
+            PROBE_BUDGET,
+        )
     })
     .await;
     assert!(defers, "an unroutable socket must defer the stop");
@@ -116,7 +133,14 @@ async fn a_hung_workspace_server_lets_the_stop_proceed_in_time_11175() {
     wait_until_exec_ready(&bin);
     let started = std::time::Instant::now();
     let defers = crate::core::tmux::with_tmux_binary(bin, async {
-        super::session_end_defers_in("tm-proj", Some(&socket), dir.path(), &AlwaysIdleProbe)
+        super::session_end_defers_in(
+            "tm-proj",
+            Some(&socket),
+            dir.path(),
+            &AlwaysIdleProbe,
+            // #12427: the production budget, so this proves the real bound.
+            PROBE_BUDGET,
+        )
     })
     .await;
     let took = started.elapsed();
