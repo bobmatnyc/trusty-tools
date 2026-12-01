@@ -116,8 +116,13 @@ pub(crate) fn overlay(
 /// What: each `*.architect-session` sidecar under `root/architect-launch`
 /// naming `session` whose pid passes [`check_session_binding`] for
 /// `project_dir` (live process, record, start time, session name). No
-/// directory is `Ok(false)`; an unreadable directory or sidecar is `Err`.
-/// Test: `a_live_shim_record_finds_only_its_own_session_12378`.
+/// directory is `Ok(false)`; an unreadable directory is `Err`. A sidecar gone
+/// when read is skipped; one that cannot be read or parsed does not stop the
+/// scan, and makes it `Err` only when no record matches (it may be ours).
+/// Test: `a_live_shim_record_finds_only_its_own_session_12378`,
+/// `a_corrupt_other_sidecar_keeps_a_live_record_12378`,
+/// `a_vanished_sidecar_is_skipped_12378`,
+/// `no_match_and_an_unreadable_sidecar_stays_err_12378`.
 ///
 /// [`check_session_binding`]: trusty_mpm::core::architect_session::check_session_binding
 pub(crate) fn shim_recorded(
@@ -132,17 +137,34 @@ pub(crate) fn shim_recorded(
         Err(e) => return Err(format!("{}: {e}", dir.display())),
         Ok(entries) => entries,
     };
+    // #12378: one bad or pruned sidecar (another session's, or one
+    // `prune_replaced` removed mid-scan) must not fail a live record; keep
+    // the first failure and fail closed only if nothing matches.
+    let mut unread = None;
     for entry in entries {
-        let path = entry.map_err(|e| format!("{}: {e}", dir.display()))?.path();
+        let path = match entry {
+            Ok(entry) => entry.path(),
+            Err(e) => {
+                unread.get_or_insert_with(|| format!("{}: {e}", dir.display()));
+                continue;
+            }
+        };
         if path.extension().and_then(|e| e.to_str()) != Some(SESSION_EXT) {
             continue;
         }
-        let (pid, _, named) = read_sidecar(&path)?;
+        let (pid, _, named) = match read_sidecar(&path) {
+            Ok(sidecar) => sidecar,
+            Err(_) if matches!(path.try_exists(), Ok(false)) => continue,
+            Err(e) => {
+                unread.get_or_insert(e);
+                continue;
+            }
+        };
         if named == session && check_session_binding(root, project_dir, session, pid).is_ok() {
             return Ok(true);
         }
     }
-    Ok(false)
+    unread.map_or(Ok(false), Err)
 }
 
 /// How often, and how far apart, [`wait_recorded`] asks for the shim's record.
@@ -351,6 +373,73 @@ mod tests {
         assert_eq!(shim_recorded(&root, &project, "tm-a"), Ok(false));
         std::fs::write(dir.join(format!("{dead}.architect-session")), "{}").expect("write");
         assert!(shim_recorded(&root, &project, "tm-a").is_err());
+    }
+
+    /// A temp root with `tm-a`'s live record bound for its project.
+    fn bound_root() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (root, project) = (tmp.path().join("root"), tmp.path().join("arch"));
+        std::fs::create_dir_all(&project).expect("project");
+        trusty_mpm::core::architect_session::bind_architect(
+            &root,
+            std::process::id(),
+            &project,
+            "tm-a",
+        )
+        .expect("record");
+        (tmp, root, project)
+    }
+
+    /// #12378: corrupt sidecars of other sessions never hide the live,
+    /// matching record; the scan was `Err` on the first bad one it met.
+    #[test]
+    fn a_corrupt_other_sidecar_keeps_a_live_record_12378() {
+        use trusty_mpm::core::architect_launch::ARCHITECT_DIR;
+        let (_tmp, root, project) = bound_root();
+        let dir = root.join(ARCHITECT_DIR);
+        for name in ["0", "1", "a", "m", "z", "999999", "zzzz"] {
+            std::fs::write(dir.join(format!("{name}.architect-session")), "{")
+                .expect("corrupt sidecar");
+        }
+        assert_eq!(shim_recorded(&root, &project, "tm-a"), Ok(true));
+    }
+
+    /// #12378: a sidecar gone by the time it is read (pruned mid-scan; here a
+    /// link to a removed file) is skipped, so the scan answers as without it.
+    #[test]
+    fn a_vanished_sidecar_is_skipped_12378() {
+        use trusty_mpm::core::architect_launch::ARCHITECT_DIR;
+        let (_tmp, root, project) = bound_root();
+        let dir = root.join(ARCHITECT_DIR);
+        for name in ["0", "1", "a", "m", "z", "999999", "zzzz"] {
+            std::os::unix::fs::symlink(
+                dir.join(format!("gone-{name}")),
+                dir.join(format!("{name}.architect-session")),
+            )
+            .expect("dangling sidecar");
+        }
+        assert_eq!(shim_recorded(&root, &project, "tm-a"), Ok(true));
+        assert_eq!(shim_recorded(&root, &project, "tm-b"), Ok(false));
+    }
+
+    /// #12378 Fail-Open Check: with no matching record, a sidecar that cannot
+    /// be read may be the session's own, so the scan stays `Err`, even when a
+    /// vanished one is skipped and others read cleanly.
+    #[test]
+    fn no_match_and_an_unreadable_sidecar_stays_err_12378() {
+        use trusty_mpm::core::architect_launch::ARCHITECT_DIR;
+        let (_tmp, root, project) = bound_root();
+        let dir = root.join(ARCHITECT_DIR);
+        std::os::unix::fs::symlink(dir.join("gone"), dir.join("0.architect-session"))
+            .expect("dangling sidecar");
+        assert_eq!(shim_recorded(&root, &project, "tm-b"), Ok(false));
+        std::fs::write(dir.join("1.architect-session"), "{").expect("corrupt sidecar");
+        let got = shim_recorded(&root, &project, "tm-b");
+        assert!(
+            got.as_ref()
+                .is_err_and(|e| e.contains("1.architect-session")),
+            "an unreadable sidecar with no match was not Err: {got:?}"
+        );
     }
 
     /// #12378: only an absent record is asked again, at most `RECORD_WAIT`
