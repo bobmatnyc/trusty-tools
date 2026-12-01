@@ -24,7 +24,7 @@ RAN = ["db-ro.py", "cli_profiles.py"]
 W_LEN = 72
 
 PW = "s3cretPassw0rd"
-URL = f"postgresql://app_ro:{PW}@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require"
+URL = f"postgresql://app_ro:{PW}@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require"
 
 PSQL = r"""#!/bin/sh
 echo "psql|$*|$PGHOST|$PGPORT|$PGUSER|$PGDATABASE|$PGSSLMODE|$PGOPTIONS|${DATABASE_URL-unset}|${PGPASSWORD:+pw}" >> <W>/calls.log
@@ -93,7 +93,7 @@ CASES = [
                           ["whereis", "--neon-profile", "work"] + NEON]),
     ("whereis", {}, [["whereis"] + NEON, ["whereis", "--source", "neon", "--branch", "main",
                                          "--neon-project", "proj-x", "--json"]]),
-    ("whereis-plain-host", {"url.txt": f"postgres://app%40x:{PW}@db.example.test:6543/\n"},
+    ("whereis-plain-host", {"url.txt": f"postgres://app%40x:{PW}@db.example.com:6543/\n"},
      [["whereis"] + NEON, ["query", "select 1"] + NEON]),
     ("whereis-unmapped", {"endpoints.json": json.dumps([{"id": "ep-other", "branch_id": "br-9"}])},
      [["whereis"] + NEON]),

@@ -331,8 +331,9 @@ mod tests {
     /// Test: this test.
     #[test]
     fn url_parts_match_urllib() {
-        let p = parse_url("postgresql://a%40b:p%2Fw@EP-x-1-pooler.r.example/db%20x").expect("ok");
-        assert_eq!(p.host, "ep-x-1-pooler.r.example");
+        let p =
+            parse_url("postgresql://a%40b:p%2Fw@EP-x-1-pooler.r.example.com/db%20x").expect("ok");
+        assert_eq!(p.host, "ep-x-1-pooler.r.example.com");
         assert_eq!(p.endpoint.as_deref(), Some("ep-x-1"));
         assert!(p.pooled);
         assert_eq!((p.user.as_str(), p.password.as_str()), ("a@b", "p/w"));

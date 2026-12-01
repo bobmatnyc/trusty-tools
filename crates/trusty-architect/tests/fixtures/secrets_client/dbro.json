@@ -23,7 +23,7 @@
     "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
     "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
     "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
     "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
     "proj/.vercel/project.json": "{}\n",
     "bin/vercel": "#!/bin/sh\necho \"vercel|$1 $2 $4 $5 $6 $7 $8 $9\" >> <W>/calls.log\n[ -f <W>/vercel.fail ] && exit 1\ncat <W>/vercel.env > \"$3\"\n",
@@ -52,9 +52,9 @@
      "files": {
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
-      "calls.log": "neonctl|connection-string main --project-id proj-x --role-name app_ro --database-name appdb\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
+      "calls.log": "neonctl|connection-string main --project-id proj-x --role-name app_ro --database-name appdb\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "psql.in": "BEGIN READ ONLY;\nSET LOCAL statement_timeout = 15000;\nselect id, name from t;\nROLLBACK;\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
@@ -68,7 +68,7 @@
     "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
     "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
     "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
     "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
     "proj/.vercel/project.json": "{}\n",
     "bin/vercel": "#!/bin/sh\necho \"vercel|$1 $2 $4 $5 $6 $7 $8 $9\" >> <W>/calls.log\n[ -f <W>/vercel.fail ] && exit 1\ncat <W>/vercel.env > \"$3\"\n",
@@ -96,9 +96,9 @@
      "files": {
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
-      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
+      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "psql.in": "BEGIN READ ONLY;\nSET LOCAL statement_timeout = 15000;\nselect * from t;\nROLLBACK;\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
@@ -123,9 +123,9 @@
      "files": {
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
-      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\nneonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
+      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\nneonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "psql.in": "BEGIN READ ONLY;\nSET LOCAL statement_timeout = 15000;\nselect * from t;\nROLLBACK;\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
@@ -139,7 +139,7 @@
     "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
     "rows.csv": "a,b\n",
     "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
     "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
     "proj/.vercel/project.json": "{}\n",
     "bin/vercel": "#!/bin/sh\necho \"vercel|$1 $2 $4 $5 $6 $7 $8 $9\" >> <W>/calls.log\n[ -f <W>/vercel.fail ] && exit 1\ncat <W>/vercel.env > \"$3\"\n",
@@ -164,9 +164,9 @@
      "files": {
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "a,b\n",
-      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
+      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "psql.in": "BEGIN READ ONLY;\nSET LOCAL statement_timeout = 15000;\nselect 1 as a, 2 as b;\nROLLBACK;\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
@@ -180,7 +180,7 @@
     "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
     "rows.csv": "",
     "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
     "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
     "proj/.vercel/project.json": "{}\n",
     "bin/vercel": "#!/bin/sh\necho \"vercel|$1 $2 $4 $5 $6 $7 $8 $9\" >> <W>/calls.log\n[ -f <W>/vercel.fail ] && exit 1\ncat <W>/vercel.env > \"$3\"\n",
@@ -205,9 +205,9 @@
      "files": {
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "",
-      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
+      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "psql.in": "BEGIN READ ONLY;\nSET LOCAL statement_timeout = 15000;\nselect 1 where false;\nROLLBACK;\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
@@ -221,7 +221,7 @@
     "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
     "rows.csv": "a,a,b\n1,2,3\n\nx\n",
     "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
     "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
     "proj/.vercel/project.json": "{}\n",
     "bin/vercel": "#!/bin/sh\necho \"vercel|$1 $2 $4 $5 $6 $7 $8 $9\" >> <W>/calls.log\n[ -f <W>/vercel.fail ] && exit 1\ncat <W>/vercel.env > \"$3\"\n",
@@ -247,9 +247,9 @@
      "files": {
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "a,a,b\n1,2,3\n\nx\n",
-      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
+      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "psql.in": "BEGIN READ ONLY;\nSET LOCAL statement_timeout = 15000;\nselect 1 a, 2 a;\nROLLBACK;\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
@@ -263,7 +263,7 @@
     "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
     "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
     "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
     "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
     "proj/.vercel/project.json": "{}\n",
     "bin/vercel": "#!/bin/sh\necho \"vercel|$1 $2 $4 $5 $6 $7 $8 $9\" >> <W>/calls.log\n[ -f <W>/vercel.fail ] && exit 1\ncat <W>/vercel.env > \"$3\"\n",
@@ -289,7 +289,7 @@
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
      }
@@ -312,7 +312,7 @@
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
      }
@@ -335,7 +335,7 @@
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
      }
@@ -358,7 +358,7 @@
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
      }
@@ -381,7 +381,7 @@
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
      }
@@ -404,7 +404,7 @@
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
      }
@@ -427,7 +427,7 @@
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
      }
@@ -450,7 +450,7 @@
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
      }
@@ -473,7 +473,7 @@
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
      }
@@ -496,7 +496,7 @@
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
      }
@@ -519,7 +519,7 @@
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
      }
@@ -542,7 +542,7 @@
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
      }
@@ -565,7 +565,7 @@
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
      }
@@ -587,9 +587,9 @@
      "files": {
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
-      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
+      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "psql.in": "BEGIN READ ONLY;\nSET LOCAL statement_timeout = 15000;\nselect set_config('a','b',false);\nROLLBACK;\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
@@ -612,9 +612,9 @@
      "files": {
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
-      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
+      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "psql.in": "BEGIN READ ONLY;\nSET LOCAL statement_timeout = 15000;\nselect set_config('a','b',false);\nROLLBACK;\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
@@ -628,7 +628,7 @@
     "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
     "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
     "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
     "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
     "proj/.vercel/project.json": "{}\n",
     "bin/vercel": "#!/bin/sh\necho \"vercel|$1 $2 $4 $5 $6 $7 $8 $9\" >> <W>/calls.log\n[ -f <W>/vercel.fail ] && exit 1\ncat <W>/vercel.env > \"$3\"\n",
@@ -653,9 +653,9 @@
      "files": {
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
-      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
+      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "psql.in": "BEGIN READ ONLY;\nSET LOCAL statement_timeout = 15000;\nselect 'drop table x' as w;\nROLLBACK;\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
@@ -678,9 +678,9 @@
      "files": {
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
-      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\nneonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
+      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\nneonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "psql.in": "BEGIN READ ONLY;\nSET LOCAL statement_timeout = 15000;\nshow search_path;\nROLLBACK;\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
@@ -703,9 +703,9 @@
      "files": {
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
-      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\nneonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\nneonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
+      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\nneonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\nneonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "psql.in": "BEGIN READ ONLY;\nSET LOCAL statement_timeout = 15000;\nexplain select 1;\nROLLBACK;\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
@@ -728,9 +728,9 @@
      "files": {
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
-      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\nneonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\nneonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
+      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\nneonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\nneonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "psql.in": "BEGIN READ ONLY;\nSET LOCAL statement_timeout = 15000;\nexplain select 1;\nROLLBACK;\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
@@ -753,9 +753,9 @@
      "files": {
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
-      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\nneonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\nneonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\nneonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
+      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\nneonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\nneonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\nneonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "psql.in": "BEGIN READ ONLY;\nSET LOCAL statement_timeout = 15000;\nselect updated_at from t;\nROLLBACK;\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
@@ -778,9 +778,9 @@
      "files": {
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
-      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\nneonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\nneonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\nneonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\nneonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
+      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\nneonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\nneonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\nneonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\nneonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "psql.in": "BEGIN READ ONLY;\nSET LOCAL statement_timeout = 15000;\nSELECT 1;\nROLLBACK;\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
@@ -795,7 +795,7 @@
     "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
     "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
     "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
     "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
     "proj/.vercel/project.json": "{}\n",
     "bin/vercel": "#!/bin/sh\necho \"vercel|$1 $2 $4 $5 $6 $7 $8 $9\" >> <W>/calls.log\n[ -f <W>/vercel.fail ] && exit 1\ncat <W>/vercel.env > \"$3\"\n",
@@ -821,9 +821,9 @@
       "psql.fail": "",
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
-      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
+      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "psql.in": "BEGIN READ ONLY;\nSET LOCAL statement_timeout = 15000;\nselect 1;\nROLLBACK;\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
@@ -837,7 +837,7 @@
     "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
     "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
     "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
     "neon.fail": "",
     "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
     "proj/.vercel/project.json": "{}\n",
@@ -865,7 +865,7 @@
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
       "calls.log": "neonctl|connection-string main --project-id proj-x\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "neon.fail": "",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
@@ -889,7 +889,7 @@
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
       "calls.log": "neonctl|connection-string main --project-id proj-x\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "neon.fail": "",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
@@ -903,7 +903,7 @@
     "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
     "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
     "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
     "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
     "proj/.vercel/project.json": "{}\n",
     "bin/vercel": "#!/bin/sh\necho \"vercel|$1 $2 $4 $5 $6 $7 $8 $9\" >> <W>/calls.log\n[ -f <W>/vercel.fail ] && exit 1\ncat <W>/vercel.env > \"$3\"\n",
@@ -927,7 +927,7 @@
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
      }
@@ -940,7 +940,7 @@
     "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
     "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
     "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
     "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
     "proj/.vercel/project.json": "{}\n",
     "bin/vercel": "#!/bin/sh\necho \"vercel|$1 $2 $4 $5 $6 $7 $8 $9\" >> <W>/calls.log\n[ -f <W>/vercel.fail ] && exit 1\ncat <W>/vercel.env > \"$3\"\n",
@@ -967,9 +967,9 @@
      "files": {
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
-      "calls.log": "neonctl|--profile work connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
+      "calls.log": "neonctl|--profile work connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "psql.in": "BEGIN READ ONLY;\nSET LOCAL statement_timeout = 15000;\nselect 1;\nROLLBACK;\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
@@ -993,9 +993,9 @@
      "files": {
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
-      "calls.log": "neonctl|--profile work connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\nneonctl|--profile work connection-string main --project-id proj-x\nneonctl|--profile work endpoints list --project-id proj-x -o json\nneonctl|--profile work branches list --project-id proj-x -o json\n",
+      "calls.log": "neonctl|--profile work connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\nneonctl|--profile work connection-string main --project-id proj-x\nneonctl|--profile work endpoints list --project-id proj-x -o json\nneonctl|--profile work branches list --project-id proj-x -o json\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "psql.in": "BEGIN READ ONLY;\nSET LOCAL statement_timeout = 15000;\nselect 1;\nROLLBACK;\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
@@ -1009,7 +1009,7 @@
     "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
     "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
     "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
     "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
     "proj/.vercel/project.json": "{}\n",
     "bin/vercel": "#!/bin/sh\necho \"vercel|$1 $2 $4 $5 $6 $7 $8 $9\" >> <W>/calls.log\n[ -f <W>/vercel.fail ] && exit 1\ncat <W>/vercel.env > \"$3\"\n",
@@ -1035,7 +1035,7 @@
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
       "calls.log": "neonctl|connection-string main --project-id proj-x\nneonctl|endpoints list --project-id proj-x -o json\nneonctl|branches list --project-id proj-x -o json\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
      }
@@ -1059,7 +1059,7 @@
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
       "calls.log": "neonctl|connection-string main --project-id proj-x\nneonctl|endpoints list --project-id proj-x -o json\nneonctl|branches list --project-id proj-x -o json\nneonctl|connection-string main --project-id proj-x\nneonctl|endpoints list --project-id proj-x -o json\nneonctl|branches list --project-id proj-x -o json\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
      }
@@ -1072,7 +1072,7 @@
     "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
     "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
     "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-    "url.txt": "postgres://app%40x:s3cretPassw0rd@db.example.test:6543/\n",
+    "url.txt": "postgres://app%40x:s3cretPassw0rd@db.example.com:6543/\n",
     "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
     "proj/.vercel/project.json": "{}\n",
     "bin/vercel": "#!/bin/sh\necho \"vercel|$1 $2 $4 $5 $6 $7 $8 $9\" >> <W>/calls.log\n[ -f <W>/vercel.fail ] && exit 1\ncat <W>/vercel.env > \"$3\"\n",
@@ -1098,7 +1098,7 @@
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
       "calls.log": "neonctl|connection-string main --project-id proj-x\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgres://app%40x:s3cretPassw0rd@db.example.test:6543/\n",
+      "url.txt": "postgres://app%40x:s3cretPassw0rd@db.example.com:6543/\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
      }
@@ -1120,9 +1120,9 @@
      "files": {
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
-      "calls.log": "neonctl|connection-string main --project-id proj-x\nneonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|db.example.test|6543|app@x|app@x|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
+      "calls.log": "neonctl|connection-string main --project-id proj-x\nneonctl|connection-string main --project-id proj-x\npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|db.example.com|6543|app@x|app@x|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgres://app%40x:s3cretPassw0rd@db.example.test:6543/\n",
+      "url.txt": "postgres://app%40x:s3cretPassw0rd@db.example.com:6543/\n",
       "psql.in": "BEGIN READ ONLY;\nSET LOCAL statement_timeout = 15000;\nselect 1;\nROLLBACK;\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
@@ -1136,7 +1136,7 @@
     "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
     "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
     "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
     "endpoints.json": "[{\"id\": \"ep-other\", \"branch_id\": \"br-9\"}]",
     "proj/.vercel/project.json": "{}\n",
     "bin/vercel": "#!/bin/sh\necho \"vercel|$1 $2 $4 $5 $6 $7 $8 $9\" >> <W>/calls.log\n[ -f <W>/vercel.fail ] && exit 1\ncat <W>/vercel.env > \"$3\"\n",
@@ -1162,7 +1162,7 @@
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
       "calls.log": "neonctl|connection-string main --project-id proj-x\nneonctl|endpoints list --project-id proj-x -o json\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "endpoints.json": "[{\"id\": \"ep-other\", \"branch_id\": \"br-9\"}]",
       "proj/.vercel/project.json": "{}\n"
      }
@@ -1175,7 +1175,7 @@
     "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
     "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
     "branches.json": "{\"branches\": []}",
-    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
     "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
     "proj/.vercel/project.json": "{}\n",
     "bin/vercel": "#!/bin/sh\necho \"vercel|$1 $2 $4 $5 $6 $7 $8 $9\" >> <W>/calls.log\n[ -f <W>/vercel.fail ] && exit 1\ncat <W>/vercel.env > \"$3\"\n",
@@ -1201,7 +1201,7 @@
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
       "calls.log": "neonctl|connection-string main --project-id proj-x\nneonctl|endpoints list --project-id proj-x -o json\nneonctl|branches list --project-id proj-x -o json\n",
       "branches.json": "{\"branches\": []}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
      }
@@ -1214,7 +1214,7 @@
     "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
     "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
     "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
     "endpoints.json": "not json",
     "proj/.vercel/project.json": "{}\n",
     "bin/vercel": "#!/bin/sh\necho \"vercel|$1 $2 $4 $5 $6 $7 $8 $9\" >> <W>/calls.log\n[ -f <W>/vercel.fail ] && exit 1\ncat <W>/vercel.env > \"$3\"\n",
@@ -1240,7 +1240,7 @@
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
       "calls.log": "neonctl|connection-string main --project-id proj-x\nneonctl|endpoints list --project-id proj-x -o json\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "endpoints.json": "not json",
       "proj/.vercel/project.json": "{}\n"
      }
@@ -1253,8 +1253,8 @@
     "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
     "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
     "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-    "secret.url": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
-    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+    "secret.url": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
+    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
     "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
     "proj/.vercel/project.json": "{}\n",
     "bin/vercel": "#!/bin/sh\necho \"vercel|$1 $2 $4 $5 $6 $7 $8 $9\" >> <W>/calls.log\n[ -f <W>/vercel.fail ] && exit 1\ncat <W>/vercel.env > \"$3\"\n",
@@ -1279,10 +1279,10 @@
      "files": {
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
-      "calls.log": "psql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
+      "calls.log": "psql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "secret.url": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "secret.url": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "psql.in": "BEGIN READ ONLY;\nSET LOCAL statement_timeout = 15000;\nselect 1;\nROLLBACK;\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
@@ -1305,10 +1305,10 @@
      "files": {
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
-      "calls.log": "psql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
+      "calls.log": "psql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "secret.url": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "secret.url": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "psql.in": "BEGIN READ ONLY;\nSET LOCAL statement_timeout = 15000;\nselect 1;\nROLLBACK;\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
@@ -1328,10 +1328,10 @@
      "files": {
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
-      "calls.log": "psql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
+      "calls.log": "psql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "secret.url": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "secret.url": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "psql.in": "BEGIN READ ONLY;\nSET LOCAL statement_timeout = 15000;\nselect 1;\nROLLBACK;\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
@@ -1343,10 +1343,10 @@
    "name": "vercel",
    "files": {
     "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
-    "vercel.env": "OTHER=1\nDATABASE_URL=\"postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\"\nEMPTY=\n",
+    "vercel.env": "OTHER=1\nDATABASE_URL=\"postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\"\nEMPTY=\n",
     "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
     "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
     "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
     "proj/.vercel/project.json": "{}\n",
     "bin/vercel": "#!/bin/sh\necho \"vercel|$1 $2 $4 $5 $6 $7 $8 $9\" >> <W>/calls.log\n[ -f <W>/vercel.fail ] && exit 1\ncat <W>/vercel.env > \"$3\"\n",
@@ -1370,11 +1370,11 @@
      "code": 0,
      "files": {
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
-      "vercel.env": "OTHER=1\nDATABASE_URL=\"postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\"\nEMPTY=\n",
+      "vercel.env": "OTHER=1\nDATABASE_URL=\"postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\"\nEMPTY=\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
-      "calls.log": "vercel|env pull --environment production --yes   \npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
+      "calls.log": "vercel|env pull --environment production --yes   \npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "psql.in": "BEGIN READ ONLY;\nSET LOCAL statement_timeout = 15000;\nselect 1;\nROLLBACK;\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
@@ -1399,11 +1399,11 @@
      "code": 0,
      "files": {
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
-      "vercel.env": "OTHER=1\nDATABASE_URL=\"postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\"\nEMPTY=\n",
+      "vercel.env": "OTHER=1\nDATABASE_URL=\"postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\"\nEMPTY=\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
-      "calls.log": "vercel|env pull --environment production --yes   \npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\nvercel|env pull --environment preview --git-branch staging --yes \n",
+      "calls.log": "vercel|env pull --environment production --yes   \npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\nvercel|env pull --environment preview --git-branch staging --yes \n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "psql.in": "BEGIN READ ONLY;\nSET LOCAL statement_timeout = 15000;\nselect 1;\nROLLBACK;\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
@@ -1426,11 +1426,11 @@
      "code": 2,
      "files": {
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
-      "vercel.env": "OTHER=1\nDATABASE_URL=\"postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\"\nEMPTY=\n",
+      "vercel.env": "OTHER=1\nDATABASE_URL=\"postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\"\nEMPTY=\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
-      "calls.log": "vercel|env pull --environment production --yes   \npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\nvercel|env pull --environment preview --git-branch staging --yes \nvercel|env pull --environment preview --yes   \n",
+      "calls.log": "vercel|env pull --environment production --yes   \npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\nvercel|env pull --environment preview --git-branch staging --yes \nvercel|env pull --environment preview --yes   \n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "psql.in": "BEGIN READ ONLY;\nSET LOCAL statement_timeout = 15000;\nselect 1;\nROLLBACK;\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
@@ -1455,11 +1455,11 @@
      "code": 2,
      "files": {
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
-      "vercel.env": "OTHER=1\nDATABASE_URL=\"postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\"\nEMPTY=\n",
+      "vercel.env": "OTHER=1\nDATABASE_URL=\"postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\"\nEMPTY=\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
-      "calls.log": "vercel|env pull --environment production --yes   \npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\nvercel|env pull --environment preview --git-branch staging --yes \nvercel|env pull --environment preview --yes   \nvercel|env pull --environment preview --git-branch staging --yes \n",
+      "calls.log": "vercel|env pull --environment production --yes   \npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\nvercel|env pull --environment preview --git-branch staging --yes \nvercel|env pull --environment preview --yes   \nvercel|env pull --environment preview --git-branch staging --yes \n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "psql.in": "BEGIN READ ONLY;\nSET LOCAL statement_timeout = 15000;\nselect 1;\nROLLBACK;\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
@@ -1480,11 +1480,11 @@
      "code": 2,
      "files": {
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
-      "vercel.env": "OTHER=1\nDATABASE_URL=\"postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\"\nEMPTY=\n",
+      "vercel.env": "OTHER=1\nDATABASE_URL=\"postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\"\nEMPTY=\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
-      "calls.log": "vercel|env pull --environment production --yes   \npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\nvercel|env pull --environment preview --git-branch staging --yes \nvercel|env pull --environment preview --yes   \nvercel|env pull --environment preview --git-branch staging --yes \n",
+      "calls.log": "vercel|env pull --environment production --yes   \npsql|-X -q --csv -v ON_ERROR_STOP=1 -f -|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on -c statement_timeout=15000|unset|pw\nvercel|env pull --environment preview --git-branch staging --yes \nvercel|env pull --environment preview --yes   \nvercel|env pull --environment preview --git-branch staging --yes \n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "psql.in": "BEGIN READ ONLY;\nSET LOCAL statement_timeout = 15000;\nselect 1;\nROLLBACK;\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
@@ -1499,7 +1499,7 @@
     "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
     "vercel.fail": "",
     "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
     "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
     "proj/.vercel/project.json": "{}\n",
     "bin/vercel": "#!/bin/sh\necho \"vercel|$1 $2 $4 $5 $6 $7 $8 $9\" >> <W>/calls.log\n[ -f <W>/vercel.fail ] && exit 1\ncat <W>/vercel.env > \"$3\"\n",
@@ -1526,7 +1526,7 @@
       "vercel.fail": "",
       "calls.log": "vercel|env pull --environment production --yes   \n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
      }
@@ -1656,7 +1656,7 @@
     "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
     "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
     "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
     "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
     "proj/.vercel/project.json": "{}\n",
     "bin/vercel": "#!/bin/sh\necho \"vercel|$1 $2 $4 $5 $6 $7 $8 $9\" >> <W>/calls.log\n[ -f <W>/vercel.fail ] && exit 1\ncat <W>/vercel.env > \"$3\"\n",
@@ -1682,15 +1682,15 @@
       "-c",
       "echo \"u=$(printf %s \"$RO_URL\" | sed 's/:[^:@]*@/:PW@/')\"; pwd; echo \"raw=$RO_URL\"; echo \"e $RO_URL\" >&2; touch <W>/child.ran; exit 4"
      ],
-     "stdout": "u=postgresql://app_ro:PW@ep-cool-river-123456.us-east-2.aws.example.tech/appdb?sslmode=require&options=-c%20default_transaction_read_only%3Don\n<W>/proj\nraw=[redacted]\n",
+     "stdout": "u=postgresql://app_ro:PW@ep-cool-river-123456.us-east-2.example.com/appdb?sslmode=require&options=-c%20default_transaction_read_only%3Don\n<W>/proj\nraw=[redacted]\n",
      "stderr": "# source=neon key=- endpoint=ep-cool-river-123456 database=appdb role=app_ro\ne [redacted]\n",
      "code": 4,
      "files": {
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
-      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q -At -c SHOW default_transaction_read_only|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on|unset|pw\n",
+      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q -At -c SHOW default_transaction_read_only|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on|unset|pw\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "child.ran": "",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
@@ -1720,9 +1720,9 @@
      "files": {
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
-      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q -At -c SHOW default_transaction_read_only|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on|unset|pw\nneonctl|connection-string main --project-id proj-x\npsql|-X -q -At -c SHOW default_transaction_read_only|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on|unset|pw\n",
+      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q -At -c SHOW default_transaction_read_only|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on|unset|pw\nneonctl|connection-string main --project-id proj-x\npsql|-X -q -At -c SHOW default_transaction_read_only|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on|unset|pw\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "child.ran": "",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
@@ -1736,7 +1736,7 @@
     "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
     "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
     "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?options=-c%20search_path%3Dx&sslmode=require&a=\n",
+    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?options=-c%20search_path%3Dx&sslmode=require&a=\n",
     "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
     "proj/.vercel/project.json": "{}\n",
     "bin/vercel": "#!/bin/sh\necho \"vercel|$1 $2 $4 $5 $6 $7 $8 $9\" >> <W>/calls.log\n[ -f <W>/vercel.fail ] && exit 1\ncat <W>/vercel.env > \"$3\"\n",
@@ -1762,15 +1762,15 @@
       "-c",
       "echo \"u=$(printf %s \"$RO_URL\" | sed 's/:[^:@]*@/:PW@/')\"; pwd; echo \"raw=$RO_URL\"; echo \"e $RO_URL\" >&2; touch <W>/child.ran; exit 4"
      ],
-     "stdout": "u=postgresql://app_ro:PW@ep-cool-river-123456.us-east-2.aws.example.tech/appdb?sslmode=require&a=&options=-c%20search_path%3Dx%20-c%20default_transaction_read_only%3Don\n<W>/proj\nraw=[redacted]\n",
+     "stdout": "u=postgresql://app_ro:PW@ep-cool-river-123456.us-east-2.example.com/appdb?sslmode=require&a=&options=-c%20search_path%3Dx%20-c%20default_transaction_read_only%3Don\n<W>/proj\nraw=[redacted]\n",
      "stderr": "# source=neon key=- endpoint=ep-cool-river-123456 database=appdb role=app_ro\ne [redacted]\n",
      "code": 4,
      "files": {
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
-      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q -At -c SHOW default_transaction_read_only|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on|unset|pw\n",
+      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q -At -c SHOW default_transaction_read_only|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on|unset|pw\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?options=-c%20search_path%3Dx&sslmode=require&a=\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?options=-c%20search_path%3Dx&sslmode=require&a=\n",
       "child.ran": "",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
@@ -1784,7 +1784,7 @@
     "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
     "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
     "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require&options=-c+default_transaction_read_only%3Don\n",
+    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require&options=-c+default_transaction_read_only%3Don\n",
     "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
     "proj/.vercel/project.json": "{}\n",
     "bin/vercel": "#!/bin/sh\necho \"vercel|$1 $2 $4 $5 $6 $7 $8 $9\" >> <W>/calls.log\n[ -f <W>/vercel.fail ] && exit 1\ncat <W>/vercel.env > \"$3\"\n",
@@ -1810,15 +1810,15 @@
       "-c",
       "echo \"u=$(printf %s \"$RO_URL\" | sed 's/:[^:@]*@/:PW@/')\"; pwd; echo \"raw=$RO_URL\"; echo \"e $RO_URL\" >&2; touch <W>/child.ran; exit 4"
      ],
-     "stdout": "u=postgresql://app_ro:PW@ep-cool-river-123456.us-east-2.aws.example.tech/appdb?sslmode=require&options=-c%20default_transaction_read_only%3Don\n<W>/proj\nraw=[redacted]\n",
+     "stdout": "u=postgresql://app_ro:PW@ep-cool-river-123456.us-east-2.example.com/appdb?sslmode=require&options=-c%20default_transaction_read_only%3Don\n<W>/proj\nraw=[redacted]\n",
      "stderr": "# source=neon key=- endpoint=ep-cool-river-123456 database=appdb role=app_ro\ne [redacted]\n",
      "code": 4,
      "files": {
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
-      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q -At -c SHOW default_transaction_read_only|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on|unset|pw\n",
+      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q -At -c SHOW default_transaction_read_only|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on|unset|pw\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require&options=-c+default_transaction_read_only%3Don\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require&options=-c+default_transaction_read_only%3Don\n",
       "child.ran": "",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
@@ -1832,7 +1832,7 @@
     "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
     "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
     "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
     "ro.txt": "off\n",
     "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
     "proj/.vercel/project.json": "{}\n",
@@ -1865,9 +1865,9 @@
      "files": {
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
-      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q -At -c SHOW default_transaction_read_only|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on|unset|pw\n",
+      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q -At -c SHOW default_transaction_read_only|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on|unset|pw\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "ro.txt": "off\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
@@ -1882,7 +1882,7 @@
     "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
     "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
     "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
     "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
     "proj/.vercel/project.json": "{}\n",
     "bin/vercel": "#!/bin/sh\necho \"vercel|$1 $2 $4 $5 $6 $7 $8 $9\" >> <W>/calls.log\n[ -f <W>/vercel.fail ] && exit 1\ncat <W>/vercel.env > \"$3\"\n",
@@ -1915,9 +1915,9 @@
       "ro.fail": "",
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
-      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q -At -c SHOW default_transaction_read_only|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on|unset|pw\n",
+      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q -At -c SHOW default_transaction_read_only|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on|unset|pw\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
      }
@@ -1930,7 +1930,7 @@
     "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
     "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
     "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
     "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
     "proj/.vercel/project.json": "{}\n",
     "bin/vercel": "#!/bin/sh\necho \"vercel|$1 $2 $4 $5 $6 $7 $8 $9\" >> <W>/calls.log\n[ -f <W>/vercel.fail ] && exit 1\ncat <W>/vercel.env > \"$3\"\n",
@@ -1961,7 +1961,7 @@
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
      }
@@ -1987,7 +1987,7 @@
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
      }
@@ -2013,7 +2013,7 @@
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
      }
@@ -2042,7 +2042,7 @@
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
       "calls.log": "neonctl|connection-string main --project-id proj-x\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
      }
@@ -2069,9 +2069,9 @@
      "files": {
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
-      "calls.log": "neonctl|connection-string main --project-id proj-x\nneonctl|connection-string main --project-id proj-x\npsql|-X -q -At -c SHOW default_transaction_read_only|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on|unset|pw\n",
+      "calls.log": "neonctl|connection-string main --project-id proj-x\nneonctl|connection-string main --project-id proj-x\npsql|-X -q -At -c SHOW default_transaction_read_only|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on|unset|pw\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
      }
@@ -2084,7 +2084,7 @@
     "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
     "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
     "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+    "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
     "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
     "proj/.vercel/project.json": "{}\n",
     "bin/vercel": "#!/bin/sh\necho \"vercel|$1 $2 $4 $5 $6 $7 $8 $9\" >> <W>/calls.log\n[ -f <W>/vercel.fail ] && exit 1\ncat <W>/vercel.env > \"$3\"\n",
@@ -2118,9 +2118,9 @@
      "files": {
       "secret.sh": "#!/bin/sh\ncat <W>/secret.url 2>/dev/null\n",
       "rows.csv": "id,name\n1,alpha\n2,\"b,eta \"\"q\"\"\"\n3,<PW>\n",
-      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q -At -c SHOW default_transaction_read_only|ep-cool-river-123456.us-east-2.aws.example.tech|5432|app_ro|appdb|require|-c default_transaction_read_only=on|unset|pw\n",
+      "calls.log": "neonctl|connection-string main --project-id proj-x\npsql|-X -q -At -c SHOW default_transaction_read_only|ep-cool-river-123456.us-east-2.example.com|5432|app_ro|appdb|require|-c default_transaction_read_only=on|unset|pw\n",
       "branches.json": "{\"branches\": [{\"id\": \"br-0\", \"name\": \"dev\"}, {\"id\": \"br-1\", \"name\": \"main\"}]}",
-      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.aws.example.tech/appdb?sslmode=require\n",
+      "url.txt": "postgresql://app_ro:s3cretPassw0rd@ep-cool-river-123456-pooler.us-east-2.example.com/appdb?sslmode=require\n",
       "endpoints.json": "{\"endpoints\": [{\"id\": \"ep-cool-river-123456\", \"branch_id\": \"br-1\", \"type\": \"read_write\"}]}",
       "proj/.vercel/project.json": "{}\n"
      }
