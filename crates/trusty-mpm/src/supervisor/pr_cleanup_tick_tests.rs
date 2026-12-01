@@ -139,7 +139,8 @@ fn a_pinned_repo_sweeps_through_its_bound_identity() {
     );
     let calls = env.calls();
     let want = format!("dir={} pr view 7 --repo {REPO}", gh_dir.display());
-    assert_eq!(calls.lines().count(), 2, "one read per tick: {calls}");
+    // #12409: the OPEN PR is read once; tick two's back-off holds.
+    assert_eq!(calls.lines().count(), 1, "one read: {calls}");
     assert!(
         calls.lines().all(|l| l.starts_with(&want)),
         "gh must run under the pinned config dir; want {want:?}, got:\n{calls}"

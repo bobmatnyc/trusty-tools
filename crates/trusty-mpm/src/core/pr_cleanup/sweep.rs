@@ -29,6 +29,7 @@ use tracing::{info, warn};
 
 use super::auth_backoff::{AuthBackoff, is_auth_failure};
 use super::driver::{ClaimEnder, Gh, Git, Landing};
+use super::read_budget::is_rate_limit;
 use super::registry::{CleanupRegistry, CleanupScope, OpenedPr};
 use super::{CallerOwnership, ClaimOwnership, CleanupRequest, DirtProbe, plan};
 
@@ -161,9 +162,18 @@ pub async fn run_sweep<G: Gh, T: Git, C: ClaimEnder>(
 /// passes its session store — and #12409: each entry's `gh` from `ghs`.
 ///
 /// #12409: an entry whose repo binds no identity is skipped before any `gh` or
-/// `git` runs, and [`AuthBackoff::report_unbound`] logs it once per gate.
+/// `git` runs, and [`AuthBackoff::report_unbound`] logs it once per gate. An
+/// entry whose checkout is gone is never read. The rest are read through the
+/// gate's [`ReadBudget`](super::read_budget::ReadBudget): due entries only,
+/// least recently read first, one token per read, and a rate limit ends the
+/// tick. No skipped or failed read can reach cleanup.
 /// Test: `sweep_stamps_only_a_fully_successful_run`,
-/// `an_unbound_repo_spawns_no_gh_and_touches_nothing`.
+/// `an_unbound_repo_spawns_no_gh_and_touches_nothing`,
+/// `a_missing_checkout_is_never_read`,
+/// `the_read_cap_bounds_each_tick_and_rotation_reaches_every_entry`,
+/// `a_not_merged_entry_is_not_reread_next_tick`,
+/// `a_rate_limit_ends_the_tick`,
+/// `a_repeated_read_error_is_logged_once`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_sweep_with<S: GhFor, T: Git, C: ClaimEnder>(
     ghs: &S,
@@ -176,7 +186,22 @@ pub(crate) async fn run_sweep_with<S: GhFor, T: Git, C: ClaimEnder>(
     backoff: &AuthBackoff,
 ) -> usize {
     let mut cleaned = 0usize;
-    for entry in registry.pending() {
+    let budget = backoff.budget();
+    // #12409: a checkout that no longer exists cannot be cleaned (`repo_mismatch`
+    // refuses before any step), so reading its PR from GitHub buys nothing.
+    let (live, missing): (Vec<_>, Vec<_>) = registry
+        .pending()
+        .into_iter()
+        .partition(|e| e.repo_root.is_dir());
+    if budget.should_log_missing_roots(missing.len()) {
+        info!(
+            count = missing.len(),
+            "pr cleanup sweep: pending entries name a checkout that no longer exists; \
+             skipping them without reading GitHub (`tm pr cleanup <n>` still acts by hand)"
+        );
+    }
+    // #12409: only entries due a read, least recently read first.
+    for entry in budget.due(Instant::now(), live) {
         if !backoff.may_poll(Instant::now()) {
             // Suspended: the reason was logged once when the window opened and
             // is published on /health for as long as it stays open.
@@ -208,13 +233,28 @@ pub(crate) async fn run_sweep_with<S: GhFor, T: Git, C: ClaimEnder>(
             // merge; a deferred entry never reaches here (`pending` drops it).
             head_only: entry.scope == CleanupScope::HeadOnly,
         };
+        // #12409: every `gh` read spends one token; an empty bucket or a
+        // rate-limit suspension ends the tick.
+        if !budget.take(Instant::now()) {
+            break;
+        }
         let view = match super::view_pr(&gh, &req) {
             Ok(v) => {
                 backoff.record_answer();
+                budget.record_answer();
                 v
             }
             Err(e) => {
                 let detail = format!("{e:#}");
+                if is_rate_limit(&detail) {
+                    // #12409: every further read deepens the limit; stop the tick.
+                    let window = budget.record_rate_limit(Instant::now());
+                    warn!(
+                        "pr cleanup sweep: GitHub rate limit; no reads for {}s: {detail}",
+                        window.as_secs()
+                    );
+                    break;
+                }
                 if is_auth_failure(&detail) {
                     if backoff.record_auth_failure(Instant::now(), &detail) {
                         warn!(
@@ -226,13 +266,19 @@ pub(crate) async fn run_sweep_with<S: GhFor, T: Git, C: ClaimEnder>(
                     continue;
                 }
                 backoff.record_answer();
-                warn!(pr = entry.pr, repo = %entry.repo, "pr cleanup sweep: cannot read PR: {e:#}");
+                budget.record_answer();
+                // #12409: back off this entry; log each wording once per window.
+                budget.record_miss(Instant::now(), &entry);
+                if budget.should_log_error(Instant::now(), &detail) {
+                    warn!(pr = entry.pr, repo = %entry.repo, "pr cleanup sweep: cannot read PR: {detail}");
+                }
                 continue;
             }
         };
         match sweep_decision(&entry, &view) {
             SweepDecision::AlreadyCleaned => continue,
             SweepDecision::NotMerged(reason) => {
+                budget.record_miss(Instant::now(), &entry);
                 info!(pr = entry.pr, repo = %entry.repo, "pr cleanup sweep: skipping — {reason}");
             }
             SweepDecision::Clean => {
@@ -259,6 +305,7 @@ pub(crate) async fn run_sweep_with<S: GhFor, T: Git, C: ClaimEnder>(
                         "pr cleanup sweep: cleanup did not complete; leaving it pending:\n{}",
                         report.render()
                     );
+                    budget.record_miss(Instant::now(), &entry);
                     continue;
                 }
                 if let Err(e) = registry.mark_cleaned(&entry.repo, entry.pr, Utc::now()) {
@@ -274,6 +321,7 @@ pub(crate) async fn run_sweep_with<S: GhFor, T: Git, C: ClaimEnder>(
                     );
                     continue;
                 }
+                budget.forget(&entry);
                 info!(pr = entry.pr, repo = %entry.repo, "pr cleanup sweep: cleaned up after merge");
                 cleaned += 1;
             }

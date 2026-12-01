@@ -29,6 +29,8 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
+use super::read_budget::ReadBudget;
+
 /// How many consecutive auth failures suspend the sweep's `gh` calls.
 ///
 /// Why: two, not three. An auth failure answers instantly and definitively —
@@ -107,6 +109,8 @@ struct State {
 #[derive(Default)]
 pub struct AuthBackoff {
     state: Mutex<State>,
+    /// #12409: the sweep's GitHub read budget, which must outlive a tick too.
+    budget: ReadBudget,
 }
 
 impl AuthBackoff {
@@ -114,6 +118,20 @@ impl AuthBackoff {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A gate over an explicit read budget (#12409) — tests size it small.
+    #[must_use]
+    pub fn with_budget(budget: ReadBudget) -> Self {
+        Self {
+            state: Mutex::default(),
+            budget,
+        }
+    }
+
+    /// The sweep's read budget (#12409).
+    pub fn budget(&self) -> &ReadBudget {
+        &self.budget
     }
 
     /// May the sweep spawn a `gh` call right now?

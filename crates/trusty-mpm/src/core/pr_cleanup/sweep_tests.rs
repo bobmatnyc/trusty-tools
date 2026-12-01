@@ -7,6 +7,7 @@
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use chrono::Utc;
 
@@ -50,6 +51,12 @@ impl Landing for NoLanding {
     ) -> Option<u64> {
         None
     }
+}
+
+/// #12409: a checkout that exists — the sweep never reads an entry whose
+/// checkout is gone. The git fakes still name `/repo`; they ignore the dir.
+fn root() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
 }
 
 fn entry(pr: u64, cleaned: bool, root: &Path) -> OpenedPr {
@@ -249,8 +256,7 @@ fn clean(_p: &Path) -> Option<DirtyWorktree> {
 async fn sweep_stamps_only_a_fully_successful_run() {
     let dir = tempfile::tempdir().expect("tempdir");
     let reg = CleanupRegistry::under_root(dir.path());
-    reg.record_open(entry(7275, false, Path::new("/repo")))
-        .expect("record");
+    reg.record_open(entry(7275, false, root())).expect("record");
 
     let gh = gh_merged();
     let git = git_nothing_left();
@@ -294,8 +300,7 @@ async fn sweep_stamps_only_a_fully_successful_run() {
 async fn sweep_leaves_a_dirty_worktree_pending() {
     let dir = tempfile::tempdir().expect("tempdir");
     let reg = CleanupRegistry::under_root(dir.path());
-    reg.record_open(entry(7275, false, Path::new("/repo")))
-        .expect("record");
+    reg.record_open(entry(7275, false, root())).expect("record");
 
     let gh = gh_merged();
     let git = git_one_tree("/repo/.claude/worktrees/agent-aa11");
@@ -335,8 +340,7 @@ async fn sweep_leaves_a_dirty_worktree_pending() {
 async fn sweep_skips_a_pr_that_has_not_merged() {
     let dir = tempfile::tempdir().expect("tempdir");
     let reg = CleanupRegistry::under_root(dir.path());
-    reg.record_open(entry(7275, false, Path::new("/repo")))
-        .expect("record");
+    reg.record_open(entry(7275, false, root())).expect("record");
 
     let gh = Scripted::new().on(
         "gh pr view 7275",
@@ -378,8 +382,7 @@ async fn sweep_stops_calling_gh_after_repeated_auth_failures() {
     let dir = tempfile::tempdir().expect("tempdir");
     let reg = CleanupRegistry::under_root(dir.path());
     for pr in [7275u64, 7276, 7277] {
-        reg.record_open(entry(pr, false, Path::new("/repo")))
-            .expect("record");
+        reg.record_open(entry(pr, false, root())).expect("record");
     }
 
     // `Scripted` with no route bails with its own message, so this fake answers
@@ -438,15 +441,16 @@ async fn sweep_stops_calling_gh_after_repeated_auth_failures() {
 /// then reports as a deliberate suspension. That is strictly worse than the
 /// tight loop, because it is silent and self-sustaining.
 /// What: three pending entries, a `gh` that always fails the way a deleted pull
-/// request fails, and two ticks. Every entry must still be asked on every tick
-/// — six calls — with nothing stamped and nothing published to `/health`.
+/// request fails, and two ticks. Every entry is asked on the first tick, and an
+/// entry recorded before the second is still asked on it — #12409: the three
+/// that failed are backed off, not re-read — with nothing stamped and nothing
+/// published to `/health`.
 #[tokio::test]
 async fn a_non_auth_failure_never_suspends_the_sweep() {
     let dir = tempfile::tempdir().expect("tempdir");
     let reg = CleanupRegistry::under_root(dir.path());
     for pr in [7275u64, 7276, 7277] {
-        reg.record_open(entry(pr, false, Path::new("/repo")))
-            .expect("record");
+        reg.record_open(entry(pr, false, root())).expect("record");
     }
 
     struct NotFound {
@@ -469,17 +473,17 @@ async fn a_non_auth_failure_never_suspends_the_sweep() {
     };
     let git = Scripted::new();
     let backoff = AuthBackoff::new();
-    const TICKS: usize = 2;
-    for _ in 0..TICKS {
-        let cleaned = run_sweep(&gh, &git, &NoClaims, &NoLanding, &clean, &reg, &backoff).await;
-        assert_eq!(cleaned, 0, "a failed read cleans nothing");
-    }
+    let cleaned = run_sweep(&gh, &git, &NoClaims, &NoLanding, &clean, &reg, &backoff).await;
+    assert_eq!(cleaned, 0, "a failed read cleans nothing");
+    reg.record_open(entry(7278, false, root())).expect("record");
+    let cleaned = run_sweep(&gh, &git, &NoClaims, &NoLanding, &clean, &reg, &backoff).await;
+    assert_eq!(cleaned, 0, "a failed read cleans nothing");
 
     let calls = *gh.calls.borrow();
     assert_eq!(
-        calls, 6,
-        "every pending entry is still asked on every tick; a per-entry error must not gate the \
-         host-wide sweep (made {calls} over {TICKS} tick(s) against 3 entries)"
+        calls, 4,
+        "every entry is asked on tick one and the new entry on tick two; a per-entry error \
+         must not gate the host-wide sweep (made {calls})"
     );
     assert!(
         backoff.degraded_reason().is_none(),
@@ -488,7 +492,7 @@ async fn a_non_auth_failure_never_suspends_the_sweep() {
     );
     assert_eq!(
         reg.pending().len(),
-        3,
+        4,
         "nothing is stamped on a failed read"
     );
 }
@@ -502,8 +506,9 @@ async fn a_non_auth_failure_never_suspends_the_sweep() {
 fn registry_with_scope(dir: &Path, scope: &str) -> CleanupRegistry {
     let reg = CleanupRegistry::under_root(dir);
     let body = format!(
-        "{{\"entries\":[{{\"pr\":7275,\"repo\":\"{REPO}\",\"repo_root\":\"/repo\",\
-         \"opened_at\":\"2026-09-23T00:00:00Z\",\"scope\":\"{scope}\"}}]}}"
+        "{{\"entries\":[{{\"pr\":7275,\"repo\":\"{REPO}\",\"repo_root\":\"{}\",\
+         \"opened_at\":\"2026-09-23T00:00:00Z\",\"scope\":\"{scope}\"}}]}}",
+        root().display()
     );
     std::fs::write(reg.path(), body).expect("write registry");
     reg
@@ -697,11 +702,10 @@ impl<'a> GhFor for OnlyBound<'a> {
 async fn an_unbound_repo_spawns_no_gh_and_touches_nothing() {
     let dir = tempfile::tempdir().expect("tempdir");
     let reg = CleanupRegistry::under_root(dir.path());
-    reg.record_open(entry(7275, false, Path::new("/repo")))
-        .expect("record");
+    reg.record_open(entry(7275, false, root())).expect("record");
     let bound = OpenedPr {
         repo: "acme/bound".to_string(),
-        ..entry(7276, false, Path::new("/bound"))
+        ..entry(7276, false, root())
     };
     reg.record_open(bound).expect("record");
     let gh = Scripted::new().on(
@@ -724,7 +728,8 @@ async fn an_unbound_repo_spawns_no_gh_and_touches_nothing() {
         assert_eq!(cleaned, 0);
     }
     let calls = gh.calls();
-    assert_eq!(calls.len(), 3, "only the bound repo is read: {calls:?}");
+    // #12409: one read — the OPEN PR is backed off on ticks two and three.
+    assert_eq!(calls.len(), 1, "only the bound repo is read: {calls:?}");
     assert!(
         calls.iter().all(|c| c.contains("--repo acme/bound")),
         "{calls:?}"
@@ -739,5 +744,224 @@ async fn an_unbound_repo_spawns_no_gh_and_touches_nothing() {
     assert!(
         !backoff.report_unbound(REPO, &format!("no github: binding resolved for {REPO}")),
         "the sweep already reported the unbound repo, once"
+    );
+}
+
+// ── #12409: the GitHub read budget ───────────────────────────────────────
+
+/// A `gh` that answers every `pr view` with `stderr` (failed) or an OPEN PR,
+/// and counts the calls per PR number.
+struct Counting {
+    fail_with: Option<String>,
+    calls: RefCell<Vec<String>>,
+}
+
+impl Counting {
+    fn open() -> Self {
+        Self {
+            fail_with: None,
+            calls: RefCell::new(Vec::new()),
+        }
+    }
+
+    fn failing(stderr: &str) -> Self {
+        Self {
+            fail_with: Some(stderr.to_string()),
+            calls: RefCell::new(Vec::new()),
+        }
+    }
+
+    fn count(&self) -> usize {
+        self.calls.borrow().len()
+    }
+}
+
+impl Gh for Counting {
+    fn run(&self, args: &[String]) -> anyhow::Result<CmdOut> {
+        self.calls.borrow_mut().push(args.join(" "));
+        Ok(match &self.fail_with {
+            Some(stderr) => CmdOut {
+                success: false,
+                stdout: String::new(),
+                stderr: stderr.clone(),
+            },
+            None => CmdOut {
+                success: true,
+                stdout: format!(
+                    "{{\"state\":\"OPEN\",\"headRefName\":\"{BRANCH}\",\"headRefOid\":\"{HEAD_OID}\"}}"
+                ),
+                stderr: String::new(),
+            },
+        })
+    }
+}
+
+fn registry_of(dir: &Path, prs: std::ops::RangeInclusive<u64>, root: &Path) -> CleanupRegistry {
+    let reg = CleanupRegistry::under_root(dir);
+    for pr in prs {
+        reg.record_open(entry(pr, false, root)).expect("record");
+    }
+    reg
+}
+
+/// 🔴 #12409: an entry whose checkout no longer exists is never read from
+/// GitHub, tick after tick, and stays pending.
+#[tokio::test]
+async fn a_missing_checkout_is_never_read() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let gone = dir.path().join("deleted-checkout");
+    let reg = registry_of(dir.path(), 1..=3, &gone);
+    let gh = Counting::open();
+    let backoff = AuthBackoff::new();
+    for _ in 0..3 {
+        let cleaned = run_sweep(
+            &gh,
+            &Scripted::new(),
+            &NoClaims,
+            &NoLanding,
+            &clean,
+            &reg,
+            &backoff,
+        )
+        .await;
+        assert_eq!(cleaned, 0);
+    }
+    assert_eq!(
+        gh.count(),
+        0,
+        "no gh for a missing checkout: {:?}",
+        gh.calls.borrow()
+    );
+    assert_eq!(reg.pending().len(), 3, "nothing is stamped or dropped");
+}
+
+/// 🔴 #12409: one tick spends at most the burst, and over ticks every entry is
+/// read — the never-read ones before any re-read.
+#[tokio::test]
+async fn the_read_cap_bounds_each_tick_and_rotation_reaches_every_entry() {
+    use crate::core::pr_cleanup::read_budget::{READ_BURST, ReadBudget};
+    let dir = tempfile::tempdir().expect("tempdir");
+    let reg = registry_of(dir.path(), 1..=40, root());
+    let gh = Counting::open();
+    // A zero refill refills the bucket every tick, as five minutes would.
+    let backoff = AuthBackoff::with_budget(ReadBudget::with_limits(READ_BURST, Duration::ZERO));
+    let mut per_tick = Vec::new();
+    for _ in 0..4 {
+        let before = gh.count();
+        run_sweep(
+            &gh,
+            &Scripted::new(),
+            &NoClaims,
+            &NoLanding,
+            &clean,
+            &reg,
+            &backoff,
+        )
+        .await;
+        per_tick.push(gh.count() - before);
+    }
+    assert_eq!(
+        per_tick,
+        vec![15, 15, 10, 0],
+        "cap per tick, then back-off holds"
+    );
+    let mut read: Vec<String> = gh.calls.borrow().clone();
+    read.sort();
+    read.dedup();
+    assert_eq!(read.len(), 40, "every entry read exactly once: {read:?}");
+}
+
+/// 🔴 #12409: a PR that read as not merged is not re-read on the next tick.
+#[tokio::test]
+async fn a_not_merged_entry_is_not_reread_next_tick() {
+    use crate::core::pr_cleanup::read_budget::ReadBudget;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let reg = registry_of(dir.path(), 1..=2, root());
+    let gh = Counting::open();
+    let backoff = AuthBackoff::with_budget(ReadBudget::with_limits(100, Duration::ZERO));
+    for _ in 0..5 {
+        run_sweep(
+            &gh,
+            &Scripted::new(),
+            &NoClaims,
+            &NoLanding,
+            &clean,
+            &reg,
+            &backoff,
+        )
+        .await;
+    }
+    assert_eq!(gh.count(), 2, "{:?}", gh.calls.borrow());
+    assert_eq!(reg.pending().len(), 2);
+}
+
+/// 🔴 #12409: a rate-limit answer ends the tick and suspends later ticks.
+#[tokio::test]
+async fn a_rate_limit_ends_the_tick() {
+    use crate::core::pr_cleanup::read_budget::ReadBudget;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let reg = registry_of(dir.path(), 1..=5, root());
+    let gh = Counting::failing("GraphQL: API rate limit exceeded for user ID 42.");
+    let backoff = AuthBackoff::with_budget(ReadBudget::with_limits(100, Duration::ZERO));
+    for _ in 0..3 {
+        let cleaned = run_sweep(
+            &gh,
+            &Scripted::new(),
+            &NoClaims,
+            &NoLanding,
+            &clean,
+            &reg,
+            &backoff,
+        )
+        .await;
+        assert_eq!(cleaned, 0);
+    }
+    assert_eq!(
+        gh.count(),
+        1,
+        "one read, then no more: {:?}",
+        gh.calls.borrow()
+    );
+    assert_eq!(reg.pending().len(), 5, "a rate limit never cleans or drops");
+    assert_eq!(backoff.degraded_reason(), None, "not an auth failure");
+}
+
+/// 🔴 #12409: the same read error across many entries is logged once.
+#[tokio::test]
+async fn a_repeated_read_error_is_logged_once() {
+    use crate::core::pr_cleanup::read_budget::ReadBudget;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let reg = registry_of(dir.path(), 1..=5, root());
+    let stderr = "GraphQL: Could not resolve to a repository with the name 'acme/gone'.";
+    let gh = Counting::failing(stderr);
+    let backoff = AuthBackoff::with_budget(ReadBudget::with_limits(100, Duration::ZERO));
+    run_sweep(
+        &gh,
+        &Scripted::new(),
+        &NoClaims,
+        &NoLanding,
+        &clean,
+        &reg,
+        &backoff,
+    )
+    .await;
+    assert_eq!(gh.count(), 5, "a per-entry error does not stop the tick");
+    // The detail the sweep keyed on, for a PR it did not read.
+    let req = crate::core::pr_cleanup::CleanupRequest {
+        pr: 99,
+        repo: Some(REPO.to_string()),
+        repo_root: root().to_path_buf(),
+        dry_run: false,
+        head_only: false,
+    };
+    let detail = format!(
+        "{:#}",
+        crate::core::pr_cleanup::view_pr(&gh, &req).expect_err("fails")
+    );
+    assert!(
+        !backoff
+            .budget()
+            .should_log_error(std::time::Instant::now(), &detail),
+        "the sweep already logged this wording: {detail}"
     );
 }
