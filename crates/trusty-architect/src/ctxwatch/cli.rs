@@ -148,7 +148,8 @@ fn os_fatal(e: &std::io::Error, path: &Path) -> CtxWatchError {
 
 /// `save_json_atomic(path, obj)`: `<path>.tmp`, then `os.replace`, in
 /// `json.dump`'s default bytes (the Python poller writes the same file).
-fn save_json_atomic(path: &Path, obj: &Json) -> Result<(), CtxWatchError> {
+/// #12294 W3e-2: `il-cron` saves its state with it too.
+pub(crate) fn save_json_atomic(path: &Path, obj: &Json) -> Result<(), CtxWatchError> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| os_fatal(&e, dir))?;
     }

@@ -78,6 +78,7 @@ pub mod il;
 pub mod ids36; // See #12029
 pub mod il_agent;
 pub mod ilarchive; // See #12294 W3e-2
+pub mod ilcron; // See #12294 W3e-2
 pub mod inbox; // See #12288
 pub mod instructions; // See #12283
 pub mod ledger;

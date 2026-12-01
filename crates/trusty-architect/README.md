@@ -323,6 +323,49 @@ Departures from the Python:
 - An error the script lets escape as a traceback is one `error: ...` line,
   exit 1.
 
+## Cadence jobs (`ilcron`, `trusty-architect-il-jobs il-cron`)
+
+The port of `il-cron.py` (#12294 W3e-2): the deterministic scheduler for
+the Intent Ledger cadence jobs (SPEC-IL-01 section 4). It runs each due job
+of the schedule's `jobs` at most once per cycle (3500 s, unless `--force`),
+retries a failed job every cycle and raises it once after three failures.
+Builtins act on every project of `sessions`: `prune` (datg prune, il-archive
+`dashboard prune` and `pm-ledger prune`), `rotate`, `size-check` and
+`pilot-rescore` (writes `<briefs>/<date>-t08-pilot-rescore.md`). The state
+is `il-cron-state.json`, in the bytes `json.dump` writes. No poller or
+schedule runs it yet.
+
+```text
+trusty-architect-il-jobs il-cron [--dry-run] [--force] [--now ISO] [--list]
+```
+
+The script's variables (`IL_SCHEDULE`, `IL_CRON_STATE`,
+`SUPERVISOR_INBOX_DIR`, `DATG_CMD`, `IL_ARCHIVE_CMD`, `IL_BRIEFS_DIR`)
+override the defaults. `tests/ilcron_parity.rs` replays the frozen script's
+goldens; `tests/ilcron_fail_closed.rs` holds the departures.
+
+Departures from the Python:
+
+- A cron state or schedule that exists but does not load is one
+  `il-cron|error|StateUnreadable` or `ScheduleUnreadable` alert: nothing runs
+  and nothing is written. The script reads `{}`, so every job runs again (or
+  none does) and the cycle stamp moves on.
+- A job whose `due` or `every` is set but does not parse is not run; it
+  raises `il-cron|<name>|config|<hour>` each cycle. The script runs it at
+  once, or treats a bad period as a one-shot.
+- `size-check` fails for a `state.json` whose size cannot be read, and
+  `pilot-rescore` fails for a `log.jsonl` that cannot be read (a missing
+  file is still skipped or empty). The script skips the first and counts
+  zero events for the second.
+- A missing schedule warns on stderr.
+- `DATG_CMD` and `IL_ARCHIVE_CMD` default to the Rust ports
+  (`trusty-architect-il` beside the binary, and its own `il-archive` verb);
+  the script runs its sibling Python scripts. A bad `DATG_CMD` or
+  `IL_ARCHIVE_CMD` exits 1 before the cycle. A default path with no checkout
+  and no variable refuses, exit 1.
+- The command line exits 1 when a cycle raised an error or config alert, and
+  `--list` of a state that does not load exits 1; the script exits 0.
+
 ## Dependency rule
 
 The crate depends only on std, `serde`, `serde_json`, `thiserror`,
