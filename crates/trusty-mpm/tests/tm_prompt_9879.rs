@@ -372,7 +372,8 @@ fn recording_socket(dir: &Path) -> (PathBuf, std::sync::Arc<std::sync::Mutex<Vec
 fn the_session_start_hook_marks_the_run_headless() {
     let s = Scratch::new("hook");
     let (socket, lines) = recording_socket(&s.root.join("hooksock"));
-    let hook_bin = PathBuf::from(crate::common::tm_bin());
+    // #7568: the hook is a child of the isolated `tm prompt` and inherits its confinement.
+    let hook_bin = PathBuf::from(tm_command_in(&s.home).get_program());
     let (child, _daemon) = s.start(
         &["go", "--timeout-secs", "120"],
         "",
