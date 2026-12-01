@@ -44,7 +44,7 @@ REAL_PATH = os.environ["PATH"]
 NOW = datetime(2026, 10, 11, 5, 0, tzinfo=timezone.utc)
 R5 = "2026-10-11T07:20:00Z"
 RW = "2026-10-17T15:00:00Z"
-A1, A2 = "acct-one@example.invalid", "acct-two@example.invalid"
+A1, A2 = "acct-one@example.com", "acct-two@example.com"
 
 
 def iso(t):

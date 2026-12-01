@@ -54,7 +54,7 @@
     "tm-a,tm-b"
    ],
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 89, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 89, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
    ],
    "state": null,
    "tmux": null,
@@ -72,7 +72,7 @@
     "tm-a,tm-b"
    ],
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 89.9, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 89.9, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
    ],
    "state": null,
    "tmux": null,
@@ -90,12 +90,12 @@
     "tm-a,tm-b"
    ],
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 90, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 90, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
    ],
    "state": null,
    "tmux": null,
    "env": {},
-   "stdout": "tm-a medium acct-one@example.invalid at 90%\ntm-b medium acct-one@example.invalid at 90%\n",
+   "stdout": "tm-a medium acct-one@example.com at 90%\ntm-b medium acct-one@example.com at 90%\n",
    "stderr": "",
    "code": 0,
    "calls": [],
@@ -108,12 +108,12 @@
     "tm-a,tm-b"
    ],
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 94.5, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 94.5, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
    ],
    "state": null,
    "tmux": null,
    "env": {},
-   "stdout": "tm-a medium acct-one@example.invalid at 94.5%\ntm-b medium acct-one@example.invalid at 94.5%\n",
+   "stdout": "tm-a medium acct-one@example.com at 94.5%\ntm-b medium acct-one@example.com at 94.5%\n",
    "stderr": "",
    "code": 0,
    "calls": [],
@@ -126,12 +126,12 @@
     "tm-a,tm-b"
    ],
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 95, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 95, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
    ],
    "state": null,
    "tmux": null,
    "env": {},
-   "stdout": "tm-a low acct-one@example.invalid at 95%\ntm-b low acct-one@example.invalid at 95%\n",
+   "stdout": "tm-a low acct-one@example.com at 95%\ntm-b low acct-one@example.com at 95%\n",
    "stderr": "",
    "code": 0,
    "calls": [],
@@ -144,12 +144,12 @@
     "tm-a,tm-b"
    ],
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 100, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 100, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
    ],
    "state": null,
    "tmux": null,
    "env": {},
-   "stdout": "tm-a low acct-one@example.invalid at 100%\ntm-b low acct-one@example.invalid at 100%\n",
+   "stdout": "tm-a low acct-one@example.com at 100%\ntm-b low acct-one@example.com at 100%\n",
    "stderr": "",
    "code": 0,
    "calls": [],
@@ -162,7 +162,7 @@
     "tm-a,tm-b"
    ],
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pct5h\": 99, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 10, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 99, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 10, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
    ],
    "state": null,
    "tmux": null,
@@ -180,13 +180,13 @@
     "tm-a,tm-b"
    ],
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:59:00Z\", \"account\": \"acct-two@example.invalid\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 99, \"resetwk\": \"2026-10-17T15:00:00Z\"}",
-    "{\"ts\": \"2026-10-11T04:30:00Z\", \"account\": \"acct-one@example.invalid\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 10, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:59:00Z\", \"account\": \"acct-two@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 99, \"resetwk\": \"2026-10-17T15:00:00Z\"}",
+    "{\"ts\": \"2026-10-11T04:30:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 10, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
    ],
    "state": null,
    "tmux": null,
    "env": {},
-   "stdout": "tm-a low acct-two@example.invalid at 99%\ntm-b low acct-two@example.invalid at 99%\n",
+   "stdout": "tm-a low acct-two@example.com at 99%\ntm-b low acct-two@example.com at 99%\n",
    "stderr": "",
    "code": 0,
    "calls": [],
@@ -199,16 +199,16 @@
     "tm-a,tm-b"
    ],
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 97, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 97, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
    ],
-   "state": "{\"sessions\": {\"tm-a\": {\"level\": \"low\", \"at\": \"2026-10-10T01:00:00Z\", \"account\": \"acct-one@example.invalid\", \"reset\": \"2026-10-17T15:00:00Z\"}}}",
+   "state": "{\"sessions\": {\"tm-a\": {\"level\": \"low\", \"at\": \"2026-10-10T01:00:00Z\", \"account\": \"acct-one@example.com\", \"reset\": \"2026-10-17T15:00:00Z\"}}}",
    "tmux": null,
    "env": {},
-   "stdout": "tm-b low acct-one@example.invalid at 97%\n",
+   "stdout": "tm-b low acct-one@example.com at 97%\n",
    "stderr": "",
    "code": 0,
    "calls": [],
-   "state_after": "{\"sessions\": {\"tm-a\": {\"level\": \"low\", \"at\": \"2026-10-10T01:00:00Z\", \"account\": \"acct-one@example.invalid\", \"reset\": \"2026-10-17T15:00:00Z\"}}}"
+   "state_after": "{\"sessions\": {\"tm-a\": {\"level\": \"low\", \"at\": \"2026-10-10T01:00:00Z\", \"account\": \"acct-one@example.com\", \"reset\": \"2026-10-17T15:00:00Z\"}}}"
   },
   {
    "name": "gov_level_change",
@@ -217,16 +217,16 @@
     "tm-a,tm-b"
    ],
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 91, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 91, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
    ],
-   "state": "{\"sessions\": {\"tm-a\": {\"level\": \"low\", \"at\": \"2026-10-10T01:00:00Z\", \"account\": \"acct-one@example.invalid\", \"reset\": \"2026-10-17T15:00:00Z\"}}}",
+   "state": "{\"sessions\": {\"tm-a\": {\"level\": \"low\", \"at\": \"2026-10-10T01:00:00Z\", \"account\": \"acct-one@example.com\", \"reset\": \"2026-10-17T15:00:00Z\"}}}",
    "tmux": null,
    "env": {},
-   "stdout": "tm-a medium acct-one@example.invalid at 91%\ntm-b medium acct-one@example.invalid at 91%\n",
+   "stdout": "tm-a medium acct-one@example.com at 91%\ntm-b medium acct-one@example.com at 91%\n",
    "stderr": "",
    "code": 0,
    "calls": [],
-   "state_after": "{\"sessions\": {\"tm-a\": {\"level\": \"low\", \"at\": \"2026-10-10T01:00:00Z\", \"account\": \"acct-one@example.invalid\", \"reset\": \"2026-10-17T15:00:00Z\"}}}"
+   "state_after": "{\"sessions\": {\"tm-a\": {\"level\": \"low\", \"at\": \"2026-10-10T01:00:00Z\", \"account\": \"acct-one@example.com\", \"reset\": \"2026-10-17T15:00:00Z\"}}}"
   },
   {
    "name": "gov_restore_window_reset",
@@ -235,16 +235,16 @@
     "tm-a,tm-b"
    ],
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 97, \"resetwk\": \"2026-10-11T04:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 97, \"resetwk\": \"2026-10-11T04:00:00Z\"}"
    ],
-   "state": "{\"sessions\": {\"tm-a\": {\"level\": \"low\", \"at\": \"2026-10-10T01:00:00Z\", \"account\": \"acct-one@example.invalid\", \"reset\": \"2026-10-17T15:00:00Z\"}}}",
+   "state": "{\"sessions\": {\"tm-a\": {\"level\": \"low\", \"at\": \"2026-10-10T01:00:00Z\", \"account\": \"acct-one@example.com\", \"reset\": \"2026-10-17T15:00:00Z\"}}}",
    "tmux": null,
    "env": {},
    "stdout": "tm-a auto window reset, reading 0% under 90%\n",
    "stderr": "",
    "code": 0,
    "calls": [],
-   "state_after": "{\"sessions\": {\"tm-a\": {\"level\": \"low\", \"at\": \"2026-10-10T01:00:00Z\", \"account\": \"acct-one@example.invalid\", \"reset\": \"2026-10-17T15:00:00Z\"}}}"
+   "state_after": "{\"sessions\": {\"tm-a\": {\"level\": \"low\", \"at\": \"2026-10-10T01:00:00Z\", \"account\": \"acct-one@example.com\", \"reset\": \"2026-10-17T15:00:00Z\"}}}"
   },
   {
    "name": "gov_restore_account_changed",
@@ -253,16 +253,16 @@
     "tm-a,tm-b"
    ],
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 20, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 20, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
    ],
-   "state": "{\"sessions\": {\"tm-a\": {\"level\": \"low\", \"at\": \"2026-10-10T01:00:00Z\", \"account\": \"acct-two@example.invalid\", \"reset\": \"2026-10-11T07:20:00Z\"}}}",
+   "state": "{\"sessions\": {\"tm-a\": {\"level\": \"low\", \"at\": \"2026-10-10T01:00:00Z\", \"account\": \"acct-two@example.com\", \"reset\": \"2026-10-11T07:20:00Z\"}}}",
    "tmux": null,
    "env": {},
    "stdout": "tm-a auto account changed, reading 20% under 90%\n",
    "stderr": "",
    "code": 0,
    "calls": [],
-   "state_after": "{\"sessions\": {\"tm-a\": {\"level\": \"low\", \"at\": \"2026-10-10T01:00:00Z\", \"account\": \"acct-two@example.invalid\", \"reset\": \"2026-10-11T07:20:00Z\"}}}"
+   "state_after": "{\"sessions\": {\"tm-a\": {\"level\": \"low\", \"at\": \"2026-10-10T01:00:00Z\", \"account\": \"acct-two@example.com\", \"reset\": \"2026-10-11T07:20:00Z\"}}}"
   },
   {
    "name": "gov_restore_float_reading",
@@ -271,16 +271,16 @@
     "tm-a,tm-b"
    ],
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 42.5, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 42.5, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
    ],
-   "state": "{\"sessions\": {\"tm-a\": {\"level\": \"low\", \"at\": \"2026-10-10T01:00:00Z\", \"account\": \"acct-one@example.invalid\", \"reset\": \"2026-10-17T15:00:00Z\"}}}",
+   "state": "{\"sessions\": {\"tm-a\": {\"level\": \"low\", \"at\": \"2026-10-10T01:00:00Z\", \"account\": \"acct-one@example.com\", \"reset\": \"2026-10-17T15:00:00Z\"}}}",
    "tmux": null,
    "env": {},
    "stdout": "tm-a auto window reset, reading 42.5% under 90%\n",
    "stderr": "",
    "code": 0,
    "calls": [],
-   "state_after": "{\"sessions\": {\"tm-a\": {\"level\": \"low\", \"at\": \"2026-10-10T01:00:00Z\", \"account\": \"acct-one@example.invalid\", \"reset\": \"2026-10-17T15:00:00Z\"}}}"
+   "state_after": "{\"sessions\": {\"tm-a\": {\"level\": \"low\", \"at\": \"2026-10-10T01:00:00Z\", \"account\": \"acct-one@example.com\", \"reset\": \"2026-10-17T15:00:00Z\"}}}"
   },
   {
    "name": "gov_restore_no_weekly_figure",
@@ -289,16 +289,16 @@
     "tm-a,tm-b"
    ],
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": null, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": null, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
    ],
-   "state": "{\"sessions\": {\"tm-a\": {\"level\": \"low\", \"at\": \"2026-10-10T01:00:00Z\", \"account\": \"acct-one@example.invalid\", \"reset\": \"2026-10-17T15:00:00Z\"}}}",
+   "state": "{\"sessions\": {\"tm-a\": {\"level\": \"low\", \"at\": \"2026-10-10T01:00:00Z\", \"account\": \"acct-one@example.com\", \"reset\": \"2026-10-17T15:00:00Z\"}}}",
    "tmux": null,
    "env": {},
    "stdout": "tm-a auto window reset, reading 0% under 90%\n",
    "stderr": "",
    "code": 0,
    "calls": [],
-   "state_after": "{\"sessions\": {\"tm-a\": {\"level\": \"low\", \"at\": \"2026-10-10T01:00:00Z\", \"account\": \"acct-one@example.invalid\", \"reset\": \"2026-10-17T15:00:00Z\"}}}"
+   "state_after": "{\"sessions\": {\"tm-a\": {\"level\": \"low\", \"at\": \"2026-10-10T01:00:00Z\", \"account\": \"acct-one@example.com\", \"reset\": \"2026-10-17T15:00:00Z\"}}}"
   },
   {
    "name": "gov_stale_reading",
@@ -307,16 +307,16 @@
     "tm-a,tm-b"
    ],
    "ledger": [
-    "{\"ts\": \"2026-10-10T04:00:00Z\", \"account\": \"acct-one@example.invalid\", \"pct5h\": 10, \"reset5h\": null, \"pctwk\": 99, \"resetwk\": null}"
+    "{\"ts\": \"2026-10-10T04:00:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": null, \"pctwk\": 99, \"resetwk\": null}"
    ],
-   "state": "{\"sessions\": {\"tm-a\": {\"level\": \"low\", \"at\": \"2026-10-10T01:00:00Z\", \"account\": \"acct-one@example.invalid\", \"reset\": \"2026-10-17T15:00:00Z\"}}}",
+   "state": "{\"sessions\": {\"tm-a\": {\"level\": \"low\", \"at\": \"2026-10-10T01:00:00Z\", \"account\": \"acct-one@example.com\", \"reset\": \"2026-10-17T15:00:00Z\"}}}",
    "tmux": null,
    "env": {},
    "stdout": "",
    "stderr": "",
    "code": 0,
    "calls": [],
-   "state_after": "{\"sessions\": {\"tm-a\": {\"level\": \"low\", \"at\": \"2026-10-10T01:00:00Z\", \"account\": \"acct-one@example.invalid\", \"reset\": \"2026-10-17T15:00:00Z\"}}}"
+   "state_after": "{\"sessions\": {\"tm-a\": {\"level\": \"low\", \"at\": \"2026-10-10T01:00:00Z\", \"account\": \"acct-one@example.com\", \"reset\": \"2026-10-17T15:00:00Z\"}}}"
   },
   {
    "name": "gov_skip_sessions",
@@ -325,12 +325,12 @@
     "tm-architect,tm-architect-poll,tm-supervisor-collector,tm-a"
    ],
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 99, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 99, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
    ],
    "state": null,
    "tmux": null,
    "env": {},
-   "stdout": "tm-a low acct-one@example.invalid at 99%\n",
+   "stdout": "tm-a low acct-one@example.com at 99%\n",
    "stderr": "",
    "code": 0,
    "calls": [],
@@ -359,14 +359,14 @@
     "tm-a,tm-b"
    ],
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 99, \"resetwk\": \"2026-10-17T15:00:00Z\", \"invalid\": true}",
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 99, \"resetwk\": \"2026-10-17T15:00:00Z\", \"invalid\": true}",
     "not json",
-    "{\"ts\": \"2026-10-11T04:55:00Z\", \"account\": \"acct-one@example.invalid\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 91, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:55:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 91, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
    ],
    "state": null,
    "tmux": null,
    "env": {},
-   "stdout": "tm-a medium acct-one@example.invalid at 91%\ntm-b medium acct-one@example.invalid at 91%\n",
+   "stdout": "tm-a medium acct-one@example.com at 91%\ntm-b medium acct-one@example.com at 91%\n",
    "stderr": "",
    "code": 0,
    "calls": [],
@@ -379,12 +379,12 @@
     "tm-b,tm-a,,tm-a"
    ],
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 96, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 96, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
    ],
    "state": null,
    "tmux": null,
    "env": {},
-   "stdout": " low acct-one@example.invalid at 96%\ntm-a low acct-one@example.invalid at 96%\ntm-a low acct-one@example.invalid at 96%\ntm-b low acct-one@example.invalid at 96%\n",
+   "stdout": " low acct-one@example.com at 96%\ntm-a low acct-one@example.com at 96%\ntm-a low acct-one@example.com at 96%\ntm-b low acct-one@example.com at 96%\n",
    "stderr": "",
    "code": 0,
    "calls": [],
@@ -394,7 +394,7 @@
    "name": "gov_live_sessions",
    "argv": [],
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 96, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 96, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
    ],
    "state": null,
    "tmux": {
@@ -402,7 +402,7 @@
     "exit": 0
    },
    "env": {},
-   "stdout": "tm-a low acct-one@example.invalid at 96%\ntm-b low acct-one@example.invalid at 96%\n",
+   "stdout": "tm-a low acct-one@example.com at 96%\ntm-b low acct-one@example.com at 96%\n",
    "stderr": "",
    "code": 0,
    "calls": [
@@ -418,7 +418,7 @@
    "name": "gov_live_sessions_socket",
    "argv": [],
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 96, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 96, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
    ],
    "state": null,
    "tmux": {
@@ -428,7 +428,7 @@
    "env": {
     "TMUX_SOCKET": "/tmp/session-fixture.sock"
    },
-   "stdout": "tm-a low acct-one@example.invalid at 96%\ntm-b low acct-one@example.invalid at 96%\n",
+   "stdout": "tm-a low acct-one@example.com at 96%\ntm-b low acct-one@example.com at 96%\n",
    "stderr": "",
    "code": 0,
    "calls": [
@@ -446,7 +446,7 @@
    "name": "gov_live_tmux_fails",
    "argv": [],
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 96, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 96, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
    ],
    "state": null,
    "tmux": {
@@ -470,7 +470,7 @@
    "name": "gov_live_tmux_missing",
    "argv": [],
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 96, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 96, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
    ],
    "state": null,
    "tmux": null,
@@ -488,12 +488,12 @@
     "tm-a,tm-b"
    ],
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 96, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 96, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
    ],
    "state": "{not json",
    "tmux": null,
    "env": {},
-   "stdout": "tm-a low acct-one@example.invalid at 96%\ntm-b low acct-one@example.invalid at 96%\n",
+   "stdout": "tm-a low acct-one@example.com at 96%\ntm-b low acct-one@example.com at 96%\n",
    "stderr": "",
    "code": 0,
    "calls": [],
@@ -506,12 +506,12 @@
     "tm-a,tm-b"
    ],
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 96, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 96, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
    ],
    "state": "[1, 2]",
    "tmux": null,
    "env": {},
-   "stdout": "tm-a low acct-one@example.invalid at 96%\ntm-b low acct-one@example.invalid at 96%\n",
+   "stdout": "tm-a low acct-one@example.com at 96%\ntm-b low acct-one@example.com at 96%\n",
    "stderr": "",
    "code": 0,
    "calls": [],
@@ -524,7 +524,7 @@
     "tm-a,tm-b"
    ],
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 96, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 96, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
    ],
    "state": "{\"sessions\": [1]}",
    "tmux": null,
@@ -543,7 +543,7 @@
     "low"
    ],
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 96, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 96, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
    ],
    "state": null,
    "tmux": null,
@@ -552,7 +552,7 @@
    "stderr": "",
    "code": 0,
    "calls": [],
-   "state_after": "{\n \"sessions\": {\n  \"tm-a\": {\n   \"level\": \"low\",\n   \"at\": \"2026-10-11T05:00:00Z\",\n   \"account\": \"acct-one@example.invalid\",\n   \"reset\": \"2026-10-17T15:00:00Z\"\n  }\n }\n}"
+   "state_after": "{\n \"sessions\": {\n  \"tm-a\": {\n   \"level\": \"low\",\n   \"at\": \"2026-10-11T05:00:00Z\",\n   \"account\": \"acct-one@example.com\",\n   \"reset\": \"2026-10-17T15:00:00Z\"\n  }\n }\n}"
   },
   {
    "name": "gov_commit_keeps_other_keys",
@@ -562,7 +562,7 @@
     "medium"
    ],
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 92, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 92, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
    ],
    "state": "{\n \"note\": \"caf\\u00e9\",\n \"sessions\": {\n  \"tm-a\": {\n   \"level\": \"low\"\n  },\n  \"tm-b\": {\n   \"level\": \"medium\"\n  }\n }\n}",
    "tmux": null,
@@ -571,7 +571,7 @@
    "stderr": "",
    "code": 0,
    "calls": [],
-   "state_after": "{\n \"note\": \"caf\\u00e9\",\n \"sessions\": {\n  \"tm-a\": {\n   \"level\": \"low\"\n  },\n  \"tm-b\": {\n   \"level\": \"medium\"\n  },\n  \"tm-c\": {\n   \"level\": \"medium\",\n   \"at\": \"2026-10-11T05:00:00Z\",\n   \"account\": \"acct-one@example.invalid\",\n   \"reset\": \"2026-10-17T15:00:00Z\"\n  }\n }\n}"
+   "state_after": "{\n \"note\": \"caf\\u00e9\",\n \"sessions\": {\n  \"tm-a\": {\n   \"level\": \"low\"\n  },\n  \"tm-b\": {\n   \"level\": \"medium\"\n  },\n  \"tm-c\": {\n   \"level\": \"medium\",\n   \"at\": \"2026-10-11T05:00:00Z\",\n   \"account\": \"acct-one@example.com\",\n   \"reset\": \"2026-10-17T15:00:00Z\"\n  }\n }\n}"
   },
   {
    "name": "gov_commit_auto_forgets",
@@ -581,7 +581,7 @@
     "auto"
    ],
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 10, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 10, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
    ],
    "state": "{\n \"note\": \"caf\\u00e9\",\n \"sessions\": {\n  \"tm-a\": {\n   \"level\": \"low\"\n  },\n  \"tm-b\": {\n   \"level\": \"medium\"\n  }\n }\n}",
    "tmux": null,
@@ -617,7 +617,7 @@
     "low"
    ],
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 96, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 96, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
    ],
    "state": "{not json",
    "tmux": null,
@@ -626,7 +626,7 @@
    "stderr": "",
    "code": 0,
    "calls": [],
-   "state_after": "{\n \"sessions\": {\n  \"tm-a\": {\n   \"level\": \"low\",\n   \"at\": \"2026-10-11T05:00:00Z\",\n   \"account\": \"acct-one@example.invalid\",\n   \"reset\": \"2026-10-17T15:00:00Z\"\n  }\n }\n}"
+   "state_after": "{\n \"sessions\": {\n  \"tm-a\": {\n   \"level\": \"low\",\n   \"at\": \"2026-10-11T05:00:00Z\",\n   \"account\": \"acct-one@example.com\",\n   \"reset\": \"2026-10-17T15:00:00Z\"\n  }\n }\n}"
   },
   {
    "name": "gov_commit_bad_level",
@@ -636,7 +636,7 @@
     "high"
    ],
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 96, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 96, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
    ],
    "state": "{\n \"note\": \"caf\\u00e9\",\n \"sessions\": {\n  \"tm-a\": {\n   \"level\": \"low\"\n  },\n  \"tm-b\": {\n   \"level\": \"medium\"\n  }\n }\n}",
    "tmux": null,
@@ -655,7 +655,7 @@
     "low"
    ],
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 96, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 96, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
    ],
    "state": "{\"sessions\": \"x\"}",
    "tmux": null,
@@ -676,7 +676,7 @@
     "low"
    ],
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 96, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 96, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
    ],
    "state": null,
    "tmux": null,
@@ -685,7 +685,7 @@
    "stderr": "",
    "code": 0,
    "calls": [],
-   "state_after": "{\n \"sessions\": {\n  \"tm-a\": {\n   \"level\": \"low\",\n   \"at\": \"2026-10-11T05:00:00Z\",\n   \"account\": \"acct-one@example.invalid\",\n   \"reset\": \"2026-10-17T15:00:00Z\"\n  }\n }\n}"
+   "state_after": "{\n \"sessions\": {\n  \"tm-a\": {\n   \"level\": \"low\",\n   \"at\": \"2026-10-11T05:00:00Z\",\n   \"account\": \"acct-one@example.com\",\n   \"reset\": \"2026-10-17T15:00:00Z\"\n  }\n }\n}"
   },
   {
    "name": "gov_commit_one_arg",
@@ -694,7 +694,7 @@
     "tm-a"
    ],
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 96, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 96, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
    ],
    "state": null,
    "tmux": null,
@@ -711,7 +711,7 @@
     "--sessions"
    ],
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 96, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 96, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
    ],
    "state": null,
    "tmux": null,
@@ -728,7 +728,7 @@
     "extra"
    ],
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 96, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 96, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
    ],
    "state": null,
    "tmux": null,
@@ -746,12 +746,12 @@
     "tm-a"
    ],
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 96, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 96, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
    ],
    "state": null,
    "tmux": null,
    "env": {},
-   "stdout": "tm-a low acct-one@example.invalid at 96%\n",
+   "stdout": "tm-a low acct-one@example.com at 96%\n",
    "stderr": "",
    "code": 0,
    "calls": [],
@@ -763,12 +763,12 @@
     "--sessions=tm-b"
    ],
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 96, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 96, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
    ],
    "state": null,
    "tmux": null,
    "env": {},
-   "stdout": "tm-b low acct-one@example.invalid at 96%\n",
+   "stdout": "tm-b low acct-one@example.com at 96%\n",
    "stderr": "",
    "code": 0,
    "calls": [],
@@ -799,7 +799,7 @@
    },
    "state": null,
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
    ],
    "state_under_file": false,
    "stdout": "tm-a SENT /effort low\n",
@@ -850,7 +850,7 @@
      "tm-a": {
       "level": "low",
       "at": "<AT>",
-      "account": "acct-one@example.invalid",
+      "account": "acct-one@example.com",
       "reset": "2099-01-05T15:00:00Z"
      }
     }
@@ -883,7 +883,7 @@
    },
    "state": null,
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
    ],
    "state_under_file": false,
    "stdout": "tm-a SENT /effort medium\n",
@@ -944,7 +944,7 @@
      "tm-a": {
       "level": "medium",
       "at": "<AT>",
-      "account": "acct-one@example.invalid",
+      "account": "acct-one@example.com",
       "reset": "2099-01-05T15:00:00Z"
      }
     }
@@ -974,9 +974,9 @@
    "env": {
     "EFFORT_ECHO_SLEEP": "0"
    },
-   "state": "{\"sessions\": {\"tm-a\": {\"level\": \"low\", \"at\": \"2026-10-10T01:00:00Z\", \"account\": \"acct-one@example.invalid\", \"reset\": \"2026-10-17T15:00:00Z\"}}}",
+   "state": "{\"sessions\": {\"tm-a\": {\"level\": \"low\", \"at\": \"2026-10-10T01:00:00Z\", \"account\": \"acct-one@example.com\", \"reset\": \"2026-10-17T15:00:00Z\"}}}",
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
    ],
    "state_under_file": false,
    "stdout": "tm-a SENT /effort auto\n",
@@ -1050,7 +1050,7 @@
    "env": {},
    "state": null,
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
    ],
    "state_under_file": false,
    "stdout": "tm-a SENT /effort low\n",
@@ -1101,7 +1101,7 @@
      "tm-a": {
       "level": "low",
       "at": "<AT>",
-      "account": "acct-one@example.invalid",
+      "account": "acct-one@example.com",
       "reset": "2099-01-05T15:00:00Z"
      }
     }
@@ -1133,7 +1133,7 @@
    },
    "state": null,
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
    ],
    "state_under_file": false,
    "stdout": "tm-a SENT /effort low\n",
@@ -1184,7 +1184,7 @@
      "tm-a": {
       "level": "low",
       "at": "<AT>",
-      "account": "acct-one@example.invalid",
+      "account": "acct-one@example.com",
       "reset": "2099-01-05T15:00:00Z"
      }
     }
@@ -1216,7 +1216,7 @@
    },
    "state": null,
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
    ],
    "state_under_file": false,
    "stdout": "tm-a SENT /effort low\n",
@@ -1267,7 +1267,7 @@
      "tm-a": {
       "level": "low",
       "at": "<AT>",
-      "account": "acct-one@example.invalid",
+      "account": "acct-one@example.com",
       "reset": "2099-01-05T15:00:00Z"
      }
     }
@@ -1299,7 +1299,7 @@
    },
    "state": null,
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
    ],
    "state_under_file": false,
    "stdout": "tm-a SENT /effort low\n",
@@ -1350,7 +1350,7 @@
      "tm-a": {
       "level": "low",
       "at": "<AT>",
-      "account": "acct-one@example.invalid",
+      "account": "acct-one@example.com",
       "reset": "2099-01-05T15:00:00Z"
      }
     }
@@ -1382,7 +1382,7 @@
    },
    "state": null,
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
    ],
    "state_under_file": false,
    "stdout": "tm-a SKIP bad level high\n",
@@ -1415,7 +1415,7 @@
    },
    "state": null,
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
    ],
    "state_under_file": false,
    "stdout": "tm-a SKIP input box is typed\n",
@@ -1456,7 +1456,7 @@
    },
    "state": null,
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
    ],
    "state_under_file": false,
    "stdout": "tm-a SKIP input box is busy\n",
@@ -1498,7 +1498,7 @@
    },
    "state": null,
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
    ],
    "state_under_file": false,
    "stdout": "tm-a SKIP turn running\n",
@@ -1547,7 +1547,7 @@
    },
    "state": null,
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
    ],
    "state_under_file": false,
    "stdout": "tm-a SKIP turn running\n",
@@ -1607,7 +1607,7 @@
    },
    "state": null,
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
    ],
    "state_under_file": false,
    "stdout": "tm-a SENT /effort low\n",
@@ -1658,7 +1658,7 @@
      "tm-a": {
       "level": "low",
       "at": "<AT>",
-      "account": "acct-one@example.invalid",
+      "account": "acct-one@example.com",
       "reset": "2099-01-05T15:00:00Z"
      }
     }
@@ -1700,7 +1700,7 @@
    },
    "state": null,
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
    ],
    "state_under_file": false,
    "stdout": "tm-a SKIP turn running\n",
@@ -1749,7 +1749,7 @@
    },
    "state": null,
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
    ],
    "state_under_file": false,
    "stdout": "tm-a SENT /effort low\n",
@@ -1800,7 +1800,7 @@
      "tm-a": {
       "level": "low",
       "at": "<AT>",
-      "account": "acct-one@example.invalid",
+      "account": "acct-one@example.com",
       "reset": "2099-01-05T15:00:00Z"
      }
     }
@@ -1832,7 +1832,7 @@
    },
    "state": null,
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
    ],
    "state_under_file": false,
    "stdout": "tm-a SKIP input box is missing\n",
@@ -1873,7 +1873,7 @@
    },
    "state": null,
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
    ],
    "state_under_file": false,
    "stdout": "tm-a SKIP input box is no-prompt\n",
@@ -1914,7 +1914,7 @@
    },
    "state": null,
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
    ],
    "state_under_file": false,
    "stdout": "tm-a SKIP input box is \n",
@@ -1955,7 +1955,7 @@
    },
    "state": null,
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
    ],
    "state_under_file": false,
    "stdout": "tm-a SKIP echo mismatch: empty | \n",
@@ -2021,7 +2021,7 @@
    },
    "state": null,
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
    ],
    "state_under_file": false,
    "stdout": "tm-a SKIP echo mismatch: typed | /effort low/effort low\n",
@@ -2087,7 +2087,7 @@
    },
    "state": null,
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
    ],
    "state_under_file": true,
    "stdout": "tm-a SKIP commit failed\n",
@@ -2239,7 +2239,7 @@
    },
    "state": null,
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
    ],
    "state_under_file": false,
    "stdout": "",
@@ -2271,7 +2271,7 @@
    },
    "state": null,
    "ledger": [
-    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.invalid\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pctwk\": 96, \"resetwk\": \"2099-01-05T15:00:00Z\"}"
    ],
    "state_under_file": false,
    "stdout": "",

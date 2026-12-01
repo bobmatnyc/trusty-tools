@@ -245,7 +245,7 @@ fn commit_for_send(d: &Deps<'_>, session: &str, level: &str) -> Result<String, S
     let rows = read_ledger(&ledger).map_err(|e| fail(e.to_string()))?;
     let rd: Option<Rd> = reading(&rows, now).map_err(fail)?;
     let (mut state, warn) = load_state(&state_file);
-    let warn: String = warn.map(|w| fail(format!("{w}"))).unwrap_or_default();
+    let warn: String = warn.map(fail).unwrap_or_default();
     commit(&mut state, session, level, rd.as_ref(), now)
         .and_then(|()| save_state(&state, &state_file))
         .map(|()| warn.clone())

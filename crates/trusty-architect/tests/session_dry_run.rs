@@ -199,13 +199,13 @@ fn the_binary_runs_the_verbs_that_need_no_tmux() {
     // The binary runs on the system clock: a fresh row, so it is not stale.
     let ts = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ");
     let row = format!(
-        r#"{{"ts": "{ts}", "account": "acct-one@example.invalid", "pctwk": 96, "resetwk": "2099-01-05T15:00:00Z"}}"#
+        r#"{{"ts": "{ts}", "account": "acct-one@example.com", "pctwk": 96, "resetwk": "2099-01-05T15:00:00Z"}}"#
     );
     std::fs::write(d.join("ledger.jsonl"), format!("{row}\n")).unwrap();
     let (out, err, code) = bin(&["effort-governor", "--sessions", "tm-b,tm-a"], d, b"");
     assert_eq!(
         out,
-        "tm-a low acct-one@example.invalid at 96%\ntm-b low acct-one@example.invalid at 96%\n"
+        "tm-a low acct-one@example.com at 96%\ntm-b low acct-one@example.com at 96%\n"
     );
     assert_eq!((err.as_str(), code), ("", 0));
     let (out, _, code) = bin(&["effort-send", "tm-a", "high"], d, b"");
