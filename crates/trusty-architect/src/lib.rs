@@ -103,6 +103,7 @@ pub mod replay;
 pub mod ruling_pack; // See #12028 P1i
 mod scripted;
 pub mod secondary; // See #12286
+pub mod secrets_client; // See #12295 W3f-1
 // MB1595: the Architect's one job scheduler and its binary.
 pub mod sched;
 mod secret;
