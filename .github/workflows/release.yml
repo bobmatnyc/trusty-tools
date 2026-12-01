@@ -553,6 +553,7 @@ jobs:
               trusty-architect-il
               trusty-architect-il-agent
               trusty-architect-inbox
+              trusty-architect-instructions
               trusty-architect-level-lint
               trusty-architect-rc
               trusty-architect-replay
