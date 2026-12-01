@@ -279,7 +279,13 @@ fn call_writes(
     }
     let command = tool_input?.get("command")?.as_str()?;
     match anchor_writes(command) {
-        Ok(writes) if writes.iter().all(|w| *w == AnchorWrite::DirChange) => None,
+        Ok(writes)
+            if writes
+                .iter()
+                .all(|w| matches!(w, AnchorWrite::DirChange(_))) =>
+        {
+            None
+        }
         other => Some(other),
     }
 }
@@ -312,6 +318,8 @@ fn decide(
     };
     // #12322: the deny text quotes the command as written.
     anchors.command = command.map(str::to_owned);
+    // #12419 fix round: a spelled working directory that is an anchor directory.
+    anchors.anchored_work_dir = anchors.work_dir_is_anchor(&writes, cwd, home);
     judge_writes(&anchors, &writes, cwd, home)
 }
 
@@ -323,7 +331,10 @@ fn judge_writes(
     cwd: Option<&Path>,
     home: &Path,
 ) -> Option<String> {
-    let base = if writes.contains(&AnchorWrite::DirChange) {
+    let base = if writes
+        .iter()
+        .any(|w| matches!(w, AnchorWrite::DirChange(_)))
+    {
         None
     } else {
         cwd
@@ -373,6 +384,10 @@ struct Anchors {
     /// #12322: the raw Bash command, so a deny can show a `$(…)` body the
     /// segment splitter emptied. Display only; no verdict reads it.
     command: Option<String>,
+    /// #12419 fix round: the hook cwd or a spelled `cd`/`pushd` target is an
+    /// anchor directory ([`Self::work_dir_is_anchor`]), so a bare variable or
+    /// glob written there is refused.
+    anchored_work_dir: bool,
 }
 
 /// The live arming records.
@@ -396,6 +411,7 @@ impl Anchors {
             names: Vec::new(),
             table_names: None,
             command: None,
+            anchored_work_dir: false,
         }
     }
 
@@ -450,6 +466,7 @@ impl Anchors {
             names,
             table_names: None,
             command: None,
+            anchored_work_dir: false,
         })
     }
 
@@ -487,7 +504,7 @@ impl Anchors {
             } => self.judge_into(dest, names, *dest_too, base, home),
             AnchorWrite::IntoUnnamed(dir) => self.judge_unnamed(dir, base, home),
             AnchorWrite::Delete(word) => self.judge_delete(word, base, home),
-            AnchorWrite::DirChange => None,
+            AnchorWrite::DirChange(_) => None,
         }
     }
 

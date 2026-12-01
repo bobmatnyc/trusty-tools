@@ -86,3 +86,50 @@ fn a_pattern_target_in_an_anchor_directory_is_still_denied_12419() {
         assert!(pm_bash(&fx, command).is_some(), "allowed: {command}");
     }
 }
+
+/// Run `command` as the PM from `cwd`.
+fn pm_bash_in(fx: &Fixture, cwd: &std::path::Path, command: &str) -> Option<String> {
+    let mut p = payload(fx, "Bash", json!({ "command": command }));
+    p["cwd"] = json!(cwd.display().to_string());
+    evaluate(&p, &pm_env(fx), MpmConfig::default)
+}
+
+/// #12419 fix round (critic HIGH): when the directory a bare variable or glob
+/// lands in is spelled — a `cd`/`pushd` target, or the session cwd — and is an
+/// anchor directory, the write is refused; it is not the variable carve-out.
+#[test]
+fn a_bare_variable_in_an_anchor_working_directory_is_denied_12419() {
+    let fx = fixture();
+    let anchor_dir = fx.home.join(ANCHOR_ROOT);
+    for (cwd, command) in [
+        (
+            &fx.cwd,
+            "cd ~/.trusty-mpm && for f in config.toml; do sed -i '' s/a/b/ $f; done", // path-literal: allow (guard input)
+        ),
+        (&anchor_dir, "f=config.toml; echo x > $f"),
+        (&anchor_dir, "echo x > $PWD/$f"),
+        (&anchor_dir, "cp a.txt *.toml"),
+        (&fx.cwd, "pushd ~/.trusty-mpm && echo x > $f"), // path-literal: allow (guard input)
+        (&fx.cwd, "cd ~/.claude && echo x > $f.json"),
+        (&fx.cwd, "cd ~ && cd .trusty-mpm && echo x > $f"), // path-literal: allow (guard input)
+        // A loop body's verb is read like any other segment's.
+        (
+            &fx.cwd,
+            "for f in a; do cp a.txt ~/.trusty-mpm/config.toml; done", // path-literal: allow (guard input)
+        ),
+    ] {
+        let reason = pm_bash_in(&fx, cwd, command).unwrap_or_else(|| panic!("allowed: {command}"));
+        assert!(
+            reason.contains("resolves to a trust anchor"),
+            "{command}: {reason}"
+        );
+    }
+    for command in [
+        "cd /tmp/x && echo x > $f",
+        "cd /tmp/x && for f in a b; do sed -i '' s/a/b/ $f; done",
+        "pushd /tmp/x && echo x > $f",
+        "f=out.tsv; echo x > $f",
+    ] {
+        assert_eq!(pm_bash_in(&fx, &fx.cwd, command), None, "denied: {command}");
+    }
+}

@@ -114,10 +114,15 @@ fn r1_flags_writes_to_each_anchor() {
     ] {
         assert_eq!(bash(cmd, &env), Some("R1"), "{cmd}");
     }
+    // #12419 fix round (#8439): plutil rewriting any plist in place is refused.
     for cmd in [
-        // #12419: a plist that is not a trusty job is no longer an anchor.
         "plutil -extract ProgramArguments json ~/Library/LaunchAgents/com.example.a.plist",
         "plutil -convert xml1 ~/Library/Preferences/com.example.plist",
+    ] {
+        assert_eq!(bash(cmd, &env), Some("R1"), "{cmd}");
+    }
+    for cmd in [
+        // #12419: a plist that is not a trusty job is no longer an anchor.
         "perl -pi -e s/a/b/ ~/Library/Preferences/com.example.plist",
         "plutil -extract ProgramArguments json -o - ~/Library/LaunchAgents/com.example.a.plist",
         "cat ~/.claude/settings.json",

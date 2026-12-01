@@ -229,7 +229,10 @@ pub(super) fn project_settings_verdict(
         return None;
     };
     let edit = EDIT_TOOLS.contains(&tool_name).then_some(input).flatten();
-    let base = if writes.contains(&AnchorWrite::DirChange) {
+    let base = if writes
+        .iter()
+        .any(|w| matches!(w, AnchorWrite::DirChange(_)))
+    {
         None
     } else {
         cwd
@@ -279,7 +282,7 @@ pub(super) fn project_settings_verdict(
                 let dir = dir.trim_end_matches('/');
                 targets.extend(SETTINGS_NAMES.iter().map(|n| (format!("{dir}/{n}"), true)));
             }
-            AnchorWrite::DirChange => {}
+            AnchorWrite::DirChange(_) => {}
         }
     }
     let dir_reason = dirs.iter().find_map(|(spelling, incoming)| {

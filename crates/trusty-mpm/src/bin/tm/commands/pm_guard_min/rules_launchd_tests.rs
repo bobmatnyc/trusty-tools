@@ -36,18 +36,23 @@ fn a_launch_agent_outside_the_trusty_jobs_is_writable_12419() {
         "cp job.plist ~/Library/LaunchAgents/com.mpm-utils.evo-mux.plist",
         "cp job.plist $HOME/Library/LaunchAgents/com.mpm-utils.evo-mux.plist",
         "mv job.plist ~/Library/LaunchAgents/com.mpm-utils.evo-mux.plist",
-        "plutil -replace KeepAlive -bool true ~/Library/LaunchAgents/com.mpm-utils.evo-mux.plist",
+        // #12419 fix round: plutil writing to a separate file or stdout.
+        "plutil -replace KeepAlive -bool true -o out.plist ~/Library/LaunchAgents/com.mpm-utils.evo-mux.plist",
+        // #12419 fix round: the third-party job refused live (placeholder name).
+        "cp job.plist ~/Library/LaunchAgents/com.example.cto.plist",
         "cp ~/Library/LaunchAgents/com.trusty.console.plist ~/Library/LaunchAgents/com.trusty.console.plist.bak-1",
         "echo x > ~/Library/LaunchAgents/com.vendor.agent.plist",
         "cp job.plist ~/Library/LaunchAgents/com.vendor.*.plist",
     ] {
         assert_eq!(rule(cmd, &env), None, "{cmd}");
     }
-    let write = json!({
-        "file_path": env.home.join("Library/LaunchAgents/com.mpm-utils.evo-mux.plist"),
-        "content": "<plist/>",
-    });
-    assert_eq!(evaluate("Write", &write, &env).0, None);
+    for name in ["com.mpm-utils.evo-mux.plist", "com.example.cto.plist"] {
+        let write = json!({
+            "file_path": env.home.join("Library/LaunchAgents").join(name),
+            "content": "<plist/>",
+        });
+        assert_eq!(evaluate("Write", &write, &env).0, None, "{name}");
+    }
 }
 
 /// #12419: every write shape onto a trusty job plist stays refused, through
@@ -78,4 +83,35 @@ fn a_trusty_launch_agent_write_is_still_refused_12419() {
         evaluate("Write", &write, &env).0.map(|h| h.rule),
         Some("R1")
     );
+}
+
+/// #12419 fix round (#8439, Architect 13:19Z): plutil with an editing verb
+/// and no `-o` rewrites its plist in place, which truncated live third-party
+/// jobs, so it is refused for every `*.plist`; a read or a separate output is
+/// allowed.
+#[test]
+fn plutil_rewriting_any_plist_in_place_is_refused_12419() {
+    let (_h, env) = home();
+    for cmd in [
+        "plutil -extract Label raw ~/Library/LaunchAgents/com.example.a.plist",
+        "plutil -extract Label raw ~/Library/Preferences/com.example.plist",
+        "plutil -extract Label raw $HOME/Library/Preferences/com.example.plist",
+        "plutil -replace KeepAlive -bool true ~/Library/LaunchAgents/com.mpm-utils.evo-mux.plist",
+        "plutil -insert Label -string x job.plist",
+        "plutil -remove Label job.PLIST",
+        "plutil -convert xml1 ~/Library/Preferences/com.example.plist",
+        "sudo plutil -extract Label raw /Library/LaunchDaemons/com.example.d.plist",
+    ] {
+        assert_eq!(rule(cmd, &env), Some("R1"), "{cmd}");
+    }
+    for cmd in [
+        "plutil -extract Label raw -o - ~/Library/LaunchAgents/com.example.a.plist",
+        "plutil -extract Label raw -o out.txt ~/Library/Preferences/com.example.plist",
+        "plutil -convert json -o - ~/Library/Preferences/com.example.plist",
+        "plutil -p ~/Library/LaunchAgents/com.example.a.plist",
+        "plutil -lint ~/Library/LaunchAgents/com.example.a.plist",
+        "plutil -extract Label raw notes.txt",
+    ] {
+        assert_eq!(rule(cmd, &env), None, "{cmd}");
+    }
 }

@@ -14,17 +14,22 @@
 //! directory the guard cannot place (an expansion first, a relative path after
 //! a `cd`, `~user`) is judged by the names the word spells
 //! ([`Anchors::could_be_unplaced`]).
+//! #12419 fix round: when the directory such a word lands in is spelled — the
+//! hook cwd, or a `cd`/`pushd` target — and is an anchor directory
+//! ([`Anchors::work_dir_is_anchor`]), a word not rooted at `/`, `~` or
+//! `$HOME` is refused outright.
 //! Residual: a variable holding an anchor path (`F=~/.ssh/authorized_keys;
 //! echo > $F`) is allowed; the guard does not evaluate assignments.
 //! Test: `a_variable_or_glob_target_outside_every_anchor_is_allowed_12419`,
 //! `a_pattern_target_in_an_anchor_directory_is_still_denied_12419`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::egress::{CLAUDE_DIR, SETTINGS_NAMES, literal_parent, name_could_be, pattern_at};
 use super::names::{Tok, could_name_table, tokens};
 use super::{
-    Anchors, Placed, Resolved, anchor_reason, place, resolve, starts_with_ci, unresolvable_reason,
+    AnchorWrite, Anchors, Placed, Resolved, anchor_reason, place, resolve, starts_with_ci,
+    unresolvable_reason,
 };
 
 impl Anchors {
@@ -44,6 +49,11 @@ impl Anchors {
             Some(at) if self.table_names.is_none() => at,
             _ => return self.judge_placed(word, place(word, base, home, true)),
         };
+        // #12419 fix round: a bare variable or glob lands in the working
+        // directory; a spelled anchor directory there is not the carve-out.
+        if self.anchored_work_dir && from_work_dir(word) {
+            return Some(anchor_reason(word));
+        }
         // #12419: the literal directory decides, not the expansion.
         let (parent, rest) = match literal_parent(word, at) {
             Some(parent) => (parent, word[parent.len()..].trim_start_matches('/')),
@@ -84,4 +94,76 @@ impl Anchors {
         self.could_be_unplaced(word)
             .then(|| self.unknown_reason(word))
     }
+}
+
+impl Anchors {
+    /// Whether a directory the command's relative words land in is an anchor
+    /// directory (#12419 fix round).
+    ///
+    /// Why: `cd ~/.trusty-mpm && sed -i … $f`, or `echo x > $f` run from that
+    /// directory, spells where `$f` lands; only a variable that holds an
+    /// anchor path is the carve-out.
+    /// What: the hook `cwd`, then each `cd`/`pushd` target in order, each
+    /// placed against the one before. One that resolves to a directory
+    /// [`Self::is_anchor_dir`] names, or that does not resolve, is `true`. A
+    /// target the command does not show (`cd $D`, `cd -`) adds nothing.
+    /// Test: `a_bare_variable_in_an_anchor_working_directory_is_denied_12419`.
+    pub(super) fn work_dir_is_anchor(
+        &self,
+        writes: &[AnchorWrite],
+        cwd: Option<&Path>,
+        home: &Path,
+    ) -> bool {
+        let mut dirs: Vec<PathBuf> = cwd.map(Path::to_path_buf).into_iter().collect();
+        let mut at = cwd.map(Path::to_path_buf);
+        for write in writes {
+            if let AnchorWrite::DirChange(target) = write {
+                at =
+                    target
+                        .as_deref()
+                        .and_then(|dir| match place(dir, at.as_deref(), home, true) {
+                            Placed::At(path) => Some(path),
+                            Placed::Unknown => None,
+                        });
+                dirs.extend(at.clone());
+            }
+        }
+        let home = match resolve(home) {
+            Resolved::Path(home) => home,
+            Resolved::Unresolvable => home.to_path_buf(),
+        };
+        dirs.iter().any(|dir| match resolve(dir) {
+            Resolved::Path(dir) => self.is_anchor_dir(&dir, &home),
+            Resolved::Unresolvable => true,
+        })
+    }
+
+    /// Whether the resolved `dir` is an anchor directory: an anchor or a
+    /// directory above one, inside a fenced tree, at or under a directory
+    /// that holds an anchor (the home itself excepted, which only counts as a
+    /// directory above one), or a `.claude` directory.
+    fn is_anchor_dir(&self, dir: &Path, home: &Path) -> bool {
+        let above = self.guarded.iter().any(|g| starts_with_ci(g, dir));
+        let fenced = self.fence.iter().any(|f| starts_with_ci(dir, f));
+        let under = self
+            .guarded
+            .iter()
+            .filter_map(|g| g.parent())
+            .filter(|holder| !starts_with_ci(home, holder))
+            .any(|holder| starts_with_ci(dir, holder));
+        let claude = dir
+            .file_name()
+            .is_some_and(|name| name_could_be(name, &[CLAUDE_DIR]));
+        above || fenced || under || claude
+    }
+}
+
+/// Whether a shell word lands relative to the working directory: it is not
+/// rooted at `/`, `~`, `$HOME` or `${HOME}` (#12419 fix round).
+fn from_work_dir(word: &str) -> bool {
+    let at_home = ["$HOME", "${HOME}"].iter().any(|p| {
+        word.strip_prefix(p)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    });
+    !(at_home || word.starts_with(['/', '~']))
 }

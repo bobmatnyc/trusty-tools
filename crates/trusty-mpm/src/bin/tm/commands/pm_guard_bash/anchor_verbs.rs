@@ -65,7 +65,8 @@ pub(crate) enum AnchorWrite {
     /// (`xargs cp -t DIR`).
     IntoUnnamed(String),
     /// A `cd`, `pushd` or `popd`: relative paths no longer name the hook cwd.
-    DirChange,
+    /// #12419: the directory it moves to, when its operand names one.
+    DirChange(Option<String>),
     /// An `rm`, `rmdir` or `unlink` operand (#8454): a glob in it deletes
     /// entries of its literal parent.
     Delete(String),
@@ -74,6 +75,11 @@ pub(crate) enum AnchorWrite {
 /// A verb segment the guard could not lex (#8878).
 const UNLEXABLE_VERB: UnplaceableWrite =
     "a `cp`/`mv`/`ln`/`install`/`sed`/`cd` whose arguments do not lex";
+
+/// Shell keywords that open a body whose next word is a program (#12419).
+const BODY_KEYWORDS: [&str; 9] = [
+    "!", "{", "if", "then", "else", "elif", "do", "while", "until",
+];
 
 /// A Q2 write run by `xargs` (#8878 finding 4).
 const XARGS_WRITE: UnplaceableWrite = "a `cp`/`mv`/`ln`/`install`/`sed -i` run by `xargs`, \
@@ -125,7 +131,7 @@ fn segment_anchor_writes(segment: &str) -> Result<Vec<AnchorWrite>, UnplaceableW
     };
     let args = operands(&argv[at + 1..]);
     match verb {
-        Verb::Cd => out.push(AnchorWrite::DirChange),
+        Verb::Cd => out.push(AnchorWrite::DirChange(cd_target(&argv[at], &args))),
         Verb::Rm => out.extend(delete_operands(&args).map(AnchorWrite::Delete)),
         // #8433: each operand is written; `-s`'s value is read as one too.
         Verb::Truncate => out.extend(delete_operands(&args).map(AnchorWrite::File)),
@@ -163,11 +169,35 @@ fn program_argv(segment: &str) -> Result<Option<(Vec<String>, usize)>, Unplaceab
         }
         Err(_) => return Ok(None),
     };
-    let at = strip_wrapper_prefix(&argv).or_else(|| {
-        argv.iter()
-            .position(|word| verb_of(word).is_some() || is_xargs(word))
-    });
+    // #12419 fix round: a loop or branch body (`do sed -i … $f`) runs the word
+    // after its keyword, so the keyword is not the program.
+    let lead = argv
+        .iter()
+        .take_while(|word| BODY_KEYWORDS.contains(&word.as_str()))
+        .count();
+    let at = strip_wrapper_prefix(&argv[lead..])
+        .map(|at| at + lead)
+        .or_else(|| {
+            argv.iter()
+                .position(|word| verb_of(word).is_some() || is_xargs(word))
+        });
     Ok(at.filter(|at| *at < argv.len()).map(|at| (argv, at)))
+}
+
+/// The directory a `cd` or `pushd` moves to, as written (#12419): its first
+/// operand, or `~` for a bare `cd`; `None` for `popd`, `cd -` and a bare
+/// `pushd`, whose directory the command does not show.
+fn cd_target(program: &str, args: &[String]) -> Option<String> {
+    if args.iter().any(|a| a == "-") {
+        return None;
+    }
+    let dir = args.iter().find(|a| !a.starts_with(['-', '+']));
+    match (program_name(program), dir) {
+        ("popd", _) => None,
+        (_, Some(dir)) => Some(dir.clone()),
+        ("cd", None) => Some("~".to_owned()),
+        _ => None,
+    }
 }
 
 /// A program word's basename, a leading `\` dropped.

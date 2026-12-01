@@ -59,6 +59,8 @@ fn a_heredoc_beside_an_anchor_write_is_still_denied_12419() {
         "B=$(cat <<'EOF'\nIt's a note.\nEOF\n) && cp a.txt ~/.trusty-mpm/config.toml", // path-literal: allow (guard input)
         "B=$(cat <<'EOF'\nIt's a note.\nEOF\necho x > ~/.trusty-mpm/config.toml)", // path-literal: allow (guard input)
         "sed -i '' -E \\\n -e 's#a#b#' ~/.trusty-mpm/config.toml", // path-literal: allow (guard input)
+        // #12419 fix round: a `\`-newline that fuses an anchor path.
+        "echo x > ~/.trusty-\\\nmpm/config.toml",
     ] {
         let reason = verdict(&fx, command).unwrap_or_else(|| panic!("allowed: {command}"));
         assert!(

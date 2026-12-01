@@ -98,7 +98,9 @@ pub(crate) fn r1_decide(
                 }))
                 .find_map(|(t, cwd, cmd, written)| {
                     r1_bash_target(&resolve(cwd, t), env, cmd, written)
-                });
+                })
+                // #12419 fix round (#8439): plutil rewriting any plist in place.
+                .or_else(|| facts.cmds.iter().find_map(r1_plutil_in_place));
             Ok((r1, Some(facts)))
         }
         _ => Ok((None, None)),
@@ -260,9 +262,7 @@ pub(crate) fn write_targets(cmd: &Cmd) -> Vec<&str> {
             pos
         }
         "plutil" => {
-            let edits = ["-extract", "-convert", "-insert", "-replace", "-remove"]
-                .iter()
-                .any(|v| args.contains(v));
+            let edits = PLUTIL_EDITS.iter().any(|v| args.contains(v));
             // `-o <file>` writes <file>; `-o -` writes stdout; no `-o` writes the input.
             match args.iter().position(|a| *a == "-o") {
                 Some(i) => args
@@ -278,6 +278,39 @@ pub(crate) fn write_targets(cmd: &Cmd) -> Vec<&str> {
         "dd" => args.iter().filter_map(|a| a.strip_prefix("of=")).collect(),
         _ => Vec::new(),
     }
+}
+
+/// The plutil verbs that write a plist: in place unless `-o` names an output.
+const PLUTIL_EDITS: [&str; 5] = ["-extract", "-convert", "-insert", "-replace", "-remove"];
+
+/// Rule 1 on plutil rewriting a plist in place (#12419 fix round, #8439).
+///
+/// Why: `plutil -extract <key> <fmt> <file>` with no `-o` writes the value back
+/// over its input; it truncated live third-party launchd jobs (#8439). The
+/// #12419 narrowing took those plists out of the anchor list, so this form is
+/// refused on its own, for every plist and every role (Architect 13:19Z).
+/// What: a hit when `plutil` runs an editing verb ([`PLUTIL_EDITS`]) with no
+/// `-o` and no `-e` (a `-convert` to a new extension), and its last literal
+/// positional word ends in `.plist`, in any case. `-o <file>`, `-o -`, `-p`
+/// and `-lint` pass; a `-o <file>` output is judged by [`write_targets`].
+/// Test: `plutil_rewriting_any_plist_in_place_is_refused_12419`,
+/// `r1_flags_writes_to_each_anchor`.
+fn r1_plutil_in_place(cmd: &Cmd) -> Option<Hit> {
+    if cmd.name() != "plutil" {
+        return None;
+    }
+    let args = cmd.lit_args();
+    let edits = PLUTIL_EDITS.iter().any(|v| args.contains(v));
+    if !edits || args.contains(&"-o") || args.contains(&"-e") {
+        return None;
+    }
+    let target = args.iter().rev().find(|a| !a.starts_with('-'))?;
+    target.to_ascii_lowercase().ends_with(".plist").then(|| {
+        let mut fact = argv_fact(cmd);
+        fact["target"] = json!(canon(&resolve(&cmd.cwd, target)).display().to_string());
+        fact["in_place"] = json!("plutil");
+        Hit { rule: "R1", fact }
+    })
 }
 
 /// Rule 5: a production-delete verb not on this session's allow list.
