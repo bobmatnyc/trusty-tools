@@ -282,6 +282,33 @@ fn the_bound_architect_may_write_a_trusty_launch_agent_12420() {
     assert_eq!(fact["in_place"], "plutil");
 }
 
+/// #12420: the bound Architect's exemption covers the pure-ASCII
+/// `com.trusty.*` names only; a non-ASCII lookalike APFS may fold onto one
+/// (#12419) stays refused for it.
+#[test]
+fn a_non_ascii_trusty_lookalike_stays_refused_for_the_bound_architect_12420() {
+    let fx = bound_home();
+    let config = allowlist(&fx);
+    let env = env_bound(&fx, main_thread(), bound_env(&fx), move || config.clone());
+    for name in [
+        "com.tru\u{17F}ty.mpm.plist",
+        "com.trusty.mpm.pli\u{17F}t",
+        "com.\u{212A}eeper.plist",
+    ] {
+        let cmd = format!("cp job.plist ~/Library/LaunchAgents/{name}");
+        assert!(r1_fact(&cmd, &env).is_some(), "{cmd}");
+        let write = json!({
+            "file_path": fx.home.join("Library/LaunchAgents").join(name),
+            "content": "<plist/>",
+        });
+        assert_eq!(
+            evaluate("Write", &write, &env).0.map(|h| h.rule),
+            Some("R1"),
+            "{name}"
+        );
+    }
+}
+
 /// #12420: an unbound session, a spoofed Architect with no launch record, a
 /// session the allowlist does not back, and a subagent of the bound Architect
 /// (by `agent_id` and by `CLAUDE_MPM_SUB_AGENT`) are each still refused, and
