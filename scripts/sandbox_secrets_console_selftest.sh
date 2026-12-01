@@ -543,11 +543,13 @@ D14="$TMP_ROOT/case14"
 mkdir -p "$D14"
 spawn_launcher --secrets-bin "$SB" --console-bin "$GCB" --dir "$D14" \
   --bind "127.0.0.1:$PORT" --projects 1 > "$TMP_ROOT/out14" 2>&1
-if wait_for "$D14/home/helper-child.pid" && wait_for "$D14/home/helper-orphan.pid" \
-  && wait_for "$D14/home/helper-embedder.pid" && wait_for "$D14/console.pid"; then
-  GC14="$(cat "$D14/home/helper-child.pid")"
-  OR14="$(cat "$D14/home/helper-orphan.pid")"
-  EM14="$(cat "$D14/home/helper-embedder.pid")"
+# The stub's HOME, where it records its helper pids.
+H14="$D14/home"
+if wait_for "$H14/helper-child.pid" && wait_for "$H14/helper-orphan.pid" \
+  && wait_for "$H14/helper-embedder.pid" && wait_for "$D14/console.pid"; then
+  GC14="$(cat "$H14/helper-child.pid")"
+  OR14="$(cat "$H14/helper-orphan.pid")"
+  EM14="$(cat "$H14/helper-embedder.pid")"
   set +e
   OUT14="$(run_launcher --stop "$D14" 2>&1)"
   ST14=$?
@@ -640,7 +642,8 @@ printf '%s\n' '#!/bin/sh' 'exit 3' > "$TMP_ROOT/bin/failing-lsof"
 chmod +x "$TMP_ROOT/bin/failing-lsof"
 spawn_launcher --secrets-bin "$SB" --console-bin "$CB" --dir "$D18" \
   --bind "127.0.0.1:$PORT" --projects 1 > "$TMP_ROOT/out18" 2>&1
-if wait_for "$D18/home/stub-console.pwd" && wait_for "$D18/console.pid"; then
+H18="$D18/home"
+if wait_for "$H18/stub-console.pwd" && wait_for "$D18/console.pid"; then
   SP18="$(cat "$D18/secrets.pid")"
   CP18="$(cat "$D18/console.pid")"
   set +e
