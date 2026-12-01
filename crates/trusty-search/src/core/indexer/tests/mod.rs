@@ -133,4 +133,6 @@ mod sops_8922;
 mod stage_timings_10195;
 mod window_split_10481;
 mod window_split_10504;
+// #12315: the batch writer removes a file's prior chunks before it commits.
+mod window_split_12315;
 mod zero_chunk_8976;
