@@ -102,7 +102,7 @@
     "scripts/pm-digest.py": "41a639bda169a8fec181c909652a6061ff92cd4c6fdf073a02996e47ead31fe4",
     "scripts/pm-notify.sh": "5e387052fad3098d8c7278d043ea7a850da9cfbd6783466f4fb2250d7ef81467",
     "scripts/pm_cursor.py": "c65b05f295447916b1db52b8d761ca11ecc189f16c4fb39fbbd67cf2d4ee495e",
-    "scripts/pm_intake.py": "481aaa471042e6efdadba40b7e4d6c1933c322f2eaf7ebcc8882cdb632f7ba6d",
+    "scripts/pm_intake.py": "7eca094f36470db50452e87ab491e9211e42a3d912e9fd38f8d9cd32d70cad48",
     "scripts/poll-reset-wake.py": "966b64a284a0a6d26cdbbe9328c889814a7ce6a769d9a7ef6a1a30f3ef9cd413",
     "scripts/poll-supervise.sh": "909bd3acb5cb412a8c85670e3a935e9862cf31ae333c9ee79f5b7dc57d087724",
     "scripts/posted.sh": "9b0d351baf5dc8e049ac6e69bf7131398860590e0fb6fd0c071308cb6f18a721",
