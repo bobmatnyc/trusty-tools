@@ -9,10 +9,11 @@
 //! line). Departure: a state file whose `projects` is not an object, or
 //! holds a non-object entry, is an error, where the script read it as empty
 //! and the next save wrote over it (see the README).
-//! Test: `load_state_refuses_a_malformed_projects_table`,
+//! Test: `load_state_refuses_a_malformed_projects_table`, `save_state_writes_mode_0600`,
 //! `lifecycle_cases_match_the_goldens`.
 
 use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 
 use serde_json::{Map, Value};
 
@@ -96,7 +97,10 @@ pub(crate) fn entry_state(v: &Value) -> Option<&str> {
     v.get("state").and_then(Value::as_str)
 }
 
-/// `_save_state(path, d)`: `{"projects": projects}` through a temp file.
+/// Why: `_save_state(path, d)`; one rename, so a reader never sees half a file.
+/// What: writes `{"projects": projects}` to a new mode-0600 temp file (as
+/// `mkstemp`) in the same directory, then renames it over `path`.
+/// Test: `save_state_writes_mode_0600`.
 pub(crate) fn save_state(path: &str, projects: Map<String, Value>) -> Result<(), LifecycleError> {
     let dir = dirname(path);
     std::fs::create_dir_all(&dir).map_err(|e| LifecycleError::os(&e, &dir))?;
@@ -110,9 +114,11 @@ pub(crate) fn save_state(path: &str, projects: Map<String, Value>) -> Result<(),
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.subsec_nanos());
         let tmp = format!("{dir}/tmp{}{nanos:x}{n}.tmp", std::process::id());
+        // #12287: mkstemp creates the temp file, and so the state file, 0600.
         match std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
+            .mode(0o600)
             .open(&tmp)
         {
             Ok(f) => break (tmp, f),
@@ -149,6 +155,20 @@ pub(crate) fn append_ledger(path: &str, entry: &Value) -> Result<(), LifecycleEr
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn save_state_writes_mode_0600() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("d/s.json").to_string_lossy().into_owned();
+        save_state(&p, Map::new()).unwrap();
+        let mode = std::fs::metadata(&p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "{mode:o}");
+        assert_eq!(
+            std::fs::read_to_string(&p).unwrap(),
+            "{\n  \"projects\": {}\n}"
+        );
+    }
 
     #[test]
     fn load_state_refuses_a_malformed_projects_table() {

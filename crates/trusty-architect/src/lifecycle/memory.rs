@@ -229,8 +229,20 @@ fn retry(
     f(path).map_err(|e| LifecycleError::os(&e, path))
 }
 
-/// `shutil.rmtree(root, onerror=_rm_ro)`: links are removed, never followed.
+/// Why: `shutil.rmtree(root, onerror=_rm_ro)`; a root swapped for a link
+/// between plan and delete must not delete the link target's contents.
+/// What: a root that is a symlink is an `OSError` before any removal;
+/// nested links are removed, never followed.
+/// Test: `rmtree_refuses_a_symlinked_root`, `copy_tree_reports_every_failure`.
 pub(crate) fn rmtree(root: &str) -> Result<(), LifecycleError> {
+    // #12287: shutil.rmtree refuses a symlink root; never descend into one.
+    let top = std::fs::symlink_metadata(root).map_err(|e| LifecycleError::os(&e, root))?;
+    if top.file_type().is_symlink() {
+        return Err(LifecycleError::new(
+            "OSError",
+            "Cannot call rmtree on a symbolic link",
+        ));
+    }
     let rd = std::fs::read_dir(root).map_err(|e| LifecycleError::os(&e, root))?;
     for e in rd {
         let e = e.map_err(|e| LifecycleError::os(&e, root))?;
@@ -251,6 +263,28 @@ pub(crate) fn rmtree(root: &str) -> Result<(), LifecycleError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rmtree_refuses_a_symlinked_root() {
+        let t = tempfile::tempdir().unwrap();
+        let target = t.path().join("target");
+        std::fs::create_dir(&target).unwrap();
+        std::fs::write(target.join("f"), "kept").unwrap();
+        let link = t.path().join("link");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let res = rmtree(&link.to_string_lossy());
+        // A failed removal may chmod the target; reopen it before looking inside.
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(
+            target.join("f").exists(),
+            "the link target's file was deleted"
+        );
+        assert_eq!(res.unwrap_err().kind, "OSError");
+        assert!(
+            std::fs::symlink_metadata(&link).is_ok(),
+            "the link was removed"
+        );
+    }
 
     #[test]
     fn copy_tree_reports_every_failure() {
