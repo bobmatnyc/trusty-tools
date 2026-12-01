@@ -1,0 +1,3 @@
+Fixed
+- The `SessionEnd` agent-worktree reap and the orphan worktree sweep no longer remove a worktree whose branch has an open pull request. They also keep a worktree when its pull-request state cannot be read (offline, an API error, an `origin` that is not a GitHub repository) and when its HEAD is detached. Each kept tree is logged at debug, and each pass writes one info line with the count and the PR numbers (#12339).
+- `tm session prune-worktrees` (including `--dry-run`) lists every orphan the open-PR check kept, with the reason, and the prune route returns them as `skipped_open_pr` (#12339).

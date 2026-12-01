@@ -1424,6 +1424,12 @@ async fn managed_prune_worktrees_enumerates_only_the_pinned_workspace_root() {
     use crate::session_manager::worktree_git_fixture::GitWorktreeFixture;
 
     let (state, _dir) = test_state().await;
+    // #12339: a fixture `origin` is no GitHub repository; inject "no PR".
+    assert!(
+        state.session_manager().await.install_pr_state_probe(
+            crate::session_manager::worktree_open_pr_gate::tests::no_open_pr
+        )
+    );
     let fx = GitWorktreeFixture::new();
     let orphan = fx.add_worktree("orphaned-6551");
     GitWorktreeFixture::stamp_reclaimable_sentinel(&orphan);
