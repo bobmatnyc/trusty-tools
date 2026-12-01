@@ -1567,6 +1567,163 @@ async fn orphan_sweep_keeps_a_worktree_when_the_holder_probe_fails_9444() {
     assert!(wt.exists(), "an unanswered probe must not permit removal");
 }
 
+/// #12386: run one Phase 2 snapshot over `records` and capture its log lines.
+fn sweep_12386(
+    records: Vec<crate::session_manager::record::SessionRecord>,
+) -> (std::collections::HashSet<std::path::PathBuf>, Vec<String>) {
+    use tracing_subscriber::layer::SubscriberExt;
+
+    // #4181/#4931: the global level must admit the lines a capture asserts on.
+    crate::test_support::enable_event_capture();
+    let buffer = trusty_common::log_buffer::LogBuffer::new(64);
+    let subscriber = tracing_subscriber::registry().with(
+        trusty_common::log_buffer::LogBufferLayer::new(buffer.clone()),
+    );
+    let set = tracing::subscriber::with_default(subscriber, || fresh_in_use(records));
+    (set, buffer.tail(64))
+}
+
+/// #12386: a record in `state` whose `workspace_path` is `ws`.
+fn record_12386(
+    state: crate::session_manager::record::ManagedSessionState,
+    ws: &std::path::Path,
+) -> crate::session_manager::record::SessionRecord {
+    let mut r = crate::session_manager::tests::make_active_test_record(
+        "tm-12386",
+        "pinned by #12386",
+        &ws.to_string_lossy(),
+    );
+    r.state = state;
+    r
+}
+
+/// Lines in `lines` that mention `path`.
+fn lines_naming(lines: &[String], path: &std::path::Path) -> Vec<String> {
+    let needle = path.display().to_string();
+    lines
+        .iter()
+        .filter(|l| l.contains(&needle))
+        .cloned()
+        .collect()
+}
+
+/// 🔴 #12386: a stopped record whose workspace is gone is reported once as
+/// reconciled, then left silent; its raw path stays in the active set.
+///
+/// Why: five such records re-logged the #1845 F3 warning on every sweep, 1,880
+/// sweeps deep. Fails on `a27a02c80ee7`, where the second sweep warns again.
+#[test]
+#[serial_test::serial]
+fn a_stopped_record_with_a_missing_path_is_reconciled_not_relogged_12386() {
+    use crate::session_manager::record::ManagedSessionState;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let gone = dir.path().join("deleted-workspace");
+    let rec = record_12386(ManagedSessionState::Stopped, &gone);
+    let id = rec.id.to_string();
+
+    let (first_set, first) = sweep_12386(vec![rec.clone()]);
+    let (second_set, second) = sweep_12386(vec![rec]);
+
+    let relogged = lines_naming(&second, &gone);
+    assert!(
+        relogged.is_empty(),
+        "a reconciled record must not re-log on the next sweep: {relogged:#?}"
+    );
+    let reported = lines_naming(&first, &gone);
+    assert!(
+        reported.len() == 1
+            && reported[0].contains("INFO")
+            && reported[0].contains("reconciled")
+            && reported[0].contains(&id),
+        "the first sweep reports the record once, at info, as reconciled: {reported:#?}"
+    );
+    assert!(
+        first_set.contains(&gone) && second_set.contains(&gone),
+        "the raw path stays in the active set on every sweep"
+    );
+}
+
+/// 🔴 #12386: a LIVE record whose workspace is missing is never reconciled —
+/// it keeps its raw path and warns on every sweep (#1845 F3).
+#[test]
+#[serial_test::serial]
+fn a_live_record_with_a_missing_path_keeps_raw_protection_and_warns_12386() {
+    use crate::session_manager::record::ManagedSessionState;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let gone = dir.path().join("missing-live-workspace");
+    let rec = record_12386(ManagedSessionState::Active, &gone);
+
+    for sweep in 1..=2 {
+        let (set, lines) = sweep_12386(vec![rec.clone()]);
+        assert!(set.contains(&gone), "sweep {sweep}: raw path kept");
+        let named = lines_naming(&lines, &gone);
+        assert!(
+            named
+                .iter()
+                .any(|l| l.contains("WARN") && l.contains("protective fallback")),
+            "sweep {sweep}: the F3 warning recurs for a live record: {named:#?}"
+        );
+        assert!(
+            !named.iter().any(|l| l.contains("reconciled")),
+            "sweep {sweep}: a live record is never reconciled: {named:#?}"
+        );
+    }
+}
+
+/// 🔴 #12386: a canonicalize failure other than `NotFound` keeps the raw path
+/// and the warning, even for a stopped record.
+///
+/// What: `<file>/child` fails with `NotADirectory`, not `NotFound`.
+#[test]
+#[serial_test::serial]
+fn a_non_notfound_canonicalize_failure_keeps_raw_protection_12386() {
+    use crate::session_manager::record::ManagedSessionState;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let file = dir.path().join("a-file");
+    std::fs::write(&file, b"x").expect("write file");
+    let bad = file.join("child");
+    let kind = std::fs::canonicalize(&bad).expect_err("must fail").kind();
+    assert_ne!(kind, std::io::ErrorKind::NotFound, "fixture precondition");
+    let rec = record_12386(ManagedSessionState::Stopped, &bad);
+
+    for sweep in 1..=2 {
+        let (set, lines) = sweep_12386(vec![rec.clone()]);
+        assert!(set.contains(&bad), "sweep {sweep}: raw path kept");
+        let named = lines_naming(&lines, &bad);
+        assert!(
+            named
+                .iter()
+                .any(|l| l.contains("WARN") && l.contains("protective fallback")),
+            "sweep {sweep}: a non-NotFound failure keeps warning: {named:#?}"
+        );
+    }
+}
+
+/// 🔴 #12386: the sub-threshold F3 warning names the session, as the threshold
+/// error does. Fails on `a27a02c80ee7`, whose warning carries the path only.
+#[test]
+#[serial_test::serial]
+fn the_canonicalize_fallback_warn_names_the_session_12386() {
+    use crate::session_manager::record::ManagedSessionState;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let gone = dir.path().join("missing-for-session-field");
+    let rec = record_12386(ManagedSessionState::Active, &gone);
+    let field = format!("session={}", rec.id);
+
+    let (_, lines) = sweep_12386(vec![rec]);
+    let named = lines_naming(&lines, &gone);
+    assert!(
+        named
+            .iter()
+            .any(|l| l.contains("WARN") && l.contains(&field)),
+        "the warning carries `{field}`: {named:#?}"
+    );
+}
+
 // ── #12339: the open-PR gate ─────────────────────────────────────────────────
 
 /// 🔴 #12339 REGRESSION: the orphan sweep keeps a clean, owner-gone orphan

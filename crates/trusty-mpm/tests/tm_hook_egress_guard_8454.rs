@@ -590,7 +590,8 @@ pub(crate) const REPRO_HANG_GUARD_9720: Duration = Duration::from_secs(300);
 ///
 /// #11031: linear scans give 2 at most, and the fixed start-up cost pulls it
 /// lower: 1.6 on EVO (90 ms to 142 ms), on main and on the #9720 fix alike.
-/// The quadratic scans #9720 removed give about 4.
+/// The quadratic scans #9720 removed give about 4. #12356: measured as the
+/// least CPU time per size over five interleaved half-then-full rounds.
 const LINE_DOUBLING_RATIO_9720: f64 = 3.0;
 
 /// A hook's output and the CPU time it used, user plus system.
@@ -706,16 +707,19 @@ fn bash_egress_judges_the_dense_heredoc_repro_in_bounded_time_9720() {
 // #11031: a scaling check, which no host speed or load can move much.
 #[test]
 fn bash_egress_heredoc_line_cpu_grows_linearly_9720() {
-    // The least CPU time of three runs, so one run slowed by a busy core
-    // cannot fake growth.
-    let least = |budget| {
-        (0..3)
-            .map(|_| judge_egress_9720(heredoc_line_9720(budget)).cpu)
-            .min()
-            .expect("three runs")
-    };
-    let (half, full) = (least(32_768), least(65_536));
+    // Five rounds, each one half-size run then one full-size run; each size
+    // keeps its least CPU time, so one run slowed by a busy core cannot fake
+    // growth.
+    // #12356: interleaved, so a burst of load slows runs of both sizes; three
+    // half-size runs then three full-size ones let one burst inflate a whole
+    // size (3.47x on a loaded CI runner).
+    let (mut half, mut full) = (Duration::MAX, Duration::MAX);
+    for _ in 0..5 {
+        half = half.min(judge_egress_9720(heredoc_line_9720(32_768)).cpu);
+        full = full.min(judge_egress_9720(heredoc_line_9720(65_536)).cpu);
+    }
     let ratio = full.as_secs_f64() / half.as_secs_f64().max(1e-3);
+    eprintln!("#12356: doubling ratio {ratio:.2} ({half:?} -> {full:?})");
     assert!(
         ratio <= LINE_DOUBLING_RATIO_9720,
         "doubling a `<<` line grew CPU time {ratio:.2}x ({half:?} -> {full:?}), over \

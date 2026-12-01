@@ -261,12 +261,17 @@ pub(crate) enum Unbound {
     /// A `claude` was found but its launch record did not land or read back;
     /// fatal for `init` and `relaunch`.
     NotRecorded(String),
+    /// #12308: the launch shim could not write the record for the `claude`
+    /// at `pid` and stopped it (`super::shim_record`); fatal as `NotRecorded`.
+    ShimStopped { pid: u32, why: String },
 }
 
 impl std::fmt::Display for Unbound {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::NoClaude(why) | Self::NotRecorded(why) => f.write_str(why),
+            Self::NoClaude(why) | Self::NotRecorded(why) | Self::ShimStopped { why, .. } => {
+                f.write_str(why)
+            }
         }
     }
 }
@@ -446,7 +451,11 @@ impl Prepared {
              {err}"
             );
         }
-        let binding = record_process(dir, home, session);
+        // #12308: the shim's own failed record write outranks this bind.
+        let binding =
+            super::shim_record::overlay(record_process(dir, home, session), session, |argv| {
+                run_fleet_argv(argv)
+            });
         // #8981 critic HIGH: a dead resume must not be retried by every later run.
         if let ConversationStart::Resume(id) = &conversation {
             let check = resume_check(&binding, || pane_claude(session), std::thread::sleep);
@@ -455,7 +464,7 @@ impl Prepared {
         // #10448: an unrecorded Architect is denied every anchor write, so
         // init never leaves one running; a relaunch stops its own (`relaunch`).
         if pane == Pane::Create
-            && let Err(Unbound::NotRecorded(why)) = &binding
+            && let Err(Unbound::NotRecorded(why) | Unbound::ShimStopped { why, .. }) = &binding
         {
             let killed = match kill_session(session) {
                 Ok(()) => format!("killed tmux session {session}, so no Architect runs unbound"),
@@ -672,6 +681,11 @@ fn stamp_and_send(
     session: &str,
     root: &Path,
 ) -> anyhow::Result<()> {
+    // #12308: an earlier launch's shim note must not fail this one.
+    let clear = run_fleet_argv(&super::shim_record::clear_argv(session))?;
+    if !clear.status.success() {
+        bail!("failed to clear the launch shim's record note on {session}");
+    }
     let (key, value) = session_profile::launch_env(*profile);
     // #10701: on the fleet's server only.
     let set = run_fleet(&TmuxCommand::SetEnvironment {

@@ -92,7 +92,7 @@ pub use supervisor_recycle::{
     RecycleTrigger, process_recycle_stats,
 };
 use supervisor_recycle::{
-    RecycleCtx, RecycleOutcome, RecycleWatch, TrackedClient, perform_recycle,
+    REQUEUE_MARGIN, RecycleCtx, RecycleOutcome, RecycleWatch, TrackedClient, perform_recycle,
 };
 
 // #10207: the crash path's kill and the load-aware startup-probe timeout.
@@ -959,6 +959,9 @@ async fn supervision_loop(
                     consecutive_failures + 1,
                     config.max_restarts,
                 );
+                // #12349: a batch the kill cuts off waits for the respawn.
+                let wait = startup_probe_timeout(&config, SpawnKind::Respawn) + REQUEUE_MARGIN;
+                tracked.mark_killed(wait);
                 kill_sidecar(&child_slot, &child_pid_slot, "over-limit").await;
             }
             // Handled (and `continue`d) above.
@@ -1003,6 +1006,8 @@ async fn supervision_loop(
             // the REAL give-up ceiling instead of an independently-counted
             // proxy. `send` on a channel with no live receiver is harmless.
             let _ = gave_up_tx.send(true);
+            // #12349: a batch waiting on a killed sidecar fails now, with why.
+            tracked.abandon("the supervisor gave up respawning the sidecar");
             // The definitive "gave up permanently" signal (epic #3524 slice 6
             // PR-4 follow-up) — set ONLY on this exact path, never on a clean
             // exit or an intentional shutdown. See `terminated_signal`'s doc
@@ -1086,6 +1091,8 @@ async fn supervision_loop(
                     let mut client_guard = client_slot.write().await;
                     *client_guard = Arc::clone(&fresh) as Arc<dyn EmbedderClient>;
                 }
+                // #12349: a batch the last kill cut off is re-sent to `fresh`.
+                tracked.hand_off(Arc::clone(&fresh) as Arc<dyn EmbedderClient>);
                 // #9828: a crash respawn also starts a new recycle generation.
                 tracked = fresh;
                 watch.reset(&hooks);

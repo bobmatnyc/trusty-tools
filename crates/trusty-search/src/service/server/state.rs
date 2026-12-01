@@ -618,6 +618,12 @@ pub struct WarmBootSummary {
     pub indexes_loaded: usize,
     /// Number of indexes skipped because their volume was TCC-denied
     /// (PermissionDenied error or probe timeout on an external volume).
+    /// #12365: `/health` reports the LIVE count of entries, and `roots.toml`
+    /// roots, still held back by a probe stall. One that loads leaves the
+    /// count. One whose root answers its re-probe but then fails to restore
+    /// (a TCC denial) is marked failed: its signal moves from this field and
+    /// `warm_boot_degraded` to `indexes_failed`, which does not set
+    /// `warm_boot_degraded`.
     pub indexes_skipped_tcc: usize,
     /// Number of indexes skipped due to scan timeout (not TCC — slow or
     /// network-backed filesystem). Issue #1091: these are counted in

@@ -22,7 +22,7 @@ use tracing::{error, info, warn};
 
 use super::super::decommission::WorktreeRemoval;
 use super::super::git_ceiling::with_git_ceiling;
-use super::super::record::SessionRecord;
+use super::super::record::{ManagedSessionId, ManagedSessionState, SessionRecord};
 use super::super::worktree_liveness::process_holding;
 use super::super::worktree_open_pr_gate::{OpenPrSkip, PrStateProbe, open_pr_skip_blocking};
 use super::super::worktree_removal_integrity::identity_refusal;
@@ -78,16 +78,25 @@ pub(super) const CANONICALIZE_FAILURE_STREAK_THRESHOLD: u32 = 10;
 /// and returns the new streak length; `record_success` clears any existing
 /// entry for `path` (a single successful canonicalize breaks the streak);
 /// `retain_active` drops every tracked path NOT in the caller-supplied active
-/// set.
+/// set. #12386: `reconciled` holds the paths of non-live records whose
+/// workspace is gone (`NotFound`), logged once and then left out of the streak.
 /// Test: `canonicalize_streak_escalates_at_threshold`,
 /// `canonicalize_streak_resets_on_success`,
-/// `canonicalize_streak_evicts_paths_no_longer_active`.
+/// `canonicalize_streak_evicts_paths_no_longer_active`,
+/// `a_stopped_record_with_a_missing_path_is_reconciled_not_relogged_12386`.
 #[derive(Debug, Default)]
 pub(super) struct CanonicalizeFailureStreaks {
     counts: std::collections::HashMap<PathBuf, u32>,
+    // #12386: non-live records with a missing workspace, already reported once.
+    reconciled: HashSet<PathBuf>,
 }
 
 impl CanonicalizeFailureStreaks {
+    /// #12386: mark `path` reconciled; `true` only the first time.
+    fn reconcile(&mut self, path: &Path) -> bool {
+        self.reconciled.insert(path.to_path_buf())
+    }
+
     /// Record one more consecutive failure for `path`, returning the new streak length.
     pub(super) fn record_failure(&mut self, path: &Path) -> u32 {
         let count = self.counts.entry(path.to_path_buf()).or_insert(0);
@@ -98,6 +107,8 @@ impl CanonicalizeFailureStreaks {
     /// Record a success for `path`, resetting (removing) any existing streak.
     pub(super) fn record_success(&mut self, path: &Path) {
         self.counts.remove(path);
+        // #12386: a path that resolves again is reported afresh if it vanishes.
+        self.reconciled.remove(path);
     }
 
     /// Evict every tracked path NOT present in `active` (#3715 finding 2).
@@ -109,6 +120,8 @@ impl CanonicalizeFailureStreaks {
     /// actually observed THIS sweep; removes any tracked key absent from it.
     pub(super) fn retain_active(&mut self, active: &HashSet<PathBuf>) {
         self.counts.retain(|path, _| active.contains(path));
+        // #12386: the reconciled set is bounded the same way.
+        self.reconciled.retain(|path| active.contains(path));
     }
 }
 
@@ -149,9 +162,15 @@ fn canonicalize_failure_streaks() -> std::sync::MutexGuard<'static, Canonicalize
 /// worktree be misidentified as an orphan, so the raw path is kept as a
 /// protective fallback beside the canonical one.
 /// What: inserts both forms per record, advances or clears the #3715 streak
-/// per path, and evicts streaks for paths no longer observed.
+/// per path, and evicts streaks for paths no longer observed. #12386: a
+/// non-live record whose path is `NotFound` is logged once at info and kept
+/// out of the streak; every other failure keeps the #1845 F3 report.
 /// Test: `reap_spares_a_stopped_records_workspace`,
-/// `prune_orphaned_worktrees_store_snapshot_blocks_deletion`.
+/// `prune_orphaned_worktrees_store_snapshot_blocks_deletion`,
+/// `a_stopped_record_with_a_missing_path_is_reconciled_not_relogged_12386`,
+/// `a_live_record_with_a_missing_path_keeps_raw_protection_and_warns_12386`,
+/// `a_non_notfound_canonicalize_failure_keeps_raw_protection_12386`,
+/// `the_canonicalize_fallback_warn_names_the_session_12386`.
 pub(super) fn fresh_in_use(records: Vec<SessionRecord>) -> HashSet<PathBuf> {
     let mut set = HashSet::new();
     // Raw `workspace_path`s actually observed THIS sweep, used below to
@@ -181,30 +200,31 @@ pub(super) fn fresh_in_use(records: Vec<SessionRecord>) -> HashSet<PathBuf> {
             continue;
         };
         checked_paths.insert(p.clone());
-        if let Ok(c) = std::fs::canonicalize(&p) {
-            set.insert(c);
-            // Success breaks any in-flight failure streak (#3715 item 3).
-            canonicalize_failure_streaks().record_success(&p);
-        } else {
-            let streak = canonicalize_failure_streaks().record_failure(&p);
-            if streak >= CANONICALIZE_FAILURE_STREAK_THRESHOLD {
-                error!(
-                    session = %session_id,
-                    path = %p.display(),
-                    streak,
-                    "prune-worktrees: active session path has failed to \
-                     canonicalize for {streak} consecutive real-sweep \
-                     observations — sustained failure, investigate before \
-                     a stop/reap silently reconstitutes this workspace \
-                     root (#3715)"
-                );
-            } else {
-                warn!(
-                    path = %p.display(),
-                    "prune-worktrees: active session path failed to canonicalize; \
-                     using raw path as protective fallback (#1845 F3)"
-                );
+        // #12386: the same live test as `project_decommission.rs:184`.
+        let live = matches!(
+            r.state,
+            ManagedSessionState::Active | ManagedSessionState::Provisioning
+        );
+        match std::fs::canonicalize(&p) {
+            Ok(c) => {
+                set.insert(c);
+                // Success breaks any in-flight failure streak (#3715 item 3).
+                canonicalize_failure_streaks().record_success(&p);
             }
+            // #12386: a non-live record whose workspace is gone is reported
+            // once, then neither streaks nor logs. Its raw path still goes in.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !live => {
+                if canonicalize_failure_streaks().reconcile(&p) {
+                    info!(
+                        session = %session_id,
+                        path = %p.display(),
+                        state = %r.state,
+                        "prune-worktrees: reconciled a non-live session whose workspace \
+                         no longer exists; not re-reported on later sweeps (#12386)"
+                    );
+                }
+            }
+            Err(_) => report_canonicalize_failure(session_id, &p),
         }
         // Always insert the raw path so the raw-form check catches cases
         // where the active side failed to canonicalize.
@@ -214,6 +234,32 @@ pub(super) fn fresh_in_use(records: Vec<SessionRecord>) -> HashSet<PathBuf> {
     // among this sweep's active sessions, so the map cannot grow unbounded.
     canonicalize_failure_streaks().retain_active(&checked_paths);
     set
+}
+
+/// The #1845 F3 fallback report: advance the #3715 streak, then `warn!`, or
+/// `error!` at the threshold. #12386: both lines name the session.
+fn report_canonicalize_failure(session_id: ManagedSessionId, p: &Path) {
+    let streak = canonicalize_failure_streaks().record_failure(p);
+    if streak >= CANONICALIZE_FAILURE_STREAK_THRESHOLD {
+        error!(
+            session = %session_id,
+            path = %p.display(),
+            streak,
+            "prune-worktrees: active session path has failed to \
+             canonicalize for {streak} consecutive real-sweep \
+             observations — sustained failure, investigate before \
+             a stop/reap silently reconstitutes this workspace \
+             root (#3715)"
+        );
+    } else {
+        warn!(
+            // #12386: name the session, as the threshold line does.
+            session = %session_id,
+            path = %p.display(),
+            "prune-worktrees: active session path failed to canonicalize; \
+             using raw path as protective fallback (#1845 F3)"
+        );
+    }
 }
 
 /// The #4091 dirty verdict, bounded by the operator's discard allowlist (#8782).

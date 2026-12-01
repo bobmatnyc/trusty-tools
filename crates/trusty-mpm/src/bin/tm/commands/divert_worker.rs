@@ -253,9 +253,9 @@ pub(crate) fn parse_worker_json(stdout: &str) -> Result<WorkerReply, String> {
 /// What: spawns [`WORKER_BINARY`] with [`worker_argv`], writes `payload` to its
 /// stdin, and waits at most `timeout`. Kills the child on timeout so a hung
 /// worker leaves nothing behind. The parent's session bindings are removed from
-/// the child's environment ([`NESTED_SESSION_ENV`]) and `TRUSTY_MPM_DISABLE_HOOKS`
+/// the child's environment ([`NESTED_SESSION_ENV`]) and `TRUSTY_MPM_DIVERT_WORKER`
 /// is set so this crate's own hooks — the diversion hook included — never fire
-/// inside the worker.
+/// inside the worker, bar pm-guard's project-rules carrier (#11536).
 /// Test: `spawn_worker_at_reports_an_unstartable_binary`, `spawn_worker_at_times_out`.
 pub(crate) async fn spawn_worker(
     model: &str,
@@ -367,7 +367,8 @@ pub(crate) async fn spawn_sandboxed_worker_at(
 /// corrupts every other test in the binary regardless.
 /// What: see [`spawn_worker`], which resolves the path and delegates here.
 /// #12077: `settings`, when set, is appended as `--settings <json>`.
-/// Test: `spawn_worker_at_reports_an_unstartable_binary`, `spawn_worker_at_times_out`.
+/// Test: `spawn_worker_at_reports_an_unstartable_binary`, `spawn_worker_at_times_out`,
+/// `a_worker_carries_the_divert_worker_variable_11536`.
 pub(crate) async fn spawn_worker_at(
     program: &Path,
     model: &str,
@@ -386,7 +387,8 @@ pub(crate) async fn spawn_worker_at(
     for name in NESTED_SESSION_ENV {
         command.env_remove(name);
     }
-    command.env(crate::commands::misc::DISABLE_HOOKS_ENV, "1");
+    // #11536: the narrower variable, so pm-guard still carries the project rules.
+    command.env(crate::commands::misc::DIVERT_WORKER_ENV, "1");
 
     let mut child = command
         .spawn()

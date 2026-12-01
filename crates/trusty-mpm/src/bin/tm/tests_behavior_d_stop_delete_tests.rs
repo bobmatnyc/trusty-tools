@@ -682,3 +682,92 @@ async fn picker_and_verb_route_each_state_identically() {
         );
     }
 }
+
+// ── the launch refusal's delete hint runs verbatim (#12210) ─────────────────
+
+/// #12210: the command a `tm launch` refusal prints for a leftover legacy
+/// record whose tmux session is gone must run when copied verbatim. The live
+/// branch is `a_live_or_unknown_legacy_holder_is_warned_before_force_12210`. Red before: the hint named the tmux
+/// name (`tm session delete tm-…`), which the managed delete leg rejects with
+/// `400 invalid session id`, so the copied command exited 1.
+///
+/// Drives the real daemon router: the refusal comes from
+/// `claim_launch_name`, the hint is parsed by the real `Cli`, and the parsed
+/// id and flag go through `session_delete` exactly as `main` dispatches them.
+#[tokio::test]
+async fn launch_refusal_delete_hint_runs_verbatim_12210() {
+    use clap::Parser;
+    use trusty_mpm::core::session::{ControlModel, Session, SessionId, SessionStatus};
+
+    use crate::cli::{Cli, Command, SessionAction};
+
+    let root = crate::test_support::hermetic_temp_dir();
+    let state = std::sync::Arc::new(trusty_mpm::daemon::state::DaemonState::with_root(
+        root.path().to_path_buf(),
+    ));
+    // The issue's leftover: a `Starting` record for another directory.
+    let mut session = Session::new(
+        SessionId::new(),
+        "/tmp/12210-fixture",
+        ControlModel::Tmux,
+        None,
+    );
+    session.status = SessionStatus::Starting;
+    let (record_id, name) = (session.id.0.to_string(), session.tmux_name.clone());
+    state.register_session(session);
+    let (url, handle) = serve_stub(trusty_mpm::daemon::api::router(state)).await;
+    let daemon = trusty_mpm::client::DaemonClient::with_client(reqwest::Client::new(), &url);
+
+    // The record's tmux session is gone: a fake tmux answers `has-session`
+    // the way tmux does for a missing session.
+    let project = crate::test_support::hermetic_temp_dir();
+    let gone = project.path().join("tmux-gone");
+    trusty_common::exec_stub::write_executable(
+        &gone,
+        "#!/bin/sh\necho \"can't find session: x\" >&2\nexit 1\n",
+    )
+    .expect("fake tmux");
+    let refusal = trusty_mpm::core::tmux::with_tmux_binary(
+        gone,
+        daemon.claim_launch_name(&name, project.path()),
+    )
+    .await
+    .expect_err("a live legacy record refuses the launch")
+    .to_string();
+    assert!(
+        !refusal.contains("running"),
+        "a gone holder is not live: {refusal}"
+    );
+    let hint = refusal
+        .split('`')
+        .find(|seg| seg.starts_with("tm ") && seg.contains(" delete "))
+        .unwrap_or_else(|| panic!("the refusal names no delete command: {refusal}"));
+
+    let argv = std::iter::once("trusty-mpm").chain(hint.split_whitespace().skip(1));
+    let cli = Cli::try_parse_from(argv).unwrap_or_else(|e| panic!("`{hint}` must parse: {e}"));
+    let (id, force) = match cli.command {
+        Some(
+            Command::Sessions {
+                action: SessionAction::Delete { id, force, .. },
+            }
+            | Command::Session {
+                action: SessionAction::Delete { id, force, .. },
+            },
+        ) => (id, force),
+        other => panic!("`{hint}` is not a session delete: {other:?}"),
+    };
+    crate::commands::delete::session_delete(&daemon, id, force)
+        .await
+        .unwrap_or_else(|e| panic!("`{hint}` must run verbatim: {e:#}"));
+
+    let gone = reqwest::get(format!("{url}/sessions/{record_id}"))
+        .await
+        .expect("get session")
+        .status();
+    assert_eq!(
+        gone,
+        reqwest::StatusCode::NOT_FOUND,
+        "`{hint}` left the record"
+    );
+    handle.abort();
+}

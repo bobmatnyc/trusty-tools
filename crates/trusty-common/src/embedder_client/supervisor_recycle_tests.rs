@@ -982,3 +982,101 @@ async fn repeated_hard_limit_breaches_give_up() {
     assert_eq!(stats.snapshot().hard_footprint_kills, 3);
     handle.shutdown().await;
 }
+
+/// #12349: a not-yet-started supervisor whose first sidecar reads 250 MB and
+/// every later one 50 MB, against a 100 MB ceiling (hard limit 200 MB).
+/// Returns the supervisor, its client slot and the first pid.
+async fn over_hard_limit_supervisor(
+    binary: PathBuf,
+    max_restarts: u32,
+    stats: &Arc<RecycleStats>,
+) -> (
+    EmbedderSupervisor,
+    Arc<tokio::sync::RwLock<Arc<dyn EmbedderClient>>>,
+    u32,
+) {
+    let mut recycle = quiet_recycle();
+    recycle.footprint_ceiling_mb = 100;
+    let cfg = SupervisorConfig {
+        max_restarts,
+        ..config(recycle)
+    };
+    let (supervisor, client_slot, pid_slot) = EmbedderSupervisor::spawn_stdio(binary, cfg)
+        .await
+        .expect("spawn_stdio");
+    let first_pid = pid_slot.load(Ordering::Acquire);
+    let (_now, clock) = manual_clock();
+    let supervisor = supervisor.with_recycle_hooks(RecycleHooks {
+        sampler: Arc::new(move |pid| Some(if pid == first_pid { 250 } else { 50 })),
+        clock,
+        stats: Arc::clone(stats),
+    });
+    (supervisor, client_slot, first_pid)
+}
+
+/// #12349 (AC 1, 3): the supervisor kills the sidecar over its hard limit
+/// while a batch is in flight. The batch is re-sent to the replacement and
+/// answered, so the embed pass that sent it never sees a failure.
+#[tokio::test]
+async fn hard_limit_kill_requeues_the_inflight_batch() {
+    let (_dir, binary) = write_mock();
+    let stats = Arc::new(RecycleStats::new());
+    let (supervisor, client_slot, first_pid) = over_hard_limit_supervisor(binary, 5, &stats).await;
+    // `crawl` keeps the call in flight for 2 s; the first judged check
+    // (~100 ms after start) kills the sidecar while it is still answering.
+    let client = client_slot.read().await.clone();
+    let inflight = tokio::spawn(async move { client.embed_batch(vec!["crawl".into()]).await });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let handle = supervisor.start_supervisor_task();
+    assert!(
+        wait_until(3, || !process_alive(first_pid)).await,
+        "the sidecar over the hard limit was never killed: {:?}",
+        stats.snapshot()
+    );
+    let answered = tokio::time::timeout(Duration::from_secs(20), inflight)
+        .await
+        .expect("the in-flight batch neither finished nor failed in 20 s")
+        .expect("join in-flight call");
+    let vectors = answered.expect("the hard-limit kill dropped the in-flight batch");
+    assert_eq!(vectors.len(), 1, "one text in, one vector out");
+    assert_eq!(stats.snapshot().hard_footprint_kills, 1);
+    assert!(!handle.has_given_up());
+    handle.shutdown().await;
+}
+
+/// #12349 (AC 4) error arm: the hard-limit kill's replacement can never
+/// start, so the supervisor gives up. The in-flight batch fails promptly, and
+/// its error names the failed requeue and the kill's original cause — never a
+/// silent success, never a hang.
+#[tokio::test]
+async fn hard_limit_requeue_that_fails_surfaces_the_cause() {
+    let (dir, binary) = write_mock();
+    let stats = Arc::new(RecycleStats::new());
+    let (supervisor, client_slot, first_pid) = over_hard_limit_supervisor(binary, 1, &stats).await;
+    let client = client_slot.read().await.clone();
+    let inflight = tokio::spawn(async move { client.embed_batch(vec!["crawl".into()]).await });
+    // The first sidecar is already running; every respawn now exits at once.
+    std::fs::write(dir.path().join("fail"), b"").expect("write fail marker");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let handle = supervisor.start_supervisor_task();
+    assert!(
+        wait_until(3, || !process_alive(first_pid)).await,
+        "the sidecar over the hard limit was never killed"
+    );
+    let answered = tokio::time::timeout(Duration::from_secs(20), inflight)
+        .await
+        .expect("a requeue with no replacement hung instead of failing")
+        .expect("join in-flight call");
+    let err = answered.expect_err("a batch no sidecar answered reported success");
+    let msg = err.to_string();
+    assert!(
+        msg.contains("requeue"),
+        "error does not name the requeue: {msg}"
+    );
+    assert!(
+        msg.contains("closed stdout"),
+        "error lost the kill's original cause: {msg}"
+    );
+    assert!(wait_until(10, || handle.has_given_up()).await);
+    handle.shutdown().await;
+}

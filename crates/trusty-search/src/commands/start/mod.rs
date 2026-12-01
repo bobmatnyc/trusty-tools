@@ -63,6 +63,10 @@ mod tests_4045;
 #[cfg(test)]
 mod tests_9169;
 
+// #12365: a probe-stalled warm-boot entry is parked cold, not dropped.
+#[cfg(test)]
+mod tests_12365;
+
 // #9949: the python bootstrap keeps retrying in the background past a slow start.
 #[cfg(test)]
 mod tests_9949;
