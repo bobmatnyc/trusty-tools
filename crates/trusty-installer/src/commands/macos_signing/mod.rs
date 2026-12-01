@@ -375,6 +375,12 @@ const SIGNABLE_BINARIES: &[(&str, &str, &str)] = &[
         ARCHITECT_SET,
         "com.trusty.trusty-architect-level-lint",
     ),
+    // #12287 W2g: the project_lifecycle port.
+    (
+        "trusty-architect-project-lifecycle",
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-project-lifecycle",
+    ),
     // #12281 W2a: the rc script port.
     (
         "trusty-architect-rc",

@@ -539,6 +539,7 @@ jobs:
             # and no AL2023 variant.
             # #12333: cli-profile and dream-catchup (#12328) were missing from this list.
             # #12288: inbox added with the W2h inbox notify port.
+            # #12287: project-lifecycle added with the W2g project lifecycle port.
             ARCHITECT_BINS=(
               trusty-architect-sched
               trusty-architect-aliases
@@ -554,6 +555,7 @@ jobs:
               trusty-architect-il-agent
               trusty-architect-inbox
               trusty-architect-level-lint
+              trusty-architect-project-lifecycle
               trusty-architect-rc
               trusty-architect-replay
               trusty-architect-ruling-pack
