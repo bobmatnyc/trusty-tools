@@ -790,3 +790,46 @@ fn retry_arm_claims_nothing_when_heredoc_is_inside_a_substitution_10687() {
     assert!(found.lost_confidence());
     assert!(found.spans().is_empty());
 }
+
+/// 🔴 REGRESSION (#12410): `sudo -s`, `sudo -i` and their clustered, valued
+/// and long spellings run the body as shell source, as does sudo naming a
+/// shell. Each `-s`/`-i` row read as data on e273e63a81.
+#[test]
+fn sudo_shell_options_run_a_shell_12410() {
+    for line in [
+        "sudo -s <<'E'",
+        "sudo -i <<'E'",
+        "sudo -si <<'E'",
+        "sudo -Es <<'E'",
+        "sudo -u root -s <<'E'",
+        "sudo -uroot -i <<'E'",
+        "sudo -n -H -u root -i <<'E'",
+        "sudo --shell <<'E'",
+        "sudo --login <<'E'",
+        "sudo --user=root --shell <<'E'",
+        "sudo --user root -i <<'E'",
+        "/usr/bin/sudo -s <<'E'",
+        "true && sudo -s <<'E'",
+        "sudo bash <<'E'",
+        "sudo sh <<'E'",
+        "sudo -u x bash <<'E'",
+    ] {
+        assert!(line_runs_a_shell(line), "{line:?}");
+    }
+}
+
+/// #12410: sudo running a data reader, or with `-s` only as an option's
+/// value or after the command word, runs no shell.
+#[test]
+fn sudo_data_and_command_lines_do_not_run_a_shell_12410() {
+    for line in [
+        "sudo cat <<'E'",
+        "sudo tee f <<'E'",
+        "sudo -u root tee f <<'E'",
+        "sudo -p -s cat <<'E'",
+        "sudo -- cat -s <<'E'",
+        "sudo tee -i f <<'E'",
+    ] {
+        assert!(!line_runs_a_shell(line), "{line:?}");
+    }
+}
