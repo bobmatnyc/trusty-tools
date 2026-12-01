@@ -47,7 +47,11 @@
 #   descendant of the live panes (a `claude` survives kill-server's SIGHUP),
 #   and KILL 3 s later. It never follows a symlink: a symlinked <dir>/data,
 #   <dir>/data/tmux or tmux-<uid> (or one that resolves elsewhere) refuses the
-#   tmux step with exit 1, and a symlinked socket entry is skipped. Last it
+#   tmux step with exit 1, and a symlinked socket entry is skipped. Then
+#   (#12423) it stops the helpers the daemon spawned: every orphan (ppid 1)
+#   holding a cwd, file or socket under <dir>, each pid named first
+#   (scripts/lib/sandbox_sweep.sh). A holder that is no orphan, such as a
+#   shell cd'd into <dir>, is never signalled. Last it
 #   confirms that no tmux server answers under that dir and that no process of
 #   this user holds a cwd, an open file or a bound unix socket under <dir>
 #   (/proc and /proc/net/unix on Linux, /usr/sbin/lsof on macOS); a survivor
@@ -132,6 +136,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/lib/bin_fresh.sh"
 # shellcheck source=scripts/lib/sandbox_install_paths.sh
 . "$SCRIPT_DIR/lib/sandbox_install_paths.sh"
+# shellcheck source=scripts/lib/sandbox_sweep.sh
+. "$SCRIPT_DIR/lib/sandbox_sweep.sh"
+# #12423: shared helper sweep; SBX_ME is read by the lib.
+# shellcheck disable=SC2034  # read by scripts/lib/sandbox_sweep.sh
+SBX_ME="sandbox_daemon"
 
 # Always set by this script. Keep in step with the exec below.
 # #9178: TRUSTY_SANDBOX=1 stops trusty-common loading any `.env.local`.
@@ -339,59 +348,8 @@ cd "$SANDBOX/home" || die "cannot enter <dir>/home: $SANDBOX/home"
 # sbx_tmux ARGS...: tmux with no inherited TMUX; callers always pass -S.
 sbx_tmux() { env -i PATH="$PATH" tmux "$@"; }
 
-# descendants PID...: every descendant of the given pids, from one ps table.
-descendants() {
-  local table frontier next all="" pid ppid
-  table="$(ps -A -o pid= -o ppid= 2>/dev/null || true)"
-  frontier=" $* "
-  while [ -n "${frontier// /}" ]; do
-    next=""
-    while read -r pid ppid; do
-      case "$frontier" in *" $ppid "*) next="$next $pid" ;; esac
-    done <<< "$table"
-    all="$all$next"
-    frontier=" $next "
-  done
-  echo "$all"
-}
-
-# held_under DIR: pids of this user with a cwd, an open file or a bound unix
-# socket at DIR or below it. #10922: a probe that cannot run returns 1 and
-# names the missing check on stderr; it never reads as "nothing held".
-# SANDBOX_LSOF (selftest only) forces the lsof probe with that binary;
-# SANDBOX_PROC (selftest only) moves the Linux probe off /proc.
-held_under() {
-  local lsof="${SANDBOX_LSOF:-}" proc="${SANDBOX_PROC:-/proc}" raw inodes uid
-  uid="$(id -u)"
-  if [ -z "$lsof" ] && [ -d "$proc/self/fd" ]; then
-    # Linux: /proc/<pid>/{cwd,fd/*}, plus /proc/net/unix for socket paths.
-    [ -r "$proc/net/unix" ] || { echo "sandbox_daemon: survivor check failed: $proc/net/unix is not readable" >&2; return 1; }
-    command -v find >/dev/null 2>&1 || { echo "sandbox_daemon: survivor check failed: no find for $proc" >&2; return 1; }
-    # #10922: prove find can read and print links under $proc before trusting
-    # its output; a find without -printf, or one denied $proc/self, would
-    # otherwise read as "nothing held".
-    [ -n "$(find "$proc/self/cwd" -maxdepth 0 -printf '%l' 2>/dev/null)" ] \
-      && [ -n "$(find "$proc/self/fd" -mindepth 1 -maxdepth 1 -printf '%l' 2>/dev/null)" ] \
-      || { echo "sandbox_daemon: survivor check failed: find cannot list $proc/<pid>/cwd and fd links" >&2; return 1; }
-    inodes=" $(awk -v d="$1" 'NR > 1 && ($8 == d || index($8, d "/") == 1) { printf "%s ", $7 }' "$proc/net/unix") "
-    # find exits non-zero when a pid vanishes mid-walk; that is not a failure.
-    { find "$proc"/[0-9]*/cwd -maxdepth 0 -user "$uid" -printf '%p\t%l\n' 2>/dev/null || true
-      find "$proc"/[0-9]*/fd -mindepth 1 -maxdepth 1 -user "$uid" -printf '%p\t%l\n' 2>/dev/null || true
-    } | awk -F '\t' -v d="$1" -v inodes="$inodes" '{
-        pid = $1; sub(/\/(cwd|fd\/[^\/]*)$/, "", pid); sub(/.*\//, "", pid); t = $2
-        if (t == d || index(t, d "/") == 1) print pid
-        else if (t ~ /^socket:\[/ && index(inodes, " " substr(t, 9, length(t) - 9) " ")) print pid
-      }' | sort -u
-    return 0
-  fi
-  [ -n "$lsof" ] || [ "$(uname -s)" != Darwin ] || lsof=/usr/sbin/lsof
-  [ -n "$lsof" ] || { echo "sandbox_daemon: survivor check failed: no /proc and no lsof probe on $(uname -s)" >&2; return 1; }
-  [ -x "$lsof" ] || { echo "sandbox_daemon: survivor check failed: $lsof is missing or not executable" >&2; return 1; }
-  # -n -P: no host or port lookups (36 s against 0.4 s on a measured Mac).
-  raw="$("$lsof" -w -n -P -u "$uid" -Fpn 2>/dev/null)" || { echo "sandbox_daemon: survivor check failed: $lsof exited $?" >&2; return 1; }
-  printf '%s\n' "$raw" | awk -v d="$1" '/^p/ { p = substr($0, 2) }
-    /^n/ { n = substr($0, 2); if (n == d || index(n, d "/") == 1) print p }' | sort -u
-}
+# #12423: sbx_descendants, sbx_held_under and sbx_sweep come from
+# scripts/lib/sandbox_sweep.sh, shared with sandbox_secrets_console.sh.
 
 # tmux_dir_ok DIR: 0 when DIR is absent, or when no component from
 # <dir>/data down is a symlink and DIR resolves to itself. #10922: teardown
@@ -437,7 +395,7 @@ teardown() {
       done <<< "$(sbx_tmux -S "$s" list-panes -a -F '#{pid} #{pane_pid} #{pane_dead}' 2>/dev/null || true)"
     done
     # shellcheck disable=SC2086  # $panes is a word list of pids
-    [ -z "${panes// /}" ] || tracked="$tracked $panes $(descendants $panes)"
+    [ -z "${panes// /}" ] || tracked="$tracked $panes $(sbx_descendants $panes)"
     for s in ${sockets[@]+"${sockets[@]}"}; do sbx_tmux -S "$s" kill-server >/dev/null 2>&1 || true; done
   fi
   # TERM what kill-server left, 3 s, then KILL, 2 s.
@@ -450,12 +408,15 @@ teardown() {
     [ "$i" -ne 10 ] || for pid in $survivors; do kill -KILL "$pid" 2>/dev/null || true; done
     sleep 0.3
   done
+  # #12423: the daemon is reaped, so the helpers it spawned are orphans
+  # (ppid 1); stop those holding <dir>. The confirm below names the rest.
+  sbx_sweep "$SANDBOX" "" || true
   # Confirm: no server answers under <dir>, and no process of this user holds
   # a cwd, an open file or a bound socket under <dir>.
   for s in ${sockets[@]+"${sockets[@]}"}; do
     sbx_tmux -S "$s" list-sessions >/dev/null 2>&1 && survivors="$survivors tmux:$s"
   done
-  if held="$(held_under "$SANDBOX")"; then
+  if held="$(sbx_held_under "$SANDBOX")"; then
     for pid in $held; do
       [ "$pid" != "$$" ] || continue
       case " $survivors " in *" $pid "*) ;; *) survivors="$survivors $pid" ;; esac

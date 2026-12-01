@@ -50,6 +50,11 @@
 #                 refuses (exit 1) before the console runs, with teardown; a
 #                 relative path refuses; a live events pid refuses a second
 #                 run, and `--stop DIR` stops it
+#     stop-grandchild, stop-orphan  (#12423) `--stop DIR` stops a child the
+#                 console stub spawned, and a helper detached to pid 1 with
+#                 its own child (the embedder under trusty-search)
+#     stop-foreign (#12423) a process holding <dir> that is neither is named,
+#                 left running, and `--stop` exits 1
 #
 # Usage: ./scripts/sandbox_secrets_console_selftest.sh
 # Exit:  0 when every case behaves; 1 naming each case that does not.
@@ -515,6 +520,63 @@ else
   LAUNCHER_PID=""
 fi
 RUN_WAIT_SECS=0
+
+# 14. #12423: --stop stops what the console spawned: a child still under it
+# (stop-grandchild) and a detached helper reparented to pid 1 (stop-orphan),
+# both with cwd <dir>/home, as the real console's search, memory and embedder
+# helpers. A process of this user that holds <dir> but is neither belongs to
+# someone else: --stop names it, leaves it running and exits 1 (stop-foreign).
+GCB="$TMP_ROOT/bin/stub-console-helpers"
+# shellcheck disable=SC2016  # expands in the stub, not here
+printf '%s\n' '#!/bin/sh' \
+  'sleep 3601 > /dev/null 2>&1 &' 'echo $! > "$HOME/helper-child.pid"' \
+  '( sh -c '"'"'sleep 3602 & echo $! > "$HOME/helper-embedder.pid"; wait'"'"' > /dev/null 2>&1 & echo $! > "$HOME/helper-orphan.pid" )' \
+  'trap "exit 0" TERM INT' 'while :; do sleep 0.1; done' > "$GCB"
+chmod +x "$GCB"
+D14="$TMP_ROOT/case14"
+mkdir -p "$D14"
+spawn_launcher --secrets-bin "$SB" --console-bin "$GCB" --dir "$D14" \
+  --bind "127.0.0.1:$PORT" --projects 1 > "$TMP_ROOT/out14" 2>&1
+if wait_for "$D14/home/helper-child.pid" && wait_for "$D14/home/helper-orphan.pid" \
+  && wait_for "$D14/home/helper-embedder.pid" && wait_for "$D14/console.pid"; then
+  GC14="$(cat "$D14/home/helper-child.pid")"
+  OR14="$(cat "$D14/home/helper-orphan.pid")"
+  EM14="$(cat "$D14/home/helper-embedder.pid")"
+  set +e
+  OUT14="$(run_launcher --stop "$D14" 2>&1)"
+  ST14=$?
+  set -e
+  if [ "$ST14" -eq 0 ] && ! alive "$GC14"; then pass stop-grandchild; else
+    fail stop-grandchild "exit $ST14, helper child $GC14 alive: $(alive "$GC14" && echo yes || echo no)"
+    printf '%s\n' "$OUT14" | sed 's/^/    /'
+  fi
+  if ! alive "$OR14" && ! alive "$EM14"; then pass stop-orphan; else
+    fail stop-orphan "detached helper $OR14 or its child $EM14 outlived --stop"
+  fi
+  kill -KILL "$GC14" "$OR14" "$EM14" 2>/dev/null || true
+else
+  fail stop-grandchild "the console stub never started its helpers"
+  sed 's/^/    /' "$TMP_ROOT/out14"
+fi
+wait "$LAUNCHER_PID" 2>/dev/null || true
+LAUNCHER_PID=""
+# stop-foreign: a sleep this selftest started with cwd <dir>/home.
+D15="$TMP_ROOT/case15"
+mkdir -p "$D15/home"
+(cd "$D15/home" && exec sleep 3603) &
+FP15=$!
+set +e
+OUT15="$(run_launcher --stop "$D15" 2>&1)"
+ST15=$?
+set -e
+if [ "$ST15" -eq 1 ] && alive "$FP15" && printf '%s' "$OUT15" | grep -q "not signalled.*$FP15\|$FP15.*not signalled"; then
+  pass stop-foreign
+else
+  fail stop-foreign "exit $ST15 (want 1), foreign $FP15 alive: $(alive "$FP15" && echo yes || echo no)"
+  printf '%s\n' "$OUT15" | sed 's/^/    /'
+fi
+kill -KILL "$FP15" 2>/dev/null || true
+wait "$FP15" 2>/dev/null || true
 
 echo "sandbox_secrets_console_selftest: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]

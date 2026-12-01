@@ -55,6 +55,13 @@
 #   A pid is signalled only while its argv still ends in the token this
 #   script gave it (`--socket <socket>` or `--http <bind>`): TERM, 10 s, KILL,
 #   5 s. On EXIT, INT, TERM, when any child exits, and under `--stop DIR`.
+#   Helpers (#12423): the children spawn helpers no pidfile records (search,
+#   memory, analyze, the embedder). Before signalling, the script takes the
+#   recorded children's process tree; after, it stops that tree and every
+#   orphan (ppid 1) holding a cwd, file or socket under <dir>, naming each pid
+#   first (scripts/lib/sandbox_sweep.sh). Any other holder of <dir> is named,
+#   never signalled, and the exit is 1. The script itself leaves <dir>/home
+#   once the children start.
 #   Output names variables and paths this script chose; it never prints a
 #   value it inherited.
 #
@@ -93,6 +100,11 @@ set -euo pipefail
 case "${BASH_SOURCE[0]}" in */*) SIP_DIR="${BASH_SOURCE[0]%/*}" ;; *) SIP_DIR=. ;; esac
 # shellcheck source=scripts/lib/sandbox_install_paths.sh
 . "$SIP_DIR/lib/sandbox_install_paths.sh"
+# #12423: --stop and teardown also stop the helpers the children spawned.
+# shellcheck source=scripts/lib/sandbox_sweep.sh
+. "$SIP_DIR/lib/sandbox_sweep.sh"
+# shellcheck disable=SC2034  # read by scripts/lib/sandbox_sweep.sh
+SBX_ME="sandbox_secrets_console"
 
 SANDBOX_PATH="/usr/bin:/bin"
 SOCKET_SUBPATH=".trusty-tools/trusty-secrets/secrets.sock"
@@ -194,25 +206,44 @@ console_token() {
   echo "--http $addr"
 }
 
+# token_for ROLE DIR: the argv token of the recorded child ROLE.
+token_for() {
+  case "$1" in
+    console) console_token "$2" ;;
+    events) events_token "$2" ;;
+    *) secrets_token "$2" ;;
+  esac
+}
+
 # stop_recorded DIR: stop every recorded child; a pidfile goes only once
-# its process is dead. 0 when all are dead.
+# its process is dead. Then stop the helpers they spawned. 0 when all are dead.
 stop_recorded() {
-  local dir="$1" status=0 role pid token
+  local dir="$1" status=0 role pid token roots=""
+  # #12423: the children spawn helpers no pidfile records; take their tree
+  # while the children still own it, then sweep it and <dir>'s orphans.
   for role in console events secrets; do
     [ -f "$dir/$role.pid" ] || continue
     pid=""
     read -r pid < "$dir/$role.pid" || true
-    case "$role" in
-      console) token="$(console_token "$dir")" ;;
-      events) token="$(events_token "$dir")" ;;
-      *) token="$(secrets_token "$dir")" ;;
-    esac
+    is_alive "$pid" && owned "$pid" "$(token_for "$role" "$dir")" && roots="$roots $pid"
+  done
+  local tracked=""
+  # shellcheck disable=SC2086  # $roots is a word list of pids
+  [ -z "${roots// /}" ] || tracked="$(sbx_descendants $roots)"
+  for role in console events secrets; do
+    [ -f "$dir/$role.pid" ] || continue
+    pid=""
+    read -r pid < "$dir/$role.pid" || true
+    token="$(token_for "$role" "$dir")"
     if stop_owned "$pid" "$token"; then
       rm -f "$dir/$role.pid"
     else
       status=1
     fi
   done
+  # Off <dir>, so this script is no holder of it.
+  cd / || true
+  sbx_sweep "$dir" "$tracked" || status=1
   return "$status"
 }
 
@@ -462,6 +493,9 @@ fi
 env -i "${CONSOLE_ENV[@]}" "${CONSOLE_ARGV[@]}" &
 CONSOLE_PID=$!
 echo "$CONSOLE_PID" > "$SANDBOX/console.pid"
+# #12423: the children keep cwd <dir>/home; this script leaves it so the
+# sweep's holder check never counts it.
+cd /
 echo "$ME: started trusty-secrets pid $SECRETS_PID and trusty-console pid $CONSOLE_PID"
 [ -z "$EVENTS_PID" ] || echo "$ME: started trusty-events pid $EVENTS_PID"
 echo "$ME: TRUSTY_SANDBOX=1 is set for every child; the Keychain and CLI backends stay closed"
