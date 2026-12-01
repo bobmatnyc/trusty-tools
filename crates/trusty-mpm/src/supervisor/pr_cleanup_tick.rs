@@ -25,15 +25,18 @@ use std::time::{Duration, Instant};
 
 use tracing::warn;
 
+use crate::core::gh_identity::GhEnv;
 use crate::core::pr_cleanup::auth_backoff::AuthBackoff;
 use crate::core::pr_cleanup::sweep::{GhFor, SameGh};
 use crate::core::pr_cleanup::{
     ClaimEnder, ClaimOwnership, CleanupRegistry, Gh, HolderState, RealGh, RealGit, RealLanding,
     auth_backoff, holder_state_of, host_tree_gate, sweep,
 };
-use crate::core::pr_watch::gh::IdentityResolver;
 use crate::session_manager::SessionManager;
 use crate::session_manager::worktree_ignored_output::inspect_dirt_with_ignored_output;
+
+// #12409: the PR watch's `IdentityResolver` shape, named here so the sweep imports no PR watch path.
+type IdentityResolver = std::sync::Arc<dyn Fn(&str) -> Result<GhEnv, String> + Send + Sync>;
 
 /// The session claims the daemon can see and end, read straight from the store.
 ///
@@ -205,9 +208,15 @@ pub async fn run_sweep(mgr: &SessionManager) -> usize {
         }
     };
     // #12409: the PR watch's resolver, never the empty launchd overlay.
-    let ghs = BoundGh::new(crate::daemon::services::pr_watch_ports::daemon_identity(
+    #[cfg(feature = "daemon")]
+    let identity = crate::daemon::services::pr_watch_ports::daemon_identity(
         crate::project::registry_data_dir(),
-    ));
+    );
+    // #12409: the resolver lives in the `daemon` feature; without it no identity binds, so no `gh` runs.
+    #[cfg(not(feature = "daemon"))]
+    let identity: IdentityResolver =
+        std::sync::Arc::new(|_: &str| Err("the daemon feature is off".to_string()));
+    let ghs = BoundGh::new(identity);
     run_sweep_with(mgr, &ghs, &registry, auth_backoff::shared()).await
 }
 
