@@ -7,9 +7,12 @@
 //! `tm-architect` is running, and with `--rc` runs `<checkout>/scripts/
 //! rc-restore.sh tm-architect` when it is. #12290: a poller start or an RC
 //! restore that fails or cannot run makes the command exit 1 after the rest
-//! of its output (the script always exits 0).
+//! of its output (the script always exits 0). #12290: a `tmux` that cannot
+//! run is one `architect-start: tmux cannot run` line on stderr, exit 1,
+//! before the poller or RC step (the script says "not running" and exits 0).
 //! Test: `bootstrap_goldens_replay_against_the_port` (`start-*`),
-//! `start_fails_when_the_poller_does_not_start`, `start_fails_when_rc_restore_fails`.
+//! `start_fails_when_the_poller_does_not_start`, `start_fails_when_rc_restore_fails`,
+//! `start_fails_when_tmux_cannot_run`.
 
 use std::path::Path;
 
@@ -51,6 +54,11 @@ pub(crate) fn report(
     out: &mut String,
     err: &mut String,
 ) -> i32 {
+    // #12290: departure: a tmux that cannot run exits 1 before the poller and RC steps.
+    let Some(probe) = tmux(d.environ, &["has-session", "-t", "=tm-architect"]) else {
+        err.push_str("architect-start: tmux cannot run\n");
+        return 1;
+    };
     let mut ok = script(
         root,
         "start-fleet-poll.sh",
@@ -59,9 +67,7 @@ pub(crate) fn report(
         out,
         err,
     );
-    let running =
-        tmux(d.environ, &["has-session", "-t", "=tm-architect"]).is_some_and(|r| r.code == 0);
-    if running {
+    if probe.code == 0 {
         out.push_str("running: tm-architect\n");
         if rc {
             ok &= script(root, "rc-restore.sh", &["tm-architect"], d, out, err);

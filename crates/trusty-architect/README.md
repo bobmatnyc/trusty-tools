@@ -437,6 +437,9 @@ Departures from the scripts:
 - `architect-start` exits 1 when `start-fleet-poll.sh` or `rc-restore.sh`
   fails or cannot run, after the rest of its output; the script exits 0.
   `init --start` therefore stops there with exit 1, before the Next block.
+- `architect-start` with a `tmux` that cannot run prints
+  `architect-start: tmux cannot run` on stderr and exits 1 before the poller
+  and RC steps; the script prints "not running: tm-architect" and exits 0.
 - A `.claude/settings.json` that does not parse or has the wrong shape is
   one `init: .claude/settings.json: <reason>` line, exit 1; the script
   prints a Python traceback. Both leave the file as it was.

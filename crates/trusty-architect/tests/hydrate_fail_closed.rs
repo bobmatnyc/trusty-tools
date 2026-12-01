@@ -78,6 +78,11 @@ impl World {
             std::fs::Permissions::from_mode(0o755),
         )
         .expect("chmod");
+        // #12290: the first exec of a new file can wait on the macOS executable
+        // scan; take that wait here, outside hydrate's 5 s tmux bound.
+        let _ = std::process::Command::new(root.join("bin/tmux"))
+            .arg("warm")
+            .output();
         wd
     }
 
@@ -164,31 +169,24 @@ fn hydrate_shows_a_fresh_check_with_no_answer() {
 }
 
 /// Why: a `log.jsonl` that exists but cannot be read must not read as an empty window (#12290).
-/// What: the PM's log is mode 000; the report and `--json` carry the note.
+/// What: the PM's log path is a directory, so the read fails (EISDIR) for any
+/// user, root included; the report and `--json` carry the note.
 /// Test: this test.
 #[test]
 fn hydrate_names_an_unreadable_log() {
-    use std::os::unix::fs::PermissionsExt;
     let wd = World::new();
     let log = wd.root.join("pa/.trusty-mpm/datg/log.jsonl");
-    wd.write(
-        "pa/.trusty-mpm/datg/log.jsonl",
-        "{\"t\": \"2026-10-17T05:30Z\", \"ev\": \"open\", \"id\": \"pa-T01\"}\n",
-    );
-    std::fs::set_permissions(&log, std::fs::Permissions::from_mode(0o000)).expect("chmod");
-    if std::fs::read(&log).is_ok() {
-        return; // running as root: the mode does not stop the read
-    }
+    std::fs::create_dir(&log).expect("mkdir log.jsonl");
     let out = wd.run(&SINCE);
     let want = format!(
-        "\n!! tm-a: log.jsonl unreadable ([Errno 13] Permission denied: '{}')\n",
+        "\n!! tm-a: log.jsonl unreadable ([Errno 21] Is a directory: '{}')\n",
         log.display()
     );
     assert!(out.stdout.contains(&want), "{}", out.stdout);
     let json = wd.run(&["--since", "2026-10-17T05:00Z", "--json"]);
     assert!(
         json.stdout
-            .contains("\"note\": \"log.jsonl unreadable ([Errno 13]"),
+            .contains("\"note\": \"log.jsonl unreadable ([Errno 21] Is a directory: "),
         "{}",
         json.stdout
     );

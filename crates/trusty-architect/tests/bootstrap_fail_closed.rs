@@ -123,6 +123,22 @@ fn start_fails_when_the_poller_script_is_missing() {
     assert_eq!(out.code, 1);
 }
 
+/// Why: a tmux that cannot run must not read as "not running" with exit 0 (#12290).
+/// What: no `tmux` on PATH: one stderr line, exit 1, and neither the poller nor RC runs.
+/// Test: this test.
+#[test]
+fn start_fails_when_tmux_cannot_run() {
+    let mut wd = World::new();
+    let nobin = format!("{}/nobin", wd.root.display());
+    wd.env.retain(|(k, _)| k != "PATH");
+    wd.env.push(("PATH".to_owned(), nobin));
+    let lookup = |k: &str| wd.env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+    let out = start::run(&args(&["--rc"]), &wd.deps(&lookup, Some(&wd.root)));
+    assert_eq!(out.stderr, "architect-start: tmux cannot run\n");
+    assert_eq!(out.stdout, "", "the poller or RC step ran");
+    assert_eq!(out.code, 1);
+}
+
 /// Why: `init --start` must not print "Next" over a poller that did not start (#12290).
 /// What: the poller exits 3: init stops after the start step with exit 1.
 /// Test: this test.
