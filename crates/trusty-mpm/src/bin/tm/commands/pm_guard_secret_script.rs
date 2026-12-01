@@ -453,17 +453,19 @@ fn rough_candidates(line: &str) -> Vec<Vec<Candidate>> {
 /// program text, names a secret-bearing file by a word with no bracket or
 /// brace (`.env`, `keys/app.pem`, `.env*`). Residual 9 in the module doc.
 /// Test: `refuses_a_secret_file_read_in_a_python_script`,
-/// `the_repo_gate_scripts_allow_8879`.
+/// `the_repo_gate_scripts_allow_8879`,
+/// `a_secret_file_script_refusal_names_the_matched_word_12361`.
 fn judge_text(command: &str, body: &str, cwd: &Path) -> Option<Rule> {
     if evaluate_credential_print_command(command).is_some() {
         return Some(Rule::CredentialCommand);
     }
     if evaluate_secret_file_read_command(command).is_some()
-        && secret_files_named_in(body, Scan::ProgramText)
-            .iter()
-            .any(|word| !word.contains(['[', ']', '{', '}']))
+        && let Some(word) = secret_files_named_in(body, Scan::ProgramText)
+            .into_iter()
+            .find(|word| !word.contains(['[', ']', '{', '}']))
     {
-        return Some(Rule::SecretFile);
+        // #12361: the refusal names the word that matched.
+        return Some(Rule::SecretFile(word));
     }
     if evaluate_nested_secret_read_rules(command).is_some() {
         return Some(Rule::NestedOrDump);

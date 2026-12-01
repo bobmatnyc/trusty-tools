@@ -26,6 +26,7 @@ use super::{
     evaluate_bash_command, evaluate_destructive_delete_command, evaluate_secret_file_copy_command,
     unclassifiable_command,
 };
+use crate::commands::pm_guard_secret_handling::body_written_to_a_file_or_variable_path;
 use crate::commands::pm_guard_secret_read::evaluate_secret_file_read_command;
 
 // #11276: the rows for a segment `tokenize` cannot place, one site per test.
@@ -498,4 +499,58 @@ fn guard_a_captured_heredoc_body_deletion_still_refuses() {
         "a captured here-document body is shell text again, so its deletion must refuse; \
          allowed: {allowed:?}"
     );
+}
+
+/// 🔴 REGRESSION (#12361): a quoted body `cat` writes to a destination naming
+/// a variable is data to the copy rule, as it is for a literal destination.
+/// `json.dump([{k:r[k] …` was refused as a secret-shaped source file.
+///
+/// The bound: an unquoted delimiter, a body that names a secret file, a
+/// secret-shaped destination, a second `$` word, or a `$` form other than
+/// `$NAME`/`${NAME}` keeps today's refusal; so do the inline reads.
+/// Test: itself.
+#[test]
+fn guard_12361_a_quoted_body_cat_to_a_variable_path_is_data() {
+    let body = "json.dump([{k:r[k] for k in r} for r in rows], f)";
+    for command in [
+        format!("cat > \"$S/x.py\" <<'EOF'\n{body}\nEOF"),
+        format!("cat > $S/x.py <<'EOF'\n{body}\nEOF"),
+        format!("cat >> \"${{S}}/x.py\" <<'EOF'\n{body}\nEOF"),
+        format!("cat <<'EOF' > \"$S/x.py\"\n{body}\nEOF"),
+    ] {
+        assert_eq!(refusal(&command), None, "{command}");
+    }
+    for command in [
+        "cat .env".to_string(),
+        "cat ~/.ssh/id_rsa > notes.txt".to_string(),
+        "cat > \"$S/x.py\" <<EOF\n$(cat .env)\nEOF".to_string(),
+        "cat > \"$S/a.sh\" <<'EOF'\ncat .env\nEOF".to_string(),
+        "cat > \"$S/.env\" <<'EOF'\nx\nEOF".to_string(),
+        "cat > \"$HOME/.ssh/id_rsa\" <<'EOF'\nx\nEOF".to_string(),
+        "cat > $OUT <<'EOF'\nopen('.env')\nEOF".to_string(),
+        format!("cat > \"$(pwd)/x.py\" <<'EOF'\n{body}\nEOF"),
+        format!("cat > \"${{S:-/tmp}}/x.py\" <<'EOF'\n{body}\nEOF"),
+        format!("cat $A > \"$S/x.py\" <<'EOF'\n{body}\nEOF"),
+        "cat > \"$S/x.py\" <<'EOF' | sh\nopen('.env')\nEOF".to_string(),
+        format!("cat > \"$S/x.py\" <<'EOF'\n{body}\nEOF\nsh \"$S/x.py\""),
+    ] {
+        assert!(refusal(&command).is_some(), "expected DENY: {command}");
+    }
+    // Fail-closed: each shape outside the grant keeps today's body scan.
+    for command in [
+        "cat > \"$(pwd)/x.py\" <<'EOF'\nx\nEOF",
+        "cat > \"${S:-/tmp}/x.py\" <<'EOF'\nx\nEOF",
+        "cat > \"$1/x.py\" <<'EOF'\nx\nEOF",
+        "cat $A > \"$S/x.py\" <<'EOF'\nx\nEOF",
+        "cat > \"$S/x.py\" <<'EOF' | sh\nx\nEOF",
+        "cat > \"$S/x.py\" <<EOF\nx\nEOF",
+        "cat > \"$S/x.py\" <<'EOF'\nx\nEOF\nsh \"$S/x.py\"",
+        "python3 > \"$S/x.py\" <<'EOF'\nx\nEOF",
+        "cat > \"$S/x.py\" \"$T\" <<'EOF'\nx\nEOF",
+    ] {
+        assert!(
+            !body_written_to_a_file_or_variable_path(command),
+            "no grant: {command}"
+        );
+    }
 }
