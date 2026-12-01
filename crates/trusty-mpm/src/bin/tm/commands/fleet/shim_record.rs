@@ -11,7 +11,9 @@
 //! runs [`clear_argv`] before it types the line and [`overlay`] after its bind.
 //! Test: `a_shim_note_turns_any_binding_into_shim_stopped_12308`,
 //! `an_unreadable_note_keeps_the_binding_12308`,
-//! `fleet_init_fails_and_stops_the_architect_when_its_record_cannot_be_written`.
+//! `an_unread_note_with_no_claude_fails_init_12378`,
+//! `fleet_init_fails_and_stops_the_architect_when_its_record_cannot_be_written`,
+//! `fleet_init_fails_when_no_claude_appears_and_the_shim_note_cannot_be_read_12378`.
 
 use std::process::Output;
 
@@ -54,8 +56,11 @@ pub(crate) fn clear_argv(session: &str) -> Vec<String> {
 ///
 /// What: reads [`KEY`] through `run`. A note is [`Unbound::ShimStopped`],
 /// whatever `binding` says, since the shim stopped the `claude`. No note keeps
-/// `binding`. A read that fails keeps `binding`, and a `NoClaude` reason says
-/// the note could not be read.
+/// `binding`. A read that fails keeps any other `binding`, and turns a
+/// `NoClaude` into [`Unbound::NoteUnread`], which fails `init` (#12378).
+/// Test: `a_shim_note_turns_any_binding_into_shim_stopped_12308`,
+/// `an_unreadable_note_keeps_the_binding_12308`,
+/// `an_unread_note_with_no_claude_fails_init_12378`.
 pub(crate) fn overlay(
     binding: Result<ArmingRecord, Unbound>,
     session: &str,
@@ -68,8 +73,9 @@ pub(crate) fn overlay(
     match (note, binding) {
         (Ok(Some((pid, why))), _) => Err(Unbound::ShimStopped { pid, why }),
         (Ok(None), binding) | (Err(_), binding @ (Ok(_) | Err(Unbound::NotRecorded(_)))) => binding,
-        (Err(_), binding @ Err(Unbound::ShimStopped { .. })) => binding,
-        (Err(err), Err(Unbound::NoClaude(why))) => Err(Unbound::NoClaude(format!(
+        (Err(_), binding @ Err(Unbound::ShimStopped { .. } | Unbound::NoteUnread(_))) => binding,
+        // #12378: fail closed; the unread note may say the shim stopped it.
+        (Err(err), Err(Unbound::NoClaude(why))) => Err(Unbound::NoteUnread(format!(
             "{why}; the launch shim's record note could not be read: {err}"
         ))),
     }
@@ -140,17 +146,28 @@ mod tests {
     }
 
     /// #12308 Fail-Open Check: a note that cannot be read never turns an
-    /// unbound launch into a bound one, and says so on a `NoClaude`.
+    /// unbound launch into a bound one.
     #[test]
     fn an_unreadable_note_keeps_the_binding_12308() {
-        let broken = |_: &[String]| reply(1, "", "no server running\n");
-        let got = overlay(Err(Unbound::NoClaude("none".to_owned())), "s", broken);
-        assert!(
-            matches!(&got, Err(Unbound::NoClaude(why)) if why.contains("no server running")),
-            "{got:?}"
-        );
         let garbled = |_: &[String]| reply(0, &format!("{KEY}=x\n"), "");
         let not = Err(Unbound::NotRecorded("denied".to_owned()));
         assert_eq!(overlay(not.clone(), "s", garbled), not);
+    }
+
+    /// #12378 Fail-Open Check: no `claude` and an unreadable note fails
+    /// `init` (exit 1); it was a `NoClaude` warning and exit 0. A readable,
+    /// unset note keeps the `NoClaude` warning.
+    #[test]
+    fn an_unread_note_with_no_claude_fails_init_12378() {
+        use super::super::launch::fails_init;
+        let none = || Err(Unbound::NoClaude("none".to_owned()));
+        let broken = |_: &[String]| reply(1, "", "no server running\n");
+        let got = overlay(none(), "s", broken);
+        assert!(
+            fails_init(&got).is_some_and(|why| why.contains("no server running")),
+            "an unread note left init exiting 0: {got:?}"
+        );
+        let unset = |_: &[String]| reply(1, "", &format!("unknown variable: {KEY}\n"));
+        assert_eq!(fails_init(&overlay(none(), "s", unset)), None);
     }
 }

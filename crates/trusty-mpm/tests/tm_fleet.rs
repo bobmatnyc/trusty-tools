@@ -252,18 +252,24 @@ impl FleetEnv {
     }
 
     /// Put a `tmux` first on `tm`'s `PATH` that runs the real one, except
-    /// that it fails a `#{pane_pid}` read while [`PANE_UNREADABLE`] exists and
-    /// a `kill-session` while [`KILL_FAILS`] exists (#8981 round 2).
+    /// that it fails a `#{pane_pid}` read while [`PANE_UNREADABLE`] exists,
+    /// a `kill-session` while [`KILL_FAILS`] exists (#8981 round 2), and a
+    /// `show-environment` of the launch shim's note while [`NOTE_UNREADABLE`]
+    /// exists (#12378).
     fn wrap_tmux(&self) {
         let real = trusty_common::bin_resolve::resolve_binary("tmux").expect("tmux on PATH");
         let marker = |name: &str| self.bin.path().join(name).display().to_string();
         let script = format!(
-            "#!/bin/sh\nfor arg in \"$@\"; do\n  case \"$arg\" in\n    \
+            "#!/bin/sh\nshow=\nfor arg in \"$@\"; do\n  case \"$arg\" in\n    \
              '#{{pane_pid}}') [ -e {pane:?} ] && {{ echo 'pane unreadable' >&2; exit 1; }};;\n    \
-             kill-session) [ -e {kill:?} ] && {{ echo 'kill refused' >&2; exit 1; }};;\n  \
+             kill-session) [ -e {kill:?} ] && {{ echo 'kill refused' >&2; exit 1; }};;\n    \
+             show-environment) show=1;;\n    \
+             TM_ARCHITECT_RECORD_FAILED) [ -n \"$show\" ] && [ -e {note:?} ] && \
+             {{ echo 'note unreadable' >&2; exit 1; }};;\n  \
              esac\ndone\nexec {real:?} \"$@\"\n",
             pane = marker(PANE_UNREADABLE),
             kill = marker(KILL_FAILS),
+            note = marker(NOTE_UNREADABLE),
             real = real.display().to_string(),
         );
         let tmux = self.bin.path().join("tmux");
@@ -403,6 +409,10 @@ const VERSION_FAILS: &str = "version-fails";
 
 /// The marker that makes [`FleetEnv::wrap_tmux`]'s tmux fail a kill-session.
 const KILL_FAILS: &str = "kill-fails";
+
+/// The marker that makes [`FleetEnv::wrap_tmux`]'s tmux fail a read of the
+/// launch shim's record note (#12378).
+const NOTE_UNREADABLE: &str = "note-unreadable";
 
 /// The value after `flag` in one launch's argv.
 fn flag_value<'a>(argv: &'a [String], flag: &str) -> Option<&'a str> {
@@ -1161,6 +1171,33 @@ fn fleet_init_fails_and_stops_the_architect_when_its_record_cannot_be_written() 
         .and_then(|rest| rest.split(':').next()?.trim().parse().ok())
         .unwrap_or_else(|| panic!("the fake claude started: {}", text(&out)));
     wait_gone(pid);
+}
+
+/// #12378 Fail-Open Check: when the shim stops its unrecorded `claude` and
+/// its note cannot be read, `init` finds no `claude`, cannot rule out the
+/// shim's failure, and exits 1. It warned and exited 0.
+#[test]
+fn fleet_init_fails_when_no_claude_appears_and_the_shim_note_cannot_be_read_12378() {
+    let env = FleetEnv::new();
+    let dir = env.dir();
+    let _records = ReadOnlyRecords::new(&env.home.path().join(MPM_DIR_NAME));
+    env.wrap_tmux();
+    env.mark(NOTE_UNREADABLE);
+    let out = env.tm(&["fleet", "init", "--dir", dir_arg(&dir)]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("the launch shim's record note could not be read")
+            && stderr.contains("note unreadable")
+            && stderr.contains("the Architect was started but NOT bound"),
+        "{}",
+        text(&out)
+    );
+    assert!(!env.has_session("tm-architect"), "{}", text(&out));
+    assert!(!env.has_session("tm-architect-poll"), "the poller started");
+    for pid in launch_pids(&env) {
+        wait_gone(pid);
+    }
 }
 
 /// #11270: a launch grant that cannot be written fails `init` before the
