@@ -11,7 +11,8 @@
 //! (`dashboard_secrets.refusal`: Origin, Host, Content-Type, CSRF) belongs to
 //! the dashboard server (W5b) and is passed in. A run that panics is a
 //! failed job (the script's `except Exception`), never a job left running.
-//! Test: `lifecycle_dashboard_matches_the_goldens`, `a_panicking_run_is_a_failed_job`.
+//! Test: `lifecycle_dashboard_matches_the_goldens`, `a_panicking_run_is_a_failed_job`,
+//! `a_panicking_factory_leaves_no_running_job`, `a_non_text_confirm_is_no_typed_name`.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -176,6 +177,13 @@ impl Lifecycle {
                 },
             );
         }
+        // #12287: a panic before the thread owns the job marks it failed,
+        // or every later run would answer 409.
+        let mut guard = FailOnUnwind {
+            jobs: Arc::clone(&self.jobs),
+            key: key.clone(),
+            armed: true,
+        };
         let mut ctx = (self.factory)();
         let (jobs, k) = (Arc::clone(&self.jobs), key.clone());
         ctx.on_step = Box::new(move |s| {
@@ -216,6 +224,7 @@ impl Lifecycle {
             }
             on_done();
         });
+        guard.armed = false;
         Ok(json!({"state": "running"}))
     }
 
@@ -232,6 +241,27 @@ impl Lifecycle {
                 Some(j) => json!({"state": j.state, "steps": j.steps, "plan": j.plan}),
             },
         )
+    }
+}
+
+/// Why: `run` marks a job `running` before it builds the context and starts
+/// the thread; a panic there must not leave it running.
+/// What: while armed, dropping it (an unwind) marks the job `failed` with the
+/// `internal`/`panic` refusal; the panic itself still propagates.
+/// Test: `a_panicking_factory_leaves_no_running_job`.
+struct FailOnUnwind {
+    jobs: Jobs,
+    key: String,
+    armed: bool,
+}
+
+impl Drop for FailOnUnwind {
+    fn drop(&mut self) {
+        if self.armed
+            && let Some(j) = lock(&self.jobs).get_mut(&self.key)
+        {
+            (j.plan, j.state) = (Some(internal("panic")), "failed".to_owned());
+        }
     }
 }
 

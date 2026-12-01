@@ -268,6 +268,80 @@ fn a_panicking_run_is_a_failed_job() {
     assert_eq!(st["plan"]["ok"], false);
 }
 
+/// Why: #12287, a panic in the context factory after the job is marked
+/// `running` left it running, and every later run answered 409.
+/// What: the first factory call panics; the panic propagates, the job is
+/// `failed`, and the next run starts.
+/// Test: this test.
+#[test]
+fn a_panicking_factory_leaves_no_running_job() {
+    let first = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let f = Arc::clone(&first);
+    let factory: CtxFactory = Arc::new(move || {
+        if f.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            panic!("factory");
+        }
+        Ctx::new(Box::new(Panics), "/a", "/m", "/nonexistent/s.json", "/l")
+    });
+    let (tx, rx) = mpsc::channel::<()>();
+    let tx = Mutex::new(tx);
+    let lc = Lifecycle::new(
+        factory,
+        Arc::new(move || {
+            let _ = tx.lock().unwrap().send(());
+        }),
+    );
+    let b = json!({"action": "archive", "project": "o/p", "token": "t"});
+    let b = b.as_object().unwrap();
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| lc.run(b)));
+    assert!(r.is_err(), "the factory panic did not propagate");
+    let st = lc.status(b).unwrap();
+    assert_eq!(st["state"], "failed");
+    assert_eq!(
+        st["plan"]["refusals"][0],
+        json!({"code": "internal", "detail": "panic"})
+    );
+    assert_eq!(lc.run(b).unwrap(), json!({"state": "running"}));
+    rx.recv_timeout(std::time::Duration::from_secs(30)).unwrap();
+    assert_eq!(lc.status(b).unwrap()["state"], "failed");
+}
+
+/// Why: #12287 departure 6, a non-string `confirm` raised in the script.
+/// What: a decommission run whose `confirm` is a number is no typed name:
+/// the job fails with `name-not-confirmed` and nothing moves.
+/// Test: this test.
+#[test]
+fn a_non_text_confirm_is_no_typed_name() {
+    let w = Arc::new(world());
+    let (_, st) = Fake::new(&w);
+    let factory: CtxFactory = {
+        let (w, st) = (Arc::clone(&w), Arc::clone(&st));
+        Arc::new(move || ctx(&w, Fake::sharing(&w, &st)))
+    };
+    let token = execute(&mut factory(), "decommission", "o/proj", false, None, None)
+        .unwrap()
+        .token
+        .unwrap();
+    let (tx, rx) = mpsc::channel::<()>();
+    let tx = Mutex::new(tx);
+    let lc = Lifecycle::new(
+        factory,
+        Arc::new(move || {
+            let _ = tx.lock().unwrap().send(());
+        }),
+    );
+    let b = json!({"action": "decommission", "project": "o/proj", "token": token, "confirm": 5});
+    let b = b.as_object().unwrap();
+    assert_eq!(lc.run(b).unwrap(), json!({"state": "running"}));
+    rx.recv_timeout(std::time::Duration::from_secs(30)).unwrap();
+    let s = lc.status(b).unwrap();
+    assert_eq!(s["state"], "failed");
+    assert_eq!(s["plan"]["ok"], false);
+    assert_eq!(s["plan"]["refusals"][0]["code"], "name-not-confirmed");
+    assert!(st.lock().unwrap().calls.iter().all(|c| c[0] != "push"));
+    untouched(&w);
+}
+
 /// Why: an exception in a route answers 500 and names only its type.
 /// What: a restore over a malformed state file raises in `plan`.
 /// Test: this test.

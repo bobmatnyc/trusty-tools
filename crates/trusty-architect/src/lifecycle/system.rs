@@ -11,7 +11,8 @@
 //! tmux is an `Err` (the plan refuses), as is an unreadable pin file or
 //! palaces directory; a `tm sessions` list that is not a list of objects is
 //! the `sessions-unreadable` refusal, not a crash.
-//! Test: `system_ports_read_pins_and_palaces`, `tmux_no_server_is_no_panes`.
+//! Test: `system_ports_read_pins_and_palaces`, `tmux_no_server_is_no_panes`,
+//! `tm_sessions_reply_refuses_a_bad_reply`.
 
 use std::collections::BTreeMap;
 
@@ -175,28 +176,8 @@ impl Ports for SystemPorts {
     fn tm_sessions(&self) -> Result<Vec<serde_json::Value>, String> {
         let r = run(&["tm", "sessions", "ls", "--json"], None, 20)
             .map_err(|e| format!("tm sessions ls failed: {e}"))?;
-        if r.code != 0 {
-            return Err(format!(
-                "tm sessions ls failed: {}",
-                last_line(&r.err, r.code)
-            ));
-        }
-        let unreadable = |kind: &str| format!("tm sessions ls: unreadable JSON ({kind})");
-        let at = r.out.find('{').ok_or_else(|| unreadable("ValueError"))?;
-        loads(&r.out[at..]).map_err(|_| unreadable("JSONDecodeError"))?;
-        let doc: serde_json::Value =
-            serde_json::from_str(&r.out[at..]).map_err(|_| unreadable("JSONDecodeError"))?;
-        let Some(obj) = doc.as_object() else {
-            return Err(unreadable("AttributeError"));
-        };
-        match obj.get("sessions") {
-            None | Some(serde_json::Value::Null) => Ok(Vec::new()),
-            // #12287: a sessions value that is not a list of objects refuses.
-            Some(serde_json::Value::Array(a)) if a.iter().all(serde_json::Value::is_object) => {
-                Ok(a.clone())
-            }
-            Some(_) => Err(unreadable("AttributeError")),
-        }
+        // #12287: the reply parser is a pure function so a test can feed it.
+        tm_sessions_reply(&r)
     }
 
     fn git(&self, root: &str, args: &[&str]) -> Result<Ran, LifecycleError> {
@@ -406,9 +387,75 @@ impl Ports for SystemPorts {
     }
 }
 
+/// Why: departure 6 of #12287, a bad `tm sessions ls --json` reply must
+/// refuse, not crash or read as "no sessions".
+/// What: a nonzero exit, text with no JSON object, unparsable JSON, a
+/// non-object document, or a `sessions` value that is not a list of objects
+/// is an `Err`; a missing or null `sessions` is no sessions.
+/// Test: `tm_sessions_reply_refuses_a_bad_reply`.
+fn tm_sessions_reply(r: &Ran) -> Result<Vec<serde_json::Value>, String> {
+    if r.code != 0 {
+        return Err(format!(
+            "tm sessions ls failed: {}",
+            last_line(&r.err, r.code)
+        ));
+    }
+    let unreadable = |kind: &str| format!("tm sessions ls: unreadable JSON ({kind})");
+    let at = r.out.find('{').ok_or_else(|| unreadable("ValueError"))?;
+    loads(&r.out[at..]).map_err(|_| unreadable("JSONDecodeError"))?;
+    let doc: serde_json::Value =
+        serde_json::from_str(&r.out[at..]).map_err(|_| unreadable("JSONDecodeError"))?;
+    let Some(obj) = doc.as_object() else {
+        return Err(unreadable("AttributeError"));
+    };
+    match obj.get("sessions") {
+        None | Some(serde_json::Value::Null) => Ok(Vec::new()),
+        // #12287: a sessions value that is not a list of objects refuses.
+        Some(serde_json::Value::Array(a)) if a.iter().all(serde_json::Value::is_object) => {
+            Ok(a.clone())
+        }
+        Some(_) => Err(unreadable("AttributeError")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tm_sessions_reply_refuses_a_bad_reply() {
+        let reply = |code: i32, out: &str| Ran {
+            code,
+            out: out.into(),
+            err: "boom\n".into(),
+        };
+        let bad = "tm sessions ls: unreadable JSON (AttributeError)";
+        assert_eq!(
+            tm_sessions_reply(&reply(0, r#"{"sessions": {}}"#)),
+            Err(bad.into())
+        );
+        assert_eq!(
+            tm_sessions_reply(&reply(0, r#"{"sessions": [1]}"#)),
+            Err(bad.into())
+        );
+        assert_eq!(
+            tm_sessions_reply(&reply(0, r#"{"sessions": [{"a": 1}, "x"]}"#)),
+            Err(bad.into())
+        );
+        assert!(
+            tm_sessions_reply(&reply(1, ""))
+                .unwrap_err()
+                .starts_with("tm sessions ls failed: ")
+        );
+        assert_eq!(
+            tm_sessions_reply(&reply(0, "no json")),
+            Err("tm sessions ls: unreadable JSON (ValueError)".into())
+        );
+        assert_eq!(
+            tm_sessions_reply(&reply(0, r#"{"sessions": [{"a": 1}]}"#)),
+            Ok(vec![serde_json::json!({"a": 1})])
+        );
+    }
 
     #[test]
     fn system_ports_read_pins_and_palaces() {
