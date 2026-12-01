@@ -480,7 +480,7 @@ mod tests {
 
     /// #12378: a shim that records its `claude` after the caller's first read
     /// (an unreadable pane answers "no `claude`" at once) still counts; one
-    /// read failed `init` on EVO's
+    /// read failed `init` on the remote build host's
     /// `fleet_init_keeps_the_resumed_architect_when_its_pane_cannot_be_read`.
     #[test]
     fn a_shim_record_written_after_the_first_read_counts_12378() {
