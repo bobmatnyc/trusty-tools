@@ -5,9 +5,10 @@
 //! `--no-default-features` test build has no `commands` module, so the lock
 //! has to live where every feature set compiles it.
 //! Test: `env_lock_ratchet_tests::env_writing_tests_take_env_test_lock`,
-//! `a_waiter_panics_naming_the_holder_when_the_lock_never_changes_hands`.
+//! `a_waiter_panics_naming_the_holder_when_the_lock_never_changes_hands`,
+//! `a_later_waiter_panics_at_once_after_the_bound_trips`.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Mutex as StdMutex, OnceLock, PoisonError};
 use std::time::Duration;
@@ -35,13 +36,18 @@ const HAND_OFF_BOUND: Duration = Duration::from_secs(300);
 /// `blocking_lock()` names and guard type, so call sites are unchanged. Each
 /// acquisition records the acquiring thread's name (the test name under
 /// libtest) and bumps a hand-off counter. A waiter panics once the counter
-/// stays still for a whole `bound`.
-/// Test: `a_waiter_panics_naming_the_holder_when_the_lock_never_changes_hands`.
+/// stays still for a whole `bound`; that trips a latch, and while it is set
+/// every later waiter panics at once. The next hand-off clears it.
+/// Test: `a_waiter_panics_naming_the_holder_when_the_lock_never_changes_hands`,
+/// `a_later_waiter_panics_at_once_after_the_bound_trips`.
 pub(crate) struct EnvTestLock {
     mutex: Mutex<()>,
     hand_offs: AtomicU64,
     holder: StdMutex<String>,
     bound: Duration,
+    // #12275: set when a waiter's bound trips, so later waiters fail at once
+    // instead of each waiting its own `bound` on the same stalled holder.
+    stalled: AtomicBool,
 }
 
 impl EnvTestLock {
@@ -52,6 +58,7 @@ impl EnvTestLock {
             hand_offs: AtomicU64::new(0),
             holder: StdMutex::new(String::new()),
             bound,
+            stalled: AtomicBool::new(false),
         }
     }
 
@@ -62,11 +69,22 @@ impl EnvTestLock {
     /// lock against a watchdog thread, which fires when no hand-off happens
     /// for a whole `bound`; then this call panics naming the bound and the
     /// holder. The watchdog uses no tokio timer, so a paused or timer-less
-    /// runtime neither fires it early nor breaks it.
-    /// Test: `a_waiter_panics_naming_the_holder_when_the_lock_never_changes_hands`.
+    /// runtime neither fires it early nor breaks it. After one waiter's
+    /// bound trips, a waiter that finds the lock held panics at once.
+    /// Test: `a_waiter_panics_naming_the_holder_when_the_lock_never_changes_hands`,
+    /// `a_later_waiter_panics_at_once_after_the_bound_trips`.
     pub(crate) async fn lock(&'static self) -> MutexGuard<'static, ()> {
         if let Ok(guard) = self.mutex.try_lock() {
             return self.took(guard);
+        }
+        // #12275: the holder is already known stalled; do not wait again.
+        if self.stalled.load(Ordering::Acquire) {
+            panic!(
+                "env_test_lock: an earlier waiter already waited {:?} with no hand-off; \
+                 holder `{}` still holds it (#12275, #11949)",
+                self.bound,
+                self.holder_name()
+            );
         }
         let (fire, fired) = oneshot::channel::<String>();
         // Dropping `_stop` when this call returns ends the watchdog.
@@ -75,11 +93,14 @@ impl EnvTestLock {
         tokio::select! {
             biased;
             guard = self.mutex.lock() => self.took(guard),
-            Ok(holder) = fired => panic!(
-                "env_test_lock: no hand-off for {:?}; holder `{holder}` never released it \
-                 (#11949)",
-                self.bound
-            ),
+            Ok(holder) = fired => {
+                self.stalled.store(true, Ordering::Release);
+                panic!(
+                    "env_test_lock: no hand-off for {:?}; holder `{holder}` never released it \
+                     (#11949)",
+                    self.bound
+                )
+            }
         }
     }
 
@@ -107,7 +128,17 @@ impl EnvTestLock {
             .to_owned();
         *self.holder.lock().unwrap_or_else(PoisonError::into_inner) = name;
         self.hand_offs.fetch_add(1, Ordering::Release);
+        // #12275: a hand-off proves the lock moves again.
+        self.stalled.store(false, Ordering::Release);
         guard
+    }
+
+    /// The name `took` last recorded.
+    fn holder_name(&self) -> String {
+        self.holder
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Fire `fire` with the holder's name once a whole `bound` passes with no
@@ -121,11 +152,7 @@ impl EnvTestLock {
             }
             let now = self.hand_offs.load(Ordering::Acquire);
             if now == seen {
-                let holder = self
-                    .holder
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .clone();
+                let holder = self.holder_name();
                 // The waiter may have just taken the lock and gone; no one to tell.
                 let _ = fire.send(holder);
                 return;
@@ -161,13 +188,49 @@ pub(crate) fn env_test_lock() -> &'static EnvTestLock {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
+
+    /// Run one waiter on its own thread; return its panic text, or `None` if
+    /// it acquired the lock. A 30 s guard turns an unbounded wait into a
+    /// failure instead of a hang.
+    fn waiter_panic(lock: &'static EnvTestLock, blocking: bool) -> Option<String> {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let waited = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if blocking {
+                    drop(lock.blocking_lock());
+                } else {
+                    let rt = tokio::runtime::Builder::new_current_thread()
+                        .build()
+                        .expect("runtime");
+                    drop(rt.block_on(lock.lock()));
+                }
+            }));
+            let text = waited.err().map(|payload| {
+                payload
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .unwrap_or_else(|| "<non-string panic>".to_owned())
+            });
+            let _ = tx.send(text);
+        });
+        rx.recv_timeout(Duration::from_secs(30))
+            .expect("waiter still blocked after 30 s: the env_test_lock wait is unbounded")
+    }
+
+    /// This thread's name, as `EnvTestLock::took` records it.
+    fn this_thread() -> String {
+        std::thread::current()
+            .name()
+            .unwrap_or("<unnamed thread>")
+            .to_owned()
+    }
 
     /// Why: #11949 — a holder that never releases must fail its waiters
     /// within the bound, in both acquire forms.
     /// What: holds a private 300 ms lock on this thread for the whole test.
     /// A blocking waiter, then an async one, must each panic naming the
-    /// bound and this thread as holder. A 30 s guard turns an unbounded wait
-    /// (the pre-#11949 behaviour) into a failure instead of a hang.
+    /// bound and this thread as holder.
     /// Test: this function IS the test.
     #[test]
     fn a_waiter_panics_naming_the_holder_when_the_lock_never_changes_hands() {
@@ -175,39 +238,46 @@ mod tests {
             Duration::from_millis(300),
         )));
         let _held = lock.blocking_lock();
-        let holder = std::thread::current()
-            .name()
-            .unwrap_or("<unnamed thread>")
-            .to_owned();
+        let holder = this_thread();
         for blocking in [true, false] {
-            let (tx, rx) = mpsc::channel();
-            std::thread::spawn(move || {
-                let waited = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    if blocking {
-                        drop(lock.blocking_lock());
-                    } else {
-                        let rt = tokio::runtime::Builder::new_current_thread()
-                            .build()
-                            .expect("runtime");
-                        drop(rt.block_on(lock.lock()));
-                    }
-                }));
-                let text = waited.err().map(|payload| {
-                    payload
-                        .downcast_ref::<String>()
-                        .cloned()
-                        .unwrap_or_else(|| "<non-string panic>".to_owned())
-                });
-                let _ = tx.send(text);
-            });
-            let outcome = rx
-                .recv_timeout(Duration::from_secs(30))
-                .expect("waiter still blocked after 30 s: the env_test_lock wait is unbounded");
-            let message = outcome.expect("waiter acquired a lock that is still held");
+            let message =
+                waiter_panic(lock, blocking).expect("waiter acquired a lock that is still held");
             assert!(
                 message.contains("300ms") && message.contains(&holder),
                 "blocking={blocking}: panic must name the bound and holder `{holder}`: {message}"
             );
         }
+    }
+
+    /// Why: #12275 — once one waiter's bound trips, the holder is known
+    /// stalled; every later waiter waiting its own bound turns 114 call
+    /// sites into a run that outlasts the CI job.
+    /// What: holds a private lock with a 1 s bound. The first waiter panics
+    /// on its bound. A second waiter must then panic in under the bound,
+    /// with the latch message naming this thread as the original holder.
+    /// Test: this function IS the test.
+    #[test]
+    fn a_later_waiter_panics_at_once_after_the_bound_trips() {
+        let bound = Duration::from_secs(1);
+        let lock: &'static EnvTestLock = Box::leak(Box::new(EnvTestLock::with_bound(bound)));
+        let _held = lock.blocking_lock();
+        let holder = this_thread();
+        let first = waiter_panic(lock, true).expect("first waiter acquired a held lock");
+        assert!(
+            first.contains("1s"),
+            "first waiter must trip its bound: {first}"
+        );
+
+        let started = Instant::now();
+        let second = waiter_panic(lock, false).expect("second waiter acquired a held lock");
+        let waited = started.elapsed();
+        assert!(
+            second.contains("#12275") && second.contains(&holder),
+            "second waiter must fail on the latch naming holder `{holder}`: {second}"
+        );
+        assert!(
+            waited < bound,
+            "second waiter waited {waited:?}, not less than the {bound:?} bound"
+        );
     }
 }
