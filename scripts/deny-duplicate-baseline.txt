@@ -52,5 +52,19 @@
 # remaining two need their other side to move: lopdf off md-5 0.10, and ring
 # off spin 0.9.
 #
+# RAISED 86 -> 89 on 2026-12-01 (#12413, Architect ruling 07:22Z): primp 2.0.1,
+# the browser-impersonating HTTP client of the new trusty-websearch crate.
+# Measured 89 on 2026-12-01 at 38cb7146fc (the commit that adds primp) and
+# again at this commit. primp brings seven new duplicate names: alloc-no-stdlib
+# (2.0.4/3.0.0), alloc-stdlib (0.2.2/0.3.0), brotli (8.0.2/9.1.3),
+# brotli-decompressor (5.0.0/6.4.1), tower-http (0.6.11/0.7.1), zstd
+# (0.13.6/0.14.5) and zstd-safe (7.4.2/8.4.0). Its brotli and zstd features stay
+# on by ruling: the Safari profile advertises those encodings, so the client
+# must decode them. Main stood at 82 before this change by inference (89 minus
+# these seven; not re-measured on main), so the old 86 had four rows of slack.
+#
+# This row drops when the workspace moves to brotli 9 and zstd 0.14 (the alloc
+# pair follows brotli) and to tower-http 0.7.
+#
 # One bare integer, first non-comment line:
-86
+89
