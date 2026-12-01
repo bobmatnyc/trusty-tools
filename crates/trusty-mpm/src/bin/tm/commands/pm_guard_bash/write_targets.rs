@@ -17,9 +17,10 @@
 //! [`UnplaceableWrite`]: the boundary cannot place that write, so it refuses
 //! it (fail closed). Bash rejects every one of those shapes as a syntax error
 //! except the depth cap, so the refusal costs no command that would have run.
-//! Residual: a `$(…)` in an UNQUOTED-delimiter here-document body runs in bash
-//! but is skipped here with the rest of the body (#5356's framing); a
-//! `case … in x)` arm inside a substitution closes it early. The write
+//! #12431: each `$(…)` and backtick in an UNQUOTED-delimiter here-document
+//! body runs in bash, so it is lifted as a body too, and one that never closes
+//! is refused. Residual: a `case … in x)` arm inside a substitution closes it
+//! early. The write
 //! boundary's module doc lists the writers no rule here detects.
 //! #12419: the write readers ([`write_segments_map`]) blank each quoted
 //! here-document data body and its terminator, and join `\`-newline
@@ -35,6 +36,7 @@ use std::borrow::Cow;
 use super::bash_tokens::{RedirectRole, redirect_role, tokenize};
 use super::continuation;
 use super::heredoc::{HeredocBodies, blank_spans, split_heredoc_bodies};
+use super::substitutions::{Substitution, expanding_heredoc_substitutions};
 use super::write_verbs;
 use super::{
     MAX_SUBSTITUTION_DEPTH, scan_file_write_redirects, shell_lex, split_shell_segments_raw,
@@ -103,7 +105,8 @@ pub(crate) fn shell_segments_map<T>(
 /// [`shell_segments_map`] for a reader of WRITES (#12419): each quoted
 /// here-document data body and its terminator line are blanked first
 /// ([`blank_quoted_data_bodies`]), and each segment is read with its live
-/// `\`-newline continuations removed, as bash removes them.
+/// `\`-newline continuations removed, as bash removes them. #12431: each
+/// `$( … )` and backtick of an unquoted-delimiter body is read as a body.
 ///
 /// Why: the egress readers walk `shell_segments_map` and read an interpreter's
 /// body as its program, so only the write readers drop the prose.
@@ -136,7 +139,21 @@ fn targets_at<T>(
     } else {
         Cow::Borrowed(command)
     };
-    let (outer, bodies) = lift_bodies(&text, &heredocs)?;
+    let (outer, mut bodies) = lift_bodies(&text, &heredocs)?;
+    // #12431: an unquoted body's substitutions run before any program reads
+    // the body, so each is judged as a command; one that never closes refuses.
+    // Only the write readers: the egress readers pin this as a residual.
+    let expanded = if writes {
+        expanding_heredoc_substitutions(command, &heredocs)
+    } else {
+        Vec::new()
+    };
+    for substitution in expanded {
+        match substitution {
+            Substitution::Closed(body) => bodies.push(body),
+            Substitution::Unclosed(_) => return Err(UNBALANCED_BODY),
+        }
+    }
     let mut out = Vec::new();
     for raw in split_shell_segments_raw(&outer) {
         // #12419: bash removes a `\`-newline before it splits words.
