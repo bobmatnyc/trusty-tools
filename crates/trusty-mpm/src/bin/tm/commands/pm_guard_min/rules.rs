@@ -83,16 +83,22 @@ pub(crate) fn r1_decide(
             if facts.dropped {
                 return Err("bash_unjudged");
             }
+            // #12419: a redirect carries its content; a command's is read on demand.
             let r1 = facts
                 .redirects
                 .iter()
-                .filter_map(|r| r.target.lit().map(|t| (t, &r.cwd, None)))
+                .filter_map(|r| {
+                    let content = r.content.as_deref().map(Written::Known);
+                    r.target.lit().map(|t| (t, &r.cwd, None, content))
+                })
                 .chain(facts.cmds.iter().flat_map(|c| {
                     write_targets(c)
                         .into_iter()
-                        .map(move |t| (t, &c.cwd, Some(c)))
+                        .map(move |t| (t, &c.cwd, Some(c), Some(Written::CopyOf(c))))
                 }))
-                .find_map(|(t, cwd, cmd)| r1_path(&resolve(cwd, t), env, false, cmd));
+                .find_map(|(t, cwd, cmd, written)| {
+                    r1_bash_target(&resolve(cwd, t), env, cmd, written)
+                });
             Ok((r1, Some(facts)))
         }
         _ => Ok((None, None)),
@@ -132,13 +138,87 @@ fn r1_tool_write(input: &Value, env: &GuardEnv) -> Result<Option<Hit>, &'static 
         return Ok(None);
     }
     // A project-tier settings write is a rule-1 fact only when it touches a guard entry.
+    let touches = touches_guard(&real, Some(&input.to_string()));
+    Ok(r1_path(&real, env, !touches, None))
+}
+
+/// What a Bash write puts in its target (#12419).
+#[derive(Clone, Copy)]
+enum Written<'a> {
+    /// Bytes the command text fixes: a heredoc body or an `echo` literal.
+    Known(&'a str),
+    /// A command's write: a `cp`/`mv`/`install` source file, read on demand.
+    CopyOf(&'a Cmd),
+}
+
+/// Rule 1 on one Bash write target.
+///
+/// Why (#12419): a Bash write to a project `.claude/settings*.json` was always
+/// a hit, though an Edit of the same file is judged by its content.
+/// What: an anchor for every writer is a hit. A project-tier settings file is
+/// a hit when [`touches_guard`] says so; the content is a redirect's known
+/// bytes, or a copy's single literal source file. No knowable content (`None`)
+/// is a hit: fail closed.
+/// Test: `a_bash_write_of_known_plain_content_to_project_settings_is_allowed_12419`,
+/// `a_bash_write_to_project_settings_still_refuses_12419`.
+fn r1_bash_target(
+    path: &Path,
+    env: &GuardEnv,
+    cmd: Option<&Cmd>,
+    written: Option<Written>,
+) -> Option<Hit> {
+    let real = canon(path);
+    if is_trust_anchor(&real, &env.home, true) {
+        return r1_path(&real, env, true, cmd);
+    }
+    if !is_trust_anchor(&real, &env.home, false) {
+        return None;
+    }
+    let content = match written {
+        Some(Written::Known(text)) => Some(text.to_owned()),
+        Some(Written::CopyOf(cmd)) => copy_source(cmd),
+        None => None,
+    };
+    let touches = touches_guard(&real, content.as_deref());
+    r1_path(&real, env, !touches, cmd)
+}
+
+/// Whether a project settings write touches a guard entry: the file on disk
+/// names `--pm-guard`, or cannot be read (#10690), or `written` names it, or
+/// `written` is not knowable (#12419).
+fn touches_guard(real: &Path, written: Option<&str>) -> bool {
     // #10690: a file that exists but cannot be read may hold a guard entry; refuse.
-    let existing = match std::fs::read_to_string(&real) {
+    let existing = match std::fs::read_to_string(real) {
         Ok(text) => text.contains("--pm-guard"),
         Err(e) => e.kind() != std::io::ErrorKind::NotFound,
     };
-    let touches = input.to_string().contains("--pm-guard") || existing;
-    Ok(r1_path(&real, env, !touches, None))
+    existing || written.is_none_or(|w| w.contains("--pm-guard"))
+}
+
+/// The text a `cp`, `mv` or `install` puts in its destination: its one
+/// literal source, read when it is a regular file (#12419).
+fn copy_source(cmd: &Cmd) -> Option<String> {
+    if !matches!(cmd.name(), "cp" | "mv" | "install") {
+        return None;
+    }
+    let mut pos = Vec::new();
+    for word in cmd.argv.iter().skip(1) {
+        let word = word.lit()?;
+        if word.starts_with("-t") || word.starts_with("--target") {
+            return None;
+        }
+        if !word.starts_with('-') {
+            pos.push(word);
+        }
+    }
+    let [source, _dest] = pos.as_slice() else {
+        return None;
+    };
+    let source = resolve(&cmd.cwd, source);
+    std::fs::metadata(&source)
+        .ok()
+        .filter(std::fs::Metadata::is_file)?;
+    std::fs::read_to_string(source).ok()
 }
 
 fn r1_path(path: &Path, env: &GuardEnv, no_guard_entry: bool, cmd: Option<&Cmd>) -> Option<Hit> {
@@ -302,3 +382,7 @@ pub(crate) fn argv_fact(cmd: &Cmd) -> Value {
 #[cfg(test)]
 #[path = "rules_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "rules_settings_tests.rs"]
+mod settings_tests;
