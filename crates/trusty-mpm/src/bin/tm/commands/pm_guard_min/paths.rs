@@ -99,9 +99,11 @@ pub(crate) fn is_trust_anchor(path: &Path, home: &Path, no_guard_entry: bool) ->
 /// A name with a glob (`*`, `?`, `[`) is matched by its literal ends: the text
 /// before the first glob must agree with `com.trusty.` and the text after the
 /// last with `.plist`, so `*.plist` and `com.trusty*` count and
-/// `com.vendor.*.plist` does not. A name that is not UTF-8 counts.
+/// `com.vendor.*.plist` does not. A name that is not UTF-8, or not pure
+/// ASCII (APFS folds `ſ` to `s`), counts.
 /// Test: `a_trusty_launch_agent_write_is_still_refused_12419`,
-/// `a_launch_agent_outside_the_trusty_jobs_is_writable_12419`.
+/// `a_launch_agent_outside_the_trusty_jobs_is_writable_12419`,
+/// `a_non_ascii_launch_agent_name_is_refused_12419`.
 fn is_trusty_job(path: &Path, home: &Path) -> bool {
     const PREFIX: &str = "com.trusty.";
     const SUFFIX: &str = ".plist";
@@ -116,6 +118,11 @@ fn is_trusty_job(path: &Path, home: &Path) -> bool {
     let Some(name) = name.to_str() else {
         return true;
     };
+    // #12419 fix round: APFS folds non-ASCII letters too (`ſ` to `s`), so a
+    // name that is not pure ASCII could open a trusty job; fail closed.
+    if !name.is_ascii() {
+        return true;
+    }
     let name = name.to_ascii_lowercase();
     match (name.find(['*', '?', '[']), name.rfind(['*', '?', '[', ']'])) {
         (Some(first), Some(last)) => {

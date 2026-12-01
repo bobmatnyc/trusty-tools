@@ -115,3 +115,28 @@ fn plutil_rewriting_any_plist_in_place_is_refused_12419() {
         assert_eq!(rule(cmd, &env), None, "{cmd}");
     }
 }
+
+/// #12419 fix round: APFS folds non-ASCII letters (`ſ` U+017F to `s`, the
+/// Kelvin sign U+212A to `k`), so a LaunchAgents file name that is not pure
+/// ASCII could open a trusty job and is refused.
+#[test]
+fn a_non_ascii_launch_agent_name_is_refused_12419() {
+    let (_h, env) = home();
+    for name in [
+        "com.tru\u{17F}ty.mpm.plist",
+        "com.trusty.mpm.pli\u{17F}t",
+        "com.\u{212A}eeper.plist",
+    ] {
+        let cmd = format!("cp job.plist ~/Library/LaunchAgents/{name}");
+        assert_eq!(rule(&cmd, &env), Some("R1"), "{cmd}");
+        let write = json!({
+            "file_path": env.home.join("Library/LaunchAgents").join(name),
+            "content": "<plist/>",
+        });
+        assert_eq!(
+            evaluate("Write", &write, &env).0.map(|h| h.rule),
+            Some("R1"),
+            "{name}"
+        );
+    }
+}
