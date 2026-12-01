@@ -15,8 +15,8 @@ use trusty_channels::policy::{Channel, GateError, MessageKind};
 use super::audit_log::audit_path;
 use super::route_edit::{self, RouteAdd, RouteEditError};
 
-const BOB: &str = "U0ABCDEF1";
-const EVE: &str = "U0ABCDEF2";
+const BOB: &str = "UABCDEFGH";
+const EVE: &str = "UABCDEFGI";
 const WHO: &str = "tester";
 const ROUTES: &str = ".trusty-channels/routes.toml";
 
@@ -229,7 +229,7 @@ fn routes_add_invalid_route_is_refused_unwritten_10119() {
     let before = routes_text(&dir);
     // A channel id, not a user id.
     let mut bad = eve(&dir);
-    bad.recipient = "C0CHANNEL".into();
+    bad.recipient = "CCCHANNEL".into();
     let err = route_edit::add(Some(&home.home), WHO, &bad).expect_err("invalid");
     assert!(matches!(err, RouteEditError::Invalid(_)), "{err:?}");
     // A second route to bob overlaps the first.

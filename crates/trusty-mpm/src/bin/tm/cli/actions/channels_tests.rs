@@ -28,7 +28,7 @@ fn cli_parses_channels_routes_10119() {
         "--name",
         "bob-dm",
         "--recipient",
-        "U0ABCDEF1",
+        "UABCDEFGH",
     ]);
     match add {
         Ok(RoutesAction::Add {
@@ -41,7 +41,7 @@ fn cli_parses_channels_routes_10119() {
             assert_eq!(project.as_deref(), Some(std::path::Path::new("/p")));
             assert_eq!(channel, Channel::Slack);
             assert_eq!(name, "bob-dm");
-            assert_eq!(recipient, "U0ABCDEF1");
+            assert_eq!(recipient, "UABCDEFGH");
             assert_eq!(kinds, vec![MessageKind::Question], "default kind");
         }
         other => panic!("expected add, got {other:?}"),
