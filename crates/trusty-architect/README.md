@@ -6,7 +6,7 @@ watches the other Claude Code sessions in tmux.
 Phases A1 and A2 of [#9171](https://github.com/bobmatnyc/trusty-tools/issues/9171)
 are here: the crate skeleton with its leaf contracts, and Rust ports of the
 poller's pure logic. The poller loop itself is ported in A3 and reached through
-`tm architect <verb>`. The crate's 32 `trusty-architect-*` binaries ship in
+`tm architect <verb>`. The crate's 33 `trusty-architect-*` binaries ship in
 the release archives and `tctl install` places them in `$CARGO_HOME/bin` (#12265).
 
 ## Parity baseline
@@ -156,6 +156,38 @@ Departures from the Python, each removing a silent failure:
 - A `tm sessions` reply that is not a list of objects refuses instead of
   crashing; a dashboard `confirm` that is not text counts as no typed name;
   a run that panics is a failed job.
+
+## Session control (`session`, `trusty-architect-session`)
+
+The port of `effort-governor.py`, `effort-send.sh`, `turn-active.py` and
+`architect-idle.py`: lower a PM session's `/effort` past 90% of the weekly
+limit and restore it after the reset, and tell whether a turn is running.
+
+```text
+trusty-architect-session effort-governor [--sessions a,b]       # one change per line
+trusty-architect-session effort-governor --commit SESSION LEVEL  # record a sent change
+trusty-architect-session effort-send SESSION LEVEL               # dry run: prints the keys
+trusty-architect-session turn-active < capture                   # 0 running, 10 idle, 3 unknown
+trusty-architect-session architect-idle [transcript]             # 0 idle, 1 busy, 2 unknown
+```
+
+The state file is `EFFORT_STATE`, else `<checkout>/inbox/effort-state.json`;
+the ledger is `usage.py`'s (`USAGE_LEDGER`). `tests/session_parity.rs`
+replays the Python goldens; `tests/session_dry_run.rs` holds the dry-run
+rule.
+
+Departures from the Python:
+
+- `effort-send` sends no keys (#12289 AC1): after both gates pass it prints
+  the two `send-keys` calls it would make, `<session> SKIP dry run`, exit 1,
+  and commits nothing, until the Architect clears a live sender.
+- `turn-active` computes the turn state its docstring describes; the frozen
+  script exited 3 (`KeyError: 'turn_active'`) on every capture.
+- A corrupt state file still reads as empty and a failed `list-sessions`
+  still lists no sessions, each with one stderr warning.
+- tmux comes from a fixed directory list, never `PATH`; a tmux call that
+  cannot run or times out skips the send.
+- A Python traceback is one `<program> <verb>: <error>` line, exit 1.
 
 ## Dependency rule
 

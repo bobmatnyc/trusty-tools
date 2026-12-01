@@ -141,6 +141,12 @@ pub(super) const ARCHITECT_ROWS: &[(&str, &str, &str)] = &[
         ARCHITECT_SET,
         "com.trusty.trusty-architect-secondary-guard",
     ),
+    // #12289 W3a-1: the session control port.
+    (
+        "trusty-architect-session",
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-session",
+    ),
     // #12279 W1b: the share_requests port.
     (
         "trusty-architect-share-requests",
