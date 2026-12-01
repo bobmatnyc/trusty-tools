@@ -276,13 +276,17 @@ fn deploy_into(
 /// `two_concurrent_ups_start_one_architect`,
 /// `up_never_kills_a_live_unbound_claude`,
 /// `inside_claude_code_up_never_starts_or_stops_claude`,
-/// `dry_run_changes_nothing`.
+/// `dry_run_changes_nothing`,
+/// `replace_edited_changes_no_action_and_starts_no_second_architect_12406`.
+// #12406: `replace_edited` (`--replace-edited`) reaches only the deploy's
+// `Mode`, so the state table, the lock and the action do not depend on it.
 pub(crate) fn up(
     dir: &Path,
     home: &Path,
     names: &SessionNames,
     inside: bool,
     dry_run: bool,
+    replace_edited: bool,
     ops: Ops,
 ) -> UpReport {
     let mut report = UpReport {
@@ -329,6 +333,8 @@ pub(crate) fn up(
     let mode = Mode {
         dry_run,
         restart: !inside,
+        // #12406: opt-in; the deploy keeps each edited script before replacing it.
+        replace_edited,
     };
     // #11368 Q7: a dry run reports the planned deploy and writes nothing.
     if dry_run && deploys(report.action) {

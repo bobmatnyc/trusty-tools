@@ -45,6 +45,8 @@ pub(crate) struct Kept {
     pub(crate) mode: u32,
     /// sha256 of the bytes the deploy writes.
     pub(crate) new_sha: String,
+    /// #12406: the bytes are an owner's edit that `--replace-edited` replaces.
+    pub(crate) edited: bool,
 }
 
 /// One manifest row.
@@ -71,8 +73,11 @@ fn release_dir(dir: &Path, version: &str) -> anyhow::Result<PathBuf> {
 /// has. A new release that replaces nothing still writes its (empty)
 /// manifest and prunes, so `restore` never rolls back two releases. A file
 /// already kept for this release keeps its first bytes (the previous
-/// release's) and takes the new sha.
+/// release's) and takes the new sha, unless it is an edit
+/// (`Kept::edited`, #12406): the edit's bytes then replace the kept ones,
+/// because no release can rebuild them.
 /// Test: `a_failed_backup_aborts_and_writes_nothing_11368`,
+/// `an_edit_after_a_deploy_is_kept_over_the_earlier_copy_12406`,
 /// `a_new_release_prunes_the_older_kept_copy_11368`,
 /// `a_release_that_replaces_nothing_restores_nothing_11368`.
 pub(crate) fn keep(dir: &Path, version: &str, kept: &[Kept]) -> anyhow::Result<Vec<Step>> {
@@ -85,7 +90,10 @@ pub(crate) fn keep(dir: &Path, version: &str, kept: &[Kept]) -> anyhow::Result<V
         .context("backup: cannot read the kept copy")?
         .unwrap_or_default();
     for k in kept {
-        if let Some(entry) = manifest.get_mut(&k.dest) {
+        // #12406: an edit is always kept; only a shipped copy keeps the first bytes.
+        if !k.edited
+            && let Some(entry) = manifest.get_mut(&k.dest)
+        {
             entry.new_sha.clone_from(&k.new_sha);
             continue;
         }
