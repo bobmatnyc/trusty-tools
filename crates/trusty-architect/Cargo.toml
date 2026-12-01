@@ -142,6 +142,11 @@ path = "src/bin/trusty-architect-inbox.rs"
 name = "trusty-architect-share-requests"
 path = "src/bin/trusty-architect-share-requests.rs"
 
+# #12287 W2g: the project_lifecycle.py port.
+[[bin]]
+name = "trusty-architect-project-lifecycle"
+path = "src/bin/trusty-architect-project-lifecycle.rs"
+
 [dependencies]
 # #9171 A1: dependencies are limited to std, serde, thiserror, tracing and
 # libc. A2 adds serde/serde_json for the parity JSON; regex and hashing are
