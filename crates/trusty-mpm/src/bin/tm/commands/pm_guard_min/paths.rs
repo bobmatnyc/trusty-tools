@@ -90,8 +90,15 @@ pub(crate) fn is_trust_anchor(path: &Path, home: &Path, no_guard_entry: bool) ->
 
 /// [`is_trusty_job`] against `home` made canonical, as [`is_trust_anchor`]
 /// does: the anchor rule 1 clears for the bound Architect (#12420).
+/// Test: `a_non_ascii_trusty_lookalike_stays_refused_for_the_bound_architect_12420`.
 pub(crate) fn is_trusty_launch_job(path: &Path, home: &Path) -> bool {
-    is_trusty_job(path, &canon(home))
+    // #12420: a non-ASCII or non-UTF-8 name is an anchor only to fail closed
+    // (#12419); the exemption never clears it.
+    let ascii = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(str::is_ascii);
+    ascii && is_trusty_job(path, &canon(home))
 }
 
 /// Whether the canonical `path` could be a trusty launchd job plist,
