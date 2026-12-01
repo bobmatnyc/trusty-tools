@@ -144,6 +144,97 @@ fn bash(fx: &Fixture, command: &str) -> Value {
     payload(fx, "Bash", json!({ "command": command }))
 }
 
+/// A PM's floor rule for `command` from `fx.cwd` on `main`, with or without
+/// the bypass (which adds the universal floors).
+fn pm_floor_rule_12410(fx: &Fixture, command: &str, bypassed: bool) -> Option<&'static str> {
+    let call = bash(fx, command);
+    let gate = ArchitectGate::new(&call, pm_env(fx), MpmConfig::default);
+    evaluate_floors(&call, &fx.cwd, &gate, &probes(&NoArchitect), bypassed).map(|d| d.rule)
+}
+
+/// 🔴 REGRESSION (#12410): a force-push to the default branch in a body fed
+/// to `sudo -s` or `sudo -i` is refused like the same body fed to `bash`,
+/// guarded and bypassed. The three sudo rows allowed on e273e63a81.
+#[test]
+fn a_force_push_in_a_sudo_shell_heredoc_is_denied_12410() {
+    let fx = fixture();
+    let allowed: Vec<(&str, bool)> = [
+        "git push --force origin main",
+        "bash <<'E'\ngit push --force origin main\nE",
+        "sudo -s <<'E'\ngit push --force origin main\nE",
+        "sudo -i <<'E'\ngit push --force origin main\nE",
+        "sudo -s <<'E'\ngit push -f origin HEAD:main\nE",
+    ]
+    .into_iter()
+    .flat_map(|command| [(command, false), (command, true)])
+    .filter(|&(command, bypassed)| {
+        pm_floor_rule_12410(&fx, command, bypassed) != Some(D4_FLOOR_RULE)
+    })
+    .collect();
+    assert!(allowed.is_empty(), "must refuse as d4-floor: {allowed:#?}");
+}
+
+/// #12410: a destructive delete or a secret read in a `sudo -s` body keeps
+/// refusing on the universal floors, from a checkout holding `.git` and `.env`.
+#[test]
+fn destructive_and_secret_bodies_under_sudo_shell_keep_refusing_12410() {
+    use crate::commands::pm_guard_architect_envfile::SECRET_FILE_READ_RULE;
+    use crate::commands::pm_guard_bash::{DeleteTarget, evaluate_destructive_delete_command};
+    let fx = fixture();
+    std::fs::create_dir_all(fx.cwd.join(".git")).expect("mkdir .git");
+    std::fs::write(fx.cwd.join(".env"), "K=v\n").expect("write .env");
+    let sudo = |body: &str| format!("sudo -s <<'E'\n{body}\nE");
+    // The guarded path's delete check: `.git` is a repository, `~` the floor.
+    for (body, class) in [
+        ("rm -rf .git", DeleteTarget::Repository),
+        ("rm -rf ~", DeleteTarget::Root),
+    ] {
+        let command = sudo(body);
+        let found = evaluate_destructive_delete_command(&command, &fx.cwd);
+        assert_eq!(found, Some(class), "{command}");
+    }
+    let command = sudo("cat .env");
+    let rule = pm_floor_rule_12410(&fx, &command, true);
+    assert_eq!(rule, Some(SECRET_FILE_READ_RULE), "{command}");
+}
+
+/// #12410: a harmless body fed to `sudo -s` or `sudo -i` gets the verdict the
+/// same body fed to `bash` gets, from the floors and the verb classifier.
+#[test]
+fn a_harmless_sudo_shell_body_matches_bash_12410() {
+    use crate::commands::pm_guard_bash::evaluate_bash_command;
+    let fx = fixture();
+    let verdict = |command: &str| {
+        (
+            pm_floor_rule_12410(&fx, command, false),
+            pm_floor_rule_12410(&fx, command, true),
+            evaluate_bash_command(command),
+        )
+    };
+    for body in ["echo hi", "ls"] {
+        let want = verdict(&format!("bash <<'E'\n{body}\nE"));
+        assert_eq!((want.0, want.1), (None, None), "{body}");
+        for sudo in ["sudo -s", "sudo -i"] {
+            let command = format!("{sudo} <<'E'\n{body}\nE");
+            assert_eq!(verdict(&command), want, "{command}");
+        }
+    }
+}
+
+/// #12410: `sudo cat` and `sudo tee f` read their body as data, so a push
+/// spelled in it is text and allows, as it did on e273e63a81.
+#[test]
+fn a_sudo_data_reader_body_stays_data_12410() {
+    let fx = fixture();
+    for reader in ["sudo cat", "sudo tee f"] {
+        let command = format!("{reader} <<'E'\ngit push --force origin main\nE");
+        for bypassed in [false, true] {
+            let rule = pm_floor_rule_12410(&fx, &command, bypassed);
+            assert_eq!(rule, None, "{command} {bypassed}");
+        }
+    }
+}
+
 /// #10033: `tm fleet relaunch` is denied for the process-bound Architect, a
 /// PM and a spoofed Architect, guarded and bypassed alike; `tm fleet status`
 /// is not.

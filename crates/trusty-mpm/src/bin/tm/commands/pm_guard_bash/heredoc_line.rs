@@ -88,8 +88,12 @@ struct Word {
 /// `env - bash` and `foo && bash <<EOF` on the conservative side; a false
 /// positive only restores the pre-#6946 splitting.
 /// Test: `heredoc_frames_are_empty_for_a_shell_operator_line`,
-/// `operator_lines_name_a_glued_or_grouped_shell_9180`.
+/// `operator_lines_name_a_glued_or_grouped_shell_9180`,
+/// `sudo_shell_options_run_a_shell_12410`.
 /// #9344: a git word that injects config (`git -c alias.x='!sh' x`) runs one too.
+/// #12410: so does `sudo -s`/`-i` ([`sudo_runs_a_shell`]).
+/// Known limit: a shell function wrapper (`run(){ bash; }`) or `xargs … env`
+/// feeding a shell is not recognised, by owner ruling (accidents only). See #12410.
 pub(super) fn line_runs_a_shell(line: &str) -> bool {
     let words = operator_words(line);
     words.iter().enumerate().any(|(at, word)| {
@@ -97,7 +101,81 @@ pub(super) fn line_runs_a_shell(line: &str) -> bool {
             || (word.program && (is_parameter(&word.text) || OTHER_SHELLS.contains(&&*word.text)))
             // #9344: a `!`-alias or a config-made program runs through `sh`.
             || (word.program && git_injects_config(&words, at))
+            // #12410: `sudo -s`/`-i` runs the body in the target user's shell.
+            || (word.text == "sudo" && sudo_runs_a_shell(&words, at))
     })
+}
+
+/// sudo short options whose value is the rest of the cluster or the next word.
+const SUDO_VALUE_SHORTS: &[char] = &['a', 'C', 'c', 'D', 'g', 'p', 'R', 'r', 'T', 't', 'U', 'u'];
+
+/// sudo long options whose value is the next word unless given with `=`.
+const SUDO_VALUE_LONGS: &[&str] = &[
+    "close-from",
+    "chdir",
+    "group",
+    "prompt",
+    "chroot",
+    "role",
+    "command-timeout",
+    "type",
+    "other-user",
+    "user",
+    "login-class",
+];
+
+/// Whether sudo word `words[at]` runs a shell on its stdin (#12410).
+///
+/// Why: `sudo -s <<'E'` and `sudo -i <<'E'` run the body as shell source, but
+/// no word on the line names a shell, so the body was read as data and a
+/// force-push in it passed the D4 floor.
+/// What: walks sudo's options up to its command word: a short cluster holding
+/// `s` or `i` (`-s`, `-si`, `-Es`), or a long option that is a prefix of
+/// `--shell` or `--login`, is `true`. A short value option (`-u root`,
+/// `-uroot`) and a long one without `=` consume their value; `-h` takes one
+/// only glued. `--` or the first non-option word ends the walk. A shell
+/// named as the command is [`is_shell`]'s to find.
+/// Test: `sudo_shell_options_run_a_shell_12410`,
+/// `sudo_data_and_command_lines_do_not_run_a_shell_12410`.
+fn sudo_runs_a_shell(words: &[Word], at: usize) -> bool {
+    let mut args = arguments(words, at);
+    while let Some(word) = args.next() {
+        let raw = word.raw.as_str();
+        if let Some(long) = raw.strip_prefix("--") {
+            let (name, value) = long
+                .split_once('=')
+                .map_or((long, None), |(n, v)| (n, Some(v)));
+            if name.is_empty() {
+                return false;
+            }
+            if ["shell", "login"].iter().any(|full| full.starts_with(name)) && name.len() > 1 {
+                return true;
+            }
+            if value.is_none() && SUDO_VALUE_LONGS.iter().any(|full| full.starts_with(name)) {
+                args.next();
+            }
+            continue;
+        }
+        let Some(cluster) = raw.strip_prefix('-').filter(|c| !c.is_empty()) else {
+            return false;
+        };
+        for (i, flag) in cluster.char_indices() {
+            if matches!(flag, 's' | 'i') {
+                return true;
+            }
+            let glued = i + flag.len_utf8() < cluster.len();
+            if flag == 'h' && glued {
+                break;
+            }
+            if SUDO_VALUE_SHORTS.contains(&flag) {
+                if !glued {
+                    args.next();
+                }
+                break;
+            }
+        }
+    }
+    false
 }
 
 /// Whether a here-document body opened on `line` is stdin data and no shell
