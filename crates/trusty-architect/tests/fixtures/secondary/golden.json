@@ -1984,7 +1984,7 @@
     "--role",
     "architect"
    ],
-   "stdin": "{\"tool_name\": \"Read\", \"tool_input\": {\"file_path\": \"/repo/.env.local\"}, \"session_id\": \"s\", \"hook_event_name\": \"PreToolUse\"}",
+   "stdin": "{\"tool_name\": \"Read\", \"tool_input\": {\"file_path\": \"/repo/.env.private\"}, \"session_id\": \"s\", \"hook_event_name\": \"PreToolUse\"}",
    "files": {
     "users/registry.json": "{\"version\": 1, \"enabled\": true, \"users\": [{\"name\": \"zz-test\", \"status\": \"active\", \"channels\": [{\"kind\": \"gchat\", \"id\": \"spaces/AAAA-test\", \"label\": \"ZZ test space\"}], \"sessions\": [\"tm-dummy-01\", \"tm-dummy-02\"], \"classes\": [\"research\", \"ticketing\", \"review\"], \"palaces\": [\"zz-palace\"], \"limits\": {\"requests_per_hour\": 10, \"max_open\": 3}}]}",
     "users/current.json": "{\"request_id\": \"r1\", \"user\": \"zz-test\", \"channel\": \"gchat\", \"space\": \"spaces/AAAA-test\", \"received\": \"2026-11-30T11:59:00Z\", \"expires\": \"2026-11-30T12:14:00Z\"}"

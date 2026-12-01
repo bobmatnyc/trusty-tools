@@ -22,7 +22,7 @@ const US_PER_DAY: i64 = 86_400_000_000;
 /// An aware datetime: wall-clock microseconds and their UTC offset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Stamp {
-    local: i64,
+    wall_us: i64,
     offset: i64,
 }
 
@@ -31,27 +31,27 @@ impl Stamp {
     pub fn now_utc() -> Self {
         let us = chrono::Utc::now().timestamp_micros();
         Self {
-            local: us,
+            wall_us: us,
             offset: 0,
         }
     }
 
     /// Microseconds since the Unix epoch, UTC.
     pub(crate) fn instant(self) -> i64 {
-        self.local - self.offset
+        self.wall_us - self.offset
     }
 
     /// `self + timedelta(minutes=m)` (the offset is kept).
     pub(crate) fn plus_minutes(self, m: i64) -> Self {
         Self {
-            local: self.local + m * US_PER_MINUTE,
+            wall_us: self.wall_us + m * US_PER_MINUTE,
             offset: self.offset,
         }
     }
 
     /// `iso(t)`: `t.strftime("%Y-%m-%dT%H:%M:%SZ")` of the wall clock.
     pub(crate) fn iso(self) -> String {
-        let secs = self.local.div_euclid(1_000_000);
+        let secs = self.wall_us.div_euclid(1_000_000);
         chrono::DateTime::from_timestamp(secs, 0).map_or_else(
             || "0001-01-01T00:00:00Z".to_owned(),
             |t| t.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
@@ -76,7 +76,10 @@ pub(crate) fn parse_ts(s: &str) -> Result<Stamp, PyErr> {
             py_repr(&text)
         ))),
         Some((_, _, false)) => Err(PyErr::value("naive timestamp")),
-        Some((local, offset, true)) => Ok(Stamp { local, offset }),
+        Some((local, offset, true)) => Ok(Stamp {
+            wall_us: local,
+            offset,
+        }),
     }
 }
 
