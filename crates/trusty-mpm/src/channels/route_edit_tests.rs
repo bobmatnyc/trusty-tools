@@ -191,8 +191,8 @@ fn routes_remove_on_branch_writes_and_logs_10119() {
     let home = Home::new();
     let dir = project(&home);
     git(&dir, &["checkout", "-q", "-b", "drop-bob"]);
-    let change = route_edit::remove(Some(&home.home), WHO, &dir, Channel::Slack, "bob-dm")
-        .expect("removed");
+    let change =
+        route_edit::remove(Some(&home.home), WHO, &dir, Channel::Slack, "bob-dm").expect("removed");
     assert_eq!(change.routes, 0);
     let text = routes_text(&dir);
     assert!(!text.contains("bob-dm"), "{text}");
@@ -252,7 +252,11 @@ fn routes_add_unlogged_change_is_not_written_10119() {
     std::fs::write(&log_dir, "not a dir").expect("block log dir");
     let err = route_edit::add(Some(&home.home), WHO, &eve(&dir)).expect_err("unlogged");
     assert!(matches!(err, RouteEditError::Audit(_)), "{err:?}");
-    assert_eq!(routes_text(&dir), before, "an unlogged change is not written");
+    assert_eq!(
+        routes_text(&dir),
+        before,
+        "an unlogged change is not written"
+    );
 }
 
 #[test]
@@ -294,8 +298,8 @@ fn routes_add_creates_a_missing_file_on_branch_10119() {
     let change = route_edit::add(Some(&home.home), WHO, &eve(&dir)).expect("added");
     assert_eq!(change.routes, 1);
     let text = routes_text(&dir);
-    let file = trusty_channels::policy::parse_project_file(&text, Some(&home.home))
-        .expect("valid file");
+    let file =
+        trusty_channels::policy::parse_project_file(&text, Some(&home.home)).expect("valid file");
     assert_eq!(file.version, 2);
     assert_eq!(file.routes.len(), 1);
 }

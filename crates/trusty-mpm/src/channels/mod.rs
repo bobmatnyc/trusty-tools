@@ -12,11 +12,13 @@
 //! — the answer delivered to its asker, tainted first (#9873), or as the
 //! option it named ([`crate::channels::option_match`], #10127);
 //! [`crate::channels::socket_mode`] — the daemon's Socket Mode source,
-//! claiming each event id before its ack (#9923).
+//! claiming each event id before its ack (#9923);
+//! [`crate::channels::route_edit`] — `tm channels routes` (#10119).
 //! Test: `snapshot_tests.rs`, `bin/tm/commands/egress_guard_policy_tests.rs`,
 //! `question_table_tests.rs`, `audit_log_tests.rs`, `ask_owner_tests.rs`,
 //! `inbound_tests.rs`, `deliver_tests.rs`, `socket_mode_tests.rs`,
-//! `inbound_claims_tests.rs`, `inbound_options_tests.rs`, `option_deliver_tests.rs`.
+//! `inbound_claims_tests.rs`, `inbound_options_tests.rs`, `option_deliver_tests.rs`,
+//! `route_edit_tests.rs`.
 
 pub mod ask_owner;
 pub mod audit_log;
@@ -27,6 +29,8 @@ pub mod inbound;
 pub mod option_match;
 pub mod question_table;
 pub mod readiness;
+// #10119: `tm channels routes list|add|remove`.
+pub mod route_edit;
 pub mod slack_bot;
 pub mod snapshot;
 // #9923: the Socket Mode inbound source and its durable event claim (P6).
