@@ -598,7 +598,7 @@ async fn reap_loop(state: Arc<DaemonState>, cancel: tokio_util::sync::Cancellati
                 if let Some(reason) = host_state_refusal(&state) {
                     tracing::warn!("reap_loop: skipped — {reason}");
                 } else if let Ok(driver) = tmux::TmuxDriver::discover() {
-                    let result = state.reap_dead_sessions(&driver);
+                    let result = state.reap_dead_sessions(&driver).await;
                     if result.reaped > 0 {
                         info!("reaped {} dead session(s)", result.reaped);
                     }

@@ -1173,3 +1173,55 @@ async fn parity_hooks_ingest_unknown_event_is_refused_on_both_transports() {
     assert_eq!(error["code"], json!(CODE_INVALID_PARAMS), "{error}");
     assert_eq!(state.recent_hook_events().len(), 0, "nothing may be logged");
 }
+
+// ── Parity: legacy rename (#11090) ───────────────────────────────────────────
+
+/// Why (#11090): an unknown session is a 404 on both transports, decided
+/// before any tmux call.
+/// Test: this function IS the test.
+#[tokio::test]
+async fn parity_sessions_rename_unknown_agrees_across_transports() {
+    let (state, _dir) = hermetic();
+    let unknown = SessionId::new().0.to_string();
+
+    let (status, body) = http(
+        &state,
+        "PATCH",
+        &format!("/sessions/{unknown}/name"),
+        Some(json!({"name": "tm-x"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let error = rpc_err(
+        &rpc_router(&state),
+        "mpm.sessions.rename",
+        json!({"id": unknown, "name": "tm-x"}),
+    )
+    .await;
+    assert_eq!(error["code"], json!(CODE_NOT_FOUND), "{error}");
+    assert_eq!(error["message"], body["error"], "{error}");
+}
+
+/// Why (#11090): an invalid name is refused by the shared validator on both
+/// transports, before any tmux call, and the record keeps its name.
+/// Test: this function IS the test.
+#[tokio::test]
+async fn parity_sessions_rename_invalid_name_agrees_across_transports() {
+    let (state, id, _dir) = hermetic_with_session();
+    let before = state.session(id).expect("registered").tmux_name;
+    let uri = format!("/sessions/{}/name", id.0);
+
+    let (status, body) = http(&state, "PATCH", &uri, Some(json!({"name": "a b"}))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let error = rpc_err(
+        &rpc_router(&state),
+        "mpm.sessions.rename",
+        json!({"id": id.0.to_string(), "name": "a b"}),
+    )
+    .await;
+    assert_eq!(error["code"], json!(CODE_INVALID_PARAMS), "{error}");
+    assert_eq!(error["message"], body["error"], "{error}");
+    assert_eq!(state.session(id).expect("kept").tmux_name, before);
+}
