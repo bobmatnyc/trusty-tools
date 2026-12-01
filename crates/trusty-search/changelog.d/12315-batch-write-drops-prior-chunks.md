@@ -1,0 +1,3 @@
+Fixed
+
+- The watcher's dropped-event rescan no longer leaves a file's old chunks beside its new ones. The batch writer it uses now removes each file's chunks from an earlier chunking before it commits, so a long function committed whole and later split at the embedder window keeps only its windows, and a line-shift edit leaves no old-span chunk. A file that now parses to no chunks loses its old ones. The rescan forgets each re-admitted file's content hash before the write, so a failed commit cannot leave a hash over removed chunks, and it records the chunk ids the batch committed. Rows already written by earlier builds stay until the file is next re-indexed (Refs #12315).
