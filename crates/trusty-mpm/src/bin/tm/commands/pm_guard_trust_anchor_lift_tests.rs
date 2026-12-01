@@ -74,3 +74,30 @@ fn a_heredoc_beside_an_anchor_write_is_still_denied_12419() {
     let open = "echo $(cat <<'EOF'\nIt's a note.\nEOF\n";
     assert!(verdict(&fx, open).is_some(), "allowed: {open}");
 }
+
+/// #12429: the Architect's refused command (2026-12-01T18:57Z), verbatim. Its
+/// `(` `)` and `;` sit inside a double-quoted `echo` string, a multi-line
+/// `git commit -m` message and a quoted here-document body.
+const LOGGED_12429: &str = r##"python3 scripts/datg.py --project local/il act --who tm-architect --what "tm-trusty-tools input box holds an unsubmitted draft typed by tm-trusty-summarizer's failed send (my capture 18:56Z); not touched; summarizer told to verify and submit its own text; 12417 member f2c833b9e694 for the next rollup" --evidence "input-state typed; MCP 85bafd5edeeb" --goal ar-G0b | tail -1; echo "- 18:58Z 12-01 poll pass (targeted, verified unless marked): tm-trusty-tools input box holds an unsubmitted draft from tm-trusty-summarizer's failed session_send (input-state typed, my capture 18:56Z); I did not submit or overwrite it; the summarizer was told to confirm the text and send Enter only. Until then no relay reaches tm-trusty-tools. 12417 (dep_health ENOTCONN on half-close; delta critic APPROVE, reported) member at f2c833b9e694 for the next rollup; its close waits on full-suite runs 2 to 10. tm-ta idle alert: waits on Dtt and q5. [ar-Ta5]" >> local/actions.md; git add local >/dev/null 2>&1; git commit -q -m "local: 18:58Z stranded draft in trusty-tools input box, sender told to submit (ar-Ta5@1122)
+
+🤖🤖🤖 Generated with trusty-mpm — https://github.com/bobmatnyc/trusty-tools
+Claude-Session: https://claude.ai/code/session_00000000000000000000000000" 2>&1 | tail -1
+cat > /tmp/ar-il-1858.txt <<'E'
+```il
+task: ar-Ta5@1122
+done: free: stranded draft from the summarizer found in tm-trusty-tools's input box, not touched, sender told to submit its own text; 12417 member noted for the next rollup
+pct: 50
+remaining: standing pass task; the waits in next
+open: ar-Da3, ar-Da5, ar-Da7, ar-Dac, ar-Dad, ar-Daj, ar-Dap
+next: tm-trusty-tools input box empty again; 12428 rebuilt head, CI, pin ask, EVO GO; 991 new head then pin; 7109 gate run 2 then pin; 1399 new head; Bob on seven decisions; meter 20:00Z
+```
+E
+python3 scripts/ilio.py check < /tmp/ar-il-1858.txt | tail -1 && python3 scripts/ilio.py apply < /tmp/ar-il-1858.txt | tail -1"##;
+
+/// #12429: the logged command names no trust anchor and is allowed.
+#[test]
+fn the_logged_architect_command_is_allowed_12429() {
+    let fx = main_checkout();
+    assert_eq!(anchor_writes(LOGGED_12429).err(), None);
+    assert_eq!(verdict(&fx, LOGGED_12429), None);
+}
