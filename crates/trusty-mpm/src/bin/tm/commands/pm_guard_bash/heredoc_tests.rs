@@ -833,3 +833,16 @@ fn sudo_data_and_command_lines_do_not_run_a_shell_12410() {
         assert!(!line_runs_a_shell(line), "{line:?}");
     }
 }
+
+/// #12429: a multi-line `"…"` on an earlier line no longer stops the scan
+/// from claiming a later quoted body, so its backticks and apostrophe are data.
+#[test]
+fn heredoc_bodies_carry_a_multi_line_quote_12429() {
+    let command = "git commit -m \"a (b); c\n\nd\" 2>&1 | tail -1\n\
+                   cat > f.txt <<'E'\n```il\nit's prose\n```\nE\necho done";
+    let bodies = HeredocBodies::scan(command);
+    let fence = command.find('`').expect("fence");
+    assert!(bodies.contains(fence), "the fence must be body content");
+    assert_eq!(bodies.data().len(), 1);
+    assert!(!bodies.contains(command.rfind("echo").expect("echo")));
+}
