@@ -474,10 +474,10 @@ mod tests {
         std::fs::create_dir_all(t.path().join("c")).unwrap();
         assert_eq!(p.palace_dirs(), Ok(vec!["a".into(), "b".into()]));
         assert_eq!(p.gh_config_dir(Some("ZZ"), None), None);
-        p.gh_dirs.insert("zz".into(), ".config/gh-zz".into());
+        p.gh_dirs.insert("zz".into(), ".config/gh-x".into());
         assert_eq!(
             p.gh_config_dir(Some("ZZ"), None).as_deref(),
-            Some("/h/.config/gh-zz")
+            Some("/h/.config/gh-x")
         );
         assert_eq!(
             p.gh_config_dir(Some("ZZ"), Some("/r")).as_deref(),
