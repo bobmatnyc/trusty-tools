@@ -1187,6 +1187,8 @@ crates/trusty-secrets/tests/remote_gate_bin.rs	EMAIL	1
 crates/trusty-secrets/tests/remote_gate_bin.rs	EVO_HOST	3
 crates/trusty-summarizer/config.example.toml	HOSTNAME	1
 crates/trusty-summarizer/src/config.rs	HOSTNAME	1
+# #12413: synthetic CGNAT test address for the public-address guard.
+crates/trusty-websearch/src/guard.rs	TAILNET_IP	1
 docker/cloudtest/Dockerfile	EVO_HOST	1
 docker/cloudtest/README.md	EVO_HOST	3
 docker/sled/check_tailscale.sh	TAILNET_IP	1
