@@ -196,6 +196,54 @@ Departures from the Python:
 - A corrupt state file read as empty is overwritten by `--commit` with the
   one committed entry.
 
+## Clear cycle (`session::ctx_cycle`, `trusty-architect-session ctx-cycle`)
+
+The port of `ctx-cycle.py` (#12289, W3a-3): the gated `/clear` plus IL
+resume for one session. It checks eight gates, writes the `datg digest`
+checkpoint, and with `--live` re-gates, types `/clear`, verifies the reset,
+types the resume line and verifies the resume. No poller or schedule runs it.
+
+```text
+trusty-architect-session ctx-cycle SESSION --signal S1..S5 [--live] [--dry-run]
+    [--project DIR] [--self] [--pilot] [--pause-snapshot PATH]
+trusty-architect-session ctx-cycle SESSION --resume-cost
+```
+
+The script's variables (`IL_SCHEDULE`, `SESSIONS_DIR`, `TRANSCRIPT_BASE`,
+`CTX_CYCLE_JSONL`, `CTX_CYCLE_LOG`, `CTX_CHECKPOINT_DIR`,
+`SUPERVISOR_INBOX_DIR`, `TMUX_SOCKET`) override the defaults. The rows of
+`ctx-cycle.jsonl`, the lines of `ctx-cycle.log` and `ctx-cycle-alerts.jsonl`,
+and the checkpoint files keep the script's bytes. `tests/ctxcycle_parity.rs`
+replays the frozen script's goldens (`tests/fixtures/ctxcycle/gen.py`).
+
+Departures from the Python:
+
+- The binary wires the dry-run sender (#12289 AC1): `--live` runs every
+  gate, the checkpoint and the re-gate, then stops before the first key
+  with exit 8, the two `send-keys` calls it would make on stderr, and the
+  row logged at step `clear`.
+- `datg.py` runs in process (the `trusty-architect-il` port); `DATG_CMD` is
+  not read.
+- The owner's name in the resume line is the schedule's `owner_name`, else
+  the Architect config's; a live run with neither, or with no checkout for
+  the resume line's `scripts/datg.py`, exits 1 before any key. The script
+  falls back to a literal name. The Q5 refusal names no owner.
+- The checkpoint's own `datg digest` record no longer verifies the resume:
+  only a digest record logged after the clear counts. The script compares
+  the minute-resolution log stamp with the clear's second-resolution stamp
+  as strings, so the checkpoint's record in the same minute passed.
+- Each silent fallback warns once (`ctx-cycle: warning: ...`): an
+  unreadable `ctx-cycle.jsonl`, IL log or transcript, and lines that are
+  not JSON objects. The ctx-watch readers warn as in ctx-watch.
+- A crash (a schedule entry with no project, a write that fails) is one
+  `ctx-cycle: <Class>: <text>` line, exit 1, with no row; the script prints
+  a traceback.
+- A tmux read that exits non-zero names its exit code, not tmux's stderr;
+  a capture that is not UTF-8 is read lossily (the script crashes).
+- With no variable and no checkout, a default path refuses the run (exit 1);
+  the session registry and transcripts default under the install's config
+  dir (#11821), not `~`.
+
 ## Clear signals (`ctxwatch`, `trusty-architect-il-jobs ctx-watch`)
 
 The port of `ctx-watch.py` (#12294): the clear signals S1-S5 per session of

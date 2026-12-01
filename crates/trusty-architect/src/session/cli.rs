@@ -99,7 +99,7 @@ pub fn run(argv: &[String], d: &Deps<'_>) -> Outcome {
             format!(
                 "usage: {PROG} effort-governor [--sessions a,b] [--commit SESSION LEVEL] | \
                  effort-send <session> <level> | turn-active | architect-idle [transcript] | \
-                 session-relaunch ... | self-clear [--live] | fleet-restart ...\n"
+                 session-relaunch ... | self-clear [--live] | fleet-restart ... | ctx-cycle ...\n"
             ),
             2,
         ),
@@ -341,6 +341,10 @@ pub fn run_live(
     home: &Path,
     stdin: &dyn Fn() -> std::io::Result<Vec<u8>>,
 ) -> Outcome {
+    // #12289 W3a-3: ctx-cycle wires its own dry-run sender and datg.
+    if argv.first().is_some_and(|v| v == "ctx-cycle") {
+        return super::ctx_cycle::cli::run_live(&argv[1..], clock, env, checkout, home);
+    }
     // #12289 W3a-2: the control verbs wire their own dry-run senders.
     if argv
         .first()

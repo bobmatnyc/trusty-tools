@@ -107,11 +107,8 @@ fn the_binary_wires_the_dry_run_sender() {
         live.contains("sender: &DryRunSender,"),
         "{entry} must wire DryRunSender; {TRAPS_FIRST}"
     );
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/session");
     let mut impls = Vec::new();
-    for e in std::fs::read_dir(dir).unwrap() {
-        let p = e.unwrap().path();
-        let text = std::fs::read_to_string(&p).unwrap();
+    for (p, text) in session_sources() {
         impls.extend(text.matches(&sender_impl()).map(|_| p.clone()));
     }
     assert_eq!(
@@ -133,11 +130,8 @@ fn the_binary_wires_the_dry_run_sender() {
             "control {entry} must wire {wired}; {TRAPS_FIRST}"
         );
     }
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/session");
     let mut fleets = Vec::new();
-    for e in std::fs::read_dir(dir).unwrap() {
-        let p = e.unwrap().path();
-        let text = std::fs::read_to_string(&p).unwrap();
+    for (p, text) in session_sources() {
         fleets.extend(text.matches(&fleet_impl()).map(|_| p.clone()));
     }
     assert_eq!(
@@ -150,6 +144,42 @@ fn the_binary_wires_the_dry_run_sender() {
         crate_file("src/session/mod.rs").contains(&dry),
         "{dry} must stay in mod.rs; {TRAPS_FIRST}"
     );
+    // #12289 W3a-3: ctx-cycle's entry wires the dry-run sender and the one
+    // datg, the in-process ledger port; no other CycleDatg exists.
+    let cycle = crate_file("src/session/ctx_cycle/cli.rs");
+    let live = &cycle[cycle.find(&entry).unwrap()..];
+    for wired in ["sender: &DryRunSender,", "datg: &datg,"] {
+        assert!(
+            live.contains(wired),
+            "ctx-cycle {entry} must wire {wired}; {TRAPS_FIRST}"
+        );
+    }
+    let mut datgs = Vec::new();
+    for (p, text) in session_sources() {
+        datgs.extend(text.matches(&datg_impl()).map(|_| p.clone()));
+    }
+    assert_eq!(datgs.len(), 1, "one CycleDatg in src/session: {datgs:?}");
+    let live_datg = format!("{}LiveDatg", datg_impl());
+    assert!(
+        crate_file("src/session/ctx_cycle/mod.rs").contains(&live_datg),
+        "{live_datg} must stay in ctx_cycle/mod.rs"
+    );
+}
+
+/// Every `.rs` file under `src/session`, recursively (#12289 W3a-3: `ctx_cycle/`).
+fn session_sources() -> Vec<(PathBuf, String)> {
+    let mut out = Vec::new();
+    rust_files(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("src/session"),
+        &mut out,
+    );
+    assert!(out.len() >= 15, "{} session sources", out.len());
+    out
+}
+
+/// The datg impl needle, spelled so this file holds none.
+fn datg_impl() -> String {
+    ["Cycle", "Datg for "].concat()
 }
 
 /// #12289: the prerequisite the live wiring waits on, in every wiring assert.
@@ -229,8 +259,8 @@ fn rust_files(dir: &Path, out: &mut Vec<(PathBuf, String)>) {
 /// Why: AC1: no test may build a real pane sender, and no session test may
 /// build the real tmux runner, so none can reach a live pane or socket.
 /// What: scans every `.rs` file under `tests/` (this one included) and the
-/// session sources' test modules. A file implementing `PaneSender`,
-/// `FleetControl` or `Host` fails when it also names `Command` or
+/// session sources' test modules (recursively). A file implementing
+/// `PaneSender`, `FleetControl`, `Host` or `CycleDatg` fails when it also names `Command` or
 /// `process::` (a fake records, a real one spawns); a session-related file (one naming `session::` or the
 /// binary) fails on a real runner's name or a tmux program literal. Other
 /// modules' tests run a stub tmux of their own and are not session-related.
@@ -241,9 +271,7 @@ fn no_test_builds_a_real_pane_sender_or_tmux() {
     let mut files: Vec<(PathBuf, String)> = Vec::new();
     rust_files(&root.join("tests"), &mut files);
     let scanned = files.len();
-    for e in std::fs::read_dir(root.join("src/session")).unwrap() {
-        let p = e.unwrap().path();
-        let text = std::fs::read_to_string(&p).unwrap();
+    for (p, text) in session_sources() {
         if let Some(i) = text.find("#[cfg(test)]") {
             files.push((p, text[i..].to_owned()));
         }
@@ -255,7 +283,8 @@ fn no_test_builds_a_real_pane_sender_or_tmux() {
         // #12289 AC1: a fake sender records keys; one that spawns a
         // process could deliver them.
         // #12289 W3a-2: the same for a fake kill-server/resume and a fake host.
-        for needle in [sender_impl(), fleet_impl(), host_impl()] {
+        // #12289 W3a-3: and a fake datg.
+        for needle in [sender_impl(), fleet_impl(), host_impl(), datg_impl()] {
             if text.contains(&needle) {
                 for spawn in ["Command", "process::"] {
                     assert!(!text.contains(spawn), "{shown}: `{needle}` beside {spawn}");

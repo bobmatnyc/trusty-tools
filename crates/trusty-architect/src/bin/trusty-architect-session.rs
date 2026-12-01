@@ -1,8 +1,8 @@
 //! `trusty-architect-session effort-governor | effort-send | turn-active |
-//! architect-idle | session-relaunch | self-clear | fleet-restart`: the Rust
-//! port of `effort-governor.py`, `effort-send.sh`, `turn-active.py`,
-//! `architect-idle.py`, `session-relaunch.sh`, `self-clear.sh` and
-//! `fleet-restart.sh` (#12289).
+//! architect-idle | session-relaunch | self-clear | fleet-restart |
+//! ctx-cycle`: the Rust port of `effort-governor.py`, `effort-send.sh`,
+//! `turn-active.py`, `architect-idle.py`, `session-relaunch.sh`,
+//! `self-clear.sh`, `fleet-restart.sh` and `ctx-cycle.py` (#12289).
 //!
 //! Why: the drop-in for the four scripts, one binary with a verb each.
 //! What: finds the Architect checkout at or above the working directory (for
