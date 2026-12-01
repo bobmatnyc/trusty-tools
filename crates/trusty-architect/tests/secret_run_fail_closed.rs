@@ -229,3 +229,60 @@ fn secret_run_timeout_kills_the_group_and_keeps_output() {
         start.elapsed()
     );
 }
+
+/// Why: #12295 parity; `_check_key` ran before the secret backend, so a key
+/// shaped like an option or overlong never reached its argv (argv injection).
+/// What: a real `ARCHITECT_SECRET_CMD` script that writes a marker file; keys
+/// `--help`, `-h`, 257 characters and one with a newline exit 2 with the
+/// `_check_key` text, and neither the script nor the child ever runs.
+/// Test: this test.
+#[test]
+fn secret_run_refuses_a_bad_key_before_the_secret_command() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let marker = dir.path().join("secret-cmd-ran");
+    let child_marker = dir.path().join("child-ran");
+    let script = dir.path().join("secret-cmd.sh");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\n/usr/bin/touch '{}'\necho value\n",
+            marker.display()
+        ),
+    )
+    .expect("write script");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+    let cmd = format!("'{}'", script.display());
+    let child = format!("/usr/bin/touch '{}'", child_marker.display());
+    let long = "a".repeat(257);
+    for key in ["--help", "-h", long.as_str(), "a\nb"] {
+        let spec = format!("X={key}");
+        let out = run(
+            &SystemProc,
+            &[("ARCHITECT_SECRET_CMD", &cmd), ("PATH", "/usr/bin:/bin")],
+            &[
+                "--project",
+                "/",
+                "--env",
+                &spec,
+                "--",
+                "/bin/sh",
+                "-c",
+                &child,
+            ],
+        );
+        assert_eq!(out.code, 2, "{key:?}: {out:?}");
+        assert_eq!(
+            out.stderr,
+            format!(
+                "secret-run: key {key}: key must be 1-256 of [A-Za-z0-9_.-], \
+                 starting with a letter or digit\n"
+            ),
+            "{key:?}"
+        );
+        assert!(!marker.exists(), "{key:?}: the secret command ran");
+        assert!(!child_marker.exists(), "{key:?}: the child ran");
+    }
+}

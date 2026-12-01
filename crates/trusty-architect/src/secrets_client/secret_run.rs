@@ -326,6 +326,8 @@ fn resolve(a: &Parsed2, opts: &Options<'_>) -> Result<Vec<(String, String)>, Str
     let project = opts.realpath(&a.project);
     let mut out: Vec<(String, String)> = Vec::new();
     for (name, key) in env_specs(&a.env)? {
+        // #12295: parity: key check before the secret command (argv injection)
+        super::dbro_guard::check_key(&key).map_err(|e| format!("key {key}: {}", e.0))?;
         // #12295: SECURITY, HOLD D78; the operator command, never the Keychain.
         let value = secret_command(opts, &project, &key).map_err(|e| format!("key {key}: {e}"))?;
         if value.is_empty() {
