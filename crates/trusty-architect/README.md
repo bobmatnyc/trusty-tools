@@ -226,7 +226,7 @@ Departures from the Python:
   not read.
 - The owner's name in the resume line is the schedule's `owner_name`, else
   the Architect config's; a live run with neither, or with no checkout for
-  the resume line's `scripts/datg.py`, exits 1 before any key. The script
+  the resume line's `python/trusty-architect/scripts/datg.py`, exits 1 before any key. The script
   falls back to a literal name. The Q5 refusal names no owner.
 - The checkpoint's own `datg digest` record no longer verifies the resume:
   only a digest record logged after the clear counts. The script compares
@@ -425,10 +425,10 @@ trusty-architect-session architect-start [--rc]  # start the 600 s poller; RC re
 `init` copies the templates without overwriting, links `inbox/briefs` to
 `local/briefs`, sets `env.TRUSTY_MPM_PM_UNRESTRICTED=1` and the status line
 in `.claude/settings.json` only when absent, installs the notify hook
-(`scripts/install-notify-hook.sh`) in each watch-set project tmux can show,
+(the architect repo's install-notify-hook.sh) in each watch-set project tmux can show,
 prints the tm supervisor grant, then runs the doctor (whose failure does not
 stop it). The poller and RC steps run the checkout's
-`scripts/start-fleet-poll.sh` and `scripts/rc-restore.sh`; the doctor's IL
+`python/trusty-architect/scripts/start-fleet-poll.sh` and `python/trusty-architect/scripts/rc-restore.sh`; the doctor's IL
 check runs `DATG_CMD`. `tests/bootstrap_parity.rs` replays the frozen
 scripts' goldens; `tests/bootstrap_fail_closed.rs` holds the departures.
 
@@ -444,7 +444,7 @@ Departures from the scripts:
   one `init: .claude/settings.json: <reason>` line, exit 1; the script
   prints a Python traceback. Both leave the file as it was.
 - The doctor's IL check runs `DATG_CMD`, by default `trusty-architect-il`
-  beside the binary; the script runs `python3 scripts/datg.py`.
+  beside the binary; the script runs `python3 python/trusty-architect/scripts/datg.py`.
 - The checkout is the one at or above the working directory; none refuses,
   exit 1. The scripts use their own location.
 
