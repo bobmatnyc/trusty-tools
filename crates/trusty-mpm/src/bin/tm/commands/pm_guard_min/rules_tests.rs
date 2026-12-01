@@ -16,6 +16,7 @@ fn env_in(home: &Path, cwd: &Path) -> GuardEnv {
         cwd: cwd.to_path_buf(),
         r5_allow: Vec::new(),
         architect: false,
+        binding: Binding::unbound(),
     }
 }
 

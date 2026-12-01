@@ -12,8 +12,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+use super::binding::Binding;
 use super::facts::{Cmd, Facts, parse_bash};
-use super::paths::{canon, is_trust_anchor, resolve};
+use super::paths::{canon, is_trust_anchor, is_trusty_launch_job, resolve};
 use super::rules_git::{r2_destructive, r3_cross_repo};
 
 /// What a rule evaluation may read besides the payload.
@@ -28,6 +29,9 @@ pub(crate) struct GuardEnv {
     pub r5_allow: Vec<String>,
     /// The Architect runs rule 1 only (brief §2).
     pub architect: bool,
+    /// #12420: the process-bound Architect check that clears a trusty job
+    /// plist hit; never the stamp in `architect`.
+    pub binding: Binding,
 }
 
 /// One would-refuse.
@@ -223,13 +227,30 @@ fn copy_source(cmd: &Cmd) -> Option<String> {
     std::fs::read_to_string(source).ok()
 }
 
+/// The rule-1 [`Hit`] for a write to canonical `path`, or `None`.
+///
+/// What: no hit off the anchor list. #12420 (owner decision on #12309): a
+/// trusty launchd job plist is cleared for the bound Architect's main thread
+/// ([`Binding::check`]); any other caller, or a check that fails or errors,
+/// keeps the hit, and the fact records the failed check as `architect_binding`.
+/// Test: `the_bound_architect_may_write_a_trusty_launch_agent_12420`,
+/// `a_trusty_launch_agent_stays_refused_for_every_other_caller_12420`,
+/// `a_binding_error_keeps_the_trusty_launch_agent_refused_12420`.
 fn r1_path(path: &Path, env: &GuardEnv, no_guard_entry: bool, cmd: Option<&Cmd>) -> Option<Hit> {
     let real = canon(path);
-    is_trust_anchor(&real, &env.home, no_guard_entry).then(|| {
-        let mut fact = cmd.map_or_else(|| json!({}), argv_fact);
-        fact["target"] = json!(real.display().to_string());
-        Hit { rule: "R1", fact }
-    })
+    if !is_trust_anchor(&real, &env.home, no_guard_entry) {
+        return None;
+    }
+    let mut fact = cmd.map_or_else(|| json!({}), argv_fact);
+    // #12420: only the bound Architect's main thread clears a trusty job plist.
+    if is_trusty_launch_job(&real, &env.home) {
+        match env.binding.check() {
+            Ok(()) => return None,
+            Err(why) => fact["architect_binding"] = json!(why),
+        }
+    }
+    fact["target"] = json!(real.display().to_string());
+    Some(Hit { rule: "R1", fact })
 }
 
 /// The files a command writes, read from its argv.

@@ -14,6 +14,7 @@ fn env_as(architect: bool) -> impl Fn(&Value, &Path) -> GuardEnv {
         cwd: home.to_path_buf(),
         r5_allow: Vec::new(),
         architect,
+        binding: Binding::unbound(),
     }
 }
 
@@ -121,6 +122,7 @@ fn the_release_install_paths_pass_rule_1() {
         cwd: home.join("elsewhere"),
         r5_allow: Vec::new(),
         architect: false,
+        binding: Binding::unbound(),
     };
     let bash = |cmd: &str| {
         decide(
