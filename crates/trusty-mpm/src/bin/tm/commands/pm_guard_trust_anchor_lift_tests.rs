@@ -141,3 +141,67 @@ fn a_multi_line_quote_that_never_closes_is_refused_12429() {
         assert!(verdict(&fx, command).is_some(), "allowed: {command}");
     }
 }
+
+/// #12429 AC4: an UNQUOTED `<<E` body after a multi-line `-m` stays live, so
+/// its `$( … )` write to a trust anchor is refused.
+#[test]
+fn an_unquoted_heredoc_substitution_write_is_refused_12429() {
+    let fx = main_checkout();
+    for command in [
+        "git commit -m \"a (b);\n\nc\"\ncat > f.txt <<E\n$(echo x > ~/.trusty-mpm/config.toml)\nE", // path-literal: allow (guard input)
+        "git commit -m \"a (b);\n\nc\"\ncat > f.txt <<E\nit's (x)\n$(echo x > ~/.trusty-mpm/config.toml)\nE", // path-literal: allow (guard input)
+    ] {
+        assert!(verdict(&fx, command).is_some(), "allowed: {command}");
+    }
+}
+
+/// #12431: an UNQUOTED here-document body expands its `$( … )` and
+/// backticks before any program reads it, so a trust-anchor write there runs.
+#[test]
+fn an_unquoted_heredoc_body_substitution_write_reaches_the_anchor_rule() {
+    let fx = main_checkout();
+    for command in [
+        "cat > f.txt <<E\n$(echo x > ~/.trusty-mpm/config.toml)\nE", // path-literal: allow (guard input)
+        "cat <<E\n$(echo x > ~/.trusty-mpm/config.toml)\nE", // path-literal: allow (guard input)
+        "cat <<E\n`echo x > ~/.trusty-mpm/config.toml`\nE",  // path-literal: allow (guard input)
+        "cat <<E\nit's '$(echo x > ~/.trusty-mpm/config.toml)'\nE", // path-literal: allow (guard input)
+        "cat <<-E | tee out.txt\n\t$(cp a ~/.trusty-mpm/config.toml)\n\tE", // path-literal: allow (guard input)
+    ] {
+        let reason = verdict(&fx, command).unwrap_or_else(|| panic!("allowed: {command}"));
+        assert!(
+            reason.contains("resolves to a trust anchor"),
+            "{command}: {reason}"
+        );
+    }
+}
+
+/// #12431: a substitution in an unquoted body that never closes is a
+/// parse error, so it is refused.
+#[test]
+fn an_unclosed_substitution_in_an_unquoted_heredoc_body_is_refused() {
+    let fx = main_checkout();
+    for command in [
+        "cat <<E\n$(echo x > ~/.trusty-mpm/config.toml\nE", // path-literal: allow (guard input)
+        "cat <<E\n`echo x > ~/.trusty-mpm/config.toml\nE",  // path-literal: allow (guard input)
+    ] {
+        assert!(anchor_writes(command).is_err(), "placed: {command}");
+        assert!(verdict(&fx, command).is_some(), "allowed: {command}");
+    }
+}
+
+/// #12431: a QUOTED-delimiter body is data, and an escaped `\$(` in an
+/// unquoted body is literal text, so neither is refused.
+#[test]
+fn a_quoted_heredoc_body_substitution_stays_data() {
+    let fx = main_checkout();
+    for command in [
+        "cat <<'E'\n$(echo x > ~/.trusty-mpm/config.toml)\nE", // path-literal: allow (guard input)
+        "cat <<\"E\"\n`echo x > ~/.trusty-mpm/config.toml`\nE", // path-literal: allow (guard input)
+        "cat > f.txt <<'E'\nit's $(echo x > ~/.trusty-mpm/config.toml\nE", // path-literal: allow (guard input)
+        "cat <<E\n\\$(echo x > ~/.trusty-mpm/config.toml)\nE", // path-literal: allow (guard input)
+        "cat <<E\nit's $(date) (today)\nE",
+    ] {
+        assert_eq!(anchor_writes(command).err(), None, "{command}");
+        assert_eq!(verdict(&fx, command), None, "denied: {command}");
+    }
+}
