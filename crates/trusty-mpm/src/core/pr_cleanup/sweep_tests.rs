@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::Utc;
 
-use super::{SweepDecision, run_sweep_with, sweep_decision};
+use super::{GhFor, SameGh, SweepDecision, run_sweep_with, sweep_decision};
 use crate::core::pr_cleanup::auth_backoff::{AuthBackoff, STRIKES};
 use crate::core::pr_cleanup::driver::{ClaimEnder, CmdOut, Gh, Git, Landing};
 use crate::core::pr_cleanup::plan::PrView;
@@ -176,7 +176,14 @@ async fn run_sweep<G: Gh, T: Git>(
     backoff: &AuthBackoff,
 ) -> usize {
     run_sweep_with(
-        gh, git, claims, claims, landing, probe_dirt, registry, backoff,
+        &SameGh(gh),
+        git,
+        claims,
+        claims,
+        landing,
+        probe_dirt,
+        registry,
+        backoff,
     )
     .await
 }
@@ -662,5 +669,75 @@ fn sweep_registry_path_is_under_the_framework_root() {
         reg.path(),
         Path::new("/root/pr-cleanup.json"),
         "one registry, at a stable place the supervisor and the CLI both read"
+    );
+}
+
+/// A [`GhFor`] binding only `bound`; every other repo has no identity.
+struct OnlyBound<'a> {
+    bound: &'a str,
+    gh: &'a Scripted,
+}
+
+impl<'a> GhFor for OnlyBound<'a> {
+    type Gh = &'a Scripted;
+
+    fn gh_for(&self, repo: &str) -> Result<&'a Scripted, String> {
+        if repo == self.bound {
+            Ok(self.gh)
+        } else {
+            Err(format!("no github: binding resolved for {repo}"))
+        }
+    }
+}
+
+/// 🔴 #12409 FAIL-CLOSED: a repo with no identity spawns no `gh`, runs no
+/// `git`, stamps nothing and suspends nothing — tick after tick — while a
+/// bound repo in the same registry is still read.
+#[tokio::test]
+async fn an_unbound_repo_spawns_no_gh_and_touches_nothing() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let reg = CleanupRegistry::under_root(dir.path());
+    reg.record_open(entry(7275, false, Path::new("/repo")))
+        .expect("record");
+    let bound = OpenedPr {
+        repo: "acme/bound".to_string(),
+        ..entry(7276, false, Path::new("/bound"))
+    };
+    reg.record_open(bound).expect("record");
+    let gh = Scripted::new().on(
+        "gh pr view 7276",
+        &format!(
+            "{{\"state\":\"OPEN\",\"headRefName\":\"{BRANCH}\",\"headRefOid\":\"{HEAD_OID}\"}}"
+        ),
+    );
+    let git = Scripted::new();
+    let ghs = OnlyBound {
+        bound: "acme/bound",
+        gh: &gh,
+    };
+    let backoff = AuthBackoff::new();
+    for _ in 0..3 {
+        let cleaned = run_sweep_with(
+            &ghs, &git, &NoClaims, &NoClaims, &NoLanding, &clean, &reg, &backoff,
+        )
+        .await;
+        assert_eq!(cleaned, 0);
+    }
+    let calls = gh.calls();
+    assert_eq!(calls.len(), 3, "only the bound repo is read: {calls:?}");
+    assert!(
+        calls.iter().all(|c| c.contains("--repo acme/bound")),
+        "{calls:?}"
+    );
+    assert!(git.calls().is_empty(), "no git may run: {:?}", git.calls());
+    assert_eq!(reg.pending().len(), 2, "nothing is stamped");
+    assert_eq!(
+        backoff.degraded_reason(),
+        None,
+        "no identity is not an auth failure"
+    );
+    assert!(
+        !backoff.report_unbound(REPO, &format!("no github: binding resolved for {REPO}")),
+        "the sweep already reported the unbound repo, once"
     );
 }

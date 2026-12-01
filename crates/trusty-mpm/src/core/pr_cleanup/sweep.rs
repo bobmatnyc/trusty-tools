@@ -32,6 +32,36 @@ use super::driver::{ClaimEnder, Gh, Git, Landing};
 use super::registry::{CleanupRegistry, CleanupScope, OpenedPr};
 use super::{CallerOwnership, ClaimOwnership, CleanupRequest, DirtProbe, plan};
 
+/// Where the sweep gets the `gh` it reads one repo's pull requests with (#12409).
+///
+/// Why: the daemon's identity is per repo — the registry pin, then the static
+/// `github:` binding — so one `gh` for the whole sweep ran every repo under the
+/// launchd environment, which has no credential, and every read exited 4.
+/// What: `Err` is why no identity binds `repo`; the sweep then spawns no `gh`
+/// and runs no `git` for that repo's entries.
+/// Test: `an_unbound_repo_spawns_no_gh_and_touches_nothing`.
+pub trait GhFor {
+    /// The `gh` one repo's reads run through.
+    type Gh: Gh;
+
+    /// The `gh` bound to `repo`'s identity, or why none binds.
+    ///
+    /// # Errors
+    /// No identity resolves for `repo`.
+    fn gh_for(&self, repo: &str) -> Result<Self::Gh, String>;
+}
+
+/// A [`GhFor`] lending every repo the same `gh` — `tm pr cleanup` and tests.
+pub struct SameGh<'a, G: ?Sized>(pub &'a G);
+
+impl<'a, G: Gh + ?Sized> GhFor for SameGh<'a, G> {
+    type Gh = &'a G;
+
+    fn gh_for(&self, _repo: &str) -> Result<&'a G, String> {
+        Ok(self.0)
+    }
+}
+
 /// What the periodic trigger decided about one registry entry.
 ///
 /// Test: `sweep_decision_*`.
@@ -115,18 +145,28 @@ pub async fn run_sweep<G: Gh, T: Git, C: ClaimEnder>(
     // through its session store (`supervisor::pr_cleanup_tick::run_sweep`).
     let ownership = CallerOwnership::from_env();
     run_sweep_with(
-        gh, git, claims, &ownership, landing, probe_dirt, registry, backoff,
+        &SameGh(gh),
+        git,
+        claims,
+        &ownership,
+        landing,
+        probe_dirt,
+        registry,
+        backoff,
     )
     .await
 }
 
 /// [`run_sweep`], with the #8301 ownership answers supplied — the supervisor
-/// passes its session store.
+/// passes its session store — and #12409: each entry's `gh` from `ghs`.
 ///
-/// Test: `sweep_stamps_only_a_fully_successful_run`.
+/// #12409: an entry whose repo binds no identity is skipped before any `gh` or
+/// `git` runs, and [`AuthBackoff::report_unbound`] logs it once per gate.
+/// Test: `sweep_stamps_only_a_fully_successful_run`,
+/// `an_unbound_repo_spawns_no_gh_and_touches_nothing`.
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn run_sweep_with<G: Gh, T: Git, C: ClaimEnder>(
-    gh: &G,
+pub(crate) async fn run_sweep_with<S: GhFor, T: Git, C: ClaimEnder>(
+    ghs: &S,
     git: &T,
     claims: &C,
     ownership: &dyn ClaimOwnership,
@@ -142,6 +182,23 @@ pub(crate) async fn run_sweep_with<G: Gh, T: Git, C: ClaimEnder>(
             // is published on /health for as long as it stays open.
             break;
         }
+        // #12409: no identity, no `gh`: skip quietly, never fall back to ambient.
+        let gh = match ghs.gh_for(&entry.repo) {
+            Ok(gh) => {
+                backoff.clear_unbound(&entry.repo);
+                gh
+            }
+            Err(reason) => {
+                if backoff.report_unbound(&entry.repo, &reason) {
+                    info!(
+                        repo = %entry.repo,
+                        "pr cleanup sweep: no GitHub identity binds this repo; skipping its \
+                         pull requests until one does: {reason}"
+                    );
+                }
+                continue;
+            }
+        };
         let req = CleanupRequest {
             pr: entry.pr,
             repo: Some(entry.repo.clone()),
@@ -151,7 +208,7 @@ pub(crate) async fn run_sweep_with<G: Gh, T: Git, C: ClaimEnder>(
             // merge; a deferred entry never reaches here (`pending` drops it).
             head_only: entry.scope == CleanupScope::HeadOnly,
         };
-        let view = match super::view_pr(gh, &req) {
+        let view = match super::view_pr(&gh, &req) {
             Ok(v) => {
                 backoff.record_answer();
                 v
@@ -194,7 +251,7 @@ pub(crate) async fn run_sweep_with<G: Gh, T: Git, C: ClaimEnder>(
                     ..req
                 };
                 let report =
-                    super::run_with(gh, git, claims, landing, probe_dirt, &req, ownership).await;
+                    super::run_with(&gh, git, claims, landing, probe_dirt, &req, ownership).await;
                 if report.failed() {
                     warn!(
                         pr = entry.pr,
