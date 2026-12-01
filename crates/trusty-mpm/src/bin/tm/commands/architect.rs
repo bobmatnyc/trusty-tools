@@ -335,6 +335,21 @@ mod tests {
 
     /// #10063: every `dashboard` verb parses with the prototype's
     /// arguments; a missing argument is clap's exit-2 refusal.
+    /// #12406: `up --replace-edited` parses, and refuses beside `--strict`.
+    #[test]
+    fn cli_parses_up_replace_edited_12406() {
+        let ArchitectAction::Up(args) = parse(&["up", "--replace-edited", "--dry-run"]) else {
+            panic!("expected up");
+        };
+        assert!(args.replace_edited && args.dry_run && !args.strict);
+        let ArchitectAction::Up(args) = parse(&["up"]) else {
+            panic!("expected up");
+        };
+        assert!(!args.replace_edited);
+        let argv = ["tm", "architect", "up", "--replace-edited", "--strict"];
+        assert!(Cli::try_parse_from(argv).is_err());
+    }
+
     #[test]
     fn cli_parses_architect_dashboard_verbs() {
         let ok: &[&[&str]] = &[

@@ -20,7 +20,9 @@
 //! alerts and wakes only in `ctxwatch_excluded` (the two pollers share one
 //! debounce file, so whichever runs first raises it); the [`UNRAISED`] kinds
 //! only in `unraised_excluded` (#11826); the [`KNOWN_ABSENT`] owner kinds
-//! only in `known_absent` (#11826, window 8). `idle` pairs on the
+//! only in `known_absent` (#11826, window 8). Unmatched `pm_message` alerts
+//! the live triage held as already answered, acked soon after the shadow
+//! cycle, are counted in `ack_raced`, information only (#11826). `idle` pairs on the
 //! screen hash, since-epochs within 300 s; `idle_relaxed` counts those. The report
 //! keeps both numbers, identity-only and identity plus fallback, and the
 //! pairs each method made; [`Report::passes`] uses identity plus fallback
@@ -38,7 +40,8 @@
 //! `parity_excludes_ctxwatch_with_its_reason`,
 //! `window6_excludes_kinds_a_dry_run_poll_never_raises`,
 //! `window6_fixture_moves_toward_the_projection`,
-//! `window8_known_absent_owner_kinds_are_counted_apart`.
+//! `window8_known_absent_owner_kinds_are_counted_apart`,
+//! `window8_ack_raced_pm_messages_are_counted_but_not_discounted`.
 
 use std::collections::HashMap;
 
@@ -48,10 +51,11 @@ use super::cutover::Thresholds;
 use super::parity_join::{
     CTXWATCH, Event, FALLBACK_CYCLES, IDLE_EPOCH_TOLERANCE_S, IL_CRON, Joined, join,
 };
-use super::parity_kind::{self, ByKind};
+use super::parity_kind::{self, ACK_RACE_S, ByKind};
 use super::shadow::{EventKey, ShadowAlert, ShadowRecord};
 use super::slot::parse_iso;
 use super::{Layout, SchedError};
+use crate::poller::pm_intake::ANSWERED;
 use crate::sha1::sha1_hex;
 
 /// Matched / scheduler-only / poller-only.
@@ -108,6 +112,10 @@ pub struct Report {
     pub alerts_by_kind: ByKind,
     /// Wakes per kind, identity plus fallback (#11826).
     pub wakes_by_kind: ByKind,
+    /// Unmatched `pm_message` alerts the live triage held as [`ANSWERED`]
+    /// and an ack raced, per [`parity_kind::ack_raced`]: (scheduler-only,
+    /// poller-only). Information only; the verdict counts them (#11826).
+    pub ack_raced: (u64, u64),
 }
 
 /// Kinds a dry-run poll never raises, left out of parity (#11826):
@@ -372,7 +380,20 @@ pub fn load(layout: &Layout, since: i64) -> Result<Report, SchedError> {
         }
     }
     let (mut wakes, mut haiku) = (Vec::new(), Vec::new());
+    let mut answered: HashMap<String, Vec<i64>> = HashMap::new();
     for line in read_lines(&layout.root.join("inbox/triage.jsonl")) {
+        // #11826: a pm_intake held row, `reason` ANSWERED, `id` the message id.
+        if line.contains(ANSWERED) {
+            let row: Option<Value> = serde_json::from_str(&line).ok();
+            let held = row
+                .as_ref()
+                .filter(|v| v["reason"].as_str() == Some(ANSWERED));
+            if let Some((id, t)) =
+                held.and_then(|v| Some((v["id"].as_str()?, parse_iso(v["ts"].as_str()?)?)))
+            {
+                answered.entry(id.to_owned()).or_default().push(t);
+            }
+        }
         // A wake row: `"decision": "wake"`; its `path` says rule or Haiku.
         if !line.contains("\"decision\": \"wake\"") {
             continue;
@@ -420,6 +441,17 @@ pub fn load(layout: &Layout, since: i64) -> Result<Report, SchedError> {
     }
     let mut rep = compute_full(&records, &live, &wakes, &haiku);
     rep.unread = unread;
+    let windows: Vec<(i64, i64)> = records
+        .iter()
+        .filter(|r| r.ok)
+        .map(|r| (r.slot, r.slot + r.interval_s as i64))
+        .collect();
+    // #11826 fix round: the ack time is the earliest ack or reply row.
+    let inbox = layout.root.join("inbox");
+    let acked =
+        parity_kind::earliest_acks(&[inbox.join("pm-acks.jsonl"), inbox.join("mcp-replies.jsonl")]);
+    let unmatched = &rep.alerts_by_kind.unmatched;
+    rep.ack_raced = parity_kind::ack_raced(unmatched, &answered, &acked, &windows);
     Ok(rep)
 }
 
@@ -502,6 +534,10 @@ pub fn render_with(r: &Report, th: &Thresholds) -> String {
         "known absent, out of the percentages: {} ({}: owner kinds the scheduler does not raise yet, #11881)\n",
         r.known_absent.iter().sum::<u64>(),
         absent.join(", "),
+    );
+    s += &format!(
+        "pm_message ack-raced, not discounted: scheduler-only {}, poller-only {} (held by the live triage as `{ANSWERED}`; scheduler-only: earliest ack or reply 0-{ACK_RACE_S} s after the shadow cycle start; poller-only: the held row 0-{ACK_RACE_S} s after its shadow window start)\n",
+        r.ack_raced.0, r.ack_raced.1,
     );
     s += &format!(
         "alert match: {:.1}% (identity only {:.1}%)\nwake match: {:.1}% (identity only {:.1}%)\n",

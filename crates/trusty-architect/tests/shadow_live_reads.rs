@@ -13,6 +13,7 @@ use std::path::Path;
 use cycle_support::{Env, QuietHost, TestResult, fleet, screen};
 use sched_support::{T0, layout};
 use serde_json::{Map, Value};
+use trusty_architect::inbox::cursor::Inbox;
 use trusty_architect::poller::PollSession;
 use trusty_architect::poller::pm_intake::pm_intake_alerts;
 use trusty_architect::sched::config::PollJob;
@@ -184,7 +185,10 @@ fn pm_intake_read_error_keeps_the_offset() {
     let mut st = Map::new();
     st.insert("pm_offset".to_owned(), Value::from(42));
     let mut log = Vec::new();
-    assert!(pm_intake_alerts(&mut st, &path, 1.0e9, true, &mut log).is_empty());
+    let inbox = Inbox {
+        dir: dir.path().to_path_buf(),
+    };
+    assert!(pm_intake_alerts(&mut st, &path, &inbox, 1.0e9, true, &mut log).is_empty());
     assert_eq!(st["pm_offset"], Value::from(42));
 }
 

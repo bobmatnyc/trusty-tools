@@ -212,6 +212,7 @@ pub fn router(state: Arc<DaemonState>) -> Router {
         .route("/sessions/{id}/output", get(get_output))
         .route("/sessions/{id}/pane", get(get_output))
         .route("/sessions/{id}/pid", axum::routing::patch(set_session_pid))
+        .route("/sessions/{id}/name", axum::routing::patch(rename_session)) // #11090
         .route("/projects", get(list_projects).post(register_project))
         .route("/projects/current", get(current_project))
         .route("/projects/discover", get(discover_projects))
@@ -773,7 +774,7 @@ pub async fn remove_session(
 )]
 pub async fn reap_sessions(State(state): State<Arc<DaemonState>>) -> Json<ReapResponse> {
     // #6288: the body is shared with `mpm.sessions.reap` over the Unix socket.
-    Json(sessions_ops::reap_sessions(&state))
+    Json(sessions_ops::reap_sessions(&state).await)
 }
 
 /// JSON body for `PATCH /sessions/{id}/pid`.
@@ -815,6 +816,34 @@ pub async fn set_session_pid(
 ) -> Result<Json<SetPidResponse>, DaemonError> {
     // #6288: the body is shared with `mpm.sessions.set_pid` over the socket.
     Ok(Json(sessions_ops::set_session_pid(&state, &id, body.pid)?))
+}
+
+/// `PATCH /sessions/{id}/name` — rename a legacy session and its tmux
+/// session (#11090).
+///
+/// Why: `tm sessions rename` of a `tm launch` session had no route.
+/// What: the shared body `sessions_ops::rename_session`.
+/// Test: `parity_sessions_rename_unknown_agrees_across_transports`.
+#[utoipa::path(
+    patch,
+    path = "/sessions/{id}/name",
+    tag = "sessions",
+    params(("id" = String, Path, description = "Session UUID or tmux name")),
+    request_body = RenameSessionRequest,
+    responses(
+        (status = 200, description = "Session renamed; the body names the applied name"),
+        (status = 400, description = "Invalid name, or ownership of the tmux session unproved"),
+        (status = 404, description = "No session with that id or name"),
+    )
+)]
+pub async fn rename_session(
+    State(state): State<Arc<DaemonState>>,
+    Path(id): Path<String>,
+    Json(body): Json<RenameSessionRequest>,
+) -> Result<Json<RenameSessionResponse>, DaemonError> {
+    Ok(Json(
+        sessions_ops::rename_session(&state, &id, &body.name).await?,
+    ))
 }
 
 /// `POST /sessions/discover` — auto-discover Claude Code sessions.

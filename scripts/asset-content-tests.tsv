@@ -54,6 +54,10 @@ trusty-code	test:integration	agent_fallback_e2e	runtime: the spawned tcode resol
 trusty-code	test:integration	paths_import_mpm_catalog_e2e	reads checkout_content, AgentRoster::load (a module of the integration target since #9302)
 trusty-code	test:integration	roster_deploy_e2e	runtime: the spawned tcode stages its roster and skill refs from the cwd checkout (#9013)
 trusty-common	lib	content::tests	14 reads: find_dev_checkout, DEV_CLASS_SOURCES, literal 'content/skills' (#8378)	content-resolver
+trusty-mpm	bin:tm	commands::fleet::launch_deploy::tests::replace_edited_12406::a_missing_script_is_written_at_0755_12406	runtime: deploys the Architect seed from the cwd checkout's content via launch_deploy_tests::seed (ArchitectSeed::resolve_in) (#12406)
+trusty-mpm	bin:tm	commands::fleet::launch_deploy::tests::replace_edited_12406::a_stale_script_is_replaced_backed_up_and_reported_12406	runtime: deploys the Architect seed from the cwd checkout's content via launch_deploy_tests::seed (ArchitectSeed::resolve_in) (#12406)
+trusty-mpm	bin:tm	commands::fleet::launch_deploy::tests::replace_edited_12406::an_edited_script_is_replaced_with_the_flag_and_restored_12406	runtime: deploys the Architect seed from the cwd checkout's content via launch_deploy_tests::seed (ArchitectSeed::resolve_in) (#12406)
+trusty-mpm	bin:tm	commands::fleet::launch_deploy::tests::replace_edited_12406::replace_edited_leaves_local_and_non_script_files_untouched_12406	runtime: deploys the Architect seed from the cwd checkout's content via launch_deploy_tests::seed (ArchitectSeed::resolve_in) (#12406)
 trusty-mpm	bin:tm	commands::fleet::tests	runtime: reads the Architect skills and CLAUDE.md template from content through ArchitectSeed::resolve_in (#8436, #9132)
 trusty-mpm	bin:tm	commands::install::tests::install_without_the_bundled_docs_fails_naming_the_doc	reads install::test_content_ref into a docs-less checkout (#9012)
 trusty-mpm	bin:tm	commands::install::tests::install_with_a_failed_first_use_fetch_fails_closed	reads AgentRoster::load after a failed first-use fetch (#9396)

@@ -23,7 +23,7 @@
 //! `evaluate_bash_command_allows_readonly_heredoc_script` in the parent's.
 
 use super::credential_print::{OperatorCtx, heredoc_operators};
-use super::heredoc_line::line_runs_a_shell;
+use super::heredoc_line::{comment_imbalance_is_data, line_runs_a_shell};
 use super::shell_lex::QuoteScan;
 
 #[path = "heredoc_delimiter.rs"]
@@ -179,8 +179,13 @@ impl HeredocBodies {
         // the bodies it found leaves the rest of the command balanced.
         match Self::collect(command, None, ops) {
             Ok(found)
-                if !found.spans.is_empty()
-                    && QuoteScan::new(&blank_spans(command, &found.spans)).balanced =>
+                if !found.spans.is_empty() && {
+                    let blanked = blank_spans(command, &found.spans);
+                    // #10687: a comment apostrophe (`./x.sh # don't`) is no live
+                    // quote; kept only for data readers and comment-safe text.
+                    QuoteScan::new(&blanked).balanced
+                        || comment_imbalance_is_data(command, &blanked, &found.bodies)
+                } =>
             {
                 found
             }

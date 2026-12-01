@@ -184,10 +184,22 @@ impl Waker for PaneWaker {
 /// Test: `a_pinned_repo_reads_through_its_bound_identity`,
 /// `a_registry_refusal_spawns_no_gh`.
 pub(crate) fn daemon_reader(registry_dir: PathBuf, budget: Duration) -> GhPrReader {
-    let identity: IdentityResolver = Arc::new(move |repo: &str| {
+    GhPrReader::new(daemon_identity(registry_dir), budget)
+}
+
+/// The daemon's per-repo `gh` identity, resolved against `registry_dir`.
+///
+/// Why (#12409): the PR watch and the post-merge cleanup sweep must bind the
+/// same identity; a second resolution path is how the sweep was left on the
+/// empty launchd overlay.
+/// What: [`resolve_strict_gh_env_in`] per call — the registry pin, then the
+/// static `github:` binding — with no ambient fallback on a refusal.
+/// Test: `a_pinned_repo_reads_through_its_bound_identity`,
+/// `a_pinned_repo_sweeps_through_its_bound_identity`.
+pub(crate) fn daemon_identity(registry_dir: PathBuf) -> IdentityResolver {
+    Arc::new(move |repo: &str| {
         resolve_strict_gh_env_in(repo, &registry_dir).map_err(|f| f.to_string())
-    });
-    GhPrReader::new(identity, budget)
+    })
 }
 
 /// Start the loop unless [`pr_watch_loop::ENV_ENABLED`] turns it off.

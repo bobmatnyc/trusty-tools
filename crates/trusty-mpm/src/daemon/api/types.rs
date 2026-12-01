@@ -277,6 +277,24 @@ pub struct SetPidResponse {
     pub pid: u32,
 }
 
+/// Body of `PATCH /sessions/{id}/name` (#11090).
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct RenameSessionRequest {
+    /// The requested tmux session name; validated and auto-suffixed as the
+    /// managed rename does.
+    pub name: String,
+}
+
+/// Response of `PATCH /sessions/{id}/name` (#11090).
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct RenameSessionResponse {
+    /// The renamed session's id.
+    pub id: String,
+    /// The name the daemon applied; may be an auto-suffixed form of the one
+    /// requested.
+    pub name: String,
+}
+
 /// Response of `POST /sessions/discover`.
 ///
 /// Why: the auto-discovery endpoint reports how many tmux sessions running
