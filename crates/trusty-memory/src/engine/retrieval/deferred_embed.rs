@@ -279,10 +279,12 @@ pub(super) async fn run_deferred_embed(
 /// can be tested against a deliberately broken embedder — the shared embedder is
 /// a process-wide `OnceCell` that tests seed with a working mock, so a test
 /// driving the whole function could never reach the failure branch.
-/// What: runs [`embed_and_store`]; on success clears any stale ledger row, on
+/// What: checks the embedder identity of a palace not yet checked (#12271),
+/// runs [`embed_and_store`]; on success clears any stale ledger row, on
 /// failure hands the loss to [`record_loss`].
 /// Test: `permanent_failure_writes_a_ledger_row`,
-/// `retry_succeeds_after_transient_failures`.
+/// `retry_succeeds_after_transient_failures`,
+/// `the_first_deferred_embed_into_a_fresh_palace_stamps_it`.
 pub(super) async fn embed_store_or_record(
     ctx: &DeferredEmbedCtx,
     embedder: &Arc<dyn Embedder + Send + Sync>,
@@ -290,6 +292,13 @@ pub(super) async fn embed_store_or_record(
     content: &str,
     policy: &RetryPolicy,
 ) {
+    // #12271: a palace opened before the embedder was ready is checked here,
+    // so its first vector write stamps it and records its precision.
+    if !ctx.vector_store.identity_gate().is_checked() {
+        let _ = ctx
+            .vector_store
+            .check_identity(ctx.palace_id.as_str(), embedder.identity());
+    }
     match embed_and_store(embedder, &ctx.vector_store, id, content, policy).await {
         Ok(attempts) => {
             tracing::info!(

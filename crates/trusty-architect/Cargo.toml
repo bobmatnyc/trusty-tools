@@ -3,7 +3,7 @@
 # `tests/dependency_boundary.rs` fails the build if one appears here.
 [package]
 name = "trusty-architect"
-version = "0.4.7"
+version = "0.4.8"
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
@@ -142,6 +142,11 @@ path = "src/bin/trusty-architect-inbox.rs"
 name = "trusty-architect-share-requests"
 path = "src/bin/trusty-architect-share-requests.rs"
 
+# #12283: the instructions.py port.
+[[bin]]
+name = "trusty-architect-instructions"
+path = "src/bin/trusty-architect-instructions.rs"
+
 [dependencies]
 # #9171 A1: dependencies are limited to std, serde, thiserror, tracing and
 # libc. A2 adds serde/serde_json for the parity JSON; regex and hashing are
@@ -158,6 +163,8 @@ serde = { workspace = true }
 # document re-renders to the prototype's bytes (no new dependency).
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 thiserror = { workspace = true }
+# #12283: NFKC for quote matching (instructions_verify.py's unicodedata.normalize); already in the workspace lock.
+unicode-normalization = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]

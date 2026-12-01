@@ -370,6 +370,12 @@ const SIGNABLE_BINARIES: &[(&str, &str, &str)] = &[
         ARCHITECT_SET,
         "com.trusty.trusty-architect-inbox",
     ),
+    // #12283 W2c: the instructions port.
+    (
+        "trusty-architect-instructions",
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-instructions",
+    ),
     (
         "trusty-architect-level-lint",
         ARCHITECT_SET,

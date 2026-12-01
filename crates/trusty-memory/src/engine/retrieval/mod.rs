@@ -29,6 +29,8 @@ mod embed_repair;
 mod embed_store;
 mod embedder;
 mod handle;
+// #12271: embedder-identity check and the full rebuild it schedules.
+mod identity_rebuild;
 // #9279: L2/L3 candidate scoring and the exact short-id token boost.
 mod candidates;
 mod id_tokens;
@@ -76,6 +78,8 @@ mod chunk_split_tests;
 mod embed_store_tests;
 #[cfg(test)]
 mod embedder_tests;
+#[cfg(test)]
+mod identity_rebuild_tests;
 #[cfg(test)]
 mod l1_live_tests;
 #[cfg(test)]
