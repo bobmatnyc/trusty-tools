@@ -63,6 +63,7 @@ fn path_of(
     match ((d.env)(name).filter(|v| !v.is_empty()), d.checkout) {
         (Some(v), _) => Ok(PathBuf::from(v)),
         (None, Some(root)) => default(root).map_err(fail),
+        // #12289: departure: no variable and no checkout refuses (exit 1).
         (None, None) => Err(no_checkout(
             &format!("{PROG} {verb}"),
             &format!(" (or set {name})"),
@@ -271,6 +272,7 @@ fn turn_active(d: &Deps<'_>) -> Outcome {
         let line = format!("turn-active: cannot tell ({why}); treat as busy\n");
         done(String::new(), line, 3)
     };
+    // #12289: departure: raw bytes, no universal-newline translation.
     let bytes = match (d.stdin)() {
         Ok(b) => b,
         Err(e) => return cannot(format!("OSError: {e}")),

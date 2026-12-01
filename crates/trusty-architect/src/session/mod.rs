@@ -16,7 +16,11 @@
 //! silent fallbacks (a corrupt state file, a failed `list-sessions`) keep
 //! their result and add one stderr warning; tmux comes from a fixed
 //! directory list, and a tmux call that cannot run or times out skips the
-//! send (fail closed); a Python traceback is one `<verb>: <error>` line.
+//! send (fail closed); a Python traceback is one `<verb>: <error>` line; a
+//! state, ledger or transcript path with neither its variable nor a checkout
+//! refuses the run (exit 1), a refusal the scripts did not have;
+//! `turn-active` reads stdin as raw bytes, without Python's universal-newline
+//! translation, so a `\r` stays in the capture.
 //! Test: `tests/session_parity.rs`, `tests/session_dry_run.rs`.
 
 pub mod cli;
@@ -89,6 +93,26 @@ impl PaneSender for DryRunSender {
     }
 }
 
+/// The tmux verbs the session ports read with; every other verb is refused.
+const READ_VERBS: [&str; 2] = ["capture-pane", "list-sessions"];
+
+/// Refuses a tmux verb that is not one of the session reads.
+///
+/// Why: #12289 AC1: an allow-list, so `send-keys`, its alias `send`, and any
+/// other writing verb cannot reach a pane through the read path.
+/// What: `Ok` for `capture-pane` and `list-sessions`, else
+/// [`SessionError::Tmux`] naming the verb.
+/// Test: `only_the_read_verbs_pass`.
+fn refuse_unless_read_verb(verb: &str) -> Result<(), SessionError> {
+    if READ_VERBS.contains(&verb) {
+        return Ok(());
+    }
+    Err(SessionError::Tmux {
+        verb: verb.to_owned(),
+        detail: format!("refused: {verb} is not a session read"),
+    })
+}
+
 /// The real tmux for reads only: the first of
 /// [`crate::questions::LIVE_TMUX`], `-S $TMUX_SOCKET` when set and non-empty.
 pub(crate) struct LiveReads(Result<TmuxCli, String>);
@@ -111,12 +135,7 @@ impl SessionTmux for LiveReads {
     fn read(&self, args: &[&str]) -> Result<(i32, Vec<u8>), SessionError> {
         let verb = args.first().copied().unwrap_or_default().to_owned();
         // #12289 AC1: the read path never carries keys into a pane.
-        if verb == "send-keys" {
-            return Err(SessionError::Tmux {
-                verb,
-                detail: "refused: send-keys is not a read".to_owned(),
-            });
-        }
+        refuse_unless_read_verb(&verb)?;
         let cli = self.0.as_ref().map_err(|e| SessionError::Tmux {
             verb: verb.clone(),
             detail: e.clone(),
@@ -128,5 +147,24 @@ impl SessionTmux for LiveReads {
                 detail: other.to_string(),
             },
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_read_verbs_pass() {
+        for verb in READ_VERBS {
+            assert!(refuse_unless_read_verb(verb).is_ok(), "{verb}");
+        }
+        for verb in ["send-keys", "send", "kill-server", "paste-buffer", ""] {
+            let err = refuse_unless_read_verb(verb).unwrap_err().to_string();
+            assert_eq!(
+                err,
+                format!("tmux {verb}: refused: {verb} is not a session read")
+            );
+        }
     }
 }

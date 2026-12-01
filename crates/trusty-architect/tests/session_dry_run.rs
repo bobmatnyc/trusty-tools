@@ -3,7 +3,8 @@
 //!
 //! The binary wires `DryRunSender`; `effort-send` then prints what it would
 //! send and commits nothing. No session test reaches a real tmux: the
-//! source scan below fails if one constructs the real tmux runner.
+//! source scan below fails if a test builds the real tmux runner or a pane
+//! sender. The ruled corrupt-state overwrite is pinned here too.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -111,10 +112,16 @@ fn the_binary_wires_the_dry_run_sender() {
     for e in std::fs::read_dir(dir).unwrap() {
         let p = e.unwrap().path();
         let text = std::fs::read_to_string(&p).unwrap();
-        impls.extend(text.matches("impl PaneSender for ").map(|_| p.clone()));
+        impls.extend(text.matches(&sender_impl()).map(|_| p.clone()));
     }
     assert_eq!(impls.len(), 1, "one PaneSender in src/session: {impls:?}");
-    assert!(crate_file("src/session/mod.rs").contains("impl PaneSender for DryRunSender"));
+    let dry = format!("{}DryRunSender", sender_impl());
+    assert!(crate_file("src/session/mod.rs").contains(&dry));
+}
+
+/// The sender impl needle, spelled so this file holds none.
+fn sender_impl() -> String {
+    ["Pane", "Sender for "].concat()
 }
 
 /// The real tmux runners' names, spelled so this file holds none of them.
@@ -128,23 +135,64 @@ fn real_runners() -> [String; 4] {
     .map(|p| p.concat())
 }
 
-/// Why: AC1: no session test may build the real tmux runner, so none can
-/// reach a live pane or a real tmux socket.
-/// What: scans every `tests/session_*.rs` file (this one included) and the
-/// session sources' test modules for the real runners' names.
-/// Test: this test.
-#[test]
-fn no_session_test_constructs_the_real_tmux() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut files: Vec<(PathBuf, String)> = Vec::new();
-    for e in std::fs::read_dir(root.join("tests")).unwrap() {
+/// True when `text` reaches the session module or its binary.
+// #12289: `session::` must start a path segment, so `il_session::` is not one.
+fn session_related(text: &str) -> bool {
+    let markers = ["trusty_architect::session", "trusty-architect-session"];
+    let segment = text.match_indices("session::").any(|(i, _)| {
+        !text[..i]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_alphanumeric() || c == '_')
+    });
+    segment || markers.iter().any(|m| text.contains(m))
+}
+
+/// What a session test may not hold, beyond the runners' names: a tmux
+/// program literal: the quoted word tmux anywhere but as an index, or a
+/// quoted path ending in tmux.
+// #12289 AC1: an index (a `case[..]` JSON key) names no program.
+fn tmux_program_literal(text: &str) -> Option<&'static str> {
+    let quoted = ["\"tm", "ux\""].concat();
+    let index = text
+        .match_indices(&quoted)
+        .any(|(i, _)| !text[..i].ends_with('['));
+    if index {
+        return Some("a tmux program literal");
+    }
+    text.contains(&["/tm", "ux\""].concat())
+        .then_some("a tmux path literal")
+}
+
+/// Every `.rs` file under `dir`, recursively, `fixtures/` aside.
+fn rust_files(dir: &Path, out: &mut Vec<(PathBuf, String)>) {
+    for e in std::fs::read_dir(dir).unwrap() {
         let p = e.unwrap().path();
-        let name = p.file_name().unwrap().to_string_lossy().into_owned();
-        if name.starts_with("session_") && name.ends_with(".rs") {
-            let text = std::fs::read_to_string(&p).unwrap();
-            files.push((p, text));
+        if p.is_dir() {
+            if p.file_name().is_some_and(|n| n != "fixtures") {
+                rust_files(&p, out);
+            }
+        } else if p.extension().is_some_and(|x| x == "rs") {
+            out.push((p.clone(), std::fs::read_to_string(&p).unwrap()));
         }
     }
+}
+
+/// Why: AC1: no test may build a real pane sender, and no session test may
+/// build the real tmux runner, so none can reach a live pane or socket.
+/// What: scans every `.rs` file under `tests/` (this one included) and the
+/// session sources' test modules. A file implementing `PaneSender` fails
+/// when it also names `Command` or `process::` (a fake sender records, a
+/// real one spawns); a session-related file (one naming `session::` or the
+/// binary) fails on a real runner's name or a tmux program literal. Other
+/// modules' tests run a stub tmux of their own and are not session-related.
+/// Test: this test; proven able to fail by a probe file (#12289).
+#[test]
+fn no_test_builds_a_real_pane_sender_or_tmux() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files: Vec<(PathBuf, String)> = Vec::new();
+    rust_files(&root.join("tests"), &mut files);
+    let scanned = files.len();
     for e in std::fs::read_dir(root.join("src/session")).unwrap() {
         let p = e.unwrap().path();
         let text = std::fs::read_to_string(&p).unwrap();
@@ -152,12 +200,81 @@ fn no_session_test_constructs_the_real_tmux() {
             files.push((p, text[i..].to_owned()));
         }
     }
-    assert!(files.len() >= 3, "scan found {files:?}");
+    assert!(scanned >= 100, "scan found {scanned} test files");
+    let mut session = 0;
     for (p, text) in &files {
+        let shown = p.display();
+        // #12289 AC1: a fake sender records keys; one that spawns a
+        // process could deliver them.
+        if text.contains(&sender_impl()) {
+            for spawn in ["Command", "process::"] {
+                assert!(
+                    !text.contains(spawn),
+                    "{shown}: a PaneSender beside {spawn}"
+                );
+            }
+        }
+        let in_src = p.starts_with(root.join("src"));
+        if !(in_src || session_related(text)) {
+            continue;
+        }
+        session += 1;
         for name in real_runners() {
-            assert!(!text.contains(&name), "{}: names {name}", p.display());
+            assert!(!text.contains(&name), "{shown}: names {name}");
+        }
+        if let Some(what) = tmux_program_literal(text) {
+            panic!("{shown}: holds {what}");
         }
     }
+    assert!(session >= 4, "{session} session files scanned");
+}
+
+/// Why: the #12289 ruling keeps the script's fail-open: a corrupt state
+/// file reads as `{}`, so `--commit` overwrites it with the one entry.
+/// What: a truncated state that held `tm-b`; after `--commit tm-a low` the
+/// file holds only `tm-a`, with one stderr warning and exit 0.
+/// Test: this test.
+#[test]
+fn commit_over_a_corrupt_state_keeps_only_the_new_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("effort-state.json");
+    let ledger = dir.path().join("l.jsonl");
+    std::fs::write(&ledger, "").unwrap();
+    let old = r#"{"sessions": {"tm-b": {"level": "low", "at": "2026-10-11T05:00:00Z""#;
+    std::fs::write(&state, old).unwrap();
+    let vars = [
+        ("EFFORT_STATE", state.to_string_lossy().into_owned()),
+        ("USAGE_LEDGER", ledger.to_string_lossy().into_owned()),
+    ];
+    let env = |k: &str| vars.iter().find(|(n, _)| *n == k).map(|(_, v)| v.clone());
+    let pane = IdlePane(RefCell::default());
+    let stdin = || Ok(Vec::new());
+    let argv: Vec<String> = ["effort-governor", "--commit", "tm-a", "low"]
+        .map(str::to_owned)
+        .to_vec();
+    let out = run(
+        &argv,
+        &Deps {
+            tmux: &pane,
+            sender: &DryRunSender,
+            clock: &Still,
+            env: &env,
+            checkout: None,
+            home: dir.path(),
+            stdin: &stdin,
+        },
+    );
+    assert_eq!((out.stdout.as_str(), out.code), ("", 0));
+    assert_eq!(out.stderr.lines().count(), 1, "{}", out.stderr);
+    assert!(out.stderr.contains(": warning: "), "{}", out.stderr);
+    let saved: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&state).unwrap()).unwrap();
+    let top: Vec<&String> = saved.as_object().unwrap().keys().collect();
+    assert_eq!(top, ["sessions"]);
+    let sessions: Vec<&String> = saved["sessions"].as_object().unwrap().keys().collect();
+    assert_eq!(sessions, ["tm-a"]);
+    assert_eq!(saved["sessions"]["tm-a"]["level"], "low");
+    assert!(pane.0.borrow().is_empty());
 }
 
 fn bin(args: &[&str], dir: &Path, stdin: &[u8]) -> (String, String, i32) {

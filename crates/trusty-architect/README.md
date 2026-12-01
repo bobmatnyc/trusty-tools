@@ -188,6 +188,13 @@ Departures from the Python:
 - tmux comes from a fixed directory list, never `PATH`; a tmux call that
   cannot run or times out skips the send.
 - A Python traceback is one `<program> <verb>: <error>` line, exit 1.
+- A state, ledger or transcript path with neither its variable
+  (`EFFORT_STATE`, `USAGE_LEDGER`) nor a checkout, and no transcript
+  argument, refuses the run with exit 1; the scripts had no such refusal.
+- `turn-active` reads stdin as raw bytes, without Python's universal-newline
+  translation, so a `\r` stays in the capture.
+- A corrupt state file read as empty is overwritten by `--commit` with the
+  one committed entry.
 
 ## Dependency rule
 
