@@ -241,7 +241,7 @@ fn tokens(word: &str) -> Vec<Tok> {
 
 /// The index just past the `shut` that closes an `open` at `i - 1`, nesting
 /// counted; the word's length when it is never closed.
-fn close(chars: &[char], mut i: usize, open: char, shut: char) -> usize {
+pub(super) fn close(chars: &[char], mut i: usize, open: char, shut: char) -> usize {
     let mut depth = 1;
     while let Some(&c) = chars.get(i) {
         i += 1;

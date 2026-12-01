@@ -826,3 +826,75 @@ fn a_broken_install_file_denies_every_write() {
         "{reason}"
     );
 }
+
+/// #12322: the deny for an expanded file name names the token, the target it
+/// sits in, and one literal spelling of that target, and the spelling passes.
+fn assert_names_token_and_passing_form(
+    fx: &Fixture,
+    command: &str,
+    token: &str,
+    target: &str,
+    passing: &str,
+) {
+    let reason = pm_bash(fx, command).expect("denied");
+    assert!(
+        reason.contains(&format!("does not evaluate `{token}` in `{target}`")),
+        "{command}: {reason}"
+    );
+    assert!(
+        reason.contains(&format!("`{passing}`")),
+        "{command}: {reason}"
+    );
+    let retry = command.replace(target, passing);
+    assert_eq!(
+        pm_bash(fx, &retry),
+        None,
+        "the passing form is denied: {retry}"
+    );
+}
+
+/// #12322: a bare `$f` (or `${f}`) file name.
+#[test]
+fn a_variable_file_name_deny_names_the_token_and_a_passing_form() {
+    let fx = fixture();
+    assert_names_token_and_passing_form(
+        &fx,
+        "cp a.txt /tmp/ppscan/$f",
+        "$f",
+        "/tmp/ppscan/$f",
+        "/tmp/ppscan/file1",
+    );
+    assert_names_token_and_passing_form(
+        &fx,
+        "cp a.txt /tmp/ppscan/${f}",
+        "${f}",
+        "/tmp/ppscan/${f}",
+        "/tmp/ppscan/file1",
+    );
+}
+
+/// #12322: a variable with a literal suffix (`$f.out`).
+#[test]
+fn a_variable_with_a_suffix_deny_names_the_token_and_a_passing_form() {
+    let fx = fixture();
+    assert_names_token_and_passing_form(
+        &fx,
+        "grep -r key src > /tmp/leakscan/$f.out",
+        "$f",
+        "/tmp/leakscan/$f.out",
+        "/tmp/leakscan/file1.out",
+    );
+}
+
+/// #12322: a command substitution in the file name.
+#[test]
+fn a_command_substitution_deny_names_the_token_and_a_passing_form() {
+    let fx = fixture();
+    assert_names_token_and_passing_form(
+        &fx,
+        "date > /tmp/stamps/$(date +%s).log",
+        "$(date +%s)",
+        "/tmp/stamps/$(date +%s).log",
+        "/tmp/stamps/file1.log",
+    );
+}
