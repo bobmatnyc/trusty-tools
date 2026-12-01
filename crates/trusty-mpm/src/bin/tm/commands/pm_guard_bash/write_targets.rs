@@ -32,9 +32,11 @@
 //! `denies_a_tee_write_in_a_main_checkout` and its siblings.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 
 use super::bash_tokens::{RedirectRole, redirect_role, tokenize};
 use super::continuation;
+use super::heredoc::scan_work::{Site, charge};
 use super::heredoc::{HeredocBodies, blank_spans, split_heredoc_bodies};
 use super::substitutions::{Substitution, expanding_heredoc_substitutions};
 use super::write_verbs;
@@ -99,7 +101,7 @@ pub(crate) fn shell_segments_map<T>(
     command: &str,
     per_segment: &dyn Fn(&str) -> Result<Vec<T>, UnplaceableWrite>,
 ) -> Result<Vec<T>, UnplaceableWrite> {
-    targets_at(command, 0, per_segment, false)
+    targets_at(command, 0, per_segment, false, &mut HashSet::new())
 }
 
 /// [`shell_segments_map`] for a reader of WRITES (#12419): each quoted
@@ -116,18 +118,22 @@ pub(crate) fn write_segments_map<T>(
     command: &str,
     per_segment: &dyn Fn(&str) -> Result<Vec<T>, UnplaceableWrite>,
 ) -> Result<Vec<T>, UnplaceableWrite> {
-    targets_at(command, 0, per_segment, true)
+    targets_at(command, 0, per_segment, true, &mut HashSet::new())
 }
 
 /// [`shell_segments_map`] at one nesting depth: the outer text's segments,
 /// each wrapper's inner command, then each lifted body. `writes` selects
-/// [`write_segments_map`]'s reading.
+/// [`write_segments_map`]'s reading. `judged` holds every body text already
+/// walked in this top-level call; a repeat is skipped, as a text yields the
+/// same results at any depth.
 fn targets_at<T>(
     command: &str,
     depth: usize,
     per_segment: &dyn Fn(&str) -> Result<Vec<T>, UnplaceableWrite>,
     writes: bool,
+    judged: &mut HashSet<String>,
 ) -> Result<Vec<T>, UnplaceableWrite> {
+    charge(Site::JudgedBody, 1);
     if depth > MAX_SUBSTITUTION_DEPTH {
         return Err(TOO_DEEP);
     }
@@ -162,14 +168,19 @@ fn targets_at<T>(
         out.extend(per_segment(segment)?);
         match shell_lex::wrapped_command(segment) {
             shell_lex::WrappedCommand::Inner(inner) => {
-                out.extend(targets_at(&inner, depth + 1, per_segment, writes)?);
+                out.extend(targets_at(&inner, depth + 1, per_segment, writes, judged)?);
             }
             shell_lex::WrappedCommand::Unlexable => return Err(UNLEXABLE_WRAPPER),
             shell_lex::WrappedCommand::None => {}
         }
     }
     for body in bodies {
-        out.extend(targets_at(&body, depth + 1, per_segment, writes)?);
+        // #12431: a shell-run body's `$( )` is reached both by lifting the
+        // body and by the expanded route; judge each text once per call.
+        if !judged.insert(body.clone()) {
+            continue;
+        }
+        out.extend(targets_at(&body, depth + 1, per_segment, writes, judged)?);
     }
     Ok(out)
 }
@@ -972,5 +983,26 @@ mod tests {
                 }
             }
         }
+    }
+
+    // #12431 F1: a shell-run unquoted body is lifted whole AND has its `$( )`
+    // judged by the expanded route; with no shared dedupe each layer judged
+    // the next twice, about 2.4^n walks. Each text must be judged once, and
+    // the innermost write still read.
+    #[test]
+    fn write_targets_judge_each_heredoc_substitution_once_12431() {
+        use super::super::heredoc::scan_work::take;
+        let n: u64 = 12;
+        let command = (0..n)
+            .rev()
+            .fold("echo x > src/lib.rs".to_string(), |inner, k| {
+                format!("bash <<E{k}\n$({inner}\n)\nE{k}")
+            });
+        take(Site::JudgedBody);
+        let found = targets(&command);
+        let judged = take(Site::JudgedBody);
+        assert!(found.contains(&"src/lib.rs".to_string()), "{found:?}");
+        println!("n={n} nest judged {judged} texts");
+        assert!(judged <= 8 * n, "n={n} nest judged {judged} texts");
     }
 }
