@@ -3,8 +3,8 @@
 //!
 //! Why: the research agent needs fresh search results and a page reader that
 //! gets past common bot protection, as a library with no daemon or socket.
-//! What: [`search`] fans out to DuckDuckGo HTML, Yahoo and Google CSE and
-//! merges the results; [`fetch`] reads a page as text in 40,000-character
+//! What: [`search()`] fans out to DuckDuckGo HTML, Yahoo and Google CSE and
+//! merges the results; [`fetch()`] reads a page as text in 40,000-character
 //! parts through a Safari-profile primp client, falling back to link-preview
 //! user agents, and refuses non-public addresses. Every engine, identity and
 //! limit is in [`config`].
