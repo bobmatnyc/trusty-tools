@@ -333,6 +333,14 @@ async fn health_reports_degraded_when_tcc_skip_recorded() {
     ));
 
     let state = Arc::new(SearchAppState::new(registry));
+    // #12365: the count is read from the live probe-skip cohort, so park the
+    // skipped entry the boot would have parked (as #4250 did for timeouts).
+    state
+        .cold_store
+        .park_probe_skipped(vec![crate::service::persistence::PersistedIndex::new(
+            "probe-skipped".to_string(),
+            std::path::PathBuf::from("/tmp/probe-skipped"),
+        )]);
     {
         let mut summary = state.warmboot_summary.lock().expect("lock");
         summary.indexes_skipped_tcc = 1;
