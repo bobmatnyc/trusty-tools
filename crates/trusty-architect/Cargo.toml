@@ -167,6 +167,12 @@ path = "src/bin/trusty-architect-secondary-guard.rs"
 name = "trusty-architect-project-lifecycle"
 path = "src/bin/trusty-architect-project-lifecycle.rs"
 
+# #12289 W3a-1: effort-governor.py, effort-send.sh, turn-active.py and
+# architect-idle.py, one verb each.
+[[bin]]
+name = "trusty-architect-session"
+path = "src/bin/trusty-architect-session.rs"
+
 [dependencies]
 # #9171 A1: dependencies are limited to std, serde, thiserror, tracing and
 # libc. A2 adds serde/serde_json for the parity JSON; regex and hashing are

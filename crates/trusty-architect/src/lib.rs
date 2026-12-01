@@ -39,7 +39,8 @@
 //! #12280 W1c adds [`chat`], the dashboard chat's storage and data model.
 //! #12287 W2g adds [`lifecycle`], the project
 //! archive/decommission/restore port and its `trusty-architect-project-lifecycle`
-//! binary.
+//! binary. #12289 W3a-1 adds [`session`], the effort governor, its gated
+//! send, and the two turn checks, with the `trusty-architect-session` binary.
 //! Test: `manifest_has_no_trusty_mpm_dependency` (the leaf rule);
 //! `send_guarded_refuses_typed_and_sends_on_empty` (the send contract);
 //! `parse_pane_matches_python_goldens` (parity).
@@ -103,6 +104,7 @@ pub mod self_ctx;
 pub mod share; // See #12279
 // #9779: `tm architect serve`, the event-driven cycle.
 pub mod serve;
+pub mod session; // See #12289
 mod sha1;
 mod sha256;
 // See #12028: the spec_drift_check.py port (P1b).

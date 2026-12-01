@@ -542,6 +542,7 @@ jobs:
             # #12282, #12284: commit-hooks (W2b) and build-pipeline (W2d) added.
             # #12286: secondary-guard added with the W2f secondary guard port.
             # #12287: project-lifecycle added with the W2g project lifecycle port.
+            # #12289: session added with the W3a-1 session control port.
             ARCHITECT_BINS=(
               trusty-architect-sched
               trusty-architect-aliases
@@ -565,6 +566,7 @@ jobs:
               trusty-architect-replay
               trusty-architect-ruling-pack
               trusty-architect-secondary-guard
+              trusty-architect-session
               trusty-architect-share-requests
               trusty-architect-spec-drift-check
               trusty-architect-stale-tasks
@@ -643,7 +645,7 @@ jobs:
             echo "  trusty-analyze, trusty-review, trusty-mpm,"
             echo "  trusty-code, trusty-console, trusty-summarizer,"
             echo "  trusty-installer (+ tctl alias)."
-            echo "  trusty-architect (32 binaries, #12265)."
+            echo "  trusty-architect (33 binaries, #12265)."
             echo "Library-only / internal crates (green-skip, no standalone binary):"
             echo "  trusty-common, trusty-embedderd, trusty-progress,"
             echo "  trusty-assistants, trusty-agents-common, tc-services,"
