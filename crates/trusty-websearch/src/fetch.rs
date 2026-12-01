@@ -1,49 +1,32 @@
-//! One page fetch through a primp client, with upstream's limits.
+//! One page fetch as one identity, with upstream's limits and the address
+//! guard on every hop.
 //!
-//! Why: the #12413 day-1 spike measures whether primp's Safari profile gets
-//! through the same bot protection that upstream's curl_cffi Safari session
-//! does, so the request path has to match upstream's `load`.
-//! What: a fresh client per fetch (cookies kept across hops), manual
-//! redirects (at most [`MAX_REDIRECTS`]), a [`MAX_BYTES`] body cap and one
-//! deadline for the whole fetch. No public-address guard yet: that is phase 2.
-//! Test: `tests/bots_spike.rs` (`safari_only_bot_set`, `fallback_bot_set`).
+//! Why: the request path has to match upstream's `load` (manual redirects,
+//! body cap, one deadline) and must never reach a non-public address.
+//! What: per hop, the guard resolves and checks the host, and a client pinned
+//! to the checked addresses sends the GET; one cookie jar spans the hops.
+//! Text comes from `extract`.
+//! Test: `refuses_redirect_to_loopback`, `reads_page_from_allowed_server`;
+//! network: `tests/bots_spike.rs`.
 
-use std::time::Duration;
+use std::sync::Arc;
 
+use primp::Client;
+use primp::cookie::Jar;
 use primp::header::{CONTENT_TYPE, LOCATION};
-use primp::{Client, Impersonate, ImpersonateOS};
 use tokio::time::Instant;
 use url::Url;
 
+use crate::config::{BOT_CHECKS, MAX_BYTES, MAX_REDIRECTS, REQUEST_TIMEOUT, SAFARI, SAFARI_OS};
+use crate::config::{SPARSE, SPARSE_LINKS};
 use crate::error::FetchError;
 use crate::extract::extract;
-
-/// Body bytes read before the read stops (upstream `2 << 20`).
-pub const MAX_BYTES: usize = 2 << 20;
-/// Redirect hops followed by hand.
-pub const MAX_REDIRECTS: usize = 5;
-/// Deadline for a whole fetch, fallbacks included.
-pub const TIMEOUT: Duration = Duration::from_secs(30);
-/// Connect and stall limit for one request.
-pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
-/// A scripted page with less text than this may be a bot check.
-pub const SPARSE: usize = 1000;
-/// A scripted page with fewer links than this may be a bot check.
-pub const SPARSE_LINKS: usize = 10;
-
-/// The link previews of Slack and iMessage, tried in order after a refusal.
-pub const FALLBACK_AGENTS: [&str; 2] = [
-    "Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)",
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_11_1) AppleWebKit/601.2.4 (KHTML, like Gecko) Version/9.0.1 Safari/601.2.4 facebookexternalhit/1.1 Facebot Twitterbot/1.0",
-];
-
-/// Body markers of Anubis and Akamai, which answer 200 with a bot check.
-pub const BOT_CHECKS: [&[u8]; 2] = [b"id=\"anubis_version\"", b"id=\"sec-if-cpt-container\""];
+use crate::guard::{Checked, Guard};
 
 /// Who the client presents itself as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Identity {
-    /// primp's Safari 26.4 on macOS profile: TLS, HTTP/2 and headers.
+    /// primp's Safari profile from `config::SAFARI`: TLS, HTTP/2 and headers.
     Safari,
     /// No impersonation; only the User-Agent header is set.
     Agent(&'static str),
@@ -60,30 +43,42 @@ pub struct Page {
     pub text: String,
     /// Scripted, short and nearly link-free: possibly a bot check.
     pub sparse: bool,
-    /// The body carries a known bot-check marker ([`BOT_CHECKS`]).
+    /// The body carries a known bot-check marker (`config::BOT_CHECKS`).
     pub bot_check: bool,
 }
 
-/// Why: the spike entry point, and the base of phase 2's `fetch`.
-/// What: GETs `address` as `identity`, follows redirects by hand, reads at
-/// most [`MAX_BYTES`], and extracts text from HTML. Everything, redirects
-/// included, must finish before `deadline`.
+/// Why: one attempt of the fetch flow; `reader` adds the fallbacks.
+/// What: GETs `address` as `identity` through the public-address guard,
+/// follows redirects by hand, reads at most `MAX_BYTES`, extracts HTML text.
+/// Everything, redirects included, must finish before `deadline`.
 /// Test: `safari_only_bot_set` (network, ignored).
 pub async fn fetch_page(
     identity: Identity,
     address: &str,
     deadline: Instant,
 ) -> Result<Page, FetchError> {
-    tokio::time::timeout_at(deadline, fetch_inner(identity, address))
+    fetch_page_with(&Guard::default(), identity, address, deadline).await
+}
+
+pub(crate) async fn fetch_page_with(
+    guard: &Guard,
+    identity: Identity,
+    address: &str,
+    deadline: Instant,
+) -> Result<Page, FetchError> {
+    tokio::time::timeout_at(deadline, load(guard, identity, address))
         .await
         .unwrap_or(Err(FetchError::Timeout))
 }
 
-async fn fetch_inner(identity: Identity, address: &str) -> Result<Page, FetchError> {
-    let client = build_client(identity)?;
-    let mut url = http_url(address, None)?;
+async fn load(guard: &Guard, identity: Identity, address: &str) -> Result<Page, FetchError> {
+    let jar = Arc::new(Jar::default());
+    let mut url = http_url(address.trim(), None)?;
     let mut response = None;
     for _ in 0..=MAX_REDIRECTS {
+        // #12413: every hop is resolved and checked, then pinned to the result.
+        let checked = guard.check(&url).await?;
+        let client = build_client(identity, &jar, &checked)?;
         let reply = client
             .get(url.clone())
             .send()
@@ -116,11 +111,11 @@ async fn fetch_inner(identity: Identity, address: &str) -> Result<Page, FetchErr
             .get(CONTENT_TYPE)
             .and_then(|v| v.to_str().ok()),
     );
-    if !(kind.starts_with("text/")
+    let texty = kind.starts_with("text/")
         || ["json", "xml", "javascript"]
             .iter()
-            .any(|s| kind.ends_with(s)))
-    {
+            .any(|s| kind.ends_with(s));
+    if !texty {
         return Err(FetchError::NotText(kind));
     }
     let mut body = Vec::new();
@@ -162,16 +157,22 @@ fn page_from(url: Url, kind: &str, body: &[u8]) -> Page {
     }
 }
 
-fn build_client(identity: Identity) -> Result<Client, FetchError> {
-    let builder = Client::builder()
-        .cookie_store(true)
+fn build_client(
+    identity: Identity,
+    jar: &Arc<Jar>,
+    checked: &Checked,
+) -> Result<Client, FetchError> {
+    let mut builder = Client::builder()
+        .cookie_provider(Arc::clone(jar))
         .redirect(primp::redirect::Policy::none())
         .connect_timeout(REQUEST_TIMEOUT)
         .read_timeout(REQUEST_TIMEOUT);
+    if let Some(name) = &checked.name {
+        // Overrides win over primp's resolver and hosts file: no second lookup.
+        builder = builder.resolve_to_addrs(name, &checked.addresses);
+    }
     let builder = match identity {
-        Identity::Safari => builder
-            .impersonate(Impersonate::SafariV26_4)
-            .impersonate_os(ImpersonateOS::MacOS),
+        Identity::Safari => builder.impersonate(SAFARI).impersonate_os(SAFARI_OS),
         Identity::Agent(agent) => builder.user_agent(agent),
     };
     builder
@@ -210,7 +211,7 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
 
 /// The error and its source chain on one line; primp's top-level message alone
 /// ("error sending request") does not say what failed.
-fn describe(error: &dyn std::error::Error) -> String {
+pub(crate) fn describe(error: &dyn std::error::Error) -> String {
     let mut message = error.to_string();
     let mut source = error.source();
     while let Some(cause) = source {
@@ -219,4 +220,75 @@ fn describe(error: &dyn std::error::Error) -> String {
         source = cause.source();
     }
     message
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    use super::*;
+
+    /// A one-shot HTTP/1.1 server on loopback that answers `reply`.
+    async fn serve_once(reply: &'static str) -> SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind loopback");
+        let address = listener.local_addr().expect("local address");
+        tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                let mut request = [0u8; 4096];
+                let _ = socket.read(&mut request).await;
+                let _ = socket.write_all(reply.as_bytes()).await;
+                let _ = socket.shutdown().await;
+            }
+        });
+        address
+    }
+
+    fn loopback_guard() -> Guard {
+        Guard::allowing(vec![IpAddr::V4(Ipv4Addr::LOCALHOST)])
+    }
+
+    fn soon() -> Instant {
+        Instant::now() + std::time::Duration::from_secs(10)
+    }
+
+    #[tokio::test]
+    async fn reads_page_from_allowed_server() {
+        let address = serve_once(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 38\r\nConnection: close\r\n\r\n<title>T</title><p>hello from test</p>",
+        )
+        .await;
+        let page = fetch_page_with(
+            &loopback_guard(),
+            Identity::Agent("test"),
+            &format!("http://{address}/"),
+            soon(),
+        )
+        .await
+        .expect("the allowed server is reachable");
+        assert_eq!(
+            (page.title.as_str(), page.text.as_str()),
+            ("T", "hello from test")
+        );
+    }
+
+    #[tokio::test]
+    async fn refuses_redirect_to_loopback() {
+        let address = serve_once(
+            "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.2:9/secret\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        let refused = fetch_page_with(
+            &loopback_guard(),
+            Identity::Agent("test"),
+            &format!("http://{address}/"),
+            soon(),
+        )
+        .await;
+        assert_eq!(refused, Err(FetchError::NotPublic("127.0.0.2".into())));
+    }
 }

@@ -6,8 +6,8 @@
 //! What: `SITES` is upstream `tests/bots.py` at ba28252 (Belluxx, MIT). Each
 //! page is fetched with 5 workers; a page passes when its phrase occurs in the
 //! text, ignoring case. `safari_only_bot_set` uses no fallbacks;
-//! `fallback_bot_set` adds upstream's Slack and iMessage-preview agents
-//! through a plain (not impersonated) client. Both print a report like
+//! `fallback_bot_set` runs the crate's `read_page`, which adds upstream's
+//! Slack and iMessage-preview agents through a plain (not impersonated) client. Both print a report like
 //! upstream's and need the network, so they are ignored by default.
 //! Test: `sites_match_upstream_counts` checks the table offline.
 
@@ -16,8 +16,8 @@ use std::sync::Arc;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
-use trusty_websearch::fetch::TIMEOUT;
-use trusty_websearch::{FALLBACK_AGENTS, FetchError, Identity, Page, fetch_page};
+use trusty_websearch::config::FETCH_TIMEOUT;
+use trusty_websearch::{Identity, fetch_page, read_page};
 
 const WORKERS: usize = 5;
 const MAX_REASON: usize = 76;
@@ -116,43 +116,18 @@ enum Mode {
     WithFallbacks,
 }
 
-/// Upstream `fetch` with FALLBACKS on: Safari first; on a refusal, a
-/// bot-check marker or a sparse page, try each agent and keep its page only
-/// if its text is longer. Shares one deadline across all attempts.
-async fn with_fallbacks(url: &str) -> Result<Page, String> {
-    let deadline = Instant::now() + TIMEOUT;
-    let (page, refusal) = match fetch_page(Identity::Safari, url, deadline).await {
-        Ok(page) if page.bot_check => (None, "blocked by a bot check".to_owned()),
-        Ok(page) if !page.sparse => return Ok(page),
-        Ok(page) => (Some(page), String::new()),
-        Err(error) if error.is_refusal() => (None, error.to_string()),
-        Err(error) => return Err(error.to_string()),
-    };
-    let floor = page.as_ref().map_or(0, |p| p.text.chars().count());
-    for agent in FALLBACK_AGENTS {
-        match fetch_page(Identity::Agent(agent), url, deadline).await {
-            Ok(other) if !other.bot_check && other.text.chars().count() > floor => {
-                return Ok(other);
-            }
-            _ => {}
-        }
-    }
-    page.ok_or(refusal)
-}
-
 /// Why the fetch failed, or `None` if the page's text has the phrase.
 async fn failure(mode: Mode, url: &'static str, phrase: &'static str) -> Option<String> {
     let fetched = match mode {
-        Mode::SafariOnly => fetch_page(Identity::Safari, url, Instant::now() + TIMEOUT)
-            .await
-            .map_err(|e: FetchError| e.to_string()),
-        Mode::WithFallbacks => with_fallbacks(url).await,
+        Mode::SafariOnly => fetch_page(Identity::Safari, url, Instant::now() + FETCH_TIMEOUT).await,
+        Mode::WithFallbacks => read_page(url).await,
     };
     let text = match fetched {
         Ok(page) => page.text,
-        Err(reason) => {
+        Err(error) => {
             return Some(
-                reason
+                error
+                    .to_string()
                     .trim_start_matches("could not load the page: ")
                     .to_owned(),
             );

@@ -20,6 +20,11 @@ primp = { version = "2.0.1", default-features = false, features = ["cookies", "g
 scraper = { workspace = true }
 # Already in the graph through scraper; named so the tree walk can take a NodeRef.
 ego-tree = "0.9"
+chrono = { workspace = true }
+futures = { workspace = true }
+# Already in the graph through url; decodes Yahoo's RU= link segment.
+percent-encoding = "2.3"
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 url = { workspace = true }

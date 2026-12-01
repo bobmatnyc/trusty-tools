@@ -3,15 +3,25 @@
 //!
 //! Why: the research agent needs fresh search results and a page reader that
 //! gets past common bot protection, as a library with no daemon or socket.
-//! What: phase 1 (#12413 day-1 spike) holds only the fetch leg: one GET with
-//! manual redirects through a primp client, and an HTML-to-text pass that
-//! follows upstream's `fetch.py` rendering. Search back ends come later.
-//! Test: `tests/bots_spike.rs` (`safari_only_bot_set`, network, ignored) and
-//! the unit tests in `extract.rs`.
+//! What: [`search`] fans out to DuckDuckGo HTML, Yahoo and Google CSE and
+//! merges the results; [`fetch`] reads a page as text in 40,000-character
+//! parts through a Safari-profile primp client, falling back to link-preview
+//! user agents, and refuses non-public addresses. Every engine, identity and
+//! limit is in [`config`].
+//! Test: unit tests per module; network: `tests/bots_spike.rs`
+//! (`fallback_bot_set`) and `tests/queries.rs` (`all_queries_return_results`).
 
+pub mod config;
 pub mod error;
 pub mod extract;
 pub mod fetch;
+mod guard;
+pub mod reader;
+pub mod search;
 
-pub use error::FetchError;
-pub use fetch::{FALLBACK_AGENTS, Identity, Page, fetch_page};
+pub use config::FALLBACK_AGENTS;
+pub use error::{EngineFailure, FetchError, SearchError};
+pub use fetch::{Identity, Page, fetch_page};
+pub use guard::is_public;
+pub use reader::{PagePart, fetch, page_part, read_page};
+pub use search::{SearchResult, search};

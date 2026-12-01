@@ -12378,9 +12378,13 @@ dependencies = [
 name = "trusty-websearch"
 version = "0.0.1"
 dependencies = [
+ "chrono",
  "ego-tree",
+ "futures",
+ "percent-encoding",
  "primp",
  "scraper",
+ "serde_json",
  "thiserror 1.0.69",
  "tokio",
  "url",
