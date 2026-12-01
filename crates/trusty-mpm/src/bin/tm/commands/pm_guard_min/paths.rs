@@ -98,7 +98,14 @@ pub(crate) fn is_trusty_launch_job(path: &Path, home: &Path) -> bool {
         .file_name()
         .and_then(|n| n.to_str())
         .is_some_and(str::is_ascii);
-    ascii && is_trusty_job(path, &canon(home))
+    // #12420: and only in the real LaunchAgents directory, both resolved; a
+    // folded spelling the filesystem does not resolve there is a lookalike.
+    let home = canon(home);
+    let real = |dir: &Path| std::fs::canonicalize(dir).ok();
+    let in_agents = path.parent().and_then(real).is_some_and(|parent| {
+        real(&home.join("Library/LaunchAgents")).is_some_and(|agents| agents == parent)
+    });
+    ascii && in_agents && is_trusty_job(path, &home)
 }
 
 /// Whether the canonical `path` could be a trusty launchd job plist,
