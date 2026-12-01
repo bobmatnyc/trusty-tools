@@ -666,6 +666,14 @@ pub(crate) enum Command {
     /// per-agent-type counts with `--summary`.
     /// Test: `cli_parses_prompt_feedback`, `cli_parses_prompt_feedback_summary`.
     PromptFeedback(crate::commands::prompt_feedback_cli::PromptFeedbackArgs),
+    /// Run one prompt through the PM headlessly and print the result (#9879).
+    ///
+    /// Like `claude -p`: deploys what `tm launch` deploys into the project's
+    /// checkout, runs `claude -p` with the PM instructions, prints the final
+    /// result on stdout and exits. Non-zero on any failure (124 on timeout).
+    /// No tmux, no TTY, no session left behind.
+    // #9879. Test: `cli_parses_prompt_with_text`, `cli_parses_prompt_defaults`.
+    Prompt(crate::commands::prompt::PromptArgs),
     /// Bulk-read diversion worker (issue #6887).
     ///
     /// Why: a session that reads a 2000-line file pays for every line on its
