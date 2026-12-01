@@ -10,7 +10,7 @@
 //! it. The main-checkout write boundary keeps its own narrower reading; this
 //! module does not widen it.
 //! What: [`anchor_writes`] walks every segment and nested body through
-//! [`shell_segments_map`] and names, per segment, the classifier's targets
+//! [`write_segments_map`] and names, per segment, the classifier's targets
 //! ([`AnchorWrite::File`]), a copy verb's destination ([`AnchorWrite::Into`]),
 //! the sources of `ln`, `mv`, `cp -l`/`-s` and `install -l`
 //! ([`AnchorWrite::Source`]), each `sed -i` file operand, `install -d`
@@ -36,7 +36,7 @@
 use super::bash_tokens::{RedirectRole, redirect_role, tokenize};
 use super::heredoc::split_heredoc_bodies;
 use super::write_targets::{
-    UnplaceableWrite, input_redirect, segment_write_targets, shell_segments_map,
+    UnplaceableWrite, input_redirect, segment_write_targets, write_segments_map,
 };
 use crate::commands::hook_rewrite::{first_command_token, strip_wrapper_prefix};
 
@@ -103,7 +103,8 @@ pub(super) enum Verb {
 /// Test: `bash_write_shapes_onto_the_anchor_are_denied`,
 /// `an_unplaceable_write_is_denied`.
 pub(crate) fn anchor_writes(command: &str) -> Result<Vec<AnchorWrite>, UnplaceableWrite> {
-    shell_segments_map(command, &segment_anchor_writes)
+    // #12419: read with quoted here-document prose blanked.
+    write_segments_map(command, &segment_anchor_writes)
 }
 
 /// [`anchor_writes`] for ONE segment.

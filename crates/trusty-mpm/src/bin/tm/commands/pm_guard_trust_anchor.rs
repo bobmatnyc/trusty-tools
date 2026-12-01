@@ -749,3 +749,7 @@ mod remote_gate_tests;
 #[cfg(test)]
 #[path = "pm_guard_trust_anchor_pattern_tests.rs"]
 mod pattern_tests;
+
+#[cfg(test)]
+#[path = "pm_guard_trust_anchor_lift_tests.rs"]
+mod lift_tests;
