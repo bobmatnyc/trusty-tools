@@ -54,7 +54,8 @@ impl Binding {
         })
     }
 
-    /// No binding: always `Err`.
+    /// No binding: always `Err`; the default the tests build a session with.
+    #[cfg(test)]
     pub(crate) fn unbound() -> Self {
         Self::new(|| Err("no Architect binding was supplied".to_owned()))
     }
