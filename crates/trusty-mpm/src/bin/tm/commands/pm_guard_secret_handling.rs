@@ -198,6 +198,90 @@ pub(crate) fn body_written_to_a_file(command: &str) -> bool {
     dest.is_some_and(|dest| !writes_to_a_device(dest))
 }
 
+/// Placeholder a destination's `$NAME` reference becomes for the shape check.
+const VARIABLE_PLACEHOLDER: &str = "TM_PM_GUARD_VAR";
+
+/// [`body_written_to_a_file`], also accepting a destination that names a
+/// shell variable (`cat > "$S/x.py" <<'EOF'`), for the copy rule only (#12361).
+///
+/// Why: #12361 — a script body such as `json.dump([{k:r[k] …` written to
+/// `"$S/x.py"` was refused as reproducing a secret-shaped file, because
+/// [`lone_inert_heredoc`] rejects any `$` on the operator line and the copy
+/// rule then read the body as argv. A quoted body that `cat` writes to a file
+/// copies no file, whatever the destination expands to.
+/// What: rewrites each `$NAME` or `${NAME}` on the operator line to a
+/// placeholder and asks [`body_written_to_a_file`] about the result. Every
+/// other `$` form (`$(`, `${X:-y}`, `$1`, a lone `$`) answers `false`, as does
+/// a `$` in any word but the redirect destination. A `false` keeps today's
+/// scan, so nothing fails open. The read rule still calls
+/// [`body_written_to_a_file`] and keeps its body scan here: the variable may
+/// name `/dev/stdout`, which prints the body.
+/// Test: `guard_12361_a_quoted_body_cat_to_a_variable_path_is_data`.
+pub(crate) fn body_written_to_a_file_or_variable_path(command: &str) -> bool {
+    if body_written_to_a_file(command) {
+        return true;
+    }
+    let trimmed = command.trim_start();
+    let line = trimmed.lines().next().unwrap_or_default();
+    if !line.contains('$') {
+        return false;
+    }
+    // #12361: only the destination word may carry a variable.
+    let Some(argv) = shlex::split(line) else {
+        return false;
+    };
+    let dest_index = argv.iter().position(|t| t.contains('$'));
+    let Some(dest_index) = dest_index else {
+        return false;
+    };
+    let after_redirect = dest_index > 0 && matches!(argv[dest_index - 1].as_str(), ">" | ">>");
+    let glued = argv[dest_index].starts_with('>');
+    let dollars = argv.iter().filter(|t| t.contains('$')).count();
+    if dollars != 1 || !(after_redirect || glued) {
+        return false;
+    }
+    let Some(rewritten) = replace_plain_variables(line) else {
+        return false;
+    };
+    body_written_to_a_file(&format!("{rewritten}{}", &trimmed[line.len()..]))
+}
+
+/// `line` with each `$NAME` and `${NAME}` replaced by
+/// [`VARIABLE_PLACEHOLDER`]; `None` when any `$` is another form (#12361).
+fn replace_plain_variables(line: &str) -> Option<String> {
+    let is_name = |s: &str| {
+        s.chars()
+            .next()
+            .is_some_and(|c| c == '_' || c.is_ascii_alphabetic())
+            && s.chars().all(|c| c == '_' || c.is_ascii_alphanumeric())
+    };
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(at) = rest.find('$') {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 1..];
+        let (name, consumed) = match after.strip_prefix('{') {
+            Some(braced) => {
+                let close = braced.find('}')?;
+                (&braced[..close], close + 2)
+            }
+            None => {
+                let end = after
+                    .find(|c: char| c != '_' && !c.is_ascii_alphanumeric())
+                    .unwrap_or(after.len());
+                (&after[..end], end)
+            }
+        };
+        if !is_name(name) {
+            return None;
+        }
+        out.push_str(VARIABLE_PLACEHOLDER);
+        rest = &after[consumed..];
+    }
+    out.push_str(rest);
+    Some(out)
+}
+
 /// Whether `dest` may name a file under `/dev` or `/proc` (#8093).
 ///
 /// What: folds `.` and `..` lexically. An absolute path, or a relative one

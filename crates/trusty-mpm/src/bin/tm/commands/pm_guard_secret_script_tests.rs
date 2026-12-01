@@ -240,6 +240,55 @@ fn an_unresolvable_or_missing_script_refuses_8879() {
     }
 }
 
+/// 🔴 REGRESSION (#12361): a script path computed at run time refuses with
+/// its real cause and a literal-path remedy; it claims no credential read and
+/// does not send the agent to the Architect.
+#[test]
+fn an_unresolvable_script_refusal_says_its_real_cause_12361() {
+    let dir = tempfile::tempdir().expect("dir");
+    for command in ["python3 -I $D/scan.py", "bash \"$SCRIPT\""] {
+        let reason = eval(command, dir.path()).unwrap_or_default();
+        assert!(
+            reason.contains("computed at run time"),
+            "{command}: {reason}"
+        );
+        assert!(reason.contains("No credential read was found"), "{reason}");
+        assert!(
+            reason.contains("Write the script path literally"),
+            "{reason}"
+        );
+        assert!(!reason.contains("same credential-read refusal"), "{reason}");
+        assert!(
+            !reason.contains("report this refusal to the Architect"),
+            "{reason}"
+        );
+    }
+    // A refusal that concerns a credential keeps its closing text.
+    script(dir.path(), "env.py", "print(open('.env').read())\n");
+    let reason = eval("python3 env.py", dir.path()).unwrap_or_default();
+    assert!(reason.contains("same credential-read refusal"), "{reason}");
+    assert!(
+        reason.contains("report this refusal to the Architect"),
+        "{reason}"
+    );
+}
+
+/// 🔴 REGRESSION (#12361): the #7266 script refusal names the body word that
+/// matched, never the body line around it.
+#[test]
+fn a_secret_file_script_refusal_names_the_matched_word_12361() {
+    let dir = tempfile::tempdir().expect("dir");
+    script(
+        dir.path(),
+        "sign.py",
+        "import subprocess\nkey = open('keys/app.pem').read()\nprint(len(key))\n",
+    );
+    let reason = eval("python3 sign.py", dir.path()).unwrap_or_default();
+    assert!(reason.contains("#7266"), "{reason}");
+    assert!(reason.contains("by the word `keys/app.pem`"), "{reason}");
+    assert!(!reason.contains("open("), "never quotes the body: {reason}");
+}
+
 /// A `$HOME`/`$PWD` prefix resolves, so the script behind it is judged.
 #[test]
 fn a_home_or_pwd_prefixed_script_is_judged_8879() {

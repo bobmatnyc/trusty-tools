@@ -109,12 +109,13 @@ pub(crate) fn read_script(path: &Path) -> Result<Body, Unread> {
 }
 
 /// The rule class that refused a script body.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Rule {
     /// The credential-print rule (#8596, #8248).
     CredentialCommand,
-    /// The secret-bearing file rule (#7266).
-    SecretFile,
+    /// The secret-bearing file rule (#7266), with the body word that matched
+    /// (#12361).
+    SecretFile(String),
     /// A nested command or a pod/process environment dump (#7648, #8756).
     NestedOrDump,
     /// A credential-bearing launchd plist (#8523).
@@ -124,14 +125,26 @@ pub(crate) enum Rule {
 }
 
 /// The refusal: the script word from the command, the rule class, and the
-/// ruling-263 remedy. No byte of the body is quoted.
+/// ruling-263 remedy. No byte of the body is quoted beyond a matched file
+/// word. A computed script path read no body, so its remedy is a literal path
+/// (#12361).
+/// Test: `an_unresolvable_script_refusal_says_its_real_cause_12361`,
+/// `a_secret_file_script_refusal_names_the_matched_word_12361`.
 pub(crate) fn deny_reason(word: &str, inner: Option<&str>, rule: Rule) -> String {
-    let what = match rule {
+    let secret_file;
+    let what = match &rule {
         Rule::CredentialCommand => {
             "its body, or a script it runs, runs a credential-reading command (a Keychain, \
              token or secret CLI; #8596, #8248)"
         }
-        Rule::SecretFile => "its body, or a script it runs, names a secret-bearing file (#7266)",
+        // #12361: name the word that matched, so the agent can find it.
+        Rule::SecretFile(found) => {
+            secret_file = format!(
+                "its body, or a script it runs, names a secret-bearing file (#7266) by the \
+                 word `{found}`"
+            );
+            secret_file.as_str()
+        }
         Rule::NestedOrDump => {
             "its body, or a script it runs, reads a credential through a nested command or an \
              environment dump (#8756)"
@@ -174,6 +187,15 @@ pub(crate) fn deny_reason(word: &str, inner: Option<&str>, rule: Rule) -> String
         (Some(inner), None) => format!("it runs the script `{inner}`: {what}"),
         (None, _) => what.to_string(),
     };
+    // #12361: no body was read, so no credential read was found; say the cause.
+    if matches!(rule, Rule::Unread(Unread::Unresolvable)) {
+        return format!(
+            "`tm hook --pm-guard` refused running the script `{word}` (#8879): {what}. No \
+             credential read was found: the guard read no body at all. Write the script path \
+             literally (for example `python3 -I /tmp/work/scan.py`, not `$D/scan.py`) and run \
+             it again."
+        );
+    }
     format!(
         "`tm hook --pm-guard` refused running the script `{word}` (#8879): {what}. A script \
          gets the same credential-read refusal as the command written inline (owner rulings \
