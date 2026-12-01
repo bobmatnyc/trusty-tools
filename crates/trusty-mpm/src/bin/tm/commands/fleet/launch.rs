@@ -268,6 +268,10 @@ pub(crate) enum Unbound {
     /// read, so a shim that stopped its unrecorded `claude` cannot be ruled
     /// out; fatal as `NotRecorded`.
     NoteUnread(String),
+    /// #12378: no `claude` was found, no note was set, and no live process
+    /// holds the shim's launch record for the session, so the shim may have
+    /// stopped an unrecorded `claude` without noting it; fatal as `NotRecorded`.
+    NoShimRecord(String),
 }
 
 impl std::fmt::Display for Unbound {
@@ -276,7 +280,8 @@ impl std::fmt::Display for Unbound {
             Self::NoClaude(why)
             | Self::NotRecorded(why)
             | Self::ShimStopped { why, .. }
-            | Self::NoteUnread(why) => f.write_str(why),
+            | Self::NoteUnread(why)
+            | Self::NoShimRecord(why) => f.write_str(why),
         }
     }
 }
@@ -457,10 +462,13 @@ impl Prepared {
             );
         }
         // #12308: the shim's own failed record write outranks this bind.
-        let binding =
-            super::shim_record::overlay(record_process(dir, home, session), session, |argv| {
-                run_fleet_argv(argv)
-            });
+        // #12378: no note, no `claude`: the shim's own launch record decides.
+        let binding = super::shim_record::overlay(
+            record_process(dir, home, session),
+            session,
+            run_fleet_argv,
+            || super::shim_record::shim_recorded(&root, dir, session),
+        );
         // #8981 critic HIGH: a dead resume must not be retried by every later run.
         if let ConversationStart::Resume(id) = &conversation {
             let check = resume_check(&binding, || pane_claude(session), std::thread::sleep);
@@ -491,15 +499,19 @@ impl Prepared {
 ///
 /// Why: #10448 — an unrecorded Architect must not run, so `init` kills its
 /// session and exits 1; only a plain [`Unbound::NoClaude`] stays a warning.
-/// What: the reason of a `NotRecorded`, `ShimStopped` or `NoteUnread`
-/// binding; `None` for a bound one or a `NoClaude`.
-/// Test: `an_unread_note_with_no_claude_fails_init_12378`.
+/// What: the reason of a `NotRecorded`, `ShimStopped`, `NoteUnread` or
+/// `NoShimRecord` binding; `None` for a bound one or a `NoClaude`.
+/// Test: `an_unread_note_with_no_claude_fails_init_12378`,
+/// `no_note_and_no_shim_record_fails_init_12378`.
 pub(crate) fn fails_init(binding: &Result<ArmingRecord, Unbound>) -> Option<&str> {
     match binding {
         Ok(_) | Err(Unbound::NoClaude(_)) => None,
         // #12378: an unread note may hide a shim-stopped `claude`.
         Err(
-            Unbound::NotRecorded(why) | Unbound::ShimStopped { why, .. } | Unbound::NoteUnread(why),
+            Unbound::NotRecorded(why)
+            | Unbound::ShimStopped { why, .. }
+            | Unbound::NoteUnread(why)
+            | Unbound::NoShimRecord(why),
         ) => Some(why),
     }
 }

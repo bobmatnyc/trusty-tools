@@ -9,12 +9,18 @@
 //! not write itself.
 //! What: [`KEY`] holds `<pid> <why>`. The shim runs [`set_argv`]; the caller
 //! runs [`clear_argv`] before it types the line and [`overlay`] after its bind.
+//! #12378: with no `claude` found, an unreadable note fails `init`, and so
+//! does an unset one unless a live process holds the shim's launch record for
+//! the session ([`shim_recorded`]): a shim whose note write failed left none.
 //! Test: `a_shim_note_turns_any_binding_into_shim_stopped_12308`,
 //! `an_unreadable_note_keeps_the_binding_12308`,
 //! `an_unread_note_with_no_claude_fails_init_12378`,
+//! `no_note_and_no_shim_record_fails_init_12378`,
+//! `a_live_shim_record_finds_only_its_own_session_12378`,
 //! `fleet_init_fails_and_stops_the_architect_when_its_record_cannot_be_written`,
 //! `fleet_init_fails_when_no_claude_appears_and_the_shim_note_cannot_be_read_12378`.
 
+use std::path::Path;
 use std::process::Output;
 
 use trusty_mpm::core::tmux::exact_session_target;
@@ -56,15 +62,19 @@ pub(crate) fn clear_argv(session: &str) -> Vec<String> {
 ///
 /// What: reads [`KEY`] through `run`. A note is [`Unbound::ShimStopped`],
 /// whatever `binding` says, since the shim stopped the `claude`. No note keeps
-/// `binding`. A read that fails keeps any other `binding`, and turns a
-/// `NoClaude` into [`Unbound::NoteUnread`], which fails `init` (#12378).
+/// any other `binding`; on a `NoClaude` it asks `recorded` ([`shim_recorded`])
+/// and keeps the `NoClaude` warning only on `Ok(true)`, else it is
+/// [`Unbound::NoShimRecord`] (#12378). A read that fails keeps any other
+/// `binding`, and turns a `NoClaude` into [`Unbound::NoteUnread`] (#12378).
 /// Test: `a_shim_note_turns_any_binding_into_shim_stopped_12308`,
 /// `an_unreadable_note_keeps_the_binding_12308`,
-/// `an_unread_note_with_no_claude_fails_init_12378`.
+/// `an_unread_note_with_no_claude_fails_init_12378`,
+/// `no_note_and_no_shim_record_fails_init_12378`.
 pub(crate) fn overlay(
     binding: Result<ArmingRecord, Unbound>,
     session: &str,
     run: impl FnOnce(&[String]) -> std::io::Result<Output>,
+    recorded: impl FnOnce() -> Result<bool, String>,
 ) -> Result<ArmingRecord, Unbound> {
     let argv = trusty_mpm::core::tmux::show_environment_argv(Some(session), KEY);
     let note = run(&argv)
@@ -72,13 +82,67 @@ pub(crate) fn overlay(
         .and_then(|out| read(&out));
     match (note, binding) {
         (Ok(Some((pid, why))), _) => Err(Unbound::ShimStopped { pid, why }),
+        // #12378: no note; only the shim's own live launch record keeps the
+        // #8436 warning, since a shim whose note write failed left none.
+        (Ok(None), Err(Unbound::NoClaude(why))) => match recorded() {
+            Ok(true) => Err(Unbound::NoClaude(why)),
+            Ok(false) => Err(Unbound::NoShimRecord(format!(
+                "{why}, and no live process holds the launch shim's record for {session}"
+            ))),
+            Err(err) => Err(Unbound::NoShimRecord(format!(
+                "{why}; the launch shim's record for {session} could not be read: {err}"
+            ))),
+        },
         (Ok(None), binding) | (Err(_), binding @ (Ok(_) | Err(Unbound::NotRecorded(_)))) => binding,
-        (Err(_), binding @ Err(Unbound::ShimStopped { .. } | Unbound::NoteUnread(_))) => binding,
+        (
+            Err(_),
+            binding @ Err(
+                Unbound::ShimStopped { .. } | Unbound::NoteUnread(_) | Unbound::NoShimRecord(_),
+            ),
+        ) => binding,
         // #12378: fail closed; the unread note may say the shim stopped it.
         (Err(err), Err(Unbound::NoClaude(why))) => Err(Unbound::NoteUnread(format!(
             "{why}; the launch shim's record note could not be read: {err}"
         ))),
     }
+}
+
+/// Whether a live process holds the shim's launch record for `session`.
+///
+/// Why: #12378 — a shim that cannot write its note leaves the caller an unset
+/// one, as for a `claude` the pane probe cannot name (#8436). The shim records
+/// at spawn (#12308), so only a launch whose shim recorded normally leaves a
+/// record whose process still runs.
+/// What: each `*.architect-session` sidecar under `root/architect-launch`
+/// naming `session` whose pid passes [`check_session_binding`] for
+/// `project_dir` (live process, record, start time, session name). No
+/// directory is `Ok(false)`; an unreadable directory or sidecar is `Err`.
+/// Test: `a_live_shim_record_finds_only_its_own_session_12378`.
+///
+/// [`check_session_binding`]: trusty_mpm::core::architect_session::check_session_binding
+pub(crate) fn shim_recorded(
+    root: &Path,
+    project_dir: &Path,
+    session: &str,
+) -> Result<bool, String> {
+    use trusty_mpm::core::architect_session::{SESSION_EXT, check_session_binding, read_sidecar};
+    let dir = root.join(trusty_mpm::core::architect_launch::ARCHITECT_DIR);
+    let entries = match std::fs::read_dir(&dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(format!("{}: {e}", dir.display())),
+        Ok(entries) => entries,
+    };
+    for entry in entries {
+        let path = entry.map_err(|e| format!("{}: {e}", dir.display()))?.path();
+        if path.extension().and_then(|e| e.to_str()) != Some(SESSION_EXT) {
+            continue;
+        }
+        let (pid, _, named) = read_sidecar(&path)?;
+        if named == session && check_session_binding(root, project_dir, session, pid).is_ok() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The `(pid, why)` note in a `show-environment` reply; `None` when unset.
@@ -125,6 +189,20 @@ mod tests {
         }
     }
 
+    /// A `recorded` probe the overlay must not ask.
+    fn unasked() -> Result<bool, String> {
+        panic!("the shim record was read though a note answered")
+    }
+
+    /// No `claude`, and an unset note.
+    fn none() -> Result<ArmingRecord, Unbound> {
+        Err(Unbound::NoClaude("none".to_owned()))
+    }
+
+    fn unset(_: &[String]) -> std::io::Result<Output> {
+        reply(1, "", &format!("unknown variable: {KEY}\n"))
+    }
+
     /// #12308: a note fails any binding as `ShimStopped`, with the shim's pid
     /// and reason; no note keeps the binding.
     #[test]
@@ -135,14 +213,18 @@ mod tests {
             why: "cannot write /r/42.architect: denied (os error 13)".to_owned(),
         };
         for binding in [Ok(record()), Err(Unbound::NoClaude("none".to_owned()))] {
-            let got = overlay(binding, "tm-architect", |argv| {
-                assert_eq!(argv.last().map(String::as_str), Some(KEY));
-                reply(0, &note, "")
-            });
+            let got = overlay(
+                binding,
+                "tm-architect",
+                |argv| {
+                    assert_eq!(argv.last().map(String::as_str), Some(KEY));
+                    reply(0, &note, "")
+                },
+                unasked,
+            );
             assert_eq!(got, Err(stopped.clone()));
         }
-        let unset = |_: &[String]| reply(1, "", &format!("unknown variable: {KEY}\n"));
-        assert_eq!(overlay(Ok(record()), "s", unset), Ok(record()));
+        assert_eq!(overlay(Ok(record()), "s", unset, unasked), Ok(record()));
     }
 
     /// #12308 Fail-Open Check: a note that cannot be read never turns an
@@ -151,23 +233,85 @@ mod tests {
     fn an_unreadable_note_keeps_the_binding_12308() {
         let garbled = |_: &[String]| reply(0, &format!("{KEY}=x\n"), "");
         let not = Err(Unbound::NotRecorded("denied".to_owned()));
-        assert_eq!(overlay(not.clone(), "s", garbled), not);
+        assert_eq!(overlay(not.clone(), "s", garbled, unasked), not);
     }
 
     /// #12378 Fail-Open Check: no `claude` and an unreadable note fails
-    /// `init` (exit 1); it was a `NoClaude` warning and exit 0. A readable,
-    /// unset note keeps the `NoClaude` warning.
+    /// `init` (exit 1); it was a `NoClaude` warning and exit 0.
     #[test]
     fn an_unread_note_with_no_claude_fails_init_12378() {
         use super::super::launch::fails_init;
-        let none = || Err(Unbound::NoClaude("none".to_owned()));
         let broken = |_: &[String]| reply(1, "", "no server running\n");
-        let got = overlay(none(), "s", broken);
+        let got = overlay(none(), "s", broken, unasked);
         assert!(
             fails_init(&got).is_some_and(|why| why.contains("no server running")),
             "an unread note left init exiting 0: {got:?}"
         );
-        let unset = |_: &[String]| reply(1, "", &format!("unknown variable: {KEY}\n"));
-        assert_eq!(fails_init(&overlay(none(), "s", unset)), None);
+    }
+
+    /// #12378 Fail-Open Check: no `claude`, no note and no live shim record
+    /// (the shim stopped its `claude` and could not note it) fails `init`.
+    #[test]
+    fn no_note_and_no_shim_record_fails_init_12378() {
+        use super::super::launch::fails_init;
+        let got = overlay(none(), "tm-a", unset, || Ok(false));
+        assert!(
+            fails_init(&got).is_some_and(|why| why.contains("no live process holds")),
+            "no shim record left init exiting 0: {got:?}"
+        );
+    }
+
+    /// #12378 Fail-Open Check: a shim record that cannot be read fails `init`.
+    #[test]
+    fn no_note_and_an_unreadable_shim_record_fails_init_12378() {
+        use super::super::launch::fails_init;
+        let got = overlay(none(), "tm-a", unset, || Err("denied".to_owned()));
+        assert!(
+            fails_init(&got).is_some_and(|why| why.contains("could not be read: denied")),
+            "an unreadable shim record left init exiting 0: {got:?}"
+        );
+    }
+
+    /// #12378: a shim that recorded its `claude` normally keeps the #8436
+    /// `NoClaude` warning, which `init` does not fail on.
+    #[test]
+    fn no_note_and_a_live_shim_record_only_warns_12378() {
+        use super::super::launch::fails_init;
+        let got = overlay(none(), "tm-a", unset, || Ok(true));
+        assert_eq!(got, none());
+        assert_eq!(fails_init(&got), None);
+    }
+
+    /// #12378: [`shim_recorded`] counts only a record naming the session
+    /// whose process runs; no directory, another session, another project or
+    /// a stopped process is `false`, and a bad sidecar is `Err`.
+    #[test]
+    fn a_live_shim_record_finds_only_its_own_session_12378() {
+        use trusty_mpm::core::architect_launch::ARCHITECT_DIR;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (root, project) = (tmp.path().join("root"), tmp.path().join("arch"));
+        std::fs::create_dir_all(&project).expect("project");
+        assert_eq!(shim_recorded(&root, &project, "tm-a"), Ok(false));
+        let me = std::process::id();
+        trusty_mpm::core::architect_session::bind_architect(&root, me, &project, "tm-a")
+            .expect("record");
+        assert_eq!(shim_recorded(&root, &project, "tm-a"), Ok(true));
+        assert_eq!(shim_recorded(&root, &project, "tm-b"), Ok(false));
+        assert_eq!(shim_recorded(&root, tmp.path(), "tm-a"), Ok(false));
+        // A stopped `claude`'s record: the same files under a reaped pid.
+        let mut child = std::process::Command::new("true").spawn().expect("true");
+        let dead = child.id();
+        child.wait().expect("reap");
+        let dir = root.join(ARCHITECT_DIR);
+        for ext in ["architect", "architect-session"] {
+            let raw = std::fs::read_to_string(dir.join(format!("{me}.{ext}"))).expect("read");
+            let mut v: serde_json::Value = serde_json::from_str(&raw).expect("json");
+            v["pid"] = dead.into();
+            std::fs::write(dir.join(format!("{dead}.{ext}")), v.to_string()).expect("write");
+            std::fs::remove_file(dir.join(format!("{me}.{ext}"))).expect("remove");
+        }
+        assert_eq!(shim_recorded(&root, &project, "tm-a"), Ok(false));
+        std::fs::write(dir.join(format!("{dead}.architect-session")), "{}").expect("write");
+        assert!(shim_recorded(&root, &project, "tm-a").is_err());
     }
 }
