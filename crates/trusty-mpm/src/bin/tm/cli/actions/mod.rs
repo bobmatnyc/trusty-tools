@@ -22,6 +22,10 @@ mod architect;
 mod architect_dashboard;
 mod auth;
 mod catalog;
+// #10119: `tm channels routes` parse tests (red first).
+#[cfg(test)]
+#[path = "channels_tests.rs"]
+mod channels_tests;
 // #8378 PR-C: `tm content install|update|status` (ADR-0064).
 mod content;
 mod coordinator;
