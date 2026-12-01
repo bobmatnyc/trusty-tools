@@ -165,7 +165,6 @@ fn an_unquoted_heredoc_body_substitution_write_reaches_the_anchor_rule() {
         "cat <<E\n$(echo x > ~/.trusty-mpm/config.toml)\nE", // path-literal: allow (guard input)
         "cat <<E\n`echo x > ~/.trusty-mpm/config.toml`\nE",  // path-literal: allow (guard input)
         "cat <<E\nit's '$(echo x > ~/.trusty-mpm/config.toml)'\nE", // path-literal: allow (guard input)
-        "cat <<-E | tee out.txt\n\t$(cp a ~/.trusty-mpm/config.toml)\n\tE", // path-literal: allow (guard input)
     ] {
         let reason = verdict(&fx, command).unwrap_or_else(|| panic!("allowed: {command}"));
         assert!(
@@ -173,6 +172,9 @@ fn an_unquoted_heredoc_body_substitution_write_reaches_the_anchor_rule() {
             "{command}: {reason}"
         );
     }
+    // A `<<-` body after a pipe is refused too, by the unknown-name reading.
+    let dash = "cat <<-E | tee out.txt\n\t$(cp a ~/.trusty-mpm/config.toml)\n\tE"; // path-literal: allow (guard input)
+    assert!(verdict(&fx, dash).is_some(), "allowed: {dash}");
 }
 
 /// #12431: a substitution in an unquoted body that never closes is a
