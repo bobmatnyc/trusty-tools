@@ -110,6 +110,26 @@ pub(crate) fn rules_carrier_response(payload: &Value, fallback_cwd: &Path) -> Op
     }))
 }
 
+/// What pm-guard prints under a bypass (#11536).
+///
+/// Why: a divert worker's `TRUSTY_MPM_DIVERT_WORKER` lifts enforcement but must
+/// keep the project rules; the operator hatches stay hooks off (#7684).
+/// What: nothing when `TRUSTY_MPM_DISABLE_HOOKS` or `TRUSTY_MPM_PM_UNRESTRICTED`
+/// is set, even beside the divert variable; otherwise the
+/// [`rules_carrier_response`] for the payload, when there is one.
+/// Test: `a_divert_worker_dispatch_carries_the_rules_11536`,
+/// `a_divert_worker_dispatch_without_rules_is_allowed_silently_11536`,
+/// `an_operator_hatch_beside_the_divert_worker_prints_nothing_11536`.
+pub(crate) fn emit_bypass_carrier(payload: &Value, cwd: &Path) {
+    use crate::commands::{misc::DISABLE_HOOKS_ENV, pm_guard_floor::pm_unrestricted};
+    if std::env::var_os(DISABLE_HOOKS_ENV).is_some() || pm_unrestricted() {
+        return;
+    }
+    if let Some(carrier) = rules_carrier_response(payload, cwd) {
+        crate::commands::pm_guard_refusal::emit(carrier);
+    }
+}
+
 /// The egress guard's share of the rules carrier (#7684).
 ///
 /// What: [`rules_carrier_response`] only when `pm_guard_enabled()` is false,
