@@ -8,8 +8,29 @@
 //! Test: `a_refresh_updates_an_unedited_earlier_copy`,
 //! `an_edited_file_is_never_backed_up_or_overwritten_11368`.
 
+use std::collections::BTreeMap;
+
 use super::ShippedBefore;
 use super::refresh;
+
+/// What the launch deploy planned, for the write that follows it (#12406).
+pub(crate) struct Guard<'a> {
+    /// Whether an edited `scripts/` file is replaced (`--replace-edited`).
+    pub(crate) replace_edited: bool,
+    /// The sha256 of the bytes the plan kept, by destination.
+    pub(crate) kept: &'a BTreeMap<String, String>,
+}
+
+impl Guard<'_> {
+    /// Whether `live` at `dest` is not the bytes the plan kept.
+    ///
+    /// Why: #12406 — the backup holds the bytes read at plan time, so a write
+    /// over any other bytes would replace an edit no backup holds.
+    /// Test: `a_file_changed_between_plan_and_write_is_left_as_is_12406`.
+    pub(crate) fn changed_since(&self, dest: &str, live: &[u8]) -> bool {
+        self.kept.get(dest).map(String::as_str) != Some(refresh::sha256_hex(live).as_str())
+    }
+}
 
 /// What `seed::deploy` does with a present file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

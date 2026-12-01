@@ -271,7 +271,8 @@ pub(crate) fn live(dir: &Path, names: &SessionNames, mode: Mode) -> anyhow::Resu
 /// `a_stopped_poller_is_not_started_by_a_restart_11368`,
 /// `dry_run_writes_nothing_11368`,
 /// `an_edited_script_is_kept_without_the_flag_12406`,
-/// `a_failed_backup_aborts_before_replacing_an_edited_script_12406`.
+/// `a_failed_backup_aborts_before_replacing_an_edited_script_12406`,
+/// `a_file_changed_between_plan_and_write_is_left_as_is_12406`.
 pub(crate) fn run(
     dir: &Path,
     names: &SessionNames,
@@ -290,8 +291,18 @@ pub(crate) fn run(
     let kept: Vec<Kept> = planned.into_iter().filter_map(|p| p.kept).collect();
     // #11368 Q8: a failed backup returns before the first write.
     let mut steps = launch_backup::keep(dir, ctx.version, &kept)?;
-    let deployed =
-        seed::deploy_with_replace(dir, ctx.seed, ctx.shipped_before, mode.replace_edited)?;
+    // #12406: the write replaces only the bytes this plan kept.
+    let shas: BTreeMap<String, String> = kept
+        .iter()
+        .map(|k| (k.dest.clone(), refresh::sha256_hex(&k.bytes)))
+        .collect();
+    let guard = plan::Guard {
+        replace_edited: mode.replace_edited,
+        kept: &shas,
+    };
+    #[cfg(test)]
+    seam::run();
+    let deployed = seed::deploy_planned(dir, ctx.seed, ctx.shipped_before, Some(&guard))?;
     steps.extend(summarize(deployed));
     steps.extend(hint);
     let after = hashes(dir);
@@ -352,7 +363,7 @@ fn plan(dir: &Path, ctx: &Ctx<'_>, replace_edited: bool) -> anyhow::Result<Vec<P
             }
             Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
         };
-        // #12406: the same decision `seed::deploy_with_replace` makes.
+        // #12406: the same decision `seed::deploy_planned` makes.
         let disposition = of_live(
             &file.dest,
             shipped,
@@ -563,6 +574,28 @@ pub(crate) fn failed_text(steps: &[Step]) -> Option<String> {
         })
         .collect();
     (!failed.is_empty()).then(|| failed.join("; "))
+}
+
+/// #12406: test seam between the backup and the write of [`run`].
+#[cfg(test)]
+pub(crate) mod seam {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static BETWEEN: RefCell<Option<Box<dyn FnOnce()>>> = RefCell::new(None);
+    }
+
+    /// Run `f` once, after the next deploy's backup on this thread.
+    pub(crate) fn set(f: impl FnOnce() + 'static) {
+        BETWEEN.with(|h| *h.borrow_mut() = Some(Box::new(f)));
+    }
+
+    /// Run and clear the pending hook, if any.
+    pub(super) fn run() {
+        if let Some(f) = BETWEEN.with(|h| h.borrow_mut().take()) {
+            f();
+        }
+    }
 }
 
 // The fixtures are shared with `up_tests.rs`.

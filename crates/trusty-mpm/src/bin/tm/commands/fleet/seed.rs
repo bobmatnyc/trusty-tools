@@ -140,22 +140,25 @@ pub(crate) fn deploy_with(
     seed: &ArchitectSeed,
     shipped_before: ShippedBefore<'_>,
 ) -> anyhow::Result<Vec<Step>> {
-    deploy_with_replace(dir, seed, shipped_before, false)
+    deploy_planned(dir, seed, shipped_before, None)
 }
 
-/// [`deploy_with`]; `replace_edited` also replaces an edited `scripts/` file.
+/// [`deploy_with`] under the launch deploy's plan ([`plan::Guard`]).
 ///
 /// Why: #12406 — `tm architect up --replace-edited` replaces an edited
-/// managed script after the launch deploy kept its bytes; every other
-/// caller passes `false`, so no edit is touched without the flag.
-/// What: as [`deploy_with`], passing the flag to [`plan::of_live`].
+/// managed script after the launch deploy kept its bytes, and a file that
+/// changed since the plan must not be replaced over a backup of older bytes.
+/// What: as [`deploy_with`]; with `guard`, the flag reaches
+/// [`plan::of_live`] and a present file is replaced only while its sha is
+/// the one the plan kept. Every other caller passes `None`.
 /// Test: `an_edited_script_is_replaced_with_the_flag_and_restored_12406`,
-/// `an_edited_script_is_kept_without_the_flag_12406`.
-pub(crate) fn deploy_with_replace(
+/// `an_edited_script_is_kept_without_the_flag_12406`,
+/// `a_file_changed_between_plan_and_write_is_left_as_is_12406`.
+pub(crate) fn deploy_planned(
     dir: &Path,
     seed: &ArchitectSeed,
     shipped_before: ShippedBefore<'_>,
-    replace_edited: bool,
+    guard: Option<&plan::Guard<'_>>,
 ) -> anyhow::Result<Vec<Step>> {
     let files = files(seed);
     let mut steps = Vec::with_capacity(files.len() + DIRS.len() + 3);
@@ -165,7 +168,7 @@ pub(crate) fn deploy_with_replace(
         if records_era && file.dest.starts_with("local/") {
             continue;
         }
-        steps.extend(deploy_file(dir, file, shipped_before, replace_edited)?);
+        steps.extend(deploy_file(dir, file, shipped_before, guard)?);
     }
     // #10571: name the prototype commit and content this binary's bundle came from.
     if let Some(line) = files
@@ -234,6 +237,7 @@ fn records_era_steps(dir: &Path) -> Vec<Step> {
 /// edited `scripts/` file is replaced too (#12406); the caller kept it first.
 /// Test: `a_refresh_updates_an_unedited_earlier_copy`,
 /// `an_edited_script_is_replaced_with_the_flag_and_restored_12406`,
+/// `a_file_changed_between_plan_and_write_is_left_as_is_12406`,
 /// `a_refresh_keeps_an_edited_copy_and_writes_the_shipped_sibling_11245`,
 /// `an_edited_seed_or_script_is_never_overwritten`,
 /// `an_edited_poller_without_owner_answer_wiring_is_warned_11058`,
@@ -242,9 +246,10 @@ fn deploy_file(
     dir: &Path,
     file: &Seeded<'_>,
     shipped_before: ShippedBefore<'_>,
-    replace_edited: bool,
+    guard: Option<&plan::Guard<'_>>,
 ) -> anyhow::Result<Vec<Step>> {
     let path = dir.join(&file.dest);
+    let replace_edited = guard.is_some_and(|g| g.replace_edited);
     let shipped = file.contents.as_bytes();
     // #11368: one decision for this write and the launch deploy's backup plan.
     // #12406: `replace_edited` reaches the same decision the backup plan used.
@@ -265,6 +270,15 @@ fn deploy_file(
                 ""
             }
         ))]),
+        // #12406: replace only the bytes the plan kept; a later change stays.
+        Ok((Disposition::Replace | Disposition::ReplaceEdited, bytes))
+            if guard.is_some_and(|g| g.changed_since(&file.dest, &bytes)) =>
+        {
+            Ok(vec![Step::Skipped(format!(
+                "{}: changed since the plan; left as is",
+                file.dest
+            ))])
+        }
         Ok((Disposition::Replace, _)) => {
             if let Some(steps) = publish(&path, file, shipped_before)? {
                 return Ok(steps);

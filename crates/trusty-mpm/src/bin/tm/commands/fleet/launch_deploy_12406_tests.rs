@@ -2,7 +2,7 @@
 //! cases, and `tm architect up --replace-edited` over an edited script.
 
 use super::{
-    EDITED, FakeHost, LIVE, Mode, OLD_POLL, OLD_SKILL, POLL, ROOT, Step, VERSION, deploy,
+    DASH, EDITED, FakeHost, LIVE, Mode, OLD_POLL, OLD_SKILL, POLL, ROOT, Step, VERSION, deploy,
     last_dest, launch_backup, seeded_dir, shipped, snapshot,
 };
 
@@ -146,20 +146,91 @@ fn an_edited_script_is_replaced_with_the_flag_and_restored_12406() {
     assert_eq!(std::fs::read(dir.join(POLL)).unwrap(), EDITED);
 }
 
-/// An edit made after this release already kept the file's earlier bytes
-/// replaces that kept copy, so restore returns the edit, not the old release.
+/// Bytes no release shipped: a second owner edit.
+const EDITED_2: &[u8] = b"print('the owner edited this again')\n";
+/// Bytes no release shipped: a third owner edit.
+const EDITED_3: &[u8] = b"print('the owner edited this a third time')\n";
+
+/// The edit slot `n` kept for `dest` under the test release.
+fn edit_slot(dir: &std::path::Path, dest: &str, n: usize) -> std::path::PathBuf {
+    dir.join(ROOT)
+        .join(VERSION)
+        .join("edits")
+        .join(format!("{dest}.{n}"))
+}
+
+/// An edit made after this release already kept the file's earlier shipped
+/// bytes: both copies are kept, each where the report says, and restore
+/// still returns the earlier shipped release.
 #[test]
-fn an_edit_after_a_deploy_is_kept_over_the_earlier_copy_12406() {
+fn an_edit_after_a_deploy_keeps_both_copies_12406() {
     let tmp = seeded_dir();
     let dir = tmp.path();
     std::fs::write(dir.join(POLL), OLD_POLL).unwrap();
     deploy(dir, &FakeHost::default(), LIVE, VERSION).expect("first deploy");
     std::fs::write(dir.join(POLL), EDITED).unwrap();
-    deploy(dir, &FakeHost::default(), REPLACE, VERSION).expect("replace");
-    assert_eq!(kept(dir, POLL), EDITED);
+    let steps = deploy(dir, &FakeHost::default(), REPLACE, VERSION).expect("replace");
+    assert_eq!(
+        kept(dir, POLL),
+        OLD_POLL,
+        "the earlier shipped copy is kept"
+    );
+    assert_eq!(std::fs::read(edit_slot(dir, POLL, 1)).unwrap(), EDITED);
+    let at = format!("kept the edited {POLL} at {ROOT}/{VERSION}/edits/{POLL}.1");
+    assert!(says(&steps, &at), "{:?}", lines(&steps));
+    let r = launch_backup::restore(dir, None).expect("restore");
+    assert_eq!(r.exit(), 0, "{:?}", r.steps);
+    assert_eq!(std::fs::read(dir.join(POLL)).unwrap(), OLD_POLL);
+    let named = format!("edits/{POLL}.1");
+    assert!(says(&r.steps, &named), "{:?}", lines(&r.steps));
+}
+
+/// Two edits replaced in one release: the first edit stays the kept copy,
+/// the second gets its own slot, and neither is overwritten.
+#[test]
+fn two_edits_replaced_in_one_release_are_both_kept_12406() {
+    let tmp = seeded_dir();
+    let dir = tmp.path();
+    std::fs::write(dir.join(POLL), EDITED).unwrap();
+    deploy(dir, &FakeHost::default(), REPLACE, VERSION).expect("first replace");
+    std::fs::write(dir.join(POLL), EDITED_2).unwrap();
+    deploy(dir, &FakeHost::default(), REPLACE, VERSION).expect("second replace");
+    std::fs::write(dir.join(POLL), EDITED_3).unwrap();
+    deploy(dir, &FakeHost::default(), REPLACE, VERSION).expect("third replace");
+    assert_eq!(kept(dir, POLL), EDITED, "the first edit is the kept copy");
+    assert_eq!(std::fs::read(edit_slot(dir, POLL, 1)).unwrap(), EDITED_2);
+    assert_eq!(std::fs::read(edit_slot(dir, POLL, 2)).unwrap(), EDITED_3);
     let r = launch_backup::restore(dir, None).expect("restore");
     assert_eq!(r.exit(), 0, "{:?}", r.steps);
     assert_eq!(std::fs::read(dir.join(POLL)).unwrap(), EDITED);
+}
+
+/// A file that changes between the plan and the write is left as is and
+/// reported: an edited script edited again, and an absent script that an
+/// edit fills; neither is replaced, and the backup holds the planned bytes.
+#[test]
+fn a_file_changed_between_plan_and_write_is_left_as_is_12406() {
+    let tmp = seeded_dir();
+    let dir = tmp.path().to_path_buf();
+    std::fs::write(dir.join(POLL), EDITED).unwrap();
+    std::fs::remove_file(dir.join(DASH)).unwrap();
+    let at = dir.clone();
+    super::super::seam::set(move || {
+        std::fs::write(at.join(POLL), EDITED_2).unwrap();
+        std::fs::write(at.join(DASH), EDITED).unwrap();
+    });
+    let steps = deploy(&dir, &FakeHost::default(), REPLACE, VERSION).expect("deploy");
+    assert_eq!(std::fs::read(dir.join(POLL)).unwrap(), EDITED_2);
+    assert_eq!(std::fs::read(dir.join(DASH)).unwrap(), EDITED);
+    assert_eq!(
+        kept(&dir, POLL),
+        EDITED,
+        "the backup holds the planned bytes"
+    );
+    for dest in [POLL, DASH] {
+        let want = format!("{dest}: changed since the plan; left as is");
+        assert!(says(&steps, &want), "{dest}: {:?}", lines(&steps));
+    }
 }
 
 /// The flag reaches `scripts/` only: an edited `local/` file, `CLAUDE.md`

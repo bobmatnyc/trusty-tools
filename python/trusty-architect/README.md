@@ -175,7 +175,11 @@ before it launches anything (#11368, #12406):
   each edited script and the flag that replaces it.
 - `tm architect up --replace-edited` also replaces an edited `scripts/` file,
   after keeping its bytes the same way, so `tm architect restore` returns them
-  unchanged. Files under `local/`, docs, templates and skills keep every edit.
+  unchanged. When the release already kept a copy of that file, the edit goes
+  to its own slot under `edits/` instead, listed in `edits.tsv`; no kept copy
+  is overwritten, and the report names where the edit was kept. A file that
+  changes between the plan and the write is left as is and reported. Files
+  under `local/`, docs, templates and skills keep every edit.
 - An up-to-date Architect changes nothing. The refresh never starts a second
   Architect: `up` acts on the one recorded Architect directory.
 
