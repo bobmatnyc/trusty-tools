@@ -541,6 +541,7 @@ jobs:
             # #12288: inbox added with the W2h inbox notify port.
             # #12282, #12284: commit-hooks (W2b) and build-pipeline (W2d) added.
             # #12286: secondary-guard added with the W2f secondary guard port.
+            # #12287: project-lifecycle added with the W2g project lifecycle port.
             ARCHITECT_BINS=(
               trusty-architect-sched
               trusty-architect-aliases
@@ -559,6 +560,7 @@ jobs:
               trusty-architect-inbox
               trusty-architect-instructions
               trusty-architect-level-lint
+              trusty-architect-project-lifecycle
               trusty-architect-rc
               trusty-architect-replay
               trusty-architect-ruling-pack

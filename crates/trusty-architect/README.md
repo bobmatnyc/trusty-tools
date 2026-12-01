@@ -117,6 +117,46 @@ from the checkout, or set `SECONDARY_USERS_DIR`; without either it denies.
 `tests/secondary_parity.rs` replays the Python goldens;
 `tests/secondary_fail_closed.rs` covers each write failing.
 
+## Project lifecycle (`lifecycle`, `trusty-architect-project-lifecycle`)
+
+The port of `project_lifecycle.py`, `project_lifecycle_ports.py` and
+`dashboard_lifecycle.py`: archive, decommission and restore a tm-registered
+project.
+
+```text
+trusty-architect-project-lifecycle plan o/proj                 # dry run of archive
+trusty-architect-project-lifecycle archive o/proj --live --confirm TOKEN
+trusty-architect-project-lifecycle decommission o/proj --live --confirm TOKEN --name o/proj
+trusty-architect-project-lifecycle restore o/proj --live --json
+```
+
+A dry run is the default and changes nothing but remote-tracking refs. A live
+run stops at any refusal, a stale token or a wrong typed name before any
+change, then syncs to GitHub (never forced), verifies the remote
+(decommission), copies the memory palaces with a sha256 manifest, removes
+the search indexes, moves or deletes the checkout, marks
+`local/project-lifecycle.json` and appends `local/project-lifecycle.jsonl`.
+Run it from the Architect checkout; the owner-to-gh-config-dir table is the
+rig file's `gh_config_dirs`. `lifecycle::dashboard` holds the
+`/api/projects/<verb>` routes; the request guard comes from the dashboard
+server. `tests/lifecycle_parity.rs` replays the Python goldens;
+`tests/lifecycle_fail_closed.rs` covers each failure branch.
+
+Departures from the Python, each removing a silent failure:
+
+- A tmux error other than "no server" or a missing tmux refuses
+  (`sessions-unreadable`); the script read it as "no panes".
+- A nonzero `for-each-ref`, `worktree list`, `status` or `stash list` refuses
+  (`git-unreadable`); the script read the empty output as clean.
+- An unreadable pin file or palaces directory refuses (`memory-unreadable`).
+- A detached HEAD at a commit no branch holds refuses (`detached-head`); the
+  script's check counted git's own `(HEAD detached ...)` line as a branch.
+- A state file whose `projects` is not an object is an error; the script read
+  it as empty and the next save overwrote it.
+- A `tm sessions` reply that is not a list of objects refuses instead of
+  crashing; a dashboard `confirm` that is not text counts as no typed name;
+  a run that panics is a failed job.
+
 ## Dependency rule
 
 The crate depends only on std, `serde`, `serde_json`, `thiserror`,
