@@ -205,9 +205,15 @@ pub async fn run_sweep(mgr: &SessionManager) -> usize {
         }
     };
     // #12409: the PR watch's resolver, never the empty launchd overlay.
-    let ghs = BoundGh::new(crate::daemon::services::pr_watch_ports::daemon_identity(
+    #[cfg(feature = "daemon")]
+    let identity = crate::daemon::services::pr_watch_ports::daemon_identity(
         crate::project::registry_data_dir(),
-    ));
+    );
+    // #12409: the resolver lives in the `daemon` feature; without it no identity binds, so no `gh` runs.
+    #[cfg(not(feature = "daemon"))]
+    let identity: IdentityResolver =
+        std::sync::Arc::new(|_: &str| Err("the daemon feature is off".to_string()));
+    let ghs = BoundGh::new(identity);
     run_sweep_with(mgr, &ghs, &registry, auth_backoff::shared()).await
 }
 
