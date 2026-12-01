@@ -59,6 +59,7 @@ use super::windows::rename_windows;
 use super::zone::{read_zone, zone_alerts};
 use crate::classify::{Alert, PaneInfo, alert, dedup, evaluate, fleet_plan_alerts, parse_pane};
 use crate::error::{CycleError, TmuxError};
+use crate::inbox::cursor::Inbox;
 use crate::quiet::{is_test_fixture_session, read_quiet_sessions};
 use crate::self_ctx::self_ctx_tokens;
 use crate::serve::serve_fault_alerts;
@@ -309,9 +310,14 @@ pub fn collect<T: Tmux + ?Sized>(
     }
     // See MB1595: fleet-poll.py's pm_intake_alerts, between events and host.
     let pm = &s.config.pm_messages;
+    // #11826: the acks and replies beside the queue hold an answered MCP message.
+    let read_inbox = Inbox {
+        dir: s.config.read_inbox.clone(),
+    };
     candidates.extend(pm_intake_alerts(
         &mut state.other,
         pm,
+        &read_inbox,
         now,
         s.dry_run,
         &mut log,
