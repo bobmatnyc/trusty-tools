@@ -283,28 +283,37 @@ fn the_bound_architect_may_write_a_trusty_launch_agent_12420() {
 }
 
 /// #12420: the bound Architect's exemption covers the pure-ASCII
-/// `com.trusty.*` names only; a non-ASCII lookalike APFS may fold onto one
-/// (#12419) stays refused for it.
+/// `com.trusty.*` names in the real LaunchAgents directory only; a non-ASCII
+/// lookalike name, or a folded directory spelling APFS may resolve to the
+/// real one (#12419), stays refused for it.
 #[test]
 fn a_non_ascii_trusty_lookalike_stays_refused_for_the_bound_architect_12420() {
     let fx = bound_home();
     let config = allowlist(&fx);
     let env = env_bound(&fx, main_thread(), bound_env(&fx), move || config.clone());
-    for name in [
-        "com.tru\u{17F}ty.mpm.plist",
-        "com.trusty.mpm.pli\u{17F}t",
-        "com.\u{212A}eeper.plist",
-    ] {
-        let cmd = format!("cp job.plist ~/Library/LaunchAgents/{name}");
-        assert!(r1_fact(&cmd, &env).is_some(), "{cmd}");
-        let write = json!({
-            "file_path": fx.home.join("Library/LaunchAgents").join(name),
-            "content": "<plist/>",
-        });
+    let targets = [
+        "Library/LaunchAgents/com.tru\u{17F}ty.mpm.plist",
+        "Library/LaunchAgents/com.trusty.mpm.pli\u{17F}t",
+        "Library/LaunchAgents/com.\u{212A}eeper.plist",
+        "Library/LaunchAgent\u{17F}/com.trusty.mpm.plist",
+        "library/launchagents/com.trusty.mpm.plist",
+    ];
+    let real = std::fs::canonicalize(fx.home.join("Library/LaunchAgents")).expect("real");
+    for target in targets {
+        // A spelling the filesystem itself resolves to the real directory
+        // (APFS) is the real directory; elsewhere it is a lookalike.
+        let dir = fx.home.join(target);
+        let lookalike = std::fs::canonicalize(dir.parent().expect("dir")).ok()
+            != Some(real.clone())
+            || !target.rsplit('/').next().is_some_and(str::is_ascii);
+        let want = lookalike.then_some("R1");
+        let cmd = format!("cp job.plist ~/{target}");
+        assert_eq!(r1_fact(&cmd, &env).is_some(), lookalike, "{cmd}");
+        let write = json!({ "file_path": dir, "content": "<plist/>" });
         assert_eq!(
             evaluate("Write", &write, &env).0.map(|h| h.rule),
-            Some("R1"),
-            "{name}"
+            want,
+            "{target}"
         );
     }
 }
