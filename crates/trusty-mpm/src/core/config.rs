@@ -78,7 +78,7 @@ pub struct ModelsConfig {
     ///
     /// Key: agent name (e.g. `"engineer"`, `"rust-engineer"`).
     /// Value: model id or tier alias (`"haiku"`, `"sonnet"`, `"opus"`,
-    /// `"claude-sonnet-4-5"`, …).
+    /// `"claude-sonnet-5-5"`, …).
     #[serde(default)]
     pub agents: HashMap<String, String>,
 
@@ -751,7 +751,7 @@ impl MpmConfig {
                 .tiers
                 .sonnet
                 .as_deref()
-                .unwrap_or("claude-sonnet-4-5"),
+                .unwrap_or(SONNET_DEFAULT_MODEL_ID), // #12425
             "opus" => self
                 .models
                 .tiers
@@ -765,7 +765,7 @@ impl MpmConfig {
                 .fable
                 .as_deref()
                 .unwrap_or(FABLE_DEFAULT_MODEL_ID),
-            "auto" => "claude-sonnet-4-5",
+            "auto" => SONNET_DEFAULT_MODEL_ID, // #12425
             other => other,
         }
     }
@@ -808,6 +808,11 @@ pub fn resolve_agent_model(
 /// The Opus model id used when `[models.tiers] opus` is unset, and the Fable
 /// cap's fallback when that tier is itself set to a Fable id (#11353, Dq7).
 pub const OPUS_DEFAULT_MODEL_ID: &str = "claude-opus-5-5";
+
+/// The Sonnet model id used when `[models.tiers] sonnet` is unset, for the
+/// `auto` alias and for the final resolution fallback (#12425: the 4.5 id is
+/// retired and Claude Code refuses it).
+pub const SONNET_DEFAULT_MODEL_ID: &str = "claude-sonnet-5-5";
 
 /// The Fable model id used when `[models.tiers] fable` is unset (#11353).
 pub const FABLE_DEFAULT_MODEL_ID: &str = "claude-fable-5-2";
@@ -896,7 +901,7 @@ fn resolve_requested_model(
         .models
         .default
         .as_deref()
-        .unwrap_or("claude-sonnet-4-5");
+        .unwrap_or(SONNET_DEFAULT_MODEL_ID); // #12425
     config.expand_model_alias(fallback).to_string()
 }
 
