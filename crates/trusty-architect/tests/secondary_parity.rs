@@ -80,19 +80,25 @@ fn snapshot(w: &Path, dir: &Path, out: &mut BTreeMap<String, String>) {
     }
 }
 
+// #12286: the OS error class differs by platform (macOS PermissionError,
+// Linux IsADirectoryError), so these cases compare stderr by this prefix only.
+// Exit code, stdout and the changed set stay exact.
+const PREFIX_ONLY: &[(&str, &str)] = &[("prompt-current-dir", "secondary-guard prompt: ")];
+
 fn last_line(s: &str) -> &str {
     s.trim_end_matches('\n').rsplit('\n').next().unwrap_or("")
 }
 
 /// Why: the port must keep the Python guard's answers on every recorded case.
 /// What: replays each golden case and compares stdout, stderr, the exit code
-/// and the changed files.
+/// and the changed files; a `PREFIX_ONLY` case compares stderr by its prefix.
 /// Test: this test.
 #[test]
 fn secondary_cli_matches_python_goldens() {
     let g = golden();
     let owner = g["owner"].as_str().unwrap().to_owned();
     let mut failures = Vec::new();
+    let mut seen_prefix_only = Vec::new();
     for case in g["cases"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
         let tmp = tempfile::tempdir().unwrap();
@@ -144,7 +150,14 @@ fn secondary_cli_matches_python_goldens() {
         );
         let got_out = out.stdout.replace(&ws, "<W>");
         let got_err = out.stderr.replace(&ws, "<W>");
-        let err_ok = if want_err.starts_with("Traceback") {
+        let prefix_only = PREFIX_ONLY
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, p)| *p);
+        let err_ok = if let Some(prefix) = prefix_only {
+            seen_prefix_only.push(name.to_owned());
+            want_err.starts_with(prefix) && got_err.starts_with(prefix)
+        } else if want_err.starts_with("Traceback") {
             last_line(want_err) == last_line(&got_err)
         } else {
             want_err == got_err
@@ -183,6 +196,8 @@ fn secondary_cli_matches_python_goldens() {
             ));
         }
     }
+    let expected: Vec<String> = PREFIX_ONLY.iter().map(|(n, _)| (*n).to_owned()).collect();
+    assert_eq!(seen_prefix_only, expected, "a prefix-only case is missing");
     assert!(
         failures.is_empty(),
         "{} case(s) differ:\n{}",
