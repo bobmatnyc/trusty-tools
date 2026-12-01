@@ -39,7 +39,7 @@ crate, and the GitHub label keeps the old name until it is renamed),
 `trusty-embedderd-py`, `trusty-gworkspace`, `trusty-installer`,
 `trusty-mcp`, `trusty-memory`, `trusty-mpm`, `trusty-review`,
 `trusty-progress`, `trusty-publish-guard`, `trusty-search`, `trusty-secrets`, `trusty-sld-lint`,
-`tc-services`, `cto-assistant`.
+`trusty-websearch`, `tc-services`, `cto-assistant`.
 
 trusty-git-analytics and trusty-audit are tracked in bobmatnyc/trusty-git-analytics.
 
