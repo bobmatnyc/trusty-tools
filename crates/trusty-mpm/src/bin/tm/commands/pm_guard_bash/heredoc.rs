@@ -24,7 +24,7 @@
 
 use super::credential_print::{OperatorCtx, heredoc_operators};
 use super::heredoc_line::{comment_imbalance_is_data, line_runs_a_shell};
-use super::shell_lex::QuoteScan;
+use super::shell_lex::{Quote, QuoteScan};
 
 #[path = "heredoc_delimiter.rs"]
 mod heredoc_delimiter;
@@ -269,6 +269,8 @@ impl HeredocBodies {
         let mut bodies = Vec::new();
         let mut later: Option<LineIndex> = None;
         let mut bodiless = false;
+        // #12429: the quote state a multi-line `"…"` carries into a line.
+        let mut carried = Quote::None;
         let mut line = 0;
         while line < lines.len() {
             let (start, mut end) = lines[line];
@@ -287,7 +289,7 @@ impl HeredocBodies {
             let delimiters = match quotes {
                 Some(quotes) => delimiters_on(operator_line, (start, start), quotes, ops),
                 None => {
-                    let own = QuoteScan::new(operator_line);
+                    let own = QuoteScan::starting_in(operator_line, carried);
                     // #9150: an unclosed quote in a delimiter word is a
                     // delimiter the shell reads past this line.
                     let read = delimiters_on(operator_line, (start, 0), &own, ops);
@@ -295,13 +297,19 @@ impl HeredocBodies {
                     // multi-line `"…"` opens none, and abandoning there left a
                     // quoted body's `(` live (Architect `cat >> … <<'EOF'`).
                     // #8878 critic: it passes only when every operator so far
-                    // opened a body and none sits at or after it, where its
-                    // own quotes could mask a real `<<`.
-                    let masks = bodiless || ops.last().is_some_and(|(at, _)| *at >= start);
-                    let opens = read.as_ref().is_some_and(|d| masks || !d.is_empty());
-                    if !own.balanced && opens {
+                    // opened a body.
+                    // #12429: the line is read in the quote state carried in
+                    // from earlier lines, so a multi-line `"…"` before a later
+                    // `<<` no longer abandons the scan. A code `<<` that state
+                    // marks quoted disagrees with the operator walk: abandon.
+                    let masked = ops
+                        .iter()
+                        .any(|&(at, _)| (start..end).contains(&at) && !own.is_unquoted(at - start));
+                    let opens = read.as_ref().is_some_and(|d| bodiless || !d.is_empty());
+                    if masked || !own.balanced && opens {
                         return Err(Abandon::NoConfidence(Partial { expanding, bodies }));
                     }
+                    carried = own.end;
                     read
                 }
             };

@@ -101,3 +101,30 @@ fn the_logged_architect_command_is_allowed_12429() {
     assert_eq!(anchor_writes(LOGGED_12429).err(), None);
     assert_eq!(verdict(&fx, LOGGED_12429), None);
 }
+
+/// #12429: a body or substitution that never closes is still refused, and a
+/// write after the logged command's here-document still reaches the floor.
+#[test]
+fn an_unclosed_subshell_or_an_anchor_write_is_still_denied_12429() {
+    let fx = main_checkout();
+    for command in [
+        "( echo x > ~/.claude/settings.json",
+        "( echo x > ~/.trusty-mpm/config.toml", // path-literal: allow (guard input)
+        "echo $(echo x > ~/.trusty-mpm/config.toml", // path-literal: allow (guard input)
+        "git commit -m \"a (b)\n\nc\"\ncat > f.txt <<'E'\nit's\nE\n( echo x > ~/.trusty-mpm/config.toml",
+    ] {
+        let reason = verdict(&fx, command).unwrap_or_else(|| panic!("allowed: {command}"));
+        assert!(reason.contains("never closes"), "{command}: {reason}");
+    }
+    for command in [
+        format!("{LOGGED_12429}\necho x > ~/.trusty-mpm/config.toml"), // path-literal: allow (guard input)
+        "git commit -m \"a (b);\n\nc\" 2>&1 | tail -1\ncat <<'E' | tee ~/.trusty-mpm/config.toml\nit's\nE" // path-literal: allow (guard input)
+            .to_string(),
+    ] {
+        let reason = verdict(&fx, &command).unwrap_or_else(|| panic!("allowed: {command}"));
+        assert!(
+            reason.contains("resolves to a trust anchor"),
+            "{command}: {reason}"
+        );
+    }
+}
