@@ -22,8 +22,9 @@
 //! `operator_lines_read_as_data_only_for_a_literal_reader_9180`,
 //! `shadowing_a_data_reader_is_refused_9180`.
 
-use super::heredoc::{HEREDOC_DELIMITER_REASON, HeredocBodies};
-use super::shell_lex::DASH_C_SHELLS;
+use super::heredoc::{DataBody, HEREDOC_DELIMITER_REASON, HeredocBodies};
+use super::shell_lex::{DASH_C_SHELLS, QuoteScan};
+use super::substitutions::blank_shell_comments;
 
 /// The bytes that end a word on an operator line, besides blanks.
 const BREAKS: &[u8] = b";&|()<>`";
@@ -164,6 +165,35 @@ fn expansion_holds_a_paren(line: &[u8]) -> bool {
         at += start + 2;
     }
     false
+}
+
+/// Text whose comment reading [`blank_shell_comments`] may get wrong: a
+/// substitution, arithmetic, a `${…}` expansion, an ANSI-C string or an
+/// escape (#10687).
+const COMMENT_UNSURE: &[&str] = &["`", "(", ")", "\\", "${", "$'"];
+
+/// Whether a here-document answer whose blanked command balances only once
+/// its shell comments are blanked is still kept (#10687).
+///
+/// Why: [`QuoteScan`] reads no comments, so an apostrophe in a trailing
+/// `./x.sh # don't` unbalanced the command, the scan claimed nothing, and a
+/// quoted data body's backticks read as a nested run.
+/// What: `true` only when every body's operator line reads as data
+/// ([`line_reads_as_data`]), `blanked` holds no [`COMMENT_UNSURE`] text, and
+/// `blanked` with its comments blanked balances. `command` is the original
+/// text, `blanked` it with the claimed bodies blanked.
+/// Test: `retry_arm_keeps_a_data_body_before_a_comment_apostrophe_10687`,
+/// `retry_arm_claims_nothing_for_a_non_reader_operator_with_comment_apostrophe_10687`,
+/// `retry_arm_claims_nothing_when_heredoc_is_inside_a_substitution_10687`.
+pub(super) fn comment_imbalance_is_data(command: &str, blanked: &str, bodies: &[DataBody]) -> bool {
+    !bodies.is_empty()
+        && bodies.iter().all(|body| {
+            command
+                .get(body.operator_line.0..body.operator_line.1)
+                .is_some_and(line_reads_as_data)
+        })
+        && !COMMENT_UNSURE.iter().any(|mark| blanked.contains(mark))
+        && QuoteScan::new(&blank_shell_comments(blanked)).balanced
 }
 
 /// git global options whose value is the next word (#9344).
