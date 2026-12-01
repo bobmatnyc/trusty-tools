@@ -1,6 +1,8 @@
 """Records the session goldens for tests/session_parity.rs (#12289).
 
 Usage: python3 -I gen.py <architect checkout> <freeze sha> > golden.json
+       python3 -I gen.py <architect checkout> <freeze sha> control > golden_control.json
+The `control` mode (W3a-2) is documented at CONTROL below.
 Exports `scripts/` at the freeze commit (`git archive`) and runs the frozen
 effort-governor.py, effort-send.sh, turn-active.py and architect-idle.py.
 
@@ -429,6 +431,397 @@ def run_cli(name, files, argv, in_proj):
 def blob(name):
     return subprocess.check_output(["git", "-C", REPO, "rev-parse", f"{SHA}:scripts/{name}"], text=True).strip()
 
+
+# CONTROL (W3a-2): session-relaunch.sh, self-clear.sh and fleet-restart.sh, each run by bash in its own copy of
+# the frozen scripts (ROOT), so ROOT/inbox is the case's. Stubs on PATH, every one logging its argv in order to
+# calls.jsonl: tmux (STUB_CTRL: panes by session, list-sessions answers, display/display-message reads,
+# kill-server), sleep, tm, ps, pgrep; date (a pinned 05:00:00Z) and id (501) log nothing. input-state.py and
+# rc-lib.sh are the frozen ones. relaunch_brief.py, datg.py, architect-idle.py and turn-active.py are replaced by a
+# stub (STUB_PY) that logs ["py", <name>, *args] and answers from the case. The relay marker's owner name in
+# session-relaunch.sh is replaced with "Synth" before the run (#12289: no owner text in a public golden); the
+# recorded blob ids are the unpatched freeze blobs.
+import re  # noqa: E402 - the control section's only extra import
+
+MODE = sys.argv[3] if len(sys.argv) > 3 else "effort"
+CTRL_RAN = ["session-relaunch.sh", "self-clear.sh", "fleet-restart.sh", "rc-lib.sh", "input-state.py"]
+CTRL_STUBBED = ["relaunch_brief.py", "datg.py", "architect-idle.py", "turn-active.py"]
+
+STUB_CTRL = "#!" + sys.executable + r'''
+import json, os, re, sys
+d = os.environ["STUB_DIR"]
+with open(os.path.join(d, "calls.jsonl"), "a") as f:
+    f.write(json.dumps(sys.argv[1:]) + "\n")
+p = os.path.join(d, "state.json")
+st = json.load(open(p))
+a = sys.argv[1:]
+if a[:1] == ["-S"]:
+    a = a[2:]
+RULE = "─" * 40
+RCDLG = ["Remote Control", "Disconnect this session", "Show QR code"]
+def pane(t):
+    return st["panes"].get(t[1:].rstrip(":")) if t else None
+def target(a):
+    return a[a.index("-t") + 1] if "-t" in a else None
+def screen(P):
+    if P["cmd"] == "zsh":
+        rows = P["lines"] + ["user@host ~ % "]
+    elif P["dialog"]:
+        rows = P["lines"] + ["Background work is running", "  ❯ 1. Exit and stop tasks", "    2. Cancel"]
+    else:
+        box = P["input"] if P["input"] else ("\x1b[2m" + P["sugg"] + "\x1b[0m" if P["sugg"] else "")
+        foot = "  ? for shortcuts" + (" · /rc" if P["rc_on"] else "")
+        rows = P["lines"] + [RULE, "❯ " + box, RULE, foot]
+    return "\n".join(rows) + "\n"
+code = 0
+v = a[0]
+if v == "list-sessions":
+    ans = st["list"][0] if len(st["list"]) == 1 else st["list"].pop(0)
+    sys.stdout.write(ans["out"])
+    code = ans["exit"]
+elif v == "kill-server":
+    code = st["kill_exit"]
+elif v in ("display", "display-message"):
+    fmt = a[-1]
+    P = pane(target(a))
+    if fmt == "#{socket_path}":
+        sys.stdout.write(st["socket_path"])
+    elif fmt == "#{pid}":
+        sys.stdout.write(st["pid"] + "\n")
+    elif P is None:
+        code = 1
+    elif fmt == "#{pane_current_command}":
+        sys.stdout.write(P["cmd"] + "\n")
+    elif fmt == "#{pane_pid}":
+        sys.stdout.write(P["pane_pid"] + "\n")
+elif v == "capture-pane":
+    P = pane(target(a))
+    if P is None or P["fail"]:
+        code = 1
+    else:
+        text = screen(P)
+        if "-e" not in a:
+            text = re.sub(r"\x1b\[[0-9;]*m", "", text)
+        sys.stdout.write(text)
+elif v == "send-keys":
+    P = pane(target(a))
+    k = a[a.index("-t") + 2:]
+    if P is None:
+        code = 1
+    elif k[0] == "-l":
+        if any(k[1].startswith(x) for x in P["mangle"]):
+            P["input"] += "X" + k[1]
+            P["sugg"] = ""
+        elif not any(k[1].startswith(x) for x in P["drop"]):
+            P["input"] += k[1]
+            P["sugg"] = ""
+    elif k[0] == "C-u":
+        if not P["cu_ignored"]:
+            P["input"] = ""
+    elif k[0] == "Escape":
+        P["lines"] = [l for l in P["lines"] if l not in RCDLG]
+    elif k[0] == "Enter":
+        if P["dialog"]:
+            P["dialog"], P["cmd"], P["lines"] = False, "zsh", ["Stopped."]
+        else:
+            line, P["input"] = P["input"], ""
+            P["sent"].append(line)
+            if line == "/exit":
+                if P["on_exit"] == "zsh":
+                    P["cmd"], P["lines"] = "zsh", ["Bye."]
+                elif P["on_exit"] == "dialog":
+                    P["dialog"] = True
+            elif line == "tm" and P["cmd"] == "zsh":
+                if P["on_tm"] == "claude":
+                    P["cmd"], P["lines"] = "claude", ["Claude Code v9", "Restored."]
+                else:
+                    P["lines"] = P["lines"] + ["tm: starting"]
+            elif line == "/clear":
+                P["lines"] = ["(no content)"]
+            elif line.startswith("/remote-control"):
+                if P["rc"] == "url":
+                    P["lines"] = P["lines"] + ["Remote Control: https://claude.ai/code/session_NEW01"]
+                    P["rc_on"] = True
+                elif P["rc"] == "dialog":
+                    P["lines"] = P["lines"] + RCDLG
+json.dump(st, open(p, "w"))
+sys.exit(code)
+'''
+
+STUB_PY = "#!" + sys.executable + r'''
+import json, os, sys
+d = os.environ["STUB_DIR"]
+name = os.path.basename(sys.argv[0])
+args = sys.argv[1:]
+with open(os.path.join(d, "calls.jsonl"), "a") as f:
+    f.write(json.dumps(["py", name, *args]) + "\n")
+p = os.path.join(d, "state.json")
+st = json.load(open(p))
+def pop(key):
+    seq = st[key]
+    v = seq[0] if len(seq) == 1 else seq.pop(0)
+    json.dump(st, open(p, "w"))
+    return v
+if name == "relaunch_brief.py":
+    if args[0] == "sync":
+        sys.exit(st["sync"])
+    mode = st["render"]
+    if mode == "echo":
+        sys.stdout.write("Resume via " + " ".join(args[1:]))
+    elif mode == "long":
+        sys.stdout.write(" ".join("step%03d" % i for i in range(90)))
+    sys.exit(0)
+if name == "datg.py":
+    if args[-1] == "fresh":
+        sys.exit(st["fresh"])
+    sys.stdout.write(st["digest"][1])
+    sys.exit(st["digest"][0])
+if name == "architect-idle.py":
+    sys.exit(pop("idle"))
+if name == "turn-active.py":
+    sys.stdin.read()
+    sys.exit(pop("turn"))
+'''
+
+STUB_SH = {
+    "sleep": "#!/bin/sh\nprintf '[\"sleep\", \"%s\"]\\n' \"$1\" >> \"$STUB_DIR/calls.jsonl\"\n",
+    "date": "#!/bin/sh\nfor a; do f=$a; done\ncase \"$f\" in '+%H:%M:%SZ') echo 05:00:00Z ;; '+%H:%MZ') echo 05:00Z ;; *) echo 2026 ;; esac\n",
+    "id": "#!/bin/sh\necho 501\n",
+    "tm": "#!" + sys.executable + "\nimport json, os, sys\nd = os.environ['STUB_DIR']\n"
+          "open(os.path.join(d, 'calls.jsonl'), 'a').write(json.dumps(['tm', *sys.argv[1:]]) + '\\n')\n"
+          "st = json.load(open(os.path.join(d, 'state.json')))\n"
+          "sys.stdout.write(st['tm_out'].replace('{s}', sys.argv[-1]))\n",
+    "ps": "#!/bin/sh\nprintf '[\"ps\", \"%s\", \"%s\", \"%s\", \"%s\"]\\n' \"$1\" \"$2\" \"$3\" \"$4\" >> \"$STUB_DIR/calls.jsonl\"\n"
+          "[ -n \"$4\" ] || exit 1\necho '  31'\n",
+    "pgrep": "#!/bin/sh\nprintf '[\"pgrep\", \"%s\", \"%s\"]\\n' \"$1\" \"$2\" >> \"$STUB_DIR/calls.jsonl\"\nprintf '4242\\n4243\\n'\n",
+}
+
+
+def cpane(cmd="claude", lines=("Done.",), text="", sugg="", drop=(), mangle=(), on_exit="zsh", on_tm="claude",
+          rc="none", rc_on=False, fail=False, cu_ignored=False, pane_pid="5151"):
+    return {"cmd": cmd, "lines": list(lines), "input": text, "sugg": sugg, "drop": list(drop), "mangle": list(mangle),
+            "on_exit": on_exit,
+            "on_tm": on_tm, "rc": rc, "rc_on": rc_on, "dialog": False, "fail": fail, "cu_ignored": cu_ignored,
+            "pane_pid": pane_pid, "sent": []}
+
+
+def ccase(name, script, argv, panes, env=None, files=(), **st):
+    """files: paths under ROOT to create (a trailing / makes a directory); "<LIVE>"/"<DEAD>" contents are pids."""
+    state = {"panes": panes, "list": [{"out": "", "exit": 1}], "socket_path": "", "pid": "4242", "kill_exit": 0,
+             "tm_out": "resumed {s}\n", "sync": 0, "render": "echo", "fresh": 0,
+             "digest": [0, "IL DIGEST x\nSESSION\n  task: t\n  next: n\n"], "idle": [0], "turn": [10]}
+    state.update(st)
+    return {"name": name, "script": script, "argv": argv, "env": env or {}, "files": list(files), "state": state}
+
+
+X = "tm-x-01"
+DATG = ["proj/.trusty-mpm/datg/state.json"]
+REL = [
+    ccase("rel_plain", "session-relaunch.sh", [X], {X: cpane()}),
+    ccase("rel_already_at_shell", "session-relaunch.sh", [X], {X: cpane(cmd="zsh")}),
+    ccase("rel_suggestion_box", "session-relaunch.sh", [X], {X: cpane(sugg="run the tests")}),
+    ccase("rel_typed_draft", "session-relaunch.sh", [X], {X: cpane(text="half a draft")}),
+    ccase("rel_busy_box", "session-relaunch.sh", [X], {X: cpane(lines=["✶ Thinking… (3s · ↓ 10 tokens)"])}),
+    ccase("rel_capture_missing", "session-relaunch.sh", [X], {X: cpane(fail=True)}),
+    ccase("rel_dialog_stops", "session-relaunch.sh", [X], {X: cpane(on_exit="dialog")}),
+    ccase("rel_dialog_stop_tasks", "session-relaunch.sh", ["--stop-tasks", X], {X: cpane(on_exit="dialog")}),
+    ccase("rel_exit_stuck", "session-relaunch.sh", [X], {X: cpane(on_exit="stuck", lines=["a", "  ", "b"])}),
+    ccase("rel_launch_timeout", "session-relaunch.sh", [X], {X: cpane(on_tm="stuck")}),
+    ccase("rel_rename_not_echoed", "session-relaunch.sh", [X], {X: cpane(drop=["/rename"])}),
+    ccase("rel_resume_not_echoed", "session-relaunch.sh", [X], {X: cpane(drop=["/tm-session-resume"])}),
+    ccase("rel_rc_url", "session-relaunch.sh", ["--rc", X], {X: cpane(rc="url")}),
+    ccase("rel_rc_active", "session-relaunch.sh", ["--rc", X], {X: cpane(rc_on=True)}),
+    ccase("rel_rc_dialog", "session-relaunch.sh", ["--rc", X], {X: cpane(rc="dialog")}),
+    ccase("rel_rc_not_confirmed", "session-relaunch.sh", ["--rc", X], {X: cpane()}),
+    ccase("rel_snap", "session-relaunch.sh", [X], {X: cpane()}, env={"SNAP": "ROOT/snap/s1.md"}),
+    ccase("rel_socket", "session-relaunch.sh", [X], {X: cpane()}, env={"TMUX_SOCKET": "/tmp/control-fixture.sock"}),
+    ccase("rel_log_argument", "session-relaunch.sh", [X, "ROOT/logs/r.log"], {X: cpane()}),
+    ccase("rel_il_datg", "session-relaunch.sh", ["--il", "ROOT/proj", X], {X: cpane()}, files=DATG),
+    ccase("rel_il_brief_dir", "session-relaunch.sh", ["--il", "ROOT/proj", X], {X: cpane()}, files=DATG,
+          env={"RELAUNCH_BRIEF_DIR": "ROOT/briefs2"}),
+    ccase("rel_il_missing_dir", "session-relaunch.sh", ["--il", "ROOT/nope", X], {X: cpane()}),
+    ccase("rel_il_no_ledger", "session-relaunch.sh", ["--il", "ROOT/proj", X], {X: cpane()}, files=["proj/"]),
+    ccase("rel_il_dbatg_one", "session-relaunch.sh", ["--il", "ROOT/proj", X], {X: cpane()},
+          files=["proj/.trusty-mpm/dbatg/u1/state.json", "proj/.trusty-mpm/dbatg/u1/cron-prompts.md",
+                 "proj/.trusty-mpm/dbatg/.hidden/state.json", "proj/.trusty-mpm/dbatg/u2/"]),
+    ccase("rel_il_dbatg_no_crons", "session-relaunch.sh", ["--il", "ROOT/proj", X], {X: cpane()},
+          files=["proj/.trusty-mpm/dbatg/u1/state.json"]),
+    ccase("rel_il_dbatg_two", "session-relaunch.sh", ["--il", "ROOT/proj", X], {X: cpane()},
+          files=["proj/.trusty-mpm/dbatg/u1/state.json", "proj/.trusty-mpm/dbatg/u2/state.json"]),
+    ccase("rel_il_session_datg", "session-relaunch.sh", ["--il", "ROOT/proj", "--il-session", "s1", X], {X: cpane()},
+          files=["proj/.trusty-mpm/datg/s1/state.json", "proj/.trusty-mpm/dbatg/s1/state.json"]),
+    ccase("rel_il_session_dbatg", "session-relaunch.sh", ["--il", "ROOT/proj", "--il-session", "s1", X],
+          {X: cpane()}, files=["proj/.trusty-mpm/dbatg/s1/state.json"]),
+    ccase("rel_il_session_missing", "session-relaunch.sh", ["--il", "ROOT/proj", "--il-session", "s1", X],
+          {X: cpane()}, files=DATG),
+    ccase("rel_il_sync_fails", "session-relaunch.sh", ["--il", "ROOT/proj", X], {X: cpane()}, files=DATG, sync=1),
+    ccase("rel_il_render_empty", "session-relaunch.sh", ["--il", "ROOT/proj", X], {X: cpane()}, files=DATG,
+          render="empty"),
+    ccase("rel_il_long_text", "session-relaunch.sh", ["--il", "ROOT/proj", X], {X: cpane()}, files=DATG,
+          render="long"),
+    ccase("rel_il_not_echoed", "session-relaunch.sh", ["--il", "ROOT/proj", X], {X: cpane(drop=["[Synth"])},
+          files=DATG),
+    ccase("rel_il_skip_typed", "session-relaunch.sh", ["--il", "ROOT/proj", X], {X: cpane(text="draft")},
+          files=DATG),
+    ccase("rel_usage_il_no_value", "session-relaunch.sh", ["--il"], {X: cpane()}),
+    ccase("rel_usage_il_session_no_value", "session-relaunch.sh", ["--il", "ROOT/proj", "--il-session"],
+          {X: cpane()}),
+    ccase("rel_usage_il_session_without_il", "session-relaunch.sh", ["--il-session", "s1", X], {X: cpane()}),
+    ccase("rel_usage_il_session_slash", "session-relaunch.sh", ["--il", "ROOT/proj", "--il-session", "a/b", X],
+          {X: cpane()}),
+    ccase("rel_usage_il_session_dotdot", "session-relaunch.sh", ["--il", "ROOT/proj", "--il-session", "..", X],
+          {X: cpane()}),
+    ccase("rel_missing_session", "session-relaunch.sh", [], {X: cpane()}),
+]
+
+A = "tm-architect"
+IDLE3 = {"idle": [0], "turn": [10]}
+SC = [
+    ccase("sc_stale", "self-clear.sh", ["--live"], {A: cpane()}, fresh=1),
+    ccase("sc_unreadable", "self-clear.sh", ["--live"], {A: cpane()}, fresh=2),
+    ccase("sc_none_recorded", "self-clear.sh", ["--live"], {A: cpane()},
+          digest=[0, "IL DIGEST x\nSESSION\n  none recorded\nTASKS\n"]),
+    ccase("sc_digest_fails", "self-clear.sh", ["--live"], {A: cpane()}, digest=[2, "partial\n"]),
+    ccase("sc_digest_empty", "self-clear.sh", ["--live"], {A: cpane()}, digest=[0, "\n"]),
+    ccase("sc_dry_run", "self-clear.sh", [], {A: cpane()}),
+    ccase("sc_dry_run_other_flag", "self-clear.sh", ["--now"], {A: cpane()}),
+    ccase("sc_live_ok", "self-clear.sh", ["--live"], {A: cpane()}, files=["inbox/"], **IDLE3),
+    ccase("sc_live_no_inbox", "self-clear.sh", ["--live"], {A: cpane()}, **IDLE3),
+    ccase("sc_idle_resets", "self-clear.sh", ["--live"], {A: cpane()}, files=["inbox/"], idle=[0, 1, 0, 0, 0]),
+    ccase("sc_never_idle", "self-clear.sh", ["--live"], {A: cpane()}, files=["inbox/"],
+          env={"SELF_CLEAR_TRIES": "4"}, idle=[1]),
+    ccase("sc_typed_box_never_idle", "self-clear.sh", ["--live"], {A: cpane(text="a draft")}, files=["inbox/"],
+          env={"SELF_CLEAR_TRIES": "2", "SELF_CLEAR_POLL": "0"}),
+    ccase("sc_poll_line_cleared", "self-clear.sh", ["--live"],
+          {A: cpane(text="[poll05:00Z] 2 new alerts -> inbox/alerts.jsonl")}, files=["inbox/"]),
+    ccase("sc_suggestion_box", "self-clear.sh", ["--live"], {A: cpane(sugg="try this")}, files=["inbox/"]),
+    ccase("sc_not_idle_after_clear", "self-clear.sh", ["--live"], {A: cpane()}, files=["inbox/"],
+          env={"SELF_CLEAR_TRIES": "3"}, turn=[0]),
+    ccase("sc_turn_unknown_is_idle", "self-clear.sh", ["--live"], {A: cpane()}, files=["inbox/"], turn=[3]),
+    ccase("sc_echo_mismatch_cleared", "self-clear.sh", ["--live"], {A: cpane(drop=["/clear"])}, files=["inbox/"]),
+    ccase("sc_echo_mismatch_stuck", "self-clear.sh", ["--live"], {A: cpane(mangle=["/clear"], cu_ignored=True)},
+          files=["inbox/"]),
+    ccase("sc_resume_mismatch", "self-clear.sh", ["--live"], {A: cpane(drop=["Resume"])}, files=["inbox/"]),
+    ccase("sc_lock_held_live", "self-clear.sh", ["--live"], {A: cpane()}, files=["inbox/self-clear.lock/pid=<LIVE>"]),
+    ccase("sc_lock_stale", "self-clear.sh", ["--live"], {A: cpane()}, files=["inbox/self-clear.lock/pid=<DEAD>"]),
+    ccase("sc_lock_not_a_pid", "self-clear.sh", ["--live"], {A: cpane()}, files=["inbox/self-clear.lock/pid=abc"]),
+    ccase("sc_lock_empty_pid", "self-clear.sh", ["--live"], {A: cpane()}, files=["inbox/self-clear.lock/"]),
+    ccase("sc_env_session_socket_paths", "self-clear.sh", ["--live"], {"tm-arch-2": cpane()}, files=["inbox/", "x/"],
+          env={"ARCHITECT_SESSION": "tm-arch-2", "TMUX_SOCKET": "/tmp/control-fixture.sock",
+               "SELF_CLEAR_LOCK": "ROOT/x/lock", "SELF_CLEAR_SUPPRESS": "ROOT/x/suppress", "SELF_CLEAR_ECHO": "0",
+               "SELF_CLEAR_SETTLE": "0.5", "SELF_CLEAR_POLL": "2"}),
+]
+
+SOCK = {"TMUX_SOCKET": "/tmp/fleet-fixture.sock"}
+AB2 = {"tm-a": cpane(lines=["Claude Code v9"]), "tm-b": cpane(lines=["Claude Code v9"], pane_pid="5252")}
+LAB = [{"out": "tm-a\ntm-b\n", "exit": 0}]
+FL = [
+    ccase("fl_ok", "fleet-restart.sh", ["tm-a", "tm-b"], AB2, env=SOCK, list=LAB),
+    ccase("fl_unlisted_refused", "fleet-restart.sh", ["tm-a", "tm-b"], AB2, env=SOCK,
+          list=[{"out": "tm-a\ntm-c\ntm-b\n", "exit": 0}]),
+    ccase("fl_force", "fleet-restart.sh", ["--force", "tm-a"], AB2, env=SOCK, list=LAB),
+    ccase("fl_list_fails", "fleet-restart.sh", ["tm-a"], AB2, env=SOCK, list=[{"out": "tm-a\n", "exit": 1}]),
+    ccase("fl_list_empty", "fleet-restart.sh", ["tm-a"], AB2, env=SOCK, list=[{"out": "\n", "exit": 0}]),
+    ccase("fl_wait_found", "fleet-restart.sh", ["--wait-server", "6", "tm-a", "tm-b"], AB2, env=SOCK,
+          list=LAB + [{"out": "", "exit": 1}, {"out": "", "exit": 1}, {"out": "tm-a\n", "exit": 0}]),
+    ccase("fl_wait_timeout", "fleet-restart.sh", ["--wait-server", "03", "tm-a", "tm-b"], AB2, env=SOCK,
+          list=LAB + [{"out": "", "exit": 1}]),
+    ccase("fl_wait_bad", "fleet-restart.sh", ["--wait-server", "x", "tm-a"], AB2, env=SOCK, list=LAB),
+    ccase("fl_wait_missing", "fleet-restart.sh", ["--wait-server"], AB2, env=SOCK, list=LAB),
+    ccase("fl_prompt_timeout", "fleet-restart.sh", ["tm-a", "tm-b"],
+          {"tm-a": AB2["tm-a"], "tm-b": cpane(lines=["booting"])}, env=SOCK, list=LAB),
+    ccase("fl_rc", "fleet-restart.sh", ["--rc", "tm-a"], {"tm-a": cpane(lines=["Claude Code v9"], rc="url")},
+          env=SOCK, list=[{"out": "tm-a\n", "exit": 0}]),
+    ccase("fl_rc_rename_not_echoed", "fleet-restart.sh", ["--rc", "tm-a"],
+          {"tm-a": cpane(lines=["Claude Code v9"], rc="url", drop=["/rename"])}, env=SOCK,
+          list=[{"out": "tm-a\n", "exit": 0}], **{"tm_out": ""}),
+    ccase("fl_socket_from_display", "fleet-restart.sh", ["tm-a", "tm-b"], AB2, list=LAB,
+          socket_path="/tmp/fleet-display.sock\n"),
+    ccase("fl_socket_default", "fleet-restart.sh", ["tm-a", "tm-b"], AB2, list=LAB),
+    ccase("fl_no_sessions_force", "fleet-restart.sh", ["--force"], AB2, env=SOCK, list=LAB),
+    ccase("fl_resume_output_tail", "fleet-restart.sh", ["tm-a", "tm-b"], AB2, env=SOCK, list=LAB,
+          tm_out="warn: slow\nerror: no session {s}\n", kill_exit=1),
+]
+
+
+def lay(root, files, live_pid, dead_pid):
+    for f in files:
+        path, _, body = f.partition("=")
+        full = os.path.join(root, path)
+        if path.endswith("/"):
+            os.makedirs(full, exist_ok=True)
+            continue
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        body = body.replace("<LIVE>", str(live_pid)).replace("<DEAD>", str(dead_pid))
+        open(full, "w").write(body or "{}")
+
+
+def dead_pid():
+    p = subprocess.Popen(["true"])
+    p.wait()
+    return p.pid
+
+
+def run_ctrl(c):
+    root = os.path.realpath(tempfile.mkdtemp())
+    sd = os.path.join(root, "stubdir")
+    sdir = os.path.join(root, "scripts")
+    os.makedirs(sd)
+    os.makedirs(sdir)
+    for n in CTRL_RAN:
+        body = open(os.path.join(SCRIPTS, n)).read()
+        if n == "session-relaunch.sh":
+            # #12289: the relay marker's owner name becomes a synthetic one.
+            body = re.sub(r"\[\w+ Architect \$\(date", "[Synth Architect $(date", body)
+        open(os.path.join(sdir, n), "w").write(body)
+        os.chmod(os.path.join(sdir, n), 0o755)
+    for n in CTRL_STUBBED:
+        open(os.path.join(sdir, n), "w").write(STUB_PY)
+    live, dead = os.getpid(), dead_pid()
+    lay(root, c["files"], live, dead)
+    json.dump(c["state"], open(os.path.join(sd, "state.json"), "w"))
+    b = stub(root, {"tmux": STUB_CTRL, **STUB_SH})
+    sub = lambda v: v.replace("ROOT", root)
+    env = {"PATH": b + ":" + REAL_PATH, "HOME": root, "STUB_DIR": sd, "LANG": "en_US.UTF-8",
+           "LC_ALL": "en_US.UTF-8", **{k: sub(v) for k, v in c["env"].items()}}
+    p = subprocess.run(["bash", os.path.join(sdir, c["script"]), *map(sub, c["argv"])], env=env,
+                       capture_output=True, cwd=root, timeout=120)
+    calls = [json.loads(l) for l in open(os.path.join(sd, "calls.jsonl"))] if os.path.exists(
+        os.path.join(sd, "calls.jsonl")) else []
+
+    def n(t):
+        return t.replace(root, "ROOT").replace(str(live), "PID")
+
+    logs = {}
+    for rel in ("inbox/relaunch.log", "logs/r.log", "inbox/self-clear.log", "inbox/restart.log"):
+        if os.path.exists(os.path.join(root, rel)):
+            logs[rel] = n(open(os.path.join(root, rel)).read())
+    st = json.load(open(os.path.join(sd, "state.json")))
+    exists = {f: os.path.exists(os.path.join(root, f)) for f in
+              ("inbox/self-clear.lock", "inbox/wake-suppress", "x/lock", "x/suppress")}
+    err = p.stderr.decode()
+    res = dict(c, stdout=n(p.stdout.decode()), stderr=n(err), code=p.returncode,
+               calls=json.loads(n(json.dumps(calls, ensure_ascii=False))), logs=logs, exists=exists,
+               sent={k: [n(x) for x in v["sent"]] for k, v in st["panes"].items()})
+    if c["name"] == "rel_missing_session":
+        res["stderr"] = "UNBOUND " + err.strip().rsplit(": ", 1)[-1]
+    shutil.rmtree(root)
+    return res
+
+
+if MODE == "control":
+    doc = {
+        "source": {"repo": LABEL, "sha": SHA,
+                   "scripts": {f"scripts/{x}": {"repo": LABEL, "sha": SHA, "blob": blob(x)} for x in CTRL_RAN},
+                   "stubbed": {f"scripts/{x}": {"repo": LABEL, "sha": SHA, "blob": blob(x)} for x in CTRL_STUBBED}},
+        "now": NOW.timestamp(),
+        "relaunch": [run_ctrl(c) for c in REL],
+        "self_clear": [run_ctrl(c) for c in SC],
+        "fleet": [run_ctrl(c) for c in FL],
+    }
+    shutil.rmtree(EXPORT)
+    json.dump(doc, sys.stdout, indent=1, ensure_ascii=False)
+    sys.stdout.write("\n")
+    sys.exit(0)
 
 doc = {
     "source": {"repo": LABEL, "sha": SHA,

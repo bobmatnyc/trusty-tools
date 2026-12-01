@@ -1,13 +1,16 @@
 //! `trusty-architect-session effort-governor | effort-send | turn-active |
-//! architect-idle`: the Rust port of `effort-governor.py`, `effort-send.sh`,
-//! `turn-active.py` and `architect-idle.py` (#12289).
+//! architect-idle | session-relaunch | self-clear | fleet-restart`: the Rust
+//! port of `effort-governor.py`, `effort-send.sh`, `turn-active.py`,
+//! `architect-idle.py`, `session-relaunch.sh`, `self-clear.sh` and
+//! `fleet-restart.sh` (#12289).
 //!
 //! Why: the drop-in for the four scripts, one binary with a verb each.
 //! What: finds the Architect checkout at or above the working directory (for
 //! the default state, ledger and transcript paths; `EFFORT_STATE`,
 //! `USAGE_LEDGER` or a transcript argument make it optional) and runs
 //! `trusty_architect::session::cli::run_live` on the system clock. It sends
-//! no keys: `effort-send` prints what it would send (#12289 AC1).
+//! no keys and kills no server: each sending verb prints what it would send
+//! (#12289 AC1).
 //! Test: `the_binary_runs_the_verbs_that_need_no_tmux`, `the_binary_wires_the_dry_run_sender`.
 
 use std::io::{Read, Write};

@@ -24,8 +24,13 @@
 //! Test: `tests/session_parity.rs`, `tests/session_dry_run.rs`.
 
 pub mod cli;
+pub mod control;
 mod effort;
+mod fleet;
+pub mod host;
 mod idle;
+mod relaunch;
+mod self_clear;
 mod send;
 
 use crate::questions::{QuestionsError, Socket, TmuxCli};
@@ -93,15 +98,83 @@ impl PaneSender for DryRunSender {
     }
 }
 
+/// One destructive fleet step: `tmux kill-server` and `tm sessions resume`.
+///
+/// Why: #12289 AC1: `fleet-restart` takes down every session on a socket and
+/// starts them again, so both steps are injected and the binary wires
+/// [`DryRunFleet`] until the Architect clears them live.
+/// What: [`FleetControl::live`] false means neither step runs.
+/// Test: `fleet_dry_run_stops_before_the_kill`.
+pub trait FleetControl {
+    /// True when the two steps run.
+    fn live(&self) -> bool;
+    /// `tmux -S <socket> kill-server`: its exit code.
+    ///
+    /// # Errors
+    /// [`SessionError::Tmux`] when tmux cannot start, times out, or is killed.
+    fn kill_server(&self, socket: &str) -> Result<i32, SessionError>;
+    /// `tm sessions resume <session> 2>&1`: its combined output.
+    ///
+    /// # Errors
+    /// [`SessionError::Tmux`] when `tm` cannot start or times out.
+    fn resume(&self, session: &str) -> Result<String, SessionError>;
+}
+
+/// The fleet steps the binary wires (#12289 AC1): neither runs.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DryRunFleet;
+
+impl FleetControl for DryRunFleet {
+    fn live(&self) -> bool {
+        false
+    }
+
+    fn kill_server(&self, _socket: &str) -> Result<i32, SessionError> {
+        Err(SessionError::Tmux {
+            verb: "kill-server".to_owned(),
+            detail: "dry run: the server is not killed".to_owned(),
+        })
+    }
+
+    fn resume(&self, _session: &str) -> Result<String, SessionError> {
+        Err(SessionError::Tmux {
+            verb: "resume".to_owned(),
+            detail: "dry run: no session is resumed".to_owned(),
+        })
+    }
+}
+
 /// The tmux verbs the session ports read with; every other verb is refused.
-const READ_VERBS: [&str; 2] = ["capture-pane", "list-sessions"];
+// #12289: `display` (session-relaunch) and `display-message` (fleet-restart)
+// read a pane's command, the socket path and pids.
+const READ_VERBS: [&str; 4] = [
+    "capture-pane",
+    "list-sessions",
+    "display",
+    "display-message",
+];
+
+/// The verb of a tmux argv: the first word after an optional `-S <socket>`.
+pub(crate) fn verb_of<'a>(args: &[&'a str]) -> &'a str {
+    match args {
+        ["-S", _, verb, ..] => verb,
+        [verb, ..] => verb,
+        [] => "",
+    }
+}
+
+/// True when `verb` is one of the session reads.
+pub(crate) fn is_read_verb(verb: &str) -> bool {
+    READ_VERBS.contains(&verb)
+}
 
 /// Refuses a tmux verb that is not one of the session reads.
 ///
-/// Why: #12289 AC1: an allow-list, so `send-keys`, its alias `send`, and any
-/// other writing verb cannot reach a pane through the read path.
-/// What: `Ok` for `capture-pane` and `list-sessions`, else
-/// [`SessionError::Tmux`] naming the verb.
+/// Why: #12289 AC1: an allow-list, so `send-keys`, its alias `send`,
+/// `kill-server`, and any other writing verb cannot reach a pane through
+/// the read path.
+/// What: `Ok` for the [`READ_VERBS`], else [`SessionError::Tmux`] naming
+/// the verb.
 /// Test: `only_the_read_verbs_pass`.
 fn refuse_unless_read_verb(verb: &str) -> Result<(), SessionError> {
     if READ_VERBS.contains(&verb) {
@@ -133,7 +206,7 @@ impl LiveReads {
 
 impl SessionTmux for LiveReads {
     fn read(&self, args: &[&str]) -> Result<(i32, Vec<u8>), SessionError> {
-        let verb = args.first().copied().unwrap_or_default().to_owned();
+        let verb = verb_of(args).to_owned();
         // #12289 AC1: the read path never carries keys into a pane.
         refuse_unless_read_verb(&verb)?;
         let cli = self.0.as_ref().map_err(|e| SessionError::Tmux {
@@ -159,7 +232,16 @@ mod tests {
         for verb in READ_VERBS {
             assert!(refuse_unless_read_verb(verb).is_ok(), "{verb}");
         }
-        for verb in ["send-keys", "send", "kill-server", "paste-buffer", ""] {
+        assert_eq!(verb_of(&["-S", "/x", "display", "-p"]), "display");
+        assert_eq!(verb_of(&["display-message", "-p"]), "display-message");
+        for verb in [
+            "send-keys",
+            "send",
+            "kill-server",
+            "rename-window",
+            "paste-buffer",
+            "",
+        ] {
             let err = refuse_unless_read_verb(verb).unwrap_err().to_string();
             assert_eq!(
                 err,

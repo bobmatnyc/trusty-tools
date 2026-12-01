@@ -56,6 +56,10 @@ fn every_golden_records_its_source() {
         );
         assert!(hex40(&src["sha"]), "no freeze sha: {src}");
         let scripts = src["scripts"].as_object().cloned().unwrap_or_default();
+        // #12289 W3a-2: golden_control.json names its own scripts
+        // (`the_control_golden_records_its_source`).
+        let effort = path.file_name().is_some_and(|n| n == "golden.json");
+        assert!(!scripts.is_empty(), "{}: no scripts", path.display());
         for want in [
             "effort-governor.py",
             "effort-send.sh",
@@ -65,7 +69,10 @@ fn every_golden_records_its_source() {
             "input-state.py",
             "fleet-classify.py",
             "self-ctx.py",
-        ] {
+        ]
+        .into_iter()
+        .filter(|_| effort)
+        {
             assert!(
                 scripts.contains_key(&format!("scripts/{want}")),
                 "{want} has no source"
