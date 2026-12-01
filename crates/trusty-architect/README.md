@@ -291,6 +291,38 @@ Departures from the Python:
   script prints a traceback.
 - The `pane_idle` argument of `evaluate` is not ported: no caller passes it.
 
+## Archive to memory (`ilarchive`, `trusty-architect-il-jobs il-archive`)
+
+The port of `il-archive.py` (#12294 W3e-2): Intent Ledger items go to
+trusty-memory first, and leave the dashboard store or the per-PM
+`archive.jsonl` only after their note was written.
+
+```text
+trusty-architect-il-jobs il-archive [--root ROOT] [--projects-dir DIR] dashboard retire --prefix P [--keep-free N] [--dry-run]
+trusty-architect-il-jobs il-archive [--root ROOT] [--projects-dir DIR] dashboard prune [--days N] [--dry-run]
+trusty-architect-il-jobs il-archive [--projects-dir DIR] pm-ledger prune --project DIR [--days N] [--dry-run]
+```
+
+The script's variables (`DASHBOARD_ROOT`, `IL_ARCHIVE_MEMORY_CMD`,
+`ARCHITECT_CONFIG`, `ARCHITECT_MEMORY_PALACE`, `ARCHITECT_SESSION`,
+`DATG_STATE_DIR`) apply. `tests/ilarchive_parity.rs` replays the frozen
+script's goldens; `tests/ilarchive_fail_closed.rs` holds the departures.
+
+Departures from the Python:
+
+- A palace file (`local/projects/<name>.md`) or an `archive.jsonl` that
+  exists but cannot be read stops the run with exit 1 before any write. The
+  script reads it as absent: items go to the Architect's palace and are
+  deleted, or an empty archive reports success.
+- An archive item whose `id` or `kind` is not a string stops the run before
+  any write (the script crashes at the same point).
+- A default path (store root, projects dir, Architect config) with no
+  Architect checkout and no variable or option refuses, exit 1.
+- The ledger lock waits at most 10 s (the script blocks forever), and the
+  `log.jsonl` line uses the il port's one-write append.
+- An error the script lets escape as a traceback is one `error: ...` line,
+  exit 1.
+
 ## Dependency rule
 
 The crate depends only on std, `serde`, `serde_json`, `thiserror`,

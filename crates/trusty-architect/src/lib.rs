@@ -77,6 +77,7 @@ pub mod il;
 // #12028 P1f: the `il_agent.py` port.
 pub mod ids36; // See #12029
 pub mod il_agent;
+pub mod ilarchive; // See #12294 W3e-2
 pub mod inbox; // See #12288
 pub mod instructions; // See #12283
 pub mod ledger;

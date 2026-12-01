@@ -1,33 +1,38 @@
-//! `trusty-architect-il-jobs ctx-watch [...]`: the Rust port of the Intent
-//! Ledger's scheduled jobs, one verb each (#12294; `il-cron` joins in W3e-2).
+//! `trusty-architect-il-jobs <verb> [...]`: the Rust port of the Intent
+//! Ledger's scheduled jobs, one verb each (#12294): `ctx-watch` (W3e-1),
+//! `il-archive` (W3e-2).
 //!
 //! Why: one binary for the il jobs, so the poller cutover swaps one path.
 //! What: finds the Architect checkout at or above the working directory
-//! (for the default paths; the script's variables make it optional) and
-//! runs `trusty_architect::ctxwatch::cli::run` on the system clock with the
-//! real `kill(pid, 0)` liveness. It sends no keys and is wired into no
-//! poller or schedule.
-//! Test: `the_binary_runs_ctx_watch`.
+//! (for the default paths; the scripts' variables and options make it
+//! optional) and runs the verb's `cli::run` on the system clock: ctx-watch
+//! with the real `kill(pid, 0)` liveness, il-archive with this process's
+//! environment for the memory command. It sends no keys and is wired into
+//! no poller or schedule.
+//! Test: `the_binary_runs_ctx_watch`, `the_binary_runs_il_archive`.
 
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use trusty_architect::SystemClock;
 use trusty_architect::ctxwatch::cli::{Deps, live_pid, run};
+use trusty_architect::ilarchive;
 use trusty_architect::writers::find_checkout;
 
-const USAGE: &str = "usage: trusty-architect-il-jobs ctx-watch [--json] [--now ISO] [--no-state] [--session NAME]\n";
+const USAGE: &str = "usage: trusty-architect-il-jobs ctx-watch [--json] [--now ISO] [--no-state] [--session NAME]\n       trusty-architect-il-jobs il-archive [--root ROOT] [--projects-dir DIR] {dashboard,pm-ledger} ...\n";
 
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
+    let cwd = std::env::current_dir().ok();
+    let checkout = cwd.as_deref().and_then(find_checkout);
+    let env = |k: &str| std::env::var(k).ok();
     let out = match argv.first().map(String::as_str) {
         Some("ctx-watch") => {
-            let checkout = std::env::current_dir().ok().and_then(|d| find_checkout(&d));
             let home = std::env::var_os("HOME")
                 .map(PathBuf::from)
                 .unwrap_or_default();
-            let env = |k: &str| std::env::var(k).ok();
             let deps = Deps {
                 clock: &SystemClock,
                 env: &env,
@@ -36,6 +41,18 @@ fn main() -> ExitCode {
                 alive: &live_pid,
             };
             run(&argv[1..], &deps)
+        }
+        Some("il-archive") => {
+            let environ: Vec<(String, String)> = std::env::vars().collect();
+            let cwd = cwd.unwrap_or_default();
+            let deps = ilarchive::cli::Deps {
+                clock: Arc::new(SystemClock),
+                env: &env,
+                environ: &environ,
+                checkout: checkout.as_deref(),
+                cwd: &cwd,
+            };
+            ilarchive::cli::run(&argv[1..], &deps)
         }
         _ => {
             let _ = std::io::stderr().write_all(USAGE.as_bytes());

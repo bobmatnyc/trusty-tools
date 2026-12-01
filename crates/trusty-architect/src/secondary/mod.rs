@@ -22,7 +22,8 @@ mod pyerr;
 mod registry;
 mod reply;
 mod session;
-mod shell;
+// #12294 W3e-2: il-cron and il-archive split their command lines with `shlex.split`.
+pub(crate) mod shell;
 mod text;
 mod time;
 
