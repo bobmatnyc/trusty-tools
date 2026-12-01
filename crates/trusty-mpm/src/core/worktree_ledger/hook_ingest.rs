@@ -228,6 +228,9 @@ pub fn record_sticky_ingest_failure(ledger: &WorktreeLedger, error: &str) -> std
 
 fn write_failure(ledger: &WorktreeLedger, error: &str, sticky: bool) -> std::io::Result<()> {
     let path = ingest_failure_path(ledger);
+    // #12408: hold the lock across the read and the write, so a concurrent
+    // writer cannot read the same previous record and drop an increment.
+    let _lock = lock_sidecar(&path)?;
     let previous = read_ingest_failure(ledger).ok().flatten();
     let record = IngestFailure {
         ts: Utc::now(),
@@ -237,6 +240,25 @@ fn write_failure(ledger: &WorktreeLedger, error: &str, sticky: bool) -> std::io:
     };
     let body = serde_json::to_vec(&record).map_err(std::io::Error::other)?;
     write_atomic(&path, &body)
+}
+
+/// Take an exclusive advisory lock beside the sidecar `path`.
+///
+/// Why: #12408 — the daemon and a `tm` CLI process can both record a failure,
+/// so an in-process mutex is not enough; the lock must hold across processes.
+/// What: opens (creating) `<path>.lock` and blocks in [`std::fs::File::lock`]
+/// until it is exclusive. The lock is released when the returned file drops.
+/// An open or lock error is returned, never ignored.
+/// Test: `concurrent_records_count_every_failure_and_keep_sticky`,
+/// `a_failure_record_refuses_to_write_when_the_lock_cannot_be_taken`.
+fn lock_sidecar(path: &Path) -> std::io::Result<std::fs::File> {
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path.with_extension("lock"))?;
+    file.lock()?;
+    Ok(file)
 }
 
 /// Replace `path` with `bytes` so a reader sees the old file or the new one.
