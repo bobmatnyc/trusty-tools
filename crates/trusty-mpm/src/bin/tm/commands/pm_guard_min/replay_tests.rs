@@ -104,6 +104,7 @@ fn replay_must_catch_corpus() {
         cwd: repo.clone(),
         r5_allow: Vec::new(),
         architect: false,
+        binding: Binding::unbound(),
     };
     let (mut failures, mut report) = (Vec::new(), Vec::new());
     for fixture in FIXTURES {

@@ -54,7 +54,7 @@ use super::{
 const PATTERN_CHARS: [char; 6] = ['$', '`', '*', '?', '[', '{'];
 
 /// The project settings file names the content rule guards.
-const SETTINGS_NAMES: [&str; 2] = ["settings.json", "settings.local.json"];
+pub(super) const SETTINGS_NAMES: [&str; 2] = ["settings.json", "settings.local.json"];
 
 /// #11463: the sshd key list, relative to the home directory.
 const AUTHORIZED_KEYS: &str = ".ssh/authorized_keys";
@@ -63,7 +63,7 @@ const AUTHORIZED_KEYS: &str = ".ssh/authorized_keys";
 const TRUSTY_COMMON: &str = "trusty-common";
 
 /// The directory a project settings file lives in.
-const CLAUDE_DIR: &str = ".claude";
+pub(super) const CLAUDE_DIR: &str = ".claude";
 
 /// The #8454 anchors under one home, resolved.
 pub(super) struct EgressAnchors {
@@ -185,7 +185,7 @@ impl Anchors {
 
 /// Where a shell word's first glob or expansion starts, a leading `$HOME`
 /// (which `place` resolves) skipped.
-fn pattern_at(word: &str) -> Option<usize> {
+pub(super) fn pattern_at(word: &str) -> Option<usize> {
     let skip = ["${HOME}", "$HOME"]
         .iter()
         .find(|p| {
@@ -198,7 +198,7 @@ fn pattern_at(word: &str) -> Option<usize> {
 
 /// The literal directory before the segment holding byte `at`; `None` when
 /// the pattern is in the first segment.
-fn literal_parent(word: &str, at: usize) -> Option<&str> {
+pub(super) fn literal_parent(word: &str, at: usize) -> Option<&str> {
     match word[..at].rfind('/') {
         Some(0) => Some("/"),
         Some(slash) => Some(&word[..slash]),
@@ -229,7 +229,10 @@ pub(super) fn project_settings_verdict(
         return None;
     };
     let edit = EDIT_TOOLS.contains(&tool_name).then_some(input).flatten();
-    let base = if writes.contains(&AnchorWrite::DirChange) {
+    let base = if writes
+        .iter()
+        .any(|w| matches!(w, AnchorWrite::DirChange(_)))
+    {
         None
     } else {
         cwd
@@ -279,7 +282,7 @@ pub(super) fn project_settings_verdict(
                 let dir = dir.trim_end_matches('/');
                 targets.extend(SETTINGS_NAMES.iter().map(|n| (format!("{dir}/{n}"), true)));
             }
-            AnchorWrite::DirChange => {}
+            AnchorWrite::DirChange(_) => {}
         }
     }
     let dir_reason = dirs.iter().find_map(|(spelling, incoming)| {
