@@ -573,7 +573,7 @@ const CRATE_BINARIES: &[(&str, &[&str])] = &[
     ("trusty-architect", ARCHITECT_BINARIES),
 ];
 
-/// The 33 binaries `cargo install trusty-architect` places (#12265).
+/// The 34 binaries `cargo install trusty-architect` places (#12265).
 ///
 /// Why: the installer's ownership guard and tarball allowlist must know every
 /// one, or a release install drops 23 of them and a cargo install collides.
@@ -586,6 +586,7 @@ const CRATE_BINARIES: &[(&str, &[&str])] = &[
 // #12286: added secondary-guard, the W2f secondary guard port.
 // #12287: added project-lifecycle, the W2g project lifecycle port.
 // #12289: added session, the W3a-1 session control port.
+// #12294: added il-jobs, the W3e-1 ctx-watch port.
 const ARCHITECT_BINARIES: &[&str] = &[
     "trusty-architect-sched",
     "trusty-architect-aliases",
@@ -601,6 +602,7 @@ const ARCHITECT_BINARIES: &[&str] = &[
     "trusty-architect-ids36",
     "trusty-architect-il",
     "trusty-architect-il-agent",
+    "trusty-architect-il-jobs", // #12294 W3e-1
     "trusty-architect-inbox",
     "trusty-architect-instructions", // #12283 W2c
     "trusty-architect-level-lint",

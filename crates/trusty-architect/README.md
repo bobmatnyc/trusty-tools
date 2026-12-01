@@ -6,7 +6,7 @@ watches the other Claude Code sessions in tmux.
 Phases A1 and A2 of [#9171](https://github.com/bobmatnyc/trusty-tools/issues/9171)
 are here: the crate skeleton with its leaf contracts, and Rust ports of the
 poller's pure logic. The poller loop itself is ported in A3 and reached through
-`tm architect <verb>`. The crate's 33 `trusty-architect-*` binaries ship in
+`tm architect <verb>`. The crate's 34 `trusty-architect-*` binaries ship in
 the release archives and `tctl install` places them in `$CARGO_HOME/bin` (#12265).
 
 ## Parity baseline
@@ -195,6 +195,46 @@ Departures from the Python:
   translation, so a `\r` stays in the capture.
 - A corrupt state file read as empty is overwritten by `--commit` with the
   one committed entry.
+
+## Clear signals (`ctxwatch`, `trusty-architect-il-jobs ctx-watch`)
+
+The port of `ctx-watch.py` (#12294): the clear signals S1-S5 per session of
+`local/il-schedule.json`, from the session's live registry entry, its
+transcript, its IL `state.json` and `ctx-cycle.jsonl`. It writes only the
+debounce state (`<inbox>/ctx-watch-state.json`, `.tmp` and rename, the bytes
+`json.dump` writes, so the Python poller can share it) and appends
+`ctx-proxy.jsonl`. It sends no keys and no poller or schedule runs it yet.
+
+```text
+trusty-architect-il-jobs ctx-watch [--json] [--now ISO] [--no-state] [--session NAME]
+```
+
+The script's variables (`IL_SCHEDULE`, `SESSIONS_DIR`, `TRANSCRIPT_BASE`,
+`SUPERVISOR_INBOX_DIR`, `CTX_PROXY_LOG`, `CTX_CYCLE_JSONL`) override the
+defaults. `tests/ctxwatch_parity.rs` replays the frozen script's goldens.
+`ctx-cycle` (W3a-3) uses the library readers: `iso`, `parse_iso`,
+`state_path_for`, `entry_dir`, `datg_env`, `read_il`, `registry_entry`,
+`transcript_for`, `last_turn`, `ctx_of`, `load_schedule`, `thresholds_for`.
+
+Departures from the Python:
+
+- The session registry and transcripts default under the install's config
+  dir (#11821), not `~`; a default under the checkout with no checkout
+  refuses the run (exit 1).
+- Each silent fallback keeps its value and warns once on stderr
+  (`ctx-watch: warning: ...`): a missing or broken schedule, a broken
+  debounce state, an IL `state.json` that does not load, an unreadable
+  registry directory, a registry file that does not load or has no integer
+  pid, an unreadable `ctx-cycle.jsonl` and its malformed lines.
+- Input the script crashes on is skipped with a warning: a registry file or
+  `ctx-cycle.jsonl` line that is not an object, a transcript `message`,
+  `usage` or `content` of the wrong type, a usage count that is not an
+  integer, a pid outside the pid range.
+- An error the script does not catch (a bad threshold type, a broken
+  debounce state, a schedule of the wrong shape) is one
+  `ctx-watch: <Class>: <text>` line, exit 1, with nothing written; the
+  script prints a traceback.
+- The `pane_idle` argument of `evaluate` is not ported: no caller passes it.
 
 ## Dependency rule
 

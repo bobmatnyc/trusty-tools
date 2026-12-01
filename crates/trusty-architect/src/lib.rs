@@ -41,6 +41,8 @@
 //! archive/decommission/restore port and its `trusty-architect-project-lifecycle`
 //! binary. #12289 W3a-1 adds [`session`], the effort governor, its gated
 //! send, and the two turn checks, with the `trusty-architect-session` binary.
+//! #12294 W3e-1 adds [`ctxwatch`], the clear-signal watcher, with the
+//! `trusty-architect-il-jobs` binary.
 //! Test: `manifest_has_no_trusty_mpm_dependency` (the leaf rule);
 //! `send_guarded_refuses_typed_and_sends_on_empty` (the send contract);
 //! `parse_pane_matches_python_goldens` (parity).
@@ -56,6 +58,7 @@ pub mod chat; // See #12280
 pub mod classify;
 mod clock;
 pub mod commit_hooks; // See #12282
+pub mod ctxwatch; // See #12294
 pub mod dashboard;
 mod decimal_table;
 mod error;

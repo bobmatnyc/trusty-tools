@@ -96,6 +96,12 @@ pub(super) const ARCHITECT_ROWS: &[(&str, &str, &str)] = &[
         ARCHITECT_SET,
         "com.trusty.trusty-architect-il-agent",
     ),
+    // #12294 W3e-1: the il jobs binary (ctx-watch).
+    (
+        "trusty-architect-il-jobs",
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-il-jobs",
+    ),
     // #12288: inbox (W2h inbox notify port).
     (
         "trusty-architect-inbox",

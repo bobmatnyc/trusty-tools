@@ -543,6 +543,7 @@ jobs:
             # #12286: secondary-guard added with the W2f secondary guard port.
             # #12287: project-lifecycle added with the W2g project lifecycle port.
             # #12289: session added with the W3a-1 session control port.
+            # #12294: il-jobs added with the W3e-1 ctx-watch port.
             ARCHITECT_BINS=(
               trusty-architect-sched
               trusty-architect-aliases
@@ -558,6 +559,7 @@ jobs:
               trusty-architect-ids36
               trusty-architect-il
               trusty-architect-il-agent
+              trusty-architect-il-jobs
               trusty-architect-inbox
               trusty-architect-instructions
               trusty-architect-level-lint
@@ -645,7 +647,7 @@ jobs:
             echo "  trusty-analyze, trusty-review, trusty-mpm,"
             echo "  trusty-code, trusty-console, trusty-summarizer,"
             echo "  trusty-installer (+ tctl alias)."
-            echo "  trusty-architect (33 binaries, #12265)."
+            echo "  trusty-architect (34 binaries, #12265)."
             echo "Library-only / internal crates (green-skip, no standalone binary):"
             echo "  trusty-common, trusty-embedderd, trusty-progress,"
             echo "  trusty-assistants, trusty-agents-common, tc-services,"
