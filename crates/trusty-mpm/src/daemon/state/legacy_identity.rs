@@ -2,13 +2,16 @@
 //!
 //! Why: the rename follow and the legacy rename trust a pane only on the
 //! server instance it was read on (#9004). `tm launch` registers before tmux
-//! creates the session, so the identity is read after the session exists:
-//! beside the daemon's claude-pid capture, and when the CLI reports the pid.
+//! creates the session, so the identity is read once the session exists: the
+//! registration's capture task
+//! ([`crate::daemon::services::session_service::spawn_pid_capture`]) waits for
+//! it, bounded, then reads the identity ahead of its claude-pid search.
 //! What: [`DaemonState::record_tmux_identity`] stores
 //! [`crate::session_manager::pane_identity::capture`]'s answer only when all
 //! three fields are read and the record still names the same session.
 //! Test: `a_launch_session_records_its_pane_identity_11090`,
-//! `an_unreadable_identity_is_never_stored_11090`.
+//! `an_unreadable_identity_is_never_stored_11090`,
+//! `a_launch_registered_before_its_tmux_session_records_its_identity_11090`.
 
 use crate::core::session::{SessionId, TmuxIdentity};
 use crate::session_manager::ManagedTmuxDriver;
