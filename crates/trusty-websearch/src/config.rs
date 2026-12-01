@@ -59,6 +59,9 @@ pub const ENGINE_TIMEOUT: Duration = Duration::from_secs(3);
 /// How long an engine that refused us (403/429/CAPTCHA) is skipped. Not
 /// upstream: keeps a blocked engine from costing every search its timeout.
 pub const ENGINE_SUSPENSION: Duration = Duration::from_secs(600);
+/// How long an engine that timed out is skipped. Not upstream: from this
+/// network Google answers the CSE leg only after its timeout.
+pub const TIMEOUT_SUSPENSION: Duration = Duration::from_secs(60);
 
 /// One search back end.
 #[derive(Debug, Clone, Copy, PartialEq)]

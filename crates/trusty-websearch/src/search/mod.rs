@@ -7,7 +7,9 @@
 //! `ENGINE_TIMEOUT`; keeps whatever answered (partial results); merges with
 //! `merge::merge`; cuts to `limit` (default 8, at most 20); cleans snippets to
 //! 500 characters; reads the snippet date. An engine that refused us is
-//! skipped for `ENGINE_SUSPENSION`.
+//! skipped for `ENGINE_SUSPENSION`, one that timed out for
+//! `TIMEOUT_SUSPENSION`, so a blocked engine does not cost every search its
+//! full timeout.
 //! Test: `resolve_reports_all_failed_and_empty`, `ranks_and_cleans_results`;
 //! network: `tests/queries.rs` (`all_queries_return_results`).
 
@@ -25,7 +27,7 @@ use tokio::time::Instant;
 
 use crate::config::{
     DEFAULT_LIMIT, DUCKDUCKGO, ENGINE_SUSPENSION, ENGINE_TIMEOUT, ENGINES, Engine, GOOGLE_CSE,
-    MAX_LIMIT, MAX_SNIPPET, YAHOO,
+    MAX_LIMIT, MAX_SNIPPET, TIMEOUT_SUSPENSION, YAHOO,
 };
 use crate::error::{EngineFailure, SearchError};
 use engine::{EngineError, Hit};
@@ -47,11 +49,29 @@ pub struct SearchResult {
     pub engines: Vec<&'static str>,
 }
 
+/// Results plus the engines that failed while others answered.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SearchReport {
+    /// Ranked results, at most `limit`.
+    pub results: Vec<SearchResult>,
+    /// Engines that gave nothing this time (partial results).
+    pub failed: Vec<EngineFailure>,
+}
+
 /// Why: the crate's search entry point.
+/// What: [`search_report`] without the failed-engine list.
+/// Test: `all_queries_return_results` (network, ignored).
+pub async fn search(query: &str, limit: Option<usize>) -> Result<Vec<SearchResult>, SearchError> {
+    search_report(query, limit)
+        .await
+        .map(|report| report.results)
+}
+
+/// Why: callers that want to know which engines answered.
 /// What: see the module docs; `limit` `None` means 8, and any value is
 /// clamped to 1..=20.
 /// Test: `all_queries_return_results` (network, ignored).
-pub async fn search(query: &str, limit: Option<usize>) -> Result<Vec<SearchResult>, SearchError> {
+pub async fn search_report(query: &str, limit: Option<usize>) -> Result<SearchReport, SearchError> {
     let query = query.trim();
     if query.is_empty() {
         return Err(SearchError::EmptyQuery);
@@ -83,18 +103,21 @@ async fn run(
     request: impl Future<Output = Result<Vec<Hit>, EngineError>>,
 ) -> Answer {
     if let Some(left) = suspended_for(engine.name) {
-        let reason = format!("suspended for {} s after a refusal", left.as_secs());
+        let reason = format!("skipped for {} s after a failure", left.as_secs());
         return (engine, Err(EngineError::failed(reason)));
     }
-    let answer = tokio::time::timeout(ENGINE_TIMEOUT, request)
-        .await
-        .unwrap_or_else(|_| Err(EngineError::failed("timed out")));
-    if let Err(error) = &answer
-        && error.refused
-    {
+    let (answer, pause) = match tokio::time::timeout(ENGINE_TIMEOUT, request).await {
+        Ok(Err(error)) if error.refused => (Err(error), Some(ENGINE_SUSPENSION)),
+        Ok(answer) => (answer, None),
+        Err(_) => (
+            Err(EngineError::failed("timed out")),
+            Some(TIMEOUT_SUSPENSION),
+        ),
+    };
+    if let Some(pause) = pause {
         let mut suspended = SUSPENDED.lock().unwrap_or_else(|p| p.into_inner());
         suspended.retain(|(name, _)| *name != engine.name);
-        suspended.push((engine.name, Instant::now() + ENGINE_SUSPENSION));
+        suspended.push((engine.name, Instant::now() + pause));
     }
     (engine, answer)
 }
@@ -110,7 +133,7 @@ fn resolve(
     answers: Vec<Answer>,
     limit: usize,
     now: DateTime<Utc>,
-) -> Result<Vec<SearchResult>, SearchError> {
+) -> Result<SearchReport, SearchError> {
     let mut failed = Vec::new();
     let mut lists = Vec::new();
     for (engine, answer) in answers {
@@ -129,7 +152,7 @@ fn resolve(
     if merged.is_empty() {
         return Err(SearchError::NoResults { failed });
     }
-    Ok(merged
+    let results = merged
         .into_iter()
         .take(limit)
         .enumerate()
@@ -148,7 +171,8 @@ fn resolve(
                 engines: result.engines,
             }
         })
-        .collect())
+        .collect();
+    Ok(SearchReport { results, failed })
 }
 
 /// Upstream `clean`: whitespace collapsed, cut to `MAX_SNIPPET` characters.
@@ -220,7 +244,8 @@ mod tests {
             1,
             Utc::now(),
         )
-        .expect("results");
+        .expect("results")
+        .results;
         assert_eq!(results.len(), 1, "limit applies");
         assert_eq!(results[0].url, "https://b.example/");
         assert_eq!(results[0].date, NaiveDate::from_ymd_opt(2026, 11, 22));
@@ -229,7 +254,8 @@ mod tests {
             8,
             Utc::now(),
         )
-        .expect("results");
+        .expect("results")
+        .results;
         assert_eq!(first[0].title, "https://a.example/");
         assert_eq!(first[0].snippet.chars().count(), MAX_SNIPPET + 1);
         assert!(first[0].snippet.ends_with('…'));

@@ -24,4 +24,4 @@ pub use error::{EngineFailure, FetchError, SearchError};
 pub use fetch::{Identity, Page, fetch_page};
 pub use guard::is_public;
 pub use reader::{PagePart, fetch, page_part, read_page};
-pub use search::{SearchResult, search};
+pub use search::{SearchReport, SearchResult, search, search_report};
