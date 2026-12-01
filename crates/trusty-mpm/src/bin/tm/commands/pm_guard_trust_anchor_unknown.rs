@@ -28,7 +28,7 @@ impl Anchors {
     /// #8454 (Bob ruling Ded): when the file name is literal, the deny is only
     /// the unknown directory, so the text says the name is protected and asks
     /// for the absolute path. #12322: otherwise the text names the token and
-    /// one form that passes ([`expansion_reason`]); a name with no token
+    /// one form that passes ([`Self::expansion_reason`]); a name with no token
     /// (`.`, `..`, empty) keeps the #8878 text.
     pub(super) fn unknown_reason(&self, target: &str) -> String {
         let name = target
@@ -50,7 +50,7 @@ impl Anchors {
             .as_deref()
             .and_then(|command| restore_bodies(target, command))
             .unwrap_or_else(|| target.to_owned());
-        expansion_reason(&shown).unwrap_or_else(|| {
+        self.expansion_reason(&shown).unwrap_or_else(|| {
             format!(
                 "Trust-anchor write denied (#8878): `{target}` depends on a shell expansion, glob, \
                  `~user` or `cd` the guard does not evaluate, and its file name could name a trust \
@@ -60,43 +60,62 @@ impl Anchors {
     }
 }
 
-/// The #12322 deny for `target`, or `None` when its final component holds no
-/// token.
-///
-/// What: names each distinct token in the final component, the target, and
-/// the target with the span from the first token to the last replaced by
-/// [`PASSING_NAME`].
-fn expansion_reason(target: &str) -> Option<String> {
-    let chars: Vec<char> = target.chars().collect();
-    let spans = name_spans(&chars);
-    let (&(first, _), &(_, last)) = (spans.first()?, spans.last()?);
-    let mut tokens: Vec<String> = Vec::new();
-    for &(start, end) in &spans {
-        let token = format!("`{}`", chars[start..end].iter().collect::<String>());
-        if !tokens.contains(&token) {
-            tokens.push(token);
+impl Anchors {
+    /// The #12322 deny for `target`, or `None` when its final component holds
+    /// no token.
+    ///
+    /// What: names each distinct token in the final component and the target,
+    /// then shows the first passing form [`Self::could_be`] clears: the span
+    /// from the first token to the last replaced by [`PASSING_NAME`], then that
+    /// with the rest of the name dropped (a `.json` or `.grant` ending is
+    /// itself refused), then [`PASSING_NAME`] alone in the target's directory.
+    /// When none clears, the text shows no example.
+    /// Test: `a_json_suffix_with_live_records_shows_a_form_that_passes`,
+    /// `a_protected_extension_suffix_shows_a_form_that_passes`.
+    fn expansion_reason(&self, target: &str) -> Option<String> {
+        let chars: Vec<char> = target.chars().collect();
+        let (name_start, spans) = name_spans(&chars);
+        let (&(first, _), &(_, last)) = (spans.first()?, spans.last()?);
+        let mut tokens: Vec<String> = Vec::new();
+        for &(start, end) in &spans {
+            let token = format!("`{}`", chars[start..end].iter().collect::<String>());
+            if !tokens.contains(&token) {
+                tokens.push(token);
+            }
         }
+        let text = |range: std::ops::Range<usize>| chars[range].iter().collect::<String>();
+        let (head, tail, dir) = (text(0..first), text(last..chars.len()), text(0..name_start));
+        // #12322 fix round: never show a form the name rule itself refuses.
+        let passing = [
+            format!("{head}{PASSING_NAME}{tail}"),
+            format!("{head}{PASSING_NAME}"),
+            format!("{dir}{PASSING_NAME}"),
+        ]
+        .into_iter()
+        .find(|form| !self.could_be(form));
+        let example = match passing {
+            Some(form) => format!(", such as `{form}`"),
+            None => " that is not a trust-anchor name".to_owned(),
+        };
+        Some(format!(
+            "Trust-anchor write denied (#8878, #12322): the guard does not evaluate {} in \
+             `{target}`, so its file name could name a trust anchor. A form that passes: a \
+             literal file name, one write per file{example}; unroll a loop into one literal \
+             absolute path per write. {REMEDY}",
+            tokens.join(", ")
+        ))
     }
-    let head: String = chars[..first].iter().collect();
-    let tail: String = chars[last..].iter().collect();
-    Some(format!(
-        "Trust-anchor write denied (#8878, #12322): the guard does not evaluate {} in \
-         `{target}`, so its file name could name a trust anchor. A form that passes: a literal \
-         file name, one write per file, such as `{head}{PASSING_NAME}{tail}`; unroll a loop into \
-         one literal absolute path per write. {REMEDY}",
-        tokens.join(", ")
-    ))
 }
 
-/// The char spans of the expansions and globs in the final component of
-/// `chars`.
+/// Where the final component of `chars` starts, and the char spans of the
+/// expansions and globs in it.
 ///
 /// What: scans the whole word, so a `/` inside `$(…)`, `${…}`, backticks or
 /// `{…}` stays in its token; the final component starts after the last `/`
 /// outside a token. Tokens: `$name`, `$1`-style specials, `${…}`, `$(…)`,
 /// `` `…` ``, `*`, `?`, `[…]`, `{…}`, and a `~user` opening the component.
 /// An unterminated token runs to the end, as in `names::tokens`.
-fn name_spans(chars: &[char]) -> Vec<(usize, usize)> {
+fn name_spans(chars: &[char]) -> (usize, Vec<(usize, usize)>) {
     let ident = |c: &char| *c == '_' || c.is_ascii_alphanumeric();
     let mut spans = Vec::new();
     let (mut name_start, mut i) = (0, 0);
@@ -139,7 +158,7 @@ fn name_spans(chars: &[char]) -> Vec<(usize, usize)> {
         spans.push((i, end));
         i = end;
     }
-    spans
+    (name_start, spans)
 }
 
 /// `hollow` with each emptied `$()` or ``` `` ``` body put back from
