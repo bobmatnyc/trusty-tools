@@ -13,7 +13,7 @@
 
 use std::collections::HashSet;
 
-use redb::{ReadableDatabase, ReadableTable, ReadableTableMetadata, Table};
+use redb::{ReadableDatabase, ReadableTable, ReadableTableMetadata, Table, WriteTransaction};
 
 use super::exhaustive::EXHAUSTIVE_SCAN_MAX_POINTS;
 use super::key_cache::KeyMap;
@@ -22,6 +22,7 @@ use super::{
     DELETED_VECTORS, HnswStore, HnswStoreError, Result, VECTOR_ID_SEQ, VECTOR_KEYS, VECTORS,
     allocate_vector_id, op_watch,
 };
+use crate::engine::store::embedder_identity::{VECTOR_PRECISION, stamp_if_fresh};
 use crate::engine::store::vector_key::{self, MAX_CHUNKS_PER_DRAWER};
 
 #[cfg(test)]
@@ -100,7 +101,7 @@ pub(super) fn remove_drawer_rows(
 /// drawer `d`. Either silently deletes rows behind an `Ok`.
 /// Test: `replace_group_rejects_an_empty_or_hash_drawer_key`,
 /// `delete_group_rejects_an_empty_or_hash_drawer_key`.
-fn check_drawer_key(drawer: &str) -> Result<()> {
+pub(super) fn check_drawer_key(drawer: &str) -> Result<()> {
     if drawer.is_empty() || drawer.contains('#') {
         return Err(HnswStoreError::DrawerKey(drawer.to_string()));
     }
@@ -136,6 +137,79 @@ fn group_rows(raw: Vec<(u64, f32)>, keys: &KeyMap, k: usize) -> (Vec<(String, f3
         }
     }
     (out, false)
+}
+
+/// Postcard-encode each chunk vector of one drawer.
+pub(super) fn encode_rows(vectors: &[Vec<f32>]) -> Result<Vec<Vec<u8>>> {
+    Ok(vectors
+        .iter()
+        .map(postcard::to_allocvec)
+        .collect::<std::result::Result<Vec<Vec<u8>>, _>>()?)
+}
+
+/// Write `encoded` as the whole of drawer `drawer` inside `wtx`.
+///
+/// Why: [`HnswStore::replace_group`] writes one drawer per transaction and
+/// `replace_all` (#12271) writes every drawer in one; both must write a row the
+/// same way.
+/// What: chunk `n` under `vector_key::format(drawer, n)`, reusing the row's id
+/// or allocating one (#5005), clearing its tombstone, and recording
+/// `precision` in `VECTOR_PRECISION` (removing a stale record when `None`);
+/// then tombstones the drawer's surplus `#n` rows. Returns `(id, reused)` per chunk.
+/// Test: `upsert_chunks_replaces_the_group_and_shrinks`, `mixed_precision_is_reported`.
+pub(super) fn write_group_rows(
+    wtx: &WriteTransaction,
+    drawer: &str,
+    encoded: &[Vec<u8>],
+    precision: Option<&str>,
+) -> Result<Vec<(u64, bool)>> {
+    let mut written = Vec::with_capacity(encoded.len());
+    let mut rows = wtx.open_table(VECTORS)?;
+    let mut keys = wtx.open_table(VECTOR_KEYS)?;
+    let mut tombstones = wtx.open_table(DELETED_VECTORS)?;
+    let mut seq = wtx.open_table(VECTOR_ID_SEQ)?;
+    let mut precisions = wtx.open_table(VECTOR_PRECISION)?;
+    for (n, bytes) in encoded.iter().enumerate() {
+        // n < cap <= MAX_CHUNKS_PER_DRAWER, so it fits u32.
+        let key = vector_key::format(drawer, n as u32);
+        let existing = keys.get(key.as_str())?.map(|g| g.value());
+        let id = match existing {
+            Some(id) => id,
+            None => {
+                let id = allocate_vector_id(&mut seq, &rows, &keys)?;
+                keys.insert(key.as_str(), id)?;
+                id
+            }
+        };
+        rows.insert(id, bytes.as_slice())?;
+        let _ = tombstones.remove(id)?;
+        match precision {
+            Some(p) => {
+                precisions.insert(id, p)?;
+            }
+            None => {
+                precisions.remove(id)?;
+            }
+        }
+        written.push((id, existing.is_some()));
+    }
+    // Surplus: every `#`-suffixed row this write did not produce,
+    // malformed suffixes included.
+    let (lo, hi) = vector_key::group_range(drawer);
+    let mut stale = Vec::new();
+    for entry in keys.range(lo.as_str()..hi.as_str())? {
+        let key = entry?.0.value().to_string();
+        let kept = vector_key::split(&key).is_some_and(|(_, n)| (n as usize) < encoded.len());
+        if !kept {
+            stale.push(key);
+        }
+    }
+    for key in stale {
+        if let Some(id) = keys.remove(key.as_str())?.map(|g| g.value()) {
+            tombstones.insert(id, [].as_slice())?;
+        }
+    }
+    Ok(written)
 }
 
 impl HnswStore {
@@ -217,52 +291,16 @@ impl HnswStore {
     }
 
     /// The redb half of [`Self::replace_group`]: one write transaction.
+    /// Test: `the_first_remember_into_a_fresh_palace_stamps_it`.
     fn commit_group(&self, drawer: &str, vectors: &[Vec<f32>]) -> Result<Vec<(u64, bool)>> {
-        let encoded = vectors
-            .iter()
-            .map(postcard::to_allocvec)
-            .collect::<std::result::Result<Vec<Vec<u8>>, _>>()?;
+        let encoded = encode_rows(vectors)?;
         let wtx = self.db.begin_write()?;
-        let mut written = Vec::with_capacity(vectors.len());
-        {
-            let mut rows = wtx.open_table(VECTORS)?;
-            let mut keys = wtx.open_table(VECTOR_KEYS)?;
-            let mut tombstones = wtx.open_table(DELETED_VECTORS)?;
-            let mut seq = wtx.open_table(VECTOR_ID_SEQ)?;
-            for (n, bytes) in encoded.iter().enumerate() {
-                // n < cap <= MAX_CHUNKS_PER_DRAWER, so it fits u32.
-                let key = vector_key::format(drawer, n as u32);
-                let existing = keys.get(key.as_str())?.map(|g| g.value());
-                let id = match existing {
-                    Some(id) => id,
-                    None => {
-                        let id = allocate_vector_id(&mut seq, &rows, &keys)?;
-                        keys.insert(key.as_str(), id)?;
-                        id
-                    }
-                };
-                rows.insert(id, bytes.as_slice())?;
-                let _ = tombstones.remove(id)?;
-                written.push((id, existing.is_some()));
-            }
-            // Surplus: every `#`-suffixed row this write did not produce,
-            // malformed suffixes included.
-            let (lo, hi) = vector_key::group_range(drawer);
-            let mut stale = Vec::new();
-            for entry in keys.range(lo.as_str()..hi.as_str())? {
-                let key = entry?.0.value().to_string();
-                let kept =
-                    vector_key::split(&key).is_some_and(|(_, n)| (n as usize) < vectors.len());
-                if !kept {
-                    stale.push(key);
-                }
-            }
-            for key in stale {
-                if let Some(id) = keys.remove(key.as_str())?.map(|g| g.value()) {
-                    tombstones.insert(id, [].as_slice())?;
-                }
-            }
-        }
+        // #12271: each row records the precision of the embedder that made it,
+        // and the first write into a fresh store stamps it, in this transaction.
+        let active = self.identity.active_identity();
+        stamp_if_fresh(&wtx, active.as_ref())?;
+        let precision = active.as_ref().map(|a| a.precision.as_str());
+        let written = write_group_rows(&wtx, drawer, &encoded, precision)?;
         // #9735: the rows above are written; dropping `wtx` rolls them back.
         #[cfg(test)]
         take_group_commit_fault(drawer)?;
