@@ -17,6 +17,7 @@ use std::path::Path;
 use super::{Deps, command_var, done, grep_qs, root, run_child, tmux};
 use crate::ctxwatch::ascii;
 use crate::il::Json;
+use crate::questions::ExactTarget;
 use crate::spec_drift::Outcome;
 
 const DIRS: [&str; 9] = [
@@ -198,10 +199,16 @@ fn hook(
     out: &mut String,
     err: &mut String,
 ) -> Result<(), Stop> {
-    let target = format!("={s}");
+    let target = ExactTarget::session(s);
     let pane = tmux(
         d.environ,
-        &["list-panes", "-t", &target, "-F", "#{pane_current_path}"],
+        &[
+            "list-panes",
+            "-t",
+            target.as_target(),
+            "-F",
+            "#{pane_current_path}",
+        ],
     );
     let dir = pane
         .map(|r| r.stdout.split('\n').next().unwrap_or("").to_owned())

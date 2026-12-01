@@ -19,6 +19,7 @@ use crate::bootstrap::{ChildError, run_child};
 use crate::il::Json;
 use crate::ilcron::{Crash, list_of, no_get};
 use crate::pystr::{collapse_space, is_space, splitlines, strip};
+use crate::questions::ExactTarget;
 
 /// `_tmux(args)`: stripped stdout on exit 0, else `""`; `Err` when tmux cannot run.
 fn tmux(cx: &Cx<'_>, args: &[&str]) -> Result<String, ChildError> {
@@ -58,10 +59,16 @@ pub(crate) fn live_sessions(cx: &Cx<'_>) -> Result<Vec<String>, ChildError> {
 
 /// `session_il(name)`: the state dir of the session's pane path, or `None`.
 fn session_il(cx: &Cx<'_>, name: &str) -> Option<PathBuf> {
-    let target = format!("={name}:");
+    let target = ExactTarget::active_window(name);
     let path = tmux(
         cx,
-        &["display", "-p", "-t", &target, "#{pane_current_path}"],
+        &[
+            "display",
+            "-p",
+            "-t",
+            target.as_target(),
+            "#{pane_current_path}",
+        ],
     )
     .unwrap_or_default();
     if path.is_empty() {

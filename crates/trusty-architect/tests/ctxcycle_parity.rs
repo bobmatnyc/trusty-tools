@@ -235,7 +235,7 @@ impl PaneSender for Keys<'_> {
             let mut p = self.0.pane.borrow_mut();
             p.calls.push(args.iter().map(|a| (*a).to_owned()).collect());
             assert_eq!(
-                args[args.iter().position(|a| *a == "-t").expect("-t") + 1],
+                args[args.iter().position(|a| *a == "-t").expect("a target flag") + 1],
                 format!("={}:", p.name)
             );
             if args.contains(&"-l") {

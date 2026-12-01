@@ -14,10 +14,11 @@
 use super::{Cx, Fail, cycle_err};
 use crate::classify::matchers::strip_sgr;
 use crate::input::{InputState, classify_input};
+use crate::questions::ExactTarget;
 
-/// `target(session)`: the exact-session target `=<session>:`.
-pub(crate) fn target(session: &str) -> String {
-    format!("={session}:")
+/// `target(session)`: the exact-session target `=<session>:` (#8443).
+fn target(session: &str) -> ExactTarget {
+    ExactTarget::active_window(session)
 }
 
 /// `tmux(*args)` for a read: its stdout, or `CycleError(.., 8)`.
@@ -42,14 +43,23 @@ pub(crate) fn capture(cx: &Cx<'_>, session: &str, history: bool) -> Result<Strin
     if history {
         args.extend(["-S", "-80"]);
     }
-    args.extend(["-t", &t]);
+    args.extend(["-t", t.as_target()]);
     read(cx, &args)
 }
 
 /// `owner_ok(session)`: the pane's session name is `session`.
 fn owner_ok(cx: &Cx<'_>, session: &str) -> Result<bool, Fail> {
     let t = target(session);
-    let out = read(cx, &["display-message", "-p", "-t", &t, "#{session_name}"])?;
+    let out = read(
+        cx,
+        &[
+            "display-message",
+            "-p",
+            "-t",
+            t.as_target(),
+            "#{session_name}",
+        ],
+    )?;
     Ok(crate::pystr::strip(&out) == session)
 }
 
@@ -89,8 +99,8 @@ pub(crate) fn send_line(cx: &Cx<'_>, session: &str, text: &str, marker: bool) ->
         ));
     }
     let t = target(session);
-    let typed_keys = ["send-keys", "-t", t.as_str(), "-l", text];
-    let enter_keys = ["send-keys", "-t", t.as_str(), "Enter"];
+    let typed_keys = ["send-keys", "-t", t.as_target(), "-l", text];
+    let enter_keys = ["send-keys", "-t", t.as_target(), "Enter"];
     if !cx.d.sender.live() {
         // #12289 AC1: departure: dry run until the Architect clears a live sender.
         for keys in [&typed_keys[..], &enter_keys[..]] {
