@@ -34,7 +34,8 @@ use std::path::Path;
 
 use crate::Clock;
 
-pub(crate) use connect::{box_is_ours, echoed, sleep_env, tries};
+pub(crate) use connect::{box_is_ours, connect as rc_connect, echoed, send_cmd, sleep_env, tries};
+pub(crate) use pane::Pane;
 pub(crate) use pane::box_line;
 pub use pane::{RcTmux, Via};
 pub use urls::latest_url;
@@ -93,17 +94,27 @@ pub(crate) struct Ctx<'a> {
     pub(crate) clock: &'a dyn Clock,
     pub(crate) env: &'a dyn Fn(&str) -> Option<String>,
     pub(crate) log: Log,
+    /// False for `fleet-restart.sh`, whose `log` writes no session (#12289).
+    pub(crate) tag_session: bool,
 }
 
 impl Ctx<'_> {
-    /// The scripts' `log`: `<HH:MM:SSZ> <session> <msg>` appended.
+    /// The scripts' `log`: `<HH:MM:SSZ> <session> <msg>` appended, or
+    /// `<HH:MM:SSZ> <msg>` when the caller's log names no session.
     pub(crate) fn log(&self, session: &str, msg: &str) -> Result<(), RcError> {
         let secs = self.clock.now_unix().floor() as i64;
         let stamp = chrono::DateTime::from_timestamp(secs, 0)
             .map(|t| t.format("%H:%M:%SZ").to_string())
             .unwrap_or_default();
         (&self.log.file)
-            .write_all(format!("{stamp} {session} {msg}\n").as_bytes())
+            .write_all(
+                if self.tag_session {
+                    format!("{stamp} {session} {msg}\n")
+                } else {
+                    format!("{stamp} {msg}\n")
+                }
+                .as_bytes(),
+            )
             .map_err(|source| RcError::Log {
                 path: self.log.path.clone(),
                 source,

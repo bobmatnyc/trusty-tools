@@ -8,7 +8,8 @@
 //! else `usage.py`'s default under the checkout; the transcript directory is
 //! `self-ctx.py`'s for the checkout under the install's config dir (#11821).
 //! A path with neither its variable nor a checkout refuses the run (exit 1).
-//! [`run_live`] wires the real tmux for reads and [`DryRunSender`] for keys.
+//! [`run_live`] wires the real tmux for reads and [`DryRunSender`] for keys;
+//! it hands the control verbs to [`super::control::run_live`].
 //! Test: `tests/session_parity.rs`, `tests/session_dry_run.rs`.
 
 use std::path::{Path, PathBuf};
@@ -97,7 +98,8 @@ pub fn run(argv: &[String], d: &Deps<'_>) -> Outcome {
             String::new(),
             format!(
                 "usage: {PROG} effort-governor [--sessions a,b] [--commit SESSION LEVEL] | \
-                 effort-send <session> <level> | turn-active | architect-idle [transcript]\n"
+                 effort-send <session> <level> | turn-active | architect-idle [transcript] | \
+                 session-relaunch ... | self-clear [--live] | fleet-restart ...\n"
             ),
             2,
         ),
@@ -339,6 +341,13 @@ pub fn run_live(
     home: &Path,
     stdin: &dyn Fn() -> std::io::Result<Vec<u8>>,
 ) -> Outcome {
+    // #12289 W3a-2: the control verbs wire their own dry-run senders.
+    if argv
+        .first()
+        .is_some_and(|v| super::control::CONTROL_VERBS.contains(&v.as_str()))
+    {
+        return super::control::run_live(argv, clock, env, checkout, home);
+    }
     let reads = LiveReads::new(env("TMUX_SOCKET"));
     run(
         argv,

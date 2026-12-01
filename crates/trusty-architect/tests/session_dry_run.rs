@@ -117,6 +117,36 @@ fn the_binary_wires_the_dry_run_sender() {
     assert_eq!(impls.len(), 1, "one PaneSender in src/session: {impls:?}");
     let dry = format!("{}DryRunSender", sender_impl());
     assert!(crate_file("src/session/mod.rs").contains(&dry));
+    // #12289 W3a-2: the control verbs' entry wires both dry-run seams.
+    let control = crate_file("src/session/control.rs");
+    let live = &control[control.find(&entry).unwrap()..];
+    for wired in ["sender: &DryRunSender,", "fleet: &DryRunFleet,"] {
+        assert!(live.contains(wired), "control {entry} must wire {wired}");
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/session");
+    let mut fleets = Vec::new();
+    for e in std::fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        let text = std::fs::read_to_string(&p).unwrap();
+        fleets.extend(text.matches(&fleet_impl()).map(|_| p.clone()));
+    }
+    assert_eq!(
+        fleets.len(),
+        1,
+        "one FleetControl in src/session: {fleets:?}"
+    );
+    let dry = format!("{}DryRunFleet", fleet_impl());
+    assert!(crate_file("src/session/mod.rs").contains(&dry));
+}
+
+/// The fleet impl needle, spelled so this file holds none.
+fn fleet_impl() -> String {
+    ["Fleet", "Control for "].concat()
+}
+
+/// The host impl needle, spelled so this file holds none.
+fn host_impl() -> String {
+    ["Ho", "st for "].concat()
 }
 
 /// The sender impl needle, spelled so this file holds none.
@@ -125,12 +155,13 @@ fn sender_impl() -> String {
 }
 
 /// The real tmux runners' names, spelled so this file holds none of them.
-fn real_runners() -> [String; 4] {
+fn real_runners() -> [String; 5] {
     [
         ["Tmux", "Cli"],
         ["Live", "Reads"],
         ["System", "Tmux"],
         ["run_", "live"],
+        ["Live", "Host"],
     ]
     .map(|p| p.concat())
 }
@@ -181,9 +212,9 @@ fn rust_files(dir: &Path, out: &mut Vec<(PathBuf, String)>) {
 /// Why: AC1: no test may build a real pane sender, and no session test may
 /// build the real tmux runner, so none can reach a live pane or socket.
 /// What: scans every `.rs` file under `tests/` (this one included) and the
-/// session sources' test modules. A file implementing `PaneSender` fails
-/// when it also names `Command` or `process::` (a fake sender records, a
-/// real one spawns); a session-related file (one naming `session::` or the
+/// session sources' test modules. A file implementing `PaneSender`,
+/// `FleetControl` or `Host` fails when it also names `Command` or
+/// `process::` (a fake records, a real one spawns); a session-related file (one naming `session::` or the
 /// binary) fails on a real runner's name or a tmux program literal. Other
 /// modules' tests run a stub tmux of their own and are not session-related.
 /// Test: this test; proven able to fail by a probe file (#12289).
@@ -206,12 +237,12 @@ fn no_test_builds_a_real_pane_sender_or_tmux() {
         let shown = p.display();
         // #12289 AC1: a fake sender records keys; one that spawns a
         // process could deliver them.
-        if text.contains(&sender_impl()) {
-            for spawn in ["Command", "process::"] {
-                assert!(
-                    !text.contains(spawn),
-                    "{shown}: a PaneSender beside {spawn}"
-                );
+        // #12289 W3a-2: the same for a fake kill-server/resume and a fake host.
+        for needle in [sender_impl(), fleet_impl(), host_impl()] {
+            if text.contains(&needle) {
+                for spawn in ["Command", "process::"] {
+                    assert!(!text.contains(spawn), "{shown}: `{needle}` beside {spawn}");
+                }
             }
         }
         let in_src = p.starts_with(root.join("src"));
