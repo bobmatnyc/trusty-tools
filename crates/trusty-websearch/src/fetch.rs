@@ -17,7 +17,8 @@ use primp::header::{CONTENT_TYPE, LOCATION};
 use tokio::time::Instant;
 use url::Url;
 
-use crate::config::{BOT_CHECKS, MAX_BYTES, MAX_REDIRECTS, REQUEST_TIMEOUT, SAFARI, SAFARI_OS};
+use crate::config::{BOT_CHECKS, CHROME, CHROME_OS, MAX_BYTES, MAX_REDIRECTS, REQUEST_TIMEOUT};
+use crate::config::{SAFARI, SAFARI_OS};
 use crate::config::{SPARSE, SPARSE_LINKS};
 use crate::error::FetchError;
 use crate::extract::extract;
@@ -30,6 +31,22 @@ pub enum Identity {
     Safari,
     /// No impersonation; only the User-Agent header is set.
     Agent(&'static str),
+}
+
+/// What one attempt presents: a public [`Identity`], or the Chrome profile
+/// that only `reader`'s last fallback uses (#12413).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Profile {
+    /// One of the public identities.
+    Public(Identity),
+    /// primp's profile from `config::CHROME`.
+    Chrome,
+}
+
+impl From<Identity> for Profile {
+    fn from(identity: Identity) -> Self {
+        Profile::Public(identity)
+    }
 }
 
 /// A fetched page.
@@ -57,28 +74,28 @@ pub async fn fetch_page(
     address: &str,
     deadline: Instant,
 ) -> Result<Page, FetchError> {
-    fetch_page_with(&Guard::default(), identity, address, deadline).await
+    fetch_page_with(&Guard::default(), identity.into(), address, deadline).await
 }
 
 pub(crate) async fn fetch_page_with(
     guard: &Guard,
-    identity: Identity,
+    profile: Profile,
     address: &str,
     deadline: Instant,
 ) -> Result<Page, FetchError> {
-    tokio::time::timeout_at(deadline, load(guard, identity, address))
+    tokio::time::timeout_at(deadline, load(guard, profile, address))
         .await
         .unwrap_or(Err(FetchError::Timeout))
 }
 
-async fn load(guard: &Guard, identity: Identity, address: &str) -> Result<Page, FetchError> {
+async fn load(guard: &Guard, profile: Profile, address: &str) -> Result<Page, FetchError> {
     let jar = Arc::new(Jar::default());
     let mut url = http_url(address.trim(), None)?;
     let mut response = None;
     for _ in 0..=MAX_REDIRECTS {
         // #12413: every hop is resolved and checked, then pinned to the result.
         let checked = guard.check(&url).await?;
-        let client = build_client(identity, &jar, &checked)?;
+        let client = build_client(profile, &jar, &checked)?;
         let reply = client
             .get(url.clone())
             .send()
@@ -157,11 +174,7 @@ fn page_from(url: Url, kind: &str, body: &[u8]) -> Page {
     }
 }
 
-fn build_client(
-    identity: Identity,
-    jar: &Arc<Jar>,
-    checked: &Checked,
-) -> Result<Client, FetchError> {
+fn build_client(profile: Profile, jar: &Arc<Jar>, checked: &Checked) -> Result<Client, FetchError> {
     let mut builder = Client::builder()
         .cookie_provider(Arc::clone(jar))
         .redirect(primp::redirect::Policy::none())
@@ -171,9 +184,11 @@ fn build_client(
         // Overrides win over primp's resolver and hosts file: no second lookup.
         builder = builder.resolve_to_addrs(name, &checked.addresses);
     }
-    let builder = match identity {
-        Identity::Safari => builder.impersonate(SAFARI).impersonate_os(SAFARI_OS),
-        Identity::Agent(agent) => builder.user_agent(agent),
+    let builder = match profile {
+        Profile::Public(Identity::Safari) => builder.impersonate(SAFARI).impersonate_os(SAFARI_OS),
+        Profile::Public(Identity::Agent(agent)) => builder.user_agent(agent),
+        // See #12413.
+        Profile::Chrome => builder.impersonate(CHROME).impersonate_os(CHROME_OS),
     };
     builder
         .build()
@@ -264,7 +279,7 @@ mod tests {
         .await;
         let page = fetch_page_with(
             &loopback_guard(),
-            Identity::Agent("test"),
+            Identity::Agent("test").into(),
             &format!("http://{address}/"),
             soon(),
         )
@@ -284,7 +299,7 @@ mod tests {
         .await;
         let refused = fetch_page_with(
             &loopback_guard(),
-            Identity::Agent("test"),
+            Identity::Agent("test").into(),
             &format!("http://{address}/"),
             soon(),
         )

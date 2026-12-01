@@ -7,7 +7,8 @@
 //! page is fetched with 5 workers; a page passes when its phrase occurs in the
 //! text, ignoring case. `safari_only_bot_set` uses no fallbacks;
 //! `fallback_bot_set` runs the crate's `read_page`, which adds upstream's
-//! Slack and iMessage-preview agents through a plain (not impersonated) client. Both print a report like
+//! Slack and iMessage-preview agents through a plain (not impersonated) client,
+//! then a Chrome profile (#12413). Both print a report like
 //! upstream's and need the network, so they are ignored by default.
 //! Test: `sites_match_upstream_counts` checks the table offline.
 

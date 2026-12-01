@@ -52,6 +52,9 @@ Identities presented:
   impersonation:
   - Slack's link expander: `Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)`
   - iMessage's link preview: `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_11_1) AppleWebKit/601.2.4 (KHTML, like Gecko) Version/9.0.1 Safari/601.2.4 facebookexternalhit/1.1 Facebot Twitterbot/1.0`
+- When both agents fail too, fetch tries primp's Chrome 153 on macOS profile
+  once. Upstream has no such step: some Cloudflare sites refuse primp's
+  Safari handshake but serve its Chrome one (#12413).
 
 Any of these services can block this traffic, change its page format, or
 revoke the borrowed identifier without notice. Search then returns fewer
