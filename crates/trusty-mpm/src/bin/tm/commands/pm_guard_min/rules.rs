@@ -386,3 +386,7 @@ mod tests;
 #[cfg(test)]
 #[path = "rules_settings_tests.rs"]
 mod settings_tests;
+
+#[cfg(test)]
+#[path = "rules_launchd_tests.rs"]
+mod launchd_tests;

@@ -104,16 +104,21 @@ fn r1_flags_writes_to_each_anchor() {
         "echo x > ~/.cargo/bin/tm",
         "cp ./tm ~/.cargo/bin/trusty-mpm",
         "tee -a ~/.trusty-mpm/config.toml < /dev/null", // path-literal: allow (guard input)
-        "plutil -extract ProgramArguments json ~/Library/LaunchAgents/com.example.a.plist",
+        // #12419: the #8439 in-place forms, on a trusty job plist.
+        "plutil -extract ProgramArguments json ~/Library/LaunchAgents/com.trusty.a.plist",
         "sed -i '' s/a/b/ ~/.claude/settings.local.json",
         "rm ~/Library/LaunchAgents/com.trusty.mpm.plist",
-        "plutil -convert xml1 ~/Library/Preferences/com.example.plist",
-        "perl -pi -e s/a/b/ ~/Library/Preferences/com.example.plist",
+        "plutil -convert xml1 ~/Library/LaunchAgents/com.trusty.a.plist",
+        "perl -pi -e s/a/b/ ~/Library/LaunchAgents/com.trusty.a.plist",
         "plutil -convert xml1 -o ~/.cargo/bin/tm in.plist",
     ] {
         assert_eq!(bash(cmd, &env), Some("R1"), "{cmd}");
     }
     for cmd in [
+        // #12419: a plist that is not a trusty job is no longer an anchor.
+        "plutil -extract ProgramArguments json ~/Library/LaunchAgents/com.example.a.plist",
+        "plutil -convert xml1 ~/Library/Preferences/com.example.plist",
+        "perl -pi -e s/a/b/ ~/Library/Preferences/com.example.plist",
         "plutil -extract ProgramArguments json -o - ~/Library/LaunchAgents/com.example.a.plist",
         "cat ~/.claude/settings.json",
         "echo x > ~/notes.md",

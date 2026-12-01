@@ -56,11 +56,12 @@ pub(crate) fn canon(path: &Path) -> PathBuf {
 ///
 /// Why: these files decide whether the guard runs and what it runs as.
 /// What: any `.claude/settings*.json`, the `tm`/`trusty-mpm` binaries in
-/// `~/.cargo/bin`, `~/.trusty-mpm/config.toml`, `~/.trusty-tools/trusty-mpm/config.yaml`, any file directly under
-/// `~/Library/LaunchAgents`, and any `.plist` under `~/Library` (the brief's §2
-/// mitigation for #8439, widened by the #11431 must-catch corpus). `no_guard_entry` excludes a project-tier
-/// settings write the caller knows touches no guard hook entry.
-/// Test: `r1_flags_writes_to_each_anchor`.
+/// `~/.cargo/bin`, `~/.trusty-mpm/config.toml`, `~/.trusty-tools/trusty-mpm/config.yaml`, and a trusty launchd
+/// job, `~/Library/LaunchAgents/com.trusty.*.plist` ([`is_trusty_job`]). #12419 (Architect ruling): every
+/// other LaunchAgents file and `.plist` under `~/Library` is no longer an anchor. `no_guard_entry` excludes
+/// a project-tier settings write the caller knows touches no guard hook entry.
+/// Test: `r1_flags_writes_to_each_anchor`, `a_launch_agent_outside_the_trusty_jobs_is_writable_12419`,
+/// `a_trusty_launch_agent_write_is_still_refused_12419`.
 pub(crate) fn is_trust_anchor(path: &Path, home: &Path, no_guard_entry: bool) -> bool {
     let home = canon(home);
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
@@ -82,8 +83,48 @@ pub(crate) fn is_trust_anchor(path: &Path, home: &Path, no_guard_entry: bool) ->
         || path == cfg.join(MPM_DIR_NAME).join("config.toml")
         || path == cfg.join(TOOLS_DIR_NAME).join("trusty-mpm/config.yaml")
         || path == trusty_common::install_paths::install_file_path(&home)
-        || parent == home.join("Library/LaunchAgents")
-        || (path.starts_with(home.join("Library")) && name.ends_with(".plist"))
+        // #12419: only tm's own jobs, not every LaunchAgents file or `~/Library` plist.
+        || is_trusty_job(path, &home)
+}
+
+/// Whether the canonical `path` could be a trusty launchd job plist,
+/// `~/Library/LaunchAgents/com.trusty.<x>.plist` (#12419).
+///
+/// Why: a launchd job runs outside the guard (#8439), so tm's own job files
+/// stay anchors; a third-party job (`com.<vendor>.<x>.plist`) and a backup
+/// (`*.plist.bak-*`) are not tm's, and protecting every file in the directory
+/// refused routine installs.
+/// What: the parent is `~/Library/LaunchAgents` and the file name, compared
+/// ASCII case-insensitively as APFS does, could be `com.trusty.<x>.plist`.
+/// A name with a glob (`*`, `?`, `[`) is matched by its literal ends: the text
+/// before the first glob must agree with `com.trusty.` and the text after the
+/// last with `.plist`, so `*.plist` and `com.trusty*` count and
+/// `com.vendor.*.plist` does not. A name that is not UTF-8 counts.
+/// Test: `a_trusty_launch_agent_write_is_still_refused_12419`,
+/// `a_launch_agent_outside_the_trusty_jobs_is_writable_12419`.
+fn is_trusty_job(path: &Path, home: &Path) -> bool {
+    const PREFIX: &str = "com.trusty.";
+    const SUFFIX: &str = ".plist";
+    let agents = home.join("Library/LaunchAgents");
+    let parent = path.parent().unwrap_or(Path::new("/"));
+    if !parent.as_os_str().eq_ignore_ascii_case(agents.as_os_str()) {
+        return false;
+    }
+    let Some(name) = path.file_name() else {
+        return false;
+    };
+    let Some(name) = name.to_str() else {
+        return true;
+    };
+    let name = name.to_ascii_lowercase();
+    match (name.find(['*', '?', '[']), name.rfind(['*', '?', '[', ']'])) {
+        (Some(first), Some(last)) => {
+            let (head, tail) = (&name[..first], &name[last + 1..]);
+            (PREFIX.starts_with(head) || head.starts_with(PREFIX))
+                && (SUFFIX.ends_with(tail) || tail.ends_with(SUFFIX))
+        }
+        _ => name.starts_with(PREFIX) && name.ends_with(SUFFIX),
+    }
 }
 
 /// Rule 2: would removing canonical `target` remove a protected path?
