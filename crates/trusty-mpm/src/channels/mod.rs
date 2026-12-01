@@ -31,3 +31,8 @@ pub mod slack_bot;
 pub mod snapshot;
 // #9923: the Socket Mode inbound source and its durable event claim (P6).
 pub mod socket_mode;
+
+// #10119: `tm channels routes list|add|remove`.
+#[cfg(test)]
+#[path = "route_edit_tests.rs"]
+mod route_edit_tests;
