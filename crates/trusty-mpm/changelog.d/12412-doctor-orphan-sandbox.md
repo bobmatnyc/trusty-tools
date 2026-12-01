@@ -1,0 +1,2 @@
+Fixed
+- `tm doctor` run from a sandbox client (`TRUSTY_SANDBOX=1` or `TRUSTY_DATA_DIR_OVERRIDE`) now reports the `daemon_orphan` row as skipped instead of failing it. The sandbox daemon answers `/health` while launchd reports the host daemon, so the row used to tell the operator to `kill -TERM` the healthy host daemon. The row no longer queries launchd in that case ([#12412](https://github.com/bobmatnyc/trusty-tools/issues/12412))

@@ -63,7 +63,28 @@ pub(crate) const CHECK_NAME: &str = "daemon_orphan";
 /// Test: the decision table is covered by `doctor_orphan_tests.rs`; the two live
 /// probes are thin wrappers tested in `launchd_probe`.
 pub(crate) fn orphan_daemon_check(snapshot: Option<&HealthSnapshot>) -> DoctorCheck {
-    let label = launchd_probe::daemon_launchd_label();
+    orphan_check_with(
+        snapshot,
+        trusty_mpm::core::isolated_environment(),
+        launchd_probe::daemon_launchd_label,
+        launchd_probe::launchd_ownership,
+    )
+}
+
+/// [`orphan_daemon_check`] with the isolation flag and both launchd probes
+/// injected.
+///
+/// Why (#12412): the probes are host-wide, so a test must be able to prove the
+/// isolated path never calls them.
+/// What: the check's orchestration; the live wrapper passes the real probes. An
+/// isolated client returns [`isolated_skip`] before either probe runs.
+/// Test: `isolated_environment_never_prescribes_killing_the_host_daemon_12412`.
+pub(crate) fn orphan_check_with(
+    snapshot: Option<&HealthSnapshot>,
+    isolated: bool,
+    label_probe: impl FnOnce() -> launchd_probe::DaemonLabelProbe,
+    ownership_probe: impl FnOnce(&str) -> Ownership,
+) -> DoctorCheck {
     let Some(snapshot) = snapshot else {
         return DoctorCheck::new(
             CHECK_NAME,
@@ -72,6 +93,12 @@ pub(crate) fn orphan_daemon_check(snapshot: Option<&HealthSnapshot>) -> DoctorCh
              orphan is serving (issue #4230)",
         );
     };
+    // #12412: a sandbox's /health is the sandbox daemon, but launchd is host-wide;
+    // skip before any launchd query so no host pid reaches a `kill` remedy.
+    if isolated {
+        return isolated_skip();
+    }
+    let label = label_probe();
     // #5623: an unreadable `~/Library/LaunchAgents` used to arrive here as "no
     // unit registered", which `verdict` short-circuits to `Ok` — the check would
     // clear a daemon it never examined. An undetermined check reports `Unknown`
@@ -89,7 +116,7 @@ pub(crate) fn orphan_daemon_check(snapshot: Option<&HealthSnapshot>) -> DoctorCh
     // nothing to compare against and `verdict` short-circuits to `Ok` anyway.
     let ownership = label
         .label()
-        .map(launchd_probe::launchd_ownership)
+        .map(ownership_probe)
         .unwrap_or(launchd_probe::LaunchdOwnership::Unavailable);
     // #4469 note: `snapshot.launchd_supervision` carries the daemon's THREE-STATE
     // answer, but this check deliberately does not consume it — and that is not
@@ -251,6 +278,23 @@ pub(crate) fn verdict(
 /// `authoritative_ok_when_launchd_owns_the_responding_pid`.
 fn ok(message: String) -> DoctorCheck {
     DoctorCheck::new(CHECK_NAME, CheckStatus::Ok, message)
+}
+
+/// Build the skip row for a client in an isolated environment (#12412).
+///
+/// Why: the daemon answering `/health` belongs to the isolated data dir, while
+/// launchd reports the host's production daemon; comparing the two condemns a
+/// healthy host daemon. A deliberate skip is `Ok`, as `doctor_gcloud`'s
+/// `SKIPPED` row and `doctor_session_target_dir`'s not-applicable row report it.
+/// What: `Ok` naming the skip and its cause; no pid, no remedy.
+/// Test: `isolated_environment_never_prescribes_killing_the_host_daemon_12412`.
+fn isolated_skip() -> DoctorCheck {
+    ok(
+        "skipped in an isolated environment (TRUSTY_SANDBOX / TRUSTY_DATA_DIR_OVERRIDE): \
+        the daemon answering /health belongs to this isolated data dir, not to launchd, \
+        so launchd was not queried (issue #12412)"
+            .to_string(),
+    )
 }
 
 /// Build the `Unknown` verdict for a daemon too old to be matched against launchd.
