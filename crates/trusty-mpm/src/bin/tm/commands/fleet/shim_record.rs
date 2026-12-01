@@ -187,10 +187,12 @@ pub(crate) fn await_shim_record(
     )
 }
 
-/// Ask `probe` until it answers `Ok(true)` or `Err`, at most [`RECORD_WAIT`]
-/// times with its delay between asks; the last answer is returned.
+/// Ask `probe` until it answers `Ok(true)`, at most [`RECORD_WAIT`] times with
+/// its delay between asks; the last answer is returned, so an `Err` or
+/// `Ok(false)` on the last ask is the result.
 ///
-/// Test: `the_record_wait_retries_only_an_absent_record_12378`.
+/// Test: `the_record_wait_retries_until_a_found_record_12378`,
+/// `a_corrupt_foreign_sidecar_waits_for_a_late_record_12378`.
 fn wait_recorded(
     mut probe: impl FnMut() -> Result<bool, String>,
     mut sleep: impl FnMut(std::time::Duration),
@@ -198,8 +200,10 @@ fn wait_recorded(
     let (attempts, delay) = RECORD_WAIT;
     for _ in 1..attempts {
         match probe() {
-            Ok(false) => sleep(delay),
-            answer => return answer,
+            // #12378: a scan `Err` (a corrupt foreign sidecar before our shim
+            // recorded) is asked again too; the last answer still fails closed.
+            Ok(false) | Err(_) => sleep(delay),
+            Ok(true) => return Ok(true),
         }
     }
     probe()
@@ -442,18 +446,22 @@ mod tests {
         );
     }
 
-    /// #12378: only an absent record is asked again, at most `RECORD_WAIT`
-    /// times; a found record and an unreadable one answer at once.
+    /// #12378: an absent or unreadable record is asked again, at most
+    /// `RECORD_WAIT` times, and the last answer is the result; only a found
+    /// record answers at once.
     #[test]
-    fn the_record_wait_retries_only_an_absent_record_12378() {
+    fn the_record_wait_retries_until_a_found_record_12378() {
         let (attempts, delay) = RECORD_WAIT;
+        let n = usize::from(attempts);
+        let err = || Err("denied".to_owned());
+        let mut err_then_absent = vec![err(); n - 1];
+        err_then_absent.push(Ok(false));
         for (answers, asked) in [
             (vec![Ok(false), Ok(false), Ok(true)], 3),
-            (vec![Ok(false), Err("denied".to_owned())], 2),
-            (
-                vec![Ok(false); usize::from(attempts) + 5],
-                usize::from(attempts),
-            ),
+            (vec![err(), Ok(false), Ok(true)], 3),
+            (vec![err(); n + 5], n),
+            (err_then_absent, n),
+            (vec![Ok(false); n + 5], n),
         ] {
             let last = answers[asked - 1].clone();
             let mut queue = answers.into_iter();
@@ -479,6 +487,34 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tempdir");
         let (root, project) = (tmp.path().join("root"), tmp.path().join("arch"));
         std::fs::create_dir_all(&project).expect("project");
+        let shim = {
+            let (root, project) = (root.clone(), project.clone());
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                trusty_mpm::core::architect_session::bind_architect(
+                    &root,
+                    std::process::id(),
+                    &project,
+                    "tm-a",
+                )
+            })
+        };
+        assert_eq!(await_shim_record(&root, &project, "tm-a"), Ok(true));
+        shim.join().expect("shim thread").expect("record");
+    }
+
+    /// #12378: a corrupt foreign sidecar makes the first scans `Err` until the
+    /// slow shim records; the wait answered that `Err` at once and failed it.
+    #[test]
+    fn a_corrupt_foreign_sidecar_waits_for_a_late_record_12378() {
+        use trusty_mpm::core::architect_launch::ARCHITECT_DIR;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (root, project) = (tmp.path().join("root"), tmp.path().join("arch"));
+        std::fs::create_dir_all(root.join(ARCHITECT_DIR)).expect("launch dir");
+        std::fs::create_dir_all(&project).expect("project");
+        std::fs::write(root.join(ARCHITECT_DIR).join("1.architect-session"), "{")
+            .expect("corrupt sidecar");
+        assert!(shim_recorded(&root, &project, "tm-a").is_err());
         let shim = {
             let (root, project) = (root.clone(), project.clone());
             std::thread::spawn(move || {
