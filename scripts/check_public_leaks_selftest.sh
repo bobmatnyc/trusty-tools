@@ -11,6 +11,7 @@
 #   new-hit-<ID>          one planted line per pattern id     FAIL naming the id
 #   host-<form>           a host under .local.<label>         FAIL HOSTNAME
 #                         self.local.x, threading.local       OK
+#   ruling-via            a dated owner ruling "via" a relay  FAIL RULING_DATED
 #   pub-hit-<ID>          a PUB_* line under docs/            FAIL naming the id
 #   pub-unscoped-<ID>     the same line outside docs/         OK
 #   pub-clean             ADR/issue/SPEC ids, a SHA, D-words  OK
@@ -144,6 +145,11 @@ local-fqdn|1|see host.${J}local.${J}example.com
 self-attr|0|v = self.${J}local.${J}x
 threading-local|0|v = threading.${J}local()
 EOF
+
+# #12348: a dated owner ruling with words before the date fires RULING_DATED.
+new_repo ruling-via
+w planted.md "(owner ruling${J} via the Architect, 2030-01-02)"
+expect ruling-via 1 "FAIL RULING_DATED: planted.md:1"
 
 # #11720: PUB_* classes bind published paths (docs/, website/src/content/) only.
 while IFS='|' read -r id line; do
