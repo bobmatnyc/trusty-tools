@@ -288,7 +288,7 @@ const PLUTIL_EDITS: [&str; 5] = ["-extract", "-convert", "-insert", "-replace", 
 /// Why: `plutil -extract <key> <fmt> <file>` with no `-o` writes the value back
 /// over its input; it truncated live third-party launchd jobs (#8439). The
 /// #12419 narrowing took those plists out of the anchor list, so this form is
-/// refused on its own, for every plist and every role (Architect 13:19Z).
+/// refused on its own, for every plist and every role (#8439).
 /// What: a hit when `plutil` runs an editing verb ([`PLUTIL_EDITS`]) with no
 /// `-o` and no `-e` (a `-convert` to a new extension), and its last literal
 /// positional word ends in `.plist`, in any case. `-o <file>`, `-o -`, `-p`

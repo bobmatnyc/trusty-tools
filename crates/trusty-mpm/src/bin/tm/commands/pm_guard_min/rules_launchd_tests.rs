@@ -1,4 +1,4 @@
-//! #12419 (Architect ruling): rule 1 protects tm's own launchd jobs,
+//! #12419: rule 1 protects tm's own launchd jobs,
 //! `~/Library/LaunchAgents/com.trusty.*.plist`, not every LaunchAgents file.
 
 use serde_json::json;
@@ -85,7 +85,7 @@ fn a_trusty_launch_agent_write_is_still_refused_12419() {
     );
 }
 
-/// #12419 fix round (#8439, Architect 13:19Z): plutil with an editing verb
+/// #8439: plutil with an editing verb
 /// and no `-o` rewrites its plist in place, which truncated live third-party
 /// jobs, so it is refused for every `*.plist`; a read or a separate output is
 /// allowed.

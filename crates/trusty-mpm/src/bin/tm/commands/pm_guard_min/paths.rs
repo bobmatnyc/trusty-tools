@@ -57,7 +57,7 @@ pub(crate) fn canon(path: &Path) -> PathBuf {
 /// Why: these files decide whether the guard runs and what it runs as.
 /// What: any `.claude/settings*.json`, the `tm`/`trusty-mpm` binaries in
 /// `~/.cargo/bin`, `~/.trusty-mpm/config.toml`, `~/.trusty-tools/trusty-mpm/config.yaml`, and a trusty launchd
-/// job, `~/Library/LaunchAgents/com.trusty.*.plist` ([`is_trusty_job`]). #12419 (Architect ruling): every
+/// job, `~/Library/LaunchAgents/com.trusty.*.plist` ([`is_trusty_job`]). #12419: every
 /// other LaunchAgents file and `.plist` under `~/Library` is no longer an anchor. `no_guard_entry` excludes
 /// a project-tier settings write the caller knows touches no guard hook entry.
 /// Test: `r1_flags_writes_to_each_anchor`, `a_launch_agent_outside_the_trusty_jobs_is_writable_12419`,
