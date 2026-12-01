@@ -643,7 +643,7 @@ jobs:
             echo "  trusty-analyze, trusty-review, trusty-mpm,"
             echo "  trusty-code, trusty-console, trusty-summarizer,"
             echo "  trusty-installer (+ tctl alias)."
-            echo "  trusty-architect (22 binaries, #12265)."
+            echo "  trusty-architect (32 binaries, #12265)."
             echo "Library-only / internal crates (green-skip, no standalone binary):"
             echo "  trusty-common, trusty-embedderd, trusty-progress,"
             echo "  trusty-assistants, trusty-agents-common, tc-services,"
