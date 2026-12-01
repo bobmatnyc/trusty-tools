@@ -136,7 +136,7 @@
     "state": "{\n  \"projects\": {\n    \"proj\": {\n      \"archived_root\": \"<W>/archives/o/proj\",\n      \"at\": \"2027-01-15T08:00:00Z\",\n      \"label\": \"o/proj\",\n      \"no_remote\": false,\n      \"original_root\": \"<W>/work/o/proj\",\n      \"owner\": \"o\",\n      \"remote_url\": \"<W>/remote.git\",\n      \"repo\": \"proj\",\n      \"state\": \"archived\"\n    }\n  }\n}",
     "ledger": "{\"alias\": \"proj\", \"at\": \"2027-01-15T08:00:00Z\", \"branches\": {\"main\": \"ba4372040fdec22a86282ec894df9ca872b6643e\"}, \"final_location\": \"<W>/archives/o/proj\", \"indexes_removed\": [\"proj\"], \"memory_archive\": {\"o-proj\": \"<W>/mem/o/proj/o-proj\"}, \"no_remote\": false, \"original_root\": \"<W>/work/o/proj\", \"project\": \"o/proj\", \"remote_url\": \"<W>/remote.git\", \"tags\": {}, \"verb\": \"archive\"}\n",
     "manifests": {
-     "mem/o/proj/o-proj/ARCHIVE-MANIFEST.json": "{\n  \"archived_at\": \"2027-01-15T08:00:00Z\",\n  \"compact\": \"dry-run ok\",\n  \"files\": {\n    \"kg.redb\": {\n      \"bytes\": 5,\n      \"sha256\": \"eef93e1d14482804277fca0172464032d1a4fdbcc338524059fa1e861454ad4d\"\n    },\n    \"palace.json\": {\n      \"bytes\": 115,\n      \"sha256\": \"1fa01d2d9c2904634491375783658776cfde5f86bed32371635197e5214defa5\"\n    },\n    \"recall.redb\": {\n      \"bytes\": 6,\n      \"sha256\": \"2ed6b4c1ae9f8249477df9193d20e75474c152748e0f2a2cc224ead2e1c8769d\"\n    }\n  },\n  \"palace\": \"o-proj\",\n  \"source\": \"<W>/palaces/o-proj\",\n  \"source_version\": \"trusty-memory 0.0-test\",\n  \"status\": \"memory archive: pending native feature (interim copy; the palace was left in place)\",\n  \"vectors\": 7\n}"
+     "mem/o/proj/o-proj/ARCHIVE-MANIFEST.json": "{\n  \"archived_at\": \"2027-01-15T08:00:00Z\",\n  \"compact\": \"dry-run ok\",\n  \"files\": {\n    \"kg.redb\": {\n      \"bytes\": 5,\n      \"sha256\": \"eef93e1d14482804277fca0172464032d1a4fdbcc338524059fa1e861454ad4d\"\n    },\n    \"palace.json\": {\n      \"bytes\": 115,\n      \"sha256\": \"203a1d4c65adbdc648b5e3fedd888ac13cb7a49ab23ee443aa90db163a0c7160\"\n    },\n    \"recall.redb\": {\n      \"bytes\": 6,\n      \"sha256\": \"2ed6b4c1ae9f8249477df9193d20e75474c152748e0f2a2cc224ead2e1c8769d\"\n    }\n  },\n  \"palace\": \"o-proj\",\n  \"source\": \"<W>/palaces/o-proj\",\n  \"source_version\": \"trusty-memory 0.0-test\",\n  \"status\": \"memory archive: pending native feature (interim copy; the palace was left in place)\",\n  \"vectors\": 7\n}"
     },
     "exists": {
      "work/o/proj": false,
@@ -466,7 +466,7 @@
     "state": "{\n  \"projects\": {\n    \"proj\": {\n      \"archived_root\": \"<W>/archives/o/proj\",\n      \"at\": \"2027-01-15T08:00:00Z\",\n      \"label\": \"o/proj\",\n      \"no_remote\": false,\n      \"original_root\": \"<W>/work/o/proj\",\n      \"owner\": \"o\",\n      \"remote_url\": \"<W>/remote.git\",\n      \"repo\": \"proj\",\n      \"state\": \"archived\"\n    }\n  }\n}",
     "ledger": "{\"alias\": \"proj\", \"at\": \"2027-01-15T08:00:00Z\", \"branches\": {\"feat\": \"cc06639e8c2f442adecf1273e1c9014346016e2a\", \"main\": \"cfce66f30ac1bdd4abb7e03434fbf5dc78cab3ff\"}, \"final_location\": \"<W>/archives/o/proj\", \"indexes_removed\": [\"proj\"], \"memory_archive\": {\"o-proj\": \"<W>/mem/o/proj/o-proj\"}, \"no_remote\": false, \"original_root\": \"<W>/work/o/proj\", \"project\": \"o/proj\", \"remote_url\": \"<W>/remote.git\", \"tags\": {\"v1\": \"cc06639e8c2f442adecf1273e1c9014346016e2a\"}, \"verb\": \"archive\"}\n",
     "manifests": {
-     "mem/o/proj/o-proj/ARCHIVE-MANIFEST.json": "{\n  \"archived_at\": \"2027-01-15T08:00:00Z\",\n  \"compact\": \"dry-run ok\",\n  \"files\": {\n    \"kg.redb\": {\n      \"bytes\": 5,\n      \"sha256\": \"eef93e1d14482804277fca0172464032d1a4fdbcc338524059fa1e861454ad4d\"\n    },\n    \"palace.json\": {\n      \"bytes\": 115,\n      \"sha256\": \"89305adf7154318ba5862203f012df940336c04ae1c0449b57cd6d9df2d23afc\"\n    },\n    \"recall.redb\": {\n      \"bytes\": 6,\n      \"sha256\": \"2ed6b4c1ae9f8249477df9193d20e75474c152748e0f2a2cc224ead2e1c8769d\"\n    }\n  },\n  \"palace\": \"o-proj\",\n  \"source\": \"<W>/palaces/o-proj\",\n  \"source_version\": \"trusty-memory 0.0-test\",\n  \"status\": \"memory archive: pending native feature (interim copy; the palace was left in place)\",\n  \"vectors\": 7\n}"
+     "mem/o/proj/o-proj/ARCHIVE-MANIFEST.json": "{\n  \"archived_at\": \"2027-01-15T08:00:00Z\",\n  \"compact\": \"dry-run ok\",\n  \"files\": {\n    \"kg.redb\": {\n      \"bytes\": 5,\n      \"sha256\": \"eef93e1d14482804277fca0172464032d1a4fdbcc338524059fa1e861454ad4d\"\n    },\n    \"palace.json\": {\n      \"bytes\": 115,\n      \"sha256\": \"a463d139ec5d810e41cf0de1dfaffff045409eea41c1aa9f6486be061431d72d\"\n    },\n    \"recall.redb\": {\n      \"bytes\": 6,\n      \"sha256\": \"2ed6b4c1ae9f8249477df9193d20e75474c152748e0f2a2cc224ead2e1c8769d\"\n    }\n  },\n  \"palace\": \"o-proj\",\n  \"source\": \"<W>/palaces/o-proj\",\n  \"source_version\": \"trusty-memory 0.0-test\",\n  \"status\": \"memory archive: pending native feature (interim copy; the palace was left in place)\",\n  \"vectors\": 7\n}"
     },
     "exists": {
      "work/o/proj": false,
@@ -1328,7 +1328,7 @@
     "state": "{\n  \"projects\": {\n    \"proj\": {\n      \"archived_root\": \"<W>/archives/o/proj\",\n      \"at\": \"2027-01-15T08:00:00Z\",\n      \"label\": \"o/proj\",\n      \"no_remote\": false,\n      \"original_root\": \"<W>/work/o/proj\",\n      \"owner\": \"o\",\n      \"remote_url\": \"<W>/remote.git\",\n      \"repo\": \"proj\",\n      \"state\": \"archived\"\n    }\n  }\n}",
     "ledger": "{\"alias\": \"proj\", \"at\": \"2027-01-15T08:00:00Z\", \"branches\": {\"main\": \"d2b13a3aaa92dca413611027c3415cb65271e47b\"}, \"final_location\": \"<W>/archives/o/proj\", \"indexes_removed\": [\"proj\"], \"memory_archive\": {\"zz-pin\": \"<W>/mem/o/proj/zz-pin\"}, \"no_remote\": false, \"original_root\": \"<W>/work/o/proj\", \"project\": \"o/proj\", \"remote_url\": \"<W>/remote.git\", \"tags\": {}, \"verb\": \"archive\"}\n",
     "manifests": {
-     "mem/o/proj/zz-pin/ARCHIVE-MANIFEST.json": "{\n  \"archived_at\": \"2027-01-15T08:00:00Z\",\n  \"compact\": \"dry-run ok\",\n  \"files\": {\n    \"palace.json\": {\n      \"bytes\": 99,\n      \"sha256\": \"67b7880aa39c56959bbf227fc95e2357262cb8d3f3fcd82ccaf36540c3f67163\"\n    }\n  },\n  \"palace\": \"zz-pin\",\n  \"source\": \"<W>/palaces/zz-pin\",\n  \"source_version\": \"trusty-memory 0.0-test\",\n  \"status\": \"memory archive: pending native feature (interim copy; the palace was left in place)\",\n  \"vectors\": 7\n}"
+     "mem/o/proj/zz-pin/ARCHIVE-MANIFEST.json": "{\n  \"archived_at\": \"2027-01-15T08:00:00Z\",\n  \"compact\": \"dry-run ok\",\n  \"files\": {\n    \"palace.json\": {\n      \"bytes\": 99,\n      \"sha256\": \"607dacc5a1ffc386e2c9c42ea5ca23f7d137fea06bba75c264791391520e1749\"\n    }\n  },\n  \"palace\": \"zz-pin\",\n  \"source\": \"<W>/palaces/zz-pin\",\n  \"source_version\": \"trusty-memory 0.0-test\",\n  \"status\": \"memory archive: pending native feature (interim copy; the palace was left in place)\",\n  \"vectors\": 7\n}"
     },
     "exists": {
      "work/o/proj": false,
@@ -1636,7 +1636,7 @@
    }
   },
   {
-   "name": "stash-and-detached",
+   "name": "stash",
    "ops": [
     [
      "write",
@@ -1649,6 +1649,46 @@
      "stash",
      "-q"
     ],
+    [
+     "exec",
+     "archive",
+     "o/proj",
+     false,
+     null,
+     null
+    ]
+   ],
+   "results": [
+    {
+     "json": "{\n  \"alias\": \"proj\",\n  \"done\": [],\n  \"facts\": {\n    \"branches\": {\n      \"main\": \"ba4372040fdec22a86282ec894df9ca872b6643e\"\n    },\n    \"gh_config_dir\": \"/fake/gh\",\n    \"indexes\": [\n      {\n        \"id\": \"proj\",\n        \"roots\": [\n          \"<W>/work/o/proj\"\n        ]\n      }\n    ],\n    \"no_remote\": false,\n    \"owner_dir\": \"o\",\n    \"palaces\": [\n      [\n        \"o-proj\",\n        \"owner-repo\"\n      ]\n    ],\n    \"proj_dir\": \"proj\",\n    \"push_branches\": [],\n    \"push_tags\": [],\n    \"remote_url\": \"<W>/remote.git\",\n    \"tags\": {},\n    \"worktrees\": []\n  },\n  \"label\": \"o/proj\",\n  \"live\": false,\n  \"ok\": false,\n  \"ref\": \"o/proj\",\n  \"refusals\": [\n    {\n      \"code\": \"stash\",\n      \"detail\": \"git stash list is not empty in <W>/work/o/proj\"\n    }\n  ],\n  \"root\": \"<W>/work/o/proj\",\n  \"steps\": [\n    {\n      \"detail\": \"1 refusal(s)\",\n      \"status\": \"refused\",\n      \"step\": \"preflight\"\n    },\n    {\n      \"detail\": \"fetch --all --prune; push branches: none; tags: none; remove worktrees: 0\",\n      \"status\": \"refused\",\n      \"step\": \"sync\"\n    },\n    {\n      \"detail\": \"copy o-proj to ~/.trusty-memory/archives/o/proj/<palace> with manifest; memory archive: pending native feature\",\n      \"status\": \"refused\",\n      \"step\": \"memory\"\n    },\n    {\n      \"detail\": \"remove index(es) proj\",\n      \"status\": \"refused\",\n      \"step\": \"search\"\n    },\n    {\n      \"detail\": \"move <W>/work/o/proj -> <W>/archives/o/proj\",\n      \"status\": \"refused\",\n      \"step\": \"directory\"\n    },\n    {\n      \"detail\": \"mark proj archived in local/project-lifecycle.json (tm project has no archive verb)\",\n      \"status\": \"refused\",\n      \"step\": \"registry\"\n    },\n    {\n      \"detail\": \"append local/project-lifecycle.jsonl\",\n      \"status\": \"refused\",\n      \"step\": \"ledger\"\n    }\n  ],\n  \"target\": \"<W>/archives/o/proj\",\n  \"token\": null,\n  \"verb\": \"archive\"\n}",
+     "render": "ARCHIVE o/proj (dry run)  root <W>/work/o/proj\n  target <W>/archives/o/proj\n  REFUSED [stash] git stash list is not empty in <W>/work/o/proj\n  preflight     refused  1 refusal(s)\n  sync          refused  fetch --all --prune; push branches: none; tags: none; remove worktrees: 0\n  memory        refused  copy o-proj to ~/.trusty-memory/archives/o/proj/<palace> with manifest; memory archive: pending native feature\n  search        refused  remove index(es) proj\n  directory     refused  move <W>/work/o/proj -> <W>/archives/o/proj\n  registry      refused  mark proj archived in local/project-lifecycle.json (tm project has no archive verb)\n  ledger        refused  append local/project-lifecycle.jsonl\n  result: refused: no change made",
+     "token": null,
+     "events": [],
+     "exit": 2
+    }
+   ],
+   "after": {
+    "state": null,
+    "ledger": null,
+    "manifests": {},
+    "exists": {
+     "work/o/proj": true,
+     "archives/o/proj": false,
+     "archives/_no-github/proj": false,
+     "palaces/o-proj/kg.redb": true
+    },
+    "removed": [],
+    "pushes": [],
+    "net": [
+     "fetch",
+     "ls-remote"
+    ],
+    "remote_refs": "ba4372040fdec22a86282ec894df9ca872b6643e refs/heads/main\n"
+   }
+  },
+  {
+   "name": "detached-head",
+   "ops": [
     [
      "git",
      "root",
@@ -1673,11 +1713,11 @@
    ],
    "results": [
     {
-     "json": "{\n  \"alias\": \"proj\",\n  \"done\": [],\n  \"facts\": {\n    \"branches\": {\n      \"main\": \"ba4372040fdec22a86282ec894df9ca872b6643e\"\n    },\n    \"gh_config_dir\": \"/fake/gh\",\n    \"indexes\": [\n      {\n        \"id\": \"proj\",\n        \"roots\": [\n          \"<W>/work/o/proj\"\n        ]\n      }\n    ],\n    \"no_remote\": false,\n    \"owner_dir\": \"o\",\n    \"palaces\": [\n      [\n        \"o-proj\",\n        \"owner-repo\"\n      ]\n    ],\n    \"proj_dir\": \"proj\",\n    \"push_branches\": [],\n    \"push_tags\": [],\n    \"remote_url\": \"<W>/remote.git\",\n    \"tags\": {},\n    \"worktrees\": []\n  },\n  \"label\": \"o/proj\",\n  \"live\": false,\n  \"ok\": false,\n  \"ref\": \"o/proj\",\n  \"refusals\": [\n    {\n      \"code\": \"stash\",\n      \"detail\": \"git stash list is not empty in <W>/work/o/proj\"\n    }\n  ],\n  \"root\": \"<W>/work/o/proj\",\n  \"steps\": [\n    {\n      \"detail\": \"1 refusal(s)\",\n      \"status\": \"refused\",\n      \"step\": \"preflight\"\n    },\n    {\n      \"detail\": \"fetch --all --prune; push branches: none; tags: none; remove worktrees: 0\",\n      \"status\": \"refused\",\n      \"step\": \"sync\"\n    },\n    {\n      \"detail\": \"copy o-proj to ~/.trusty-memory/archives/o/proj/<palace> with manifest; memory archive: pending native feature\",\n      \"status\": \"refused\",\n      \"step\": \"memory\"\n    },\n    {\n      \"detail\": \"remove index(es) proj\",\n      \"status\": \"refused\",\n      \"step\": \"search\"\n    },\n    {\n      \"detail\": \"move <W>/work/o/proj -> <W>/archives/o/proj\",\n      \"status\": \"refused\",\n      \"step\": \"directory\"\n    },\n    {\n      \"detail\": \"mark proj archived in local/project-lifecycle.json (tm project has no archive verb)\",\n      \"status\": \"refused\",\n      \"step\": \"registry\"\n    },\n    {\n      \"detail\": \"append local/project-lifecycle.jsonl\",\n      \"status\": \"refused\",\n      \"step\": \"ledger\"\n    }\n  ],\n  \"target\": \"<W>/archives/o/proj\",\n  \"token\": null,\n  \"verb\": \"archive\"\n}",
-     "render": "ARCHIVE o/proj (dry run)  root <W>/work/o/proj\n  target <W>/archives/o/proj\n  REFUSED [stash] git stash list is not empty in <W>/work/o/proj\n  preflight     refused  1 refusal(s)\n  sync          refused  fetch --all --prune; push branches: none; tags: none; remove worktrees: 0\n  memory        refused  copy o-proj to ~/.trusty-memory/archives/o/proj/<palace> with manifest; memory archive: pending native feature\n  search        refused  remove index(es) proj\n  directory     refused  move <W>/work/o/proj -> <W>/archives/o/proj\n  registry      refused  mark proj archived in local/project-lifecycle.json (tm project has no archive verb)\n  ledger        refused  append local/project-lifecycle.jsonl\n  result: refused: no change made",
-     "token": null,
+     "json": "{\n  \"alias\": \"proj\",\n  \"done\": [],\n  \"facts\": {\n    \"branches\": {\n      \"main\": \"ba4372040fdec22a86282ec894df9ca872b6643e\"\n    },\n    \"gh_config_dir\": \"/fake/gh\",\n    \"indexes\": [\n      {\n        \"id\": \"proj\",\n        \"roots\": [\n          \"<W>/work/o/proj\"\n        ]\n      }\n    ],\n    \"no_remote\": false,\n    \"owner_dir\": \"o\",\n    \"palaces\": [\n      [\n        \"o-proj\",\n        \"owner-repo\"\n      ]\n    ],\n    \"proj_dir\": \"proj\",\n    \"push_branches\": [],\n    \"push_tags\": [],\n    \"remote_url\": \"<W>/remote.git\",\n    \"tags\": {},\n    \"worktrees\": []\n  },\n  \"label\": \"o/proj\",\n  \"live\": false,\n  \"ok\": true,\n  \"ref\": \"o/proj\",\n  \"refusals\": [],\n  \"root\": \"<W>/work/o/proj\",\n  \"steps\": [\n    {\n      \"detail\": \"no live session, clean trees, GitHub reachable\",\n      \"status\": \"ok\",\n      \"step\": \"preflight\"\n    },\n    {\n      \"detail\": \"fetch --all --prune; push branches: none; tags: none; remove worktrees: 0\",\n      \"status\": \"planned\",\n      \"step\": \"sync\"\n    },\n    {\n      \"detail\": \"copy o-proj to ~/.trusty-memory/archives/o/proj/<palace> with manifest; memory archive: pending native feature\",\n      \"status\": \"planned\",\n      \"step\": \"memory\"\n    },\n    {\n      \"detail\": \"remove index(es) proj\",\n      \"status\": \"planned\",\n      \"step\": \"search\"\n    },\n    {\n      \"detail\": \"move <W>/work/o/proj -> <W>/archives/o/proj\",\n      \"status\": \"planned\",\n      \"step\": \"directory\"\n    },\n    {\n      \"detail\": \"mark proj archived in local/project-lifecycle.json (tm project has no archive verb)\",\n      \"status\": \"planned\",\n      \"step\": \"registry\"\n    },\n    {\n      \"detail\": \"append local/project-lifecycle.jsonl\",\n      \"status\": \"planned\",\n      \"step\": \"ledger\"\n    }\n  ],\n  \"target\": \"<W>/archives/o/proj\",\n  \"token\": \"<TOKEN>\",\n  \"verb\": \"archive\"\n}",
+     "render": "ARCHIVE o/proj (dry run)  root <W>/work/o/proj\n  target <W>/archives/o/proj\n  preflight     ok       no live session, clean trees, GitHub reachable\n  sync          planned  fetch --all --prune; push branches: none; tags: none; remove worktrees: 0\n  memory        planned  copy o-proj to ~/.trusty-memory/archives/o/proj/<palace> with manifest; memory archive: pending native feature\n  search        planned  remove index(es) proj\n  directory     planned  move <W>/work/o/proj -> <W>/archives/o/proj\n  registry      planned  mark proj archived in local/project-lifecycle.json (tm project has no archive verb)\n  ledger        planned  append local/project-lifecycle.jsonl\n  result: plan ok; confirm token <TOKEN>",
+     "token": "a930c5811125422a",
      "events": [],
-     "exit": 2
+     "exit": 0
     }
    ],
    "after": {
@@ -1869,7 +1909,7 @@
     "state": "{\n  \"projects\": {\n    \"proj\": {\n      \"archived_root\": \"<W>/archives/o/proj\",\n      \"at\": \"2027-01-15T08:00:00Z\",\n      \"label\": \"o/proj\",\n      \"no_remote\": false,\n      \"original_root\": \"<W>/work/o/proj\",\n      \"owner\": \"o\",\n      \"remote_url\": \"<W>/remote.git\",\n      \"repo\": \"proj\",\n      \"state\": \"archived\"\n    }\n  }\n}",
     "ledger": "{\"alias\": \"proj\", \"at\": \"2027-01-15T08:00:00Z\", \"branches\": {\"main\": \"ba4372040fdec22a86282ec894df9ca872b6643e\", \"side\": \"ba4372040fdec22a86282ec894df9ca872b6643e\"}, \"final_location\": \"<W>/archives/o/proj\", \"indexes_removed\": [\"proj\"], \"memory_archive\": {\"o-proj\": \"<W>/mem/o/proj/o-proj\"}, \"no_remote\": false, \"original_root\": \"<W>/work/o/proj\", \"project\": \"o/proj\", \"remote_url\": \"<W>/remote.git\", \"tags\": {}, \"verb\": \"archive\"}\n",
     "manifests": {
-     "mem/o/proj/o-proj/ARCHIVE-MANIFEST.json": "{\n  \"archived_at\": \"2027-01-15T08:00:00Z\",\n  \"compact\": \"dry-run ok\",\n  \"files\": {\n    \"kg.redb\": {\n      \"bytes\": 5,\n      \"sha256\": \"eef93e1d14482804277fca0172464032d1a4fdbcc338524059fa1e861454ad4d\"\n    },\n    \"palace.json\": {\n      \"bytes\": 115,\n      \"sha256\": \"ef9678e841b6303d5e58dbff8c1b496f0bc462cc4a2fdc5ada9246fd1d7634ef\"\n    },\n    \"recall.redb\": {\n      \"bytes\": 6,\n      \"sha256\": \"2ed6b4c1ae9f8249477df9193d20e75474c152748e0f2a2cc224ead2e1c8769d\"\n    }\n  },\n  \"palace\": \"o-proj\",\n  \"source\": \"<W>/palaces/o-proj\",\n  \"source_version\": \"trusty-memory 0.0-test\",\n  \"status\": \"memory archive: pending native feature (interim copy; the palace was left in place)\",\n  \"vectors\": 7\n}"
+     "mem/o/proj/o-proj/ARCHIVE-MANIFEST.json": "{\n  \"archived_at\": \"2027-01-15T08:00:00Z\",\n  \"compact\": \"dry-run ok\",\n  \"files\": {\n    \"kg.redb\": {\n      \"bytes\": 5,\n      \"sha256\": \"eef93e1d14482804277fca0172464032d1a4fdbcc338524059fa1e861454ad4d\"\n    },\n    \"palace.json\": {\n      \"bytes\": 115,\n      \"sha256\": \"34994d76b6ab03ae9d220d7ac56f3c239fdc463bf93afcef387281ed4eaa4bf6\"\n    },\n    \"recall.redb\": {\n      \"bytes\": 6,\n      \"sha256\": \"2ed6b4c1ae9f8249477df9193d20e75474c152748e0f2a2cc224ead2e1c8769d\"\n    }\n  },\n  \"palace\": \"o-proj\",\n  \"source\": \"<W>/palaces/o-proj\",\n  \"source_version\": \"trusty-memory 0.0-test\",\n  \"status\": \"memory archive: pending native feature (interim copy; the palace was left in place)\",\n  \"vectors\": 7\n}"
     },
     "exists": {
      "work/o/proj": false,
@@ -2439,7 +2479,7 @@
     "state": "{\n  \"projects\": {\n    \"proj\": {\n      \"archived_root\": null,\n      \"at\": \"2027-01-15T08:00:00Z\",\n      \"label\": \"o/proj\",\n      \"no_remote\": false,\n      \"original_root\": \"<W>/work/o/proj\",\n      \"owner\": \"o\",\n      \"remote_url\": \"<W>/remote.git\",\n      \"repo\": \"proj\",\n      \"state\": \"decommissioned\"\n    }\n  }\n}",
     "ledger": "{\"alias\": \"proj\", \"at\": \"2027-01-15T08:00:00Z\", \"branches\": {\"main\": \"ba4372040fdec22a86282ec894df9ca872b6643e\"}, \"final_location\": \"deleted\", \"indexes_removed\": [\"proj\"], \"memory_archive\": {\"o-proj\": \"<W>/mem/o/proj/o-proj\"}, \"no_remote\": false, \"original_root\": \"<W>/work/o/proj\", \"project\": \"o/proj\", \"remote_url\": \"<W>/remote.git\", \"tags\": {}, \"verb\": \"decommission\"}\n",
     "manifests": {
-     "mem/o/proj/o-proj/ARCHIVE-MANIFEST.json": "{\n  \"archived_at\": \"2027-01-15T08:00:00Z\",\n  \"compact\": \"dry-run ok\",\n  \"files\": {\n    \"kg.redb\": {\n      \"bytes\": 5,\n      \"sha256\": \"eef93e1d14482804277fca0172464032d1a4fdbcc338524059fa1e861454ad4d\"\n    },\n    \"palace.json\": {\n      \"bytes\": 115,\n      \"sha256\": \"be48fcfc288e23796a529a2848127447f0f7ed3e3774d894a62ce60bace643da\"\n    },\n    \"recall.redb\": {\n      \"bytes\": 6,\n      \"sha256\": \"2ed6b4c1ae9f8249477df9193d20e75474c152748e0f2a2cc224ead2e1c8769d\"\n    }\n  },\n  \"palace\": \"o-proj\",\n  \"source\": \"<W>/palaces/o-proj\",\n  \"source_version\": \"trusty-memory 0.0-test\",\n  \"status\": \"memory archive: pending native feature (interim copy; the palace was left in place)\",\n  \"vectors\": 7\n}"
+     "mem/o/proj/o-proj/ARCHIVE-MANIFEST.json": "{\n  \"archived_at\": \"2027-01-15T08:00:00Z\",\n  \"compact\": \"dry-run ok\",\n  \"files\": {\n    \"kg.redb\": {\n      \"bytes\": 5,\n      \"sha256\": \"eef93e1d14482804277fca0172464032d1a4fdbcc338524059fa1e861454ad4d\"\n    },\n    \"palace.json\": {\n      \"bytes\": 115,\n      \"sha256\": \"5ab21073f86136bf470020571e72d8ec5a3d7e5b07046390a2a3a35cb86aecde\"\n    },\n    \"recall.redb\": {\n      \"bytes\": 6,\n      \"sha256\": \"2ed6b4c1ae9f8249477df9193d20e75474c152748e0f2a2cc224ead2e1c8769d\"\n    }\n  },\n  \"palace\": \"o-proj\",\n  \"source\": \"<W>/palaces/o-proj\",\n  \"source_version\": \"trusty-memory 0.0-test\",\n  \"status\": \"memory archive: pending native feature (interim copy; the palace was left in place)\",\n  \"vectors\": 7\n}"
     },
     "exists": {
      "work/o/proj": false,
@@ -2693,7 +2733,7 @@
     "state": "{\n  \"projects\": {}\n}",
     "ledger": "{\"alias\": \"proj\", \"at\": \"2027-01-15T08:00:00Z\", \"branches\": {\"main\": \"ba4372040fdec22a86282ec894df9ca872b6643e\"}, \"final_location\": \"<W>/archives/o/proj\", \"indexes_removed\": [\"proj\"], \"memory_archive\": {\"o-proj\": \"<W>/mem/o/proj/o-proj\"}, \"no_remote\": false, \"original_root\": \"<W>/work/o/proj\", \"project\": \"o/proj\", \"remote_url\": \"<W>/remote.git\", \"tags\": {}, \"verb\": \"archive\"}\n{\"alias\": \"proj\", \"at\": \"2027-01-15T08:00:00Z\", \"final_location\": \"<W>/work/o/proj\", \"project\": \"o/proj\", \"restored_from\": \"<W>/archives/o/proj\", \"verb\": \"restore\"}\n",
     "manifests": {
-     "mem/o/proj/o-proj/ARCHIVE-MANIFEST.json": "{\n  \"archived_at\": \"2027-01-15T08:00:00Z\",\n  \"compact\": \"dry-run ok\",\n  \"files\": {\n    \"kg.redb\": {\n      \"bytes\": 5,\n      \"sha256\": \"eef93e1d14482804277fca0172464032d1a4fdbcc338524059fa1e861454ad4d\"\n    },\n    \"palace.json\": {\n      \"bytes\": 115,\n      \"sha256\": \"0b08dc184538b05f43131e9fb630fcc16de925a24595f0240264bd6d42e18208\"\n    },\n    \"recall.redb\": {\n      \"bytes\": 6,\n      \"sha256\": \"2ed6b4c1ae9f8249477df9193d20e75474c152748e0f2a2cc224ead2e1c8769d\"\n    }\n  },\n  \"palace\": \"o-proj\",\n  \"source\": \"<W>/palaces/o-proj\",\n  \"source_version\": \"trusty-memory 0.0-test\",\n  \"status\": \"memory archive: pending native feature (interim copy; the palace was left in place)\",\n  \"vectors\": 7\n}"
+     "mem/o/proj/o-proj/ARCHIVE-MANIFEST.json": "{\n  \"archived_at\": \"2027-01-15T08:00:00Z\",\n  \"compact\": \"dry-run ok\",\n  \"files\": {\n    \"kg.redb\": {\n      \"bytes\": 5,\n      \"sha256\": \"eef93e1d14482804277fca0172464032d1a4fdbcc338524059fa1e861454ad4d\"\n    },\n    \"palace.json\": {\n      \"bytes\": 115,\n      \"sha256\": \"2ec809b13b027e5163245c0ee8ee2e69d815d6b9b45fd41cc4de2cbe4361a797\"\n    },\n    \"recall.redb\": {\n      \"bytes\": 6,\n      \"sha256\": \"2ed6b4c1ae9f8249477df9193d20e75474c152748e0f2a2cc224ead2e1c8769d\"\n    }\n  },\n  \"palace\": \"o-proj\",\n  \"source\": \"<W>/palaces/o-proj\",\n  \"source_version\": \"trusty-memory 0.0-test\",\n  \"status\": \"memory archive: pending native feature (interim copy; the palace was left in place)\",\n  \"vectors\": 7\n}"
     },
     "exists": {
      "work/o/proj": true,
@@ -2828,7 +2868,7 @@
     "state": "{\n  \"projects\": {\n    \"proj\": {\n      \"archived_root\": \"<W>/archives/o/proj\",\n      \"at\": \"2027-01-15T08:00:00Z\",\n      \"label\": \"o/proj\",\n      \"no_remote\": false,\n      \"original_root\": \"<W>/work/o/proj\",\n      \"owner\": \"o\",\n      \"remote_url\": \"<W>/remote.git\",\n      \"repo\": \"proj\",\n      \"state\": \"archived\"\n    }\n  }\n}",
     "ledger": "{\"alias\": \"proj\", \"at\": \"2027-01-15T08:00:00Z\", \"branches\": {\"main\": \"ba4372040fdec22a86282ec894df9ca872b6643e\"}, \"final_location\": \"<W>/archives/o/proj\", \"indexes_removed\": [\"proj\"], \"memory_archive\": {\"o-proj\": \"<W>/mem/o/proj/o-proj\"}, \"no_remote\": false, \"original_root\": \"<W>/work/o/proj\", \"project\": \"o/proj\", \"remote_url\": \"<W>/remote.git\", \"tags\": {}, \"verb\": \"archive\"}\n",
     "manifests": {
-     "mem/o/proj/o-proj/ARCHIVE-MANIFEST.json": "{\n  \"archived_at\": \"2027-01-15T08:00:00Z\",\n  \"compact\": \"dry-run ok\",\n  \"files\": {\n    \"kg.redb\": {\n      \"bytes\": 5,\n      \"sha256\": \"eef93e1d14482804277fca0172464032d1a4fdbcc338524059fa1e861454ad4d\"\n    },\n    \"palace.json\": {\n      \"bytes\": 115,\n      \"sha256\": \"d58c7b432bbcb4318df2affdba0f0452f9578073ef31d6010303b4033391e4e2\"\n    },\n    \"recall.redb\": {\n      \"bytes\": 6,\n      \"sha256\": \"2ed6b4c1ae9f8249477df9193d20e75474c152748e0f2a2cc224ead2e1c8769d\"\n    }\n  },\n  \"palace\": \"o-proj\",\n  \"source\": \"<W>/palaces/o-proj\",\n  \"source_version\": \"trusty-memory 0.0-test\",\n  \"status\": \"memory archive: pending native feature (interim copy; the palace was left in place)\",\n  \"vectors\": 7\n}"
+     "mem/o/proj/o-proj/ARCHIVE-MANIFEST.json": "{\n  \"archived_at\": \"2027-01-15T08:00:00Z\",\n  \"compact\": \"dry-run ok\",\n  \"files\": {\n    \"kg.redb\": {\n      \"bytes\": 5,\n      \"sha256\": \"eef93e1d14482804277fca0172464032d1a4fdbcc338524059fa1e861454ad4d\"\n    },\n    \"palace.json\": {\n      \"bytes\": 115,\n      \"sha256\": \"f5e86cd4586c7450455ef1e76c61b3caf50b2063c8167137d0249b1da558b738\"\n    },\n    \"recall.redb\": {\n      \"bytes\": 6,\n      \"sha256\": \"2ed6b4c1ae9f8249477df9193d20e75474c152748e0f2a2cc224ead2e1c8769d\"\n    }\n  },\n  \"palace\": \"o-proj\",\n  \"source\": \"<W>/palaces/o-proj\",\n  \"source_version\": \"trusty-memory 0.0-test\",\n  \"status\": \"memory archive: pending native feature (interim copy; the palace was left in place)\",\n  \"vectors\": 7\n}"
     },
     "exists": {
      "work/o/proj": false,
@@ -3570,7 +3610,7 @@
     "state": "{\n  \"projects\": {\n    \"proj\": {\n      \"archived_root\": \"<W>/archives/o/proj\",\n      \"at\": \"2027-01-15T08:00:00Z\",\n      \"label\": \"o/proj\",\n      \"no_remote\": false,\n      \"original_root\": \"<W>/work/o/proj\",\n      \"owner\": \"o\",\n      \"remote_url\": \"<W>/remote.git\",\n      \"repo\": \"proj\",\n      \"state\": \"archived\"\n    }\n  }\n}",
     "ledger": "{\"alias\": \"proj\", \"at\": \"2027-01-15T08:00:00Z\", \"branches\": {\"main\": \"ba4372040fdec22a86282ec894df9ca872b6643e\"}, \"final_location\": \"<W>/archives/o/proj\", \"indexes_removed\": [\"proj\"], \"memory_archive\": {\"o-proj\": \"<W>/mem/o/proj/o-proj\"}, \"no_remote\": false, \"original_root\": \"<W>/work/o/proj\", \"project\": \"o/proj\", \"remote_url\": \"<W>/remote.git\", \"tags\": {}, \"verb\": \"archive\"}\n",
     "manifests": {
-     "mem/o/proj/o-proj/ARCHIVE-MANIFEST.json": "{\n  \"archived_at\": \"2027-01-15T08:00:00Z\",\n  \"compact\": \"dry-run ok\",\n  \"files\": {\n    \"kg.redb\": {\n      \"bytes\": 5,\n      \"sha256\": \"eef93e1d14482804277fca0172464032d1a4fdbcc338524059fa1e861454ad4d\"\n    },\n    \"palace.json\": {\n      \"bytes\": 115,\n      \"sha256\": \"c1cdea8953aa14a732333f764543e11d15d553ad05d81b5f908e46d4e15ee9b8\"\n    },\n    \"recall.redb\": {\n      \"bytes\": 6,\n      \"sha256\": \"2ed6b4c1ae9f8249477df9193d20e75474c152748e0f2a2cc224ead2e1c8769d\"\n    }\n  },\n  \"palace\": \"o-proj\",\n  \"source\": \"<W>/palaces/o-proj\",\n  \"source_version\": \"trusty-memory 0.0-test\",\n  \"status\": \"memory archive: pending native feature (interim copy; the palace was left in place)\",\n  \"vectors\": 7\n}"
+     "mem/o/proj/o-proj/ARCHIVE-MANIFEST.json": "{\n  \"archived_at\": \"2027-01-15T08:00:00Z\",\n  \"compact\": \"dry-run ok\",\n  \"files\": {\n    \"kg.redb\": {\n      \"bytes\": 5,\n      \"sha256\": \"eef93e1d14482804277fca0172464032d1a4fdbcc338524059fa1e861454ad4d\"\n    },\n    \"palace.json\": {\n      \"bytes\": 115,\n      \"sha256\": \"afa405bfdd842bd67b6cde8dd1babe4acb4a04e56a6377abe236320196eb7687\"\n    },\n    \"recall.redb\": {\n      \"bytes\": 6,\n      \"sha256\": \"2ed6b4c1ae9f8249477df9193d20e75474c152748e0f2a2cc224ead2e1c8769d\"\n    }\n  },\n  \"palace\": \"o-proj\",\n  \"source\": \"<W>/palaces/o-proj\",\n  \"source_version\": \"trusty-memory 0.0-test\",\n  \"status\": \"memory archive: pending native feature (interim copy; the palace was left in place)\",\n  \"vectors\": 7\n}"
     },
     "exists": {
      "work/o/proj": false,
@@ -3986,6 +4026,73 @@
     ],
     "remote_refs": "ba4372040fdec22a86282ec894df9ca872b6643e refs/heads/main\n"
    }
+  }
+ ],
+ "cli": [
+  {
+   "args": [
+    "-h"
+   ],
+   "stdout": "usage: project_lifecycle.py [-h] [--live] [--json] [--confirm CONFIRM]\n                            [--name NAME]\n                            {archive,decommission,restore,plan} project\n\nArchive, decommission or restore a tm-registered project (dry run unless\n--live).\n\npositional arguments:\n  {archive,decommission,restore,plan}\n  project               <owner>/<project> (the registry label)\n\noptions:\n  -h, --help            show this help message and exit\n  --live                execute; the default is a dry run\n  --json\n  --confirm CONFIRM     plan token from a prior dry run; a mismatch refuses\n  --name NAME           decommission: the project name typed to confirm\n",
+   "stderr": "",
+   "code": 0
+  },
+  {
+   "args": [
+    "nuke",
+    "x"
+   ],
+   "stdout": "",
+   "stderr": "usage: project_lifecycle.py [-h] [--live] [--json] [--confirm CONFIRM]\n                            [--name NAME]\n                            {archive,decommission,restore,plan} project\nproject_lifecycle.py: error: argument verb: invalid choice: 'nuke' (choose from 'archive', 'decommission', 'restore', 'plan')\n",
+   "code": 2
+  },
+  {
+   "args": [
+    "archive"
+   ],
+   "stdout": "",
+   "stderr": "usage: project_lifecycle.py [-h] [--live] [--json] [--confirm CONFIRM]\n                            [--name NAME]\n                            {archive,decommission,restore,plan} project\nproject_lifecycle.py: error: the following arguments are required: project\n",
+   "code": 2
+  },
+  {
+   "args": [
+    "archive",
+    "a",
+    "b"
+   ],
+   "stdout": "",
+   "stderr": "usage: project_lifecycle.py [-h] [--live] [--json] [--confirm CONFIRM]\n                            [--name NAME]\n                            {archive,decommission,restore,plan} project\nproject_lifecycle.py: error: unrecognized arguments: b\n",
+   "code": 2
+  },
+  {
+   "args": [
+    "plan",
+    "o/p",
+    "--live"
+   ],
+   "stdout": "",
+   "stderr": "usage: project_lifecycle.py [-h] [--live] [--json] [--confirm CONFIRM]\n                            [--name NAME]\n                            {archive,decommission,restore,plan} project\nproject_lifecycle.py: error: plan is a dry run; use archive --live\n",
+   "code": 2
+  },
+  {
+   "args": [
+    "--bogus",
+    "archive",
+    "x"
+   ],
+   "stdout": "",
+   "stderr": "usage: project_lifecycle.py [-h] [--live] [--json] [--confirm CONFIRM]\n                            [--name NAME]\n                            {archive,decommission,restore,plan} project\nproject_lifecycle.py: error: unrecognized arguments: --bogus\n",
+   "code": 2
+  },
+  {
+   "args": [
+    "archive",
+    "x",
+    "--confirm"
+   ],
+   "stdout": "",
+   "stderr": "usage: project_lifecycle.py [-h] [--live] [--json] [--confirm CONFIRM]\n                            [--name NAME]\n                            {archive,decommission,restore,plan} project\nproject_lifecycle.py: error: argument --confirm: expected one argument\n",
+   "code": 2
   }
  ],
  "remote_ok": [

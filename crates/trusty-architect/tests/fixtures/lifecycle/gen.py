@@ -9,7 +9,8 @@ the Rust test replays verbatim; every `exec` op records the plan (`--json` text)
 on_step events and the exit code, and the case ends with the world: the state file, the ledger, each
 memory manifest, which paths exist, the removed indexes, the pushes and the remote's refs. The temp dir is
 written as <W>; a confirm token is written as <TOKEN>, and `token` is the fingerprint of the plan with its
-root and target scrubbed. Every user, owner, project, palace and index below is made up.
+root and target scrubbed. `cli` records the argparse paths (help and usage errors), which run no port.
+Every user, owner, project, palace and index below is made up.
 """
 import json
 import os
@@ -269,9 +270,8 @@ CASES = [
                                     X("archive", "o/proj", True, "<DRY>")]},
     {"name": "literal-wrong-token", "ops": [X("archive", "o/proj", True, "0000000000000000")]},
     {"name": "not-registered-and-root-missing", "ops": [X("archive", "o/nope"), ["rename", "work/o/proj", "work/o/proj-gone"], X("archive", "o/proj")]},
-    {"name": "stash-and-detached", "ops": [["write", "work/o/proj/a.txt", "changed"], ["git", "root", "stash", "-q"],
-                                           ["git", "root", "checkout", "-q", "--detach"], ["commit", "root", "e.txt", "e"],
-                                           X("archive", "o/proj")]},
+    {"name": "stash", "ops": [["write", "work/o/proj/a.txt", "changed"], ["git", "root", "stash", "-q"], X("archive", "o/proj")]},
+    {"name": "detached-head", "ops": [["git", "root", "checkout", "-q", "--detach"], ["commit", "root", "e.txt", "e"], X("archive", "o/proj")]},
     {"name": "detached-worktree", "ops": [["git", "root", "worktree", "add", "-q", "--detach", "<W>/wt"], X("archive", "o/proj")]},
     {"name": "worktree-removed-on-sync", "ops": [["git", "root", "worktree", "add", "-q", "-b", "side", "<W>/wt2"],
                                                  X("archive", "o/proj"), X("archive", "o/proj", True)]},
@@ -399,11 +399,25 @@ def run_dash_with_plan_token(c):
         shutil.rmtree(w)
 
 
+def run_cli(args):
+    w = os.path.realpath(tempfile.mkdtemp())
+    try:
+        p = subprocess.run([sys.executable, "-I", os.path.join(SRC, "project_lifecycle.py"), *args], capture_output=True, text=True,
+                           env={"PATH": "/usr/bin:/bin", "HOME": w}, cwd=w, timeout=30)
+        return {"args": args, "stdout": p.stdout, "stderr": p.stderr, "code": p.returncode}
+    finally:
+        shutil.rmtree(w)
+
+
+CLI = [["-h"], ["nuke", "x"], ["archive"], ["archive", "a", "b"], ["plan", "o/p", "--live"], ["--bogus", "archive", "x"],
+       ["archive", "x", "--confirm"]]
+
 rows = [run_case(c) for c in CASES]
+cli = [run_cli(a) for a in CLI]
 dash = [run_dash_with_plan_token(c) for c in DASH]
 remote = [{"url": u, "label": l, "result": plp.Ports.remote_ok(None, u, l)} for u, l in (
     ("git@github.com:o/proj.git", "o/proj"), ("https://GitHub.com/O/Proj.GIT/", "o/proj"), ("https://github.com/o/other", "o/proj"),
     ("https://gitlab.com/o/proj", "o/proj"), ("", "o/proj"), (None, "o/proj"), ("https://github.com/o/a/b", "o/b"),
     ("https://github.com/o/.git", "o/.git"), ("ssh://git@github.com/o/proj.git\n", "o/proj"), ("https://github.com/o/pr oj", "o/pr oj"))]
-print(json.dumps({"source": SOURCE, "now": NOW, "git_env": GIT_ENV, "cases": rows, "dash": dash, "remote_ok": remote}, indent=1, ensure_ascii=False))
+print(json.dumps({"source": SOURCE, "now": NOW, "git_env": GIT_ENV, "cases": rows, "dash": dash, "cli": cli, "remote_ok": remote}, indent=1, ensure_ascii=False))
 shutil.rmtree(EXPORT)
