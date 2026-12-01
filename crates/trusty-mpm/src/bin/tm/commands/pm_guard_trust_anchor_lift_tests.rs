@@ -128,3 +128,16 @@ fn an_unclosed_subshell_or_an_anchor_write_is_still_denied_12429() {
         );
     }
 }
+
+/// #12429 AC4: a multi-line `"` that never closes is a parse error, so a
+/// command holding a trust-anchor write is refused wherever the write sits.
+#[test]
+fn a_multi_line_quote_that_never_closes_is_refused_12429() {
+    let fx = main_checkout();
+    for command in [
+        "echo x > ~/.trusty-mpm/config.toml; git commit -m \"a (b)\n\nc\ncat > f.txt <<'E'\nit's\nE", // path-literal: allow (guard input)
+        "git commit -m \"a (b)\n\nc\ncat > f.txt <<'E'\nit's\nE\necho x > ~/.trusty-mpm/config.toml", // path-literal: allow (guard input)
+    ] {
+        assert!(verdict(&fx, command).is_some(), "allowed: {command}");
+    }
+}
