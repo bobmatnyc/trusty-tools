@@ -86,14 +86,17 @@ impl HnswStore {
     /// What: a tripped breaker refuses it (#9487). Validates every group
     /// (drawer key, chunk count, dimension), then takes the insert gate within
     /// the op budget — a gate that does not come free fails here, before any
-    /// write. Then writes each group with its stamp's precision, tombstones
+    /// write. A breaker tripped while it waited (the watcher abandoned this
+    /// call, #12398) also fails here, before any write, even though the gate
+    /// came free later. Then writes each group with its stamp's precision, tombstones
     /// each row whose drawer is not in `live` (a drawer added since the caller's
     /// snapshot is in `live` and keeps its rows), writes or removes the stamp,
     /// commits, and rebuilds the graph from redb. `progress` ticks after the
     /// gate, the commit and the graph build. Returns the rows written.
     /// Test: `replace_all_rewrites_every_row_and_stamps`,
     /// `forced_reembed_replaces_vectors_that_were_not_missing`,
-    /// `a_rebuild_behind_a_parked_insert_gate_fails_within_the_budget`.
+    /// `a_rebuild_behind_a_parked_insert_gate_fails_within_the_budget`,
+    /// `an_abandoned_rebuild_that_later_takes_the_gate_commits_nothing`.
     pub(crate) fn replace_all(
         &self,
         groups: &[(String, Vec<Vec<f32>>)],
@@ -128,6 +131,9 @@ impl HnswStore {
         // #12271: held from before the write to the graph swap, so no insert
         // lands in a graph the swap discards.
         let gate = self.bounded_gate("rebuild")?;
+        // #12398: the watcher may have abandoned this task while it waited on
+        // the gate; the caller already has its error, so write nothing.
+        self.refuse_if_tripped()?;
         progress.advance();
         let wtx = self.db.begin_write()?;
         let mut rows = 0;

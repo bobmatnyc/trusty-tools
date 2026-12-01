@@ -7,10 +7,13 @@
 //! Test: this file IS the tests.
 
 use std::collections::HashSet;
+use std::sync::Arc;
+use std::time::Duration;
 
 use uuid::Uuid;
 
 use super::embedder_identity::{EmbedderIdentity, IdentityCheck, StampRead};
+use super::hnsw_store::op_budget::{OpBudgetError, op_budget_error};
 use super::vector::{UsearchStore, VectorStore};
 
 fn ident(model: &str, dim: usize, int8: bool) -> EmbedderIdentity {
@@ -167,4 +170,91 @@ async fn a_write_into_an_unstamped_palace_with_vectors_does_not_stamp() {
         .await
         .expect("new row");
     assert_eq!(store.read_stamp(), StampRead::Absent);
+}
+
+/// The watcher's budget in the #12398 test: it abandons the rebuild here.
+const WATCHER_BUDGET: Duration = Duration::from_millis(300);
+/// The abandoned task's own gate wait in the #12398 test; far past the
+/// watcher's, so the task is still waiting when the test frees the gate.
+const TASK_GATE_WAIT: Duration = Duration::from_secs(60);
+/// Bound on every wait in the #12398 test that would hang on a regression.
+const WATCHDOG: Duration = Duration::from_secs(30);
+
+/// #12398: a rebuild the watcher abandoned while it waited on the insert gate
+/// commits nothing when it takes the gate later: rows and stamp stay old.
+///
+/// The interleaving is fixed, not timed: the watcher's budget is read on the
+/// first poll, the task's longer gate wait only after `go`, and the test frees
+/// the gate only after the caller has the watcher's verdict.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // #12398: the parked gate is the point
+async fn an_abandoned_rebuild_that_later_takes_the_gate_commits_nothing() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let path = dir.path().join("idx.usearch");
+    let store = UsearchStore::new(path.clone(), 384).expect("open");
+    let (id, old) = (Uuid::new_v4(), ident("old", 384, false));
+    let live: HashSet<String> = [id.to_string()].into();
+    store
+        .replace_all_vectors(
+            vec![(id.to_string(), vec![axis(0)])],
+            live.clone(),
+            Some(old.clone()),
+        )
+        .await
+        .expect("seed");
+    let hnsw = store.hnsw_arc_for_test();
+    let idle_refs = Arc::strong_count(&hnsw);
+    hnsw.op_breaker().set_budget_for_test(WATCHER_BUDGET);
+    let (go, wait_go) = std::sync::mpsc::channel::<()>();
+    let worker = hnsw.clone();
+    let err = {
+        let _parked = hnsw.park_insert_gate_for_test();
+        let call = hnsw.run_bounded_progress("rebuild", move |progress| {
+            wait_go.recv().expect("go");
+            let groups = vec![(id.to_string(), vec![axis(1)])];
+            let new = ident("new", 384, false);
+            Ok(worker.replace_all(&groups, &live, Some(&new), &progress)?)
+        });
+        tokio::pin!(call);
+        assert!(
+            futures::poll!(&mut call).is_pending(),
+            "the watcher is armed"
+        );
+        hnsw.op_breaker().set_budget_for_test(TASK_GATE_WAIT);
+        go.send(()).expect("send go");
+        tokio::time::timeout(WATCHDOG, call)
+            .await
+            .expect("the watcher answers at its budget")
+            .expect_err("the gate is parked past the watcher's budget")
+    };
+    assert!(
+        matches!(
+            op_budget_error(&*err),
+            Some(OpBudgetError::BudgetExceeded { .. })
+        ),
+        "{err:#}"
+    );
+    for _ in 0..WATCHDOG.as_millis() / 10 {
+        if Arc::strong_count(&hnsw) <= idle_refs {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(
+        Arc::strong_count(&hnsw),
+        idle_refs,
+        "the abandoned task returned"
+    );
+    assert_eq!(
+        store.read_stamp(),
+        StampRead::Stamped(old.clone()),
+        "stamp unchanged"
+    );
+    drop((hnsw, store));
+    let reopened = UsearchStore::new(path, 384).expect("reopen");
+    assert_eq!(reopened.read_stamp(), StampRead::Stamped(old));
+    let hits = reopened.search(&axis(0), 3).await.expect("search");
+    let best = hits.first().expect("old row served");
+    assert_eq!(best.drawer_id, id);
+    assert!(best.score > 0.99, "old vector intact: {}", best.score);
 }
