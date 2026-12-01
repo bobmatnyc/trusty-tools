@@ -125,3 +125,82 @@ fn window8_known_absent_owner_kinds_are_counted_apart() -> TestResult {
     assert!(text.contains("alert match: 100.0%"), "{text}");
     Ok(())
 }
+
+/// Writes the window-8 ack race: two scheduler-only `pm_message` alerts (one
+/// held by the live triage 30 s after its cycle, one 500 s after) and one
+/// poller-only (held 40 s after its cycle). `raced` false leaves the held
+/// rows out.
+fn ack_race_fixture(dir: &std::path::Path, raced: bool) -> TestResult<parity::Report> {
+    let l = layout(dir);
+    fs::create_dir_all(dir.join("inbox"))?;
+    let (a, b, c) = ("aaaaaaaaaaaa", "bbbbbbbbbbbb", "cccccccccccc");
+    let first = vec![
+        key("tm-a", "ctx", "31"),
+        key("mcp:a", "pm_message", a),
+        key("mcp:b", "pm_message", b),
+    ];
+    let mut log = String::new();
+    for i in 0..3 {
+        let alerts = if i == 0 { first.clone() } else { vec![] };
+        let r = record(T0 + 60 * i, alerts, vec![]);
+        log += &format!("{}\n", serde_json::to_string(&r)?);
+    }
+    fs::write(l.shadow_log(), log)?;
+    let alert = |ts: &str, s: &str, k: &str, f: &str| {
+        format!(
+            "{{\"ts\": \"2023-11-15T00:{ts}Z\", \"session\": \"{s}\", \"pane\": \"\", \
+             \"kind\": \"{k}\", \"fingerprint\": \"{f}\"}}\n"
+        )
+    };
+    let rows = alert("00:30", "tm-a", "ctx", "31") + &alert("01:30", "mcp:c", "pm_message", c);
+    fs::write(l.alerts(), rows)?;
+    let held = |ts: &str, s: &str, id: &str| {
+        format!(
+            "{{\"ts\": \"2023-11-15T00:{ts}Z\", \"id\": \"{id}\", \"kind\": \"pm_message\", \
+             \"session\": \"{s}\", \"decision\": \"log\", \"path\": \"rule:pm_intake\", \
+             \"reason\": \"mcp message already acked or replied\"}}\n"
+        )
+    };
+    let triage = if raced {
+        held("00:30", "mcp:a", a) + &held("08:20", "mcp:b", b) + &held("01:40", "mcp:c", c)
+    } else {
+        String::new()
+    };
+    fs::write(dir.join("inbox/triage.jsonl"), triage)?;
+    Ok(parity::load(&l, T0)?)
+}
+
+/// The lines of `text` that carry the verdict's numbers.
+fn verdict_lines(text: &str) -> Vec<&str> {
+    let keep = [
+        "alerts:",
+        "wakes:",
+        "alert match:",
+        "wake match:",
+        "verdict:",
+    ];
+    text.lines()
+        .filter(|l| keep.iter().any(|k| l.starts_with(k)))
+        .collect()
+}
+
+/// #11826 window 8: a `pm_message` the live triage held as already acked
+/// within 120 s of the shadow cycle start is counted on one information
+/// line, each direction; the verdict and both percentages do not move.
+/// Red on origin/main: the report had no such line.
+#[test]
+fn window8_ack_raced_pm_messages_are_counted_but_not_discounted() -> TestResult {
+    let (with, without) = (tempfile::tempdir()?, tempfile::tempdir()?);
+    let raced = ack_race_fixture(with.path(), true)?;
+    let plain = ack_race_fixture(without.path(), false)?;
+    let (text, base) = (parity::render(&raced), parity::render(&plain));
+    let line = "pm_message ack-raced, not discounted: scheduler-only";
+    assert!(text.contains(&format!("{line} 1, poller-only 1")), "{text}");
+    assert!(base.contains(&format!("{line} 0, poller-only 0")), "{base}");
+    assert_eq!((raced.alerts, raced.wakes), (plain.alerts, plain.wakes));
+    assert_eq!(raced.alerts.scheduler_only, 2, "{text}");
+    assert_eq!(raced.alerts.poller_only, 1, "{text}");
+    assert_eq!(verdict_lines(&text), verdict_lines(&base));
+    assert_eq!(verdict_lines(&text).len(), 5, "{text}");
+    Ok(())
+}

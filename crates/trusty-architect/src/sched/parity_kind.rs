@@ -8,15 +8,21 @@
 //! joined record's window) per kind, keeping every unmatched row as an
 //! [`Unmatched`], and the folded `idle` events per side. [`render`] prints
 //! one line per kind (with its folded counts, when any), the most mismatched
-//! first, and up to `examples` unmatched rows under each.
+//! first, and up to `examples` unmatched rows under each. [`ack_raced`]
+//! counts the unmatched `pm_message` rows an ack raced (#11826).
 //! Test: `by_kind_counts_each_kind_and_lists_examples`,
-//! `parity_by_kind_flag_prints_per_kind_rows_and_examples`.
+//! `parity_by_kind_flag_prints_per_kind_rows_and_examples`,
+//! `window8_ack_raced_pm_messages_are_counted_but_not_discounted`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use super::parity::Counts;
 use super::parity_join::{Event, Fate, Joined};
 use crate::classify::alerts::iso;
+
+/// Most seconds after the shadow cycle start a live held-as-answered row may
+/// fall and still count its `pm_message` as ack-raced (#11826).
+pub const ACK_RACE_S: i64 = 120;
 
 /// One row only one side has.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,6 +97,45 @@ pub fn tally(
         }
         out.kinds.entry(r.kind.clone()).or_default().poller_only += 1;
         out.unmatched.push(r);
+    }
+    out
+}
+
+/// Counts the unmatched `pm_message` rows whose id has a live
+/// held-as-answered time in `answered` at most [`ACK_RACE_S`] after the
+/// shadow cycle start: (scheduler-only, poller-only).
+///
+/// Why: window 8's scheduler-only `pm_message` alerts were MCP messages the
+/// Architect acked between the shadow cycle and the live one (#11826); the
+/// owner decides whether to discount them, so the report only counts them.
+/// What: a scheduler-only row's cycle start is its slot; a poller-only row's
+/// is the latest joined window `[slot, slot + interval)` holding its time
+/// (none: not counted). A row counts once when any held time `t` has
+/// `0 <= t - start <= ACK_RACE_S`.
+/// Test: `window8_ack_raced_pm_messages_are_counted_but_not_discounted`.
+pub fn ack_raced(
+    unmatched: &[Unmatched],
+    answered: &HashMap<String, Vec<i64>>,
+    windows: &[(i64, i64)],
+) -> (u64, u64) {
+    let mut out = (0, 0);
+    for u in unmatched.iter().filter(|u| u.kind == "pm_message") {
+        let Some(times) = u.fingerprint.as_ref().and_then(|f| answered.get(f)) else {
+            continue;
+        };
+        let start = if u.poller {
+            let holds = |(a, b): &&(i64, i64)| (*a..*b).contains(&u.ts);
+            windows.iter().filter(holds).map(|(a, _)| *a).max()
+        } else {
+            Some(u.ts)
+        };
+        let raced =
+            start.is_some_and(|s| times.iter().any(|t| (0..=ACK_RACE_S).contains(&(t - s))));
+        match (raced, u.poller) {
+            (true, false) => out.0 += 1,
+            (true, true) => out.1 += 1,
+            _ => {}
+        }
     }
     out
 }
