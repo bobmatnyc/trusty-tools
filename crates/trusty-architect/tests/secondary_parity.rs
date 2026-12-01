@@ -222,12 +222,13 @@ fn run_bin(dir: &Path, args: &[&str], stdin: &str) -> std::process::Output {
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(stdin.as_bytes())
-        .unwrap();
+    // #12286: the binary may allow and exit before reading stdin, so a
+    // BrokenPipe on the write is expected; any other write error fails.
+    let mut pipe = child.stdin.take().unwrap();
+    if let Err(e) = pipe.write_all(stdin.as_bytes()) {
+        assert_eq!(e.kind(), std::io::ErrorKind::BrokenPipe, "stdin write: {e}");
+    }
+    drop(pipe);
     child.wait_with_output().unwrap()
 }
 
