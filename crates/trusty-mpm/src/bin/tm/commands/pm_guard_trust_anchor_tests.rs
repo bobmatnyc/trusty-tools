@@ -14,7 +14,7 @@ pub(crate) struct Fixture {
 }
 
 pub(crate) fn fixture() -> Fixture {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = tempfile::tempdir_in(fixture_base()).expect("tempdir");
     let root = std::fs::canonicalize(dir.path()).expect("canonical tempdir");
     let home = root.join("home");
     std::fs::create_dir_all(home.join(ANCHOR_ROOT)).expect("mkdir anchor root");
@@ -38,6 +38,37 @@ pub(crate) fn fixture() -> Fixture {
         anchor,
         project,
     }
+}
+
+/// Why: the tests name `/tmp/...` as a path outside every anchor. A fixture
+/// under `/tmp` (Linux with TMPDIR unset, or TMPDIR=/tmp) puts `/tmp` above
+/// the anchor, and the guard rightly refuses it.
+/// What: the system temp dir, unless it is `/tmp` or sits under it; then
+/// `/var/tmp`, which no test names.
+/// Test: `fixture_base_is_never_under_tmp`.
+// #12419: tests independent of TMPDIR (CI /tmp)
+fn fixture_base() -> PathBuf {
+    let tmp = std::env::temp_dir();
+    let under_tmp = |p: &Path| {
+        let canon = |q: &Path| std::fs::canonicalize(q).unwrap_or_else(|_| q.to_path_buf());
+        canon(p).starts_with(canon(Path::new("/tmp")))
+    };
+    if under_tmp(&tmp) {
+        PathBuf::from("/var/tmp")
+    } else {
+        tmp
+    }
+}
+
+#[test]
+fn fixture_base_is_never_under_tmp() {
+    let fx = fixture();
+    let tmp = std::fs::canonicalize("/tmp").unwrap_or_else(|_| PathBuf::from("/tmp"));
+    assert!(
+        !fx.home.starts_with(&tmp),
+        "fixture home under /tmp: {:?}",
+        fx.home
+    );
 }
 
 /// A PM session: a known home, no supervisor stamp.
@@ -227,7 +258,8 @@ fn bash_write_shapes_onto_the_anchor_are_denied() {
         "cd ~/.trusty-mpm && echo x > config.toml", // path-literal: allow (guard input)
         "cp a.txt ~/.trusty-mpm/*.toml",      // path-literal: allow (guard input)
         "cp a.txt $DIR/config.toml",
-        "echo x > $OUT",
+        // #12419: a variable is refused where its literal directory is an anchor's.
+        "echo x > ~/.trusty-mpm/$OUT", // path-literal: allow (guard input)
         // The documented limit: after a `cd`, `.` could be `~/.trusty-mpm`.
         "cd /tmp && cp a.txt .",
     ] {
@@ -853,23 +885,24 @@ fn assert_names_token_and_passing_form(
     );
 }
 
-/// #12322: a bare `$f` (or `${f}`) file name.
+/// #12322: a bare `$f` (or `${f}`) file name. #12419: the directory is a
+/// variable and the name ends in a protected extension, so it is refused.
 #[test]
 fn a_variable_file_name_deny_names_the_token_and_a_passing_form() {
     let fx = fixture();
     assert_names_token_and_passing_form(
         &fx,
-        "cp a.txt /tmp/ppscan/$f",
+        "cp a.txt $OUT/$f.grant",
         "$f",
-        "/tmp/ppscan/$f",
-        "/tmp/ppscan/file1",
+        "$OUT/$f.grant",
+        "$OUT/file1",
     );
     assert_names_token_and_passing_form(
         &fx,
-        "cp a.txt /tmp/ppscan/${f}",
+        "cp a.txt $OUT/${f}.grant",
         "${f}",
-        "/tmp/ppscan/${f}",
-        "/tmp/ppscan/file1",
+        "$OUT/${f}.grant",
+        "$OUT/file1",
     );
 }
 
@@ -879,10 +912,10 @@ fn a_variable_with_a_suffix_deny_names_the_token_and_a_passing_form() {
     let fx = fixture();
     assert_names_token_and_passing_form(
         &fx,
-        "grep -r key src > /tmp/leakscan/$f.out",
+        "grep -r key src > $OUT/$f.architect",
         "$f",
-        "/tmp/leakscan/$f.out",
-        "/tmp/leakscan/file1.out",
+        "$OUT/$f.architect",
+        "$OUT/file1",
     );
 }
 
@@ -892,10 +925,10 @@ fn a_command_substitution_deny_names_the_token_and_a_passing_form() {
     let fx = fixture();
     assert_names_token_and_passing_form(
         &fx,
-        "date > /tmp/stamps/$(date +%s).log",
+        "date > $OUT/$(date +%s).grant",
         "$(date +%s)",
-        "/tmp/stamps/$(date +%s).log",
-        "/tmp/stamps/file1.log",
+        "$OUT/$(date +%s).grant",
+        "$OUT/file1",
     );
 }
 
@@ -927,9 +960,10 @@ fn a_json_suffix_with_live_records_shows_a_form_that_passes() {
         shown_form_passes(&fx, "echo x > $OUT/$f.json", "$OUT/$f.json"),
         "$OUT/file1"
     );
+    // #12419: after a `cd` the directory is unknown, so the name decides.
     assert_eq!(
-        shown_form_passes(&fx, "echo x > /tmp/out/$f.json", "/tmp/out/$f.json"),
-        "/tmp/out/file1"
+        shown_form_passes(&fx, "cd /tmp && echo x > out/$f.json", "out/$f.json"),
+        "out/file1"
     );
 }
 

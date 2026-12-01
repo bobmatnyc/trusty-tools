@@ -5,16 +5,19 @@
 //! AWS WAF and Akamai sites).
 //! What: upstream `fetch.fetch` plus `server.page_part`. Safari first; after
 //! a refusal, a bot-check marker or a sparse page, each fallback agent is
-//! tried and its page kept only if its text is longer. The upstream 16-page
-//! LRU is not ported: an `offset > 0` call fetches the page again.
+//! tried and its page kept only if its text is longer; a Chrome profile is
+//! tried last (not upstream, #12413). The upstream 16-page LRU is not ported:
+//! an `offset > 0` call fetches the page again.
 //! Test: `pages_long_text_with_trailer`, `first_part_has_title_and_url`,
-//! `reports_empty_and_past_end`; network: `fallback_bot_set`.
+//! `reports_empty_and_past_end`, `chrome_reads_page_the_others_are_refused`;
+//! network: `fallback_bot_set`.
 
 use tokio::time::Instant;
 
 use crate::config::{FALLBACK_AGENTS, FETCH_TIMEOUT, PAGE_CHARACTERS};
 use crate::error::FetchError;
-use crate::fetch::{Identity, Page, fetch_page};
+use crate::fetch::{Identity, Page, Profile, fetch_page_with};
+use crate::guard::Guard;
 
 /// One part of a fetched page.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,12 +44,18 @@ pub async fn fetch(url: &str, offset: usize) -> Result<PagePart, FetchError> {
 }
 
 /// Why: upstream's fallback flow, used by `fetch` and the bot-set spike.
-/// What: Safari first, then `FALLBACK_AGENTS` in order; one 30 s deadline
-/// covers every attempt. Errors other than a refusal end the fetch at once.
-/// Test: `fallback_bot_set` (network, ignored).
+/// What: Safari first, then [`fallbacks`] in order; one 30 s deadline covers
+/// every attempt. Errors other than a refusal end the fetch at once.
+/// Test: `chrome_reads_page_the_others_are_refused`; network:
+/// `fallback_bot_set` (ignored).
 pub async fn read_page(url: &str) -> Result<Page, FetchError> {
+    read_page_with(&Guard::default(), url).await
+}
+
+async fn read_page_with(guard: &Guard, url: &str) -> Result<Page, FetchError> {
     let deadline = Instant::now() + FETCH_TIMEOUT;
-    let (page, refusal) = match fetch_page(Identity::Safari, url, deadline).await {
+    let safari = Identity::Safari.into();
+    let (page, refusal) = match fetch_page_with(guard, safari, url, deadline).await {
         Ok(page) if page.bot_check => (None, FetchError::BotCheck),
         Ok(page) if !page.sparse => return Ok(page),
         Ok(page) => (Some(page), FetchError::BotCheck),
@@ -55,8 +64,8 @@ pub async fn read_page(url: &str) -> Result<Page, FetchError> {
     };
     // Some sites answer the agents they do not serve with an empty page.
     let floor = page.as_ref().map_or(0, |p| p.text.chars().count());
-    for agent in FALLBACK_AGENTS {
-        if let Ok(other) = fetch_page(Identity::Agent(agent), url, deadline).await
+    for profile in fallbacks() {
+        if let Ok(other) = fetch_page_with(guard, profile, url, deadline).await
             && !other.bot_check
             && other.text.chars().count() > floor
         {
@@ -64,6 +73,14 @@ pub async fn read_page(url: &str) -> Result<Page, FetchError> {
         }
     }
     page.ok_or(refusal)
+}
+
+/// Upstream's `FALLBACK_AGENTS`, then the Chrome profile (See #12413).
+fn fallbacks() -> impl Iterator<Item = Profile> {
+    let agents = FALLBACK_AGENTS
+        .into_iter()
+        .map(|a| Identity::Agent(a).into());
+    agents.chain([Profile::Chrome])
 }
 
 /// Why: a model reads a long page in parts it can hold.
@@ -145,6 +162,44 @@ mod tests {
         let second = page_part(&page("", &text), PAGE_CHARACTERS);
         assert_eq!(second.text, "ééééé");
         assert_eq!(second.next_offset, None);
+    }
+
+    /// A loopback server that refuses every request with 403 unless its
+    /// User-Agent names Chrome, like the Cloudflare sites of #12413.
+    async fn serve_chrome_only() -> std::net::SocketAddr {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind loopback");
+        let address = listener.local_addr().expect("local address");
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut request = [0u8; 4096];
+                let read = socket.read(&mut request).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&request[..read]).to_ascii_lowercase();
+                let chrome = head
+                    .lines()
+                    .any(|l| l.starts_with("user-agent:") && l.contains("chrome/"));
+                let reply = if chrome {
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 38\r\nConnection: close\r\n\r\n<title>T</title><p>hello from test</p>"
+                } else {
+                    "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                };
+                let _ = socket.write_all(reply.as_bytes()).await;
+                let _ = socket.shutdown().await;
+            }
+        });
+        address
+    }
+
+    #[tokio::test]
+    async fn chrome_reads_page_the_others_are_refused() {
+        let address = serve_chrome_only().await;
+        let guard = Guard::allowing(vec![address.ip()]);
+        let page = read_page_with(&guard, &format!("http://{address}/"))
+            .await
+            .expect("the Chrome fallback reads the page");
+        assert_eq!(page.text, "hello from test");
     }
 
     #[test]

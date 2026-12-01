@@ -6,6 +6,7 @@
   Slack ADR at 0021 and was absent from the index. It was moved to the next free
   number, 0043, on 2026-08-11 before acceptance; ADR-0021 remains Slack inbound.
 - **Amended:** 2026-08-06 — see [Amendment 1](#amendment-1--2026-08-06-the-prebuilt-downloader-is-a-third-provenance-class-4964)
+- **Amended:** 2026-12-01 — see [Amendment 2](#amendment-2--2026-12-01-a-standing-exception-for-rollup-installs)
 - **Scope:** Workspace-wide (all trusty-* crates with binary artifacts)
 - **Reversibility Cost:** Low — the policy is a constraint on what goes into `~/.cargo/bin`, not a refactor of existing code; reverting it changes permissions but requires no migrations
 - **Decision Drivers:** Visibility of installed binaries, traceability of their source code state, inability to detect bit-rot and version skew after source worktrees are deleted, mechanical checkability via issue #4033 (tm doctor)
@@ -195,6 +196,44 @@ Implementation and per-branch tests: `crates/trusty-mpm/src/core/binary_provenan
   redirect, and PATH collisions with it are accepted residual risk. Any statement
   that `$CARGO_HOME/bin` is the single install location means *excluding
   Homebrew-installed copies*.
+
+## Amendment 2 — 2026-12-01: a standing exception for rollup installs
+
+**Amended, not superseded.** The decision stands: no trusty-* crate uses
+`cargo install --path`, and the default source for `$CARGO_HOME/bin` is the
+registry. This amendment records one standing exception. Before it, each
+install from a git rev needed its own one-off exception.
+
+### The exception
+
+After every rollup merge whose `main` CI is green, `main` is installed on the
+owner's Mac the same day. A merged issue then gets its live
+check against a real install.
+
+The exception holds only when all of these are true:
+
+- The machine is the owner's Mac.
+- The source is the merge SHA of a rollup on `main`, and `main` CI is green at
+  that SHA.
+- The install is `cargo install --git <repo> --rev <merge SHA> --locked`, run
+  from `$HOME`, with `CARGO_NET_GIT_FETCH_WITH_CLI=true` and
+  `env -u CARGO_TARGET_DIR`.
+- `tctl sign` runs after the install.
+- The Architect gives a GO for that install, in a quiet window. The exception
+  is standing; each install still needs its own GO.
+
+Everything else in the policy is unchanged. Never use `--path`, never install
+from a worktree, and never `cp` a binary into `$CARGO_HOME/bin`. A `git`
+install is a ledger record with a `git+` source, so `tm doctor`
+`binary_provenance` reports it as `Warn` ("pinned to a commit"). That verdict
+is expected for this class.
+
+### Where the steps live
+
+The install, signing and restart steps are in
+[install-checkpoint.md](../reference/install-checkpoint.md). A rollup install
+restarts only the services whose binaries changed. See "Restart the daemon and
+dependent services" there.
 
 ## Related Decisions
 

@@ -21,10 +21,12 @@
 //! refuses the run (exit 1), a refusal the scripts did not have;
 //! `turn-active` reads stdin as raw bytes, without Python's universal-newline
 //! translation, so a `\r` stays in the capture.
+//! `ctx_cycle` (W3a-3) ports `ctx-cycle.py`; its departures are in its module doc.
 //! Test: `tests/session_parity.rs`, `tests/session_dry_run.rs`.
 
 pub mod cli;
 pub mod control;
+pub mod ctx_cycle;
 mod effort;
 mod fleet;
 pub mod host;

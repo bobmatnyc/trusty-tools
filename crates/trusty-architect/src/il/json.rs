@@ -215,6 +215,13 @@ impl Json {
         out
     }
 
+    /// `json.dumps(v, indent=n, ensure_ascii=False)` (#12290: `init.sh` writes `indent=2`).
+    pub fn dump_indent(&self, n: usize) -> String {
+        let mut out = String::new();
+        write_value(self, &mut out, ",", ": ", Some(n), 0);
+        out
+    }
+
     /// Parses one JSON document; trailing text is an error.
     ///
     /// # Errors

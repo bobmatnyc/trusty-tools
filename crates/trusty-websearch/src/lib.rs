@@ -6,7 +6,8 @@
 //! What: [`search()`] fans out to DuckDuckGo HTML, Yahoo and Google CSE and
 //! merges the results; [`fetch()`] reads a page as text in 40,000-character
 //! parts through a Safari-profile primp client, falling back to link-preview
-//! user agents, and refuses non-public addresses. Every engine, identity and
+//! user agents and then a Chrome profile, and refuses non-public addresses.
+//! Every engine, identity and
 //! limit is in [`config`].
 //! Test: unit tests per module; network: `tests/bots_spike.rs`
 //! (`fallback_bot_set`) and `tests/queries.rs` (`all_queries_return_results`).

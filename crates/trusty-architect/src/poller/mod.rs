@@ -35,7 +35,7 @@ mod band;
 pub(crate) mod box_text;
 mod completion;
 mod config;
-mod ctx;
+pub(crate) mod ctx; // #12294: ctx-watch reuses `pid_alive`
 pub mod ctx_bar;
 mod cycle;
 pub mod dep_health;

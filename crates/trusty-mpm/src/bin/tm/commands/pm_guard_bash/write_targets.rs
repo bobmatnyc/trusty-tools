@@ -21,11 +21,20 @@
 //! but is skipped here with the rest of the body (#5356's framing); a
 //! `case … in x)` arm inside a substitution closes it early. The write
 //! boundary's module doc lists the writers no rule here detects.
+//! #12419: the write readers ([`write_segments_map`]) blank each quoted
+//! here-document data body and its terminator, and join `\`-newline
+//! continuations, before reading. An UNQUOTED-delimiter body keeps its text,
+//! so its prose apostrophe inside `$( … )` is still refused; and with a quoted
+//! body's terminator blanked, an unquoted body in the same command is cut into
+//! segments, which can only read more writes.
 //! Test: `write_targets_*` below; end to end in `pm_guard_write_boundary`'s
 //! `denies_a_tee_write_in_a_main_checkout` and its siblings.
 
+use std::borrow::Cow;
+
 use super::bash_tokens::{RedirectRole, redirect_role, tokenize};
-use super::heredoc::{HeredocBodies, split_heredoc_bodies};
+use super::continuation;
+use super::heredoc::{HeredocBodies, blank_spans, split_heredoc_bodies};
 use super::write_verbs;
 use super::{
     MAX_SUBSTITUTION_DEPTH, scan_file_write_redirects, shell_lex, split_shell_segments_raw,
@@ -70,7 +79,8 @@ pub(crate) fn shell_write_targets(
 ) -> Result<Vec<String>, UnplaceableWrite> {
     // #7228: the boundary alone reads copy verbs; `segment_write_targets` stays
     // the classifier `anchor_verbs` and `extract_shell_edit_target` share.
-    shell_segments_map(command, &|segment| {
+    // #12419: the write readers see quoted here-document prose blanked.
+    write_segments_map(command, &|segment| {
         let mut out = segment_write_targets(segment)?;
         out.extend(write_verbs::verb_write_targets(segment, is_dir)?);
         Ok(out)
@@ -87,36 +97,99 @@ pub(crate) fn shell_segments_map<T>(
     command: &str,
     per_segment: &dyn Fn(&str) -> Result<Vec<T>, UnplaceableWrite>,
 ) -> Result<Vec<T>, UnplaceableWrite> {
-    targets_at(command, 0, per_segment)
+    targets_at(command, 0, per_segment, false)
+}
+
+/// [`shell_segments_map`] for a reader of WRITES (#12419): each quoted
+/// here-document data body and its terminator line are blanked first
+/// ([`blank_quoted_data_bodies`]), and each segment is read with its live
+/// `\`-newline continuations removed, as bash removes them.
+///
+/// Why: the egress readers walk `shell_segments_map` and read an interpreter's
+/// body as its program, so only the write readers drop the prose.
+/// Test: `write_targets_read_past_a_quoted_heredoc_body_12419`,
+/// `heredoc_prose_with_an_apostrophe_is_allowed_12419`.
+pub(crate) fn write_segments_map<T>(
+    command: &str,
+    per_segment: &dyn Fn(&str) -> Result<Vec<T>, UnplaceableWrite>,
+) -> Result<Vec<T>, UnplaceableWrite> {
+    targets_at(command, 0, per_segment, true)
 }
 
 /// [`shell_segments_map`] at one nesting depth: the outer text's segments,
-/// each wrapper's inner command, then each lifted body.
+/// each wrapper's inner command, then each lifted body. `writes` selects
+/// [`write_segments_map`]'s reading.
 fn targets_at<T>(
     command: &str,
     depth: usize,
     per_segment: &dyn Fn(&str) -> Result<Vec<T>, UnplaceableWrite>,
+    writes: bool,
 ) -> Result<Vec<T>, UnplaceableWrite> {
     if depth > MAX_SUBSTITUTION_DEPTH {
         return Err(TOO_DEEP);
     }
-    let (outer, bodies) = lift_bodies(command)?;
+    let heredocs = HeredocBodies::scan(command);
+    // #12419: quoted here-document prose is blanked before quotes are read;
+    // offsets are kept, so the original's scan still frames the shell bodies.
+    let text = if writes {
+        blank_quoted_data_bodies(command, &heredocs)
+    } else {
+        Cow::Borrowed(command)
+    };
+    let (outer, bodies) = lift_bodies(&text, &heredocs)?;
     let mut out = Vec::new();
     for raw in split_shell_segments_raw(&outer) {
-        let segment = raw.trim();
+        // #12419: bash removes a `\`-newline before it splits words.
+        let joined = writes.then(|| continuation::joined(raw.trim())).flatten();
+        let segment = joined.as_deref().unwrap_or(raw.trim());
         out.extend(per_segment(segment)?);
         match shell_lex::wrapped_command(segment) {
             shell_lex::WrappedCommand::Inner(inner) => {
-                out.extend(targets_at(&inner, depth + 1, per_segment)?);
+                out.extend(targets_at(&inner, depth + 1, per_segment, writes)?);
             }
             shell_lex::WrappedCommand::Unlexable => return Err(UNLEXABLE_WRAPPER),
             shell_lex::WrappedCommand::None => {}
         }
     }
     for body in bodies {
-        out.extend(targets_at(&body, depth + 1, per_segment)?);
+        out.extend(targets_at(&body, depth + 1, per_segment, writes)?);
     }
     Ok(out)
+}
+
+/// `command` with each quoted-delimiter here-document data body blanked.
+///
+/// Why (#12419): [`close_of`] and each segment's tokenizer read quotes, and a
+/// body is not shell text. An apostrophe in the prose of `$(cat <<'EOF' …)`
+/// read as an unclosed quote, so the lifter refused the command; a body after
+/// a pipe (`cmd <<'EOF' | sed -n 1p`) sat in the `sed` segment, which then
+/// failed to tokenize and was refused as an unlexable verb.
+/// What: every body [`HeredocBodies::data`] lists whose delimiter was quoted,
+/// and its terminator line, is replaced by spaces, newlines and offsets kept
+/// ([`blank_spans`]). The terminator goes too: left in place it reads as one
+/// more operand of a later pipe stage (`cmd <<'EOF' | cp a X` read `EOF` as
+/// the destination). A shell-run body is shell source and stays. An
+/// unquoted-delimiter body stays too, as its `$( … )` runs. A command the
+/// scan cannot frame is returned unchanged.
+/// Test: `heredoc_prose_with_an_apostrophe_is_allowed_12419`,
+/// `a_heredoc_beside_an_anchor_write_is_still_denied_12419`,
+/// `write_targets_read_past_a_quoted_heredoc_body_12419`.
+fn blank_quoted_data_bodies<'a>(command: &'a str, heredocs: &HeredocBodies) -> Cow<'a, str> {
+    let spans: Vec<(usize, usize)> = heredocs
+        .data()
+        .iter()
+        .filter(|body| !body.expands)
+        .map(|body| {
+            let (start, end) = body.span;
+            let line = command[end..].find('\n').map_or(command.len(), |n| end + n);
+            (start, line)
+        })
+        .collect();
+    if spans.is_empty() {
+        Cow::Borrowed(command)
+    } else {
+        Cow::Owned(blank_spans(command, &spans))
+    }
 }
 
 /// The files ONE command segment names as writes.
@@ -246,11 +319,14 @@ pub(super) fn input_redirect(word: &str) -> Option<bool> {
 /// here-document scan could not frame — the quote map is untrustworthy, so it
 /// lifts again with every opener live and an unclosed one left in place:
 /// that pass detects conservatively and never refuses on prose.
-fn lift_bodies(command: &str) -> Result<(String, Vec<String>), UnplaceableWrite> {
-    match lift(command, true) {
+fn lift_bodies(
+    command: &str,
+    heredocs: &HeredocBodies,
+) -> Result<(String, Vec<String>), UnplaceableWrite> {
+    match lift(command, true, heredocs) {
         Lifted::Done(outer, bodies) => Ok((outer, bodies)),
         Lifted::Unbalanced => Err(UNBALANCED_BODY),
-        Lifted::OpenQuote => match lift(command, false) {
+        Lifted::OpenQuote => match lift(command, false, heredocs) {
             Lifted::Done(outer, bodies) => Ok((outer, bodies)),
             Lifted::Unbalanced | Lifted::OpenQuote => Err(UNBALANCED_BODY),
         },
@@ -282,8 +358,7 @@ enum Quote {
 /// `(`, `<(` and `>(` only outside every quote, and an unclosed opener is
 /// [`Lifted::Unbalanced`]. Without `quotes`, every opener is live and an
 /// unclosed one is left in the outer text.
-fn lift(command: &str, quotes: bool) -> Lifted {
-    let heredocs = HeredocBodies::scan(command);
+fn lift(command: &str, quotes: bool, heredocs: &HeredocBodies) -> Lifted {
     let bytes = command.as_bytes();
     // #9699 (c): `close_of` per unclosed `(` scanned to the end each time.
     let parens = (!quotes).then(|| ParenCloses::scan(bytes));
@@ -811,6 +886,32 @@ mod tests {
         }
     }
 
+    // #12419: a quoted body's apostrophe no longer opens a quote for the
+    // lifter or a later pipe stage's tokenizer; the writes beside it remain.
+    #[test]
+    fn write_targets_read_past_a_quoted_heredoc_body_12419() {
+        for (command, want) in [
+            (
+                "B=$(cat <<'EOF'\nit's (a note\nEOF\n) && echo x > out.txt",
+                vec!["out.txt"],
+            ),
+            ("cat <<'EOF' | tee out.txt\nit's\nEOF", vec!["out.txt"]),
+            (
+                "cat <<'EOF' | sed -i '' s/a/b/ src/lib.rs\nit's\nEOF",
+                vec!["src/lib.rs"],
+            ),
+            (
+                "sed -i '' -E \\\n -e 's#a#b#' src/lib.rs",
+                vec!["src/lib.rs"],
+            ),
+            ("cat <<'EOF' | sed -n 1,4p\nit's\nEOF", vec![]),
+        ] {
+            assert_eq!(targets(command), want, "{command}");
+        }
+        // An unclosed `$(` is still refused once its body is blanked.
+        assert!(shell_write_targets("echo $(cat <<'EOF'\nit's\nEOF\n", &|_| false).is_err());
+    }
+
     // #9699 (c): an open quote sends `lift` to its quote-blind pass, which
     // once scanned to the end of input for every unclosed `(` — quadratic.
     // At the egress cap's size it now finishes far inside the bound.
@@ -819,7 +920,9 @@ mod tests {
         let command = format!("echo 'x {}", "(".repeat(65_000));
         let (send, recv) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let lifted = lift_bodies(&command).map(|(outer, bodies)| (outer.len(), bodies.len()));
+            let heredocs = HeredocBodies::scan(&command);
+            let lifted =
+                lift_bodies(&command, &heredocs).map(|(outer, bodies)| (outer.len(), bodies.len()));
             let _ = send.send(lifted);
         });
         let lifted = recv

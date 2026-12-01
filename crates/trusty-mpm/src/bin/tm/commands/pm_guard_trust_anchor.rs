@@ -31,8 +31,10 @@
 //! presence grant (`pm_guard_presence::presence_gate`); without one it is
 //! denied with the `tm presence local` remedy, never asked.
 //! FAIL-CLOSED (Q4/Q5): an unknown home, a config location that does not
-//! resolve, a target that does not resolve, a target built from an expansion,
-//! glob or `cd` whose file name could name an anchor, an unplaceable write
+//! resolve, a target that does not resolve, a target after a `cd` whose file
+//! name could name an anchor, a glob or expansion target whose literal
+//! directory is an anchor's or cannot be placed and whose spelling could name
+//! one (#12419, `pm_guard_trust_anchor_pattern.rs`), an unplaceable write
 //! (including a Q2 verb run by `xargs`), and an identity that cannot be
 //! established are each a deny. An arming directory that does not resolve
 //! fences the `twin/` tree only, not every write. The caller reads stdin before
@@ -277,7 +279,13 @@ fn call_writes(
     }
     let command = tool_input?.get("command")?.as_str()?;
     match anchor_writes(command) {
-        Ok(writes) if writes.iter().all(|w| *w == AnchorWrite::DirChange) => None,
+        Ok(writes)
+            if writes
+                .iter()
+                .all(|w| matches!(w, AnchorWrite::DirChange(_))) =>
+        {
+            None
+        }
         other => Some(other),
     }
 }
@@ -310,6 +318,8 @@ fn decide(
     };
     // #12322: the deny text quotes the command as written.
     anchors.command = command.map(str::to_owned);
+    // #12419 fix round: a spelled working directory that is an anchor directory.
+    anchors.anchored_work_dir = anchors.work_dir_is_anchor(&writes, cwd, home);
     judge_writes(&anchors, &writes, cwd, home)
 }
 
@@ -321,7 +331,10 @@ fn judge_writes(
     cwd: Option<&Path>,
     home: &Path,
 ) -> Option<String> {
-    let base = if writes.contains(&AnchorWrite::DirChange) {
+    let base = if writes
+        .iter()
+        .any(|w| matches!(w, AnchorWrite::DirChange(_)))
+    {
         None
     } else {
         cwd
@@ -371,6 +384,10 @@ struct Anchors {
     /// #12322: the raw Bash command, so a deny can show a `$(…)` body the
     /// segment splitter emptied. Display only; no verdict reads it.
     command: Option<String>,
+    /// #12419 fix round: the hook cwd or a spelled `cd`/`pushd` target is an
+    /// anchor directory ([`Self::work_dir_is_anchor`]), so a bare variable or
+    /// glob written there is refused.
+    anchored_work_dir: bool,
 }
 
 /// The live arming records.
@@ -394,6 +411,7 @@ impl Anchors {
             names: Vec::new(),
             table_names: None,
             command: None,
+            anchored_work_dir: false,
         }
     }
 
@@ -448,6 +466,7 @@ impl Anchors {
             names,
             table_names: None,
             command: None,
+            anchored_work_dir: false,
         })
     }
 
@@ -474,12 +493,10 @@ impl Anchors {
     /// The deny for one write, or `None` when it misses every anchor.
     fn judge(&self, write: &AnchorWrite, base: Option<&Path>, home: &Path) -> Option<String> {
         match write {
-            AnchorWrite::File(spelling) => {
-                let word = dequote(spelling);
-                self.judge_placed(&word, place(&word, base, home, true))
-            }
+            // #12419: a glob or expansion is judged by its literal directory.
+            AnchorWrite::File(spelling) => self.judge_word(&dequote(spelling), base, home),
             AnchorWrite::Literal(path) => self.judge_placed(path, place(path, base, home, false)),
-            AnchorWrite::Source(word) => self.judge_placed(word, place(word, base, home, true)),
+            AnchorWrite::Source(word) => self.judge_word(word, base, home),
             AnchorWrite::Into {
                 dest,
                 names,
@@ -487,7 +504,7 @@ impl Anchors {
             } => self.judge_into(dest, names, *dest_too, base, home),
             AnchorWrite::IntoUnnamed(dir) => self.judge_unnamed(dir, base, home),
             AnchorWrite::Delete(word) => self.judge_delete(word, base, home),
-            AnchorWrite::DirChange => None,
+            AnchorWrite::DirChange(_) => None,
         }
     }
 
@@ -520,11 +537,19 @@ impl Anchors {
         let entry = |name: &str| format!("{}/{name}", dest.trim_end_matches('/'));
         let path = match place(dest, base, home, true) {
             Placed::At(path) => path,
+            // #12419: a pattern destination, and each entry under it.
+            Placed::Unknown if self.table_names.is_none() && has_shell_pattern(dest) => {
+                return self.judge_word(dest, base, home).or_else(|| {
+                    names
+                        .iter()
+                        .find_map(|name| self.judge_word(&entry(name), base, home))
+                });
+            }
             Placed::Unknown => {
                 if self.could_be_dest(dest, dest_too) {
                     return Some(self.unknown_reason(dest));
                 }
-                let name = names.iter().find(|name| self.could_be(name))?;
+                let name = names.iter().find(|name| self.could_be_unplaced(name))?;
                 return Some(self.unknown_reason(&entry(name)));
             }
         };
@@ -541,6 +566,11 @@ impl Anchors {
             }
         }
         names.iter().find_map(|name| {
+            // #12419: a pattern entry is judged as `dest/name`, never the bare
+            // name, so `cp $f ~/.trusty-mpm/` stays refused.
+            if self.table_names.is_none() && has_shell_pattern(name) && !name.starts_with('~') {
+                return self.judge_word(&entry(name), base, home);
+            }
             if has_shell_pattern(name) || name.starts_with('~') {
                 return self
                     .could_be(name)
@@ -709,6 +739,10 @@ mod roots;
 #[path = "pm_guard_trust_anchor_names.rs"]
 mod names;
 
+// #12419: a glob or expansion target is judged by its literal directory.
+#[path = "pm_guard_trust_anchor_pattern.rs"]
+mod pattern;
+
 // #12322: the deny text for an unplaceable target names the token it skipped.
 #[path = "pm_guard_trust_anchor_unknown.rs"]
 mod unknown;
@@ -728,3 +762,11 @@ mod heredoc_tests;
 #[cfg(test)]
 #[path = "pm_guard_trust_anchor_remote_gate_tests.rs"]
 mod remote_gate_tests;
+
+#[cfg(test)]
+#[path = "pm_guard_trust_anchor_pattern_tests.rs"]
+mod pattern_tests;
+
+#[cfg(test)]
+#[path = "pm_guard_trust_anchor_lift_tests.rs"]
+mod lift_tests;

@@ -173,6 +173,11 @@ path = "src/bin/trusty-architect-project-lifecycle.rs"
 name = "trusty-architect-session"
 path = "src/bin/trusty-architect-session.rs"
 
+# #12294 W3e-1: ctx-watch.py, the first verb of the il jobs binary.
+[[bin]]
+name = "trusty-architect-il-jobs"
+path = "src/bin/trusty-architect-il-jobs.rs"
+
 [dependencies]
 # #9171 A1: dependencies are limited to std, serde, thiserror, tracing and
 # libc. A2 adds serde/serde_json for the parity JSON; regex and hashing are

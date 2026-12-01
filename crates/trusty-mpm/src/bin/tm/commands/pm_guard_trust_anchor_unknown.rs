@@ -92,7 +92,8 @@ impl Anchors {
             format!("{dir}{PASSING_NAME}"),
         ]
         .into_iter()
-        .find(|form| !self.could_be(form));
+        // #12419: judged as the deny judged the target.
+        .find(|form| !self.could_be_unplaced(form));
         let example = match passing {
             Some(form) => format!(", such as `{form}`"),
             None => " that is not a trust-anchor name".to_owned(),

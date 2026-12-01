@@ -27,9 +27,9 @@
 mod action;
 mod adr;
 mod amend;
-mod cite;
+pub(crate) mod cite; // See #12290: hydrate reads owner turns
 mod cli;
-mod intake;
+pub(crate) mod intake; // See #12290: hydrate reads RESUME
 mod read;
 mod record;
 mod sources;

@@ -1,0 +1,2 @@
+Fixed
+- The Architect dashboard's Secrets list (`/api/projects/key-names`) groups a project that has no GitHub URL but an `owner/repo` `project_key` under that owner, the same owner its `/api/projects` label shows. It used to list such a project under "No owner" (`~none`). A project with a `local:<uuid>` key still sits under `~none` ([#12422](https://github.com/bobmatnyc/trusty-tools/issues/12422))

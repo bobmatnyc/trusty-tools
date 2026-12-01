@@ -24,6 +24,14 @@ pub const FALLBACK_AGENTS: [&str; 2] = [
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_11_1) AppleWebKit/601.2.4 (KHTML, like Gecko) Version/9.0.1 Safari/601.2.4 facebookexternalhit/1.1 Facebot Twitterbot/1.0",
 ];
 
+/// The browser tried last, after [`FALLBACK_AGENTS`]. Not upstream: primp's
+/// Safari hello has no GREASE and a Chrome-style certificate-compression list,
+/// so some Cloudflare sites refuse it while they serve curl_cffi's Safari and
+/// primp's Chrome. See #12413.
+pub const CHROME: Impersonate = Impersonate::ChromeV153;
+/// The operating system paired with [`CHROME`].
+pub const CHROME_OS: ImpersonateOS = ImpersonateOS::MacOS;
+
 // --- Fetch limits -----------------------------------------------------------
 
 /// Body bytes read before the read stops (upstream `2 << 20`).
