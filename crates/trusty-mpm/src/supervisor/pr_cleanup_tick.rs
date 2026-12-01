@@ -25,15 +25,18 @@ use std::time::{Duration, Instant};
 
 use tracing::warn;
 
+use crate::core::gh_identity::GhEnv;
 use crate::core::pr_cleanup::auth_backoff::AuthBackoff;
 use crate::core::pr_cleanup::sweep::{GhFor, SameGh};
 use crate::core::pr_cleanup::{
     ClaimEnder, ClaimOwnership, CleanupRegistry, Gh, HolderState, RealGh, RealGit, RealLanding,
     auth_backoff, holder_state_of, host_tree_gate, sweep,
 };
-use crate::core::pr_watch::gh::IdentityResolver;
 use crate::session_manager::SessionManager;
 use crate::session_manager::worktree_ignored_output::inspect_dirt_with_ignored_output;
+
+// #12409: the PR watch's `IdentityResolver` shape, named here so the sweep imports no PR watch path.
+type IdentityResolver = std::sync::Arc<dyn Fn(&str) -> Result<GhEnv, String> + Send + Sync>;
 
 /// The session claims the daemon can see and end, read straight from the store.
 ///
