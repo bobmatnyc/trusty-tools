@@ -35,7 +35,10 @@
 //!   script prints a Python traceback); both exit 1 and leave the settings
 //!   file as it was;
 //! - init, doctor, architect-start: the checkout is the one at or above the
-//!   working directory (the scripts use their own location); none refuses.
+//!   working directory (the scripts use their own location); none refuses;
+//! - init, doctor: the supervisor grant is read from `<config dir>/.trusty-mpm/
+//!   config.toml` ([`grant_config`]), so `TRUSTY_MPM_CONFIG_DIR` and
+//!   `install.toml` move it as they move tm's (the scripts read under `$HOME`).
 //!
 //! Test: `tests/hydrate_parity.rs`, `tests/bootstrap_parity.rs` (the frozen
 //! scripts' goldens), `tests/hydrate_fail_closed.rs` and `tests/bootstrap_fail_closed.rs`.
@@ -182,9 +185,58 @@ pub(crate) fn grep_qs(file: &Path, pattern: &str) -> bool {
     })
 }
 
+/// The tm config file holding the supervisor grant: `<config dir>/.trusty-mpm/
+/// config.toml`, the config dir from [`crate::install_paths::config_dir`].
+///
+/// Why: tm reads the grant under its resolved config dir, so `init` and
+/// `doctor` must look in the same file (path-literal gate, #11821).
+/// What: `None` without `HOME` or when the config dir does not resolve (a
+/// relative env value, a broken `install.toml`; traced at debug level), which
+/// the callers read as "no grant". With neither override the path is
+/// `$HOME/.trusty-mpm/config.toml`, the scripts' path.
+/// Test: `grant_config_is_the_scripts_path_and_follows_the_config_dir`.
+pub(crate) fn grant_config(env: &dyn Fn(&str) -> Option<String>) -> Option<std::path::PathBuf> {
+    let base = env("HOME")?;
+    match crate::install_paths::config_dir(Path::new(&base), env) {
+        Ok(dir) => Some(dir.path.join(".trusty-mpm").join("config.toml")),
+        Err(e) => {
+            tracing::debug!(error = %e, "tm config dir did not resolve");
+            None
+        }
+    }
+}
+
 /// `tmux ARGS` with the scripts' environment; `None` when tmux cannot run.
 pub(crate) fn tmux(environ: &[(String, String)], args: &[&str]) -> Option<Ran> {
     let mut argv = vec!["tmux".to_owned()];
     argv.extend(args.iter().map(|a| (*a).to_owned()));
     run_child(&argv, None, environ, None).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::grant_config;
+
+    #[test]
+    fn grant_config_is_the_scripts_path_and_follows_the_config_dir() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let base = tmp.path().to_string_lossy().into_owned();
+        let plain = |k: &str| (k == "HOME").then(|| base.clone());
+        assert_eq!(
+            grant_config(&plain),
+            Some(tmp.path().join(".trusty-mpm/config.toml"))
+        );
+        let moved = |k: &str| match k {
+            "HOME" => Some(base.clone()),
+            "TRUSTY_MPM_CONFIG_DIR" => Some("/elsewhere".to_owned()),
+            _ => None,
+        };
+        assert_eq!(
+            grant_config(&moved),
+            Some(std::path::PathBuf::from(
+                "/elsewhere/.trusty-mpm/config.toml"
+            ))
+        );
+        assert_eq!(grant_config(&|_: &str| None), None);
+    }
 }
