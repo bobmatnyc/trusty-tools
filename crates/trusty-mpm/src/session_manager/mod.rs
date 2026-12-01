@@ -290,7 +290,7 @@ mod rename_tests;
 mod rename_race_tests;
 
 #[cfg(test)]
-mod rename_follow_tests;
+pub(crate) mod rename_follow_tests; // #11090: `PaneTmux` serves the legacy follow tests
 
 #[cfg(test)]
 mod doctor_server_probe_tests;

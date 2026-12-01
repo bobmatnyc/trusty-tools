@@ -18,6 +18,10 @@ mod channel_policy;
 // #8433 P2: the channel question table the daemon holds.
 mod core;
 mod inject_recorder;
+// #11090: a launch session follows a tmux rename by its pane.
+mod legacy_follow;
+mod legacy_identity;
+mod legacy_rename;
 mod managed_reap;
 mod overseer;
 pub(crate) mod pending_stops;

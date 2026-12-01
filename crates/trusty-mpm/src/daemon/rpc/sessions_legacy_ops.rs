@@ -57,8 +57,8 @@ use crate::core::session::{ControlModel, Session, SessionId, SessionStatus};
 use crate::daemon::api::session_start_correlation::{correlate_session_start, handle_session_end};
 use crate::daemon::api::types::{
     CommandResponse, DiscoverResponse, EventsResponse, HookAcceptedResponse, OutputResponse,
-    PauseResponse, ReapResponse, RegisterSessionResponse, RemoveSessionResponse, ResumeResponse,
-    SessionsResponse, SetPidResponse,
+    PauseResponse, ReapResponse, RegisterSessionResponse, RemoveSessionResponse,
+    RenameSessionResponse, ResumeResponse, SessionsResponse, SetPidResponse,
 };
 use crate::daemon::api::{HookPost, RegisterSession, SessionQuery};
 use crate::daemon::error::DaemonError;
@@ -371,8 +371,8 @@ async fn reconcile_managed_store_on_delete(state: &Arc<DaemonState>, tmux_name: 
 /// `mpm.sessions.reap`).
 ///
 /// Test: `parity_sessions_reap_agrees_across_transports`.
-pub fn reap_sessions(state: &Arc<DaemonState>) -> ReapResponse {
-    let result = SessionService::new(state).reap();
+pub async fn reap_sessions(state: &Arc<DaemonState>) -> ReapResponse {
+    let result = SessionService::new(state).reap().await;
     ReapResponse {
         removed: result.reaped,
         stopped: result.stopped,
@@ -782,4 +782,45 @@ pub async fn ingest_hook(
             task_binding,
         }),
     }
+}
+
+/// Rename a legacy session and its tmux session (`PATCH /sessions/{id}/name`,
+/// `mpm.sessions.rename`, #11090).
+///
+/// Why: `tm sessions rename` of a `tm launch` session had no route.
+/// What: resolves `id` (UUID or name) and validates `name` before any tmux
+/// call, then runs `DaemonState::rename_legacy_session_on` through the real
+/// tmux off the executor, against the non-terminal managed names.
+///
+/// # Errors
+///
+/// [`DaemonError::SessionNotFound`], [`DaemonError::InvalidRequest`] (an
+/// invalid name or an unproved ownership), [`DaemonError::TmuxUnavailable`]
+/// (tmux refused, absent or failing), [`DaemonError::Internal`] (the
+/// blocking task failed).
+///
+/// Test: `parity_sessions_rename_unknown_agrees_across_transports`,
+/// `parity_sessions_rename_invalid_name_agrees_across_transports`.
+pub async fn rename_session(
+    state: &Arc<DaemonState>,
+    id: &str,
+    name: &str,
+) -> Result<RenameSessionResponse, DaemonError> {
+    let target = SessionService::new(state).resolve(id)?;
+    crate::session_manager::rename::validate_session_name(name)
+        .map_err(DaemonError::InvalidRequest)?;
+    let managed = state.managed_held_names().await;
+    let (state, key, name) = (Arc::clone(state), target.id.0.to_string(), name.to_owned());
+    let renamed = tokio::task::spawn_blocking(move || {
+        let driver = crate::daemon::tmux::TmuxDriver::discover()
+            .map_err(|e| DaemonError::TmuxUnavailable(e.to_string()))?;
+        let real = crate::session_manager::RealTmuxDriver::from_driver(driver);
+        state.rename_legacy_session_on(&key, &name, &real, &managed)
+    })
+    .await
+    .map_err(|e| DaemonError::Internal(format!("rename task failed: {e}")))??;
+    Ok(RenameSessionResponse {
+        id: renamed.id.0.to_string(),
+        name: renamed.tmux_name,
+    })
 }
