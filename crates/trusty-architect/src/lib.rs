@@ -41,6 +41,8 @@
 //! archive/decommission/restore port and its `trusty-architect-project-lifecycle`
 //! binary. #12289 W3a-1 adds [`session`], the effort governor, its gated
 //! send, and the two turn checks, with the `trusty-architect-session` binary.
+//! #12294 W3e-1 adds [`ctxwatch`], the clear-signal watcher, with the
+//! `trusty-architect-il-jobs` binary.
 //! Test: `manifest_has_no_trusty_mpm_dependency` (the leaf rule);
 //! `send_guarded_refuses_typed_and_sends_on_empty` (the send contract);
 //! `parse_pane_matches_python_goldens` (parity).
@@ -50,12 +52,14 @@
 pub mod architect_config;
 mod argparse;
 mod argparse_sub; // See #12028 P1e
+pub mod bootstrap; // See #12290
 pub mod briefs; // See #12285
 pub mod build; // See #12284
 pub mod chat; // See #12280
 pub mod classify;
 mod clock;
 pub mod commit_hooks; // See #12282
+pub mod ctxwatch; // See #12294
 pub mod dashboard;
 mod decimal_table;
 mod error;
@@ -74,6 +78,8 @@ pub mod il;
 // #12028 P1f: the `il_agent.py` port.
 pub mod ids36; // See #12029
 pub mod il_agent;
+pub mod ilarchive; // See #12294 W3e-2
+pub mod ilcron; // See #12294 W3e-2
 pub mod inbox; // See #12288
 pub mod instructions; // See #12283
 pub mod ledger;

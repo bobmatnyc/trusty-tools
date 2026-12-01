@@ -23,7 +23,7 @@ use serde_json::Value;
 const MIN_CHARS: usize = 40;
 const MAX_LINES: usize = 12;
 const FILE: &str = "dispositions.jsonl";
-const RESUME: &str = "Resume from the Architect IL";
+pub(crate) const RESUME: &str = "Resume from the Architect IL";
 const QA_FILING: &str = "dashboard-db.py create --json FILE questions Q (title, asked, asked_at, answer, answered_at, status, session, updated)";
 
 fn intake_error<T>(msg: impl Into<String>) -> R<T> {
