@@ -140,3 +140,62 @@ fn a_non_ascii_launch_agent_name_is_refused_12419() {
         );
     }
 }
+
+/// #12419 fix round: a directory spelling the filesystem may resolve to the
+/// real LaunchAgents (`LaunchAgentſ` on APFS, a case variant) is judged as it.
+#[test]
+fn a_folded_launch_agents_dir_is_refused_12419() {
+    let (_h, env) = home();
+    for dir in ["Library/LaunchAgent\u{17F}", "library/launchagents"] {
+        let cmd = format!("cp job.plist ~/{dir}/com.trusty.mpm.plist");
+        assert_eq!(rule(&cmd, &env), Some("R1"), "{cmd}");
+        let write = json!({
+            "file_path": env.home.join(dir).join("com.trusty.mpm.plist"),
+            "content": "<plist/>",
+        });
+        assert_eq!(
+            evaluate("Write", &write, &env).0.map(|h| h.rule),
+            Some("R1"),
+            "{dir}"
+        );
+    }
+}
+
+/// #12419 fix round: a non-ASCII directory that is not the LaunchAgents
+/// directory adds no refusal, for any file name.
+#[test]
+fn a_non_ascii_dir_outside_the_launch_agents_is_writable_12419() {
+    let (h, env) = home();
+    std::fs::create_dir_all(h.path().join("tmp/caf\u{e9}")).expect("mkdir");
+    std::fs::create_dir_all(h.path().join("Library/Caf\u{e9}s")).expect("mkdir");
+    for cmd in [
+        "echo x > ~/tmp/caf\u{e9}/x.txt",
+        "cp job.plist ~/tmp/caf\u{e9}/com.trusty.mpm.plist",
+        "cp job.plist ~/tmp/caf\u{e9}/na\u{ef}ve.plist",
+        "cp job.plist ~/Library/Caf\u{e9}s/com.trusty.mpm.plist",
+    ] {
+        assert_eq!(rule(cmd, &env), None, "{cmd}");
+    }
+    let write = json!({
+        "file_path": env.home.join("tmp/caf\u{e9}/x.txt"),
+        "content": "x",
+    });
+    assert_eq!(evaluate("Write", &write, &env).0, None);
+}
+
+/// #12419 fix round: a directory the guard cannot stat could be the
+/// LaunchAgents directory, so a trusty job name there is refused.
+#[test]
+fn an_unstatable_launch_agent_dir_is_refused_12419() {
+    use std::os::unix::fs::PermissionsExt;
+    let (h, env) = home();
+    let locked = h.path().join("Library/locked");
+    std::fs::create_dir_all(locked.join("sub")).expect("mkdir");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+    let verdict = rule(
+        "cp job.plist ~/Library/locked/sub/com.trusty.mpm.plist",
+        &env,
+    );
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    assert_eq!(verdict, Some("R1"));
+}

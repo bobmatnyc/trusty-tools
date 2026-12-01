@@ -109,7 +109,8 @@ fn is_trusty_job(path: &Path, home: &Path) -> bool {
     const SUFFIX: &str = ".plist";
     let agents = home.join("Library/LaunchAgents");
     let parent = path.parent().unwrap_or(Path::new("/"));
-    if !parent.as_os_str().eq_ignore_ascii_case(agents.as_os_str()) {
+    // #12419 fix round: judged by what the directory resolves to.
+    if !is_agents_dir(parent, &agents) {
         return false;
     }
     let Some(name) = path.file_name() else {
@@ -131,6 +132,37 @@ fn is_trusty_job(path: &Path, home: &Path) -> bool {
                 && (SUFFIX.ends_with(tail) || tail.ends_with(SUFFIX))
         }
         _ => name.starts_with(PREFIX) && name.ends_with(SUFFIX),
+    }
+}
+
+/// Whether `parent` is, or could be, the `agents` directory (#12419 fix round).
+///
+/// Why: APFS folds case and some non-ASCII letters (`LaunchAgentſ`), so a
+/// spelling compare misses a directory the filesystem resolves to the real one.
+/// What: an ASCII-case-insensitive match counts; otherwise both are stat'ed and
+/// the same device and inode count. A `parent` that does not exist counts when
+/// each component matches `agents` ASCII-case-insensitively or is not ASCII; a
+/// stat that fails for any other reason counts (fail closed).
+/// Test: `a_folded_launch_agents_dir_is_refused_12419`,
+/// `a_non_ascii_dir_outside_the_launch_agents_is_writable_12419`,
+/// `an_unstatable_launch_agent_dir_is_refused_12419`.
+fn is_agents_dir(parent: &Path, agents: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    if parent.as_os_str().eq_ignore_ascii_case(agents.as_os_str()) {
+        return true;
+    }
+    match std::fs::metadata(parent) {
+        Ok(p) => std::fs::metadata(agents).is_ok_and(|a| (a.dev(), a.ino()) == (p.dev(), p.ino())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let (p, a): (Vec<_>, Vec<_>) =
+                (parent.components().collect(), agents.components().collect());
+            p.len() == a.len()
+                && p.iter().zip(&a).all(|(p, a)| {
+                    let (p, a) = (p.as_os_str(), a.as_os_str());
+                    p.eq_ignore_ascii_case(a) || !p.to_str().is_some_and(str::is_ascii)
+                })
+        }
+        Err(_) => true,
     }
 }
 
