@@ -170,7 +170,7 @@ tctl sign trusty-mpm                             # only with a Developer ID cert
 a commit"). That is expected here
 (`crates/trusty-mpm/src/core/binary_provenance.rs`).
 
-## 5. Restart the daemon
+## 5. Restart the daemon and dependent services
 
 launchd owns the daemon (label `com.trusty.mpm`), so `tm restart` refuses.
 Use the graceful pair from
@@ -195,6 +195,70 @@ before you continue.
 launchctl bootout   gui/$(id -u) ~/Library/LaunchAgents/com.trusty.mpm.plist
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.trusty.mpm.plist
 ```
+
+### 5.1 Restart the dependent services
+
+Two more launchd agents run binaries that an install can replace. Each runs
+from `~/.cargo/bin`, so the old process keeps the old code until you restart
+it.
+
+| Label | Runs | Changed by installing |
+|---|---|---|
+| `com.trusty.mpm.supervisor` | `tm supervisor` (`crates/trusty-mpm/deploy/supervisor/com.trusty.mpm.supervisor.plist`) | `trusty-mpm` (the `tm` binary) |
+| `com.trusty.architect-sched` | `trusty-architect-sched daemon --root <root>` (`crates/trusty-architect/src/sched/plist.rs`) | `trusty-architect` |
+
+Order: `com.trusty.mpm` first (this section), then
+`com.trusty.mpm.supervisor`, then `com.trusty.architect-sched`. Restart a
+service only when this install changed its binary. Compare the ledger rev
+before and after the install:
+
+```bash
+cargo install --list | grep -A2 -E '^(trusty-mpm|trusty-architect) ' | tee "$CKPT/ledger-before.txt"   # before step 4
+cargo install --list | grep -A2 -E '^(trusty-mpm|trusty-architect) ' | tee "$CKPT/ledger-after.txt"    # after step 4
+diff "$CKPT/ledger-before.txt" "$CKPT/ledger-after.txt"
+```
+
+A rollup install restarts only the services whose binaries changed. A rollup
+that does not touch `trusty-architect` leaves `com.trusty.architect-sched`
+running. A rollup that changes `tm` restarts `com.trusty.mpm` and
+`com.trusty.mpm.supervisor`.
+
+Run each restart from a launchd session in the user's GUI domain.
+`launchctl managername` must print `Aqua`. In a `Background` session
+`launchctl bootout` can return 0 and do nothing
+([release-workflow.md](release-workflow.md#launchd-domain-and-restart-sequence-verified-2026-10-05-aq-9c-release)).
+Use the graceful pair, never `kickstart -k`. Do one service at a time:
+
+1. Record the old pid and wait for it to exit after the `bootout`:
+
+   ```bash
+   LABEL=com.trusty.mpm.supervisor          # then com.trusty.architect-sched
+   OLD=$(launchctl print gui/$(id -u)/$LABEL | awk '/^[[:space:]]*pid =/{print $3}')
+   echo "$LABEL old pid: $OLD"
+   launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/$LABEL.plist
+   while kill -0 "$OLD" 2>/dev/null; do sleep 1; done   # add a cap in a script
+   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/$LABEL.plist
+   ```
+
+   A `bootstrap` sent while the old process still exits fails with error 5.
+   `com.trusty.architect-sched` has `ExitTimeOut` 60, so its exit can take up to
+   a minute.
+
+2. Check the result:
+
+   ```bash
+   launchctl print gui/$(id -u)/$LABEL | grep -E 'state|pid'
+   ```
+
+   Pass when `state = running` and `pid` differs from the old pid. The same pid
+   means the restart did not happen. For the supervisor, also check that
+   `written_at` in `~/.trusty-mpm/supervisor-metrics.json` is newer than the
+   restart. For `com.trusty.architect-sched`, check that the tail of its
+   `stderr.log` (under `<root>/local/logs/sched/`) shows no startup error.
+
+If a `bootstrap` fails after a successful `bootout`, the service is down. Stop
+and report, with the tail of its `StandardErrorPath` log. Do not use
+`launchctl load` and do not start the process by hand.
 
 ## 6. Health checks and new pid and version
 
