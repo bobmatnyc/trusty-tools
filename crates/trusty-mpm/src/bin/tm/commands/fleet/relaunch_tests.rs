@@ -117,6 +117,24 @@ fn prepare_unbound(_: &Path, _: &Path, _: &str) -> anyhow::Result<Pending> {
     }))
 }
 
+/// #12308: the launch shim could not record `NEW_PID` and stopped it.
+fn prepare_shim_stopped(_: &Path, _: &Path, _: &str) -> anyhow::Result<Pending> {
+    call("prepare");
+    Ok(Box::new(|| {
+        call("send");
+        let launched: Launched = (
+            Err(Unbound::ShimStopped {
+                pid: NEW_PID,
+                why: "cannot write the Architect launch record /h/x.architect: denied (os error \
+                      13)"
+                .to_owned(),
+            }),
+            ConversationStart::Resume("c-1".to_owned()),
+        );
+        Ok(launched)
+    }))
+}
+
 const STUB: Ops = Ops {
     probe: Probe {
         pane,
@@ -539,6 +557,36 @@ fn relaunch_stops_an_unrecorded_claude_and_fails() {
     assert!(
         text.contains("tmux kill-session -t =tm-architect"),
         "{text}"
+    );
+}
+
+/// #12308: a `claude` the launch shim stopped is exit 1 naming the shim's
+/// pid, once the pane proves empty; a pane that still shows a `claude` gets
+/// the #10448 stop.
+#[test]
+fn relaunch_reports_the_shims_stop_and_fails_12308() {
+    let fx = Fixture::new(live(), &[PaneClaude::Absent]);
+    let mut ops = STUB;
+    ops.prepare = prepare_shim_stopped;
+    ops.probe.claude = |_| Some(NEW_PID);
+    let text = format!("{:#}", fx.relaunch(ops).expect_err("a shim stop fails"));
+    assert!(text.contains("is NOT bound"), "{text}");
+    assert!(text.contains("denied (os error 13)"), "{text}");
+    assert!(
+        text.contains(&format!(
+            "shim stopped claude pid {NEW_PID}, so no Architect runs unbound"
+        )),
+        "{text}"
+    );
+    assert_eq!(calls(), ["prepare", "send"]);
+
+    let fx = Fixture::new(live(), &[PaneClaude::Absent, PaneClaude::Present]);
+    let text = format!("{:#}", fx.relaunch(ops).expect_err("still an error"));
+    assert!(text.contains("but a `claude` may still run"), "{text}");
+    assert!(
+        calls().contains(&format!("stop {NEW_PID}")),
+        "{:?}",
+        calls()
     );
 }
 

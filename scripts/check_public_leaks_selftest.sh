@@ -9,6 +9,8 @@
 #   clean                 no hit, empty baseline              OK
 #   new-hit               a planted hit, not baselined        FAIL
 #   new-hit-<ID>          one planted line per pattern id     FAIL naming the id
+#   new-hit-host-<form>   myhost, printer, host.env .local    FAIL HOSTNAME
+#   not-host-<form>       self field, threading, bare env-local file  OK
 #   pub-hit-<ID>          a PUB_* line under docs/            FAIL naming the id
 #   pub-unscoped-<ID>     the same line outside docs/         OK
 #   pub-clean             ADR/issue/SPEC ids, a SHA, D-words  OK
@@ -125,6 +127,30 @@ E${J}VO_HOST|build on E${J}VO tonight
 ORG_ALIAS|git clone git@github${J}-work:org/repo
 EMAIL|mail jdoe@${J}corp.io
 SLACK_ID|ping U0123${J}ABCD9 now
+EOF
+
+# #12395: a real host fires, including one named under the env-local file name.
+while IFS='|' read -r form line; do
+  new_repo "host-$form"
+  w planted.md "$(eval "printf '%s' \"$line\"")"
+  expect "new-hit-host-$form" 1 "FAIL HOSTNAME: planted.md:1"
+done <<'EOF'
+myhost|ssh myhost.${J}local now
+printer|print to printer.${J}local:631
+env-local|ssh host.env.${J}local now
+EOF
+
+# #12395: a field access and a bare env-local file name are not hosts.
+while IFS='|' read -r form line; do
+  new_repo "not-host-$form"
+  w planted.md "$(eval "printf '%s' \"$line\"")"
+  expect "not-host-$form" 0 "0 baselined hit(s) — OK"
+done <<'EOF'
+self-field|if self.${J}local {
+threading|tls = threading.${J}local()
+env-file-start|.env.${J}local holds the keys
+env-file-slash|cp ~/.env.${J}local /tmp
+env-file-quote|let p = \".env.${J}local\";
 EOF
 
 # #11720: PUB_* classes bind published paths (docs/, website/src/content/) only.

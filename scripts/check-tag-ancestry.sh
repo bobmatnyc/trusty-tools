@@ -19,9 +19,14 @@
 #   Fails closed on everything else: unresolvable commit, failed fetch, missing
 #   <remote>/main, no identity, unreadable Cargo.toml, no qualifying branch.
 #   --at-tip narrows the main rule to "equal to the tip" (preflight CHECK 1).
+#   --release-sha <sha> (needs --at-tip, #11706) names the release PR's merge
+#   SHA instead: PASS only when <commit-ish> IS that SHA and the SHA is an
+#   ancestor of <remote>/main, so a merge landing after the release PR no longer
+#   fails the tip rule. Anything else fails; the release-branch path is not tried.
 # Test: scripts/check-tag-ancestry-selftest.sh
 #
-# Usage: check-tag-ancestry.sh [--repo DIR] [--remote NAME] [--no-fetch] [--at-tip]
+# Usage: check-tag-ancestry.sh [--repo DIR] [--remote NAME] [--no-fetch]
+#          [--at-tip [--release-sha SHA]]
 #          [--tag <crate>-vX.Y.Z | --crate C --version X.Y.Z] <commit-ish>
 # Exit: 0 releasable, 1 not releasable (or fetch/ref failure), 2 usage error.
 
@@ -34,11 +39,11 @@ RELEASE_BRANCH_RE='^release/[a-z0-9]+(-[a-z0-9]+)*-(0|[1-9][0-9]*)\.(0|[1-9][0-9
 SEMVER_RE='(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?'
 
 usage() {
-  echo "usage: $0 [--repo DIR] [--remote NAME] [--no-fetch] [--at-tip] [--tag T | --crate C --version V] <commit-ish>" >&2
+  echo "usage: $0 [--repo DIR] [--remote NAME] [--no-fetch] [--at-tip [--release-sha SHA]] [--tag T | --crate C --version V] <commit-ish>" >&2
   exit 2
 }
 
-repo="."; remote="origin"; fetch=1; at_tip=0; target=""; tag=""; crate=""; version=""
+repo="."; remote="origin"; fetch=1; at_tip=0; target=""; tag=""; crate=""; version=""; release_sha=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --repo) [[ $# -ge 2 ]] || usage; repo="$2"; shift 2 ;;
@@ -48,12 +53,17 @@ while [[ $# -gt 0 ]]; do
     --version) [[ $# -ge 2 ]] || usage; version="$2"; shift 2 ;;
     --no-fetch) fetch=0; shift ;;
     --at-tip) at_tip=1; shift ;;
+    --release-sha) [[ $# -ge 2 ]] || usage; release_sha="$2"; shift 2 ;;
     --print-regex) echo "${RELEASE_BRANCH_RE}"; exit 0 ;;
     -h|--help|-*) usage ;;
     *) [[ -z "${target}" ]] || usage; target="$1"; shift ;;
   esac
 done
 [[ -n "${target}" ]] || usage
+# #11706: a release SHA is a hex commit id, and only narrows the --at-tip rule.
+if [[ -n "${release_sha}" ]]; then
+  [[ "${at_tip}" -eq 1 && "${release_sha}" =~ ^[0-9a-fA-F]{7,40}$ ]] || usage
+fi
 if [[ -n "${tag}" ]]; then
   [[ -z "${crate}${version}" ]] || usage
   if [[ "${tag}" =~ ^([a-z0-9]+(-[a-z0-9]+)*)-v(${SEMVER_RE})$ ]]; then
@@ -80,6 +90,18 @@ sha="$(g rev-parse --verify --quiet "${target}^{commit}" 2>/dev/null || true)"
 
 main_sha="$(g rev-parse --verify --quiet "refs/remotes/${remote}/main^{commit}" 2>/dev/null || true)"
 [[ -n "${main_sha}" ]] || fail "ref ${remote}/main is missing; cannot check '${target}' (${sha})."
+
+# #11706: the named release SHA decides the --at-tip rule on its own.
+if [[ -n "${release_sha}" ]]; then
+  rel="$(g rev-parse --verify --quiet "${release_sha}^{commit}" 2>/dev/null || true)"
+  [[ -n "${rel}" ]] || fail "--release-sha ${release_sha} does not resolve to a commit in ${repo}."
+  g merge-base --is-ancestor "${rel}" "${main_sha}" \
+    || fail "--release-sha ${rel} is not an ancestor of ${remote}/main (${main_sha}); name the release PR's merge commit on main."
+  [[ "${sha}" == "${rel}" ]] \
+    || fail "'${target}' (${sha}) is not the named release SHA ${rel}; check out that commit before tagging."
+  echo "check-tag-ancestry: PASS — '${target}' (${sha}) is the named release SHA, an ancestor of ${remote}/main (${main_sha}) (#11706)." >&2
+  exit 0
+fi
 
 if { [[ "${at_tip}" -eq 1 ]] && [[ "${sha}" == "${main_sha}" ]]; } \
    || { [[ "${at_tip}" -eq 0 ]] && g merge-base --is-ancestor "${sha}" "${main_sha}"; }; then

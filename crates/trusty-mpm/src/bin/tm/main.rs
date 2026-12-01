@@ -241,6 +241,8 @@ async fn main() -> anyhow::Result<()> {
     // Why: parse via `try_parse` so we can attach the workspace-shared
     // "did you mean?" suggestion (issue #216) before exiting on a clap error.
     let argv: Vec<String> = std::env::args().collect();
+    // #9171: `tm architect sched` hands its raw tokens to the scheduler.
+    commands::architect_sched::exit_if_sched(&argv);
 
     // #2118: see this function's module doc for why this runs before parsing.
     // Requires BOTH stdin and stdout to be real terminals — stdout alone is
@@ -289,9 +291,7 @@ async fn main() -> anyhow::Result<()> {
     // #8378 PR-C: `tm content` is daemon-less as well.
     match cli.command {
         Some(Command::Fleet { action }) => return commands::fleet::run(action).await,
-        Some(Command::Architect { action }) => {
-            std::process::exit(commands::architect::run_any(action).await)
-        }
+        Some(Command::Architect { action }) => commands::architect::exit_any(action).await,
         Some(Command::Presence { action }) => return commands::presence::run(action),
         Some(Command::Env { action }) => return commands::env_file::run(action),
         Some(Command::Secrets { action }) => return commands::secrets::run(action).await,
@@ -303,6 +303,8 @@ async fn main() -> anyhow::Result<()> {
         // #8994: `tm worktrees` reads and appends the worktree ledger only.
         Some(Command::Worktrees(args)) => return commands::worktrees::run(args).await,
         Some(Command::WhatsNew) => return commands::whats_new::run(), // #11003
+        // #10119: `tm channels routes` reads config.yaml and route files only.
+        Some(Command::Channels { action }) => return commands::channels_routes::run(action),
         _ => {}
     }
 
@@ -612,9 +614,7 @@ async fn main() -> anyhow::Result<()> {
         Some(Command::Overseer { action }) => overseer(&client, &url, action).await,
         // #8436: dispatched before daemon resolution above; kept exhaustive.
         Some(Command::Fleet { action }) => commands::fleet::run(action).await,
-        Some(Command::Architect { action }) => {
-            std::process::exit(commands::architect::run_any(action).await)
-        }
+        Some(Command::Architect { action }) => commands::architect::exit_any(action).await,
         Some(Command::Env { action }) => commands::env_file::run(action),
         Some(Command::Presence { action }) => commands::presence::run(action),
         Some(Command::Secrets { action }) => commands::secrets::run(action).await,
@@ -784,7 +784,7 @@ async fn main() -> anyhow::Result<()> {
         // #11001: `tm il` is daemon-less too, dispatched in the early match.
         // #11821 P6b: `tm paths` too; all three are dispatched early.
         Some(Command::Config(_) | Command::Il { .. } | Command::Paths { .. }) => unreachable!(),
-        Some(Command::WhatsNew) => unreachable!("whats-new dispatched before URL resolution"),
+        Some(Command::WhatsNew | Command::Channels { .. }) => unreachable!("dispatched early"),
         // Unreachable for the same reason as `Config`: the #2997 disclaim-exec
         // shim returned early right after `Config` above, before this match.
         Some(Command::InternalSpawnDisclaimed { .. }) => unreachable!("dispatched early"),

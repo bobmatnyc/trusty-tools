@@ -496,6 +496,12 @@ pub(crate) enum Command {
         #[command(subcommand)]
         cmd: SlackCmd,
     },
+    /// Show or change the channel routing table (`tm channels routes`, #10119).
+    Channels {
+        /// Channels action to perform.
+        #[command(subcommand)]
+        action: ChannelsAction,
+    },
     /// Install the bundled framework artifacts to `~/.trusty-mpm/framework/`.
     ///
     /// `--reset-agents` (issue #2504) is the explicit reconciliation path for

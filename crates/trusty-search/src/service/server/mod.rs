@@ -222,6 +222,9 @@ mod tests_5349;
 // #4250: timeout-parked index recovery and the /health un-latch.
 #[cfg(test)]
 mod tests_4250;
+// #12365: a probe-skipped index loads once its volume answers.
+#[cfg(test)]
+mod tests_12365;
 // #4289: the create-index-time root-containment guard.
 #[cfg(test)]
 mod tests_4289;

@@ -22,6 +22,11 @@ use trusty_architect::verbs::{self, InputTarget, Output, PollArgs, ServeArgs, Ve
 
 use crate::cli::ArchitectAction;
 
+/// Runs [`run_any`] and exits the process with its code; `main`'s dispatch arm.
+pub(crate) async fn exit_any(action: Option<ArchitectAction>) -> ! {
+    std::process::exit(run_any(action).await)
+}
+
 /// `tm architect [verb]`: no verb is `up` plus attach (#11364); returns the exit code.
 pub(crate) async fn run_any(action: Option<ArchitectAction>) -> i32 {
     match action {
@@ -45,6 +50,8 @@ pub(crate) async fn run_any(action: Option<ArchitectAction>) -> i32 {
             };
             super::architect_up::restart(wait, dir, gate).await
         }
+        // #9171: the scheduler binary resolved through `require()`.
+        Some(ArchitectAction::Sched { args }) => super::architect_sched::run(&args),
         Some(other) => run(other),
     }
 }
@@ -128,9 +135,10 @@ fn execute(
         | ArchitectAction::Attach
         | ArchitectAction::Drift { .. }
         | ArchitectAction::Restore { .. }
-        | ArchitectAction::Restart { .. } => Err(VerbError::Usage(
-            "dashboard, up, attach, drift, restore and restart run through `run_any`, never \
-             `execute`"
+        | ArchitectAction::Restart { .. }
+        | ArchitectAction::Sched { .. } => Err(VerbError::Usage(
+            "dashboard, up, attach, drift, restore, restart and sched run through `run_any`, \
+             never `execute`"
                 .to_owned(),
         )),
     };

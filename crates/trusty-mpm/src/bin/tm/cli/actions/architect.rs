@@ -6,8 +6,10 @@
 //! What: [`ArchitectAction`] — `poll`, `serve` (#9779), `classify`, `input-state`, `quiet`,
 //! `self-ctx`. The work is `trusty_architect::verbs`. #10063 adds
 //! `dashboard`, the dashboard store's verbs ([`DashboardArgs`]). #11773 adds
-//! `drift`, the read-only managed-file report, and `up --strict`.
-//! Test: `cli_parses_architect_verbs`, `cli_parses_architect_dashboard_verbs`.
+//! `drift`, the read-only managed-file report, and `up --strict`. #9171 adds
+//! `sched`, which runs the installed `trusty-architect-sched`.
+//! Test: `cli_parses_architect_verbs`, `cli_parses_architect_dashboard_verbs`,
+//! `cli_parses_architect_sched_passthrough`.
 
 use std::path::PathBuf;
 
@@ -181,6 +183,18 @@ pub(crate) enum ArchitectAction {
         /// Do not ask for a checkpoint; the existing one must still be fresh.
         #[arg(long)]
         no_checkpoint: bool,
+    },
+    /// Run the installed `trusty-architect-sched` with these arguments (#9171).
+    ///
+    /// Resolves the scheduler from `PATH`, then the cargo bin directory, and
+    /// passes every argument through verbatim, a leading `--help` included
+    /// (`plist` gains `--exe <resolved path>`).
+    /// Exits with the scheduler's code. A missing scheduler exits 1 and names
+    /// the install command; nothing is installed.
+    Sched {
+        /// The scheduler's arguments, passed through unchanged.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
     },
 }
 
