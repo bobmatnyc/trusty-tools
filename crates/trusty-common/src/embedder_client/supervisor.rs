@@ -527,7 +527,8 @@ enum RestartTrigger {
     Recycle(RecycleTrigger),
     /// #10207: the footprint crossed the hard limit. A crash: counted toward
     /// `max_restarts` (never as a wedge), respawned with no back-off delay.
-    HardFootprint,
+    /// #12387: carries the footprint (MB) that crossed the limit.
+    HardFootprint(Option<u64>),
 }
 
 // ── Wedge-restart-storm prevention (#1450 HIGH follow-up) ──────────────────
@@ -810,7 +811,9 @@ async fn supervision_loop(
                         _ = recycle_tick.tick(), if recycle_on => {
                             let pid = child_pid_slot.load(AtomicOrdering::Acquire);
                             match watch.due(&config.recycle, &hooks, pid, &tracked) {
-                                Some(RecycleTrigger::HardFootprint) => RestartTrigger::HardFootprint,
+                                Some(RecycleTrigger::HardFootprint) => {
+                                    RestartTrigger::HardFootprint(watch.trigger_footprint_mb())
+                                }
                                 Some(reason) => RestartTrigger::Recycle(reason),
                                 None => continue,
                             }
@@ -844,10 +847,11 @@ async fn supervision_loop(
                 client_slot: &client_slot,
                 child_pid_slot: &child_pid_slot,
                 shutdown_rx: &shutdown_rx,
+                footprint_mb: watch.trigger_footprint_mb(),
             };
             // #9828: premature recycles and failed spawns back off; an old
             // sidecar that exited mid-spawn is left for the crash path.
-            let mut over_hard_limit = false;
+            let mut over_hard_limit = None;
             tracked = match perform_recycle(ctx, reason, tracked).await {
                 RecycleOutcome::Swapped(fresh) => {
                     unhealthy_signal = fresh.unhealthy_signal();
@@ -860,15 +864,15 @@ async fn supervision_loop(
                 }
                 RecycleOutcome::OldExited(kept) => kept,
                 // #10207: the old sidecar crossed the hard limit mid-spawn.
-                RecycleOutcome::HardLimit(kept) => {
-                    over_hard_limit = true;
+                RecycleOutcome::HardLimit(kept, mb) => {
+                    over_hard_limit = Some(mb);
                     kept
                 }
             };
-            if !over_hard_limit {
+            let Some(mb) = over_hard_limit else {
                 continue;
-            }
-            RestartTrigger::HardFootprint
+            };
+            RestartTrigger::HardFootprint(Some(mb))
         } else {
             trigger
         };
@@ -916,7 +920,7 @@ async fn supervision_loop(
         }
 
         let is_wedge_restart = matches!(trigger, RestartTrigger::Unhealthy);
-        let is_hard_kill = matches!(trigger, RestartTrigger::HardFootprint);
+        let is_hard_kill = matches!(trigger, RestartTrigger::HardFootprint(_));
 
         match trigger {
             RestartTrigger::ProcessExit(exit_status) => {
@@ -951,8 +955,10 @@ async fn supervision_loop(
                 kill_sidecar(&child_slot, &child_pid_slot, "wedged").await;
             }
             // #10207: a crash for `max_restarts`, never a wedge restart.
-            RestartTrigger::HardFootprint => {
-                hooks.stats.record_hard_kill();
+            RestartTrigger::HardFootprint(mb) => {
+                // #12387: record before `kill_sidecar` clears the pid slot.
+                let old_pid = child_pid_slot.load(AtomicOrdering::Acquire);
+                hooks.stats.record_hard_kill(old_pid, mb);
                 tracing::warn!(
                     "EmbedderSupervisor: killed the sidecar over its hard footprint limit \
                      (failure #{}/{})",
@@ -1096,6 +1102,8 @@ async fn supervision_loop(
                     *child_guard = Some(new_child);
                 }
 
+                // #12387: name it on a hard-kill record before publishing.
+                hooks.stats.record_respawn(new_pid);
                 // Publish the PID after the child handle is in place.
                 child_pid_slot.store(new_pid, AtomicOrdering::Release);
 
