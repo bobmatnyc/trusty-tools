@@ -508,7 +508,8 @@ fn guard_a_captured_heredoc_body_deletion_still_refuses() {
 /// The bound: an unquoted delimiter, a body that names a secret file, a
 /// secret-shaped destination, a second `$` word, or a `$` form other than
 /// `$NAME`/`${NAME}` keeps today's refusal; so do the inline reads.
-/// Test: itself.
+/// Test: itself; whole-hook verdict in
+/// `pm_guard_allows_a_variable_dest_quoted_heredoc_whole_verdict_12361`.
 #[test]
 fn guard_12361_a_quoted_body_cat_to_a_variable_path_is_data() {
     let body = "json.dump([{k:r[k] for k in r} for r in rows], f)";
