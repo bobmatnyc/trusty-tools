@@ -105,7 +105,8 @@ pub(crate) fn shell_segments_map<T>(
 /// [`shell_segments_map`] for a reader of WRITES (#12419): each quoted
 /// here-document data body and its terminator line are blanked first
 /// ([`blank_quoted_data_bodies`]), and each segment is read with its live
-/// `\`-newline continuations removed, as bash removes them.
+/// `\`-newline continuations removed, as bash removes them. #12431: each
+/// `$( … )` and backtick of an unquoted-delimiter body is read as a body.
 ///
 /// Why: the egress readers walk `shell_segments_map` and read an interpreter's
 /// body as its program, so only the write readers drop the prose.
@@ -141,7 +142,13 @@ fn targets_at<T>(
     let (outer, mut bodies) = lift_bodies(&text, &heredocs)?;
     // #12431: an unquoted body's substitutions run before any program reads
     // the body, so each is judged as a command; one that never closes refuses.
-    for substitution in expanding_heredoc_substitutions(command, &heredocs) {
+    // Only the write readers: the egress readers pin this as a residual.
+    let expanded = if writes {
+        expanding_heredoc_substitutions(command, &heredocs)
+    } else {
+        Vec::new()
+    };
+    for substitution in expanded {
         match substitution {
             Substitution::Closed(body) => bodies.push(body),
             Substitution::Unclosed(_) => return Err(UNBALANCED_BODY),
