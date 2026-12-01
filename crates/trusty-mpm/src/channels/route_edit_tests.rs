@@ -10,7 +10,7 @@
 
 use std::path::{Path, PathBuf};
 
-use trusty_channels::policy::{Channel, MessageKind};
+use trusty_channels::policy::{Channel, GateError, MessageKind};
 
 use super::audit_log::audit_path;
 use super::route_edit::{self, RouteAdd, RouteEditError};
@@ -173,12 +173,15 @@ fn routes_add_on_branch_writes_logs_and_stays_out_of_effect_10119() {
     assert!(audit.contains("eve-dm"), "{audit}");
     assert!(audit.contains(WHO), "{audit}");
     assert!(audit.contains("\"ts\""), "{audit}");
-    // #10119: unapproved, the edit has no effect on live routing.
-    assert!(!effective(&home).contains(&"eve-dm".to_string()));
-    // Approved: merged to the default branch, it takes effect.
+    // #10119: unapproved, the edit has no effect on live routing. Checked
+    // from the default branch, where the loader does read the file (bob-dm
+    // is in effect), so eve-dm being absent is not the loader withholding
+    // the whole file while HEAD is on the route branch.
     git(&dir, &["add", ROUTES]);
     git(&dir, &["commit", "-q", "-m", "add eve"]);
     git(&dir, &["checkout", "-q", "main"]);
+    assert_eq!(effective(&home), vec!["bob-dm".to_string()]);
+    // Approved: merged to the default branch, it takes effect.
     git(&dir, &["merge", "-q", "--ff-only", "route-eve"]);
     assert_eq!(
         effective(&home),
@@ -302,4 +305,72 @@ fn routes_add_creates_a_missing_file_on_branch_10119() {
         trusty_channels::policy::parse_project_file(&text, Some(&home.home)).expect("valid file");
     assert_eq!(file.version, 2);
     assert_eq!(file.routes.len(), 1);
+}
+
+#[test]
+fn routes_add_on_detached_head_is_refused_unwritten_10119() {
+    let home = Home::new();
+    let dir = project(&home);
+    git(&dir, &["checkout", "-q", "--detach"]);
+    let before = std::fs::read(dir.join(ROUTES)).expect("read");
+    let err = route_edit::add(Some(&home.home), WHO, &eve(&dir)).expect_err("detached");
+    assert!(
+        matches!(err, RouteEditError::Gate(GateError::DetachedHead)),
+        "{err:?}"
+    );
+    assert_eq!(std::fs::read(dir.join(ROUTES)).expect("read"), before);
+    assert_eq!(home.audit(), "", "a refused change writes no record");
+}
+
+#[test]
+fn routes_add_outside_a_git_repo_is_refused_uncreated_10119() {
+    let home = Home::new();
+    let dir = home.home.join("plain");
+    std::fs::create_dir(&dir).expect("mkdir");
+    let err = route_edit::add(Some(&home.home), WHO, &eve(&dir)).expect_err("not a repo");
+    assert!(
+        matches!(err, RouteEditError::Gate(GateError::NotARepository)),
+        "{err:?}"
+    );
+    assert!(!dir.join(".trusty-channels").exists(), "nothing created");
+    assert_eq!(home.audit(), "", "a refused change writes no record");
+}
+
+#[test]
+fn routes_add_to_unparseable_file_is_refused_unchanged_10119() {
+    let home = Home::new();
+    let dir = project(&home);
+    git(&dir, &["checkout", "-q", "-b", "eve"]);
+    let corrupt = b"version = 2\n[[slack.routes\nname = \"bob-dm\"\n".to_vec();
+    std::fs::write(dir.join(ROUTES), &corrupt).expect("corrupt");
+    let err = route_edit::add(Some(&home.home), WHO, &eve(&dir)).expect_err("corrupt");
+    assert!(matches!(err, RouteEditError::Invalid(_)), "{err:?}");
+    assert_eq!(std::fs::read(dir.join(ROUTES)).expect("read"), corrupt);
+    assert_eq!(home.audit(), "", "a refused change writes no record");
+}
+
+#[test]
+fn routes_add_through_symlinked_file_is_refused_10119() {
+    let home = Home::new();
+    let dir = project(&home);
+    git(&dir, &["checkout", "-q", "-b", "eve"]);
+    let target = home.home.join("elsewhere.toml");
+    std::fs::rename(dir.join(ROUTES), &target).expect("move");
+    std::os::unix::fs::symlink(&target, dir.join(ROUTES)).expect("symlink");
+    let before = std::fs::read(&target).expect("read");
+    let err = route_edit::add(Some(&home.home), WHO, &eve(&dir)).expect_err("symlink");
+    assert!(
+        matches!(
+            err,
+            RouteEditError::NotRegular {
+                what: "routes.toml",
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+    assert_eq!(std::fs::read(&target).expect("read"), before);
+    let link = std::fs::symlink_metadata(dir.join(ROUTES)).expect("lstat");
+    assert!(link.file_type().is_symlink(), "the link is not replaced");
+    assert_eq!(home.audit(), "", "a refused change writes no record");
 }
