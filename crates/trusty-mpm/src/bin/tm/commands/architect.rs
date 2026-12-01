@@ -22,6 +22,11 @@ use trusty_architect::verbs::{self, InputTarget, Output, PollArgs, ServeArgs, Ve
 
 use crate::cli::ArchitectAction;
 
+/// Runs [`run_any`] and exits the process with its code; `main`'s dispatch arm.
+pub(crate) async fn exit_any(action: Option<ArchitectAction>) -> ! {
+    std::process::exit(run_any(action).await)
+}
+
 /// `tm architect [verb]`: no verb is `up` plus attach (#11364); returns the exit code.
 pub(crate) async fn run_any(action: Option<ArchitectAction>) -> i32 {
     match action {
