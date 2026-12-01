@@ -145,3 +145,90 @@ async fn stop_with_no_daemon_bound_names_the_socket_and_stops_nothing() {
         "a refused stop signals no process"
     );
 }
+
+/// #12227: a daemon that is still in the process table after SIGKILL is a
+/// failed stop.
+///
+/// Why: `stop` printed "may still be shutting down" and exited 0, so a caller
+/// that went on met a live daemon.
+/// What: the stand-in is not reaped, so after SIGTERM it stays a zombie and
+/// `kill -0` keeps answering for its pid; that is the "survives SIGKILL" case
+/// without a process that really resists SIGKILL. The stop must error naming
+/// the pid and the socket.
+/// Test: this is the test.
+#[tokio::test]
+async fn stop_fails_when_the_daemon_is_still_alive_after_sigkill() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let sock = tmp.path().join("z.sock");
+    let stand_in = KillOnDrop(listening_stand_in(&sock));
+    let pid = stand_in.0.id();
+
+    let err = stop_bound_daemon(&sock, None, Duration::from_millis(300))
+        .await
+        .expect_err("a pid that outlives SIGKILL must fail the stop");
+    let msg = format!("{err:#}");
+    assert!(
+        msg.contains(&format!("pid {pid}")),
+        "must name the pid: {msg}"
+    );
+    assert!(
+        msg.contains(&sock.display().to_string()),
+        "must name the socket: {msg}"
+    );
+    assert!(msg.contains("still alive after SIGKILL"), "{msg}");
+}
+
+/// #12227: a signal that cannot be sent (EPERM) fails the stop.
+///
+/// Why: the send result was dropped, so a denied signal read as success.
+/// What: an injected sender answers EPERM and signals nothing; the stop
+/// errors naming the pid and the socket, and the stand-in is untouched.
+/// Test: this is the test.
+#[tokio::test]
+async fn stop_fails_when_the_signal_is_denied() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let sock = tmp.path().join("p.sock");
+    let stand_in = KillOnDrop(listening_stand_in(&sock));
+    let pid = stand_in.0.id();
+    let deny = |_: u32, _: &str| Err(std::io::Error::from_raw_os_error(libc::EPERM));
+
+    let err = stop_bound_daemon_with(&sock, None, Duration::from_millis(300), &deny)
+        .await
+        .expect_err("EPERM must fail the stop");
+    let msg = format!("{err:#}");
+    assert!(
+        msg.contains(&format!("pid {pid}")),
+        "must name the pid: {msg}"
+    );
+    assert!(
+        msg.contains(&sock.display().to_string()),
+        "must name the socket: {msg}"
+    );
+    assert!(pid_alive(pid), "a denied signal leaves the daemon running");
+}
+
+/// #12227: ESRCH (the pid is already gone) is success, not an error.
+///
+/// Why: a daemon that exits between the pid lookup and the signal is stopped.
+/// What: the injected sender really signals the stand-in, then reports ESRCH;
+/// the stop still returns the pid once the stand-in is gone.
+/// Test: this is the test.
+#[tokio::test]
+async fn stop_treats_an_already_gone_pid_as_stopped() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let sock = tmp.path().join("g.sock");
+    let mut stand_in = listening_stand_in(&sock);
+    let pid = stand_in.id();
+    let reaper = std::thread::spawn(move || stand_in.wait());
+    let gone = |pid: u32, sig: &str| {
+        let _ = send_signal(pid, sig);
+        Err(std::io::Error::from_raw_os_error(libc::ESRCH))
+    };
+
+    let stopped = stop_bound_daemon_with(&sock, None, Duration::from_secs(5), &gone).await;
+    if pid_alive(pid) {
+        let _ = send_signal(pid, "KILL");
+    }
+    reaper.join().expect("reaper").expect("wait");
+    assert_eq!(stopped.expect("ESRCH is success"), pid);
+}

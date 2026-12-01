@@ -96,20 +96,72 @@ pub(crate) async fn bound_daemon_pid(socket: &Path) -> Result<u32> {
 /// drive against a tempdir socket, so no test ever reaches a real daemon.
 /// What: [`bound_daemon_pid`] picks the pid; it is refused when it is this
 /// process. SIGTERM, then poll up to `grace` for the pid to exit and for the
-/// legacy `port_path` to disappear, then SIGKILL a survivor. Only that pid is
-/// ever signalled.
+/// legacy `port_path` to disappear, then SIGKILL a survivor and wait up to
+/// [`KILL_WAIT`] for it to go. Only that pid is ever signalled. Success means
+/// the pid was verified gone.
 ///
 /// # Errors
 ///
 /// Every [`bound_daemon_pid`] error, and a listener that is this process.
+/// #12227: also a signal that could not be sent (anything but ESRCH, which
+/// means the pid is already gone), and a pid still alive after SIGKILL and
+/// its wait; each names the pid and the socket.
 ///
 /// Test: `stop_scoped_to_one_socket_leaves_the_other_daemon_running`,
-/// `stop_with_no_daemon_bound_names_the_socket_and_stops_nothing`.
+/// `stop_with_no_daemon_bound_names_the_socket_and_stops_nothing`,
+/// `stop_fails_when_the_daemon_is_still_alive_after_sigkill`,
+/// `stop_fails_when_the_signal_is_denied`,
+/// `stop_treats_an_already_gone_pid_as_stopped`.
 #[cfg(not(target_os = "linux"))]
 pub(crate) async fn stop_bound_daemon(
     socket: &Path,
     port_path: Option<&Path>,
     grace: Duration,
+) -> Result<u32> {
+    stop_bound_daemon_with(socket, port_path, grace, &send_signal).await
+}
+
+/// How long a SIGKILLed pid gets to leave the process table.
+#[cfg(not(target_os = "linux"))]
+const KILL_WAIT: Duration = Duration::from_secs(2);
+
+/// A signal sender: `(pid, "TERM" | "KILL")`. Injected so a test can answer
+/// EPERM without touching a real process.
+#[cfg(not(target_os = "linux"))]
+type SignalFn<'a> = &'a dyn Fn(u32, &str) -> std::io::Result<()>;
+
+/// Send `sig` to `pid`; ESRCH (already gone) is success, any other error fails.
+///
+/// Why: #12227 — a dropped signal error let `stop` report success for a
+/// daemon it never reached.
+/// What: maps the sender's result; the error names the pid and `socket`.
+/// Test: `stop_fails_when_the_signal_is_denied`,
+/// `stop_treats_an_already_gone_pid_as_stopped`.
+#[cfg(not(target_os = "linux"))]
+fn deliver(signal: SignalFn<'_>, pid: u32, sig: &str, socket: &Path) -> Result<()> {
+    match signal(pid, sig) {
+        Ok(()) => Ok(()),
+        Err(e) if e.raw_os_error() == Some(libc::ESRCH) => Ok(()),
+        Err(e) => bail!(
+            "could not send SIG{sig} to trusty-search pid {pid} bound to {}: {e}; \
+             the daemon was not verified stopped",
+            socket.display()
+        ),
+    }
+}
+
+/// [`stop_bound_daemon`] with the signal sender injected.
+///
+/// Why: #12227 — the EPERM path cannot be reached by a stand-in the test owns.
+/// What: the body of [`stop_bound_daemon`]; `signal` is `send_signal` in
+/// production.
+/// Test: as [`stop_bound_daemon`].
+#[cfg(not(target_os = "linux"))]
+pub(crate) async fn stop_bound_daemon_with(
+    socket: &Path,
+    port_path: Option<&Path>,
+    grace: Duration,
+    signal: SignalFn<'_>,
 ) -> Result<u32> {
     let pid = bound_daemon_pid(socket).await?;
     if pid == std::process::id() {
@@ -131,7 +183,8 @@ pub(crate) async fn stop_bound_daemon(
         println!("{} {notice}", "·".dimmed());
     }
 
-    let _ = send_signal(pid, "TERM");
+    // #12227: a denied TERM is an error, not a silent no-op.
+    deliver(signal, pid, "TERM", socket)?;
 
     // #4393: the window is the shared termination grace, not 5 s, so a daemon
     // mid-flush is not SIGKILLed on every stop that had real work to do.
@@ -163,8 +216,12 @@ pub(crate) async fn stop_bound_daemon(
             "{} PID {pid} ignored SIGTERM — sending SIGKILL",
             "⚠".yellow()
         );
-        let _ = send_signal(pid, "KILL");
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        deliver(signal, pid, "KILL", socket)?;
+        // #12227: verify the pid left; a fixed sleep proved nothing.
+        let kill_deadline = Instant::now() + KILL_WAIT;
+        while pid_alive(pid) && Instant::now() < kill_deadline {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
     }
 
     // Final cleanup: stale port file from the SIGKILL'd daemon.
@@ -175,10 +232,14 @@ pub(crate) async fn stop_bound_daemon(
     }
 
     if pid_alive(pid) {
-        println!("{} Daemon may still be shutting down", "⚠".yellow());
-    } else {
-        println!("{} Daemon stopped", "✓".green());
+        // #12227: a survivor is a failed stop, not a warning.
+        bail!(
+            "trusty-search pid {pid} bound to {} is still alive after SIGKILL; \
+             the daemon was not stopped",
+            socket.display()
+        );
     }
+    println!("{} Daemon stopped", "✓".green());
     Ok(pid)
 }
 
@@ -212,16 +273,18 @@ fn launchd_restart_notice(agent_loaded: bool) -> Option<String> {
 // #11085: Linux stops through `linux_lifecycle`; only macOS signals by pid.
 #[cfg(all(unix, not(target_os = "linux")))]
 pub(crate) fn send_signal(pid: u32, sig: &str) -> std::io::Result<()> {
-    let status = std::process::Command::new("kill")
-        .arg(format!("-{sig}"))
-        .arg(pid.to_string())
-        .status()?;
-    if !status.success() {
-        return Err(std::io::Error::other(format!(
-            "kill -{sig} {pid} exited {status}"
-        )));
-    }
-    Ok(())
+    use nix::sys::signal::{kill, Signal};
+    let signal = match sig {
+        "TERM" => Signal::SIGTERM,
+        "KILL" => Signal::SIGKILL,
+        other => {
+            return Err(std::io::Error::other(format!("unsupported signal {other}")));
+        }
+    };
+    // #12227: kill(2) directly, so the caller sees the errno (ESRCH vs EPERM);
+    // the old `kill` subprocess reduced both to "exited 1".
+    kill(nix::unistd::Pid::from_raw(pid as i32), signal)
+        .map_err(|errno| std::io::Error::from_raw_os_error(errno as i32))
 }
 
 #[cfg(not(unix))]

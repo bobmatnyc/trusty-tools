@@ -1,2 +1,2 @@
 Fixed
-- On macOS, `trusty-search stop` now stops only the daemon listening on the socket this environment resolves (`TRUSTY_DATA_DIR` aware), found by the kernel's peer pid, instead of every process named `trusty-search`. With nothing bound to the socket, `stop` signals nothing, exits non-zero and names the socket (#12227).
+- On macOS, `trusty-search stop` now stops only the daemon listening on the socket this environment resolves (`TRUSTY_DATA_DIR` aware), found by the kernel's peer pid, instead of every process named `trusty-search`. With nothing bound to the socket, `stop` signals nothing, exits non-zero and names the socket. It also exits non-zero, naming the pid and the socket, when a signal cannot be sent or the daemon is still alive after SIGKILL (#12227).
