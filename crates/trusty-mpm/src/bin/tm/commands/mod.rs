@@ -29,6 +29,8 @@ pub(crate) mod architect_restore;
 pub(crate) mod architect_dashboard;
 // #9167: the poller's wakes as trusty-events `message` events.
 pub(crate) mod architect_messages;
+// #9171: `tm architect sched`, the installed scheduler run through `require()`.
+pub(crate) mod architect_sched;
 pub(crate) mod auth;
 // #6274: `tm` in a plain directory initializes a repository there instead of
 // refusing; both the guided default and `tm launch` call it before detection.
