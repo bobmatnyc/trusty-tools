@@ -33,6 +33,8 @@
 //! access, and its binary. #12087 adds [`gh_session_track`], the
 //! `gh-session-track.py` port and its binary. #12030 P3a adds
 //! [`statusline_tee`], the `statusline-tee.sh` port and its binary.
+//! #12281 W2a adds [`mod@rc`], the Remote Control script ports and the
+//! `trusty-architect-rc` binary.
 //! Test: `manifest_has_no_trusty_mpm_dependency` (the leaf rule);
 //! `send_guarded_refuses_typed_and_sends_on_empty` (the send contract);
 //! `parse_pane_matches_python_goldens` (parity).
@@ -64,6 +66,7 @@ pub mod il;
 pub mod ids36; // See #12029
 pub mod il_agent;
 pub mod inbox; // See #12288
+pub mod instructions; // See #12283
 pub mod ledger;
 pub mod level_lint;
 mod pointer;
@@ -78,6 +81,7 @@ mod pystrptime; // See #12028
 mod pyval; // See #12028
 pub mod questions; // See #12029 P2f
 pub mod quiet;
+pub mod rc; // See #12281
 // #12026: record-then-replay parity tool for the script ports.
 pub mod replay;
 pub mod ruling_pack; // See #12028 P1i
@@ -86,6 +90,7 @@ mod scripted;
 pub mod sched;
 mod secret;
 pub mod self_ctx;
+pub mod share; // See #12279
 // #9779: `tm architect serve`, the event-driven cycle.
 pub mod serve;
 mod sha1;
@@ -99,6 +104,7 @@ mod tmux;
 pub mod transcript; // See #12277
 pub mod verbs;
 pub mod verify_claim; // See #12028 P1g
+mod word_table; // See #12279
 pub mod writers; // See #12028 P1e
 
 pub use classify::input_state_for_send;

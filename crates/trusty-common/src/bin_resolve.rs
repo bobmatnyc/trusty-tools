@@ -573,7 +573,7 @@ const CRATE_BINARIES: &[(&str, &[&str])] = &[
     ("trusty-architect", ARCHITECT_BINARIES),
 ];
 
-/// The 25 binaries `cargo install trusty-architect` places (#12265).
+/// The 28 binaries `cargo install trusty-architect` places (#12265).
 ///
 /// Why: the installer's ownership guard and tarball allowlist must know every
 /// one, or a release install drops 23 of them and a cargo install collides.
@@ -596,9 +596,12 @@ const ARCHITECT_BINARIES: &[&str] = &[
     "trusty-architect-il",
     "trusty-architect-il-agent",
     "trusty-architect-inbox",
+    "trusty-architect-instructions", // #12283 W2c
     "trusty-architect-level-lint",
+    "trusty-architect-rc", // #12281 W2a
     "trusty-architect-replay",
     "trusty-architect-ruling-pack",
+    "trusty-architect-share-requests", // #12279 W1b
     "trusty-architect-spec-drift-check",
     "trusty-architect-stale-tasks",
     "trusty-architect-stalled-tasks",

@@ -156,6 +156,14 @@ impl TmuxCli {
         }
     }
 
+    /// `program` with no socket: tmux's own server resolution (#12281).
+    pub(crate) fn at(program: impl Into<PathBuf>) -> Self {
+        Self {
+            program: program.into(),
+            socket: None,
+        }
+    }
+
     /// `tmux` looked up on `PATH`, always on `socket`: the replay arm.
     pub fn on_path_with_socket(socket: Socket) -> Self {
         Self::private("tmux", socket)
@@ -186,6 +194,13 @@ impl TmuxCli {
     /// Runs `args`; `(exit code, stdout)`. A spawn failure, a timeout or a
     /// signal is an error.
     fn call(&self, args: &[&str]) -> Result<(i32, String), QuestionsError> {
+        let (code, out) = self.call_bytes(args)?;
+        Ok((code, String::from_utf8_lossy(&out).into_owned()))
+    }
+
+    /// [`TmuxCli::call`] with stdout as bytes: the rc port tells a pane that
+    /// is not UTF-8 apart from one that is (#12281).
+    pub(crate) fn call_bytes(&self, args: &[&str]) -> Result<(i32, Vec<u8>), QuestionsError> {
         let verb = args.first().copied().unwrap_or_default().to_owned();
         let fail = |detail: String| QuestionsError::Tmux {
             verb: verb.clone(),
@@ -199,7 +214,7 @@ impl TmuxCli {
             .status
             .code()
             .ok_or_else(|| fail("ended by a signal".into()))?;
-        Ok((code, String::from_utf8_lossy(&done.stdout).into_owned()))
+        Ok((code, done.stdout))
     }
 
     /// `tmux has-session -t =<session>`: true on exit 0.

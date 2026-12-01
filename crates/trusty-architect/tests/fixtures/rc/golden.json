@@ -1,0 +1,4032 @@
+{
+ "source": {
+  "repo": "architect",
+  "sha": "0fbbc81eedbd44359fd8f6b884d6cb018abc7908",
+  "scripts": {
+   "scripts/rc-lib.sh": {
+    "repo": "architect",
+    "sha": "0fbbc81eedbd44359fd8f6b884d6cb018abc7908",
+    "blob": "3cc95ac41e0e3a809c3979a35489ccd0138ab3e4"
+   },
+   "scripts/rc-restore.sh": {
+    "repo": "architect",
+    "sha": "0fbbc81eedbd44359fd8f6b884d6cb018abc7908",
+    "blob": "9387b53b0bb2e84e4b83dedbd3223da851d2a023"
+   },
+   "scripts/rc-disconnect.sh": {
+    "repo": "architect",
+    "sha": "0fbbc81eedbd44359fd8f6b884d6cb018abc7908",
+    "blob": "8789d500ffd53d7ee681dc1f0d922d8ecc290d85"
+   },
+   "scripts/rc_urls.py": {
+    "repo": "architect",
+    "sha": "0fbbc81eedbd44359fd8f6b884d6cb018abc7908",
+    "blob": "c73a9ab4e019d29ead146ed19f24f18a9d31c7b5"
+   },
+   "scripts/input-state.py": {
+    "repo": "architect",
+    "sha": "0fbbc81eedbd44359fd8f6b884d6cb018abc7908",
+    "blob": "70bcdb10d362284ffbf8db9ceb38eb0c82ec0dd7"
+   }
+  }
+ },
+ "screens": {
+  "empty": "Earlier output\n\n✻ Worked for 3s\n────────────────────────────────────────\n❯ \n────────────────────────────────────────\n  ? for shortcuts\n",
+  "sugg": "Earlier output\n\n✻ Worked for 3s\n────────────────────────────────────────\n❯ \u001b[2mtry the tests\u001b[0m\n────────────────────────────────────────\n  ? for shortcuts\n",
+  "draft": "Earlier output\n\n✻ Worked for 3s\n────────────────────────────────────────\n❯ half-written note\n────────────────────────────────────────\n  ? for shortcuts\n",
+  "rename": "Earlier output\n\n✻ Worked for 3s\n────────────────────────────────────────\n❯ /rename tm-demo-01\n────────────────────────────────────────\n  ? for shortcuts\n",
+  "rename_twice": "Earlier output\n\n✻ Worked for 3s\n────────────────────────────────────────\n❯ /rename tm-demo-01/rename tm-demo-01\n────────────────────────────────────────\n  ? for shortcuts\n",
+  "rc_typed": "Earlier output\n\n✻ Worked for 3s\n────────────────────────────────────────\n❯ /remote-control tm-demo-01\n────────────────────────────────────────\n  ? for shortcuts\n",
+  "rc_menu": "Earlier output\n\n✻ Worked for 3s\n────────────────────────────────────────\n❯ /remote-control tm-demo-01    Connect this session to the app\n────────────────────────────────────────\n  ? for shortcuts\n",
+  "busy_esc": "Earlier output\n\n✻ Worked for 3s\n────────────────────────────────────────\n❯ \n────────────────────────────────────────\n  esc to interrupt\n",
+  "busy_turn": "Earlier output\n\n✶ Thinking… (3s · ↓ 10 tokens)\n────────────────────────────────────────\n❯ \n────────────────────────────────────────\n  ? for shortcuts\n",
+  "rc_on": "Earlier output\n\n✻ Worked for 3s\n────────────────────────────────────────\n❯ \n────────────────────────────────────────\n  ⏵⏵ accept edits on · /rc\n",
+  "rc_on_url": "Remote Control: https://claude.ai/code/session_FIXTURE0001\n\n✻ Worked for 3s\n────────────────────────────────────────\n❯ \n────────────────────────────────────────\n  ⏵⏵ accept edits on · /rc\n",
+  "rc_on_draft": "Earlier output\n\n✻ Worked for 3s\n────────────────────────────────────────\n❯ half-written note\n────────────────────────────────────────\n  ⏵⏵ accept edits on · /rc\n",
+  "rc_on_busy": "Earlier output\n\n✶ Thinking… (3s · ↓ 10 tokens)\n────────────────────────────────────────\n❯ \n────────────────────────────────────────\n  ⏵⏵ accept edits on · /rc\n",
+  "rc_bare": "Earlier output\n\n✻ Worked for 3s\n────────────────────────────────────────\n❯ /remote-control\n────────────────────────────────────────\n  ⏵⏵ accept edits on · /rc\n",
+  "rc_failed": "Earlier output\n\n✻ Worked for 3s\n────────────────────────────────────────\n❯ \n────────────────────────────────────────\n  ⏵⏵ accept edits on · /rc failed\n",
+  "url_old": "Remote Control: https://claude.ai/code/session_FIXTURE0001\n\n✻ Worked for 3s\n────────────────────────────────────────\n❯ \n────────────────────────────────────────\n  ? for shortcuts\n",
+  "url_new": "Remote Control: https://claude.ai/code/session_FIXTURE0002\n\n✻ Worked for 3s\n────────────────────────────────────────\n❯ \n────────────────────────────────────────\n  ? for shortcuts\n",
+  "url_wild": "Odd: https://claudeXai/code/session_ end\n\n✻ Worked for 3s\n────────────────────────────────────────\n❯ \n────────────────────────────────────────\n  ? for shortcuts\n",
+  "dialog": "Remote Control\n\n  Connected as tm-demo-01\n\n❯ Show QR code\n  Disconnect this session\n  Cancel\n",
+  "dialog_disc": "Remote Control\n\n  Connected as tm-demo-01\n\n  Show QR code\n❯ Disconnect this session\n  Cancel\n",
+  "cont": "Enable Remote Control?\n\n❯ Continue\n  Cancel\n",
+  "bad_utf8": "bytes <0xff> here\n\n✻ Worked for 3s\n────────────────────────────────────────\n❯ \n────────────────────────────────────────\n  ? for shortcuts\n"
+ },
+ "url_log_hex": "31323a30303a30305a20746d2d64656d6f2d30312072633a2068747470733a2f2f636c617564652e61692f636f64652f73657373696f6e5f46495854555245303030310a31323a30313a30305a20746d2d64656d6f2d30322072633a2068747470733a2f2f636c617564652e61692f636f64652f73657373696f6e5f46495854555245303030320a31323a30323a30305a20746d2d64656d6f2d30312073656e74202f72656e616d6520746d2d64656d6f2d30310a31323a30333a30305a20746d2d64656d6f2d30312072633a2068747470733a2f2f636c617564652e61692f636f64652f73657373696f6e5f464958545552453030303320200a31323a30343a30305a20746d2d64656d6f2d30312072633a2068747470733a2f2f636c617564652e61692f636f64652f73657373696f6e5f46495854555245303030342065787472610a31323a30353a30305a09746d2d64656d6f2d30312072633a2068747470733a2f2f636c617564652e61692f636f64652f73657373696f6e5f46495854555245303030350a746d2d64656d6f2d30312072633a2068747470733a2f2f636c617564652e61692f636f64652f73657373696f6e5f46495854555245303030360a31323a30363a30305a20746d2d64656d6f2d30332072633a2068747470733a2f2f636c617564652e61692f636f64652f73657373696f6e5f46495854555245303030370d0a31323a30373a30305a20746d2d64656d6f2d30312072633a2068747470733a2f2f636c617564655861692f636f64652f73657373696f6e5f46495854555245303030380a31323a30383a30305a20746d2d64656d6f2d30312072633a20616c72656164792d6163746976650a31323a30393a30305a20746d2d64656d6f2d30342072633a2068747470733a2f2f636c617564652e61692f636f64652f73657373696f6e5f46495854555245303030390b0afffe206a756e6b0a31323a31303a30305a20746d2d64656d6f2d30352072633a2068747470733a2f2f636c617564652e61692f636f64652f73657373696f6e5f4649585455524530303130",
+ "cases": [
+  {
+   "name": "restore_restored",
+   "verb": "restore",
+   "argv": [
+    "tm-demo-01"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "3"
+   },
+   "scenario": {
+    "sessions": [
+     "tm-demo-01"
+    ],
+    "display": "claude",
+    "caps": [
+     "empty",
+     "empty",
+     "rename",
+     "url_old",
+     "url_old",
+     "rc_typed",
+     "url_old",
+     "url_old",
+     "url_old",
+     "url_new"
+    ]
+   },
+   "calls": [
+    [
+     "has-session",
+     "-t",
+     "=tm-demo-01"
+    ],
+    [
+     "display",
+     "-p",
+     "-t",
+     "=tm-demo-01:",
+     "#{pane_current_command}"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "-l",
+     "/rename tm-demo-01"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "Enter"
+    ],
+    [
+     "sleep",
+     "3"
+    ],
+    [
+     "rename-window",
+     "-t",
+     "=tm-demo-01:",
+     "tm-demo-01"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "-l",
+     "/remote-control tm-demo-01"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "Enter"
+    ],
+    [
+     "sleep",
+     "4"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "sleep",
+     "2"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ]
+   ],
+   "stdout": "tm-demo-01 restored https://claude.ai/code/session_FIXTURE0002\n",
+   "stderr": "",
+   "code": 0,
+   "log": "12:00:00Z tm-demo-01 sent /rename tm-demo-01\n12:00:00Z tm-demo-01 rc: https://claude.ai/code/session_FIXTURE0002\n"
+  },
+  {
+   "name": "restore_restored_socket",
+   "verb": "restore",
+   "argv": [
+    "tm-demo-01"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "3",
+    "TMUX_SOCKET": "/tmp/rc-fixture.sock"
+   },
+   "scenario": {
+    "sessions": [
+     "tm-demo-01"
+    ],
+    "display": "claude",
+    "caps": [
+     "empty",
+     "empty",
+     "rename",
+     "url_old",
+     "url_old",
+     "rc_typed",
+     "url_old",
+     "url_old",
+     "url_old",
+     "url_new"
+    ]
+   },
+   "calls": [
+    [
+     "has-session",
+     "-t",
+     "=tm-demo-01"
+    ],
+    [
+     "display",
+     "-p",
+     "-t",
+     "=tm-demo-01:",
+     "#{pane_current_command}"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p"
+    ],
+    [
+     "-S",
+     "/tmp/rc-fixture.sock",
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "-S",
+     "/tmp/rc-fixture.sock",
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "-l",
+     "/rename tm-demo-01"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "-S",
+     "/tmp/rc-fixture.sock",
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "-S",
+     "/tmp/rc-fixture.sock",
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "Enter"
+    ],
+    [
+     "sleep",
+     "3"
+    ],
+    [
+     "rename-window",
+     "-t",
+     "=tm-demo-01:",
+     "tm-demo-01"
+    ],
+    [
+     "-S",
+     "/tmp/rc-fixture.sock",
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "-S",
+     "/tmp/rc-fixture.sock",
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "-S",
+     "/tmp/rc-fixture.sock",
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "-l",
+     "/remote-control tm-demo-01"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "-S",
+     "/tmp/rc-fixture.sock",
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "-S",
+     "/tmp/rc-fixture.sock",
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "Enter"
+    ],
+    [
+     "sleep",
+     "4"
+    ],
+    [
+     "-S",
+     "/tmp/rc-fixture.sock",
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "-S",
+     "/tmp/rc-fixture.sock",
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "-S",
+     "/tmp/rc-fixture.sock",
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "sleep",
+     "2"
+    ],
+    [
+     "-S",
+     "/tmp/rc-fixture.sock",
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "-S",
+     "/tmp/rc-fixture.sock",
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ]
+   ],
+   "stdout": "tm-demo-01 restored https://claude.ai/code/session_FIXTURE0002\n",
+   "stderr": "",
+   "code": 0,
+   "log": "12:00:00Z tm-demo-01 sent /rename tm-demo-01\n12:00:00Z tm-demo-01 rc: https://claude.ai/code/session_FIXTURE0002\n"
+  },
+  {
+   "name": "restore_restored_default_tries_half_second",
+   "verb": "restore",
+   "argv": [
+    "tm-demo-01"
+   ],
+   "env": {
+    "RC_ECHO_SLEEP": "0.5"
+   },
+   "scenario": {
+    "sessions": [
+     "tm-demo-01"
+    ],
+    "display": "claude",
+    "caps": [
+     "empty",
+     "empty",
+     "rename",
+     "url_old",
+     "url_old",
+     "rc_typed",
+     "url_old",
+     "url_old",
+     "url_old",
+     "url_new"
+    ]
+   },
+   "calls": [
+    [
+     "has-session",
+     "-t",
+     "=tm-demo-01"
+    ],
+    [
+     "display",
+     "-p",
+     "-t",
+     "=tm-demo-01:",
+     "#{pane_current_command}"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "-l",
+     "/rename tm-demo-01"
+    ],
+    [
+     "sleep",
+     "0.5"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "Enter"
+    ],
+    [
+     "sleep",
+     "3"
+    ],
+    [
+     "rename-window",
+     "-t",
+     "=tm-demo-01:",
+     "tm-demo-01"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "-l",
+     "/remote-control tm-demo-01"
+    ],
+    [
+     "sleep",
+     "0.5"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "Enter"
+    ],
+    [
+     "sleep",
+     "4"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "sleep",
+     "2"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ]
+   ],
+   "stdout": "tm-demo-01 restored https://claude.ai/code/session_FIXTURE0002\n",
+   "stderr": "",
+   "code": 0,
+   "log": "12:00:00Z tm-demo-01 sent /rename tm-demo-01\n12:00:00Z tm-demo-01 rc: https://claude.ai/code/session_FIXTURE0002\n"
+  },
+  {
+   "name": "restore_skipped_shell",
+   "verb": "restore",
+   "argv": [
+    "tm-demo-01"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "3"
+   },
+   "scenario": {
+    "sessions": [
+     "tm-demo-01"
+    ],
+    "display": "zsh",
+    "caps": []
+   },
+   "calls": [
+    [
+     "has-session",
+     "-t",
+     "=tm-demo-01"
+    ],
+    [
+     "display",
+     "-p",
+     "-t",
+     "=tm-demo-01:",
+     "#{pane_current_command}"
+    ]
+   ],
+   "stdout": "tm-demo-01 skipped foreground is zsh\n",
+   "stderr": "",
+   "code": 2,
+   "log": "12:00:00Z tm-demo-01 rc-restore SKIP: foreground is zsh\n"
+  },
+  {
+   "name": "restore_skipped_login_shell",
+   "verb": "restore",
+   "argv": [
+    "tm-demo-01"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "3"
+   },
+   "scenario": {
+    "sessions": [
+     "tm-demo-01"
+    ],
+    "display": "-zsh",
+    "caps": []
+   },
+   "calls": [
+    [
+     "has-session",
+     "-t",
+     "=tm-demo-01"
+    ],
+    [
+     "display",
+     "-p",
+     "-t",
+     "=tm-demo-01:",
+     "#{pane_current_command}"
+    ]
+   ],
+   "stdout": "tm-demo-01 skipped foreground is -zsh\n",
+   "stderr": "",
+   "code": 2,
+   "log": "12:00:00Z tm-demo-01 rc-restore SKIP: foreground is -zsh\n"
+  },
+  {
+   "name": "restore_skipped_esc_to_interrupt",
+   "verb": "restore",
+   "argv": [
+    "tm-demo-01"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "3"
+   },
+   "scenario": {
+    "sessions": [
+     "tm-demo-01"
+    ],
+    "display": "claude",
+    "caps": [
+     "busy_esc"
+    ]
+   },
+   "calls": [
+    [
+     "has-session",
+     "-t",
+     "=tm-demo-01"
+    ],
+    [
+     "display",
+     "-p",
+     "-t",
+     "=tm-demo-01:",
+     "#{pane_current_command}"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p"
+    ]
+   ],
+   "stdout": "tm-demo-01 skipped busy\n",
+   "stderr": "",
+   "code": 2,
+   "log": "12:00:00Z tm-demo-01 rc-restore SKIP: busy\n"
+  },
+  {
+   "name": "restore_skipped_input_busy",
+   "verb": "restore",
+   "argv": [
+    "tm-demo-01"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "3"
+   },
+   "scenario": {
+    "sessions": [
+     "tm-demo-01"
+    ],
+    "display": "claude",
+    "caps": [
+     "busy_turn"
+    ]
+   },
+   "calls": [
+    [
+     "has-session",
+     "-t",
+     "=tm-demo-01"
+    ],
+    [
+     "display",
+     "-p",
+     "-t",
+     "=tm-demo-01:",
+     "#{pane_current_command}"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ]
+   ],
+   "stdout": "tm-demo-01 skipped input=busy\n",
+   "stderr": "",
+   "code": 2,
+   "log": "12:00:00Z tm-demo-01 rc-restore SKIP: input=busy\n"
+  },
+  {
+   "name": "restore_skipped_typed",
+   "verb": "restore",
+   "argv": [
+    "tm-demo-01"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "3"
+   },
+   "scenario": {
+    "sessions": [
+     "tm-demo-01"
+    ],
+    "display": "claude",
+    "caps": [
+     "draft"
+    ]
+   },
+   "calls": [
+    [
+     "has-session",
+     "-t",
+     "=tm-demo-01"
+    ],
+    [
+     "display",
+     "-p",
+     "-t",
+     "=tm-demo-01:",
+     "#{pane_current_command}"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ]
+   ],
+   "stdout": "tm-demo-01 skipped input=typed\n",
+   "stderr": "",
+   "code": 2,
+   "log": "12:00:00Z tm-demo-01 rc-restore SKIP: input=typed\n"
+  },
+  {
+   "name": "restore_skipped_input_missing",
+   "verb": "restore",
+   "argv": [
+    "tm-demo-01"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "3"
+   },
+   "scenario": {
+    "sessions": [
+     "tm-demo-01"
+    ],
+    "display": "claude",
+    "caps": [
+     "empty",
+     null
+    ]
+   },
+   "calls": [
+    [
+     "has-session",
+     "-t",
+     "=tm-demo-01"
+    ],
+    [
+     "display",
+     "-p",
+     "-t",
+     "=tm-demo-01:",
+     "#{pane_current_command}"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ]
+   ],
+   "stdout": "tm-demo-01 skipped input=missing\n",
+   "stderr": "",
+   "code": 2,
+   "log": "12:00:00Z tm-demo-01 rc-restore SKIP: input=missing\n"
+  },
+  {
+   "name": "restore_failed_no_session",
+   "verb": "restore",
+   "argv": [
+    "tm-demo-01"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "3"
+   },
+   "scenario": {
+    "sessions": [],
+    "display": "claude",
+    "caps": []
+   },
+   "calls": [
+    [
+     "has-session",
+     "-t",
+     "=tm-demo-01"
+    ]
+   ],
+   "stdout": "tm-demo-01 failed no such session\n",
+   "stderr": "",
+   "code": 1,
+   "log": "12:00:00Z tm-demo-01 rc-restore FAILED: no such session\n"
+  },
+  {
+   "name": "restore_failed_rename_not_echoed_ours",
+   "verb": "restore",
+   "argv": [
+    "tm-demo-01"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "3"
+   },
+   "scenario": {
+    "sessions": [
+     "tm-demo-01"
+    ],
+    "display": "claude",
+    "caps": [
+     "empty",
+     "empty",
+     "rename_twice"
+    ]
+   },
+   "calls": [
+    [
+     "has-session",
+     "-t",
+     "=tm-demo-01"
+    ],
+    [
+     "display",
+     "-p",
+     "-t",
+     "=tm-demo-01:",
+     "#{pane_current_command}"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "-l",
+     "/rename tm-demo-01"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "C-u"
+    ]
+   ],
+   "stdout": "tm-demo-01 failed /rename not echoed\n",
+   "stderr": "",
+   "code": 1,
+   "log": "12:00:00Z tm-demo-01 NOT-ECHOED: /rename tm-demo-01 (input: typed | /rename tm-demo-01/rename tm-demo-01)\n"
+  },
+  {
+   "name": "restore_failed_rename_not_echoed_user_draft",
+   "verb": "restore",
+   "argv": [
+    "tm-demo-01"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "3"
+   },
+   "scenario": {
+    "sessions": [
+     "tm-demo-01"
+    ],
+    "display": "claude",
+    "caps": [
+     "empty",
+     "empty",
+     "draft"
+    ]
+   },
+   "calls": [
+    [
+     "has-session",
+     "-t",
+     "=tm-demo-01"
+    ],
+    [
+     "display",
+     "-p",
+     "-t",
+     "=tm-demo-01:",
+     "#{pane_current_command}"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "-l",
+     "/rename tm-demo-01"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ]
+   ],
+   "stdout": "tm-demo-01 failed /rename not echoed\n",
+   "stderr": "",
+   "code": 1,
+   "log": "12:00:00Z tm-demo-01 NOT-ECHOED: /rename tm-demo-01 (input: typed | half-written note)\n"
+  },
+  {
+   "name": "restore_failed_remote_control_not_echoed",
+   "verb": "restore",
+   "argv": [
+    "tm-demo-01"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "3"
+   },
+   "scenario": {
+    "sessions": [
+     "tm-demo-01"
+    ],
+    "display": "claude",
+    "caps": [
+     "empty",
+     "empty",
+     "rename",
+     "empty"
+    ]
+   },
+   "calls": [
+    [
+     "has-session",
+     "-t",
+     "=tm-demo-01"
+    ],
+    [
+     "display",
+     "-p",
+     "-t",
+     "=tm-demo-01:",
+     "#{pane_current_command}"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "-l",
+     "/rename tm-demo-01"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "Enter"
+    ],
+    [
+     "sleep",
+     "3"
+    ],
+    [
+     "rename-window",
+     "-t",
+     "=tm-demo-01:",
+     "tm-demo-01"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "-l",
+     "/remote-control tm-demo-01"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ]
+   ],
+   "stdout": "tm-demo-01 failed /remote-control not echoed\n",
+   "stderr": "",
+   "code": 1,
+   "log": "12:00:00Z tm-demo-01 sent /rename tm-demo-01\n12:00:00Z tm-demo-01 NOT-ECHOED: /remote-control tm-demo-01 (input: empty | )\n12:00:00Z tm-demo-01 rc: NOT-CONFIRMED (/remote-control not echoed)\n"
+  },
+  {
+   "name": "restore_failed_rc_not_confirmed",
+   "verb": "restore",
+   "argv": [
+    "tm-demo-01"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "3"
+   },
+   "scenario": {
+    "sessions": [
+     "tm-demo-01"
+    ],
+    "display": "claude",
+    "caps": [
+     "empty",
+     "empty",
+     "rename",
+     "url_old",
+     "url_old",
+     "rc_typed",
+     "url_old"
+    ]
+   },
+   "calls": [
+    [
+     "has-session",
+     "-t",
+     "=tm-demo-01"
+    ],
+    [
+     "display",
+     "-p",
+     "-t",
+     "=tm-demo-01:",
+     "#{pane_current_command}"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "-l",
+     "/rename tm-demo-01"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "Enter"
+    ],
+    [
+     "sleep",
+     "3"
+    ],
+    [
+     "rename-window",
+     "-t",
+     "=tm-demo-01:",
+     "tm-demo-01"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "-l",
+     "/remote-control tm-demo-01"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "Enter"
+    ],
+    [
+     "sleep",
+     "4"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "sleep",
+     "2"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "sleep",
+     "2"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "sleep",
+     "2"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "sleep",
+     "2"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "sleep",
+     "2"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "sleep",
+     "2"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "sleep",
+     "2"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "sleep",
+     "2"
+    ]
+   ],
+   "stdout": "tm-demo-01 failed rc not confirmed (no new session URL)\n",
+   "stderr": "",
+   "code": 1,
+   "log": "12:00:00Z tm-demo-01 sent /rename tm-demo-01\n12:00:00Z tm-demo-01 rc: NOT-CONFIRMED (rc not confirmed (no new session URL))\n"
+  },
+  {
+   "name": "restore_failed_rc_failed_status",
+   "verb": "restore",
+   "argv": [
+    "tm-demo-01"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "3"
+   },
+   "scenario": {
+    "sessions": [
+     "tm-demo-01"
+    ],
+    "display": "claude",
+    "caps": [
+     "empty",
+     "empty",
+     "rename",
+     "rc_failed",
+     "rc_failed",
+     "rc_typed",
+     "rc_failed"
+    ]
+   },
+   "calls": [
+    [
+     "has-session",
+     "-t",
+     "=tm-demo-01"
+    ],
+    [
+     "display",
+     "-p",
+     "-t",
+     "=tm-demo-01:",
+     "#{pane_current_command}"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "-l",
+     "/rename tm-demo-01"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "Enter"
+    ],
+    [
+     "sleep",
+     "3"
+    ],
+    [
+     "rename-window",
+     "-t",
+     "=tm-demo-01:",
+     "tm-demo-01"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "-l",
+     "/remote-control tm-demo-01"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "Enter"
+    ],
+    [
+     "sleep",
+     "4"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "sleep",
+     "2"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "sleep",
+     "2"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "sleep",
+     "2"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "sleep",
+     "2"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "sleep",
+     "2"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "sleep",
+     "2"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "sleep",
+     "2"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "sleep",
+     "2"
+    ]
+   ],
+   "stdout": "tm-demo-01 failed rc not confirmed (no new session URL)\n",
+   "stderr": "",
+   "code": 1,
+   "log": "12:00:00Z tm-demo-01 sent /rename tm-demo-01\n12:00:00Z tm-demo-01 rc: NOT-CONFIRMED (rc not confirmed (no new session URL))\n"
+  },
+  {
+   "name": "restore_rc_already_active",
+   "verb": "restore",
+   "argv": [
+    "tm-demo-01"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "3"
+   },
+   "scenario": {
+    "sessions": [
+     "tm-demo-01"
+    ],
+    "display": "claude",
+    "caps": [
+     "empty",
+     "empty",
+     "rename",
+     "rc_on",
+     "rc_on"
+    ]
+   },
+   "calls": [
+    [
+     "has-session",
+     "-t",
+     "=tm-demo-01"
+    ],
+    [
+     "display",
+     "-p",
+     "-t",
+     "=tm-demo-01:",
+     "#{pane_current_command}"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "-l",
+     "/rename tm-demo-01"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "Enter"
+    ],
+    [
+     "sleep",
+     "3"
+    ],
+    [
+     "rename-window",
+     "-t",
+     "=tm-demo-01:",
+     "tm-demo-01"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ]
+   ],
+   "stdout": "tm-demo-01 restored already-active\n",
+   "stderr": "",
+   "code": 0,
+   "log": "12:00:00Z tm-demo-01 sent /rename tm-demo-01\n12:00:00Z tm-demo-01 rc: already active (status line /rc), left alone\n12:00:00Z tm-demo-01 rc: already-active\n"
+  },
+  {
+   "name": "restore_rc_already_active_keeps_url",
+   "verb": "restore",
+   "argv": [
+    "tm-demo-01"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "3"
+   },
+   "scenario": {
+    "sessions": [
+     "tm-demo-01"
+    ],
+    "display": "claude",
+    "caps": [
+     "sugg",
+     "sugg",
+     "rename",
+     "rc_on_url",
+     "rc_on_url"
+    ]
+   },
+   "calls": [
+    [
+     "has-session",
+     "-t",
+     "=tm-demo-01"
+    ],
+    [
+     "display",
+     "-p",
+     "-t",
+     "=tm-demo-01:",
+     "#{pane_current_command}"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "-l",
+     "/rename tm-demo-01"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "Enter"
+    ],
+    [
+     "sleep",
+     "3"
+    ],
+    [
+     "rename-window",
+     "-t",
+     "=tm-demo-01:",
+     "tm-demo-01"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ]
+   ],
+   "stdout": "tm-demo-01 restored https://claude.ai/code/session_FIXTURE0001\n",
+   "stderr": "",
+   "code": 0,
+   "log": "12:00:00Z tm-demo-01 sent /rename tm-demo-01\n12:00:00Z tm-demo-01 rc: already active (status line /rc), left alone\n12:00:00Z tm-demo-01 rc: https://claude.ai/code/session_FIXTURE0001\n"
+  },
+  {
+   "name": "restore_dialog",
+   "verb": "restore",
+   "argv": [
+    "tm-demo-01"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "3"
+   },
+   "scenario": {
+    "sessions": [
+     "tm-demo-01"
+    ],
+    "display": "claude",
+    "caps": [
+     "empty",
+     "empty",
+     "rename",
+     "url_old",
+     "url_old",
+     "rc_typed",
+     "dialog"
+    ]
+   },
+   "calls": [
+    [
+     "has-session",
+     "-t",
+     "=tm-demo-01"
+    ],
+    [
+     "display",
+     "-p",
+     "-t",
+     "=tm-demo-01:",
+     "#{pane_current_command}"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "-l",
+     "/rename tm-demo-01"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "Enter"
+    ],
+    [
+     "sleep",
+     "3"
+    ],
+    [
+     "rename-window",
+     "-t",
+     "=tm-demo-01:",
+     "tm-demo-01"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "-l",
+     "/remote-control tm-demo-01"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "Enter"
+    ],
+    [
+     "sleep",
+     "4"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "Escape"
+    ]
+   ],
+   "stdout": "tm-demo-01 restored https://claude.ai/code/session_FIXTURE0001\n",
+   "stderr": "",
+   "code": 0,
+   "log": "12:00:00Z tm-demo-01 sent /rename tm-demo-01\n12:00:00Z tm-demo-01 rc: already active (dialog), left alone\n12:00:00Z tm-demo-01 rc: https://claude.ai/code/session_FIXTURE0001\n"
+  },
+  {
+   "name": "restore_continue_prompt",
+   "verb": "restore",
+   "argv": [
+    "tm-demo-01"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "3"
+   },
+   "scenario": {
+    "sessions": [
+     "tm-demo-01"
+    ],
+    "display": "claude",
+    "caps": [
+     "empty",
+     "empty",
+     "rename",
+     "empty",
+     "empty",
+     "rc_menu",
+     "empty",
+     "cont",
+     "url_new"
+    ]
+   },
+   "calls": [
+    [
+     "has-session",
+     "-t",
+     "=tm-demo-01"
+    ],
+    [
+     "display",
+     "-p",
+     "-t",
+     "=tm-demo-01:",
+     "#{pane_current_command}"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "-l",
+     "/rename tm-demo-01"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "Enter"
+    ],
+    [
+     "sleep",
+     "3"
+    ],
+    [
+     "rename-window",
+     "-t",
+     "=tm-demo-01:",
+     "tm-demo-01"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "-l",
+     "/remote-control tm-demo-01"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "Enter"
+    ],
+    [
+     "sleep",
+     "4"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "Enter"
+    ],
+    [
+     "sleep",
+     "2"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ]
+   ],
+   "stdout": "tm-demo-01 restored https://claude.ai/code/session_FIXTURE0002\n",
+   "stderr": "",
+   "code": 0,
+   "log": "12:00:00Z tm-demo-01 sent /rename tm-demo-01\n12:00:00Z tm-demo-01 rc: https://claude.ai/code/session_FIXTURE0002\n"
+  },
+  {
+   "name": "restore_grep_url_wildcard",
+   "verb": "restore",
+   "argv": [
+    "tm-demo-01"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "3"
+   },
+   "scenario": {
+    "sessions": [
+     "tm-demo-01"
+    ],
+    "display": "claude",
+    "caps": [
+     "empty",
+     "empty",
+     "rename",
+     "empty",
+     "empty",
+     "rc_typed",
+     "empty",
+     "empty",
+     "url_wild"
+    ]
+   },
+   "calls": [
+    [
+     "has-session",
+     "-t",
+     "=tm-demo-01"
+    ],
+    [
+     "display",
+     "-p",
+     "-t",
+     "=tm-demo-01:",
+     "#{pane_current_command}"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "-l",
+     "/rename tm-demo-01"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "Enter"
+    ],
+    [
+     "sleep",
+     "3"
+    ],
+    [
+     "rename-window",
+     "-t",
+     "=tm-demo-01:",
+     "tm-demo-01"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "-l",
+     "/remote-control tm-demo-01"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "Enter"
+    ],
+    [
+     "sleep",
+     "4"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ]
+   ],
+   "stdout": "tm-demo-01 restored https://claudeXai/code/session_\n",
+   "stderr": "",
+   "code": 0,
+   "log": "12:00:00Z tm-demo-01 sent /rename tm-demo-01\n12:00:00Z tm-demo-01 rc: https://claudeXai/code/session_\n"
+  },
+  {
+   "name": "restore_non_utf8_pane",
+   "verb": "restore",
+   "argv": [
+    "tm-demo-01"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "3"
+   },
+   "scenario": {
+    "sessions": [
+     "tm-demo-01"
+    ],
+    "display": "claude",
+    "caps": [
+     "bad_utf8"
+    ]
+   },
+   "calls": [
+    [
+     "has-session",
+     "-t",
+     "=tm-demo-01"
+    ],
+    [
+     "display",
+     "-p",
+     "-t",
+     "=tm-demo-01:",
+     "#{pane_current_command}"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ]
+   ],
+   "stdout": "tm-demo-01 skipped input=\n",
+   "stderr": "TRACEBACK",
+   "code": 2,
+   "log": "12:00:00Z tm-demo-01 rc-restore SKIP: input=\n"
+  },
+  {
+   "name": "restore_many_failed_wins",
+   "verb": "restore",
+   "argv": [
+    "tm-demo-01",
+    "tm-gone-02",
+    "tm-demo-03"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "3"
+   },
+   "scenario": {
+    "sessions": [
+     "tm-demo-01",
+     "tm-demo-03"
+    ],
+    "display": "claude",
+    "caps": [
+     "empty",
+     "empty",
+     "rename",
+     "rc_on",
+     "rc_on",
+     "draft"
+    ]
+   },
+   "calls": [
+    [
+     "has-session",
+     "-t",
+     "=tm-demo-01"
+    ],
+    [
+     "display",
+     "-p",
+     "-t",
+     "=tm-demo-01:",
+     "#{pane_current_command}"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "-l",
+     "/rename tm-demo-01"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "Enter"
+    ],
+    [
+     "sleep",
+     "3"
+    ],
+    [
+     "rename-window",
+     "-t",
+     "=tm-demo-01:",
+     "tm-demo-01"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "has-session",
+     "-t",
+     "=tm-gone-02"
+    ],
+    [
+     "has-session",
+     "-t",
+     "=tm-demo-03"
+    ],
+    [
+     "display",
+     "-p",
+     "-t",
+     "=tm-demo-03:",
+     "#{pane_current_command}"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-03:",
+     "-p"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-03:",
+     "-p",
+     "-e"
+    ]
+   ],
+   "stdout": "tm-demo-01 restored already-active\ntm-gone-02 failed no such session\ntm-demo-03 skipped input=typed\n",
+   "stderr": "",
+   "code": 1,
+   "log": "12:00:00Z tm-demo-01 sent /rename tm-demo-01\n12:00:00Z tm-demo-01 rc: already active (status line /rc), left alone\n12:00:00Z tm-demo-01 rc: already-active\n12:00:00Z tm-gone-02 rc-restore FAILED: no such session\n12:00:00Z tm-demo-03 rc-restore SKIP: input=typed\n"
+  },
+  {
+   "name": "restore_many_skipped",
+   "verb": "restore",
+   "argv": [
+    "tm-demo-01",
+    "tm-demo-03"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "3"
+   },
+   "scenario": {
+    "sessions": [
+     "tm-demo-01",
+     "tm-demo-03"
+    ],
+    "display": "claude",
+    "caps": [
+     "empty",
+     "empty",
+     "rename",
+     "rc_on",
+     "rc_on",
+     "draft"
+    ]
+   },
+   "calls": [
+    [
+     "has-session",
+     "-t",
+     "=tm-demo-01"
+    ],
+    [
+     "display",
+     "-p",
+     "-t",
+     "=tm-demo-01:",
+     "#{pane_current_command}"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "-l",
+     "/rename tm-demo-01"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "Enter"
+    ],
+    [
+     "sleep",
+     "3"
+    ],
+    [
+     "rename-window",
+     "-t",
+     "=tm-demo-01:",
+     "tm-demo-01"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "has-session",
+     "-t",
+     "=tm-demo-03"
+    ],
+    [
+     "display",
+     "-p",
+     "-t",
+     "=tm-demo-03:",
+     "#{pane_current_command}"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-03:",
+     "-p"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-03:",
+     "-p",
+     "-e"
+    ]
+   ],
+   "stdout": "tm-demo-01 restored already-active\ntm-demo-03 skipped input=typed\n",
+   "stderr": "",
+   "code": 2,
+   "log": "12:00:00Z tm-demo-01 sent /rename tm-demo-01\n12:00:00Z tm-demo-01 rc: already active (status line /rc), left alone\n12:00:00Z tm-demo-01 rc: already-active\n12:00:00Z tm-demo-03 rc-restore SKIP: input=typed\n"
+  },
+  {
+   "name": "restore_no_args",
+   "verb": "restore",
+   "argv": [],
+   "env": {
+    "RC_ECHO_TRIES": "3"
+   },
+   "scenario": {
+    "sessions": [
+     "tm-demo-01"
+    ],
+    "display": "claude",
+    "caps": []
+   },
+   "calls": [],
+   "stdout": "",
+   "stderr": "usage: SCRIPTS/rc-restore.sh <session>...\n",
+   "code": 1,
+   "log": null
+  },
+  {
+   "name": "disconnect_no_session",
+   "verb": "disconnect",
+   "argv": [
+    "tm-demo-01"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "3"
+   },
+   "scenario": {
+    "sessions": [],
+    "display": "claude",
+    "caps": []
+   },
+   "calls": [
+    [
+     "has-session",
+     "-t",
+     "=tm-demo-01"
+    ]
+   ],
+   "stdout": "tm-demo-01 skipped no such session\n",
+   "stderr": "",
+   "code": 2,
+   "log": null
+  },
+  {
+   "name": "disconnect_already_off",
+   "verb": "disconnect",
+   "argv": [
+    "tm-demo-01"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "3"
+   },
+   "scenario": {
+    "sessions": [
+     "tm-demo-01"
+    ],
+    "display": "claude",
+    "caps": [
+     "empty"
+    ]
+   },
+   "calls": [
+    [
+     "has-session",
+     "-t",
+     "=tm-demo-01"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ]
+   ],
+   "stdout": "tm-demo-01 disconnected already off\n",
+   "stderr": "",
+   "code": 0,
+   "log": null
+  },
+  {
+   "name": "disconnect_skipped_typed",
+   "verb": "disconnect",
+   "argv": [
+    "tm-demo-01"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "3"
+   },
+   "scenario": {
+    "sessions": [
+     "tm-demo-01"
+    ],
+    "display": "claude",
+    "caps": [
+     "rc_on",
+     "rc_on_draft"
+    ]
+   },
+   "calls": [
+    [
+     "has-session",
+     "-t",
+     "=tm-demo-01"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ]
+   ],
+   "stdout": "tm-demo-01 skipped input busy\n",
+   "stderr": "",
+   "code": 2,
+   "log": "12:00:00Z tm-demo-01 rc-disconnect SKIP: input busy/typed\n"
+  },
+  {
+   "name": "disconnect_skipped_busy",
+   "verb": "disconnect",
+   "argv": [
+    "tm-demo-01"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "3"
+   },
+   "scenario": {
+    "sessions": [
+     "tm-demo-01"
+    ],
+    "display": "claude",
+    "caps": [
+     "rc_on",
+     "rc_on_busy"
+    ]
+   },
+   "calls": [
+    [
+     "has-session",
+     "-t",
+     "=tm-demo-01"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ]
+   ],
+   "stdout": "tm-demo-01 skipped input busy\n",
+   "stderr": "",
+   "code": 2,
+   "log": "12:00:00Z tm-demo-01 rc-disconnect SKIP: input busy/typed\n"
+  },
+  {
+   "name": "disconnect_disconnected",
+   "verb": "disconnect",
+   "argv": [
+    "tm-demo-01"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "3"
+   },
+   "scenario": {
+    "sessions": [
+     "tm-demo-01"
+    ],
+    "display": "claude",
+    "caps": [
+     "rc_on",
+     "rc_on",
+     "rc_bare",
+     "dialog",
+     "dialog",
+     "dialog_disc",
+     "dialog_disc",
+     "empty"
+    ]
+   },
+   "calls": [
+    [
+     "has-session",
+     "-t",
+     "=tm-demo-01"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "-l",
+     "/remote-control"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "Enter"
+    ],
+    [
+     "sleep",
+     "3"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "Down"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "Enter"
+    ],
+    [
+     "sleep",
+     "3"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ]
+   ],
+   "stdout": "tm-demo-01 disconnected\n",
+   "stderr": "",
+   "code": 0,
+   "log": "12:00:00Z tm-demo-01 rc-disconnect: RC off\n"
+  },
+  {
+   "name": "disconnect_disconnected_socket",
+   "verb": "disconnect",
+   "argv": [
+    "tm-demo-01"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "3",
+    "TMUX_SOCKET": "/tmp/rc-fixture.sock"
+   },
+   "scenario": {
+    "sessions": [
+     "tm-demo-01"
+    ],
+    "display": "claude",
+    "caps": [
+     "rc_on",
+     "rc_on",
+     "rc_bare",
+     "dialog",
+     "dialog",
+     "dialog_disc",
+     "dialog_disc",
+     "empty"
+    ]
+   },
+   "calls": [
+    [
+     "has-session",
+     "-t",
+     "=tm-demo-01"
+    ],
+    [
+     "-S",
+     "/tmp/rc-fixture.sock",
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "-S",
+     "/tmp/rc-fixture.sock",
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "-S",
+     "/tmp/rc-fixture.sock",
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "-l",
+     "/remote-control"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "-S",
+     "/tmp/rc-fixture.sock",
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "-S",
+     "/tmp/rc-fixture.sock",
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "Enter"
+    ],
+    [
+     "sleep",
+     "3"
+    ],
+    [
+     "-S",
+     "/tmp/rc-fixture.sock",
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "-S",
+     "/tmp/rc-fixture.sock",
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "-S",
+     "/tmp/rc-fixture.sock",
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "Down"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "-S",
+     "/tmp/rc-fixture.sock",
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "-S",
+     "/tmp/rc-fixture.sock",
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "-S",
+     "/tmp/rc-fixture.sock",
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "Enter"
+    ],
+    [
+     "sleep",
+     "3"
+    ],
+    [
+     "-S",
+     "/tmp/rc-fixture.sock",
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ]
+   ],
+   "stdout": "tm-demo-01 disconnected\n",
+   "stderr": "",
+   "code": 0,
+   "log": "12:00:00Z tm-demo-01 rc-disconnect: RC off\n"
+  },
+  {
+   "name": "disconnect_still_active",
+   "verb": "disconnect",
+   "argv": [
+    "tm-demo-01"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "3"
+   },
+   "scenario": {
+    "sessions": [
+     "tm-demo-01"
+    ],
+    "display": "claude",
+    "caps": [
+     "rc_on",
+     "rc_on",
+     "rc_bare",
+     "dialog",
+     "dialog",
+     "dialog_disc",
+     "dialog_disc",
+     "rc_on"
+    ]
+   },
+   "calls": [
+    [
+     "has-session",
+     "-t",
+     "=tm-demo-01"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "-l",
+     "/remote-control"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "Enter"
+    ],
+    [
+     "sleep",
+     "3"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "Down"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "Enter"
+    ],
+    [
+     "sleep",
+     "3"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ]
+   ],
+   "stdout": "tm-demo-01 failed still active\n",
+   "stderr": "",
+   "code": 1,
+   "log": "12:00:00Z tm-demo-01 rc-disconnect FAILED: still active\n"
+  },
+  {
+   "name": "disconnect_no_disconnect_option",
+   "verb": "disconnect",
+   "argv": [
+    "tm-demo-01"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "3"
+   },
+   "scenario": {
+    "sessions": [
+     "tm-demo-01"
+    ],
+    "display": "claude",
+    "caps": [
+     "rc_on",
+     "rc_on",
+     "rc_bare",
+     "rc_on"
+    ]
+   },
+   "calls": [
+    [
+     "has-session",
+     "-t",
+     "=tm-demo-01"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "-l",
+     "/remote-control"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "Enter"
+    ],
+    [
+     "sleep",
+     "3"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "Escape"
+    ]
+   ],
+   "stdout": "tm-demo-01 failed no disconnect option\n",
+   "stderr": "",
+   "code": 1,
+   "log": "12:00:00Z tm-demo-01 rc-disconnect FAILED: no Disconnect option\n"
+  },
+  {
+   "name": "disconnect_not_echoed",
+   "verb": "disconnect",
+   "argv": [
+    "tm-demo-01"
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "3"
+   },
+   "scenario": {
+    "sessions": [
+     "tm-demo-01"
+    ],
+    "display": "claude",
+    "caps": [
+     "rc_on",
+     "rc_on",
+     "rc_on"
+    ]
+   },
+   "calls": [
+    [
+     "has-session",
+     "-t",
+     "=tm-demo-01"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-J",
+     "-S",
+     "-200"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-demo-01:",
+     "-l",
+     "/remote-control"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-demo-01:",
+     "-p",
+     "-e"
+    ]
+   ],
+   "stdout": "tm-demo-01 failed /remote-control not echoed\n",
+   "stderr": "",
+   "code": 1,
+   "log": "12:00:00Z tm-demo-01 NOT-ECHOED: /remote-control (input: empty | )\n"
+  },
+  {
+   "name": "disconnect_missing_arg",
+   "verb": "disconnect",
+   "argv": [],
+   "env": {
+    "RC_ECHO_TRIES": "3"
+   },
+   "scenario": {
+    "sessions": [
+     "tm-demo-01"
+    ],
+    "display": "claude",
+    "caps": []
+   },
+   "calls": [],
+   "stdout": "",
+   "stderr": "SCRIPTS/rc-disconnect.sh: line 10: 1: usage: SCRIPTS/rc-disconnect.sh <session>\n",
+   "code": 1,
+   "log": null
+  },
+  {
+   "name": "disconnect_empty_arg",
+   "verb": "disconnect",
+   "argv": [
+    ""
+   ],
+   "env": {
+    "RC_ECHO_TRIES": "3"
+   },
+   "scenario": {
+    "sessions": [
+     "tm-demo-01"
+    ],
+    "display": "claude",
+    "caps": []
+   },
+   "calls": [],
+   "stdout": "",
+   "stderr": "SCRIPTS/rc-disconnect.sh: line 10: 1: usage: SCRIPTS/rc-disconnect.sh <session>\n",
+   "code": 1,
+   "log": null
+  },
+  {
+   "name": "url_newest_wins",
+   "verb": "url",
+   "argv": [
+    "tm-demo-01"
+   ],
+   "with_log": true,
+   "stdout": "https://claude.ai/code/session_FIXTURE0003\n",
+   "stderr": "",
+   "code": 0
+  },
+  {
+   "name": "url_other_session",
+   "verb": "url",
+   "argv": [
+    "tm-demo-02"
+   ],
+   "with_log": true,
+   "stdout": "https://claude.ai/code/session_FIXTURE0002\n",
+   "stderr": "",
+   "code": 0
+  },
+  {
+   "name": "url_crlf_line",
+   "verb": "url",
+   "argv": [
+    "tm-demo-03"
+   ],
+   "with_log": true,
+   "stdout": "https://claude.ai/code/session_FIXTURE0007\n",
+   "stderr": "",
+   "code": 0
+  },
+  {
+   "name": "url_vertical_tab",
+   "verb": "url",
+   "argv": [
+    "tm-demo-04"
+   ],
+   "with_log": true,
+   "stdout": "https://claude.ai/code/session_FIXTURE0009\n",
+   "stderr": "",
+   "code": 0
+  },
+  {
+   "name": "url_last_line_no_newline",
+   "verb": "url",
+   "argv": [
+    "tm-demo-05"
+   ],
+   "with_log": true,
+   "stdout": "https://claude.ai/code/session_FIXTURE0010\n",
+   "stderr": "",
+   "code": 0
+  },
+  {
+   "name": "url_none",
+   "verb": "url",
+   "argv": [
+    "tm-none-09"
+   ],
+   "with_log": true,
+   "stdout": "",
+   "stderr": "",
+   "code": 1
+  },
+  {
+   "name": "url_regex_escaped",
+   "verb": "url",
+   "argv": [
+    "tm.demo-01"
+   ],
+   "with_log": true,
+   "stdout": "",
+   "stderr": "",
+   "code": 1
+  },
+  {
+   "name": "url_missing_log",
+   "verb": "url",
+   "argv": [
+    "tm-demo-01"
+   ],
+   "with_log": false,
+   "stdout": "",
+   "stderr": "",
+   "code": 1
+  },
+  {
+   "name": "url_no_args",
+   "verb": "url",
+   "argv": [],
+   "with_log": true,
+   "stdout": "",
+   "stderr": "",
+   "code": 1
+  },
+  {
+   "name": "url_two_args",
+   "verb": "url",
+   "argv": [
+    "tm-demo-01",
+    "tm-demo-02"
+   ],
+   "with_log": true,
+   "stdout": "",
+   "stderr": "",
+   "code": 1
+  }
+ ]
+}

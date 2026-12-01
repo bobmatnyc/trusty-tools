@@ -89,6 +89,15 @@ fn roster_lists_mpm_first_then_the_console_order() {
     assert!(state.tiles.iter().all(|(_, h)| *h == TileHealth::Pending));
 }
 
+/// #12330: the Agents tile probes `ta`, the binary the install ships; the
+/// `tagent` alias is never installed, so probing it read "absent". The tile
+/// id stays `trusty-agents`, which the console matches on.
+#[test]
+fn agents_tile_probes_the_ta_binary_and_keeps_its_id() {
+    assert_eq!(ServiceId::Agents.binary(), "ta");
+    assert_eq!(ServiceId::Agents.id(), "trusty-agents");
+}
+
 #[test]
 fn arrows_move_the_selection_within_the_table() {
     // #10966: the services table replaced the 4-column grid; one row per step.
