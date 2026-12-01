@@ -157,6 +157,8 @@ async fn recycle_on_footprint_ceiling_keeps_inflight_call_and_counts_no_failure(
     assert_eq!(snap.last_trigger.as_deref(), Some("footprint"));
     assert_eq!(snap.last_old_pid, Some(first_pid));
     assert_eq!(snap.last_new_pid, Some(pid_slot.load(Ordering::Acquire)));
+    // #12387: the footprint the trigger fired on.
+    assert_eq!(snap.last_footprint_mb, Some(101), "{snap:?}");
     assert!(
         !handle.has_given_up(),
         "a recycle was counted as a crash (max_restarts=0 gave up)"
@@ -840,8 +842,23 @@ async fn hard_limit_kills_a_sidecar_whose_replacement_cannot_start() {
     let snap = stats.snapshot();
     assert_eq!(snap.hard_footprint_kills, 1, "{snap:?}");
     assert_eq!(snap.recycles_total, 0, "{snap:?}");
+    assert_hard_kill_recorded(&snap, first_pid, pid_slot.load(Ordering::Acquire));
     assert!(!handle.has_given_up());
     handle.shutdown().await;
+}
+
+/// #12387: a hard kill is the last recycle record — trigger, the killed pid,
+/// the respawned pid, the time, and the 250 MB footprint it fired on.
+fn assert_hard_kill_recorded(snap: &RecycleSnapshot, old_pid: u32, new_pid: u32) {
+    assert_eq!(
+        snap.last_trigger.as_deref(),
+        Some("hard_footprint"),
+        "{snap:?}"
+    );
+    assert_eq!(snap.last_old_pid, Some(old_pid), "{snap:?}");
+    assert_eq!(snap.last_new_pid, Some(new_pid), "{snap:?}");
+    assert!(snap.last_recycle_unix_secs.is_some(), "{snap:?}");
+    assert_eq!(snap.last_footprint_mb, Some(250), "{snap:?}");
 }
 
 /// #10207: the old sidecar crosses the hard limit while its replacement
@@ -907,6 +924,11 @@ async fn hard_limit_abandons_a_hanging_replacement_spawn() {
     let client = client_slot.read().await.clone();
     assert!(client.embed_batch(vec!["back".into()]).await.is_ok());
     assert_eq!(stats.snapshot().hard_footprint_kills, 1);
+    assert_hard_kill_recorded(
+        &stats.snapshot(),
+        first_pid,
+        pid_slot.load(Ordering::Acquire),
+    );
     assert!(!handle.has_given_up());
     handle.shutdown().await;
 }

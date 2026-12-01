@@ -1577,7 +1577,7 @@ Silicon hosts are completely unaffected (unchanged ort default).
 | `TRUSTY_EMBEDDERD_CALL_TIMEOUT_SECS` | `120` | **Per-call deadline (fix: reindex-stall).** Maximum seconds to wait for a single `embed_batch` response from the sidecar. Under memory pressure (Apple Silicon unified memory) the sidecar can stall mid-batch; this deadline converts an indefinite hang into a fast error so the reindex task can emit a terminal SSE event and the supervisor can notice a stalled child. Increase only on machines with very large batches or extremely slow model init. |
 | `TRUSTY_EMBEDDER_INIT_TIMEOUT_SECS` | `60` | Overall timeout for the initial embedder init (all modes). |
 | `TRUSTY_EMBEDDERD_RECYCLE_FOOTPRINT_MB` | `4096` | **Recycle by footprint (#9828).** When the sidecar's footprint (macOS physical footprint, Linux `VmRSS`) exceeds this many MB, the supervisor starts a replacement, swaps it in, drains the old sidecar's in-flight calls, then stops it. A recycle is never counted toward `TRUSTY_EMBEDDERD_MAX_RESTARTS`. Three consecutive failed footprint reads recycle once (`footprint_unreadable`); further failures recycle nothing until a read succeeds (max age still applies). `0` disables. |
-| `TRUSTY_EMBEDDERD_RECYCLE_HARD_FOOTPRINT_MB` | 2x `TRUSTY_EMBEDDERD_RECYCLE_FOOTPRINT_MB` | **Hard footprint limit (#10207).** Bounds the sidecar when a recycle cannot start its replacement. Checked on every recycle check, during a recycle back-off hold, and while a replacement is starting. Over it, the sidecar is killed like a crash and respawned at once; each kill counts toward `TRUSTY_EMBEDDERD_MAX_RESTARTS` (`/health` `embedder_recycle.hard_footprint_kills`). A value not above the recycle ceiling is ignored with a WARN. `0` disables. |
+| `TRUSTY_EMBEDDERD_RECYCLE_HARD_FOOTPRINT_MB` | 2x `TRUSTY_EMBEDDERD_RECYCLE_FOOTPRINT_MB` | **Hard footprint limit (#10207).** Bounds the sidecar when a recycle cannot start its replacement. Checked on every recycle check, during a recycle back-off hold, and while a replacement is starting. Over it, the sidecar is killed like a crash and respawned at once; each kill counts toward `TRUSTY_EMBEDDERD_MAX_RESTARTS` (`/health` `embedder_recycle.hard_footprint_kills`) and becomes the last-recycle record: `last_trigger` `hard_footprint`, `last_old_pid`, `last_new_pid` (null until the respawned sidecar serves) and `last_recycle_unix_secs`. `last_footprint_mb` is the footprint any trigger fired on, null when it was not read (#12387). A value not above the recycle ceiling is ignored with a WARN. `0` disables. |
 | `TRUSTY_EMBEDDERD_RECYCLE_MAX_AGE_SECS` | `21600` | **Recycle by age (#9828).** Same graceful recycle once the sidecar is this many seconds old (6 h). `0` disables. |
 | `TRUSTY_EMBEDDERD_RECYCLE_MAX_CALLS` | `100000` | **Recycle by call count (#9828).** Same graceful recycle once the sidecar has served this many embed calls (the startup probe is not counted). `0` disables. |
 | `TRUSTY_EMBEDDERD_RECYCLE_CHECK_SECS` | `30` | How often the three recycle triggers are evaluated (minimum 1). A sidecar is never judged before its second check. A recycle on a fresh sidecar's first judged check, or a replacement that fails to start, holds the next recycle for twice this interval, doubling per repeat up to 1 h; `/health` `embedder_recycle.backoff_*` shows the hold. |
@@ -1738,7 +1738,7 @@ Additional internal caps (not env-tunable):
 
 ```bash
 trusty-search start                                  # start the socket-only daemon (background)
-trusty-search stop                                   # stop daemon (SIGTERM via PID lockfile)
+trusty-search stop                                   # stop the daemon bound to this env's socket (#12227)
 trusty-search index [path] [--name <id>] [--force]  # register + index (primary command)
                                                      # auto-detects ./trusty-search.yaml for multi-index repos
                                                      # (see docs/trusty-search/examples/trusty-search.yaml)
@@ -1772,8 +1772,8 @@ The daemon serves every method on its Unix socket and binds no TCP port
   registers none. A stale file or entry it cannot remove is logged as a
   warning naming its path, and the daemon keeps serving;
 - reports `transport.http_addr: null` from `search.health`;
-- runs every background ticker, and `trusty-search stop` finds it through the
-  lockfile pid;
+- runs every background ticker, and `trusty-search stop` finds it as the
+  listener on its socket (#12227);
 - runs auto-discovery over the socket.
 
 #9536 removed `--port` and `--no-http` from `start`: clap rejects either as

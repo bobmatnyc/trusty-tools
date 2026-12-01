@@ -263,6 +263,7 @@ struct LastRecycle {
     old_pid: Option<u32>,
     new_pid: Option<u32>,
     at_unix_secs: Option<u64>,
+    footprint_mb: Option<u64>,
 }
 
 /// #9828: the recycle back-off as `/health` shows it.
@@ -310,10 +311,15 @@ pub struct RecycleSnapshot {
     /// #10207: sidecars killed for crossing the hard footprint limit. Not
     /// part of `recycles_total`; each kill counts toward `max_restarts`.
     pub hard_footprint_kills: u64,
+    /// #12387: a hard kill is recorded too (`hard_footprint`); its new pid
+    /// stays `None` until a respawned sidecar serves.
     pub last_trigger: Option<String>,
     pub last_old_pid: Option<u32>,
     pub last_new_pid: Option<u32>,
     pub last_recycle_unix_secs: Option<u64>,
+    /// #12387: the sidecar footprint (MB) the last trigger fired on; `None`
+    /// when it was not read (footprint limits off, or the read failed).
+    pub last_footprint_mb: Option<u64>,
     /// #9828: consecutive back-off steps (premature recycles or failed
     /// replacement spawns); `0` = no back-off.
     pub backoff_level: u32,
@@ -329,7 +335,15 @@ impl RecycleStats {
         Self::default()
     }
 
-    fn record(&self, trigger: RecycleTrigger, old_pid: u32, new_pid: u32) {
+    /// Count one recycle and make it the last-recycle record.
+    /// `footprint_mb` is the read the trigger fired on (#12387).
+    fn record(
+        &self,
+        trigger: RecycleTrigger,
+        old_pid: u32,
+        new_pid: Option<u32>,
+        footprint_mb: Option<u64>,
+    ) {
         let counter = match trigger {
             RecycleTrigger::Footprint => &self.footprint,
             RecycleTrigger::MaxAge => &self.max_age,
@@ -342,15 +356,34 @@ impl RecycleStats {
             *last = LastRecycle {
                 trigger: Some(trigger.as_str()),
                 old_pid: Some(old_pid),
-                new_pid: Some(new_pid),
+                new_pid,
                 at_unix_secs: unix_now(),
+                footprint_mb,
             };
         }
     }
 
-    /// #10207: count one hard-limit kill.
-    pub(crate) fn record_hard_kill(&self) {
-        self.hard_footprint_kills.fetch_add(1, Ordering::Relaxed);
+    /// Count one hard-limit kill and make it the last-recycle record.
+    ///
+    /// Why: #10207 counted the kill only, so `/health`'s last-recycle fields
+    /// went on naming an older recycle (#12387).
+    /// What: bumps `hard_footprint_kills` and records `hard_footprint`, the
+    /// killed pid, the time and the footprint; the new pid stays `None` until
+    /// [`Self::record_respawn`] fills it.
+    /// Test: `hard_limit_kills_a_sidecar_whose_replacement_cannot_start`,
+    /// `hard_limit_abandons_a_hanging_replacement_spawn`.
+    pub(crate) fn record_hard_kill(&self, old_pid: u32, footprint_mb: Option<u64>) {
+        self.record(RecycleTrigger::HardFootprint, old_pid, None, footprint_mb);
+    }
+
+    /// #12387: name the respawned pid on a hard-kill record that has none.
+    pub(crate) fn record_respawn(&self, new_pid: u32) {
+        if let Ok(mut last) = self.last.lock()
+            && last.trigger == Some(RecycleTrigger::HardFootprint.as_str())
+            && last.new_pid.is_none()
+        {
+            last.new_pid = Some(new_pid);
+        }
     }
 
     fn set_backoff(&self, view: BackoffView) {
@@ -380,6 +413,7 @@ impl RecycleStats {
             last_old_pid: last.old_pid,
             last_new_pid: last.new_pid,
             last_recycle_unix_secs: last.at_unix_secs,
+            last_footprint_mb: last.footprint_mb,
             backoff_level: backoff.level,
             backoff_cause: backoff.cause.map(str::to_string),
             backoff_until_unix_secs: backoff.until_unix_secs,
@@ -502,6 +536,8 @@ pub(crate) struct RecycleWatch {
     quick_streak: u32,
     fail_streak: u32,
     hold_until: Option<tokio::time::Instant>,
+    /// #12387: the footprint read of the latest check, `None` = not read.
+    last_mb: Option<u64>,
 }
 
 impl RecycleWatch {
@@ -516,7 +552,13 @@ impl RecycleWatch {
             quick_streak: 0,
             fail_streak: 0,
             hold_until: None,
+            last_mb: None,
         }
+    }
+
+    /// #12387: the footprint (MB) the trigger [`Self::due`] returned fired on.
+    pub(crate) fn trigger_footprint_mb(&self) -> Option<u64> {
+        self.last_mb
     }
 
     /// Start a new generation (keeps the unreadable latch and the back-off).
@@ -604,6 +646,7 @@ impl RecycleWatch {
         let hard = cfg.effective_hard_footprint_mb();
         let read = (pid != 0 && (cfg.footprint_ceiling_mb > 0 || hard.is_some()))
             .then(|| (hooks.sampler)(pid));
+        self.last_mb = read.flatten();
         // #10207: counted here, before the hold and first-tick returns, so a
         // hard limit that cannot read the sidecar is visible in `/health`.
         if read == Some(None) {

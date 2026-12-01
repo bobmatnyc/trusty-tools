@@ -253,7 +253,7 @@ use doctor_pty_headroom::check_pty_headroom;
 // the prefix line a PM pastes into a brief.
 #[path = "doctor_rust_build_env.rs"]
 mod doctor_rust_build_env;
-use doctor_rust_build_env::check_rust_build_env;
+use doctor_rust_build_env::check_rust_build_env_async;
 // #8928 step 3: the sccache unix-socket server sandboxed builds reach.
 #[path = "doctor_sccache_socket.rs"]
 mod doctor_sccache_socket;
@@ -683,7 +683,8 @@ pub(crate) async fn run_doctor_with_claims(
     // into an engineer brief. Skips silently on a non-Rust project. Read-only:
     // `tm doctor --fix` creates the directory and seeds the `build:` section,
     // and neither ever touches `~/.cargo/config.toml`.
-    checks.push(check_rust_build_env(project_dir, &home));
+    // #12218: off the runtime thread, so the walk cannot stall other rows' timers.
+    checks.push(check_rust_build_env_async(project_dir, &home).await);
     checks.push(doctor_sccache_socket::check_sccache_socket(&home));
     // #3605: and this is the identity half — a live worktree keeps its files
     // when the base clone behind it loses its git internals, so every git

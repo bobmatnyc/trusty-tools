@@ -166,7 +166,7 @@ impl Anchors {
             None => {
                 let last = word.trim_end_matches('/').rsplit('/').next().unwrap_or("");
                 let judged = word.contains('/') && !last.contains(PATTERN_CHARS);
-                return (judged && self.could_be(last)).then(|| super::unknown_reason(&word));
+                return (judged && self.could_be(last)).then(|| self.unknown_reason(&word));
             }
         };
         let Placed::At(path) = place(parent, base, home, true) else {
