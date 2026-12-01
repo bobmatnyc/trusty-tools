@@ -33,8 +33,10 @@ mod architect_version_refusal_10459;
 mod carrier_claude_floor_12077;
 // #12048: session start and connect deploy under the configured config dir.
 mod config_dir_deploy_12048;
+// #9879: `tm prompt`, one headless PM run, against a fake `claude`.
 mod daemon_env_isolation;
 mod inproject_cold_start;
+mod tm_prompt_9879;
 // #12077 part 4c: the Architect arm of the bin's sandbox launch-files test.
 mod launch_files_sandbox_architect_12077;
 // #11821 P2: a broken install.toml fails clone and delete paths closed.

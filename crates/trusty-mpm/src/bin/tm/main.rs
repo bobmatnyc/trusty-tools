@@ -297,6 +297,8 @@ async fn main() -> anyhow::Result<()> {
         Some(Command::Secrets { action }) => return commands::secrets::run(action).await,
         Some(Command::Content { action }) => return commands::content::run(action).await,
         Some(Command::Dbatg(args)) => std::process::exit(commands::dbatg::run(args).await), // #9758
+        // #9879: `tm prompt` is daemon-less: it registers nothing.
+        Some(Command::Prompt(args)) => std::process::exit(commands::prompt::run(args).await),
         Some(Command::Il { action }) => return commands::il::run(action), // #11001
         // #11821 P6b: `tm paths` reads and writes install.toml only.
         Some(Command::Paths { action }) => return commands::paths::run(action),
@@ -545,6 +547,7 @@ async fn main() -> anyhow::Result<()> {
         }
         // #7688: the read-back for what the capture above collected.
         Some(Command::PromptFeedback(args)) => commands::prompt_feedback_cli::run(args).await,
+        Some(Command::Prompt(args)) => std::process::exit(commands::prompt::run(args).await),
         // #6887: the cheap worker `--divert-check` steers the agent to.
         Some(Command::Divert { action }) => commands::divert::run(action).await,
         // #11033: the read side of the compress and opportunity ledgers.

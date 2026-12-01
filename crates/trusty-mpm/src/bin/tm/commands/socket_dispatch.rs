@@ -66,6 +66,7 @@ pub(crate) fn ignores_url(command: &Option<Command>) -> bool {
                 | Command::Install { .. }
                 | Command::Reinstall(_)
                 | Command::PromptFeedback(_)
+                | Command::Prompt(_)
                 | Command::Divert { .. }
                 | Command::Memory { .. }
                 | Command::Compress { .. }
