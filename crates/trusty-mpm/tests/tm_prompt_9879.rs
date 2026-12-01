@@ -256,6 +256,35 @@ fn an_empty_prompt_is_refused_before_anything_runs() {
     assert!(s.argv().is_empty(), "claude was started");
 }
 
+/// #8878: an allow-listed supervisor project is refused; no unbound Architect starts.
+#[test]
+fn a_supervisor_project_is_refused_before_claude_starts() {
+    let s = Scratch::new("success");
+    std::fs::write(
+        s.project.join(".trusty-mpm.toml"),
+        "profile = \"supervisor\"\n",
+    )
+    .expect("project config");
+    let root = s.home.join(trusty_common::install_paths::MPM_DIR_NAME);
+    std::fs::create_dir_all(&root).expect("framework root");
+    std::fs::write(
+        root.join("config.toml"),
+        format!(
+            "[supervisor]\nprojects = [{:?}]\n",
+            s.project.display().to_string()
+        ),
+    )
+    .expect("user config");
+    let (out, _) = s.tm(&["--timeout-secs", "120", "ping"], "");
+    assert_failed_without_result(&out, 1, "a supervisor project");
+    assert!(
+        text(&out.stderr).contains("supervisor profile"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert!(s.argv().is_empty(), "claude was started");
+}
+
 /// Signal `tm` once its fake `claude` is running; assert the run ends with
 /// `code`, prints nothing, and leaves neither the child nor the prompt file.
 fn assert_signal_ends_the_run(signal: &str, code: i32) {

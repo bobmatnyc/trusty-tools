@@ -176,6 +176,13 @@ fn compose(dir: &Path, home: Option<&Path>) -> Result<Composed> {
     let content = content_source::framework_content_for(dir)
         .map_err(|err| anyhow::anyhow!("cannot compose the PM instructions: {err}"))?;
     let cli = session_launch::cli_launch(&content, dir, origin.as_deref());
+    // #8878: a direct child has no tmux session to bind, so an Architect is refused.
+    anyhow::ensure!(
+        !cli.profile.is_architect(),
+        "{} runs the supervisor profile; tm prompt cannot bind an Architect. \
+         Use `tm fleet relaunch` instead",
+        dir.display()
+    );
     let pm_model = session_profile::launch_model(cli.profile, &mpm_cfg);
     let prompt_file = trusty_mpm::core::model_inject::write_pm_prompt_file_in(
         &std::env::temp_dir(),
