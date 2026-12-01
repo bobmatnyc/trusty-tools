@@ -8,9 +8,14 @@
 //! `kill-server`, optionally waits for an externally started server, resumes
 //! each session through `tm sessions resume`, waits for its prompt, sends
 //! `/tm-session-resume` (after `/rename` and Remote Control with `--rc`), and
-//! logs the old and new priorities to `inbox/restart.log`.
+//! logs the old and new priorities to `inbox/restart.log`. From the kill on
+//! a failed log write is one stderr warning and the run goes on; the exit is
+//! the last `log`'s status, as the script's.
 //! Test: `tests/session_control_parity.rs` (`fleet_goldens_replay`),
-//! `fleet_dry_run_stops_before_the_kill`.
+//! `fleet_dry_run_stops_before_the_kill`,
+//! `fleet_resumes_after_the_kill_when_the_log_fails`.
+
+use std::cell::RefCell;
 
 use super::control::{ControlDeps, done, sleep_text, var};
 use super::host::Bridge;
@@ -76,11 +81,25 @@ struct Run<'a, 'b> {
     d: &'a ControlDeps<'b>,
     bridge: &'a Bridge<'a>,
     ctx: &'a Ctx<'a>,
+    /// The first `restart.log` write that failed after the kill.
+    lost: RefCell<Option<String>>,
 }
 
 impl Run<'_, '_> {
     fn log(&self, msg: &str) -> Result<(), String> {
         self.ctx.log("", msg).map_err(|e| e.to_string())
+    }
+
+    /// The script's `log` after `kill-server`: a failed append is kept for
+    /// one warning and the run goes on (#12289). True when written.
+    fn note(&self, msg: &str) -> bool {
+        match self.log(msg) {
+            Ok(()) => true,
+            Err(e) => {
+                self.lost.borrow_mut().get_or_insert(e);
+                false
+            }
+        }
     }
 
     /// A read on the socket with `2>/dev/null`: a failed call is empty output.
@@ -106,18 +125,18 @@ impl Run<'_, '_> {
     }
 
     /// The `--rc` steps for one session: `/rename`, `rename-window`, connect.
-    fn remote(&self, s: &str, t: &str) -> Result<(), String> {
+    fn remote(&self, s: &str, t: &str) {
         let pane = Pane::new(self.bridge, s);
         if send_cmd(self.ctx, &pane, s, &format!("/rename {s}")).unwrap_or(false) {
-            self.log(&format!("sent /rename {s}"))?;
+            self.note(&format!("sent /rename {s}"));
         }
         sleep_text(self.d.clock, "3");
         let _ = self.bridge.call(Via::Raw, &["rename-window", "-t", t, s]);
         match rc_connect(self.ctx, &pane, s) {
-            Ok(Ok(url)) => self.log(&format!("rc: {url}")),
-            Ok(Err(why)) => self.log(&format!("rc: NOT-CONFIRMED ({why})")),
-            Err(e) => self.log(&format!("rc: NOT-CONFIRMED ({e})")),
-        }
+            Ok(Ok(url)) => self.note(&format!("rc: {url}")),
+            Ok(Err(why)) => self.note(&format!("rc: NOT-CONFIRMED ({why})")),
+            Err(e) => self.note(&format!("rc: NOT-CONFIRMED ({e})")),
+        };
     }
 }
 
@@ -176,13 +195,19 @@ fn flow(
     let old = r.d.host.pgrep_first("tmux new-session -A -d");
     r.log(&format!("old server pri: {}", r.pri(&old)))?;
     // #12289: departure: tmux's stderr is not appended to restart.log.
-    let rc = r.d.fleet.kill_server(socket).map_err(|e| e.to_string())?;
-    r.log(&format!("kill-server rc={rc}"))?;
+    // From the kill on every log is best-effort, as the script's `>>`: a
+    // failed write is one warning and the resume loop always runs.
+    match r.d.fleet.kill_server(socket) {
+        Ok(rc) => r.note(&format!("kill-server rc={rc}")),
+        // #12289: departure: the script logs the shell's rc for a tmux that
+        // cannot run and goes on; the port logs the error and goes on.
+        Err(e) => r.note(&format!("kill-server failed: {e}")),
+    };
     sleep_text(r.d.clock, "3");
     if o.wait.1 > 0 {
-        r.log(&format!(
+        r.note(&format!(
             "waiting for an externally started tmux server on {socket}"
-        ))?;
+        ));
         let (mut waited, mut found) = (0u64, false);
         while waited < o.wait.1 {
             if !r
@@ -196,35 +221,36 @@ fn flow(
             waited += 2;
         }
         if !found {
-            r.log(&format!(
+            // The script's one exit before the resume loop.
+            r.note(&format!(
                 "no external server after {}s; aborting resume",
                 o.wait.0
-            ))?;
+            ));
             return Ok(1);
         }
         let xpid = r.text(&["display-message", "-p", "#{pid}"]);
-        r.log(&format!(
+        r.note(&format!(
             "external server found after {waited}s: pid={xpid} pri={}",
             r.pri(&xpid)
-        ))?;
+        ));
     }
     for s in &o.sessions {
         // The script logs whatever `tm` printed last, an error included.
         let said = r.d.fleet.resume(s).unwrap_or_else(|e| e.to_string());
-        r.log(&format!("resume {s}: {}", last_line(&said)))?;
+        r.note(&format!("resume {s}: {}", last_line(&said)));
         sleep_text(r.d.clock, "4");
     }
     for s in &o.sessions {
         let t = format!("={s}:");
         if !r.prompt(&t) {
-            r.log(&format!(
+            r.note(&format!(
                 "TIMEOUT waiting for Claude prompt in {s}; nothing sent"
-            ))?;
+            ));
             continue;
         }
         sleep_text(r.d.clock, "3");
         if o.rc {
-            r.remote(s, &t)?;
+            r.remote(s, &t);
         }
         let _ = r.bridge.call(
             Via::Raw,
@@ -232,17 +258,17 @@ fn flow(
         );
         sleep_text(r.d.clock, "1");
         let _ = r.bridge.call(Via::Raw, &["send-keys", "-t", &t, "Enter"]);
-        r.log(&format!("sent /tm-session-resume to {s}"))?;
+        r.note(&format!("sent /tm-session-resume to {s}"));
     }
     let spid = r.text(&["display-message", "-p", "#{pid}"]);
-    r.log(&format!("new server pid={spid} pri={}", r.pri(&spid)))?;
+    r.note(&format!("new server pid={spid} pri={}", r.pri(&spid)));
     for s in &o.sessions {
         let t = format!("={s}:");
         let pp = r.text(&["display-message", "-p", "-t", &t, "#{pane_pid}"]);
-        r.log(&format!("{s} pane_pid={pp} pri={}", r.pri(&pp)))?;
+        r.note(&format!("{s} pane_pid={pp} pri={}", r.pri(&pp)));
     }
-    r.log("done")?;
-    Ok(0)
+    // The script's status is its last command's: `log "done"`.
+    Ok(if r.note("done") { 0 } else { 1 })
 }
 
 /// Runs `fleet-restart.sh <args>`; see the module docs.
@@ -294,9 +320,15 @@ pub(crate) fn run(prog: &str, args: &[String], d: &ControlDeps<'_>) -> Outcome {
         d,
         bridge: &bridge,
         ctx: &ctx,
+        lost: RefCell::new(None),
     };
     let (mut out, mut err) = (String::new(), String::new());
-    match flow(&r, &o, &socket, &mut out, &mut err) {
+    let result = flow(&r, &o, &socket, &mut out, &mut err);
+    // #12289: one warning for the record lost after the kill.
+    if let Some(e) = r.lost.borrow().as_ref() {
+        err.push_str(&format!("{prog}: warning: {e}; the restart went on\n"));
+    }
+    match result {
         Ok(code) => done(out, err, code),
         Err(e) => done(out, format!("{err}{prog}: {e}\n"), 1),
     }

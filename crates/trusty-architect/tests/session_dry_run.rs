@@ -105,7 +105,7 @@ fn the_binary_wires_the_dry_run_sender() {
     let live = &cli[cli.find(&entry).unwrap()..];
     assert!(
         live.contains("sender: &DryRunSender,"),
-        "{entry} must wire DryRunSender"
+        "{entry} must wire DryRunSender; {TRAPS_FIRST}"
     );
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/session");
     let mut impls = Vec::new();
@@ -114,14 +114,24 @@ fn the_binary_wires_the_dry_run_sender() {
         let text = std::fs::read_to_string(&p).unwrap();
         impls.extend(text.matches(&sender_impl()).map(|_| p.clone()));
     }
-    assert_eq!(impls.len(), 1, "one PaneSender in src/session: {impls:?}");
+    assert_eq!(
+        impls.len(),
+        1,
+        "one PaneSender in src/session: {impls:?}; {TRAPS_FIRST}"
+    );
     let dry = format!("{}DryRunSender", sender_impl());
-    assert!(crate_file("src/session/mod.rs").contains(&dry));
+    assert!(
+        crate_file("src/session/mod.rs").contains(&dry),
+        "{dry} must stay in mod.rs; {TRAPS_FIRST}"
+    );
     // #12289 W3a-2: the control verbs' entry wires both dry-run seams.
     let control = crate_file("src/session/control.rs");
     let live = &control[control.find(&entry).unwrap()..];
     for wired in ["sender: &DryRunSender,", "fleet: &DryRunFleet,"] {
-        assert!(live.contains(wired), "control {entry} must wire {wired}");
+        assert!(
+            live.contains(wired),
+            "control {entry} must wire {wired}; {TRAPS_FIRST}"
+        );
     }
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/session");
     let mut fleets = Vec::new();
@@ -133,11 +143,18 @@ fn the_binary_wires_the_dry_run_sender() {
     assert_eq!(
         fleets.len(),
         1,
-        "one FleetControl in src/session: {fleets:?}"
+        "one FleetControl in src/session: {fleets:?}; {TRAPS_FIRST}"
     );
     let dry = format!("{}DryRunFleet", fleet_impl());
-    assert!(crate_file("src/session/mod.rs").contains(&dry));
+    assert!(
+        crate_file("src/session/mod.rs").contains(&dry),
+        "{dry} must stay in mod.rs; {TRAPS_FIRST}"
+    );
 }
+
+/// #12289: the prerequisite the live wiring waits on, in every wiring assert.
+const TRAPS_FIRST: &str = "wiring a live sender or fleet requires porting the INT/TERM/HUP traps \
+     (wake-suppress cleanup) first — see #12289";
 
 /// The fleet impl needle, spelled so this file holds none.
 fn fleet_impl() -> String {

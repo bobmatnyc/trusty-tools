@@ -83,6 +83,8 @@ struct Run<'a, 'b> {
     ctx: &'a Ctx<'a>,
     o: &'a Opts,
     t: String,
+    /// The relay marker's owner name; empty without `--il`.
+    owner: String,
     out: String,
     err: String,
 }
@@ -316,7 +318,7 @@ fn plan(r: &Run<'_, '_>, at_shell: bool, resume: Option<&str>) -> Vec<Vec<String
         ]);
     }
     let last = match resume {
-        Some(text) => format!("[{} Architect HH:MMZ] Architect answer: {text}", r.d.owner),
+        Some(text) => format!("[{} Architect HH:MMZ] Architect answer: {text}", r.owner),
         None => {
             let snap = var(r.d.env, "SNAP")
                 .map(|p| format!(" {p}"))
@@ -418,9 +420,9 @@ fn flow(r: &mut Run<'_, '_>) -> Step<i32> {
         r.log("rc: skipped (no --rc)")?;
     }
     if let Some(text) = resume {
-        // #12289: departure: the marker's name is the rig config's owner.
+        // #12289: departure: the marker's name is the config's owner_name.
         let when = stamp(r.d.clock, "%H:%MZ");
-        let line = format!("[{} Architect {when}] Architect answer: {text}", r.d.owner);
+        let line = format!("[{} Architect {when}] Architect answer: {text}", r.owner);
         if !send_long(r, &pane, &line).map_err(tmux_err)? {
             return Ok(1);
         }
@@ -451,6 +453,16 @@ pub(crate) fn run(prog: &str, args: &[String], d: &ControlDeps<'_>) -> Outcome {
     // #12289: departure: the checkout at or above the working directory.
     let Some(root) = d.checkout else {
         return no_checkout(prog, "");
+    };
+    // #12289: only `--il` needs the owner; a config error exits 1 before any
+    // log line or tmux read, the dry run and the live path alike.
+    let owner = if o.il.is_some() {
+        match (d.owner)() {
+            Ok(name) => name,
+            Err(e) => return done(String::new(), format!("{prog}: {e}\n"), 1),
+        }
+    } else {
+        String::new()
     };
     let path = o.log.clone().unwrap_or_else(|| {
         root.join("inbox")
@@ -488,6 +500,7 @@ pub(crate) fn run(prog: &str, args: &[String], d: &ControlDeps<'_>) -> Outcome {
         ctx: &ctx,
         t: format!("={}:", o.session),
         o: &o,
+        owner,
         out: String::new(),
         err: String::new(),
     };

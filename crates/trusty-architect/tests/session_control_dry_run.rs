@@ -10,7 +10,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use trusty_architect::Clock;
-use trusty_architect::session::control::{ControlDeps, run};
+use trusty_architect::session::control::{ControlDeps, config_owner, run};
 use trusty_architect::session::host::Host;
 use trusty_architect::session::{DryRunFleet, DryRunSender, SessionError, SessionTmux};
 
@@ -87,11 +87,19 @@ impl Clock for Still {
     }
 }
 
-fn dry(
+type Ran = (String, String, i32, Vec<String>, Vec<String>);
+
+fn dry(argv: &[&str], root: &Path, list: &'static str) -> Ran {
+    dry_owner(argv, root, list, &|| Ok("Synth".to_owned()))
+}
+
+/// [`dry`] with the owner lookup `owner`.
+fn dry_owner(
     argv: &[&str],
     root: &Path,
     list: &'static str,
-) -> (String, String, i32, Vec<String>, Vec<String>) {
+    owner: &dyn Fn() -> Result<String, String>,
+) -> Ran {
     let reads = Reads {
         seen: RefCell::default(),
         list,
@@ -114,7 +122,7 @@ fn dry(
             clock: &Still,
             env: &env,
             checkout: Some(root),
-            owner: "Synth",
+            owner,
         },
     );
     let seen = reads.seen.borrow().clone();
@@ -222,4 +230,51 @@ fn self_clear_dry_run_takes_no_lock() {
     assert_eq!(calls.len(), 2, "fresh then digest: {calls:?}");
     assert!(!root.join("inbox/self-clear.lock").exists());
     assert!(!root.join("inbox/wake-suppress").exists());
+}
+
+/// Why: the relay marker names the owner; the port invents no name (#12289).
+/// What: `session-relaunch --il` with no config, then with a config that
+/// sets no `owner_name`, exits 1 with the config error before any tmux read,
+/// log line or brief; a config with the name resolves it. `fleet-restart`,
+/// `self-clear` and a relaunch without `--il` never ask for it.
+/// Test: this test.
+#[test]
+fn relaunch_il_needs_the_config_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("proj/.trusty-mpm/datg")).unwrap();
+    std::fs::write(root.join("proj/.trusty-mpm/datg/state.json"), "{}").unwrap();
+    let il = root.join("proj").to_string_lossy().into_owned();
+    let env = |_: &str| None;
+    let owner = || config_owner(Some(root), &env);
+    let argv = ["session-relaunch", "--il", &il, "tm-x-01"];
+    let config = root.join("local/architect.json");
+    for body in [None, Some(r#"{"dashboard_port": 7890}"#)] {
+        if let Some(b) = body {
+            std::fs::create_dir_all(root.join("local")).unwrap();
+            std::fs::write(&config, b).unwrap();
+        }
+        let (out, err, code, seen, calls) = dry_owner(&argv, root, "", &owner);
+        assert_eq!((out.as_str(), code), ("", 1), "{body:?}");
+        assert!(
+            err.starts_with(
+                "trusty-architect-session session-relaunch: the relay marker needs owner_name: "
+            ) && err.contains("local/architect.json: owner_name is unset"),
+            "{body:?}: {err}"
+        );
+        assert!(seen.is_empty() && calls.is_empty(), "{seen:?} {calls:?}");
+        assert!(!root.join("inbox").exists(), "no log opened");
+    }
+    std::fs::write(&config, r#"{"owner_name": "Synth"}"#).unwrap();
+    assert_eq!(owner(), Ok("Synth".to_owned()));
+    let never = || -> Result<String, String> { panic!("only --il reads the owner") };
+    std::fs::remove_file(&config).unwrap();
+    for argv in [
+        &["fleet-restart", "tm-a"][..],
+        &["self-clear", "--live"],
+        &["session-relaunch", "tm-x-01"],
+    ] {
+        // A lookup here panics; reaching the end is the assertion.
+        let _ = dry_owner(argv, root, "tm-a\n", &never);
+    }
 }

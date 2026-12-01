@@ -14,10 +14,38 @@
 //! Departures, each named at its site with `#12289`: the checkout is the one
 //! at or above the working directory (the scripts used their own location);
 //! a tmux call that cannot run fails the verb (exit 1); the owner's name in
-//! the relay marker comes from the rig config; tmux's stderr is not appended
-//! to `restart.log`; the `INT`/`TERM` traps of `self-clear.sh` are not
+//! the relay marker is the config's `owner_name`, and `session-relaunch
+//! --il` exits 1 when it cannot be read or is unset ([`config_owner`]);
+//! tmux's stderr is not appended to `restart.log`; a `kill-server` that
+//! cannot run is logged as `kill-server failed: <error>`; the `INT`/`TERM` traps of `self-clear.sh` are not
 //! ported (the live path is unwired); a missing session argument is a usage
 //! line, not bash's unbound-variable error.
+//!
+//! Ported, not replaced by a tm command (#12289 AC2, from #12037). Compared:
+//! `tm fleet relaunch` (`crates/trusty-mpm/src/bin/tm/cli/actions/fleet.rs:66-83`,
+//! `crates/trusty-mpm/src/bin/tm/commands/fleet/relaunch.rs:1-19`) and
+//! `tm architect restart` (`crates/trusty-mpm/src/bin/tm/cli/actions/architect.rs:166-176`,
+//! `crates/trusty-mpm/src/bin/tm/commands/fleet/restart.rs:1-26`). There is no
+//! `tm fleet restart`.
+//! - Target: both tm verbs act on the Architect's own session only;
+//!   `session-relaunch.sh` restarts any named PM pane, and `fleet-restart.sh`
+//!   kills the whole tmux server and resumes every listed session through
+//!   `tm sessions resume`. No tm verb restarts the server.
+//! - Mechanism: `tm fleet relaunch` stops `claude` by SIGTERM then SIGKILL
+//!   and starts a recorded launch (`relaunch.rs:413-417`); the script types
+//!   `/exit`, then `tm`, then `/rename`, optional `/remote-control`, and
+//!   `/tm-session-resume` or the `--il` resume line.
+//! - Caller: `tm fleet relaunch` refuses inside Claude Code
+//!   (`crates/trusty-mpm/src/bin/tm/commands/fleet/mod.rs:163`), and GP-013
+//!   denies it to every hooked session, the Architect included
+//!   (`crates/trusty-mpm/src/core/guard_policy_entries.rs:160-168`). The
+//!   scripts run from the Architect, a hooked session.
+//! - Gates: `tm architect restart` requires a fresh ledger checkpoint and an
+//!   idle box; `session-relaunch.sh` gates on the input box and `--il`
+//!   ledger, `fleet-restart.sh` on the unlisted-session guard.
+//!
+//! Decision: ported. Neither tm verb restarts a non-Architect pane or the
+//! server, and the Architect cannot run `tm fleet relaunch` at all.
 //! Test: `tests/session_control_parity.rs`, `tests/session_dry_run.rs`.
 
 use std::path::Path;
@@ -53,8 +81,35 @@ pub struct ControlDeps<'a> {
     pub env: &'a dyn Fn(&str) -> Option<String>,
     /// The Architect checkout (the scripts' `SUPERVISOR_DIR` / `ROOT`).
     pub checkout: Option<&'a Path>,
-    /// The owner's name for the relay marker, from the rig config.
-    pub owner: &'a str,
+    /// The owner's name for the relay marker. Called only by
+    /// `session-relaunch --il`; an `Err` is the verb's exit-1 message.
+    // #12289: resolved lazily so the other verbs never fail on the config.
+    pub owner: &'a dyn Fn() -> Result<String, String>,
+}
+
+/// Why: the relay marker names the owner, and the port invents no name.
+/// What: `owner_name` from the Architect config (`local/architect.json`, or
+/// `ARCHITECT_CONFIG`, with `ARCHITECT_OWNER_NAME` over it); an unreadable
+/// config, no checkout, or an unset name is an `Err` naming the cause.
+/// Test: `relaunch_il_needs_the_config_owner`.
+///
+/// # Errors
+/// The message the verb prints before it exits 1.
+pub fn config_owner(
+    checkout: Option<&Path>,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<String, String> {
+    let root = checkout.ok_or("no Architect checkout to read owner_name from")?;
+    let c = crate::architect_config::load(root, env)
+        .map_err(|e| format!("the relay marker needs owner_name: {e}"))?;
+    if c.owner_name.is_empty() {
+        return Err(format!(
+            "the relay marker needs owner_name: {}: owner_name is unset \
+             (set it there or in ARCHITECT_OWNER_NAME)",
+            c.path
+        ));
+    }
+    Ok(c.owner_name)
 }
 
 pub(crate) fn done(stdout: String, stderr: String, code: i32) -> Outcome {
@@ -137,13 +192,9 @@ pub fn run_live(
     // #12289: the scripts' own tmux calls carry `-S` in their argv, so the
     // reader adds no socket of its own.
     let reads = LiveReads::new(None);
-    // #12289: departure: the marker's name is the rig config's owner_name,
-    // never a name in this crate.
-    let owner = checkout
-        .and_then(|c| crate::architect_config::load(c, env).ok())
-        .map(|c| c.owner_name)
-        .filter(|n| !n.is_empty())
-        .unwrap_or_else(|| "Owner".to_owned());
+    // #12289: departure: the marker's name is the config's owner_name; a
+    // load error or an unset name fails `session-relaunch --il`, no default.
+    let owner = || config_owner(checkout, env);
     let host = LiveHost {
         checkout,
         home,
@@ -154,6 +205,8 @@ pub fn run_live(
         argv,
         &ControlDeps {
             tmux: &reads,
+            // #12289: wiring a live sender or fleet requires porting the
+            // INT/TERM/HUP traps (wake-suppress cleanup) first.
             sender: &DryRunSender,
             fleet: &DryRunFleet,
             host: &host,

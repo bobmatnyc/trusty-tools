@@ -468,7 +468,7 @@ fn replay(section: &str, verb: &str) {
                 clock: &fake,
                 env: &env,
                 checkout: Some(&root),
-                owner: "Synth",
+                owner: &|| Ok("Synth".to_owned()),
             },
         );
         let n = |t: &str| t.replace(&rs, "ROOT").replace(LIVE_PID, "PID");
@@ -607,4 +607,95 @@ fn the_control_golden_records_its_source() {
             assert_eq!(e["blob"].as_str().map(str::len), Some(40), "{n}");
         }
     }
+}
+
+/// `fleet` seams whose `kill-server` also closes the reader of the
+/// `restart.log` FIFO, so every later log write fails (EPIPE).
+struct KillBreaksLog<'a> {
+    fake: &'a Fake,
+    reader: std::sync::mpsc::Receiver<std::fs::File>,
+}
+
+impl FleetControl for KillBreaksLog<'_> {
+    fn live(&self) -> bool {
+        true
+    }
+
+    fn kill_server(&self, socket: &str) -> Result<i32, SessionError> {
+        drop(self.reader.recv().unwrap());
+        self.fake.kill_server(socket)
+    }
+
+    fn resume(&self, session: &str) -> Result<String, SessionError> {
+        self.fake.resume(session)
+    }
+}
+
+/// Why: after `kill-server` the script logs with `>>`, which never stops
+/// it, so a lost `restart.log` must not strand the killed sessions (#12289).
+/// What: replays `fl_ok` with `restart.log` a FIFO whose reader closes at
+/// the kill: every call after it still runs, both panes get
+/// `/tm-session-resume`, stderr carries one warning, and the exit is 1 (the
+/// script's status is its last `log`).
+/// Test: this test.
+#[test]
+fn fleet_resumes_after_the_kill_when_the_log_fails() {
+    let doc = golden();
+    let case = doc["fleet"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "fl_ok")
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_path_buf();
+    let fifo = root.join("inbox/restart.log");
+    std::fs::create_dir_all(root.join("inbox")).unwrap();
+    let c_path = std::ffi::CString::new(fifo.to_string_lossy().as_bytes()).unwrap();
+    // SAFETY: `c_path` is a valid NUL-terminated path that outlives the call.
+    let made = unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) };
+    assert_eq!(made, 0, "mkfifo {}", fifo.display());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let path = fifo.clone();
+    std::thread::spawn(move || tx.send(std::fs::File::open(path).unwrap()).unwrap());
+    let fake = Fake {
+        st: RefCell::new(case["state"].clone()),
+        calls: RefCell::default(),
+        now: doc["now"].as_f64().unwrap(),
+    };
+    let fleet = KillBreaksLog {
+        fake: &fake,
+        reader: rx,
+    };
+    let env = |k: &str| (k == "TMUX_SOCKET").then(|| "/tmp/fleet-fixture.sock".to_owned());
+    let argv: Vec<String> = ["fleet-restart", "tm-a", "tm-b"]
+        .map(str::to_owned)
+        .to_vec();
+    let out = run(
+        &argv,
+        &ControlDeps {
+            tmux: &fake,
+            sender: &fake,
+            fleet: &fleet,
+            host: &fake,
+            clock: &fake,
+            env: &env,
+            checkout: Some(&root),
+            owner: &|| Err("unused".to_owned()),
+        },
+    );
+    let want: Vec<Vec<String>> = serde_json::from_value(case["calls"].clone()).unwrap();
+    assert_eq!(*fake.calls.borrow(), want);
+    let st = fake.st.borrow();
+    for pane in ["tm-a", "tm-b"] {
+        assert_eq!(st["panes"][pane]["sent"], json!(["/tm-session-resume"]));
+    }
+    assert_eq!((out.stdout.as_str(), out.code), ("", 1));
+    assert_eq!(out.stderr.lines().count(), 1, "{}", out.stderr);
+    assert!(
+        out.stderr
+            .starts_with("trusty-architect-session fleet-restart: warning: cannot write "),
+        "{}",
+        out.stderr
+    );
 }
