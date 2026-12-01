@@ -52,6 +52,7 @@
 pub mod architect_config;
 mod argparse;
 mod argparse_sub; // See #12028 P1e
+pub mod bootstrap; // See #12290
 pub mod briefs; // See #12285
 pub mod build; // See #12284
 pub mod chat; // See #12280

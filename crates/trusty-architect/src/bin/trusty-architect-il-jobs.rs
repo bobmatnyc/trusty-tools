@@ -1,6 +1,7 @@
 //! `trusty-architect-il-jobs <verb> [...]`: the Rust port of the Intent
 //! Ledger's scheduled jobs, one verb each (#12294): `ctx-watch` (W3e-1),
-//! `il-archive` and `il-cron` (W3e-2).
+//! `il-archive` and `il-cron` (W3e-2), and the IL reader `hydrate`
+//! (#12290 W3b-1).
 //!
 //! Why: one binary for the il jobs, so the poller cutover swaps one path.
 //! What: finds the Architect checkout at or above the working directory
@@ -10,9 +11,11 @@
 //! environment for the memory command, il-cron with this process's
 //! environment for its jobs and, when `DATG_CMD` / `IL_ARCHIVE_CMD` are
 //! unset, the sibling `trusty-architect-il` and this binary's `il-archive`
-//! verb. It sends no keys and is wired into no poller or schedule.
+//! verb; hydrate with the sibling `trusty-architect-il` and
+//! `trusty-architect-dashboard-db` when `DATG_CMD` / `DASHBOARD_DB_CMD` are
+//! unset. It sends no keys and is wired into no poller or schedule.
 //! Test: `the_binary_runs_ctx_watch`, `the_binary_runs_il_archive`,
-//! `the_binary_runs_il_cron`.
+//! `the_binary_runs_il_cron`, `the_binary_runs_hydrate`.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -22,15 +25,24 @@ use std::sync::Arc;
 use trusty_architect::SystemClock;
 use trusty_architect::ctxwatch::cli::{Deps, live_pid, run};
 use trusty_architect::writers::find_checkout;
-use trusty_architect::{ilarchive, ilcron};
+use trusty_architect::{bootstrap, ilarchive, ilcron};
 
-const USAGE: &str = "usage: trusty-architect-il-jobs ctx-watch [--json] [--now ISO] [--no-state] [--session NAME]\n       trusty-architect-il-jobs il-archive [--root ROOT] [--projects-dir DIR] {dashboard,pm-ledger} ...\n       trusty-architect-il-jobs il-cron [--dry-run] [--force] [--now ISO] [--list]\n";
+const USAGE: &str = "usage: trusty-architect-il-jobs ctx-watch [--json] [--now ISO] [--no-state] [--session NAME]\n       trusty-architect-il-jobs il-archive [--root ROOT] [--projects-dir DIR] {dashboard,pm-ledger} ...\n       trusty-architect-il-jobs il-cron [--dry-run] [--force] [--now ISO] [--list]\n       trusty-architect-il-jobs hydrate [--since SINCE] [--json] [--max-lines N]\n";
 
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let cwd = std::env::current_dir().ok();
     let checkout = cwd.as_deref().and_then(find_checkout);
     let env = |k: &str| std::env::var(k).ok();
+    // #12294: the defaults are the Rust ports beside this binary, as the
+    // scripts' are the Python scripts beside them.
+    let exe = std::env::current_exe().ok();
+    let sibling = |name: &str| {
+        exe.as_ref()
+            .and_then(|e| e.parent())
+            .map(|d| vec![d.join(name).to_string_lossy().into_owned()])
+            .unwrap_or_default()
+    };
     let out = match argv.first().map(String::as_str) {
         Some("ctx-watch") => {
             let home = std::env::var_os("HOME")
@@ -59,15 +71,6 @@ fn main() -> ExitCode {
         }
         Some("il-cron") => {
             let environ: Vec<(String, String)> = std::env::vars().collect();
-            // #12294: the defaults are the Rust ports beside this binary, as the
-            // script's are the Python scripts beside it.
-            let exe = std::env::current_exe().ok();
-            let sibling = |name: &str| {
-                exe.as_ref()
-                    .and_then(|e| e.parent())
-                    .map(|d| vec![d.join(name).to_string_lossy().into_owned()])
-                    .unwrap_or_default()
-            };
             let me = exe
                 .as_ref()
                 .map(|e| vec![e.to_string_lossy().into_owned(), "il-archive".to_owned()])
@@ -81,6 +84,19 @@ fn main() -> ExitCode {
                 archive: me,
             };
             ilcron::cli::run(&argv[1..], &deps)
+        }
+        Some("hydrate") => {
+            // #12290: DATG_CMD and DASHBOARD_DB_CMD default to the Rust ports, not the sibling scripts.
+            let environ: Vec<(String, String)> = std::env::vars().collect();
+            let deps = bootstrap::hydrate::cli::Deps {
+                clock: &SystemClock,
+                env: &env,
+                environ: &environ,
+                checkout: checkout.as_deref(),
+                datg: sibling("trusty-architect-il"),
+                dashboard: sibling("trusty-architect-dashboard-db"),
+            };
+            bootstrap::hydrate::cli::run(&argv[1..], &deps)
         }
         _ => {
             let _ = std::io::stderr().write_all(USAGE.as_bytes());

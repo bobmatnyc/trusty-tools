@@ -371,6 +371,46 @@ Departures from the Python:
 - The command line exits 1 when a cycle raised an error or config alert, and
   `--list` of a state that does not load exits 1; the script exits 0.
 
+## Fleet report (`bootstrap::hydrate`, `trusty-architect-il-jobs hydrate`)
+
+The port of `hydrate.py` (#12290 W3b-1): one compact report of what changed
+in the fleet since the owner's last chat turn. Read-only. It reads the
+Architect IL (`local/il`), every live `tm-*` tmux session's IL (grouped by
+state directory), the dashboard's open D and B items and the unread MCP
+messages, and prints about 80 lines of markdown, or the whole structure with
+`--json`. `--since auto` starts at the owner's newest transcript turn, else
+the newest Architect act with `owner_words`, else one hour back.
+
+```text
+trusty-architect-il-jobs hydrate [--since auto|30m|2h|1d|ISO|EPOCH] [--json] [--max-lines N]
+```
+
+`DATG_CMD`, `DASHBOARD_DB_CMD` and `ARCHITECT_MCP_CMD` name the readers;
+`INSTRUCTIONS_TRANSCRIPTS` the transcript root. `tests/hydrate_parity.rs`
+replays the frozen script's goldens, the error and empty-input cases
+included; `tests/hydrate_fail_closed.rs` holds the departures.
+
+Departures from the Python:
+
+- A report whose `datg acts` read failed, whose `datg fresh` check gave no
+  answer, or whose `log.jsonl` exists but cannot be read gets a `!!` line
+  (the Architect's: `- Architect IL: ...`). The script keeps the first in
+  `--json` only and drops the other two; the unreadable log is also a
+  `note` in `--json`.
+- `dashboard-db list items` that exits non-zero is `dashboard read failed
+  (exit N)`; the script reads its stdout anyway.
+- A `tmux list-sessions` that cannot run is named in the PM header and as
+  `pms_error`; the script reports 0 live sessions.
+- `DATG_CMD` and `DASHBOARD_DB_CMD` default to the Rust ports beside the
+  binary (`trusty-architect-il`, `trusty-architect-dashboard-db`);
+  `ARCHITECT_MCP_CMD` defaults to `python3 <checkout>/scripts/architect-mcp.py`
+  (no Rust port yet). The script runs its sibling Python scripts.
+- No checkout refuses, exit 1; `--since auto` with neither
+  `INSTRUCTIONS_TRANSCRIPTS` nor `HOME` refuses, exit 2. The script uses its
+  own directory and the password database.
+- An exception the script does not catch is one `hydrate: error: <Class>:
+  <text>` line, exit 1; the script prints a traceback.
+
 ## Dependency rule
 
 The crate depends only on std, `serde`, `serde_json`, `thiserror`,
