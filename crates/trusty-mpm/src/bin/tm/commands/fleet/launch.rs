@@ -467,7 +467,7 @@ impl Prepared {
             record_process(dir, home, session),
             session,
             run_fleet_argv,
-            || super::shim_record::shim_recorded(&root, dir, session),
+            || super::shim_record::await_shim_record(&root, dir, session),
         );
         // #8981 critic HIGH: a dead resume must not be retried by every later run.
         if let ConversationStart::Resume(id) = &conversation {

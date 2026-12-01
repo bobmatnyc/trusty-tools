@@ -145,6 +145,44 @@ pub(crate) fn shim_recorded(
     Ok(false)
 }
 
+/// How often, and how far apart, [`wait_recorded`] asks for the shim's record.
+const RECORD_WAIT: (u8, std::time::Duration) = (20, std::time::Duration::from_millis(500));
+
+/// [`shim_recorded`], waited for as [`wait_recorded`] does.
+///
+/// Why: #12378 — a pane probe that cannot read tmux answers "no `claude`" at
+/// once, before the typed line has started the shim, so one read found no
+/// record and failed a launch whose shim recorded normally.
+/// Test: `a_shim_record_written_after_the_first_read_counts_12378`.
+pub(crate) fn await_shim_record(
+    root: &Path,
+    project_dir: &Path,
+    session: &str,
+) -> Result<bool, String> {
+    wait_recorded(
+        || shim_recorded(root, project_dir, session),
+        std::thread::sleep,
+    )
+}
+
+/// Ask `probe` until it answers `Ok(true)` or `Err`, at most [`RECORD_WAIT`]
+/// times with its delay between asks; the last answer is returned.
+///
+/// Test: `the_record_wait_retries_only_an_absent_record_12378`.
+fn wait_recorded(
+    mut probe: impl FnMut() -> Result<bool, String>,
+    mut sleep: impl FnMut(std::time::Duration),
+) -> Result<bool, String> {
+    let (attempts, delay) = RECORD_WAIT;
+    for _ in 1..attempts {
+        match probe() {
+            Ok(false) => sleep(delay),
+            answer => return answer,
+        }
+    }
+    probe()
+}
+
 /// The `(pid, why)` note in a `show-environment` reply; `None` when unset.
 fn read(out: &Output) -> Result<Option<(u32, String)>, String> {
     if !out.status.success() {
@@ -313,5 +351,58 @@ mod tests {
         assert_eq!(shim_recorded(&root, &project, "tm-a"), Ok(false));
         std::fs::write(dir.join(format!("{dead}.architect-session")), "{}").expect("write");
         assert!(shim_recorded(&root, &project, "tm-a").is_err());
+    }
+
+    /// #12378: only an absent record is asked again, at most `RECORD_WAIT`
+    /// times; a found record and an unreadable one answer at once.
+    #[test]
+    fn the_record_wait_retries_only_an_absent_record_12378() {
+        let (attempts, delay) = RECORD_WAIT;
+        for (answers, asked) in [
+            (vec![Ok(false), Ok(false), Ok(true)], 3),
+            (vec![Ok(false), Err("denied".to_owned())], 2),
+            (
+                vec![Ok(false); usize::from(attempts) + 5],
+                usize::from(attempts),
+            ),
+        ] {
+            let last = answers[asked - 1].clone();
+            let mut queue = answers.into_iter();
+            let (mut probes, mut slept) = (0, Vec::new());
+            let got = wait_recorded(
+                || {
+                    probes += 1;
+                    queue.next().expect("an answer")
+                },
+                |d| slept.push(d),
+            );
+            assert_eq!((got, probes), (last, asked));
+            assert_eq!(slept, vec![delay; asked - 1]);
+        }
+    }
+
+    /// #12378: a shim that records its `claude` after the caller's first read
+    /// (an unreadable pane answers "no `claude`" at once) still counts; one
+    /// read failed `init` on EVO's
+    /// `fleet_init_keeps_the_resumed_architect_when_its_pane_cannot_be_read`.
+    #[test]
+    fn a_shim_record_written_after_the_first_read_counts_12378() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (root, project) = (tmp.path().join("root"), tmp.path().join("arch"));
+        std::fs::create_dir_all(&project).expect("project");
+        let shim = {
+            let (root, project) = (root.clone(), project.clone());
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                trusty_mpm::core::architect_session::bind_architect(
+                    &root,
+                    std::process::id(),
+                    &project,
+                    "tm-a",
+                )
+            })
+        };
+        assert_eq!(await_shim_record(&root, &project, "tm-a"), Ok(true));
+        shim.join().expect("shim thread").expect("record");
     }
 }
