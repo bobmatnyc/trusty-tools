@@ -12,7 +12,7 @@
 
 use std::path::Path;
 
-use super::{Deps, command_var, done, grep_qs, root, run_child, tmux};
+use super::{Deps, command_var, done, grant_config, grep_qs, root, run_child, tmux};
 use crate::il::Json;
 use crate::spec_drift::Outcome;
 
@@ -115,7 +115,7 @@ pub(crate) fn report(
         check(&format!("tracked {f}"), root.join(f).is_file());
     }
     if host {
-        let config = (d.env)("HOME").map(|h| Path::new(&h).join(".trusty-mpm").join("config.toml"));
+        let config = grant_config(d.env); // #12290: the resolved config dir, not `$HOME`
         let root_s = root.to_string_lossy();
         let granted = config.is_some_and(|c| grep_qs(&c, &root_s));
         check(&format!("tm supervisor grant for {root_s}"), granted);

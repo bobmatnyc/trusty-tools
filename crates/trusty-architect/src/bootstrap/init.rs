@@ -14,7 +14,7 @@
 
 use std::path::Path;
 
-use super::{Deps, command_var, done, grep_qs, root, run_child, tmux};
+use super::{Deps, command_var, done, grant_config, grep_qs, root, run_child, tmux};
 use crate::ctxwatch::ascii;
 use crate::il::Json;
 use crate::questions::ExactTarget;
@@ -298,9 +298,9 @@ fn prepare(root: &Path, d: &Deps<'_>, out: &mut String, err: &mut String) -> Res
         hook(root, s, d, out, err)?;
     }
     let root_s = root.to_string_lossy();
-    let config = (d.env)("HOME").map(|h| Path::new(&h).join(".trusty-mpm").join("config.toml"));
+    let config = grant_config(d.env); // #12290: the resolved config dir, not `$HOME`
     if !config.is_some_and(|c| grep_qs(&c, &root_s)) {
-        out.push_str(&format!("\nGrant (add to ~/.trusty-mpm/config.toml, or run: tm fleet init --no-launch):\n  [supervisor]\n  projects = [\"{root_s}\"]\n  session = \"tm-architect\"\n"));
+        out.push_str(&format!("\nGrant (add to ~/.trusty-mpm/config.toml, or run: tm fleet init --no-launch):\n  [supervisor]\n  projects = [\"{root_s}\"]\n  session = \"tm-architect\"\n")); // path-literal: allow (printed hint, init.sh's text byte for byte)
     }
     Ok(())
 }
