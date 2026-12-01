@@ -71,6 +71,25 @@ class KeyNames(unittest.TestCase):
         self.assertTrue(out["owners"][1]["projects"][0]["error"].startswith("Not listed: this project's folder"))
         self.assertNotIn(VALUE, json.dumps(out))
 
+    def test_build_groups_a_project_key_row_under_its_key_owner(self):
+        # #12422: a row with no GitHub URL whose label came from an owner/repo project_key (dashboard_projects.project_rows)
+        # sits under that owner, matching /api/projects; a local:<uuid> key leaves label = alias, so it stays under ~none.
+        keyed = {"id": "keyed", "label": "acme/keyed", "owner": None, "repo": None, "root": None, "scanned": False,
+                 "no_github_url": True}
+        local = {"id": "loose", "label": "loose", "owner": None, "repo": None, "root": None, "scanned": False,
+                 "no_github_url": True}
+        out = kn.build(rows(self.tmp) + [keyed, local], fake_runner)
+        groups = {g["key"]: g for g in out["owners"]}
+        self.assertEqual([g["key"] for g in out["owners"]], ["acme", kn.NONE_KEY])
+        self.assertEqual(groups["acme"]["owner"], "acme")
+        self.assertEqual([p["id"] for p in groups["acme"]["projects"]], ["api", "keyed", "web"])
+        self.assertEqual(sorted(p["id"] for p in groups[kn.NONE_KEY]["projects"]), ["loose", "solo"])
+        # names only: a project row carries exactly these fields, and no value reaches the answer
+        for g in out["owners"]:
+            for p in g["projects"]:
+                self.assertEqual(sorted(p), ["error", "id", "label", "names", "vault"])
+        self.assertNotIn(VALUE, json.dumps(out))
+
     def test_exit_zero_without_a_project_header_fails_closed(self):
         # #10350 fix round: tm's empty vault prints "  (no keys)" under a header, so no header is never "no keys"
         for text in ("", "garbage\n", "garbage " + VALUE + "\n"):
