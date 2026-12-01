@@ -11,86 +11,118 @@ use anyhow::{bail, Result};
 #[cfg(not(target_os = "linux"))]
 use colored::Colorize;
 #[cfg(not(target_os = "linux"))]
+use std::path::Path;
+#[cfg(not(target_os = "linux"))]
 use std::time::{Duration, Instant};
 
-/// Why: extracted from `main()`. Stopping involves PID-file lookup, SIGTERM,
-/// and a poll loop — clearer in its own function.
-/// What: reads `~/.local/share/trusty-search/daemon.lock` for the PID, sends
-/// SIGTERM, then waits up to
-/// [`trusty_common::shutdown::termination_grace`] (#4393) for the daemon's port
-/// file to disappear.
-/// Additionally scans the process table for ANY other live `trusty-search`
-/// daemon processes (closes #81 — orphans left running when the lockfile
-/// went stale could consume unbounded RAM) and terminates them too.
+/// How long a dial to the env's socket may take before it counts as "no daemon".
+#[cfg(not(target_os = "linux"))]
+const DIAL_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Why: extracted from `main()`. Stopping is a socket lookup, SIGTERM and a
+/// poll loop — clearer in its own function.
+/// What: resolves this env's daemon socket (`TRUSTY_DATA_DIR` aware, #7801),
+/// asks the kernel which pid listens on it, and stops that one pid through
+/// [`stop_bound_daemon`]. The grace is
+/// [`trusty_common::shutdown::termination_grace`] (#4393).
 ///
-/// #4395 scope note: `stop` deliberately keeps its stop-everything semantics —
-/// it is an explicit operator command whose documented contract since #81 is
-/// "nothing named trusty-search is left running". The IMPLICIT reaper inside
-/// `start` is the one that had to become ownership-aware, because nobody asked
-/// it to kill anything; see `commands::start::reap_orphans`.
-///
-/// Exits 1 only if NOTHING is killed (no lockfile + no orphans).
-/// Test: with a running daemon → "Daemon stopped" within the grace window. Spawn
-/// two `trusty-search start` instances; stop must reap both.
-/// `stop_window_covers_the_flush_floor` pins the window against the flush floor.
+/// #12227: `stop` used to scan the process table for every process named
+/// `trusty-search` with `start` in argv and signal all of them, so a stop run
+/// under a sandbox data dir also stopped the real daemon. The socket is the
+/// daemon's identity for this env; a daemon on any other socket is never
+/// signalled, and nothing bound is an error naming the socket.
+/// Test: `stop_scoped_to_one_socket_leaves_the_other_daemon_running`,
+/// `stop_with_no_daemon_bound_names_the_socket_and_stops_nothing`,
+/// `stop_window_covers_the_flush_floor`.
 #[cfg(not(target_os = "linux"))]
 pub async fn handle_stop() -> Result<()> {
-    // The daemon writes its PID into the fs4 lockfile at startup
-    // (see trusty-search-service/src/daemon.rs). Read the PID, send
-    // SIGTERM, then poll for the port file to disappear as a signal
-    // that shutdown completed cleanly.
-    // Resolve lock path via the same override logic as daemon_dir() so that
-    // `stop` targets the correct daemon when TRUSTY_DATA_DIR is set (issue #281).
-    let lock_path = if let Ok(dir) = std::env::var("TRUSTY_DATA_DIR") {
-        Some(std::path::PathBuf::from(dir).join("daemon.lock"))
-    } else {
-        dirs::data_local_dir().map(|d| d.join("trusty-search").join("daemon.lock"))
-    };
+    // #12227: this env's socket, never a process-name scan.
+    let socket = crate::service::socket::socket_path()?;
     // #9214: a current daemon writes no port file; an older one did, beside
-    // its lockfile.
-    let port_path = lock_path.as_ref().map(|p| p.with_file_name("daemon.port"));
+    // its lockfile. Resolve it via the same override as daemon_dir() (#281).
+    let port_path = if let Ok(dir) = std::env::var("TRUSTY_DATA_DIR") {
+        Some(std::path::PathBuf::from(dir).join("daemon.port"))
+    } else {
+        dirs::data_local_dir().map(|d| d.join("trusty-search").join("daemon.port"))
+    };
+    stop_bound_daemon(
+        &socket,
+        port_path.as_deref(),
+        trusty_common::shutdown::termination_grace(),
+    )
+    .await
+    .map(|_| ())
+}
 
-    let primary_pid = lock_path
-        .as_ref()
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|s| s.trim().parse::<u32>().ok());
-
-    // Collect every live trusty-search daemon process, regardless of whether
-    // it matches the lockfile. The historical bug: `stop` only knew about
-    // the PID in the lockfile, so if `start` was invoked twice (or the
-    // lockfile went stale while a daemon kept running with PPID=1), orphan
-    // daemons stayed alive forever and consumed gigabytes of RAM.
-    let mut targets: Vec<u32> = find_daemon_pids();
-    if let Some(p) = primary_pid {
-        if !targets.contains(&p) {
-            targets.push(p);
+/// The pid of the process listening on `socket`.
+///
+/// Why: #12227 — the listener on this env's socket is the one daemon this env
+/// owns; a name match selects every daemon on the host, the real one included.
+/// What: connects once (bounded by [`DIAL_TIMEOUT`]) and returns the kernel's
+/// peer pid for the connection: the process that called `listen` on the
+/// socket. There is no fallback to a process scan.
+///
+/// # Errors
+///
+/// Each names `socket` and says nothing was stopped: the dial failed (no
+/// socket file, nothing listening, timeout), or the kernel named no peer pid.
+///
+/// Test: `stop_scoped_to_one_socket_leaves_the_other_daemon_running`,
+/// `stop_with_no_daemon_bound_names_the_socket_and_stops_nothing`.
+#[cfg(not(target_os = "linux"))]
+pub(crate) async fn bound_daemon_pid(socket: &Path) -> Result<u32> {
+    let shown = socket.display();
+    let dial = tokio::time::timeout(DIAL_TIMEOUT, tokio::net::UnixStream::connect(socket)).await;
+    let stream = match dial {
+        Ok(Ok(stream)) => stream,
+        Ok(Err(e)) => {
+            bail!("no trusty-search daemon is bound to {shown} ({e}); nothing was stopped")
         }
-    }
-    // Never kill our own process (defensive: find_daemon_pids filters this
-    // already, but a future caller could share the binary name).
-    let me = std::process::id();
-    targets.retain(|&pid| pid != me);
+        Err(_) => bail!(
+            "no trusty-search daemon answered on {shown} within {}s; nothing was stopped",
+            DIAL_TIMEOUT.as_secs()
+        ),
+    };
+    trusty_common::uds::peer_pid(&stream).ok_or_else(|| {
+        anyhow::anyhow!(
+            "{shown} is served, but the kernel reported no listener pid; nothing was stopped"
+        )
+    })
+}
 
-    if targets.is_empty() {
-        bail!("No daemon running");
-    }
-
-    if let Some(p) = primary_pid {
-        println!("{} Stopping daemon (PID {})…", "⟳".cyan(), p);
-    }
-    let orphans: Vec<u32> = targets
-        .iter()
-        .copied()
-        .filter(|p| Some(*p) != primary_pid)
-        .collect();
-    if !orphans.is_empty() {
-        println!(
-            "{} Found {} orphan trusty-search process(es): {:?} — terminating",
-            "⚠".yellow(),
-            orphans.len(),
-            orphans
+/// Stop the one daemon bound to `socket` and return its pid.
+///
+/// Why: #12227 — the selection and the signalling in one function a test can
+/// drive against a tempdir socket, so no test ever reaches a real daemon.
+/// What: [`bound_daemon_pid`] picks the pid; it is refused when it is this
+/// process. SIGTERM, then poll up to `grace` for the pid to exit and for the
+/// legacy `port_path` to disappear, then SIGKILL a survivor. Only that pid is
+/// ever signalled.
+///
+/// # Errors
+///
+/// Every [`bound_daemon_pid`] error, and a listener that is this process.
+///
+/// Test: `stop_scoped_to_one_socket_leaves_the_other_daemon_running`,
+/// `stop_with_no_daemon_bound_names_the_socket_and_stops_nothing`.
+#[cfg(not(target_os = "linux"))]
+pub(crate) async fn stop_bound_daemon(
+    socket: &Path,
+    port_path: Option<&Path>,
+    grace: Duration,
+) -> Result<u32> {
+    let pid = bound_daemon_pid(socket).await?;
+    if pid == std::process::id() {
+        bail!(
+            "{} is served by this process (pid {pid}); refusing to signal it",
+            socket.display()
         );
     }
+    println!(
+        "{} Stopping daemon (PID {pid}) bound to {}…",
+        "⟳".cyan(),
+        socket.display()
+    );
 
     // #4113: under launchd this stop is temporary — say so, and name the
     // command that isn't.
@@ -99,29 +131,18 @@ pub async fn handle_stop() -> Result<()> {
         println!("{} {notice}", "·".dimmed());
     }
 
-    // Phase 1: SIGTERM all targets.
-    for pid in &targets {
-        let _ = send_signal(*pid, "TERM");
-    }
+    let _ = send_signal(pid, "TERM");
 
-    // Phase 2: poll for the lockfile-owning daemon to release the port file AND
-    // for every targeted PID to exit.
-    //
-    // #4393: this window was 5 s, against a shutdown flush that floors at 30 s
-    // per index — so `trusty-search stop` SIGKILLed a daemon that was mid-flush
-    // on every stop that had real work to do. It now uses the same termination
-    // grace launchd's `ExitTimeOut` and the orphan reaper use, so the three
-    // paths cannot disagree about how long a daemon has to finish.
-    let grace = trusty_common::shutdown::termination_grace();
+    // #4393: the window is the shared termination grace, not 5 s, so a daemon
+    // mid-flush is not SIGKILLed on every stop that had real work to do.
     let deadline = Instant::now() + grace;
     let mut last_notice = Instant::now();
     loop {
-        std::thread::sleep(Duration::from_millis(100));
-        let any_alive = targets.iter().any(|p| pid_alive(*p));
-        let port_gone = port_path.as_ref().map(|p| !p.exists()).unwrap_or(true);
-        if !any_alive && port_gone {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let port_gone = port_path.map(|p| !p.exists()).unwrap_or(true);
+        if !pid_alive(pid) && port_gone {
             println!("{} Daemon stopped", "✓".green());
-            return Ok(());
+            return Ok(pid);
         }
         if Instant::now() >= deadline {
             break;
@@ -137,34 +158,28 @@ pub async fn handle_stop() -> Result<()> {
         }
     }
 
-    // Phase 3: SIGKILL anything still alive.
-    let stragglers: Vec<u32> = targets.iter().copied().filter(|p| pid_alive(*p)).collect();
-    if !stragglers.is_empty() {
+    if pid_alive(pid) {
         println!(
-            "{} {} process(es) ignored SIGTERM — sending SIGKILL: {:?}",
-            "⚠".yellow(),
-            stragglers.len(),
-            stragglers
+            "{} PID {pid} ignored SIGTERM — sending SIGKILL",
+            "⚠".yellow()
         );
-        for pid in &stragglers {
-            let _ = send_signal(*pid, "KILL");
-        }
-        std::thread::sleep(Duration::from_millis(500));
+        let _ = send_signal(pid, "KILL");
+        tokio::time::sleep(Duration::from_millis(500)).await;
     }
 
     // Final cleanup: stale port file from the SIGKILL'd daemon.
-    if let Some(p) = port_path.as_ref() {
-        if p.exists() && !targets.iter().any(|pid| pid_alive(*pid)) {
+    if let Some(p) = port_path {
+        if p.exists() && !pid_alive(pid) {
             let _ = std::fs::remove_file(p);
         }
     }
 
-    if targets.iter().any(|p| pid_alive(*p)) {
+    if pid_alive(pid) {
         println!("{} Daemon may still be shutting down", "⚠".yellow());
     } else {
         println!("{} Daemon stopped", "✓".green());
     }
-    Ok(())
+    Ok(pid)
 }
 
 /// Build the operator notice explaining that a launchd-supervised stop is
@@ -194,45 +209,6 @@ fn launchd_restart_notice(agent_loaded: bool) -> Option<String> {
     ))
 }
 
-/// Why: `pgrep -x trusty-search` would work on macOS/Linux but we already
-/// depend on `sysinfo` and it's portable.
-/// What: returns the PIDs of every process whose executable name is
-/// `trusty-search`, excluding the current process. Filters by full process
-/// name (not cmdline) to avoid matching `cargo run --bin trusty-search`
-/// or grep'ing scripts that mention the string.
-/// Test: in a process tree with two `trusty-search` daemons, returns both;
-/// in a tree with only the calling CLI, returns empty.
-#[cfg(not(target_os = "linux"))]
-pub(crate) fn find_daemon_pids() -> Vec<u32> {
-    use sysinfo::{ProcessRefreshKind, RefreshKind, System};
-    let mut sys = System::new_with_specifics(
-        RefreshKind::nothing().with_processes(ProcessRefreshKind::nothing()),
-    );
-    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-    let me = std::process::id();
-    let mut out = Vec::new();
-    for (pid, proc_) in sys.processes() {
-        let raw = pid.as_u32();
-        if raw == me {
-            continue;
-        }
-        // `name()` is the executable basename. We deliberately do NOT match
-        // against `cmd()` so that `cargo`, shells, and editors that mention
-        // "trusty-search" in their argv don't get killed.
-        if proc_.name().to_string_lossy() == "trusty-search" {
-            // Exclude short-lived CLI invocations (`trusty-search status`,
-            // `query`, etc.) by checking for a long-running daemon: only
-            // daemons listen on the HTTP port, so we identify them by the
-            // presence of the `start` subcommand in their argv.
-            let is_daemon = proc_.cmd().iter().any(|a| a.to_string_lossy() == "start");
-            if is_daemon {
-                out.push(raw);
-            }
-        }
-    }
-    out
-}
-
 // #11085: Linux stops through `linux_lifecycle`; only macOS signals by pid.
 #[cfg(all(unix, not(target_os = "linux")))]
 pub(crate) fn send_signal(pid: u32, sig: &str) -> std::io::Result<()> {
@@ -254,6 +230,11 @@ pub(crate) fn send_signal(_pid: u32, _sig: &str) -> std::io::Result<()> {
         "signals unsupported on this platform",
     ))
 }
+
+// #12227: the socket-scoped stop, against tempdir stand-ins only.
+#[cfg(all(test, not(target_os = "linux")))]
+#[path = "stop_tests.rs"]
+mod stop_tests;
 
 #[cfg(test)]
 mod window_tests {
