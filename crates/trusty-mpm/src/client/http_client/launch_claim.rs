@@ -175,23 +175,104 @@ fn same_dir(a: &str, b: &Path) -> bool {
     a.trim_end_matches('/') == b.trim_end_matches('/')
 }
 
-/// Whether tmux session `name` runs on the server at `socket`. A socket that
-/// names no server here, or a probe that fails, answers `false`, so the
-/// caller refuses rather than adopts.
-fn running_on(socket: Option<&Path>, name: &str) -> bool {
+/// Whether a holder's tmux session runs, as far as a probe can tell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Liveness {
+    /// `has-session` succeeded.
+    Running,
+    /// tmux reported no such session or no server.
+    Gone,
+    /// The probe could not tell; the reason. Treated as possibly live.
+    Unknown(String),
+}
+
+/// Whether tmux session `name` runs on the server at `socket`.
+///
+/// What: `has-session` on that server. Exit 0 is [`Liveness::Running`]; exit
+/// 1 with tmux's no-session or no-server wording is [`Liveness::Gone`]. A
+/// socket that names no server here, a spawn failure or any other answer is
+/// [`Liveness::Unknown`], so no caller adopts or offers `--force` on a guess.
+/// Test: `a_live_or_unknown_legacy_holder_is_warned_before_force_12210`,
+/// `launch_refusal_delete_hint_runs_verbatim_12210`.
+fn liveness(socket: Option<&Path>, name: &str) -> Liveness {
     let dir = crate::core::tmux_server::ambient_socket_dir();
-    let Ok(server) = crate::core::tmux_server::server_of_socket(socket, &dir) else {
-        return false;
+    let server = match crate::core::tmux_server::server_of_socket(socket, &dir) {
+        Ok(server) => server,
+        Err(e) => return Liveness::Unknown(e),
     };
     let cmd = crate::core::tmux::TmuxCommand::HasSession {
         name: name.to_owned(),
     };
-    crate::core::tmux::run_tmux_on(
+    let out = match crate::core::tmux::run_tmux_on(
         &crate::core::tmux::resolve_tmux_binary_or_bare(),
         server.as_deref(),
         &cmd,
+    ) {
+        Ok(out) => out,
+        Err(e) => return Liveness::Unknown(format!("tmux could not be run: {e}")),
+    };
+    if out.status.success() {
+        return Liveness::Running;
+    }
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let gone = [
+        "can't find session",
+        "no server running",
+        "No such file or directory",
+    ];
+    if out.status.code() == Some(1) && gone.iter().any(|m| stderr.contains(m)) {
+        Liveness::Gone
+    } else {
+        Liveness::Unknown(format!(
+            "tmux has-session answered {}: {}",
+            out.status,
+            stderr.trim()
+        ))
+    }
+}
+
+/// The refusal for a legacy record holding `name` (#10101 D3c).
+///
+/// Why (#12210): the hint must run as printed, and a pasted `--force` must
+/// never kill a live session the operator was not told about.
+/// What: a [`Liveness::Gone`] holder gets the paste-ready
+/// `tm sessions delete <id> --force`. A running or unknown holder is first
+/// named as live, with its directory, an attach command and the other-directory
+/// option; only then the delete, stated as killing that session.
+/// Test: `a_live_or_unknown_legacy_holder_is_warned_before_force_12210`,
+/// `launch_refusal_delete_hint_runs_verbatim_12210`.
+fn legacy_refusal(row: &LegacyRow, name: &str, live: &Liveness) -> anyhow::Error {
+    let (id, dir) = (&row.id, &row.workdir);
+    let status = row.status.as_deref().unwrap_or("unknown");
+    let head = format!(
+        "tmux session name {name} is already held by session {id} (status {status}, in {dir})"
+    );
+    let state = match live {
+        // #12210: the record id is the form the delete verb accepts, and a
+        // holder is never `Stopped`, so the bare delete would refuse it.
+        Liveness::Gone => {
+            return anyhow::anyhow!(
+                "{head}; refusing to launch a second session under it. Its tmux session is \
+                 gone: remove the record (`tm sessions delete {id} --force`) or launch from \
+                 another directory; such a record is reaped within a minute."
+            );
+        }
+        Liveness::Running => "its tmux session is running".to_owned(),
+        Liveness::Unknown(why) => {
+            format!("its tmux session may still be running (the probe could not tell: {why})")
+        }
+    };
+    let mut attach = crate::core::tmux::shell_attach_command(name);
+    if let Some(socket) = row.tmux_socket.as_deref() {
+        let quoted = socket.to_string_lossy().replace('\'', r"'\''");
+        attach = attach.replacen("tmux ", &format!("tmux -S '{quoted}' "), 1);
+    }
+    // #12210: warn before any delete command; `--force` kills a live session.
+    anyhow::anyhow!(
+        "{head}, and {state} in {dir}; refusing to launch a second session under it. To keep \
+         it, attach and save its work (`{attach}`), or launch from another directory. \
+         `tm sessions delete {id} --force` kills that tmux session and anything running in it."
     )
-    .is_ok_and(|o| o.status.success())
 }
 
 /// Whether `err` is a failure to reach the daemon at all, on either
@@ -264,8 +345,9 @@ impl DaemonClient {
     /// non-terminal managed holder in any other state, or in a state this
     /// build does not know, refuses; so does a `Stopped`/`Errored` holder of
     /// another or an unknown `owner/repo` (D58). A legacy holder ([`legacy_name_holder`])
-    /// refuses, unless it is this same directory's session and runs on its
-    /// server, which answers [`LaunchClaim::Running`]. A resumable managed
+    /// refuses ([`legacy_refusal`], worded by its [`liveness`]), unless it is
+    /// this same directory's session and runs on its server, which answers
+    /// [`LaunchClaim::Running`]. A resumable managed
     /// holder answers [`LaunchClaim::Resume`] when no live legacy record
     /// shares the name. Otherwise [`LaunchClaim::Free`].
     ///
@@ -276,7 +358,9 @@ impl DaemonClient {
     /// Test: `a_held_name_refuses_the_launch_before_tmux_or_registration`,
     /// `a_stopped_holder_of_another_project_is_refused_10101`,
     /// `a_live_legacy_record_refuses_the_launch_10101`,
-    /// `a_stopped_holder_is_resumed_not_launched_10101`.
+    /// `a_stopped_holder_is_resumed_not_launched_10101`,
+    /// `launch_refusal_delete_hint_runs_verbatim_12210` (the hint runs as printed),
+    /// `a_live_or_unknown_legacy_holder_is_warned_before_force_12210`.
     pub async fn claim_launch_name(
         &self,
         name: &str,
@@ -306,24 +390,15 @@ impl DaemonClient {
             None => None,
         };
         if let Some(row) = legacy_name_holder(&legacy, name) {
-            if resume.is_none()
-                && same_dir(&row.workdir, workdir)
-                && running_on(row.tmux_socket.as_deref(), name)
-            {
+            let live = liveness(row.tmux_socket.as_deref(), name);
+            if resume.is_none() && same_dir(&row.workdir, workdir) && live == Liveness::Running {
                 return Ok(LaunchClaim::Running {
                     name: name.to_owned(),
                     socket: row.tmux_socket.clone(),
                 });
             }
-            anyhow::bail!(
-                "tmux session name {name} is already held by session {} (status {}, in {}); \
-                 refusing to launch a second session under it. Remove that record \
-                 (`tm session delete {name}`) or launch from another directory; a record \
-                 whose tmux session is gone is reaped within a minute.",
-                row.id,
-                row.status.as_deref().unwrap_or("unknown"),
-                row.workdir
-            );
+            // #12210: the delete hint depends on whether the holder is live.
+            return Err(legacy_refusal(row, name, &live));
         }
         Ok(resume.map_or(LaunchClaim::Free, LaunchClaim::Resume))
     }

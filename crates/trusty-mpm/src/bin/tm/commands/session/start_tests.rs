@@ -1289,7 +1289,8 @@ async fn a_failed_resume_reports_and_creates_nothing_10101() {
 }
 
 /// #10101 D3c: an in-place start under a name a live legacy-registry record
-/// holds is refused before any write, registration or tmux call. Red at
+/// holds is refused before any write, registration or tmux call other than
+/// the read-only `has-session` probe (#12210). Red at
 /// f2f17d25b6: a second record was registered under the name.
 #[serial_test::serial]
 #[tokio::test]
@@ -1309,7 +1310,12 @@ async fn a_live_legacy_record_refuses_session_start_10101() {
         .expect_err("a held name is refused");
     assert!(err.to_string().contains("legacy-id-10101"), "{err}");
     assert!(seen.lock().expect("seen").posts.is_empty(), "registered");
-    assert!(!log.exists(), "tmux ran");
+    // #12210: the read-only `has-session` liveness probe is the one tmux call.
+    let calls = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        calls.lines().all(|c| c.starts_with("has-session ")),
+        "tmux ran more than the probe: {calls:?}"
+    );
     assert!(!target.path().join(".trusty-mpm").exists(), "prep ran");
 }
 
