@@ -37,6 +37,9 @@
 //! `trusty-architect-rc` binary. #12286 W2f adds [`secondary`], the
 //! secondary-user guard and its `trusty-architect-secondary-guard` binary.
 //! #12280 W1c adds [`chat`], the dashboard chat's storage and data model.
+//! #12287 W2g adds [`lifecycle`], the project
+//! archive/decommission/restore port and its `trusty-architect-project-lifecycle`
+//! binary.
 //! Test: `manifest_has_no_trusty_mpm_dependency` (the leaf rule);
 //! `send_guarded_refuses_typed_and_sends_on_empty` (the send contract);
 //! `parse_pane_matches_python_goldens` (parity).
@@ -74,6 +77,7 @@ pub mod inbox; // See #12288
 pub mod instructions; // See #12283
 pub mod ledger;
 pub mod level_lint;
+pub mod lifecycle; // See #12287
 mod pointer;
 pub mod poller;
 mod process;
