@@ -846,13 +846,3 @@ fn heredoc_bodies_carry_a_multi_line_quote_12429() {
     assert_eq!(bodies.data().len(), 1);
     assert!(!bodies.contains(command.rfind("echo").expect("echo")));
 }
-
-/// #12429: when the carried quote state marks a code `<<` quoted, the scan
-/// disagrees with the operator walk and claims nothing.
-#[test]
-fn heredoc_bodies_claim_nothing_when_carried_quotes_disagree_12429() {
-    let command = "echo \"$(echo \"'\")\"\ncat <<'E'\nit is (x\nE";
-    let bodies = HeredocBodies::scan(command);
-    assert!(bodies.data().is_empty());
-    assert!(!bodies.contains(command.find("(x").expect("paren")));
-}

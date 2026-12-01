@@ -51,6 +51,13 @@ pub(crate) struct DataBody {
     pub(crate) expands: bool,
 }
 
+/// The operators of `ops` (in byte order) inside `[start, end)` (#12429).
+fn ops_in(ops: &[(usize, OperatorCtx)], (start, end): (usize, usize)) -> &[(usize, OperatorCtx)] {
+    let from = ops.partition_point(|&(at, _)| at < start);
+    let to = from + ops[from..].partition_point(|&(at, _)| at < end);
+    &ops[from..to]
+}
+
 /// Byte ranges of a command's here-document bodies.
 ///
 /// Why: the guard's byte scanners need one shared answer to "is this byte
@@ -297,16 +304,17 @@ impl HeredocBodies {
                     // multi-line `"…"` opens none, and abandoning there left a
                     // quoted body's `(` live (Architect `cat >> … <<'EOF'`).
                     // #8878 critic: it passes only when every operator so far
-                    // opened a body.
-                    // #12429: the line is read in the quote state carried in
-                    // from earlier lines, so a multi-line `"…"` before a later
-                    // `<<` no longer abandons the scan. A code `<<` that state
-                    // marks quoted disagrees with the operator walk: abandon.
-                    let masked = ops
-                        .iter()
-                        .any(|&(at, _)| (start..end).contains(&at) && !own.is_unquoted(at - start));
-                    let opens = read.as_ref().is_some_and(|d| bodiless || !d.is_empty());
-                    if masked || !own.balanced && opens {
+                    // opened a body and none sits on this line.
+                    // #12429: later lines are read in the quote state this
+                    // line carries, so a multi-line `"…"` before a later `<<`
+                    // no longer abandons the scan. A code `<<` that state
+                    // marks quoted opens no body, so the line is bodiless and
+                    // the next unbalanced line abandons.
+                    let here = ops_in(ops, (start, end));
+                    let opens = read
+                        .as_ref()
+                        .is_some_and(|d| bodiless || !here.is_empty() || !d.is_empty());
+                    if !own.balanced && opens {
                         return Err(Abandon::NoConfidence(Partial { expanding, bodies }));
                     }
                     carried = own.end;
