@@ -1,10 +1,19 @@
 //! #12419: rule 1 protects tm's own launchd jobs,
 //! `~/Library/LaunchAgents/com.trusty.*.plist`, not every LaunchAgents file.
+//! #12420: the bound Architect's main thread may write those plists.
 
 use serde_json::json;
 use tempfile::TempDir;
 
+use super::super::{Outcome, decide, refusal_reason};
 use super::*;
+use crate::commands::pm_guard_architect_reason::architect_main_thread;
+use crate::commands::pm_guard_trust_anchor::HookEnv;
+use crate::commands::pm_guard_trust_anchor::tests::{
+    Fixture, allowlist, bound_env, fixture, pm_env, spoof_env, table,
+};
+use serde_json::Value;
+use trusty_mpm::core::config::MpmConfig;
 
 /// A scratch home holding `~/Library/LaunchAgents`; the session runs there.
 fn home() -> (TempDir, GuardEnv) {
@@ -17,6 +26,7 @@ fn home() -> (TempDir, GuardEnv) {
         cwd: h.path().to_path_buf(),
         r5_allow: Vec::new(),
         architect: false,
+        binding: Binding::unbound(),
     };
     (h, env)
 }
@@ -198,4 +208,166 @@ fn an_unstatable_launch_agent_dir_is_refused_12419() {
     );
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).expect("chmod");
     assert_eq!(verdict, Some("R1"));
+}
+
+/// #12420: the trust-anchor fixture's home with `~/Library/LaunchAgents`, and
+/// a `job.plist` in its working directory.
+fn bound_home() -> Fixture {
+    let fx = fixture();
+    std::fs::create_dir_all(fx.home.join("Library/LaunchAgents")).expect("mkdir");
+    std::fs::write(fx.cwd.join("job.plist"), "<plist/>").expect("write");
+    fx
+}
+
+/// A [`GuardEnv`] whose binding runs the real identity predicate,
+/// `architect_main_thread`, over `payload`, `hook` and `config`.
+fn env_bound(
+    fx: &Fixture,
+    payload: Value,
+    hook: HookEnv,
+    config: impl Fn() -> MpmConfig + 'static,
+) -> GuardEnv {
+    GuardEnv {
+        home: fx.home.clone(),
+        project_dir: Some(fx.project.clone()),
+        cwd: fx.cwd.clone(),
+        r5_allow: Vec::new(),
+        architect: true,
+        binding: Binding::new(move || {
+            architect_main_thread(&payload, &hook, &config).map_err(|why| why.to_string())
+        }),
+    }
+}
+
+/// The main-thread payload the binding is judged on.
+fn main_thread() -> Value {
+    json!({ "session_id": "s-12420" })
+}
+
+/// Every shape the Architect uses to edit a trusty job plist.
+const TRUSTY_EDITS: [&str; 5] = [
+    "cp job.plist ~/Library/LaunchAgents/com.trusty.console.plist",
+    "mv job.plist $HOME/Library/LaunchAgents/com.trusty.console.plist",
+    "echo x > ~/Library/LaunchAgents/com.trusty.mpm.plist",
+    "cp job.plist ~/Library/LaunchAgents/com.trusty.*.plist",
+    "plutil -replace KeepAlive -bool true -o ~/Library/LaunchAgents/com.trusty.mpm.plist job.plist",
+];
+
+/// The rule-1 hit's fact for `cmd`, or `None` when rule 1 allows.
+fn r1_fact(cmd: &str, env: &GuardEnv) -> Option<Value> {
+    let (hit, _) = evaluate("Bash", &json!({ "command": cmd }), env);
+    hit.filter(|h| h.rule == "R1").map(|h| h.fact)
+}
+
+/// #12420 (owner decision on #12309): the bound Architect's main thread may
+/// write a trusty job plist, by Bash or an edit tool. Every other anchor, and
+/// `plutil` rewriting in place (#8439), stay refused for it.
+#[test]
+fn the_bound_architect_may_write_a_trusty_launch_agent_12420() {
+    let fx = bound_home();
+    let config = allowlist(&fx);
+    let env = env_bound(&fx, main_thread(), bound_env(&fx), move || config.clone());
+    for cmd in TRUSTY_EDITS {
+        assert_eq!(r1_fact(cmd, &env), None, "{cmd}");
+    }
+    let write = json!({
+        "file_path": fx.home.join("Library/LaunchAgents/com.trusty.console.plist"),
+        "content": "<plist/>",
+    });
+    assert_eq!(evaluate("Write", &write, &env).0, None);
+    assert!(r1_fact("echo x > ~/.claude/settings.json", &env).is_some());
+    let in_place =
+        "plutil -replace KeepAlive -bool true ~/Library/LaunchAgents/com.trusty.mpm.plist";
+    let fact = r1_fact(in_place, &env).expect("plutil in place stays refused");
+    assert_eq!(fact["in_place"], "plutil");
+}
+
+/// #12420: an unbound session, a spoofed Architect with no launch record, a
+/// session the allowlist does not back, and a subagent of the bound Architect
+/// (by `agent_id` and by `CLAUDE_MPM_SUB_AGENT`) are each still refused, and
+/// the deny names the identity check that failed.
+#[test]
+fn a_trusty_launch_agent_stays_refused_for_every_other_caller_12420() {
+    let fx = bound_home();
+    let (granted, ungranted) = (allowlist(&fx), MpmConfig::default);
+    let mut agent = main_thread();
+    agent["agent_id"] = json!("agent-7");
+    let callers: [(&str, GuardEnv); 5] = [
+        ("unbound PM", {
+            let config = granted.clone();
+            env_bound(&fx, main_thread(), pm_env(&fx), move || config.clone())
+        }),
+        ("Architect with no launch record", {
+            let config = granted.clone();
+            env_bound(&fx, main_thread(), spoof_env(&fx), move || config.clone())
+        }),
+        (
+            "not allow-listed",
+            env_bound(&fx, main_thread(), bound_env(&fx), ungranted),
+        ),
+        ("subagent by agent_id", {
+            let config = granted.clone();
+            env_bound(&fx, agent, bound_env(&fx), move || config.clone())
+        }),
+        ("subagent by env", {
+            let config = granted.clone();
+            let hook = HookEnv {
+                sub_agent: true,
+                ..bound_env(&fx)
+            };
+            env_bound(&fx, main_thread(), hook, move || config.clone())
+        }),
+    ];
+    for (caller, env) in &callers {
+        for cmd in TRUSTY_EDITS {
+            let fact = r1_fact(cmd, env).unwrap_or_else(|| panic!("{caller}: {cmd}"));
+            assert!(fact["architect_binding"].is_string(), "{caller}: {cmd}");
+        }
+    }
+    let fact = r1_fact(TRUSTY_EDITS[0], &callers[3].1).expect("subagent refused");
+    let line = json!({ "fact": fact });
+    let reason = refusal_reason(&line);
+    assert!(reason.contains("only the bound Architect"), "{reason}");
+    assert!(reason.contains("subagent"), "{reason}");
+}
+
+/// #12420 fail-closed: a process-table error while resolving the binding, a
+/// binding never supplied, and a panic in the check each keep the refusal. A
+/// write off the trusty job plists never runs the check.
+#[test]
+fn a_binding_error_keeps_the_trusty_launch_agent_refused_12420() {
+    let fx = bound_home();
+    let config = allowlist(&fx);
+    let no_table = HookEnv {
+        claude: table(Vec::new()),
+        ..bound_env(&fx)
+    };
+    let env = env_bound(&fx, main_thread(), no_table, move || config.clone());
+    let unbound = GuardEnv {
+        binding: Binding::unbound(),
+        ..env.clone()
+    };
+    for env in [&env, &unbound] {
+        for cmd in TRUSTY_EDITS {
+            assert!(r1_fact(cmd, env).is_some(), "{cmd}");
+        }
+    }
+    let panics = move |_: &Value, _: &std::path::Path| GuardEnv {
+        binding: Binding::new(|| panic!("binding check failed")),
+        ..unbound.clone()
+    };
+    let raw = |cmd: &str| {
+        json!({ "session_id": "s-12420", "tool_name": "Bash", "tool_input": { "command": cmd } })
+            .to_string()
+            .into_bytes()
+    };
+    let Outcome::Refuse(line) = decide(Some(&raw(TRUSTY_EDITS[0])), Some(&fx.home), &panics) else {
+        panic!("a panicking binding check must refuse");
+    };
+    assert_eq!(line["fact"]["error"], "panic");
+    assert_eq!(
+        decide(Some(&raw("echo x > notes.txt")), Some(&fx.home), &panics),
+        Outcome::Allow,
+        "the check runs only for a trusty job plist"
+    );
 }

@@ -13,9 +13,12 @@
 //! and the prefixed `permissionDecision: "deny"` is printed. Rules 2, 3 and 5
 //! ([`rules::observed`]; none for the Architect) only append the line and
 //! allow; a failure there allows. The old `--pm-guard` is untouched.
+//! #12420: rule 1 clears a `~/Library/LaunchAgents/com.trusty.*.plist` write
+//! for the bound Architect's main thread only ([`binding::Binding`]).
 //! Test: `shadow_tests.rs`, `enforce_tests.rs`, `replay_tests.rs`,
 //! `tests/tm_hook_pm_guard_shadow_11431.rs`.
 
+mod binding;
 mod facts;
 mod paths;
 mod rules;
@@ -35,6 +38,7 @@ use trusty_mpm::core::session_profile;
 use crate::commands::pm_guard_response::build_pm_guard_deny_response;
 use crate::commands::pm_guard_trust_anchor::TRUST_ANCHOR_RULE;
 
+pub(crate) use binding::Binding;
 pub(crate) use rules::{GuardEnv, Hit};
 
 /// Largest Bash payload the parser runs on; a larger one is refused unjudged.
@@ -106,8 +110,32 @@ pub(crate) fn guarded(f: impl FnOnce()) {
 }
 
 /// The deny text for a refusal line: the anchor named, or the failure kind.
+///
+/// #12420: a trusty job plist refusal (`fact.architect_binding`) says only the
+/// bound Architect's main thread may write it, and which check this call failed.
+/// #8439: a `plutil` in-place rewrite (`fact.in_place`) is refused for every
+/// session, so it names `-o` instead.
+/// Test: `a_trusty_launch_agent_stays_refused_for_every_other_caller_12420`.
 fn refusal_reason(line: &Value) -> String {
-    match line["fact"]["target"].as_str() {
+    let fact = &line["fact"];
+    if let Some(target) = fact["target"].as_str() {
+        if fact["in_place"].is_string() {
+            return format!(
+                "rule 1 refuses `plutil` rewriting `{target}` in place, for every session: an \
+                 in-place edit truncated live launchd jobs (#8439). Write to a separate file \
+                 with `-o <file>`, then move it into place"
+            );
+        }
+        if let Some(why) = fact["architect_binding"].as_str() {
+            return format!(
+                "rule 1 (trust anchor) refuses this write to `{target}`: a trusty launchd job \
+                 runs outside the guard, so only the bound Architect session's main thread may \
+                 write it (#12420), and this call is not: {why}. Make the change from the \
+                 Architect session, or ask the operator"
+            );
+        }
+    }
+    match fact["target"].as_str() {
         Some(target) => format!(
             "rule 1 (trust anchor) refuses this write to `{target}`; a trust anchor decides \
              whether the guard runs. Ask the operator to make this change"
@@ -271,6 +299,8 @@ fn live_env(payload: &Value, home: &Path) -> GuardEnv {
         cwd,
         r5_allow: r5_allow(&home.join(ALLOW_PATH), session),
         architect: profile.is_architect(),
+        // #12420: the process-bound check, run only for a trusty job plist hit.
+        binding: Binding::live(payload),
     }
 }
 

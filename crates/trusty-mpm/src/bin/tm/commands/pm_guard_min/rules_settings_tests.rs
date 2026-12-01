@@ -28,6 +28,7 @@ fn project(existing: &str) -> (TempDir, GuardEnv) {
         cwd: repo,
         r5_allow: Vec::new(),
         architect: false,
+        binding: Binding::unbound(),
     };
     (h, env)
 }

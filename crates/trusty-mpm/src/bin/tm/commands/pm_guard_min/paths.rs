@@ -60,6 +60,7 @@ pub(crate) fn canon(path: &Path) -> PathBuf {
 /// job, `~/Library/LaunchAgents/com.trusty.*.plist` ([`is_trusty_job`]). #12419: every
 /// other LaunchAgents file and `.plist` under `~/Library` is no longer an anchor. `no_guard_entry` excludes
 /// a project-tier settings write the caller knows touches no guard hook entry.
+/// #12420: rule 1 clears a trusty job plist for the bound Architect (`rules::r1_path`).
 /// Test: `r1_flags_writes_to_each_anchor`, `a_launch_agent_outside_the_trusty_jobs_is_writable_12419`,
 /// `a_trusty_launch_agent_write_is_still_refused_12419`.
 pub(crate) fn is_trust_anchor(path: &Path, home: &Path, no_guard_entry: bool) -> bool {
@@ -85,6 +86,12 @@ pub(crate) fn is_trust_anchor(path: &Path, home: &Path, no_guard_entry: bool) ->
         || path == trusty_common::install_paths::install_file_path(&home)
         // #12419: only tm's own jobs, not every LaunchAgents file or `~/Library` plist.
         || is_trusty_job(path, &home)
+}
+
+/// [`is_trusty_job`] against `home` made canonical, as [`is_trust_anchor`]
+/// does: the anchor rule 1 clears for the bound Architect (#12420).
+pub(crate) fn is_trusty_launch_job(path: &Path, home: &Path) -> bool {
+    is_trusty_job(path, &canon(home))
 }
 
 /// Whether the canonical `path` could be a trusty launchd job plist,
