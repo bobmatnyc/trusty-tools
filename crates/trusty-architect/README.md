@@ -322,6 +322,9 @@ Departures from the Python:
   `log.jsonl` line uses the il port's one-write append.
 - An error the script lets escape as a traceback is one `error: ...` line,
   exit 1.
+- A dashboard note's items are counted by item. The script re-splits the
+  note body, so a line break in `created` lets one note delete the next
+  note's first item before that note is written.
 
 ## Cadence jobs (`ilcron`, `trusty-architect-il-jobs il-cron`)
 
@@ -357,7 +360,9 @@ Departures from the Python:
   `pilot-rescore` fails for a `log.jsonl` that cannot be read (a missing
   file is still skipped or empty). The script skips the first and counts
   zero events for the second.
-- A missing schedule warns on stderr.
+- A missing schedule is one `il-cron|error|ScheduleMissing` alert: nothing
+  runs, the state is not stamped, exit 1. The script runs nothing silently
+  and stamps `last_cycle`.
 - `DATG_CMD` and `IL_ARCHIVE_CMD` default to the Rust ports
   (`trusty-architect-il` beside the binary, and its own `il-archive` verb);
   the script runs its sibling Python scripts. A bad `DATG_CMD` or

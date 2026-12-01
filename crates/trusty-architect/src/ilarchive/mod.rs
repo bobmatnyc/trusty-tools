@@ -26,7 +26,11 @@
 //!   script blocks forever), and `log.jsonl` gets the il port's one-write
 //!   append, which repairs a torn tail first;
 //! - an error the script lets escape as a traceback prints one
-//!   `error: ...` line and exits 1.
+//!   `error: ...` line and exits 1;
+//! - a dashboard note's items are counted by item, not by the body's lines
+//!   (the script re-splits the body, so a line break in `created` makes one
+//!   note take, and delete, the next note's first item before that note is
+//!   written).
 //!
 //! Known gap: the palace-line pattern matches ASCII letters only (Python's
 //! `re.I` also folds a few non-ASCII letters such as the Kelvin sign).
@@ -167,6 +171,14 @@ fn palace_for_session(
 
 /// `batch_lines(lines, limit)`: bodies of at most `limit` characters.
 fn batch_lines(lines: &[String], limit: usize) -> Vec<String> {
+    batch_counted(lines, limit)
+        .into_iter()
+        .map(|(body, _)| body)
+        .collect()
+}
+
+/// [`batch_lines`] with the number of `lines` each body holds.
+fn batch_counted(lines: &[String], limit: usize) -> Vec<(String, usize)> {
     let mut out = Vec::new();
     let mut cur: Vec<String> = Vec::new();
     let mut size = 0;
@@ -178,7 +190,7 @@ fn batch_lines(lines: &[String], limit: usize) -> Vec<String> {
         };
         let len = line.chars().count();
         if !cur.is_empty() && size + len + 1 > limit {
-            out.push(cur.join("\n"));
+            out.push((cur.join("\n"), cur.len()));
             cur.clear();
             size = 0;
         }
@@ -186,7 +198,7 @@ fn batch_lines(lines: &[String], limit: usize) -> Vec<String> {
         size += len + 1;
     }
     if !cur.is_empty() {
-        out.push(cur.join("\n"));
+        out.push((cur.join("\n"), cur.len()));
     }
     out
 }

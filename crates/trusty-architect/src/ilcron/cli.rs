@@ -143,13 +143,13 @@ pub fn run(args: &[String], d: &Deps<'_>) -> Outcome {
         archive,
         environ: d.environ,
     };
-    let (mut out, mut err) = (String::new(), String::new());
-    let alerts = step(now, a.flags[1], a.flags[2], &cx, &mut out, &mut err);
+    let mut out = String::new();
+    let alerts = step(now, a.flags[1], a.flags[2], &cx, &mut out);
     let mut failed = false;
     for (fp, detail) in &alerts {
         out.push_str(&format!("ALERT {fp}: {detail}\n"));
         // #12294: departure: an error or config alert exits 1 (the script exits 0).
         failed |= fp.starts_with("il-cron|error|") || fp.contains("|config|");
     }
-    done(out, err, i32::from(failed))
+    done(out, String::new(), i32::from(failed))
 }

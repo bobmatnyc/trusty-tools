@@ -212,3 +212,63 @@ fn no_checkout_and_no_projects_dir_refuses() {
     );
     assert_eq!(ok.code, 0, "{}", ok.stderr);
 }
+
+/// Why: #12294: an item leaves the store only after its own note is written,
+/// even when its `created` holds a line break inside the first 10 characters.
+/// What: five same-palace items in two notes, the first with `created`
+/// `"2026-10-1\n"`; the second note write fails. Exit 1, and the item of the
+/// failed note is still in the store.
+/// Test: this test.
+#[test]
+fn an_item_whose_note_failed_is_never_deleted() {
+    let wd = world("dashboard-prune");
+    let items = wd.root.join("oq/items");
+    for e in std::fs::read_dir(&items).expect("items").flatten() {
+        std::fs::remove_file(e.path()).expect("rm");
+    }
+    // The first note succeeds and logs; every later one fails.
+    std::fs::write(
+        wd.root.join("mem.sh"),
+        format!(
+            "if [ -f {w}/mem.log ]; then echo refused >&2; exit 3; fi\necho ok >> {w}/mem.log\necho drawer-1\n",
+            w = wd.w
+        ),
+    )
+    .expect("mem.sh");
+    for (i, created) in [
+        "2026-10-1\n",
+        "2026-09-02",
+        "2026-09-03",
+        "2026-09-04",
+        "2026-09-05",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let doc = serde_json::json!({
+            "created": created,
+            "done_at": "2026-10-01T00:00:00Z",
+            "session": "tm-architect",
+            "status": "done",
+            "title": "t".repeat(1950),
+            "version": 1,
+        });
+        std::fs::write(items.join(format!("B{}.json", i + 1)), doc.to_string()).expect("item");
+    }
+    let out = go(
+        &wd,
+        &["--projects-dir", "<W>/projects", "dashboard", "prune"],
+        None,
+    );
+    assert_eq!(out.code, 1, "{}{}", out.stdout, out.stderr);
+    assert!(out.stdout.contains("5 items in 2 notes"), "{}", out.stdout);
+    assert!(
+        items.join("B5.json").exists(),
+        "B5 was deleted before its note was written: {}{}",
+        out.stdout,
+        out.stderr
+    );
+    for i in 1..=4 {
+        assert!(!items.join(format!("B{i}.json")).exists(), "B{i} kept");
+    }
+}

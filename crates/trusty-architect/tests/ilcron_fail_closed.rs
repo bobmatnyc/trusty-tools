@@ -180,3 +180,33 @@ fn an_unreadable_log_fails_pilot_rescore() {
     assert!(!Path::new(&w.path("briefs")).exists());
     assert!(state(&w).expect("state").contains("fail: cannot read "));
 }
+
+/// Why: #12294: a missing schedule must not stamp the cycle as done.
+/// What: no `sched.json`: exit 1, one `ScheduleMissing` alert; an absent state
+/// is not created and a present one is unchanged.
+/// Test: this test.
+#[test]
+fn a_missing_schedule_alerts_and_writes_no_state() {
+    let w = World::new(JOB);
+    std::fs::remove_file(w.path("sched.json")).expect("rm");
+    let out = w.run(&["--now", NOW]);
+    assert_eq!(out.code, 1, "{}{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout
+            .starts_with("ALERT il-cron|error|ScheduleMissing: "),
+        "{}",
+        out.stdout
+    );
+    assert_eq!(state(&w), None);
+    w.write(
+        "inbox/il-cron-state.json",
+        r#"{"jobs": {}, "last_cycle": 5.0}"#,
+    );
+    let again = w.run(&["--now", NOW]);
+    assert_eq!(again.code, 1);
+    assert_eq!(
+        state(&w).as_deref(),
+        Some(r#"{"jobs": {}, "last_cycle": 5.0}"#)
+    );
+    assert!(!ran(&w));
+}

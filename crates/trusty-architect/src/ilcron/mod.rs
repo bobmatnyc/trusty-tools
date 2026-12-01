@@ -19,7 +19,9 @@
 //! - a job whose `due` or `every` is set but does not parse is not run and
 //!   raises an `il-cron|<name>|config|<hour>` alert (the script runs it at
 //!   once, or treats a bad period as a one-shot);
-//! - a missing schedule warns on stderr (the script is silent);
+//! - a missing schedule is an `il-cron|error|ScheduleMissing` alert:
+//!   nothing runs, the state is not stamped, and the command exits 1 (the
+//!   script runs nothing silently and stamps `last_cycle`);
 //! - a `state.json` whose size cannot be read (other than a missing file)
 //!   fails `size-check`, and a `log.jsonl` that cannot be read (other than a
 //!   missing file) fails `pilot-rescore` (the script skips or reads zero);
@@ -355,17 +357,11 @@ pub fn load_state(paths: &Paths) -> Result<Json, Crash> {
 /// What: loads the schedule and the state, applies the hourly gate, runs
 /// [`cycle`], and (unless `dry_run`) stamps `last_cycle` and saves the
 /// state. Any [`Crash`] returns `[("il-cron|error|<Class>", "il-cron error <Class>: <text>")]`
-/// with the state file as it was. `warn` gets one line for a missing schedule.
-/// Test: `ilcron_goldens_replay_against_the_port`, `a_corrupt_cron_state_fails_closed`.
-pub fn step(
-    now: f64,
-    dry_run: bool,
-    force: bool,
-    cx: &Cx<'_>,
-    out: &mut String,
-    warn: &mut String,
-) -> Vec<Alert> {
-    match step_inner(now, dry_run, force, cx, out, warn) {
+/// with the state file as it was.
+/// Test: `ilcron_goldens_replay_against_the_port`, `a_corrupt_cron_state_fails_closed`,
+/// `a_missing_schedule_alerts_and_writes_no_state`.
+pub fn step(now: f64, dry_run: bool, force: bool, cx: &Cx<'_>, out: &mut String) -> Vec<Alert> {
+    match step_inner(now, dry_run, force, cx, out) {
         Ok(alerts) => alerts,
         Err(e) => vec![(
             format!("il-cron|error|{}", e.class),
@@ -380,17 +376,15 @@ fn step_inner(
     force: bool,
     cx: &Cx<'_>,
     out: &mut String,
-    warn: &mut String,
 ) -> Result<Vec<Alert>, Crash> {
     let sched = match load_optional(&cx.paths.schedule) {
         Ok(Some(s)) => s,
-        // #12294: departure: a missing schedule warns (the script runs nothing, silently).
+        // #12294: departure: a missing schedule is an error alert; the state is not stamped.
         Ok(None) => {
-            warn.push_str(&format!(
-                "il-cron: warning: {} is missing; no jobs run\n",
-                cx.paths.schedule.display()
+            return Err(Crash::new(
+                "ScheduleMissing",
+                format!("{} is missing; no jobs run", cx.paths.schedule.display()),
             ));
-            Json::Obj(Vec::new())
         }
         // #12294: departure: fail closed on a schedule that exists but does not load.
         Err(why) => return Err(Crash::new("ScheduleUnreadable", why)),

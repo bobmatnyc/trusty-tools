@@ -5,17 +5,19 @@
 //! done or gone), the retire pick ([`crate::dashboard::pyderive::ids`]),
 //! and [`archive_and_delete`]: group by palace, write each note, then
 //! delete that note's items at their version.
-//! Test: `ilarchive_goldens_replay_against_the_port` (`dashboard-*` cases).
+//! Test: `ilarchive_goldens_replay_against_the_port` (`dashboard-*` cases),
+//! `an_item_whose_note_failed_is_never_deleted`.
 
 use std::collections::BTreeSet;
 
-use super::{ArchiveError, Memory, Palaces, batch_lines, one_line, palace_for_session, write_note};
+use super::{
+    ArchiveError, Memory, Palaces, batch_counted, one_line, palace_for_session, write_note,
+};
 use crate::dashboard::pyderive::ids::{self as rules, ID_COLLECTIONS, Retire};
 use crate::dashboard::pyderive::{PySnap, ts};
 use crate::dashboard::pyids::snapshot;
 use crate::dashboard::store::py::{PyStore, PyStoreError};
 use crate::pyjson_load::{PyInt, PyValue};
-use crate::pystr::splitlines;
 use crate::pyval::{get, py_str, truthy};
 use crate::tasks::store_read::PyDoc;
 
@@ -206,7 +208,7 @@ pub(crate) fn archive_and_delete(
     let (mut deleted, mut failed) = (Vec::new(), Vec::new());
     for (palace, how, group) in &groups {
         let lines: Vec<String> = group.iter().map(|(_, d)| dash_line(d)).collect();
-        let bodies = batch_lines(&lines, super::NOTE_MAX);
+        let bodies = batch_counted(&lines, super::NOTE_MAX);
         let how = how.iter().cloned().collect::<Vec<_>>().join("; ");
         s.line(&format!(
             "palace {palace} (mapping: {how}): {} items in {} notes",
@@ -217,8 +219,9 @@ pub(crate) fn archive_and_delete(
             continue;
         }
         let mut pos = 0;
-        for body in &bodies {
-            let n = splitlines(body).len();
+        for (body, n) in &bodies {
+            // #12294: departure: slice by item count; a line break in `created` must not widen the chunk.
+            let n = *n;
             let chunk = &group[pos.min(group.len())..(pos + n).min(group.len())];
             pos += n;
             let drawer = match write_note(r.memory, body, palace, &tags) {

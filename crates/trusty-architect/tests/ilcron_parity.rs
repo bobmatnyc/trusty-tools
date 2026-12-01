@@ -7,9 +7,9 @@
 //! rebuilds the world, runs `ilcron::cli::run` with the same argv and
 //! environment, and must match stdout, stderr, the exit code and every file
 //! under the world afterwards, except where the port departs on purpose:
-//! [`DEPARTURES`] (see the README) with the check that holds instead,
-//! [`WARNINGS`] (one stderr line), and the exit code, which is 1 where a
-//! cycle printed an error alert (the script exits 0).
+//! [`DEPARTURES`] (see the README) with the check that holds instead, and
+//! the exit code, which is 1 where a cycle printed an error alert (the
+//! script exits 0).
 
 mod golden_source;
 
@@ -26,16 +26,17 @@ fn golden() -> Value {
     serde_json::from_str(&std::fs::read_to_string(p).expect("golden")).expect("json")
 }
 
-/// Cases whose missing schedule the port warns about on stderr.
-const WARNINGS: [(&str, &str); 1] = [(
-    "schedule-missing",
-    "il-cron: warning: <W>/sched.json is missing; no jobs run\n",
-)];
-
 /// Cases the port answers differently on purpose: `(case, alert prefix, state written)`.
 /// The script runs every job (or none) and stamps the cycle; the port prints
-/// the alert, exits 1, runs nothing and, for a bad state or schedule, writes nothing.
-const DEPARTURES: [(&str, &str, bool); 4] = [
+/// the alert, exits 1, runs nothing and, for a bad state or a bad or missing
+/// schedule, writes nothing.
+const DEPARTURES: [(&str, &str, bool); 5] = [
+    // #12294: the script stamps `last_cycle` for a missing schedule; the port alerts.
+    (
+        "schedule-missing",
+        "ALERT il-cron|error|ScheduleMissing: il-cron error ScheduleMissing: <W>/sched.json is missing; no jobs run",
+        false,
+    ),
     (
         "state-corrupt",
         "ALERT il-cron|error|StateUnreadable: il-cron error StateUnreadable: <W>/inbox/il-cron-state.json does not load",
@@ -196,11 +197,7 @@ fn ilcron_goldens_replay_against_the_port() {
             };
             check("code", Value::from(out.code), Value::from(code));
             check("stdout", Value::String(stdout), want["stdout"].clone());
-            let want_err = WARNINGS.iter().find(|(c, _)| *c == name).map_or_else(
-                || want["stderr"].as_str().expect("err").to_owned(),
-                |(_, w)| (*w).to_owned(),
-            );
-            check("stderr", Value::String(stderr), Value::String(want_err));
+            check("stderr", Value::String(stderr), want["stderr"].clone());
             let exp = want["files"].as_object().expect("files");
             let keys: BTreeSet<&String> = after.keys().chain(exp.keys()).collect();
             for k in keys {
