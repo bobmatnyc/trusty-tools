@@ -29,7 +29,8 @@ trusty-events serve
 the level.
 
 With the binary on `PATH`, `tctl start trusty-events` writes its LaunchAgent
-and starts it, and `tctl stop|restart|status trusty-events` manage it.
+and starts it, and `tctl stop trusty-events` and `tctl restart trusty-events` manage it.
+`tctl status` takes no member; it prints the one-line stack summary.
 `tm doctor` reports the socket in its `events` row, and the console lists it
 as Trusty Events
 ([#10042](https://github.com/bobmatnyc/trusty-tools/issues/10042)). A host

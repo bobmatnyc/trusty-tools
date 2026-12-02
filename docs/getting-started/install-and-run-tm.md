@@ -14,26 +14,52 @@
 
 ---
 
-## Quickstart (2 minutes)
+## Quickstart: the three-step path
+
+You do not configure any crate by hand.
+
+1. **Run the installer.** It installs `trusty-mpm` (`tm`), the services it
+   needs and the Architect's binaries.
+
+   ```bash
+   curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh
+   ```
+
+2. **Hand off to the Architect.** The installer does not start the Architect.
+   Run `tm architect`. On a machine with no Architect, it runs the same setup
+   as `tm fleet init`, starts the `tm-architect` tmux session and attaches.
+
+   ```bash
+   tm architect
+   ```
+
+3. **The Architect configures everything else.** It knows which crate does
+   what, and it changes settings for you on request.
+
+The installer does all deterministic installation. The Architect does the
+configuration and optimization that need judgment
+([ADR-0078](../adr/0078-installer-does-deterministic-installation-the-architect-does-configuration-that-needs-judgment.md)).
+
+---
+
+## Manual route: `tctl install`
+
+Use this route to install or repair members yourself, without the Architect.
 
 ```bash
-# 1. One-liner: download and install tctl (the control plane)
-curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh
-
-# 2. Add ~/.cargo/bin to your PATH in ~/.zshrc, then reload it
-echo 'export PATH="$HOME/.cargo/bin:$PATH"' >> ~/.zshrc
-source ~/.zshrc
-
-# 3. Install trusty-mpm and its dependencies (memory + search daemons)
+# 1. Install trusty-mpm and its dependencies (memory + search daemons)
 tctl install trusty-mpm
 
-# 4. Verify installation
+# 2. Verify installation
 tctl status
 
-# 5. Run tm in any git repo
+# 3. Run tm in any git repo
 cd ~/your-project
 tm
 ```
+
+If `tctl` is not on your `PATH`, add `~/.cargo/bin` to it first (the
+installer offers to do this).
 
 **Done.** You now have trusty-mpm running and can start Claude Code sessions with `tm`.
 
@@ -41,7 +67,7 @@ tm
 
 ## What You Just Installed
 
-When you ran `tctl install trusty-mpm`, three members were installed —
+When the installer ran `tctl install` (or you ran `tctl install trusty-mpm`), these members were installed —
 to `~/.cargo/bin` (or `$CARGO_HOME/bin` if set), whether the installer used a
 prebuilt binary or fell back to `cargo install` for your platform:
 
@@ -54,6 +80,8 @@ These three form the core of the trusty-mpm platform. The installer also sets up
 ---
 
 ## Detailed Installation Guide
+
+These steps detail what the installer does and the manual route.
 
 ### Step 1: Download and Install the Installer
 
