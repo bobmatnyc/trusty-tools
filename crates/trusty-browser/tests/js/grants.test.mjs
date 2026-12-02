@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import {codeFixture, connectGrant, plain, settle} from "./fixture.mjs";
+import {ENROLLED, codeFixture, connectGrant, plain, settle} from "./fixture.mjs";
 
 // The native port closes and the broker stays silent for 31 minutes while the browser stays open.
 const quiet = async f => {
@@ -51,4 +51,41 @@ test("no typing-grant verb is answered on the popup channel", async () => {
     await assert.rejects(f.popup({type, site:"https://a.test", grant:"t-000000000001"}), /port closed/, type);
   }
   assert.deepEqual(seen.filter(op => op.includes("typing")), []);
+});
+
+// #12437: a profile upgraded from a build with per-site access still held the site's host permission (the
+//   owner's profile: a per-site grant beside https://*/*) and the removed site enrollment's
+//   state. The worker's start removes both and keeps what the manifest declares.
+const SITE = "https://intranet.example/*";
+const PENDING = {pending:{profile:"p-old", key:"c".repeat(64), email:"qa@example.org", workflow:"w", previous_version:"0.1.0"}};
+// A grant the broker still lists across the worker's restart, so the acknowledgement keeps https://*/*.
+const standing = () => ({session:{grants:{"g-000000000009":{scope:"profile", tab:null}}},
+  live:[{grant:"g-000000000009", scope:"profile", state:"active", idle_s:0}]});
+
+test("an upgrade revokes the old per-site grants and clears their state", async () => {
+  const f = await codeFixture({...standing(), held:true, origins:[SITE], scripts:["site-0123abcd"],
+    local:{...ENROLLED, ...PENDING}});
+  assert.deepEqual((await f.chrome.permissions.getAll()).origins, ["https://*/*"]);
+  assert.deepEqual([f.perms.held, f.perms.removed], [true, 0]);
+  assert.deepEqual([f.localStore.pending, f.localStore.enrollment], [undefined, ENROLLED.enrollment]);
+  assert.deepEqual([f.registered, f.logs], [[], []]);
+  // The kept credential still connects.
+  const {grant} = await connectGrant(f);
+  assert.equal((await f.command("page_tabs", {grant})).ok, true);
+});
+
+test("a refused revoke is reported and the worker still connects", async () => {
+  const f = await codeFixture({origins:[SITE, "https://old.example/*"], refuse:[SITE]});
+  assert.deepEqual((await f.chrome.permissions.getAll()).origins, [SITE]);
+  assert.equal(f.logs.length, 1, JSON.stringify(f.logs));
+  assert.match(f.logs[0], /intranet\.example/);
+  assert.equal(f.sent.some(m => m.type === "hello"), true);
+  const {grant} = await connectGrant(f);
+  assert.equal((await f.command("page_tabs", {grant})).ok, true);
+});
+
+test("a profile with no per-site state starts with nothing removed and nothing logged", async () => {
+  const f = await codeFixture({...standing(), held:true});
+  assert.deepEqual([f.perms.held, f.perms.removed, f.logs], [true, 0, []]);
+  assert.deepEqual(f.localStore, plain(ENROLLED));
 });
