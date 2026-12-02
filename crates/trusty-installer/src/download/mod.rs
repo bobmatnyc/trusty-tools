@@ -25,6 +25,8 @@
 //! Test: Each submodule has its own tests (pure + `#[ignore]`-tagged live tests).
 //! The orchestrator's fallback decision logic is tested in `tests` below.
 
+// #12278: a resolved release whose archive for this host was not fetched.
+mod archive_unavailable;
 // #9974: a prebuilt that places the launcher takes cargo's record of it over.
 mod cargo_record;
 // Tools released outside this workspace (tga, trusty-audit) — ruling 2026-09-28.
@@ -49,6 +51,7 @@ pub mod version_guard;
 use std::path::PathBuf;
 
 use anyhow::Context;
+pub use archive_unavailable::ArchiveUnavailable;
 pub use cargo_record::CargoRecordError;
 // #5777: the `DEFAULT_INSTALL_DIR = "~/.local/bin"` const that lived here was
 // deleted with the Phase 3 destination flip — no code read it, and the real
@@ -155,6 +158,10 @@ pub enum Outcome {
     Fallback {
         /// Human-readable reason for the fallback.
         reason: String,
+        /// #12278: `Some` when a release resolved but its archive for this
+        /// host was not fetched; `None` when no prebuilt was looked for or no
+        /// release resolved.
+        archive: Option<ArchiveUnavailable>,
     },
     /// The artifact downloaded but failed SHA-256 verification. Terminal —
     /// the caller must abort, never fall back (#5518).
@@ -318,6 +325,7 @@ pub(crate) async fn try_install_prebuilt_guarded_at(
                     "prebuilt binaries are not available for {arch}-{os}; \
                      building from source with cargo install"
                 ),
+                archive: None,
             };
         }
     };
@@ -337,6 +345,7 @@ pub(crate) async fn try_install_prebuilt_guarded_at(
                     "could not resolve latest {crate_name} release: {e}; \
                      falling back to cargo install"
                 ),
+                archive: None,
             };
         }
     };
@@ -345,7 +354,10 @@ pub(crate) async fn try_install_prebuilt_guarded_at(
     // before a single byte is downloaded or placed.
     if let Some(reason) = floor_fallback_reason(crate_name, &resolved.version, floor) {
         tracing::info!(crate_name, version = %resolved.version, ?floor, "prebuilt not newer");
-        return Outcome::Fallback { reason };
+        return Outcome::Fallback {
+            reason,
+            archive: None,
+        };
     }
     // #10584: never place a release older than the installed build.
     if let Some(build) = installed {
@@ -477,7 +489,18 @@ fn classify(
         Err(fetch::DownloadError::Other(e)) => {
             tracing::info!(crate_name, version, archive_name, error = %e, "prebuilt unavailable");
             Outcome::Fallback {
-                reason: format!("prebuilt download failed ({e}); falling back to cargo install"),
+                reason: format!(
+                    "prebuilt archive {archive_name} download failed ({e}); \
+                     falling back to cargo install"
+                ),
+                // #12278: the release resolved, so this names a real file.
+                archive: Some(ArchiveUnavailable {
+                    crate_name: crate_name.to_owned(),
+                    version: version.to_owned(),
+                    archive: archive_name.to_owned(),
+                    url: tarball_url.to_owned(),
+                    cause: e.to_string(),
+                }),
             }
         }
     }
@@ -1005,9 +1028,10 @@ mod tests {
 
         let fb = Outcome::Fallback {
             reason: "no asset".to_owned(),
+            archive: None,
         };
         match fb {
-            Outcome::Fallback { reason } => assert!(!reason.is_empty()),
+            Outcome::Fallback { reason, .. } => assert!(!reason.is_empty()),
             other => panic!("expected Fallback, got {other:?}"),
         }
     }
@@ -1028,7 +1052,7 @@ mod tests {
                 assert!(!paths.is_empty());
                 assert!(!version.is_empty());
             }
-            Outcome::Fallback { reason } => {
+            Outcome::Fallback { reason, .. } => {
                 // Acceptable on non-Tier-1 hosts (e.g. Intel Mac CI).
                 eprintln!("fallback (expected on non-Tier-1): {reason}");
             }
@@ -1051,3 +1075,7 @@ mod mod_tests;
 // #9974: the prebuilt path's cargo-record takeover, end to end.
 #[cfg(test)]
 mod cargo_record_tests;
+
+// #12262, #12278: the trusty-summarizer archive path, incl. the clean-HOME check.
+#[cfg(test)]
+mod summarizer_release_tests;

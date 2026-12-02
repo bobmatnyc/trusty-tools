@@ -37,6 +37,7 @@ fn outcome(member: &str, ok: bool, detail: &str) -> InstallOutcome {
         required: true,
         soft: false,
         integrity_ok: true,
+        archive_ok: true,
     }
 }
 
@@ -242,6 +243,68 @@ async fn required_member_with_no_archive_or_crate_still_fails() {
     ]);
     assert!(!report.all_ok, "{e:#}");
     assert_eq!(report.exit_code(), 2);
+}
+
+/// The archive a resolved trusty-summarizer 0.2.0 release lacks (#12278).
+const MISSING_ARCHIVE: &str = "trusty-summarizer-0.2.0-aarch64-apple-darwin.tar.gz";
+
+/// The error `install_one` returns when a resolved release has no archive for
+/// this host and the cargo fallback then fails (#12278).
+fn missing_archive_failure() -> anyhow::Error {
+    let missing = crate::download::ArchiveUnavailable {
+        crate_name: "trusty-summarizer".to_owned(),
+        version: "0.2.0".to_owned(),
+        archive: MISSING_ARCHIVE.to_owned(),
+        url: format!("https://example.invalid/trusty-summarizer-v0.2.0/{MISSING_ARCHIVE}"),
+        cause: "HTTP status client error (404 Not Found)".to_owned(),
+    };
+    anyhow::anyhow!(
+        "cargo install trusty-summarizer failed: \
+         could not find `trusty-summarizer` in registry `crates-io`"
+    )
+    .context(missing)
+}
+
+/// Why (#12278): a resolved trusty-summarizer release with no archive for the
+/// host was skipped as "no prebuilt for this platform" and the install exited
+/// 0, so a release shipped without its archive went unnoticed.
+/// What: classifies that failure for an OPTIONAL member; asserts an error row
+/// naming the archive, no skip line, and exit 2.
+/// Test: This is the test.
+#[test]
+fn an_optional_member_missing_its_release_archive_fails_the_install() {
+    let e = missing_archive_failure();
+    let failed = InstallOutcome::failed("trusty-summarizer", false, false, &e);
+    assert!(failed.is_hard_failure(), "{failed:?}");
+    assert!(failed.detail.contains(MISSING_ARCHIVE), "{}", failed.detail);
+    let report = InstallReport::build(vec![outcome("trusty-search", true, "installed"), failed]);
+    assert!(!report.all_ok, "a missing archive must fail the run");
+    assert_eq!(report.exit_code(), 2);
+    let lines = install_report::summary_lines(&report);
+    assert!(
+        lines.errors.iter().any(|l| l.contains(MISSING_ARCHIVE)),
+        "{lines:?}"
+    );
+    assert!(lines.skipped.is_empty(), "{lines:?}");
+}
+
+/// Why (#12341, #12278): with no release published there is no archive to
+/// name, so the optional skip stays, and its line names the real cause.
+/// What: classifies a plain `cargo install` failure for an OPTIONAL member;
+/// asserts a skip line carrying that error and exit 0.
+/// Test: This is the test.
+#[test]
+fn an_optional_member_with_no_release_skips_naming_the_cause() {
+    let cause = "cargo install trusty-summarizer failed: crate not found";
+    let failed = InstallOutcome::failed("trusty-summarizer", false, false, &anyhow::anyhow!(cause));
+    assert!(!failed.is_hard_failure(), "{failed:?}");
+    let report = InstallReport::build(vec![outcome("trusty-search", true, "installed"), failed]);
+    assert_eq!(report.exit_code(), 0);
+    let lines = install_report::summary_lines(&report);
+    assert_eq!(
+        lines.skipped,
+        vec![format!("trusty-summarizer: skipped (optional: {cause})")]
+    );
 }
 
 /// Why: The JSON envelope is a public contract; pin its shape.
@@ -702,6 +765,7 @@ fn report_all_ok_reflects_service_failure() {
         required: true,
         soft: false,
         integrity_ok: true,
+        archive_ok: true,
     }]);
     assert!(
         !failed.all_ok,
@@ -720,6 +784,7 @@ fn report_all_ok_reflects_service_failure() {
         required: true,
         soft: false,
         integrity_ok: true,
+        archive_ok: true,
     }]);
     assert!(
         skipped.all_ok,
@@ -750,6 +815,7 @@ fn report_all_ok_reflects_shadow_failure() {
         required: true,
         soft: false,
         integrity_ok: true,
+        archive_ok: true,
     }]);
     assert!(
         !shadowed.all_ok,
@@ -1262,6 +1328,7 @@ fn refused_foreign_port_drives_all_ok_false_and_a_nonzero_exit_code() {
         required: true,
         soft: false,
         integrity_ok: true,
+        archive_ok: true,
     }]);
 
     assert!(
@@ -1443,6 +1510,7 @@ fn failed_supervisor_bootstrap_fails_the_install_report() {
             required: true,
             soft: false,
             integrity_ok: true,
+            archive_ok: true,
         }])
     };
 
@@ -1789,7 +1857,7 @@ fn install_dry_run_omits_internal_bus() {
 /// What: no lookup runs. It pins the filter's signature to take nothing but
 /// the members, then feeds connect-error rows through the report: a failed
 /// required member (trusty-search) is an error, a failed optional one
-/// (trusty-analyze) is a "no prebuilt" skip, never an internal skip.
+/// (trusty-analyze) is a skip naming the connect error, never an internal skip.
 /// Test: This is the test; the subset property is
 /// `stable_set::tests::only_the_internal_flag_removes_a_member_from_any_selection`.
 #[test]
@@ -1834,7 +1902,8 @@ fn network_failure_never_skips_a_published_member() {
         lines
             .skipped
             .iter()
-            .any(|l| l == "trusty-analyze: skipped (no prebuilt for this platform)"),
+            // #12278: the skip names its real cause, here the connect error.
+            .any(|l| l == &format!("trusty-analyze: skipped (optional: {connect_error})")),
         "{lines:?}"
     );
     assert!(
