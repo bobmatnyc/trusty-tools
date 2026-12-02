@@ -127,7 +127,7 @@ fn build_cancel_matches_python_goldens() {
         let mut called = false;
         let reply = cancel_reply(
             &case["body"].to_string(),
-            || items.clone(),
+            || Ok::<_, String>(items.clone()),
             |_, _| {
                 called = true;
                 (ok, detail)
@@ -178,7 +178,7 @@ fn accepted_cancel(inbox: &Path) -> Result<trusty_architect::build::CancelReply,
     let items = r#"[{"kind": "ci", "repo": "org-a/alpha", "id": 11, "status": "running"}]"#;
     cancel_reply(
         r#"{"repo": "org-a/alpha", "id": "11"}"#,
-        || items.to_owned(),
+        || Ok::<_, String>(items.to_owned()),
         |_, _| (true, "ok".to_owned()),
         inbox,
         "<TS>",
@@ -253,4 +253,40 @@ fn build_pipeline_bin_requires_every_rig_flag() {
         .output()
         .expect("run");
     assert_eq!(no_input.status.code(), Some(2), "the input is required");
+}
+
+/// #12302: a failed or unreadable Build view lookup is `BuildError::Lookup`
+/// (the server answers 500) and writes no `refused` audit row.
+#[test]
+fn cancel_reply_fails_closed_when_the_lookup_fails() {
+    use trusty_architect::build::BuildError;
+    let body = r#"{"repo": "org-a/alpha", "id": "11"}"#;
+    for (name, looked) in [
+        ("lookup error", Err("gh unreachable".to_owned())),
+        ("not json", Ok("<html>".to_owned())),
+        ("not a list", Ok(r#"{"items": []}"#.to_owned())),
+    ] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut cancelled = false;
+        let got = cancel_reply(
+            body,
+            || looked,
+            |_, _| {
+                cancelled = true;
+                (true, "ok".to_owned())
+            },
+            dir.path(),
+            "<TS>",
+            "local:x",
+        );
+        assert!(
+            matches!(got, Err(BuildError::Lookup(_))),
+            "case {name}: {got:?}"
+        );
+        assert!(!cancelled, "case {name}: no cancel after a failed lookup");
+        assert!(
+            !dir.path().join("build-cancels.jsonl").exists(),
+            "case {name}: no audit row"
+        );
+    }
 }

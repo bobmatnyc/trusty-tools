@@ -153,7 +153,14 @@ pub(crate) fn py_str(v: &PyValue) -> String {
 /// separators (`", "` and `": "`, or `","` at line ends with an indent).
 pub(crate) fn dumps(v: &PyValue, indent: Option<usize>, ensure_ascii: bool) -> String {
     let mut out = String::new();
-    write_json(v, indent, ensure_ascii, 0, &mut out);
+    write_json(v, indent, ensure_ascii, false, 0, &mut out);
+    out
+}
+
+/// `json.dumps(v, separators=(",", ":"))` (#12302: the dashboard's cache files and SSE frames).
+pub(crate) fn dumps_compact(v: &PyValue) -> String {
+    let mut out = String::new();
+    write_json(v, None, true, true, 0, &mut out);
     out
 }
 
@@ -164,8 +171,15 @@ fn newline(indent: Option<usize>, level: usize, out: &mut String) {
     }
 }
 
-fn write_json(v: &PyValue, indent: Option<usize>, ascii: bool, level: usize, out: &mut String) {
-    let item_sep = if indent.is_some() { "," } else { ", " };
+fn write_json(
+    v: &PyValue,
+    indent: Option<usize>,
+    ascii: bool,
+    compact: bool,
+    level: usize,
+    out: &mut String,
+) {
+    let item_sep = if indent.is_some() || compact { "," } else { ", " };
     match v {
         PyValue::Null => out.push_str("null"),
         PyValue::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
@@ -185,7 +199,7 @@ fn write_json(v: &PyValue, indent: Option<usize>, ascii: bool, level: usize, out
                     out.push_str(item_sep);
                 }
                 newline(indent, level + 1, out);
-                write_json(item, indent, ascii, level + 1, out);
+                write_json(item, indent, ascii, compact, level + 1, out);
             }
             newline(indent, level, out);
             out.push(']');
@@ -198,8 +212,8 @@ fn write_json(v: &PyValue, indent: Option<usize>, ascii: bool, level: usize, out
                 }
                 newline(indent, level + 1, out);
                 json_str(k, ascii, out);
-                out.push_str(": ");
-                write_json(item, indent, ascii, level + 1, out);
+                out.push_str(if compact { ":" } else { ": " });
+                write_json(item, indent, ascii, compact, level + 1, out);
             }
             newline(indent, level, out);
             out.push('}');
