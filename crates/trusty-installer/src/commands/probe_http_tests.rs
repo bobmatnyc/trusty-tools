@@ -826,13 +826,15 @@ async fn events_is_probed_by_accept_not_by_a_health_method() {
 /// exists, so a probe that only looked for the file would call a dead bus
 /// healthy.
 /// What: a socket whose listener is gone probes `Refused`, renders `down`, and
-/// is confirmed down.
+/// is confirmed down. The bound fd stays open across the probe, as a child a
+/// concurrent test forked would hold it (#12056).
 /// Test: This is the test.
 #[tokio::test]
 async fn accept_probe_reports_a_stale_socket_as_refused() {
     let tmp = tempfile::TempDir::new().expect("tempdir");
     let socket = tmp.path().join("trusty-events.sock");
-    drop(std::os::unix::net::UnixListener::bind(&socket).expect("bind"));
+    // #12056: an inherited copy of a listening fd made this probe `Serving`.
+    let _inherited = crate::commands::test_support::stale_socket(&socket);
     assert!(socket.exists(), "the stale socket file must remain");
     let outcome = super::probe_accept_only(&socket).await;
     assert_eq!(outcome, ProbeOutcome::Refused);
@@ -1569,4 +1571,51 @@ async fn console_probe_sends_the_token_11074() {
     let client = build_console_probe_client(&token).expect("console client");
     let served = probe_bases(&client, Some(base), None).await;
     assert!(matches!(served, ProbeOutcome::Serving { .. }), "{served:?}");
+}
+
+/// REGRESSION (#12486): an on-demand trusty-analyze that exits before binding
+/// reports the child's own stderr, not a bare exit status.
+///
+/// Why: the probe starts the child `quiet`, so its stderr goes to a log beside
+/// the socket. A clean-HOME rehearsal saw `tctl status` and `verify` report
+/// only `exit status: 1`, with the reason left unread in that log.
+/// What: puts a stand-in `trusty-analyze` first on `PATH` that prints one
+/// error line and exits 1; asserts the probe is a failure (never `Serving`)
+/// whose detail carries that line.
+/// Test: This is the test.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn analyze_spawn_failure_carries_the_child_stderr_tail() {
+    let _guard = ENV_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let bin = tempfile::tempdir().expect("bin dir");
+    crate::commands::test_support::write_exec_script(
+        &bin.path().join("trusty-analyze"),
+        "#!/bin/sh\necho 'Error: cannot resolve the install paths for the facts store' >&2\nexit 1\n",
+    );
+    let prev_path = std::env::var_os("PATH").unwrap_or_default();
+    let mut parts = vec![bin.path().to_path_buf()];
+    parts.extend(std::env::split_paths(&prev_path));
+    let dir = short_data_dir("12486");
+    unsafe {
+        // SAFETY: serialised by ENV_TEST_LOCK; restored below before the lock drops.
+        std::env::set_var("PATH", std::env::join_paths(parts).expect("join PATH"));
+        std::env::remove_var(trusty_common::uds::ANALYZE_EXTERNAL_ENV);
+    }
+    let socket = uds_socket_for("trusty-analyze").expect("analyze resolves a socket");
+    let _ = std::fs::remove_file(&socket);
+
+    let outcome = probe_daemon_http("trusty-analyze", "trusty-analyze").await;
+    unsafe {
+        // SAFETY: as above.
+        std::env::set_var("PATH", &prev_path);
+    }
+    crate::commands::test_support::clear_data_dir_override(&dir);
+
+    match outcome {
+        ProbeOutcome::ProbeFailed { detail } => assert!(
+            detail.contains("cannot resolve the install paths for the facts store"),
+            "the failure must carry the child's stderr: {detail}"
+        ),
+        other => panic!("a child that exits 1 must be a probe failure: {other:?}"),
+    }
 }

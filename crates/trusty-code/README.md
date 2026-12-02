@@ -1,5 +1,9 @@
 # trusty-code
 
+`trusty-code` (binary `tcode`) is the per-project, Claude-Code-compatible MPM orchestration harness.
+
+Set it up and configure it through the Architect: run the installer, then `tm architect`. The commands below are the manual route, kept for reference.
+
 **Harness role:** The **Coding Harness** — per-project, Claude-Code-compatible
 MPM orchestration. See
 [docs/architecture/harnesses.md](../../docs/architecture/harnesses.md) for the

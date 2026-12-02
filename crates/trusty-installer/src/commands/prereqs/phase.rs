@@ -6,8 +6,10 @@
 //!
 //! What: `run_prereq_phase` iterates the prereq table for the selected crate
 //! names, prints ✓ for present tools (with version), and for missing tools either
-//! auto-installs (`--yes`/`TRUSTY_YES` — no TTY required, since `-y` IS the
-//! consent; this is the piped `curl | sh -s -- -y` demo path), prompts the user
+//! auto-installs via a package manager (`--yes`/`TRUSTY_YES` — no TTY
+//! required, since `-y` IS the consent; this is the piped `curl | sh -s -- -y`
+//! demo path; a remote installer script is never run under `--yes`, #12473),
+//! prompts the user
 //! to install (TTY, not `--yes`, not `--json`), or prints manual instructions
 //! and continues (non-interactive without `--yes`, or `--json`). After a
 //! consented install it re-probes and reports success or failure. Returns the
@@ -92,6 +94,8 @@ pub fn run_prereq_phase(config: &PrereqPhaseConfig<'_>) -> PrereqPhaseResult {
 ///    a. Calls `detect_prereq_status(binary, check_fn, extra_paths, version_fn)`.
 ///    b. `Found`: prints `✓ <binary> <version> found` (human mode only).
 ///    c. `Absent`: prints `✗ <binary> not found`; obtains an `InstallHint`.
+///       - yes + !json + `auto_cmd` + no `remote_script`: installs unprompted.
+///       - yes + `remote_script`: prints the script command, never runs it.
 ///       - TTY + !yes + !json + hint has `auto_cmd`: prompts `[y/N]` to install.
 ///         - Consent: runs `exec_fn(cmd)`, re-probes with the same seams.
 ///         - No consent or exec failure: prints `manual_note`, adds to
@@ -102,7 +106,8 @@ pub fn run_prereq_phase(config: &PrereqPhaseConfig<'_>) -> PrereqPhaseResult {
 /// Test: `tests::phase_all_present`, `tests::phase_missing_non_interactive`,
 /// `tests::phase_missing_install_fails`, `tests::phase_unrelated_crate_skipped`,
 /// `tests::phase_missing_hint_is_platform_appropriate`,
-/// `tests::phase_install_success_moves_to_installed`.
+/// `tests::phase_install_success_moves_to_installed`,
+/// `yes_never_runs_remote_install_script`.
 #[allow(clippy::too_many_arguments)] // 8 injectable seams are intentional for unit testing.
 pub fn run_prereq_phase_with(
     config: &PrereqPhaseConfig<'_>,
@@ -153,7 +158,10 @@ pub fn run_prereq_phase_with(
                 // the path a piped `curl | sh -s -- -y` install takes, where
                 // stdin is never a TTY (issue: prereq auto-install silently
                 // degrading to a manual hint under `-y`).
-                let auto_yes = !config.json && config.yes && has_auto_cmd;
+                // #12473: `--yes` is consent to a package manager, never to
+                // fetching and running a remote script (#1818: print it).
+                let auto_yes =
+                    !config.json && config.yes && has_auto_cmd && hint.remote_script.is_none();
                 // Interactive path: offer + prompt only on a real TTY, when not
                 // already auto-consented above.
                 let offer_interactive = !auto_yes && !config.json && !config.yes && tty_fn();
@@ -236,6 +244,13 @@ pub fn run_prereq_phase_with(
                 } else {
                     // Not installing: print manual note and continue.
                     if !config.json {
+                        if let (true, Some(url)) = (config.yes, hint.remote_script) {
+                            // #12473: name the script --yes declined to run.
+                            let _ = narr.info(&format!(
+                                "  --yes does not run remote install scripts; to install, run: \
+                                 curl -fsSL {url} | sh"
+                            ));
+                        }
                         let _ = narr.info(&format!("  {}", hint.manual_note));
                         let _ = narr.info(&format!(
                             "  warning: `{}` is required for {}",
@@ -573,7 +588,7 @@ mod tests {
     /// Before this fix `can_offer` required `tty_fn()` even under `--yes`, so
     /// missing prereqs silently degraded to a manual hint and never installed.
     /// What: `yes: true`, `json: false`, `tty_fn: || false` (no TTY, exactly
-    /// the piped-script condition); check_fn absent-then-found (post-exec);
+    /// the piped-script condition); tmux absent-then-found (post-exec);
     /// exec_fn Ok. Asserts the binary lands in `installed`, NOT
     /// `still_missing`, and `prompt_fn` is never consulted (would panic/return
     /// false but must not gate the decision).
@@ -584,7 +599,9 @@ mod tests {
         use std::sync::Arc;
         let first_call = Arc::new(AtomicBool::new(true));
         let fc = first_call.clone();
-        let check_fn = move |_bin: &str| !fc.swap(false, Ordering::SeqCst);
+        // #12473: claude's no-npm route is a remote script `--yes` never
+        // runs, so only tmux (apt) exercises the unattended install here.
+        let check_fn = move |bin: &str| bin != "tmux" || !fc.swap(false, Ordering::SeqCst);
         let config = PrereqPhaseConfig {
             selected: &selected_mpm(),
             yes: true,

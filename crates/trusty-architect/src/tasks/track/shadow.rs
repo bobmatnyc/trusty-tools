@@ -77,6 +77,68 @@ impl ShadowRoot {
     pub fn budget_log(&self) -> PathBuf {
         self.dir.join("task-budget-log.jsonl")
     }
+
+    // #12293: W3d2 writers; each takes its path from here, never a bare path.
+    /// The trial `work-driver.jsonl` ([`super::work_driver::step`]).
+    pub fn work_driver_log(&self) -> PathBuf {
+        self.dir.join("work-driver.jsonl")
+    }
+
+    /// The trial `work-driver-state.json`.
+    pub fn work_driver_state(&self) -> PathBuf {
+        self.dir.join("work-driver-state.json")
+    }
+
+    /// The trial `consolidation-due.json` (`goal_reconcile.sync_due_marker`).
+    pub fn consolidation_due(&self) -> PathBuf {
+        self.dir.join("consolidation-due.json")
+    }
+
+    /// The trial dashboard write log: one line per document update a W3d2
+    /// port would send to `dashboard-db.py`, applied nowhere.
+    pub fn dashboard_writes(&self) -> PathBuf {
+        self.dir.join("dashboard-writes.jsonl")
+    }
+
+    /// The trial `task-reconcile-push.json`.
+    pub fn reconcile_push_state(&self) -> PathBuf {
+        self.dir.join("task-reconcile-push.json")
+    }
+
+    /// The trial `factory-send.json`.
+    pub fn factory_send_state(&self) -> PathBuf {
+        self.dir.join("factory-send.json")
+    }
+
+    /// The trial `factory-sends.jsonl`.
+    pub fn factory_send_log(&self) -> PathBuf {
+        self.dir.join("factory-sends.jsonl")
+    }
+
+    /// The trial `factory-actions/` directory.
+    pub fn factory_actions(&self) -> PathBuf {
+        self.dir.join("factory-actions")
+    }
+
+    /// The trial `task-compliance.jsonl` (`task_tag.log_miss`).
+    pub fn task_compliance(&self) -> PathBuf {
+        self.dir.join("task-compliance.jsonl")
+    }
+
+    /// The trial `pulse-state.json` (`task_pulse`'s cursor and seen-set).
+    pub fn pulse_state(&self) -> PathBuf {
+        self.dir.join("pulse-state.json")
+    }
+
+    /// The trial `task-pulse-rejects.jsonl`.
+    pub fn pulse_rejects(&self) -> PathBuf {
+        self.dir.join("task-pulse-rejects.jsonl")
+    }
+
+    /// The trial `task-pulse-orphans.jsonl`.
+    pub fn pulse_orphans(&self) -> PathBuf {
+        self.dir.join("task-pulse-orphans.jsonl")
+    }
 }
 
 /// One `events` row as `track_events.record` takes it.
@@ -181,6 +243,29 @@ mod tests {
             "Ingest::new",
             "Db::connect",
             "shadow_of",
+            // #12293: the W3d2 writers.
+            "track::factory",
+            "factory_send::",
+            "record_dash_writes",
+            "auto_send",
+            "send_text",
+            "CuePorts",
+            "track::tag_relay",
+            "tag_relay::",
+            "log_miss",
+            "relay_check",
+            "track::pulse",
+            "pulse_run",
+            "cli_w3d2",
+            "track::steer",
+            "record_writes",
+            "track::goal_reconcile",
+            "record_notes",
+            "sync_due_marker",
+            "track::work_driver",
+            "work_driver::",
+            "track::reconcile",
+            "drive_io",
         ];
         let offenders: Vec<String> = files
             .iter()

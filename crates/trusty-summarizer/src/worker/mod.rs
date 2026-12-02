@@ -2,4 +2,6 @@
 pub mod host;
 pub mod proto;
 
-pub use host::{WORKER_ENV, WORKER_FORMATS, WorkerConverter, locate_worker};
+pub use host::{
+    MISSING_FALLBACK, WORKER_ENV, WORKER_FORMATS, WorkerConverter, locate_worker, probe,
+};
