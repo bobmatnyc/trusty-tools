@@ -1,5 +1,9 @@
 # trusty-progress
 
+A library used by trusty-installer and trusty-mpm for rustup/cargo-style progress and status display.
+
+Nothing to configure here. Setup of the tools that use it goes through the Architect: run the installer, then `tm architect`.
+
 Shared rustup/cargo-style progress and status rendering for Trusty command-line
 tools. It centralizes terminal detection, plain/quiet output, narrators,
 component tables, spinners, progress bars, and human-readable byte formatting.

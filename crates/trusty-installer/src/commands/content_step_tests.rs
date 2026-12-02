@@ -11,6 +11,8 @@ type Answer = Box<dyn Fn(&Path, &[&str]) -> std::io::Result<RunOutput>>;
 /// A [`CommandRunner`] that records each call and answers with `answer`.
 pub(crate) struct FakeRunner {
     calls: RefCell<Vec<(PathBuf, Vec<String>)>>,
+    /// #12488: the extra child environment of each call, in call order.
+    envs: RefCell<Vec<Vec<(String, String)>>>,
     answer: Answer,
 }
 
@@ -49,6 +51,7 @@ impl FakeRunner {
     ) -> Self {
         Self {
             calls: RefCell::new(Vec::new()),
+            envs: RefCell::new(Vec::new()),
             answer: Box::new(answer),
         }
     }
@@ -98,10 +101,29 @@ impl FakeRunner {
     pub(crate) fn calls(&self) -> Vec<(PathBuf, Vec<String>)> {
         self.calls.borrow().clone()
     }
+
+    /// #12488: the extra environment each call carried, in call order.
+    pub(crate) fn envs(&self) -> Vec<Vec<(String, String)>> {
+        self.envs.borrow().clone()
+    }
 }
 
 impl CommandRunner for FakeRunner {
     fn run(&self, program: &Path, args: &[&str]) -> std::io::Result<RunOutput> {
+        self.run_env(program, args, &[])
+    }
+
+    fn run_env(
+        &self,
+        program: &Path,
+        args: &[&str],
+        env: &[(&str, &str)],
+    ) -> std::io::Result<RunOutput> {
+        self.envs.borrow_mut().push(
+            env.iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect(),
+        );
         self.calls.borrow_mut().push((
             program.to_path_buf(),
             args.iter().map(|a| (*a).to_owned()).collect(),

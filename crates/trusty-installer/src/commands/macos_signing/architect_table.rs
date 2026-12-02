@@ -81,6 +81,12 @@ pub(super) const ARCHITECT_ROWS: &[(&str, &str, &str)] = &[
         ARCHITECT_SET,
         "com.trusty.trusty-architect-gh-session-track",
     ),
+    // #12291 W3c-3: the per-turn hooks binary.
+    (
+        "trusty-architect-hooks",
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-hooks",
+    ),
     (
         "trusty-architect-ids36",
         ARCHITECT_SET,

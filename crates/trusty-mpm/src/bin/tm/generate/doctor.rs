@@ -267,7 +267,7 @@ pub(crate) const DOCTOR_CHECKS: &[(&str, &str)] = &[
     // #12263: a doctor row for trusty-summarizer.
     (
         "summarizer",
-        "Warns when the `trusty-summarizer` binary is not on PATH. The shipped agent instructions tell agents to outline large files with it, and a host without it gave no sign. `Ok` names the resolved path and the version `trusty-summarizer --version` prints, probed under a 2 s bound so a wedged binary cannot hang `tm doctor`. Advisory: agents can still read files directly, so a missing summarizer never turns `tm doctor` red. Remediation: install with `tctl install trusty-summarizer` (issue #12263).",
+        "Warns when the `trusty-summarizer` binary is not on PATH, or when its `trusty-summarizer worker` probe does not report a working `trusty-summarizer-convert` (the PDF and Office converter). The shipped agent instructions tell agents to outline large files with it, and a host without it gave no sign. `Ok` names the resolved path, the version `trusty-summarizer --version` prints (2 s bound) and the converter the worker probe found (5 s bound), so a wedged binary cannot hang `tm doctor`. Advisory: agents can still read files directly, so a missing summarizer or converter never turns `tm doctor` red. Remediation: install with `tctl install trusty-summarizer` (issues #12263, #12470).",
     ),
     (
         "architect_sched",

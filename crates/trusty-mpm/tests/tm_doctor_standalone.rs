@@ -34,11 +34,27 @@ fn run_doctor_with_no_daemon() -> (bool, String, String) {
         .current_dir(cwd.path())
         .output()
         .expect("failed to spawn `tm doctor`");
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     (
-        output.status.success(),
-        String::from_utf8_lossy(&output.stdout).into_owned(),
+        report_completed(&output.status, &stdout),
+        stdout,
         String::from_utf8_lossy(&output.stderr).into_owned(),
     )
+}
+
+/// The `overall:` line of a report whose verdict is FAIL.
+const FAIL_VERDICT: &str = "\noverall: \u{274c} ";
+
+/// Whether a `tm doctor` run printed a whole report and exited on its verdict.
+///
+/// Why (#12475): a FAIL row now exits 1, and a scratch HOME fails by design
+/// (no content, no daemon), so "exited 0" no longer means "the report ran".
+/// What: true when the exit code matches the `overall:` verdict — 1 for a
+/// FAIL verdict, 0 for any other — and the verdict line printed at all.
+/// Test: used by every daemonless `tm doctor` run in this target.
+pub(crate) fn report_completed(status: &std::process::ExitStatus, stdout: &str) -> bool {
+    let expected = if stdout.contains(FAIL_VERDICT) { 1 } else { 0 };
+    stdout.contains("\noverall: ") && status.code() == Some(expected)
 }
 
 /// With no daemon reachable, doctor still reports every local check and says
@@ -51,7 +67,10 @@ fn run_doctor_with_no_daemon() -> (bool, String, String) {
 fn tm_doctor_reports_every_local_check_with_no_daemon() {
     let (ok, stdout, stderr) = run_doctor_with_no_daemon();
 
-    assert!(ok, "`tm doctor` exited non-zero.\nstderr:\n{stderr}");
+    assert!(
+        ok,
+        "`tm doctor` did not exit on its verdict.\nstderr:\n{stderr}"
+    );
     assert!(
         !stdout.contains("doctor failed") && !stderr.contains("doctor failed"),
         "doctor aborted instead of reporting.\nstdout:\n{stdout}\nstderr:\n{stderr}"
@@ -93,7 +112,10 @@ fn tm_doctor_reports_every_local_check_with_no_daemon() {
 #[test]
 fn tm_doctor_reports_the_absent_daemon_as_exactly_one_row() {
     let (ok, stdout, stderr) = run_doctor_with_no_daemon();
-    assert!(ok, "`tm doctor` exited non-zero.\nstderr:\n{stderr}");
+    assert!(
+        ok,
+        "`tm doctor` did not exit on its verdict.\nstderr:\n{stderr}"
+    );
 
     let rows: Vec<&str> = stdout
         .lines()
@@ -130,7 +152,10 @@ fn tm_doctor_reports_the_absent_daemon_as_exactly_one_row() {
 #[test]
 fn tm_doctor_output_never_names_a_daemon_port() {
     let (ok, stdout, stderr) = run_doctor_with_no_daemon();
-    assert!(ok, "`tm doctor` exited non-zero.\nstderr:\n{stderr}");
+    assert!(
+        ok,
+        "`tm doctor` did not exit on its verdict.\nstderr:\n{stderr}"
+    );
     // #8926: the `tcp_listeners` row reports live TCP listeners by port on
     // purpose; on a host still running a pre-#6288-S3a daemon it names 7880.
     assert!(
@@ -161,7 +186,10 @@ fn tm_doctor_dir_scopes_the_session_scope_row_to_that_project() {
         .expect("failed to spawn `tm doctor --dir`");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "stderr:\n{stderr}");
+    assert!(
+        report_completed(&output.status, &stdout),
+        "stderr:\n{stderr}"
+    );
     let row = stdout
         .lines()
         .find(|l| l.contains("session_scope"))
@@ -259,7 +287,10 @@ fn tm_doctor_names_the_cwd_project_it_checked() {
         .expect("failed to spawn `tm doctor`");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "stderr:\n{stderr}");
+    assert!(
+        report_completed(&output.status, &stdout),
+        "stderr:\n{stderr}"
+    );
 
     let line = project_header_line(&stdout);
     assert!(
@@ -285,7 +316,10 @@ fn tm_doctor_dir_names_the_target_project_not_the_cwd() {
         .expect("failed to spawn `tm doctor --dir`");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "stderr:\n{stderr}");
+    assert!(
+        report_completed(&output.status, &stdout),
+        "stderr:\n{stderr}"
+    );
 
     let line = project_header_line(&stdout);
     assert!(
@@ -296,6 +330,38 @@ fn tm_doctor_dir_names_the_target_project_not_the_cwd() {
     assert!(
         !line.contains(&cwd_canonical.display().to_string()),
         "header names the cwd instead of --dir: {line:?}"
+    );
+}
+
+/// #12475: a report with a FAIL row exits non-zero.
+///
+/// A scratch HOME with no installed content and no daemon fails by design
+/// (`docs/plans/tm-release-regression-gate.md`), so the run is checked to
+/// carry a FAIL verdict before its exit status is asserted. Before the fix
+/// the same run printed `overall: ❌` and exited 0.
+#[test]
+fn tm_doctor_exits_non_zero_when_a_check_fails() {
+    let home = tempfile::tempdir().expect("scratch home");
+    let cwd = tempfile::tempdir().expect("scratch cwd");
+    let output = common::tm_command_in(home.path())
+        .arg("doctor")
+        .current_dir(cwd.path())
+        .output()
+        .expect("failed to spawn `tm doctor`");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stdout.contains(FAIL_VERDICT) && stdout.lines().any(|l| l.starts_with("  \u{274c} ")),
+        "the scratch HOME produced no FAIL row, so this run proves nothing.\nstdout:\n{stdout}"
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "a FAIL verdict must exit 1.\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("one or more doctor checks failed"),
+        "no error line names the failure.\nstderr:\n{stderr}"
     );
 }
 

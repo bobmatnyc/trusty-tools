@@ -496,3 +496,88 @@ fn a_failed_browser_sign_fails_the_run() {
         }
     }
 }
+
+/// #12443: tctl's Architect setup reads the trusty-browser part of `tm install`
+/// and `tm fleet init` from this output, so the text is pinned here.
+/// What: the browser row prefix, its failed-build and failed-registration
+/// words, and the sign error `run_with` returns.
+/// Test: This is the test.
+#[test]
+fn tctl_matches_the_browser_failure_text() {
+    // #12443: tctl matches this text (`fleet_init_step.rs`, `BROWSER_ROW*`).
+    let rows = report_lines(&[Outcome {
+        bin: "trusty-browser-mcp",
+        install: Install::Missing("no `cargo` on PATH".into()),
+        register: Register::Skipped,
+    }]);
+    assert!(
+        rows[0].starts_with("trusty-browser-mcp: skipped: "),
+        "{rows:?}"
+    );
+    let rows = report_lines(&[Outcome {
+        bin: "trusty-browser-mcp",
+        install: Install::Present,
+        register: Register::Failed("denied".into()),
+    }]);
+    assert!(rows[0].starts_with("trusty-browser-mcp: "), "{rows:?}");
+    assert!(rows[0].contains("registration FAILED"), "{rows:?}");
+    let rows = report_lines(&browser_installed());
+    assert!(rows[0].starts_with("trusty-browser-mcp: "), "{rows:?}");
+    assert!(!rows[0].contains("skipped: "), "{rows:?}");
+    // #12443: tctl matches this text (`BROWSER_NOT_SIGNED`).
+    let tmp = tempfile::tempdir().unwrap();
+    let mut env = env_in(tmp.path(), Some(fake_cargo(tmp.path())));
+    env.tctl = Some(fake_tctl(tmp.path(), 1));
+    let err = run_with(&env, true).expect_err("a failed sign fails the run");
+    assert!(
+        err.to_string()
+            .contains("trusty-browser was installed but not signed"),
+        "{err}"
+    );
+}
+
+/// A real failed browser sign: fake cargo installs it, fake tctl exits 1.
+fn failed_sign_result(tmp: &Path) -> anyhow::Result<()> {
+    let mut env = env_in(tmp, Some(fake_cargo(tmp)));
+    env.tctl = Some(fake_tctl(tmp, 1));
+    run_with(&env, true)
+}
+
+/// Why (#12447): `tctl install` (#12443) reads the sign text as "only the
+/// browser is unsigned"; a hooks failure must never be hidden behind it.
+/// What: hooks wiring fails and the browser sign fails; the verdict is the
+/// hooks error and lacks `installed but not signed`.
+/// Test: This is the test.
+#[test]
+fn a_hooks_failure_is_reported_before_a_browser_sign_failure() {
+    let tmp = tempfile::tempdir().unwrap();
+    let signing = failed_sign_result(tmp.path());
+    assert!(signing.is_err(), "the sign must fail for this test to bite");
+    let hooks = Err(anyhow::anyhow!("refusing to bake the ephemeral build path"));
+    let err = crate::commands::install::finish_install(hooks, signing)
+        .expect_err("a hooks failure must fail the install");
+    let text = format!("{err:#}");
+    assert!(text.contains("refusing to bake"), "{text}");
+    assert!(text.contains("hooks were not wired"), "{text}");
+    assert!(!text.contains("installed but not signed"), "{text}");
+}
+
+/// Why (#12447): the same guarantee for `tm fleet init`.
+/// What: a FAILED init step and a failed browser sign: the verdict is the
+/// init failure and lacks `installed but not signed`.
+/// Test: This is the test.
+#[test]
+fn a_failed_init_step_is_reported_before_a_browser_sign_failure() {
+    use crate::commands::fleet::{InitReport, Step, init_verdict};
+    let tmp = tempfile::tempdir().unwrap();
+    let signing = failed_sign_result(tmp.path());
+    assert!(signing.is_err(), "the sign must fail for this test to bite");
+    let report = InitReport {
+        steps: vec![Step::Failed("seed the Architect directory".to_owned())],
+        ..InitReport::default()
+    };
+    let err = init_verdict(&report, signing).expect_err("a failed step must fail init");
+    let text = format!("{err:#}");
+    assert!(text.contains("tm fleet init failed"), "{text}");
+    assert!(!text.contains("installed but not signed"), "{text}");
+}

@@ -1,5 +1,5 @@
 //! The `trusty-summarizer` CLI: `summarize`, `read`, `find`, `size`,
-//! `miss`, `misses`, `usage` and `server`.
+//! `miss`, `misses`, `usage`, `worker` and `server`.
 //!
 //! `size`, `summarize`, `find` and `read` append one line per document to
 //! the usage log ([`trusty_summarizer::usage`]) in this process, warm or
@@ -184,6 +184,15 @@ enum Command {
         #[arg(long, value_name = "WHEN", value_parser = usage::parse_since)]
         since: Option<String>,
     },
+    /// Check the PDF and Office converter worker: find it, start it, check
+    /// its hello, stop it. No document is read and nothing is logged.
+    ///
+    /// Prints `{"status":"ok","worker","converter","formats"}` and exits 0,
+    /// or `{"status":"error","error":{"kind","message"},"fallback"}` and
+    /// exits 2; `kind` is `worker_missing`, `worker_spawn_failed`,
+    /// `worker_timeout` or `worker_protocol` (#12470).
+    #[command(verbatim_doc_comment)]
+    Worker,
 }
 
 #[derive(Debug, Subcommand)]
@@ -394,6 +403,30 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
             } else {
                 ExitCode::SUCCESS
             })
+        }
+        Command::Worker => {
+            use trusty_summarizer::worker::{self, proto::CONVERTER_NAME};
+            let (line, code) = match worker::probe(&config.convert) {
+                Ok(path) => (
+                    serde_json::json!({
+                        "status": "ok",
+                        "worker": path,
+                        "converter": CONVERTER_NAME,
+                        "formats": worker::WORKER_FORMATS,
+                    }),
+                    ExitCode::SUCCESS,
+                ),
+                Err(e) => (
+                    serde_json::json!({
+                        "status": "error",
+                        "error": {"kind": e.kind(), "message": e.to_string()},
+                        "fallback": worker::MISSING_FALLBACK,
+                    }),
+                    ExitCode::from(2),
+                ),
+            };
+            println!("{line}");
+            Ok(code)
         }
         Command::Miss {
             file,

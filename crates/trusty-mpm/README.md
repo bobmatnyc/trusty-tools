@@ -1,5 +1,9 @@
 # trusty-mpm
 
+`trusty-mpm` (binary `tm`) is the unified multi-agent orchestration platform: core, daemon, CLI, TUI and Telegram.
+
+Set it up and configure it through the Architect: run the installer, then `tm architect`. The commands below are the manual route, kept for reference.
+
 **Harness role:** The **Meta-Harness** — PM-style multi-agent orchestration
 over coding work. Manages multi-project sessions, relays hooks, and exposes an
 MCP server to Claude Code sessions. Delegates coding tasks to `trusty-code`
@@ -212,14 +216,15 @@ subcommands of the single `tm` binary:
 
 | Old binary | New command |
 |---|---|
-| `trusty-mpmd [--addr <addr>]` | `tm daemon [--addr <addr>]` |
+| `trusty-mpmd [--addr <addr>]` | `tm daemon` |
 | `trusty-mpm-tui` | `tm tui` |
 | `trusty-mpm-telegram` | `tm telegram` |
 
 **Update any external references** (launchd LaunchAgent plists, systemd units,
 Docker `CMD`, shell aliases, CI scripts) that reference `trusty-mpmd` to use
-`tm daemon --addr <addr>` instead. No symlink or wrapper shim is
-provided — this is a clean break with a documented migration path.
+`tm daemon` instead. The daemon binds no TCP port and needs no `--addr`: 2.0.x
+accepts the flag and ignores it, and 3.0.0 removes it (#12267). No symlink or
+wrapper shim is provided — this is a clean break with a documented migration path.
 
 Example launchd plist update:
 
@@ -230,9 +235,10 @@ Example launchd plist update:
 <!-- After -->
 <string>/Users/you/.cargo/bin/tm</string>
 <string>daemon</string>
-<string>--addr</string>
-<string>127.0.0.1:7880</string>
 ```
+
+A plist that still passes `--addr` turns the `tm doctor` row `launchd_addr_flag`
+red, and `tm doctor --fix --yes` removes the flag (#12468).
 
 ## Architecture
 

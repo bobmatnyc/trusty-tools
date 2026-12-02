@@ -258,7 +258,7 @@ fn other_bytes_with_no_record_stay_custom_even_with_a_history() {
 fn the_shipped_history_is_pinned_so_an_asset_edit_trips() {
     // Drift guard: editing an asset without moving its old hash into
     // `previous` would make a `tm fleet init` seed of the old text look custom.
-    const PINNED: [(&str, &str); 17] = [
+    const PINNED: [(&str, &str); 18] = [
         (
             "tm-fleet-check",
             "8e41b332fcb147ddf9d81d95936315986e5768c4efcd9d91a4149f2e3e7b55fd",
@@ -327,6 +327,11 @@ fn the_shipped_history_is_pinned_so_an_asset_edit_trips() {
             "architect-dashboard",
             // #9457: `fleet init` names when it starts the dashboard on macOS.
             "908deda6a43c699d7c2d355c3cb0fbfbb64d33d12b6117915aa49e14abc4b0c7",
+        ),
+        (
+            "trusty-tools",
+            // #12441: the environment-variables page named without a `docs/` path.
+            "453b8b783de48c4108e8d2b580a93c375e7a611ba3f10ae64e010b3e23004f9f",
         ),
     ];
     // #9997: a skill on its first release has no earlier text; its first

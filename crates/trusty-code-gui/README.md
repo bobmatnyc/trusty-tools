@@ -1,5 +1,9 @@
 # trusty-code-gui
 
+`trusty-code-gui` is the Tauri desktop shell for trusty-code (`tcode`), bridging HTTP and SSE onto the daemon's Unix socket.
+
+Set it up and configure it through the Architect: run the installer, then `tm architect`. The commands below are the manual route, kept for reference.
+
 Desktop GUI shell for `trusty-code` (tcode), built with Tauri.
 
 **License**: MIT
@@ -64,7 +68,7 @@ cargo tauri build
 **macOS signing (the #2951 pattern; restored here after being
 intentionally omitted at scaffold time):** `tauri.conf.json` pins
 `bundle.macOS.signingIdentity` to Bob's Developer ID
-cert (`Developer ID Application: Bob Matsuoka (4JH68XUHC5)`) — the same
+cert (`Developer ID Application: owner (4JH68XUHC5)`) — the same
 identity the retired `trusty-mpm-gui` used — so the `.app` bundle gets a stable TCC
 identity instead of a fresh ad-hoc one per rebuild. On a machine without that
 exact certificate in the login keychain, `cargo tauri build` will fail to
