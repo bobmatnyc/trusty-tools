@@ -185,6 +185,10 @@ pub struct InstallReport {
     /// content step; `None` when trusty-mpm was not placed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub architect_setup: Option<crate::commands::fleet_init_step::ArchitectSetupOutcome>,
+    /// #12488: the `tm install` agent and skill deploy run after the content
+    /// step; `None` when trusty-mpm was not placed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agents_skills: Option<ContentStepOutcome>,
     /// #10607: what the machine holds against what install placed; `None` when
     /// `--no-verify` skipped the audit and the record was written.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -256,6 +260,7 @@ impl InstallReport {
             verify: None,
             content: None,
             architect_setup: None,
+            agents_skills: None,
             deployment: None,
             signing: Vec::new(),
         }
@@ -343,6 +348,20 @@ impl InstallReport {
             self.all_ok = false;
         }
         self.architect_setup = setup;
+        self
+    }
+
+    /// Fold the agent and skill deploy's outcome into this report (#12488).
+    ///
+    /// Why: without deployed agents and skills `tm doctor` fails four rows, so
+    /// the run must not exit 0 over a failed or skipped deploy.
+    /// What: attaches `agents_skills`; a failed one flips `all_ok` to `false`.
+    /// Test: `a_failed_agent_skill_deploy_keeps_the_install_and_exits_non_zero_12488`.
+    pub(super) fn with_agents_skills(mut self, deploy: Option<ContentStepOutcome>) -> Self {
+        if deploy.as_ref().is_some_and(|d| !d.ok) {
+            self.all_ok = false;
+        }
+        self.agents_skills = deploy;
         self
     }
 
@@ -445,6 +464,10 @@ pub struct DryRunReport {
     /// step; `None` when trusty-mpm is not selected. Reported, never run.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub architect_setup: Option<String>,
+    /// #12488: the `tm install` agent and skill deploy the install would run
+    /// after the content step; `None` when trusty-mpm is not selected.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agents_skills_deploy: Option<String>,
 }
 
 /// Whether an install (real or previewed) would attempt a launchd service
@@ -533,6 +556,10 @@ pub(super) fn build_dry_run_report(
             install_dir,
         )
         .filter(|_| service_enabled),
+        agents_skills_deploy: crate::commands::agent_skill_step::dry_run_command(
+            selected.iter().map(|m| m.crate_name.as_str()),
+            install_dir,
+        ),
     }
 }
 
@@ -586,6 +613,9 @@ pub(super) fn print_dry_run(selected: &[StableMember], service_enabled: bool, js
     }
     if let Some(cmd) = &report.architect_setup {
         eprintln!("tctl install:   then: {cmd} (Architect setup, no launch; not run)");
+    }
+    if let Some(cmd) = &report.agents_skills_deploy {
+        eprintln!("tctl install:   then: {cmd} (agents and skills; not run)");
     }
     eprintln!("tctl install: dry run complete — no changes made.");
     0
@@ -723,6 +753,14 @@ pub(super) fn summary_lines(report: &InstallReport) -> SummaryLines {
             })
             .map(|l| l.line.clone()),
     );
+    // #12488: so does the agent and skill deploy.
+    errors.extend(
+        report
+            .agents_skills
+            .iter()
+            .filter(|d| !d.ok)
+            .map(|d| format!("agents and skills: {}", d.detail)),
+    );
     // #11587: a failed signing gates the exit code too, so the footer names it.
     errors.extend(
         report
@@ -772,7 +810,7 @@ pub(super) fn summary_lines(report: &InstallReport) -> SummaryLines {
 }
 
 /// Build the install report from `outcomes`, then run the content step for
-/// what `placed` holds (#9396).
+/// what `placed` holds (#9396), then the agent and skill deploy (#12488).
 ///
 /// Why: one place orders the two — the step runs after every member's own
 /// steps finished, and its failure only adds to the report.
@@ -780,7 +818,8 @@ pub(super) fn summary_lines(report: &InstallReport) -> SummaryLines {
 /// [`crate::commands::content_step::run_content_steps`].
 /// Test: `install_runs_content_update_after_tm_lands`,
 /// `a_failed_content_update_keeps_the_install_and_exits_non_zero`,
-/// `install_fails_when_content_is_older_than_a_placed_binary`.
+/// `install_fails_when_content_is_older_than_a_placed_binary`,
+/// `install_deploys_agents_and_skills_after_tm_lands_12488`.
 pub(super) fn report_with_content(
     outcomes: Vec<InstallOutcome>,
     placed: &[(String, std::path::PathBuf)],
@@ -789,7 +828,16 @@ pub(super) fn report_with_content(
 ) -> InstallReport {
     // #10588: the update, then a check that the content serves each placed binary.
     let content = crate::commands::content_step::run_content_steps(placed, runner, json);
-    InstallReport::build(outcomes).with_content(content)
+    // #12488: then tm's own agent and skill deploy, which reads that content.
+    let deploy = crate::commands::agent_skill_step::run_after_content(
+        placed,
+        content.as_ref(),
+        runner,
+        json,
+    );
+    InstallReport::build(outcomes)
+        .with_content(content)
+        .with_agents_skills(deploy)
 }
 
 /// Shorten an install error to a single-line reason for the live checklist row.
