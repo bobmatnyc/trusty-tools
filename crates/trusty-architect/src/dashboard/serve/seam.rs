@@ -8,7 +8,7 @@
 //! What: [`Views`] has one method per in-process view call of
 //! `dashboard-serve.py` (`dashboard_il`, `dashboard_harness`, `dashboard_pane`,
 //! `dashboard_projects`, `dashboard_keynames`, `cli_profiles`, `dashboard_build`,
-//! `dashboard_tasks`, `dashboard_viz`, `dashboard_media`, `share_sync`,
+//! `dashboard_tasks`, `dashboard_viz`, `dashboard_media`, `brief_views`, `share_sync`,
 //! `dashboard_attach`, `dashboard_updates`, `dashboard_archctx`, the
 //! `dashboard_secrets` write guard and `gh run cancel`). A view returns the
 //! JSON text Python's `json.dumps` would give for its result. The handlers
@@ -216,13 +216,19 @@ pub trait Views: Send + Sync {
     /// # Errors
     /// The view failed.
     fn media_rows(&self, want: &[String]) -> Result<String, ViewError>;
-    /// `dashboard_media.brief_rows(...)` over `list_briefs(...)`.
+    /// `_brief_rows`: `dashboard_media.brief_rows(...)` over `list_briefs(...)`
+    /// (with `brief_views` parsing, archived and registry rows) and, in
+    /// architect mode, `brief_views.mark_for_you` over the open items.
     ///
     /// # Errors
     /// The view failed.
     fn brief_rows(&self) -> Result<String, ViewError>;
     /// `dashboard_media.resolve_media(...)`: the file and its content type.
     fn resolve_media(&self, project: &str, segs: &[String]) -> Option<(PathBuf, String)>;
+    /// `brief_views.project_roots(projects, project, rel)[1:]`: the roots
+    /// after the live checkout where a moved brief keeps its old path (the
+    /// archive root holds only `local/briefs/...`).
+    fn archive_roots(&self, project: &str, rel: &[String]) -> Vec<PathBuf>;
     /// `dashboard_media.archive_media(store, ..., id)`.
     ///
     /// # Errors

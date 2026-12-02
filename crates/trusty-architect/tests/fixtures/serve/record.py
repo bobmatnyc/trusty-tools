@@ -122,6 +122,7 @@ def install_fakes():
     serve.dashboard_share.handle = _echo("share")
     serve.dashboard_alerts.handle = lambda handler, parts, q: handler._send(200, {"route": "alerts", "since": (q.get("since") or [""])[0]})
     serve.dashboard_cancel.dsec.refusal = _refusal
+    serve.brief_views.mark_for_you = lambda rows, items, pins: None   # part of the seam's brief_rows
 
 
 # ---- the tree ----
@@ -243,6 +244,8 @@ def main():
     install_fakes()
     seed_fixture()
     servers = {k: start(k) for k in ("architect", "session", "broken")}
+    # brief_views.archive_root(): the architect server's tree/archive (moved briefs keep their old path)
+    os.environ["ARCHITECT_BRIEFS_ARCHIVE"] = os.path.join(servers["architect"][1], "archive")
     out, etags = [], {}
     for case in CASES:
         srv, tree = servers[case.get("server", "architect")]

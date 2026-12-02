@@ -94,14 +94,22 @@ pub(crate) fn live(cx: &mut Ctx) -> Res {
     cx.send(200, body, "text/html; charset=utf-8", "no-store", None)
 }
 
-/// `GET /files/local/briefs/<rel>`: a regular file under the briefs dir, read-only.
+/// `GET /files/local/briefs/<rel>`: a regular file under the briefs dir, then
+/// under the architect's archive roots (`brief_views.project_roots`), read-only.
 pub(crate) fn files(cx: &mut Ctx) -> Res {
     let path = unquote(&cx.path);
     let prefix = "/files/local/briefs/";
     let Some(rel) = path.strip_prefix(prefix).filter(|_| !path.contains('\0')) else {
         return cx.err(404, "not_found", "no such file");
     };
-    let found = std::fs::canonicalize(&cx.st.opts.briefs).ok().and_then(|root| {
+    let mut bases = vec![cx.st.opts.briefs.clone()];
+    let has_architect = (cx.st.opts.projects)().iter().any(|(k, _)| k == "architect");
+    if has_architect {
+        let lb = ["local".to_owned(), "briefs".to_owned()];
+        bases.extend(cx.st.views.archive_roots("architect", &lb).into_iter().map(|r| r.join("local/briefs")));
+    }
+    let found = bases.iter().find_map(|base| {
+        let root = std::fs::canonicalize(base).ok()?;
         let real = std::fs::canonicalize(root.join(rel)).ok()?;
         (real.starts_with(&root) && real != root && real.is_file()).then_some(real)
     });

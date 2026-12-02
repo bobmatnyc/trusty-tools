@@ -4,7 +4,8 @@
 //! Why: the page opens Markdown files from any allowed project root, and the
 //! owner edits them online; nothing outside the root, no dot directory, no
 //! dependency tree and no secret-named file may be read or written.
-//! What: [`resolve_doc`] is the one path check (each segment unquoted by the
+//! What: [`resolve_doc`] is the one path check, over the live root then the
+//! archive roots the seam names (`brief_views.project_roots`) (each segment unquoted by the
 //! caller; `..`, empty, absolute or NUL segments, non-`.md`, denied names
 //! and a resolved path outside the root all give `None`). [`doc_put`]
 //! overwrites an existing doc atomically under the server's edit lock when
@@ -78,9 +79,18 @@ pub(crate) fn doc_denied(segments: &[String]) -> bool {
     denied(segs, last)
 }
 
-/// `resolve_doc(projects, project, rel_segments)`.
-pub(crate) fn resolve_doc(projects: &[(String, PathBuf)], project: &str, rel: &[String]) -> Option<PathBuf> {
-    let root = projects.iter().find(|(k, _)| k == project).map(|(_, v)| v)?;
+/// `resolve_doc(projects, project, rel_segments)`: the live root first, then
+/// `extra` (the archive roots); a resolved path that is denied ends the search.
+pub(crate) fn resolve_doc(
+    projects: &[(String, PathBuf)],
+    project: &str,
+    rel: &[String],
+    extra: &dyn Fn() -> Vec<PathBuf>,
+) -> Option<PathBuf> {
+    let live = projects.iter().find(|(k, _)| k == project).map(|(_, v)| v)?;
+    if live.as_os_str().is_empty() {
+        return None;
+    }
     if rel.is_empty() {
         return None;
     }
@@ -90,21 +100,26 @@ pub(crate) fn resolve_doc(projects: &[(String, PathBuf)], project: &str, rel: &[
     if !rel.last().is_some_and(|l| l.ends_with(".md")) || doc_denied(rel) {
         return None;
     }
-    let root_real = std::fs::canonicalize(root).ok()?;
-    let mut p = root_real.clone();
-    p.extend(rel);
-    let real = std::fs::canonicalize(&p).ok()?;
-    let inside = real.starts_with(&root_real) && real != root_real;
-    if !inside || !real.to_string_lossy().ends_with(".md") || !real.is_file() {
-        return None;
+    let mut roots = vec![live.clone()];
+    roots.extend(extra());
+    for root in roots {
+        let Ok(root_real) = std::fs::canonicalize(&root) else { continue };
+        let mut p = root_real.clone();
+        p.extend(rel);
+        let Ok(real) = std::fs::canonicalize(&p) else { continue };
+        let inside = real.starts_with(&root_real) && real != root_real;
+        if !inside || !real.to_string_lossy().ends_with(".md") || !real.is_file() {
+            continue;
+        }
+        let rsegs: Vec<String> = real
+            .strip_prefix(&root_real)
+            .ok()?
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect();
+        return (!doc_denied(&rsegs)).then_some(real);
     }
-    let rsegs: Vec<String> = real
-        .strip_prefix(&root_real)
-        .ok()?
-        .components()
-        .map(|c| c.as_os_str().to_string_lossy().into_owned())
-        .collect();
-    (!doc_denied(&rsegs)).then_some(real)
+    None
 }
 
 /// The unquoted segments after `/<prefix>/`.
@@ -115,7 +130,8 @@ pub(crate) fn segs(path: &str) -> Vec<String> {
 fn resolve(cx: &Ctx) -> Option<PathBuf> {
     let s = segs(&cx.path);
     let (project, rel) = s.split_first()?;
-    resolve_doc(&(cx.st.opts.projects)(), project, rel)
+    let extra = || cx.st.views.archive_roots(project, rel);
+    resolve_doc(&(cx.st.opts.projects)(), project, rel, &extra)
 }
 
 /// `GET /doc/<project>/<rel>`.

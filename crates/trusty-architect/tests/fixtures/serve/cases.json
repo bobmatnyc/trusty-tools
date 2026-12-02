@@ -36,6 +36,9 @@
  {"name": "usage-no-slug", "method": "GET", "path": "/usage", "headers": [["Host", "{host}"]]},
 
  {"name": "doc-get", "method": "GET", "path": "/doc/architect/docs/briefs/2026-01-01-b.md", "headers": [["Host", "{host}"]]},
+ {"name": "doc-get-archived", "method": "GET", "path": "/doc/architect/local/briefs/2025-01-01-old.md", "headers": [["Host", "{host}"]]},
+ {"name": "doc-get-archived-not-briefs", "method": "GET", "path": "/doc/architect/local/notes/2025-01-01-old.md", "headers": [["Host", "{host}"]]},
+ {"name": "files-archived", "method": "GET", "path": "/files/local/briefs/2025-01-01-old.md", "headers": [["Host", "{host}"]]},
  {"name": "doc-get-secret-brief", "method": "GET", "path": "/doc/architect/docs/briefs/secret-review.md", "headers": [["Host", "{host}"]]},
  {"name": "doc-get-credential-name", "method": "GET", "path": "/doc/architect/notes/credentials.md", "headers": [["Host", "{host}"]]},
  {"name": "doc-get-dot-segment", "method": "GET", "path": "/doc/architect/.hidden/h.md", "headers": [["Host", "{host}"]]},

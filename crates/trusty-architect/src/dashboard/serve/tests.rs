@@ -89,14 +89,14 @@ fn harness_cache_swr_serves_then_refreshes() {
             Ok(PyValue::Dict(vec![("k".into(), int(k)), ("epoch".into(), int(epoch))]))
         })
     };
-    let first = c.get(Arc::clone(&build)).expect("inline build");
+    let first = c.get(Arc::clone(&build), None).expect("inline build");
     assert_eq!(get(&first, "k"), Some(&int(0)));
     assert_eq!(get(&first, "meta"), None, "an inline build without a path carries no meta");
     *now.lock().expect("lock") = 1010.0;
-    let stale = c.get(Arc::clone(&build)).expect("served stale");
+    let stale = c.get(Arc::clone(&build), None).expect("served stale");
     assert_eq!(get(&stale, "k"), Some(&int(0)), "expired: the held snapshot first");
     for _ in 0..200 {
-        let v = c.get(Arc::clone(&build)).expect("get");
+        let v = c.get(Arc::clone(&build), None).expect("get");
         if get(&v, "k") == Some(&int(1)) {
             assert_eq!(get(get(&v, "meta").expect("meta"), "cached"), Some(&PyValue::Bool(false)));
             return;
@@ -120,9 +120,9 @@ fn harness_cache_marks_old_snapshots_stale() {
     });
     let ok: super::harness_cache::HarnessBuild =
         Arc::new(|| Ok(PyValue::Dict(vec![("epoch".into(), int(5000))])));
-    c.get(ok).expect("first");
+    c.get(ok, None).expect("first");
     *now.lock().expect("lock") = 5100.0;
-    let v = c.get(hang).expect("stale snapshot");
+    let v = c.get(hang, None).expect("stale snapshot");
     let meta = get(&v, "meta").expect("meta");
     assert_eq!(get(meta, "stale"), Some(&PyValue::Bool(true)));
     assert_eq!(get(meta, "age_s"), Some(&int(100)));
@@ -174,4 +174,33 @@ fn broker_resyncs_a_full_queue() {
     assert_eq!(b.next(&sub, Duration::from_millis(10)), None);
     b.unsubscribe(&sub);
     assert_eq!(b.count(), 0);
+}
+
+#[test]
+fn with_age_and_zero_wait_serve_the_last_good_map() {
+    use super::harness_cache::with_age;
+    let snap = PyValue::Dict(vec![("epoch".into(), int(100))]);
+    assert_eq!(
+        dumps(&with_age(&snap, 190.0), None, true),
+        r#"{"epoch": 100, "meta": {"age_s": 90, "stale": true}}"#
+    );
+    assert_eq!(with_age(&int(3), 1.0), int(3));
+    let now = Arc::new(Mutex::new(0.0_f64));
+    let clock = {
+        let now = Arc::clone(&now);
+        Arc::new(move || *now.lock().expect("lock"))
+    };
+    let c = HarnessCache::with_clock(4.0, true, None, clock);
+    let ok: super::harness_cache::HarnessBuild =
+        Arc::new(|| Ok(PyValue::Dict(vec![("epoch".into(), int(0))])));
+    c.get(ok, None).expect("first");
+    *now.lock().expect("lock") = 500.0;
+    let slow: super::harness_cache::HarnessBuild = Arc::new(|| {
+        std::thread::sleep(Duration::from_millis(400));
+        Ok(PyValue::Dict(vec![("epoch".into(), int(500))]))
+    });
+    let t0 = std::time::Instant::now();
+    let v = c.get(slow, Some(Duration::ZERO)).expect("served at once");
+    assert!(t0.elapsed() < Duration::from_millis(300), "a zero wait never waits");
+    assert_eq!(get(&v, "epoch"), Some(&int(0)), "the last good map");
 }

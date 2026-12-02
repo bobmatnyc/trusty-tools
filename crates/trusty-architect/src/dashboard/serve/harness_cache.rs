@@ -10,7 +10,7 @@
 //! [`REFRESH_BOUND`] is abandoned and replaced, unless [`MAX_ABANDONED`]
 //! abandoned ones are still alive (then the stale snapshot is served). A
 //! request finding data older than [`STALE_S`] waits up to [`WAIT_FRESH`]
-//! for the running rebuild. A snapshot older than [`STALE_S`] is served with
+//! for the running rebuild (a zero wait never waits). A snapshot older than [`STALE_S`] is served with
 //! `meta {age_s, refreshing, cached, stale: true}`. With a path, the last
 //! snapshot is persisted and restored once after a restart.
 //! Test: `harness_cache_swr_serves_then_refreshes` (src/dashboard/serve/tests.rs).
@@ -33,6 +33,32 @@ pub const MAX_ABANDONED: usize = 2;
 pub const WAIT_FRESH: Duration = Duration::from_secs(8);
 /// `STALE_S`.
 pub const STALE_S: f64 = 60.0;
+
+/// `with_age(snap, now)`: a copy whose `meta` carries the data's real age
+/// (`now - epoch`) and `stale` (age >= [`STALE_S`]); a snapshot without a
+/// numeric `epoch` is returned as is.
+pub fn with_age(snap: &PyValue, now: f64) -> PyValue {
+    let epoch = match get(snap, "epoch") {
+        Some(PyValue::Int(crate::pyjson_load::PyInt::Small(n))) => *n as f64,
+        Some(PyValue::Float(f)) => *f,
+        _ => return snap.clone(),
+    };
+    if !matches!(snap, PyValue::Dict(_)) {
+        return snap.clone();
+    }
+    let age = (now - epoch).max(0.0) as i64;
+    let mut m = match get(snap, "meta") {
+        Some(PyValue::Dict(m)) => m.clone(),
+        _ => Vec::new(),
+    };
+    for (k, v) in [("age_s", int(age)), ("stale", PyValue::Bool(age as f64 >= STALE_S))] {
+        match m.iter_mut().find(|(mk, _)| mk == k) {
+            Some(slot) => slot.1 = v,
+            None => m.push((k.to_owned(), v)),
+        }
+    }
+    with_key(snap, "meta", PyValue::Dict(m))
+}
 
 /// The snapshot builder.
 pub type HarnessBuild = Arc<dyn Fn() -> Result<PyValue, String> + Send + Sync>;
@@ -219,7 +245,11 @@ impl HarnessCache {
     ///
     /// # Errors
     /// An inline build failed.
-    pub fn get(&self, build: HarnessBuild) -> Result<Arc<PyValue>, String> {
+    /// `wait` bounds the wait for a running rebuild of an over-[`STALE_S`]
+    /// snapshot (`None`: [`WAIT_FRESH`]; zero serves the last good one at once,
+    /// ar-Tcq `?fast=1`).
+    pub fn get(&self, build: HarnessBuild, wait: Option<Duration>) -> Result<Arc<PyValue>, String> {
+        let wait_for = wait.unwrap_or(WAIT_FRESH);
         let wait = {
             let mut g = self.lock();
             self.load(&mut g);
@@ -259,13 +289,14 @@ impl HarnessCache {
                     std::thread::spawn(move || me.refresh(b, generation, flag));
                 }
             }
-            let waiting = g.refreshing && t - Self::data_at(&g) >= STALE_S && t - g.started < REFRESH_BOUND;
+            let waiting = !wait_for.is_zero()
+                && g.refreshing && t - Self::data_at(&g) >= STALE_S && t - g.started < REFRESH_BOUND;
             match g.thread.clone().filter(|_| waiting) {
                 Some(f) => f,
                 None => return Self::aged(&g, t).ok_or_else(|| "harness: no snapshot".to_owned()),
             }
         };
-        let deadline = std::time::Instant::now() + WAIT_FRESH;
+        let deadline = std::time::Instant::now() + wait_for;
         let mut l = wait.lock.lock().unwrap_or_else(|p| p.into_inner());
         while !wait.done.load(Ordering::SeqCst) {
             let left = deadline.saturating_duration_since(std::time::Instant::now());

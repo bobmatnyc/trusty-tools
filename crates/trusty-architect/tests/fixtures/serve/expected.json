@@ -1,10 +1,11 @@
 {
  "source": {
   "repo": "architect",
-  "commit": "a04e7930312aeba4cbe960626bb8e27b554bf5db",
-  "scripts_tree": "296187776b1490f2d06d76cbf471469e21d69fc9",
+  "commit": "de6a0707f52c236f80bdcddd8d4a92794d5754be",
+  "scripts_tree": "e1c8aef02f8bc59c94b89a080810c8db7a02208a",
   "scripts": {
    "brief_ids.py": "7c6c44b92136f1aa12be7e84fb17c5d00aa11422",
+   "brief_views.py": "9a9b7ec1ca45507c9c00843172800d2630160bca",
    "build_context.py": "03ac16a772fba68e7aca6c019a4dafc4d1af9201",
    "build_pipeline.py": "cbaf14a4b04aea8133152d17e08774f7a6827ed4",
    "build_waits.py": "f2d4e101159a71f5046c242b15fb42856fd5c4b3",
@@ -27,7 +28,7 @@
    "chat_turns.py": "2da67f9951317c9a3a69ad2b935cce835adfaecf",
    "chat_view.py": "783e83ce518546b858903b0a6c7129661ec3f93f",
    "cli_profiles.py": "0dcd3abf9456139b60b776114163927e09b54dc6",
-   "dashboard-serve.py": "f9c9d3e8c4c2739a9cb41d8dec59fdc3b54381e2",
+   "dashboard-serve.py": "92257ea8b74a8636a04f203268465ba60a318dda",
    "dashboard_add.py": "377b299df0250ed75e0e652c4776689ab5919e35",
    "dashboard_alerts.py": "77c897ce891de87e95113f616a9e3a718c54bc0c",
    "dashboard_archctx.py": "fec9ce4d90bab46958cd8a42c6775929df149860",
@@ -37,13 +38,13 @@
    "dashboard_chat.py": "3ccb4c4841b375ef5b4dd25ca4499442ce82abda",
    "dashboard_derive.py": "4bf3d43b4018339f4c909f825ad63df273204459",
    "dashboard_events.py": "3495cc96ef372e479d0f4131b0bd331665535ba9",
-   "dashboard_harness.py": "847720910cc5e93a84e695bcdd8e99b9e2ee4eb9",
+   "dashboard_harness.py": "8849d857e3e8a46258b746a3bf893bc3badf1758",
    "dashboard_ids.py": "522357261d275fbc8f68669d64edb3c8c4919561",
    "dashboard_il.py": "aab1ca89f9faf83ef278e04bf05dc21d1dcb3131",
    "dashboard_jsonl.py": "871099de2c1734a6a8e855578b3dedbb0dccfba2",
    "dashboard_keynames.py": "ca1180bcc9add22a970d0cf14d44da509207b487",
    "dashboard_lifecycle.py": "6abc694bc8c4c5aa4fd35485c03081c42a9cf59a",
-   "dashboard_media.py": "23cf682bcd3e6ccfb85073b0c9af8338d75e49fb",
+   "dashboard_media.py": "66b917fa0b8bf605eed3ffbffe7f949e7cf4d566",
    "dashboard_pane.py": "29ad9fa818974f80e5115b66bf322dfb8974a468",
    "dashboard_projects.py": "4f64ea816703fb3e370664396445df89446ba5bb",
    "dashboard_remind.py": "dfe739eb7dd98283d6300abcf84381ce901cfa3b",
@@ -1372,6 +1373,122 @@
    "body": "# B0aa: Dated brief\n\nSome words here.\n"
   },
   {
+   "name": "doc-get-archived",
+   "status_line": "HTTP/1.0 200 OK",
+   "headers": [
+    [
+     "Server",
+     "<SERVER>"
+    ],
+    [
+     "Date",
+     "<DATE>"
+    ],
+    [
+     "Content-Type",
+     "text/plain; charset=utf-8"
+    ],
+    [
+     "Content-Length",
+     "52"
+    ],
+    [
+     "Cache-Control",
+     "no-store"
+    ],
+    [
+     "X-Content-Type-Options",
+     "nosniff"
+    ],
+    [
+     "X-Doc-Sha256",
+     "eb8a254263dee5a04adc6d122cd471d5ee0d89eb927872621d9446ef4f0ec4af"
+    ],
+    [
+     "X-Doc-Path",
+     "<ROOT>/archive/architect/local/briefs/2025-01-01-old.md"
+    ],
+    [
+     "X-Page-Rev",
+     "9d7db15d8b055591"
+    ]
+   ],
+   "gzip": false,
+   "body": "# Archived brief\n\nmoved here by the monthly archive\n"
+  },
+  {
+   "name": "doc-get-archived-not-briefs",
+   "status_line": "HTTP/1.0 404 Not Found",
+   "headers": [
+    [
+     "Server",
+     "<SERVER>"
+    ],
+    [
+     "Date",
+     "<DATE>"
+    ],
+    [
+     "Content-Type",
+     "application/json; charset=utf-8"
+    ],
+    [
+     "Content-Length",
+     "50"
+    ],
+    [
+     "Cache-Control",
+     "no-store"
+    ],
+    [
+     "X-Content-Type-Options",
+     "nosniff"
+    ],
+    [
+     "X-Page-Rev",
+     "9d7db15d8b055591"
+    ]
+   ],
+   "gzip": false,
+   "body": "{\"error\": \"no such document\", \"code\": \"not_found\"}"
+  },
+  {
+   "name": "files-archived",
+   "status_line": "HTTP/1.0 200 OK",
+   "headers": [
+    [
+     "Server",
+     "<SERVER>"
+    ],
+    [
+     "Date",
+     "<DATE>"
+    ],
+    [
+     "Content-Type",
+     "text/plain; charset=utf-8"
+    ],
+    [
+     "Content-Length",
+     "52"
+    ],
+    [
+     "Cache-Control",
+     "no-store"
+    ],
+    [
+     "X-Content-Type-Options",
+     "nosniff"
+    ],
+    [
+     "X-Page-Rev",
+     "9d7db15d8b055591"
+    ]
+   ],
+   "gzip": false,
+   "body": "# Archived brief\n\nmoved here by the monthly archive\n"
+  },
+  {
    "name": "doc-get-secret-brief",
    "status_line": "HTTP/1.0 200 OK",
    "headers": [
@@ -2501,7 +2618,7 @@
     ],
     [
      "Content-Length",
-     "118"
+     "156"
     ],
     [
      "Cache-Control",
@@ -2517,7 +2634,7 @@
     ]
    ],
    "gzip": false,
-   "body": "{\"generated\": \"2099-01-01T00:00:00Z\", \"epoch\": 4070908800, \"sessions\": [], \"docs\": [], \"sources\": {\"docs\": \"pending\"}}"
+   "body": "{\"generated\": \"2099-01-01T00:00:00Z\", \"epoch\": 4070908800, \"sessions\": [], \"docs\": [], \"sources\": {\"docs\": \"pending\"}, \"meta\": {\"age_s\": 0, \"stale\": false}}"
   },
   {
    "name": "api-harness-diff",

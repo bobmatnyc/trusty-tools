@@ -43,7 +43,8 @@ pub(crate) fn il(cx: &mut Ctx) -> Res {
     cx.send_json(200, &body)
 }
 
-/// `GET /api/harness[?fast=1]`.
+/// `GET /api/harness[?fast=1]`: `fast` never waits on a rebuild and carries
+/// the data's age (`with_age`, ar-Tcq).
 pub(crate) fn harness(cx: &mut Ctx) -> Res {
     if !architect_get(cx)? {
         return Ok(());
@@ -52,15 +53,16 @@ pub(crate) fn harness(cx: &mut Ctx) -> Res {
         let snap = cx
             .st
             .harness_fast
-            .get(harness_build(cx, true))
+            .get(harness_build(cx, true), Some(std::time::Duration::ZERO))
             .map_err(RouteError::Internal)?;
-        let body = crate::pyval::dumps(&snap, None, true).into_bytes();
+        let aged = super::harness_cache::with_age(&snap, cx.st.opts.clock.now_unix());
+        let body = crate::pyval::dumps(&aged, None, true).into_bytes();
         return cx.send(200, body, "application/json; charset=utf-8", "no-store", None);
     }
     let snap = cx
         .st
         .harness
-        .get(harness_build(cx, false))
+        .get(harness_build(cx, false), None)
         .map_err(RouteError::Internal)?;
     let (body, gz) = {
         let mut memo = cx.st.hbody.lock().unwrap_or_else(|p| p.into_inner());
@@ -84,7 +86,7 @@ pub(crate) fn harness_diff(cx: &mut Ctx) -> Res {
     }
     cx.st
         .harness
-        .get(harness_build(cx, false))
+        .get(harness_build(cx, false), None)
         .map_err(RouteError::Internal)?;
     let id = first(&cx.query, "id").unwrap_or("").to_owned();
     match cx.st.views.harness_diff(&id)? {
@@ -114,7 +116,7 @@ pub(crate) fn fleet(cx: &mut Ctx) -> Res {
     }
     let views = Arc::clone(&cx.st.views);
     let build: HarnessBuild = Arc::new(move || loads(&views.fleet().map_err(|e| e.to_string())?));
-    let snap = cx.st.fleet.get(build).map_err(RouteError::Internal)?;
+    let snap = cx.st.fleet.get(build, None).map_err(RouteError::Internal)?;
     cx.send_value(200, &snap)
 }
 

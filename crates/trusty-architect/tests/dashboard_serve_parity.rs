@@ -151,6 +151,11 @@ impl Views for FakeViews {
         (project == "architect" && segs == ["media", "x.svg"])
             .then(|| (self.root.join("media/x.svg"), "image/svg+xml".into()))
     }
+    fn archive_roots(&self, project: &str, rel: &[String]) -> Vec<PathBuf> {
+        let arch = self.root.join("archive").join(project);
+        let briefs = rel.len() >= 2 && rel[0] == "local" && rel[1] == "briefs";
+        if briefs && arch.is_dir() { vec![arch] } else { Vec::new() }
+    }
     fn archive_media(&self, id: &str) -> Result<String, ViewError> {
         Ok(format!("{{\"archived\": {}}}", js(id)))
     }
