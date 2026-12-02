@@ -806,6 +806,7 @@ fn with_verify_failure_flips_all_ok() {
         ensure_ok: true,
         members: Vec::new(),
         verified: false,
+        services_skipped: None,
     };
     let folded = base.clone().with_verify(verify_failed);
     assert!(
@@ -827,10 +828,31 @@ fn with_verify_success_preserves_all_ok() {
         ensure_ok: true,
         members: Vec::new(),
         verified: true,
+        services_skipped: None,
     };
     let folded = base.with_verify(verify_ok);
     assert!(folded.all_ok);
     assert_eq!(folded.exit_code(), 0);
+}
+
+/// Why (#12485): the `--no-service` opt-out must never mask a broken install.
+/// What: its verify report folded into a report with a failed member still
+/// exits 2; with every member installed it exits 0.
+/// Test: This is the test.
+#[test]
+fn no_service_verify_keeps_a_failed_install_non_zero_12485() {
+    let daemons = crate::commands::stable_set::daemon_members();
+    let skipped = crate::commands::verify_tail::VerifyTailReport::services_skipped(&daemons);
+    let passed = InstallReport::build(vec![outcome("trusty-search", true, "installed")])
+        .with_verify(skipped.clone());
+    assert_eq!(passed.exit_code(), 0);
+    let failed =
+        InstallReport::build(vec![outcome("trusty-search", false, "boom")]).with_verify(skipped);
+    assert_eq!(
+        failed.exit_code(),
+        2,
+        "--no-service masked a failed install"
+    );
 }
 
 /// Why: The exit code must track the verdict for automation.

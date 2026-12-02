@@ -187,7 +187,29 @@ pub struct VerifyTailReport {
     /// member never fails the run then (graceful-degrade, demo-critical fix) —
     /// and EVERY row when there are none (#5806, see [`VerifyTailReport::build`]).
     pub verified: bool,
+    /// #12485: `Some` when `--no-service` opted out, so no daemon was probed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub services_skipped: Option<ServicesSkipped>,
 }
+
+/// The daemon checks `--no-service` skipped, and how to run them (#12485).
+///
+/// Why: the opt-out is a choice, not a failure; the report says what it did
+/// not check instead of reading the never-started daemons as `down`.
+/// What: the selected daemon members and the command that starts them.
+/// Test: `tests::no_service_verify_probes_no_daemon_12485`.
+#[derive(Clone, Debug, Serialize)]
+pub struct ServicesSkipped {
+    /// Why the checks were skipped.
+    pub reason: &'static str,
+    /// Crate names of the selected daemon members that were not checked.
+    pub daemons: Vec<String>,
+    /// The command that starts and checks them.
+    pub run: &'static str,
+}
+
+/// The command [`ServicesSkipped::run`] names (#12485).
+pub const START_THEN_CHECK: &str = "tctl start && tctl status";
 
 impl VerifyTailReport {
     /// Build a report and derive the overall `verified` verdict.
@@ -242,6 +264,34 @@ impl VerifyTailReport {
             ensure_ok,
             verified: ensure_ok && health_ok,
             members,
+            services_skipped: None,
+        }
+    }
+
+    /// The `--no-service` report: no daemon row, verified (#12485).
+    ///
+    /// Why: binaries and versions are checked by the install's own health
+    /// gate and the deployment audit, which still fail the run; the daemons
+    /// were never started, so there is no health to gate on.
+    /// What: `ensure_ok` and `verified` true, no rows, and a
+    /// [`ServicesSkipped`] naming every daemon member of `selected`.
+    /// Test: `tests::no_service_verify_probes_no_daemon_12485`,
+    /// `install_tests::no_service_verify_keeps_a_failed_install_non_zero_12485`.
+    pub(crate) fn services_skipped(selected: &[StableMember]) -> Self {
+        Self {
+            command: "install.verify",
+            ensure_ok: true,
+            members: Vec::new(),
+            verified: true,
+            services_skipped: Some(ServicesSkipped {
+                reason: "--no-service / TCTL_NO_SERVICE_BOOTSTRAP",
+                daemons: selected
+                    .iter()
+                    .filter(|m| m.daemon)
+                    .map(|m| m.crate_name.clone())
+                    .collect(),
+                run: START_THEN_CHECK,
+            }),
         }
     }
 }
@@ -769,12 +819,50 @@ fn project_stages(euid: Option<u32>, root: &std::path::Path) -> bool {
 /// `ensure`'s own logic, not its CLI render, so no duplicate JSON/stdout is
 /// emitted), then verifies every DAEMON member in `selected` (with the #2498
 /// kickstart retry), and builds the report.
+/// #12485: `service_enabled == false` (`--no-service`) runs neither the
+/// project stages nor any daemon probe; see [`run_verify_tail_with`].
 /// Test: side-effecting (filesystem + network + subprocess); the pure pieces
-/// it composes (`needs_kickstart`, `VerifyTailReport::build`) are unit tested.
-pub fn run_verify_tail(selected: &[StableMember]) -> VerifyTailReport {
-    let root = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-    // #10320: as root, skip the project stages; install itself still runs.
-    let ensure_ok = project_stages(super::ensure::root_guard::effective_uid(), &root);
+/// it composes (`needs_kickstart`, `VerifyTailReport::build`) are unit tested,
+/// and the opt-out branch by `tests::no_service_verify_probes_no_daemon_12485`.
+pub fn run_verify_tail(selected: &[StableMember], service_enabled: bool) -> VerifyTailReport {
+    run_verify_tail_with(
+        selected,
+        service_enabled,
+        || {
+            let root = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+            // #10320: as root, skip the project stages; install itself still runs.
+            project_stages(super::ensure::root_guard::effective_uid(), &root)
+        },
+        verify_one,
+    )
+}
+
+/// [`run_verify_tail`] with its daemon-touching steps behind closures (#12485).
+///
+/// Why: `--no-service` must not dial, wait on, or start a daemon. A probe of
+/// trusty-analyze starts it (#6350) and a down launchd member costs a ~60s
+/// poll, so the opt-out has to stop before either runs; the closures let a
+/// test count that nothing ran.
+/// What: when `!service_enabled`, returns [`VerifyTailReport::services_skipped`]
+/// without calling `stages` or `verify`. Otherwise runs `stages` (the ensure
+/// verdict), then `verify` per daemon member under the aggregate budget.
+/// Test: `tests::no_service_verify_probes_no_daemon_12485`,
+/// `tests::service_verify_still_probes_every_daemon_12485`.
+fn run_verify_tail_with<S, V>(
+    selected: &[StableMember],
+    service_enabled: bool,
+    stages: S,
+    mut verify: V,
+) -> VerifyTailReport
+where
+    S: FnOnce() -> bool,
+    V: FnMut(&StableMember, Duration) -> VerifyRow,
+{
+    // #12485: the opt-out skips every step that can reach a daemon.
+    if !service_enabled {
+        return VerifyTailReport::services_skipped(selected);
+    }
+    let ensure_ok = stages();
 
     // #3836 MEDIUM fix: `verify_one` folds sequentially over every daemon
     // member, and each one's poll wait can run up to ~55s — an AGGREGATE
@@ -788,7 +876,7 @@ pub fn run_verify_tail(selected: &[StableMember]) -> VerifyTailReport {
         .filter(|m| m.daemon)
         .map(|m| {
             let remaining = AGGREGATE_POLL_BUDGET.saturating_sub(budget_clock.elapsed());
-            verify_one(m, remaining)
+            verify(m, remaining)
         })
         .collect();
 
@@ -898,6 +986,19 @@ fn any_budget_exhausted(members: &[VerifyRow]) -> bool {
 /// `VerifyTailReport::build`.
 pub fn print_human(report: &VerifyTailReport) {
     println!("tctl install — verify");
+    // #12485: state the skipped checks and the command, not a down verdict.
+    if let Some(skipped) = &report.services_skipped {
+        println!("  daemons not started or checked ({})", skipped.reason);
+        if !skipped.daemons.is_empty() {
+            println!("  skipped: {}", skipped.daemons.join(", "));
+        }
+        println!("  to start and check them: {}", skipped.run);
+        println!(
+            "verify: {} (binaries and versions)",
+            colour("VERIFIED", "32")
+        );
+        return;
+    }
     println!(
         "  ensure               {}",
         if report.ensure_ok { "ok" } else { "FAILED" }
