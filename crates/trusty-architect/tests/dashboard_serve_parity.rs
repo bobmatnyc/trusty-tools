@@ -6,7 +6,8 @@
 //! the same fixed or echoed bodies the recorder's Python fakes returned.
 //! Status line, header names, order and values, and the body must match;
 //! `Date`, `Server`, the temp path, a store add's random id and a gzip
-//! body's length are normalised as the recorder normalised them.
+//! body's length are normalised as the recorder normalised them; the length
+//! of a body that carries the temp path is too (it varies with the path).
 
 mod golden_source;
 
@@ -403,7 +404,8 @@ fn parse(data: &[u8], tree: &Path) -> Got {
     if gz {
         body = gunzip(&body);
     }
-    let real = std::fs::canonicalize(tree).expect("canonical");
+    // A tree that does not exist (the cancel test) normalises its plain path only.
+    let real = std::fs::canonicalize(tree).unwrap_or_else(|_| tree.to_owned());
     let (real, plain) = (real.to_string_lossy(), tree.to_string_lossy());
     let fix = |s: &str| s.replace(&*real, "<ROOT>").replace(&*plain, "<ROOT>");
     let headers = raw
@@ -418,13 +420,42 @@ fn parse(data: &[u8], tree: &Path) -> Got {
             (k.clone(), v)
         })
         .collect();
+    let raw_len = body.len();
     let body = norm_ids(&fix(&String::from_utf8(body).expect("utf-8 body")));
+    let headers = root_len(headers, &body, gz, Some(raw_len));
     Got {
         status_line,
         headers,
         gzip: gz,
         body,
     }
+}
+
+/// A body that carries the temp tree path has a length that depends on that
+/// path (Python's `mkdtemp` and `tempfile` name it differently, and so do
+/// hosts), so its `Content-Length` becomes `<ROOT-LEN>`. On the Rust side the
+/// header must first equal the raw body's length.
+fn root_len(
+    headers: Vec<(String, String)>,
+    body: &str,
+    gz: bool,
+    raw_len: Option<usize>,
+) -> Vec<(String, String)> {
+    if gz || !body.contains("<ROOT>") {
+        return headers;
+    }
+    headers
+        .into_iter()
+        .map(|(k, v)| {
+            if k != "Content-Length" {
+                return (k, v);
+            }
+            if let Some(n) = raw_len {
+                assert_eq!(v, n.to_string(), "Content-Length matches the raw body");
+            }
+            (k, "<ROOT-LEN>".to_owned())
+        })
+        .collect()
 }
 
 fn fill(s: &str, port: u16, plan_sha: &str, etags: &HashMap<String, String>) -> String {
@@ -538,6 +569,12 @@ fn dashboard_serve_matches_python_goldens() {
                 )
             })
             .collect();
+        let exp_headers = root_len(
+            exp_headers,
+            exp["body"].as_str().unwrap_or(""),
+            exp["gzip"].as_bool().unwrap_or(false),
+            None,
+        );
         let mut diff = Vec::new();
         if got.status_line != exp["status_line"].as_str().unwrap_or("") {
             diff.push(format!(
