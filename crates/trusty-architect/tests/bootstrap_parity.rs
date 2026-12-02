@@ -1,7 +1,9 @@
 //! #12290 W3b-1: the init.sh, doctor.sh and architect-start.sh goldens replay against the port.
 //!
-//! `fixtures/bootstrap/gen.py` ran the frozen scripts (P2 freeze `0fbbc81eed`)
-//! in synthetic checkouts with shell stand-ins for the hook installer, the
+//! `fixtures/bootstrap/gen.py` ran init.sh and doctor.sh at the P2 freeze
+//! `0fbbc81eed` and (#12433) architect-start.sh and
+//! architect_config.py from the bundled `python/trusty-architect/scripts` at
+//! trusty-tools `6ef3c3d5ad`, in synthetic checkouts with shell stand-ins for the hook installer, the
 //! poller start, the RC restore and datg, and a tmux stand-in. Each run here
 //! rebuilds the checkout, runs the port's verb with the same argv and
 //! environment (`DATG_CMD` naming the datg stand-in), and must match stdout,
@@ -14,7 +16,7 @@ mod golden_source;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use golden_source::source_problems;
+use golden_source::{bundled_source_problems, source_problems};
 use serde_json::{Value, json};
 use trusty_architect::bootstrap::{Deps, doctor, init, start};
 
@@ -96,6 +98,13 @@ fn build(g: &Value, case: &Value) -> World {
         .map(|(k, v)| (k.clone(), v.as_str().expect("v").replace("<W>", &w)))
         .collect();
     env.push(("DATG_CMD".into(), format!("/bin/sh {w}/datg.sh")));
+    // #12433: a case's own variables (ARCHITECT_SESSION, TMUX_SOCKET).
+    if let Some(extra) = case["env"].as_object() {
+        for (k, v) in extra {
+            env.retain(|(n, _)| n != k);
+            env.push((k.clone(), v.as_str().expect("v").replace("<W>", &w)));
+        }
+    }
     World {
         _dir: dir,
         root,
@@ -104,14 +113,17 @@ fn build(g: &Value, case: &Value) -> World {
     }
 }
 
-const NEXT: &str = "\nNext (full checklist: README.md, \"Post-launch\"):\n";
+/// The bundled script's last line when the poller does not start (#12433).
+const STOPPED: &str = "\nnot started: start-fleet-poll.sh failed (see above)\n";
 
 /// The check that holds instead of equality for a case the port answers differently on purpose.
 /// `None`: the case is not a departure.
 fn departure(name: &str, want: &Value, got: (&str, &str, i32), tree_ok: bool) -> Option<bool> {
     let (stdout, stderr, code) = got;
+    let code = i64::from(code);
     let w_out = want["stdout"].as_str().unwrap_or("");
     let w_err = want["stderr"].as_str().unwrap_or("");
+    let w_code = want["code"].as_i64().unwrap_or(-1);
     let ok = match name {
         // #12290: a settings file that does not parse is one `init:` line, not a traceback.
         "init-settings-null-env" | "init-settings-corrupt" => {
@@ -121,18 +133,16 @@ fn departure(name: &str, want: &Value, got: (&str, &str, i32), tree_ok: bool) ->
                 && stderr.contains(reason)
                 && stderr.starts_with("init: .claude/settings.json: ")
         }
-        // #12290: a failed poller start stops init --start with exit 1 before the Next block.
-        "init-start-poll-fails" => {
-            let head = w_out.split(NEXT).next().unwrap_or("");
-            code == 1 && stdout == head && stderr == w_err
-        }
-        // #12290: a failed poller start or RC restore exits 1 (the script exits 0).
-        "start-poll-fails" | "start-rc-fails" => code == 1 && stdout == w_out && stderr == w_err,
+        // #12290: a failed RC restore exits 1 (the bundled script exits 0).
+        "start-rc-fails" => code == 1 && stdout == w_out && stderr == w_err,
+        // #12290: the port names the poller script in its own line where bash prints its error.
         "start-poll-missing" => {
-            code == 1
+            code == w_code
                 && stdout == w_out
                 && stderr.starts_with("architect-start: <W>/scripts/start-fleet-poll.sh: ")
                 && stderr.contains("No such file or directory")
+                && stderr.ends_with(STOPPED)
+                && w_err.ends_with(STOPPED)
         }
         _ => return None,
     };
@@ -149,14 +159,22 @@ fn run_verb(script: &str, args: &[String], d: &Deps<'_>) -> trusty_architect::sp
 }
 
 /// Why: a golden is parity evidence only against the frozen scripts it came from.
-/// What: `source` names the freeze and the three scripts.
+/// What: `source` names the freeze and init.sh and doctor.sh; `bundled_source`
+/// (#12433) names the trusty-tools commit, architect-start.sh and architect_config.py.
 /// Test: this test.
 #[test]
 fn bootstrap_golden_records_its_source() {
     let g = golden();
     assert_eq!(source_problems(&g), Vec::<String>::new());
-    for s in ["init.sh", "doctor.sh", "architect-start.sh"] {
+    assert_eq!(bundled_source_problems(&g), Vec::<String>::new());
+    for s in ["init.sh", "doctor.sh"] {
         assert!(g["source"]["scripts"].get(s).is_some(), "{s} has no source");
+    }
+    for s in ["architect-start.sh", "architect_config.py"] {
+        assert!(
+            g["bundled_source"]["scripts"].get(s).is_some(),
+            "{s} has no bundled source"
+        );
     }
 }
 
@@ -221,7 +239,8 @@ fn bootstrap_goldens_replay_against_the_port() {
             }
         }
     }
-    assert_eq!(departures, 6, "every departure case ran");
+    // #12433: start-poll-fails and init-start-poll-fails now match the bundled script.
+    assert_eq!(departures, 4, "every departure case ran");
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 

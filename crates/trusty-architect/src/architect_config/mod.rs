@@ -12,11 +12,19 @@
 //! is a [`ConfigError`] that names the path and the key, never the value.
 //! Unknown keys land in [`Config::unknown`]. Checks run in the script's
 //! order, so the first error is the script's first error.
+//! #12433: ported to the bundled copy (`python/trusty-architect/scripts`):
+//! `schema_version` is a known key; the `projects_root` and
+//! `claude_config_dir` defaults come from the install paths
+//! ([`install`]), read only when neither env nor the file decides; and
+//! [`cli`] is the script's `poll-interval|owner-name` command line.
 //! Known gap: an integer `poll_interval_s` past `u64` saturates where Python
 //! keeps it exact; `HOME` comes from the `env` lookup where the script reads
 //! `os.environ` (the same mapping when the caller passes the process env).
-//! Test: `architect_config_recordings_replay_clean_against_the_port`.
+//! Test: `architect_config_recordings_replay_clean_against_the_port`,
+//! `architect_config_bundled_recordings_replay_clean_against_the_port`.
 
+pub mod cli;
+mod install;
 mod paths;
 // #12277: the rig table (`local/rig.json`), one place for rig names.
 mod rig;
@@ -32,11 +40,12 @@ use crate::pyjson_load::{PyInt, PyValue, loads};
 pub const DEFAULT_PORT: i64 = 7890;
 /// `DEFAULT_POLL_INTERVAL_S` (#11369).
 pub const DEFAULT_POLL_INTERVAL_S: u64 = 60;
-/// `DEFAULT_PROJECTS_ROOT`.
+/// The frozen copy's `DEFAULT_PROJECTS_ROOT`; with no install override, the projects root.
 pub const DEFAULT_PROJECTS_ROOT: &str = "~/trusty-mpm-projects"; // path-literal: allow
-/// `DEFAULT_CLAUDE_CONFIG_DIR`.
+/// The frozen copy's `DEFAULT_CLAUDE_CONFIG_DIR`; with no install override, the claude-config dir.
 pub const DEFAULT_CLAUDE_CONFIG_DIR: &str = "~/.trusty-tools/trusty-mpm/claude-config"; // path-literal: allow
-const KNOWN: [&str; 9] = [
+// #12433: `schema_version` (bundled #11002) is known, so it is never `unknown`.
+const KNOWN: [&str; 10] = [
     "owner_name",
     "memory_palace",
     "dashboard_port",
@@ -46,6 +55,7 @@ const KNOWN: [&str; 9] = [
     "projects_root",
     "claude_config_dir",
     "poll_interval_s",
+    "schema_version",
 ];
 const REPO_FIELDS: [&str; 3] = ["slug", "gh_config_dir", "checkout"];
 
@@ -145,13 +155,17 @@ pub(crate) fn expand_home(path: &str, home: Option<&str>) -> String {
     paths::expanduser(path, home)
 }
 
-/// `default_claude_config_dir(environ)`: `CLAUDE_CONFIG_DIR`, else the default; absolute.
+/// `default_claude_config_dir(environ)`: `CLAUDE_CONFIG_DIR` made absolute,
+/// else `managed_claude_config_dir()` (#12433: the install's config dir).
 ///
 /// # Errors
-/// Only when the working directory cannot be read.
+/// When the working directory cannot be read, or (with `CLAUDE_CONFIG_DIR`
+/// unset) when the install config dir does not resolve.
 pub fn default_claude_config_dir(env: Env<'_>) -> Result<String, ConfigError> {
-    let dir = set(env, "CLAUDE_CONFIG_DIR").unwrap_or_else(|| DEFAULT_CLAUDE_CONFIG_DIR.into());
-    abs(&dir, env)
+    match set(env, "CLAUDE_CONFIG_DIR") {
+        Some(dir) => abs(&dir, env),
+        None => install::managed_claude_config_dir(env),
+    }
 }
 
 /// `default_path(root, environ)`: `ARCHITECT_CONFIG`, else `<root>/local/architect.json`.
@@ -387,13 +401,7 @@ pub fn load(root: &Path, env: Env<'_>) -> Result<Config, ConfigError> {
     let mut caps = caps(&path, get(&data, "caps"))?;
     let poll_interval_s = interval(&path, get(&data, "poll_interval_s"))?;
     let mut projects_root = string(&path, &data, "projects_root")?;
-    if projects_root.is_empty() {
-        projects_root = DEFAULT_PROJECTS_ROOT.into();
-    }
     let mut claude_dir = string(&path, &data, "claude_config_dir")?;
-    if claude_dir.is_empty() {
-        claude_dir = DEFAULT_CLAUDE_CONFIG_DIR.into();
-    }
     // See #10161: the environment wins over the file, one variable per key.
     if let Some(v) = set(env, "ARCHITECT_OWNER_NAME") {
         owner = v;
@@ -415,8 +423,16 @@ pub fn load(root: &Path, env: Env<'_>) -> Result<Config, ConfigError> {
     if let Some(v) = set(env, "ARCHITECT_PROJECTS_ROOT") {
         projects_root = v;
     }
+    // #12433: install paths only when neither env nor the file decides, so a
+    // broken install.toml cannot block an explicit value.
+    if projects_root.is_empty() {
+        projects_root = install::install_projects_root(env)?;
+    }
     if let Some(v) = set(env, "CLAUDE_CONFIG_DIR") {
         claude_dir = v;
+    }
+    if claude_dir.is_empty() {
+        claude_dir = install::managed_claude_config_dir(env)?;
     }
     if let Some(v) = set(env, "LOAD_FACTOR") {
         let x = py_float(&v).ok_or_else(|| fail("environment", "LOAD_FACTOR", "a number"))?;

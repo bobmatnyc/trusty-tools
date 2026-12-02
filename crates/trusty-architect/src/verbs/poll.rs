@@ -27,7 +27,7 @@ use crate::poller::steps::notify_macos::Osascript;
 use crate::poller::steps::scripts::{ScriptSteps, SystemSubprocess};
 use crate::poller::steps::usage::ScriptProbe;
 use crate::poller::watchdog::relaunch::{RELAUNCH_TIMEOUT, ScriptRelauncher, SystemScriptRunner};
-use crate::poller::{Config, MessageSink, RuleTriage, Runner, SUPERVISOR, SystemHostProbe};
+use crate::poller::{Config, MessageSink, RuleTriage, Runner, SystemHostProbe};
 use crate::tmux::SystemTmux;
 
 /// `fleet-poll.py`'s arguments.
@@ -57,9 +57,8 @@ pub fn poll_config(
     get: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Config, VerbError> {
     let set = |name: &str| get(name).filter(|v| !v.is_empty());
-    let supervisor = set("ARCHITECT_SESSION").unwrap_or_else(|| SUPERVISOR.to_owned());
-    let poll_session =
-        set("ARCHITECT_POLL_SESSION").unwrap_or_else(|| format!("{supervisor}-poll"));
+    // #12433: one derivation (`poller::skip`), shared with the governor.
+    let (supervisor, poll_session) = crate::poller::skip::architect_sessions(get);
     for (name, value) in [
         ("ARCHITECT_SESSION", &supervisor),
         ("ARCHITECT_POLL_SESSION", &poll_session),
@@ -81,8 +80,6 @@ pub fn poll_config(
     if let Some(file) = set("ARCHITECT_QUIET_SESSIONS_FILE") {
         config.quiet_sessions = PathBuf::from(file);
     }
-    config.supervisor = supervisor;
-    config.poll_session = poll_session;
     Ok(config)
 }
 
@@ -171,58 +168,31 @@ pub const POLL_INTERVAL_KEY: &str = "poll_interval_s";
 
 /// The cadence when `local/architect.json` names none; `architect_config.py`'s
 /// `DEFAULT_POLL_INTERVAL_S`.
-pub const DEFAULT_POLL_INTERVAL_S: u64 = 60;
+pub const DEFAULT_POLL_INTERVAL_S: u64 = crate::architect_config::DEFAULT_POLL_INTERVAL_S;
 
 /// The poll interval, as `--interval` text, every start path shares.
 ///
 /// Why: #11369 — the shell start scripts, `fleet-poll.py` and `tm architect
 /// poll` each carried their own default, so the running cadence depended on
 /// who started the poller.
-/// What: reads [`POLL_INTERVAL_KEY`] from the file `ARCHITECT_CONFIG` names
-/// (which must exist), else `<root>/local/architect.json`, the same lookup as
-/// `architect_config.py`. A missing or blank default file, or an absent key,
-/// gives [`DEFAULT_POLL_INTERVAL_S`].
-/// Test: `configured_interval_reads_architect_json` (tests/verbs_poll.rs);
+/// What: [`POLL_INTERVAL_KEY`] as [`crate::architect_config::load`] resolves
+/// it, so the poller starts only on a config the bundled `architect_config.py`
+/// accepts as a whole.
+/// Test: `configured_interval_reads_architect_json`,
+/// `configured_interval_refuses_a_config_the_loader_refuses` (tests/verbs_poll.rs);
 /// the cross-path parity test lives in `tm`'s `commands/architect.rs`.
 ///
 /// # Errors
-/// [`VerbError::Usage`] for an unreadable file, malformed JSON, a top level
-/// that is not an object, or a key that is not a whole number of at least 1;
-/// the message names the path and key, never the value.
+/// [`VerbError::Usage`] with the loader's message (path and key, never the
+/// value) for any config the loader refuses.
 pub fn configured_interval(
     root: &Path,
     get: &dyn Fn(&str) -> Option<String>,
 ) -> Result<String, VerbError> {
-    let named = get("ARCHITECT_CONFIG").filter(|v| !v.is_empty());
-    let path = named
-        .as_ref()
-        .map_or_else(|| root.join("local/architect.json"), PathBuf::from);
-    let shown = path.display();
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound && named.is_none() => {
-            return Ok(DEFAULT_POLL_INTERVAL_S.to_string());
-        }
-        // #11369: a named or unreadable file never falls back to the default.
-        Err(e) => return Err(VerbError::Usage(format!("{shown}: cannot read: {e}"))),
-    };
-    if text.trim().is_empty() {
-        return Ok(DEFAULT_POLL_INTERVAL_S.to_string());
-    }
-    let data: serde_json::Value = serde_json::from_str(&text)
-        .map_err(|e| VerbError::Usage(format!("{shown}: not valid JSON ({e})")))?;
-    let object = data
-        .as_object()
-        .ok_or_else(|| VerbError::Usage(format!("{shown}: the top level must be a JSON object")))?;
-    match object.get(POLL_INTERVAL_KEY) {
-        None => Ok(DEFAULT_POLL_INTERVAL_S.to_string()),
-        Some(value) => match value.as_u64() {
-            Some(secs) if secs >= 1 => Ok(secs.to_string()),
-            _ => Err(VerbError::Usage(format!(
-                "{shown}: {POLL_INTERVAL_KEY}: must be a whole number of seconds, at least 1"
-            ))),
-        },
-    }
+    // #12433: the one loader, not a reader that checked only this key.
+    crate::architect_config::load(root, get)
+        .map(|c| c.poll_interval_s.to_string())
+        .map_err(|e| VerbError::Usage(e.to_string()))
 }
 
 /// A bad interval is a usage error, as argparse's `type=int` makes it.

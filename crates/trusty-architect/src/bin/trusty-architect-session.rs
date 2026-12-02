@@ -1,10 +1,11 @@
 //! `trusty-architect-session effort-governor | effort-send | turn-active |
 //! architect-idle | session-relaunch | self-clear | fleet-restart |
-//! ctx-cycle | init | doctor | architect-start`: the Rust port of
-//! `effort-governor.py`, `effort-send.sh`, `turn-active.py`,
+//! ctx-cycle | init | doctor | architect-start | architect-config`: the Rust
+//! port of `effort-governor.py`, `effort-send.sh`, `turn-active.py`,
 //! `architect-idle.py`, `session-relaunch.sh`, `self-clear.sh`,
-//! `fleet-restart.sh` and `ctx-cycle.py` (#12289), and of `init.sh`,
-//! `doctor.sh` and `architect-start.sh` (#12290 W3b-1).
+//! `fleet-restart.sh` and `ctx-cycle.py` (#12289), of `init.sh`,
+//! `doctor.sh` and `architect-start.sh` (#12290 W3b-1), and of
+//! `architect_config.py`'s command line (#12433).
 //!
 //! Why: the drop-in for the four scripts, one binary with a verb each.
 //! What: finds the Architect checkout at or above the working directory (for
@@ -12,7 +13,7 @@
 //! `USAGE_LEDGER` or a transcript argument make it optional) and runs
 //! `trusty_architect::session::cli::run_live` on the system clock. It sends
 //! no keys and kills no server: each sending verb prints what it would send
-//! (#12289 AC1). `init`, `doctor` and `architect-start` run
+//! (#12289 AC1). `init`, `doctor`, `architect-start` and `architect-config` run
 //! `trusty_architect::bootstrap` with this process's environment and, when
 //! `DATG_CMD` is unset, the sibling `trusty-architect-il`.
 //! Test: `the_binary_runs_the_verbs_that_need_no_tmux`, `the_binary_wires_the_dry_run_sender`,
@@ -40,6 +41,8 @@ fn main() -> ExitCode {
             Some("init") => Some(bootstrap::init::run),
             Some("doctor") => Some(bootstrap::doctor::run),
             Some("architect-start") => Some(bootstrap::start::run),
+            // #12433: `architect_config.py poll-interval|owner-name`.
+            Some("architect-config") => Some(bootstrap::start::config),
             _ => None,
         };
     if let Some(verb) = boot {

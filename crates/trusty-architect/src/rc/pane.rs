@@ -12,8 +12,7 @@
 use std::path::PathBuf;
 
 use super::RcError;
-use crate::input::{InputState, classify_input};
-use crate::poller::steps::usage::probe::turn_running;
+use crate::input::{InputState, classify_turn};
 use crate::questions::{ExactTarget, QuestionsError, Socket, TmuxCli};
 
 /// Which of the scripts' two tmux paths a call takes.
@@ -91,14 +90,13 @@ impl RcTmux for NoTmux {
 /// `input-state.py <pane>`'s line less the pane: `<state> | <text[:100]>`,
 /// or `no-prompt |`.
 pub(crate) fn box_line(capture: &str) -> String {
-    let (state, text) = classify_input(capture);
-    let name = match state {
-        InputState::NoPrompt => return "no-prompt |".to_owned(),
-        s if s.accepts_input() && turn_running(capture) => "busy",
-        s => s.as_str(),
-    };
+    // #12433: the one `classify_turn` port, shared with the `input-state` verb.
+    let (state, text) = classify_turn(capture);
+    if state == InputState::NoPrompt {
+        return "no-prompt |".to_owned();
+    }
     let shown: String = text.chars().take(100).collect();
-    format!("{name} | {shown}")
+    format!("{state} | {shown}")
 }
 
 /// One session's pane: `=<s>` for `has-session`, `=<s>:` for the rest.

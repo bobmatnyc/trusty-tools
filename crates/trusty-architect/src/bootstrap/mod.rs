@@ -28,9 +28,11 @@
 //!   error:` line, exit 1 (the script prints a traceback);
 //! - doctor: `DATG_CMD` replaces `python3 scripts/datg.py` and defaults to the
 //!   Rust port;
-//! - architect-start: a `start-fleet-poll.sh` or `rc-restore.sh` that fails
-//!   or cannot run makes the command exit 1 after the rest of its output (the
-//!   script always exits 0);
+//! - architect-start (#12433: ported to the bundled copy, which stops on a
+//!   failed poller start too): an `rc-restore.sh` that fails or cannot run
+//!   makes the command exit 1 after the rest of its output (the script exits
+//!   0); a `start-fleet-poll.sh` that cannot run is one `architect-start:`
+//!   line where bash prints its own error;
 //! - init: the settings merge error is one `init:` line naming the file (the
 //!   script prints a Python traceback); both exit 1 and leave the settings
 //!   file as it was;
@@ -41,7 +43,7 @@
 //!   `install.toml` move it as they move tm's (the scripts read under `$HOME`).
 //!
 //! Test: `tests/hydrate_parity.rs`, `tests/bootstrap_parity.rs` (the frozen
-//! scripts' goldens), `tests/hydrate_fail_closed.rs` and `tests/bootstrap_fail_closed.rs`.
+//! scripts' goldens; architect-start's from the bundled copy, #12433), `tests/hydrate_fail_closed.rs` and `tests/bootstrap_fail_closed.rs`.
 
 pub mod doctor;
 pub mod hydrate;

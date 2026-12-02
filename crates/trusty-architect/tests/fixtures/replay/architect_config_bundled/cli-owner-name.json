@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "argv": [
+    "owner-name"
+  ],
+  "stdin": "",
+  "env": {
+    "ARCHITECT_CONFIG": "{ROOT}/cfg/ok.json"
+  },
+  "files": {
+    "cfg/bad.json": "{\"poll_interval_s\": 0}\n",
+    "cfg/ok.json": "{\"poll_interval_s\": 30, \"owner_name\": \"Sample Owner\"}\n"
+  },
+  "reads": [
+    "cfg/ok.json"
+  ],
+  "stdout": "Sample Owner\n",
+  "stderr": "",
+  "exit": 0,
+  "writes": {}
+}

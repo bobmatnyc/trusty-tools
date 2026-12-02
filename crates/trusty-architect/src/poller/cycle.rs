@@ -34,7 +34,7 @@ use super::completion::{completion_alerts, il_task_complete_for};
 use super::config::Config;
 use super::ctx::TranscriptCtx;
 use super::dep_health::{dep_health_step, read_tm_health};
-use super::events::read_events;
+use super::events::read_events_with;
 use super::host::{HostProbe, host_alerts};
 use super::inbox_alerts::{ctx_cycle_alerts, selftest_alerts};
 use super::listing::{Pane, capture, list_panes};
@@ -303,9 +303,10 @@ pub fn collect<T: Tmux + ?Sized>(
     }
     candidates.extend(selftest_alerts(&s.config.selftest_state, now));
     let failed = |e, log| Stopped::Failed(e, log);
-    match read_events(&s.config.events(), &mut state.events_offset, now) {
-        // #9822: a configured supervisor's own events drop too.
-        Ok(found) => candidates.extend(found.into_iter().filter(|a| !s.config.skips(&a.session))),
+    // #12433: the configured skip set (one source, `poller::skip`) drops events.
+    let skips = |session: &str| s.config.skips(session);
+    match read_events_with(&s.config.events(), &mut state.events_offset, now, &skips) {
+        Ok(found) => candidates.extend(found),
         Err(e) => return Err(failed(CycleError::Events(e), log)),
     }
     // See MB1595: fleet-poll.py's pm_intake_alerts, between events and host.
