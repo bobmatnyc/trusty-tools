@@ -9,8 +9,8 @@
 //! [`strip_tags`] (the text without its pure tag lines). Each regex is a
 //! hand matcher (the crate has no regex engine, #9171 A1) over the id
 //! grammar of [`super::tag`].
-//! Not ported: the structured `il` block (`parse_block`, `parse_handback`),
-//! which needs the dashboard mask's token shapes. See #12471.
+//! The structured `il` block (`parse_block`, `parse_handback`) is
+//! [`super::tag_block`] (#12471).
 //! Test: `tag_pulse_matches_python`.
 // #12293: W3d2, the task_tag remainder.
 

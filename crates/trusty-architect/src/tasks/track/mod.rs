@@ -24,6 +24,8 @@
 //! ([`pulse`], [`pulse_run`]), over [`drive_io`]; their writers take every path
 //! from the same [`shadow::ShadowRoot`], and the `factory-tasks`, `task-tag`
 //! and `task-pulse` verbs join the script entry points.
+//! W3d3 (#12471) adds the structured `il` block ([`tag_block`] over
+//! [`mask_shapes`]).
 //! Test: `tests/tasks_track_parity.rs`, `tests/tasks_track_part2.rs`,
 //! `tests/tasks_track_ingest.rs`, `tests/tasks_track_cli.rs`,
 //! `tests/tasks_w3d2.rs` and the `tests/tasks_w3d2_*.rs` files.
@@ -48,6 +50,7 @@ pub mod ingest_scan;
 pub mod iso;
 pub mod item_fields;
 mod ledger_files; // the file side of `token_ledger`
+pub mod mask_shapes; // #12471: W3d3 b
 pub mod movement;
 pub mod progress;
 pub mod progress_run;
@@ -59,6 +62,7 @@ pub mod shadow;
 pub mod spend;
 pub mod steer; // #12293: W3d2
 pub mod tag;
+pub mod tag_block; // #12471: W3d3 b
 pub mod tag_pulse; // #12293: W3d2
 pub mod tag_relay; // #12293: W3d2
 pub mod token_ledger;
