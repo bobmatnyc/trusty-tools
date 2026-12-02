@@ -153,7 +153,9 @@ async fn build_router_at(
     binding: ProjectBinding,
     data_dir: &std::path::Path,
 ) -> Result<(Router, Arc<SessionRegistry>, SharedWorkstreamStore)> {
-    let sessions = Arc::new(SessionRegistry::new());
+    // #12518 (S2a): managed sessions persist to trusty-memory.
+    let durable = Arc::new(crate::session::durable::DurableStore::resolve());
+    let sessions = Arc::new(SessionRegistry::new().with_durable_store(Arc::clone(&durable)));
     // #2074: materialize the embedded roster to `<project>/.trusty-code/agents/`
     // before resolving the agents directory, so every shipped role has a file, a
     // manifest entry, and a recorded origin. Projectless daemons write nothing.
@@ -170,8 +172,18 @@ async fn build_router_at(
     // registry before reconciling.
     let live_session_ids: std::collections::HashSet<String> =
         sessions.list().into_iter().map(|s| s.id).collect();
+    // #12518: keep the ids of durable sessions a later adopt restores; when
+    // memory cannot say which those are, prune no session id at all.
+    let durable_ids = durable
+        .durable_session_ids(&binding)
+        .await
+        .inspect_err(|e| {
+            tracing::warn!(error = %e, "workstream boot: durable session ids unavailable (#12518)")
+        })
+        .ok();
+    let keep = crate::session::durable::boot_keep_set(&live_session_ids, durable_ids);
     workstream_store
-        .reconcile_on_boot(&live_session_ids)
+        .reconcile_on_boot_keeping(keep.as_ref())
         .await
         .context("reconciling workstream store on boot")?;
     let workstreams = Arc::new(Mutex::new(workstream_store));

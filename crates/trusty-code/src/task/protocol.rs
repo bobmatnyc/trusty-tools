@@ -404,11 +404,20 @@ async fn task_run_with_permissions(
     }
     let managed =
         crate::session::managed_id::parse_param(p.managed_session_id.as_deref(), "task.run")?;
+    // #12518 (S2a): where a minted managed session writes its durable slots.
+    let mut durable_target = None;
     let existing = match (&p.session_id, &managed) {
         // Strict: an unknown id propagates `session_not_found` verbatim.
         (Some(id), _) => Some(registry.status(id)?),
-        // #12518: unknown is not an error; it mints below.
-        (None, Some(id)) => registry.status(id).ok(),
+        // #12518: unknown is restored from memory, else minted below; an
+        // unreadable memory fails closed.
+        (None, Some(id)) => match registry.lookup_managed(id, &binding).await? {
+            crate::session::registry::AdoptLookup::Known(session) => Some(*session),
+            crate::session::registry::AdoptLookup::Mint(target) => {
+                durable_target = target;
+                None
+            }
+        },
         (None, None) => None,
     };
     let session_id = match existing {
@@ -460,6 +469,7 @@ async fn task_run_with_permissions(
                 },
             )
             .await?;
+            registry.track_durable(&session_id, durable_target);
             if let Some(ws_id) = target {
                 registry.bind_workstream(&session_id, ws_id)?;
             }
@@ -469,6 +479,10 @@ async fn task_run_with_permissions(
 
     let mode = crate::mode::resolve_mode(p.mode.as_deref(), binding.root());
     registry.set_mode(&session_id, mode)?;
+    // #12518: the record and a running `/job` are durable before the run.
+    registry
+        .durable_begin_run(&session_id, &p.task_description)
+        .await;
 
     let llm = build_llm_client()?;
     let task_params = TaskRunParams {

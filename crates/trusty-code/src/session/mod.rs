@@ -35,8 +35,11 @@
 /// (#6637) `session.events`: the socket transport's live tail of one session,
 /// standing in for the notification channel `session.attach` cannot have over
 /// a one-frame-in, one-frame-out connection.
+pub mod durable;
 #[cfg(test)]
 pub(crate) mod durable_fake;
+#[path = "durable_restore.rs"]
+mod durable_restore;
 #[cfg(test)]
 #[path = "durable_tests.rs"]
 mod durable_tests;
