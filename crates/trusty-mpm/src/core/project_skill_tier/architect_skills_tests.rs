@@ -330,19 +330,18 @@ fn the_shipped_history_is_pinned_so_an_asset_edit_trips() {
         ),
         (
             "trusty-tools",
-            "c9eea9a0d301ad44dd542f9224b7c39d79f033654047bb5834aa8fa6f610e441",
+            // #12441: the environment-variables page named without a `docs/` path.
+            "453b8b783de48c4108e8d2b580a93c375e7a611ba3f10ae64e010b3e23004f9f",
         ),
     ];
     // #9997: a skill on its first release has no earlier text; its first
     // edit moves it off this list and its old hash into `previous`.
     // #11896: the drift-guard and improver skills moved into their agents.
-    const FIRST_RELEASE: [&str; 5] = [
+    const FIRST_RELEASE: [&str; 4] = [
         "architect-github",
         "architect-owner-model",
         "architect-drift-check",
         "architect-review",
-        // #12441: the crate reference and configuration map.
-        "trusty-tools",
     ];
     assert_eq!(PINNED.len(), SHIPPED.len());
     for (skill, (stem, pinned)) in shipped().iter().zip(PINNED) {
