@@ -20,7 +20,14 @@ pub mod il;
 mod il_cards;
 pub mod projects;
 mod projects_scan;
+pub mod tasks;
+mod tasks_db;
+mod tasks_rows;
 mod toml_lite;
+pub mod viz;
+mod viz_attr;
+mod viz_dirs;
+mod viz_tokens;
 
 use crate::pyjson_load::{PyInt, PyValue};
 

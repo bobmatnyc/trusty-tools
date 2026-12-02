@@ -3,7 +3,7 @@
 //! Why: each factory session carries a task of its standing actions, and
 //! the Architect checks it runs on its cadence (IN0035).
 //! What: the rules ([`parse_cadence`], [`summarize`], [`is_factory_report`],
-//! [`run_state`], [`run_progress`], [`session_active`]), the run detection
+//! [`run_state`], [`window_pct`], [`run_progress`], [`session_active`]), the run detection
 //! [`last_done_msg`], [`check`] (advance each factory item from its newest
 //! `done` report, list the overdue ones) and [`seed`] (one task per factory
 //! session that has none). Both return the store writes they would make as
@@ -193,6 +193,18 @@ pub fn run_state(f: &Json, now: f64) -> &'static str {
     match epoch(f.get("next_due")) {
         Some(due) if now > due => "overdue",
         _ => "moving",
+    }
+}
+
+/// Why: `window_pct(f, now)`, the Tasks view's bar for a factory task's
+/// current cadence window (#12299).
+/// What: 100 while [`run_state`] is `moving`, else 0.
+/// Test: `window_pct_matches_python` (tests/views_parity.rs).
+pub fn window_pct(f: &Json, now: f64) -> i64 {
+    if run_state(f, now) == "moving" {
+        100
+    } else {
+        0
     }
 }
 
