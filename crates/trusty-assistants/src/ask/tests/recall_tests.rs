@@ -82,3 +82,57 @@ fn a_large_log_is_bounded_and_newest_wins_ties() {
         assert!(text.chars().count() <= RECALL_MAX_TURN_CHARS + " / A: ".len());
     }
 }
+
+/// #12453 M2: a question that shares no content word with the fact still
+/// recalls it, through a shared concept.
+#[test]
+fn paraphrased_questions_recall_facts_that_share_no_word() {
+    let cases = [
+        ("My daughter's name is Ines.", "What is my kid called?"),
+        ("I am employed at Acme Corp.", "Where do I work?"),
+        ("My flight to Denver leaves Friday.", "When do I fly out?"),
+        (
+            "My son is allergic to peanuts.",
+            "Does my child have allergies?",
+        ),
+    ];
+    for (fact, question) in cases {
+        let shared: Vec<String> = query_tokens(fact)
+            .intersection(&query_tokens(question))
+            .cloned()
+            .collect();
+        assert!(
+            shared.is_empty(),
+            "{fact:?} / {question:?} share {shared:?}"
+        );
+        let log = [turn(0, fact, "Noted.")];
+        let block = recall_block(&log, question)
+            .unwrap_or_else(|| panic!("{question:?} recalled nothing for {fact:?}"));
+        assert!(block.contains(fact), "{block}");
+    }
+}
+
+/// #12453 M2: the correction entry itself is labelled current and the entry
+/// it corrects is labelled superseded; a later mention with no correction
+/// word gets no label.
+#[test]
+fn a_correction_entry_is_labelled_current() {
+    let log = [
+        turn(0, "The meeting is on Tuesday.", "Noted."),
+        turn(1, "Actually the meeting moved to Thursday.", "Updated."),
+        turn(2, "Book a room for the meeting.", "Booked."),
+    ];
+    let block = recall_block(&log, "When is the meeting?").expect("a match");
+    let line = |needle: &str| {
+        block
+            .lines()
+            .find(|l| l.contains(needle))
+            .unwrap_or_else(|| panic!("no entry with {needle:?}: {block}"))
+            .to_string()
+    };
+    assert!(line("Thursday").contains("(current)"), "{block}");
+    assert!(!line("Tuesday").contains("(current)"), "{block}");
+    assert!(line("Tuesday").contains("(superseded)"), "{block}");
+    assert!(!line("Book a room").contains("(current)"), "{block}");
+    assert_eq!(entry_lines(&block), [1, 2, 3]);
+}

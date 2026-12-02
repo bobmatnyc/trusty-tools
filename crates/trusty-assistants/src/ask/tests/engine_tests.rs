@@ -403,6 +403,109 @@ async fn no_match_leaves_the_system_prompt_unchanged() {
     assert_eq!(system, crate::ask::system_prompt(&home, &instructions));
 }
 
+/// The recall entry line of `system` that contains `needle`.
+fn entry_with(system: &str, needle: &str) -> String {
+    system
+        .lines()
+        .find(|l| l.starts_with("[turn ") && l.contains(needle))
+        .unwrap_or_else(|| panic!("no recall entry with {needle:?}: {system}"))
+        .to_string()
+}
+
+/// #12453 M2 criterion 1: window 2, 30 turns logged, and a question sharing
+/// no content word with turn 1's fact still puts that fact, with its turn
+/// number and timestamp, in the model request.
+#[tokio::test]
+async fn a_paraphrased_question_recalls_a_fact_from_thirty_turns_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    add_ask_table(&home, "[ask]\nmax_replay_turns = 2\n");
+    let log = TurnLog::for_home(&home);
+    log.append(&TurnRecord::now("My daughter's name is Ines.", "Noted."))
+        .unwrap();
+    for i in 2..=30 {
+        log.append(&TurnRecord::now(
+            &format!("Garden note {i}: water the tomatoes."),
+            "Done.",
+        ))
+        .unwrap();
+    }
+    let first = log.read().unwrap()[0].clone();
+
+    let system = system_for(&home, &tmp, "What is my kid called?").await;
+    let entry = entry_with(&system, "Ines");
+    assert!(
+        entry.starts_with(&format!("[turn 1 · {}]", first.at)),
+        "{entry}"
+    );
+}
+
+/// #12453 M2 criterion 2: a correction and its original are both recalled,
+/// the correction after the original, and the correction entry itself is
+/// labelled current.
+#[tokio::test]
+async fn a_correction_is_recalled_after_the_original_and_labelled_current() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    add_ask_table(&home, "[ask]\nmax_replay_turns = 2\n");
+    ask_all(
+        &home,
+        &tmp,
+        &[
+            ("The meeting is on Tuesday.", "Noted."),
+            ("Actually the meeting moved to Thursday.", "Updated."),
+            ("Garden note: water the tomatoes.", "Done."),
+            ("Garden note: weed the beds.", "Done."),
+        ],
+    )
+    .await;
+
+    let system = system_for(&home, &tmp, "What day do we meet?").await;
+    let old = system.find("Tuesday").expect("original recalled");
+    let new = system.find("Thursday").expect("correction recalled");
+    assert!(
+        old < new,
+        "the correction comes after the original: {system}"
+    );
+    assert!(
+        entry_with(&system, "Thursday").contains("(current)"),
+        "{system}"
+    );
+    assert!(
+        !entry_with(&system, "Tuesday").contains("(current)"),
+        "{system}"
+    );
+}
+
+/// #12453 M2 criterion 3: concept matching reads only the asking home's log.
+#[tokio::test]
+async fn paraphrase_recall_never_crosses_into_another_home() {
+    let tmp_a = tempfile::tempdir().unwrap();
+    let tmp_b = tempfile::tempdir().unwrap();
+    let home_a = instance(&tmp_a);
+    let home_b = instance(&tmp_b);
+    ask_all(
+        &home_a,
+        &tmp_a,
+        &[("My daughter's name is Ines.", "Noted.")],
+    )
+    .await;
+    add_ask_table(&home_b, "[ask]\nmax_replay_turns = 1\n");
+    ask_all(
+        &home_b,
+        &tmp_b,
+        &[
+            ("My son's name is Teo.", "Noted."),
+            ("Garden note: water the tomatoes.", "Done."),
+        ],
+    )
+    .await;
+
+    let system = system_for(&home_b, &tmp_b, "What is my kid called?").await;
+    assert!(system.contains("Teo"), "B's own fact is recalled: {system}");
+    assert!(!system.contains("Ines"), "A's turn leaked into B: {system}");
+}
+
 /// #11650 item 2: a partial last line no longer blocks every later ask.
 #[tokio::test]
 async fn an_ask_recovers_from_a_corrupt_last_line() {
