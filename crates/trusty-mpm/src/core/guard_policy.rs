@@ -167,8 +167,9 @@ pub fn render_markdown() -> String {
          after it starts) it still refuses writes; read-only tools and exactly `tm doctor`, \
          `tm install ...` and `cargo install trusty-mpm --version <v> --locked` run. A debug \
          build arms no watchdog, because an unoptimized `tm` can take longer than 8 s on a \
-         megabyte command; there a stall falls through to Claude Code's 10 s block. When the `tm` binary is \
-         missing or cannot start, no guard code runs and Claude Code's `onFailure: \"block\"` \
+         megabyte command; there a stall falls through to Claude Code's 10 s hook timeout. When the \
+         guard hook times out, or the `tm` binary is missing or cannot start, a PM or agent call \
+         runs (#12435); in the Architect's session Claude Code's `onFailure: \"block\"` \
          refuses every tool: from a terminal outside the session, reinstall with \
          `cargo install trusty-mpm --version <v> --locked`, or set `[pm_guard] enabled = false` \
          in `~/.trusty-mpm/config.toml` and relaunch the session.\n\n", // path-literal: allow

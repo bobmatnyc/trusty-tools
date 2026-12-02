@@ -5,7 +5,9 @@
 //! guard that panicked out of `main` let the tool call through, and a guard
 //! still judging at the 10 s hook timeout is cancelled. `onFailure: "block"`
 //! on the hook entry (#10600, `session_launch::settings`) turns both into a
-//! refusal of EVERY tool, which locks a session out of its own repair. This
+//! refusal of EVERY tool, which locks a session out of its own repair
+//! (#12435: only the Architect's entry still carries it; a PM or agent entry
+//! fails open). This
 //! module decides in-process first: a failure refuses writes and lets the
 //! fixed recovery allowlist through (`pm_guard_recovery`). It also gives every
 //! deny site one call that audits under the policy's own label (#10641).
@@ -50,8 +52,9 @@ pub(crate) const GUARD_DEADLINE: Duration = Duration::from_secs(8);
 /// loaded test run (`MEGABYTE_RUN_CEILING` in
 /// `tests/tm_hook_pm_guard_stdin_7975.rs`), so the watchdog would replace a
 /// content verdict with GP-049. The Architect ruled (option 3): no watchdog in
-/// debug builds. There a stall falls through to Claude Code's 10 s
-/// `onFailure: "block"`; the panic and error arms still apply the allowlist.
+/// debug builds. There a stall falls through to Claude Code's 10 s hook
+/// timeout (#12435: it refuses only in the Architect's session); the panic and
+/// error arms still apply the allowlist.
 /// What: `!cfg!(debug_assertions)`.
 /// Test: `the_watchdog_is_armed_in_release_builds_only`.
 pub(crate) const fn watchdog_enabled() -> bool {
