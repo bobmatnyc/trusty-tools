@@ -80,49 +80,66 @@ fn window8_screen_change_on_an_alerted_epoch_alerts_at_once() {
     );
 }
 
-/// The window-8 ruling: the owner kinds the scheduler does not raise yet
-/// (#11881) stay out of the percentages and are counted apart, under the
-/// names fleet-poll.py's records carry.
-/// Red on origin/main: they were poller-only rows and failed the verdict.
+/// The six window-8 owner kinds, as fleet-poll.py's records name them.
+const OWNER_KINDS: [&str; 6] = [
+    "owner_feedback",
+    "owner_unpark_due",
+    "owner_command",
+    "owner_interactive",
+    "owner_effort",
+    "steer",
+];
+
+/// #11881: the scheduler raises the window-8 owner kinds now, so parity
+/// joins them like any other kind: a fingerprint on both sides is matched,
+/// one on one side is scheduler-only or poller-only, none is counted apart.
+/// Red on fed7d546fc: the known-absent exclusion dropped every such row.
 #[test]
-fn window8_known_absent_owner_kinds_are_counted_apart() -> TestResult {
+fn window8_owner_kinds_join_as_matched_or_one_sided_rows() -> TestResult {
     let dir = tempfile::tempdir()?;
     let l = layout(dir.path());
     fs::create_dir_all(dir.path().join("inbox"))?;
-    let ctx = key("tm-a", "ctx", "31");
+    let mut first = vec![key("tm-a", "ctx", "31")];
+    // Every kind on both sides, plus a scheduler-only owner_command.
+    for k in OWNER_KINDS {
+        first.push(key("", k, "D1@x"));
+    }
+    first.push(key("", "owner_command", "S2@y"));
     let mut log = String::new();
     for i in 0..3 {
-        let alerts = if i == 0 { vec![ctx.clone()] } else { vec![] };
+        let alerts = if i == 0 { first.clone() } else { vec![] };
         let r = record(T0 + 60 * i, alerts, vec![]);
         log += &format!("{}\n", serde_json::to_string(&r)?);
     }
     fs::write(l.shadow_log(), log)?;
     let ts = "2023-11-15T00:00:30Z";
-    let row = |s: &str, k: &str| {
+    let row = |s: &str, k: &str, f: &str| {
         format!(
-            "{{\"ts\": \"{ts}\", \"session\": \"{s}\", \"pane\": \"\", \"kind\": \"{k}\", \"fingerprint\": \"D1@x\"}}\n"
+            "{{\"ts\": \"{ts}\", \"session\": \"{s}\", \"pane\": \"\", \"kind\": \"{k}\", \"fingerprint\": \"{f}\"}}\n"
         )
     };
-    let mut rows = row("tm-a", "ctx").replace("D1@x", "31");
-    for k in parity::KNOWN_ABSENT {
-        rows += &row("", k);
+    let mut rows = row("tm-a", "ctx", "31");
+    for k in OWNER_KINDS {
+        rows += &row("", k, "D1@x");
     }
-    rows += &row("", "owner_feedback");
+    // A poller-only steer.
+    rows += &row("", "steer", "L2@z");
     fs::write(l.alerts(), rows)?;
     fs::write(dir.path().join("inbox/triage.jsonl"), "")?;
     let rep = parity::load(&l, T0)?;
-    assert_eq!(rep.alerts.poller_only, 0, "{rep:?}");
-    assert_eq!(rep.alerts.matched, 1, "{rep:?}");
-    assert_eq!(rep.known_absent, [2, 1, 1, 1, 1, 1]);
+    assert_eq!(rep.alerts.matched, 7, "{rep:?}");
+    assert_eq!(rep.alerts.scheduler_only, 1, "{rep:?}");
+    assert_eq!(rep.alerts.poller_only, 1, "{rep:?}");
+    let kinds = &rep.alerts_by_kind.kinds;
+    for k in OWNER_KINDS {
+        let matched = kinds.get(k).map(|c| c.matched);
+        assert_eq!(matched, Some(1), "{k}: {kinds:?}");
+    }
+    let cmd = kinds.get("owner_command").map(|c| c.scheduler_only);
+    assert_eq!(cmd, Some(1), "{kinds:?}");
+    assert_eq!(kinds.get("steer").map(|c| c.poller_only), Some(1));
     let text = parity::render(&rep);
-    assert!(
-        text.contains(
-            "known absent, out of the percentages: 7 (owner_feedback 2, owner_unpark_due 1, \
-             owner_command 1, owner_interactive 1, owner_effort 1, steer 1:"
-        ),
-        "{text}"
-    );
-    assert!(text.contains("alert match: 100.0%"), "{text}");
+    assert!(!text.contains("known absent"), "{text}");
     Ok(())
 }
 
