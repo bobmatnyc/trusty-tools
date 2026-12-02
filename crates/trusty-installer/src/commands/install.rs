@@ -307,6 +307,18 @@ pub fn run(
 
     let (mut report, placements) = block_on(install_all(&selected, json, service_enabled, force));
 
+    // #12487: hold each socket daemon's data dir at 0700 before the verify
+    // tail resolves (and would create) it at the umask mode; failure fails the run.
+    let binaries = selected.iter().map(|m| m.binary.as_str());
+    if let Err(msg) = super::data_dirs::ensure_socket_data_dirs(binaries) {
+        if json {
+            let _ = render_json(&serde_json::json!({"command": "install", "error": msg}));
+        } else {
+            eprintln!("tctl install: {msg}");
+        }
+        return 1;
+    }
+
     // #2560: post-install verify tail — ensure + health (with the #2498
     // kickstart retry), folded into the SAME report/exit-code so `--json`
     // consumers never see `all_ok: true` while the stack is actually down.
