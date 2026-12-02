@@ -530,8 +530,9 @@ the same two.
 
 Every crate also reads environment variables: overrides and tuning knobs, 582
 in all. None has a persisted setter, so each counts as a GAP, and a running
-daemon sees a change only after a restart. They are documented in
-`docs/reference/environment-variables.md` in the trusty-tools repository.
+daemon sees a change only after a restart. They are documented in the
+environment-variables reference under docs/reference in the trusty-tools
+repository, which is not part of this Architect directory.
 
 | Crate | Variables |
 |---|---|
