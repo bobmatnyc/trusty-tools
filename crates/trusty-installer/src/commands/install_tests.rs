@@ -2019,6 +2019,65 @@ fn an_architect_setup_warn_does_not_fail_the_install() {
     );
 }
 
+/// #12443 ruling 05:00Z: `tm install` builds trusty-browser and the sign
+/// fails; `tm fleet init` then finds the browser present and does not sign it
+/// again. The sign failure stays in the report and fails the install.
+#[test]
+fn an_unsigned_browser_that_fleet_init_found_present_fails_the_install() {
+    use crate::commands::content_step::tests::{placed_with_mpm, FakeRunner};
+    use crate::commands::content_step::{ContentStepOutcome, RunOutput};
+    use crate::commands::fleet_init_step::{run_if_mpm_placed, RETRY_BROWSER_SIGN};
+    let fake = FakeRunner::by_program(|_, args| {
+        Ok(match args.first() {
+            Some(&"install") => RunOutput {
+                success: false,
+                code: Some(1),
+                stdout: "  trusty-browser-mcp: installed now; registered\n  trusty-browser: NOT \
+                         signed: `tctl sign trusty-browser` failed (exit status: 1); then run \
+                         `tctl sign trusty-browser`\n"
+                    .to_owned(),
+                stderr: "Error: install incomplete\n\nCaused by:\n    trusty-browser was \
+                         installed but not signed; run `tctl sign trusty-browser`\n"
+                    .to_owned(),
+            },
+            _ => RunOutput {
+                success: true,
+                code: Some(0),
+                stdout: "  done       created project directory /p\nArchitect set up.\n\
+                         Setting up trusty-browser and trusty-computer MCP servers\n  \
+                         trusty-browser-mcp: installed; already registered\n"
+                    .to_owned(),
+                stderr: String::new(),
+            },
+        })
+    });
+    let dir = tempfile::tempdir().expect("tempdir");
+    let content = ContentStepOutcome {
+        ok: true,
+        command: "tm content update".to_owned(),
+        detail: "pinned".to_owned(),
+    };
+    let setup = run_if_mpm_placed(
+        &placed_with_mpm(dir.path()),
+        Some(&content),
+        &fake,
+        true,
+        true,
+    );
+    let report = InstallReport::build(vec![outcome("trusty-mpm", true, "installed")])
+        .with_architect_setup(setup);
+    let lines = install_report::summary_lines(&report);
+    assert!(
+        lines
+            .errors
+            .iter()
+            .any(|l| l.contains("not signed") && l.contains(&format!("`{RETRY_BROWSER_SIGN}`"))),
+        "{lines:?}"
+    );
+    assert!(!report.all_ok, "{:?}", report.architect_setup);
+    assert_eq!(report.exit_code(), 2);
+}
+
 /// #12443: `--dry-run` names the Architect setup when trusty-mpm is selected.
 #[test]
 fn dry_run_reports_the_architect_setup_without_running_it() {

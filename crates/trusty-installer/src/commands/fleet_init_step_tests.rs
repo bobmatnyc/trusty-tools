@@ -29,12 +29,27 @@ fn exit1(stderr: &str) -> std::io::Result<RunOutput> {
     })
 }
 
-/// `tm fleet init --no-launch` on a fresh home.
-fn fresh_init() -> String {
+/// The auto-setup rows `tm fleet init` prints after its steps when the browser
+/// is already present (`auto_setup::run_and_print`, `report_lines`). A present
+/// browser is not signed again, so no sign line follows.
+const AUTO_SETUP_PRESENT: &str = "Setting up trusty-browser and trusty-computer MCP servers\n  \
+     trusty-browser-mcp: installed; already registered\n  trusty-browser-mcp: needs the Connect \
+     (approve the trusty-browser extension connection) grant\n  trusty-computer-mcp: skipped: \
+     optional, not published to crates.io; build it from a trusty-tools source checkout, then \
+     run `tm install` to register it; not registered (binary missing)\n";
+
+/// The steps `tm fleet init --no-launch` prints on a fresh home.
+fn fresh_init_steps() -> String {
     format!(
         "  done       created project directory {PROJECT}\n  done       git init in {PROJECT}\n  \
          skipped    launch (--no-launch)\nArchitect set up. Check it with `tm fleet status`.\n"
     )
+}
+
+/// `tm fleet init --no-launch` on a fresh home where `tm install` left the
+/// browser in place: its steps, then its auto-setup rows.
+fn fresh_init() -> String {
+    format!("{}{AUTO_SETUP_PRESENT}", fresh_init_steps())
 }
 
 /// `tm fleet init --no-launch` run a second time.
@@ -408,12 +423,13 @@ fn install_browser_unbuilt() -> std::io::Result<RunOutput> {
 }
 
 /// #12443 ruling 03:43Z: a failed trusty-browser build inside an exit-0
-/// `tm install` is a WARN naming the browser part; fleet init runs; ok.
+/// `tm install` does not stop fleet init. Ruling 05:00Z: fleet init did not
+/// rebuild it, so the failure names its retry and fails the step.
 #[test]
-fn a_browser_build_failure_is_a_warn_and_the_architect_is_still_set_up() {
+fn a_browser_build_failure_fails_the_step_and_the_architect_is_still_set_up() {
     let (out, log) = ordered_log(install_browser_unbuilt, || ok(&fresh_init()));
-    assert!(out.ok, "{out:?}");
-    assert_eq!(out.retry, None);
+    assert!(!out.ok, "{out:?}");
+    assert_eq!(out.retry.as_deref(), Some(RETRY_BROWSER_BUILD));
     assert!(
         log.iter().any(|l| l == "RUN fleet init --no-launch"),
         "{log:#?}"
@@ -422,7 +438,7 @@ fn a_browser_build_failure_is_a_warn_and_the_architect_is_still_set_up() {
     assert_eq!(out.lines[0].status, SetupStatus::Done);
     assert_eq!(out.lines[1].status, SetupStatus::Done);
     let browser = &out.lines[2];
-    assert_eq!(browser.status, SetupStatus::Warn, "{browser:?}");
+    assert_eq!(browser.status, SetupStatus::Failed, "{browser:?}");
     assert!(browser.line.contains("trusty-browser"), "{browser:?}");
     assert!(browser.line.contains("exit status: 101"), "{browser:?}");
     assert!(
@@ -431,29 +447,29 @@ fn a_browser_build_failure_is_a_warn_and_the_architect_is_still_set_up() {
     );
 }
 
+/// What `tm install` prints when it built trusty-browser but could not sign
+/// it; it exits non-zero (`auto_setup::run_with`).
+fn install_browser_unsigned() -> std::io::Result<RunOutput> {
+    Ok(RunOutput {
+        success: false,
+        code: Some(1),
+        stdout: "  trusty-browser-mcp: installed now; registered\n  trusty-browser: NOT \
+                 signed: `tctl sign trusty-browser` failed (exit status: 1); then run \
+                 `tctl sign trusty-browser`\n"
+            .to_owned(),
+        stderr: "Error: install incomplete\n\nCaused by:\n    trusty-browser was \
+                 installed but not signed; run `tctl sign trusty-browser`\n"
+            .to_owned(),
+    })
+}
+
 /// #12443 ruling 03:43Z: `tm install` exits non-zero when it built
 /// trusty-browser but could not sign it. The rest of `tm install` ran, so
-/// fleet init runs, the setup stays ok, and the WARN names `tctl sign`.
+/// fleet init runs and both commands report done; the browser line names
+/// `tctl sign`.
 #[test]
 fn a_browser_sign_failure_still_sets_up_the_architect() {
-    let (out, log) = ordered_log(
-        || {
-            Ok(RunOutput {
-                success: false,
-                code: Some(1),
-                stdout: "  trusty-browser-mcp: installed now; registered\n  trusty-browser: NOT \
-                         signed: `tctl sign trusty-browser` failed (exit status: 1); then run \
-                         `tctl sign trusty-browser`\n"
-                    .to_owned(),
-                stderr: "Error: install incomplete\n\nCaused by:\n    trusty-browser was \
-                         installed but not signed; run `tctl sign trusty-browser`\n"
-                    .to_owned(),
-            })
-        },
-        || ok(&fresh_init()),
-    );
-    assert!(out.ok, "{out:?}");
-    assert_eq!(out.retry, None);
+    let (out, log) = ordered_log(install_browser_unsigned, || ok(&fresh_init()));
     assert!(
         log.iter().any(|l| l == "RUN fleet init --no-launch"),
         "{log:#?}"
@@ -461,15 +477,25 @@ fn a_browser_sign_failure_still_sets_up_the_architect() {
     assert_eq!(out.lines[0].status, SetupStatus::Done, "{out:?}");
     assert_eq!(out.lines[1].status, SetupStatus::Done, "{out:?}");
     let browser = &out.lines[2];
-    assert_eq!(browser.status, SetupStatus::Warn, "{browser:?}");
     assert!(
         browser.line.contains(&format!("`{RETRY_BROWSER_SIGN}`")),
         "{browser:?}"
     );
 }
 
-/// #12443: the unpublished trusty-computer skip is not a browser WARN, and a
-/// browser that fleet init's own auto-setup then installed clears the WARN.
+/// `tm fleet init` whose own auto-setup built the browser and signed it.
+fn init_rebuilt_browser() -> std::io::Result<RunOutput> {
+    ok(&format!(
+        "{}Setting up trusty-browser and trusty-computer MCP servers\n  trusty-browser-mcp: \
+         installed now; registered\n  trusty-browser: signed with Developer ID and attested \
+         (tctl sign)\n",
+        fresh_init_steps()
+    ))
+}
+
+/// #12443: the unpublished trusty-computer skip is not a browser failure, and
+/// a browser that fleet init's own auto-setup rebuilt and signed clears an
+/// earlier build or sign failure (ruling 05:00Z).
 #[test]
 fn no_browser_warn_when_the_browser_ended_up_set_up() {
     let (out, _) = ordered_log(
@@ -482,11 +508,14 @@ fn no_browser_warn_when_the_browser_ended_up_set_up() {
         || ok(&fresh_init()),
     );
     assert_eq!(out.lines.len(), 2, "{out:?}");
-    let (out, _) = ordered_log(install_browser_unbuilt, || {
-        ok(&format!(
-            "{}  trusty-browser-mcp: installed now; registered\n",
-            fresh_init()
-        ))
-    });
-    assert_eq!(out.lines.len(), 2, "fleet init's retry built it: {out:?}");
+    for install in [install_browser_unbuilt, install_browser_unsigned] {
+        let (out, _) = ordered_log(install, init_rebuilt_browser);
+        assert!(out.ok, "fleet init's rebuild cleared it: {out:?}");
+        assert_eq!(out.retry, None);
+        assert_eq!(
+            out.lines.len(),
+            2,
+            "fleet init's rebuild cleared it: {out:?}"
+        );
+    }
 }

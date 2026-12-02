@@ -9,9 +9,10 @@
 //! [`CommandRunner`]. It never launches a session: the handoff is the
 //! `tm architect` that `install.sh` prints. Each command gets one line as it
 //! starts and one report line when it ends. An Architect that exists or runs
-//! elsewhere is a WARN, as is a failed trusty-browser part, which the Architect
-//! does not need. Any other failure keeps the binaries and names the one
-//! command to retry. `--no-service` skips the step and names the command.
+//! elsewhere is a WARN. A failed trusty-browser part does not stop fleet init,
+//! but it fails the step and names its own retry unless fleet init rebuilt the
+//! browser. Any other failure keeps the binaries and names the one command to
+//! retry. `--no-service` skips the step and names the command.
 //! The step follows the content step's gate: it runs only when this run placed
 //! trusty-mpm, and `--dry-run` reports it ([`dry_run_command`]) instead.
 //! Test: `fleet_init_step_tests.rs`, and the report folding in `install_tests.rs`.
@@ -72,6 +73,10 @@ const BROWSER_ROW: &str = "trusty-browser-mcp: ";
 
 /// What a [`BROWSER_ROW`] says when the build or the registration failed.
 const BROWSER_ROW_FAILED: [&str; 2] = ["skipped: ", "registration FAILED"];
+
+/// What a [`BROWSER_ROW`] says when this run built the browser
+/// (`Install::Installed`); tm signs only such a browser.
+const BROWSER_ROW_REBUILT: &str = "installed now";
 
 /// The error tm returns when it built trusty-browser but could not sign it
 /// (`auto_setup::run_with`). tm returns it last, after every other part of
@@ -157,8 +162,10 @@ fn command_line(program: &Path, args: &[&str]) -> String {
 /// first; its failure stops the step and names [`RETRY_FROM_INSTALL`]. Then
 /// `tm fleet init --no-launch`: an Architect that exists or runs elsewhere is a
 /// WARN and `ok`; another failure names [`RETRY_FROM_FLEET`]. A failed
-/// trusty-browser part of either command is a WARN naming its own retry, never
-/// a failure (#12443 ruling 03:43Z). Never panics.
+/// trusty-browser part of either command is a `Failed` line naming its own
+/// retry, and is not `ok`, unless fleet init's own row shows it rebuilt the
+/// browser; fleet init's failure is named before `tm install`'s (#12443 ruling
+/// 05:00Z). Never panics.
 /// Test: `fleet_init_step_tests.rs`.
 pub fn run_if_mpm_placed(
     placed: &[(String, PathBuf)],
@@ -230,27 +237,34 @@ pub(crate) fn run_step(
         return Some(finish(vec![install], Some(RETRY_FROM_INSTALL)));
     }
     let (init, init_browser) = run_fleet_init(&tm, runner, emit);
-    let retry = (init.status == SetupStatus::Failed).then_some(RETRY_FROM_FLEET);
-    // fleet init runs the same auto-setup again, so its word is the last one.
-    let (browser, from) = match init_browser {
-        Browser::Silent => (install_browser, &install.command),
-        said => (said, &init.command),
+    // #12443 ruling 05:00Z: a browser failure from either run stands unless
+    // fleet init rebuilt the browser itself; fleet init's own failure wins.
+    let failed = match (init_browser, install_browser) {
+        (Browser::Failed(why, again), _) => Some((why, again, &init.command)),
+        (Browser::Rebuilt, _) => None,
+        (_, Browser::Failed(why, again)) => Some((why, again, &install.command)),
+        _ => None,
     };
-    let warn = match browser {
-        Browser::Failed(why, again) => Some(SetupLine {
+    let browser = failed.map(|(why, again, from)| {
+        let line = SetupLine {
             command: from.clone(),
-            status: SetupStatus::Warn,
+            status: SetupStatus::Failed,
             line: format!(
-                "{LINE_PREFIX} WARN the trusty-browser part did not finish: {why}; the Architect \
-                 does not need it — retry it with `{again}`"
+                "{LINE_PREFIX} the trusty-browser part did not finish: {why}; the Architect is \
+                 set up — retry the browser with `{again}`"
             ),
-        }),
-        Browser::Silent | Browser::Fine => None,
+        };
+        (line, again)
+    });
+    let retry = match (&init.status, &browser) {
+        (SetupStatus::Failed, _) => Some(RETRY_FROM_FLEET),
+        (_, Some((_, again))) => Some(*again),
+        _ => None,
     };
     let mut lines = vec![install, init];
-    if let Some(w) = warn {
-        say(&w, emit);
-        lines.push(w);
+    if let Some((line, _)) = browser {
+        say(&line, emit);
+        lines.push(line);
     }
     Some(finish(lines, retry))
 }
@@ -380,8 +394,10 @@ fn run_fleet_init(
 enum Browser {
     /// The run printed no trusty-browser row (auto-setup did not run).
     Silent,
-    /// The run set trusty-browser up.
-    Fine,
+    /// The run found trusty-browser already in place; it did not sign it.
+    Present,
+    /// The run built trusty-browser now and signed it (no sign error).
+    Rebuilt,
     /// The browser part failed: tm's own line, and the command that retries it.
     Failed(String, &'static str),
 }
@@ -390,10 +406,12 @@ enum Browser {
 ///
 /// What: the sign error on stderr is `Failed` with [`RETRY_BROWSER_SIGN`]; a
 /// [`BROWSER_ROW`] on stdout naming a failed build or registration is `Failed`
-/// with [`RETRY_BROWSER_BUILD`]; other rows are `Fine`; no row is `Silent`.
-/// Test: `a_browser_build_failure_is_a_warn_and_the_architect_is_still_set_up`,
+/// with [`RETRY_BROWSER_BUILD`]; a row saying [`BROWSER_ROW_REBUILT`] is
+/// `Rebuilt`; other rows are `Present`; no row is `Silent`.
+/// Test: `a_browser_build_failure_fails_the_step_and_the_architect_is_still_set_up`,
 /// `a_browser_sign_failure_still_sets_up_the_architect`,
-/// `no_browser_warn_when_the_browser_ended_up_set_up`.
+/// `no_browser_warn_when_the_browser_ended_up_set_up`,
+/// `an_unsigned_browser_that_fleet_init_found_present_fails_the_install`.
 fn browser_part(out: &RunOutput) -> Browser {
     if let Some(l) = out
         .stderr
@@ -415,7 +433,8 @@ fn browser_part(out: &RunOutput) -> Browser {
     {
         Some(l) => Browser::Failed((*l).to_owned(), RETRY_BROWSER_BUILD),
         None if rows.is_empty() => Browser::Silent,
-        None => Browser::Fine,
+        None if rows.iter().any(|l| l.contains(BROWSER_ROW_REBUILT)) => Browser::Rebuilt,
+        None => Browser::Present,
     }
 }
 
