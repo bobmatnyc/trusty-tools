@@ -7,6 +7,7 @@ use crate::ask::recall::{
     RECALL_FOOTER, RECALL_HEADER, RECALL_MAX_CHARS, RECALL_MAX_TURN_CHARS, RECALL_MAX_TURNS,
     query_tokens, recall_block,
 };
+use crate::ask::recall_concepts::{CONCEPT_GROUPS, concept};
 
 fn turn(i: usize, question: &str, answer: &str) -> TurnRecord {
     TurnRecord {
@@ -135,4 +136,19 @@ fn a_correction_entry_is_labelled_current() {
     assert!(line("Tuesday").contains("(superseded)"), "{block}");
     assert!(!line("Book a room").contains("(current)"), "{block}");
     assert_eq!(entry_lines(&block), [1, 2, 3]);
+}
+
+/// #12453 M2: no word belongs to two concept groups, so a word's concept is
+/// unambiguous; plural lookup reaches the group.
+#[test]
+fn concept_groups_are_disjoint() {
+    let mut seen = std::collections::BTreeSet::new();
+    for group in CONCEPT_GROUPS {
+        assert!(!group.is_empty());
+        for word in *group {
+            assert!(seen.insert(*word), "{word:?} is in two groups");
+        }
+    }
+    assert_eq!(concept("kids"), "child");
+    assert_eq!(concept("fen-9382"), "fen-9382");
 }

@@ -1,0 +1,2 @@
+Added
+- Recall beyond the replay window now matches a question worded differently from the fact it asks about, through a fixed table of concept groups (for example "kid called" finds "daughter's name"). A recalled correction is labelled `(current)` and the entry it replaces `(superseded)`. Limits: only paraphrases inside the table are linked, English only, no stemming beyond a plural `s`, and a correction is labelled only when its question holds a correction word such as "actually" or "moved".
