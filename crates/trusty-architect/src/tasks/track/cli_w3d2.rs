@@ -18,7 +18,6 @@
 //! `cli_w3d2_usage_errors_exit_2` (tests/tasks_w3d2_cli.rs).
 // #12293: W3d2 script entry points.
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use super::cli::{Deps, usage_error, value};
