@@ -148,7 +148,7 @@ fn published(root: &Path, data: &str, ds_now: &dyn Fn() -> String) {
         now: ds_now,
         master_sink: None,
     };
-    ds.register("d1", "plan.md", "gdoc-0001", "user@example.invalid", "Plan")
+    ds.register("d1", "plan.md", "gdoc-0001", "user@example.com", "Plan")
         .expect("register");
     let base = root.join("exp/base.txt").to_string_lossy().into_owned();
     ds.record_publish("d1", "1", &base, Some("2026-10-21T09:20:31Z"))
@@ -255,7 +255,7 @@ fn doc_sync_binary_writes_only_the_shadow() {
             "--gdoc",
             "gdoc-0001",
             "--account",
-            "user@example.invalid",
+            "user@example.com",
             "--title",
             "Plan",
         ])
@@ -303,7 +303,7 @@ fn doc_sync_shadow_register_refuses_a_traversal_id() {
     let ds = shadow(&root, None, &now).expect("shadow");
     for bad in [TRAVERSAL, "", "a/b", "a\\b", "..", "a..b", "a\0b"] {
         let err = ds
-            .register(bad, "plan.md", "gdoc-0001", "user@example.invalid", "Plan")
+            .register(bad, "plan.md", "gdoc-0001", "user@example.com", "Plan")
             .expect_err("unsafe id refused");
         let msg = match err {
             DocSyncError::Exit(msg) => msg,
@@ -320,7 +320,7 @@ fn doc_sync_shadow_register_refuses_a_traversal_id() {
             "--gdoc".into(),
             "gdoc-0001".into(),
             "--account".into(),
-            "user@example.invalid".into(),
+            "user@example.com".into(),
             "--title".into(),
             "Plan".into(),
         ],
@@ -344,14 +344,8 @@ fn doc_sync_shadow_register_refuses_a_traversal_id() {
         now: &now,
         master_sink: None,
     };
-    lib.register(
-        "a/b",
-        "plan.md",
-        "gdoc-0001",
-        "user@example.invalid",
-        "Plan",
-    )
-    .expect("library caller keeps the script's behaviour");
+    lib.register("a/b", "plan.md", "gdoc-0001", "user@example.com", "Plan")
+        .expect("library caller keeps the script's behaviour");
 }
 
 #[test]
@@ -365,7 +359,7 @@ fn doc_sync_shadow_refuses_a_seeded_traversal_id_and_writes_nothing_outside() {
     let base = root.join("exp/base.txt").to_string_lossy().into_owned();
     let registry = serde_json::json!({
         TRAVERSAL: {
-            "account": "user@example.invalid",
+            "account": "user@example.com",
             "gdoc_id": "gdoc-0001",
             "last_publish": {
                 "at": "2026-10-21T09:20:31Z",

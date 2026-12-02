@@ -228,11 +228,11 @@
      "--gdoc",
      "gdoc-0001",
      "--account",
-     "user@example.invalid",
+     "user@example.com",
      "--title",
      "Sample plan"
     ],
-    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
+    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -246,7 +246,7 @@
      "--gdoc",
      "gdoc-0001",
      "--account",
-     "user@example.invalid",
+     "user@example.com",
      "--title",
      "Sample plan"
     ],
@@ -257,7 +257,7 @@
    }
   ],
   "after": {
-   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.invalid\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": null,\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
+   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.com\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": null,\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
    "root/plan.md": "# Sample plan\n\nIntro paragraph with **bold** text and a [link](https://example.invalid/x).\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n"
   }
  },
@@ -275,7 +275,7 @@
      "--gdoc",
      "gdoc-0001",
      "--account",
-     "user@example.invalid",
+     "user@example.com",
      "--title",
      "Sample plan"
     ],
@@ -303,11 +303,11 @@
      "--gdoc",
      "gdoc-0001",
      "--account",
-     "user@example.invalid",
+     "user@example.com",
      "--title",
      "Café — plan"
     ],
-    "stdout": "{\n  \"master\": \"<TMP>/elsewhere/m.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\",\n  \"title\": \"Caf\\u00e9 \\u2014 plan\",\n  \"last_publish\": null\n}\n",
+    "stdout": "{\n  \"master\": \"<TMP>/elsewhere/m.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\",\n  \"title\": \"Caf\\u00e9 \\u2014 plan\",\n  \"last_publish\": null\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -324,7 +324,7 @@
    }
   ],
   "after": {
-   "data/registry.json": "{\n  \"d2\": {\n    \"account\": \"user@example.invalid\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": null,\n    \"master\": \"<TMP>/elsewhere/m.md\",\n    \"title\": \"Caf\\u00e9 \\u2014 plan\"\n  }\n}\n",
+   "data/registry.json": "{\n  \"d2\": {\n    \"account\": \"user@example.com\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": null,\n    \"master\": \"<TMP>/elsewhere/m.md\",\n    \"title\": \"Caf\\u00e9 \\u2014 plan\"\n  }\n}\n",
    "elsewhere/m.md": "# Sample plan\n\nIntro paragraph with **bold** text and a [link](https://example.invalid/x).\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n"
   }
  },
@@ -344,11 +344,11 @@
      "--gdoc",
      "gdoc-0001",
      "--account",
-     "user@example.invalid",
+     "user@example.com",
      "--title",
      "Sample plan"
     ],
-    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
+    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -365,7 +365,7 @@
    }
   ],
   "after": {
-   "data/registry.json": "{\n  \"d\\u00e9\": {\n    \"account\": \"user@example.invalid\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": null,\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
+   "data/registry.json": "{\n  \"d\\u00e9\": {\n    \"account\": \"user@example.com\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": null,\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
    "root/plan.md": "# Sample plan\n\nIntro paragraph with **bold** text and a [link](https://example.invalid/x).\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n"
   }
  },
@@ -403,11 +403,11 @@
      "--gdoc",
      "gdoc-0001",
      "--account",
-     "user@example.invalid",
+     "user@example.com",
      "--title",
      "Sample plan"
     ],
-    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
+    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -426,7 +426,7 @@
    }
   ],
   "after": {
-   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.invalid\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": null,\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
+   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.com\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": null,\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
    "root/plan.md": "# Sample plan\n\nIntro paragraph with **bold** text and a [link](https://example.invalid/x).\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n"
   }
  },
@@ -447,11 +447,11 @@
      "--gdoc",
      "gdoc-0001",
      "--account",
-     "user@example.invalid",
+     "user@example.com",
      "--title",
      "Sample plan"
     ],
-    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
+    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -461,7 +461,7 @@
      "prepare-publish",
      "d1"
     ],
-    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\"\n}\n",
+    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\"\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -506,7 +506,7 @@
    }
   ],
   "after": {
-   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.invalid\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
+   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.com\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
    "data/snapshots/d1/20261021T092031Z-base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "data/snapshots/d1/20261021T092031Z-master.md": "# Sample plan\n\nIntro paragraph with **bold** text and a [link](https://example.invalid/x).\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "exp/base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
@@ -531,11 +531,11 @@
      "--gdoc",
      "gdoc-0001",
      "--account",
-     "user@example.invalid",
+     "user@example.com",
      "--title",
      "Sample plan"
     ],
-    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
+    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -545,7 +545,7 @@
      "prepare-publish",
      "d1"
     ],
-    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\"\n}\n",
+    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\"\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -585,7 +585,7 @@
    }
   ],
   "after": {
-   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.invalid\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
+   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.com\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
    "data/snapshots/d1/20261021T092031Z-base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "data/snapshots/d1/20261021T092031Z-master.md": "# Sample plan\n\nIntro paragraph with **bold** text and a [link](https://example.invalid/x).\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "exp/base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
@@ -610,11 +610,11 @@
      "--gdoc",
      "gdoc-0001",
      "--account",
-     "user@example.invalid",
+     "user@example.com",
      "--title",
      "Sample plan"
     ],
-    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
+    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -624,7 +624,7 @@
      "prepare-publish",
      "d1"
     ],
-    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\"\n}\n",
+    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\"\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -659,7 +659,7 @@
    }
   ],
   "after": {
-   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.invalid\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
+   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.com\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
    "data/snapshots/d1/20261021T092031Z-base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "data/snapshots/d1/20261021T092031Z-master.md": "# Sample plan\n\nIntro paragraph with **bold** text and a [link](https://example.invalid/x).\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "exp/base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
@@ -683,11 +683,11 @@
      "--gdoc",
      "gdoc-0001",
      "--account",
-     "user@example.invalid",
+     "user@example.com",
      "--title",
      "Sample plan"
     ],
-    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
+    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -697,7 +697,7 @@
      "prepare-publish",
      "d1"
     ],
-    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\"\n}\n",
+    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\"\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -735,7 +735,7 @@
    }
   ],
   "after": {
-   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.invalid\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
+   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.com\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
    "data/snapshots/d1/20261021T092031Z-base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "data/snapshots/d1/20261021T092031Z-master.md": "# Sample plan\n\nIntro paragraph with **bold** text and a [link](https://example.invalid/x).\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "exp/base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n"
@@ -757,11 +757,11 @@
      "--gdoc",
      "gdoc-0001",
      "--account",
-     "user@example.invalid",
+     "user@example.com",
      "--title",
      "Sample plan"
     ],
-    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
+    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -771,14 +771,14 @@
      "prepare-publish",
      "d1"
     ],
-    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\"\n}\n",
+    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\"\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
    }
   ],
   "after": {
-   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.invalid\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": null,\n    \"master\": \"root/plan.md\",\n    \"pending\": {\n      \"at\": \"2026-11-01T12:00:00Z\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\",\n      \"out\": \"<TMP>/data/out/d1.docx\"\n    },\n    \"title\": \"Sample plan\"\n  }\n}\n",
+   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.com\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": null,\n    \"master\": \"root/plan.md\",\n    \"pending\": {\n      \"at\": \"2026-11-01T12:00:00Z\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\",\n      \"out\": \"<TMP>/data/out/d1.docx\"\n    },\n    \"title\": \"Sample plan\"\n  }\n}\n",
    "root/plan.md": "# Sample plan\n\nIntro paragraph with **bold** text and a [link](https://example.invalid/x).\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n"
   }
  },
@@ -799,11 +799,11 @@
      "--gdoc",
      "gdoc-0001",
      "--account",
-     "user@example.invalid",
+     "user@example.com",
      "--title",
      "Sample plan"
     ],
-    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
+    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -813,7 +813,7 @@
      "prepare-publish",
      "d1"
     ],
-    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\"\n}\n",
+    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\"\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -846,7 +846,7 @@
    }
   ],
   "after": {
-   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.invalid\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
+   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.com\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
    "data/snapshots/d1/20261021T092031Z-base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "data/snapshots/d1/20261021T092031Z-master.md": "# Sample plan\n\nIntro paragraph with **bold** text and a [link](https://example.invalid/x).\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "exp/base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
@@ -871,11 +871,11 @@
      "--gdoc",
      "gdoc-0001",
      "--account",
-     "user@example.invalid",
+     "user@example.com",
      "--title",
      "Sample plan"
     ],
-    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
+    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -885,7 +885,7 @@
      "prepare-publish",
      "d1"
     ],
-    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\"\n}\n",
+    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\"\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -920,7 +920,7 @@
    }
   ],
   "after": {
-   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.invalid\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
+   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.com\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
    "data/snapshots/d1/20261021T092031Z-base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "data/snapshots/d1/20261021T092031Z-master.md": "# Sample plan\n\nIntro paragraph with **bold** text and a [link](https://example.invalid/x).\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "exp/base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
@@ -946,11 +946,11 @@
      "--gdoc",
      "gdoc-0001",
      "--account",
-     "user@example.invalid",
+     "user@example.com",
      "--title",
      "Sample plan"
     ],
-    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
+    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -960,7 +960,7 @@
      "prepare-publish",
      "d1"
     ],
-    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\"\n}\n",
+    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\"\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -988,14 +988,14 @@
      "--export",
      "<TMP>/exp/doc.txt"
     ],
-    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\"\n}\n",
+    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\"\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
    }
   ],
   "after": {
-   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.invalid\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"pending\": {\n      \"at\": \"2026-11-01T12:00:00Z\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\",\n      \"out\": \"<TMP>/data/out/d1.docx\"\n    },\n    \"title\": \"Sample plan\"\n  }\n}\n",
+   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.com\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"pending\": {\n      \"at\": \"2026-11-01T12:00:00Z\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\",\n      \"out\": \"<TMP>/data/out/d1.docx\"\n    },\n    \"title\": \"Sample plan\"\n  }\n}\n",
    "data/snapshots/d1/20261021T092031Z-base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "data/snapshots/d1/20261021T092031Z-master.md": "# Sample plan\n\nIntro paragraph with **bold** text and a [link](https://example.invalid/x).\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "exp/base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
@@ -1021,11 +1021,11 @@
      "--gdoc",
      "gdoc-0001",
      "--account",
-     "user@example.invalid",
+     "user@example.com",
      "--title",
      "Sample plan"
     ],
-    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
+    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -1035,7 +1035,7 @@
      "prepare-publish",
      "d1"
     ],
-    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\"\n}\n",
+    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\"\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -1062,14 +1062,14 @@
      "d1",
      "--force"
     ],
-    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\"\n}\n",
+    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\"\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
    }
   ],
   "after": {
-   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.invalid\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"pending\": {\n      \"at\": \"2026-11-01T12:00:00Z\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\",\n      \"out\": \"<TMP>/data/out/d1.docx\"\n    },\n    \"title\": \"Sample plan\"\n  }\n}\n",
+   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.com\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"pending\": {\n      \"at\": \"2026-11-01T12:00:00Z\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\",\n      \"out\": \"<TMP>/data/out/d1.docx\"\n    },\n    \"title\": \"Sample plan\"\n  }\n}\n",
    "data/snapshots/d1/20261021T092031Z-base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "data/snapshots/d1/20261021T092031Z-master.md": "# Sample plan\n\nIntro paragraph with **bold** text and a [link](https://example.invalid/x).\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "exp/base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
@@ -1093,11 +1093,11 @@
      "--gdoc",
      "gdoc-0001",
      "--account",
-     "user@example.invalid",
+     "user@example.com",
      "--title",
      "Sample plan"
     ],
-    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
+    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -1108,14 +1108,14 @@
      "d1",
      "--run"
     ],
-    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\"\n}\n",
+    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\"\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
    }
   ],
   "after": {
-   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.invalid\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": null,\n    \"master\": \"root/plan.md\",\n    \"pending\": {\n      \"at\": \"2026-11-01T12:00:00Z\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\",\n      \"out\": \"<TMP>/data/out/d1.docx\"\n    },\n    \"title\": \"Sample plan\"\n  }\n}\n",
+   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.com\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": null,\n    \"master\": \"root/plan.md\",\n    \"pending\": {\n      \"at\": \"2026-11-01T12:00:00Z\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\",\n      \"out\": \"<TMP>/data/out/d1.docx\"\n    },\n    \"title\": \"Sample plan\"\n  }\n}\n",
    "root/plan.md": "# Sample plan\n\nIntro paragraph with **bold** text and a [link](https://example.invalid/x).\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n"
   }
  },
@@ -1135,11 +1135,11 @@
      "--gdoc",
      "gdoc-0001",
      "--account",
-     "user@example.invalid",
+     "user@example.com",
      "--title",
      "Sample plan"
     ],
-    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
+    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -1157,7 +1157,7 @@
    }
   ],
   "after": {
-   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.invalid\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": null,\n    \"master\": \"root/plan.md\",\n    \"pending\": {\n      \"at\": \"2026-11-01T12:00:00Z\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\",\n      \"out\": \"<TMP>/data/out/d1.docx\"\n    },\n    \"title\": \"Sample plan\"\n  }\n}\n",
+   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.com\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": null,\n    \"master\": \"root/plan.md\",\n    \"pending\": {\n      \"at\": \"2026-11-01T12:00:00Z\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\",\n      \"out\": \"<TMP>/data/out/d1.docx\"\n    },\n    \"title\": \"Sample plan\"\n  }\n}\n",
    "root/plan.md": "# Sample plan\n\nIntro paragraph with **bold** text and a [link](https://example.invalid/x).\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n"
   }
  },
@@ -1177,11 +1177,11 @@
      "--gdoc",
      "gdoc-0001",
      "--account",
-     "user@example.invalid",
+     "user@example.com",
      "--title",
      "Sample plan"
     ],
-    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
+    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -1199,7 +1199,7 @@
    }
   ],
   "after": {
-   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.invalid\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": null,\n    \"master\": \"root/plan.md\",\n    \"pending\": {\n      \"at\": \"2026-11-01T12:00:00Z\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\",\n      \"out\": \"<TMP>/data/out/d1.docx\"\n    },\n    \"title\": \"Sample plan\"\n  }\n}\n",
+   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.com\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": null,\n    \"master\": \"root/plan.md\",\n    \"pending\": {\n      \"at\": \"2026-11-01T12:00:00Z\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\",\n      \"out\": \"<TMP>/data/out/d1.docx\"\n    },\n    \"title\": \"Sample plan\"\n  }\n}\n",
    "root/plan.md": "# Sample plan\n\nIntro paragraph with **bold** text and a [link](https://example.invalid/x).\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n"
   }
  },
@@ -1220,11 +1220,11 @@
      "--gdoc",
      "gdoc-0001",
      "--account",
-     "user@example.invalid",
+     "user@example.com",
      "--title",
      "Sample plan"
     ],
-    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
+    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -1234,7 +1234,7 @@
      "prepare-publish",
      "d1"
     ],
-    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\"\n}\n",
+    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\"\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -1260,7 +1260,7 @@
    }
   ],
   "after": {
-   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.invalid\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-11-01T12:00:00Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261101T120000Z-base.txt\",\n      \"drive_version\": \"8\",\n      \"master_sha256\": \"ac8454fc6e619cc88b51a432a343dc15403ab995cf7b9dd72449fc8ab4366f48\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
+   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.com\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-11-01T12:00:00Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261101T120000Z-base.txt\",\n      \"drive_version\": \"8\",\n      \"master_sha256\": \"ac8454fc6e619cc88b51a432a343dc15403ab995cf7b9dd72449fc8ab4366f48\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
    "data/snapshots/d1/20261101T120000Z-base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "data/snapshots/d1/20261101T120000Z-master.md": "# Sample plan\n\nIntro paragraph with **bold** text and a [link](https://example.invalid/x).\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph, changed in the master.\n",
    "exp/base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
@@ -1283,11 +1283,11 @@
      "--gdoc",
      "gdoc-0001",
      "--account",
-     "user@example.invalid",
+     "user@example.com",
      "--title",
      "Sample plan"
     ],
-    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
+    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -1310,7 +1310,7 @@
    }
   ],
   "after": {
-   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.invalid\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": null,\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
+   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.com\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": null,\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
    "data/snapshots/d1/20261022T000000Z-base.txt": "",
    "root/plan.md": "# Sample plan\n\nIntro paragraph with **bold** text and a [link](https://example.invalid/x).\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n"
   }
@@ -1332,11 +1332,11 @@
      "--gdoc",
      "gdoc-0001",
      "--account",
-     "user@example.invalid",
+     "user@example.com",
      "--title",
      "Sample plan"
     ],
-    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
+    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -1359,7 +1359,7 @@
    }
   ],
   "after": {
-   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.invalid\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-11-01T12:00:00Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261101T120000Z-base.txt\",\n      \"drive_version\": \"2\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
+   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.com\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-11-01T12:00:00Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261101T120000Z-base.txt\",\n      \"drive_version\": \"2\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
    "data/snapshots/d1/20261101T120000Z-base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "data/snapshots/d1/20261101T120000Z-master.md": "# Sample plan\n\nIntro paragraph with **bold** text and a [link](https://example.invalid/x).\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "exp/base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
@@ -1404,11 +1404,11 @@
      "--gdoc",
      "gdoc-0001",
      "--account",
-     "user@example.invalid",
+     "user@example.com",
      "--title",
      "Sample plan"
     ],
-    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
+    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -1427,7 +1427,7 @@
    }
   ],
   "after": {
-   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.invalid\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": null,\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
+   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.com\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": null,\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
    "root/plan.md": "# Sample plan\n\nIntro paragraph with **bold** text and a [link](https://example.invalid/x).\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n"
   }
  },
@@ -1448,11 +1448,11 @@
      "--gdoc",
      "gdoc-0001",
      "--account",
-     "user@example.invalid",
+     "user@example.com",
      "--title",
      "Sample plan"
     ],
-    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
+    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -1462,7 +1462,7 @@
      "prepare-publish",
      "d1"
     ],
-    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\"\n}\n",
+    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\"\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -1499,7 +1499,7 @@
   "after": {
    "data/pulls/d1-20261101T120000Z.diff": "",
    "data/pulls/d1-20261101T120000Z.md": "# Pull d1: Sample plan\n\nMaster `root/plan.md`; Doc `gdoc-0001`; base = Doc at Drive v7 (2026-10-21T09:20:31Z).\nDoc-side hunks: 0 (0 clean, 0 conflict, 0 already in master). Applied to master: no (dry run; use --apply).\nPatch of clean hunks: `<TMP>/data/pulls/d1-20261101T120000Z.diff`.\n\n## Doc-side changes\n\nNone.\n## Open comments\n\nNone.\n",
-   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.invalid\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
+   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.com\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
    "data/snapshots/d1/20261021T092031Z-base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "data/snapshots/d1/20261021T092031Z-master.md": "# Sample plan\n\nIntro paragraph with **bold** text and a [link](https://example.invalid/x).\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "exp/base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
@@ -1524,11 +1524,11 @@
      "--gdoc",
      "gdoc-0001",
      "--account",
-     "user@example.invalid",
+     "user@example.com",
      "--title",
      "Sample plan"
     ],
-    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
+    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -1538,7 +1538,7 @@
      "prepare-publish",
      "d1"
     ],
-    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\"\n}\n",
+    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\"\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -1580,7 +1580,7 @@
   "after": {
    "data/pulls/d1-20261101T120000Z.diff": "--- master\n+++ master+clean-hunks\n@@ -1,14 +1,17 @@\n # Sample plan\n \n-Intro paragraph with **bold** text and a [link](https://example.invalid/x).\n+Intro paragraph with bold text and a link, now edited in the Doc.\n \n - first item\n-- second item\n+- second item, refined\n+- third item added\n \n | col a | col b |\n |---|---|\n-| 1 | 2 |\n+| 1 | 3 |\n \n Middle paragraph that stays.\n \n+A new paragraph from the Doc.\n+\n Closing paragraph, changed in the master.\n",
    "data/pulls/d1-20261101T120000Z.md": "# Pull d1: Sample plan\n\nMaster `root/plan.md`; Doc `gdoc-0001`; base = Doc at Drive v7 (2026-10-21T09:20:31Z).\nDoc-side hunks: 4 (4 clean, 0 conflict, 0 already in master). Applied to master: no (dry run; use --apply).\nPatch of clean hunks: `<TMP>/data/pulls/d1-20261101T120000Z.diff`.\n\n## Doc-side changes\n\n### 1. replace [clean] master line 3\n- was: Intro paragraph with bold text and a link.\n+ now: Intro paragraph with bold text and a link, now edited in the Doc.\n\n### 2. replace [clean] master line 6\n- was: second item\n+ now: second item, refined\n+ now: third item added\n\n### 3. replace [clean] master line 10\n- was: 1 | 2\n+ now: 1 | 3\n\n### 4. insert [clean] master line 12\n+ now: A new paragraph from the Doc.\n\n## Open comments\n\nNone.\n",
-   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.invalid\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
+   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.com\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
    "data/snapshots/d1/20261021T092031Z-base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "data/snapshots/d1/20261021T092031Z-master.md": "# Sample plan\n\nIntro paragraph with **bold** text and a [link](https://example.invalid/x).\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "exp/base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
@@ -1606,11 +1606,11 @@
      "--gdoc",
      "gdoc-0001",
      "--account",
-     "user@example.invalid",
+     "user@example.com",
      "--title",
      "Sample plan"
     ],
-    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
+    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -1620,7 +1620,7 @@
      "prepare-publish",
      "d1"
     ],
-    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\"\n}\n",
+    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\"\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -1670,7 +1670,7 @@
   "after": {
    "data/pulls/d1-20261101T120000Z.diff": "--- master\n+++ master+clean-hunks\n@@ -1,14 +1,17 @@\n # Sample plan\n \n-Intro paragraph with **bold** text and a [link](https://example.invalid/x).\n+Intro paragraph with bold text and a link, now edited in the Doc.\n \n - first item\n-- second item\n+- second item, refined\n+- third item added\n \n | col a | col b |\n |---|---|\n-| 1 | 2 |\n+| 1 | 3 |\n \n Middle paragraph that stays.\n \n+A new paragraph from the Doc.\n+\n Closing paragraph.\n",
    "data/pulls/d1-20261101T120000Z.md": "# Pull d1: Sample plan\n\nMaster `root/plan.md`; Doc `gdoc-0001`; base = Doc at Drive v7 (2026-10-21T09:20:31Z).\nDoc-side hunks: 4 (4 clean, 0 conflict, 0 already in master). Applied to master: yes (clean only).\nPatch of clean hunks: `<TMP>/data/pulls/d1-20261101T120000Z.diff`.\n\n## Doc-side changes\n\n### 1. replace [clean] master line 3\n- was: Intro paragraph with bold text and a link.\n+ now: Intro paragraph with bold text and a link, now edited in the Doc.\n\n### 2. replace [clean] master line 6\n- was: second item\n+ now: second item, refined\n+ now: third item added\n\n### 3. replace [clean] master line 10\n- was: 1 | 2\n+ now: 1 | 3\n\n### 4. insert [clean] master line 12\n+ now: A new paragraph from the Doc.\n\n## Open comments\n\nNone.\n",
-   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.invalid\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
+   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.com\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
    "data/snapshots/d1/20261021T092031Z-base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "data/snapshots/d1/20261021T092031Z-master.md": "# Sample plan\n\nIntro paragraph with **bold** text and a [link](https://example.invalid/x).\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "exp/base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
@@ -1696,11 +1696,11 @@
      "--gdoc",
      "gdoc-0001",
      "--account",
-     "user@example.invalid",
+     "user@example.com",
      "--title",
      "Sample plan"
     ],
-    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
+    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -1710,7 +1710,7 @@
      "prepare-publish",
      "d1"
     ],
-    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\"\n}\n",
+    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\"\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -1753,7 +1753,7 @@
   "after": {
    "data/pulls/d1-20261101T120000Z.diff": "--- master\n+++ master+clean-hunks\n@@ -1,13 +1,14 @@\n # Sample plan\n \n-Intro paragraph with **bold** text and a [link](https://example.invalid/x).\n+Intro paragraph with bold text and a link, now edited in the Doc.\n \n - first item\n-- second item\n+- second item, refined\n+- third item added\n \n | col a | col b |\n |---|---|\n-| 1 | 2 |\n+| 1 | 3 |\n \n Middle paragraph, master edit.\n \n",
    "data/pulls/d1-20261101T120000Z.md": "# Pull d1: Sample plan\n\nMaster `root/plan.md`; Doc `gdoc-0001`; base = Doc at Drive v7 (2026-10-21T09:20:31Z).\nDoc-side hunks: 4 (3 clean, 1 conflict, 0 already in master). Applied to master: yes (clean only).\nPatch of clean hunks: `<TMP>/data/pulls/d1-20261101T120000Z.diff`.\n\n## Doc-side changes\n\n### 1. replace [clean] master line 3\n- was: Intro paragraph with bold text and a link.\n+ now: Intro paragraph with bold text and a link, now edited in the Doc.\n\n### 2. replace [clean] master line 6\n- was: second item\n+ now: second item, refined\n+ now: third item added\n\n### 3. replace [clean] master line 10\n- was: 1 | 2\n+ now: 1 | 3\n\n### 4. replace [conflict] master line None - master also changed these paragraphs\n- was: Closing paragraph.\n+ now: A new paragraph from the Doc.\n+ now: Closing paragraph, changed in the master.\n\n## Open comments\n\nNone.\n",
-   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.invalid\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
+   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.com\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
    "data/snapshots/d1/20261021T092031Z-base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "data/snapshots/d1/20261021T092031Z-master.md": "# Sample plan\n\nIntro paragraph with **bold** text and a [link](https://example.invalid/x).\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "exp/base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
@@ -1779,11 +1779,11 @@
      "--gdoc",
      "gdoc-0001",
      "--account",
-     "user@example.invalid",
+     "user@example.com",
      "--title",
      "Sample plan"
     ],
-    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
+    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -1793,7 +1793,7 @@
      "prepare-publish",
      "d1"
     ],
-    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\"\n}\n",
+    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\"\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -1836,7 +1836,7 @@
   "after": {
    "data/pulls/d1-20261101T120000Z.diff": "",
    "data/pulls/d1-20261101T120000Z.md": "# Pull d1: Sample plan\n\nMaster `root/plan.md`; Doc `gdoc-0001`; base = Doc at Drive v7 (2026-10-21T09:20:31Z).\nDoc-side hunks: 1 (0 clean, 0 conflict, 1 already in master). Applied to master: yes (clean only).\nPatch of clean hunks: `<TMP>/data/pulls/d1-20261101T120000Z.diff`.\n\n## Doc-side changes\n\n### 1. replace [already] master line 14 - master already has the Doc text\n- was: Closing paragraph.\n+ now: Shared new paragraph.\n+ now: Closing paragraph, changed in the master.\n\n## Open comments\n\nNone.\n",
-   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.invalid\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
+   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.com\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
    "data/snapshots/d1/20261021T092031Z-base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "data/snapshots/d1/20261021T092031Z-master.md": "# Sample plan\n\nIntro paragraph with **bold** text and a [link](https://example.invalid/x).\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "exp/base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
@@ -1862,11 +1862,11 @@
      "--gdoc",
      "gdoc-0001",
      "--account",
-     "user@example.invalid",
+     "user@example.com",
      "--title",
      "Sample plan"
     ],
-    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
+    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -1876,7 +1876,7 @@
      "prepare-publish",
      "d1"
     ],
-    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\"\n}\n",
+    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\"\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -1914,7 +1914,7 @@
   "after": {
    "data/pulls/d1-20261101T120000Z.diff": "",
    "data/pulls/d1-20261101T120000Z.md": "# Pull d1: Sample plan\n\nMaster `root/plan.md`; Doc `gdoc-0001`; base = Doc at Drive v7 (2026-10-21T09:20:31Z).\nDoc-side hunks: 1 (0 clean, 1 conflict, 0 already in master). Applied to master: yes (clean only).\nPatch of clean hunks: `<TMP>/data/pulls/d1-20261101T120000Z.diff`.\n\n## Doc-side changes\n\n### 1. replace [conflict] master line 10 - table row cannot be mapped from a text export\n- was: 1 | 2\n+ now: 1 | 9\n\n## Open comments\n\nNone.\n",
-   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.invalid\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
+   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.com\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
    "data/snapshots/d1/20261021T092031Z-base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "data/snapshots/d1/20261021T092031Z-master.md": "# Sample plan\n\nIntro paragraph with **bold** text and a [link](https://example.invalid/x).\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "exp/base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
@@ -1940,11 +1940,11 @@
      "--gdoc",
      "gdoc-0001",
      "--account",
-     "user@example.invalid",
+     "user@example.com",
      "--title",
      "Sample plan"
     ],
-    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
+    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -1954,7 +1954,7 @@
      "prepare-publish",
      "d1"
     ],
-    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\"\n}\n",
+    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\"\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -1992,7 +1992,7 @@
   "after": {
    "data/pulls/d1-20261101T120000Z.diff": "--- master\n+++ master+clean-hunks\n@@ -1,14 +1,13 @@\n+Preface line.\n # Sample plan\n \n Intro paragraph with **bold** text and a [link](https://example.invalid/x).\n \n - first item\n-- second item\n \n | col a | col b |\n |---|---|\n | 1 | 2 |\n \n-Middle paragraph that stays.\n \n Closing paragraph.\n",
    "data/pulls/d1-20261101T120000Z.md": "# Pull d1: Sample plan\n\nMaster `root/plan.md`; Doc `gdoc-0001`; base = Doc at Drive v7 (2026-10-21T09:20:31Z).\nDoc-side hunks: 3 (3 clean, 0 conflict, 0 already in master). Applied to master: yes (clean only).\nPatch of clean hunks: `<TMP>/data/pulls/d1-20261101T120000Z.diff`.\n\n## Doc-side changes\n\n### 1. insert [clean] master line 0\n+ now: Preface line.\n\n### 2. delete [clean] master line 6\n- was: second item\n\n### 3. delete [clean] master line 12\n- was: Middle paragraph that stays.\n\n## Open comments\n\nNone.\n",
-   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.invalid\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
+   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.com\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
    "data/snapshots/d1/20261021T092031Z-base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "data/snapshots/d1/20261021T092031Z-master.md": "# Sample plan\n\nIntro paragraph with **bold** text and a [link](https://example.invalid/x).\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "exp/base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
@@ -2019,11 +2019,11 @@
      "--gdoc",
      "gdoc-0001",
      "--account",
-     "user@example.invalid",
+     "user@example.com",
      "--title",
      "Sample plan"
     ],
-    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
+    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -2033,7 +2033,7 @@
      "prepare-publish",
      "d1"
     ],
-    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\"\n}\n",
+    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\"\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -2072,7 +2072,7 @@
   "after": {
    "data/pulls/d1-20261101T120000Z.diff": "--- master\n+++ master+clean-hunks\n@@ -1,14 +1,17 @@\n # Sample plan\n \n-Intro paragraph with **bold** text and a [link](https://example.invalid/x).\n+Intro paragraph with bold text and a link, now edited in the Doc.\n \n - first item\n-- second item\n+- second item, refined\n+- third item added\n \n | col a | col b |\n |---|---|\n-| 1 | 2 |\n+| 1 | 3 |\n \n Middle paragraph that stays.\n \n+A new paragraph from the Doc.\n+\n Closing paragraph.\n",
    "data/pulls/d1-20261101T120000Z.md": "# Pull d1: Sample plan\n\nMaster `root/plan.md`; Doc `gdoc-0001`; base = Doc at Drive v7 (2026-10-21T09:20:31Z).\nDoc-side hunks: 4 (4 clean, 0 conflict, 0 already in master). Applied to master: no (dry run; use --apply).\nPatch of clean hunks: `<TMP>/data/pulls/d1-20261101T120000Z.diff`.\n\n## Doc-side changes\n\n### 1. replace [clean] master line 3\n- was: Intro paragraph with bold text and a link.\n+ now: Intro paragraph with bold text and a link, now edited in the Doc.\n\n### 2. replace [clean] master line 6\n- was: second item\n+ now: second item, refined\n+ now: third item added\n\n### 3. replace [clean] master line 10\n- was: 1 | 2\n+ now: 1 | 3\n\n### 4. insert [clean] master line 12\n+ now: A new paragraph from the Doc.\n\n## Open comments\n\n- c1 Reviewer One (master line 12): Is this right?\n  quoted: Middle paragraph\n- c2 Plain Author (master line 3): Fuzzy anchor\n  quoted: Intro paragrph with bold txt\n- c6  (no anchor found in master): no quote at all\n- c7  (no anchor found in master): far away\n  quoted: zzzz qqqq unrelated words\n- c8  (master line 10): fallback text\n  quoted: | 1 | 2 |\n- c9  (master line 5): 5\n  quoted: first item\n",
-   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.invalid\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
+   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.com\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
    "data/snapshots/d1/20261021T092031Z-base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "data/snapshots/d1/20261021T092031Z-master.md": "# Sample plan\n\nIntro paragraph with **bold** text and a [link](https://example.invalid/x).\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "exp/base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
@@ -2099,11 +2099,11 @@
      "--gdoc",
      "gdoc-0001",
      "--account",
-     "user@example.invalid",
+     "user@example.com",
      "--title",
      "Sample plan"
     ],
-    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
+    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -2113,7 +2113,7 @@
      "prepare-publish",
      "d1"
     ],
-    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\"\n}\n",
+    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\"\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -2152,7 +2152,7 @@
   "after": {
    "data/pulls/d1-20261101T120000Z.diff": "",
    "data/pulls/d1-20261101T120000Z.md": "# Pull d1: Sample plan\n\nMaster `root/plan.md`; Doc `gdoc-0001`; base = Doc at Drive v7 (2026-10-21T09:20:31Z).\nDoc-side hunks: 0 (0 clean, 0 conflict, 0 already in master). Applied to master: no (dry run; use --apply).\nPatch of clean hunks: `<TMP>/data/pulls/d1-20261101T120000Z.diff`.\n\n## Doc-side changes\n\nNone.\n## Open comments\n\n- c1 Reviewer One (master line 12): Is this right?\n  quoted: Middle paragraph\n- c2 Plain Author (master line 3): Fuzzy anchor\n  quoted: Intro paragrph with bold txt\n",
-   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.invalid\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
+   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.com\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
    "data/snapshots/d1/20261021T092031Z-base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "data/snapshots/d1/20261021T092031Z-master.md": "# Sample plan\n\nIntro paragraph with **bold** text and a [link](https://example.invalid/x).\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "exp/base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
@@ -2178,11 +2178,11 @@
      "--gdoc",
      "gdoc-0001",
      "--account",
-     "user@example.invalid",
+     "user@example.com",
      "--title",
      "Sample plan"
     ],
-    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
+    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -2192,7 +2192,7 @@
      "prepare-publish",
      "d1"
     ],
-    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\"\n}\n",
+    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\"\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -2231,7 +2231,7 @@
   "after": {
    "data/pulls/d1-20261101T120000Z.diff": "",
    "data/pulls/d1-20261101T120000Z.md": "# Pull d1: Sample plan\n\nMaster `root/plan.md`; Doc `gdoc-0001`; base = Doc at Drive v7 (2026-10-21T09:20:31Z).\nDoc-side hunks: 0 (0 clean, 0 conflict, 0 already in master). Applied to master: no (dry run; use --apply).\nPatch of clean hunks: `<TMP>/data/pulls/d1-20261101T120000Z.diff`.\n\n## Doc-side changes\n\nNone.\n## Open comments\n\n- c2 Plain Author (master line 3): Fuzzy anchor\n  quoted: Intro paragrph with bold txt\n",
-   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.invalid\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
+   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.com\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
    "data/snapshots/d1/20261021T092031Z-base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "data/snapshots/d1/20261021T092031Z-master.md": "# Sample plan\n\nIntro paragraph with **bold** text and a [link](https://example.invalid/x).\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "exp/base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
@@ -2257,11 +2257,11 @@
      "--gdoc",
      "gdoc-0001",
      "--account",
-     "user@example.invalid",
+     "user@example.com",
      "--title",
      "Sample plan"
     ],
-    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
+    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -2271,7 +2271,7 @@
      "prepare-publish",
      "d1"
     ],
-    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\"\n}\n",
+    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\"\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -2308,7 +2308,7 @@
    }
   ],
   "after": {
-   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.invalid\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
+   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.com\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
    "data/snapshots/d1/20261021T092031Z-base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "data/snapshots/d1/20261021T092031Z-master.md": "# Sample plan\n\nIntro paragraph with **bold** text and a [link](https://example.invalid/x).\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "exp/base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
@@ -2334,11 +2334,11 @@
      "--gdoc",
      "gdoc-0001",
      "--account",
-     "user@example.invalid",
+     "user@example.com",
      "--title",
      "Sample plan"
     ],
-    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
+    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -2348,7 +2348,7 @@
      "prepare-publish",
      "d1"
     ],
-    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\"\n}\n",
+    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\"\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -2385,7 +2385,7 @@
    }
   ],
   "after": {
-   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.invalid\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
+   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.com\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
    "data/snapshots/d1/20261021T092031Z-base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "data/snapshots/d1/20261021T092031Z-master.md": "# Sample plan\n\nIntro paragraph with **bold** text and a [link](https://example.invalid/x).\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "exp/base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
@@ -2411,11 +2411,11 @@
      "--gdoc",
      "gdoc-0001",
      "--account",
-     "user@example.invalid",
+     "user@example.com",
      "--title",
      "Sample plan"
     ],
-    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
+    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -2425,7 +2425,7 @@
      "prepare-publish",
      "d1"
     ],
-    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\"\n}\n",
+    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\"\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -2462,7 +2462,7 @@
    }
   ],
   "after": {
-   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.invalid\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
+   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.com\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
    "data/snapshots/d1/20261021T092031Z-base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "data/snapshots/d1/20261021T092031Z-master.md": "# Sample plan\n\nIntro paragraph with **bold** text and a [link](https://example.invalid/x).\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "exp/base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
@@ -2488,11 +2488,11 @@
      "--gdoc",
      "gdoc-0001",
      "--account",
-     "user@example.invalid",
+     "user@example.com",
      "--title",
      "Sample plan"
     ],
-    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
+    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -2502,7 +2502,7 @@
      "prepare-publish",
      "d1"
     ],
-    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\"\n}\n",
+    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\"\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -2539,7 +2539,7 @@
    }
   ],
   "after": {
-   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.invalid\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
+   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.com\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"8af3d283d0f9b3f6785a0f060b1cc9d5784dea077e2ab74ed072f4f4776b00c8\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
    "data/snapshots/d1/20261021T092031Z-base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "data/snapshots/d1/20261021T092031Z-master.md": "# Sample plan\n\nIntro paragraph with **bold** text and a [link](https://example.invalid/x).\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
    "exp/base.txt": "# Sample plan\n\nIntro paragraph with bold text and a link.\n\n- first item\n- second item\n\n| col a | col b |\n|---|---|\n| 1 | 2 |\n\nMiddle paragraph that stays.\n\nClosing paragraph.\n",
@@ -2566,11 +2566,11 @@
      "--gdoc",
      "gdoc-0001",
      "--account",
-     "user@example.invalid",
+     "user@example.com",
      "--title",
      "Sample plan"
     ],
-    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
+    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -2580,7 +2580,7 @@
      "prepare-publish",
      "d1"
     ],
-    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\"\n}\n",
+    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\"\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -2620,7 +2620,7 @@
   "after": {
    "data/pulls/d1-20261101T120000Z.diff": "--- master\n+++ master+clean-hunks\n@@ -14,7 +14,7 @@\n \n Paragraph number 6.\n \n-Paragraph number 7.\n+Paragraph number seven.\n \n Paragraph number 8.\n \n@@ -180,7 +180,7 @@\n \n Paragraph number 89.\n \n-Paragraph number 90.\n+Paragraph ninety.\n \n Paragraph number 91.\n \n",
    "data/pulls/d1-20261101T120000Z.md": "# Pull d1: Sample plan\n\nMaster `root/plan.md`; Doc `gdoc-0001`; base = Doc at Drive v7 (2026-10-21T09:20:31Z).\nDoc-side hunks: 2 (2 clean, 0 conflict, 0 already in master). Applied to master: yes (clean only).\nPatch of clean hunks: `<TMP>/data/pulls/d1-20261101T120000Z.diff`.\n\n## Doc-side changes\n\n### 1. replace [clean] master line 17\n- was: Paragraph number 7.\n+ now: Paragraph number seven.\n\n### 2. replace [clean] master line 183\n- was: Paragraph number 90.\n+ now: Paragraph ninety.\n\n## Open comments\n\n- cb  (master line 263): \n  quoted: Lng word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \n- cj  (no anchor found in master): \n  quoted: xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab\n",
-   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.invalid\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"cd54028e39c47d0cfe48e8174e91e4efb6ea35acf61054a5f8e60c7c81dbfcc6\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
+   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.com\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"cd54028e39c47d0cfe48e8174e91e4efb6ea35acf61054a5f8e60c7c81dbfcc6\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
    "data/snapshots/d1/20261021T092031Z-base.txt": "# Big\n\nParagraph number 0.\n\nParagraph number 1.\n\nParagraph number 2.\n\nParagraph number 3.\n\nParagraph number 4.\n\nParagraph number 5.\n\nParagraph number 6.\n\nParagraph number 7.\n\nParagraph number 8.\n\nParagraph number 9.\n\nParagraph number 10.\n\nParagraph number 11.\n\nParagraph number 12.\n\nParagraph number 13.\n\nParagraph number 14.\n\nParagraph number 15.\n\nParagraph number 16.\n\nParagraph number 17.\n\nParagraph number 18.\n\nParagraph number 19.\n\nParagraph number 20.\n\nParagraph number 21.\n\nParagraph number 22.\n\nParagraph number 23.\n\nParagraph number 24.\n\nParagraph number 25.\n\nParagraph number 26.\n\nParagraph number 27.\n\nParagraph number 28.\n\nParagraph number 29.\n\nParagraph number 30.\n\nParagraph number 31.\n\nParagraph number 32.\n\nParagraph number 33.\n\nParagraph number 34.\n\nParagraph number 35.\n\nParagraph number 36.\n\nParagraph number 37.\n\nParagraph number 38.\n\nParagraph number 39.\n\nParagraph number 40.\n\nParagraph number 41.\n\nParagraph number 42.\n\nParagraph number 43.\n\nParagraph number 44.\n\nParagraph number 45.\n\nParagraph number 46.\n\nParagraph number 47.\n\nParagraph number 48.\n\nParagraph number 49.\n\nParagraph number 50.\n\nParagraph number 51.\n\nParagraph number 52.\n\nParagraph number 53.\n\nParagraph number 54.\n\nParagraph number 55.\n\nParagraph number 56.\n\nParagraph number 57.\n\nParagraph number 58.\n\nParagraph number 59.\n\nParagraph number 60.\n\nParagraph number 61.\n\nParagraph number 62.\n\nParagraph number 63.\n\nParagraph number 64.\n\nParagraph number 65.\n\nParagraph number 66.\n\nParagraph number 67.\n\nParagraph number 68.\n\nParagraph number 69.\n\nParagraph number 70.\n\nParagraph number 71.\n\nParagraph number 72.\n\nParagraph number 73.\n\nParagraph number 74.\n\nParagraph number 75.\n\nParagraph number 76.\n\nParagraph number 77.\n\nParagraph number 78.\n\nParagraph number 79.\n\nParagraph number 80.\n\nParagraph number 81.\n\nParagraph number 82.\n\nParagraph number 83.\n\nParagraph number 84.\n\nParagraph number 85.\n\nParagraph number 86.\n\nParagraph number 87.\n\nParagraph number 88.\n\nParagraph number 89.\n\nParagraph number 90.\n\nParagraph number 91.\n\nParagraph number 92.\n\nParagraph number 93.\n\nParagraph number 94.\n\nParagraph number 95.\n\nParagraph number 96.\n\nParagraph number 97.\n\nParagraph number 98.\n\nParagraph number 99.\n\nParagraph number 100.\n\nParagraph number 101.\n\nParagraph number 102.\n\nParagraph number 103.\n\nParagraph number 104.\n\nParagraph number 105.\n\nParagraph number 106.\n\nParagraph number 107.\n\nParagraph number 108.\n\nParagraph number 109.\n\nParagraph number 110.\n\nParagraph number 111.\n\nParagraph number 112.\n\nParagraph number 113.\n\nParagraph number 114.\n\nParagraph number 115.\n\nParagraph number 116.\n\nParagraph number 117.\n\nParagraph number 118.\n\nParagraph number 119.\n\nParagraph number 120.\n\nParagraph number 121.\n\nParagraph number 122.\n\nParagraph number 123.\n\nParagraph number 124.\n\nParagraph number 125.\n\nParagraph number 126.\n\nParagraph number 127.\n\nParagraph number 128.\n\nParagraph number 129.\n\nLong word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \n\nababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababxyz\n",
    "data/snapshots/d1/20261021T092031Z-master.md": "# Big\n\nParagraph number 0.\n\nParagraph number 1.\n\nParagraph number 2.\n\nParagraph number 3.\n\nParagraph number 4.\n\nParagraph number 5.\n\nParagraph number 6.\n\nParagraph number 7.\n\nParagraph number 8.\n\nParagraph number 9.\n\nParagraph number 10.\n\nParagraph number 11.\n\nParagraph number 12.\n\nParagraph number 13.\n\nParagraph number 14.\n\nParagraph number 15.\n\nParagraph number 16.\n\nParagraph number 17.\n\nParagraph number 18.\n\nParagraph number 19.\n\nParagraph number 20.\n\nParagraph number 21.\n\nParagraph number 22.\n\nParagraph number 23.\n\nParagraph number 24.\n\nParagraph number 25.\n\nParagraph number 26.\n\nParagraph number 27.\n\nParagraph number 28.\n\nParagraph number 29.\n\nParagraph number 30.\n\nParagraph number 31.\n\nParagraph number 32.\n\nParagraph number 33.\n\nParagraph number 34.\n\nParagraph number 35.\n\nParagraph number 36.\n\nParagraph number 37.\n\nParagraph number 38.\n\nParagraph number 39.\n\nParagraph number 40.\n\nParagraph number 41.\n\nParagraph number 42.\n\nParagraph number 43.\n\nParagraph number 44.\n\nParagraph number 45.\n\nParagraph number 46.\n\nParagraph number 47.\n\nParagraph number 48.\n\nParagraph number 49.\n\nParagraph number 50.\n\nParagraph number 51.\n\nParagraph number 52.\n\nParagraph number 53.\n\nParagraph number 54.\n\nParagraph number 55.\n\nParagraph number 56.\n\nParagraph number 57.\n\nParagraph number 58.\n\nParagraph number 59.\n\nParagraph number 60.\n\nParagraph number 61.\n\nParagraph number 62.\n\nParagraph number 63.\n\nParagraph number 64.\n\nParagraph number 65.\n\nParagraph number 66.\n\nParagraph number 67.\n\nParagraph number 68.\n\nParagraph number 69.\n\nParagraph number 70.\n\nParagraph number 71.\n\nParagraph number 72.\n\nParagraph number 73.\n\nParagraph number 74.\n\nParagraph number 75.\n\nParagraph number 76.\n\nParagraph number 77.\n\nParagraph number 78.\n\nParagraph number 79.\n\nParagraph number 80.\n\nParagraph number 81.\n\nParagraph number 82.\n\nParagraph number 83.\n\nParagraph number 84.\n\nParagraph number 85.\n\nParagraph number 86.\n\nParagraph number 87.\n\nParagraph number 88.\n\nParagraph number 89.\n\nParagraph number 90.\n\nParagraph number 91.\n\nParagraph number 92.\n\nParagraph number 93.\n\nParagraph number 94.\n\nParagraph number 95.\n\nParagraph number 96.\n\nParagraph number 97.\n\nParagraph number 98.\n\nParagraph number 99.\n\nParagraph number 100.\n\nParagraph number 101.\n\nParagraph number 102.\n\nParagraph number 103.\n\nParagraph number 104.\n\nParagraph number 105.\n\nParagraph number 106.\n\nParagraph number 107.\n\nParagraph number 108.\n\nParagraph number 109.\n\nParagraph number 110.\n\nParagraph number 111.\n\nParagraph number 112.\n\nParagraph number 113.\n\nParagraph number 114.\n\nParagraph number 115.\n\nParagraph number 116.\n\nParagraph number 117.\n\nParagraph number 118.\n\nParagraph number 119.\n\nParagraph number 120.\n\nParagraph number 121.\n\nParagraph number 122.\n\nParagraph number 123.\n\nParagraph number 124.\n\nParagraph number 125.\n\nParagraph number 126.\n\nParagraph number 127.\n\nParagraph number 128.\n\nParagraph number 129.\n\nLong word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \n\nababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababxyz\n",
    "exp/base.txt": "# Big\n\nParagraph number 0.\n\nParagraph number 1.\n\nParagraph number 2.\n\nParagraph number 3.\n\nParagraph number 4.\n\nParagraph number 5.\n\nParagraph number 6.\n\nParagraph number 7.\n\nParagraph number 8.\n\nParagraph number 9.\n\nParagraph number 10.\n\nParagraph number 11.\n\nParagraph number 12.\n\nParagraph number 13.\n\nParagraph number 14.\n\nParagraph number 15.\n\nParagraph number 16.\n\nParagraph number 17.\n\nParagraph number 18.\n\nParagraph number 19.\n\nParagraph number 20.\n\nParagraph number 21.\n\nParagraph number 22.\n\nParagraph number 23.\n\nParagraph number 24.\n\nParagraph number 25.\n\nParagraph number 26.\n\nParagraph number 27.\n\nParagraph number 28.\n\nParagraph number 29.\n\nParagraph number 30.\n\nParagraph number 31.\n\nParagraph number 32.\n\nParagraph number 33.\n\nParagraph number 34.\n\nParagraph number 35.\n\nParagraph number 36.\n\nParagraph number 37.\n\nParagraph number 38.\n\nParagraph number 39.\n\nParagraph number 40.\n\nParagraph number 41.\n\nParagraph number 42.\n\nParagraph number 43.\n\nParagraph number 44.\n\nParagraph number 45.\n\nParagraph number 46.\n\nParagraph number 47.\n\nParagraph number 48.\n\nParagraph number 49.\n\nParagraph number 50.\n\nParagraph number 51.\n\nParagraph number 52.\n\nParagraph number 53.\n\nParagraph number 54.\n\nParagraph number 55.\n\nParagraph number 56.\n\nParagraph number 57.\n\nParagraph number 58.\n\nParagraph number 59.\n\nParagraph number 60.\n\nParagraph number 61.\n\nParagraph number 62.\n\nParagraph number 63.\n\nParagraph number 64.\n\nParagraph number 65.\n\nParagraph number 66.\n\nParagraph number 67.\n\nParagraph number 68.\n\nParagraph number 69.\n\nParagraph number 70.\n\nParagraph number 71.\n\nParagraph number 72.\n\nParagraph number 73.\n\nParagraph number 74.\n\nParagraph number 75.\n\nParagraph number 76.\n\nParagraph number 77.\n\nParagraph number 78.\n\nParagraph number 79.\n\nParagraph number 80.\n\nParagraph number 81.\n\nParagraph number 82.\n\nParagraph number 83.\n\nParagraph number 84.\n\nParagraph number 85.\n\nParagraph number 86.\n\nParagraph number 87.\n\nParagraph number 88.\n\nParagraph number 89.\n\nParagraph number 90.\n\nParagraph number 91.\n\nParagraph number 92.\n\nParagraph number 93.\n\nParagraph number 94.\n\nParagraph number 95.\n\nParagraph number 96.\n\nParagraph number 97.\n\nParagraph number 98.\n\nParagraph number 99.\n\nParagraph number 100.\n\nParagraph number 101.\n\nParagraph number 102.\n\nParagraph number 103.\n\nParagraph number 104.\n\nParagraph number 105.\n\nParagraph number 106.\n\nParagraph number 107.\n\nParagraph number 108.\n\nParagraph number 109.\n\nParagraph number 110.\n\nParagraph number 111.\n\nParagraph number 112.\n\nParagraph number 113.\n\nParagraph number 114.\n\nParagraph number 115.\n\nParagraph number 116.\n\nParagraph number 117.\n\nParagraph number 118.\n\nParagraph number 119.\n\nParagraph number 120.\n\nParagraph number 121.\n\nParagraph number 122.\n\nParagraph number 123.\n\nParagraph number 124.\n\nParagraph number 125.\n\nParagraph number 126.\n\nParagraph number 127.\n\nParagraph number 128.\n\nParagraph number 129.\n\nLong word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \n\nababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababxyz\n",
@@ -2647,11 +2647,11 @@
      "--gdoc",
      "gdoc-0001",
      "--account",
-     "user@example.invalid",
+     "user@example.com",
      "--title",
      "Sample plan"
     ],
-    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
+    "stdout": "{\n  \"master\": \"root/plan.md\",\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\",\n  \"title\": \"Sample plan\",\n  \"last_publish\": null\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -2661,7 +2661,7 @@
      "prepare-publish",
      "d1"
     ],
-    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.invalid\"\n}\n",
+    "stdout": "{\n  \"out\": \"<TMP>/data/out/d1.docx\",\n  \"pandoc\": [\n    \"pandoc\",\n    \"-f\",\n    \"gfm\",\n    \"-t\",\n    \"docx\",\n    \"-o\",\n    \"<TMP>/data/out/d1.docx\",\n    \"<TMP>/root/plan.md\"\n  ],\n  \"gdoc_id\": \"gdoc-0001\",\n  \"account\": \"user@example.com\"\n}\n",
     "stderr": "",
     "code": 0,
     "exc": null
@@ -2699,7 +2699,7 @@
   "after": {
    "data/pulls/d1-20261101T120000Z.diff": "--- master\n+++ master+clean-hunks\n@@ -4,3 +4,4 @@\n Beta line.\n \n Gamma.\n+Gamma, edited.",
    "data/pulls/d1-20261101T120000Z.md": "# Pull d1: Sample plan\n\nMaster `root/plan.md`; Doc `gdoc-0001`; base = Doc at Drive v7 (2026-10-21T09:20:31Z).\nDoc-side hunks: 1 (1 clean, 0 conflict, 0 already in master). Applied to master: yes (clean only).\nPatch of clean hunks: `<TMP>/data/pulls/d1-20261101T120000Z.diff`.\n\n## Doc-side changes\n\n### 1. replace [clean] master line 6\n- was: Gamma.\n+ now: Gamma, edited.\n\n## Open comments\n\nNone.\n",
-   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.invalid\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"af36f4c7a2b6f641c01976dc9b2f29d37fa1f2d335bc86bb79cd7610575e310a\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
+   "data/registry.json": "{\n  \"d1\": {\n    \"account\": \"user@example.com\",\n    \"gdoc_id\": \"gdoc-0001\",\n    \"last_publish\": {\n      \"at\": \"2026-10-21T09:20:31Z\",\n      \"base_snapshot\": \"<TMP>/data/snapshots/d1/20261021T092031Z-base.txt\",\n      \"drive_version\": \"7\",\n      \"master_sha256\": \"af36f4c7a2b6f641c01976dc9b2f29d37fa1f2d335bc86bb79cd7610575e310a\"\n    },\n    \"master\": \"root/plan.md\",\n    \"title\": \"Sample plan\"\n  }\n}\n",
    "data/snapshots/d1/20261021T092031Z-base.txt": "T\nAlpha\nBeta line.\nGamma.\n",
    "data/snapshots/d1/20261021T092031Z-master.md": "# T\n\nAlpha\fBeta line.\n\nGamma.\n",
    "exp/base.txt": "T\nAlpha\nBeta line.\nGamma.\n",

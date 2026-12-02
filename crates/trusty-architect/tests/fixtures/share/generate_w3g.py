@@ -3,7 +3,7 @@
 Usage: python3 -I -B generate_w3g.py <architect scripts dir> <output dir>
 Imports the frozen scripts read-only (-B and sys.dont_write_bytecode keep __pycache__ out of the checkout) and
 writes doc_sync_cases.json and dashboard_share_cases.json. Every input is synthetic: placeholder projects,
-example.invalid accounts, made-up Doc ids, aq- style request ids. Temp paths appear as <TMP>.
+example.com accounts, made-up Doc ids, aq- style request ids. Temp paths appear as <TMP>.
 """
 import contextlib
 import datetime as dt
@@ -134,7 +134,7 @@ BIG_DOC = BIG_MASTER.replace("Paragraph number 7.", "Paragraph number seven.").r
 
 
 def reg_args(doc="d1", master="root/plan.md", title="Sample plan"):
-    return ["register", doc, "--master", master, "--gdoc", "gdoc-0001", "--account", "user@example.invalid",
+    return ["register", doc, "--master", master, "--gdoc", "gdoc-0001", "--account", "user@example.com",
             "--title", title]
 
 
