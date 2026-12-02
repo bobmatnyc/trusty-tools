@@ -1,7 +1,7 @@
 //! #12291 W3c-1: the per-turn hook goldens replay against the port.
 //!
 //! `fixtures/hooks/gen.py` ran the frozen `dash-footer-stop.py` and
-//! `ilio-start.py` (P3 freeze `2088d57a4b`) on synthetic worlds: a hook
+//! `ilio-start.py` (W3c baseline `703709e56f`, #12291) on synthetic worlds: a hook
 //! payload, a transcript, a dashboard store and an environment. Each case
 //! here rebuilds the world, runs the port with the same stdin and
 //! environment, and must match stdout and the exit code. `<W>` is the world
@@ -138,11 +138,16 @@ fn ilio_start_matches_python_goldens() {
 }
 
 /// Why: a golden is parity evidence only against the frozen scripts it came from.
-/// What: `source` names the freeze and both hook scripts.
+/// What: `source` names the W3c baseline and both hook scripts.
 /// Test: this test.
 #[test]
 fn hooks_golden_records_its_source() {
     let g = golden();
+    // #12291: one golden baseline for both W3c slices.
+    assert_eq!(
+        g["source"]["commit"],
+        "703709e56fae6f8aa4459d49559e410c2548d83f"
+    );
     assert_eq!(source_problems(&g), Vec::<String>::new());
     for s in ["dash-footer-stop.py", "ilio-start.py", "dashboard-db.py"] {
         assert!(g["source"]["scripts"].get(s).is_some(), "{s} has no source");

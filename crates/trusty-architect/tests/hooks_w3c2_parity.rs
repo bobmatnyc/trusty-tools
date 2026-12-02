@@ -3,8 +3,8 @@
 //!
 //! `fixtures/hooks/gen_w3c2.py` ran the scripts in process on synthetic
 //! worlds with the sibling modules and `ilio.apply_block` faked, at the
-//! Architect checkout commit [`CHECKOUT_SHA`] (the brief's truth: P3 freeze
-//! `2088d57a4b` predates the shared `NON_OWNER` and the current
+//! W3c baseline [`CHECKOUT_SHA`], which W3c-1's goldens share (#12291; the
+//! P3 freeze `2088d57a4b` predates the shared `NON_OWNER` and the current
 //! `owner_prompt`). Each case rebuilds the world, runs the port with the same
 //! input, and must match stdout, stderr, the files written and the state
 //! file. `<W>` is the world directory; `<OWNER>` the owner's name, which the
@@ -378,18 +378,15 @@ fn pending_build_output_matches_python_goldens() {
 }
 
 /// Why: a golden is parity evidence only against the scripts it came from.
-/// What: the `source` record names [`CHECKOUT_SHA`] and both hook scripts;
-/// every other provenance check of `source_problems` holds.
+/// What: the `source` record names [`CHECKOUT_SHA`] and both hook scripts,
+/// and every provenance check of `source_problems` holds.
 /// Test: this test.
 #[test]
 fn hooks_w3c2_golden_records_its_source() {
     let g = golden();
     assert_eq!(g["source"]["commit"], CHECKOUT_SHA);
-    let problems: Vec<String> = source_problems(&g)
-        .into_iter()
-        .filter(|p| !p.starts_with("commit is not a freeze commit"))
-        .collect();
-    assert_eq!(problems, Vec::<String>::new());
+    // #12291: the baseline is in FREEZES now, so no provenance problem is filtered.
+    assert_eq!(source_problems(&g), Vec::<String>::new());
     for n in [
         "ilio-stop.py",
         "pending_hook_dedupe.py",

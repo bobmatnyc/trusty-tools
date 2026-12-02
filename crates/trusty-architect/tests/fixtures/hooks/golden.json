@@ -1,8 +1,8 @@
 {
  "source": {
   "repo": "architect",
-  "commit": "2088d57a4b5813d1f21ba4d7ca4a02ddf2dd9fef",
-  "scripts_tree": "afa99a4bb04ad0ae15adc1eafa00ea2394771077",
+  "commit": "703709e56fae6f8aa4459d49559e410c2548d83f",
+  "scripts_tree": "09fcd9b1be7f45b3e1bf1fb15b8a361e789d8fad",
   "scripts": {
    "architect_config.py": "ee30585527db76ec01ba75e869e2bac3dae67a91",
    "dash-footer-stop.py": "bfab4b50fe92d0bd7dd12252f63c2344d488fd5c",
@@ -10,7 +10,7 @@
    "dashboard_derive.py": "4bf3d43b4018339f4c909f825ad63df273204459",
    "dashboard_store.py": "88086b86edac333febeb2f4078bbf4769d6e41e3",
    "ilio-start.py": "fe7ca78763328909f551a63439709c2679389718",
-   "ilio.py": "41e149550c48e421a0cbd0f38565903bd3987d90"
+   "ilio.py": "654fea57ee7d39cfc5aafd11d4ecf88b91850cee"
   }
  },
  "footer": [
