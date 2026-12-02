@@ -49,14 +49,14 @@
     "blob": "52a8cc271d2f99b4924719e648ec204616867850"
    },
    "scripts/pm_cursor.py": {
-    "repo": "architect",
-    "sha": "0fbbc81eedbd44359fd8f6b884d6cb018abc7908",
-    "blob": "a32285d00d7c4e9aa82399c8095430e19a23feaf"
+    "repo": "trusty-tools",
+    "sha": "d8d2b9bf4abadac5237ed402d835011ff4ec0a8e",
+    "blob": "3bd181777062f7a592fdbf57701d5862dd86dc58"
    },
    "scripts/pm_intake.py": {
-    "repo": "architect",
-    "sha": "0fbbc81eedbd44359fd8f6b884d6cb018abc7908",
-    "blob": "dc68d01a8abf3531d644ca6d1db4749daf75bbf6"
+    "repo": "trusty-tools",
+    "sha": "d8d2b9bf4abadac5237ed402d835011ff4ec0a8e",
+    "blob": "6875e09fbad624d7c122febfc757519c8c36403b"
    },
    "scripts/task_tag.py": {
     "repo": "architect",
@@ -144,7 +144,7 @@
    },
    "got": {
     "stdout": "",
-    "stderr": "pm_intake: MCP message has no reply; the sender would stay pending. Reply with: python3 scripts/architect-mcp.py reply @2 \"<text>\" (it also acks), or ack with --no-reply-needed\n",
+    "stderr": "pm_intake: MCP message has no reply; the sender would stay pending. No seeded command writes a reply yet; to ack without one: python3 scripts/pm_intake.py ack @2 --outcome \"<text>\" --no-reply-needed\n",
     "code": 1
    },
    "files": {
@@ -217,7 +217,7 @@
    },
    "got": {
     "stdout": "acked 2 first=@0 last=@4\n",
-    "stderr": "pm_intake: skipped 1 unreplied MCP message(s): @2; reply with architect-mcp.py reply <id> \"<text>\" or rerun with --no-reply-needed\n",
+    "stderr": "",
     "code": 0
    },
    "files": {
@@ -234,7 +234,7 @@
     "sync": []
    },
    "got": {
-    "block": "MCP MESSAGES UNREAD (outside agent waits on a reply; answer with: python3 scripts/architect-mcp.py reply <id> \"<text>\", which also acks; pm_intake.py ack is refused)\n[MCP] @2 2026-11-30T11:20:00Z mcp:codex decision outside ask\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\n@5 2026-11-28T10:00:00Z tm-eps-01 blocker old blocker\n@6 2026-11-30T11:55:00Z ? done café long text long text long text long text long text long text long text long text long text long text long text long \n@7 2026-11-30T11:56:00Z tm-zeta-01 head zzz \n@8 2026-11-30T11:57:00Z ? ack PR#True done, approve?",
+    "block": "MCP MESSAGES UNREAD (outside agent waits on a reply; no seeded command writes one yet; pm_intake.py ack is refused, so ack without a reply with: python3 scripts/pm_intake.py ack <id> --outcome ... --no-reply-needed)\n[MCP] @2 2026-11-30T11:20:00Z mcp:codex decision outside ask\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\n@5 2026-11-28T10:00:00Z tm-eps-01 blocker old blocker\n@6 2026-11-30T11:55:00Z ? done café long text long text long text long text long text long text long text long text long text long text long text long \n@7 2026-11-30T11:56:00Z tm-zeta-01 head zzz \n@8 2026-11-30T11:57:00Z ? ack PR#True done, approve?",
     "calls": []
    },
    "files": {
@@ -271,7 +271,7 @@
     ]
    },
    "got": {
-    "block": "MCP MESSAGES UNREAD (outside agent waits on a reply; answer with: python3 scripts/architect-mcp.py reply <id> \"<text>\", which also acks; pm_intake.py ack is refused)\n[MCP] @2 2026-11-30T11:20:00Z mcp:codex decision outside ask\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\n@5 2026-11-28T10:00:00Z tm-eps-01 blocker old blocker\n@6 2026-11-30T11:55:00Z ? done café long text long text long text long text long text long text long text long text long text long text long text long \n@7 2026-11-30T11:56:00Z tm-zeta-01 head zzz \n@8 2026-11-30T11:57:00Z ? ack PR#True done, approve?\n@9 2026-11-30T12:01:00Z tm-new-01 blocker fresh blocker",
+    "block": "MCP MESSAGES UNREAD (outside agent waits on a reply; no seeded command writes one yet; pm_intake.py ack is refused, so ack without a reply with: python3 scripts/pm_intake.py ack <id> --outcome ... --no-reply-needed)\n[MCP] @2 2026-11-30T11:20:00Z mcp:codex decision outside ask\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\n@5 2026-11-28T10:00:00Z tm-eps-01 blocker old blocker\n@6 2026-11-30T11:55:00Z ? done café long text long text long text long text long text long text long text long text long text long text long text long \n@7 2026-11-30T11:56:00Z tm-zeta-01 head zzz \n@8 2026-11-30T11:57:00Z ? ack PR#True done, approve?\n@9 2026-11-30T12:01:00Z tm-new-01 blocker fresh blocker",
     "calls": [
      [
       null,
@@ -294,7 +294,7 @@
     "sync": []
    },
    "got": {
-    "block": "MCP MESSAGES UNREAD (outside agent waits on a reply; answer with: python3 scripts/architect-mcp.py reply <id> \"<text>\", which also acks; pm_intake.py ack is refused)\n[MCP] @2 2026-11-30T11:20:00Z mcp:codex decision outside ask\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\n@5 2026-11-28T10:00:00Z tm-eps-01 blocker old blocker\n@6 2026-11-30T11:55:00Z ? done café long text long text long text long text long text long text long text long text long text long text long text long \n@7 2026-11-30T11:56:00Z tm-zeta-01 head zzz \n@8 2026-11-30T11:57:00Z ? ack PR#True done, approve?\n@9 2026-11-30T12:01:00Z tm-new-01 blocker fresh blocker",
+    "block": "MCP MESSAGES UNREAD (outside agent waits on a reply; no seeded command writes one yet; pm_intake.py ack is refused, so ack without a reply with: python3 scripts/pm_intake.py ack <id> --outcome ... --no-reply-needed)\n[MCP] @2 2026-11-30T11:20:00Z mcp:codex decision outside ask\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\n@5 2026-11-28T10:00:00Z tm-eps-01 blocker old blocker\n@6 2026-11-30T11:55:00Z ? done café long text long text long text long text long text long text long text long text long text long text long text long \n@7 2026-11-30T11:56:00Z tm-zeta-01 head zzz \n@8 2026-11-30T11:57:00Z ? ack PR#True done, approve?\n@9 2026-11-30T12:01:00Z tm-new-01 blocker fresh blocker",
     "calls": []
    },
    "files": {
@@ -311,7 +311,7 @@
     "sync": []
    },
    "got": {
-    "block": "MCP MESSAGES UNREAD (outside agent waits on a reply; answer with: python3 scripts/architect-mcp.py reply <id> \"<text>\", which also acks; pm_intake.py ack is refused)\n[MCP] @2 2026-11-30T11:20:00Z mcp:codex decision outside ask\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\n@5 2026-11-28T10:00:00Z tm-eps-01 blocker old blocker\n@6 2026-11-30T11:55:00Z ? done café long text long text long text long text long text long text long text long text long text long text long text long \n@7 2026-11-30T11:56:00Z tm-zeta-01 head zzz \n@8 2026-11-30T11:57:00Z ? ack PR#True done, approve?\n@9 2026-11-30T12:01:00Z tm-new-01 blocker fresh blocker\nPUSH DUE (60+ min unacked; PushNotification unless user state Sleeping, then `pm_intake.py push-due --mark`): @9",
+    "block": "MCP MESSAGES UNREAD (outside agent waits on a reply; no seeded command writes one yet; pm_intake.py ack is refused, so ack without a reply with: python3 scripts/pm_intake.py ack <id> --outcome ... --no-reply-needed)\n[MCP] @2 2026-11-30T11:20:00Z mcp:codex decision outside ask\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\n@5 2026-11-28T10:00:00Z tm-eps-01 blocker old blocker\n@6 2026-11-30T11:55:00Z ? done café long text long text long text long text long text long text long text long text long text long text long text long \n@7 2026-11-30T11:56:00Z tm-zeta-01 head zzz \n@8 2026-11-30T11:57:00Z ? ack PR#True done, approve?\n@9 2026-11-30T12:01:00Z tm-new-01 blocker fresh blocker\nPUSH DUE (60+ min unacked; PushNotification unless user state Sleeping, then `pm_intake.py push-due --mark`): @9",
     "calls": []
    },
    "files": {
@@ -367,7 +367,7 @@
     "sync": []
    },
    "got": {
-    "block": "WAKE FAILING since 2026-11-30T13:01:40Z (2 attempts)\nMCP MESSAGES UNREAD (outside agent waits on a reply; answer with: python3 scripts/architect-mcp.py reply <id> \"<text>\", which also acks; pm_intake.py ack is refused)\n[MCP] @2 2026-11-30T11:20:00Z mcp:codex decision outside ask\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\n@5 2026-11-28T10:00:00Z tm-eps-01 blocker old blocker\n@6 2026-11-30T11:55:00Z ? done café long text long text long text long text long text long text long text long text long text long text long text long \n@7 2026-11-30T11:56:00Z tm-zeta-01 head zzz \n@8 2026-11-30T11:57:00Z ? ack PR#True done, approve?\n@9 2026-11-30T12:01:00Z tm-new-01 blocker fresh blocker\nPUSH DUE (60+ min unacked; PushNotification unless user state Sleeping, then `pm_intake.py push-due --mark`): @9",
+    "block": "WAKE FAILING since 2026-11-30T13:01:40Z (2 attempts)\nMCP MESSAGES UNREAD (outside agent waits on a reply; no seeded command writes one yet; pm_intake.py ack is refused, so ack without a reply with: python3 scripts/pm_intake.py ack <id> --outcome ... --no-reply-needed)\n[MCP] @2 2026-11-30T11:20:00Z mcp:codex decision outside ask\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\n@5 2026-11-28T10:00:00Z tm-eps-01 blocker old blocker\n@6 2026-11-30T11:55:00Z ? done café long text long text long text long text long text long text long text long text long text long text long text long \n@7 2026-11-30T11:56:00Z tm-zeta-01 head zzz \n@8 2026-11-30T11:57:00Z ? ack PR#True done, approve?\n@9 2026-11-30T12:01:00Z tm-new-01 blocker fresh blocker\nPUSH DUE (60+ min unacked; PushNotification unless user state Sleeping, then `pm_intake.py push-due --mark`): @9",
     "calls": []
    },
    "files": {
@@ -466,7 +466,7 @@
     ]
    },
    "got": {
-    "block": "WAKE FAILING since 2026-11-30T13:01:40Z (2 attempts)\nMCP MESSAGES UNREAD (outside agent waits on a reply; answer with: python3 scripts/architect-mcp.py reply <id> \"<text>\", which also acks; pm_intake.py ack is refused)\n[MCP] @2 2026-11-30T11:20:00Z mcp:codex decision outside ask\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\n@5 2026-11-28T10:00:00Z tm-eps-01 blocker old blocker\n@6 2026-11-30T11:55:00Z ? done café long text long text long text long text long text long text long text long text long text long text long text long \n@7 2026-11-30T11:56:00Z tm-zeta-01 head zzz \n@8 2026-11-30T11:57:00Z ? ack PR#True done, approve?\n@9 2026-11-30T12:01:00Z tm-new-01 blocker fresh blocker\n@10 2026-11-30T13:01:40Z tm-new-02 decision PR#3 second",
+    "block": "WAKE FAILING since 2026-11-30T13:01:40Z (2 attempts)\nMCP MESSAGES UNREAD (outside agent waits on a reply; no seeded command writes one yet; pm_intake.py ack is refused, so ack without a reply with: python3 scripts/pm_intake.py ack <id> --outcome ... --no-reply-needed)\n[MCP] @2 2026-11-30T11:20:00Z mcp:codex decision outside ask\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\n@5 2026-11-28T10:00:00Z tm-eps-01 blocker old blocker\n@6 2026-11-30T11:55:00Z ? done café long text long text long text long text long text long text long text long text long text long text long text long \n@7 2026-11-30T11:56:00Z tm-zeta-01 head zzz \n@8 2026-11-30T11:57:00Z ? ack PR#True done, approve?\n@9 2026-11-30T12:01:00Z tm-new-01 blocker fresh blocker\n@10 2026-11-30T13:01:40Z tm-new-02 decision PR#3 second",
     "calls": [
      [
       "A42",
@@ -489,7 +489,7 @@
     "sync": []
    },
    "got": {
-    "block": "WAKE FAILING since 2026-11-30T13:01:40Z (2 attempts)\nMCP MESSAGES UNREAD (outside agent waits on a reply; answer with: python3 scripts/architect-mcp.py reply <id> \"<text>\", which also acks; pm_intake.py ack is refused)\n[MCP] @2 2026-11-30T11:20:00Z mcp:codex decision outside ask\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\n@5 2026-11-28T10:00:00Z tm-eps-01 blocker old blocker\n@6 2026-11-30T11:55:00Z ? done café long text long text long text long text long text long text long text long text long text long text long text long \n@7 2026-11-30T11:56:00Z tm-zeta-01 head zzz \n@8 2026-11-30T11:57:00Z ? ack PR#True done, approve?\n@9 2026-11-30T12:01:00Z tm-new-01 blocker fresh blocker\n@10 2026-11-30T13:01:40Z tm-new-02 decision PR#3 second",
+    "block": "WAKE FAILING since 2026-11-30T13:01:40Z (2 attempts)\nMCP MESSAGES UNREAD (outside agent waits on a reply; no seeded command writes one yet; pm_intake.py ack is refused, so ack without a reply with: python3 scripts/pm_intake.py ack <id> --outcome ... --no-reply-needed)\n[MCP] @2 2026-11-30T11:20:00Z mcp:codex decision outside ask\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\n@5 2026-11-28T10:00:00Z tm-eps-01 blocker old blocker\n@6 2026-11-30T11:55:00Z ? done café long text long text long text long text long text long text long text long text long text long text long text long \n@7 2026-11-30T11:56:00Z tm-zeta-01 head zzz \n@8 2026-11-30T11:57:00Z ? ack PR#True done, approve?\n@9 2026-11-30T12:01:00Z tm-new-01 blocker fresh blocker\n@10 2026-11-30T13:01:40Z tm-new-02 decision PR#3 second",
     "calls": []
    },
    "files": {
@@ -508,7 +508,7 @@
     ]
    },
    "got": {
-    "block": "WAKE FAILING since 2026-11-30T13:01:40Z (2 attempts)\nMCP MESSAGES UNREAD (outside agent waits on a reply; answer with: python3 scripts/architect-mcp.py reply <id> \"<text>\", which also acks; pm_intake.py ack is refused)\n[MCP] @2 2026-11-30T11:20:00Z mcp:codex decision outside ask\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\n@5 2026-11-28T10:00:00Z tm-eps-01 blocker old blocker\n@6 2026-11-30T11:55:00Z ? done café long text long text long text long text long text long text long text long text long text long text long text long \n@7 2026-11-30T11:56:00Z tm-zeta-01 head zzz \n@8 2026-11-30T11:57:00Z ? ack PR#True done, approve?\n@9 2026-11-30T12:01:00Z tm-new-01 blocker fresh blocker\n@10 2026-11-30T13:01:40Z tm-new-02 decision PR#3 second",
+    "block": "WAKE FAILING since 2026-11-30T13:01:40Z (2 attempts)\nMCP MESSAGES UNREAD (outside agent waits on a reply; no seeded command writes one yet; pm_intake.py ack is refused, so ack without a reply with: python3 scripts/pm_intake.py ack <id> --outcome ... --no-reply-needed)\n[MCP] @2 2026-11-30T11:20:00Z mcp:codex decision outside ask\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\n@5 2026-11-28T10:00:00Z tm-eps-01 blocker old blocker\n@6 2026-11-30T11:55:00Z ? done café long text long text long text long text long text long text long text long text long text long text long text long \n@7 2026-11-30T11:56:00Z tm-zeta-01 head zzz \n@8 2026-11-30T11:57:00Z ? ack PR#True done, approve?\n@9 2026-11-30T12:01:00Z tm-new-01 blocker fresh blocker\n@10 2026-11-30T13:01:40Z tm-new-02 decision PR#3 second",
     "calls": [
      [
       "A42",
@@ -557,7 +557,7 @@
     ]
    },
    "got": {
-    "block": "WAKE FAILING since 2026-11-30T13:01:40Z (2 attempts)\nMCP MESSAGES UNREAD (outside agent waits on a reply; answer with: python3 scripts/architect-mcp.py reply <id> \"<text>\", which also acks; pm_intake.py ack is refused)\n[MCP] @2 2026-11-30T11:20:00Z mcp:codex decision outside ask\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\n@5 2026-11-28T10:00:00Z tm-eps-01 blocker old blocker\n@6 2026-11-30T11:55:00Z ? done café long text long text long text long text long text long text long text long text long text long text long text long \n@7 2026-11-30T11:56:00Z tm-zeta-01 head zzz \n@8 2026-11-30T11:57:00Z ? ack PR#True done, approve?",
+    "block": "WAKE FAILING since 2026-11-30T13:01:40Z (2 attempts)\nMCP MESSAGES UNREAD (outside agent waits on a reply; no seeded command writes one yet; pm_intake.py ack is refused, so ack without a reply with: python3 scripts/pm_intake.py ack <id> --outcome ... --no-reply-needed)\n[MCP] @2 2026-11-30T11:20:00Z mcp:codex decision outside ask\nPM MESSAGES UNREAD (ack with pm_intake.py ack <id> --outcome ...)\n@5 2026-11-28T10:00:00Z tm-eps-01 blocker old blocker\n@6 2026-11-30T11:55:00Z ? done café long text long text long text long text long text long text long text long text long text long text long text long \n@7 2026-11-30T11:56:00Z tm-zeta-01 head zzz \n@8 2026-11-30T11:57:00Z ? ack PR#True done, approve?",
     "calls": [
      [
       "A42",
@@ -866,7 +866,7 @@
     "now": 1796040000.0
    },
    "got": {
-    "stdout": "usage: pm_intake.py ack [-h] --outcome OUTCOME [--no-reply-needed]\n                        ids [ids ...]\n\npositional arguments:\n  ids\n\noptions:\n  -h, --help         show this help message and exit\n  --outcome OUTCOME\n  --no-reply-needed  ack an MCP-channel message that needs no reply (recorded\n                     in the outcome)\n",
+    "stdout": "usage: pm_intake.py ack [-h] --outcome OUTCOME [--no-reply-needed]\n                        ids [ids ...]\n\npositional arguments:\n  ids\n\noptions:\n  -h, --help         show this help message and exit\n  --outcome OUTCOME\n  --no-reply-needed\n",
     "stderr": "",
     "code": 0
    },
@@ -913,7 +913,7 @@
     "now": 1796047000.0
    },
    "got": {
-    "stdout": "queued\n",
+    "stdout": "queued-local @11: appended to ROOT/inbox/pm-messages.jsonl, delivery unconfirmed (not yet acked by the Architect; do not resend; check: pm_intake.py receipt @11)\n",
     "stderr": "",
     "code": 0
    },
@@ -971,7 +971,7 @@
     "now": 1796047002.0
    },
    "got": {
-    "stdout": "queued\n",
+    "stdout": "queued-local 297cac2511f8: appended to ROOT/inbox/pm-messages.jsonl, delivery unconfirmed (not yet acked by the Architect; do not resend; check: pm_intake.py receipt 297cac2511f8)\n",
     "stderr": "",
     "code": 0
    },
@@ -998,7 +998,7 @@
     "now": 1796047003.0
    },
    "got": {
-    "stdout": "queued\n",
+    "stdout": "queued-local @12: appended to ROOT/inbox/pm-messages.jsonl, delivery unconfirmed (not yet acked by the Architect; do not resend; check: pm_intake.py receipt @12)\n",
     "stderr": "",
     "code": 0
    },
@@ -1220,6 +1220,164 @@
     "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
     "pm-wake-alert.json": null,
     "pm-messages.jsonl": 18
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "receipt",
+     "0000deadbeef"
+    ],
+    "now": 1796048100.0
+   },
+   "got": {
+    "stdout": "",
+    "stderr": "pm_intake: unknown message id: 0000deadbeef\n",
+    "code": 2
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n{\"ts\": \"2026-11-30T13:40:50Z\", \"id\": \"@6\", \"outcome\": \"rest\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 18
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "receipt",
+     "@1"
+    ],
+    "now": 1796048100.0
+   },
+   "got": {
+    "stdout": "acked @1: seen\n",
+    "stderr": "",
+    "code": 0
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n{\"ts\": \"2026-11-30T13:40:50Z\", \"id\": \"@6\", \"outcome\": \"rest\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 18
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "pm-notify",
+     "--kind",
+     "decision",
+     "--session",
+     "tm-x-02",
+     "pick one?"
+    ],
+    "now": 1796048200.0
+   },
+   "got": {
+    "stdout": "queued-local @13: appended to ROOT/inbox/pm-messages.jsonl, delivery unconfirmed (not yet acked by the Architect; do not resend; check: pm_intake.py receipt @13)\n",
+    "stderr": "",
+    "code": 0
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n{\"ts\": \"2026-11-30T13:40:50Z\", \"id\": \"@6\", \"outcome\": \"rest\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 19
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "receipt",
+     "@last"
+    ],
+    "now": 1796048210.0
+   },
+   "got": {
+    "stdout": "queued-local @13: delivery unconfirmed (not yet acked by the Architect)\n",
+    "stderr": "",
+    "code": 3
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n{\"ts\": \"2026-11-30T13:40:50Z\", \"id\": \"@6\", \"outcome\": \"rest\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 19
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "ack",
+     "@last",
+     "--outcome",
+     "picked"
+    ],
+    "now": 1796048220.0
+   },
+   "got": {
+    "stdout": "acked 1 first=@13 last=@13\n",
+    "stderr": "",
+    "code": 0
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n{\"ts\": \"2026-11-30T13:40:50Z\", \"id\": \"@6\", \"outcome\": \"rest\"}\n{\"ts\": \"2026-11-30T14:17:00Z\", \"id\": \"@13\", \"outcome\": \"picked\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 19
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "receipt",
+     "@last"
+    ],
+    "now": 1796048230.0
+   },
+   "got": {
+    "stdout": "acked @13: picked\n",
+    "stderr": "",
+    "code": 0
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n{\"ts\": \"2026-11-30T13:40:50Z\", \"id\": \"@6\", \"outcome\": \"rest\"}\n{\"ts\": \"2026-11-30T14:17:00Z\", \"id\": \"@13\", \"outcome\": \"picked\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 19
+   }
+  },
+  {
+   "op": {
+    "op": "cli",
+    "argv": [
+     "pm-notify",
+     "--kind",
+     "blocker",
+     "--session",
+     "tm-x-02",
+     "stuck"
+    ],
+    "now": 1796048300.0,
+    "inbox": "blocked"
+   },
+   "got": {
+    "stdout": "",
+    "stderr": "pm_intake: append failed NotADirectoryError: [Errno 20] Not a directory: 'ROOT/blocked/inbox'; not queued\n",
+    "code": 2
+   },
+   "files": {
+    "pm-acks.jsonl": "{\"ts\": \"2026-11-30T00:00:00Z\", \"id\": \"000000000000\", \"outcome\": \"stale\"}\nbroken\n{\"id\": [1]}\n{\"ts\": \"2026-11-30T12:00:00Z\", \"id\": \"@1\", \"outcome\": \"seen\"}\n{\"ts\": \"2026-11-30T12:00:01Z\", \"id\": \"@3\", \"outcome\": \"dup é\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@0\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T12:00:02Z\", \"id\": \"@4\", \"outcome\": \"sweep\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@9\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:00Z\", \"id\": \"@10\", \"outcome\": \"handled\"}\n{\"ts\": \"2026-11-30T13:40:30Z\", \"id\": \"@2\", \"outcome\": \"replied\"}\n{\"ts\": \"2026-11-30T13:40:40Z\", \"id\": \"@5\", \"outcome\": \"nr\"}\n{\"ts\": \"2026-11-30T13:40:50Z\", \"id\": \"@6\", \"outcome\": \"rest\"}\n{\"ts\": \"2026-11-30T14:17:00Z\", \"id\": \"@13\", \"outcome\": \"picked\"}\n",
+    "pm-escalation.json": "{\"since\": 1796040000.0, \"summary_id\": null, \"summary_key\": null, \"push_due\": {}, \"retry_at\": 1796045800.0}",
+    "pm-wake-alert.json": null,
+    "pm-messages.jsonl": 19
    }
   }
  ],

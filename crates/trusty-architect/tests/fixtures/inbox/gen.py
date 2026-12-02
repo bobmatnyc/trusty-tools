@@ -1,12 +1,16 @@
 """Records the inbox goldens for tests/inbox_parity.rs (#12288).
 
-Usage: python3 gen.py <architect checkout> <freeze sha> > golden.json
+Usage: python3 gen.py <architect checkout> <freeze sha> [<bundled repo> <bundled sha>] > golden.json
 Exports `scripts/` at the freeze commit (`git archive`) and runs that copy:
 pm_cursor.py / pm_intake.py in process (clock pinned per step) and
 notify-supervisor.sh / install-notify-hook.sh as subprocesses on temp copies.
 Message ids are written `@N` (the Nth entry of JsonlSource().messages()).
 The golden's `source` records the repo (the checkout's directory name, never
 a path), the full freeze sha, and every script that ran with its blob id.
+#12320: with a bundled repo and sha, `pm_intake.py` and `pm_cursor.py` come
+from that repo's `python/trusty-architect/scripts/` at that sha (the port's
+source of truth, Architect ruling 2026-12-01); their `source.scripts`
+entries name that repo and sha instead of the freeze.
 """
 import contextlib, io, json, os, shutil, subprocess, sys, tempfile, time
 
@@ -16,6 +20,19 @@ LABEL = os.path.basename(subprocess.check_output(["git", "-C", REPO, "rev-parse"
 EXPORT = os.path.realpath(tempfile.mkdtemp())
 subprocess.run(f"git -C '{REPO}' archive {SHA} scripts | tar -x -C '{EXPORT}'", shell=True, check=True)
 SCRIPTS = os.path.join(EXPORT, "scripts")
+OVERLAY = {}  # "scripts/<name>" -> (repo label, sha, blob) for each script taken from the bundled copy
+if len(sys.argv) > 4:
+    B_REPO = sys.argv[3]
+    B_SHA = subprocess.check_output(["git", "-C", B_REPO, "rev-parse", sys.argv[4] + "^{commit}"], text=True).strip()
+    # The origin's repo name, not the checkout directory (a worktree's directory is a task name).
+    B_URL = subprocess.check_output(["git", "-C", B_REPO, "remote", "get-url", "origin"], text=True).strip()
+    B_LABEL = os.path.basename(B_URL.rstrip("/")).removesuffix(".git")
+    for name in ("pm_intake.py", "pm_cursor.py"):
+        rel = "python/trusty-architect/scripts/" + name
+        with open(os.path.join(SCRIPTS, name), "wb") as f:
+            f.write(subprocess.check_output(["git", "-C", B_REPO, "show", f"{B_SHA}:{rel}"]))
+        blob = subprocess.check_output(["git", "-C", B_REPO, "rev-parse", f"{B_SHA}:{rel}"], text=True).strip()
+        OVERLAY["scripts/" + name] = (B_LABEL, B_SHA, blob)
 sys.path.insert(0, SCRIPTS)
 TMP = os.path.realpath(tempfile.mkdtemp())
 INBOX = os.path.join(TMP, "inbox")
@@ -33,6 +50,8 @@ def ids():
 
 
 def expand(a):
+    if a == "@last":
+        return ids()[-1]
     return ids()[int(a[1:])] if a.startswith("@") and a[1:].isdigit() else a
 
 
@@ -57,6 +76,10 @@ def cli(argv):
         try:
             if argv[0] == "pm-notify":
                 pm_intake.notify(argv[1:])
+            elif argv[0] == "receipt":  # #12320: pm_intake.py's __main__ branch for `receipt <id>`
+                rc, line = pm_intake.receipt(argv[1])
+                print(line, file=sys.stderr if rc == 2 else sys.stdout)
+                sys.exit(rc)
             else:
                 pm_intake.cursor_cli(argv[0], argv[1:])
         except SystemExit as e:
@@ -125,6 +148,14 @@ OPS = [
     {"op": "cli", "argv": ["pm-notify", "a", "--kind", "ack", "--session", "s", "b"], "now": NOW},
     {"op": "cli", "argv": ["pm-notify", "-h"], "now": NOW},
     {"op": "cli", "argv": ["unread", "--wake-only"], "now": NOW + 8000},
+    # #12320: receipt (2 unknown, 0 acked, 3 unacked) and the exit-2 append failure.
+    {"op": "cli", "argv": ["receipt", "0000deadbeef"], "now": NOW + 8100},
+    {"op": "cli", "argv": ["receipt", "@1"], "now": NOW + 8100},
+    {"op": "cli", "argv": ["pm-notify", "--kind", "decision", "--session", "tm-x-02", "pick one?"], "now": NOW + 8200},
+    {"op": "cli", "argv": ["receipt", "@last"], "now": NOW + 8210},
+    {"op": "cli", "argv": ["ack", "@last", "--outcome", "picked"], "now": NOW + 8220},
+    {"op": "cli", "argv": ["receipt", "@last"], "now": NOW + 8230},
+    {"op": "cli", "argv": ["pm-notify", "--kind", "blocker", "--session", "tm-x-02", "stuck"], "now": NOW + 8300, "inbox": "blocked"},
 ]
 
 
@@ -137,7 +168,15 @@ def run_ops():
     for op in OPS:
         row = {"op": op}
         CLOCK[0] = op.get("now", CLOCK[0])
-        if op["op"] == "cli":
+        if op["op"] == "cli" and op.get("inbox") == "blocked":
+            # #12320: the inbox's parent is a regular file, so creating the inbox fails.
+            open(os.path.join(TMP, "blocked"), "w").close()
+            os.environ["ARCHITECT_INBOX_DIR"] = os.path.join(TMP, "blocked", "inbox")
+            try:
+                row["got"] = cli([expand(a) for a in op["argv"]])
+            finally:
+                os.environ["ARCHITECT_INBOX_DIR"] = INBOX
+        elif op["op"] == "cli":
             row["got"] = cli([expand(a) for a in op["argv"]])
         elif op["op"] == "inject":
             calls, script = [], list(op["sync"])
@@ -260,8 +299,12 @@ def source(ran):
     """The provenance block: repo label, freeze sha, and each script run with its blob id at that sha."""
     def blob(rel):
         return subprocess.check_output(["git", "-C", REPO, "rev-parse", f"{SHA}:{rel}"], text=True).strip()
-    return {"repo": LABEL, "sha": SHA,
-            "scripts": {rel: {"repo": LABEL, "sha": SHA, "blob": blob(rel)} for rel in sorted(ran)}}
+    def entry(rel):
+        if rel in OVERLAY:
+            label, sha, b = OVERLAY[rel]
+            return {"repo": label, "sha": sha, "blob": b}
+        return {"repo": LABEL, "sha": SHA, "blob": blob(rel)}
+    return {"repo": LABEL, "sha": SHA, "scripts": {rel: entry(rel) for rel in sorted(ran)}}
 
 
 rows = run_ops()
