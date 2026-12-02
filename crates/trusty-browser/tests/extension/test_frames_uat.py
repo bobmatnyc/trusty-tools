@@ -327,8 +327,9 @@ def test_click_the_child_misses_names_where_it_landed(site, tmp_path):
         assert child.evaluate(DRAWN)
         clicked = ask("page_click", {"document": top, "ref": probe["ref"], "dialog": "dismiss"})
         frame = {"id": probe["frame"], "origin": f"https://b.test:{site}"}
+        # #12438: a lost click outcome names the step it reached; the witness check is the last one.
         assert clicked == {"error": "OutcomeUnknown", "reason": "click_not_witnessed", "site": "act.witness",
-                           "landed": "top", "frame": frame}, clicked
+                           "landed": "top", "frame": frame, "stage": "witness"}, clicked
         assert child.page.evaluate("document.getElementById('log').textContent") == "top clicked true"
         assert child.evaluate("document.getElementById('trust').textContent") == ""
     browse(tmp_path, site, ["a.test", "b.test"], body, "/inert")
