@@ -90,7 +90,8 @@ pub static DESTRUCTIVE_DELETE: GuardPolicy = policy(
 pub static TRUST_ANCHOR_WRITE: GuardPolicy = policy(
     "GP-006",
     "trust-anchor-write",
-    "No write to a guard trust anchor (launch records, user config); the Architect has a narrow exemption.",
+    // #12309: the Architect exemption is intended; state its exact scope.
+    "No write to a guard trust anchor (launch records, user config, tm's own launchd job plists). `tm hook --pm-guard` and rule 1 of `tm hook --pm-guard-shadow` both refuse it. One intended Architect exemption (#12309, #12420): the bound Architect's main thread may write `~/Library/LaunchAgents/com.trusty.*.plist`. Its subagents, an Architect with no launch record and a binding check that fails stay refused.",
     "#8878 D4",
     ALL,
     true,

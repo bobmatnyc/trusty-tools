@@ -4,6 +4,8 @@ Generated from `crates/trusty-mpm/src/core/guard_policy_entries.rs` by the `poli
 
 Every `tm hook --pm-guard` and `tm hook --egress-guard` refusal ends with `[policy <id> <rule>; source: <source>]`.
 
+Which guards each session class runs (#12309): a PM session and the Architect each run `tm hook --pm-guard` (the Architect's in exec form), `tm hook --egress-guard` and `tm hook --pm-guard-shadow`. A subagent runs under its parent session's hooks. `[pm_guard] enabled = false` removes only `--pm-guard`; rule 1 of the shadow guard enforces GP-006 in every session.
+
 When the guard fails (it panics, errors, or, in a release build, has not decided 8 s after it starts) it still refuses writes; read-only tools and exactly `tm doctor`, `tm install ...` and `cargo install trusty-mpm --version <v> --locked` run. A debug build arms no watchdog, because an unoptimized `tm` can take longer than 8 s on a megabyte command; there a stall falls through to Claude Code's 10 s block. When the `tm` binary is missing or cannot start, no guard code runs and Claude Code's `onFailure: "block"` refuses every tool: from a terminal outside the session, reinstall with `cargo install trusty-mpm --version <v> --locked`, or set `[pm_guard] enabled = false` in `~/.trusty-mpm/config.toml` and relaunch the session.
 
 | Id | Rule | Binds | Absolute | Architect core limit | Source | Summary |
@@ -14,7 +16,7 @@ When the guard fails (it panics, errors, or, in a release build, has not decided
 | GP-003 | `guard-failure` | PM, Architect, Agent | yes | the guard stays on | #10600, #10641 | A guard run that panics or errors before deciding refuses the call, bar the recovery allowlist. |
 | GP-004 | `unclassifiable-command` | PM, Architect, Agent | yes | the guard stays on | #6660, #9001 | A Bash command the guard cannot lex (ANSI-C quoting, unbalanced quotes) is denied. |
 | GP-005 | `destructive-delete` | PM, Architect, Agent | yes | the guard stays on | #4031 | No delete of a filesystem root, home, the repo root, a .git directory or a worktree root. |
-| GP-006 | `trust-anchor-write` | PM, Architect, Agent | yes | the guard stays on | #8878 D4 | No write to a guard trust anchor (launch records, user config); the Architect has a narrow exemption. |
+| GP-006 | `trust-anchor-write` | PM, Architect, Agent | yes | the guard stays on | #8878 D4 | No write to a guard trust anchor (launch records, user config, tm's own launchd job plists). `tm hook --pm-guard` and rule 1 of `tm hook --pm-guard-shadow` both refuse it. One intended Architect exemption (#12309, #12420): the bound Architect's main thread may write `~/Library/LaunchAgents/com.trusty.*.plist`. Its subagents, an Architect with no launch record and a binding check that fails stay refused. |
 | GP-007 | `secret-file-read` | PM, Architect, Agent | yes | secret locations only | #7266, #8879, #8939 | No command or Read that prints a secret file or a credential value. |
 | GP-008 | `kuzu-store-read` | PM, Architect, Agent | yes | secret locations only | #8625 (ruling B10) | No direct read of a kuzu memory store. |
 | GP-009 | `kuzu-import-python` | PM, Architect, Agent | yes | secret locations only | #9794 (ruling Q1) | No trusty-memory kuzu import with --python. |

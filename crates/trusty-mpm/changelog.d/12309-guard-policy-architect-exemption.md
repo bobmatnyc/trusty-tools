@@ -1,0 +1,2 @@
+Documentation
+- `docs/reference/guard-policies.md` (generated from the guard policy table) now states which guards each session class runs (`--pm-guard`, `--egress-guard`, `--pm-guard-shadow`), and GP-006 states the one intended Architect exemption: the bound Architect's main thread may write `~/Library/LaunchAgents/com.trusty.*.plist`; its subagents, an unbound Architect and a failed binding check stay refused. Text only; no guard behaviour changes (#12309).
