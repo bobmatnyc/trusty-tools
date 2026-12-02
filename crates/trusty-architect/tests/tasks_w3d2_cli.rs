@@ -194,3 +194,24 @@ fn cli_w3d2_usage_errors_exit_2() {
     );
     assert_eq!(refused.status.code(), Some(3), "refuse mode exits 3");
 }
+
+#[test]
+fn cli_w3d2_task_pulse_fails_closed_on_a_corrupt_schedule() {
+    // #12293: a corrupt il-schedule.json is not "no ledger": reading it so
+    // made every IL tag an orphan and moved the cursor past it.
+    let tmp = tempfile::tempdir().expect("tmp");
+    let root = std::fs::canonicalize(tmp.path()).expect("realpath");
+    let co = world(&root);
+    w(&co.join("local/il-schedule.json"), "{not json");
+    let shadow = co.join("local/cache/shadow");
+    let out = tasks(&root, &co, &["task-pulse", "run"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stdout));
+    assert!(
+        text(&out.stderr).contains("il-schedule.json"),
+        "{}",
+        text(&out.stderr)
+    );
+    for name in ["pulse-state.json", "task-pulse-orphans.jsonl"] {
+        assert!(!shadow.join(name).exists(), "{name}: no cursor or orphan");
+    }
+}

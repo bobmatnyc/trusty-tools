@@ -257,10 +257,67 @@ fn work_driver_write_failure_is_an_error() {
         &rig(),
     );
     assert!(r.is_err(), "a failed log append is an error");
-    assert!(
-        !shadow.work_driver_state().exists(),
-        "no state after a failed log"
+    // #12293: the send is counted in the saved state before the log error
+    // surfaces, so the 24 h cap still binds.
+    assert_eq!(ports.sends.len(), 1, "the cue was sent");
+    let state: Value = serde_json::from_str(
+        &std::fs::read_to_string(shadow.work_driver_state()).expect("state saved"),
+    )
+    .expect("state json");
+    assert_eq!(
+        state["tm-a"]["sent"].as_array().map(Vec::len),
+        Some(1),
+        "the send is saved: {state}"
     );
+}
+
+#[test]
+fn work_driver_corrupt_later_pane_fails_before_any_send() {
+    // #12293: a corrupt record for a later pane must not surface after an
+    // earlier pane was cued, or that cue is never saved and the cap is lost.
+    let now = 1_795_176_000.0;
+    let capped = format!(
+        r#"{{"tm-b": {{"sent": [{}, {}, {}], "maxed_alerted": "x"}}}}"#,
+        now - 10.0,
+        now - 20.0,
+        now - 30.0
+    );
+    let states = [
+        r#"{"tm-b": {"sent": "x"}}"#.to_owned(),
+        r#"{"tm-b": {"sent": ["x"]}}"#.to_owned(),
+        capped,
+    ];
+    let case = json!({
+        "il": {"tm-a": [1, "1 unblocked"], "tm-b": [1, "1 unblocked"]},
+        "idle": {}, "send": {}, "stamps": {}
+    });
+    let g = Gates {
+        band: Some("open".into()),
+        projection: Some(10.0),
+        ..Gates::default()
+    };
+    let panes = [
+        ("tm-a".to_owned(), Some(now - 1000.0)),
+        ("tm-b".to_owned(), Some(now - 1000.0)),
+    ];
+    for text in &states {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let shadow = ShadowRoot::new(tmp.path());
+        std::fs::create_dir_all(shadow.dir()).expect("mkdir");
+        std::fs::write(shadow.work_driver_state(), text).expect("state");
+        let mut ports = Ports {
+            case: &case,
+            sends: Vec::new(),
+        };
+        let r = step(&shadow, now, &panes, &g, &mut ports, false, &rig());
+        assert!(r.is_err(), "{text}: fails closed");
+        assert!(ports.sends.is_empty(), "{text}: no pane cued: {:?}", ports.sends);
+        assert_eq!(
+            read(&shadow.work_driver_state()),
+            json!(text),
+            "{text}: state untouched"
+        );
+    }
 }
 
 mod goals {

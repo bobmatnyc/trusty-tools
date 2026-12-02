@@ -396,3 +396,86 @@ fn factory_send_text_fails_closed_on_an_unwritable_actions_dir() {
     let state = std::fs::read_to_string(shadow.factory_send_state()).expect("state saved");
     assert_eq!(state, "{}", "no send counted for a cue never sent");
 }
+
+/// One open factory task for `auto_send`, its `factory` block given as JSON.
+fn factory_item(id: &str, factory: &str) -> Item {
+    Item {
+        id: id.to_owned(),
+        version: 1,
+        data: Json::parse(&format!(
+            r#"{{"kind": "task", "status": "open", "factory": {factory}}}"#
+        ))
+        .expect("item"),
+    }
+}
+
+#[test]
+fn factory_auto_send_saves_a_counted_send_when_a_later_item_errors() {
+    // #12293: item 1 is sent, item 2 errors; item 1's count must be saved,
+    // or the next pass re-cues it and MAX_SENDS never binds.
+    let due = r#""next_due": "2026-11-20T08:00:00Z""#;
+    let cases = [
+        (
+            factory_item("T02", &format!(r#"{{"session": "tm-b", {due}}}"#)),
+            r#"{"tm-b": {"due": "2026-11-20T08:00:00Z", "sends": "x", "last": 0}}"#,
+        ),
+        (factory_item("T02", &format!("{{{due}}}")), "{}"),
+    ];
+    for (bad, state) in cases {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let shadow = ShadowRoot::new(tmp.path());
+        std::fs::create_dir_all(shadow.dir()).expect("mkdir");
+        std::fs::write(shadow.factory_send_state(), state).expect("state");
+        let items = vec![
+            factory_item("T01", &format!(r#"{{"session": "tm-a", {due}}}"#)),
+            bad,
+        ];
+        let idle = Json::Obj(Vec::new());
+        let now = 1_795_176_000.0;
+        for pass in 0..2 {
+            let mut ports = Ports {
+                idle: &idle,
+                sends: Vec::new(),
+            };
+            let r = auto_send(
+                now,
+                &items,
+                &[],
+                &mut ports,
+                &shadow,
+                &rig(),
+                true,
+                Some("open"),
+            );
+            assert!(r.is_err(), "{state}: pass {pass}: item 2 is an error");
+            let sent: Vec<&str> = ports.sends.iter().map(|(s, _)| s.as_str()).collect();
+            let want: &[&str] = if pass == 0 { &["tm-a"] } else { &[] };
+            assert_eq!(sent, want, "{state}: pass {pass}: tm-a is cued once");
+            let saved = Json::parse(
+                &std::fs::read_to_string(shadow.factory_send_state()).expect("state"),
+            )
+            .expect("state json");
+            let rec = saved.get("tm-a").expect("tm-a's send is saved");
+            assert_eq!(rec.get("sends"), Some(&Json::Int(1)), "{state}: pass {pass}");
+        }
+        let log = std::fs::read_to_string(shadow.factory_send_log()).expect("log");
+        assert_eq!(log.lines().count(), 1, "{state}: the one send is logged");
+    }
+}
+
+#[test]
+fn factory_send_text_refuses_a_session_name_that_leaves_the_actions_dir() {
+    // #12293: the session name becomes a file name under factory-actions/.
+    let tmp = tempfile::tempdir().expect("tmp");
+    let root = tmp.path().join("root");
+    let shadow = ShadowRoot::new(&root);
+    let abs = tmp.path().join("abs").display().to_string();
+    for bad in ["", "..", "../x", "../../escaped", "a/b", abs.as_str(), "a\\b", "a..b"] {
+        let r = send_text(bad, &["x".into()], 1_795_176_000.0, &shadow, &rig());
+        assert!(r.is_err(), "{bad:?} is refused");
+    }
+    assert!(!root.join("escaped.md").exists(), "nothing outside shadow/");
+    assert!(!tmp.path().join("abs.md").exists(), "no absolute path written");
+    assert!(!shadow.factory_actions().exists(), "no actions file written");
+    assert!(send_text("tm-a", &["x".into()], 1_795_176_000.0, &shadow, &rig()).is_ok());
+}
