@@ -259,8 +259,6 @@ async fn dispatch(core: &Arc<Core>, session: &mut Session, request: &Json) -> Re
                 ("tab", seen),
                 // #11808: the child a refused frame action had resolved.
                 ("frames", crate::pages_frames::refusal_hosts(&exc.details)),
-                // #12246: the refused secret field's site; never the text.
-                ("site", not_typable_site(&exc)),
             ];
             core.audit.best_effort("operation", &line(&after, extra));
             if !after.active && exc.code != "OutcomeUnknown" {
@@ -315,16 +313,4 @@ fn unknown(session: &mut Session, name: &str, request: &Json) -> Option<Json> {
         .journal
         .insert(rid.to_owned(), (copy, reply.clone()));
     Some(reply)
-}
-
-/// #12246: the origin a `NotTypable` refusal names, for the audit line's `site`.
-fn not_typable_site(exc: &Refusal) -> Option<Json> {
-    if exc.code != "NotTypable" {
-        return None;
-    }
-    exc.details
-        .iter()
-        .find(|(k, _)| k == "origin")
-        .and_then(|(_, v)| v.as_str())
-        .map(Json::from)
 }

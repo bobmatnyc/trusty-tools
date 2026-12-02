@@ -1012,10 +1012,17 @@ async fn open_tab_opens_no_tab_without_a_held_grant() {
     broker.close().await;
 }
 
-// #12246: owner typing grants for secret fields. Python has no counterpart, so
+// #12246, #12437: typing into secret fields. Python has no counterpart, so
 // these frames are hand-authored against the Rust broker.
-const TYPED: &str = "typed-secret-12246";
+const TYPED: &str = "typed-secret-12437";
 const SITE: &str = "https://example.test";
+/// #12437: the verbs of the removed per-site typing grant.
+const TYPING_GRANT_OPS: [&str; 4] = [
+    "typing_grant",
+    "typing_grants",
+    "revoke_typing_grant",
+    "revoke_typing_grants",
+];
 
 /// The credential the replay enrolled: the captured `pair` frame without `op`.
 /// The broker matches profile, email and key exactly, so it is read from the
@@ -1038,142 +1045,70 @@ async fn popup(state: &Path, body: &str) -> Json {
     recv_json(&mut sock).await
 }
 
-/// The profile's typing grants, as the popup lists them.
-async fn typing_list(state: &Path) -> Json {
-    let listed = popup(state, r#""op":"typing_grants""#).await;
-    assert_eq!(
-        listed.get("ok"),
-        Some(&Json::Bool(true)),
-        "{}",
-        wire(&listed)
-    );
-    listed.get("grants").cloned().expect("grants")
-}
-
 fn page_type(id: &str) -> String {
     format!(
         r#"{{"op":"page_type","lease":"{A_LEASE}","request_id":"{id}","ref":"e1","text":"{TYPED}"}}"#
     )
 }
 
-/// #12246: with no grant a typing op reaches the worker without `secret_origins`
-/// and its `NotTypable` refusal relays `tab` and `origin`; under a popup grant the
-/// command lists the exact origin; revoke, revoke-all and Disconnect end it; the
-/// typed text is in no audit line.
+/// #12437: a typing op reaches the worker with no `secret_origins` and no
+/// grant, and its answer is relayed; a `NotTypable` focus refusal relays `tab`
+/// only, keeps the lease and writes no `site` to the audit line; the typed
+/// text is in no audit line.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_secret_field_types_only_under_an_owner_typing_grant() {
+async fn a_secret_field_types_with_no_typing_grant() {
     let dir = state_dir();
     let state = dir.path();
     let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
     let mut conns = replay(state, Some("select-reply")).await;
     let mut a = conns.remove("a").expect("a");
     let mut worker = conns.remove("worker").expect("worker");
-    let refusal = format!(r#","tab":7,"origin":"{SITE}""#);
-    // No grant: no `secret_origins`, and the refusal keeps the lease.
     send_json(&mut a, &page_type("s1")).await;
-    let cmd = recv_json(&mut worker).await;
-    assert_eq!(cmd.get("secret_origins"), None, "{}", wire(&cmd));
-    let id = cmd.get("id").and_then(Json::as_str).expect("id");
-    let reply = format!(r#"{{"id":"{id}","ok":false,"error":"NotTypable"{refusal}}}"#);
-    send_json(&mut worker, &reply).await;
-    assert_eq!(
-        wire(&recv_json(&mut a).await),
-        format!(r#"{{"ok":false,"error":"NotTypable"{refusal}}}"#)
-    );
-    let line = last_audit(state);
-    assert_eq!(line.get("outcome"), Some(&Json::from("NotTypable")));
-    assert_eq!(line.get("site"), Some(&Json::from(SITE)));
-    // The owner's popup grant names the exact origin, normalized.
-    let made = popup(
-        state,
-        r#""op":"typing_grant","site":"https://Example.TEST:443""#,
-    )
-    .await;
-    assert_eq!(made.get("site"), Some(&Json::from(SITE)), "{}", wire(&made));
-    let again = popup(
-        state,
-        r#""op":"typing_grant","site":"https://example.test""#,
-    )
-    .await;
-    assert_eq!(again.get("grant"), made.get("grant"), "one grant per site");
-    let sites = Json::Array(vec![Json::from(SITE)]);
-    send_json(&mut a, &page_type("s2")).await;
     let cmd = answer(&mut worker, r#"{"document":"doc-1"}"#).await;
-    assert_eq!(cmd.get("secret_origins"), Some(&sites));
+    assert_eq!(cmd.get("secret_origins"), None, "{}", wire(&cmd));
+    assert_eq!(cmd.get("text"), Some(&Json::from(TYPED)));
     assert_eq!(
         wire(&recv_json(&mut a).await),
         r#"{"ok":true,"tab":7,"document":"doc-1"}"#
     );
     let press = format!(
-        r#"{{"op":"page_press","lease":"{A_LEASE}","request_id":"s3","ref":null,"key":"x","modifiers":[]}}"#
+        r#"{{"op":"page_press","lease":"{A_LEASE}","request_id":"s2","ref":null,"key":"x","modifiers":[]}}"#
     );
     send_json(&mut a, &press).await;
-    let cmd = answer(&mut worker, r#"{"document":"doc-1"}"#).await;
-    assert_eq!(cmd.get("secret_origins"), Some(&sites));
-    recv_json(&mut a).await;
-    // Not a typing op: no `secret_origins`.
-    let click =
-        format!(r#"{{"op":"page_click","lease":"{A_LEASE}","request_id":"s4","ref":"e1"}}"#);
-    send_json(&mut a, &click).await;
-    let cmd = answer(&mut worker, r#"{"document":"doc-1"}"#).await;
-    assert_eq!(cmd.get("secret_origins"), None);
-    recv_json(&mut a).await;
-    // List, revoke one, revoke all.
-    let grant = made.get("grant").and_then(Json::as_str).expect("grant");
+    let cmd = recv_json(&mut worker).await;
+    assert_eq!(cmd.get("secret_origins"), None, "{}", wire(&cmd));
+    let id = cmd.get("id").and_then(Json::as_str).expect("id");
+    send_json(
+        &mut worker,
+        &format!(r#"{{"id":"{id}","ok":false,"error":"NotTypable","tab":7}}"#),
+    )
+    .await;
     assert_eq!(
-        wire(&typing_list(state).await),
-        format!(r#"[{{"grant":"{grant}","site":"{SITE}"}}]"#)
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":false,"error":"NotTypable","tab":7}"#
     );
-    let unknown = popup(
-        state,
-        r#""op":"revoke_typing_grant","grant":"t-000000000000""#,
-    )
-    .await;
-    assert_eq!(wire(&unknown), r#"{"ok":false,"error":"UnknownGrant"}"#);
-    let one = popup(
-        state,
-        &format!(r#""op":"revoke_typing_grant","grant":"{grant}""#),
-    )
-    .await;
-    assert_eq!(wire(&one), r#"{"ok":true,"revoked":1}"#);
-    send_json(&mut a, &page_type("s5")).await;
-    let cmd = answer(&mut worker, r#"{"document":"doc-1"}"#).await;
-    assert_eq!(cmd.get("secret_origins"), None, "revoked grant still sent");
-    recv_json(&mut a).await;
-    popup(
-        state,
-        r#""op":"typing_grant","site":"https://example.test""#,
-    )
-    .await;
-    let all = popup(state, r#""op":"revoke_typing_grants""#).await;
-    assert_eq!(wire(&all), r#"{"ok":true,"revoked":1}"#);
-    assert_eq!(wire(&typing_list(state).await), "[]");
-    // Disconnect ends the typing grants with the profile grant; a new one needs Connect.
-    popup(
-        state,
-        r#""op":"typing_grant","site":"https://example.test""#,
-    )
-    .await;
-    let off = popup(state, r#""op":"revoke_grants""#).await;
-    assert_eq!(off.get("ok"), Some(&Json::Bool(true)), "{}", wire(&off));
-    assert_eq!(wire(&typing_list(state).await), "[]");
-    let refused = popup(
-        state,
-        r#""op":"typing_grant","site":"https://example.test""#,
-    )
-    .await;
-    assert_eq!(wire(&refused), r#"{"ok":false,"error":"NotConnected"}"#);
+    let line = last_audit(state);
+    assert_eq!(line.get("outcome"), Some(&Json::from("NotTypable")));
+    assert_eq!(line.get("site"), None, "{}", wire(&line));
+    // The lease survived the refusal.
+    send_json(&mut a, &page_type("s3")).await;
+    answer(&mut worker, r#"{"document":"doc-1"}"#).await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":true,"tab":7,"document":"doc-1"}"#
+    );
     broker.close().await;
     let audit = fs::read_to_string(state.join("audit.jsonl")).expect("audit");
     assert!(!audit.contains(TYPED), "typed text in the audit log");
-    assert!(audit.contains(r#""event":"typing_grant""#), "{audit}");
-    assert!(audit.contains(r#""event":"typing_revoke""#), "{audit}");
+    assert!(!audit.contains("typing_grant"), "{audit}");
 }
 
-/// #12246: no request on `agent.sock`, `operator.sock` or a credential-less
-/// `enrollment.sock` frame creates or widens a typing grant.
+/// #12437: no socket answers a typing-grant verb: the enrolled popup frame,
+/// a bare `enrollment.sock` frame, `agent.sock` and `operator.sock` all
+/// refuse, and an agent's `secret_origins` key is an invalid request that
+/// reaches no worker.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn no_agent_or_operator_request_creates_a_typing_grant() {
+async fn no_socket_answers_a_typing_grant_verb() {
     let dir = state_dir();
     let state = dir.path();
     let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
@@ -1181,9 +1116,27 @@ async fn no_agent_or_operator_request_creates_a_typing_grant() {
     let mut a = conns.remove("a").expect("a");
     let mut worker = conns.remove("worker").expect("worker");
     let invalid = r#"{"ok":false,"error":"InvalidRequest"}"#;
-    let grant_op = format!(r#"{{"op":"typing_grant","site":"{SITE}"}}"#);
-    send_json(&mut a, &grant_op).await;
-    assert_eq!(wire(&recv_json(&mut a).await), invalid);
+    for op in TYPING_GRANT_OPS {
+        let body = format!(r#""op":"{op}","site":"{SITE}""#);
+        assert_eq!(wire(&popup(state, &body).await), invalid, "{op}");
+        let frame = format!("{{{body}}}");
+        let mut bare = UnixStream::connect(state.join("enrollment.sock"))
+            .await
+            .expect("enrollment");
+        send_json(&mut bare, &frame).await;
+        assert_eq!(wire(&recv_json(&mut bare).await), invalid, "{op}");
+        send_json(&mut a, &frame).await;
+        assert_eq!(wire(&recv_json(&mut a).await), invalid, "{op}");
+        let mut operator = UnixStream::connect(state.join("operator.sock"))
+            .await
+            .expect("operator");
+        send_json(&mut operator, &frame).await;
+        assert_eq!(
+            wire(&recv_json(&mut operator).await),
+            r#"{"ok":false,"error":"RevokeFailed"}"#,
+            "{op}"
+        );
+    }
     let widened = format!(
         r#"{{"op":"page_type","lease":"{A_LEASE}","request_id":"w1","ref":"e1","text":"x","secret_origins":["{SITE}"]}}"#
     );
@@ -1196,28 +1149,5 @@ async fn no_agent_or_operator_request_creates_a_typing_grant() {
     let cmd = answer(&mut worker, r#"{"document":"doc-1"}"#).await;
     assert_eq!(cmd.get("op"), Some(&Json::from("page_click")));
     recv_json(&mut a).await;
-    let mut hello = UnixStream::connect(state.join("agent.sock"))
-        .await
-        .expect("agent");
-    send_json(&mut hello, &format!(r#"{{"op":"attach","site":"{SITE}"}}"#)).await;
-    assert_eq!(wire(&recv_json(&mut hello).await), invalid);
-    for frame in [grant_op.clone(), r#"{"op":"typing_grants"}"#.to_owned()] {
-        let mut op = UnixStream::connect(state.join("operator.sock"))
-            .await
-            .expect("operator");
-        send_json(&mut op, &frame).await;
-        assert_eq!(
-            wire(&recv_json(&mut op).await),
-            r#"{"ok":false,"error":"RevokeFailed"}"#
-        );
-    }
-    let mut bare = UnixStream::connect(state.join("enrollment.sock"))
-        .await
-        .expect("enrollment");
-    send_json(&mut bare, &grant_op).await;
-    assert_eq!(wire(&recv_json(&mut bare).await), invalid);
-    let bad = popup(state, r#""op":"typing_grant","site":"http://example.test""#).await;
-    assert_eq!(wire(&bad), invalid);
-    assert_eq!(wire(&typing_list(state).await), "[]");
     broker.close().await;
 }

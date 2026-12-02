@@ -27,8 +27,9 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// #12244: pages.js and emulation.js name the debugger holder on a refused attach;
 /// #12255: pages_frames.js settles the child before a click, and each OutcomeUnknown names its site;
 /// #12246: page_type_at checks that the focus holds the click point, last before the text;
-/// #12436: setup.js names the cause and remedy of a host_parent_not_chrome refusal).
-const EMBEDDED_SIGNATURE: &str = "5ca14a26d9a819c82660f0d8a87ebf132ae09e266b9823ff81c6a8481b2e59cb";
+/// #12436: setup.js names the cause and remedy of a host_parent_not_chrome refusal;
+/// #12437: the popup, codes.js, worker.js and pages.js lose the per-site typing grant).
+const EMBEDDED_SIGNATURE: &str = "60e59bb0dc18fa60a8fac5e7669a864273e4bd10f315f5b723437e4ebda0e939";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";

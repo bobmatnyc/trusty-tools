@@ -319,8 +319,7 @@ test("a granted child frame is typed into, submitted and read back", async () =>
   const typed = plain(await act(cmds, "page_type", {ref:box.ref, text:"hello\n"}, top));
   assert.deepEqual(typed.result, {document:"D0", frame:{id:7, origin:CHILD}});
   const keys = ran(b, "pageKeys");
-  // #12246: the fourth argument is the owner's granted origins; none here.
-  assert.deepEqual(keys.map(c => [c.target.documentIds, c.args]), [[["D7"], ["22.0", "type", "hello\n", []]]]);
+  assert.deepEqual(keys.map(c => [c.target.documentIds, c.args]), [[["D7"], ["22.0", "type", "hello\n"]]]);
   const back = plain(await ask(cmds, "page_read", TEXT_READ)).result;
   assert.ok(back.text.includes("[frame 7]\nEcho: hello"), back.text);
   // The other actions reach the same child document with the child-local ref.

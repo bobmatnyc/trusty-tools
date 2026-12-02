@@ -128,7 +128,7 @@ pub const PAGE_ERRORS: &[&str] = &[
     "StaleCapture",
     "OutOfViewport",
     "CaptureTooLarge",
-    // #12246: a secret field without an owner typing grant for its origin.
+    // #12246, #12437: focus no key can reach (an unreadable frame owner, or not the clicked element).
     "NotTypable",
 ];
 
