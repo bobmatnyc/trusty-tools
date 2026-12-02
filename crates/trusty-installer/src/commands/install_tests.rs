@@ -37,7 +37,7 @@ fn outcome(member: &str, ok: bool, detail: &str) -> InstallOutcome {
         required: true,
         soft: false,
         integrity_ok: true,
-        archive_ok: true,
+        release_ok: true,
     }
 }
 
@@ -874,7 +874,7 @@ fn report_all_ok_reflects_service_failure() {
         required: true,
         soft: false,
         integrity_ok: true,
-        archive_ok: true,
+        release_ok: true,
     }]);
     assert!(
         !failed.all_ok,
@@ -893,7 +893,7 @@ fn report_all_ok_reflects_service_failure() {
         required: true,
         soft: false,
         integrity_ok: true,
-        archive_ok: true,
+        release_ok: true,
     }]);
     assert!(
         skipped.all_ok,
@@ -924,7 +924,7 @@ fn report_all_ok_reflects_shadow_failure() {
         required: true,
         soft: false,
         integrity_ok: true,
-        archive_ok: true,
+        release_ok: true,
     }]);
     assert!(
         !shadowed.all_ok,
@@ -1437,7 +1437,7 @@ fn refused_foreign_port_drives_all_ok_false_and_a_nonzero_exit_code() {
         required: true,
         soft: false,
         integrity_ok: true,
-        archive_ok: true,
+        release_ok: true,
     }]);
 
     assert!(
@@ -1619,7 +1619,7 @@ fn failed_supervisor_bootstrap_fails_the_install_report() {
             required: true,
             soft: false,
             integrity_ok: true,
-            archive_ok: true,
+            release_ok: true,
         }])
     };
 

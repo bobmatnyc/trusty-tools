@@ -556,7 +556,7 @@ async fn install_all(
                     // This member installed and health-gated, so its artifact
                     // passed verification by construction.
                     integrity_ok: true,
-                    archive_ok: true,
+                    release_ok: true,
                 });
             }
             Err(e) => {
@@ -887,16 +887,25 @@ async fn install_one(m: &StableMember) -> anyhow::Result<InstalledBinary> {
 /// [`crate::download::Outcome::Fallback`] fails.
 ///
 /// Why: `install_all` classifies this error into an error row or an optional
-/// skip, so the facts the prebuilt path learned must reach it (#12278).
-/// What: a resolved release missing its archive is attached as context.
-/// Test: `tests::install_one_attaches_the_missing_archive_to_the_cargo_failure`.
+/// skip, so the facts the prebuilt path learned must reach it (#12278), and
+/// both lines must name the real cause, not only cargo's error (#12262).
+/// What: a [`crate::download::PrebuiltFailure`] is attached as its typed fact;
+/// any other fallback attaches its `reason` as text.
+/// Test: `tests::install_one_attaches_the_missing_archive_to_the_cargo_failure`,
+/// `tests::a_release_list_403_fails_the_install_naming_it`,
+/// `tests::an_empty_release_list_skips_naming_the_missing_release`.
 fn fallback_error(fallback: &crate::download::Outcome, e: anyhow::Error) -> anyhow::Error {
+    use crate::download::{Outcome, PrebuiltFailure};
     match fallback {
-        // #12278: a resolved release without its archive is named, not skipped.
-        crate::download::Outcome::Fallback {
-            archive: Some(missing),
+        Outcome::Fallback {
+            failure: Some(PrebuiltFailure::Archive(missing)),
             ..
         } => e.context(missing.clone()),
+        Outcome::Fallback {
+            failure: Some(PrebuiltFailure::ReleaseList(unfetched)),
+            ..
+        } => e.context(unfetched.clone()),
+        Outcome::Fallback { reason, .. } => e.context(reason.clone()),
         _ => e,
     }
 }

@@ -6,7 +6,7 @@
 //! without that file must say which file is missing.
 //! What: loopback release servers. One publishes a release with no archive
 //! and checks the typed [`ArchiveUnavailable`] fact; one publishes no release
-//! and checks there is no such fact. The ignored clean-HOME test packages the
+//! and checks there is no such fact; one serves an unparseable list. The ignored clean-HOME test packages the
 //! locally built binary as release.yml does, installs it into an empty temp
 //! HOME and runs `trusty-summarizer --version` from that PATH; its launcher is
 //! `scripts/check_summarizer_clean_install.sh`.
@@ -50,7 +50,7 @@ fn release_list(version: &str) -> (String, (u16, Vec<u8>)) {
 /// read as "no prebuilt for this platform" and an optional member skipped
 /// with exit 0. The fallback must carry the missing archive's name.
 /// What: publishes `trusty-summarizer-v0.2.0` with no assets; asserts a
-/// `Fallback` whose `archive` names `trusty-summarizer-0.2.0-<target>.tar.gz`
+/// `Fallback` whose `failure` names `trusty-summarizer-0.2.0-<target>.tar.gz`
 /// and the URL release.yml uploads it under.
 /// Test: This is the test.
 #[tokio::test]
@@ -61,7 +61,7 @@ async fn a_resolved_release_with_no_archive_names_the_archive() {
     let outcome = install_against(routes, dir.path()).await;
 
     let Outcome::Fallback {
-        archive: Some(missing),
+        failure: Some(PrebuiltFailure::Archive(missing)),
         ..
     } = &outcome
     else {
@@ -81,7 +81,7 @@ async fn a_resolved_release_with_no_archive_names_the_archive() {
 /// Why (#12341): with no release published there is no archive to name, so
 /// the optional skip that keeps a fresh install green must stay available.
 /// What: publishes an empty release list; asserts a `Fallback` with no
-/// `archive`.
+/// `failure`.
 /// Test: This is the test.
 #[tokio::test]
 async fn no_published_release_carries_no_missing_archive() {
@@ -92,9 +92,32 @@ async fn no_published_release_carries_no_missing_archive() {
         .collect();
     let outcome = install_against(routes, dir.path()).await;
     assert!(
-        matches!(outcome, Outcome::Fallback { archive: None, .. }),
+        matches!(outcome, Outcome::Fallback { failure: None, .. }),
         "no release means nothing to name: {outcome:?}"
     );
+}
+
+/// Why (#12262): a release list that does not parse was read as "no release
+/// published", the fail-open path the 403 and 500 cases also took.
+/// What: the release list answers 200 with a non-JSON body; asserts a
+/// `Fallback` carrying `PrebuiltFailure::ReleaseList` naming the parse error.
+/// Test: This is the test.
+#[tokio::test]
+async fn an_unparseable_release_list_is_a_release_list_failure() {
+    tier1();
+    let dir = tempfile::tempdir().unwrap();
+    let routes: Routes = [("/releases".to_owned(), (200, b"<html>".to_vec()))]
+        .into_iter()
+        .collect();
+    let outcome = install_against(routes, dir.path()).await;
+    let Outcome::Fallback {
+        failure: Some(PrebuiltFailure::ReleaseList(unfetched)),
+        ..
+    } = &outcome
+    else {
+        panic!("an unparseable release list is a fault: {outcome:?}")
+    };
+    assert!(unfetched.cause.contains("deserialising"), "{unfetched:?}");
 }
 
 /// trusty-summarizer's version, read from its manifest.

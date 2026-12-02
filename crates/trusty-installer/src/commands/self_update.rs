@@ -656,7 +656,7 @@ mod tests {
     fn an_absent_prebuilt_still_falls_back_to_cargo() {
         let outcome = Outcome::Fallback {
             reason: "prebuilt binaries are not available for x86_64-freebsd".to_owned(),
-            archive: None,
+            failure: None,
         };
         assert!(matches!(next_step(outcome), Next::CargoFallback(_)));
     }
