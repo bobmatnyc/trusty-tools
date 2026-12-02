@@ -48,6 +48,8 @@ pub mod port_guard;
 #[cfg(test)]
 #[path = "bootstrap_sites_tests.rs"]
 mod bootstrap_sites_tests;
+// #12486: an on-demand start that fails carries the child's stderr tail.
+pub(crate) mod on_demand_start;
 pub mod prereqs;
 pub mod probe;
 // #4246: the HTTP `/health` transport behind every health verdict.
