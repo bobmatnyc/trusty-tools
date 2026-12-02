@@ -278,7 +278,8 @@ pub enum Commands {
         ///
         /// The verify step then checks binaries and versions only. It starts,
         /// probes and waits for no daemon, and prints the command that starts
-        /// them (`tctl start && tctl status`). Exit code: 0 when every binary
+        /// them (`tctl start && tctl status`), then `tctl ensure` to patch
+        /// `.mcp.json` and register the project. Exit code: 0 when every binary
         /// installs and reports its version, 2 when any install or version
         /// check fails (#12485).
         #[arg(long)]

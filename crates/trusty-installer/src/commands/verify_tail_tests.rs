@@ -1004,6 +1004,7 @@ fn no_service_verify_probes_no_daemon_12485() {
         .expect("skipped checks are reported");
     assert_eq!(skipped.daemons, ["trusty-search", "trusty-memory"]);
     assert_eq!(skipped.run, START_THEN_CHECK);
+    assert!(skipped.then.contains("`tctl ensure`"), "{}", skipped.then);
 }
 
 /// Why (#12485): the opt-out branch must not swallow the default path.

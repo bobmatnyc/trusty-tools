@@ -206,10 +206,18 @@ pub struct ServicesSkipped {
     pub daemons: Vec<String>,
     /// The command that starts and checks them.
     pub run: &'static str,
+    /// The follow-up that patches `.mcp.json` and registers the project.
+    pub then: &'static str,
 }
 
 /// The command [`ServicesSkipped::run`] names (#12485).
 pub const START_THEN_CHECK: &str = "tctl start && tctl status";
+
+/// The follow-up step `--no-service` also skipped (#12485).
+///
+/// `tctl ensure` patches `.mcp.json` and registers the index and palace
+/// (`commands/ensure/mod.rs`); `tctl start` and `tctl status` do neither.
+pub const THEN_ENSURE: &str = "then `tctl ensure` to patch .mcp.json and register the project";
 
 impl VerifyTailReport {
     /// Build a report and derive the overall `verified` verdict.
@@ -291,6 +299,7 @@ impl VerifyTailReport {
                     .map(|m| m.crate_name.clone())
                     .collect(),
                 run: START_THEN_CHECK,
+                then: THEN_ENSURE,
             }),
         }
     }
@@ -993,6 +1002,7 @@ pub fn print_human(report: &VerifyTailReport) {
             println!("  skipped: {}", skipped.daemons.join(", "));
         }
         println!("  to start and check them: {}", skipped.run);
+        println!("  {}", skipped.then);
         println!(
             "verify: {} (binaries and versions)",
             colour("VERIFIED", "32")
