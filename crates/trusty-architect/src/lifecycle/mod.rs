@@ -23,7 +23,7 @@ mod memory;
 mod model;
 mod plan;
 mod ports;
-mod pyos;
+pub(crate) mod pyos;
 pub mod registry;
 mod state;
 mod steps;

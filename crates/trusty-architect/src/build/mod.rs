@@ -160,6 +160,10 @@ pub enum BuildError {
         /// The append failure, naming the log's path.
         error: String,
     },
+    /// #12302: the Build view lookup failed, or gave text that is not a
+    /// JSON list; the server answers 500 and no audit row is written.
+    #[error("build view lookup failed: {0}")]
+    Lookup(String),
 }
 
 /// `json.dumps(build_pipeline.pipeline(now, since, rows, events, ext))`.
@@ -236,22 +240,24 @@ pub struct CancelReply {
 /// `dashboard_cancel.handle` after its guard and body read.
 ///
 /// Why: the cancel route's decision, testable without a server.
-/// What: `body` is the request JSON, `lookup` the Build view's
-/// items as a JSON list (text that is not JSON reads as no items), `cancel` the run cancel ([`gh_cancel`] in production).
+/// What: `body` is the request JSON, `lookup` the Build view's items as a
+/// JSON list, `cancel` the run cancel ([`gh_cancel`] in production).
 /// An audit row goes to `<inbox>/build-cancels.jsonl` for every request
-/// that passes validation, as the script writes it.
+/// that passes validation and lookup, as the script writes it.
 /// Test: `build_cancel_matches_python_goldens`,
 /// `cancel_reply_fails_closed_when_the_audit_log_is_unwritable`,
+/// `cancel_reply_fails_closed_when_the_lookup_fails`,
 /// `cancel_audit_terminates_a_torn_tail`.
 ///
 /// # Errors
-/// [`BuildError::Json`] when `body` is not JSON; [`BuildError::Audit`] when
-/// the audit row was not appended, whatever the decision. #12284: on
-/// `Audit` the server caller (W5b) must answer HTTP 500, never the withheld
-/// reply's status or body.
-pub fn cancel_reply(
+/// [`BuildError::Json`] when `body` is not JSON; [`BuildError::Lookup`] when
+/// `lookup` fails or its text is not a JSON list (no audit row);
+/// [`BuildError::Audit`] when the audit row was not appended, whatever the
+/// decision. On `Lookup` and `Audit` the server answers HTTP 500, never the
+/// withheld reply (#12284, #12302).
+pub fn cancel_reply<E: std::fmt::Display>(
     body: &str,
-    lookup: impl FnOnce() -> String,
+    lookup: impl FnOnce() -> Result<String, E>,
     cancel: impl FnOnce(&str, &str) -> (bool, String),
     inbox: &std::path::Path,
     ts: &str,
@@ -259,11 +265,17 @@ pub fn cancel_reply(
 ) -> Result<CancelReply, BuildError> {
     let b = crate::pyjson_load::loads(body).map_err(|e| BuildError::Json(e.py_str()))?;
     let items = || {
-        crate::pyjson_load::loads(&lookup())
-            .map(|v| list(&v).to_vec())
-            .unwrap_or_default()
+        let text = lookup().map_err(|e| e.to_string())?;
+        match crate::pyjson_load::loads(&text) {
+            Ok(PyValue::List(items)) => Ok(items),
+            Ok(other) => Err(format!(
+                "items are {}, not a list",
+                crate::pyval::type_name(&other)
+            )),
+            Err(e) => Err(e.py_str()),
+        }
     };
-    let d = cancel::decide(&b, items, cancel, ts, who);
+    let d = cancel::decide(&b, items, cancel, ts, who).map_err(BuildError::Lookup)?;
     if let Some(row) = &d.audit {
         cancel::audit(inbox, row).map_err(|error| BuildError::Audit {
             status: d.status,

@@ -172,7 +172,7 @@ pub(crate) fn collapse_space(s: &str) -> String {
 /// One text character equals one lowercase ASCII pattern character under
 /// `re.IGNORECASE` (simple case folding, plus `re`'s own fixes for `ı`, `İ`,
 /// `ſ` and the Kelvin sign).
-fn fold_eq(c: char, p: char) -> bool {
+pub(crate) fn fold_eq(c: char, p: char) -> bool {
     if c == p {
         return true;
     }

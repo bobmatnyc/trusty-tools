@@ -1,0 +1,2 @@
+{"type": "user", "timestamp": "2099-01-01T00:00:10.000Z", "message": {"role": "user", "content": "go"}}
+{"type": "assistant", "timestamp": "2099-01-01T00:00:15.000Z", "message": {"role": "assistant", "stop_reason": "tool_use", "content": [{"type": "tool_use", "id": "toolu_x", "name": "Bash", "input": {"command": "ls"}}], "usage": {"output_tokens": 50}}, "requestId": "g1"}
