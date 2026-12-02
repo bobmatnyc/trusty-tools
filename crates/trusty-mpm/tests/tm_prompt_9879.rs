@@ -27,6 +27,7 @@ if [ "$mode" = hangrecord ]; then
   # #9879: a run that registers, says who it is, then hangs past the timeout.
   printf '{"hook_event_name":"SessionStart","session_id":"%s","cwd":"%s","source":"startup"}' "$TM_9879_RECORD_ID" "$PWD" \
     | "$TM_9879_HOOK_BIN" hook > /dev/null 2>&1
+  touch "$here/registered"
   printf '{"type":"system","subtype":"init","session_id":"%s"}\n' "$TM_9879_RECORD_ID"
   exec sleep 300
 fi
@@ -534,7 +535,7 @@ async fn a_timed_out_run_leaves_its_record_stopped() {
     let hook_bin = PathBuf::from(tm_command_in(&s.home).get_program());
     let id = PathBuf::from(RECORD_ID);
     let (child, _stub) = s.start(
-        &["go", "--timeout-secs", "15"],
+        &["go", "--timeout-secs", "45"],
         "",
         &[
             ("TRUSTY_MPM_SOCKET", daemon.path.as_path()),
@@ -547,6 +548,11 @@ async fn a_timed_out_run_leaves_its_record_stopped() {
         .expect("join")
         .expect("wait tm");
     assert_failed_without_result(&out, 124, "a timeout");
+    // The red run must reach the failure point: the record exists before the kill.
+    assert!(
+        s.bin.join("registered").exists(),
+        "the run was killed before its SessionStart hook finished; raise the timeout"
+    );
 
     let info = sessions(&s, &daemon.path, &["info", RECORD_ID]).await;
     assert!(info.status.success(), "info: {}", text(&info.stderr));
