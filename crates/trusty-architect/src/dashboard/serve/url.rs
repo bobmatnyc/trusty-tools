@@ -103,7 +103,10 @@ pub(crate) fn py_int(s: &str) -> Option<i64> {
 /// `float(s)`; `None` where Python raises `ValueError`.
 pub(crate) fn py_float(s: &str) -> Option<f64> {
     let t = py_digits(s)?;
-    let body = t.strip_prefix(['+', '-']).unwrap_or(&t).to_ascii_lowercase();
+    let body = t
+        .strip_prefix(['+', '-'])
+        .unwrap_or(&t)
+        .to_ascii_lowercase();
     let neg = t.starts_with('-');
     let special = match body.as_str() {
         "nan" => Some(f64::NAN),

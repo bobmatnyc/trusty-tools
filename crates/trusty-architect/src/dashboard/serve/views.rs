@@ -57,7 +57,13 @@ pub(crate) fn harness(cx: &mut Ctx) -> Res {
             .map_err(RouteError::Internal)?;
         let aged = super::harness_cache::with_age(&snap, cx.st.opts.clock.now_unix());
         let body = crate::pyval::dumps(&aged, None, true).into_bytes();
-        return cx.send(200, body, "application/json; charset=utf-8", "no-store", None);
+        return cx.send(
+            200,
+            body,
+            "application/json; charset=utf-8",
+            "no-store",
+            None,
+        );
     }
     let snap = cx
         .st
@@ -76,7 +82,13 @@ pub(crate) fn harness(cx: &mut Ctx) -> Res {
             }
         }
     };
-    cx.send(200, body, "application/json; charset=utf-8", "no-store", Some(gz))
+    cx.send(
+        200,
+        body,
+        "application/json; charset=utf-8",
+        "no-store",
+        Some(gz),
+    )
 }
 
 /// `GET /api/harness/diff?id=`.

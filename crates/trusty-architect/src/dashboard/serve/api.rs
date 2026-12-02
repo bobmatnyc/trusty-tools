@@ -124,7 +124,10 @@ pub(crate) fn doc_value(d: &PyDocOut) -> PyValue {
 }
 
 fn op_value(o: &crate::dashboard::store::py::OpOut) -> PyValue {
-    let mut v = vec![("collection".into(), s(&o.collection)), ("id".into(), s(&o.id))];
+    let mut v = vec![
+        ("collection".into(), s(&o.collection)),
+        ("id".into(), s(&o.id)),
+    ];
     match &o.version {
         Some(n) => v.push(("version".into(), PyValue::Int(n.clone()))),
         None => v.push(("deleted".into(), PyValue::Bool(true))),
@@ -142,25 +145,41 @@ fn list(cx: &mut Ctx, coll: &str) -> Res {
     let order_by = first(&q, "order_by");
     let desc = first(&q, "dir").unwrap_or("asc") == "desc";
     let status = first(&q, "status").map(s);
-    let mut docs = cx.st.store.list_docs(&s(coll), status.as_ref(), order_by, desc, digits(first(&q, "limit")))?;
+    let mut docs = cx.st.store.list_docs(
+        &s(coll),
+        status.as_ref(),
+        order_by,
+        desc,
+        digits(first(&q, "limit")),
+    )?;
     let items = coll == "items";
     if items && first(&q, "open") == Some("1") {
         docs.retain(|d| is_open_item(&d.data));
     }
-    let view = if items { first(&q, "view").unwrap_or("") } else { "" };
+    let view = if items {
+        first(&q, "view").unwrap_or("")
+    } else {
+        ""
+    };
     if !view.is_empty() && view != "history" && !ITEM_VIEWS.iter().any(|(v, _)| *v == view) {
-        return cx.err(400, "bad_request", "view must be decisions, blockers, tasks or history");
+        return cx.err(
+            400,
+            "bad_request",
+            "view must be decisions, blockers, tasks or history",
+        );
     }
     if !view.is_empty() {
         docs.retain(|d| in_item_view(&d.data, &d.id, view));
     }
     if items && !q.iter().any(|(k, _)| k == "selftest") {
         docs.retain(|d| {
+            // `str(d.get("title") or "")`: a non-string title is its `str()`.
             let t = match get(&d.data, "title") {
-                Some(PyValue::Str(t)) => t.to_lowercase(),
+                Some(v) if crate::pyval::truthy(v) => crate::pyval::py_str(v).to_lowercase(),
                 _ => String::new(),
             };
-            !(get(&d.data, "selftest") == Some(&PyValue::Bool(true)) || t.starts_with("selftest canary"))
+            !(get(&d.data, "selftest") == Some(&PyValue::Bool(true))
+                || t.starts_with("selftest canary"))
         });
     }
     let mut rev = rev_of(docs.iter().map(|d| (d.id.as_str(), int_text(&d.version))));
@@ -171,7 +190,12 @@ fn list(cx: &mut Ctx, coll: &str) -> Res {
         let field = |k: &str| match &list {
             PyValue::List(ds) => ds
                 .iter()
-                .map(|d| get(d, "data").and_then(|x| get(x, k)).cloned().unwrap_or(PyValue::Null))
+                .map(|d| {
+                    get(d, "data")
+                        .and_then(|x| get(x, k))
+                        .cloned()
+                        .unwrap_or(PyValue::Null)
+                })
                 .collect(),
             _ => Vec::new(),
         };
@@ -209,7 +233,9 @@ pub(crate) fn api(cx: &mut Ctx, parts: &[String]) -> Res {
                     Some(v) if crate::pyval::truthy(v) => v.clone(),
                     _ => s(&cx.st.opts.owner_fallback),
                 },
-                Err(crate::dashboard::store::py::PyStoreError::NotFound(_)) => s(&cx.st.opts.owner_fallback),
+                Err(crate::dashboard::store::py::PyStoreError::NotFound(_)) => {
+                    s(&cx.st.opts.owner_fallback)
+                }
                 Err(e) => return Err(e.into()),
             };
             let v = PyValue::Dict(vec![
@@ -235,7 +261,11 @@ pub(crate) fn api(cx: &mut Ctx, parts: &[String]) -> Res {
             cx.st.store.get(&s("items"), &s(&id))?;
             let res = crate::pyjson_load::loads(&cx.st.views.check_updates(&id)?)
                 .map_err(|e| RouteError::Internal(e.py_str()))?;
-            let pick = |k: &str| get(&res, k).cloned().ok_or_else(|| RouteError::Internal(format!("KeyError: {k}")));
+            let pick = |k: &str| {
+                get(&res, k)
+                    .cloned()
+                    .ok_or_else(|| RouteError::Internal(format!("KeyError: {k}")))
+            };
             let doc = doc_value(&cx.st.store.get(&s("items"), &s(&id))?);
             let v = PyValue::Dict(vec![
                 ("added".into(), pick("added")?),
@@ -249,7 +279,10 @@ pub(crate) fn api(cx: &mut Ctx, parts: &[String]) -> Res {
             let b = cx.body()?;
             let ops = get(&b, "ops").cloned().unwrap_or(PyValue::Null);
             let res = cx.st.store.batch(&ops, Some(&actor))?;
-            let v = PyValue::Dict(vec![("results".into(), PyValue::List(res.iter().map(op_value).collect()))]);
+            let v = PyValue::Dict(vec![(
+                "results".into(),
+                PyValue::List(res.iter().map(op_value).collect()),
+            )]);
             return cx.send_value(200, &v);
         }
         ([coll], "GET") => return list(cx, coll),
@@ -268,18 +301,27 @@ pub(crate) fn api(cx: &mut Ctx, parts: &[String]) -> Res {
             let r = if m == "PUT" {
                 cx.st.store.set(&s(coll), &s(id), data, iv, Some(&actor))?
             } else {
-                cx.st.store.update(&s(coll), &s(id), data, iv, Some(&actor))?
+                cx.st
+                    .store
+                    .update(&s(coll), &s(id), data, iv, Some(&actor))?
             };
             return cx.send_value(200, &op_value(&r));
         }
         ([coll, id], "DELETE") => {
             let iv = digits(first(&cx.query, "if_version")).map(|n| PyValue::Int(PyInt::Small(n)));
-            let r = cx.st.store.delete(&s(coll), &s(id), iv.as_ref(), Some(&actor))?;
+            let r = cx
+                .st
+                .store
+                .delete(&s(coll), &s(id), iv.as_ref(), Some(&actor))?;
             return cx.send_value(200, &op_value(&r));
         }
         _ => {}
     }
-    cx.err(405, "method_not_allowed", &format!("{m} {} not supported", parts.join("/")))
+    cx.err(
+        405,
+        "method_not_allowed",
+        &format!("{m} {} not supported", parts.join("/")),
+    )
 }
 
 /// `_attach(rest, q)`: `GET /api/attach/<item>/<name>` and `POST /api/attach/<item>?name=`.
@@ -290,18 +332,35 @@ pub(crate) fn attach(cx: &mut Ctx, rest: &[String]) -> Res {
         let a = cx.st.views.attachment(&rest[0], &name)?;
         cx.csp = Some("default-src 'none'; sandbox".into());
         if !a.inline {
-            cx.extra = vec![("Content-Disposition", format!("attachment; filename=\"{name}\""))];
+            cx.extra = vec![(
+                "Content-Disposition",
+                format!("attachment; filename=\"{name}\""),
+            )];
         }
-        let ctype = if a.inline { a.ctype.clone() } else { "application/octet-stream".into() };
+        let ctype = if a.inline {
+            a.ctype.clone()
+        } else {
+            "application/octet-stream".into()
+        };
         return cx.send(200, a.data, &ctype, "private, max-age=60", None);
     }
     if m != "POST" || rest.len() != 1 {
-        return cx.err(405, "method_not_allowed", "POST /api/attach/<item id>?name=<file>");
+        return cx.err(
+            405,
+            "method_not_allowed",
+            "POST /api/attach/<item id>?name=<file>",
+        );
     }
-    let n = cx.content_length("").ok_or_else(|| store_error("bad Content-Length"))?;
+    let n = cx
+        .content_length("")
+        .ok_or_else(|| store_error("bad Content-Length"))?;
     let max = cx.st.views.attach_max_bytes();
     if n as u64 > max {
-        return cx.err(413, "too_large", &format!("file is {n} bytes; the limit is {max}"));
+        return cx.err(
+            413,
+            "too_large",
+            &format!("file is {n} bytes; the limit is {max}"),
+        );
     }
     let name = first(&cx.query, "name").unwrap_or("").to_owned();
     let body = cx.conn.read_body(n)?;

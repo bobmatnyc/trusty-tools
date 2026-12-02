@@ -50,15 +50,21 @@ fn glob(pat: &str, name: &str) -> bool {
 
 /// `_denied(segments, filename)`: a dot segment, a dependency tree, or a secret-like name.
 pub(crate) fn denied(segs: &[String], filename: &str) -> bool {
-    if segs.iter().any(|x| x.starts_with('.') || DENY_DIRS.contains(&x.as_str())) {
+    if segs
+        .iter()
+        .any(|x| x.starts_with('.') || DENY_DIRS.contains(&x.as_str()))
+    {
         return true;
     }
     let low = filename.to_lowercase();
-    ["*secret*", "*credential*", "*.env*"].iter().any(|g| glob(g, &low))
+    ["*secret*", "*credential*", "*.env*"]
+        .iter()
+        .any(|g| glob(g, &low))
 }
 
 fn in_briefs(segs: &[String]) -> bool {
-    (0..segs.len().saturating_sub(2)).any(|i| matches!(segs[i].as_str(), "docs" | "local") && segs[i + 1] == "briefs")
+    (0..segs.len().saturating_sub(2))
+        .any(|i| matches!(segs[i].as_str(), "docs" | "local") && segs[i + 1] == "briefs")
 }
 
 /// `_doc_denied(segments)`: `_denied` with the `.trusty-mpm` plans allowed
@@ -73,7 +79,9 @@ pub(crate) fn doc_denied(segments: &[String]) -> bool {
     }
     let last = segments.last().map_or("", String::as_str);
     if in_briefs(segs) && last.ends_with(".md") {
-        return segs.iter().any(|x| x.starts_with('.') || DENY_DIRS.contains(&x.as_str()))
+        return segs
+            .iter()
+            .any(|x| x.starts_with('.') || DENY_DIRS.contains(&x.as_str()))
             || glob("*.env*", &last.to_lowercase());
     }
     denied(segs, last)
@@ -87,14 +95,20 @@ pub(crate) fn resolve_doc(
     rel: &[String],
     extra: &dyn Fn() -> Vec<PathBuf>,
 ) -> Option<PathBuf> {
-    let live = projects.iter().find(|(k, _)| k == project).map(|(_, v)| v)?;
+    let live = projects
+        .iter()
+        .find(|(k, _)| k == project)
+        .map(|(_, v)| v)?;
     if live.as_os_str().is_empty() {
         return None;
     }
     if rel.is_empty() {
         return None;
     }
-    if rel.iter().any(|s| matches!(s.as_str(), "" | "." | "..") || s.contains(['/', '\\', '\0'])) {
+    if rel
+        .iter()
+        .any(|s| matches!(s.as_str(), "" | "." | "..") || s.contains(['/', '\\', '\0']))
+    {
         return None;
     }
     if !rel.last().is_some_and(|l| l.ends_with(".md")) || doc_denied(rel) {
@@ -103,10 +117,14 @@ pub(crate) fn resolve_doc(
     let mut roots = vec![live.clone()];
     roots.extend(extra());
     for root in roots {
-        let Ok(root_real) = std::fs::canonicalize(&root) else { continue };
+        let Ok(root_real) = std::fs::canonicalize(&root) else {
+            continue;
+        };
         let mut p = root_real.clone();
         p.extend(rel);
-        let Ok(real) = std::fs::canonicalize(&p) else { continue };
+        let Ok(real) = std::fs::canonicalize(&p) else {
+            continue;
+        };
         let inside = real.starts_with(&root_real) && real != root_real;
         if !inside || !real.to_string_lossy().ends_with(".md") || !real.is_file() {
             continue;
@@ -179,15 +197,29 @@ pub(crate) fn doc_put(cx: &mut Ctx) -> Res {
         return cx.err(413, "too_large", "request body too large");
     }
     let raw = cx.conn.read_body(n)?;
-    let text = if raw.is_empty() { Some("{}".to_owned()) } else { String::from_utf8(raw).ok() };
+    let text = if raw.is_empty() {
+        Some("{}".to_owned())
+    } else {
+        String::from_utf8(raw).ok()
+    };
     let Some(obj) = text.and_then(|t| crate::pyjson_load::loads(&t).ok()) else {
         return cx.err(400, "bad_request", "request body is not valid JSON");
     };
-    let (Some(PyValue::Str(text)), Some(PyValue::Str(base))) = (get(&obj, "text"), get(&obj, "base_sha256")) else {
-        return cx.err(400, "bad_request", "body needs text and base_sha256 strings");
+    let (Some(PyValue::Str(text)), Some(PyValue::Str(base))) =
+        (get(&obj, "text"), get(&obj, "base_sha256"))
+    else {
+        return cx.err(
+            400,
+            "bad_request",
+            "body needs text and base_sha256 strings",
+        );
     };
     if base.is_empty() {
-        return cx.err(400, "bad_request", "body needs text and base_sha256 strings");
+        return cx.err(
+            400,
+            "bad_request",
+            "body needs text and base_sha256 strings",
+        );
     }
     let data = text.as_bytes();
     if data.len() > MAX_EDIT {
@@ -199,7 +231,10 @@ pub(crate) fn doc_put(cx: &mut Ctx) -> Res {
         let cur = crate::sha256::sha256_hex(&old);
         if cur != *base {
             let v = PyValue::Dict(vec![
-                ("error".into(), PyValue::Str("document changed on disk".into())),
+                (
+                    "error".into(),
+                    PyValue::Str("document changed on disk".into()),
+                ),
                 ("code".into(), PyValue::Str("conflict".into())),
                 ("sha256".into(), PyValue::Str(cur)),
             ]);
@@ -211,7 +246,12 @@ pub(crate) fn doc_put(cx: &mut Ctx) -> Res {
     let new = crate::sha256::sha256_hex(data);
     let segs = segs(&cx.path);
     let row = PyValue::Dict(vec![
-        ("ts".into(), PyValue::Str(crate::classify::alerts::iso(cx.st.opts.clock.now_unix().floor()))),
+        (
+            "ts".into(),
+            PyValue::Str(crate::classify::alerts::iso(
+                cx.st.opts.clock.now_unix().floor(),
+            )),
+        ),
         ("project".into(), PyValue::Str(segs[0].clone())),
         ("rel".into(), PyValue::Str(segs[1..].join("/"))),
         ("old_sha256".into(), PyValue::Str(cur)),
@@ -242,7 +282,11 @@ fn replace_atomic(real: &Path, data: &[u8]) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
     let mode = std::fs::metadata(real)?.permissions().mode() & 0o7777;
     let dir = real.parent().unwrap_or(Path::new("."));
-    let tmp = dir.join(format!(".doc-edit-{}-{}", std::process::id(), crate::sha1::sha1_hex(&data[..data.len().min(64)])));
+    let tmp = dir.join(format!(
+        ".doc-edit-{}-{}",
+        std::process::id(),
+        crate::sha1::sha1_hex(&data[..data.len().min(64)])
+    ));
     let res = (|| {
         let mut f = std::fs::File::create(&tmp)?;
         f.write_all(data)?;
@@ -262,17 +306,25 @@ pub(crate) fn doc_sync(cx: &mut Ctx) -> Res {
     let Some(real) = resolve(cx) else {
         return cx.err(404, "not_found", "no such document");
     };
-    let refresh = cx.query.iter().any(|(k, v)| k == "refresh" && v.len() == 1 && v[0] == "1");
+    let refresh = cx
+        .query
+        .iter()
+        .any(|(k, v)| k == "refresh" && v.len() == 1 && v[0] == "1");
     match cx.st.views.doc_sync(&real, refresh)? {
         Some(body) => cx.send_json(200, &body),
-        None => cx.send_value(200, &PyValue::Dict(vec![("share".into(), PyValue::Bool(false))])),
+        None => cx.send_value(
+            200,
+            &PyValue::Dict(vec![("share".into(), PyValue::Bool(false))]),
+        ),
     }
 }
 
 /// `GET /media-file/<project>/<rel>`: ETag from mtime and size; SVG under a sandbox CSP.
 pub(crate) fn media_file(cx: &mut Ctx) -> Res {
     let s = segs(&cx.path);
-    let found = s.split_first().and_then(|(project, rel)| cx.st.views.resolve_media(project, rel));
+    let found = s
+        .split_first()
+        .and_then(|(project, rel)| cx.st.views.resolve_media(project, rel));
     let Some((real, ctype)) = found else {
         return cx.err(404, "not_found", "no such file");
     };
@@ -283,7 +335,11 @@ pub(crate) fn media_file(cx: &mut Ctx) -> Res {
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map_or(0, |d| d.as_nanos());
     let etag = format!("\"{ns:x}-{:x}\"", md.len());
-    let hit = cx.header("If-None-Match").unwrap_or("").split(',').any(|x| x.trim() == etag);
+    let hit = cx
+        .header("If-None-Match")
+        .unwrap_or("")
+        .split(',')
+        .any(|x| x.trim() == etag);
     if hit {
         return cx.send_validated(Vec::new(), &etag, &ctype);
     }

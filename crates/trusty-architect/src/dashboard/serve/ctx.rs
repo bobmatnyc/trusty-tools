@@ -76,7 +76,6 @@ pub(crate) struct Ctx<'a> {
     pub(crate) conn: Conn,
     pub(crate) path: String,
     pub(crate) query: Vec<(String, Vec<String>)>,
-    pub(crate) raw_query: String,
     pub(crate) csp: Option<String>,
     pub(crate) extra: Vec<(&'static str, String)>,
 }

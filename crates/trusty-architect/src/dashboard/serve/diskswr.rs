@@ -21,7 +21,7 @@ use crate::pyjson_load::PyValue;
 use crate::pyval::get;
 
 /// `compute(prev) -> (payload, cursor)`; `prev` is `(payload, cursor)`.
-pub type Compute =
+pub(crate) type Compute =
     Arc<dyn Fn(Option<(PyValue, PyValue)>) -> Result<(PyValue, PyValue), String> + Send + Sync>;
 
 #[derive(Clone)]
@@ -149,7 +149,10 @@ impl DiskSwr {
     fn serve(&self, st: &State, name: &str, e: &Entry) -> PyValue {
         let busy = st.busy.contains_key(name);
         let mut meta = vec![
-            ("age_s".to_owned(), crate::dashboard::serve::page::int(((now() - e.at).max(0.0)) as i64)),
+            (
+                "age_s".to_owned(),
+                crate::dashboard::serve::page::int(((now() - e.at).max(0.0)) as i64),
+            ),
             ("refreshing".to_owned(), PyValue::Bool(busy)),
             ("cached".to_owned(), PyValue::Bool(true)),
         ];
@@ -183,7 +186,15 @@ impl DiskSwr {
         }
     }
 
-    fn run(&self, name: String, schema: PyValue, compute: Compute, prev: Option<(PyValue, PyValue)>, full: bool, done: Done) {
+    fn run(
+        &self,
+        name: String,
+        schema: PyValue,
+        compute: Compute,
+        prev: Option<(PyValue, PyValue)>,
+        full: bool,
+        done: Done,
+    ) {
         match compute(prev) {
             Ok((payload, cursor)) => {
                 let t = now();
@@ -192,7 +203,13 @@ impl DiskSwr {
                 } else {
                     self.lock().mem.get(&name).map_or(t, |e| e.full_at)
                 };
-                let e = Entry { schema, payload, cursor, at: t, full_at };
+                let e = Entry {
+                    schema,
+                    payload,
+                    cursor,
+                    at: t,
+                    full_at,
+                };
                 self.lock().mem.insert(name.clone(), e.clone());
                 if let Some(p) = self.path(&name) {
                     let obj = dict(vec![
@@ -220,7 +237,7 @@ impl DiskSwr {
     ///
     /// # Errors
     /// A first build (inline, or joined with `wait`) that failed.
-    pub fn get(
+    pub(crate) fn get(
         &self,
         name: &str,
         schema: &PyValue,
@@ -236,7 +253,14 @@ impl DiskSwr {
                 let start = match &e {
                     Some(e) if now() - e.at >= self.ttl => {
                         let full = now() - e.full_at >= self.full_s;
-                        Some((if full { None } else { Some((e.payload.clone(), e.cursor.clone())) }, full))
+                        Some((
+                            if full {
+                                None
+                            } else {
+                                Some((e.payload.clone(), e.cursor.clone()))
+                            },
+                            full,
+                        ))
                     }
                     Some(_) => None,
                     None => Some((None, true)),
@@ -244,7 +268,13 @@ impl DiskSwr {
                 if let Some((prev, full)) = start {
                     let done: Done = Arc::default();
                     st.busy.insert(name.to_owned(), Arc::clone(&done));
-                    let (me, n, s, c, d) = (self.clone(), name.to_owned(), schema.clone(), Arc::clone(&compute), Arc::clone(&done));
+                    let (me, n, s, c, d) = (
+                        self.clone(),
+                        name.to_owned(),
+                        schema.clone(),
+                        Arc::clone(&compute),
+                        Arc::clone(&done),
+                    );
                     std::thread::spawn(move || me.run(n, s, c, prev, full, d));
                     t = Some(done);
                 }
@@ -262,7 +292,11 @@ impl DiskSwr {
                     Some(PyValue::Dict(m)) => m.clone(),
                     _ => Vec::new(),
                 };
-                for (k, v) in [("age_s", PyValue::Null), ("refreshing", PyValue::Bool(true)), ("cached", PyValue::Bool(false))] {
+                for (k, v) in [
+                    ("age_s", PyValue::Null),
+                    ("refreshing", PyValue::Bool(true)),
+                    ("cached", PyValue::Bool(false)),
+                ] {
                     match m.iter_mut().find(|(mk, _)| mk == k) {
                         Some(slot) => slot.1 = v,
                         None => m.push((k.into(), v)),

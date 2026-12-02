@@ -165,11 +165,19 @@ impl Broker {
             if let Some((_, before)) = old {
                 for (i, v) in &cur {
                     if before.get(i) != Some(v) {
-                        out.push(Event { coll: coll.clone(), id: i.clone(), version: *v });
+                        out.push(Event {
+                            coll: coll.clone(),
+                            id: i.clone(),
+                            version: *v,
+                        });
                     }
                 }
                 for i in before.keys().filter(|i| !cur.contains_key(*i)) {
-                    out.push(Event { coll: coll.clone(), id: i.clone(), version: 0 });
+                    out.push(Event {
+                        coll: coll.clone(),
+                        id: i.clone(),
+                        version: 0,
+                    });
                 }
             }
             state.insert(coll, (stamp, cur));
@@ -196,11 +204,10 @@ impl Broker {
         let q = &sub.0;
         let mut items = q.items.lock().unwrap_or_else(|p| p.into_inner());
         if items.is_empty() {
-            items = q
-                .cv
-                .wait_timeout(items, timeout)
-                .map(|r| r.0)
-                .unwrap_or_else(|p| p.into_inner().0);
+            items =
+                q.cv.wait_timeout(items, timeout)
+                    .map(|r| r.0)
+                    .unwrap_or_else(|p| p.into_inner().0);
         }
         items.pop_front()
     }

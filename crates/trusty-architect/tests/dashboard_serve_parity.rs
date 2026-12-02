@@ -154,7 +154,11 @@ impl Views for FakeViews {
     fn archive_roots(&self, project: &str, rel: &[String]) -> Vec<PathBuf> {
         let arch = self.root.join("archive").join(project);
         let briefs = rel.len() >= 2 && rel[0] == "local" && rel[1] == "briefs";
-        if briefs && arch.is_dir() { vec![arch] } else { Vec::new() }
+        if briefs && arch.is_dir() {
+            vec![arch]
+        } else {
+            Vec::new()
+        }
     }
     fn archive_media(&self, id: &str) -> Result<String, ViewError> {
         Ok(format!("{{\"archived\": {}}}", js(id)))
@@ -232,7 +236,10 @@ fn copy_tree(src: &Path, dst: &Path) {
         } else {
             std::fs::copy(e.path(), &to).expect("copy");
             let t = std::time::UNIX_EPOCH + Duration::from_secs(MTIME);
-            let f = std::fs::File::options().write(true).open(&to).expect("open");
+            let f = std::fs::File::options()
+                .write(true)
+                .open(&to)
+                .expect("open");
             f.set_modified(t).expect("mtime");
         }
     }
@@ -261,7 +268,10 @@ fn start_with(kind: &str, bodies: &HashMap<String, String>, fail_lookup: bool) -
             ("title", "Architect Dashboard".to_owned()),
             ("briefs_base", String::new()),
             ("storage_key", "architect-dashboard".to_owned()),
-            ("briefs_abs", format!("{}/", tree.join("local/briefs").display())),
+            (
+                "briefs_abs",
+                format!("{}/", tree.join("local/briefs").display()),
+            ),
             ("tailnet", String::new()),
         ]
         .into_iter()
@@ -314,7 +324,8 @@ fn start_with(kind: &str, bodies: &HashMap<String, String>, fail_lookup: bool) -
 
 fn send(port: u16, raw: &[u8], sse: bool) -> Vec<u8> {
     let mut s = TcpStream::connect(("127.0.0.1", port)).expect("connect");
-    s.set_read_timeout(Some(Duration::from_secs(20))).expect("timeout");
+    s.set_read_timeout(Some(Duration::from_secs(20)))
+        .expect("timeout");
     s.write_all(raw).expect("send");
     let mut data = Vec::new();
     let mut buf = [0u8; 65536];
@@ -386,7 +397,9 @@ fn parse(data: &[u8], tree: &Path) -> Got {
             (k.to_owned(), v.to_owned())
         })
         .collect();
-    let gz = raw.iter().any(|(k, v)| k == "Content-Encoding" && v == "gzip");
+    let gz = raw
+        .iter()
+        .any(|(k, v)| k == "Content-Encoding" && v == "gzip");
     if gz {
         body = gunzip(&body);
     }
@@ -429,7 +442,11 @@ fn fill(s: &str, port: u16, plan_sha: &str, etags: &HashMap<String, String>) -> 
 }
 
 fn request(case: &Value, port: u16, etags: &HashMap<String, String>) -> Vec<u8> {
-    let sha = if case["name"] == "doc-put-ok" { plan_sha(port) } else { String::new() };
+    let sha = if case["name"] == "doc-put-ok" {
+        plan_sha(port)
+    } else {
+        String::new()
+    };
     let f = |s: &str| fill(s, port, &sha, etags);
     let mut headers: Vec<(String, String)> = case["headers"]
         .as_array()
@@ -468,7 +485,8 @@ fn request(case: &Value, port: u16, etags: &HashMap<String, String>) -> Vec<u8> 
 
 /// The doc's sha256 as the server reports it (`X-Doc-Sha256`).
 fn plan_sha(port: u16) -> String {
-    let raw = format!("GET /doc/architect/notes/plan.md HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n\r\n");
+    let raw =
+        format!("GET /doc/architect/notes/plan.md HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n\r\n");
     let data = send(port, raw.as_bytes(), false);
     let head = String::from_utf8_lossy(&data).into_owned();
     head.lines()
@@ -505,10 +523,7 @@ fn dashboard_serve_matches_python_goldens() {
         let name = case["name"].as_str().expect("name");
         assert_eq!(exp["name"].as_str(), Some(name), "case order");
         let r = &servers[case["server"].as_str().unwrap_or("architect")];
-        let got = parse(
-            &request(case, r.server.addr().port(), &etags),
-            &r.tree,
-        );
+        let got = parse(&request(case, r.server.addr().port(), &etags), &r.tree);
         if let Some((_, tag)) = got.headers.iter().find(|(k, _)| k == "ETag") {
             etags.insert(name.to_owned(), tag.clone());
         }
@@ -516,20 +531,34 @@ fn dashboard_serve_matches_python_goldens() {
             .as_array()
             .expect("headers")
             .iter()
-            .map(|h| (h[0].as_str().unwrap_or("").to_owned(), h[1].as_str().unwrap_or("").to_owned()))
+            .map(|h| {
+                (
+                    h[0].as_str().unwrap_or("").to_owned(),
+                    h[1].as_str().unwrap_or("").to_owned(),
+                )
+            })
             .collect();
         let mut diff = Vec::new();
         if got.status_line != exp["status_line"].as_str().unwrap_or("") {
-            diff.push(format!("status {:?} != {:?}", got.status_line, exp["status_line"]));
+            diff.push(format!(
+                "status {:?} != {:?}",
+                got.status_line, exp["status_line"]
+            ));
         }
         if got.headers != exp_headers {
-            diff.push(format!("headers\n  got  {:?}\n  want {exp_headers:?}", got.headers));
+            diff.push(format!(
+                "headers\n  got  {:?}\n  want {exp_headers:?}",
+                got.headers
+            ));
         }
         if got.gzip != exp["gzip"].as_bool().unwrap_or(false) {
             diff.push(format!("gzip {} != {}", got.gzip, exp["gzip"]));
         }
         if got.body != exp["body"].as_str().unwrap_or("") {
-            diff.push(format!("body\n  got  {:?}\n  want {:?}", got.body, exp["body"]));
+            diff.push(format!(
+                "body\n  got  {:?}\n  want {:?}",
+                got.body, exp["body"]
+            ));
         }
         if !diff.is_empty() {
             failures.push(format!("case {name}: {}", diff.join("\n")));
@@ -612,7 +641,10 @@ fn cancel_post(port: u16, run_id: &str) -> Got {
         "POST /api/build/cancel HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
         body.len()
     );
-    parse(&send(port, raw.as_bytes(), false), Path::new("/nonexistent"))
+    parse(
+        &send(port, raw.as_bytes(), false),
+        Path::new("/nonexistent"),
+    )
 }
 
 /// #12284, #12302: a failed Build view lookup or audit append answers 500
@@ -625,7 +657,10 @@ fn cancel_answers_500_when_the_lookup_or_audit_fails() {
     let got = cancel_post(r.server.addr().port(), "11");
     assert_eq!(got.status_line, "HTTP/1.0 500 Internal Server Error");
     assert!(got.body.contains("build_lookup_failed"), "{}", got.body);
-    assert!(!r.tree.join("inbox/build-cancels.jsonl").exists(), "no audit row");
+    assert!(
+        !r.tree.join("inbox/build-cancels.jsonl").exists(),
+        "no audit row"
+    );
 
     let r = start("architect", &bodies);
     std::fs::write(r.tree.join("inbox"), "a file where the inbox goes").expect("block inbox");

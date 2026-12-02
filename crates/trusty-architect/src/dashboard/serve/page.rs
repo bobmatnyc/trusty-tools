@@ -211,7 +211,10 @@ mod tests {
     #[test]
     fn head_open_matches_the_python_regex() {
         assert_eq!(head_open("<head>x"), Some(6));
-        assert_eq!(head_open("  <!DOCTYPE html>\n<HTML lang=en>\n<head data-x>y"), Some(46));
+        assert_eq!(
+            head_open("  <!DOCTYPE html>\n<HTML lang=en>\n<head data-x>y"),
+            Some(46)
+        );
         assert_eq!(head_open("<header>"), None);
         assert_eq!(head_open("<html><body><head>"), None);
         assert_eq!(head_open("<p>no head</p>"), None);

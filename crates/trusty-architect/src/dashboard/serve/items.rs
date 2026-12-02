@@ -14,7 +14,8 @@ use crate::pyval::get;
 const CLOSED: [&str; 5] = ["done", "cancelled", "wont_do", "closed", "relayed"];
 
 /// `ITEM_VIEWS`: view name to kind letter.
-pub(crate) const ITEM_VIEWS: [(&str, &str); 3] = [("decisions", "D"), ("blockers", "A"), ("tasks", "T")];
+pub(crate) const ITEM_VIEWS: [(&str, &str); 3] =
+    [("decisions", "D"), ("blockers", "A"), ("tasks", "T")];
 
 fn str_of<'a>(d: &'a PyValue, k: &str) -> Option<&'a str> {
     match get(d, k) {
@@ -35,7 +36,8 @@ pub(crate) fn is_open_item(data: &PyValue) -> bool {
             let relayed = get(data, "relayed") == Some(&PyValue::Bool(true))
                 || str_of(data, "relayed").is_some_and(|s| !blank(s))
                 || str_of(data, "relayed_at").is_some_and(|s| !blank(s))
-                || str_of(data, "answer_note").is_some_and(|s| s.trim_start().starts_with("Relayed"));
+                || str_of(data, "answer_note")
+                    .is_some_and(|s| s.trim_start().starts_with("Relayed"));
             !relayed
         }
         _ => true,
@@ -78,7 +80,9 @@ pub(crate) fn item_kind(data: &PyValue, id: &str) -> &'static str {
     if str_of(data, "kind") == Some("question") {
         return "D";
     }
-    let r_digit = id.strip_prefix('R').is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()));
+    let r_digit = id
+        .strip_prefix('R')
+        .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()));
     if str_of(data, "kind") == Some("task") || r_digit {
         return "T";
     }

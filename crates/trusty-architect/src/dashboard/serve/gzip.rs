@@ -108,9 +108,15 @@ const DIST_EXTRA: [u8; 30] = [
 ];
 
 fn emit_match(b: &mut Bits, len: usize, dist: usize) {
-    let li = LEN_BASE.iter().rposition(|&x| usize::from(x) <= len).unwrap_or(0);
+    let li = LEN_BASE
+        .iter()
+        .rposition(|&x| usize::from(x) <= len)
+        .unwrap_or(0);
     literal(b, 257 + li as u32);
-    b.put((len - usize::from(LEN_BASE[li])) as u32, u32::from(LEN_EXTRA[li]));
+    b.put(
+        (len - usize::from(LEN_BASE[li])) as u32,
+        u32::from(LEN_EXTRA[li]),
+    );
     let di = DIST_BASE
         .iter()
         .rposition(|&x| usize::from(x) <= dist)

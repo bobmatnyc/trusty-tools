@@ -11505,6 +11505,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "fd-lock",
+ "flate2",
  "libc",
  "serde",
  "serde_json",

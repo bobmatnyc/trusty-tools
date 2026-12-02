@@ -103,10 +103,18 @@ pub(crate) fn files(cx: &mut Ctx) -> Res {
         return cx.err(404, "not_found", "no such file");
     };
     let mut bases = vec![cx.st.opts.briefs.clone()];
-    let has_architect = (cx.st.opts.projects)().iter().any(|(k, _)| k == "architect");
+    let has_architect = (cx.st.opts.projects)()
+        .iter()
+        .any(|(k, _)| k == "architect");
     if has_architect {
         let lb = ["local".to_owned(), "briefs".to_owned()];
-        bases.extend(cx.st.views.archive_roots("architect", &lb).into_iter().map(|r| r.join("local/briefs")));
+        bases.extend(
+            cx.st
+                .views
+                .archive_roots("architect", &lb)
+                .into_iter()
+                .map(|r| r.join("local/briefs")),
+        );
     }
     let found = bases.iter().find_map(|base| {
         let root = std::fs::canonicalize(base).ok()?;
@@ -139,7 +147,10 @@ pub(crate) fn usage(cx: &mut Ctx, parts: &[String]) -> Res {
     };
     let now = cx.st.opts.clock.now_unix();
     let samples = usage_samples(&cx.st.opts.ledger, &label, now);
-    cx.send_value(200, &PyValue::Dict(vec![("samples".into(), PyValue::List(samples))]))
+    cx.send_value(
+        200,
+        &PyValue::Dict(vec![("samples".into(), PyValue::List(samples))]),
+    )
 }
 
 /// `usage_samples(ledger, account, now)`: oldest first; bad lines and other accounts skipped.
@@ -150,14 +161,25 @@ pub(crate) fn usage_samples(ledger: &std::path::Path, account: &PyValue, now: f6
     let cut = now - 24.0 * 3600.0;
     let mut out: Vec<(String, PyValue)> = Vec::new();
     for line in text.lines() {
-        let Ok(r) = crate::pyjson_load::loads(line) else { continue };
-        let Some(PyValue::Str(ts)) = crate::pyval::get(&r, "ts") else { continue };
-        let Ok(t) = chrono::NaiveDateTime::parse_from_str(ts, "%Y-%m-%dT%H:%M:%SZ") else { continue };
+        let Ok(r) = crate::pyjson_load::loads(line) else {
+            continue;
+        };
+        let Some(PyValue::Str(ts)) = crate::pyval::get(&r, "ts") else {
+            continue;
+        };
+        let Ok(t) = chrono::NaiveDateTime::parse_from_str(ts, "%Y-%m-%dT%H:%M:%SZ") else {
+            continue;
+        };
         let t = t.and_utc().timestamp() as f64;
         if crate::pyval::get(&r, "account") == Some(account) && t >= cut {
             let row = USAGE_FIELDS
                 .iter()
-                .map(|k| ((*k).to_owned(), crate::pyval::get(&r, k).cloned().unwrap_or(PyValue::Null)))
+                .map(|k| {
+                    (
+                        (*k).to_owned(),
+                        crate::pyval::get(&r, k).cloned().unwrap_or(PyValue::Null),
+                    )
+                })
                 .collect();
             out.push((ts.clone(), PyValue::Dict(row)));
         }
@@ -195,7 +217,13 @@ pub(crate) fn vendor(cx: &mut Ctx, parts: &[String]) -> Res {
         return cx.err(404, "not_found", "no such file");
     }
     let data = std::fs::read(&path).map_err(|e| file_error(&path, &e))?;
-    cx.send(200, data, "application/javascript; charset=utf-8", "public, max-age=3600", None)
+    cx.send(
+        200,
+        data,
+        "application/javascript; charset=utf-8",
+        "public, max-age=3600",
+        None,
+    )
 }
 
 fn cached_json(cx: &mut Ctx, kind: &str, key: Vec<String>, want: Vec<String>) -> Res {
@@ -203,7 +231,11 @@ fn cached_json(cx: &mut Ctx, kind: &str, key: Vec<String>, want: Vec<String>) ->
     let (k, w) = (kind.to_owned(), want);
     let built = cx.st.media.get((kind.to_owned(), key), move || {
         let (key, rows) = if k == "media" {
-            let rows = if w.is_empty() { Ok("[]".to_owned()) } else { views.media_rows(&w) };
+            let rows = if w.is_empty() {
+                Ok("[]".to_owned())
+            } else {
+                views.media_rows(&w)
+            };
             ("media", rows)
         } else {
             ("briefs", views.brief_rows())
@@ -220,7 +252,10 @@ fn cached_json(cx: &mut Ctx, kind: &str, key: Vec<String>, want: Vec<String>) ->
 /// `GET /media?type=diagram,image,file`.
 pub(crate) fn media_list(cx: &mut Ctx) -> Res {
     let types: Vec<String> = match cx.query.iter().find(|(k, _)| k == "type") {
-        Some((_, vs)) => vs.iter().flat_map(|v| v.split(',').map(str::to_owned)).collect(),
+        Some((_, vs)) => vs
+            .iter()
+            .flat_map(|v| v.split(',').map(str::to_owned))
+            .collect(),
         None => vec!["diagram".into(), "image".into()],
     };
     let mut key: Vec<String> = types;

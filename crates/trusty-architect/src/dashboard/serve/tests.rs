@@ -48,15 +48,26 @@ fn disk_swr_builds_serves_and_persists() {
         Ok((PyValue::Dict(vec![("rows".into(), int(3))]), int(9)))
     });
     let schema = int(1);
-    let v = c.get("viz/7", &schema, Arc::clone(&compute), true, None).expect("built");
+    let v = c
+        .get("viz/7", &schema, Arc::clone(&compute), true, None)
+        .expect("built");
     assert_eq!(get(&v, "rows"), Some(&int(3)));
     let meta = get(&v, "meta").expect("meta");
     assert_eq!(get(meta, "cached"), Some(&PyValue::Bool(true)));
-    assert_eq!(*calls.lock().expect("lock"), vec![false], "first build is full");
-    assert!(dir.path().join("viz_7.json").is_file(), "persisted under a safe name");
+    assert_eq!(
+        *calls.lock().expect("lock"),
+        vec![false],
+        "first build is full"
+    );
+    assert!(
+        dir.path().join("viz_7.json").is_file(),
+        "persisted under a safe name"
+    );
     // A new cache over the same directory serves the persisted entry.
     let again = DiskSwr::with_times(Some(dir.path().to_owned()), 1000.0, 1000.0);
-    let v = again.get("viz/7", &schema, compute, false, None).expect("from disk");
+    let v = again
+        .get("viz/7", &schema, compute, false, None)
+        .expect("from disk");
     assert_eq!(get(&v, "rows"), Some(&int(3)));
     // A placeholder is served while a first build runs.
     let slow: super::Compute = Arc::new(|_| {
@@ -64,7 +75,9 @@ fn disk_swr_builds_serves_and_persists() {
         Ok((PyValue::List(Vec::new()), PyValue::Null))
     });
     let ph = PyValue::Dict(vec![("rows".into(), int(0))]);
-    let v = DiskSwr::new(None).get("t", &schema, slow, false, Some(&ph)).expect("placeholder");
+    let v = DiskSwr::new(None)
+        .get("t", &schema, slow, false, Some(&ph))
+        .expect("placeholder");
     assert_eq!(
         dumps(&v, None, true),
         r#"{"rows": 0, "meta": {"age_s": null, "refreshing": true, "cached": false}}"#
@@ -86,19 +99,33 @@ fn harness_cache_swr_serves_then_refreshes() {
         Arc::new(move || {
             let k = n.fetch_add(1, Ordering::SeqCst) as i64;
             let epoch = *now.lock().expect("lock") as i64;
-            Ok(PyValue::Dict(vec![("k".into(), int(k)), ("epoch".into(), int(epoch))]))
+            Ok(PyValue::Dict(vec![
+                ("k".into(), int(k)),
+                ("epoch".into(), int(epoch)),
+            ]))
         })
     };
     let first = c.get(Arc::clone(&build), None).expect("inline build");
     assert_eq!(get(&first, "k"), Some(&int(0)));
-    assert_eq!(get(&first, "meta"), None, "an inline build without a path carries no meta");
+    assert_eq!(
+        get(&first, "meta"),
+        None,
+        "an inline build without a path carries no meta"
+    );
     *now.lock().expect("lock") = 1010.0;
     let stale = c.get(Arc::clone(&build), None).expect("served stale");
-    assert_eq!(get(&stale, "k"), Some(&int(0)), "expired: the held snapshot first");
+    assert_eq!(
+        get(&stale, "k"),
+        Some(&int(0)),
+        "expired: the held snapshot first"
+    );
     for _ in 0..200 {
         let v = c.get(Arc::clone(&build), None).expect("get");
         if get(&v, "k") == Some(&int(1)) {
-            assert_eq!(get(get(&v, "meta").expect("meta"), "cached"), Some(&PyValue::Bool(false)));
+            assert_eq!(
+                get(get(&v, "meta").expect("meta"), "cached"),
+                Some(&PyValue::Bool(false))
+            );
             return;
         }
         std::thread::sleep(Duration::from_millis(5));
@@ -148,16 +175,26 @@ fn broker_scan_reports_changes() {
         Mutex::new(BTreeMap::from([("D01".into(), 1), ("D02".into(), 1)])),
         Mutex::new(1),
     ));
-    let b = Broker::new(Arc::clone(&src) as Arc<dyn VersionSource>, Duration::from_millis(10));
+    let b = Broker::new(
+        Arc::clone(&src) as Arc<dyn VersionSource>,
+        Duration::from_millis(10),
+    );
     let mut st = ScanState::new();
     assert!(b.scan(&mut st).is_empty(), "the first pass is the baseline");
     assert!(b.scan(&mut st).is_empty(), "same stamp: nothing read");
     *src.0.lock().expect("lock") = BTreeMap::from([("D01".into(), 2), ("D03".into(), 1)]);
     *src.1.lock().expect("lock") = 2;
     let evs = b.scan(&mut st);
-    let ev = |id: &str, v| Event { coll: "items".into(), id: id.into(), version: v };
+    let ev = |id: &str, v| Event {
+        coll: "items".into(),
+        id: id.into(),
+        version: v,
+    };
     assert_eq!(evs, vec![ev("D01", 2), ev("D03", 1), ev("D02", 0)]);
-    assert_eq!(ev("D01", 2).frame(), b"data: {\"coll\":\"items\",\"id\":\"D01\",\"version\":2}\n\n");
+    assert_eq!(
+        ev("D01", 2).frame(),
+        b"data: {\"coll\":\"items\",\"id\":\"D01\",\"version\":2}\n\n"
+    );
 }
 
 #[test]
@@ -167,7 +204,11 @@ fn broker_resyncs_a_full_queue() {
     let sub = b.subscribe();
     assert_eq!(b.count(), 1);
     for i in 0..=super::events::QUEUE_MAX {
-        b.publish(&Event { coll: "c".into(), id: i.to_string(), version: 1 });
+        b.publish(&Event {
+            coll: "c".into(),
+            id: i.to_string(),
+            version: 1,
+        });
     }
     let first = b.next(&sub, Duration::from_millis(10)).expect("an event");
     assert_eq!(first.coll, "*", "a full queue becomes one resync event");
@@ -201,6 +242,9 @@ fn with_age_and_zero_wait_serve_the_last_good_map() {
     });
     let t0 = std::time::Instant::now();
     let v = c.get(slow, Some(Duration::ZERO)).expect("served at once");
-    assert!(t0.elapsed() < Duration::from_millis(300), "a zero wait never waits");
+    assert!(
+        t0.elapsed() < Duration::from_millis(300),
+        "a zero wait never waits"
+    );
     assert_eq!(get(&v, "epoch"), Some(&int(0)), "the last good map");
 }

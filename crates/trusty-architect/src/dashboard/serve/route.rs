@@ -25,10 +25,10 @@ pub(crate) fn dispatch(st: &State, conn: Conn) {
     }
     let (path, query) = url::split_target(&conn.req.target);
     let (path, raw_query) = (path.to_owned(), query.to_owned());
+    let query = url::parse_qs(&raw_query);
     let mut cx = Ctx {
         st,
-        query: url::parse_qs(&raw_query),
-        raw_query,
+        query,
         path,
         conn,
         csp: None,

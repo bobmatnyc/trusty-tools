@@ -37,7 +37,7 @@ pub const STALE_S: f64 = 60.0;
 /// `with_age(snap, now)`: a copy whose `meta` carries the data's real age
 /// (`now - epoch`) and `stale` (age >= [`STALE_S`]); a snapshot without a
 /// numeric `epoch` is returned as is.
-pub fn with_age(snap: &PyValue, now: f64) -> PyValue {
+pub(crate) fn with_age(snap: &PyValue, now: f64) -> PyValue {
     let epoch = match get(snap, "epoch") {
         Some(PyValue::Int(crate::pyjson_load::PyInt::Small(n))) => *n as f64,
         Some(PyValue::Float(f)) => *f,
@@ -51,7 +51,10 @@ pub fn with_age(snap: &PyValue, now: f64) -> PyValue {
         Some(PyValue::Dict(m)) => m.clone(),
         _ => Vec::new(),
     };
-    for (k, v) in [("age_s", int(age)), ("stale", PyValue::Bool(age as f64 >= STALE_S))] {
+    for (k, v) in [
+        ("age_s", int(age)),
+        ("stale", PyValue::Bool(age as f64 >= STALE_S)),
+    ] {
         match m.iter_mut().find(|(mk, _)| mk == k) {
             Some(slot) => slot.1 = v,
             None => m.push((k.to_owned(), v)),
@@ -61,7 +64,7 @@ pub fn with_age(snap: &PyValue, now: f64) -> PyValue {
 }
 
 /// The snapshot builder.
-pub type HarnessBuild = Arc<dyn Fn() -> Result<PyValue, String> + Send + Sync>;
+pub(crate) type HarnessBuild = Arc<dyn Fn() -> Result<PyValue, String> + Send + Sync>;
 
 #[derive(Default)]
 struct Flag {
@@ -93,7 +96,12 @@ pub struct HarnessCache {
 }
 
 fn meta(pairs: &[(&str, PyValue)]) -> PyValue {
-    PyValue::Dict(pairs.iter().map(|(k, v)| ((*k).to_owned(), v.clone())).collect())
+    PyValue::Dict(
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), v.clone()))
+            .collect(),
+    )
 }
 
 fn int(n: i64) -> PyValue {
@@ -126,7 +134,7 @@ impl HarnessCache {
     }
 
     /// The same with an injected clock (tests).
-    pub fn with_clock(
+    pub(crate) fn with_clock(
         ttl: f64,
         swr: bool,
         path: Option<PathBuf>,
@@ -179,7 +187,11 @@ impl HarnessCache {
         };
         if let Some(v @ PyValue::Dict(_)) = get(&d, "val") {
             let age = ((self.clock)() - at).max(0.0) as i64;
-            let m = meta(&[("age_s", int(age)), ("refreshing", PyValue::Bool(true)), ("cached", PyValue::Bool(true))]);
+            let m = meta(&[
+                ("age_s", int(age)),
+                ("refreshing", PyValue::Bool(true)),
+                ("cached", PyValue::Bool(true)),
+            ]);
             g.val = Some(Arc::new(with_key(v, "meta", m)));
             g.at = at;
         }
@@ -213,11 +225,17 @@ impl HarnessCache {
         match build() {
             Ok(val) => {
                 tracing::info!("harness build {:.1}s", t0.elapsed().as_secs_f64());
-                let m = meta(&[("age_s", int(0)), ("refreshing", PyValue::Bool(false)), ("cached", PyValue::Bool(false))]);
+                let m = meta(&[
+                    ("age_s", int(0)),
+                    ("refreshing", PyValue::Bool(false)),
+                    ("cached", PyValue::Bool(false)),
+                ]);
                 let val = with_key(&val, "meta", m);
                 let mut g = self.lock();
                 let newer = match get(&val, "epoch") {
-                    Some(PyValue::Int(crate::pyjson_load::PyInt::Small(n))) => *n as f64 > Self::data_at(&g),
+                    Some(PyValue::Int(crate::pyjson_load::PyInt::Small(n))) => {
+                        *n as f64 > Self::data_at(&g)
+                    }
                     Some(PyValue::Float(f)) => *f > Self::data_at(&g),
                     _ => false,
                 };
@@ -248,7 +266,11 @@ impl HarnessCache {
     /// `wait` bounds the wait for a running rebuild of an over-[`STALE_S`]
     /// snapshot (`None`: [`WAIT_FRESH`]; zero serves the last good one at once,
     /// ar-Tcq `?fast=1`).
-    pub fn get(&self, build: HarnessBuild, wait: Option<Duration>) -> Result<Arc<PyValue>, String> {
+    pub(crate) fn get(
+        &self,
+        build: HarnessBuild,
+        wait: Option<Duration>,
+    ) -> Result<Arc<PyValue>, String> {
         let wait_for = wait.unwrap_or(WAIT_FRESH);
         let wait = {
             let mut g = self.lock();
@@ -258,20 +280,30 @@ impl HarnessCache {
                 if g.val.is_none() || t - g.at >= self.ttl {
                     let mut v = build()?;
                     if self.path.is_some() {
-                        let m = meta(&[("age_s", int(0)), ("refreshing", PyValue::Bool(false)), ("cached", PyValue::Bool(false))]);
+                        let m = meta(&[
+                            ("age_s", int(0)),
+                            ("refreshing", PyValue::Bool(false)),
+                            ("cached", PyValue::Bool(false)),
+                        ]);
                         v = with_key(&v, "meta", m);
                     }
                     g.val = Some(Arc::new(v.clone()));
                     g.at = t;
                     self.persist(&v, t);
                 }
-                return g.val.clone().ok_or_else(|| "harness: no snapshot".to_owned());
+                return g
+                    .val
+                    .clone()
+                    .ok_or_else(|| "harness: no snapshot".to_owned());
             }
             if t - g.at >= self.ttl && (!g.refreshing || t - g.started >= REFRESH_BOUND) {
                 g.abandoned.retain(|f| !f.done.load(Ordering::SeqCst));
                 let capped = g.refreshing && g.abandoned.len() >= MAX_ABANDONED;
                 if capped != g.capped {
-                    tracing::warn!("harness refresh capped={capped}: {} hung refresh threads alive", g.abandoned.len());
+                    tracing::warn!(
+                        "harness refresh capped={capped}: {} hung refresh threads alive",
+                        g.abandoned.len()
+                    );
                     g.capped = capped;
                 }
                 if !capped {
@@ -290,7 +322,9 @@ impl HarnessCache {
                 }
             }
             let waiting = !wait_for.is_zero()
-                && g.refreshing && t - Self::data_at(&g) >= STALE_S && t - g.started < REFRESH_BOUND;
+                && g.refreshing
+                && t - Self::data_at(&g) >= STALE_S
+                && t - g.started < REFRESH_BOUND;
             match g.thread.clone().filter(|_| waiting) {
                 Some(f) => f,
                 None => return Self::aged(&g, t).ok_or_else(|| "harness: no snapshot".to_owned()),
@@ -303,7 +337,11 @@ impl HarnessCache {
             if left.is_zero() {
                 break;
             }
-            l = wait.cv.wait_timeout(l, left).map(|r| r.0).unwrap_or_else(|p| p.into_inner().0);
+            l = wait
+                .cv
+                .wait_timeout(l, left)
+                .map(|r| r.0)
+                .unwrap_or_else(|p| p.into_inner().0);
         }
         drop(l);
         let g = self.lock();

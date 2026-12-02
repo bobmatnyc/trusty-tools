@@ -179,7 +179,11 @@ fn write_json(
     level: usize,
     out: &mut String,
 ) {
-    let item_sep = if indent.is_some() || compact { "," } else { ", " };
+    let item_sep = if indent.is_some() || compact {
+        ","
+    } else {
+        ", "
+    };
     match v {
         PyValue::Null => out.push_str("null"),
         PyValue::Bool(b) => out.push_str(if *b { "true" } else { "false" }),

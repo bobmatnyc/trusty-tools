@@ -46,7 +46,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-pub use diskswr::{Compute, DiskSwr};
+pub(crate) use diskswr::Compute;
+pub use diskswr::DiskSwr;
 pub use events::{Broker, Event, VersionSource};
 pub use guard::{
     DEFAULT_PORT, LOCAL_NAMES, allowed_names, console_origin, host_allowed, origin_allowed,
