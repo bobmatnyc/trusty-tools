@@ -44,6 +44,9 @@ use crate::core::mcp_config::{
 #[cfg(test)]
 mod tests;
 
+#[cfg(all(test, unix))]
+mod parent_link_tests;
+
 /// Per-server handshake budget.
 ///
 /// Why: one hung or slow server must not stall the whole sweep; a few seconds is
