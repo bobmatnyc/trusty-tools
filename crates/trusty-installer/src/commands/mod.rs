@@ -12,6 +12,8 @@
 //! Test: Each module has its own test section; `cargo test -p trusty-installer`
 //! runs them all.
 
+// #12488: `tm install` deploys agents and skills once content is fetched.
+pub mod agent_skill_step;
 pub mod auto_update;
 // #4714: `tctl install` bundle keywords (`core`, `agents`).
 pub mod bundles;

@@ -1475,12 +1475,14 @@ fn install_runs_content_update_after_tm_lands() {
         outcome("trusty-mpm", true, "installed"),
     ];
     let report = report_with_content(outcomes, &placed_with_mpm(dir.path()), &runner, true);
+    // #12488: `tm install` follows; its own test is
+    // `install_deploys_agents_and_skills_after_tm_lands_12488`.
     assert_eq!(
-        runner.calls(),
-        vec![(
+        runner.calls().first(),
+        Some(&(
             dir.path().join("tm"),
             vec!["content".to_owned(), "update".to_owned()]
-        )]
+        ))
     );
     let content = report.content.as_ref().expect("the content step ran");
     assert!(content.ok, "{content:?}");
@@ -1576,7 +1578,12 @@ fn install_passes_when_content_serves_every_placed_binary() {
     ];
     let placed = placed_with_mpm_and_review(dir.path());
     let report = report_with_content(outcomes, &placed, &runner, true);
-    assert_eq!(runner.calls().len(), 2, "update, then the check");
+    // #12488: then `tm install`.
+    assert_eq!(
+        runner.calls().len(),
+        3,
+        "update, the check, then the deploy"
+    );
     let content = report.content.as_ref().expect("the content step ran");
     assert!(content.ok, "{content:?}");
     assert!(
@@ -1616,6 +1623,105 @@ fn a_placed_trusty_review_alone_checks_the_installed_content() {
     let content = report.content.as_ref().expect("the check ran");
     assert!(content.detail.contains(PRINCIPLES), "{content:?}");
     assert_eq!(report.exit_code(), 2);
+}
+
+/// #12488: after `tm content update` lands, the install runs the just-placed
+/// `tm install` — tm's own agent and skill deploy — by its concrete path, and
+/// the `--json` report carries the step.
+#[test]
+fn install_deploys_agents_and_skills_after_tm_lands_12488() {
+    use crate::commands::content_step::tests::{placed_with_mpm, FakeRunner};
+    let dir = tempfile::tempdir().expect("tempdir");
+    let runner = FakeRunner::succeeding();
+    let outcomes = vec![outcome("trusty-mpm", true, "installed")];
+    let report = report_with_content(outcomes, &placed_with_mpm(dir.path()), &runner, true);
+    let tm = dir.path().join("tm");
+    assert_eq!(
+        runner.calls(),
+        vec![
+            (tm.clone(), vec!["content".to_owned(), "update".to_owned()]),
+            (tm, vec!["install".to_owned()]),
+        ],
+        "content first, then the deploy that reads it"
+    );
+    let json = serde_json::to_value(&report).expect("json");
+    assert_eq!(json["agents_skills"]["ok"], true, "{json}");
+    assert_eq!(report.exit_code(), 0);
+}
+
+/// #12488 Fail-Open Check: a failed `tm install` keeps every member's outcome
+/// but exits non-zero, and the footer names `tm install`.
+#[test]
+fn a_failed_agent_skill_deploy_keeps_the_install_and_exits_non_zero_12488() {
+    use crate::commands::content_step::tests::{placed_with_mpm, FakeRunner};
+    use crate::commands::content_step::RunOutput;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let runner = FakeRunner::by_program(|_, args| {
+        let deploy = args == ["install"];
+        Ok(RunOutput {
+            success: !deploy,
+            code: Some(if deploy { 1 } else { 0 }),
+            stdout: "pinned content-v0.3.0\n".to_owned(),
+            stderr: if deploy {
+                "Error: agent roster missing\n".to_owned()
+            } else {
+                String::new()
+            },
+        })
+    });
+    let outcomes = vec![outcome("trusty-mpm", true, "installed")];
+    let report = report_with_content(outcomes, &placed_with_mpm(dir.path()), &runner, true);
+    assert!(report.members.iter().all(|m| m.ok), "{:?}", report.members);
+    assert!(report.content.as_ref().is_some_and(|c| c.ok));
+    let deploy = report.agents_skills.as_ref().expect("the deploy ran");
+    assert!(!deploy.ok);
+    assert!(deploy.detail.contains("agent roster missing"), "{deploy:?}");
+    assert!(!report.all_ok);
+    assert_eq!(report.exit_code(), 2);
+    let lines = install_report::summary_lines(&report);
+    assert!(
+        lines.errors.iter().any(|l| l.contains("run `tm install`")),
+        "{lines:?}"
+    );
+}
+
+/// #12488: a failed content step skips `tm install` (it reads that content)
+/// and still reports the deploy as failed, naming the next command.
+#[test]
+fn a_failed_content_step_skips_the_deploy_and_names_tm_install_12488() {
+    use crate::commands::content_step::tests::{placed_with_mpm, FakeRunner};
+    let dir = tempfile::tempdir().expect("tempdir");
+    let runner = FakeRunner::failing();
+    let outcomes = vec![outcome("trusty-mpm", true, "installed")];
+    let report = report_with_content(outcomes, &placed_with_mpm(dir.path()), &runner, true);
+    assert_eq!(runner.calls().len(), 1, "only `tm content update` ran");
+    let deploy = report.agents_skills.as_ref().expect("the step reported");
+    assert!(!deploy.ok);
+    assert!(deploy.detail.contains("not run"), "{deploy:?}");
+    assert!(deploy.detail.contains("run `tm install`"), "{deploy:?}");
+    assert_eq!(report.exit_code(), 2);
+}
+
+/// #12488: `--dry-run` names the deploy when trusty-mpm is selected.
+#[test]
+fn dry_run_reports_the_agent_skill_deploy_without_running_it_12488() {
+    let dir = std::path::Path::new("/tmp/tctl-test-bin");
+    let with_mpm = vec![stable_member_for_test(
+        "trusty-mpm",
+        "trusty-mpm",
+        ManageStrategy::OwnVerb,
+    )];
+    assert_eq!(
+        build_dry_run_report(&with_mpm, true, dir)
+            .agents_skills_deploy
+            .as_deref(),
+        Some("/tmp/tctl-test-bin/tm install")
+    );
+    let without = vec![stable_member_for_test("tga", "tga", ManageStrategy::None)];
+    assert_eq!(
+        build_dry_run_report(&without, true, dir).agents_skills_deploy,
+        None
+    );
 }
 
 /// #9396: `--dry-run` reports the content step when trusty-mpm is selected,
