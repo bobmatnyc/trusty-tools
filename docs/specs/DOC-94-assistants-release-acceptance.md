@@ -125,7 +125,7 @@ A second typed model and UAT cases from the release reviewer will be folded in h
 - Evidence MUST NOT contain provider secrets or user transcripts.
 - Evidence MUST label each inference as real or mock.
 
-## 6. Open owner decisions {#SPEC-ASSTACC-06~draft}
+## 6. Open decisions {#SPEC-ASSTACC-06~draft}
 
 **ID:** SPEC-ASSTACC-06~draft
 
