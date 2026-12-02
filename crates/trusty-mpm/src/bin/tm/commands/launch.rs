@@ -52,8 +52,7 @@ use crate::formatters::banner::{fallback_session_name, normalize_workdir};
 /// Test: `cli_parses_launch`, `cli_parses_launch_with_dir`,
 /// `cli_parses_launch_with_style`, `cli_parses_launch_with_worktree`,
 /// `cli_parses_launch_with_twin`, `cli_parses_launch_with_detach`,
-/// `a_twin_worktree_launch_is_refused_before_anything_is_touched`,
-/// `an_opted_in_launch_without_claude_config_dir_is_refused_first_12501`;
+/// `a_twin_worktree_launch_is_refused_before_anything_is_touched`;
 /// `guided_fallback_prepares_the_session_in_the_worktree_not_the_base_clone`
 /// covers the composed fallback path.
 #[allow(clippy::too_many_arguments)] // #8878 `twin`, #8406 `handoff`.
@@ -68,32 +67,6 @@ pub(crate) async fn launch(
     twin: bool,
     handoff: Handoff,
 ) -> anyhow::Result<()> {
-    // #12501: this process's switch and `CLAUDE_CONFIG_DIR`, read once here.
-    let sandbox = trusty_mpm::core::claude_sandbox::SandboxEnv::from_process();
-    launch_in(
-        &sandbox, client, url, dir, style, worktree, launch_dir, home, twin, handoff,
-    )
-    .await
-}
-
-/// [`launch`] with the sandbox env injected (#12501), so a test pins the
-/// refusal without writing `CLAUDE_CONFIG_DIR` (banned in this target, #5544).
-/// Test: `an_opted_in_launch_without_claude_config_dir_is_refused_first_12501`.
-#[allow(clippy::too_many_arguments)] // `launch`'s nine plus the sandbox env.
-pub(crate) async fn launch_in(
-    sandbox: &trusty_mpm::core::claude_sandbox::SandboxEnv,
-    client: &reqwest::Client,
-    url: &str,
-    dir: Option<String>,
-    style: Option<String>,
-    worktree: bool,
-    launch_dir: super::managed_workspace::LaunchDir,
-    home: Option<&std::path::Path>,
-    twin: bool,
-    handoff: Handoff,
-) -> anyhow::Result<()> {
-    // #12501: an opt-in with no CLAUDE_CONFIG_DIR refuses before anything is touched.
-    sandbox.refuse_without_config_dir()?;
     super::launch_twin::preflight(twin, worktree)?; // #8878: before anything is touched.
     // 1. Resolve the live source directory (absolute, so the banner is unambiguous).
     let live_path = resolve_dir(dir)?;
@@ -490,8 +463,6 @@ pub(crate) async fn connect(
     home: Option<&std::path::Path>, // #8545: production passes `dirs::home_dir()`
     handoff: Handoff,
 ) -> anyhow::Result<()> {
-    // #12501: the same refusal as `tm launch`, before the directory is read.
-    trusty_mpm::core::claude_sandbox::require_config_dir_for_opt_in()?;
     // 1. Resolve the target directory (absolute, so the banner is unambiguous).
     let path = resolve_dir(dir)?;
     let path = path.canonicalize().unwrap_or(path);

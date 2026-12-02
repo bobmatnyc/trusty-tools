@@ -11,10 +11,6 @@
 //! subcommands (up through daemon flag parsing).
 //! Test: `cargo test -p trusty-mpm` to run all fast tests.
 
-// #12501: the `tm launch` sandbox opt-in refusal, its own file for the cap.
-#[path = "launch_sandbox_opt_in_tests.rs"]
-mod launch_sandbox_opt_in;
-
 use clap::Parser;
 
 use crate::cli::{
