@@ -21,6 +21,8 @@
 #                  each refuse
 #     env-local    a dot-env-local file in an ancestor of --dir refuses
 #     wait         a non-numeric E2E_WAIT_SECS refuses
+#     no-leftover  a refusal after the script made its own /tmp/ta-e2e.*
+#                  directory (the port already answers) removes it again
 #     dry-run      valid arguments print the plan, exit 0, leave --dir empty
 #                  and run neither stub
 #
@@ -115,6 +117,25 @@ printf 'X=1\n' > "$WORK/envparent/${ENVF}.local"
 expect env-local 1 "would be loaded" --ta-bin "$TA" --console-bin "$CONSOLE" --bind "$BIND" --dir "$WORK/envparent/sb"
 
 E2E_WAIT_SECS=abc expect wait-secs 1 "E2E_WAIT_SECS" --ta-bin "$TA" --console-bin "$CONSOLE" --bind "$BIND"
+
+# no-leftover: a refusal after the script made its own /tmp/ta-e2e.* directory
+# (here: the port already answers) must remove that directory again.
+command -v python3 >/dev/null 2>&1 || fail "no-leftover: python3 is not on PATH; the case cannot run"
+mkdir -p "$WORK/www"
+BUSY_PORT="$(python3 -I -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')"
+(cd "$WORK/www" && exec python3 -I -m http.server "$BUSY_PORT" --bind 127.0.0.1 > /dev/null 2>&1) &
+SERVER_PID=$!
+trap 'kill "$SERVER_PID" 2>/dev/null || true; rm -rf "$WORK"' EXIT
+tries=0
+until curl -q -s --noproxy '*' -o /dev/null "http://127.0.0.1:$BUSY_PORT/" || [ "$tries" -ge 50 ]; do
+  sleep 0.1
+  tries=$((tries + 1))
+done
+find /tmp -maxdepth 1 -name "ta-e2e.*" 2>/dev/null | sort > "$WORK/leftover.before" || true
+expect no-leftover 1 "something already answers" --ta-bin "$TA" --console-bin "$CONSOLE" --bind "127.0.0.1:$BUSY_PORT"
+find /tmp -maxdepth 1 -name "ta-e2e.*" 2>/dev/null | sort > "$WORK/leftover.after" || true
+NEW_DIRS="$(comm -13 "$WORK/leftover.before" "$WORK/leftover.after" | tr '\n' ' ')"
+[ -z "$NEW_DIRS" ] || fail "no-leftover: the refusal left $NEW_DIRS"
 
 DRY="$(empty_dir dry)"
 expect dry-run 0 "dry run; nothing created or started" --ta-bin "$TA" --console-bin "$CONSOLE" --bind "$BIND" --dir "$DRY" --dry-run

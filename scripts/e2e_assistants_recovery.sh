@@ -202,6 +202,9 @@ else
   resolve "$(mktemp -d /tmp/ta-e2e.XXXXXX)"
   SANDBOX="$RESOLVED"
   [ -n "$SANDBOX" ] || die "could not create a sandbox directory"
+  # A refusal below must not leave this empty directory behind; rmdir removes
+  # it only while empty. The teardown trap replaces this one once a run starts.
+  trap 'rmdir "$SANDBOX" 2>/dev/null || true' EXIT
 fi
 
 case "$SANDBOX" in
@@ -305,11 +308,13 @@ CONSOLE_VERSION="$(env -i "${CONSOLE_ENV[@]}" "$CONSOLE_BIN" --version 2>/dev/nu
 
 # ---- the moving parts --------------------------------------------------------
 # start_daemon N: A's daemon on a FIFO lease, stderr appended to A's log.
+# Fd 9 (the lease's write end) is closed (9>&-) in every child, so no process
+# the console or an MCP client cold-starts holds the lease open (#12453).
 start_daemon() {
   local out="$SANDBOX/daemon-$1.out" waited=0
   rm -f "$FIFO"
   mkfifo -m 600 "$FIFO"
-  env -i "${TA_ENV[@]}" "$TA_BIN" ask-daemon "$A" < "$FIFO" > "$out" 2>> "$LOG_A" &
+  env -i "${TA_ENV[@]}" "$TA_BIN" ask-daemon "$A" < "$FIFO" > "$out" 2>> "$LOG_A" 9>&- &
   DAEMON_PID=$!
   exec 9> "$FIFO"
   LEASE_OPEN=1
@@ -338,7 +343,7 @@ stop_daemon() {
 # start_console N: the console on BIND; ready once its list route answers.
 start_console() {
   local waited=0 code=""
-  env -i "${CONSOLE_ENV[@]}" "$CONSOLE_BIN" serve --http "$BIND" > "$SANDBOX/console-$1.log" 2>&1 &
+  env -i "${CONSOLE_ENV[@]}" "$CONSOLE_BIN" serve --http "$BIND" > "$SANDBOX/console-$1.log" 2>&1 9>&- &
   CONSOLE_PID=$!
   while [ "$waited" -lt $((WAIT_SECS * 5)) ] && is_alive "$CONSOLE_PID"; do
     code="$(curl -q -s --noproxy '*' --max-time 2 -o /dev/null -w '%{http_code}' "$ORIGIN/api/console/assistants" || true)"
@@ -377,7 +382,7 @@ mcp_chat() {
     printf '%s\n' '{"jsonrpc":"2.0","method":"notifications/initialized"}'
     printf '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"chat","arguments":{"instance":"%s","question":"%s"}}}\n' "$1" "$2"
   } > "$req"
-  env -i "${TA_ENV[@]}" "$TA_BIN" mcp-serve < "$req" > "$out" 2> "$SANDBOX/mcp-$2.err" &
+  env -i "${TA_ENV[@]}" "$TA_BIN" mcp-serve < "$req" > "$out" 2> "$SANDBOX/mcp-$2.err" 9>&- &
   MCP_PID=$!
   wait_dead "$MCP_PID" $((WAIT_SECS * 10)) || fail "MCP chat '$2' to $1 did not finish in ${WAIT_SECS}s"
   wait "$MCP_PID" || rc=$?

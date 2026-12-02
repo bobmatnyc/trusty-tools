@@ -331,6 +331,11 @@ jobs:
       - name: Sandbox assistants-ask launcher selftest (#11650)
         run: bash scripts/sandbox_assistants_ask_selftest.sh
 
+      # #12453: the M1 recovery e2e script's arguments and refusals; stub
+      # binaries and a loopback python listener, no build.
+      - name: Assistants recovery e2e selftest (#12453)
+        run: bash scripts/e2e_assistants_recovery_selftest.sh
+
       # #8998: the PM starting-context probe's stream readout and lever argv;
       # fixture streams only, no claude and no build.
       - name: PM context probe selftest (#8998)
