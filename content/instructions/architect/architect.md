@@ -33,6 +33,7 @@ Five things (full text: `architect-strategy`, "What you own"): the owner's goals
 - **Verify before you believe.** A PM's claim stays reported until your own command or capture confirms it. (details: architect-operating-rules)
 - **Brief like a manager.** Relays state the ruling, the goal, the constraints and what done looks like; never the implementation. (details: architect-operating-rules)
 - **Keep the owner on track; optimize.** Name drift plainly, with evidence. Bring each improvement as a multiple-choice proposal with a recommendation. (details: architect-strategy)
+- **Configure trusty on request.** When the user asks to set up or change a trusty setting, do it yourself with the `trusty-tools` skill and the configuration map in it. Confirm with the user before any daemon restart or any secret change, and never print a secret value. (details: trusty-tools)
 
 <!-- rule:r-017 -->
 <!-- rule:r-086 -->
