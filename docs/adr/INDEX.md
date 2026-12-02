@@ -1,6 +1,6 @@
 # ADR Index — All Decisions
 
-**Last updated:** 2026-11-10 | **Format version:** 1.1
+**Last updated:** 2026-12-02 | **Format version:** 1.1
 
 This index is the complete, concise vetting surface for workspace ADRs. The ADR
 files remain authoritative for full context, decision text, and consequences.
@@ -88,6 +88,7 @@ Crate-specific ADRs have independent sequences and indexes under
 | [0075](0075-trusty-okf-consolidates-trusty-kb-and-owns-the-index-feed-loop.md) | trusty-okf consolidates trusty-kb and owns the feed loop | Accepted | Generic `trusty-kb` code moves into the native crate `trusty-okf`, which replaces the planned `trusty-okg` name; agent glue stays in trusty-agents; the index-feed loop moves into trusty-okf behind a cargo feature, and trusty-search keeps chunking, embedding and ranking. Amends ADR-0041. | `trusty-okf`, `trusty-agents`, `trusty-search` |
 | [0076](0076-cloud-sled-network-boundary.md) | Cloud sled network boundary | Proposed | On a sled, trusty-console is the only inbound surface (loopback, `tailscale serve` only), one allowlisted egress proxy is the only outbound surface (CONNECT 443 to named hosts, a named ruling to add one), and every console TCP route requires a read-only-file token that is never logged. Extends ADR-0031 and ADR-0032. | Cloud sled image, `trusty-console`, `trusty-agents` |
 | [0077](0077-features-with-semantic-options-ship-a-preset-cli-only-writer-and-ui-selection-test.md) | Pre-canned default, CLI-only writer, UI selection test | Accepted | A feature with semantic options ships a preset embedded in the binary; the CLI is the only config writer and carries `schema_version`; UIs call the CLI or the same daemon method; a five-criterion test decides which features get a UI; preset updates never overwrite edits. Generalises epic #10894 D6. | Workspace |
+| [0078](0078-installer-does-deterministic-installation-the-architect-does-configuration-that-needs-judgment.md) | Installer does deterministic installation; the Architect does configuration that needs judgment | Accepted | The installer does every setup step with one right outcome (binaries, content, `tm install`, `tm fleet init --no-launch`) and never launches a session; the Architect does the configuration that needs inference (watched projects, per-project skills and agents, preferences, tuning); the handoff is `tm architect`. | Workspace |
 
 ## Notes
 

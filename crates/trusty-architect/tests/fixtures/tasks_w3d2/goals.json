@@ -1,0 +1,502 @@
+{
+ "expected": [
+  {
+   "done_24h": 0,
+   "flags": [],
+   "goal": "G02",
+   "idle_sessions": [],
+   "kind": "factory",
+   "last_progress_at": "2026-11-20T09:00:00Z",
+   "live_sessions": [
+    "tm-b"
+   ],
+   "open": 1,
+   "rank": "1"
+  },
+  {
+   "done_24h": 0,
+   "flags": [
+    "no_work",
+    "no_progress_72h"
+   ],
+   "goal": "G00",
+   "idle_sessions": [],
+   "kind": "open",
+   "last_progress_at": null,
+   "live_sessions": [],
+   "open": 0,
+   "rank": 2.9
+  },
+  {
+   "done_24h": 1,
+   "flags": [
+    "finish_line_missing",
+    "session_not_live"
+   ],
+   "goal": "G01",
+   "idle_sessions": [],
+   "kind": "directed",
+   "last_progress_at": "2026-11-20T10:00:00Z",
+   "live_sessions": [
+    "tm-a"
+   ],
+   "open": 1,
+   "rank": 2
+  },
+  {
+   "done_24h": 1,
+   "flags": [
+    "no_work"
+   ],
+   "goal": "G05",
+   "idle_sessions": [],
+   "kind": null,
+   "last_progress_at": "2026-11-20T11:59:00Z",
+   "live_sessions": [],
+   "open": 0,
+   "rank": " 1_0 "
+  },
+  {
+   "done_24h": 0,
+   "flags": [
+    "no_progress_72h"
+   ],
+   "goal": "G04",
+   "idle_sessions": [],
+   "kind": "directed",
+   "last_progress_at": "2026-11-15T09:00:00Z",
+   "live_sessions": [],
+   "open": 1,
+   "rank": null
+  },
+  {
+   "done_24h": 0,
+   "flags": [
+    "no_progress_72h"
+   ],
+   "goal": "G06",
+   "idle_sessions": [],
+   "kind": null,
+   "last_progress_at": null,
+   "live_sessions": [
+    "tm-c"
+   ],
+   "open": 2,
+   "rank": "x"
+  }
+ ],
+ "goals": [
+  {
+   "data": {
+    "finish_line": "  ",
+    "kind": "directed",
+    "lifecycle": "active",
+    "rank": 2,
+    "sessions": [
+     "tm-a",
+     "tm-gone"
+    ]
+   },
+   "id": "G01"
+  },
+  {
+   "data": {
+    "kind": "factory",
+    "lifecycle": "active",
+    "rank": "1",
+    "sessions": [
+     "tm-b"
+    ]
+   },
+   "id": "G02"
+  },
+  {
+   "data": {
+    "lifecycle": "done",
+    "rank": 0
+   },
+   "id": "G03"
+  },
+  {
+   "data": {
+    "finish_line": "ship it",
+    "kind": "directed",
+    "lifecycle": "active",
+    "rank": null
+   },
+   "id": "G04"
+  },
+  {
+   "data": {
+    "lifecycle": "active",
+    "rank": " 1_0 ",
+    "sessions": []
+   },
+   "id": "G05"
+  },
+  {
+   "data": {
+    "kind": "open",
+    "lifecycle": "active",
+    "rank": 2.9
+   },
+   "id": "G00"
+  },
+  {
+   "data": {
+    "lifecycle": "active",
+    "rank": "x",
+    "sessions": [
+     "tm-c"
+    ]
+   },
+   "id": "G06"
+  }
+ ],
+ "il": [
+  [
+   "G02",
+   "zyx-T01"
+  ],
+  [
+   "G04",
+   "zyx-T02"
+  ],
+  [
+   "",
+   "zyx-T03"
+  ],
+  [
+   "",
+   "zyx-T05"
+  ],
+  [
+   "G06",
+   "zyx-T06"
+  ]
+ ],
+ "il_state": {
+  "code": "zyx",
+  "goals": [
+   {
+    "id": "zyx-G01",
+    "maps": "G04"
+   },
+   {
+    "id": "zyx-G02",
+    "maps": null
+   },
+   {
+    "id": "zyx-G03"
+   }
+  ],
+  "items": [],
+  "next": {
+   "T": "05"
+  },
+  "tasks": [
+   {
+    "id": "zyx-T01",
+    "maps": " G02 ",
+    "progress_at": "2026-11-20T09:00:00Z",
+    "status": "open"
+   },
+   {
+    "goal": "zyx-G01,zyx-G02",
+    "id": "zyx-T02",
+    "progress_at": "2026-11-15T09:00:00Z",
+    "status": "running"
+   },
+   {
+    "goal": "zyx-G02",
+    "id": "zyx-T03",
+    "status": "open"
+   },
+   {
+    "id": "zyx-T04",
+    "maps": "G05",
+    "status": "done"
+   },
+   {
+    "goal": "zyx-G03",
+    "id": "zyx-T05",
+    "status": "parked"
+   },
+   {
+    "id": "zyx-T06",
+    "maps": "G06",
+    "status": "open"
+   }
+  ],
+  "v": 3
+ },
+ "improvements": [
+  {
+   "expected": {
+    "marker": "{\"due_at\": \"2026-11-20T12:00:00Z\", \"last_consolidation\": \"2026-11-17T00:00:00Z\", \"new_since\": 2}\n",
+    "status": {
+     "flags": [
+      "curator_consolidation_stale"
+     ],
+     "last_consolidation": "2026-11-17T00:00:00Z",
+     "last_filed": "2026-11-18T10:00:00Z",
+     "new_since": 2
+    },
+    "wrote": true
+   },
+   "ledger": "{\"ts\": \"2026-11-18T10:00:00Z\", \"event\": \"filed\"}\n{\"ts\": \"2026-11-19T10:00:00Z\", \"event\": \"proposed\"}\n{\"ts\": \"2026-11-17T10:00:00Z\", \"event\": \"proposed\"}\nnot json\n[\"list\"]\n{\"event\": \"proposed\"}\n{\"ts\": \"2026-11-20T08:00\", \"event\": \"proposed\"}\n",
+   "name": "stale_with_new",
+   "runs": [
+    "2026-11-17-curator.md",
+    "2026-11-16-curator.md",
+    "notes.md"
+   ]
+  },
+  {
+   "expected": {
+    "marker": null,
+    "status": {
+     "flags": [],
+     "last_consolidation": "2026-11-20T00:00:00Z",
+     "last_filed": "2026-11-18T10:00:00Z",
+     "new_since": 0
+    },
+    "wrote": false
+   },
+   "ledger": "{\"ts\": \"2026-11-18T10:00:00Z\", \"event\": \"filed\"}\n{\"ts\": \"2026-11-19T10:00:00Z\", \"event\": \"proposed\"}\n{\"ts\": \"2026-11-17T10:00:00Z\", \"event\": \"proposed\"}\nnot json\n[\"list\"]\n{\"event\": \"proposed\"}\n{\"ts\": \"2026-11-20T08:00\", \"event\": \"proposed\"}\n",
+   "name": "fresh",
+   "runs": [
+    "2026-11-20-curator.md"
+   ]
+  },
+  {
+   "expected": {
+    "marker": null,
+    "status": {
+     "flags": [
+      "curator_consolidation_stale",
+      "no_filing_7d"
+     ],
+     "last_consolidation": null,
+     "last_filed": null,
+     "new_since": 0
+    },
+    "wrote": false
+   },
+   "ledger": null,
+   "name": "no_runs_no_ledger",
+   "runs": []
+  },
+  {
+   "expected": {
+    "marker": null,
+    "status": {
+     "flags": [
+      "curator_consolidation_stale",
+      "no_filing_7d"
+     ],
+     "last_consolidation": "2026-11-18T00:00:00Z",
+     "last_filed": null,
+     "new_since": 0
+    },
+    "wrote": false
+   },
+   "ledger": "{\"ts\": \"2026-11-18T10:00:00Z\", \"event\": \"proposed\"}\n",
+   "name": "stale_nothing_new",
+   "runs": [
+    "2026-11-18-curator.md"
+   ]
+  },
+  {
+   "expected": {
+    "marker": null,
+    "status": {
+     "flags": [
+      "curator_consolidation_stale",
+      "no_filing_7d"
+     ],
+     "last_consolidation": null,
+     "last_filed": null,
+     "new_since": 0
+    },
+    "wrote": false
+   },
+   "ledger": "",
+   "name": "bad_names",
+   "runs": [
+    "2026-1-17-curator.md",
+    "x2026-11-17-curator.md",
+    "2026-11-17-curator.mdx"
+   ]
+  }
+ ],
+ "items": [
+  {
+   "data": {
+    "goal": "G01",
+    "kind": "task",
+    "status": "open",
+    "updated": "2026-11-20T10:00:00Z"
+   },
+   "id": "T01"
+  },
+  {
+   "data": {
+    "goal": "G01",
+    "kind": "task",
+    "progress_at": "2026-11-19T13:00:00Z",
+    "status": "done",
+    "updated": "2026-11-18T00:00Z"
+   },
+   "id": "T02"
+  },
+  {
+   "data": {
+    "goal": "G01",
+    "kind": "task",
+    "status": "done",
+    "updated": "2026-11-10T00:00:00"
+   },
+   "id": "T03"
+  },
+  {
+   "data": {
+    "goal": "G01",
+    "kind": "decision",
+    "status": "open"
+   },
+   "id": "T04"
+  },
+  {
+   "data": {
+    "goal": "G02",
+    "kind": "task",
+    "status": "parked",
+    "updated": "2026-11-19T00:00:00Z"
+   },
+   "id": "T05"
+  },
+  {
+   "data": {
+    "goal": "G06",
+    "kind": "task",
+    "session": "tm-c",
+    "status": "running"
+   },
+   "id": "T06"
+  },
+  {
+   "data": {
+    "goal": "G04",
+    "kind": "task",
+    "status": "hold",
+    "updated": "garbage"
+   },
+   "id": "T07"
+  },
+  {
+   "data": {
+    "goal": "G05",
+    "kind": "task",
+    "progress_at": "2026-11-20T11:59",
+    "status": "done"
+   },
+   "id": "T08"
+  }
+ ],
+ "lines": [
+  "{\"goal\":\"G02\",\"rank\":\"1\",\"kind\":\"factory\",\"open\":1,\"done_24h\":0,\"last_progress_at\":\"2026-11-20T09:00:00Z\",\"live_sessions\":[\"tm-b\"],\"idle_sessions\":[],\"flags\":[]}",
+  "{\"goal\":\"G00\",\"rank\":2.9,\"kind\":\"open\",\"open\":0,\"done_24h\":0,\"last_progress_at\":null,\"live_sessions\":[],\"idle_sessions\":[],\"flags\":[\"no_work\",\"no_progress_72h\"]}",
+  "{\"goal\":\"G01\",\"rank\":2,\"kind\":\"directed\",\"open\":1,\"done_24h\":1,\"last_progress_at\":\"2026-11-20T10:00:00Z\",\"live_sessions\":[\"tm-a\"],\"idle_sessions\":[],\"flags\":[\"finish_line_missing\",\"session_not_live\"]}",
+  "{\"goal\":\"G05\",\"rank\":\" 1_0 \",\"kind\":null,\"open\":0,\"done_24h\":1,\"last_progress_at\":\"2026-11-20T11:59:00Z\",\"live_sessions\":[],\"idle_sessions\":[],\"flags\":[\"no_work\"]}",
+  "{\"goal\":\"G04\",\"rank\":null,\"kind\":\"directed\",\"open\":1,\"done_24h\":0,\"last_progress_at\":\"2026-11-15T09:00:00Z\",\"live_sessions\":[],\"idle_sessions\":[],\"flags\":[\"no_progress_72h\"]}",
+  "{\"goal\":\"G06\",\"rank\":\"x\",\"kind\":null,\"open\":2,\"done_24h\":0,\"last_progress_at\":null,\"live_sessions\":[\"tm-c\"],\"idle_sessions\":[],\"flags\":[\"no_progress_72h\"]}"
+ ],
+ "live": [
+  "tm-a",
+  "tm-b",
+  "tm-c"
+ ],
+ "notes": [
+  {
+   "error": null,
+   "ids": [
+    "G02",
+    "G01",
+    "G04",
+    "G05"
+   ],
+   "notes": {
+    "G01": {
+     "flags": [
+      "x"
+     ],
+     "note": "stuck"
+    },
+    "G02": "on track",
+    "G04": {
+     "flags": "ab"
+    },
+    "G05": {}
+   },
+   "order": [
+    "G02",
+    "G01",
+    "G04",
+    "G05"
+   ],
+   "written": [
+    [
+     "update",
+     "goals",
+     "G02",
+     "--json",
+     "{\"reconciled_at\": \"2026-11-20T12:00:00Z\", \"reconcile_note\": \"on track\", \"reconcile_flags\": []}"
+    ],
+    [
+     "update",
+     "goals",
+     "G01",
+     "--json",
+     "{\"reconciled_at\": \"2026-11-20T12:00:00Z\", \"reconcile_note\": \"stuck\", \"reconcile_flags\": [\"x\"]}"
+    ],
+    [
+     "update",
+     "goals",
+     "G04",
+     "--json",
+     "{\"reconciled_at\": \"2026-11-20T12:00:00Z\", \"reconcile_note\": \"\", \"reconcile_flags\": [\"a\", \"b\"]}"
+    ],
+    [
+     "update",
+     "goals",
+     "G05",
+     "--json",
+     "{\"reconciled_at\": \"2026-11-20T12:00:00Z\", \"reconcile_note\": \"\", \"reconcile_flags\": [\"no_work\"]}"
+    ]
+   ]
+  },
+  {
+   "error": "goal_reconcile: G03 is not an active goal",
+   "ids": null,
+   "notes": {
+    "G01": "ok",
+    "G03": "closed goal"
+   },
+   "order": [
+    "G01",
+    "G03"
+   ],
+   "written": [
+    [
+     "update",
+     "goals",
+     "G01",
+     "--json",
+     "{\"reconciled_at\": \"2026-11-20T12:00:00Z\", \"reconcile_note\": \"ok\", \"reconcile_flags\": [\"finish_line_missing\", \"session_not_live\"]}"
+    ]
+   ]
+  }
+ ],
+ "now": 1795176000.0
+}

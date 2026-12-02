@@ -21,6 +21,8 @@
 
 mod cancel;
 mod context;
+mod dash; // #12293: dashboard_build
+mod dash_text;
 mod pipeline;
 mod stages;
 mod text;
@@ -28,6 +30,8 @@ mod waits;
 
 #[cfg(test)]
 mod tests;
+
+pub use dash::build_json;
 
 use crate::pyjson_load::PyValue;
 use crate::pystrptime::strptime;

@@ -17,32 +17,62 @@
 //! The remaining W3d1 parts: [`progress_run`] (the progress pulse and its
 //! state), the `task_ingest.py` writer ([`ingest`] over [`ingest_scan`] and
 //! [`ingest_db`]), and the script entry points ([`cli`], with `cli_ingest`).
+//! W3d2 (#12293) adds `work_driver.py` ([`work_driver`]), `goal_reconcile.py`
+//! ([`goal_reconcile`]), `task_reconcile.py` ([`reconcile`]), `task_steer.py`
+//! ([`steer`]), `factory_tasks.py` ([`factory`], [`factory_send`]), the
+//! `task_tag.py` remainder ([`tag_pulse`], [`tag_relay`]) and `task_pulse.py`
+//! ([`pulse`], [`pulse_run`]), over [`drive_io`]; their writers take every path
+//! from the same [`shadow::ShadowRoot`], and the `factory-tasks`, `task-tag`
+//! and `task-pulse` verbs join the script entry points.
+//! W3d3 (#12471) adds the structured `il` block ([`tag_block`] over
+//! [`mask_shapes`]), the `task_pulse.py` read verbs ([`pulse_views`]) and
+//! the `task-steer`, `task-reconcile`, `goal-reconcile` and `work-driver`
+//! verbs.
 //! Test: `tests/tasks_track_parity.rs`, `tests/tasks_track_part2.rs`,
-//! `tests/tasks_track_ingest.rs`, `tests/tasks_track_cli.rs`.
+//! `tests/tasks_track_ingest.rs`, `tests/tasks_track_cli.rs`,
+//! `tests/tasks_w3d2.rs` and the `tests/tasks_w3d2_*.rs` files.
 
 pub mod annotate;
 pub mod budget;
 pub mod cli; // #12292: the script entry points
+mod cli_driver; // #12471: W3d3 d, the work-driver verb
 mod cli_ingest;
+mod cli_pulse; // #12471: W3d3 c, every task_pulse.py verb
+mod cli_w3d2; // #12293: the W3d2 verbs
+mod cli_w3d3; // #12471: the W3d3 verbs
 pub mod dash_ctx;
+pub mod drive_io; // #12293: W3d2 shared helpers
 pub mod event_store;
 pub mod events;
+pub mod factory; // #12293: W3d2
+pub mod factory_send; // #12293: W3d2
 pub mod gh_run;
 pub mod git_tx;
+pub mod goal_reconcile; // #12293: W3d2
 pub mod ingest;
 pub mod ingest_db;
 pub mod ingest_scan;
 pub mod iso;
 pub mod item_fields;
 mod ledger_files; // the file side of `token_ledger`
+pub mod mask_shapes; // #12471: W3d3 b
 pub mod movement;
 pub mod progress;
 pub mod progress_run;
+pub mod pulse; // #12293: W3d2
+pub mod pulse_run; // #12293: W3d2
+pub mod pulse_views; // #12471: W3d3 c
+pub mod reconcile; // #12293: W3d2
 pub mod resolve;
 pub mod shadow;
 pub mod spend;
+pub mod steer; // #12293: W3d2
 pub mod tag;
+pub mod tag_block; // #12471: W3d3 b
+pub mod tag_pulse; // #12293: W3d2
+pub mod tag_relay; // #12293: W3d2
 pub mod token_ledger;
 pub mod tokens;
 pub mod track_events;
 pub mod track_gh;
+pub mod work_driver; // #12293: W3d2

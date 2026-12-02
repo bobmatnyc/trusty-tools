@@ -176,7 +176,7 @@ pub enum SignTargetArg {
     /// `trusty-installer` and its `tctl` alias. (#11587)
     #[value(name = "trusty-installer")]
     Installer,
-    /// The 35 `trusty-architect-*` binaries. (#12265, #12279, #12281, #12282, #12283, #12284, #12286, #12287, #12288, #12289, #12292, #12294)
+    /// The 36 `trusty-architect-*` binaries. (#12265, #12279, #12281, #12282, #12283, #12284, #12286, #12287, #12288, #12289, #12291, #12292, #12294)
     #[value(name = "trusty-architect")]
     Architect,
 }
@@ -275,6 +275,13 @@ pub enum Commands {
 
         /// Install binaries only — skip the post-install launchd service
         /// bootstrap (#2556). Also settable via `TCTL_NO_SERVICE_BOOTSTRAP`.
+        ///
+        /// The verify step then checks binaries and versions only. It starts,
+        /// probes and waits for no daemon, and prints the command that starts
+        /// them (`tctl start && tctl status`), then `tctl ensure` to patch
+        /// `.mcp.json` and register the project. Exit code: 0 when every binary
+        /// installs and reports its version, 2 when any install or version
+        /// check fails (#12485).
         #[arg(long)]
         no_service: bool,
 
@@ -413,6 +420,14 @@ pub enum Commands {
     ///
     /// Validates that the named member speaks the DOC-1 contract envelope,
     /// advertises `verbs[]`, and correctly redacts secrets.
+    ///
+    /// A `contract` member must answer `version --json` with `contract_version`
+    /// and `verbs[]`; a `version-only` member must answer `--version` with its
+    /// name and a semver (#12484).
+    ///
+    /// Exit codes: 0 = contract member, passed. 4 = version-only member
+    /// answered `--version` (not a full contract pass). 2 = failure (broken
+    /// reply, failed `--version`, missing binary, or timeout). 3 = usage error.
     Doctor {
         /// Run the conformance self-check rather than a stack doctor.
         #[arg(long)]

@@ -427,7 +427,8 @@ use doctor_sidecars::{check_memory, check_search};
 /// on the multi-account ambiguity), the `rtk` probe (issue #7311 — warns when
 /// the binary `tm compress` shells out to is absent and the slower native
 /// fallback is running silently), the `summarizer` probe (issue #12263 —
-/// warns with the install command when `trusty-summarizer` is not on PATH),
+/// warns with the install command when `trusty-summarizer` is not on PATH or,
+/// #12470, its converter does not answer `trusty-summarizer worker`),
 /// and the `oauth_token` probe (issue #2246 — warns when a managed session risks the `CLAUDE_CONFIG_DIR`-keyed Keychain
 /// login loop), the `skill_staleness` and `legacy_sources` probes (issue #2876
 /// — warn when deployed skills differ from the bundled assets, or when legacy
@@ -749,7 +750,8 @@ pub(crate) async fn run_doctor_with_claims(
     // is never run.
     checks.push(check_rtk());
     // #12263: whether `trusty-summarizer`, which agents use to outline large
-    // files, is on PATH. Advisory: Warn with the install command when absent.
+    // files, is on PATH with its converter (#12470). Advisory: Warn with the
+    // install command when either is absent.
     checks.push(check_summarizer());
     // #12266: whether the scheduler the Architect's cutover runs is installed,
     // and from this release. Advisory: Warn when absent, with the install

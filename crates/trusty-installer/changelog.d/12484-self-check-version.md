@@ -1,0 +1,2 @@
+Fixed
+- `tctl doctor --self-check` no longer fails members with no `version` verb: a static probe table marks each member `contract` (strict `version --json` check) or `version-only` (`--version` must name the member and a semver), and output labels each mode. Exit codes: 0 (contract pass), 4 (version-only pass, not a full contract pass), 2 (any failure, as before, including a missing binary or timeout) and 3 (usage error, as before) (#12484)

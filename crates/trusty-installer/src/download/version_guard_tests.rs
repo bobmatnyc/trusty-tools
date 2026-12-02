@@ -197,15 +197,26 @@ async fn cargo_fallback_refuses_when_crates_io_stalls() {
 /// process running after the probe gives up.
 /// What: the stand-in records its pid and `exec`s a long sleep; after the
 /// probe's timeout the pid must be gone (`kill -0` fails). The 3 s bound
-/// leaves a freshly written script time to start (and record its pid) under
-/// full-suite load; 300 ms was too short there.
+/// leaves a started script time to record its pid under
+/// full-suite load; a `--warm` exec first pays the slow first-exec scan.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_hung_probe_is_killed_at_the_timeout() {
     let dir = tempfile::tempdir().unwrap();
     let pid_file = dir.path().join("pid");
-    let body = format!("echo $$ > '{}'\nexec sleep 30", pid_file.display());
+    // #12449: `--warm` exits at once, so the script's slow first exec (macOS
+    // exec-time scanning, ~5 s) is paid here, outside the probe's timeout.
+    let body = format!(
+        "[ \"$1\" = --warm ] && exit 0\necho $$ > '{}'\nexec sleep 30",
+        pid_file.display()
+    );
     let path = crate::download::test_fixture::write_fake_binary(dir.path(), "demo-tool", &body);
+    let warm = std::process::Command::new(&path)
+        .arg("--warm")
+        .status()
+        .unwrap();
+    assert!(warm.success(), "warm-up exec failed: {warm}");
+    assert!(!pid_file.exists(), "the warm-up must not record a pid");
     let err = probe_installed_build_within("demo-tool", &[&path], Duration::from_secs(3))
         .await
         .unwrap_err();

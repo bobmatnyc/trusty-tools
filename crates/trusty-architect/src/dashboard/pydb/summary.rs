@@ -125,6 +125,18 @@ pub(crate) fn questions_part(ctx: &Ctx, n: &PyValue) -> R<String> {
 /// not a directory, or an `OSError` while counting, is a store error.
 /// Test: `dashboard_db_recordings_replay_clean_against_the_port` (`footer-*`).
 pub(crate) fn footer(ctx: &Ctx) -> R<PyValue> {
+    let (line, t) = footer_line(ctx)?;
+    let reminders = super::reminders::reminders_line(ctx);
+    Ok(dict(vec![
+        ("footer", s(&line)),
+        ("tally", t),
+        ("reminders", s(&reminders)),
+    ]))
+}
+
+/// `footer(store)["footer"]` and its tally, without the reminders read.
+// #12291: split out so the Stop hook port builds the line and spawns no `datg`.
+pub(crate) fn footer_line(ctx: &Ctx) -> R<(String, PyValue)> {
     if !Path::new(&ctx.store.root).is_dir() {
         return refuse(format!("store root not readable: {}", ctx.store.root));
     }
@@ -147,12 +159,7 @@ pub(crate) fn footer(ctx: &Ctx) -> R<PyValue> {
         line.push_str(" \u{b7} ");
         line.push_str(&q);
     }
-    let reminders = super::reminders::reminders_line(ctx);
-    Ok(dict(vec![
-        ("footer", s(&line)),
-        ("tally", t),
-        ("reminders", s(&reminders)),
-    ]))
+    Ok((line, t))
 }
 
 /// `for t in thread or []`: each entry has an answer; a shape the script

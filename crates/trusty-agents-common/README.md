@@ -1,5 +1,9 @@
 # trusty-agents-common
 
+A library used by trusty-assistants, trusty-code and trusty-mpm; it defines the stable agent-plugin surface (`ToolExecutor`, `AgentPlugin`, `ToolResult`).
+
+Nothing to configure here. Setup of the tools that use it goes through the Architect: run the installer, then `tm architect`.
+
 Shared type definitions and RPC interfaces for MPM agents and orchestrator communication.
 
 **License**: MIT

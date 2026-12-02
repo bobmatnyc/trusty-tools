@@ -13,7 +13,7 @@
 use chrono::{DateTime, NaiveDate, NaiveDateTime};
 
 /// Two ASCII digits at `b[i..i + 2]`.
-fn two(b: &[u8], i: usize) -> Option<i64> {
+pub(super) fn two(b: &[u8], i: usize) -> Option<i64> {
     match (b.get(i), b.get(i + 1)) {
         (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
             Some(i64::from(x - b'0') * 10 + i64::from(y - b'0'))
@@ -23,7 +23,7 @@ fn two(b: &[u8], i: usize) -> Option<i64> {
 }
 
 /// `HH[:MM[:SS[.f+]]]`: (seconds of day, fraction).
-fn clock(b: &[u8]) -> Option<(i64, f64)> {
+pub(super) fn clock(b: &[u8]) -> Option<(i64, f64)> {
     let h = two(b, 0)?;
     let mut frac = 0.0;
     let (m, s) = match b.len() {

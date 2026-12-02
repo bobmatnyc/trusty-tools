@@ -117,6 +117,8 @@ pub const SKILL_FLOOR_EXACT: &[&str] = &[
     "architect-review",
     // #10161 D3b: the dashboard skill.
     "architect-dashboard",
+    // #12441: the seeded crate reference and configuration map.
+    "trusty-tools",
     // #11896: no drift-guard or improver skill; both ship as agents (D2f).
     "cargo-publish",
     "git-workflow",

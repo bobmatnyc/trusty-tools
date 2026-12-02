@@ -44,7 +44,8 @@ use super::doctor_daemon_row::{self, DaemonReachability};
 /// rows over the machine-wide settings list (#10263), the `notification_hook`
 /// row over the managed settings (#10885), and folds every status
 /// into one overall verdict, then prints the once-per-release whats-new
-/// notice (#11003). When
+/// notice (#11003). The exit code comes from [`report_exit`]: 1 on a FAIL
+/// verdict for a plain report (#12475). When
 /// `prune_stale_skills` is set (hidden `--prune-stale-skills` flag), also runs
 /// `prune_stale_skills_locally` as a manual troubleshooting escape hatch —
 /// normal operation cleans up pre-rename `mpm-*` skill directories
@@ -167,10 +168,75 @@ pub(crate) async fn doctor(
     // together.
     // #10212: a `--rotate-deps` FAIL row makes the command exit non-zero.
     let result = super::doctor_repair::run_post_report_actions(flags);
+    // #12475: a plain report exits non-zero on any FAIL row.
+    let action_selected = super::doctor_repair::has_post_report_action(flags);
+    // #12475: a verdict the exit code does not carry gets one stderr note.
+    if let Some(note) = exit_note(overall, action_selected) {
+        eprintln!("{note}");
+    }
+    let result = report_exit(overall, action_selected, result);
     // #11885: a timed-out phase still holds a blocking-pool thread, and the
     // runtime's drop waits for every one; exit now rather than wait on it.
     exit_now(result)
 }
+
+/// The exit result of one `tm doctor` run.
+///
+/// Why (#12475): doctor printed `overall: ❌ one or more checks failed` and
+/// exited 0, so a script or install check read a failed report as a pass;
+/// `docs/plans/tm-release-regression-gate.md` requires a non-zero exit on any
+/// FAIL row.
+/// What: with an opt-in action selected (`--fix`, `--fix-skills`,
+/// `--rotate-deps`, ...), returns `actions` unchanged: the report above it
+/// lists the rows the action repairs, so the action's own result is the
+/// outcome. Otherwise `Err` when `overall` is `Fail`, and `Ok` for `Ok`, `Warn`
+/// and `Unknown`, which keep exiting 0.
+/// Test: `a_plain_report_exits_non_zero_only_on_a_fail_verdict`,
+/// `an_action_run_exits_on_the_actions_result_alone`,
+/// `tm_doctor_exits_non_zero_when_a_check_fails`.
+fn report_exit(
+    overall: CheckStatus,
+    action_selected: bool,
+    actions: anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    if action_selected {
+        return actions;
+    }
+    actions?;
+    match overall {
+        CheckStatus::Fail => Err(anyhow::anyhow!(
+            "one or more doctor checks failed (the \u{274c} rows above)"
+        )),
+        CheckStatus::Ok | CheckStatus::Warn | CheckStatus::Unknown => Ok(()),
+    }
+}
+
+/// The one stderr note for a verdict the exit code does not carry, if any.
+///
+/// Why (#12475, Architect ruling): two runs exit without signalling a non-pass
+/// verdict — an action run, whose exit is the action's result, after a FAIL
+/// report; and a plain report whose verdict is UNKNOWN, which exits 0. A script
+/// reading only the exit code would miss both.
+/// What: the FAIL note for an action run with a `Fail` verdict; the UNKNOWN
+/// note for a plain report with an `Unknown` verdict; `None` otherwise. An
+/// action run with an `Unknown` verdict gets no note, because its exit code
+/// is the action's, not 0.
+/// Test: `a_fail_verdict_under_an_action_gets_one_note`,
+/// `an_unknown_verdict_on_a_plain_report_gets_one_note`.
+fn exit_note(overall: CheckStatus, action_selected: bool) -> Option<&'static str> {
+    match (overall, action_selected) {
+        (CheckStatus::Fail, true) => Some(FAIL_UNDER_ACTION_NOTE),
+        (CheckStatus::Unknown, false) => Some(UNKNOWN_VERDICT_NOTE),
+        _ => None,
+    }
+}
+
+/// Stderr note: an action run's exit code hides a FAIL report (#12475).
+const FAIL_UNDER_ACTION_NOTE: &str =
+    "note: report verdict was FAIL; exit code is the action's result";
+
+/// Stderr note: an UNKNOWN report exits 0 (#12475).
+const UNKNOWN_VERDICT_NOTE: &str = "note: doctor health is UNKNOWN (\u{2754} rows above); exit 0";
 
 /// How long the machine-wide settings walk behind `hook-interpreter` may run (#11885).
 ///
@@ -417,6 +483,56 @@ mod tests {
             project_header(None, false),
             "project: none (cwd unreadable)"
         );
+    }
+
+    /// #12475: only a FAIL verdict fails a plain report; WARN and UNKNOWN exit 0.
+    #[test]
+    fn a_plain_report_exits_non_zero_only_on_a_fail_verdict() {
+        let err = report_exit(CheckStatus::Fail, false, Ok(())).unwrap_err();
+        assert!(err.to_string().contains("checks failed"), "{err}");
+        for status in [CheckStatus::Ok, CheckStatus::Warn, CheckStatus::Unknown] {
+            assert!(report_exit(status, false, Ok(())).is_ok(), "{status:?}");
+        }
+    }
+
+    /// #12475: `--fix` and the other actions keep their own exit: a FAIL
+    /// report with a clean action exits 0, and an action error still fails.
+    #[test]
+    fn an_action_run_exits_on_the_actions_result_alone() {
+        assert!(report_exit(CheckStatus::Fail, true, Ok(())).is_ok());
+        let failed = report_exit(CheckStatus::Ok, true, Err(anyhow::anyhow!("rotate FAIL")));
+        assert!(failed.is_err());
+    }
+
+    /// #12475: an action run after a FAIL report prints the FAIL note, once.
+    #[test]
+    fn a_fail_verdict_under_an_action_gets_one_note() {
+        let note = exit_note(CheckStatus::Fail, true).expect("a FAIL note");
+        assert_eq!(
+            note,
+            "note: report verdict was FAIL; exit code is the action's result"
+        );
+        assert_eq!(note.lines().count(), 1);
+        // A plain FAIL report already exits 1 with its error line: no note.
+        assert_eq!(exit_note(CheckStatus::Fail, false), None);
+        for status in [CheckStatus::Ok, CheckStatus::Warn, CheckStatus::Unknown] {
+            assert_eq!(exit_note(status, true), None, "{status:?}");
+        }
+    }
+
+    /// #12475: a plain UNKNOWN report exits 0 and prints the UNKNOWN note, once.
+    #[test]
+    fn an_unknown_verdict_on_a_plain_report_gets_one_note() {
+        let note = exit_note(CheckStatus::Unknown, false).expect("an UNKNOWN note");
+        assert_eq!(
+            note,
+            "note: doctor health is UNKNOWN (\u{2754} rows above); exit 0"
+        );
+        assert_eq!(note.lines().count(), 1);
+        assert!(report_exit(CheckStatus::Unknown, false, Ok(())).is_ok());
+        for status in [CheckStatus::Ok, CheckStatus::Warn] {
+            assert_eq!(exit_note(status, false), None, "{status:?}");
+        }
     }
 
     /// #12403: the walk's own bound may not exceed one row's budget; 20 s was
