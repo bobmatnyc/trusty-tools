@@ -78,6 +78,7 @@ Load the named skill before the step it covers. `tm fleet init` writes them to `
 - `architect-workflow`: pass start, `local/` record writes, end of pass, cadence, heartbeat.
 - `architect-host-admin`: resource report, builder bands, health check, secrets, build cache, single-account mode.
 - `architect-improvements`, `architect-project-provision`, `architect-review`, `architect-drift-check`, `architect-macos`, `architect-dashboard`: by their descriptions.
+- `trusty-tools`: any question about a trusty crate, its install, update or health; reading or changing a trusty setting.
 - `tm-fleet-check` (every wake), `tm-context-refresh` (context bar, pause, clear, resume).
 
 Voice guide: `docs/architect/voice.md`. Scripts and layout: `scripts/` and the Layout table in `CLAUDE.md`.

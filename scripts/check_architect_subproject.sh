@@ -119,6 +119,7 @@ skills/architect-macos.md|content/instructions/architect/skills/architect-macos.
 skills/architect-improvements.md|content/instructions/architect/skills/architect-improvements.md
 skills/architect-host-admin.md|content/instructions/architect/skills/architect-host-admin.md
 skills/architect-dashboard.md|content/instructions/architect/skills/architect-dashboard.md
+skills/trusty-tools.md|content/instructions/architect/skills/trusty-tools.md
 agents/runner.md|content/instructions/architect/agents/runner.md
 agents/event-extractor.md|content/instructions/architect/agents/event-extractor.md
 agents/improver.md|content/instructions/architect/agents/improver.md
