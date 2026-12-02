@@ -14,7 +14,14 @@
 //! that the tracking files carry (date, `T` or space, `HH[:MM[:SS[.f]]]`,
 //! an offset that is ignored as `.replace(tzinfo=utc)` ignores it); a
 //! basic-format date (`20261120`) reads as `None`.
-//! Test: `pulse_rules_match_python`.
+//! Departure (fail closed, #12471 item f): a per-ledger `state.json` that
+//! cannot be read or parsed is [`Unresolved::Error`], for an IL tag and for
+//! a dashboard tag whose item names an IL task. The script made the first
+//! an orphan and silently dropped the IL note of the second, and in both
+//! cases moved the cursor past the line; here the pass stops before it.
+//! Test: `pulse_rules_match_python`,
+//! `pulse_unreadable_il_ledger_holds_the_cursor`,
+//! `pulse_unreadable_ledger_of_a_dashboard_task_holds_the_cursor`.
 // #12293: W3d2, the task_pulse port.
 
 use super::drive_io::gm_iso;
@@ -118,6 +125,15 @@ pub struct Resolved {
 /// A ledger lookup by code: `None` no ledger, `Some(Err)` unreadable.
 pub type Ledger<'a> = dyn FnMut(&str) -> Option<Result<Json, String>> + 'a;
 
+/// Why `resolve` found no live task to apply a tag to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unresolved {
+    /// The tag names no live task: the line is an orphan.
+    Orphan(String),
+    /// A ledger could not be read: the line is retried, never skipped (#12471).
+    Error(String),
+}
+
 fn il_task_of(state: &Json, id: &str) -> Option<Json> {
     state.arr("tasks").iter().find(|t| t.s("id") == id).cloned()
 }
@@ -136,23 +152,26 @@ fn closed(t: &Json) -> bool {
 /// Test: `pulse_rules_match_python`.
 ///
 /// # Errors
-/// The orphan reason.
+/// [`Unresolved::Orphan`] with the orphan reason, or
+/// [`Unresolved::Error`] when a ledger lookup answered `Some(Err)`.
 pub fn resolve(
     items: &[Item],
     ledger: &mut Ledger<'_>,
     tag: &Pulse,
     ts: f64,
-) -> Result<Resolved, String> {
+) -> Result<Resolved, Unresolved> {
+    let orphan = |s: String| Err(Unresolved::Orphan(s));
     let (dash, il, il_task, created) = if tag.kind == "il" {
         let code = tag.id.split('-').next().unwrap_or_default();
         let state = match ledger(code) {
-            None => return Err(format!("no ledger for code {code}")),
-            Some(Err(e)) => return Err(format!("ledger unreadable: {e}")),
+            None => return orphan(format!("no ledger for code {code}")),
+            // #12471: an unreadable ledger is an error that holds the cursor.
+            Some(Err(e)) => return Err(Unresolved::Error(format!("ledger unreadable: {e}"))),
             Some(Ok(s)) => s,
         };
         let task = il_task_of(&state, &tag.id).filter(|t| !closed(t));
         let Some(task) = task else {
-            return Err(format!("unknown, closed or parked task {}", tag.id));
+            return orphan(format!("unknown, closed or parked task {}", tag.id));
         };
         let dash = items
             .iter()
@@ -169,13 +188,13 @@ pub fn resolve(
             .cloned();
         let stamp = tag.stamp.clone().unwrap_or_default();
         let Some(mmdd) = task_mmdd(created.as_ref()) else {
-            return Err(format!(
+            return orphan(format!(
                 "{} has no created stamp to check @{stamp} against",
                 tag.id
             ));
         };
         if mmdd != stamp {
-            return Err(format!(
+            return orphan(format!(
                 "{0}@{stamp} but the live {0} was created @{mmdd} (reused id)",
                 tag.id
             ));
@@ -183,23 +202,26 @@ pub fn resolve(
         (dash, Some(tag.id.clone()), Some(task), created)
     } else {
         let Some(d) = items.iter().find(|d| d.id == tag.id) else {
-            return Err(format!("no dashboard task {}", tag.id));
+            return orphan(format!("no dashboard task {}", tag.id));
         };
         let x = &d.data;
         if x.s("kind") != "task"
             || x.get("status").and_then(Json::as_str) != Some("open")
             || x.get("parked").is_some_and(Json::truthy)
         {
-            return Err(format!("dashboard {} is not an open task", tag.id));
+            return orphan(format!("dashboard {} is not an open task", tag.id));
         }
         let il_id = x.get("il").filter(|v| v.truthy()).map(Json::py_str);
-        let task = il_id.as_ref().and_then(|id| {
+        let mut task = None;
+        if let Some(id) = &il_id {
             let code = id.split('-').next().unwrap_or_default();
             match ledger(code) {
-                Some(Ok(s)) => il_task_of(&s, id).filter(|t| !closed(t)),
-                _ => None,
+                Some(Ok(s)) => task = il_task_of(&s, id).filter(|t| !closed(t)),
+                // #12471: the script read this as "no IL task" and dropped the note.
+                Some(Err(e)) => return Err(Unresolved::Error(format!("ledger unreadable: {e}"))),
+                None => {}
             }
-        });
+        }
         (Some(d.clone()), il_id, task, x.get("created").cloned())
     };
     if let Some(c) = epoch_of(created.as_ref())
@@ -208,7 +230,7 @@ pub fn resolve(
         let shown = created
             .as_ref()
             .map_or_else(|| "None".to_owned(), Json::py_str);
-        return Err(format!(
+        return orphan(format!(
             "message {} is older than the task ({shown})",
             gm_iso(ts)
         ));

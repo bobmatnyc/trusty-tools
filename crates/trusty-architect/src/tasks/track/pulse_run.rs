@@ -19,6 +19,8 @@
 //! pass stops there (the script handled the later lines and only held the
 //! cursor; the next pass handles them instead). With no store, a version
 //! conflict cannot occur, so there is no `conflict` status.
+//! An unreadable ledger is `error` too (#12471 item f), so the cursor holds
+//! where the script wrote an orphan and moved on.
 //! Test: `pulse_run_matches_python`, `pulse_run_corrupt_state_fails_closed`,
 //! `pulse_run_write_failure_holds_the_cursor`.
 // #12293: W3d2, the task_pulse port.
@@ -28,7 +30,7 @@ use std::path::Path;
 
 use super::drive_io::{append_lines, atomic_write, dumps, gm_iso, num, read_state};
 use super::factory::{DashWrite, record_dash_writes};
-use super::pulse::{Ledger, epoch_of, iso_m, note_of, plan_dash, resolve, sender_of};
+use super::pulse::{Ledger, Unresolved, epoch_of, iso_m, note_of, plan_dash, resolve, sender_of};
 use super::shadow::ShadowRoot;
 use super::steer::Item;
 use super::tag_pulse::{Parsed, parse_pulse};
@@ -176,7 +178,9 @@ pub fn handle(
     };
     let r = match r {
         Ok(r) => r,
-        Err(reason) => {
+        // #12471: no orphan record; `run` stops the cursor before this line.
+        Err(Unresolved::Error(e)) => return Some(out(&tag.id, "error", &e)),
+        Err(Unresolved::Orphan(reason)) => {
             let rec = obj([
                 ("ts", gm_iso(ts).into()),
                 ("sender", sender.into()),
