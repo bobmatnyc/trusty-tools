@@ -143,14 +143,22 @@ SEED = {
 }
 
 
+def seed_fixture():
+    """Write tree/store from SEED once (committed; the Rust test copies it as is)."""
+    root = os.path.join(HERE, "tree", "store")
+    if os.path.isdir(root):
+        return
+    store = ds.Store(root, fmt="dir", clock=lambda: FIXED_TS)
+    for coll, docs in SEED.items():
+        for i, d in docs.items():
+            store.set(coll, i, d, actor="seed")
+    os.unlink(os.path.join(root, ".lock"))
+
+
 def make_tree():
     root = tempfile.mkdtemp()
     tree = os.path.join(root, "tree")
     shutil.copytree(os.path.join(HERE, "tree"), tree)
-    store = ds.Store(os.path.join(tree, "store"), fmt="dir", clock=lambda: FIXED_TS)
-    for coll, docs in SEED.items():
-        for i, d in docs.items():
-            store.set(coll, i, d, actor="seed")
     for dp, dirs, files in os.walk(tree):
         for n in files + dirs:
             os.utime(os.path.join(dp, n), ns=(MTIME * 10**9, MTIME * 10**9))
@@ -233,6 +241,7 @@ def parse(data, tree):
 
 def main():
     install_fakes()
+    seed_fixture()
     servers = {k: start(k) for k in ("architect", "session", "broken")}
     out, etags = [], {}
     for case in CASES:
