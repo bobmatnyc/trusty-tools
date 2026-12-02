@@ -13,7 +13,9 @@ What: scans `git ls-files` (or the paths given, for the pre-commit hook) with
   missing, unreadable or empty file fails (#12444). Given paths may be
   root-relative or cwd-relative; given paths of which none is scanned fail.
   Strict mode, PUBLIC_LEAK_REQUIRE_PRIVATE_NAMES=1 or --require-private-names,
-  fails an unset names variable too (for a pre-push scan, #12444).
+  fails an unset names variable too (for a pre-push scan, #12444). The
+  variable takes only 1 (on), or 0, empty or unset (off); any other value
+  fails with USAGE.
   Result line (#12444): every run, OK or FAIL, prints exactly one line on
   stdout matching
     ^public-leaks: scanned=(N|-) given=N excluded=(N|-) baselined=(N|-) private_names=(RUN|NOT_RUN) result=(OK|FAIL)$
@@ -23,6 +25,7 @@ What: scans `git ls-files` (or the paths given, for the pre-commit hook) with
   the baseline and allowlist. `-` means the run stopped before that count.
   private_names=RUN means the names file loaded and the lane ran. Human detail
   goes on other stdout lines and on stderr.
+  Run it through check_content.py; run directly, this file refuses with exit 2.
   Hits of the pattern classes are counted per (path, pattern id) and compared
   with scripts/public_leak_baseline.tsv, which can only shrink: a count above
   the baseline fails, a count below it passes with a note, and an entry whose
@@ -294,11 +297,16 @@ def run(root, load_leak_rules, leak_findings, fail, paths=(), update=False, requ
     What: runs the scan and prints the one result line the module docstring
       defines, with result=OK or, on any exception, result=FAIL before re-raising.
     Test: selftest cases result-line-ok, result-line-fail, result-line-paths-fail,
-      result-line-early-fail, result-line-strict-run.
+      result-line-early-fail, result-line-strict-run, private-strict-env-true,
+      result-line-strict-env-true.
     """
     st = {"scanned": "-", "given": len(paths), "excluded": "-", "baselined": "-", "private_names": "NOT_RUN"}
-    strict = require_private or os.environ.get(STRICT_ENV) == "1"
     try:
+        # #12444: only 1 or 0; a value like `true` must not silently mean off.
+        env = os.environ.get(STRICT_ENV, "")
+        if env not in ("", "0", "1"):
+            raise fail(f"USAGE: {STRICT_ENV} must be 1 or 0")
+        strict = require_private or env == "1"
         _run(root, load_leak_rules, leak_findings, fail, paths, update, strict, st)
     except BaseException:
         _result(st, "FAIL")
@@ -396,4 +404,13 @@ def _run(root, load_leak_rules, leak_findings, fail, paths, update, strict, st):
         given += f"; {excluded} excluded by design"
     print(f"check_content public-leaks: {len(files)} file(s) scanned{given}, "
           f"{sum(hits.values())} baselined hit(s) — OK{shrink}{lane}")
+
+
+if __name__ == "__main__":
+    # #12444: a library run directly scanned nothing and exited 0; refuse instead.
+    print("public_leaks.py is a library; run: python3 scripts/check_content.py public-leaks [PATH ...]",
+          file=sys.stderr)
+    _result({"scanned": "-", "given": len(sys.argv) - 1, "excluded": "-", "baselined": "-",
+             "private_names": "NOT_RUN"}, "FAIL")
+    sys.exit(2)
 

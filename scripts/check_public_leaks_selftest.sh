@@ -54,9 +54,12 @@
 #   private-absent-ci     no names file, CI=true              FAIL
 #   private-empty-ci      empty names file, GITHUB_ACTIONS    FAIL
 #   private-strict-<x>    PUBLIC_LEAK_REQUIRE_PRIVATE_NAMES=1 or --require-private-names:
-#                         unset FAIL PATTERNS; a good names file RUN
+#                         unset FAIL PATTERNS; a good names file RUN;
+#                         a value other than 1 or 0 FAIL USAGE
+#   paths-one-arg-list    a path list passed as one argument  FAIL SCAN_PATHS
 #   result-line-<x>       one well-formed result line on OK, FAIL and early FAIL
 #   update-baseline       --update-baseline then a plain run  OK
+#   direct-run-refused    python3 scripts/public_leaks.py     exit 2, names the command
 #
 # Exit: 0 when every case holds; 1 naming each case that did not.
 # Test: this IS the test; wired into .github/workflows/ci.yml (public-leaks job).
@@ -116,13 +119,14 @@ result() {
 base() { printf '%s\t%s\t%s\n' "$1" "$2" "$3" >>"$REPO/scripts/public_leak_baseline.tsv"; }
 
 # expect <case> <exit> <needle> [VAR=value...] — run the gate outside CI unless overridden.
+# ARGS is word-split; ONEARG is passed as one argument (#12444).
 expect() {
   local name="$1" want="$2" needle="$3" out rc
   shift 3
   set +e
   # #12444: SUBDIR runs the gate from a subdirectory of the repo.
   out="$(cd "$REPO/${SUBDIR:-}" && env -u CI -u GITHUB_ACTIONS -u PUBLIC_LEAK_PRIVATE_NAMES_FILE -u PUBLIC_LEAK_REQUIRE_PRIVATE_NAMES "$@" \
-    python3 "$REPO/scripts/check_content.py" public-leaks ${ARGS:-} 2>&1)"
+    python3 "$REPO/scripts/check_content.py" public-leaks ${ARGS:-} ${ONEARG:+"$ONEARG"} 2>&1)"
   rc=$?
   set -e
   if [[ "$rc" != "$want" || "$out" != *"$needle"* ]]; then
@@ -258,6 +262,8 @@ ARGS="$TMP_ROOT/names.txt" expect paths-outside-root 1 "FAIL SCAN_PATHS: outside
 ARGS="scripts/public_leak_baseline.tsv" expect paths-baseline-only 0 "0 file(s) scanned of 1 path(s) given; 1 excluded by design"
 SUBDIR=scripts ARGS="public_leak_baseline.tsv" expect paths-baseline-only-subdir 0 "0 file(s) scanned of 1 path(s) given; 1 excluded by design"
 ARGS="sub" expect paths-dir-unscannable 1 "FAIL SCAN_PATHS: 0 of 1 given path(s) scanned"
+# #12444: a whole path list in one argument (an unsplit shell variable) names no file and fails.
+ONEARG="doc.md notes.md" expect paths-one-arg-list 1 "FAIL SCAN_PATHS: 0 of 1 given path(s) scanned: 1 not found"
 ARGS="doc.md sub" expect paths-dir-named 0 "1 given path(s) not a regular file, not scanned: sub"
 # #12444: a relative path naming a file under both the cwd and the root scans both.
 new_repo rel-paths-shadow
@@ -341,6 +347,12 @@ ARGS="--require-private-names" expect private-strict-flag-unset 1 "FAIL PATTERNS
 w notes.md 'a clean note'
 expect private-strict-good 0 "OK" PUBLIC_LEAK_REQUIRE_PRIVATE_NAMES=1 PUBLIC_LEAK_PRIVATE_NAMES_FILE="$NAMES"
 result result-line-strict-run "public-leaks: scanned=2 given=0 excluded=0 baselined=0 private_names=RUN result=OK"
+# #12444: the strict variable takes only 1 or 0; anything else is a usage failure.
+for v in true yes; do
+  expect "private-strict-env-$v" 1 "FAIL USAGE: PUBLIC_LEAK_REQUIRE_PRIVATE_NAMES must be 1 or 0" PUBLIC_LEAK_REQUIRE_PRIVATE_NAMES=$v
+  result "result-line-strict-env-$v" "public-leaks: scanned=- given=0 excluded=- baselined=- private_names=NOT_RUN result=FAIL"
+done
+expect private-strict-env-0 0 "private_names=NOT_RUN result=OK" PUBLIC_LEAK_REQUIRE_PRIVATE_NAMES=0
 expect private-dir-local 1 "FAIL PATTERNS: PUBLIC_LEAK_PRIVATE_NAMES_FILE names no readable file" PUBLIC_LEAK_PRIVATE_NAMES_FILE="$TMP_ROOT"
 printf '\xff\xfe\n' >"$TMP_ROOT/bad.txt"
 expect private-unreadable-local 1 "FAIL PATTERNS: PUBLIC_LEAK_PRIVATE_NAMES_FILE could not be read" PUBLIC_LEAK_PRIVATE_NAMES_FILE="$TMP_ROOT/bad.txt"
@@ -352,5 +364,19 @@ new_repo update-baseline
 w notes.md "$HOST_LINE" "mail jdoe@${J}corp.io"
 ARGS="--update-baseline" expect update-baseline-write 0 "baseline rewritten, 2 entr"
 expect update-baseline-run 0 "2 baselined hit(s) — OK"
+
+# #12444: the library refuses a direct run instead of passing with 0 files scanned.
+set +e
+LAST="$(cd "$REPO" && python3 scripts/public_leaks.py notes.md 2>&1)"
+rc=$?
+set -e
+if [[ "$rc" != 2 || "$LAST" != *"run: python3 scripts/check_content.py public-leaks"* ]]; then
+  echo "FAIL direct-run-refused: exit $rc (want 2), output lacks the check_content.py public-leaks command:"
+  printf '%s\n' "$LAST" | sed 's/^/    /'
+  fail=1
+else
+  echo "ok   direct-run-refused"
+fi
+result result-line-direct-run "public-leaks: scanned=- given=1 excluded=- baselined=- private_names=NOT_RUN result=FAIL"
 
 exit "$fail"
