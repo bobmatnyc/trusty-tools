@@ -8,15 +8,44 @@ operator interfaces in one Cargo workspace. The live package inventory comes
 from `cargo metadata`; the human-readable map is
 [docs/reference/crate-map.md](docs/reference/crate-map.md).
 
-| Crate | What it is | Install / run |
+## Start here: the Architect is the way in
+
+Setup takes three steps. You do not configure any crate by hand.
+
+1. **Run the installer.** It sets up the harness (`trusty-mpm` and the
+   services it needs) and the Architect's binaries.
+
+   ```bash
+   curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh
+   ```
+
+2. **Hand off to the Architect.** The installer does not start the Architect.
+   Start it and attach:
+
+   ```bash
+   tm architect
+   ```
+
+   On a machine with no Architect, this runs the same setup as `tm fleet init`
+   (creates the Architect project, then starts the `tm-architect` tmux
+   session).
+3. **The Architect configures everything else.** It knows which crate does
+   what, and it changes settings for you on request.
+
+If you are an AI agent, read the [AI agents](#ai-agents) section first.
+
+| Crate | What it is | Install (the installer does this for you) |
 |---|---|---|
-| [trusty-mpm](#trusty-mpm--meta-harness-multi-agent-orchestration) | PM-style multi-agent orchestration over coding work | `cargo install trusty-mpm --version 1.8.0 --locked && tm start` |
-| [trusty-memory](#trusty-memory--memory-palace-storage-engine) | Long-term memory storage with semantic search and an embedded UI | `cargo run -p trusty-memory -- serve` |
-| [trusty-search](#trusty-search--hybrid-code-search) | Machine-wide hybrid code search — BM25 + vector + KG fusion, MCP server | `cargo install trusty-search && trusty-search start` |
-| [trusty-review](#trusty-review--llm-backed-pr-review) | LLM-backed review of GitHub PRs and diffs via AWS Bedrock or OpenRouter | `cargo install --git https://github.com/bobmatnyc/trusty-tools trusty-review --locked && trusty-review run owner repo 123` |
-| [trusty-analyze](#trusty-analyze--code-analysis-sidecar) | Sidecar code-analysis daemon for trusty-search: complexity, smells, quality, facts | `cargo run -p trusty-analyze -- --search-url http://127.0.0.1:7878 start` |
+| [trusty-mpm](#trusty-mpm--meta-harness-multi-agent-orchestration) | PM-style multi-agent orchestration over coding work | `tctl install trusty-mpm` |
+| [trusty-memory](#trusty-memory--memory-palace-storage-engine) | Long-term memory storage with semantic search and an embedded UI | `tctl install trusty-memory` |
+| [trusty-search](#trusty-search--hybrid-code-search) | Machine-wide hybrid code search — BM25 + vector + KG fusion, MCP server | `tctl install trusty-search` |
+| [trusty-review](#trusty-review--llm-backed-pr-review) | LLM-backed review of GitHub PRs and diffs via AWS Bedrock or OpenRouter | `tctl install trusty-review` |
+| [trusty-analyze](#trusty-analyze--code-analysis-sidecar) | Sidecar code-analysis daemon for trusty-search: complexity, smells, quality, facts | `tctl install trusty-analyze` |
 
 ## Flagship Crates
+
+The installer sets up each crate below, and the Architect configures it. The
+quick starts are the manual route, for reference.
 
 ### trusty-mpm — Meta-Harness Multi-Agent Orchestration
 
@@ -31,9 +60,9 @@ delegating coding tasks to `trusty-code`.
 - An MCP server exposed to Claude Code sessions
 - A TUI dashboard (`tm tui`) and a Telegram bot (`tm telegram pair`)
 
-**Quick start:**
+**Quick start (manual route):**
 ```bash
-cargo install trusty-mpm --version 1.8.0 --locked
+cargo install trusty-mpm --locked
 tm start
 tm launch
 ```
@@ -53,7 +82,7 @@ Long-term memory storage with semantic search, persistent embedding index, and e
 - Svelte UI for browsing and editing
 - MCP server for Claude Code integration
 
-**Quick start:**
+**Quick start (manual route):**
 ```bash
 cargo run -p trusty-memory -- serve
 # Or via MCP stdio:
@@ -83,7 +112,7 @@ Machine-wide code search daemon with hybrid BM25 + vector + knowledge-graph fusi
 - Embedded Svelte 5 admin UI
 - OpenRouter-backed chat with auto-injected search context
 
-**Quick start:**
+**Quick start (manual route):**
 ```bash
 cargo install trusty-search
 trusty-search start
@@ -111,7 +140,7 @@ context, reviewing GitHub PRs and unified diffs via AWS Bedrock or OpenRouter.
 - Dry-run by default — posting a PR comment requires an explicit `--live` flag
 - Per-project config and named review templates
 
-**Quick start:**
+**Quick start (manual route):**
 ```bash
 cargo install --git https://github.com/bobmatnyc/trusty-tools trusty-review --locked
 trusty-review run owner repo 123
@@ -144,7 +173,7 @@ over a Unix socket, and exposes MCP over stdio.
   PHP, C, C++, C#, Kotlin, Swift, Scala
 - Unix-socket JSON-RPC + MCP parity (every method has a tool equivalent)
 
-**Quick start:**
+**Quick start (manual route):**
 ```bash
 # 1. trusty-search must be running first — it is a hard runtime dependency
 cargo run -p trusty-search -- start
@@ -261,15 +290,28 @@ for compile-time edges; runtime edges are documented in the
 
 ## Installation
 
+### AI agents
+
+Do not configure crates by hand. Run the installer, then hand the session to
+the Architect:
+
+1. Run `curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh -s -- -y`.
+   The `-y` flag skips prompts. Without `-y`, the script needs a terminal.
+2. Run `tm architect` to start the Architect and attach to it.
+3. Ask the Architect to configure the rest. Do not edit crate settings or
+   write crate configuration files yourself.
+
+See [AGENTS.md](AGENTS.md) for the full agent instructions.
+
 ### One-liner: `curl | sh` Bootstrap Installer
 
-Install the full trusty-tools platform with one command (no Rust toolchain required):
+Install the platform with one command (no Rust toolchain required):
 
 ```bash
 curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh
 ```
 
-This downloads the prebuilt `trusty-installer` binary (SHA-256 verified), installs it to `~/.local/bin`, and runs `trusty-installer install` to set up the rest of the platform (search, memory, analyze, review, console). The `tctl` transitional alias is also installed, so existing muscle-memory commands (`tctl install`, `tctl status`, etc.) continue to work.
+This downloads the prebuilt `trusty-installer` binary (SHA-256 verified), installs it to `~/.cargo/bin` (or `$CARGO_HOME/bin`), and runs `trusty-installer install` to set up the rest of the platform. That is the managed set listed in the next section, which includes `trusty-mpm` and the Architect's binaries. The `tctl` transitional alias is also installed, so existing muscle-memory commands (`tctl install`, `tctl status`, etc.) continue to work.
 
 **Non-interactive** (CI / scripted):
 ```bash
@@ -281,7 +323,7 @@ curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.
 | Variable | Effect |
 |---|---|
 | `TRUSTY_VERSION` | Pin a specific version (e.g. `0.2.0`) |
-| `TRUSTY_INSTALL_DIR` | Override the install directory (default `~/.local/bin`) |
+| `TRUSTY_INSTALL_DIR` | Override the install directory (default `~/.cargo/bin`) |
 | `TRUSTY_YES=1` | Skip all prompts (same as `-y`) |
 | `TRUSTY_FORCE=1` | Re-download even if already installed (same as `--force`) |
 | `TRUSTY_NO_MODIFY_PATH=1` | Don't modify your shell PATH |
@@ -297,7 +339,8 @@ curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.
 `tctl` — the `trusty-installer` binary the bootstrap script above puts on your
 PATH — is the recommended route for its managed application set:
 `trusty-search`, `trusty-memory`, `trusty-analyze`, `trusty-review`,
-`trusty-console`, `trusty-mpm`, and `tga`. It installs them, upgrades them
+`trusty-console`, `trusty-architect`, `trusty-summarizer`, `trusty-mpm`, and
+`tga`. It installs them, upgrades them
 together, knows which run as daemons, and can update its own control-plane
 binary. The live set is defined in
 [`stable_set.rs`](crates/trusty-installer/src/commands/stable_set.rs).
@@ -311,6 +354,11 @@ tctl install trusty-search         # one member
 tctl install trusty-search --dry-run
 tctl status                        # what is installed, and which daemons are up
 ```
+
+`trusty-architect` and `trusty-summarizer` are optional members: a host with no
+prebuilt binary for them still gets the rest of the stack. The installer
+installs the Architect's binaries only. `tm architect` or `tm fleet init`
+sets up the Architect itself.
 
 Homebrew below is the alternative when you want one binary and nothing else.
 
