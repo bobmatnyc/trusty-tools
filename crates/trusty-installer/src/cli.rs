@@ -413,6 +413,14 @@ pub enum Commands {
     ///
     /// Validates that the named member speaks the DOC-1 contract envelope,
     /// advertises `verbs[]`, and correctly redacts secrets.
+    ///
+    /// A `contract` member must answer `version --json` with `contract_version`
+    /// and `verbs[]`; a `version-only` member must answer `--version` with its
+    /// name and a semver (#12484).
+    ///
+    /// Exit codes: 0 = contract member, passed. 3 = version-only member
+    /// answered `--version` (not a full contract pass). 1 = failure (broken
+    /// reply, failed `--version`, or missing binary). 2 = usage error.
     Doctor {
         /// Run the conformance self-check rather than a stack doctor.
         #[arg(long)]

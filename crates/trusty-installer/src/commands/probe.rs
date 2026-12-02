@@ -226,7 +226,8 @@ pub fn probe_member_health(binary: &str, manage: ManageStrategy) -> ProbeOutcome
 /// Why (#5805): matches `trusty_common::update::verify_installed_binary_at_path`'s
 /// health-gate window, so the two subprocess probes `tctl` performs on a member
 /// binary give up after the same wait rather than each picking a number.
-const VERB_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+// #12484: shared with the `self_check_probe` `--version` probe.
+pub(crate) const VERB_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Spawn `<binary> <verb> --json` and return the parsed JSON value.
 ///
@@ -277,7 +278,8 @@ pub fn spawn_member_json(binary: &str, verb: &str) -> anyhow::Result<serde_json:
 ///
 /// Test: `tests::spawn_json_at_path_gives_up_on_a_child_that_never_exits`,
 /// `tests::spawn_json_at_path_parses_a_well_formed_envelope`.
-async fn spawn_json_at_path(
+// #12484: `self_check_probe` spawns a resolved path, so it can test fakes.
+pub(crate) async fn spawn_json_at_path(
     path: &Path,
     label: &str,
     verb: &str,
