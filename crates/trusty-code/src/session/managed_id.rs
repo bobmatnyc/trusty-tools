@@ -5,10 +5,10 @@
 //! `tcode run-task`, but tcode minted a fresh UUIDv4 for every session, so a
 //! restarted daemon could never be told "this is the same session". The
 //! design is `docs/design/tc-durable-session-design.md`, section 1.
-//! What: the parse rule both sides share ([`parse_managed_session_id`]), the
-//! client's env read ([`managed_session_id_from_env_value`]) and echo check
-//! ([`check_managed_echo`]), and the adopt guards `task.run` and
-//! `session.create` run on a known id ([`check_adopt_guards`]). The daemon
+//! What: the parse rule both sides share ([`parse_managed_session_id`](crate::session::managed_id::parse_managed_session_id)), the
+//! client's env read ([`managed_session_id_from_env_value`](crate::session::managed_id::managed_session_id_from_env_value)) and echo check
+//! ([`check_managed_echo`](crate::session::managed_id::check_managed_echo)), and the adopt guards `task.run` and
+//! `session.create` run on a known id (`check_adopt_guards`). The daemon
 //! never reads the env var: env tiers resolve in the client.
 //! Test: `session::managed_id::tests::*`,
 //! `task::protocol::tests::task_run_managed_session_id_survives_a_registry_restart`.
