@@ -87,6 +87,11 @@ impl Env {
 
     /// Send one MCP `chat` call through `ta mcp-serve`; the JSON-RPC reply.
     fn mcp_chat(&self, instance: &str, question: &str) -> serde_json::Value {
+        self.mcp_chat_args(serde_json::json!({"instance":instance,"question":question}))
+    }
+
+    /// [`Env::mcp_chat`] with raw `arguments`, for malformed calls.
+    fn mcp_chat_args(&self, arguments: serde_json::Value) -> serde_json::Value {
         use std::io::Write;
         let mut client = self
             .ta()
@@ -96,7 +101,7 @@ impl Env {
             .spawn()
             .expect("MCP client");
         let call = serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
-            "name":"chat","arguments":{"instance":instance,"question":question}
+            "name":"chat","arguments":arguments
         }});
         writeln!(client.stdin.take().expect("stdin"), "{call}").expect("write call");
         let output = client.wait_with_output().expect("MCP client exit");
@@ -442,4 +447,39 @@ fn mcp_chat_keeps_each_instances_turns_apart() {
     let alpha_after = env.turn_log_of("e2e");
     assert_eq!(alpha_after, alpha_before, "A's log is unchanged");
     assert!(!alpha_after.contains("BETA-2208"), "A got B's turn");
+}
+
+/// #12453: a bad MCP `chat` call fails soft and starts no turn — no daemon
+/// log, no turn-log line, and an escaping instance id creates nothing under
+/// the (temporary) home.
+#[test]
+fn mcp_chat_rejects_bad_arguments_without_a_turn() {
+    let env = Env::new();
+    let cases = [
+        serde_json::json!({ "instance": "../x", "question": "hi" }),
+        serde_json::json!({ "instance": "e2e", "question": "  \n " }),
+        serde_json::json!({ "instance": "e2e", "question": "hi", "extra": 1 }),
+    ];
+    for arguments in cases {
+        let reply = env.mcp_chat_args(arguments.clone());
+        let result = &reply["result"];
+        assert_eq!(result["isError"], true, "{arguments}: {reply}");
+        assert!(
+            !result["content"][0]["text"]
+                .as_str()
+                .unwrap_or("")
+                .is_empty(),
+            "{arguments}: the error names its cause"
+        );
+    }
+    assert!(
+        !env.home.path().join("x").exists(),
+        "`../x` created nothing"
+    );
+    assert_eq!(env.turn_log_of("e2e"), "", "no turn was written");
+    assert!(
+        env.log().is_empty(),
+        "no daemon was started:\n{}",
+        env.log()
+    );
 }
