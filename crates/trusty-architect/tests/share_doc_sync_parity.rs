@@ -58,7 +58,7 @@ fn snapshot(root: &Path, tmp: &str) -> BTreeMap<String, String> {
 
 fn pandoc_stub(mode: &str) -> impl Fn(&[String]) -> std::io::Result<i32> + '_ {
     move |_cmd: &[String]| match mode {
-        "missing" => Err(std::io::ErrorKind::NotFound.into()),
+        "missing" => Err(std::io::Error::from_raw_os_error(2)),
         "fails" => Ok(3),
         _ => Ok(0),
     }

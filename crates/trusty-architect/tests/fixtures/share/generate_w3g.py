@@ -123,7 +123,7 @@ COMMENTS = {"comments": [
 ]}
 
 LONG = "word " * 70
-BIG_MASTER = "# Big\n\n" + "".join(f"Paragraph number {n}.\n\n" for n in range(130)) + f"Long {LONG}\n"
+BIG_MASTER = "# Big\n\n" + "".join(f"Paragraph number {n}.\n\n" for n in range(130)) + f"Long {LONG}\n\n" + "ab" * 120 + "xyz\n"
 BIG_DOC = BIG_MASTER.replace("Paragraph number 7.", "Paragraph number seven.").replace(
     "Paragraph number 90.", "Paragraph ninety.")
 
@@ -222,7 +222,8 @@ DS_CASES = [
     ("pull-comments-not-dict", dict(BASE_FILES, **{"exp/c.json": json.dumps(["c1"])}),
      PUBLISH + [["pull", "d1", "--export", "<TMP>/exp/base.txt", "--comments", "<TMP>/exp/c.json"]]),
     ("pull-big-autojunk", {"root/plan.md": BIG_MASTER, "exp/base.txt": BIG_MASTER, "exp/doc.txt": BIG_DOC,
-                           "exp/c.json": json.dumps([{"id": "cb", "quoted": "Lng " + LONG[:220]}])},
+                           "exp/c.json": json.dumps([{"id": "cb", "quoted": "Lng " + LONG[:220]},
+                                                       {"id": "cj", "quoted": "x" + "ab" * 110}])},
      PUBLISH + [["pull", "d1", "--export", "<TMP>/exp/doc.txt", "--comments", "<TMP>/exp/c.json", "--apply"]]),
     ("pull-formfeed", {"root/plan.md": "# T\n\nAlpha\x0cBeta line.\n\nGamma.\n", "exp/base.txt": "T\nAlpha\nBeta line.\nGamma.\n",
                        "exp/doc.txt": "T\nAlpha\nBeta line.\nGamma, edited.\n"},

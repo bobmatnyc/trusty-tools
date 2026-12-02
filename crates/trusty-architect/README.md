@@ -579,6 +579,28 @@ Departures from the Python:
 - A `--timeout` of `nan` or `inf`, and an OS error other than not-found or
   not-executable, refuse with exit 2; the script raised a traceback.
 
+## Doc sync and the share route (`share::doc_sync`, `share::dashboard`)
+
+The ports of `doc_sync.py` and `dashboard_share.py` (#12296 W3g).
+
+```text
+trusty-architect-share-requests doc-sync register ID --master M --gdoc G --account A --title T
+trusty-architect-share-requests doc-sync status ID [--export FILE]
+trusty-architect-share-requests doc-sync prepare-publish ID [--export FILE] [--force] [--run]
+trusty-architect-share-requests doc-sync record-publish ID --drive-version V --export FILE [--at ISO]
+trusty-architect-share-requests doc-sync pull ID --export FILE [--comments FILE] [--apply]
+```
+
+The verb takes the script's arguments and prints its JSON. Until the flip it
+writes only under `<checkout>/local/cache/shadow/doc-sync/`: the registry
+(copied once from the live `DOC_SYNC_DIR`, else `local/doc-sync`), snapshots,
+`out/` and `pulls/`. `pull --apply` writes the merged master to
+`shadow/doc-sync/applied/<id>.md` and leaves the real master alone. The
+3-way merge uses a port of `difflib.SequenceMatcher` (`autojunk` included).
+`share::dashboard::handle` is the `/api/share` route; the dashboard server
+port supplies the request guard, the path check and the inbox. It is not
+wired into a live server.
+
 ## Dependency rule
 
 The crate depends only on std, `serde`, `serde_json`, `thiserror`,
