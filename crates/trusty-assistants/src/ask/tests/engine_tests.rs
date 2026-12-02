@@ -26,19 +26,19 @@ fn add_ask_table(home: &AssistantHome, table: &str) {
 async fn a_second_ask_sees_the_first_turn() {
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
-    let first_q = "Correction: my name is Robert, not Rob.";
-    let first_a = "Noted. I will call you Robert.";
+    let first_q = "Correction: my name is Ann, not Rob.";
+    let first_a = "Noted. I will call you Ann.";
 
     let llm = Arc::new(Scripted::new(vec![text(first_a)]));
     let answer = engine(&home, &llm, &tmp).ask(first_q).await.unwrap();
     assert_eq!(answer, first_a);
 
-    let llm = Arc::new(Scripted::new(vec![text("Your name is Robert.")]));
+    let llm = Arc::new(Scripted::new(vec![text("Your name is Ann.")]));
     let answer = engine(&home, &llm, &tmp)
         .ask("What is my name?")
         .await
         .unwrap();
-    assert_eq!(answer, "Your name is Robert.");
+    assert_eq!(answer, "Your name is Ann.");
 
     let request = &llm.requests()[0];
     let roles: Vec<&str> = request.messages.iter().map(|m| m.role.as_str()).collect();
@@ -59,7 +59,7 @@ async fn a_second_ask_sees_the_first_turn() {
     let turns = TurnLog::for_home(&home).read().unwrap();
     assert_eq!(turns.len(), 2);
     assert_eq!(turns[0].question, first_q);
-    assert_eq!(turns[1].answer, "Your name is Robert.");
+    assert_eq!(turns[1].answer, "Your name is Ann.");
 }
 
 #[tokio::test]

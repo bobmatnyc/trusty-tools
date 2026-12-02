@@ -1154,7 +1154,7 @@ same verification steps apply regardless of which daemon you restarted.
 ### launchd domain and restart sequence (verified 2026-10-05, AQ-9c release)
 
 **Domain.** Use the user's GUI domain, `gui/$(id -u)`, as the user who owns the
-LaunchAgents. On this machine that is `gui/502` (masa is uid 502), not
+LaunchAgents. On this machine that is `gui/502` (the owner's account is uid 502), not
 `gui/501`. Against the wrong domain, `launchctl bootout` can return 0 and do
 nothing, and `launchctl bootstrap` fails with `5: Input/output error` or
 `125: Domain does not support specified action`.
