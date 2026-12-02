@@ -194,3 +194,58 @@ fn cli_w3d2_usage_errors_exit_2() {
     );
     assert_eq!(refused.status.code(), Some(3), "refuse mode exits 3");
 }
+
+#[test]
+fn cli_w3d2_task_pulse_fails_closed_on_a_corrupt_schedule() {
+    // #12293: a corrupt il-schedule.json is not "no ledger": reading it so
+    // made every IL tag an orphan and moved the cursor past it.
+    let tmp = tempfile::tempdir().expect("tmp");
+    let root = std::fs::canonicalize(tmp.path()).expect("realpath");
+    let co = world(&root);
+    w(&co.join("local/il-schedule.json"), "{not json");
+    let shadow = co.join("local/cache/shadow");
+    let out = tasks(&root, &co, &["task-pulse", "run"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stdout));
+    assert!(
+        text(&out.stderr).contains("il-schedule.json"),
+        "{}",
+        text(&out.stderr)
+    );
+    for name in ["pulse-state.json", "task-pulse-orphans.jsonl"] {
+        assert!(!shadow.join(name).exists(), "{name}: no cursor or orphan");
+    }
+}
+
+/// A stdin that always fails, to prove `--stdin` reads the injected one.
+struct BrokenStdin;
+
+impl std::io::Read for BrokenStdin {
+    fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::other("injected stdin"))
+    }
+}
+
+#[test]
+fn cli_w3d2_task_pulse_stdin_reads_the_injected_reader() {
+    // #12293: `--stdin` reads `Deps::stdin`, not the process's stdin.
+    let tmp = tempfile::tempdir().expect("tmp");
+    let root = std::fs::canonicalize(tmp.path()).expect("realpath");
+    let co = world(&root);
+    let clock = trusty_architect::FakeClock::new(1_795_176_000.0);
+    let env = |_: &str| -> Option<String> { None };
+    let mut stdin = BrokenStdin;
+    let mut deps = trusty_architect::tasks::track::cli::Deps {
+        clock: &clock,
+        env: &env,
+        checkout: Some(co.as_path()),
+        home: Some(root.join("home")),
+        exe: None,
+        stdin: &mut stdin,
+    };
+    let argv: Vec<String> = ["task-pulse", "run", "--stdin", "--dry-run"]
+        .map(str::to_owned)
+        .to_vec();
+    let out = trusty_architect::tasks::track::cli::run(&argv, &mut deps);
+    assert_eq!(out.code, 2, "{}", out.stderr);
+    assert!(out.stderr.contains("injected stdin"), "{}", out.stderr);
+}

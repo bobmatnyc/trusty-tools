@@ -9,7 +9,7 @@
 //! `pipeline_events`, then [`super::pipeline::pipeline`]. Nothing is written.
 //! Not ported here: the `gh` refresh pool (`fetch_all`, its TTLs, rate-limit
 //! backoff, GraphQL budget and persisted cache) and `live_repos`; the rows
-//! are an input (#12293 remainder).
+//! are an input. See #12471.
 //! Departure: an alert line that is JSON but not an object is skipped (the
 //! script raised and the whole answer failed).
 //! Test: `dashboard_build_matches_python`.

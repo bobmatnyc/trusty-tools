@@ -10,10 +10,14 @@
 //! appends `work-driver.jsonl` only under a [`ShadowRoot`] until the poller
 //! flip (#12293). No real sender is wired: a caller passes its own
 //! [`DriverPorts`]. Skip globs and owner names come from [`DriverRig`].
-//! Departure: a state file that does not parse, or is not an object, fails
-//! the step before any send (the script read it as empty, which forgets the
-//! 24 h cap, or raised on a non-object).
+//! Departures (fail closed, #12293): a state file that does not parse, is
+//! not an object, or holds a pane record whose `sent` or `maxed_alerted` is
+//! malformed fails the step before any pane is cued (the script read a bad
+//! file as empty, which forgets the 24 h cap, and raised on a bad record
+//! mid-cycle, after earlier panes were cued and before the save). The state
+//! is saved before the log line, so a failed append never drops a send.
 //! Test: `work_driver_matches_python`, `work_driver_corrupt_state_fails_closed`,
+//! `work_driver_corrupt_later_pane_fails_before_any_send`,
 //! `work_driver_write_failure_is_an_error`, `unblocked_work_matches_python`.
 // #12293: W3d2 tasks part 2.
 
@@ -189,6 +193,33 @@ fn num_or_err(v: &Json, what: &str) -> Result<f64, String> {
     num(v).ok_or_else(|| format!("TypeError: {what} is {}", v.dump()))
 }
 
+/// Why: a bad record met mid-cycle would raise after an earlier pane was
+/// cued, and that send would never be saved (#12293).
+/// What: checks every pane's prior record up front: `sent`, when truthy, is
+/// an array of numbers; `maxed_alerted`, when truthy, is a number. The
+/// script checked `maxed_alerted` only at the cap, so this is stricter.
+/// Test: `work_driver_corrupt_later_pane_fails_before_any_send`.
+fn validate(state: &Json, panes: &[(String, Option<f64>)]) -> Result<(), String> {
+    for (session, _) in panes {
+        let Some(rec @ Json::Obj(_)) = state.get(session) else {
+            continue;
+        };
+        match rec.get("sent").filter(|v| v.truthy()) {
+            None => {}
+            Some(Json::Arr(a)) => {
+                for t in a {
+                    num_or_err(t, "sent")?;
+                }
+            }
+            Some(v) => return Err(format!("TypeError: {session}.sent is {}", v.dump())),
+        }
+        if let Some(v) = rec.get("maxed_alerted").filter(|v| v.truthy()) {
+            num_or_err(v, "maxed_alerted")?;
+        }
+    }
+    Ok(())
+}
+
 fn same_num(v: Option<&Json>, x: f64) -> bool {
     v.and_then(num).is_some_and(|n| n == x)
 }
@@ -198,11 +229,12 @@ fn same_num(v: Option<&Json>, x: f64) -> bool {
 /// script's order, one skip line per episode and reason, the 24 h cap with
 /// one `work_driver_maxed` alert per window, the send through `ports`.
 /// `panes` is `[(session, idle_since or None)]`.
-/// Test: `work_driver_matches_python`.
+/// Test: `work_driver_matches_python`,
+/// `work_driver_corrupt_later_pane_fails_before_any_send`.
 ///
 /// # Errors
-/// A `sent` or `maxed_alerted` entry that is not a number (the script
-/// raised `TypeError`).
+/// A non-object state, or a pane record whose `sent` or `maxed_alerted` is
+/// malformed (the script raised `TypeError`); checked before any send.
 pub fn plan(
     now: f64,
     panes: &[(String, Option<f64>)],
@@ -221,6 +253,9 @@ pub fn plan(
             ));
         }
     };
+    // #12293: every record is checked before the first send, so no error
+    // can surface after a pane was cued.
+    validate(&state, panes)?;
     let (mut alerts, mut lines) = (Vec::new(), Vec::new());
     let ts = gm_iso(now);
     for (session, since) in panes {
@@ -403,12 +438,13 @@ fn cycle(
 
 /// Why: the step the poller will run, writing only the trial store.
 /// What: reads `<shadow>/work-driver-state.json` (absent = `{}`), runs
-/// [`plan`], then (unless dry) appends the log lines and replaces the state.
+/// [`plan`], then (unless dry) replaces the state and appends the log lines,
+/// in that order, so a failed append never drops a counted send.
 /// Test: `work_driver_matches_python`, `work_driver_write_failure_is_an_error`.
 ///
 /// # Errors
-/// An unreadable or corrupt state (before any send), a [`plan`] error, or a
-/// failed write (the script swallowed it).
+/// An unreadable or corrupt state or a [`plan`] error (both before any
+/// send), or a failed write (the script swallowed it).
 #[allow(clippy::too_many_arguments)]
 pub fn step(
     shadow: &ShadowRoot,
@@ -423,8 +459,9 @@ pub fn step(
     let prior = read_state(&shadow.work_driver_state())?.unwrap_or(Json::Obj(Vec::new()));
     let out = plan(now, panes, gates, ports, prior, dry_run, rig)?;
     if !dry_run {
-        append_lines(&shadow.work_driver_log(), &out.log)?;
+        // #12293: the state first: it holds the sends the 24 h cap counts.
         atomic_write(&shadow.work_driver_state(), &dumps(&out.state))?;
+        append_lines(&shadow.work_driver_log(), &out.log)?;
     }
     Ok(out)
 }

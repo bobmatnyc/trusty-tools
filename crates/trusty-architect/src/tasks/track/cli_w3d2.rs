@@ -18,6 +18,7 @@
 //! `cli_w3d2_usage_errors_exit_2` (tests/tasks_w3d2_cli.rs).
 // #12293: W3d2 script entry points.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use super::cli::{Deps, usage_error, value};
@@ -102,7 +103,7 @@ pub fn run(
     args: &[String],
     checkout: &Path,
     shadow: &ShadowRoot,
-    deps: &Deps<'_>,
+    deps: &mut Deps<'_>,
 ) -> Outcome {
     let now = deps.clock.now_unix();
     match verb {
@@ -256,11 +257,15 @@ fn factory_cmd(
 
 const PULSE_USAGE: &str = "usage: task_pulse.py [-h] [--inbox INBOX] [--dash-root DASH_ROOT] [--schedule SCHEDULE] [--ledgers {none,own,all}] {run,status} ...";
 
-/// The `il-schedule.json` ledger directory of `code`, or `None`.
-fn ledger_dir(schedule: &Path, code: &str) -> Result<Option<PathBuf>, String> {
-    let Some(s) = drive_io::read_state(schedule).ok().flatten() else {
-        return Ok(None);
-    };
+/// The ledger directory of `code` in the parsed `il-schedule.json`, or
+/// `None` (no schedule, or no session with a `state.json`).
+///
+/// Why: the pass reads the schedule once, up front (#12293).
+/// What: the script's candidates in order: `state_path`'s directory,
+/// `<project>/.trusty-mpm/datg/<name>`, then `<project>/.trusty-mpm/datg`.
+/// Test: `cli_w3d2_verbs_write_only_under_the_shadow_dir`.
+fn ledger_dir(schedule: Option<&Json>, code: &str) -> Option<PathBuf> {
+    let s = schedule?;
     for e in s.arr("sessions") {
         let (name, project) = (e.s("name"), e.s("project"));
         if name.is_empty() || project.is_empty() || e.s("code") != code {
@@ -277,17 +282,17 @@ fn ledger_dir(schedule: &Path, code: &str) -> Result<Option<PathBuf>, String> {
             .flatten()
             .find(|c| c.join("state.json").is_file())
         {
-            return Ok(Some(d));
+            return Some(d);
         }
     }
-    Ok(None)
+    None
 }
 
 fn task_pulse(
     args: &[String],
     checkout: &Path,
     shadow: &ShadowRoot,
-    deps: &Deps<'_>,
+    deps: &mut Deps<'_>,
     now: f64,
 ) -> Outcome {
     let usage = |m: &str| usage_error(PULSE_USAGE, "task_pulse.py", m);
@@ -355,7 +360,8 @@ fn task_pulse(
     }
     let text = if stdin {
         let mut t = String::new();
-        if let Err(e) = std::io::Read::read_to_string(&mut std::io::stdin(), &mut t) {
+        // #12293: the injected stdin, as `task-ingest --hook` reads it.
+        if let Err(e) = deps.stdin.read_to_string(&mut t) {
             return outcome(String::new(), format!("task_pulse: OSError: {e}\n"), 2);
         }
         Some(t)
@@ -371,15 +377,17 @@ fn task_pulse(
         || checkout.join("local").join("il-schedule.json"),
         PathBuf::from,
     );
+    // #12293: a corrupt schedule fails the pass before any write; read as
+    // "no ledger" it made every IL tag an orphan and moved the cursor past it.
+    let schedule = match drive_io::read_state(&schedule) {
+        Ok(s) => s,
+        Err(e) => return outcome(String::new(), format!("task_pulse: OSError: {e}\n"), 2),
+    };
     let mut ledger = |code: &str| -> Option<Result<Json, String>> {
-        match ledger_dir(&schedule, code) {
-            Ok(Some(d)) => Some(
-                drive_io::read_state(&d.join("state.json"))
-                    .and_then(|s| s.ok_or_else(|| "no state.json".to_owned())),
-            ),
-            Ok(None) => None,
-            Err(e) => Some(Err(e)),
-        }
+        ledger_dir(schedule.as_ref(), code).map(|d| {
+            drive_io::read_state(&d.join("state.json"))
+                .and_then(|s| s.ok_or_else(|| "no state.json".to_owned()))
+        })
     };
     let writable = |code: &str| ledgers == "all" || (ledgers == "own" && code == "ar");
     let result = store_of(checkout, root.as_deref(), deps)

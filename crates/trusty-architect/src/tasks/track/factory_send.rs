@@ -13,11 +13,14 @@
 //! caller supplies; no relay is wired before the poller flip.
 //! Departures (fail closed, #12293): an unreadable or corrupt send state,
 //! an actions file that cannot be written (no cue is sent naming a missing
-//! file), a failed state save or log append, and a factory item without
-//! `session` are errors; the script reset the state, sent anyway, or
-//! skipped the write.
+//! file), a session name that is not a plain file name, a failed state
+//! save or log append, and a factory item without `session` are errors;
+//! the script reset the state, sent anyway, or skipped the write. An error
+//! met after a send still saves that send first.
 //! Test: `factory_auto_send_matches_python`, `factory_auto_send_corrupt_state_fails_closed`,
-//! `factory_send_text_fails_closed_on_an_unwritable_actions_dir`.
+//! `factory_send_text_fails_closed_on_an_unwritable_actions_dir`,
+//! `factory_auto_send_saves_a_counted_send_when_a_later_item_errors`,
+//! `factory_send_text_refuses_a_session_name_that_leaves_the_actions_dir`.
 // #12293: W3d2 tasks part 2.
 
 use super::drive_io::{append_lines, atomic_write, dumps, gm_iso, num, read_state};
@@ -45,10 +48,13 @@ pub trait CuePorts {
 /// What: `send_text(session, actions, now, inbox)` with the inbox replaced
 /// by the trial store; the cue is stamped `[<owner> Architect HH:MMZ]`.
 /// Test: `factory_auto_send_matches_python`,
-/// `factory_send_text_fails_closed_on_an_unwritable_actions_dir`.
+/// `factory_send_text_fails_closed_on_an_unwritable_actions_dir`,
+/// `factory_send_text_refuses_a_session_name_that_leaves_the_actions_dir`.
 ///
 /// # Errors
-/// The actions file cannot be written (the script printed and sent anyway).
+/// The session name is empty or holds `/`, `\` or `..` (it names the
+/// file), or the actions file cannot be written (the script printed and
+/// sent anyway).
 pub fn send_text(
     session: &str,
     actions: &[String],
@@ -59,6 +65,13 @@ pub fn send_text(
     let stamp = chrono::DateTime::from_timestamp(now.floor() as i64, 0)
         .map(|d| d.format("%H:%MZ").to_string())
         .unwrap_or_default();
+    // #12293: the name becomes a file name; a separator, `..` or an absolute
+    // path would write outside `<shadow>/factory-actions/`.
+    if session.is_empty() || session.contains(['/', '\\', '\0']) || session.contains("..") {
+        return Err(format!(
+            "factory_tasks: session {session:?} is not a plain file name"
+        ));
+    }
     let path = shadow.factory_actions().join(format!("{session}.md"));
     let body: String = actions
         .iter()
@@ -103,12 +116,16 @@ fn record_of(state: &Json, name: &str, due: &Json) -> Result<Json, String> {
 /// What: `auto_send(now, idle, send, band=band)`; outcomes per session:
 /// `sent`, `failed`, `busy`, `wait`, `hold` (band not `open`), `maxed`,
 /// `maxed_alert` (the first cycle at the cap). With `write`, each send is
-/// logged and the state saved, under the trial store only.
-/// Test: `factory_auto_send_matches_python`, `factory_auto_send_corrupt_state_fails_closed`.
+/// logged and the state saved, under the trial store only. An error inside
+/// the item loop stops the pass, but the sends made before it are still
+/// saved and logged, so the cap and the cycle bind on the next pass.
+/// Test: `factory_auto_send_matches_python`, `factory_auto_send_corrupt_state_fails_closed`,
+/// `factory_auto_send_saves_a_counted_send_when_a_later_item_errors`.
 ///
 /// # Errors
-/// A corrupt state, an item without `session`, [`send_text`], or a failed
-/// save or append (after every send of the pass is counted in the state).
+/// An unreadable or non-object state (before any send); an item without
+/// `session`, a non-number `sends`/`last`, or [`send_text`] (after the
+/// pass's earlier sends are saved); or a failed save or append.
 #[allow(clippy::too_many_arguments)] // the script's own parameter list
 pub fn auto_send(
     now: f64,
@@ -130,16 +147,24 @@ pub fn auto_send(
     let mut failure = None;
     for doc in items.iter().filter(|d| is_factory(&d.data)) {
         let f = doc.data.get("factory").unwrap_or(&Json::Null);
-        let name = f
-            .get("session")
-            .ok_or_else(|| format!("KeyError: {} factory has no \"session\"", doc.id))?
-            .py_str();
+        // #12293: every in-loop error breaks to the save below, never `?`,
+        // so a send made earlier in the pass is not lost.
+        let Some(name) = f.get("session").map(Json::py_str) else {
+            failure = Some(format!("KeyError: {} factory has no \"session\"", doc.id));
+            break;
+        };
         let due = epoch(f.get("next_due"));
         let ran = f.get("last_run_at").is_some_and(Json::truthy);
         if !session_active(sessions, &name) || (ran && due.is_none_or(|d| now < d)) {
             continue;
         }
-        let mut rec = record_of(&state, &name, f.get("next_due").unwrap_or(&Json::Null))?;
+        let mut rec = match record_of(&state, &name, f.get("next_due").unwrap_or(&Json::Null)) {
+            Ok(r) => r,
+            Err(e) => {
+                failure = Some(e);
+                break;
+            }
+        };
         let sends = rec.get("sends").and_then(num).unwrap_or(0.0);
         let last = rec.get("last").and_then(num).unwrap_or(0.0);
         let outcome = if sends >= MAX_SENDS as f64 {
@@ -186,8 +211,8 @@ pub fn auto_send(
         state.set(&name, rec);
     }
     if write {
-        // #12293: the counted sends are saved before any error surfaces, so
-        // a failure never lets the cap or the cycle reset.
+        // #12293: the counted sends are saved before any in-loop error
+        // surfaces, so a failure never lets the cap or the cycle reset.
         atomic_write(&state_path, &dumps(&state))?;
         if !log.is_empty() {
             append_lines(&shadow.factory_send_log(), &log)?;
