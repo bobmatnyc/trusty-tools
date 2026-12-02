@@ -1,0 +1,26 @@
+{
+  "version": 3,
+  "argv": [
+    "unattributed",
+    "--db",
+    "local/cache/tasks.db",
+    "--il",
+    "local/il"
+  ],
+  "stdin": "",
+  "env": {
+    "TZ": "UTC"
+  },
+  "files": {
+    "local/cache/tasks.sql": "CREATE TABLE msgs (id INTEGER PRIMARY KEY, col TEXT, task_id TEXT, model TEXT,\n  in_tokens INTEGER, out_tokens INTEGER, cache_write INTEGER, cache_read INTEGER);\nINSERT INTO msgs (col, task_id, model, in_tokens, out_tokens, cache_write, cache_read) VALUES\n  ('aq-T0b', NULL, 'claude-opus-x', 12000, 2500, 300, 9000),\n  ('aq-T0b', NULL, 'claude-opus-x', 8000, 1500, 0, 4000),\n  (NULL, 'aq-T0b', 'claude-sonnet-y', 900, 150, 50, 100),\n  ('aq-T1c', NULL, 'claude-sonnet-y', 30000, 6000, 1000, 20000),\n  ('aq-T1c', NULL, 'claude-sonnet-y', 500, 40, 0, 0),\n  ('aq-T2d', NULL, NULL, 70, 30, 0, 0),\n  ('aq-T3e', NULL, 'claude-opus-x', 4000, 800, 0, 0),\n  (NULL, NULL, 'claude-opus-x', 600, 60, 6, 66),\n  (NULL, NULL, NULL, 10, 1, 0, 0);\n",
+    "local/il/.trusty-mpm/datg/state.json": "{\n \"code\": \"aq\",\n \"v\": 7,\n \"next\": {\n  \"G\": \"03\",\n  \"D\": \"01\",\n  \"A\": \"01\",\n  \"T\": \"3a\"\n },\n \"goals\": [\n  {\n   \"id\": \"aq-G01\",\n   \"rank\": 1,\n   \"title\": \"parse\",\n   \"finish\": \"\",\n   \"status\": \"active\",\n   \"maps\": \"\"\n  },\n  {\n   \"id\": \"aq-G02\",\n   \"rank\": 2,\n   \"title\": \"ship\",\n   \"finish\": \"\",\n   \"status\": \"active\",\n   \"maps\": \"\"\n  }\n ],\n \"items\": [],\n \"tasks\": [\n  {\n   \"id\": \"aq-T0b\",\n   \"status\": \"open\",\n   \"goal\": \"aq-G01\",\n   \"title\": \"parser\",\n   \"est_in\": 20000,\n   \"est_out\": 4000\n  },\n  {\n   \"id\": \"aq-T1c\",\n   \"status\": \"running\",\n   \"goal\": \"aq-G01\",\n   \"title\": \"lexer\",\n   \"est_in\": 25000,\n   \"est_out\": 5000,\n   \"act_in\": 30000,\n   \"act_out\": 6000\n  },\n  {\n   \"id\": \"aq-T2d\",\n   \"status\": \"done\",\n   \"goal\": \"aq-G02\",\n   \"title\": \"docs\"\n  },\n  {\n   \"id\": \"aq-T3e\",\n   \"status\": \"open\",\n   \"goal\": \"\",\n   \"title\": \"spike\",\n   \"to\": \"\",\n   \"outcome\": \"\",\n   \"priority\": 2,\n   \"est_in\": 0\n  }\n ],\n \"session\": {}\n}\n"
+  },
+  "reads": [
+    "local/cache/tasks.sql"
+  ],
+  "stdout": "{\n \"unknown\": {\n  \"n\": 1,\n  \"in\": 10,\n  \"out\": 1,\n  \"cache_read\": 0\n },\n \"claude-opus-x\": {\n  \"n\": 1,\n  \"in\": 606,\n  \"out\": 60,\n  \"cache_read\": 66\n },\n \"claude-sonnet-y\": {\n  \"n\": 1,\n  \"in\": 950,\n  \"out\": 150,\n  \"cache_read\": 100\n }\n}\n",
+  "stderr": "",
+  "exit": 0,
+  "writes": {},
+  "clock": 1795784400
+}

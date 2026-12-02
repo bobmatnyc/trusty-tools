@@ -1197,3 +1197,48 @@ $R record --out $D/rate-limits.json --stdin-file $S/rate-limits.stdin --env TM_B
   --seed $S/rate-limits/cfg=cfg -- $P/statusline-tee.sh
 $R replay $D/*.json -- <target>/debug/trusty-architect-statusline-tee
 ```
+
+## task_pulse, task_tag, task_steer, task_reconcile, factory_tasks, work_driver and goal_reconcile (#12471 item e)
+
+The #12293 AC1 replay clause: seventy-eight runs of the W3d2 and W3d3 task
+scripts, replayed in `tests/replay_tasks_w3d.rs` against
+`examples/replay_port/tasks_w3d.rs`, which runs each script's
+`trusty-architect-tasks` verb. `gen_tasks_w3d.py` holds every case and
+records them; every input is synthetic (`aq-` ledger ids, `pm-` session
+names, a PM transcript as `inbox/pm-messages.jsonl`, and `tasks.db` as the
+SQL text `local/cache/tasks.sql`). The Python reference is the Architect
+checkout at `29498ef7cfc5bc9c208f0d1edecfc647600f1a24`, exported with
+`git archive` to a temp directory. All runs use `--clock 1795784400`.
+
+Each script runs through the `driver.py` in its directory. A driver points
+the script's checkout at the sandbox root and its writes at the trial store
+`local/cache/shadow`, where the port writes (#12293): dashboard updates as
+lines of `dashboard-writes.jsonl`, the pulse and work-driver state, the
+compliance misses, the push state, the consolidation marker and the trial
+ledger. `task_reconcile` builds `tasks.db` from `tasks.sql` and removes it
+after the run, on both sides. `work_driver.py` has no `main()`; its driver
+runs `step()` on the port's `--cycle FILE` surface. A traceback is printed
+as the one line the port prints.
+
+Not recorded, because the port differs from the frozen script:
+
+- `task_steer.py` keeps 1300 characters of steering text (`TEXT_MAX`); the
+  port keeps 300.
+- `task_tag.py` treats only `[<the owner's name> via Codex` as a voice relay;
+  the port takes any name (the bundled copy's rule).
+- `factory_tasks.py seed --dry-run` names the same next id for every session
+  it would create; the port numbers them in turn.
+- `factory_tasks.py`'s argparse usage wraps `{seed,check}` onto a second
+  line; the port prints one line.
+- On a dry run (`factory_tasks.py seed`, `task_pulse.py signals`) the port
+  creates an empty `dashboard-writes.jsonl` when none exists; the script
+  writes nothing. The dry-run recordings seed an earlier trial log.
+- The default `--by tm-architect` of `task_steer.py add` is a session-shaped
+  token that a recording refuses, so every steering case passes `--by`.
+
+Regenerate (never inside the live checkout):
+
+```sh
+git -C <architect> archive <sha> scripts | tar -x -C $TMP
+python3 -I -B tests/fixtures/replay/gen_tasks_w3d.py $TMP/scripts <target>/debug/trusty-architect-replay [script...]
+```
