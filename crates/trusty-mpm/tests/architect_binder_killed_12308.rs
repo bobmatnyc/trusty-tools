@@ -39,7 +39,8 @@ const CLAUDE_HOLD_SECS: u32 = 20;
 const BINDER_HOLD_SECS: u32 = 60;
 
 /// Bound on each wait: the shim spawning, and the record landing.
-const WAIT: Duration = Duration::from_secs(20);
+// #12308: first launch of a freshly built tm can take ~20s on a loaded host
+const WAIT: Duration = Duration::from_secs(60);
 
 /// One scratch install with its own tmux server and session.
 struct Fixture {
