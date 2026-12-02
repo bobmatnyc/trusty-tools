@@ -158,11 +158,12 @@ pub(crate) async fn doctor(
     // #10212: a `--rotate-deps` FAIL row makes the command exit non-zero.
     let result = super::doctor_repair::run_post_report_actions(flags);
     // #12475: a plain report exits non-zero on any FAIL row.
-    let result = report_exit(
-        overall,
-        super::doctor_repair::has_post_report_action(flags),
-        result,
-    );
+    let action_selected = super::doctor_repair::has_post_report_action(flags);
+    // #12475: a verdict the exit code does not carry gets one stderr note.
+    if let Some(note) = exit_note(overall, action_selected) {
+        eprintln!("{note}");
+    }
+    let result = report_exit(overall, action_selected, result);
     // #11885: a timed-out phase still holds a blocking-pool thread, and the
     // runtime's drop waits for every one; exit now rather than wait on it.
     exit_now(result)
@@ -198,6 +199,33 @@ fn report_exit(
         CheckStatus::Ok | CheckStatus::Warn | CheckStatus::Unknown => Ok(()),
     }
 }
+
+/// The one stderr note for a verdict the exit code does not carry, if any.
+///
+/// Why (#12475, Architect ruling): two runs exit without signalling a non-pass
+/// verdict — an action run, whose exit is the action's result, after a FAIL
+/// report; and a plain report whose verdict is UNKNOWN, which exits 0. A script
+/// reading only the exit code would miss both.
+/// What: the FAIL note for an action run with a `Fail` verdict; the UNKNOWN
+/// note for a plain report with an `Unknown` verdict; `None` otherwise. An
+/// action run with an `Unknown` verdict gets no note, because its exit code
+/// is the action's, not 0.
+/// Test: `a_fail_verdict_under_an_action_gets_one_note`,
+/// `an_unknown_verdict_on_a_plain_report_gets_one_note`.
+fn exit_note(overall: CheckStatus, action_selected: bool) -> Option<&'static str> {
+    match (overall, action_selected) {
+        (CheckStatus::Fail, true) => Some(FAIL_UNDER_ACTION_NOTE),
+        (CheckStatus::Unknown, false) => Some(UNKNOWN_VERDICT_NOTE),
+        _ => None,
+    }
+}
+
+/// Stderr note: an action run's exit code hides a FAIL report (#12475).
+const FAIL_UNDER_ACTION_NOTE: &str =
+    "note: report verdict was FAIL; exit code is the action's result";
+
+/// Stderr note: an UNKNOWN report exits 0 (#12475).
+const UNKNOWN_VERDICT_NOTE: &str = "note: doctor health is UNKNOWN (\u{2754} rows above); exit 0";
 
 /// How long the machine-wide settings walk behind `hook-interpreter` may run (#11885).
 const SETTINGS_WALK_TIMEOUT: Duration = Duration::from_secs(20);
@@ -453,6 +481,37 @@ mod tests {
         assert!(report_exit(CheckStatus::Fail, true, Ok(())).is_ok());
         let failed = report_exit(CheckStatus::Ok, true, Err(anyhow::anyhow!("rotate FAIL")));
         assert!(failed.is_err());
+    }
+
+    /// #12475: an action run after a FAIL report prints the FAIL note, once.
+    #[test]
+    fn a_fail_verdict_under_an_action_gets_one_note() {
+        let note = exit_note(CheckStatus::Fail, true).expect("a FAIL note");
+        assert_eq!(
+            note,
+            "note: report verdict was FAIL; exit code is the action's result"
+        );
+        assert_eq!(note.lines().count(), 1);
+        // A plain FAIL report already exits 1 with its error line: no note.
+        assert_eq!(exit_note(CheckStatus::Fail, false), None);
+        for status in [CheckStatus::Ok, CheckStatus::Warn, CheckStatus::Unknown] {
+            assert_eq!(exit_note(status, true), None, "{status:?}");
+        }
+    }
+
+    /// #12475: a plain UNKNOWN report exits 0 and prints the UNKNOWN note, once.
+    #[test]
+    fn an_unknown_verdict_on_a_plain_report_gets_one_note() {
+        let note = exit_note(CheckStatus::Unknown, false).expect("an UNKNOWN note");
+        assert_eq!(
+            note,
+            "note: doctor health is UNKNOWN (\u{2754} rows above); exit 0"
+        );
+        assert_eq!(note.lines().count(), 1);
+        assert!(report_exit(CheckStatus::Unknown, false, Ok(())).is_ok());
+        for status in [CheckStatus::Ok, CheckStatus::Warn] {
+            assert_eq!(exit_note(status, false), None, "{status:?}");
+        }
     }
 
     /// #11885: a walk that does not finish costs one `Unknown` timeout row,
