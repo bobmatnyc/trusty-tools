@@ -161,6 +161,83 @@ fn assert_live_untouched(c: &Value, wd: &World, name: &str) {
     );
 }
 
+/// One entry of a checkout snapshot.
+#[derive(Debug, PartialEq, Eq)]
+enum Entry {
+    Dir,
+    File(Vec<u8>),
+    Link(PathBuf),
+}
+
+/// Every path under `root` (relative) with its bytes, except the shadow
+/// subtree `local/shadow`, the one place the hook may write, and the bare
+/// `local` directory entry the shadow may create.
+fn snapshot(root: &Path) -> std::collections::BTreeMap<PathBuf, Entry> {
+    fn walk(root: &Path, dir: &Path, out: &mut std::collections::BTreeMap<PathBuf, Entry>) {
+        for e in std::fs::read_dir(dir).expect("read_dir") {
+            let p = e.expect("entry").path();
+            let rel = p.strip_prefix(root).expect("rel").to_path_buf();
+            if rel.starts_with("local/shadow") {
+                continue;
+            }
+            let meta = std::fs::symlink_metadata(&p).expect("meta");
+            if meta.file_type().is_symlink() {
+                out.insert(rel, Entry::Link(std::fs::read_link(&p).expect("link")));
+            } else if meta.is_dir() {
+                // `local` may be made as the shadow's parent; walk it anyway.
+                if rel != Path::new("local") {
+                    out.insert(rel, Entry::Dir);
+                }
+                walk(root, &p, out);
+            } else {
+                out.insert(rel, Entry::File(std::fs::read(&p).expect("bytes")));
+            }
+        }
+    }
+    let mut out = std::collections::BTreeMap::new();
+    walk(root, root, &mut out);
+    out
+}
+
+/// Why: live sources mode must write nothing outside the shadow, in any
+/// file of the checkout, not only the files the cases name (W3c-5 review).
+/// What: every golden case, every step, through `cli::run` with the knob;
+/// the whole checkout (every path and its bytes, `HOME` included, the
+/// shadow excluded) is snapshotted before and compared after. The run must
+/// have written the shadow at least once, so the check is not vacuous.
+/// Test: this test.
+#[test]
+fn live_sources_leave_the_whole_checkout_byte_identical() {
+    let g = golden();
+    let mut shadow_written = false;
+    for c in g["cases"].as_array().expect("cases") {
+        let name = s(&c["name"]);
+        let wd = world(c);
+        let vars = vars(c, &wd, Some("live"));
+        let before = snapshot(&wd.w);
+        for step in c["steps"].as_array().expect("steps") {
+            let now = step["now"].as_f64().expect("now");
+            run_step(&wd, &vars, &step["d"], now);
+        }
+        let after = snapshot(&wd.w);
+        for (rel, entry) in &after {
+            assert_eq!(
+                before.get(rel),
+                Some(entry),
+                "{name}: {} written",
+                rel.display()
+            );
+        }
+        for rel in before.keys() {
+            assert!(after.contains_key(rel), "{name}: {} removed", rel.display());
+        }
+        shadow_written |= shadow_dir(&wd.w)
+            .read_dir()
+            .is_ok_and(|mut d| d.next().is_some());
+    }
+    assert!(shadow_written, "no case wrote the shadow");
+}
+
 /// Why: the live sources are a drop-in only if every line the script
 /// prints, and every stderr line it writes, comes out the same.
 /// What: every golden case, every step on its own clock, through

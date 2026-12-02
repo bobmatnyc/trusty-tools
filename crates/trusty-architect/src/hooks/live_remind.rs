@@ -9,7 +9,8 @@
 //! the acked rows from this call's listing (the script's write has removed
 //! them from the state it reads next). [`unacked`] and [`footer_line`] are
 //! `unacked` (the [`crate::il::remind::listing`] port) and `footer_line`.
-//! Test: `live_sources_match_python_goldens` (`ack-*`), `parse_ack_matches_the_script`.
+//! Test: `live_sources_match_python_goldens` (`ack-*`), `parse_ack_matches_the_script`,
+//! `parse_ack_refusal_text_is_pinned`.
 
 use crate::il::json::Json;
 use crate::pystr::{is_space, lstrip, py_repr, strip};
@@ -18,8 +19,6 @@ use crate::pystr::{is_space, lstrip, py_repr, strip};
 const FOOTER_MAX: usize = 5;
 /// `FOOTER_NOTE`.
 const FOOTER_NOTE: usize = 60;
-/// The ledger code of the script's example id in the refusal text.
-const EXAMPLE_CODE: &str = "ar";
 
 /// What an owner turn asks to ack.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,7 +47,7 @@ fn id_n(w: &str) -> Option<(String, i64)> {
 /// What: `parse_ack(text)`: `None` when the text is not `ack <words>`;
 /// [`Ack::All`] for `ack all`; else every word (split on whitespace and
 /// commas) must be `<task>#<n>`.
-/// Test: `parse_ack_matches_the_script`.
+/// Test: `parse_ack_matches_the_script`, `parse_ack_refusal_text_is_pinned`.
 ///
 /// # Errors
 /// The `RemindError` text for a word that is not an id.
@@ -79,7 +78,7 @@ pub(crate) fn parse_ack(text: &str) -> Result<Option<Ack>, String> {
     for w in words {
         let Some(pair) = id_n(w) else {
             return Err(format!(
-                "ack {}: expected <task>#<n> (e.g. {EXAMPLE_CODE}-T84#2) or `all`",
+                "ack {}: expected <task>#<n> (e.g. aq-T84#2) or `all`",
                 py_repr(w)
             ));
         };
@@ -188,5 +187,18 @@ mod tests {
             "{bad}"
         );
         assert!(bad.ends_with("-T84#2) or `all`"), "{bad}");
+    }
+
+    /// Pins the whole refusal line, example id included (W3c-5 review).
+    #[test]
+    fn parse_ack_refusal_text_is_pinned() {
+        assert_eq!(
+            parse_ack("ack later"),
+            Err("ack 'later': expected <task>#<n> (e.g. aq-T84#2) or `all`".to_owned())
+        );
+        assert_eq!(
+            parse_ack("ack aq-T01#1 don't"),
+            Err("ack \"don't\": expected <task>#<n> (e.g. aq-T84#2) or `all`".to_owned())
+        );
     }
 }
