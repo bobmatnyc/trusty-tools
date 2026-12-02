@@ -44,7 +44,7 @@ The owner set these requirements on 2026-12-02.
 | Milestone | Theme | Requirements |
 |---|---|---|
 | M1 | Local headless and stateful chat | R8, R9, R6 |
-| M2 | Continuity, memory, identity, delegation, self-organization | R2, R4, R5, R11, R12 |
+| M2 | Continuity, memory, identity, delegation, self-organization | R2, R4, R5, R11, R12 (criteria 1 to 7 in section 4.4) |
 | M3 | Connectors, write actions with approval, container, comparison | R3, R1, R10, R7 |
 
 ## 4. Acceptance criteria {#SPEC-ASSTACC-04~draft}
@@ -65,7 +65,7 @@ The owner set these requirements on 2026-12-02.
 - **Durable state.** Identity, goals, commitments and pending delegations survive idle exit, crash and upgrade. Each is recovered exactly once.
 - **Confirmed stop.** A stop takes two steps and persists across restart.
 - **PM handoff.** A handoff is addressable and supports status, cancel and result. A restart causes no duplicate dispatch.
-- **R12 filing and promotion.** Given mixed inputs from two projects, the assistant infers the project for one document and one instruction and files each under that project only. A working document is found by search with no manual index step. After the stabilization rule is met, the document is promoted into OKG sources and the OKG copy is authoritative. Search after promotion returns the OKG source and no stale working copy.
+- **R12 filing and promotion.** The numbered criteria in section 4.4 define the checks.
 
 ### 4.3 M3 — connectors, write actions, container, comparison
 
@@ -74,13 +74,15 @@ The owner set these requirements on 2026-12-02.
 - **Container.** A pinned image with a persistent volume, backup, restore and rollback.
 - **Comparison.** Owner-approved journeys are run and scored on completion, corrections, latency and interaction count.
 
-### 4.4 R12 — self-organization: proposal and added criteria
+### 4.4 R12 — self-organization: accepted direction, proposal and criteria
 
-#### Proposal (not accepted)
+#### Accepted direction: content as code
 
-**Proposal (not accepted).** Nothing in this subsection is a requirement until it is accepted. Criteria 5 and 6 below are the exception: they are testable now.
+**Accepted direction.** Assistants treat content like code: modeling plus NLP make content handling deterministic, which gives speed and stability. Filing, promotion and indexing behave like a build over content. The same input yields the same result, and an unchanged input costs nothing to re-process. This is the design and acceptance level only; the detailed model is in the proposal below.
 
-**Problem.** Assistants treat content like code. Modeling plus NLP make content handling deterministic, which gives speed and stability.
+#### Proposal
+
+**Proposal (not accepted).** The typed model and fixture below must converge on the accepted direction above. The release reviewer's detailed design will be folded in when received. Nothing in this subsection is a requirement until it is accepted. The numbered criteria under "Acceptance criteria" are testable now.
 
 **Proposed typed model.**
 
@@ -111,12 +113,17 @@ Content maps to code as follows: module = project, file = document, import = ref
 
 Pass: each item maps to exactly one canonical path, collisions and the misfiles are flagged, and nothing crosses projects.
 
-A second typed model and UAT cases from the release reviewer will be folded in here as a proposal.
+#### Acceptance criteria
 
-#### Added acceptance criteria
+These criteria define R12 acceptance. Each is testable now.
 
-5. **Replay.** Re-running filing over unchanged input produces no new or duplicate filings and no repeated model inference, cached by content hash. A changed input re-files only that item.
-6. **Latency.** Cold and repeat runs of the same filing set are both measured and recorded. The repeat run is faster than the cold run and makes no model call.
+1. **Two-project filing.** Given mixed inputs from two projects, the assistant infers the project for one document and one instruction and files each under that project only. Nothing crosses projects.
+2. **Search without a manual step.** A working document is found by search with no manual index step.
+3. **Authoritative OKG copy.** After the stabilization rule is met, the document is promoted into OKG sources and the OKG copy is authoritative. Search after promotion returns the OKG source and no stale working copy.
+4. **Unchanged replay.** Re-running filing over unchanged input makes zero file changes and zero added model calls. A changed input re-files only that item.
+5. **Ambiguity.** When a match is ambiguous, existing documents are kept unchanged until the ambiguity is resolved. No document is overwritten, moved or merged.
+6. **Promotion properties.** OKG promotion records canonical or supersession status and approval as separate properties. A document can be canonical without approval and approved without superseding another.
+7. **Latency and model calls.** The synthetic UAT measures and records cold and repeat latency and model-call counts for the same filing set. The repeat run makes zero model calls.
 
 ## 5. Evidence rule {#SPEC-ASSTACC-05~draft}
 
