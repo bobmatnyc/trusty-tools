@@ -10,10 +10,12 @@ What: reads the hook input JSON on stdin and decides:
 - trusty-summarizer is not on PATH                   -> allow, note on stderr
 - the file does not exist or is not a regular file  -> allow (Read reports it)
 - extension .pdf .docx .pptx .html .htm .eml, and
-  `trusty-summarizer worker` fails (no converter
-  worker, or one of another build)                   -> allow, note on stderr
+  `trusty-summarizer worker` reports worker_missing,
+  worker_protocol or worker_spawn_failed (no worker,
+  one of another build, or one that cannot start)    -> allow, note on stderr
   (the documented fallback: read the file directly;
-  #12470)
+  #12470. Any other outcome — a CLI without `worker`,
+  a timeout, unparseable output — keeps the deny.)
 - extension .pdf .docx .pptx .html .htm .eml         -> deny, with commands
 - extension .txt .text .md .markdown, and
   ceil(characters / 4) >= 15000                      -> deny, with commands
@@ -44,6 +46,9 @@ import sys
 CLI = "trusty-summarizer"
 THRESHOLD_TOKENS = 15000
 WORKER_CHECK_SECS = 20
+# The probe outcomes that mean no worker can serve on this install, so the
+# Read goes ahead (#12470). Anything else keeps the deny.
+FALLBACK_KINDS = {"worker_missing", "worker_protocol", "worker_spawn_failed"}
 CONVERTED = {".pdf", ".docx", ".pptx", ".html", ".htm", ".eml"}
 TEXT = {".txt", ".text", ".md", ".markdown"}
 
@@ -79,11 +84,13 @@ def tokens_est(path):
         return None
 
 
-def worker_problem(cli):
-    """None when the converter worker serves documents, else why not.
+def worker_fallback(cli):
+    """Why the Read may go ahead when no converter worker can serve, else None.
 
     Asks the CLI itself, so the config, $TRUSTY_SUMMARIZER_CONVERT and the
-    beside-the-binary lookup match a real call exactly (#12470).
+    beside-the-binary lookup match a real call exactly. Only a FALLBACK_KINDS
+    record allows; a timeout, a spawn error, a CLI without `worker` or any
+    other output returns None and the deny stays (#12470).
     """
     try:
         out = subprocess.run(
@@ -92,15 +99,18 @@ def worker_problem(cli):
             capture_output=True,
             timeout=WORKER_CHECK_SECS,
         )
-    except (OSError, subprocess.TimeoutExpired) as e:
-        return f"worker check failed: {e}"
-    if out.returncode == 0:
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if out.returncode != 2:
         return None
     try:
         err = json.loads(out.stdout.decode("utf-8", errors="replace"))["error"]
-        return f"{err['kind']}: {err['message']}"
+        kind, message = err["kind"], err["message"]
     except (ValueError, KeyError, TypeError):
-        return f"worker check exited {out.returncode}"
+        return None
+    if not isinstance(kind, str) or kind not in FALLBACK_KINDS:
+        return None
+    return f"{kind}: {message}"
 
 
 def requested_range(tool_input):
@@ -160,7 +170,7 @@ def decide(data):
     if not os.path.isfile(path):
         return None
     if ext in CONVERTED:
-        problem = worker_problem(cli)
+        problem = worker_fallback(cli)
         if problem is not None:
             note(f"{CLI} cannot convert it ({problem}); allowing Read of {path}")
             return None

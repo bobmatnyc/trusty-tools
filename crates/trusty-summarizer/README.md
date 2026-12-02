@@ -217,7 +217,7 @@ needs `python3`. It reads the hook input on stdin (`tool_name`,
 | `.pdf`, `.docx`, `.pptx`, `.html`, `.htm`, `.eml` | deny: the reason lists the `size`, `summarize`, `find` and `read` commands for that file |
 | `.txt`, `.text`, `.md`, `.markdown` at 15,000 tokens or more (characters / 4, rounded up) | deny, same reason |
 | `.xlsx`, source code, smaller text, anything else | allow |
-| `.pdf`, `.docx`, `.pptx`, `.html`, `.htm`, `.eml` when `trusty-summarizer worker` fails (no worker, or one of another build) | allow, with a note on stderr: the agent reads the file directly (#12470) |
+| `.pdf`, `.docx`, `.pptx`, `.html`, `.htm`, `.eml` when `trusty-summarizer worker` reports `worker_missing`, `worker_protocol` or `worker_spawn_failed` (no worker, one of another build, or one that cannot start) | allow, with a note on stderr: the agent reads the file directly (#12470). Any other outcome (a CLI without `worker`, a timeout, unparseable output) keeps the deny |
 | `trusty-summarizer` not on `PATH`, file missing, bad input, any error | allow, with a note on stderr |
 
 Allow is exit 0 with no output, so the session's own permission rules
