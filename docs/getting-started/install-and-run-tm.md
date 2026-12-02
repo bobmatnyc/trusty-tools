@@ -14,27 +14,25 @@
 
 ---
 
-## Quickstart: the three-step path
+## Quickstart: the two-step path
 
 You do not configure any crate by hand.
 
 1. **Run the installer.** It installs `trusty-mpm` (`tm`), the services it
-   needs and the Architect's binaries.
+   needs and the Architect's files. It does not start a session.
 
    ```bash
    curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh
    ```
 
-2. **Hand off to the Architect.** The installer does not start the Architect.
-   Run `tm architect`. On a machine with no Architect, it runs the same setup
-   as `tm fleet init`, starts the `tm-architect` tmux session and attaches.
+2. **Start the Architect.** The installer prints this as its next step:
 
    ```bash
    tm architect
    ```
 
-3. **The Architect configures everything else.** It knows which crate does
-   what, and it changes settings for you on request.
+   The Architect configures the rest. It knows which crate does what, and it
+   changes settings for you on request.
 
 The installer does all deterministic installation. The Architect does the
 configuration and optimization that need judgment

@@ -330,7 +330,7 @@ fn the_shipped_history_is_pinned_so_an_asset_edit_trips() {
         ),
         (
             "trusty-tools",
-            "e84d222eb59a7f9e0250c261119a143f0a4615d0fffe113aab0dc97cc05c2e13",
+            "c9eea9a0d301ad44dd542f9224b7c39d79f033654047bb5834aa8fa6f610e441",
         ),
     ];
     // #9997: a skill on its first release has no earlier text; its first

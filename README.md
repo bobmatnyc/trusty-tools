@@ -10,27 +10,23 @@ from `cargo metadata`; the human-readable map is
 
 ## Start here: the Architect is the way in
 
-Setup takes three steps. You do not configure any crate by hand.
+Setup takes two steps. You do not configure any crate by hand.
 
 1. **Run the installer.** It sets up the harness (`trusty-mpm` and the
-   services it needs) and the Architect's binaries.
+   services it needs) and the Architect's files. It does not start a session.
 
    ```bash
    curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh
    ```
 
-2. **Hand off to the Architect.** The installer does not start the Architect.
-   Start it and attach:
+2. **Start the Architect.** The installer prints this as its next step:
 
    ```bash
    tm architect
    ```
 
-   On a machine with no Architect, this runs the same setup as `tm fleet init`
-   (creates the Architect project, then starts the `tm-architect` tmux
-   session).
-3. **The Architect configures everything else.** It knows which crate does
-   what, and it changes settings for you on request.
+   The Architect configures the rest. It knows which crate does what, and it
+   changes settings for you on request.
 
 If you are an AI agent, read the [AI agents](#ai-agents) section first.
 
@@ -357,8 +353,8 @@ tctl status                        # what is installed, and which daemons are up
 
 `trusty-architect` and `trusty-summarizer` are optional members: a host with no
 prebuilt binary for them still gets the rest of the stack. The installer
-installs the Architect's binaries only. `tm architect` or `tm fleet init`
-sets up the Architect itself.
+installs the Architect's binaries, then sets up its project files
+(`tm install` and `tm fleet init --no-launch`) without starting a session.
 
 Homebrew below is the alternative when you want one binary and nothing else.
 

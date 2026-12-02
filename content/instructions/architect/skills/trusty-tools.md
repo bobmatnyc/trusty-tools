@@ -112,7 +112,8 @@ On a failure, run the failing member's own health verb from its section next.
 - For: the Architect's scheduler and helper binaries (`trusty-architect-*`).
   `tm architect` and the Architect's launchd agent run them.
 - Install: the installer (`tctl install trusty-architect`). The Architect
-  project itself: `tm architect` or `tm fleet init`.
+  project itself: the installer runs `tm fleet init --no-launch`; `tm architect`
+  starts its session.
 - Health: `tm fleet status` (set up and running), `tm architect drift`
   (managed files against this binary's bundle).
 - Configure: map, "trusty-architect": the IL schedule (`tm il config`) and

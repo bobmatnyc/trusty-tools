@@ -1,15 +1,25 @@
 # trusty-installer
 
 The installer is the first step of a trusty setup. It sets up the harness
-(`trusty-mpm` and the services it needs) and the Architect's binaries. It then
+(`trusty-mpm` and the services it needs) and the Architect's files. It then
 hands off to the Architect, which configures everything else. Run it once:
 
 ```bash
 curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh
 ```
 
-The installer does not start the Architect. After it finishes, run
-`tm architect` to start the Architect and attach to it.
+After it places the binaries and the content update, `tctl install` runs
+`tm install`, then `tm fleet init --no-launch`. It prints one line for each
+command and never starts a session. A re-run reports that `tm fleet init`
+changed nothing. When it finishes, it prints the next step: run `tm architect`.
+The Architect configures the rest.
+
+Under `--no-service` or `TCTL_NO_SERVICE_BOOTSTRAP`, as in CI, the installer
+skips this setup. It prints the command to run later:
+
+```bash
+tm install && tm fleet init --no-launch
+```
 
 Beyond the first install, this crate is the install, upgrade, health,
 lifecycle, configuration, and signing control plane for the Trusty tool stack.

@@ -37,7 +37,7 @@ Setup steps exist today in three places: the installer (`tctl install`), `tm ins
 - A deterministic step the installer does not do is an installer gap. It is fixed in the installer, not documented as a manual step.
 - A setting that needs the user's context is not given a default silently. The Architect asks, or infers, and then sets it.
 - The installer stays unattended and repeatable. It never starts a session, so it can run in a script.
-- Documentation describes the code as it is. Until #12443 lands, step 2 of the entry path also covers the Architect setup that the installer does not yet run.
+- The installer runs `tm install` and `tm fleet init --no-launch` after it places the binaries, so the entry path is two steps: run the installer, then `tm architect`.
 - The configuration map in the Architect's `trusty-tools` skill marks each setting as set by the installer to a default or chosen by the Architect.
 
 ## Related Decisions
