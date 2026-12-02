@@ -142,6 +142,26 @@ expect dry-run 0 "dry run; nothing created or started" --ta-bin "$TA" --console-
 [ -z "$(ls -A "$DRY")" ] || fail "dry-run: --dir is no longer empty"
 [ ! -e "$WORK/ta.ran" ] && [ ! -e "$WORK/console.ran" ] || fail "dry-run: a stub binary ran"
 
+# The optional live mode must stay on the intended host and preserve the
+# sandbox. Dry runs never contact a provider.
+args=(--ta-bin "$TA" --console-bin "$CONSOLE" --bind "$BIND" --dir "$DRY" --dry-run)
+expect bad-model 1 "expected local/MODEL" "${args[@]}" --local-model provider/model
+OLLAMA_HOST=http://example.invalid:8080 expect bad-host 1 "expected loopback" "${args[@]}" --local-model local/test
+OLLAMA_HOST=http://127.0.0.1:65536 expect bad-port 1 "port out of range" "${args[@]}" --local-model local/test
+OLLAMA_HOST=http://127.0.0.1:8000 expect local-plan 0 "local model=local/test" "${args[@]}" --local-model local/test
+[ ! -e "$WORK/ta.ran" ] && [ ! -e "$WORK/console.ran" ] || fail "local-plan: stub ran"
+
+helper="$SCRIPT_DIR/assistants_recovery_local.py"
+printf '%s\n' '{"answer":"amber"}' > "$WORK/http.json"
+printf '%s\n' '{"id":1,"result":{}}' '{"id":2,"result":{"isError":false,"content":[{"type":"text","text":"violet"}]}}' > "$WORK/mcp.json"
+python3 -I "$helper" http "$WORK/http.json" amber || fail "HTTP recall"
+python3 -I "$helper" mcp "$WORK/mcp.json" violet || fail "MCP recall"
+if python3 -I "$helper" http "$WORK/http.json" violet; then fail "HTTP accepted wrong fact"; fi
+if python3 -I "$helper" mcp "$WORK/mcp.json" amber; then fail "MCP accepted wrong fact"; fi
+# Use only synthetic inputs to exercise the subprocess environment boundary.
+TCODE_MOCK_LLM=echo TRUSTY_LOCAL_API_KEY=fixture python3 -I "$helper" launch PATH=/usr/bin:/bin /bin/sh -c \
+  '[ -z "${TCODE_MOCK_LLM+x}" ] && [ "$TRUSTY_LOCAL_API_KEY" = fixture ]' || fail "provider environment"
+
 if [ -n "$FAILED" ]; then
   echo "e2e_assistants_recovery_selftest: FAILED:$FAILED" >&2
   exit 1
