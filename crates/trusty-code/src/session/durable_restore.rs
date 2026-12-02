@@ -30,11 +30,13 @@ use crate::session::model::Session;
 /// The `/record` slot's schema version.
 pub(crate) const RECORD_VERSION: u64 = 1;
 
-/// Upper bound on drawers read per restore listing.
-const RESTORE_LIST_LIMIT: u64 = 200;
+/// Upper bound on drawers read per restore listing. Displaced slot drawers
+/// keep the session tag, so the listing grows with every write; a listing
+/// that reaches this bound is incomplete and fails closed.
+const RESTORE_LIST_LIMIT: u64 = 2000;
 
-/// Upper bound on records read by the boot pass.
-const BOOT_LIST_LIMIT: u64 = 5000;
+/// Upper bound on records read by the boot pass; reaching it is incomplete.
+const BOOT_LIST_LIMIT: u64 = 20_000;
 
 /// A session rebuilt from its slots.
 #[derive(Debug)]
@@ -83,18 +85,44 @@ fn daemon_answered(e: &anyhow::Error) -> bool {
         .any(|cause| cause.downcast_ref::<MemoryRpcError>().is_some())
 }
 
+/// Whether the daemon answered its genuine-absence code (`-32004`, which
+/// trusty-memory's `JsonRpcResponse::from_anyhow` gives only to a
+/// `PalaceRegistry::open_error_is_absent` error). #12518: any other answered
+/// error (open-queue timeout, redb, I/O) is not "missing".
+fn daemon_said_not_found(e: &anyhow::Error) -> bool {
+    e.chain().any(|cause| {
+        cause
+            .downcast_ref::<MemoryRpcError>()
+            .is_some_and(MemoryRpcError::is_not_found)
+    })
+}
+
 fn unavailable(e: &anyhow::Error) -> DurableError {
     DurableError::Unavailable(e.to_string())
 }
 
-/// Live `(fact_key, content)` slot rows of a `memory_list` reply: rows that
-/// still hold their slot (a displaced row lists `fact_key: null`) and whose
-/// `expires_at` has not passed (prune on read).
-fn live_slots(reply: &Value) -> Result<Vec<(String, String)>, DurableError> {
+/// Live `(fact_key, content)` slot rows of a complete `memory_list` reply:
+/// rows that still hold their slot (a displaced row lists `fact_key: null`)
+/// and whose `expires_at` has not passed (prune on read).
+///
+/// #12518: a reply the daemon's byte cap folded (`truncated: true`) or one
+/// that filled `limit` may omit live rows, so it is `Unavailable`, never a
+/// partial answer.
+fn live_slots(reply: &Value, limit: u64) -> Result<Vec<(String, String)>, DurableError> {
     let drawers = reply
         .get("drawers")
         .and_then(Value::as_array)
         .ok_or_else(|| DurableError::Unavailable("memory_list: no drawers array".to_string()))?;
+    if reply.get("truncated").and_then(Value::as_bool) == Some(true) {
+        return Err(DurableError::Unavailable(
+            "memory_list: the listing was truncated".to_string(),
+        ));
+    }
+    if drawers.len() as u64 >= limit {
+        return Err(DurableError::Unavailable(format!(
+            "memory_list: the listing reached its {limit}-drawer limit"
+        )));
+    }
     let now = Utc::now();
     Ok(drawers
         .iter()
@@ -135,7 +163,7 @@ impl DurableStore {
     async fn palace_exists(&self, palace: &str) -> Result<bool, DurableError> {
         match call_tool_wrapped(self.socket(), "palace_info", json!({"palace": palace})).await {
             Ok(_) => Ok(true),
-            Err(e) if daemon_answered(&e) => Ok(false),
+            Err(e) if daemon_said_not_found(&e) => Ok(false),
             Err(e) => Err(unavailable(&e)),
         }
     }
@@ -172,11 +200,13 @@ impl DurableStore {
             "palace": target.palace,
             "tag": session_tag(id),
             "limit": RESTORE_LIST_LIMIT,
+            // #12518: past the 48 KiB byte cap; incompleteness fails closed.
+            "full": true,
         });
         let reply = call_tool_wrapped(self.socket(), "memory_list", args)
             .await
             .map_err(|e| unavailable(&e))?;
-        let slots = live_slots(&reply)?;
+        let slots = live_slots(&reply, RESTORE_LIST_LIMIT)?;
         let record_key = slot_key(id, SlotAspect::Record);
         let Some((_, record)) = slots.iter().find(|(k, _)| *k == record_key) else {
             return Ok(Lookup::NotFound(Some(target)));
@@ -233,12 +263,13 @@ impl DurableStore {
             "palace": target.palace,
             "tag": aspect_tag(SlotAspect::Record),
             "limit": BOOT_LIST_LIMIT,
+            "full": true,
         });
         let reply = call_tool_wrapped(self.socket(), "memory_list", args)
             .await
             .map_err(|e| unavailable(&e))?;
         let suffix = format!("/{}", SlotAspect::Record.as_str());
-        Ok(live_slots(&reply)?
+        Ok(live_slots(&reply, BOOT_LIST_LIMIT)?
             .into_iter()
             .filter_map(|(key, _)| {
                 key.strip_prefix("tc-session:")?

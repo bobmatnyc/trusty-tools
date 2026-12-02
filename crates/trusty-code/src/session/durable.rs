@@ -129,6 +129,8 @@ struct Tracked {
     target: DurableTarget,
     runs_completed: u64,
     pending: BTreeMap<SlotAspect, String>,
+    /// #12518: the value a running flush is writing, per slot.
+    in_flight: HashMap<SlotAspect, String>,
     written: HashMap<SlotAspect, String>,
     history: Option<Vec<HistoryPair>>,
     job: Option<JobState>,
@@ -198,6 +200,7 @@ impl DurableStore {
                 target,
                 runs_completed,
                 pending: BTreeMap::new(),
+                in_flight: HashMap::new(),
                 written: HashMap::new(),
                 history,
                 job: None,
@@ -223,9 +226,11 @@ impl DurableStore {
     /// Stage `value` as the latest state of `aspect` for a tracked `id`.
     ///
     /// Why: registry hooks run under no async context and must not block.
-    /// What: no-op for an untracked id or a value equal to the last write;
-    /// otherwise replaces any pending value of that slot and wakes the drain.
-    /// Test: `session::durable_tests::slot_writes_are_coalesced_and_idempotent`.
+    /// What: no-op for an untracked id or a value equal to what the slot
+    /// will hold once any in-flight write settles (that write's value, else the
+    /// last write); otherwise replaces any pending value and wakes the drain.
+    /// Test: `session::durable_tests::slot_writes_are_coalesced_and_idempotent`,
+    /// `session::durable_tests::a_value_restaged_while_another_is_in_flight_is_not_lost`.
     pub(crate) fn stage(self: &Arc<Self>, id: &str, aspect: SlotAspect, value: &Value) {
         let text = value.to_string();
         {
@@ -233,7 +238,9 @@ impl DurableStore {
             let Some(t) = tracked.get_mut(id) else {
                 return;
             };
-            if t.written.get(&aspect) == Some(&text) {
+            // #12518: A -> B (in flight) -> A must not be dropped as "written".
+            let settled = t.in_flight.get(&aspect).or_else(|| t.written.get(&aspect));
+            if settled == Some(&text) {
                 t.pending.remove(&aspect);
                 return;
             }
@@ -282,7 +289,9 @@ impl DurableStore {
             let Some(t) = tracked.get_mut(id) else {
                 return Ok(0);
             };
-            (t.target.clone(), std::mem::take(&mut t.pending))
+            let slots = std::mem::take(&mut t.pending);
+            t.in_flight = slots.clone().into_iter().collect();
+            (t.target.clone(), slots)
         };
         if slots.is_empty() {
             return Ok(0);
@@ -337,6 +346,7 @@ impl DurableStore {
         let Some(t) = tracked.get_mut(id) else {
             return;
         };
+        t.in_flight.remove(&aspect);
         if ok {
             t.written.insert(aspect, text);
         } else {

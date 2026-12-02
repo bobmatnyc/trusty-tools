@@ -199,3 +199,201 @@ async fn session_create_restores_a_known_managed_session() {
     );
     assert_eq!(after.list().len(), 1);
 }
+
+// #12518 S2a fix round: complete-or-fail reads, palace_info classification,
+// and the in-flight lost update.
+
+fn binding(project: &std::path::Path) -> crate::binding::ProjectBinding {
+    crate::binding::ProjectBinding::resolve(Some(project.to_path_buf())).expect("bind")
+}
+
+fn create_params_for(id: &str, project: &std::path::Path) -> Value {
+    json!({"task": "ship it", "managed_session_id": id, "project": project.to_string_lossy()})
+}
+
+fn set(state: &FakeState, f: impl FnOnce(&mut FakeMemory)) {
+    f(&mut state.lock().unwrap_or_else(|e| e.into_inner()));
+}
+
+/// Mint `ID` and leave two displaced record drawers before the live one.
+async fn mint_with_history(state: &FakeState, socket: &std::path::Path, project: &std::path::Path) {
+    let registry = durable_registry(socket);
+    let resp = session_create(&registry, create_params(project)).await;
+    assert!(resp.error.is_none(), "create: {:?}", resp.error);
+    for mode in [
+        crate::mode::HarnessMode::Parity,
+        crate::mode::HarnessMode::DailyDriver,
+    ] {
+        registry.set_mode(ID, mode).expect("mode");
+        registry.flush_durable(ID).await;
+    }
+    assert_eq!(
+        state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .slot_writes(),
+        3
+    );
+}
+
+/// #12518 S2a: `memory_list` is byte-capped; the adopt read asks for the full
+/// listing, so a capped reply cannot hide the live `/record` and turn the
+/// adopt into a mint. Fails on a6a293ca0d: the record is folded away and a
+/// new session is minted.
+/// Test: this test.
+#[tokio::test]
+async fn restore_reads_past_the_memory_list_byte_cap() {
+    let state = fake();
+    let memory = spawn_fake_memory(Arc::clone(&state)).await;
+    let project = tempfile::tempdir().expect("project");
+    mint_with_history(&state, memory.socket(), project.path()).await;
+    let created = state
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .slot(&record_key())
+        .expect("record")
+        .content
+        .clone();
+    set(&state, |m| m.list_cap_bytes = Some(300));
+
+    let after = durable_registry(memory.socket());
+    let resp = session_create(&after, create_params(project.path())).await;
+    let restored = resp.result.expect("adopt result");
+    let record: Value = serde_json::from_str(&created).expect("record json");
+    assert_eq!(restored["created_at"], record["session"]["created_at"]);
+}
+
+/// #12518 S2a: a listing the daemon marks `truncated` is incomplete, so the
+/// adopt fails closed instead of reading "no record". Fails on a6a293ca0d.
+/// Test: this test.
+#[tokio::test]
+async fn adopt_fails_closed_on_a_truncated_listing() {
+    let state = fake();
+    let memory = spawn_fake_memory(Arc::clone(&state)).await;
+    let project = tempfile::tempdir().expect("project");
+    mint_with_history(&state, memory.socket(), project.path()).await;
+    set(&state, |m| m.force_truncated = true);
+
+    let after = durable_registry(memory.socket());
+    let resp = session_create(&after, create_params(project.path())).await;
+    assert_eq!(resp.error.expect("must fail closed").code, -32011);
+    assert!(after.list().is_empty(), "no session may be minted");
+}
+
+/// #12518 S2a: the boot keep set reads every durable id past the byte cap,
+/// and a `truncated` listing is "unknown", not a partial set. Fails on
+/// a6a293ca0d: the capped set misses ids, and the truncated one is `Ok`.
+/// Test: this test.
+#[tokio::test]
+async fn durable_session_ids_are_complete_or_unknown() {
+    let state = fake();
+    let memory = spawn_fake_memory(Arc::clone(&state)).await;
+    let project = tempfile::tempdir().expect("project");
+    let registry = durable_registry(memory.socket());
+    let ids = [
+        "2a3b4c5d-6e7f-4081-9a2b-3c4d5e6f7a80",
+        "3b4c5d6e-7f80-4192-ab3c-4d5e6f7a8091",
+        "4c5d6e7f-8091-42a3-bc4d-5e6f7a8091a2",
+    ];
+    for id in ids {
+        let resp = session_create(&registry, create_params_for(id, project.path())).await;
+        assert!(resp.error.is_none(), "create: {:?}", resp.error);
+    }
+    set(&state, |m| m.list_cap_bytes = Some(300));
+    let store = DurableStore::new(memory.socket().to_path_buf());
+    let found = store
+        .durable_session_ids(&binding(project.path()))
+        .await
+        .expect("complete listing");
+    for id in ids {
+        assert!(found.contains(id), "{id} missing from {found:?}");
+    }
+
+    set(&state, |m| m.force_truncated = true);
+    assert!(
+        store
+            .durable_session_ids(&binding(project.path()))
+            .await
+            .is_err(),
+        "a truncated listing must not read as a complete set"
+    );
+}
+
+/// #12518 S2a: only the daemon's `-32004` not-found answer means the palace
+/// is missing; any other `palace_info` error is unavailable, so the adopt
+/// fails closed and the boot keep set is unknown. Fails on a6a293ca0d: the
+/// error reads as "missing", the adopt mints and boot returns an empty set.
+/// Test: this test.
+#[tokio::test]
+async fn palace_info_failure_is_unavailable_not_missing() {
+    let state = fake();
+    let memory = spawn_fake_memory(Arc::clone(&state)).await;
+    let project = tempfile::tempdir().expect("project");
+    mint_with_history(&state, memory.socket(), project.path()).await;
+    set(&state, |m| {
+        m.palace_info_error = Some((-32603, "open queue timed out".to_string()));
+    });
+
+    let after = durable_registry(memory.socket());
+    let resp = session_create(&after, create_params(project.path())).await;
+    assert_eq!(resp.error.expect("must fail closed").code, -32011);
+    assert!(after.list().is_empty(), "no session may be minted");
+    assert_eq!(
+        state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .slot_writes(),
+        3,
+        "the durable record must be untouched"
+    );
+
+    let store = DurableStore::new(memory.socket().to_path_buf());
+    assert!(
+        store
+            .durable_session_ids(&binding(project.path()))
+            .await
+            .is_err(),
+        "boot must not read an unanswered palace as empty"
+    );
+}
+
+/// #12518 S2a: A -> B -> A. With A written and B in flight, re-staging A
+/// must not be dropped as "already written": B would land and the slot
+/// would hold B while the session is A. Fails on a6a293ca0d.
+/// Test: this test.
+#[tokio::test]
+async fn a_value_restaged_while_another_is_in_flight_is_not_lost() {
+    let state = fake();
+    let memory = spawn_fake_memory(Arc::clone(&state)).await;
+    let store = Arc::new(DurableStore::new(memory.socket().to_path_buf()));
+    store.track_for_test(ID);
+    let (a, b) = (json!({"status": "a"}), json!({"status": "b"}));
+    store.stage(ID, super::durable::SlotAspect::Record, &a);
+    store.flush(ID).await.expect("write A");
+
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    set(&state, |m| m.write_gate = Some(Arc::clone(&gate)));
+    store.stage(ID, super::durable::SlotAspect::Record, &b);
+    let in_flight = tokio::spawn({
+        let store = Arc::clone(&store);
+        async move { store.flush(ID).await }
+    });
+    let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(5);
+    while state
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .slot_writes()
+        < 2
+    {
+        assert!(tokio::time::Instant::now() < deadline, "B never sent");
+        tokio::time::sleep(tokio::time::Duration::from_millis(5)).await;
+    }
+    store.stage(ID, super::durable::SlotAspect::Record, &a);
+    gate.add_permits(10);
+    in_flight.await.expect("join").expect("write B");
+    store.flush(ID).await.expect("write A again");
+
+    let guard = state.lock().unwrap_or_else(|e| e.into_inner());
+    let slot = guard.slot(&record_key()).expect("record slot");
+    assert_eq!(slot.content, a.to_string(), "the slot must end at A");
+}

@@ -7,7 +7,9 @@
 //! What: [`spawn_fake_memory`] mounts a handler over [`FakeMemory`] on a
 //! `uds_mock` socket. It models only what the durable path calls:
 //! `palace_info`/`palace_create`, `memory_remember` with ADR-0028 slot
-//! retirement, `memory_list` by tag, `chat_turn_append`, `chat_session_get`.
+//! retirement, `memory_list` by tag (with the real byte-cap fold),
+//! `chat_turn_append`, `chat_session_get`, plus knobs for a truncated listing,
+//! a failing `palace_info` and a held slot write.
 //! Test-only (`#[cfg(test)]` in `session/mod.rs`).
 //! Test: `session::durable_tests::*`, `task::protocol::durable_tests::*`.
 
@@ -35,6 +37,17 @@ pub(crate) struct FakeMemory {
     pub chats: HashMap<String, Vec<(String, String)>>,
     /// Tool names called, in order.
     pub calls: Vec<String>,
+    /// `memory_list`'s serialized-response ceiling when the call does not send
+    /// `full: true`; tail entries are dropped to fit (the real daemon's
+    /// `tools/byte_cap.rs` fold). `None` keeps every entry.
+    pub list_cap_bytes: Option<usize>,
+    /// Mark every `memory_list` reply `truncated`, even under `full: true`.
+    pub force_truncated: bool,
+    /// Answer `palace_info` with this JSON-RPC error (code, message).
+    pub palace_info_error: Option<(i64, String)>,
+    /// When set, every slot write's reply waits for one permit, so a test can
+    /// hold a write in flight. The drawer is stored before the wait.
+    pub write_gate: Option<Arc<tokio::sync::Semaphore>>,
 }
 
 impl FakeMemory {
@@ -61,11 +74,25 @@ pub(crate) async fn spawn_fake_memory(state: FakeState) -> MockMemoryDaemon {
             let tool = params["name"].as_str().unwrap_or_default().to_string();
             let args = params["arguments"].clone();
             let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
-            handle(&mut guard, &tool, &args).map(|inner| uds_mock::tools_call_envelope(&inner))
+            let gate = (tool == "memory_remember")
+                .then(|| guard.write_gate.clone())
+                .flatten();
+            let answer =
+                handle(&mut guard, &tool, &args).map(|inner| uds_mock::tools_call_envelope(&inner));
+            (answer, gate)
         } else {
-            Err(RpcError::new(-32601, format!("fake: no method {method}")))
+            (
+                Err(RpcError::new(-32601, format!("fake: no method {method}"))),
+                None,
+            )
         };
-        Box::pin(async move { answer })
+        Box::pin(async move {
+            let (answer, gate) = answer;
+            if let Some(gate) = gate {
+                let _permit = gate.acquire().await;
+            }
+            answer
+        })
     })
     .await
 }
@@ -75,6 +102,9 @@ fn handle(mem: &mut FakeMemory, tool: &str, args: &Value) -> Result<Value, RpcEr
     match tool {
         "palace_info" | "palace_create" => {
             mem.calls.push(tool.to_string());
+            if let (Some((code, message)), "palace_info") = (&mem.palace_info_error, tool) {
+                return Err(RpcError::new(*code, message.clone()));
+            }
             Ok(json!({"name": args["palace"]}))
         }
         "memory_remember" => {
@@ -112,10 +142,12 @@ fn handle(mem: &mut FakeMemory, tool: &str, args: &Value) -> Result<Value, RpcEr
         "memory_list" => {
             mem.calls.push(tool.to_string());
             let tag = str_arg("tag");
-            let drawers: Vec<Value> = mem
+            let limit = args["limit"].as_u64().unwrap_or(50) as usize;
+            let mut drawers: Vec<Value> = mem
                 .drawers
                 .iter()
                 .filter(|d| tag.as_ref().is_none_or(|t| d.tags.contains(t)))
+                .take(limit)
                 .map(|d| {
                     json!({
                         "content": d.content,
@@ -125,7 +157,20 @@ fn handle(mem: &mut FakeMemory, tool: &str, args: &Value) -> Result<Value, RpcEr
                     })
                 })
                 .collect();
-            Ok(json!({"palace": args["palace"], "drawers": drawers}))
+            let full = args["full"].as_bool().unwrap_or(false);
+            let mut truncated = mem.force_truncated;
+            if let (Some(cap), false) = (mem.list_cap_bytes, full) {
+                // The real fold: drop whole entries from the tail, never to empty.
+                while drawers.len() > 1 && Value::Array(drawers.clone()).to_string().len() > cap {
+                    drawers.pop();
+                    truncated = true;
+                }
+            }
+            let mut reply = json!({"palace": args["palace"], "drawers": drawers});
+            if truncated {
+                reply["truncated"] = json!(true);
+            }
+            Ok(reply)
         }
         "chat_turn_append" => {
             mem.calls.push(tool.to_string());
