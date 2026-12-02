@@ -306,7 +306,7 @@ fn assert_used_the_tm_managed_config_dir(s: &Scratch, ok: bool, stderr: &str) {
 #[test]
 fn an_opted_in_launch_without_claude_config_dir_uses_the_tm_managed_dir_12501() {
     let s = Scratch::new();
-    let (_daemon, ok, stderr) = s.tm_opted_in(&["launch", "--detach", &s.project_arg()], false);
+    let (_daemon, ok, stderr) = s.tm_opted_in(&["launch", &s.project_arg()], false);
     assert_used_the_tm_managed_config_dir(&s, ok, &stderr);
 }
 
