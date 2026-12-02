@@ -166,7 +166,7 @@ impl ToolCallOutcome {
 /// the server's cwd — the same project-scoping the CTRL/PM call sites use, never
 /// an LLM-supplied path — and maps its `ToolResult` onto the outcome. An unknown
 /// tool name is a recoverable error surfaced back to the client.
-/// Test: `dispatch_unknown_tool_is_soft_error`, `chat_rejects_bad_arguments_without_a_turn`,
+/// Test: `dispatch_unknown_tool_is_soft_error`, `mcp_chat_rejects_bad_arguments_without_a_turn`,
 /// `dispatch_task_missing_argument_is_error`.
 async fn call_tool(name: &str, args: Value) -> ToolCallOutcome {
     match name {
@@ -206,7 +206,7 @@ async fn call_tool(name: &str, args: Value) -> ToolCallOutcome {
 /// What: parses `{instance, question}` (unknown fields refused), rejects a
 /// blank question, then calls `ask::daemon::ask_instance`, which resolves the home (an
 /// invalid or unknown id is an error) and starts the daemon on demand.
-/// Test: `chat_rejects_bad_arguments_without_a_turn`,
+/// Test: `mcp_chat_rejects_bad_arguments_without_a_turn`,
 /// `mcp_chat_continues_the_cli_instances_turn_log`,
 /// `mcp_chat_keeps_each_instances_turns_apart`.
 async fn chat(args: Value) -> anyhow::Result<String> {
@@ -375,45 +375,6 @@ mod mcp_serve_tests {
         let seen = backend.seen.lock().unwrap();
         assert_eq!(seen.len(), 1);
         assert_eq!(seen[0], "check the backlog");
-    }
-
-    /// Why (#12453): a bad `chat` call must fail soft and start no turn — no
-    /// instance directory, no daemon, no turn-log line.
-    /// What: an escaping instance id, a blank question and an unknown extra
-    /// field each return `isError:true`; the provisioned instance keeps no
-    /// turn log and the escaping id creates nothing under the home.
-    #[tokio::test]
-    async fn chat_rejects_bad_arguments_without_a_turn() {
-        use crate::assistants::AssistantHome;
-
-        let home = AssistantHome::for_instance("mcp-chat-reject").expect("home");
-        home.ensure().expect("provision");
-        let user_home = home
-            .path()
-            .parent()
-            .and_then(std::path::Path::parent)
-            .expect("user home")
-            .to_path_buf();
-        let cases = [
-            json!({ "instance": "../x", "question": "hi" }),
-            json!({ "instance": "mcp-chat-reject", "question": "  \n " }),
-            json!({ "instance": "mcp-chat-reject", "question": "hi", "extra": 1 }),
-        ];
-        for (i, arguments) in cases.into_iter().enumerate() {
-            let params = json!({ "name": "chat", "arguments": arguments.clone() });
-            let resp = dispatch(req("tools/call", 10 + i as i64, Some(params))).await;
-            let result = resp.result.expect("tools/call result");
-            assert_eq!(result["isError"], true, "{arguments}: {result}");
-            assert!(
-                !result["content"][0]["text"].as_str().unwrap().is_empty(),
-                "{arguments}: the error names its cause"
-            );
-        }
-        assert!(!user_home.join("x").exists(), "`../x` created nothing");
-        assert!(
-            !home.stores_dir().join(crate::ask::TURN_LOG_FILE).exists(),
-            "no turn was written"
-        );
     }
 
     /// Why: JSON-RPC requires unknown methods to return a `-32601` error rather
