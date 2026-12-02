@@ -43,9 +43,11 @@
 #   Teardown runs on EXIT, INT and TERM: it closes the lease and TERMs (then
 #   KILLs) only pids this script started or the instance logs name, and only
 #   while their argv still ends in the token this script gave them.
+#   The CLI turn is bounded by E2E_WAIT_SECS; a timeout is a failed check.
 #   Any failed check exits 1 with one `FAIL:` line (selftest cases miss-*).
-#   On success it prints a summary: commit (--commit SHA, else the checkout's
-#   HEAD, else the revision in `ta --version`; `unknown` only with none), host, inference=mock(echo),
+#   On success it prints a summary: commit (--commit SHA, else the binary's revision
+#   from `ta --version`, flagged MISMATCH when the checkout HEAD differs; HEAD
+#   only when the version has none; `unknown` only with none), host, inference=mock(echo),
 #   binary versions, the turn order and the daemon pids.
 #
 # Usage: scripts/e2e_assistants_recovery.sh --ta-bin PATH --console-bin PATH
@@ -267,6 +269,7 @@ CONSOLE_PID=""
 DAEMON_PID=""
 MCP_PID=""
 LEASE_OPEN=0
+BOUNDED_TOKEN=""
 
 # served_pids LOG: every pid LOG says served, one per line.
 served_pids() {
@@ -281,6 +284,7 @@ teardown() {
   if [ "$LEASE_OPEN" -eq 1 ]; then exec 9>&-; LEASE_OPEN=0; fi
   [ -z "$CONSOLE_PID" ] || stop_owned "$CONSOLE_PID" "--http $BIND" || left="$left console:$CONSOLE_PID"
   [ -z "$MCP_PID" ] || stop_owned "$MCP_PID" "mcp-serve" || left="$left mcp:$MCP_PID"
+  [ -z "$BOUNDED_PID" ] || stop_owned "$BOUNDED_PID" "$BOUNDED_TOKEN" || left="$left cli:$BOUNDED_PID"
   # A released daemon exits idle by itself; give it the wait bound first.
   [ -z "$DAEMON_PID" ] || wait_dead "$DAEMON_PID" $((WAIT_SECS * 10)) || true
   for pid in $DAEMON_PID $(served_pids "$LOG_A"); do
@@ -402,10 +406,13 @@ mcp_chat() {
   echo "$ME: MCP   -> $1: $2 (isError:false)"
 }
 
-# cli_ask ID QUESTION: one `ta ask`; fails unless it exits 0 with an answer.
+# cli_ask ID QUESTION: one `ta ask`, bounded by E2E_WAIT_SECS like the MCP
+# turns; fails on a timeout, a non-zero exit or an empty answer.
 cli_ask() {
   local out="$SANDBOX/cli-$2.out" rc=0
-  env -i "${TA_ENV[@]}" "$TA_BIN" ask "$1" "$2" > "$out" 2> "$SANDBOX/cli-$2.err" 9>&- || rc=$?
+  BOUNDED_TOKEN="$2"
+  bounded_run $((WAIT_SECS * 10)) "$out" "$SANDBOX/cli-$2.err" env -i "${TA_ENV[@]}" "$TA_BIN" ask "$1" "$2" || rc=$?
+  [ "$rc" -ne 124 ] || fail "ta ask '$2' to $1 did not finish in ${WAIT_SECS}s"
   [ "$rc" -eq 0 ] || fail "ta ask '$2' to $1 exited $rc: $(head -c 200 "$SANDBOX/cli-$2.err" 2>/dev/null || true)"
   [ -s "$out" ] || fail "ta ask '$2' to $1 printed no answer"
   echo "$ME: CLI   -> $1: $2 (exit 0)"

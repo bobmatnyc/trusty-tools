@@ -30,9 +30,13 @@
 #                  a "FAIL: ... turn log is [got], expected [want]" line for
 #                  a wrong turn, a missing turn, a swapped order and an absent
 #                  log, and exits 0 for a matching log (the control)
-#     commit-*     the evidence commit is --commit, else the checkout's HEAD,
-#                  else the revision in `ta --version`, else the whole version
-#                  line, and "unknown" only with no source at all
+#     commit-*     the evidence commit is --commit, else the revision in
+#                  `ta --version` (-dirty kept), flagged MISMATCH when the
+#                  checkout HEAD differs; HEAD only when the version has no
+#                  revision; then the whole version line; "unknown" only
+#                  with no source at all
+#     bounded-*    a command past its limit is stopped (rc 124); a command
+#                  that finishes keeps its own status and output
 #     usage-commit --commit without a value exits 2; with a value it is accepted
 #
 # Usage: ./scripts/e2e_assistants_recovery_selftest.sh
@@ -183,12 +187,40 @@ commit_of() { bash -c '. "$1"; shift; resolve_commit "$@"' _ "$CHECKS" "$@"; }
 VERSION_LINE="trusty-assistants v0.1.0 (4e94dce51, 2026-12-03T02:39:26+07:00)"
 [ "$(commit_of abc123 "$WORK" "$VERSION_LINE")" = "abc123" ] || fail "commit-explicit: --commit did not win"
 if git -C "$SCRIPT_DIR" rev-parse HEAD > "$WORK/head.sha" 2>/dev/null; then
-  [ "$(commit_of "" "$SCRIPT_DIR" "$VERSION_LINE")" = "$(cat "$WORK/head.sha")" ] || fail "commit-git: not the checkout HEAD"
+  HEAD_SHA="$(cat "$WORK/head.sha")"
+  [ "$(commit_of "" "$SCRIPT_DIR" "trusty-assistants v0.1.0")" = "$HEAD_SHA" ] || fail "commit-git: HEAD not used when the version has no revision"
+  got="$(commit_of "" "$SCRIPT_DIR" "trusty-assistants v0.1.0 (1111111, 2026-12-03T02:39:26+07:00)")"
+  case "$got" in
+    "1111111 [MISMATCH:"*"$HEAD_SHA"*) ;;
+    *) fail "commit-mismatch: got [$got], expected the binary revision, a MISMATCH flag and HEAD $HEAD_SHA" ;;
+  esac
+  got="$(commit_of "" "$SCRIPT_DIR" "trusty-assistants v0.1.0 (${HEAD_SHA%"${HEAD_SHA#???????}"}, 2026-12-03T02:39:26+07:00)")"
+  [ "$got" = "${HEAD_SHA%"${HEAD_SHA#???????}"}" ] || fail "commit-match: got [$got], expected the bare binary revision"
+  got="$(commit_of "" "$SCRIPT_DIR" "trusty-assistants v0.1.0 (1111111-dirty, 2026-12-03T02:39:26+07:00)")"
+  case "$got" in
+    "1111111-dirty [MISMATCH:"*) ;;
+    *) fail "commit-dirty: got [$got], expected 1111111-dirty kept and flagged" ;;
+  esac
 fi
+[ "$(commit_of "" "$WORK" "trusty-assistants v0.1.0 (4e94dce51-dirty, 2026-12-03T02:39:26+07:00)")" = "4e94dce51-dirty" ] || fail "commit-dirty-nogit: -dirty lost"
 [ "$(commit_of "" "$WORK" "$VERSION_LINE")" = "4e94dce51" ] || fail "commit-version: not the ta --version revision"
 [ "$(commit_of "" "$WORK" "trusty-assistants v0.1.0")" = "trusty-assistants v0.1.0" ] || fail "commit-version-whole: not the version line"
 [ "$(commit_of "" "$WORK" "")" = "unknown" ] || fail "commit-none: not unknown with no source"
 echo "ok: commit-*"
+
+# bounded-*: a command past its limit is stopped and reported as 124; one that
+# finishes returns its own status.
+printf '#!/bin/sh\nsleep 30\n' > "$WORK/slow"
+chmod +x "$WORK/slow"
+bounded() { bash -c '. "$1"; shift; bounded_run "$@"; echo "rc=$?"' _ "$CHECKS" "$@"; }
+start="$(date +%s)"
+got="$(bounded 5 "$WORK/b.out" "$WORK/b.err" "$WORK/slow")"
+elapsed=$(( $(date +%s) - start ))
+[ "$got" = "rc=124" ] || fail "bounded-timeout: got [$got], expected rc=124"
+[ "$elapsed" -lt 10 ] || fail "bounded-timeout: took ${elapsed}s, the 0.5s limit was not enforced"
+got="$(bounded 50 "$WORK/b.out" "$WORK/b.err" sh -c 'echo hi; exit 3')"
+[ "$got" = "rc=3" ] && [ "$(cat "$WORK/b.out")" = "hi" ] || fail "bounded-status: got [$got]"
+echo "ok: bounded-*"
 
 if [ -n "$FAILED" ]; then
   echo "e2e_assistants_recovery_selftest: FAILED:$FAILED" >&2
