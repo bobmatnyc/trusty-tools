@@ -575,3 +575,54 @@ async fn create_rejects_a_malformed_managed_session_id() {
         "a rejected call must mint nothing"
     );
 }
+
+/// #12518 (code-critic MEDIUM): `session.create`'s losing managed-id mint
+/// answers `already_exists` and never binds the caller's workstream. The race
+/// is staged as in
+/// `task::protocol::tests::task_run_refused_managed_mint_never_binds_a_workstream`.
+/// Test: this test.
+#[tokio::test]
+async fn create_refused_managed_mint_never_binds_a_workstream() {
+    let registry = SessionRegistry::new();
+    let workstreams = crate::workstreams::test_shared_store().await;
+    let ws = workstreams
+        .lock()
+        .await
+        .create("open")
+        .await
+        .expect("create");
+    let guard = workstreams.lock().await;
+    let call = create(
+        &registry,
+        &workstreams,
+        json!({"task": "ship it", "managed_session_id": MANAGED_ID, "workstream_id": ws.to_string()}),
+        test_ctx(),
+    );
+    let racer = async {
+        tokio::task::yield_now().await;
+        registry
+            .create_with_id(
+                MANAGED_ID.to_string(),
+                "winner".to_string(),
+                None,
+                crate::binding::ProjectBinding::None,
+                true,
+            )
+            .expect("the racing mint wins");
+        drop(guard);
+    };
+    let (result, ()) = tokio::join!(call, racer);
+    let err = result.expect_err("the losing mint must be refused");
+    assert_eq!(err.code, -32009, "already_exists: {}", err.message);
+    let bound = workstreams
+        .lock()
+        .await
+        .get(ws)
+        .await
+        .expect("get")
+        .session_ids;
+    assert!(
+        !bound.contains(&MANAGED_ID.to_string()),
+        "a refused mint must not bind the workstream: {bound:?}"
+    );
+}

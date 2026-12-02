@@ -24,7 +24,7 @@ impl SessionRegistry {
     /// vacancy check and the insert share one registry lock, so a concurrent
     /// mint of the same id cannot overwrite the first one. The caller
     /// validates `id` (see `crate::session::managed_id`).
-    /// Errors: `-32010 already_exists` when `id` is already registered.
+    /// Errors: `-32009 already_exists` when `id` is already registered.
     /// Test: `registry_tests::create_with_id_mints_under_the_given_id`,
     /// `registry_tests::create_with_id_refuses_a_known_id`.
     pub fn create_with_id(

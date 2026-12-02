@@ -437,7 +437,6 @@ async fn task_run_with_permissions(
             // closure inside `resolve_validate_bind`, only after validation
             // passes, under the same store lock (TOCTOU-free; see that
             // helper's docs).
-            let mut mint_err = None;
             let (session_id, target) = crate::workstreams::protocol::resolve_validate_bind(
                 &workstreams,
                 p.workstream_id.as_deref(),
@@ -449,26 +448,18 @@ async fn task_run_with_permissions(
                     let agent = Some(agent_name.clone());
                     match &managed {
                         // #12518: mint under the managed id. A concurrent call
-                        // that minted it first surfaces as `already_exists`.
+                        // that minted it first is `already_exists`, returned
+                        // before any workstream bind.
                         Some(id) => registry
                             .create_with_id(id.clone(), task, agent, binding.clone(), p.no_delegate)
-                            .map(|s| s.id)
-                            .unwrap_or_else(|e| {
-                                mint_err = Some(e);
-                                id.clone()
-                            }),
-                        None => {
-                            registry
-                                .create_with_delegation(task, agent, binding.clone(), p.no_delegate)
-                                .id
-                        }
+                            .map(|s| s.id),
+                        None => Ok(registry
+                            .create_with_delegation(task, agent, binding.clone(), p.no_delegate)
+                            .id),
                     }
                 },
             )
             .await?;
-            if let Some(e) = mint_err {
-                return Err(e);
-            }
             if let Some(ws_id) = target {
                 registry.bind_workstream(&session_id, ws_id)?;
             }

@@ -1440,3 +1440,65 @@ async fn task_run_rejects_session_id_with_managed_session_id() {
     .expect_err("both ids at once must be rejected");
     assert_eq!(err.code, -32003);
 }
+
+/// #12518 (code-critic MEDIUM): a managed-id mint that loses a race to a
+/// concurrent mint answers `already_exists` and never binds the winner's id
+/// into the caller's workstream on disk.
+///
+/// Why: a pre-inserted id is simply adopted, so the race is staged: the test
+/// holds the workstream store lock while `task.run` passes its registry lookup
+/// and parks on that lock, inserts the id, then releases the lock.
+/// What: asserts `-32009 already_exists` and that the open workstream's `session_ids` stays
+/// free of the id.
+/// Test: this test.
+#[tokio::test]
+async fn task_run_refused_managed_mint_never_binds_a_workstream() {
+    let registry = Arc::new(SessionRegistry::new());
+    let agents = agents_dir();
+    let workstreams = crate::workstreams::test_shared_store().await;
+    let ws = workstreams
+        .lock()
+        .await
+        .create("open")
+        .await
+        .expect("create");
+    let guard = workstreams.lock().await;
+    let run = task_run(
+        Arc::clone(&registry),
+        json!({
+            "task_description": "say hi",
+            "managed_session_id": MANAGED_ID,
+            "workstream_id": ws.to_string(),
+        }),
+        ProjectBinding::None,
+        agents.path().to_path_buf(),
+        workstreams.clone(),
+    );
+    let racer = async {
+        tokio::task::yield_now().await;
+        registry
+            .create_with_id(
+                MANAGED_ID.to_string(),
+                "winner".to_string(),
+                None,
+                ProjectBinding::None,
+                false,
+            )
+            .expect("the racing mint wins");
+        drop(guard);
+    };
+    let (result, ()) = tokio::join!(run, racer);
+    let err = result.expect_err("the losing mint must be refused");
+    assert_eq!(err.code, -32009, "already_exists: {}", err.message);
+    let bound = workstreams
+        .lock()
+        .await
+        .get(ws)
+        .await
+        .expect("get")
+        .session_ids;
+    assert!(
+        !bound.contains(&MANAGED_ID.to_string()),
+        "a refused mint must not bind the workstream: {bound:?}"
+    );
+}

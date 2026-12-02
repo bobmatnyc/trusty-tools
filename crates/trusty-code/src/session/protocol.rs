@@ -393,23 +393,8 @@ async fn create(
         .map_err(|e| RpcError::invalid_argument(format!("session.create: {e}")))?;
     let managed =
         super::managed_id::parse_param(p.managed_session_id.as_deref(), "session.create")?;
-    let Some(id) = managed else {
-        return protocol_workstream::mint_bound_session(
-            registry,
-            workstreams,
-            p.workstream_id.as_deref(),
-            "session.create",
-            // #8184: solo unless the caller explicitly asks for the PM.
-            || {
-                registry
-                    .create_with_delegation(p.task, p.agent, binding, !p.delegate)
-                    .id
-            },
-        )
-        .await;
-    };
     // #12518: a known managed id is adopted under the reuse guards.
-    if let Ok(existing) = registry.status(&id) {
+    if let Some(existing) = managed.as_deref().and_then(|id| registry.status(id).ok()) {
         let shape = if p.delegate {
             super::managed_id::ShapeRequest::Delegating
         } else {
@@ -424,32 +409,24 @@ async fn create(
         )?;
         return Ok(json!(existing));
     }
-    // #12518: an unknown one mints under exactly that id. A concurrent mint of
-    // the same id surfaces as `already_exists`, checked before the registry
-    // bind so the winner's session is never rebound.
-    let mut mint_err = None;
-    let (session_id, target) = crate::workstreams::protocol::resolve_validate_bind(
+    protocol_workstream::mint_bound_session(
+        registry,
         workstreams,
         p.workstream_id.as_deref(),
         "session.create",
-        || {
-            registry
-                .create_with_id(id.clone(), p.task, p.agent, binding, !p.delegate)
-                .map(|s| s.id)
-                .unwrap_or_else(|e| {
-                    mint_err = Some(e);
-                    id.clone()
-                })
+        // #8184: solo unless the caller explicitly asks for the PM.
+        || match managed {
+            // #12518: mint under exactly the managed id. A concurrent mint of
+            // the same id is `already_exists`, returned before any bind.
+            Some(id) => registry
+                .create_with_id(id, p.task, p.agent, binding, !p.delegate)
+                .map(|s| s.id),
+            None => Ok(registry
+                .create_with_delegation(p.task, p.agent, binding, !p.delegate)
+                .id),
         },
     )
-    .await?;
-    if let Some(e) = mint_err {
-        return Err(e);
-    }
-    if let Some(ws_id) = target {
-        registry.bind_workstream(&session_id, ws_id)?;
-    }
-    Ok(json!(registry.status(&session_id)?))
+    .await
 }
 
 /// `session.list() -> [Session]` (vision spec Axiom 4).
