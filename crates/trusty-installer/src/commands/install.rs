@@ -90,7 +90,8 @@ mod install_start;
 /// `no_service` (the `--no-service` flag) — together with the [`NO_SERVICE_ENV`]
 /// environment opt-out — suppresses the Phase-7b launchd service bootstrap
 /// (#2556) so operators who manage launchd themselves, or CI, install binaries
-/// only.
+/// only. #12485: the verify tail and the deployment audit then start, probe and
+/// wait for no daemon; the exit code is 0 when binaries and versions pass.
 ///
 /// `force` (#3527) overrides the trusty-mpm supervisor downgrade guard (see
 /// `plist_bootstrap::decide_downgrade`) — it has no effect on any other member.
@@ -312,11 +313,14 @@ pub fn run(
     // consumers never see `all_ok: true` while the stack is actually down.
     // Skipped entirely by `--no-verify` (the install itself is unaffected).
     if !no_verify {
-        let verify = super::verify_tail::run_verify_tail(&selected);
+        // #12485: under --no-service, no daemon is probed, waited on or started.
+        let verify = super::verify_tail::run_verify_tail(&selected, service_enabled);
         report = report.with_verify(verify);
     }
     // #10607: record what landed; compare the machine with it unless --no-verify.
-    report = report.finish_deployment(&placements, no_verify, &super::deployment_record::finish);
+    // #12485: the audit asks no daemon under --no-service.
+    let finish = super::deployment_record::finisher_for(service_enabled);
+    report = report.finish_deployment(&placements, no_verify, finish);
 
     if json {
         // A failed machine-readable write must not exit 0: automation would

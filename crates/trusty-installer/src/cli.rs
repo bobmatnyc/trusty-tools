@@ -275,6 +275,13 @@ pub enum Commands {
 
         /// Install binaries only — skip the post-install launchd service
         /// bootstrap (#2556). Also settable via `TCTL_NO_SERVICE_BOOTSTRAP`.
+        ///
+        /// The verify step then checks binaries and versions only. It starts,
+        /// probes and waits for no daemon, and prints the command that starts
+        /// them (`tctl start && tctl status`), then `tctl ensure` to patch
+        /// `.mcp.json` and register the project. Exit code: 0 when every binary
+        /// installs and reports its version, 2 when any install or version
+        /// check fails (#12485).
         #[arg(long)]
         no_service: bool,
 
