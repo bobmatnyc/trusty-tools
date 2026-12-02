@@ -195,10 +195,16 @@ pub(crate) async fn run_child(
         tokio::select! {
             // #9879: a failed reap is kept until the group is killed below.
             status = &mut drive => Ok(status),
-            () = tokio::time::sleep(timeout) => Err(RunEnd::TimedOut(timeout, session.clone())),
-            sig = &mut shutdown => Err(RunEnd::Signalled(sig, session.clone())),
+            // `None` is the timeout, `Some(sig)` a signal; the end is built
+            // below, once `drive` no longer holds `session`.
+            () = tokio::time::sleep(timeout) => Err(None),
+            sig = &mut shutdown => Err(Some(sig)),
         }
     };
+    let outcome = outcome.map_err(|cut| match cut {
+        None => RunEnd::TimedOut(timeout, session.clone()),
+        Some(sig) => RunEnd::Signalled(sig, session.clone()),
+    });
     kill_group(pgid);
     match outcome {
         Ok(status) => {
