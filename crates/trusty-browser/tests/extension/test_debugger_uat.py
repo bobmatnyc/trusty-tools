@@ -8,9 +8,10 @@ What: one HTTP server answers a page with a button. Chromium loads a copy of the
 extension and a second, unrelated extension (no key, so a different id) whose setup.html
 is web-accessible. The commands run in the extension's service worker through
 TrustyPages.commands, as the native port would drive them.
+#12446: on that page the refused trusted click falls back to a page-script click (isTrusted false).
 Run: python3 -m pytest crates/trusty-browser/tests/extension/test_debugger_uat.py
 Test: `test_a_leftover_attachment_of_ours_is_freed_and_the_click_lands`,
-`test_another_extensions_frame_is_named_as_the_holder`.
+`test_another_extensions_frame_refuses_then_the_script_click_lands`.
 """
 
 import json
@@ -32,8 +33,10 @@ SETUP = """async () => {
 }"""
 ASK = """async ([tab, op, fields]) => {
   if (op === "leave_attached") { await chrome.debugger.attach({tabId:tab}, "1.3"); return {left:true}; }
+  // #12446: page_emulate takes no document.
+  const base = op === "page_emulate" ? {} : {document:null};
   try {
-    return await __qa.command({id:1, op, email:"qa@example.org", grant:"g", tab, document:null, ...fields});
+    return await __qa.command({id:1, op, email:"qa@example.org", grant:"g", tab, ...base, ...fields});
   } catch (error) { return __qa.failure({id:1, op}, error); }
 }"""
 FIND = {"role": None, "name": "Go", "text": None, "within_ref": None, "limit": 10}
@@ -111,17 +114,34 @@ def test_a_leftover_attachment_of_ours_is_freed_and_the_click_lands(site, tmp_pa
         assert ask("leave_attached", {}) == {"left": True}
         clicked = click(ask)
         assert "result" in clicked, clicked
+        assert clicked["result"]["path"] == "trusted", clicked  # #12446
         tab.wait_for_function("document.title === 'clicked true'", timeout=3000)
     browse(tmp_path, port, table, body)
 
 
-def test_another_extensions_frame_is_named_as_the_holder(site, tmp_path):
+def test_another_extensions_frame_refuses_then_the_script_click_lands(site, tmp_path):
+    """#12446: Chrome refuses the debugger and names the frame's holder; the click then lands as a script click."""
     port, table = site
 
-    def body(ask, _tab):
-        refused = click(ask)
+    def body(ask, tab):
+        refused = ask("page_emulate", {"javascript": True, "color_scheme": "dark", "width": 0, "height": 0})
         assert refused["error"] == "DebuggerBusy", refused
         assert refused["holder"] == "extension-frame", refused
         assert refused["cause"] == "Cannot access a chrome-extension:// URL of different extension", refused
         assert "password manager" in refused["next"], refused
+        tab.evaluate("() => { document.querySelector('button').onclick = e => { document.title = 'clicked ' + e.isTrusted; }; }")
+        clicked = click(ask)
+        assert clicked.get("result", {}).get("path") == "script", clicked
+        assert clicked["result"]["holder"] == "extension-frame", clicked
+        tab.wait_for_function("document.title === 'clicked false'", timeout=3000)
+        # page_click_at takes the same fallback at a viewport point.
+        tab.evaluate("() => { document.title = 'Sign in'; }")
+        at = tab.evaluate("""() => { const r = document.querySelector('button').getBoundingClientRect();
+          return {x: r.left + r.width / 2, y: r.top + r.height / 2, metrics: {css_width: innerWidth,
+            css_height: innerHeight, device_pixel_ratio: devicePixelRatio, zoom: 1, scroll_x: scrollX,
+            scroll_y: scrollY}}; }""")
+        top = ask("page_find", FIND)["result"]["document"]
+        pointed = ask("page_click_at", {"document": top, "dialog": "dismiss", **at})
+        assert pointed.get("result", {}).get("path") == "script", pointed
+        tab.wait_for_function("document.title === 'clicked false'", timeout=3000)
     browse(tmp_path, port, table, body, frame=True)

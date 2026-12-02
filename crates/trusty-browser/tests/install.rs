@@ -31,8 +31,9 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// #12437: the popup, codes.js, worker.js and pages.js lose the per-site typing grant;
 /// #12438: emulation.js bounds the debugger attach and frees the tab's turn when it hangs, and
 /// pages.js names the click stage on a refusal or OutcomeUnknown;
-/// #12440: pages.js forces one frame on a hidden tab before page_read reads it).
-const EMBEDDED_SIGNATURE: &str = "8adb96bdf89384922accf75813374d50af368a8f5a2d8783559672f04270bae0";
+/// #12440: pages.js forces one frame on a hidden tab before page_read reads it;
+/// #12446: pages.js falls back to a script click after a refused attach, and emulation.js marks a hung one).
+const EMBEDDED_SIGNATURE: &str = "fc6fce9bb092ec87b28b11ed146167dd54bd988e3784cd8e910de3f51c7df5b7";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";

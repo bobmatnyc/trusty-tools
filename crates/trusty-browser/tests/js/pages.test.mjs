@@ -112,7 +112,8 @@ test("coordinate input refuses a changed viewport or an outside point and types 
   withView(f);
   const metrics = {...M, zoom:1};
   const ok = await f.command("page_click_at", {grant, tab:7, document:"doc-7", x:100.25, y:50.25, metrics, dialog:"dismiss"});
-  assert.deepEqual(ok.result, {document:"doc-7"});
+  // #12446: a click names the path that ran.
+  assert.deepEqual(ok.result, {document:"doc-7", path:"trusted"});
   assert.deepEqual(cdpSteps(f), ["attach", "Page.enable", "Input.dispatchMouseEvent:mouseMoved",
     "Input.dispatchMouseEvent:mousePressed", "Input.dispatchMouseEvent:mouseReleased", "Runtime.evaluate", "detach"]);
   assert.equal(f.cdp[2].params.x, 100.25);
