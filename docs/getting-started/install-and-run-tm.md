@@ -104,7 +104,7 @@ curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.
 
 **Pin a specific version:**
 ```bash
-TRUSTY_VERSION=x.y.z curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh
+curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | TRUSTY_VERSION=x.y.z sh
 ```
 
 **Environment variables:**
@@ -303,7 +303,7 @@ location is also overridable via `TRUSTY_INSTALL_DIR`. Use `rm -f` so a name
 that is already missing doesn't stop the command:
 
 ```bash
-rm -f ~/.cargo/bin/{trusty-mpm,tm,trusty-memory,trusty-search,tctl}
+rm -f ~/.cargo/bin/{trusty-mpm,tm,trusty-memory,trusty-search,trusty-installer,tctl}
 ```
 
 (`trusty-mpm` installs two binaries, `trusty-mpm` and `tm` — both need
@@ -333,7 +333,7 @@ reinstall the tool.
 Confirm everything is gone:
 
 ```bash
-command -v trusty-mpm tm trusty-memory trusty-search tctl
+command -v trusty-mpm tm trusty-memory trusty-search trusty-installer tctl
 ```
 
 Every name should print nothing.
@@ -410,13 +410,13 @@ See [claude-mpm vs trusty-mpm — Differences & Install](./claude-mpm-vs-trusty-
 |---|---|
 | `tm` | Guided setup + launch a Claude Code session in a tmux window. |
 | `tm doctor` | Full health check (agents, skills, daemons, worktrees). |
-| `tm sessions` | List all active sessions. |
+| `tm ls` | List all active sessions. |
 | `tm worktrees [--json] [--no-size]` | Count and size of the worktrees the machine-wide ledger (`~/.trusty-mpm/worktrees.jsonl`) records, per project. |
-| `tm secrets <verb>` | Project secrets through the trusty-secrets socket: `set`, `list`, `remove`, `import`, `copy`, `doctor`. No verb prints a value. |
+| `tm secrets <verb>` | Project secrets through the trusty-secrets socket: `set`, `list`, `remove`, `import`, `copy`, `assign`, `doctor`. No verb prints a value. |
 | `tm memory forget <drawer-id>` | Delete one trusty-memory drawer. `--fact-key <key>` names the drawer by its slot instead of its id. |
-| `tm services` | Manifest-driven daemon status. trusty-search is probed over its Unix socket. |
-| `tm run <command>` | Run a command in a managed session. |
-| `tm load` | Provision a managed workspace in the current project. |
+| `tm services list` | Manifest-driven daemon status. trusty-search is probed over its Unix socket. |
+| `tm run <owner>/<repo>` | Clone or refresh the project, then start its session in a tmux pane. |
+| `tm load <alias>` | Clone or refresh the managed workspace for a registered alias. |
 | `tm --version` | Print trusty-mpm version. |
 | `tm --help` | Show all available commands. |
 
@@ -424,8 +424,7 @@ See [claude-mpm vs trusty-mpm — Differences & Install](./claude-mpm-vs-trusty-
 
 | Variable | Effect |
 |---|---|
-| `TRUSTY_MEMORY_URL` | Override trusty-memory daemon URL (e.g., for CI). Default: auto-discovered. |
-| `TRUSTY_SEARCH_URL` | Override trusty-search daemon URL. Default: auto-discovered. |
+| `TRUSTY_MEMORY_SOCKET` | Unix socket path of the trusty-memory daemon (e.g., for CI). Default: the socket in the daemon's data directory. |
 | `TRUSTY_SEARCH_SOCKET` | Unix socket `tm`, `tctl` and the `trusty-search` CLI dial to reach the daemon. Default: the socket in the daemon's data directory. |
 | `RUST_LOG` | Set tracing level (e.g., `RUST_LOG=debug` for verbose output). |
 

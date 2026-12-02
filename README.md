@@ -113,7 +113,7 @@ Machine-wide code search daemon with hybrid BM25 + vector + knowledge-graph fusi
 cargo install trusty-search
 trusty-search start
 trusty-search index ~/Projects/myproj --name myproj
-trusty-search query "fn authenticate" --index myproj
+trusty-search query "fn authenticate" --indexes myproj
 ```
 
 **MCP tools:** `search`, `search_lexical`, `search_semantic`, `search_kg`, `search_all`, `search_similar`, `grep`, `typeahead`, `get_call_chain`, `index_file`, `remove_file`, `list_indexes`, `create_index`, `delete_index`, `reindex`, `index_status`, `list_chunks`, `search_health`, `chat`, `console_metrics`, `add_root`
@@ -175,7 +175,7 @@ over a Unix socket, and exposes MCP over stdio.
 cargo run -p trusty-search -- start
 
 # 2. start the analyze sidecar
-cargo run -p trusty-analyze -- --search-url http://127.0.0.1:7878 start
+cargo run -p trusty-analyze -- serve
 
 # 3. analyze a named index
 cargo run -p trusty-analyze -- analyze <index-id> --top-k 20
@@ -411,8 +411,8 @@ cargo build --release
 cargo test
 
 # Install the CLI tools
-cargo install --path crates/trusty-search --locked
-# More tools available via: cargo install --path crates/<crate>
+cargo install --git https://github.com/bobmatnyc/trusty-tools trusty-search --locked
+# More tools available via: cargo install --git https://github.com/bobmatnyc/trusty-tools <crate> --locked
 ```
 
 ## Build & Test Commands
