@@ -22,6 +22,8 @@
 
 mod api;
 mod ctx;
+// #12302: the cache's reader is the W4b viz view (#12299), behind the seam.
+#[allow(dead_code)]
 mod diskswr;
 mod docs;
 mod events;
@@ -46,6 +48,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+#[allow(unused_imports)] // #12302: used by the W4b viz view and the tests.
 pub(crate) use diskswr::Compute;
 pub use diskswr::DiskSwr;
 pub use events::{Broker, Event, VersionSource};
@@ -147,6 +150,9 @@ pub enum ServeError {
     Store(String),
 }
 
+/// `server.harness_body` memo: the snapshot, its JSON and its gzip.
+pub(crate) type HarnessBody = (Arc<PyValue>, Vec<u8>, Vec<u8>);
+
 /// The server's shared state, explicit (no globals).
 pub(crate) struct State {
     pub(crate) opts: ServeOptions,
@@ -160,7 +166,7 @@ pub(crate) struct State {
     pub(crate) harness: HarnessCache,
     pub(crate) harness_fast: HarnessCache,
     pub(crate) fleet: HarnessCache,
-    pub(crate) hbody: Mutex<Option<(Arc<PyValue>, Vec<u8>, Vec<u8>)>>,
+    pub(crate) hbody: Mutex<Option<HarnessBody>>,
     pub(crate) broker: Broker,
     pub(crate) doc_put: Mutex<()>,
 }

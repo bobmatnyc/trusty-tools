@@ -134,8 +134,7 @@ pub(crate) fn read_request(
         ))));
     }
     let mut headers = Vec::new();
-    loop {
-        let Some(h) = read_line(r)? else { break };
+    while let Some(h) = read_line(r)? {
         if h.len() as u64 > MAX_LINE {
             return Ok(Some(Err((431, "Line too long".into()))));
         }
