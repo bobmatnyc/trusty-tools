@@ -260,7 +260,7 @@ If a `bootstrap` fails after a successful `bootout`, the service is down. Stop
 and report, with the tail of its `StandardErrorPath` log. Do not use
 `launchctl load` and do not start the process by hand.
 
-### 5.2 Content deploy (rollup installs only; Architect ruling 2026-12-02 12:42Z)
+### 5.2 Content deploy (rollup installs only)
 
 A rollup install deploys the content bundle once, after the binaries and
 services above, from the rollup head. Do not deploy content before that
