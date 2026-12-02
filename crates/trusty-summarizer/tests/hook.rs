@@ -38,16 +38,12 @@ struct Fixture {
 /// A shell script that prints `hello` as its hello line, then waits for
 /// stdin to close: enough for the CLI's `worker` check.
 fn stand_in_worker(dir: &Path, name: &str, hello: &Hello) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-    let path = dir.join(name);
     let line = serde_json::to_string(hello).unwrap();
-    std::fs::write(
-        &path,
-        format!("#!/bin/sh\nprintf '%s\\n' '{line}'\ncat >/dev/null\n"),
+    shell_script(
+        dir,
+        name,
+        &format!("printf '%s\\n' '{line}'\ncat >/dev/null\n"),
     )
-    .unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    path
 }
 
 impl Fixture {
@@ -101,10 +97,15 @@ impl Fixture {
         } else {
             "bin-without"
         };
+        self.run_on_path(input, &self.tmp.path().join(bin), worker)
+    }
+
+    /// The hook with `PATH` set to `path` alone.
+    fn run_on_path(&self, input: &Value, path: &Path, worker: &Path) -> Output {
         let mut child = Command::new(python3())
             .arg("-I")
             .arg(script())
-            .env("PATH", self.tmp.path().join(bin))
+            .env("PATH", path)
             .env("TRUSTY_SUMMARIZER_CONVERT", worker)
             .env(
                 "TRUSTY_SUMMARIZER_CONFIG",
@@ -331,5 +332,63 @@ fn converted_read_is_allowed_when_the_worker_cannot_serve() {
         }
         let at = f.run_with_worker(&read_input(&f.doc("at.md")), true, worker);
         assert!(decision(&at).is_some(), "at.md allowed with {kind}");
+    }
+}
+
+/// Writes an executable `#!/bin/sh` script `body` at `dir/name`.
+fn shell_script(dir: &Path, name: &str, body: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join(name);
+    std::fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+/// Why (#12470, code-critic HIGH): a CLI older than the `worker` subcommand
+/// exits 2 with nothing on stdout; allowing on that bypasses a healthy
+/// worker and the routing ruling.
+/// What: such a CLI on PATH keeps the PDF and Office deny.
+/// Test: This is the test.
+#[test]
+fn converted_read_is_denied_when_the_cli_has_no_worker_subcommand() {
+    let f = Fixture::new();
+    let old = f.tmp.path().join("bin-old");
+    std::fs::create_dir(&old).unwrap();
+    shell_script(
+        &old,
+        "trusty-summarizer",
+        "echo \"error: unrecognized subcommand '$1'\" >&2\nexit 2\n",
+    );
+    for name in ["a.pdf", "b.DOCX", "c.pptx"] {
+        let out = f.run_on_path(&read_input(&f.doc(name)), &old, &f.worker);
+        assert!(
+            decision(&out).is_some(),
+            "{name} allowed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+/// Why (#12470, code-critic HIGH): a worker that is slow to say hello is
+/// not an absent one; allowing on a timeout bypasses the routing ruling.
+/// What: a worker that never sends its hello gives `worker_timeout`, and the
+/// PDF and Office deny stays.
+/// Test: This is the test.
+#[test]
+fn converted_read_is_denied_when_the_worker_never_says_hello() {
+    let f = Fixture::new();
+    std::fs::write(
+        f.tmp.path().join("config.toml"),
+        "[convert]\nstart_timeout_ms = 300\n",
+    )
+    .unwrap();
+    let silent = shell_script(f.tmp.path(), "worker-silent", "cat >/dev/null\n");
+    for name in ["a.pdf", "b.DOCX", "c.pptx"] {
+        let out = f.run_with_worker(&read_input(&f.doc(name)), true, &silent);
+        assert!(
+            decision(&out).is_some(),
+            "{name} allowed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 }
