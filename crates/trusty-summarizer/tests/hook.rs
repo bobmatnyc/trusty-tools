@@ -382,7 +382,13 @@ fn converted_read_is_denied_when_the_worker_never_says_hello() {
         "[convert]\nstart_timeout_ms = 300\n",
     )
     .unwrap();
-    let silent = shell_script(f.tmp.path(), "worker-silent", "cat >/dev/null\n");
+    // Builtins only: the hook's PATH holds no `cat`, and a worker that exits
+    // is `worker_crashed`, not a missing hello.
+    let silent = shell_script(
+        f.tmp.path(),
+        "worker-silent",
+        "while read -r _; do :; done\n",
+    );
     for name in ["a.pdf", "b.DOCX", "c.pptx"] {
         let out = f.run_with_worker(&read_input(&f.doc(name)), true, &silent);
         assert!(
