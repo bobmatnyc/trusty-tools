@@ -1,6 +1,7 @@
 """Goldens for the W3d2 task_tag remainder (#12293): parse_pulse, has_task, strip_tags, relay_check.
 
-The voice-relay marker is the bundled copy's any-name pattern; the compliance log goes to a temp inbox.
+The script's voice-relay marker names the owner; the generator puts the synthetic name OWNER in its place (the port
+reads it from the config's `owner_name`). The compliance log goes to a temp inbox.
 Usage: python3 -I -B gen_tag.py <architect>/scripts > tag.json
 """
 import json
@@ -12,7 +13,8 @@ import tempfile
 sys.path.insert(0, sys.argv[1])
 import task_tag as tt  # noqa: E402
 
-tt.VOICE_RE = re.compile(r"\[[A-Za-z][A-Za-z .-]{0,39} via Codex")
+OWNER = "Owner"
+tt.VOICE_RE = re.compile(r"\[" + re.escape(OWNER) + " via Codex")
 
 PULSES = [
     "", "   \n\t", "no tag here", "Task: zyx-T0b@1120", "Task: zyx-T0b", "Task: T93", "Task: T9", "Task: T93abc",
@@ -36,6 +38,8 @@ RELAYS = [
     ["[Owner via Codex 12:00] go", "task-assign", False, False, "tm-a"],
     ["[Owner Name. via Codex] go", "task-assign", False, False, "tm-a"],
     ["[1x via Codex] go", "task-assign", False, False, "tm-b"],
+    ["[Other via Codex] go", "task-assign", False, False, "tm-b"],
+    ["see [Owner via Codex", "task-assign", False, False, "tm-b"],
     ["go do it", "status", False, False, "tm-a"],
     ["go do it", "task-assign", False, True, "tm-a"],
     ["go été", "task-assign", False, False, "tm-é"],

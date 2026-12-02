@@ -11,7 +11,8 @@
 //! (the factory sessions, the owner's label) come from `local/rig.json`
 //! and `local/architect.json`, never constants.
 //! Departures: `factory-tasks seed` takes ids from the store snapshot
-//! without the id counter hint, and plans its documents into the trial
+//! without the id counter hint (a dry run names one next id for every
+//! session, as the script does), and plans its documents into the trial
 //! dashboard log; the factory sender aliases and per-session actions have
 //! no rig key yet, so every session reports under its own name and gets
 //! the common actions.
@@ -108,13 +109,7 @@ pub fn run(
     match verb {
         "factory-tasks" => factory_tasks(args, checkout, shadow, deps, now),
         "task-tag" => {
-            let (err, code) = tag_relay::main(
-                args,
-                (deps.env)("TASK_TAG_MODE").as_deref(),
-                checkout,
-                shadow,
-                now,
-            );
+            let (err, code) = tag_relay::main(args, deps.env, checkout, shadow, now);
             outcome(String::new(), err, code)
         }
         // #12471: every task_pulse.py verb lives in cli_pulse.
@@ -122,8 +117,11 @@ pub fn run(
     }
 }
 
-const FACTORY_USAGE: &str =
-    "usage: factory_tasks.py [-h] [--root ROOT] [--dry-run] [--cadence CADENCE] {seed,check}";
+// #12471: argparse wraps the usage at 78 columns.
+const FACTORY_USAGE: &str = concat!(
+    "usage: factory_tasks.py [-h] [--root ROOT] [--dry-run] [--cadence CADENCE]\n",
+    "                        {seed,check}"
+);
 
 fn factory_tasks(
     args: &[String],
@@ -230,6 +228,11 @@ fn factory_cmd(
     }
     let mut next = || {
         let id = crate::dashboard::ids::next_id(&snap, 'T')?;
+        // #12471: a dry run stores nothing, so the script's next snapshot
+        // names the same id for every session.
+        if dry {
+            return Some(id);
+        }
         if let Some(items) = snap.get_mut("items") {
             items.push(Doc {
                 id: id.clone(),

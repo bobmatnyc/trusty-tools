@@ -8,7 +8,8 @@
 //! [`Json::dump_spaced`] text), [`read_state`] (an absent file is `None`, an
 //! unreadable or corrupt one is an error), [`append_lines`] and
 //! [`atomic_write`], and [`DashWrite`] with [`record_dash_writes`] (the
-//! planned dashboard updates, appended to the trial store's dashboard log).
+//! planned dashboard updates, appended to the trial store's dashboard log by
+//! [`append_dash_lines`], which creates no file for no update).
 //! Test: `work_driver_matches_python`, `work_driver_corrupt_state_fails_closed`.
 // #12293: W3d2 tasks part 2.
 
@@ -144,7 +145,21 @@ impl DashWrite {
 /// The append failure.
 pub fn record_dash_writes(shadow: &ShadowRoot, writes: &[DashWrite]) -> Result<(), String> {
     let lines: Vec<String> = writes.iter().map(|w| ascii(&w.to_json().dump())).collect();
-    append_lines(&shadow.dashboard_writes(), &lines)
+    append_dash_lines(shadow, &lines)
+}
+
+/// Why: the scripts write one store update at a time, so no update means no
+/// trial log (#12471: a dry run created an empty one).
+/// What: appends `lines` to `<shadow>/dashboard-writes.jsonl`; no lines, no file.
+/// Test: `cli_dry_runs_create_no_dashboard_log`, `steer_records_no_log_for_no_writes`.
+///
+/// # Errors
+/// The append failure.
+pub fn append_dash_lines(shadow: &ShadowRoot, lines: &[String]) -> Result<(), String> {
+    if lines.is_empty() {
+        return Ok(());
+    }
+    append_lines(&shadow.dashboard_writes(), lines)
 }
 
 /// A JSON number as `f64` (`int` or `float`), else `None`.
