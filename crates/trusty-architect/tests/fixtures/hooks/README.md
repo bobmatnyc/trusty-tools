@@ -32,3 +32,48 @@ Goldens for `tests/hooks_w3c2_parity.rs`.
 - Ids are synthetic `aq-` ids.
 
 Regenerate: `python3 -I gen_w3c2.py <architect checkout> 703709e56f > golden_w3c2.json`.
+
+## W3c-4 (#12291): hook latency, AC3 of #12034
+
+AC3: "Hook latency stays under today's shell start time, measured and recorded;
+a slow run does not delay the Stop hook past the budget." #12034 names no place
+for the record, so it sits here beside the goldens the harness reads.
+
+- `latency.py` times each hook on one golden case, the same input for both
+  implementations: `footer-absent`, `start-session`, `prose-poll` and the
+  empty dedupe build. The Python is `scripts/` exported with `git archive` into
+  a temp checkout, run through a wrapper shaped like today's `.sh`; the Rust is
+  the release `trusty-architect-hooks`. Every run gets a fresh world and starts
+  under `env -i` with only `PATH`, `HOME=<root>/home` and the case's variables.
+- Today's shell start is the same wrapper exec'ing `python3 -c ''`. The gate is
+  Rust warm p95 under the shell-start p50 for every hook, plus the slow run: a
+  per-PM ledger and a `tmux` that never answers, so the pane lookup hits its
+  5 s bound, must end inside the 10 s Stop hook `timeout`.
+- The cold run is not gated. The first exec of a new binary pays the macOS
+  executable scan once (175.4 ms in the first measurement below; 37.3 ms on the
+  second, already-scanned binary), as the first Python run pays its bytecode
+  compile.
+- `pending-hook-dedupe`: the Rust sources are no-ops until the cutover, so its
+  Rust time is a lower bound; the Python reads its empty export.
+
+Run: `env -i PATH=/opt/homebrew/bin:/usr/bin:/bin HOME=/tmp/aq-w3c4/home python3 -I latency.py <release hooks binary> <architect checkout> <commit> /tmp/aq-w3c4 50`
+
+Result, 2026-12-02, Apple M4 Max, macOS 26.6.2, Python 3.14.8, load ~10,
+Architect `scripts/` at `ddfe7841ee`, binary built from `cad5e31993`. 50 warm
+runs plus 1 cold per cell, ms:
+
+| hook | impl | cold | p50 | p95 | max |
+|---|---|---:|---:|---:|---:|
+| shell start (reference) | sh + python3 | 25.0 | 24.1 | 28.6 | 34.9 |
+| dash-footer-stop | rust | 37.3 | 6.3 | 6.9 | 8.3 |
+| dash-footer-stop | python | 95.0 | 52.6 | 55.9 | 57.4 |
+| ilio-start | rust | 6.6 | 6.4 | 7.3 | 7.6 |
+| ilio-start | python | 37.5 | 38.6 | 41.3 | 46.9 |
+| ilio-stop | rust | 6.5 | 6.7 | 10.1 | 25.6 |
+| ilio-stop | python | 50.7 | 48.2 | 54.1 | 59.6 |
+| pending-hook-dedupe | rust | 6.8 | 6.8 | 7.7 | 9.0 |
+| pending-hook-dedupe | python | 58.1 | 42.4 | 45.8 | 52.7 |
+
+Slow run, `ilio-stop`, 3 runs: Rust max 5018.1 ms; Python max 10060.6 ms. The
+Python time is two 5 s tmux bounds back to back, so today's script ends past
+the 10 s Stop hook timeout. Verdict: PASS. Every output matched.
