@@ -18,6 +18,8 @@ pub mod bundles;
 pub mod config;
 // #9396: `tm content update` once trusty-mpm lands.
 pub mod content_step;
+// #12487: hold each socket daemon's data dir at 0700 during install.
+pub mod data_dirs;
 pub mod dependency_graph;
 // #10607: what install placed, and whether the machine still matches it.
 mod deployment_probe;
