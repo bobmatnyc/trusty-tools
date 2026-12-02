@@ -335,3 +335,45 @@ fn wait_exit(child: &mut std::process::Child) -> std::process::ExitStatus {
         std::thread::sleep(Duration::from_millis(50));
     }
 }
+
+#[test]
+fn mcp_chat_continues_the_cli_instances_turn_log() {
+    use serde_json::{Value, json};
+    use std::io::Write;
+
+    let env = Env::new();
+    assert_answered(&env.ask("first turn via CLI"));
+    env.wait_idle();
+    let mut client = env
+        .ta()
+        .arg("mcp-serve")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("MCP client");
+    let call = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
+        "name":"chat","arguments":{"instance":"e2e","question":"second turn via MCP"}
+    }});
+    writeln!(client.stdin.take().unwrap(), "{call}").unwrap();
+    let output = client.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["result"]["isError"], false, "{reply}");
+    assert_eq!(reply["result"]["content"][0]["text"], ECHO_ANSWER);
+    env.wait_idle();
+    let path = env
+        .home
+        .path()
+        .join("trusty-agents/e2e/stores/ask-turns.jsonl");
+    let log = std::fs::read_to_string(path).unwrap();
+    let questions: Vec<_> = log
+        .lines()
+        .map(|line| {
+            serde_json::from_str::<Value>(line).unwrap()["question"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(questions, ["first turn via CLI", "second turn via MCP"]);
+}
