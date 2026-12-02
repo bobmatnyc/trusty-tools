@@ -131,10 +131,7 @@ pub(crate) async fn run(action: FleetAction) -> anyhow::Result<()> {
             // See G0b auto-setup: reports its own failures; #11587: only a
             // failed trusty-browser sign fails init.
             let signing = crate::commands::auto_setup::run_and_print();
-            if report.failed() {
-                bail!("tm fleet init failed; see the FAILED step above");
-            }
-            signing.context("tm fleet init failed")
+            init_verdict(&report, signing)
         }
         FleetAction::Status { dir, json, session } => {
             let session = session.as_deref().map(SessionNames::new).transpose()?;
@@ -297,6 +294,20 @@ pub(crate) struct InitReport {
     /// The daemon registration to send, set only when the Architect's
     /// session runs bound (#8942); [`run`] sends it.
     pub(crate) registration: Option<trusty_mpm::session_manager::ArchitectRegistration>,
+}
+
+/// The closing verdict of `tm fleet init`: failed steps first, then signing.
+///
+/// Why (#12447): `tctl install` (#12443) reads the browser-sign error text as
+/// "only the browser is unsigned"; that holds only while a failed step is
+/// reported ahead of the sign failure.
+/// What: a pure extraction of the former inline check, no behaviour change.
+/// Test: `a_failed_init_step_is_reported_before_a_browser_sign_failure`.
+pub(crate) fn init_verdict(report: &InitReport, signing: anyhow::Result<()>) -> anyhow::Result<()> {
+    if report.failed() {
+        bail!("tm fleet init failed; see the FAILED step above");
+    }
+    signing.context("tm fleet init failed")
 }
 
 impl InitReport {
