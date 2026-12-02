@@ -86,6 +86,11 @@ pub struct InstallOutcome {
     /// tampered download, and a run that exits 0 after seeing one has not
     /// reported it.
     pub integrity_ok: bool,
+    /// #12262, #12278: `false` ONLY when the cargo fallback failed after the
+    /// release list could not be fetched or a resolved release's archive was
+    /// not. Like `integrity_ok` it is not filtered by `required`: neither is
+    /// "no release published".
+    pub release_ok: bool,
     /// #10042: selected only through a soft edge (an event producer's bus,
     /// `StableMember::soft`). Never gates the verdict.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -105,6 +110,43 @@ impl InstallOutcome {
     /// yields `all_ok == false` from `ok`, independent of this default).
     pub(super) fn service_not_attempted() -> (bool, String) {
         (true, String::new())
+    }
+
+    /// The outcome of a member whose install failed (#12278).
+    ///
+    /// Why: `install_all` decides from these fields whether the row is an
+    /// error or an optional skip, and the report folds the same fields into
+    /// the exit code, so both read one classification.
+    /// What: `integrity_ok` from [`super::is_integrity_failure`]; `release_ok`
+    /// is `false` when the error carries a
+    /// [`crate::download::ArchiveUnavailable`] or a
+    /// [`crate::download::ReleaseListUnavailable`]; `detail` is the full chain.
+    /// Test: `tests::an_optional_member_missing_its_release_archive_fails_the_install`,
+    /// `tests::a_release_list_403_fails_the_install_naming_it`.
+    pub(super) fn failed(member: &str, required: bool, soft: bool, e: &anyhow::Error) -> Self {
+        let (service_ok, service_detail) = Self::service_not_attempted();
+        Self {
+            member: member.to_owned(),
+            ok: false,
+            detail: format!("{e:#}"),
+            service_ok,
+            service_detail,
+            shadow_ok: true,
+            shadow_detail: String::new(),
+            required,
+            soft,
+            integrity_ok: !super::is_integrity_failure(e),
+            release_ok: e
+                .downcast_ref::<crate::download::ArchiveUnavailable>()
+                .is_none()
+                && e.downcast_ref::<crate::download::ReleaseListUnavailable>()
+                    .is_none(),
+        }
+    }
+
+    /// Whether this failed row is an error rather than an optional skip.
+    pub(super) fn is_hard_failure(&self) -> bool {
+        self.required || !self.integrity_ok || !self.release_ok
     }
 }
 
@@ -201,7 +243,8 @@ impl InstallReport {
                 |m| m.soft,
                 |m| m.ok && m.service_ok && m.shadow_ok,
             )
-            && members.iter().all(|m| m.integrity_ok);
+            // #12262, #12278: an unusable release fails the run too.
+            && members.iter().all(|m| m.integrity_ok && m.release_ok);
         Self {
             command: "install",
             members,
@@ -619,7 +662,7 @@ pub(super) fn summary_lines(report: &InstallReport) -> SummaryLines {
         split
             .non_gating
             .iter()
-            .filter(|m| !m.integrity_ok)
+            .filter(|m| !m.integrity_ok || !m.release_ok)
             .map(|m| format!("{}: {}", m.member, m.detail)),
     );
 
@@ -648,15 +691,19 @@ pub(super) fn summary_lines(report: &InstallReport) -> SummaryLines {
         skipped: split
             .non_gating
             .iter()
-            .filter(|m| !m.ok && m.integrity_ok)
+            .filter(|m| !m.ok && m.integrity_ok && m.release_ok)
             .map(|m| {
                 // #10042: a soft member was never asked for.
-                let why = if m.soft {
-                    "optional, used by a selected member"
+                if m.soft {
+                    format!(
+                        "{}: skipped (optional, used by a selected member)",
+                        m.member
+                    )
                 } else {
-                    "no prebuilt for this platform"
-                };
-                format!("{}: skipped ({why})", m.member)
+                    // #12278: name the real cause, not a fixed platform reason.
+                    let cause = m.detail.lines().next().unwrap_or_default();
+                    format!("{}: skipped (optional: {cause})", m.member)
+                }
             })
             .collect(),
     }
