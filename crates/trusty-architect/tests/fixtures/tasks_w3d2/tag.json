@@ -1,0 +1,648 @@
+{
+ "pulse": [
+  [
+   "",
+   "none",
+   null
+  ],
+  [
+   "   \n\t",
+   "none",
+   null
+  ],
+  [
+   "no tag here",
+   "none",
+   null
+  ],
+  [
+   "Task: zyx-T0b@1120",
+   "ok",
+   {
+    "kind": "il",
+    "id": "zyx-T0b",
+    "stamp": "1120",
+    "done": null,
+    "est": null,
+    "remaining": null,
+    "pct": null,
+    "line": "Task: zyx-T0b@1120"
+   }
+  ],
+  [
+   "Task: zyx-T0b",
+   "reject",
+   "malformed tag (grammar: Task: <id>@<MMDD> | done: <text> | est: <text> | remaining: <text> | pct: <n>)"
+  ],
+  [
+   "Task: T93",
+   "ok",
+   {
+    "kind": "dash",
+    "id": "T93",
+    "stamp": null,
+    "done": null,
+    "est": null,
+    "remaining": null,
+    "pct": null,
+    "line": "Task: T93"
+   }
+  ],
+  [
+   "Task: T9",
+   "reject",
+   "malformed tag (grammar: Task: <id>@<MMDD> | done: <text> | est: <text> | remaining: <text> | pct: <n>)"
+  ],
+  [
+   "Task: T93abc",
+   "reject",
+   "malformed tag (grammar: Task: <id>@<MMDD> | done: <text> | est: <text> | remaining: <text> | pct: <n>)"
+  ],
+  [
+   "Task: T93ab",
+   "ok",
+   {
+    "kind": "dash",
+    "id": "T93ab",
+    "stamp": null,
+    "done": null,
+    "est": null,
+    "remaining": null,
+    "pct": null,
+    "line": "Task: T93ab"
+   }
+  ],
+  [
+   "Task: T93 | done: wrote it | est: 2h | remaining: tests | pct: 40",
+   "ok",
+   {
+    "kind": "dash",
+    "id": "T93",
+    "stamp": null,
+    "done": "wrote it",
+    "est": "2h",
+    "remaining": "tests",
+    "pct": 40,
+    "line": "Task: T93 | done: wrote it | est: 2h | remaining: tests | pct: 40"
+   }
+  ],
+  [
+   "Task: T93 | done: wrote it | pct: 140%",
+   "ok",
+   {
+    "kind": "dash",
+    "id": "T93",
+    "stamp": null,
+    "done": "wrote it",
+    "est": null,
+    "remaining": null,
+    "pct": 100,
+    "line": "Task: T93 | done: wrote it | pct: 140%"
+   }
+  ],
+  [
+   "Task: T93 | pct: 1234",
+   "reject",
+   "malformed tag (grammar: Task: <id>@<MMDD> | done: <text> | est: <text> | remaining: <text> | pct: <n>)"
+  ],
+  [
+   "Task: T93 | est: 1h | done: x",
+   "reject",
+   "malformed tag (grammar: Task: <id>@<MMDD> | done: <text> | est: <text> | remaining: <text> | pct: <n>)"
+  ],
+  [
+   "Task: T93 | done: a  | est: b",
+   "ok",
+   {
+    "kind": "dash",
+    "id": "T93",
+    "stamp": null,
+    "done": "a ",
+    "est": "b",
+    "remaining": null,
+    "pct": null,
+    "line": "Task: T93 | done: a  | est: b"
+   }
+  ],
+  [
+   "Task: T93 | done:  | est: b",
+   "reject",
+   "malformed tag (grammar: Task: <id>@<MMDD> | done: <text> | est: <text> | remaining: <text> | pct: <n>)"
+  ],
+  [
+   "Task: T93 | done: a| est: b",
+   "reject",
+   "malformed tag (grammar: Task: <id>@<MMDD> | done: <text> | est: <text> | remaining: <text> | pct: <n>)"
+  ],
+  [
+   "Task: zyx-T0b@1120 | done: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "ok",
+   {
+    "kind": "il",
+    "id": "zyx-T0b",
+    "stamp": "1120",
+    "done": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "est": null,
+    "remaining": null,
+    "pct": null,
+    "line": "Task: zyx-T0b@1120 | done: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   }
+  ],
+  [
+   "Task: zyx-T0b@1120 | done: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "reject",
+   "malformed tag (grammar: Task: <id>@<MMDD> | done: <text> | est: <text> | remaining: <text> | pct: <n>)"
+  ],
+  [
+   "Task: T93 | est: yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+   "reject",
+   "malformed tag (grammar: Task: <id>@<MMDD> | done: <text> | est: <text> | remaining: <text> | pct: <n>)"
+  ],
+  [
+   "body\nTask: T93 | done: x\nmore text",
+   "reject",
+   "tag is not the last line"
+  ],
+  [
+   "body\n  Task: T93 done\nafter",
+   "none",
+   null
+  ],
+  [
+   "prose\n\nTask: zyx-T0b@1120 | pct: 50   \n\n",
+   "ok",
+   {
+    "kind": "il",
+    "id": "zyx-T0b",
+    "stamp": "1120",
+    "done": null,
+    "est": null,
+    "remaining": null,
+    "pct": 50,
+    "line": "Task: zyx-T0b@1120 | pct: 50"
+   }
+  ],
+  [
+   "Task:  T93",
+   "reject",
+   "malformed tag (grammar: Task: <id>@<MMDD> | done: <text> | est: <text> | remaining: <text> | pct: <n>)"
+  ],
+  [
+   "Task: T93 |pct: 5",
+   "reject",
+   "malformed tag (grammar: Task: <id>@<MMDD> | done: <text> | est: <text> | remaining: <text> | pct: <n>)"
+  ],
+  [
+   "Task: T93 | pct: \u0665\u0660",
+   "ok",
+   {
+    "kind": "dash",
+    "id": "T93",
+    "stamp": null,
+    "done": null,
+    "est": null,
+    "remaining": null,
+    "pct": 50,
+    "line": "Task: T93 | pct: \u0665\u0660"
+   }
+  ],
+  [
+   "Task: zyx-T0b@\u0661\u0661\u0662\u0660 | pct: 7",
+   "ok",
+   {
+    "kind": "il",
+    "id": "zyx-T0b",
+    "stamp": "\u0661\u0661\u0662\u0660",
+    "done": null,
+    "est": null,
+    "remaining": null,
+    "pct": 7,
+    "line": "Task: zyx-T0b@\u0661\u0661\u0662\u0660 | pct: 7"
+   }
+  ],
+  [
+   "Task: zyx-T0b@112 | pct: 7",
+   "reject",
+   "malformed tag (grammar: Task: <id>@<MMDD> | done: <text> | est: <text> | remaining: <text> | pct: <n>)"
+  ],
+  [
+   "Task: zyx-T0l@1120",
+   "reject",
+   "malformed tag (grammar: Task: <id>@<MMDD> | done: <text> | est: <text> | remaining: <text> | pct: <n>)"
+  ],
+  [
+   "Task: T93 | pct: 5%%",
+   "reject",
+   "malformed tag (grammar: Task: <id>@<MMDD> | done: <text> | est: <text> | remaining: <text> | pct: <n>)"
+  ],
+  [
+   "Task: T93 | remaining: r | pct: 0",
+   "ok",
+   {
+    "kind": "dash",
+    "id": "T93",
+    "stamp": null,
+    "done": null,
+    "est": null,
+    "remaining": "r",
+    "pct": 0,
+    "line": "Task: T93 | remaining: r | pct: 0"
+   }
+  ],
+  [
+   "Task: ab-T00@0101",
+   "ok",
+   {
+    "kind": "il",
+    "id": "ab-T00",
+    "stamp": "0101",
+    "done": null,
+    "est": null,
+    "remaining": null,
+    "pct": null,
+    "line": "Task: ab-T00@0101"
+   }
+  ],
+  [
+   "Task: abcdefghi-T00@0101",
+   "reject",
+   "malformed tag (grammar: Task: <id>@<MMDD> | done: <text> | est: <text> | remaining: <text> | pct: <n>)"
+  ],
+  [
+   "Task: T93 | done: a:b c",
+   "ok",
+   {
+    "kind": "dash",
+    "id": "T93",
+    "stamp": null,
+    "done": "a:b c",
+    "est": null,
+    "remaining": null,
+    "pct": null,
+    "line": "Task: T93 | done: a:b c"
+   }
+  ]
+ ],
+ "loose": [
+  [
+   "Task: T93",
+   true
+  ],
+  [
+   "xTask: T93",
+   false
+  ],
+  [
+   "-Task: T93",
+   false
+  ],
+  [
+   "Task:\tzyx-T0b@1120.",
+   true
+  ],
+  [
+   "Task: T93@x",
+   false
+  ],
+  [
+   "Task: zyx-T0b-",
+   false
+  ],
+  [
+   "see Task: T9a, ok",
+   true
+  ],
+  [
+   "",
+   false
+  ]
+ ],
+ "strip": [
+  [
+   "a\nTask: T93\nb",
+   "a\nb"
+  ],
+  [
+   "Task: T93 | done: x | pct: 5\n keep",
+   " keep"
+  ],
+  [
+   "Task: T93 please do it",
+   "Task: T93 please do it"
+  ],
+  [
+   "  Task: zyx-T0b@1120 |  est:  2h  ",
+   ""
+  ],
+  [
+   "Task: zyx-T0b@12 | pct: 5",
+   "Task: zyx-T0b@12 | pct: 5"
+  ],
+  [
+   "Task: T93 |Done: x",
+   "Task: T93 |Done: x"
+  ],
+  [
+   "Task: T93|x:",
+   ""
+  ],
+  [
+   "line\r\nTask: T93\r\nend",
+   "line\nend"
+  ],
+  [
+   "",
+   ""
+  ]
+ ],
+ "relay": [
+  [
+   "warn",
+   [
+    "Task: T93 go",
+    "task-assign",
+    false,
+    false,
+    "tm-a"
+   ],
+   [
+    0,
+    ""
+   ]
+  ],
+  [
+   "warn",
+   [
+    "go do it",
+    "task-assign",
+    false,
+    false,
+    "tm-a"
+   ],
+   [
+    0,
+    "WARN: relay has no 'Task: <id>' token (task-assign relays carry one; --no-task to override)"
+   ]
+  ],
+  [
+   "warn",
+   [
+    "go do it",
+    "task-assign",
+    true,
+    false,
+    "tm-a"
+   ],
+   [
+    0,
+    ""
+   ]
+  ],
+  [
+   "warn",
+   [
+    "  URGENT go",
+    "task-assign",
+    false,
+    false,
+    "tm-a"
+   ],
+   [
+    0,
+    ""
+   ]
+  ],
+  [
+   "warn",
+   [
+    "[Owner via Codex 12:00] go",
+    "task-assign",
+    false,
+    false,
+    "tm-a"
+   ],
+   [
+    0,
+    ""
+   ]
+  ],
+  [
+   "warn",
+   [
+    "[Owner Name. via Codex] go",
+    "task-assign",
+    false,
+    false,
+    "tm-a"
+   ],
+   [
+    0,
+    ""
+   ]
+  ],
+  [
+   "warn",
+   [
+    "[1x via Codex] go",
+    "task-assign",
+    false,
+    false,
+    "tm-b"
+   ],
+   [
+    0,
+    "WARN: relay has no 'Task: <id>' token (task-assign relays carry one; --no-task to override)"
+   ]
+  ],
+  [
+   "warn",
+   [
+    "go do it",
+    "status",
+    false,
+    false,
+    "tm-a"
+   ],
+   [
+    0,
+    ""
+   ]
+  ],
+  [
+   "warn",
+   [
+    "go do it",
+    "task-assign",
+    false,
+    true,
+    "tm-a"
+   ],
+   [
+    0,
+    ""
+   ]
+  ],
+  [
+   "warn",
+   [
+    "go \u00e9t\u00e9",
+    "task-assign",
+    false,
+    false,
+    "tm-\u00e9"
+   ],
+   [
+    0,
+    "WARN: relay has no 'Task: <id>' token (task-assign relays carry one; --no-task to override)"
+   ]
+  ],
+  [
+   "refuse",
+   [
+    "Task: T93 go",
+    "task-assign",
+    false,
+    false,
+    "tm-a"
+   ],
+   [
+    0,
+    ""
+   ]
+  ],
+  [
+   "refuse",
+   [
+    "go do it",
+    "task-assign",
+    false,
+    false,
+    "tm-a"
+   ],
+   [
+    1,
+    "REFUSED: relay has no 'Task: <id>' token (task-assign relays carry one; --no-task to override)"
+   ]
+  ],
+  [
+   "refuse",
+   [
+    "go do it",
+    "task-assign",
+    true,
+    false,
+    "tm-a"
+   ],
+   [
+    0,
+    ""
+   ]
+  ],
+  [
+   "refuse",
+   [
+    "  URGENT go",
+    "task-assign",
+    false,
+    false,
+    "tm-a"
+   ],
+   [
+    0,
+    ""
+   ]
+  ],
+  [
+   "refuse",
+   [
+    "[Owner via Codex 12:00] go",
+    "task-assign",
+    false,
+    false,
+    "tm-a"
+   ],
+   [
+    0,
+    ""
+   ]
+  ],
+  [
+   "refuse",
+   [
+    "[Owner Name. via Codex] go",
+    "task-assign",
+    false,
+    false,
+    "tm-a"
+   ],
+   [
+    0,
+    ""
+   ]
+  ],
+  [
+   "refuse",
+   [
+    "[1x via Codex] go",
+    "task-assign",
+    false,
+    false,
+    "tm-b"
+   ],
+   [
+    1,
+    "REFUSED: relay has no 'Task: <id>' token (task-assign relays carry one; --no-task to override)"
+   ]
+  ],
+  [
+   "refuse",
+   [
+    "go do it",
+    "status",
+    false,
+    false,
+    "tm-a"
+   ],
+   [
+    0,
+    ""
+   ]
+  ],
+  [
+   "refuse",
+   [
+    "go do it",
+    "task-assign",
+    false,
+    true,
+    "tm-a"
+   ],
+   [
+    0,
+    ""
+   ]
+  ],
+  [
+   "refuse",
+   [
+    "go \u00e9t\u00e9",
+    "task-assign",
+    false,
+    false,
+    "tm-\u00e9"
+   ],
+   [
+    1,
+    "REFUSED: relay has no 'Task: <id>' token (task-assign relays carry one; --no-task to override)"
+   ]
+  ]
+ ],
+ "log": [
+  "{\"ts\": \"<TS>\", \"kind\": \"relay\", \"who\": \"tm-a\", \"reason\": \"task-assign relay without a Task token\"}",
+  "{\"ts\": \"<TS>\", \"kind\": \"relay\", \"who\": \"tm-b\", \"reason\": \"task-assign relay without a Task token\"}",
+  "{\"ts\": \"<TS>\", \"kind\": \"relay\", \"who\": \"tm-\u00e9\", \"reason\": \"task-assign relay without a Task token\"}",
+  "{\"ts\": \"<TS>\", \"kind\": \"relay\", \"who\": \"tm-a\", \"reason\": \"task-assign relay without a Task token\"}",
+  "{\"ts\": \"<TS>\", \"kind\": \"relay\", \"who\": \"tm-b\", \"reason\": \"task-assign relay without a Task token\"}",
+  "{\"ts\": \"<TS>\", \"kind\": \"relay\", \"who\": \"tm-\u00e9\", \"reason\": \"task-assign relay without a Task token\"}"
+ ]
+}

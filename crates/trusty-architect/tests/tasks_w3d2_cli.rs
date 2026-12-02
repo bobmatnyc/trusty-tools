@@ -1,0 +1,196 @@
+//! `trusty-architect-tasks` W3d2 verbs (#12293): `factory-tasks`,
+//! `task-tag`, `task-pulse`. Every verb reads the live store, inbox and
+//! ledgers and writes only under the trial store.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use trusty_architect::il::json::Json;
+
+fn fixture(name: &str) -> Json {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/tasks_w3d2")
+        .join(name);
+    Json::parse(&std::fs::read_to_string(p).expect("fixture")).expect("fixture json")
+}
+
+fn w(path: &Path, text: &str) {
+    std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+    std::fs::write(path, text).expect("write");
+}
+
+/// A checkout with the factory fixture's store and inbox, and one ledger.
+fn world(root: &Path) -> PathBuf {
+    let co = root.join("checkout");
+    w(&co.join("ARCHITECT.md"), "# test checkout\n");
+    w(
+        &co.join("local/architect.json"),
+        "{\"owner_name\": \"Owner\"}",
+    );
+    w(
+        &co.join("local/rig.json"),
+        "{\"factory_sessions\": [\"tm-extra\", \"tm-a\"]}",
+    );
+    let f = fixture("factory.json");
+    for (coll, docs) in f.get("docs").expect("docs").entries() {
+        for d in docs.as_arr().expect("docs") {
+            let mut body = d.get("data").expect("data").clone();
+            body.set("version", Json::Int(d.i("version").expect("v")));
+            w(
+                &co.join(format!("local/owner-queue/{coll}/{}.json", d.s("id"))),
+                &body.dump(),
+            );
+        }
+    }
+    let pulse = fixture("pulse.json");
+    let pm = format!(
+        "{}\n{}\n",
+        f.s("pm").trim_end(),
+        pulse.arr("lines1")[0].as_str().expect("l")
+    );
+    w(&co.join("inbox/pm-messages.jsonl"), &pm);
+    let proj = root.join("proj");
+    w(
+        &proj.join(".trusty-mpm/datg/state.json"),
+        &pulse
+            .get("ledgers")
+            .expect("l")
+            .get("zyx")
+            .expect("zyx")
+            .dump(),
+    );
+    w(
+        &co.join("local/il-schedule.json"),
+        &format!(
+            "{{\"sessions\": [{{\"name\": \"tm-z\", \"project\": \"{}\", \"code\": \"zyx\"}}]}}",
+            proj.display()
+        ),
+    );
+    co
+}
+
+fn tasks(root: &Path, cwd: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_trusty-architect-tasks"))
+        .args(args)
+        .current_dir(cwd)
+        .env_clear()
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .env("HOME", root.join("home"))
+        .output()
+        .expect("run the binary")
+}
+
+fn tree(dir: &Path, skip: &Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) {
+    for e in std::fs::read_dir(dir).expect("read_dir").flatten() {
+        let p = e.path();
+        if p.starts_with(skip) {
+            continue;
+        }
+        if p.is_dir() {
+            tree(&p, skip, out);
+        } else {
+            out.insert(p.clone(), std::fs::read(&p).expect("read"));
+        }
+    }
+}
+
+fn text(b: &[u8]) -> String {
+    String::from_utf8_lossy(b).into_owned()
+}
+
+#[test]
+fn cli_w3d2_verbs_write_only_under_the_shadow_dir() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let root = std::fs::canonicalize(tmp.path()).expect("realpath");
+    let co = world(&root);
+    let shadow = co.join("local/cache/shadow");
+    let mut before = BTreeMap::new();
+    tree(&root, &shadow, &mut before);
+    let runs: [(&[&str], i32); 8] = [
+        (&["factory-tasks", "check"], 0),
+        (&["factory-tasks", "seed", "--dry-run"], 0),
+        (&["factory-tasks", "seed"], 0),
+        (&["task-tag", "has-tag", "Task: T93"], 0),
+        (
+            &["task-tag", "relay-check", "--kind", "task-assign", "go"],
+            0,
+        ),
+        (&["task-pulse", "run", "--dry-run"], 0),
+        (&["task-pulse", "run"], 0),
+        (&["task-pulse", "status"], 0),
+    ];
+    let mut outs = Vec::new();
+    for (args, code) in runs {
+        let out = tasks(&root, &co, args);
+        assert_eq!(
+            out.status.code(),
+            Some(code),
+            "{args:?}: {}",
+            text(&out.stderr)
+        );
+        outs.push(text(&out.stdout));
+    }
+    let mut after = BTreeMap::new();
+    tree(&root, &shadow, &mut after);
+    assert_eq!(
+        after.keys().collect::<Vec<_>>(),
+        before.keys().collect::<Vec<_>>(),
+        "no file appeared outside shadow/"
+    );
+    assert!(after == before, "no file outside shadow/ changed");
+    // The overdue rows the script printed for this store (the check runs at
+    // wall time, so every due time in the fixture is past).
+    assert!(outs[0].contains("overdue T01 tm-a due "), "{}", outs[0]);
+    assert!(outs[1].starts_with("would create T"), "{}", outs[1]);
+    assert!(outs[2].starts_with("created T"), "{}", outs[2]);
+    assert!(outs[6].ends_with("tag(s)\n"), "{}", outs[6]);
+    assert!(outs[6].contains("zyx-T0b"), "{}", outs[6]);
+    assert_eq!(
+        outs[7],
+        "task pulse: 0 rejects, 0 orphans, 1 compliance misses\n"
+    );
+    for name in [
+        "dashboard-writes.jsonl",
+        "pulse-state.json",
+        "task-compliance.jsonl",
+        "pulse-il-ops.jsonl",
+    ] {
+        assert!(shadow.join(name).exists(), "{name} in the trial store");
+    }
+}
+
+#[test]
+fn cli_w3d2_usage_errors_exit_2() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let root = std::fs::canonicalize(tmp.path()).expect("realpath");
+    let co = world(&root);
+    for args in [
+        &["factory-tasks"][..],
+        &["factory-tasks", "bogus"],
+        &["task-tag", "bogus"],
+        &["task-pulse"],
+        &["task-pulse", "run", "--ledgers", "some"],
+    ] {
+        let out = tasks(&root, &co, args);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "{args:?}: {}",
+            text(&out.stderr)
+        );
+    }
+    let refused = tasks(
+        &root,
+        &co,
+        &["task-tag", "relay-check", "--kind", "task-assign", "go"],
+    );
+    assert_eq!(refused.status.code(), Some(0), "warn mode sends");
+    w(&co.join("local/task-mode"), "refuse\n");
+    let refused = tasks(
+        &root,
+        &co,
+        &["task-tag", "relay-check", "--kind", "task-assign", "go"],
+    );
+    assert_eq!(refused.status.code(), Some(3), "refuse mode exits 3");
+}
