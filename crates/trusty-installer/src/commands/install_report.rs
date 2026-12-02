@@ -484,10 +484,12 @@ pub(super) fn build_dry_run_report(
             selected.iter().map(|m| m.crate_name.as_str()),
             install_dir,
         ),
+        // #12443: `--no-service` skips the Architect setup, so the preview does.
         architect_setup: crate::commands::fleet_init_step::dry_run_command(
             selected.iter().map(|m| m.crate_name.as_str()),
             install_dir,
-        ),
+        )
+        .filter(|_| service_enabled),
     }
 }
 
@@ -705,6 +707,19 @@ pub(super) fn summary_lines(report: &InstallReport) -> SummaryLines {
                 };
                 format!("{}: skipped ({why})", m.member)
             })
+            // #12443: a non-gating Architect setup gap (a WARN, or the
+            // `--no-service` skip) names its part and its own retry here.
+            .chain(
+                report
+                    .architect_setup
+                    .iter()
+                    .flat_map(|s| s.lines.iter())
+                    .filter(|l| {
+                        use crate::commands::fleet_init_step::SetupStatus;
+                        matches!(l.status, SetupStatus::Warn | SetupStatus::Skipped)
+                    })
+                    .map(|l| l.line.clone()),
+            )
             .collect(),
     }
 }

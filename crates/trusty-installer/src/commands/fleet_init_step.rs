@@ -7,9 +7,11 @@
 //! What: after the content step, when trusty-mpm was placed, runs the placed
 //! `tm install` and then `tm fleet init --no-launch` through a
 //! [`CommandRunner`]. It never launches a session: the handoff is the
-//! `tm architect` that `install.sh` prints. Each command gives one report line
-//! naming what it wrote. A recorded Architect elsewhere is a WARN, not a
-//! failure. A failure keeps the binaries and names the one command to retry.
+//! `tm architect` that `install.sh` prints. Each command gets one line as it
+//! starts and one report line when it ends. An Architect that exists or runs
+//! elsewhere is a WARN, as is a failed trusty-browser part, which the Architect
+//! does not need. Any other failure keeps the binaries and names the one
+//! command to retry. `--no-service` skips the step and names the command.
 //! The step follows the content step's gate: it runs only when this run placed
 //! trusty-mpm, and `--dry-run` reports it ([`dry_run_command`]) instead.
 //! Test: `fleet_init_step_tests.rs`, and the report folding in `install_tests.rs`.
@@ -19,8 +21,11 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use super::content_step::{last_line, tm_beside, CommandRunner, ContentStepOutcome, MPM_CRATE};
+use super::content_step::{
+    last_line, tm_beside, CommandRunner, ContentStepOutcome, RunOutput, MPM_CRATE,
+};
 use super::progress_ui::narrator;
+use super::service_bootstrap::NO_SERVICE_ENV;
 
 /// The arguments of the first command: `tm install`.
 pub const TM_INSTALL_ARGS: [&str; 1] = ["install"];
@@ -38,6 +43,12 @@ pub const RETRY_FROM_FLEET: &str = "tm fleet init --no-launch";
 /// The retry when the content step failed and this step did not run.
 pub const RETRY_FROM_CONTENT: &str = "tm content update && tm install && tm fleet init --no-launch";
 
+/// The retry when `tm install` could not build or register trusty-browser.
+pub const RETRY_BROWSER_BUILD: &str = "tm install";
+
+/// The retry when `tm` built trusty-browser but could not sign it.
+pub const RETRY_BROWSER_SIGN: &str = "tctl sign trusty-browser";
+
 /// How long one setup command may run. `tm install` may `cargo install`
 /// trusty-browser, which tm itself bounds at 10 minutes.
 pub const SETUP_DEADLINE: Duration = Duration::from_secs(20 * 60);
@@ -45,13 +56,27 @@ pub const SETUP_DEADLINE: Duration = Duration::from_secs(20 * 60);
 /// The prefix of every report line this step prints.
 pub const LINE_PREFIX: &str = "architect setup:";
 
-/// What `tm fleet init` prints when an Architect is already recorded or running
-/// elsewhere (`refuse_second_architect`, `resolve_dir`).
-const EXISTING_ARCHITECT: [&str; 3] = [
+/// What `tm fleet init` prints when an Architect already exists or runs
+/// elsewhere (`refuse_second_architect`). #12443 critic MEDIUM: never
+/// `resolve_dir`'s "records more than one Architect"; that is a broken config,
+/// so a failure.
+const EXISTING_ARCHITECT: [&str; 2] = [
     "an Architect is already set up at",
     "there is one Architect per user",
-    "records more than one Architect",
 ];
+
+/// The prefix of tm's auto-setup row for trusty-browser
+/// (`auto_setup::report_lines`). #12443: pinned by trusty-mpm's
+/// `tctl_matches_the_browser_failure_text`.
+const BROWSER_ROW: &str = "trusty-browser-mcp: ";
+
+/// What a [`BROWSER_ROW`] says when the build or the registration failed.
+const BROWSER_ROW_FAILED: [&str; 2] = ["skipped: ", "registration FAILED"];
+
+/// The error tm returns when it built trusty-browser but could not sign it
+/// (`auto_setup::run_with`). tm returns it last, after every other part of
+/// the command succeeded.
+const BROWSER_NOT_SIGNED: &str = "trusty-browser was installed but not signed";
 
 /// What `tm fleet init` prints when a re-run found every step done.
 const NOTHING_CHANGED: &str = "Nothing changed";
@@ -70,6 +95,8 @@ pub enum SetupStatus {
     Failed,
     /// The command did not run because an earlier step failed.
     NotRun,
+    /// The step was skipped on purpose (`--no-service`); not a failure.
+    Skipped,
 }
 
 /// One command's report line.
@@ -121,52 +148,125 @@ fn command_line(program: &Path, args: &[&str]) -> String {
 /// among `placed`.
 ///
 /// Why: see the module doc.
-/// What: `None` when trusty-mpm was not placed. When `content` failed, runs
-/// nothing and returns one `NotRun` line naming [`RETRY_FROM_CONTENT`].
-/// Otherwise runs the placed `tm` (never a PATH lookup) through `runner`:
-/// `tm install` first; its failure stops the step and names
-/// [`RETRY_FROM_INSTALL`]. Then `tm fleet init --no-launch`: a recorded
-/// Architect is a WARN and `ok`; another failure names [`RETRY_FROM_FLEET`].
-/// Narrates each line. Never panics.
+/// What: `None` when trusty-mpm was not placed. With `service_enabled` false
+/// (`--no-service` / `TCTL_NO_SERVICE_BOOTSTRAP`), runs nothing and returns one
+/// `Skipped` line naming [`RETRY_FROM_INSTALL`]; that is `ok`. When `content`
+/// failed, runs nothing and returns one `NotRun` line naming
+/// [`RETRY_FROM_CONTENT`]. Otherwise runs the placed `tm` (never a PATH lookup)
+/// through `runner`, announcing each command before it starts: `tm install`
+/// first; its failure stops the step and names [`RETRY_FROM_INSTALL`]. Then
+/// `tm fleet init --no-launch`: an Architect that exists or runs elsewhere is a
+/// WARN and `ok`; another failure names [`RETRY_FROM_FLEET`]. A failed
+/// trusty-browser part of either command is a WARN naming its own retry, never
+/// a failure (#12443 ruling 03:43Z). Never panics.
 /// Test: `fleet_init_step_tests.rs`.
 pub fn run_if_mpm_placed(
     placed: &[(String, PathBuf)],
     content: Option<&ContentStepOutcome>,
     runner: &dyn CommandRunner,
+    service_enabled: bool,
     json: bool,
+) -> Option<ArchitectSetupOutcome> {
+    let narr = narrator(json);
+    let mut emit = |level: Level, line: &str| {
+        let _ = match level {
+            Level::Info => narr.info(line),
+            Level::Warn => narr.warn(line),
+            Level::Error => narr.error(line),
+        };
+    };
+    run_step(placed, content, runner, service_enabled, &mut emit)
+}
+
+/// How loud one narrated line is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Level {
+    Info,
+    Warn,
+    Error,
+}
+
+/// [`run_if_mpm_placed`] with the narration sink as a seam, so a test can see
+/// the order of the lines.
+///
+/// Test: `each_command_is_announced_before_it_runs`.
+pub(crate) fn run_step(
+    placed: &[(String, PathBuf)],
+    content: Option<&ContentStepOutcome>,
+    runner: &dyn CommandRunner,
+    service_enabled: bool,
+    emit: &mut dyn FnMut(Level, &str),
 ) -> Option<ArchitectSetupOutcome> {
     let (_, placed_mpm) = placed.iter().find(|(name, _)| name == MPM_CRATE)?;
     let tm = tm_beside(placed_mpm);
+    let install_cmd = command_line(&tm, &TM_INSTALL_ARGS);
+    // #12443 ruling 03:43Z: the service opt-out skips the step; not a failure.
+    if !service_enabled {
+        let skipped = SetupLine {
+            command: install_cmd,
+            status: SetupStatus::Skipped,
+            line: format!(
+                "{LINE_PREFIX} skipped (--no-service / {NO_SERVICE_ENV}); set the Architect up \
+                 later with `{RETRY_FROM_INSTALL}`"
+            ),
+        };
+        say(&skipped, emit);
+        return Some(finish(vec![skipped], None));
+    }
     if content.is_some_and(|c| !c.ok) {
         let not_run = SetupLine {
-            command: command_line(&tm, &TM_INSTALL_ARGS),
+            command: install_cmd,
             status: SetupStatus::NotRun,
             line: format!(
                 "{LINE_PREFIX} not run, because the content step failed; the binaries are \
                  installed — retry with `{RETRY_FROM_CONTENT}`"
             ),
         };
-        return Some(finish(vec![not_run], Some(RETRY_FROM_CONTENT), json));
+        say(&not_run, emit);
+        return Some(finish(vec![not_run], Some(RETRY_FROM_CONTENT)));
     }
-    let install = run_tm_install(&tm, runner);
+    let (install, install_browser) = run_tm_install(&tm, runner, emit);
     if install.status == SetupStatus::Failed {
-        return Some(finish(vec![install], Some(RETRY_FROM_INSTALL), json));
+        return Some(finish(vec![install], Some(RETRY_FROM_INSTALL)));
     }
-    let init = run_fleet_init(&tm, runner);
+    let (init, init_browser) = run_fleet_init(&tm, runner, emit);
     let retry = (init.status == SetupStatus::Failed).then_some(RETRY_FROM_FLEET);
-    Some(finish(vec![install, init], retry, json))
+    // fleet init runs the same auto-setup again, so its word is the last one.
+    let (browser, from) = match init_browser {
+        Browser::Silent => (install_browser, &install.command),
+        said => (said, &init.command),
+    };
+    let warn = match browser {
+        Browser::Failed(why, again) => Some(SetupLine {
+            command: from.clone(),
+            status: SetupStatus::Warn,
+            line: format!(
+                "{LINE_PREFIX} WARN the trusty-browser part did not finish: {why}; the Architect \
+                 does not need it — retry it with `{again}`"
+            ),
+        }),
+        Browser::Silent | Browser::Fine => None,
+    };
+    let mut lines = vec![install, init];
+    if let Some(w) = warn {
+        say(&w, emit);
+        lines.push(w);
+    }
+    Some(finish(lines, retry))
 }
 
-/// Narrates each line at its level and builds the outcome; `ok` is "no retry".
-fn finish(lines: Vec<SetupLine>, retry: Option<&str>, json: bool) -> ArchitectSetupOutcome {
-    let narr = narrator(json);
-    for l in &lines {
-        let _ = match l.status {
-            SetupStatus::Done | SetupStatus::Unchanged => narr.info(&l.line),
-            SetupStatus::Warn => narr.warn(&l.line),
-            SetupStatus::Failed | SetupStatus::NotRun => narr.error(&l.line),
-        };
-    }
+/// Narrates `line` at the level of its status.
+fn say(line: &SetupLine, emit: &mut dyn FnMut(Level, &str)) {
+    let level = match line.status {
+        SetupStatus::Done | SetupStatus::Unchanged | SetupStatus::Skipped => Level::Info,
+        SetupStatus::Warn => Level::Warn,
+        SetupStatus::Failed | SetupStatus::NotRun => Level::Error,
+    };
+    emit(level, &line.line);
+}
+
+/// Builds the outcome; `ok` is "no retry". Every line was narrated already.
+fn finish(lines: Vec<SetupLine>, retry: Option<&str>) -> ArchitectSetupOutcome {
     ArchitectSetupOutcome {
         ok: retry.is_none(),
         lines,
@@ -174,15 +274,30 @@ fn finish(lines: Vec<SetupLine>, retry: Option<&str>, json: bool) -> ArchitectSe
     }
 }
 
-/// Runs `tm install`; `Done` names what it wrote, `Failed` names the retry.
-fn run_tm_install(tm: &Path, runner: &dyn CommandRunner) -> SetupLine {
+/// Runs `tm install`. `Done` says what it set up (or confirmed); a failure
+/// other than the browser sign is `Failed`, naming the retry.
+fn run_tm_install(
+    tm: &Path,
+    runner: &dyn CommandRunner,
+    emit: &mut dyn FnMut(Level, &str),
+) -> (SetupLine, Browser) {
     let command = command_line(tm, &TM_INSTALL_ARGS);
-    let (status, line) = match runner.run(tm, &TM_INSTALL_ARGS) {
-        Ok(out) if out.success => (
+    // #12443 ruling 03:43Z: announce it; the browser build can take minutes.
+    emit(
+        Level::Info,
+        &format!(
+            "{LINE_PREFIX} starting `{command}`; it may build trusty-browser, which can take \
+             several minutes"
+        ),
+    );
+    let run = runner.run(tm, &TM_INSTALL_ARGS);
+    let browser = run.as_ref().map_or(Browser::Silent, browser_part);
+    let (status, line) = match run {
+        Ok(out) if out.success || only_browser_unsigned(&out) => (
             SetupStatus::Done,
             format!(
-                "{LINE_PREFIX} `{command}` wrote tm's Claude Code hooks, MCP server entries, \
-                 agents and skills"
+                "{LINE_PREFIX} `{command}` set up (or confirmed) tm's Claude Code hooks, MCP \
+                 server entries, agents and skills"
             ),
         ),
         other => (
@@ -190,19 +305,28 @@ fn run_tm_install(tm: &Path, runner: &dyn CommandRunner) -> SetupLine {
             failed_line(&command, other, RETRY_FROM_INSTALL),
         ),
     };
-    SetupLine {
+    let line = SetupLine {
         command,
         status,
         line,
-    }
+    };
+    say(&line, emit);
+    (line, browser)
 }
 
 /// Runs `tm fleet init --no-launch`: `Done`, `Unchanged` on a re-run, `Warn`
-/// for an Architect recorded elsewhere, else `Failed`.
-fn run_fleet_init(tm: &Path, runner: &dyn CommandRunner) -> SetupLine {
+/// for an Architect that exists or runs elsewhere, else `Failed`.
+fn run_fleet_init(
+    tm: &Path,
+    runner: &dyn CommandRunner,
+    emit: &mut dyn FnMut(Level, &str),
+) -> (SetupLine, Browser) {
     let command = command_line(tm, &FLEET_INIT_ARGS);
-    let (status, line) = match runner.run(tm, &FLEET_INIT_ARGS) {
-        Ok(out) if out.success => {
+    emit(Level::Info, &format!("{LINE_PREFIX} starting `{command}`"));
+    let run = runner.run(tm, &FLEET_INIT_ARGS);
+    let browser = run.as_ref().map_or(Browser::Silent, browser_part);
+    let (status, line) = match run {
+        Ok(out) if out.success || only_browser_unsigned(&out) => {
             let at = project_dir(&out.stdout)
                 .map(|dir| format!(" at {dir}"))
                 .unwrap_or_default();
@@ -242,19 +366,67 @@ fn run_fleet_init(tm: &Path, runner: &dyn CommandRunner) -> SetupLine {
             failed_line(&command, Err(e), RETRY_FROM_FLEET),
         ),
     };
-    SetupLine {
+    let line = SetupLine {
         command,
         status,
         line,
+    };
+    say(&line, emit);
+    (line, browser)
+}
+
+/// What one `tm` run's output says about its trusty-browser part.
+#[derive(Debug, PartialEq, Eq)]
+enum Browser {
+    /// The run printed no trusty-browser row (auto-setup did not run).
+    Silent,
+    /// The run set trusty-browser up.
+    Fine,
+    /// The browser part failed: tm's own line, and the command that retries it.
+    Failed(String, &'static str),
+}
+
+/// Reads the trusty-browser part out of one `tm` run (#12443 ruling 03:43Z).
+///
+/// What: the sign error on stderr is `Failed` with [`RETRY_BROWSER_SIGN`]; a
+/// [`BROWSER_ROW`] on stdout naming a failed build or registration is `Failed`
+/// with [`RETRY_BROWSER_BUILD`]; other rows are `Fine`; no row is `Silent`.
+/// Test: `a_browser_build_failure_is_a_warn_and_the_architect_is_still_set_up`,
+/// `a_browser_sign_failure_still_sets_up_the_architect`,
+/// `no_browser_warn_when_the_browser_ended_up_set_up`.
+fn browser_part(out: &RunOutput) -> Browser {
+    if let Some(l) = out
+        .stderr
+        .lines()
+        .map(str::trim)
+        .find(|l| l.contains(BROWSER_NOT_SIGNED))
+    {
+        return Browser::Failed(l.to_owned(), RETRY_BROWSER_SIGN);
+    }
+    let rows: Vec<&str> = out
+        .stdout
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with(BROWSER_ROW))
+        .collect();
+    match rows
+        .iter()
+        .find(|l| BROWSER_ROW_FAILED.iter().any(|m| l.contains(m)))
+    {
+        Some(l) => Browser::Failed((*l).to_owned(), RETRY_BROWSER_BUILD),
+        None if rows.is_empty() => Browser::Silent,
+        None => Browser::Fine,
     }
 }
 
+/// Whether a non-zero `tm` exit was only the browser sign. tm checks it last,
+/// so every other part of the command had already succeeded.
+fn only_browser_unsigned(out: &RunOutput) -> bool {
+    !out.success && out.stderr.contains(BROWSER_NOT_SIGNED)
+}
+
 /// The report line of a command that failed or could not start.
-fn failed_line(
-    command: &str,
-    run: std::io::Result<super::content_step::RunOutput>,
-    retry: &str,
-) -> String {
+fn failed_line(command: &str, run: std::io::Result<RunOutput>, retry: &str) -> String {
     let why = match run {
         Ok(out) => {
             let code = out

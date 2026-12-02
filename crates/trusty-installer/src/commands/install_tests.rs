@@ -2007,6 +2007,16 @@ fn an_architect_setup_warn_does_not_fail_the_install() {
     assert!(report.all_ok);
     assert_eq!(report.exit_code(), 0);
     assert!(report.architect_setup.is_some(), "the outcome is attached");
+    // The footer names the WARN as a non-gating gap, never as an error.
+    let lines = install_report::summary_lines(&report);
+    assert!(lines.errors.is_empty(), "{lines:?}");
+    assert!(
+        lines
+            .skipped
+            .iter()
+            .any(|l| l.contains("already set up at /srv")),
+        "{lines:?}"
+    );
 }
 
 /// #12443: `--dry-run` names the Architect setup when trusty-mpm is selected.
@@ -2027,6 +2037,11 @@ fn dry_run_reports_the_architect_setup_without_running_it() {
     let without = vec![stable_member_for_test("tga", "tga", ManageStrategy::None)];
     assert_eq!(
         build_dry_run_report(&without, true, dir).architect_setup,
+        None
+    );
+    // #12443: `--no-service` skips the setup, so the preview names none.
+    assert_eq!(
+        build_dry_run_report(&with_mpm, false, dir).architect_setup,
         None
     );
 }

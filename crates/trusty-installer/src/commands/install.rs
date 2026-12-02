@@ -644,6 +644,7 @@ async fn install_all(
         &placed,
         report.content.as_ref(),
         &setup_runner,
+        service_enabled,
         json,
     );
     (

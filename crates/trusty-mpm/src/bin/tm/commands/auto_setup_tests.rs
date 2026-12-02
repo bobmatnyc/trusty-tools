@@ -496,3 +496,42 @@ fn a_failed_browser_sign_fails_the_run() {
         }
     }
 }
+
+/// #12443: tctl's Architect setup reads the trusty-browser part of `tm install`
+/// and `tm fleet init` from this output, so the text is pinned here.
+/// What: the browser row prefix, its failed-build and failed-registration
+/// words, and the sign error `run_with` returns.
+/// Test: This is the test.
+#[test]
+fn tctl_matches_the_browser_failure_text() {
+    // #12443: tctl matches this text (`fleet_init_step.rs`, `BROWSER_ROW*`).
+    let rows = report_lines(&[Outcome {
+        bin: "trusty-browser-mcp",
+        install: Install::Missing("no `cargo` on PATH".into()),
+        register: Register::Skipped,
+    }]);
+    assert!(
+        rows[0].starts_with("trusty-browser-mcp: skipped: "),
+        "{rows:?}"
+    );
+    let rows = report_lines(&[Outcome {
+        bin: "trusty-browser-mcp",
+        install: Install::Present,
+        register: Register::Failed("denied".into()),
+    }]);
+    assert!(rows[0].starts_with("trusty-browser-mcp: "), "{rows:?}");
+    assert!(rows[0].contains("registration FAILED"), "{rows:?}");
+    let rows = report_lines(&browser_installed());
+    assert!(rows[0].starts_with("trusty-browser-mcp: "), "{rows:?}");
+    assert!(!rows[0].contains("skipped: "), "{rows:?}");
+    // #12443: tctl matches this text (`BROWSER_NOT_SIGNED`).
+    let tmp = tempfile::tempdir().unwrap();
+    let mut env = env_in(tmp.path(), Some(fake_cargo(tmp.path())));
+    env.tctl = Some(fake_tctl(tmp.path(), 1));
+    let err = run_with(&env, true).expect_err("a failed sign fails the run");
+    assert!(
+        err.to_string()
+            .contains("trusty-browser was installed but not signed"),
+        "{err}"
+    );
+}

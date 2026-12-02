@@ -1,6 +1,9 @@
 //! Tests for the Architect setup step (#12443). [`FakeRunner`] stands in for
 //! the subprocess, so no test runs `tm`, launches a session or touches HOME.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use super::*;
 use crate::commands::content_step::tests::{placed_with_mpm, FakeRunner};
 use crate::commands::content_step::RunOutput;
@@ -81,6 +84,7 @@ fn setup_runs_tm_install_then_fleet_init_without_launching() {
         Some(&content_ok()),
         &fake,
         true,
+        true,
     )
     .expect("the step ran");
     let tm = dir.path().join("tm");
@@ -107,6 +111,7 @@ fn report_lines_name_what_each_command_wrote() {
         Some(&content_ok()),
         &fake,
         true,
+        true,
     )
     .expect("the step ran");
     let install = &out.lines[0].line;
@@ -131,6 +136,7 @@ fn a_failed_tm_install_stops_and_names_the_retry() {
         &placed_with_mpm(dir.path()),
         Some(&content_ok()),
         &fake,
+        true,
         true,
     )
     .expect("the step ran");
@@ -157,6 +163,7 @@ fn a_failed_fleet_init_names_its_retry() {
         Some(&content_ok()),
         &fake,
         true,
+        true,
     )
     .expect("the step ran");
     assert!(!out.ok);
@@ -175,6 +182,7 @@ fn a_tm_that_cannot_start_is_a_failed_setup() {
         &placed_with_mpm(dir.path()),
         Some(&content_ok()),
         &fake,
+        true,
         true,
     )
     .expect("the step ran");
@@ -199,6 +207,7 @@ fn an_existing_architect_is_a_warn_not_a_failure() {
         Some(&content_ok()),
         &fake,
         true,
+        true,
     )
     .expect("the step ran");
     assert!(out.ok, "{out:?}");
@@ -215,10 +224,14 @@ fn a_rerun_changes_nothing() {
     let dir = tempfile::tempdir().expect("tempdir");
     let placed = placed_with_mpm(dir.path());
     let fake = runner(installed, || ok(&rerun_init()));
-    let first = run_if_mpm_placed(&placed, Some(&content_ok()), &fake, true).expect("ran");
-    let second = run_if_mpm_placed(&placed, Some(&content_ok()), &fake, true).expect("ran");
+    let first = run_if_mpm_placed(&placed, Some(&content_ok()), &fake, true, true).expect("ran");
+    let second = run_if_mpm_placed(&placed, Some(&content_ok()), &fake, true, true).expect("ran");
     assert_eq!(first, second);
     assert!(first.ok);
+    // #12443 critic LOW: a re-run of `tm install` may change nothing.
+    let install = &first.lines[0].line;
+    assert!(install.contains("set up (or confirmed)"), "{install}");
+    assert!(!install.contains("wrote"), "{install}");
     let line = &first.lines[1];
     assert_eq!(line.status, SetupStatus::Unchanged);
     assert!(line.line.contains("changed nothing"), "{line:?}");
@@ -233,7 +246,7 @@ fn no_setup_without_trusty_mpm() {
         "trusty-search".to_owned(),
         PathBuf::from("/x/trusty-search"),
     )];
-    assert_eq!(run_if_mpm_placed(&placed, None, &fake, true), None);
+    assert_eq!(run_if_mpm_placed(&placed, None, &fake, true, true), None);
     assert!(fake.calls().is_empty());
 }
 
@@ -246,8 +259,14 @@ fn a_failed_content_step_runs_no_setup() {
         ok: false,
         ..content_ok()
     };
-    let out = run_if_mpm_placed(&placed_with_mpm(dir.path()), Some(&failed), &fake, true)
-        .expect("the step reported");
+    let out = run_if_mpm_placed(
+        &placed_with_mpm(dir.path()),
+        Some(&failed),
+        &fake,
+        true,
+        true,
+    )
+    .expect("the step reported");
     assert!(fake.calls().is_empty());
     assert!(!out.ok);
     assert_eq!(out.retry.as_deref(), Some(RETRY_FROM_CONTENT));
@@ -265,4 +284,209 @@ fn dry_run_names_both_commands_and_runs_nothing() {
         "/opt/bin/tm install && /opt/bin/tm fleet init --no-launch"
     );
     assert_eq!(dry_run_command(["trusty-search"].into_iter(), dir), None);
+}
+
+/// #12443 critic MEDIUM: two recorded Architects is tm's broken-config refusal
+/// (`resolve_dir`), so the setup fails and names the retry; never the WARN.
+#[test]
+fn two_recorded_architects_is_a_failure_not_a_warn() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let fake = runner(installed, || {
+        exit1(
+            "Error: /home/op/.trusty-mpm/config.toml records more than one Architect in \
+             `[supervisor] projects` (/a, /b); pass --dir\n",
+        )
+    });
+    let out = run_if_mpm_placed(
+        &placed_with_mpm(dir.path()),
+        Some(&content_ok()),
+        &fake,
+        true,
+        true,
+    )
+    .expect("the step ran");
+    assert!(!out.ok, "{out:?}");
+    assert_eq!(out.retry.as_deref(), Some(RETRY_FROM_FLEET));
+    let line = &out.lines[1];
+    assert_eq!(line.status, SetupStatus::Failed, "{line:?}");
+    assert!(line.line.contains("pass --dir"), "{line:?}");
+    assert!(line.line.contains(RETRY_FROM_FLEET), "{line:?}");
+}
+
+/// #12443 ruling 03:43Z: `--no-service` / `TCTL_NO_SERVICE_BOOTSTRAP` skips the
+/// step, runs no `tm`, and names the one command to run it later.
+#[test]
+fn no_service_skips_the_setup_and_names_the_later_command() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let fake = runner(
+        || panic!("tm install must not run under --no-service"),
+        || panic!("tm fleet init must not run under --no-service"),
+    );
+    let out = run_if_mpm_placed(
+        &placed_with_mpm(dir.path()),
+        Some(&content_ok()),
+        &fake,
+        false,
+        true,
+    )
+    .expect("the step reported");
+    assert!(fake.calls().is_empty());
+    assert!(out.ok, "a skip is not a failure: {out:?}");
+    assert_eq!(out.retry, None);
+    assert_eq!(out.lines.len(), 1, "{out:?}");
+    let line = &out.lines[0];
+    assert_eq!(line.status, SetupStatus::Skipped);
+    assert!(line.line.contains("skipped"), "{line:?}");
+    assert!(line.line.contains("--no-service"), "{line:?}");
+    assert!(line.line.contains(RETRY_FROM_INSTALL), "{line:?}");
+}
+
+/// Runs the step on a fresh home, logging each `tm` call and each narrated line
+/// into one list, in the order they happen.
+fn ordered_log(
+    install: fn() -> std::io::Result<RunOutput>,
+    init: fn() -> std::io::Result<RunOutput>,
+) -> (ArchitectSetupOutcome, Vec<String>) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let calls = Rc::clone(&log);
+    let fake = FakeRunner::by_program(move |_, args| {
+        calls.borrow_mut().push(format!("RUN {}", args.join(" ")));
+        match args.first() {
+            Some(&"install") => install(),
+            _ => init(),
+        }
+    });
+    let mut emit = |level: Level, line: &str| log.borrow_mut().push(format!("{level:?} {line}"));
+    let out = run_step(
+        &placed_with_mpm(dir.path()),
+        Some(&content_ok()),
+        &fake,
+        true,
+        &mut emit,
+    )
+    .expect("the step ran");
+    let lines = log.borrow().clone();
+    (out, lines)
+}
+
+/// #12443 ruling 03:43Z: each command is announced before it starts, and the
+/// `tm install` notice says it may build trusty-browser for several minutes.
+#[test]
+fn each_command_is_announced_before_it_runs() {
+    let (_, log) = ordered_log(installed, || ok(&fresh_init()));
+    assert_eq!(log.len(), 6, "{log:#?}");
+    assert!(
+        log[0].starts_with("Info architect setup: starting"),
+        "{log:#?}"
+    );
+    assert!(log[0].contains("tm install`"), "{log:#?}");
+    assert!(log[0].contains("trusty-browser"), "{log:#?}");
+    assert!(log[0].contains("several minutes"), "{log:#?}");
+    assert_eq!(log[1], "RUN install");
+    assert!(log[2].contains("set up (or confirmed)"), "{log:#?}");
+    assert!(
+        log[3].starts_with("Info architect setup: starting"),
+        "{log:#?}"
+    );
+    assert!(log[3].contains("fleet init --no-launch`"), "{log:#?}");
+    assert_eq!(log[4], "RUN fleet init --no-launch");
+    assert!(log[5].contains("not launched"), "{log:#?}");
+}
+
+/// What `tm install` prints when `cargo install trusty-browser` failed; it
+/// still exits 0 (`auto_setup::run_and_print`).
+fn install_browser_unbuilt() -> std::io::Result<RunOutput> {
+    ok(
+        "Setting up trusty-browser and trusty-computer MCP servers\n  installing \
+        trusty-browser-mcp (cargo install trusty-browser --locked)\n  trusty-browser-mcp: \
+        skipped: `cargo install trusty-browser` failed (exit status: 101); not registered \
+        (binary missing)\n  trusty-computer-mcp: skipped: optional, not published to \
+        crates.io; not registered (binary missing)\nFramework installed. Run `trusty-mpm \
+        daemon` to start.\n",
+    )
+}
+
+/// #12443 ruling 03:43Z: a failed trusty-browser build inside an exit-0
+/// `tm install` is a WARN naming the browser part; fleet init runs; ok.
+#[test]
+fn a_browser_build_failure_is_a_warn_and_the_architect_is_still_set_up() {
+    let (out, log) = ordered_log(install_browser_unbuilt, || ok(&fresh_init()));
+    assert!(out.ok, "{out:?}");
+    assert_eq!(out.retry, None);
+    assert!(
+        log.iter().any(|l| l == "RUN fleet init --no-launch"),
+        "{log:#?}"
+    );
+    assert_eq!(out.lines.len(), 3, "{out:?}");
+    assert_eq!(out.lines[0].status, SetupStatus::Done);
+    assert_eq!(out.lines[1].status, SetupStatus::Done);
+    let browser = &out.lines[2];
+    assert_eq!(browser.status, SetupStatus::Warn, "{browser:?}");
+    assert!(browser.line.contains("trusty-browser"), "{browser:?}");
+    assert!(browser.line.contains("exit status: 101"), "{browser:?}");
+    assert!(
+        browser.line.contains(&format!("`{RETRY_BROWSER_BUILD}`")),
+        "{browser:?}"
+    );
+}
+
+/// #12443 ruling 03:43Z: `tm install` exits non-zero when it built
+/// trusty-browser but could not sign it. The rest of `tm install` ran, so
+/// fleet init runs, the setup stays ok, and the WARN names `tctl sign`.
+#[test]
+fn a_browser_sign_failure_still_sets_up_the_architect() {
+    let (out, log) = ordered_log(
+        || {
+            Ok(RunOutput {
+                success: false,
+                code: Some(1),
+                stdout: "  trusty-browser-mcp: installed now; registered\n  trusty-browser: NOT \
+                         signed: `tctl sign trusty-browser` failed (exit status: 1); then run \
+                         `tctl sign trusty-browser`\n"
+                    .to_owned(),
+                stderr: "Error: install incomplete\n\nCaused by:\n    trusty-browser was \
+                         installed but not signed; run `tctl sign trusty-browser`\n"
+                    .to_owned(),
+            })
+        },
+        || ok(&fresh_init()),
+    );
+    assert!(out.ok, "{out:?}");
+    assert_eq!(out.retry, None);
+    assert!(
+        log.iter().any(|l| l == "RUN fleet init --no-launch"),
+        "{log:#?}"
+    );
+    assert_eq!(out.lines[0].status, SetupStatus::Done, "{out:?}");
+    assert_eq!(out.lines[1].status, SetupStatus::Done, "{out:?}");
+    let browser = &out.lines[2];
+    assert_eq!(browser.status, SetupStatus::Warn, "{browser:?}");
+    assert!(
+        browser.line.contains(&format!("`{RETRY_BROWSER_SIGN}`")),
+        "{browser:?}"
+    );
+}
+
+/// #12443: the unpublished trusty-computer skip is not a browser WARN, and a
+/// browser that fleet init's own auto-setup then installed clears the WARN.
+#[test]
+fn no_browser_warn_when_the_browser_ended_up_set_up() {
+    let (out, _) = ordered_log(
+        || {
+            ok(
+                "  trusty-browser-mcp: installed; already registered\n  trusty-computer-mcp: \
+                skipped: optional, not published to crates.io; not registered (binary missing)\n",
+            )
+        },
+        || ok(&fresh_init()),
+    );
+    assert_eq!(out.lines.len(), 2, "{out:?}");
+    let (out, _) = ordered_log(install_browser_unbuilt, || {
+        ok(&format!(
+            "{}  trusty-browser-mcp: installed now; registered\n",
+            fresh_init()
+        ))
+    });
+    assert_eq!(out.lines.len(), 2, "fleet init's retry built it: {out:?}");
 }
