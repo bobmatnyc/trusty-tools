@@ -7,10 +7,8 @@
 //! parse-error handling, notification suppression, flush semantics and the
 //! `2024-11-05` protocol version stay fixed in one place. #11632: this is the
 //! only serving surface left in the crate — stdio, no network listener.
-//! What: a `run_stdio_loop` dispatcher over a STATIC one-tool surface —
-//! `dispatch_task`, which wraps the opaque, RBAC-gated `PmBridgeTool`
-//! (`crate::tools::pm_bridge`) rooted at the server process's cwd. #11632
-//! removed `list_agents`: the agent roster it read was cut with the harness.
+//! The chat tool uses the same per-instance daemon as the console and CLI.
+//! Task dispatch wraps the project-scoped PM bridge.
 //! Every `tools/call` result is wrapped in the MCP `{content:[{type:"text",
 //! text}], isError}` envelope; a failing tool stays a normal result with
 //! `isError:true`.
@@ -91,7 +89,7 @@ async fn dispatch(req: Request) -> Response {
     }
 }
 
-/// The static `tools/list` result: the one tool this surface ships.
+/// The static `tools/list` result: the tools this surface ships.
 ///
 /// Why: the surface is fixed at compile time (no dynamic tool registry yet), so
 /// a plain literal is the honest representation — and keeps the schemas the
@@ -115,6 +113,19 @@ fn tool_definitions() -> Value {
                         }
                     },
                     "required": ["task"],
+                    "additionalProperties": false
+                }
+            },
+            {
+                "name": "chat",
+                "description": "Continue the named assistant's persistent conversation, shared with the console and CLI.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "instance": {"type": "string", "minLength": 1},
+                        "question": {"type": "string", "minLength": 1}
+                    },
+                    "required": ["instance", "question"],
                     "additionalProperties": false
                 }
             }
@@ -150,12 +161,28 @@ impl ToolCallOutcome {
 ///
 /// Why: keeps method routing (`dispatch`) separate from per-tool execution so
 /// each tool's wiring is independently readable and testable.
-/// What: `dispatch_task` constructs a `PmBridgeTool` over `ProcessPmBridge` rooted at
+/// What: `chat` runs [`chat`] and maps an error to `isError:true`.
+/// `dispatch_task` constructs a `PmBridgeTool` over `ProcessPmBridge` rooted at
 /// the server's cwd — the same project-scoping the CTRL/PM call sites use, never
 /// an LLM-supplied path — and maps its `ToolResult` onto the outcome. An unknown
 /// tool name is a recoverable error surfaced back to the client.
+/// Test: `dispatch_unknown_tool_is_soft_error`, `mcp_chat_rejects_bad_arguments_without_a_turn`,
+/// `dispatch_task_missing_argument_is_error`.
 async fn call_tool(name: &str, args: Value) -> ToolCallOutcome {
     match name {
+        "chat" => {
+            let result = chat(args).await;
+            match result {
+                Ok(text) => ToolCallOutcome {
+                    text,
+                    is_error: false,
+                },
+                Err(error) => ToolCallOutcome {
+                    text: error.to_string(),
+                    is_error: true,
+                },
+            }
+        }
         "dispatch_task" => {
             // `dispatch_task` always acts on the calling session's own project
             // (the server's cwd), never a tool-argument path — that would be an
@@ -169,6 +196,32 @@ async fn call_tool(name: &str, args: Value) -> ToolCallOutcome {
             is_error: true,
         },
     }
+}
+
+/// Continue an instance's conversation through its per-instance daemon.
+///
+/// Why (#12453): CLI, console and MCP turns must share one serialized writer
+/// and one turn log, so the MCP path reuses the daemon rather than running
+/// its own engine.
+/// What: parses `{instance, question}` (unknown fields refused), rejects a
+/// blank question, then calls `ask::daemon::ask_instance`, which resolves the home (an
+/// invalid or unknown id is an error) and starts the daemon on demand.
+/// Test: `mcp_chat_rejects_bad_arguments_without_a_turn`,
+/// `mcp_chat_continues_the_cli_instances_turn_log`,
+/// `mcp_chat_keeps_each_instances_turns_apart`.
+async fn chat(args: Value) -> anyhow::Result<String> {
+    use crate::ask::daemon::{DaemonLauncher, ask_instance};
+
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct ChatArgs {
+        instance: String,
+        question: String,
+    }
+    let ChatArgs { instance, question } = serde_json::from_value(args)?;
+    anyhow::ensure!(!question.trim().is_empty(), "question must contain text");
+    let launcher = DaemonLauncher::current_exe()?;
+    Ok(ask_instance(None, &instance, &question, &launcher).await?)
 }
 
 /// Run a `dispatch_task` call through an already-constructed [`PmBridgeTool`]
@@ -225,7 +278,7 @@ mod mcp_serve_tests {
 
     /// Why: the tool surface is the whole contract of this server; a
     /// regression that drops or renames a tool breaks every client.
-    /// What: asserts `tools/list` returns exactly `dispatch_task` and that it
+    /// What: asserts `tools/list` returns both advertised tools and that it
     /// carries an object `inputSchema`.
     #[tokio::test]
     async fn dispatch_lists_the_tool() {
@@ -237,7 +290,7 @@ mod mcp_serve_tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names, vec!["dispatch_task"]);
+        assert_eq!(names, vec!["dispatch_task", "chat"]);
         for t in tools.as_array().unwrap() {
             assert!(t["inputSchema"].is_object(), "each tool has an inputSchema");
         }

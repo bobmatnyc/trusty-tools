@@ -62,7 +62,7 @@ const MCP_SERVE_USAGE: &str = concat!(
     "Usage: ",
     env!("TA_BIN_NAME"),
     " mcp-serve\n\n\
-Serve the dispatch_task tool as an MCP server on stdin and stdout.\n\n\
+Serve chat and dispatch_task as an MCP server on stdin and stdout.\n\n\
 Options:\n  -h, --help  Print this help\n",
 );
 

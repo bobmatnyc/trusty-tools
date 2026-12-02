@@ -30,7 +30,7 @@ ta handoff <instance> --to tm|tc [--key <key>] [--] <task…>
                          Hand a task to trusty-mpm or trusty-code
 ta config <verb> …       Manage inference provider credentials (API keys)
 ta config profile <verb> Show or set the user profile
-ta mcp-serve             Serve the dispatch_task tool as a stdio MCP server
+ta mcp-serve             Serve chat and dispatch_task as a stdio MCP server
 ```
 
 `ta <verb> --help` (or `-h`) prints that verb's usage and exits 0.
@@ -78,6 +78,8 @@ daemon (`ta ask-daemon <instance>`), which takes about 10 s; during that start
 `ta` prints one line on stderr, `ta: starting <instance> assistant…`. Later
 asks reuse the running daemon and print no progress line. The daemon exits
 when idle. Each turn is appended to `~/trusty-agents/<id>/stores/ask-turns.jsonl`.
+
+MCP clients can call `chat` with `{"instance":"izzie","question":"What did we decide?"}`. It uses the same instance history as `ta ask` and the console API.
 
 ## `ta handoff`
 
@@ -138,6 +140,17 @@ personal or CTO template. Offline, for both instances:
 ```bash
 TCODE_MOCK_LLM=echo scripts/sandbox_assistants_ask.sh --dir "$D" --role personal izzie "hello"
 TCODE_MOCK_LLM=echo scripts/sandbox_assistants_ask.sh --dir "$D" --role cto cto-assistant "hello"
+```
+
+`scripts/e2e_assistants_recovery.sh` checks that one conversation survives a
+switch of transport and a restart (#12453). It sends turns through the
+console HTTP API and the MCP `chat` tool, restarts the console, the MCP client
+and the daemon, and asserts the order of the turn log. It runs offline with
+the echo mock, in an empty sandbox. `scripts/e2e_assistants_recovery_selftest.sh`
+covers its arguments and refusals without binaries.
+
+```bash
+scripts/e2e_assistants_recovery.sh --ta-bin "$T/debug/ta" --console-bin "$T/debug/trusty-console"
 ```
 
 ## Build and test
