@@ -75,7 +75,10 @@
 #   the trusty-memory daemon holding <dir>/data run on as orphans. Run
 #   `scripts/sandbox_daemon.sh --stop --dir <dir>` then: it runs the same
 #   teardown on that marked <dir> and starts nothing. It refuses while the
-#   recorded daemon still has a live launcher; stop that one by its pid.
+#   launcher still runs: the launcher records itself as pid@start in
+#   <dir>/launcher.pid and removes that file on a clean exit, and --stop also
+#   refuses while the recorded daemon has a live parent. Stop a live launcher
+#   by its pid.
 #   WARNING: a `tm stop` older than the
 #   #12226 fix stops every trusty-mpm daemon on the host, the operator's real
 #   daemon included, whatever env it runs under.
@@ -347,6 +350,13 @@ done
 # #12519: --stop runs the teardown below on the marked <dir> and exits.
 if [ "$STOP" -eq 1 ]; then
   sbx_marked "$SANDBOX" sandbox_daemon || die "--stop: $SANDBOX has no sandbox marker; nothing signalled"
+  # #12519: key on the launcher itself, pid@start, so a reused pid never reads
+  # as live and an absent or dead daemon.pid never hides a live launcher.
+  LAUNCHER_TOK="$(cat "$SANDBOX/launcher.pid" 2>/dev/null || true)"
+  case "$LAUNCHER_TOK" in [0-9]*@?*) ;; *) LAUNCHER_TOK="" ;; esac
+  if [ -n "$LAUNCHER_TOK" ] && sbx_same "$LAUNCHER_TOK"; then
+    die "--stop: launcher pid ${LAUNCHER_TOK%%@*} still runs; stop it with kill -TERM ${LAUNCHER_TOK%%@*}"
+  fi
   OLD_PID="$(cat "$SANDBOX/daemon.pid" 2>/dev/null || true)"
   case "$OLD_PID" in ''|*[!0-9]*) OLD_PID="" ;; esac
   if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null \
@@ -381,6 +391,9 @@ if [ "$STOP" -eq 0 ]; then
   sip_write sandbox_daemon "$SANDBOX" || exit 1
   # #12423: the marker teardown requires before it sweeps <dir>.
   sbx_mark "$SANDBOX" sandbox_daemon || die "cannot write the sandbox marker in $SANDBOX"
+  # #12519: this launcher's identity, read by --stop; removed on a clean exit.
+  sbx_stamped "$$" | tr -d ' ' > "$SANDBOX/launcher.pid" \
+    || die "cannot record the launcher in $SANDBOX/launcher.pid"
   # #9161: never the caller's cwd; see the Working directory note in the header.
   # CDPATH stays set: the path is absolute, and CDPATH never rewrites one.
   cd "$SANDBOX/home" || die "cannot enter <dir>/home: $SANDBOX/home"
@@ -480,7 +493,7 @@ if [ "$STOP" -eq 1 ]; then
   echo "sandbox_daemon: --stop: tearing down $SANDBOX"
   STATUS=0
   teardown || STATUS=1
-  rm -f "$SANDBOX/daemon.pid"
+  rm -f "$SANDBOX/daemon.pid" "$SANDBOX/launcher.pid"
   exit "$STATUS"
 fi
 
@@ -523,4 +536,5 @@ rm -f "$PID_FILE"
 trap '' INT TERM HUP
 # #10922: a survivor turns a clean daemon exit into exit 1.
 if ! teardown && [ "$STATUS" -eq 0 ]; then STATUS=1; fi
+rm -f "$SANDBOX/launcher.pid"
 exit "$STATUS"

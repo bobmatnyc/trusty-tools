@@ -63,6 +63,9 @@
 #                   stub daemon runs beside a setsid-style orphan holding
 #                   <dir>/data; `--stop --dir` stops both, exit 0
 #     stop-unmarked (#12519) `--stop` on a dir with no marker refuses, exit 1
+#     stop-live-launcher  (#12519) while the launcher runs, `--stop` refuses
+#                   (exit 1, naming the launcher pid) with daemon.pid present
+#                   and with it removed; launcher and daemon stay alive
 #     dir-broad     (#12423) --dir / or the real home's parent refuses (dry
 #                   run), so teardown never sweeps a broad dir
 #     teardown-symlink-entry  (#10922) a socket entry symlinked to a scratch
@@ -597,6 +600,50 @@ if [ "$STATUSSU" -eq 1 ] && printf '%s' "$OUTSU" | grep -q "has no sandbox marke
 else
   fail stop-unmarked "exit $STATUSSU (want 1): $OUTSU"
 fi
+
+# stop-live-launcher (#12519): --stop keys on the launcher's own pid@start,
+# so it refuses with daemon.pid present and with daemon.pid gone.
+DIRLL="$TMP_ROOT/casell"
+mkdir -p "$DIRLL"
+LL_STUB="$TMP_ROOT/stub-ll-tm"
+# shellcheck disable=SC2016  # expands in the stub, not here
+printf '%s\n' '#!/bin/sh' 'echo $$ > "$HOME/ll-pid"' 'exec sleep 623 > /dev/null 2>&1' > "$LL_STUB"
+chmod +x "$LL_STUB"
+env -i PATH="$PATH" bash "$LAUNCHER" --bin "$LL_STUB" --dir "$DIRLL" > "$TMP_ROOT/ll-launch.log" 2>&1 &
+LLLAUNCH=$!
+LLTM=""
+# 60 s: a loaded host took 18 s to run a stub once.
+for _ in $(seq 1 600); do
+  LLTM="$(cat "$DIRLL/home/ll-pid" 2>/dev/null || true)"
+  [ -z "$LLTM" ] || [ ! -s "$DIRLL/daemon.pid" ] || break
+  sleep 0.1
+done
+ll_refuses() {
+  local out status
+  set +e
+  out="$(env -i PATH="$PATH" bash "$LAUNCHER" --stop --dir "$DIRLL" 2>&1)"
+  status=$?
+  set -e
+  if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "launcher pid $LLLAUNCH still runs" \
+    && kill -0 "$LLLAUNCH" 2>/dev/null && kill -0 "$LLTM" 2>/dev/null; then
+    return 0
+  fi
+  printf '%s\n' "exit $status: $out" | sed 's/^/    /'
+  return 1
+}
+if [ -z "$LLTM" ] || ! kill -0 "$LLTM" 2>/dev/null; then
+  fail stop-live-launcher "the stub daemon never started"
+elif ! ll_refuses; then
+  fail stop-live-launcher "--stop did not refuse with daemon.pid present"
+elif ! rm -f "$DIRLL/daemon.pid" || ! ll_refuses; then
+  fail stop-live-launcher "--stop did not refuse with daemon.pid absent"
+else
+  pass stop-live-launcher
+fi
+# The launcher's own TERM path stops its daemon and tears down.
+kill -TERM "$LLLAUNCH" 2>/dev/null || true
+wait "$LLLAUNCH" 2>/dev/null || true
+[ -z "$LLTM" ] || kill -KILL "$LLTM" 2>/dev/null || true
 
 # 10d-10f use a fake tmux that logs every call and answers no list-sessions;
 # $TMP_ROOT/fake-panes, when present, answers list-panes. The paths are baked
