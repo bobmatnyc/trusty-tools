@@ -235,6 +235,7 @@ ls	SANDBOX	$H	ls --plain --no-prune	-	0	-	D: non-interactive flags only; bare `l
 f	SKIP	-	-	-	-	-	interactive filter picker, needs a TTY
 load	NETWORK	$H	load gate-a	-	0	-	excluded (rule 4: only content update runs). git clone, 0 REST calls; needs a clone-able alias URL
 run	SKIP	-	-	-	-	-	starts a claude session for a repo
+prompt	SKIP	-	-	-	-	-	runs one headless claude -p PM prompt (#9879); credentials, network
 path	SAFE	$H	path gate-a	-	1	alias 'gate-a' is registered but not loaded	pinned 1: gate-a is registered, not loaded. negative until load; prints path after
 shell-init	SAFE	$H	shell-init zsh	-	0	-	prints text
 login	SKIP	-	-	-	-	-	Keychain login prompt

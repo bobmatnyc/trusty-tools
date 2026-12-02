@@ -2054,6 +2054,50 @@ async fn session_start_hook_correlates_claude_id() {
     );
 }
 
+/// #9879: a `tm prompt` run's `SessionStart` registers no session, links its
+/// id to no managed record sharing its cwd, and is still ingested; its
+/// `SessionEnd` leaves that record Active.
+/// Test: this function IS the test.
+#[tokio::test]
+async fn a_headless_session_start_registers_no_session_9879() {
+    let ws = std::path::PathBuf::from("/tmp/test-ws-headless-9879");
+    let (state, managed_id, _) = make_state_with_active_managed(ws.clone()).await;
+    let claude_id = "550e8400-e29b-41d4-a716-446655449879";
+    let session = SessionId(uuid::Uuid::parse_str(claude_id).expect("uuid"));
+    for event in [HookEvent::SessionStart, HookEvent::SessionEnd] {
+        let post = HookPost {
+            session_id: claude_id.to_string(),
+            event,
+            payload: serde_json::json!({
+                "cwd": ws.to_str().expect("utf-8"),
+                crate::core::headless_prompt::HEADLESS_PAYLOAD_KEY: true,
+            }),
+        };
+        let result = ingest_hook(State(Arc::clone(&state)), Json(post)).await;
+        assert!(result.is_ok(), "{event:?}: {result:?}");
+    }
+    assert!(
+        state.session(session).is_none(),
+        "a headless run registered a session"
+    );
+    assert_eq!(
+        state.recent_hook_events().len(),
+        2,
+        "both events are still ingested"
+    );
+    let mgr = state.session_manager().await;
+    let record = mgr.get(&managed_id).await.expect("managed record");
+    assert_eq!(record.claude_session_id, None, "the headless id was linked");
+    assert!(
+        matches!(
+            record.state,
+            crate::session_manager::ManagedSessionState::Active
+        ),
+        "the launch record left Active: {:?}",
+        record.state
+    );
+}
+
 /// #3764: the #1744 ambiguous-cwd skip is now an ERROR-level alarm, not a
 /// silent `warn!` — this collision was the precursor state observed hours
 /// before the #3715 worktree-corruption incident.

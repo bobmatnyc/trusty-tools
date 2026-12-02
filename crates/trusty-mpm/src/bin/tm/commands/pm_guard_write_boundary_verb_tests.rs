@@ -233,3 +233,26 @@ fn reads_past_quoted_heredoc_prose_in_a_main_checkout_12419() {
         &t.worktree,
     );
 }
+
+// #12431: a `$( … )` or backtick in an UNQUOTED here-document body runs,
+// so its write into a main checkout denies; a quoted body stays data.
+#[test]
+fn reads_a_substitution_write_in_an_unquoted_heredoc_body() {
+    let t = tree();
+    let main = t.main.display();
+    assert_denied(
+        &[
+            format!("cat > f.txt <<E\n$(echo x > {main}/src/lib.rs)\nE"),
+            format!("cat <<E\n$(echo x > {main}/src/lib.rs)\nE"),
+            format!("cat <<E\n`echo x > {main}/src/lib.rs`\nE"),
+        ],
+        &t.worktree,
+    );
+    assert_allowed(
+        &[
+            format!("cat <<'E'\n$(echo x > {main}/src/lib.rs)\nE"),
+            format!("cat <<\"E\"\n`echo x > {main}/src/lib.rs`\nE"),
+        ],
+        &t.worktree,
+    );
+}

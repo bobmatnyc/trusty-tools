@@ -74,3 +74,136 @@ fn a_heredoc_beside_an_anchor_write_is_still_denied_12419() {
     let open = "echo $(cat <<'EOF'\nIt's a note.\nEOF\n";
     assert!(verdict(&fx, open).is_some(), "allowed: {open}");
 }
+
+/// #12429: the Architect's refused command (2026-12-01T18:57Z), sanitised. Its
+/// `(` `)` and `;` sit inside a double-quoted `echo` string, a multi-line
+/// `git commit -m` message and a quoted here-document body.
+const LOGGED_12429: &str = r##"python3 scripts/datg.py --project local/il act --who pm-lead --what "the-work-pane input box holds an unsubmitted draft typed by the-peer-session's failed send (my capture 18:56Z); not touched; summarizer told to verify and submit its own text; 12417 member f2c833b9e694 for the next rollup" --evidence "input-state typed; MCP 85bafd5edeeb" --goal goal-A | tail -1; echo "- 18:58Z 12-01 poll pass (targeted, verified unless marked): the-work-pane input box holds an unsubmitted draft from the-peer-session's failed session_send (input-state typed, my capture 18:56Z); I did not submit or overwrite it; the summarizer was told to confirm the text and send Enter only. Until then no relay reaches the-work-pane. 12417 (dep_health ENOTCONN on half-close; delta critic APPROVE, reported) member at f2c833b9e694 for the next rollup; its close waits on full-suite runs 2 to 10. one-pane idle alert: waits on review and q5. [task-A]" >> local/actions.md; git add local >/dev/null 2>&1; git commit -q -m "local: 18:58Z stranded draft in trusty-tools input box, sender told to submit (task-A@1122)
+
+🤖🤖🤖 Generated with trusty-mpm — https://github.com/bobmatnyc/trusty-tools
+Claude-Session: https://claude.ai/code/session_00000000000000000000000000" 2>&1 | tail -1
+cat > /tmp/ar-il-1858.txt <<'E'
+```il
+task: task-A@1122
+done: free: stranded draft from the summarizer found in the-work-pane's input box, not touched, sender told to submit its own text; 12417 member noted for the next rollup
+pct: 50
+remaining: standing pass task; the waits in next
+open: item-A, item-B, item-C, item-D, item-E, item-F, item-G
+next: the-work-pane input box empty again; 12428 rebuilt head, CI, pin ask, build GO; 991 new head then pin; 7109 gate run 2 then pin; 1399 new head; lead on seven decisions; meter 20:00Z
+```
+E
+python3 scripts/ilio.py check < /tmp/ar-il-1858.txt | tail -1 && python3 scripts/ilio.py apply < /tmp/ar-il-1858.txt | tail -1"##;
+
+/// #12429: the logged command names no trust anchor and is allowed.
+#[test]
+fn the_logged_architect_command_is_allowed_12429() {
+    let fx = main_checkout();
+    assert_eq!(anchor_writes(LOGGED_12429).err(), None);
+    assert_eq!(verdict(&fx, LOGGED_12429), None);
+}
+
+/// #12429: a body or substitution that never closes is still refused, and a
+/// write after the logged command's here-document still reaches the floor.
+#[test]
+fn an_unclosed_subshell_or_an_anchor_write_is_still_denied_12429() {
+    let fx = main_checkout();
+    for command in [
+        "( echo x > ~/.claude/settings.json",
+        "( echo x > ~/.trusty-mpm/config.toml", // path-literal: allow (guard input)
+        "echo $(echo x > ~/.trusty-mpm/config.toml", // path-literal: allow (guard input)
+        "git commit -m \"a (b)\n\nc\"\ncat > f.txt <<'E'\nit's\nE\n( echo x > ~/.trusty-mpm/config.toml", // path-literal: allow (guard input)
+    ] {
+        let reason = verdict(&fx, command).unwrap_or_else(|| panic!("allowed: {command}"));
+        assert!(reason.contains("never closes"), "{command}: {reason}");
+    }
+    for command in [
+        format!("{LOGGED_12429}\necho x > ~/.trusty-mpm/config.toml"), // path-literal: allow (guard input)
+        "git commit -m \"a (b);\n\nc\" 2>&1 | tail -1\ncat <<'E' | tee ~/.trusty-mpm/config.toml\nit's\nE" // path-literal: allow (guard input)
+            .to_string(),
+    ] {
+        let reason = verdict(&fx, &command).unwrap_or_else(|| panic!("allowed: {command}"));
+        assert!(
+            reason.contains("resolves to a trust anchor"),
+            "{command}: {reason}"
+        );
+    }
+}
+
+/// #12429 AC4: a multi-line `"` that never closes is a parse error, so a
+/// command holding a trust-anchor write is refused wherever the write sits.
+#[test]
+fn a_multi_line_quote_that_never_closes_is_refused_12429() {
+    let fx = main_checkout();
+    for command in [
+        "echo x > ~/.trusty-mpm/config.toml; git commit -m \"a (b)\n\nc\ncat > f.txt <<'E'\nit's\nE", // path-literal: allow (guard input)
+        "git commit -m \"a (b)\n\nc\ncat > f.txt <<'E'\nit's\nE\necho x > ~/.trusty-mpm/config.toml", // path-literal: allow (guard input)
+    ] {
+        assert!(verdict(&fx, command).is_some(), "allowed: {command}");
+    }
+}
+
+/// #12429 AC4: an UNQUOTED `<<E` body after a multi-line `-m` stays live, so
+/// its `$( … )` write to a trust anchor is refused.
+#[test]
+fn an_unquoted_heredoc_substitution_write_is_refused_12429() {
+    let fx = main_checkout();
+    for command in [
+        "git commit -m \"a (b);\n\nc\"\ncat > f.txt <<E\n$(echo x > ~/.trusty-mpm/config.toml)\nE", // path-literal: allow (guard input)
+        "git commit -m \"a (b);\n\nc\"\ncat > f.txt <<E\nit's (x)\n$(echo x > ~/.trusty-mpm/config.toml)\nE", // path-literal: allow (guard input)
+    ] {
+        assert!(verdict(&fx, command).is_some(), "allowed: {command}");
+    }
+}
+
+/// #12431: an UNQUOTED here-document body expands its `$( … )` and
+/// backticks before any program reads it, so a trust-anchor write there runs.
+#[test]
+fn an_unquoted_heredoc_body_substitution_write_reaches_the_anchor_rule() {
+    let fx = main_checkout();
+    for command in [
+        "cat > f.txt <<E\n$(echo x > ~/.trusty-mpm/config.toml)\nE", // path-literal: allow (guard input)
+        "cat <<E\n$(echo x > ~/.trusty-mpm/config.toml)\nE", // path-literal: allow (guard input)
+        "cat <<E\n`echo x > ~/.trusty-mpm/config.toml`\nE",  // path-literal: allow (guard input)
+        "cat <<E\nit's '$(echo x > ~/.trusty-mpm/config.toml)'\nE", // path-literal: allow (guard input)
+    ] {
+        let reason = verdict(&fx, command).unwrap_or_else(|| panic!("allowed: {command}"));
+        assert!(
+            reason.contains("resolves to a trust anchor"),
+            "{command}: {reason}"
+        );
+    }
+    // A `<<-` body after a pipe is refused too, by the unknown-name reading.
+    let dash = "cat <<-E | tee out.txt\n\t$(cp a ~/.trusty-mpm/config.toml)\n\tE"; // path-literal: allow (guard input)
+    assert!(verdict(&fx, dash).is_some(), "allowed: {dash}");
+}
+
+/// #12431: a substitution in an unquoted body that never closes is a
+/// parse error, so it is refused.
+#[test]
+fn an_unclosed_substitution_in_an_unquoted_heredoc_body_is_refused() {
+    let fx = main_checkout();
+    for command in [
+        "cat <<E\n$(echo x > ~/.trusty-mpm/config.toml\nE", // path-literal: allow (guard input)
+        "cat <<E\n`echo x > ~/.trusty-mpm/config.toml\nE",  // path-literal: allow (guard input)
+    ] {
+        assert!(anchor_writes(command).is_err(), "placed: {command}");
+        assert!(verdict(&fx, command).is_some(), "allowed: {command}");
+    }
+}
+
+/// #12431: a QUOTED-delimiter body is data, and an escaped `\$(` in an
+/// unquoted body is literal text, so neither is refused.
+#[test]
+fn a_quoted_heredoc_body_substitution_stays_data() {
+    let fx = main_checkout();
+    for command in [
+        "cat <<'E'\n$(echo x > ~/.trusty-mpm/config.toml)\nE", // path-literal: allow (guard input)
+        "cat <<\"E\"\n`echo x > ~/.trusty-mpm/config.toml`\nE", // path-literal: allow (guard input)
+        "cat > f.txt <<'E'\nit's $(echo x > ~/.trusty-mpm/config.toml\nE", // path-literal: allow (guard input)
+        "cat <<E\n\\$(echo x > ~/.trusty-mpm/config.toml)\nE", // path-literal: allow (guard input)
+        "cat <<E\nit's $(date) (today)\nE",
+    ] {
+        assert_eq!(anchor_writes(command).err(), None, "{command}");
+        assert_eq!(verdict(&fx, command), None, "denied: {command}");
+    }
+}

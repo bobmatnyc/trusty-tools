@@ -264,9 +264,65 @@ fn a_concurrent_reader_never_sees_a_torn_sidecar() {
     std::fs::remove_file(&sidecar).unwrap();
     std::fs::create_dir(&sidecar).unwrap();
     assert!(record_ingest_failure(&ledger, "blocked").is_err());
-    let names: Vec<_> = std::fs::read_dir(dir.path())
+    let mut names: Vec<_> = std::fs::read_dir(dir.path())
         .unwrap()
         .map(|e| e.unwrap().file_name())
         .collect();
-    assert_eq!(names, vec![std::ffi::OsString::from(INGEST_FAILURE_FILE)]);
+    names.sort();
+    // #12408: the lock file beside the sidecar is expected; no temp file is.
+    assert_eq!(
+        names,
+        vec![
+            std::ffi::OsString::from(INGEST_FAILURE_FILE),
+            std::ffi::OsString::from("worktrees.ingest-failure.lock"),
+        ]
+    );
+}
+
+/// #12408: concurrent writers never lose a `failures` increment or `sticky`.
+#[test]
+fn concurrent_records_count_every_failure_and_keep_sticky() {
+    use std::sync::{Arc, Barrier};
+
+    const THREADS: usize = 32;
+    const ROUNDS: usize = 8;
+    let dir = tempfile::tempdir().unwrap();
+    let ledger = WorktreeLedger::at(dir.path().join("worktrees.jsonl"));
+    for round in 0..ROUNDS {
+        clear_ingest_failure(&ledger).unwrap();
+        let barrier = Arc::new(Barrier::new(THREADS));
+        let writers: Vec<_> = (0..THREADS)
+            .map(|i| {
+                let (ledger, barrier) = (ledger.clone(), Arc::clone(&barrier));
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    // One sticky writer among plain ones: its flag must survive.
+                    if i == 0 {
+                        record_sticky_ingest_failure(&ledger, "bash")
+                    } else {
+                        record_ingest_failure(&ledger, "s2a")
+                    }
+                })
+            })
+            .collect();
+        for w in writers {
+            w.join().unwrap().unwrap();
+        }
+        let failure = read_ingest_failure(&ledger).unwrap().unwrap();
+        assert_eq!(
+            (failure.failures, failure.sticky),
+            (THREADS as u64, true),
+            "round {round}: {failure:?}"
+        );
+    }
+}
+
+/// #12408: a lock that cannot be taken fails the record; nothing is written.
+#[test]
+fn a_failure_record_refuses_to_write_when_the_lock_cannot_be_taken() {
+    let dir = tempfile::tempdir().unwrap();
+    let ledger = WorktreeLedger::at(dir.path().join("worktrees.jsonl"));
+    std::fs::create_dir(dir.path().join("worktrees.ingest-failure.lock")).unwrap();
+    assert!(record_ingest_failure(&ledger, "blocked").is_err());
+    assert_eq!(read_ingest_failure(&ledger), Ok(None));
 }
