@@ -323,6 +323,14 @@ Nothing to install or configure; the binaries that use them carry them.
 - Confirm with the user before any change that needs a daemon restart, and
   before any change to a secret or credential. Never print a secret value;
   the read commands print names only.
+- Never pass a secret value as a command argument: it lands in shell history
+  and the process list. Let the user type it at the hidden prompt
+  (`tm config keys set <PROVIDER>` with no VALUE, on a terminal), or pipe it
+  through stdin (`tm config keys set <PROVIDER>` reads one line;
+  `tm auth set-token` with no `--token` reads stdin; `tm secrets set
+  --value -` reads stdin). `tm env set` takes its value from the Keychain
+  only. `tm auth set-token` has no hidden prompt, so the user pipes the token
+  in.
 - `installer default`: the installer or the built-in default sets it, and it
   usually stays. `Architect choice`: it depends on the user, the machine or
   the projects, so you choose it with the user.
@@ -370,7 +378,7 @@ the same two.
 | agents.*, ticketing.* (assignee, labels) | tm config | assignee `@me` | MCP `config_read` | none (GAP) | unknown | Architect choice |
 | disk.keep_list, max_usage_pct, ledger_reclaim_remove | tm config | empty, 90, false | MCP `config_read` | none (GAP) | unknown | Architect choice |
 | startup_context.enabled, ceiling_tokens, sessions | tm config | on, 50000, 10 | `tm doctor` row `startup_context` | none (GAP) | no | installer default |
-| build.cargo_target_dir, build_jobs, sccache | tm config | per-repo target dir; half the cores (min 2); false | `tm doctor` row `rust_build_env` | `tm doctor --fix --yes` seeds absent keys only; otherwise none (GAP) | no | Architect choice |
+| build.cargo_target_dir, build_jobs, sccache | tm config | per-repo target dir; half the cores (min 2); false | `tm doctor` row `rust_build_env` | `tm doctor --fix --only rust_build_env` previews the repair; add `--yes` to apply it (seeds absent keys only); otherwise none (GAP) | no | Architect choice |
 | channels (Slack and Telegram routing) | tm config | none | none | none (GAP) | yes, bot process | Architect choice |
 | agents.sources, skills.sources, manifest.repo, git_ref, ttl_hours | tm toml | catalog defaults | `tm catalog status` | none (GAP) | no, next catalog sync | installer default |
 | models.default, agents, tiers | tm toml | built-in tiers; `sonnet` | none | none (GAP) | no, next launch | Architect choice |
