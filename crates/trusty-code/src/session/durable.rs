@@ -6,7 +6,7 @@
 //! What: [`DurableStore`] owns the slot writes. A registry hook stages the
 //! latest JSON for one aspect of one session ([`SlotAspect`]); staging is
 //! sync and cheap, writes are coalesced per slot and land on an explicit
-//! [`DurableStore::flush`] (mint, run start, run end) or after
+//! `DurableStore::flush` (mint, run start, run end) or after
 //! [`COALESCE_WINDOW`] on a background drain. Each write is
 //! `memory_remember` with an ADR-0028 Tier C `fact_key`
 //! (`tc-session:<id>/<aspect>`), so it replaces the slot's previous drawer,

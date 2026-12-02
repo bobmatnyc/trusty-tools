@@ -6,7 +6,7 @@
 //! proceeds (design `docs/design/tc-durable-session-design.md`, sections 2
 //! and 3). `registry.rs` is near its SLOC cap, so the hooks live here.
 //! What: [`SessionRegistry::with_durable_store`] wires a
-//! [`DurableStore`]; [`SessionRegistry::lookup_managed`] is the adopt-arm
+//! [`DurableStore`]; `SessionRegistry::lookup_managed` is the adopt-arm
 //! tri-state; the `stage_*`/`durable_*` methods stage and flush slots.
 //! Test: `task::protocol::durable_tests::*`, `session::durable_tests::*`.
 
@@ -51,7 +51,7 @@ impl SessionRegistry {
     /// an id whose record could not be read would let its first slot write
     /// retire the real record, so an unreadable memory fails closed.
     /// What: a registered id is `Known`. Without a durable store, `Mint(None)`.
-    /// Otherwise [`DurableStore::lookup`]: a record is restored into the
+    /// Otherwise `DurableStore::lookup`: a record is restored into the
     /// registry and `Known`; no record is `Mint(target)`; a failed read is
     /// `-32011 session_restore_unavailable` (retryable) and registers nothing.
     /// Test: `task::protocol::durable_tests::task_run_fails_closed_when_memory_is_down_on_adopt`,

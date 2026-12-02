@@ -32,9 +32,6 @@
 //! [`memory_sink::TurnMemorySink`]: crate::session::memory_sink::TurnMemorySink
 //! [`protocol::register`]: crate::session::protocol::register
 
-/// (#6637) `session.events`: the socket transport's live tail of one session,
-/// standing in for the notification channel `session.attach` cannot have over
-/// a one-frame-in, one-frame-out connection.
 pub mod durable;
 #[cfg(test)]
 pub(crate) mod durable_fake;
@@ -43,6 +40,9 @@ mod durable_restore;
 #[cfg(test)]
 #[path = "durable_tests.rs"]
 mod durable_tests;
+/// (#6637) `session.events`: the socket transport's live tail of one session,
+/// standing in for the notification channel `session.attach` cannot have over
+/// a one-frame-in, one-frame-out connection.
 pub mod events_stream;
 /// (#12518) A tm-managed session id: parse rule, client env read and echo
 /// check, and the adopt guards `task.run` and `session.create` share.

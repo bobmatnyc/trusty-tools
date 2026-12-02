@@ -4,11 +4,11 @@
 //! durable record, or prove there is none, before the call proceeds. Minting
 //! an empty session under the real id while memory is down would let its
 //! first slot write retire the real record (design section 3).
-//! What: [`DurableStore::lookup`] answers a tri-state: `Ok(Found)`,
+//! What: `DurableStore::lookup` answers a tri-state: `Ok(Found)`,
 //! `Ok(NotFound)` (memory answered and holds no live `/record`), or
 //! `Err` (unavailable: fail closed). [`DurableStore::durable_session_ids`]
 //! lists every live record id for the workstream boot pass.
-//! [`restored_transcript`] rebuilds a PM transcript from text turns.
+//! `restored_transcript` rebuilds a PM transcript from text turns.
 //! Test: `task::protocol::durable_tests::*`, `session::durable_tests::*`.
 
 use std::collections::HashSet;
@@ -106,7 +106,7 @@ fn unavailable(e: &anyhow::Error) -> DurableError {
 /// Live `(fact_key, content)` slot rows of a `memory_list` reply: rows that
 /// still hold their slot (a displaced row lists `fact_key: null`) and whose
 /// `expires_at` has not passed (prune on read). Says nothing about whether
-/// the reply is complete; see [`require_complete`].
+/// the reply is complete; see `require_complete`.
 fn live_slots(reply: &Value) -> Result<Vec<(String, String)>, DurableError> {
     let now = Utc::now();
     Ok(listed_drawers(reply)?
@@ -182,7 +182,7 @@ impl DurableStore {
     ///
     /// Why: the adopt arm of `task.run` and `session.create` must not mint
     /// under an id whose state it could not check.
-    /// What: resolves the palace ([`target_for`]); probes it; lists the
+    /// What: resolves the palace (`target_for`); probes it; lists the
     /// session's slots by tag; decodes `/record`; reads the chat history when
     /// a run completed. A missing palace or record is `NotFound`; a chat read
     /// the daemon refused is a partial restore; any transport failure, an
