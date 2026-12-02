@@ -14,6 +14,9 @@ from pathlib import Path
 
 import pytest
 
+# #12446: every launch carries the keychain flags.
+from chromium_args import with_keychain
+
 sync_api = pytest.importorskip("playwright.sync_api")
 
 HERE = Path(__file__).resolve().parent
@@ -25,7 +28,7 @@ STATE = ("hint", "hidden", "covered")
 @pytest.fixture(scope="module")
 def tab():
     with sync_api.sync_playwright() as driver:
-        browser = driver.chromium.launch()
+        browser = driver.chromium.launch(args=with_keychain())
         try:
             page = browser.new_page(viewport={"width": 1280, "height": 720})
             page.goto(FIXTURE.as_uri())

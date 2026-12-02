@@ -22,6 +22,9 @@ from pathlib import Path
 
 import pytest
 
+# #12446: every launch carries the keychain flags.
+from chromium_args import with_keychain
+
 sync_api = pytest.importorskip("playwright.sync_api")
 
 EXTENSION = Path(__file__).resolve().parents[2] / "extension"
@@ -81,7 +84,7 @@ def browse(tmp_path, port, table, body, frame=False):
     with sync_api.sync_playwright() as driver:
         context = driver.chromium.launch_persistent_context(
             str(tmp_path / "profile"), channel="chromium", headless=True,
-            args=[f"--disable-extensions-except={ours},{other}", f"--load-extension={ours},{other}"])
+            args=with_keychain(f"--disable-extensions-except={ours},{other}", f"--load-extension={ours},{other}"))
         try:
             while len(context.service_workers) < 2:
                 context.wait_for_event("serviceworker")
