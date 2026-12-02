@@ -836,7 +836,7 @@ async fn install_one(m: &StableMember) -> anyhow::Result<InstalledBinary> {
         // #9974: binaries placed, cargo's launcher record not taken over.
         Outcome::CargoRecord(e) => Err(anyhow::Error::new(e)),
         Outcome::Refused(e) => Err(anyhow::Error::new(e)),
-        Outcome::Fallback { reason, archive } => {
+        Outcome::Fallback { ref reason, .. } => {
             tracing::info!(crate_name = %m.crate_name, %reason, "prebuilt unavailable; using cargo install");
             let fallback = async {
                 // #10584: `cargo install` places crates.io's newest — same guard.
@@ -878,12 +878,26 @@ async fn install_one(m: &StableMember) -> anyhow::Result<InstalledBinary> {
                     existed_before: existed_at_cargo_bin,
                 })
             };
-            // #12278: a resolved release without its archive is named, not skipped.
-            fallback.await.map_err(|e| match archive {
-                Some(missing) => e.context(missing),
-                None => e,
-            })
+            fallback.await.map_err(|e| fallback_error(&outcome, e))
         }
+    }
+}
+
+/// The error `install_one` returns when the cargo fallback after a prebuilt
+/// [`crate::download::Outcome::Fallback`] fails.
+///
+/// Why: `install_all` classifies this error into an error row or an optional
+/// skip, so the facts the prebuilt path learned must reach it (#12278).
+/// What: a resolved release missing its archive is attached as context.
+/// Test: `tests::install_one_attaches_the_missing_archive_to_the_cargo_failure`.
+fn fallback_error(fallback: &crate::download::Outcome, e: anyhow::Error) -> anyhow::Error {
+    match fallback {
+        // #12278: a resolved release without its archive is named, not skipped.
+        crate::download::Outcome::Fallback {
+            archive: Some(missing),
+            ..
+        } => e.context(missing.clone()),
+        _ => e,
     }
 }
 

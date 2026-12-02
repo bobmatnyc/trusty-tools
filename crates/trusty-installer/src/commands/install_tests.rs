@@ -307,6 +307,115 @@ fn an_optional_member_with_no_release_skips_naming_the_cause() {
     );
 }
 
+/// The cargo error `install_one` sees when trusty-summarizer is not on crates.io.
+const CARGO_NOT_FOUND: &str = "cargo install trusty-summarizer failed: \
+     could not find `trusty-summarizer` in registry `crates-io`";
+
+/// Run the trusty-summarizer prebuilt pipeline against a loopback release
+/// server serving `routes`, then classify the error `install_one` returns
+/// when the cargo fallback fails (#12262).
+async fn optional_summarizer_after_cargo_failure(
+    routes: crate::download::test_fixture::Routes,
+) -> InstallOutcome {
+    use crate::download::{http_client, pinned::Endpoints, try_install_prebuilt_at};
+    crate::download::platform::current_target().expect("this test needs a Tier-1 host");
+    let base = crate::download::test_fixture::serve_fixture(routes).await;
+    let (releases_url, download_base) = (format!("{base}/releases"), format!("{base}/dl"));
+    let endpoints = Endpoints {
+        releases_url: &releases_url,
+        download_base: &download_base,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let outcome = try_install_prebuilt_at(
+        &http_client(),
+        &endpoints,
+        "trusty-summarizer",
+        dir.path(),
+        None,
+    )
+    .await;
+    let e = fallback_error(&outcome, anyhow::anyhow!(CARGO_NOT_FOUND));
+    InstallOutcome::failed("trusty-summarizer", false, false, &e)
+}
+
+/// A release list route answering `status` with `body`.
+fn release_list_route(status: u16, body: &str) -> crate::download::test_fixture::Routes {
+    [("/releases".to_owned(), (status, body.as_bytes().to_vec()))]
+        .into_iter()
+        .collect()
+}
+
+/// Assert `failed` fails the install with an error line containing `needle`.
+fn assert_fails_the_install_naming(failed: InstallOutcome, needle: &str) {
+    assert!(failed.is_hard_failure(), "{failed:?}");
+    assert!(failed.detail.contains(needle), "{}", failed.detail);
+    let report = InstallReport::build(vec![outcome("trusty-search", true, "installed"), failed]);
+    assert!(!report.all_ok);
+    assert_eq!(report.exit_code(), 2);
+    let lines = install_report::summary_lines(&report);
+    assert!(lines.errors.iter().any(|l| l.contains(needle)), "{lines:?}");
+    assert!(lines.skipped.is_empty(), "{lines:?}");
+}
+
+/// Why (#12262): a rate-limited release list read as "no release published",
+/// so an optional member skipped with exit 0 naming only the cargo error.
+/// What: the release list answers 403; asserts exit 2 and an error line
+/// naming the 403.
+/// Test: This is the test.
+#[tokio::test]
+async fn a_release_list_403_fails_the_install_naming_it() {
+    let routes = release_list_route(403, r#"{"message":"API rate limit exceeded"}"#);
+    let failed = optional_summarizer_after_cargo_failure(routes).await;
+    assert_fails_the_install_naming(failed, "403 Forbidden");
+}
+
+/// Why (#12262): a server fault is not "no release published" either.
+/// What: the release list answers 500; asserts exit 2 and an error line
+/// naming the 500.
+/// Test: This is the test.
+#[tokio::test]
+async fn a_release_list_500_fails_the_install_naming_it() {
+    let routes = release_list_route(500, "upstream fault");
+    let failed = optional_summarizer_after_cargo_failure(routes).await;
+    assert_fails_the_install_naming(failed, "500 Internal Server Error");
+}
+
+/// Why (#12341, #12262): a release list that fetched fine and holds no
+/// trusty-summarizer release keeps the optional skip, and the skip line names
+/// that cause, not only the cargo error.
+/// What: the release list answers `[]`; asserts exit 0 and a skip line naming
+/// both the missing release and the cargo error.
+/// Test: This is the test.
+#[tokio::test]
+async fn an_empty_release_list_skips_naming_the_missing_release() {
+    let failed = optional_summarizer_after_cargo_failure(release_list_route(200, "[]")).await;
+    assert!(!failed.is_hard_failure(), "{failed:?}");
+    let report = InstallReport::build(vec![outcome("trusty-search", true, "installed"), failed]);
+    assert_eq!(report.exit_code(), 0);
+    let lines = install_report::summary_lines(&report);
+    let [line] = lines.skipped.as_slice() else {
+        panic!("one skip line expected: {lines:?}")
+    };
+    assert!(
+        line.contains("no stable trusty-summarizer-v* release found"),
+        "{line}"
+    );
+    assert!(line.contains(CARGO_NOT_FOUND), "{line}");
+}
+
+/// Why (#12278 critic MED): the archive fact reaches `install_all` only
+/// through `install_one`'s context attachment, which no test drove.
+/// What: the release list publishes trusty-summarizer 0.2.0 with no assets;
+/// asserts the classified failure is an error naming the missing archive.
+/// Test: This is the test.
+#[tokio::test]
+async fn install_one_attaches_the_missing_archive_to_the_cargo_failure() {
+    let target = crate::download::platform::current_target().expect("a Tier-1 host");
+    let body = r#"[{"tag_name":"trusty-summarizer-v0.2.0","prerelease":false}]"#;
+    let failed = optional_summarizer_after_cargo_failure(release_list_route(200, body)).await;
+    assert_fails_the_install_naming(failed, &format!("trusty-summarizer-0.2.0-{target}.tar.gz"));
+}
+
 /// Why: The JSON envelope is a public contract; pin its shape.
 /// What: Builds a report and asserts the serialised keys/values.
 /// Test: This is the test.
