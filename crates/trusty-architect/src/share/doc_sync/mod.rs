@@ -351,7 +351,7 @@ impl DocSync<'_> {
         let at = at
             .filter(|a| !a.is_empty())
             .map_or_else(|| (self.now)(), str::to_owned);
-        let stamp = at.replace(':', "").replace('-', "");
+        let stamp = at.replace([':', '-'], "");
         let snap_dir = join(&join(&self.data_dir, "snapshots"), doc_id);
         makedirs(&snap_dir)?;
         let snap = join(&snap_dir, &format!("{stamp}-base.txt"));
