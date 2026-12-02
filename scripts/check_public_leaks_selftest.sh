@@ -27,6 +27,8 @@
 #   paths-zero-scanned    paths given, none scanned           FAIL SCAN_PATHS
 #   paths-some-missing    one given path not found            OK, counted
 #   paths-outside-root    a given path outside the repo       FAIL SCAN_PATHS
+#   paths-baseline-only   only the gate's own baseline file   OK, excluded by design
+#   paths-dir-unscannable a directory given, nothing scanned  FAIL SCAN_PATHS
 #   private-<form>        the name camel, glued, with digits, plural, hyphen,
 #                         underscore, URL and @ forms         FAIL PRIVATE_NAME
 #   private-near-miss     a different word                    OK
@@ -228,6 +230,10 @@ SUBDIR=sub ARGS="x.md" expect rel-paths-cwd-relative 0 "1 file(s) scanned of 1 p
 ARGS="gone.md" expect paths-zero-scanned 1 "FAIL SCAN_PATHS: 0 of 1 given path(s) scanned"
 ARGS="doc.md gone.md" expect paths-some-missing 0 "1 file(s) scanned of 2 path(s) given"
 ARGS="$TMP_ROOT/names.txt" expect paths-outside-root 1 "FAIL SCAN_PATHS: outside the scan root"
+# #12444: the gate's own files are excluded by design; a commit of only those passes.
+ARGS="scripts/public_leak_baseline.tsv" expect paths-baseline-only 0 "0 file(s) scanned of 1 path(s) given; 1 excluded by design"
+SUBDIR=scripts ARGS="public_leak_baseline.tsv" expect paths-baseline-only-subdir 0 "0 file(s) scanned of 1 path(s) given; 1 excluded by design"
+ARGS="sub" expect paths-dir-unscannable 1 "FAIL SCAN_PATHS: 0 of 1 given path(s) scanned"
 
 # The private-name class: every glued form of the synthetic name.
 while IFS='|' read -r form line; do

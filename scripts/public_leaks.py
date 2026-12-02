@@ -165,6 +165,14 @@ def _given(root, paths, fail):
     return rels, missing
 
 
+def _by_design(root, rel):
+    """True for a given path the gate skips on purpose: its own files, a symlink, a binary (#12444)."""
+    p = root / rel
+    if rel in SELF_FILES or p.is_symlink():
+        return True
+    return p.is_file() and b"\0" in p.read_bytes()[:8192]
+
+
 def _tracked(root, rels=None):
     if rels is None:
         out = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], check=True, capture_output=True).stdout
@@ -266,10 +274,11 @@ def run(root, load_leak_rules, leak_findings, fail, paths=(), update=False):
     if paths:
         rels, missing = _given(root, paths, fail)
         files = list(_tracked(root, rels))
-        # #12444: paths given and none scanned is a failure with its cause, never clean.
-        if not files:
+        excluded = sum(1 for rel in set(rels) if _by_design(root, rel))
+        # #12444: fail only when a given path could not be looked at; by-design skips count as seen.
+        if not files and (missing or excluded < len(set(rels))):
             raise fail(f"SCAN_PATHS: 0 of {len(paths)} given path(s) scanned: {len(missing)} not found, "
-                       f"{len(rels)} binary, symlink or the gate's own pattern/baseline/allowlist file")
+                       f"{len(set(rels)) - excluded} not a regular file, {excluded} excluded by design")
         if missing:
             print(f"check_content public-leaks: {len(missing)} given path(s) not found, not scanned: "
                   + ", ".join(missing), file=sys.stderr)
@@ -331,6 +340,8 @@ def run(root, load_leak_rules, leak_findings, fail, paths=(), update=False):
         raise fail("\n".join(errors))
     shrink = f"; {notes} baseline count(s) can shrink (run --update-baseline, or lower the allowlist count)" if notes else ""
     given = f" of {len(paths)} path(s) given" if paths else ""  # #12444: the count is checkable
+    if paths and excluded:
+        given += f"; {excluded} excluded by design"
     print(f"check_content public-leaks: {len(files)} file(s) scanned{given}, "
           f"{sum(hits.values())} baselined hit(s) — OK{shrink}{lane}")
 
