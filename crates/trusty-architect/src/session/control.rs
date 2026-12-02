@@ -14,8 +14,9 @@
 //! Departures, each named at its site with `#12289`: the checkout is the one
 //! at or above the working directory (the scripts used their own location);
 //! a tmux call that cannot run fails the verb (exit 1); the owner's name in
-//! the relay marker is the config's `owner_name`, and `session-relaunch
-//! --il` exits 1 when it cannot be read or is unset ([`config_owner`]);
+//! the relay marker is the config's `owner_name` ([`relaunch_owner`]; #12433:
+//! as the bundled copy, an unset name drops it, and a config that does not
+//! load is logged as `IL-CONFIG` and exits 1);
 //! tmux's stderr is not appended to `restart.log`; a `kill-server` that
 //! cannot run is logged as `kill-server failed: <error>`; the `INT`/`TERM` traps of `self-clear.sh` are not
 //! ported (the live path is unwired); a missing session argument is a usage
@@ -87,11 +88,33 @@ pub struct ControlDeps<'a> {
     pub owner: &'a dyn Fn() -> Result<String, String>,
 }
 
-/// Why: the relay marker names the owner, and the port invents no name.
+/// `architect_config.py owner-name` as `session-relaunch.sh --il` runs it
+/// (#12433, bundled #10571 S2): `owner_name`, `""` when unset.
+///
+/// Why: the relay marker's name is instance data; the bundled script reads it
+/// through the config loader and drops it when none is set.
+/// What: [`crate::architect_config::load`] at `checkout`; `Err` is the line
+/// the script's `2>>"$L"` writes to the relaunch log.
+/// Test: `relaunch_il_reads_the_owner_like_the_bundled_script`, the
+/// `rel_il_owner_*` and `rel_il_config_*` cases of `relaunch_goldens_replay`.
+///
+/// # Errors
+/// `architect_config: <error>` when the config does not load.
+pub fn relaunch_owner(
+    checkout: Option<&Path>,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<String, String> {
+    let root = checkout.ok_or("architect_config: no Architect checkout")?;
+    crate::architect_config::load(root, env)
+        .map(|c| c.owner_name)
+        .map_err(|e| format!("architect_config: {e}"))
+}
+
+/// Why: the `ctx-cycle` relay marker names the owner, and the port invents no name.
 /// What: `owner_name` from the Architect config (`local/architect.json`, or
 /// `ARCHITECT_CONFIG`, with `ARCHITECT_OWNER_NAME` over it); an unreadable
 /// config, no checkout, or an unset name is an `Err` naming the cause.
-/// Test: `relaunch_il_needs_the_config_owner`.
+/// Test: `relaunch_il_reads_the_owner_like_the_bundled_script` (the unset case).
 ///
 /// # Errors
 /// The message the verb prints before it exits 1.
@@ -192,9 +215,8 @@ pub fn run_live(
     // #12289: the scripts' own tmux calls carry `-S` in their argv, so the
     // reader adds no socket of its own.
     let reads = LiveReads::new(None);
-    // #12289: departure: the marker's name is the config's owner_name; a
-    // load error or an unset name fails `session-relaunch --il`, no default.
-    let owner = || config_owner(checkout, env);
+    // #12433: the bundled `architect_config.py owner-name` read.
+    let owner = || relaunch_owner(checkout, env);
     let host = LiveHost {
         checkout,
         home,

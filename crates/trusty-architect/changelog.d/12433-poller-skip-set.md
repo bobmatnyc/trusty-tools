@@ -1,0 +1,2 @@
+Changed
+- The poller skips the sessions the effort governor skips, from one source (`poller::skip`): `ARCHITECT_SESSION` (default `tm-architect`), `ARCHITECT_POLL_SESSION` (default `<that>-poll`) and `tm-supervisor-collector` (#12433). The fixed `SKIP_SESSIONS` list is gone, so `tm-architect-ilio` and `tm-architect-ilio-poll` are watched, and with `ARCHITECT_SESSION` set a `tm-architect` pane is watched like any PM. New `poller::read_events_with` takes the skip predicate; `read_events` keeps the defaults.

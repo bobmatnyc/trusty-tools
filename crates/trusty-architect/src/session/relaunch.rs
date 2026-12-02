@@ -85,7 +85,7 @@ struct Run<'a, 'b> {
     o: &'a Opts,
     /// `=<session>:`, the pane's exact target (#8443).
     t: ExactTarget,
-    /// The relay marker's owner name; empty without `--il`.
+    /// The relay marker's owner name; empty without `--il` or when unset.
     owner: String,
     out: String,
     err: String,
@@ -326,7 +326,10 @@ fn plan(r: &Run<'_, '_>, at_shell: bool, resume: Option<&str>) -> Vec<Vec<String
         ]);
     }
     let last = match resume {
-        Some(text) => format!("[{} Architect HH:MMZ] Architect answer: {text}", r.owner),
+        Some(text) => format!(
+            "[{}Architect HH:MMZ] Architect answer: {text}",
+            marker(&r.owner)
+        ),
         None => {
             let snap = var(r.d.env, "SNAP")
                 .map(|p| format!(" {p}"))
@@ -338,6 +341,15 @@ fn plan(r: &Run<'_, '_>, at_shell: bool, resume: Option<&str>) -> Vec<Vec<String
     v
 }
 
+/// `${OWNER:+$OWNER }`: the marker's name and a space, or nothing (#12433).
+fn marker(owner: &str) -> String {
+    if owner.is_empty() {
+        String::new()
+    } else {
+        format!("{owner} ")
+    }
+}
+
 /// The steps after the gates; `Ok(code)` is the exit code.
 fn flow(r: &mut Run<'_, '_>) -> Step<i32> {
     let resume = match r.o.il.clone() {
@@ -347,6 +359,18 @@ fn flow(r: &mut Run<'_, '_>) -> Step<i32> {
         },
         None => None,
     };
+    // #12433: the bundled script reads the owner after the brief, before
+    // `/exit`; a config that does not load is logged, then exit 1.
+    if resume.is_some() {
+        match (r.d.owner)() {
+            Ok(name) => r.owner = name,
+            Err(e) => {
+                r.ctx.append(&format!("{e}\n")).map_err(tmux_err)?;
+                r.log("IL-CONFIG local/architect.json")?;
+                return Ok(1);
+            }
+        }
+    }
     let t = r.t.clone();
     let at_shell = r.fg()? == "zsh";
     if at_shell {
@@ -428,9 +452,12 @@ fn flow(r: &mut Run<'_, '_>) -> Step<i32> {
         r.log("rc: skipped (no --rc)")?;
     }
     if let Some(text) = resume {
-        // #12289: departure: the marker's name is the config's owner_name.
+        // #12433: `[${OWNER:+$OWNER }Architect HH:MMZ]`, as the bundled script.
         let when = stamp(r.d.clock, "%H:%MZ");
-        let line = format!("[{} Architect {when}] Architect answer: {text}", r.owner);
+        let line = format!(
+            "[{}Architect {when}] Architect answer: {text}",
+            marker(&r.owner)
+        );
         if !send_long(r, &pane, &line).map_err(tmux_err)? {
             return Ok(1);
         }
@@ -461,16 +488,6 @@ pub(crate) fn run(prog: &str, args: &[String], d: &ControlDeps<'_>) -> Outcome {
     // #12289: departure: the checkout at or above the working directory.
     let Some(root) = d.checkout else {
         return no_checkout(prog, "");
-    };
-    // #12289: only `--il` needs the owner; a config error exits 1 before any
-    // log line or tmux read, the dry run and the live path alike.
-    let owner = if o.il.is_some() {
-        match (d.owner)() {
-            Ok(name) => name,
-            Err(e) => return done(String::new(), format!("{prog}: {e}\n"), 1),
-        }
-    } else {
-        String::new()
     };
     let path = o.log.clone().unwrap_or_else(|| {
         root.join("inbox")
@@ -508,7 +525,7 @@ pub(crate) fn run(prog: &str, args: &[String], d: &ControlDeps<'_>) -> Outcome {
         ctx: &ctx,
         t: ExactTarget::active_window(&o.session),
         o: &o,
-        owner,
+        owner: String::new(),
         out: String::new(),
         err: String::new(),
     };

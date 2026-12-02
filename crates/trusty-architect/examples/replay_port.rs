@@ -27,6 +27,7 @@
 //! `level_lint_recordings_replay_clean_against_the_port`,
 //! `technical_level_recordings_replay_clean_against_the_port`,
 //! `architect_config_recordings_replay_clean_against_the_port`,
+//! `architect_config_bundled_recordings_replay_clean_against_the_port` (#12433),
 //! `stale_tasks_recordings_replay_clean_against_the_port`, the three
 //! other `tests/replay_tasks.rs` tests, the `tests/replay_writers.rs` tests and
 //! `il_agent_recordings_replay_clean_against_the_port`,
@@ -291,10 +292,17 @@ fn main() -> ExitCode {
         "dashboard_add" => drivers::dashboard_add(&rest, frozen),
         "technical_level" => technical_level(&rest),
         "architect_config" => architect_config(&rest),
+        // #12433: `architect_config.py poll-interval|owner-name` (bundled copy).
+        "architect_config_cli" => {
+            let env = |k: &str| std::env::var(k).ok();
+            let cwd = std::env::current_dir().unwrap_or_default();
+            trusty_architect::architect_config::cli::run("architect_config.py", &rest, &cwd, &env)
+        }
         other => {
             eprintln!(
                 "replay_port: no port named {other:?}; known: spec_drift_check, level_lint, \
-                 technical_level, architect_config, stale-tasks, stalled_tasks, task_wait_check, \
+                 technical_level, architect_config, architect_config_cli, stale-tasks, \
+                 stalled_tasks, task_wait_check, \
                  il_timeline, state-archive, aliases, brief-id, il_agent, verify_claim, \
                  gh-session-track, ruling_pack, ids36, dashboard_schema, dashboard_jsonl, \
                  dashboard_derive, dashboard_store, dashboard_ids, dashboard_qual, \

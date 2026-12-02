@@ -62,6 +62,7 @@ pub mod self_refresh;
 mod session;
 mod shadow;
 mod sink;
+pub mod skip;
 pub mod slack;
 mod state;
 pub mod steps;
@@ -89,7 +90,7 @@ pub use config::{
 };
 pub use ctx::{TranscriptCtx, pane_session_id};
 pub use cycle::{Collected, Sensors, Stopped, collect};
-pub use events::{EVENT_TYPES, read_events};
+pub use events::{EVENT_TYPES, read_events, read_events_with};
 pub use host::{
     DISK_HIGH, DiskUsage, HostProbe, SystemHostProbe, host_alerts, parse_vm_stat_swaps,
 };
@@ -113,13 +114,3 @@ pub use windows::{plan_window_renames, rename_windows};
 
 /// The Architect's own tmux session: the only pane the poller may wake.
 pub const SUPERVISOR: &str = "tm-architect";
-
-/// Sessions the poller never watches, and whose events it drops.
-/// df-T7i P1b adds the ILIO trial Architect's two sessions (ar-T2f).
-pub const SKIP_SESSIONS: [&str; 5] = [
-    "tm-architect",
-    "tm-supervisor-collector",
-    "tm-architect-poll",
-    "tm-architect-ilio",
-    "tm-architect-ilio-poll",
-];

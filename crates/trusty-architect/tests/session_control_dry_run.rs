@@ -10,7 +10,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use trusty_architect::Clock;
-use trusty_architect::session::control::{ControlDeps, config_owner, run};
+use trusty_architect::session::control::{ControlDeps, config_owner, relaunch_owner, run};
 use trusty_architect::session::host::Host;
 use trusty_architect::session::{DryRunFleet, DryRunSender, SessionError, SessionTmux};
 
@@ -232,41 +232,55 @@ fn self_clear_dry_run_takes_no_lock() {
     assert!(!root.join("inbox/wake-suppress").exists());
 }
 
-/// Why: the relay marker names the owner; the port invents no name (#12289).
-/// What: `session-relaunch --il` with no config, then with a config that
-/// sets no `owner_name`, exits 1 with the config error before any tmux read,
-/// log line or brief; a config with the name resolves it. `fleet-restart`,
-/// `self-clear` and a relaunch without `--il` never ask for it.
+/// Why: #12433 (bundled #10571 S2): `session-relaunch.sh --il` reads
+/// `owner_name` through `architect_config.py owner-name` after the brief and
+/// before `/exit`, and drops the name when none is set.
+/// What: a config that does not load logs the loader's error and
+/// `IL-CONFIG local/architect.json`, reads no pane and exits 1; no
+/// `owner_name` gives `[Architect HH:MMZ]`, a name `[<name> Architect HH:MMZ]`.
+/// `config_owner` (ctx-cycle) still refuses an unset name. `fleet-restart`,
+/// `self-clear` and a relaunch without `--il` never ask for the owner.
 /// Test: this test.
 #[test]
-fn relaunch_il_needs_the_config_owner() {
+fn relaunch_il_reads_the_owner_like_the_bundled_script() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     std::fs::create_dir_all(root.join("proj/.trusty-mpm/datg")).unwrap();
     std::fs::write(root.join("proj/.trusty-mpm/datg/state.json"), "{}").unwrap();
+    std::fs::create_dir_all(root.join("local")).unwrap();
     let il = root.join("proj").to_string_lossy().into_owned();
-    let env = |_: &str| None;
-    let owner = || config_owner(Some(root), &env);
+    let home = root.to_string_lossy().into_owned();
+    let env = |k: &str| (k == "HOME").then(|| home.clone());
+    let owner = || relaunch_owner(Some(root), &env);
     let argv = ["session-relaunch", "--il", &il, "tm-x-01"];
     let config = root.join("local/architect.json");
-    for body in [None, Some(r#"{"dashboard_port": 7890}"#)] {
-        if let Some(b) = body {
-            std::fs::create_dir_all(root.join("local")).unwrap();
-            std::fs::write(&config, b).unwrap();
-        }
-        let (out, err, code, seen, calls) = dry_owner(&argv, root, "", &owner);
-        assert_eq!((out.as_str(), code), ("", 1), "{body:?}");
-        assert!(
-            err.starts_with(
-                "trusty-architect-session session-relaunch: the relay marker needs owner_name: "
-            ) && err.contains("local/architect.json: owner_name is unset"),
-            "{body:?}: {err}"
-        );
-        assert!(seen.is_empty() && calls.is_empty(), "{seen:?} {calls:?}");
-        assert!(!root.join("inbox").exists(), "no log opened");
+    let log = root.join("inbox/relaunch.log");
+    std::fs::write(&config, r#"{"dashboard_port": 0}"#).unwrap();
+    let (out, err, code, seen, _) = dry_owner(&argv, root, "", &owner);
+    assert_eq!((out.as_str(), code), ("", 1));
+    assert!(!err.contains("would send"), "{err}");
+    assert!(seen.is_empty(), "no pane read: {seen:?}");
+    let logged = std::fs::read_to_string(&log).unwrap();
+    assert!(
+        logged.starts_with(&format!(
+            "architect_config: {}: dashboard_port: must be",
+            config.display()
+        )) && logged.ends_with(" tm-x-01 IL-CONFIG local/architect.json\n"),
+        "{logged}"
+    );
+    for (body, mark) in [
+        (r#"{"dashboard_port": 7890}"#, "[Architect HH:MMZ]"),
+        (r#"{"owner_name": "Synth"}"#, "[Synth Architect HH:MMZ]"),
+    ] {
+        std::fs::write(&config, body).unwrap();
+        let (_, err, code, _, _) = dry_owner(&argv, root, "", &owner);
+        assert_eq!(code, 1, "{body}");
+        let want = format!("-l {mark} Architect answer: Resume text\n");
+        assert!(err.contains(&want), "{body}: {err}");
     }
-    std::fs::write(&config, r#"{"owner_name": "Synth"}"#).unwrap();
-    assert_eq!(owner(), Ok("Synth".to_owned()));
+    std::fs::write(&config, r#"{"dashboard_port": 7890}"#).unwrap();
+    let unset = config_owner(Some(root), &env).expect_err("ctx-cycle needs a name");
+    assert!(unset.contains("owner_name is unset"), "{unset}");
     let never = || -> Result<String, String> { panic!("only --il reads the owner") };
     std::fs::remove_file(&config).unwrap();
     for argv in [
