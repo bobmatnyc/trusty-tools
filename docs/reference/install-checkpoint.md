@@ -260,6 +260,35 @@ If a `bootstrap` fails after a successful `bootout`, the service is down. Stop
 and report, with the tail of its `StandardErrorPath` log. Do not use
 `launchctl load` and do not start the process by hand.
 
+### 5.2 Content deploy (rollup installs only; Architect ruling 2026-12-02 12:42Z)
+
+A rollup install deploys the content bundle once, after the binaries and
+services above, from the rollup head. Do not deploy content before that
+install: a running session reads new agent and skill content only when it
+relaunches, so an earlier deploy changes shared config for every live session
+and helps none. The `content-v*` tag for a release is cut with the release.
+
+1. Use a clean worktree at the rollup head, never a main checkout (it can sit
+   detached on an older commit that lacks the content). `cd` into the worktree
+   for every command below, so the trusted dev-checkout source wins.
+2. Copy every target first, with one timestamp: `~/.trusty-mpm/framework/`,
+   `~/.trusty-tools/trusty-mpm/claude-config/agents` and `settings.json`,
+   `~/.trusty-mpm/claude-config/agents` and `skills`, and both `.claude.json`
+   files (`~/.trusty-tools/trusty-mpm/claude-config/.claude.json` and
+   `~/.trusty-mpm/claude-config/.claude.json`). Name each copy
+   `<tree>.bak-YYYYMMDDTHHMMZ`. Keep each `.claude.json` copy mode 0600 and
+   never print it.
+3. Record `tm doctor` rows `agent_orphans` and `skill_staleness`.
+4. `TM_SKIP_MCP_AUTO_SETUP=1 tm install`, then
+   `TM_SKIP_MCP_AUTO_SETUP=1 tm reinstall`. No `--reset-agents`, no `--force`.
+5. Verify: `tm content status` shows source `dev` at the rollup head;
+   `grep -c <issue>` on the three BASE-AGENT.md copies
+   (`~/.trusty-mpm/framework/agents`,
+   `~/.trusty-tools/trusty-mpm/claude-config/agents`,
+   `~/.trusty-mpm/claude-config/agents`) is at least 1 for the rule the
+   rollup adds; the `tm doctor` rows from step 3 are no worse.
+6. Rollback: move the changed tree aside, then copy the `.bak` tree back.
+
 ## 6. Health checks and new pid and version
 
 An `ok` from `mpm.health` alone proves nothing: a client racing the restart can
@@ -398,7 +427,8 @@ Run against the installed binary, not a debug build.
 
    Do not `decommission` it: that removes the workspace from disk.
 5. The Architect session answers and is paired.
-6. `tm doctor` has no new `Fail`.
+6. `tm doctor` has no new `Fail`. Content rollups: the deployed-content checks
+   in the release live-check table.
 
 ## 9. Rollback
 
