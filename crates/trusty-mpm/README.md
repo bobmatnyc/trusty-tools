@@ -212,14 +212,15 @@ subcommands of the single `tm` binary:
 
 | Old binary | New command |
 |---|---|
-| `trusty-mpmd [--addr <addr>]` | `tm daemon [--addr <addr>]` |
+| `trusty-mpmd [--addr <addr>]` | `tm daemon` |
 | `trusty-mpm-tui` | `tm tui` |
 | `trusty-mpm-telegram` | `tm telegram` |
 
 **Update any external references** (launchd LaunchAgent plists, systemd units,
 Docker `CMD`, shell aliases, CI scripts) that reference `trusty-mpmd` to use
-`tm daemon --addr <addr>` instead. No symlink or wrapper shim is
-provided — this is a clean break with a documented migration path.
+`tm daemon` instead. The daemon binds no TCP port and needs no `--addr`: 2.0.x
+accepts the flag and ignores it, and 3.0.0 removes it (#12267). No symlink or
+wrapper shim is provided — this is a clean break with a documented migration path.
 
 Example launchd plist update:
 
@@ -230,9 +231,10 @@ Example launchd plist update:
 <!-- After -->
 <string>/Users/you/.cargo/bin/tm</string>
 <string>daemon</string>
-<string>--addr</string>
-<string>127.0.0.1:7880</string>
 ```
+
+A plist that still passes `--addr` turns the `tm doctor` row `launchd_addr_flag`
+red, and `tm doctor --fix --yes` removes the flag (#12468).
 
 ## Architecture
 
