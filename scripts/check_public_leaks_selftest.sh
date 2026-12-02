@@ -22,6 +22,11 @@
 #   count-shrank          one of two baselined hits removed   OK, with a shrink note
 #   stale                 a baseline entry with no hit left   FAIL STALE_BASELINE
 #   staged-paths(-hit)    path mode scans only the named file
+#   rel-paths-<form>      root- or cwd-relative paths from a  the given files
+#                         subdirectory                        are scanned
+#   paths-zero-scanned    paths given, none scanned           FAIL SCAN_PATHS
+#   paths-some-missing    one given path not found            OK, counted
+#   paths-outside-root    a given path outside the repo       FAIL SCAN_PATHS
 #   private-<form>        the name camel, glued, with digits, plural, hyphen,
 #                         underscore, URL and @ forms         FAIL PRIVATE_NAME
 #   private-near-miss     a different word                    OK
@@ -39,7 +44,9 @@
 #   private-allow-reason  an allowlist row with no #N reason  FAIL
 #   private-allow-digest  the hit's path given as sha256:<hex> OK
 #   private-allow-digest-stale  a sha256 row matching no hit  FAIL STALE_ALLOWLIST
-#   private-absent-local  no names file, outside CI           OK, skipped notice
+#   private-unset-local   variable unset, outside CI          OK, lane NOT RUN
+#   private-<x>-local     names file missing, a directory,    FAIL PATTERNS
+#                         undecodable or empty, outside CI
 #   private-absent-ci     no names file, CI=true              FAIL
 #   private-empty-ci      empty names file, GITHUB_ACTIONS    FAIL
 #   update-baseline       --update-baseline then a plain run  OK
@@ -90,8 +97,9 @@ expect() {
   local name="$1" want="$2" needle="$3" out rc
   shift 3
   set +e
-  out="$(cd "$REPO" && env -u CI -u GITHUB_ACTIONS -u PUBLIC_LEAK_PRIVATE_NAMES_FILE "$@" \
-    python3 scripts/check_content.py public-leaks ${ARGS:-} 2>&1)"
+  # #12444: SUBDIR runs the gate from a subdirectory of the repo.
+  out="$(cd "$REPO/${SUBDIR:-}" && env -u CI -u GITHUB_ACTIONS -u PUBLIC_LEAK_PRIVATE_NAMES_FILE "$@" \
+    python3 "$REPO/scripts/check_content.py" public-leaks ${ARGS:-} 2>&1)"
   rc=$?
   set -e
   if [[ "$rc" != "$want" || "$out" != *"$needle"* ]]; then
@@ -209,6 +217,18 @@ w notes.md "$HOST_LINE"
 ARGS="doc.md" expect staged-paths 0 "1 file(s) scanned"
 ARGS="notes.md" expect staged-paths-hit 1 "FAIL ${EH}: notes.md:1"
 
+# #12444: root-relative paths given from a subdirectory are scanned, not dropped.
+new_repo rel-paths
+w notes.md "$HOST_LINE"
+w sub/x.md 'a clean sub page'
+SUBDIR=sub ARGS="doc.md notes.md" expect rel-paths-subdir-hit 1 "FAIL ${EH}: notes.md:1"
+SUBDIR=sub ARGS="doc.md sub/x.md" expect rel-paths-subdir-count 0 "2 file(s) scanned of 2 path(s) given"
+SUBDIR=sub ARGS="x.md" expect rel-paths-cwd-relative 0 "1 file(s) scanned of 1 path(s) given"
+# #12444: paths given but none scanned fails, naming the cause; never clean.
+ARGS="gone.md" expect paths-zero-scanned 1 "FAIL SCAN_PATHS: 0 of 1 given path(s) scanned"
+ARGS="doc.md gone.md" expect paths-some-missing 0 "1 file(s) scanned of 2 path(s) given"
+ARGS="$TMP_ROOT/names.txt" expect paths-outside-root 1 "FAIL SCAN_PATHS: outside the scan root"
+
 # The private-name class: every glued form of the synthetic name.
 while IFS='|' read -r form line; do
   new_repo "private-$form"
@@ -272,9 +292,16 @@ expect private-allow-reason 1 "FAIL ALLOWLIST: scripts/public_leak_private_allow
 
 new_repo private-absent
 w notes.md 'built for ZorpCorp clients'
-expect private-absent-local 0 "PUBLIC_LEAK_PRIVATE_NAMES_FILE absent or empty, private names skipped" PUBLIC_LEAK_PRIVATE_NAMES_FILE="$TMP_ROOT/none.txt"
-expect private-absent-ci 1 "FAIL PATTERNS: PUBLIC_LEAK_PRIVATE_NAMES_FILE is absent or empty in CI" CI=true
+# #12444: unset outside CI runs, but says the lane did not run on the result line.
+expect private-unset-local 0 "OK; PRIVATE_NAME lane NOT RUN"
+# #12444: a names file that is set but cannot be read fails, outside CI too.
 printf '\n' >"$TMP_ROOT/empty.txt"
+expect private-absent-local 1 "FAIL PATTERNS: PUBLIC_LEAK_PRIVATE_NAMES_FILE names no readable file" PUBLIC_LEAK_PRIVATE_NAMES_FILE="$TMP_ROOT/none.txt"
+expect private-dir-local 1 "FAIL PATTERNS: PUBLIC_LEAK_PRIVATE_NAMES_FILE names no readable file" PUBLIC_LEAK_PRIVATE_NAMES_FILE="$TMP_ROOT"
+printf '\xff\xfe\n' >"$TMP_ROOT/bad.txt"
+expect private-unreadable-local 1 "FAIL PATTERNS: PUBLIC_LEAK_PRIVATE_NAMES_FILE could not be read" PUBLIC_LEAK_PRIVATE_NAMES_FILE="$TMP_ROOT/bad.txt"
+expect private-empty-local 1 "FAIL PATTERNS: PUBLIC_LEAK_PRIVATE_NAMES_FILE holds no name" PUBLIC_LEAK_PRIVATE_NAMES_FILE="$TMP_ROOT/empty.txt"
+expect private-absent-ci 1 "FAIL PATTERNS: PUBLIC_LEAK_PRIVATE_NAMES_FILE is absent or empty in CI" CI=true
 expect private-empty-ci 1 "is absent or empty in CI" GITHUB_ACTIONS=true PUBLIC_LEAK_PRIVATE_NAMES_FILE="$TMP_ROOT/empty.txt"
 
 new_repo update-baseline
