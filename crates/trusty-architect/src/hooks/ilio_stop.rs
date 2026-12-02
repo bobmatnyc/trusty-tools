@@ -293,10 +293,15 @@ fn allow_reject(ctx: &Context, key: &str) -> Result<bool, HookError> {
     Ok(true)
 }
 
-/// `decide(hook)`: the block reason or `None`, plus the apply failure line.
-fn decide(hook: &PyValue, ctx: &Context) -> Result<(Option<String>, Option<String>), HookError> {
+/// `decide(hook)`: the block reason or `None`; the apply failure line goes to
+/// `warning` as it happens, so it survives a later raise.
+fn decide(
+    hook: &PyValue,
+    ctx: &Context,
+    warning: &mut Option<String>,
+) -> Result<Option<String>, HookError> {
     if has(hook, "agent_id") || ctx.var("CLAUDE_CODE_SESSION_ATTENDED").as_deref() == Some("0") {
-        return Ok((None, None));
+        return Ok(None);
     }
     let path = match get(hook, "transcript_path") {
         Some(PyValue::Str(s)) => ctx.cwd.join(s),
@@ -305,7 +310,7 @@ fn decide(hook: &PyValue, ctx: &Context) -> Result<(Option<String>, Option<Strin
     };
     let text = last_text(&path)?;
     if strip(&text).is_empty() {
-        return Ok((None, None));
+        return Ok(None);
     }
     let w = Where {
         project: PathBuf::from(ilio_start::project(ctx.env, ctx.checkout)),
@@ -343,14 +348,14 @@ fn decide(hook: &PyValue, ctx: &Context) -> Result<(Option<String>, Option<Strin
         rows.as_ref().map(Vec::len),
         free,
     )?;
-    let mut warning = None;
     let applies = err
         .as_deref()
         .is_none_or(|e| e.starts_with("IL-REJECT ORDER"));
     if applies && rows.is_some() {
         // #12291: the apply is the caller's; a no-op until the cutover.
+        // #12291: written before `allow_reject` can raise, as the script's stderr is.
         if let Err(e) = (ctx.apply)(&text) {
-            warning = Some(format!("ilio-stop: apply failed: {e}"));
+            *warning = Some(format!("ilio-stop: apply failed: {e}"));
         }
     }
     let enforce = ctx.var("ILIO_MODE").unwrap_or_else(|| "enforce".into()) == "enforce";
@@ -365,24 +370,27 @@ fn decide(hook: &PyValue, ctx: &Context) -> Result<(Option<String>, Option<Strin
             } else {
                 e
             };
-            return Ok((Some(reason), warning));
+            return Ok(Some(reason));
         }
     }
-    Ok((None, warning))
+    Ok(None)
 }
 
 /// Why: the hook's whole contract is stdout and exit code.
 /// What: `main()`: parses stdin, decides, and prints
 /// `{"decision": "block", "reason": ...}` for a reason. Any error prints
 /// nothing (fail open) and is kept in [`Outcome::error`]; the apply failure
-/// line is [`Outcome::warning`]. Exit is always 0. Nothing is sent.
-/// Test: `ilio_stop_matches_python_goldens`, `ilio_stop_error_arms_fail_open`.
+/// line is [`Outcome::warning`], on the error arm too. Exit is always 0.
+/// Nothing is sent.
+/// Test: `ilio_stop_matches_python_goldens`, `ilio_stop_error_arms_fail_open`,
+/// `ilio_stop_apply_warning_survives_a_raise`.
 pub fn run(stdin: &[u8], ctx: &Context) -> Outcome {
+    // #12291: the warning lives outside the result, so an `Err` keeps it.
+    let mut warning = None;
     let r = stdin_text(stdin)
         .and_then(hook_object)
-        .and_then(|hook| decide(&hook, ctx));
-    let warning = r.as_ref().ok().and_then(|(_, w)| w.clone());
-    let mut out = Outcome::from_result(r.map(|(reason, _)| {
+        .and_then(|hook| decide(&hook, ctx, &mut warning));
+    let mut out = Outcome::from_result(r.map(|reason| {
         reason.map(|reason| {
             dumps(
                 &PyValue::Dict(vec![

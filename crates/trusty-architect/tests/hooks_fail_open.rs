@@ -488,10 +488,12 @@ fn ilio_stop_error_arms_fail_open() {
     );
 }
 
-/// Sources whose pending read is set by the test; every other source is quiet.
+/// Sources whose pending read (and optional signal failure) is set by the
+/// test; every other source is quiet.
 struct Quiet(
     Result<String, trusty_architect::hooks::py::PyErr>,
     std::cell::Cell<usize>,
+    Option<trusty_architect::hooks::py::PyErr>,
 );
 
 impl trusty_architect::hooks::pending_output::Sources for Quiet {
@@ -500,7 +502,7 @@ impl trusty_architect::hooks::pending_output::Sources for Quiet {
     }
     fn sync_signal(&self, _: f64) -> Result<(), trusty_architect::hooks::py::PyErr> {
         self.1.set(self.1.get() + 1);
-        Ok(())
+        self.2.clone().map_or(Ok(()), Err)
     }
     fn pending(&self) -> Result<String, trusty_architect::hooks::py::PyErr> {
         self.0.clone()
@@ -563,8 +565,12 @@ fn pending_output_error_arms() {
     };
     let ptu = br#"{"hook_event_name": "PostToolUse", "session_id": "s1"}"#;
     for src in [
-        Quiet(Err(PyErr::new("KeyError", "id")), Default::default()),
-        Quiet(Ok(r#"[{"kind": "x", "at": 1}]"#.into()), Default::default()),
+        Quiet(Err(PyErr::new("KeyError", "id")), Default::default(), None),
+        Quiet(
+            Ok(r#"[{"kind": "x", "at": 1}]"#.into()),
+            Default::default(),
+            None,
+        ),
     ] {
         let e = assert_fail_open(&prun(ptu, &src, &ctx), "raise");
         assert!(
@@ -573,13 +579,74 @@ fn pending_output_error_arms() {
         );
         assert!(!state.exists(), "a raise wrote the state file");
     }
-    let src = Quiet(Ok("[]".into()), Default::default());
+    let src = Quiet(Ok("[]".into()), Default::default(), None);
     let out = prun(b"\xff not json", &src, &ctx);
     assert!(
         out.error.is_none() && out.stdout.contains("TECHNICAL LEVEL: pm"),
         "{out:?}"
     );
-    let src = Quiet(Ok("[]".into()), Default::default());
+    let src = Quiet(Ok("[]".into()), Default::default(), None);
     let out = prun(br#"{"agent_id": "a"}"#, &src, &ctx);
     assert_eq!((out.stdout.as_str(), src.1.get()), ("", 0));
+}
+
+/// Why: the script writes its stderr lines before an unguarded raise, so the
+/// port must keep them on the error path too (#12291 critic finding).
+/// What: the signal write fails, then the pending read raises a `KeyError`:
+/// no stdout, exit 0, the raise named, and the signal line still in
+/// `Outcome::warning`.
+/// Test: this test.
+#[test]
+fn pending_output_stderr_survives_a_raise() {
+    use trusty_architect::hooks::pending_output::{Context as PCtx, run as prun};
+    use trusty_architect::hooks::py::PyErr;
+    let dir = tempfile::tempdir().expect("tmp");
+    let state = dir.path().join("state.json");
+    let ctx = PCtx {
+        state_path: &state,
+        now: 1_790_000_000.5,
+        owner_name: "",
+    };
+    let src = Quiet(
+        Err(PyErr::new("KeyError", "id")),
+        Default::default(),
+        Some(PyErr::new("PermissionError", "denied")),
+    );
+    let ptu = br#"{"hook_event_name": "PostToolUse", "session_id": "s1"}"#;
+    let out = prun(ptu, &src, &ctx);
+    let e = assert_fail_open(&out, "signal then raise");
+    assert!(
+        matches!(&e, HookError::Raised(m) if m.starts_with("KeyError")),
+        "{e:?}"
+    );
+    assert_eq!(
+        out.warning.as_deref(),
+        Some("owner signal not recorded: PermissionError('denied')")
+    );
+}
+
+/// Why: the script prints `ilio-stop: apply failed` before the reject counter
+/// write raises, so the port must keep that line on the error path
+/// (#12291 critic finding).
+/// What: an ORDER-only block whose apply fails, then a counter path that is a
+/// directory: no stdout, exit 0, a `Write` error, and the apply line still in
+/// `Outcome::warning`.
+/// Test: this test.
+#[test]
+fn ilio_stop_apply_warning_survives_a_raise() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let d = dir.path();
+    let (_, _) = stop_world(d);
+    let order = reply("x\n```il\ntask: aq-T01\npct: 20\ndone: ported\nnext: more\n```");
+    let p = transcript(d, &[USER, &order]);
+    let body = serde_json::json!({ "transcript_path": p, "session_id": "s1" }).to_string();
+    let sd = d.join("shadow-dir");
+    std::fs::create_dir_all(sd.join("stop-rejects.json")).expect("dir");
+    let out = run_stop(d, body.as_bytes(), &sd, &[]);
+    let e = assert_fail_open(&out, "apply then counter");
+    assert!(matches!(e, HookError::Write { .. }), "{e:?}");
+    assert_eq!(
+        out.warning.as_deref(),
+        Some("ilio-stop: apply failed: ledger locked")
+    );
 }

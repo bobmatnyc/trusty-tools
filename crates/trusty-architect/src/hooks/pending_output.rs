@@ -236,20 +236,26 @@ fn state_lines(
 /// the stalled lines (UserPromptSubmit), the model-case tick; then
 /// `{"hookSpecificOutput": {"hookEventName": <event or PostToolUse>,
 /// "additionalContext": <lines>}}` when any line was produced.
-/// Test: `pending_build_output_matches_python_goldens`.
+/// The stderr lines land in `out` as they are written, so a raise keeps them.
+/// Test: `pending_build_output_matches_python_goldens`,
+/// `pending_output_stderr_survives_a_raise`.
 ///
 /// # Errors
 /// A raise the script does not guard (the pending block raising anything but
 /// an `OSError`); the hook then prints nothing.
-pub(crate) fn build_output(d: &PyValue, src: &dyn Sources, ctx: &Context) -> Result<Built, PyErr> {
-    let mut out = Built::default();
+pub(crate) fn build_output(
+    d: &PyValue,
+    src: &dyn Sources,
+    ctx: &Context,
+    out: &mut Built,
+) -> Result<(), PyErr> {
     if !matches!(d, PyValue::Dict(_)) || has(d, "agent_id") {
-        return Ok(out);
+        return Ok(());
     }
     let session = session_of(d);
     let mut parts = Vec::new();
     // The script's `except OSError: pass` around the state block.
-    if let Err(e) = state_lines(d, src, ctx, &mut out, &mut parts)
+    if let Err(e) = state_lines(d, src, ctx, out, &mut parts)
         && !e.is_os_error()
     {
         return Err(e);
@@ -314,7 +320,7 @@ pub(crate) fn build_output(d: &PyValue, src: &dyn Sources, ctx: &Context) -> Res
             .push(format!("model_cases tick failed: {}", e.repr()));
     }
     if parts.is_empty() {
-        return Ok(out);
+        return Ok(());
     }
     let event = get(d, "hook_event_name")
         .filter(|v| truthy(v))
@@ -327,28 +333,30 @@ pub(crate) fn build_output(d: &PyValue, src: &dyn Sources, ctx: &Context) -> Res
         ]),
     )]);
     out.stdout = Some(dumps(&json, None, true));
-    Ok(out)
+    Ok(())
 }
 
 /// Why: the hook's whole contract is stdout and exit code.
 /// What: `main()`: stdin that is not UTF-8 JSON reads as `{}` (the script's
 /// `except ValueError`), [`build_output`] runs, its JSON is the stdout and
 /// its stderr lines are [`Outcome::warning`]. An unguarded raise prints
-/// nothing and is [`Outcome::error`]. Exit is always 0.
-/// Test: `pending_build_output_matches_python_goldens`, `pending_output_error_arms`.
+/// nothing and is [`Outcome::error`], with the stderr lines written before it
+/// still in [`Outcome::warning`]. Exit is always 0.
+/// Test: `pending_build_output_matches_python_goldens`, `pending_output_error_arms`,
+/// `pending_output_stderr_survives_a_raise`.
 pub fn run(stdin: &[u8], src: &dyn Sources, ctx: &Context) -> Outcome {
     let d = std::str::from_utf8(stdin)
         .ok()
         .and_then(|t| loads(t).ok())
         .unwrap_or(PyValue::Dict(Vec::new()));
-    let r = build_output(&d, src, ctx);
-    let warning = r
-        .as_ref()
-        .ok()
-        .filter(|b| !b.stderr.is_empty())
-        .map(|b| b.stderr.join("\n"));
-    let mut out =
-        Outcome::from_result(r.map(|b| b.stdout).map_err(|e| HookError::Raised(e.line())));
+    // #12291: `built` outlives the result, so a raise keeps the stderr lines.
+    let mut built = Built::default();
+    let r = build_output(&d, src, ctx, &mut built);
+    let warning = (!built.stderr.is_empty()).then(|| built.stderr.join("\n"));
+    let mut out = Outcome::from_result(
+        r.map(|()| built.stdout)
+            .map_err(|e| HookError::Raised(e.line())),
+    );
     out.warning = warning;
     out
 }
