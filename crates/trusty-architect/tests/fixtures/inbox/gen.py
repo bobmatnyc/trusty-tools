@@ -9,7 +9,7 @@ The golden's `source` records the repo (the checkout's directory name, never
 a path), the full freeze sha, and every script that ran with its blob id.
 #12320: with a bundled repo and sha, `pm_intake.py` and `pm_cursor.py` come
 from that repo's `python/trusty-architect/scripts/` at that sha (the port's
-source of truth, Architect ruling 2026-12-01); their `source.scripts`
+source of truth, see #12320); their `source.scripts`
 entries name that repo and sha instead of the freeze.
 """
 import contextlib, io, json, os, shutil, subprocess, sys, tempfile, time
