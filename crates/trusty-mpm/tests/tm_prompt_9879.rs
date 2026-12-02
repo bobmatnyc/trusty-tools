@@ -446,7 +446,7 @@ async fn sessions(s: &Scratch, socket: &Path, args: &[&str]) -> Output {
 async fn a_run_is_recorded_and_ends_stopped() {
     use std::sync::Arc;
     let s = Scratch::new("record");
-    let paths = trusty_mpm::core::paths::FrameworkPaths::under(&s.root.join("fw"));
+    let paths = trusty_mpm::core::paths::FrameworkPaths::under(s.root.join("fw"));
     for dir in [&paths.hooks, &paths.instructions, &paths.agents] {
         std::fs::create_dir_all(dir).expect("framework dir");
     }
