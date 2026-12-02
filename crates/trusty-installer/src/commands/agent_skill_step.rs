@@ -10,16 +10,15 @@
 //! own deploy path, so tctl copies no file itself. `tm install` reads the
 //! content `tm content update` fetched, so a failed content step skips the run
 //! and reports the step failed, naming [`REMEDY`]. A failure flips the exit
-//! code and never rolls back a binary.
+//! code and never rolls back a binary. The child runs with [`DEPLOY_ENV`], so
+//! tm skips its browser/computer MCP auto-setup (a `cargo install` source
+//! build); the tail prints [`browser_opt_in_line`] instead.
 //! Test: `agent_skill_step_tests.rs`, and the report folding in
 //! `install_tests.rs`.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
-use super::content_step::{
-    last_line, tm_beside, CommandRunner, ContentStepOutcome, ProcessRunner, MPM_CRATE,
-};
+use super::content_step::{last_line, tm_beside, CommandRunner, ContentStepOutcome, MPM_CRATE};
 use super::progress_ui::narrator;
 
 /// The command an operator runs when the deploy step fails or was skipped.
@@ -31,29 +30,14 @@ pub const DEPLOY_ARGS: [&str; 1] = ["install"];
 /// The label every report line of this step carries.
 pub const LABEL: &str = "agents and skills";
 
-/// tm's own bound on one `cargo install` in `tm install`'s auto-setup
-/// (`auto_setup::INSTALL_TIMEOUT` in trusty-mpm).
-pub const TM_CARGO_INSTALL_BOUND: Duration = Duration::from_secs(600);
+/// The variable that makes `tm install` skip its MCP auto-setup (tm's
+/// `auto_setup::run_and_print`; documented in
+/// `docs/reference/environment-variables.md`).
+pub const SKIP_MCP_AUTO_SETUP_ENV: &str = "TM_SKIP_MCP_AUTO_SETUP";
 
-/// How many `cargo install` runs tm's auto-setup can make in one `tm install`
-/// (its `SERVERS` list).
-pub const TM_CARGO_INSTALLS: u32 = 2;
-
-/// How long `tm install` may run before tctl kills it.
-///
-/// Why: #12488 review — under the 300 s fetch deadline tctl killed `tm` while
-/// its auto-setup `cargo install` ran in its own process group, orphaning cargo
-/// and reporting a failed deploy that had already landed.
-/// What: every tm cargo-install bound back to back plus 300 s for the rest of
-/// `tm install`, so tm's own bound fires and reaps cargo before this one.
-/// Test: `the_deploy_deadline_outlasts_tms_own_cargo_bounds_12488`.
-pub const DEPLOY_DEADLINE: Duration =
-    Duration::from_secs(TM_CARGO_INSTALL_BOUND.as_secs() * TM_CARGO_INSTALLS as u64 + 300);
-
-/// The production runner for `tm install`, bounded by [`DEPLOY_DEADLINE`].
-pub const fn deploy_runner() -> ProcessRunner {
-    ProcessRunner::with_deadline(DEPLOY_DEADLINE)
-}
+/// The child environment the deploy runs with (#12488): a prebuilt install
+/// never carries tm's `cargo install trusty-browser` source build.
+pub const DEPLOY_ENV: [(&str, &str); 1] = [(SKIP_MCP_AUTO_SETUP_ENV, "1")];
 
 /// The command `--dry-run` reports for `selected` crates, or `None` when
 /// trusty-mpm is not among them.
@@ -103,7 +87,8 @@ pub fn run_after_content(
         failed("not run, because a content step failed (see the content line)".to_owned())
     } else {
         let _ = narr.info(&format!("deploying tm's {LABEL}: {command}"));
-        match runner.run(&tm, &DEPLOY_ARGS) {
+        // #12488: the skip variable reaches this child only.
+        match runner.run_env(&tm, &DEPLOY_ARGS, &DEPLOY_ENV) {
             Ok(out) if out.success => ContentStepOutcome {
                 ok: true,
                 command: command.clone(),
@@ -127,15 +112,38 @@ pub fn run_after_content(
     };
     if outcome.ok {
         let _ = narr.info(&format!("{LABEL}: {}", outcome.detail));
+        let _ = narr.info(&browser_opt_in_line(&tm));
     } else {
         let _ = narr.error(&format!("{LABEL}: {}", outcome.detail));
     }
     Some(outcome)
 }
 
-/// `<tm> install`, as reported.
+/// `TM_SKIP_MCP_AUTO_SETUP=1 <tm> install`, as reported.
 fn command_line(tm: &Path) -> String {
-    format!("{} {}", tm.display(), DEPLOY_ARGS.join(" "))
+    let env: Vec<String> = DEPLOY_ENV.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    format!(
+        "{} {} {}",
+        env.join(" "),
+        tm.display(),
+        DEPLOY_ARGS.join(" ")
+    )
+}
+
+/// The one tail line naming the browser MCP as a separate opt-in (#12488).
+///
+/// Why: the deploy skips tm's MCP auto-setup, so the operator needs the
+/// command that runs it.
+/// What: names `<tm> install` with the skip variable unset — the only tm
+/// entry point that runs `auto_setup::run_and_print` outside `tm fleet init`.
+/// Test: `the_browser_opt_in_line_names_tm_install_12488`.
+pub fn browser_opt_in_line(tm: &Path) -> String {
+    format!(
+        "browser MCP: not set up (a separate opt-in that builds trusty-browser from source); \
+         to set it up, run `{} {}`",
+        tm.display(),
+        DEPLOY_ARGS.join(" ")
+    )
 }
 
 #[cfg(test)]
