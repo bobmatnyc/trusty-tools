@@ -236,3 +236,415 @@ fn cli_pulse_verbs_match_python() {
         "task-pulse writes only under shadow/"
     );
 }
+
+// ---- item d: task-steer, task-reconcile, goal-reconcile, work-driver ------
+
+fn w3d2(name: &str) -> Json {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/tasks_w3d2")
+        .join(name);
+    Json::parse(&std::fs::read_to_string(p).expect("fixture")).expect("fixture json")
+}
+
+fn stub(root: &Path, name: &str, script: &str) {
+    let p = root.join("bin").join(name);
+    w(&p, script);
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+}
+
+fn now() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs_f64()
+}
+
+fn lines_of(p: &Path) -> Vec<Json> {
+    std::fs::read_to_string(p)
+        .unwrap_or_default()
+        .lines()
+        .map(|l| Json::parse(l).expect("json line"))
+        .collect()
+}
+
+#[test]
+fn cli_w3d3_usage_errors_match_python() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let root = std::fs::canonicalize(tmp.path()).expect("realpath");
+    let co = world(&root);
+    let rec = "usage: task_reconcile.py [-h] [--in EST_IN] [--out EST_OUT] [--db DB]
+                         [--il IL] [--json] [--dry-run]
+                         {show,rollup,unattributed,set-est,push} [task]
+task_reconcile.py: error: ";
+    let goal = "usage: goal_reconcile.py [-h] [--root ROOT] [--il IL]
+                         [--improvements IMPROVEMENTS] [--apply]
+                         [--note-file NOTE_FILE]
+goal_reconcile.py: error: ";
+    let cases: Vec<(Vec<&str>, String)> = vec![
+        (vec!["task-reconcile"], format!("{rec}the following arguments are required: cmd\n")),
+        (
+            vec!["task-reconcile", "bogus"],
+            format!("{rec}argument cmd: invalid choice: 'bogus' (choose from 'show', 'rollup', 'unattributed', 'set-est', 'push')\n"),
+        ),
+        (vec!["task-reconcile", "set-est"], format!("{rec}set-est needs <task> --in N --out N\n")),
+        (vec!["task-reconcile", "set-est", "T1", "--in", "x"], format!("{rec}argument --in: invalid int value: 'x'\n")),
+        (vec!["task-reconcile", "show", "--zz"], format!("{rec}unrecognized arguments: --zz\n")),
+        (vec!["task-reconcile", "push", "extra", "extra2"], format!("{rec}unrecognized arguments: extra2\n")),
+        (vec!["goal-reconcile", "--zz"], format!("{goal}unrecognized arguments: --zz\n")),
+        (vec!["goal-reconcile", "--note-file"], format!("{goal}argument --note-file: expected one argument\n")),
+        (
+            vec!["goal-reconcile", "--apply"],
+            format!("goal_reconcile: IL not read (state.json missing; run init)\n{goal}--apply needs --note-file\n"),
+        ),
+        (
+            vec!["work-driver"],
+            "usage: trusty-architect-tasks work-driver [-h] [--dry-run] --cycle CYCLE\nwork-driver: error: the following arguments are required: --cycle\n".into(),
+        ),
+    ];
+    for (args, want) in cases {
+        let out = tasks(&root, &co, &args);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "{args:?}: {}",
+            text(&out.stderr)
+        );
+        assert_eq!(text(&out.stderr), want, "{args:?}");
+    }
+}
+
+#[test]
+fn cli_w3d3_steer_matches_python() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let root = std::fs::canonicalize(tmp.path()).expect("realpath");
+    let co = world(&root);
+    let before = outside(&root, &co);
+    // task_steer.py main: (argv, stdout); any argv but `add <ref> <text>` prints nothing.
+    let runs: [(&[&str], &str); 5] = [
+        (
+            &["add", "zyx-T0b", "go   left\tnow", "--by", "tm-z"],
+            "ok\n",
+        ),
+        (&["add", "T96", "steer it"], "ok\n"),
+        (&["add", "zyx-T99", "nobody"], "skipped\n"),
+        (&["add", "T93", "   "], "skipped\n"),
+        (&["show", "T93", "x"], ""),
+    ];
+    for (args, want) in runs {
+        let mut argv = vec!["task-steer"];
+        argv.extend(args);
+        let out = tasks(&root, &co, &argv);
+        assert_eq!(out.status.code(), Some(0), "{args:?}");
+        assert_eq!(text(&out.stdout), want, "{args:?}: {}", text(&out.stderr));
+    }
+    let out = tasks(&root, &co, &["task-steer", "add", "T93", "x", "--by"]);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "a trailing --by raised IndexError"
+    );
+    let log = lines_of(&ShadowRoot::new(&co.join("local/cache")).dashboard_writes());
+    let got: Vec<(String, i64, String, String)> = log
+        .iter()
+        .map(|l| {
+            let e = l
+                .get("data")
+                .expect("data")
+                .arr("steer_requests")
+                .last()
+                .cloned()
+                .expect("entry");
+            (
+                l.s("id").to_owned(),
+                l.i("if_version").expect("v"),
+                e.s("text").to_owned(),
+                e.s("by").to_owned(),
+            )
+        })
+        .collect();
+    let want = [
+        (
+            "T93".to_owned(),
+            3,
+            "go left now".to_owned(),
+            "tm-z".to_owned(),
+        ),
+        (
+            "T96".to_owned(),
+            2,
+            "steer it".to_owned(),
+            "tm-architect".to_owned(),
+        ),
+    ];
+    assert_eq!(got, want);
+    assert_eq!(
+        before,
+        outside(&root, &co),
+        "task-steer writes only under shadow/"
+    );
+}
+
+/// A checkout with W3d2's reconcile fixture: `tasks.db` and the IL ledger.
+fn reconcile_world(root: &Path) -> (PathBuf, Json) {
+    let co = world(root);
+    let f = w3d2("reconcile.json");
+    let db = co.join("local/cache/tasks.db");
+    std::fs::create_dir_all(db.parent().expect("dir")).expect("mkdir");
+    let out = Command::new("sqlite3")
+        .arg(&db)
+        .arg(f.s("sql"))
+        .output()
+        .expect("the host sqlite3 is required");
+    assert!(out.status.success(), "sqlite3: {}", text(&out.stderr));
+    w(
+        &co.join("local/il/.trusty-mpm/datg/state.json"),
+        &f.get("state").expect("state").dump(),
+    );
+    (co, f)
+}
+
+/// Python's `%s` of one pushed body: `{'act_in': 1, 'act_out': 2, 'act_models': 'x'}`.
+fn body_repr(b: &Json) -> String {
+    format!(
+        "{{'act_in': {}, 'act_out': {}, 'act_models': '{}'}}",
+        b.i("act_in").expect("in"),
+        b.i("act_out").expect("out"),
+        b.s("act_models")
+    )
+}
+
+#[test]
+fn cli_w3d3_reconcile_matches_python() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let root = std::fs::canonicalize(tmp.path()).expect("realpath");
+    let (co, f) = reconcile_world(&root);
+    let live = std::fs::read(co.join("local/il/.trusty-mpm/datg/state.json")).expect("live");
+    let run = |args: &[&str]| {
+        let mut argv = vec!["task-reconcile"];
+        argv.extend(args);
+        let out = tasks(&root, &co, &argv);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            text(&out.stderr)
+        );
+        text(&out.stdout)
+    };
+    assert_eq!(run(&["show", "zyx-T01"]), format!("{}\n", f.s("show_text")));
+    assert_eq!(run(&["unattributed"]), format!("{}\n", f.s("unattributed")));
+    assert_eq!(run(&["rollup"]), format!("{}\n", f.s("rollup_text")));
+    assert_eq!(
+        &Json::parse(&run(&["rollup", "--json"])).expect("json"),
+        f.get("rollup").expect("rollup")
+    );
+    // Python pushed with zyx-T02 inside its 5-minute window; every line it printed appears here.
+    let dry = run(&["push", "--dry-run"]);
+    for p in f.arr("push") {
+        let p = p.as_arr().expect("pair");
+        let line = format!("would set {}: {}", p[0].py_str(), body_repr(&p[1]));
+        assert!(dry.lines().any(|l| l == line), "{line:?} in {dry:?}");
+    }
+    assert_eq!(
+        run(&["set-est", "zyx-T06", "--in", "5", "--out", "6"]),
+        "set zyx-T06 est_in=5 est_out=6\n"
+    );
+    let shadow = ShadowRoot::new(&co.join("local/cache"));
+    let trial = Json::parse(
+        &std::fs::read_to_string(shadow.progress_il().join("state.json")).expect("trial"),
+    )
+    .expect("json");
+    let t6 = trial
+        .arr("tasks")
+        .iter()
+        .find(|t| t.s("id") == "zyx-T06")
+        .expect("T06");
+    assert_eq!(
+        (t6.i("est_in"), t6.i("est_out")),
+        (Some(5), Some(6)),
+        "the estimate lands on the trial ledger"
+    );
+    assert_eq!(
+        std::fs::read(co.join("local/il/.trusty-mpm/datg/state.json")).expect("live"),
+        live,
+        "the live ledger is read only"
+    );
+    let out = tasks(
+        &root,
+        &co,
+        &[
+            "task-reconcile",
+            "show",
+            "--db",
+            &root.join("none.db").display().to_string(),
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        text(&out.stderr).starts_with("task_reconcile: no usage data in "),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+#[test]
+fn cli_w3d3_goal_reconcile_matches_python() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let root = std::fs::canonicalize(tmp.path()).expect("realpath");
+    let co = world(&root);
+    stub(&root, "tmux", "#!/bin/sh\nprintf 'tm-z\\ntm-other\\n'\n");
+    w(
+        &co.join("local/owner-queue/goals/G01.json"),
+        r#"{"lifecycle": "active", "rank": 1, "kind": "directed", "sessions": ["tm-z", "tm-gone"], "version": 1}"#,
+    );
+    w(
+        &co.join("local/owner-queue/goals/G02.json"),
+        r#"{"lifecycle": "done", "rank": 2, "version": 1}"#,
+    );
+    w(
+        &co.join("local/owner-queue/items/T50.json"),
+        r#"{"kind": "task", "status": "open", "goal": "G01", "session": "tm-z", "version": 1}"#,
+    );
+    let before = outside(&root, &co);
+    let out = tasks(&root, &co, &["goal-reconcile"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(
+        text(&out.stderr),
+        "goal_reconcile: IL not read (state.json missing; run init)\n"
+    );
+    let lines: Vec<Json> = text(&out.stdout)
+        .lines()
+        .map(|l| Json::parse(l).expect("line"))
+        .collect();
+    assert_eq!(
+        lines.len(),
+        2,
+        "one active goal, then the improvements line"
+    );
+    let g = &lines[0];
+    assert_eq!((g.s("goal"), g.i("open")), ("G01", Some(1)));
+    assert_eq!(
+        g.get("live_sessions"),
+        Some(&Json::Arr(vec!["tm-z".into()]))
+    );
+    let flags: Vec<String> = g.arr("flags").iter().map(Json::py_str).collect();
+    assert!(
+        flags.contains(&"finish_line_missing".to_owned())
+            && flags.contains(&"session_not_live".to_owned()),
+        "{flags:?}"
+    );
+    assert!(lines[1].get("improvements").is_some());
+    w(&root.join("notes.json"), r#"{"G01": "on track"}"#);
+    let note = root.join("notes.json").display().to_string();
+    let out = tasks(
+        &root,
+        &co,
+        &["goal-reconcile", "--apply", "--note-file", &note],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stdout).starts_with("reconciled G01\n"),
+        "{}",
+        text(&out.stdout)
+    );
+    let log = lines_of(&ShadowRoot::new(&co.join("local/cache")).dashboard_writes());
+    assert_eq!((log[0].s("coll"), log[0].s("id")), ("goals", "G01"));
+    assert_eq!(
+        log[0].get("data").expect("data").s("reconcile_note"),
+        "on track"
+    );
+    w(&root.join("bad.json"), r#"{"G09": "x"}"#);
+    let bad = root.join("bad.json").display().to_string();
+    let out = tasks(
+        &root,
+        &co,
+        &["goal-reconcile", "--apply", "--note-file", &bad],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        text(&out.stderr).ends_with("goal_reconcile: G09 is not an active goal\n"),
+        "{}",
+        text(&out.stderr)
+    );
+    let mut after = outside(&root, &co);
+    after.retain(|p, _| !p.ends_with("notes.json") && !p.ends_with("bad.json"));
+    assert_eq!(before, after, "goal-reconcile writes only under shadow/");
+}
+
+#[test]
+fn cli_w3d3_work_driver_writes_only_the_shadow() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let root = std::fs::canonicalize(tmp.path()).expect("realpath");
+    let co = world(&root);
+    w(
+        &co.join("local/rig.json"),
+        r#"{"work_driver_skip": ["tm-skip-*"], "owner_handles": ["Lead"]}"#,
+    );
+    let il = root.join("il-a.json");
+    w(
+        &il,
+        r#"{"tasks": [{"id": "zyx-T01", "status": "open"}, {"id": "zyx-T02", "status": "open"}],
+            "session": {"waiting_on": [{"who": "lead", "what": "zyx-T02"}]}}"#,
+    );
+    let since = now() - 3600.0;
+    let cycle = root.join("cycle.json");
+    w(
+        &cycle,
+        &format!(
+            r#"{{"panes": [["tm-a", {since}], ["tm-skip-1", {since}], ["tm-architect", {since}], ["tm-b", null]],
+                "band": "open", "projection": 50.0, "multi": null, "quiet": [], "il": {{"tm-a": "{}"}}}}"#,
+            il.display()
+        ),
+    );
+    let cyc = cycle.display().to_string();
+    let before = outside(&root, &co);
+    let out = tasks(&root, &co, &["work-driver", "--dry-run", "--cycle", &cyc]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let printed = text(&out.stdout);
+    let reasons: Vec<String> = printed
+        .lines()
+        .map(|l| {
+            Json::parse(l.trim_start_matches("  work-driver "))
+                .expect("line")
+                .s("reason")
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(
+        reasons,
+        [
+            "would_send (1 unblocked of 2 tasks, 0 owed)",
+            "skip_list",
+            "skip_list"
+        ],
+        "{printed}"
+    );
+    let shadow = ShadowRoot::new(&co.join("local/cache"));
+    assert!(
+        !shadow.work_driver_state().exists(),
+        "a dry run writes nothing"
+    );
+    let out = tasks(&root, &co, &["work-driver", "--cycle", &cyc]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let log = lines_of(&shadow.work_driver_log());
+    let sent: Vec<&Json> = log.iter().filter(|l| l.s("session") == "tm-a").collect();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0].s("outcome"),
+        "failed",
+        "no sender before q8: the cue is logged as not sent"
+    );
+    let st = Json::parse(&std::fs::read_to_string(shadow.work_driver_state()).expect("state"))
+        .expect("json");
+    assert_eq!(
+        st.get("tm-a").expect("tm-a").arr("sent").len(),
+        1,
+        "the trial cap counts it"
+    );
+    assert_eq!(
+        before,
+        outside(&root, &co),
+        "work-driver writes only under shadow/"
+    );
+}
