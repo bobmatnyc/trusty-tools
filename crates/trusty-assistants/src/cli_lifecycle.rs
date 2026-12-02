@@ -10,10 +10,13 @@
 //! Test: `stopped_stays_stopped`, `agenda_survives_idle_exit`,
 //! `isolation_two_assistants` (`tests/ask_daemon.rs`).
 
-use anyhow::{Result, bail};
-use chrono::{NaiveDate, Utc};
+use std::future::Future;
 
-use crate::ask::daemon::{resolve_home, stop_running_daemon};
+use anyhow::{Result, bail};
+use chrono::{DateTime, NaiveDate, Utc};
+
+use crate::ask::daemon::{AskDaemonError, resolve_home, stop_running_daemon};
+use crate::assistants::AssistantHome;
 use crate::cli::BIN_NAME;
 use crate::lifecycle::agenda::{self, DoneOutcome};
 use crate::lifecycle::{
@@ -31,7 +34,8 @@ pub(crate) const STOP_USAGE: &str = concat!(
 Stop an assistant instance for good, in two steps. The first prints a nonce\n\
 that expires after 120 s; a newer `stop` replaces it. The second, with that\n\
 nonce, stops the instance and sends SIGTERM to its running daemon. A wrong,\n\
-expired or replaced nonce changes nothing.\n\n\
+expired or replaced nonce changes nothing. Either step on a stopped instance\n\
+signals its daemon again; a failed signal exits non-zero.\n\n\
 Stop is terminal: a stopped instance refuses every ask, MCP chat, console ask\n\
 and handoff, and `list` marks it (stopped). Nothing is deleted. There is no\n\
 resume verb, and MCP and the console cannot stop an instance. To bring one\n\
@@ -64,10 +68,8 @@ Options:\n  \
 
 /// `ta stop <instance> [--confirm <nonce>]`.
 ///
-/// What: with no flag, issues a nonce and prints the confirm command; on a
-/// stopped instance it says so and changes nothing. With `--confirm`, stops
-/// the instance, then signals its running daemon (a signal failure is
-/// reported, the stop stands). Any refusal is an error with a non-zero exit.
+/// What: parses the argv tail, resolves the home and runs [`stop_instance`]
+/// with the real clock and [`stop_running_daemon`].
 /// Test: `stopped_stays_stopped`, `isolation_two_assistants` (`tests/ask_daemon.rs`).
 pub(crate) async fn run_stop(rest: &[String]) -> Result<()> {
     let (id, nonce) = match rest {
@@ -77,8 +79,34 @@ pub(crate) async fn run_stop(rest: &[String]) -> Result<()> {
         _ => bail!("usage: {BIN_NAME} stop <instance> [--confirm <nonce>]"),
     };
     let home = resolve_home(None, id)?;
+    stop_instance(&home, nonce, Utc::now(), stop_running_daemon).await
+}
+
+/// The body of [`run_stop`], with the clock and the daemon signaller injected.
+///
+/// Why: #12453 — a stop whose daemon was not signalled must say so with a
+/// non-zero exit, and a second `ta stop` must be able to retry the signal,
+/// or an older daemon keeps serving older clients.
+/// What: with no nonce, issues a nonce and prints the confirm command. With a
+/// nonce, stops the instance. Once the instance is stopped (just now, or
+/// earlier on either step), `signal` runs; its error is this call's error.
+/// Any refusal is an error too.
+/// Test: `cli_lifecycle::tests::a_failed_signal_is_an_error_and_the_stop_stands`,
+/// `cli_lifecycle::tests::an_already_stopped_instance_is_signalled_again`.
+async fn stop_instance<'a, S, F>(
+    home: &'a AssistantHome,
+    nonce: Option<&str>,
+    now: DateTime<Utc>,
+    signal: S,
+) -> Result<()>
+where
+    S: FnOnce(&'a AssistantHome) -> F,
+    F: Future<Output = Result<Option<u32>, AskDaemonError>> + 'a,
+{
+    let id = home.id();
     let Some(nonce) = nonce else {
-        match request_stop(&home, Utc::now())? {
+        match request_stop(home, now)? {
+            // #12453: re-signal, so a rerun retries a signal that failed.
             StopRequestOutcome::AlreadyStopped { reason } => {
                 println!("`{id}` is already stopped: {reason}");
             }
@@ -89,27 +117,33 @@ pub(crate) async fn run_stop(rest: &[String]) -> Result<()> {
                      Stop is terminal: `{id}` will refuse every ask, chat and handoff until \
                      {} is removed by hand.",
                     request.nonce,
-                    marker_path(&home).display()
+                    marker_path(home).display()
                 );
+                return Ok(());
             }
         }
-        return Ok(());
+        return report_signal(id.as_str(), signal(home).await);
     };
-    match confirm_stop(&home, nonce, Utc::now())? {
+    match confirm_stop(home, nonce, now)? {
+        // #12453: re-signal, so a rerun retries a signal that failed.
         ConfirmOutcome::AlreadyStopped { reason } => {
             println!("`{id}` is already stopped: {reason}");
         }
-        ConfirmOutcome::Stopped => {
-            println!("stopped `{id}`");
-            match stop_running_daemon(&home).await {
-                Ok(Some(pid)) => println!("sent SIGTERM to its ask daemon (pid {pid})"),
-                Ok(None) => println!("no ask daemon was running"),
-                Err(e) => eprintln!(
-                    "{BIN_NAME}: `{id}` is stopped, but its running daemon was not signalled: {e}; \
-                     it refuses every ask"
-                ),
-            }
-        }
+        ConfirmOutcome::Stopped => println!("stopped `{id}`"),
+    }
+    report_signal(id.as_str(), signal(home).await)
+}
+
+/// Print what signalling a stopped instance's daemon did.
+// #12453: a failed signal is an error (non-zero exit); the stop stands.
+fn report_signal(id: &str, signalled: Result<Option<u32>, AskDaemonError>) -> Result<()> {
+    match signalled {
+        Ok(Some(pid)) => println!("sent SIGTERM to its ask daemon (pid {pid})"),
+        Ok(None) => println!("no ask daemon was running"),
+        Err(e) => bail!(
+            "`{id}` is stopped, but its running daemon was not signalled: {e}; it refuses \
+             every ask; run `{BIN_NAME} stop {id}` again to retry the signal"
+        ),
     }
     Ok(())
 }
@@ -204,3 +238,7 @@ pub(crate) async fn run_resolve(id: &str, rest: &[String]) -> Result<()> {
     println!("{}", serde_json::to_string(&report)?);
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "cli_lifecycle_tests.rs"]
+mod tests;

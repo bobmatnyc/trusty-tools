@@ -217,8 +217,9 @@ pub fn request_stop(
 /// What: with no request file, fails before taking any lock (so not even a
 /// lock file appears). Otherwise, under the request's lock: parse it, compare
 /// the nonce, check `now <= expires_at`, write `stopped.json` atomically and
-/// sync the home directory, then remove the request.
+/// sync the home directory (a failed sync only warns), then remove the request.
 /// Test: `tests::a_confirmed_nonce_stops_the_instance`,
+/// `tests::a_failed_directory_sync_still_stops`,
 /// `tests::wrong_nonce_changes_nothing`, `tests::expired_nonce_changes_nothing`,
 /// `tests::second_request_invalidates_first`,
 /// `tests::a_confirm_with_no_request_changes_nothing`.
@@ -288,7 +289,9 @@ fn check_and_stop(
 }
 
 /// Write `stopped.json` atomically, then sync the home directory so the
-/// rename survives a crash.
+/// rename survives a crash. A failed sync is a warning, not an error: the
+/// marker is already in place, so the instance is stopped either way.
+/// Test: `tests::a_failed_directory_sync_still_stops`.
 fn write_marker(home: &AssistantHome, now: DateTime<Utc>) -> Result<(), LifecycleError> {
     let marker = StoppedMarker {
         v: LIFECYCLE_VERSION,
@@ -298,7 +301,10 @@ fn write_marker(home: &AssistantHome, now: DateTime<Utc>) -> Result<(), Lifecycl
     };
     let body = serde_json::to_vec_pretty(&marker).map_err(|e| LifecycleError::Io(e.to_string()))?;
     atomic_write(&marker_path(home), &body).map_err(|e| LifecycleError::Io(format!("{e:#}")))?;
-    std::fs::File::open(home.path())
-        .and_then(|dir| dir.sync_all())
-        .map_err(|e| LifecycleError::Io(format!("sync {}: {e}", home.path().display())))
+    // #12453: the rename is done; a sync error must not report a failed stop
+    // (and skip the daemon signal) for an instance that is stopped.
+    if let Err(e) = std::fs::File::open(home.path()).and_then(|dir| dir.sync_all()) {
+        tracing::warn!(home = %home.path().display(), error = %e, "stop marker directory not synced");
+    }
+    Ok(())
 }

@@ -182,6 +182,30 @@ fn an_unstatable_marker_is_stopped() {
     }
 }
 
+/// #12453: with the home at write+search only, the marker rename succeeds and
+/// the directory open for the sync fails; the confirm must still report
+/// `Stopped`, or the CLI skips the daemon signal for a stopped instance.
+#[test]
+fn a_failed_directory_sync_still_stops() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_root, home) = home();
+    let request = issue(&home, t0());
+    let mode = |m| std::fs::set_permissions(home.path(), std::fs::Permissions::from_mode(m));
+    mode(0o300).unwrap();
+    let sync_fails = std::fs::File::open(home.path()).is_err();
+    let outcome = confirm_stop(&home, &request.nonce, t0());
+    mode(0o755).unwrap();
+    // Root can open through 0300; the case only holds where the open fails.
+    if sync_fails {
+        assert_eq!(
+            outcome.expect("a stop whose marker landed"),
+            ConfirmOutcome::Stopped
+        );
+        assert!(marker_path(&home).exists());
+        assert!(stop_state(&home).reason().is_some());
+    }
+}
+
 #[test]
 fn one_instances_nonce_cannot_stop_another() {
     let (_ra, a) = home_named("alpha");
