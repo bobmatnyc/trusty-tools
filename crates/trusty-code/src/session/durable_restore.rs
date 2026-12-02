@@ -31,8 +31,10 @@ use crate::session::model::Session;
 pub(crate) const RECORD_VERSION: u64 = 1;
 
 /// Upper bound on drawers read per restore listing. Displaced slot drawers
-/// keep the session tag, so the listing grows with every write; a listing
-/// that reaches this bound is incomplete and fails closed.
+/// keep the session tag, so the listing grows with every write. The listing
+/// is newest first and the live record is rewritten at every run start and
+/// end, so it sits among the newest rows; only a listing with NO live record
+/// that reaches this bound fails closed.
 const RESTORE_LIST_LIMIT: u64 = 2000;
 
 /// Upper bound on records read by the boot pass; reaching it is incomplete.
@@ -101,30 +103,13 @@ fn unavailable(e: &anyhow::Error) -> DurableError {
     DurableError::Unavailable(e.to_string())
 }
 
-/// Live `(fact_key, content)` slot rows of a complete `memory_list` reply:
-/// rows that still hold their slot (a displaced row lists `fact_key: null`)
-/// and whose `expires_at` has not passed (prune on read).
-///
-/// #12518: a reply the daemon's byte cap folded (`truncated: true`) or one
-/// that filled `limit` may omit live rows, so it is `Unavailable`, never a
-/// partial answer.
-fn live_slots(reply: &Value, limit: u64) -> Result<Vec<(String, String)>, DurableError> {
-    let drawers = reply
-        .get("drawers")
-        .and_then(Value::as_array)
-        .ok_or_else(|| DurableError::Unavailable("memory_list: no drawers array".to_string()))?;
-    if reply.get("truncated").and_then(Value::as_bool) == Some(true) {
-        return Err(DurableError::Unavailable(
-            "memory_list: the listing was truncated".to_string(),
-        ));
-    }
-    if drawers.len() as u64 >= limit {
-        return Err(DurableError::Unavailable(format!(
-            "memory_list: the listing reached its {limit}-drawer limit"
-        )));
-    }
+/// Live `(fact_key, content)` slot rows of a `memory_list` reply: rows that
+/// still hold their slot (a displaced row lists `fact_key: null`) and whose
+/// `expires_at` has not passed (prune on read). Says nothing about whether
+/// the reply is complete; see [`require_complete`].
+fn live_slots(reply: &Value) -> Result<Vec<(String, String)>, DurableError> {
     let now = Utc::now();
-    Ok(drawers
+    Ok(listed_drawers(reply)?
         .iter()
         .filter(|d| {
             d.get("expires_at")
@@ -138,6 +123,30 @@ fn live_slots(reply: &Value, limit: u64) -> Result<Vec<(String, String)>, Durabl
             Some((key, content))
         })
         .collect())
+}
+
+fn listed_drawers(reply: &Value) -> Result<&Vec<Value>, DurableError> {
+    reply
+        .get("drawers")
+        .and_then(Value::as_array)
+        .ok_or_else(|| DurableError::Unavailable("memory_list: no drawers array".to_string()))
+}
+
+/// #12518: a reply the daemon's byte cap folded (`truncated: true`) or one
+/// that filled `limit` may omit live rows, so an answer that depends on a row
+/// being ABSENT must not trust it: `Unavailable`.
+fn require_complete(reply: &Value, limit: u64) -> Result<(), DurableError> {
+    if reply.get("truncated").and_then(Value::as_bool) == Some(true) {
+        return Err(DurableError::Unavailable(
+            "memory_list: the listing was truncated".to_string(),
+        ));
+    }
+    if listed_drawers(reply)?.len() as u64 >= limit {
+        return Err(DurableError::Unavailable(format!(
+            "memory_list: the listing reached its {limit}-drawer limit"
+        )));
+    }
+    Ok(())
 }
 
 /// Pair a chat history's alternating user/assistant messages.
@@ -206,9 +215,13 @@ impl DurableStore {
         let reply = call_tool_wrapped(self.socket(), "memory_list", args)
             .await
             .map_err(|e| unavailable(&e))?;
-        let slots = live_slots(&reply, RESTORE_LIST_LIMIT)?;
+        let slots = live_slots(&reply)?;
         let record_key = slot_key(id, SlotAspect::Record);
+        // #12518: one drawer at most holds a fact_key, so a listed holder is
+        // authoritative even in a truncated or limit-filled listing; only
+        // "no record" needs the listing to be complete.
         let Some((_, record)) = slots.iter().find(|(k, _)| *k == record_key) else {
+            require_complete(&reply, RESTORE_LIST_LIMIT)?;
             return Ok(Lookup::NotFound(Some(target)));
         };
         let corrupt = |reason: String| DurableError::Corrupt {
@@ -269,7 +282,8 @@ impl DurableStore {
             .await
             .map_err(|e| unavailable(&e))?;
         let suffix = format!("/{}", SlotAspect::Record.as_str());
-        Ok(live_slots(&reply, BOOT_LIST_LIMIT)?
+        require_complete(&reply, BOOT_LIST_LIMIT)?;
+        Ok(live_slots(&reply)?
             .into_iter()
             .filter_map(|(key, _)| {
                 key.strip_prefix("tc-session:")?

@@ -143,9 +143,12 @@ fn handle(mem: &mut FakeMemory, tool: &str, args: &Value) -> Result<Value, RpcEr
             mem.calls.push(tool.to_string());
             let tag = str_arg("tag");
             let limit = args["limit"].as_u64().unwrap_or(50) as usize;
+            // trusty-memory `drawer_listing_order`: importance desc (constant
+            // for these writes), then newest first; limit and fold drop the oldest.
             let mut drawers: Vec<Value> = mem
                 .drawers
                 .iter()
+                .rev()
                 .filter(|d| tag.as_ref().is_none_or(|t| d.tags.contains(t)))
                 .take(limit)
                 .map(|d| {

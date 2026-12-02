@@ -254,7 +254,17 @@ async fn restore_reads_past_the_memory_list_byte_cap() {
         .expect("record")
         .content
         .clone();
-    set(&state, |m| m.list_cap_bytes = Some(300));
+    // The listing is newest first: a large `/job` row written after the
+    // record is what an unforced fold keeps, dropping the record behind it.
+    set(&state, |m| {
+        m.drawers.push(super::durable_fake::FakeDrawer {
+            content: "x".repeat(1024),
+            tags: vec![format!("tcsess:{ID}"), "tcstate:job".to_string()],
+            fact_key: Some(format!("tc-session:{ID}/job")),
+            expires_at: None,
+        });
+        m.list_cap_bytes = Some(300);
+    });
 
     let after = durable_registry(memory.socket());
     let resp = session_create(&after, create_params(project.path())).await;
@@ -263,8 +273,9 @@ async fn restore_reads_past_the_memory_list_byte_cap() {
     assert_eq!(restored["created_at"], record["session"]["created_at"]);
 }
 
-/// #12518 S2a: a listing the daemon marks `truncated` is incomplete, so the
-/// adopt fails closed instead of reading "no record". Fails on a6a293ca0d.
+/// #12518 S2a: a `truncated` listing that holds no live record is
+/// incomplete, so the adopt fails closed instead of reading "no record".
+/// Fails on a6a293ca0d.
 /// Test: this test.
 #[tokio::test]
 async fn adopt_fails_closed_on_a_truncated_listing() {
@@ -272,7 +283,11 @@ async fn adopt_fails_closed_on_a_truncated_listing() {
     let memory = spawn_fake_memory(Arc::clone(&state)).await;
     let project = tempfile::tempdir().expect("project");
     mint_with_history(&state, memory.socket(), project.path()).await;
-    set(&state, |m| m.force_truncated = true);
+    // Only displaced rows are listed; the live record could be past the fold.
+    set(&state, |m| {
+        m.drawers.iter_mut().for_each(|d| d.fact_key = None);
+        m.force_truncated = true;
+    });
 
     let after = durable_registry(memory.socket());
     let resp = session_create(&after, create_params(project.path())).await;
@@ -396,4 +411,48 @@ async fn a_value_restaged_while_another_is_in_flight_is_not_lost() {
     let guard = state.lock().unwrap_or_else(|e| e.into_inner());
     let slot = guard.slot(&record_key()).expect("record slot");
     assert_eq!(slot.content, a.to_string(), "the slot must end at A");
+}
+
+/// #12518 S2a: displaced record drawers keep the session tag and are never
+/// reclaimed, so a long-lived session lists more rows than the limit. The
+/// newest-first listing still holds the live record, which is authoritative:
+/// the adopt restores it. Fails on 75da2c1e68: the limit-filled listing is
+/// `-32011` even though the record is in it.
+/// Test: this test.
+#[tokio::test]
+async fn adopt_restores_a_live_record_from_a_limit_filled_listing() {
+    let state = fake();
+    let memory = spawn_fake_memory(Arc::clone(&state)).await;
+    let project = tempfile::tempdir().expect("project");
+    let before = durable_registry(memory.socket());
+    let created = session_create(&before, create_params(project.path()))
+        .await
+        .result
+        .expect("create result");
+    // A long history of displaced record rows, then the current record write:
+    // the live record is the newest row, as every run rewrites it.
+    set(&state, |m| {
+        for _ in 0..2001 {
+            m.drawers.push(super::durable_fake::FakeDrawer {
+                content: "{}".to_string(),
+                tags: vec![format!("tcsess:{ID}"), "tcstate:record".to_string()],
+                fact_key: None,
+                expires_at: None,
+            });
+        }
+    });
+    before
+        .set_mode(ID, crate::mode::HarnessMode::Parity)
+        .expect("mode");
+    before.flush_durable(ID).await;
+    drop(before);
+
+    let after = durable_registry(memory.socket());
+    let resp = session_create(&after, create_params(project.path())).await;
+    let restored = resp.result.expect("adopt must restore, not fail closed");
+    assert_eq!(
+        restored["created_at"], created["created_at"],
+        "same session"
+    );
+    assert_eq!(after.list().len(), 1);
 }
