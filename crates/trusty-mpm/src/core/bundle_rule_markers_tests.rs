@@ -49,6 +49,7 @@ pub(super) const PINNED_RULES: &[(&str, &[&str])] = &[
             "base-agent/verbosity-scales",
             "base-agent/sparse-on-success-keeps-evidence",
             "base-agent/summarizer-missing-fallback",
+            "base-agent/kill-by-recorded-pid",
         ],
     ),
     (

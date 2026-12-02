@@ -31,7 +31,6 @@
         "hooks": [
           {
             "command": "<BIN> hook --pm-guard",
-            "onFailure": "block",
             "timeout": 10,
             "type": "command"
           }
