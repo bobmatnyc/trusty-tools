@@ -96,6 +96,112 @@ fn pulse_rules_match_python() {
     }
 }
 
+/// The golden pass's line whose ledger (`bad`) cannot be read.
+fn bad_line(f: &Json) -> String {
+    f.arr("lines1")
+        .iter()
+        .filter_map(Json::as_str)
+        .find(|l| l.contains("bad-T01"))
+        .expect("the bad ledger line")
+        .to_owned()
+}
+
+fn lines_without(f: &Json, key: &str, skip: &str) -> String {
+    let v: Vec<&str> = f
+        .arr(key)
+        .iter()
+        .filter_map(Json::as_str)
+        .filter(|l| *l != skip)
+        .collect();
+    v.join("\n")
+}
+
+/// The golden outcomes without the `bad-T01` orphan.
+fn without_bad(v: &Json) -> Json {
+    Json::Arr(
+        v.as_arr()
+            .expect("outcomes")
+            .iter()
+            .filter(|o| o.s("task") != "bad-T01")
+            .cloned()
+            .collect(),
+    )
+}
+
+fn state_of(shadow: &ShadowRoot) -> Json {
+    Json::parse(&read(&shadow.pulse_state())).expect("state")
+}
+
+/// A golden state with its offset moved back by `by` bytes.
+fn shifted(state: &str, by: usize) -> Json {
+    let mut st = Json::parse(state).expect("golden state");
+    let off = st.i("offset").expect("offset");
+    st.set("offset", Json::Int(off - by as i64));
+    st
+}
+
+#[test]
+fn pulse_run_unreadable_ledger_stops_the_golden_pass() {
+    // #12471 item f: the golden pass up to the `bad` ledger's line, which
+    // is an error that holds the cursor, not the script's orphan.
+    let f = fixture();
+    let tmp = tempfile::tempdir().expect("tmp");
+    std::fs::write(
+        tmp.path().join("pm-messages.jsonl"),
+        format!("{}\n", lines(&f, "lines1")),
+    )
+    .expect("pm");
+    let shadow = ShadowRoot::new(tmp.path());
+    let ledgers = f.get("ledgers").expect("ledgers").clone();
+    let mut look = |code: &str| match code {
+        "bad" => Some(Err("state.json: corrupt".to_owned())),
+        c => ledgers.get(c).cloned().map(Ok),
+    };
+    let all = |_: &str| true;
+    let mut pass = Pass {
+        items: items(&f),
+        ledger: &mut look,
+        il_writable: &all,
+        shadow: &shadow,
+        dry: false,
+        now: NOW,
+        ledgers: Vec::new(),
+    };
+    let r = run(&mut pass, tmp.path(), None).expect("run");
+    let golden = f.arr("run1");
+    let at = golden
+        .iter()
+        .position(|o| o.s("task") == "bad-T01")
+        .expect("bad");
+    let mut want: Vec<Json> = golden[..at].to_vec();
+    want.push(Json::Obj(vec![
+        ("task".into(), "bad-T01".into()),
+        ("status".into(), "error".into()),
+        (
+            "detail".into(),
+            "ledger unreadable: state.json: corrupt".into(),
+        ),
+    ]));
+    assert_eq!(outcomes(&r), Json::Arr(want));
+    let bad = bad_line(&f);
+    let before: usize = f
+        .arr("lines1")
+        .iter()
+        .filter_map(Json::as_str)
+        .take_while(|l| *l != bad)
+        .map(|l| l.len() + 1)
+        .sum();
+    assert_eq!(
+        state_of(&shadow).i("offset"),
+        Some(before as i64),
+        "the cursor holds before the bad line"
+    );
+    assert!(
+        !read(&shadow.pulse_orphans()).contains("bad-T01"),
+        "not an orphan"
+    );
+}
+
 #[test]
 fn pulse_run_matches_python() {
     let f = fixture();
@@ -104,7 +210,15 @@ fn pulse_run_matches_python() {
     std::fs::create_dir_all(&inbox).expect("inbox");
     let pm = inbox.join("pm-messages.jsonl");
     let partial = r#"{"ts": "2026-11-20T10:30:00Z", "session": "tm-z", "text": "Task: T94"#;
-    std::fs::write(&pm, format!("{}\n{partial}", lines(&f, "lines1"))).expect("pm");
+    // #12471 item f: the script filed the unreadable `bad` ledger's line as
+    // an orphan and moved on; the port stops there (pulse_run_unreadable_ledger_stops_the_golden_pass).
+    // The parity pass runs without that line, and the golden is shifted to match.
+    let bad = bad_line(&f);
+    std::fs::write(
+        &pm,
+        format!("{}\n{partial}", lines_without(&f, "lines1", &bad)),
+    )
+    .expect("pm");
     let shadow = ShadowRoot::new(tmp.path());
     let ledgers = f.get("ledgers").expect("ledgers").clone();
     let mut look = |code: &str| match code {
@@ -122,8 +236,8 @@ fn pulse_run_matches_python() {
         ledgers: Vec::new(),
     };
     let r1 = run(&mut pass, &inbox, None).expect("run 1");
-    assert_eq!(outcomes(&r1), *f.get("run1").expect("run1"));
-    assert_eq!(read(&shadow.pulse_state()), f.s("state1"));
+    assert_eq!(outcomes(&r1), without_bad(f.get("run1").expect("run1")));
+    assert_eq!(state_of(&shadow), shifted(f.s("state1"), bad.len() + 1));
     let (items1, ledgers1) = (pass.items, pass.ledgers);
 
     let mut tail = std::fs::OpenOptions::new()
@@ -148,7 +262,7 @@ fn pulse_run_matches_python() {
     };
     let r2 = run(&mut pass, &inbox, None).expect("run 2");
     assert_eq!(outcomes(&r2), *f.get("run2").expect("run2"));
-    assert_eq!(read(&shadow.pulse_state()), f.s("state2"));
+    assert_eq!(state_of(&shadow), shifted(f.s("state2"), bad.len() + 1));
 
     let writes: Vec<Json> = read(&shadow.dashboard_writes())
         .lines()
@@ -168,7 +282,12 @@ fn pulse_run_matches_python() {
         .collect();
     assert_eq!(Json::Arr(ops), *f.get("il_ops").expect("il_ops"));
     assert_eq!(read(&shadow.pulse_rejects()), f.s("rejects"));
-    assert_eq!(read(&shadow.pulse_orphans()), f.s("orphans"));
+    let orphans: String = f
+        .s("orphans")
+        .split_inclusive('\n')
+        .filter(|l| !l.contains("\"bad-T01\""))
+        .collect();
+    assert_eq!(read(&shadow.pulse_orphans()), orphans);
 
     let state = read(&shadow.pulse_state());
     let items2 = pass.items;
