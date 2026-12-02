@@ -2,15 +2,17 @@
 //! the group kill at the bound, the token filter, `GH_CONFIG_DIR` routing and
 //! the exit and signal mapping. No real gh runs.
 //!
-//! Both tests share one environment set once: PATH leads with the fake gh's
-//! directory, and the parent carries `GH_TOKEN`, `GITHUB_TOKEN` and a
-//! `GH_CONFIG_DIR` the call must replace.
+//! Each test runs `#[serial]` inside a `CredentialSandbox` (#9123): PATH leads
+//! with the fake gh's directory, and the parent carries `GH_TOKEN`,
+//! `GITHUB_TOKEN` and a `GH_CONFIG_DIR` the call must replace. The sandbox
+//! restores all four on drop.
 
 use std::path::PathBuf;
-use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+use serial_test::serial;
 use trusty_architect::build::refresh::{GhCall, GhOutcome, GhRunner, SystemGh};
+use trusty_common::credentials::test_sandbox::CredentialSandbox;
 
 const FAKE_GH: &str = r#"#!/bin/sh
 case "$1" in
@@ -21,28 +23,24 @@ case "$1" in
 esac
 "#;
 
-/// The scratch directory, with the fake gh installed and the env set, once.
-fn setup() -> &'static PathBuf {
-    static DIR: OnceLock<PathBuf> = OnceLock::new();
-    DIR.get_or_init(|| {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("build_refresh_gh");
-        let bin = dir.join("bin");
-        std::fs::create_dir_all(&bin).expect("mkdir");
-        let gh = bin.join("gh");
-        std::fs::write(&gh, FAKE_GH).expect("write fake gh");
-        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-        let path = std::env::var("PATH").unwrap_or_default();
-        // SAFETY: set once, under the OnceLock, before either test spawns gh;
-        // nothing else in this binary reads the environment concurrently.
-        unsafe {
-            std::env::set_var("PATH", format!("{}:{path}", bin.display()));
-            std::env::set_var("GH_TOKEN", "from-parent");
-            std::env::set_var("GITHUB_TOKEN", "from-parent");
-            std::env::set_var("GH_CONFIG_DIR", "parent-cfg");
-        }
-        dir
-    })
+/// Enter the credential sandbox, install the fake gh under its root and set
+/// the parent env. Returns the sandbox (live until dropped) and its root.
+/// The caller must be `#[serial]`.
+fn sandboxed() -> (CredentialSandbox, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let mut sandbox = CredentialSandbox::enter();
+    let dir = sandbox.root().to_path_buf();
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).expect("mkdir");
+    let gh = bin.join("gh");
+    std::fs::write(&gh, FAKE_GH).expect("write fake gh");
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let path = std::env::var("PATH").unwrap_or_default();
+    sandbox.set("PATH", format!("{}:{path}", bin.display()));
+    sandbox.set("GH_TOKEN", "from-parent");
+    sandbox.set("GITHUB_TOKEN", "from-parent");
+    sandbox.set("GH_CONFIG_DIR", "parent-cfg");
+    (sandbox, dir)
 }
 
 fn call(argv: &[&str], timeout_s: u64) -> GhCall {
@@ -60,8 +58,9 @@ fn alive(pid: i32) -> bool {
 }
 
 #[test]
+#[serial]
 fn system_gh_kills_the_group_at_the_bound() {
-    let dir = setup();
+    let (_sandbox, dir) = sandboxed();
     let pid_file = dir.join(format!("grandchild-{}", std::process::id()));
     let _ = std::fs::remove_file(&pid_file);
     let start = Instant::now();
@@ -90,8 +89,9 @@ fn system_gh_kills_the_group_at_the_bound() {
 }
 
 #[test]
+#[serial]
 fn system_gh_filters_tokens_and_maps_exits() {
-    setup();
+    let (_sandbox, _dir) = sandboxed();
     let exit = |code: i32, stdout: &str, stderr: &str| GhOutcome::Exit {
         code,
         stdout: stdout.into(),

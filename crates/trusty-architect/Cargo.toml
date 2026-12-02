@@ -212,7 +212,11 @@ tracing = { workspace = true }
 [dev-dependencies]
 # #12146: the cross-process lock around the replay tests' example build.
 fd-lock = { workspace = true }
+# #9123: the `SystemGh` tests set gh token variables, so they run `#[serial]`
+# inside the shared credential sandbox. Test-only; the library stays a leaf.
+serial_test = { workspace = true }
 # Temporary transcript and quiet-list directories in the ported tests.
 tempfile = { workspace = true }
+trusty-common = { workspace = true, features = ["credential-test-sandbox"] }
 # Parses this crate's own Cargo.toml in `tests/dependency_boundary.rs`.
 toml = { workspace = true }
