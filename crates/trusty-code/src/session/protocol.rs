@@ -286,6 +286,22 @@ struct CreateParams {
     /// Test: `tests::create_with_delegate_true_keeps_the_delegating_pm`.
     #[serde(default)]
     delegate: bool,
+    /// (#12518) A tm-managed session id (a UUID): mint the session under it
+    /// when unknown, adopt it when known.
+    ///
+    /// Why: tm names the session before tcode runs, and the name must survive
+    /// a daemon restart; `session.create` otherwise always mints a fresh id.
+    /// What: `#[serde(default)]` — omitted keeps the pre-#12518 behaviour, and
+    /// an old daemon ignores the field. A non-UUID is `-32003
+    /// invalid_argument`. A known id returns that session after the project,
+    /// workstream and shape guards (`delegate: true` on a solo session is
+    /// refused); an unknown one mints under exactly that id. Same field and
+    /// rule as `task.run`'s.
+    /// Test: `tests::create_mints_under_an_unknown_managed_session_id`,
+    /// `tests::create_adopts_a_known_managed_session_id`,
+    /// `tests::create_rejects_a_malformed_managed_session_id`.
+    #[serde(default)]
+    managed_session_id: Option<String>,
 }
 
 /// `params` shape for `session.send`.
@@ -372,18 +388,42 @@ async fn create(
     if p.task.trim().is_empty() {
         return Err(RpcError::invalid_argument("task must not be empty"));
     }
+    let project_given = p.project.is_some();
     let binding = ProjectBinding::resolve(p.project)
         .map_err(|e| RpcError::invalid_argument(format!("session.create: {e}")))?;
+    let managed =
+        super::managed_id::parse_param(p.managed_session_id.as_deref(), "session.create")?;
+    // #12518: a known managed id is adopted under the reuse guards.
+    if let Some(existing) = managed.as_deref().and_then(|id| registry.status(id).ok()) {
+        let shape = if p.delegate {
+            super::managed_id::ShapeRequest::Delegating
+        } else {
+            super::managed_id::ShapeRequest::Unstated
+        };
+        super::managed_id::check_adopt_guards(
+            "session.create",
+            &existing,
+            project_given.then_some(&binding),
+            p.workstream_id.as_deref(),
+            shape,
+        )?;
+        return Ok(json!(existing));
+    }
     protocol_workstream::mint_bound_session(
         registry,
         workstreams,
         p.workstream_id.as_deref(),
         "session.create",
         // #8184: solo unless the caller explicitly asks for the PM.
-        || {
-            registry
+        || match managed {
+            // #12518: mint under exactly the managed id. A concurrent mint of
+            // the same id is `already_exists`, returned before any bind.
+            Some(id) => registry
+                .create_with_id(id, p.task, p.agent, binding, !p.delegate)
+                .map(|s| s.id),
+            None => Ok(registry
                 .create_with_delegation(p.task, p.agent, binding, !p.delegate)
-                .id
+                .id),
         },
     )
     .await

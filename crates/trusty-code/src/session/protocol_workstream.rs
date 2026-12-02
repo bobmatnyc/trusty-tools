@@ -45,7 +45,7 @@ pub(super) async fn mint_bound_session<F>(
     mint: F,
 ) -> Result<Value, RpcError>
 where
-    F: FnOnce() -> String,
+    F: FnOnce() -> Result<String, RpcError>,
 {
     let (session_id, target) = crate::workstreams::protocol::resolve_validate_bind(
         workstreams,

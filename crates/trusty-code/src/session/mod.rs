@@ -36,6 +36,9 @@
 /// standing in for the notification channel `session.attach` cannot have over
 /// a one-frame-in, one-frame-out connection.
 pub mod events_stream;
+/// (#12518) A tm-managed session id: parse rule, client env read and echo
+/// check, and the adopt guards `task.run` and `session.create` share.
+pub mod managed_id;
 /// (#2425) Bounded logical-order fold for durable-memory turn outcomes.
 /// Private: `registry::SessionEntry` owns one per session and is the only
 /// thing that drives it.
