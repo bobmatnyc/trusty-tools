@@ -1,0 +1,2 @@
+Added
+- `trusty-summarizer worker` checks the PDF and Office converter worker (finds it, starts it, checks its hello) and exits 2 with the failure and the fallback when it cannot serve. A `worker_missing` record now ends with "read the document directly", and the Read hook lets a PDF or Office Read through when the worker is absent or of another build, so the agent reaches its documented fallback ([#12470](https://github.com/bobmatnyc/trusty-tools/issues/12470)).
