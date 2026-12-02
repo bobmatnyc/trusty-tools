@@ -84,7 +84,7 @@ pub(crate) fn get_attr<'a>(v: &'a PyValue, key: &str) -> Result<Option<&'a PyVal
 }
 
 /// `x or default`: the value when truthy.
-pub(crate) fn truthy_or<'a>(v: Option<&'a PyValue>) -> Option<&'a PyValue> {
+pub(crate) fn truthy_or(v: Option<&PyValue>) -> Option<&PyValue> {
     v.filter(|x| crate::pyval::truthy(x))
 }
 

@@ -252,6 +252,11 @@ fn json_py(v: &Value) -> PyValue {
     }
 }
 
+/// A tmux runner: `run(args)` for `tmux <args>`.
+pub type TmuxRunner = Box<dyn Fn(&[&str]) -> TmuxOutcome + Send + Sync>;
+/// The lifecycle state's `projects` entries, in file order.
+pub type LifecycleSource = Box<dyn Fn() -> Result<Vec<(String, Value)>, ViewsError> + Send + Sync>;
+
 /// The sources a [`ProjectsView`] reads; each is called once per uncached answer.
 pub struct ProjectsSources {
     /// `registered_projects()`; an error is shown as `registry_error`.
@@ -259,9 +264,9 @@ pub struct ProjectsSources {
     /// The doc allowlist `{name: root}`, in order.
     pub allow: Box<dyn Fn() -> Vec<(String, String)> + Send + Sync>,
     /// The tmux runner (see [`system_tmux`]).
-    pub tmux: Box<dyn Fn(&[&str]) -> TmuxOutcome + Send + Sync>,
+    pub tmux: TmuxRunner,
     /// `project_lifecycle.load_state()["projects"]`, in file order.
-    pub lifecycle: Box<dyn Fn() -> Result<Vec<(String, Value)>, ViewsError> + Send + Sync>,
+    pub lifecycle: LifecycleSource,
     /// Epoch seconds.
     pub clock: Box<dyn Fn() -> f64 + Send + Sync>,
     /// The home directory `forbidden` measures from.

@@ -318,36 +318,34 @@ fn goal_key(g: &PyValue) -> (bool, f64, String) {
 
 /// `load_one(meta, now)`: one ledger row; a bad `state.json` sets `error`.
 fn load_one(meta: &LedgerMeta, now: f64) -> PyValue {
-    match read_row(meta, now) {
-        Ok(row) | Err(row) => row.into_py(meta),
-    }
+    read_row(meta, now).into_py(meta)
 }
 
-fn read_row(meta: &LedgerMeta, now: f64) -> Result<Row, Row> {
+fn read_row(meta: &LedgerMeta, now: f64) -> Row {
     let path = &meta.state_path;
     let bad = |e: &str| Row::empty(meta, Some(e));
     match std::fs::metadata(path) {
-        Ok(m) if m.len() > MAX_STATE => return Err(bad("state.json too large")),
+        Ok(m) if m.len() > MAX_STATE => return bad("state.json too large"),
         Ok(_) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Err(bad("state.json missing"));
+            return bad("state.json missing");
         }
         Err(e) => {
             let class = crate::writers::os_class(&e);
-            return Err(bad(&format!("state.json unreadable: {class}")));
+            return bad(&format!("state.json unreadable: {class}"));
         }
     }
     let st = match load_json(path) {
         Ok(st) => st,
-        Err(f) if f.class == "FileNotFoundError" => return Err(bad("state.json missing")),
-        Err(f) => return Err(bad(&format!("state.json unreadable: {}", f.class))),
+        Err(f) if f.class == "FileNotFoundError" => return bad("state.json missing"),
+        Err(f) => return bad(&format!("state.json unreadable: {}", f.class)),
     };
     let lists = ["goals", "items", "tasks"].map(|k| match get(&st, k) {
         Some(PyValue::List(l)) => Some(l.as_slice()),
         _ => None,
     });
     let [Some(goals), Some(items), Some(tasks)] = lists else {
-        return Err(bad("state.json has a bad shape"));
+        return bad("state.json has a bad shape");
     };
     let empty = PyValue::Dict(Vec::new());
     let sess = match get(&st, "session") {
@@ -425,7 +423,7 @@ fn read_row(meta: &LedgerMeta, now: f64) -> Result<Row, Row> {
             ("session", name.clone()),
         ]));
     }
-    Ok(row)
+    row
 }
 
 /// `generated_at`: `now` as `%Y-%m-%dT%H:%M:%SZ` (UTC).
