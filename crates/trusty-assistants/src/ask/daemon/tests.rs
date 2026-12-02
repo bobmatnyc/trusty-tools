@@ -157,6 +157,112 @@ async fn an_ask_round_trips_and_the_daemon_exits_idle() {
     assert_eq!(turns[0].answer, "Hello, Robert.");
 }
 
+const SEED_Q: &str = "Remember: my locker code is LOCK-4417.";
+const SEED_A: &str = "Noted: LOCK-4417.";
+
+/// Assert `request` is [system, user(seed), assistant(seed reply), user(q)].
+fn assert_seed_replayed(request: &trusty_code::llm::ChatRequest, question: &str) {
+    let roles: Vec<&str> = request.messages.iter().map(|m| m.role.as_str()).collect();
+    assert_eq!(
+        roles,
+        ["system", "user", "assistant", "user"],
+        "{request:?}"
+    );
+    let contents: Vec<&str> = request.messages[1..]
+        .iter()
+        .map(|m| m.content.as_deref().unwrap_or_default())
+        .collect();
+    assert_eq!(contents, [SEED_Q, SEED_A, question]);
+}
+
+/// #12453 (AC3): a turn one client wrote reaches the model request of the
+/// next client's ask, over separate connections to one daemon.
+#[tokio::test]
+async fn a_fact_seeded_by_one_writer_is_in_the_next_request() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let dir = short_dir();
+    let socket = instance_socket_in(&dir.path().join("d"), home.id());
+    let llm = Arc::new(Scripted::new(vec![text(SEED_A), text("LOCK-4417")]));
+    let running = serve(
+        &socket,
+        factory(&home, &llm, empty_servers(&tmp)),
+        own_uid(),
+        None,
+    )
+    .await;
+
+    assert_eq!(ask_at(&socket, SEED_Q).await.expect("seed"), SEED_A);
+    let question = "What is my locker code?";
+    assert_eq!(ask_at(&socket, question).await.expect("ask"), "LOCK-4417");
+
+    let summary = running.finish().await;
+    assert_eq!((summary.accepted, summary.answered), (2, 2), "{summary:?}");
+    let requests = llm.requests();
+    assert_eq!(requests.len(), 2);
+    assert_seed_replayed(&requests[1], question);
+}
+
+/// #12453 (AC3): a turn already in the log (a CLI turn written before the
+/// daemon started) reaches the daemon's first model request.
+#[tokio::test]
+async fn a_fact_appended_to_the_log_is_in_the_daemons_next_request() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    TurnLog::for_home(&home)
+        .append(&crate::ask::TurnRecord::now(SEED_Q, SEED_A))
+        .unwrap();
+    let dir = short_dir();
+    let socket = instance_socket_in(&dir.path().join("d"), home.id());
+    let llm = Arc::new(Scripted::new(vec![text("LOCK-4417")]));
+    let running = serve(
+        &socket,
+        factory(&home, &llm, empty_servers(&tmp)),
+        own_uid(),
+        None,
+    )
+    .await;
+
+    let question = "What is my locker code?";
+    assert_eq!(ask_at(&socket, question).await.expect("ask"), "LOCK-4417");
+    running.finish().await;
+    assert_seed_replayed(&llm.requests()[0], question);
+}
+
+/// #12453 (AC3): after the daemon exits idle, a fresh daemon's first model
+/// request still carries the turn the first daemon answered.
+#[tokio::test]
+async fn a_fact_survives_an_idle_exit_into_the_next_request() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let dir = short_dir();
+    let socket = instance_socket_in(&dir.path().join("d"), home.id());
+    let first = Arc::new(Scripted::new(vec![text(SEED_A)]));
+    let running = serve(
+        &socket,
+        factory(&home, &first, empty_servers(&tmp)),
+        own_uid(),
+        None,
+    )
+    .await;
+    assert_eq!(ask_at(&socket, SEED_Q).await.expect("seed"), SEED_A);
+    assert_eq!(running.finish().await.exit, ServeExit::Idle);
+    assert!(!socket.exists(), "the first daemon is gone");
+
+    let second = Arc::new(Scripted::new(vec![text("LOCK-4417")]));
+    let running = serve(
+        &socket,
+        factory(&home, &second, empty_servers(&tmp)),
+        own_uid(),
+        None,
+    )
+    .await;
+    let question = "What is my locker code?";
+    assert_eq!(ask_at(&socket, question).await.expect("ask"), "LOCK-4417");
+    assert_eq!(running.finish().await.exit, ServeExit::Idle);
+    assert_seed_replayed(&second.requests()[0], question);
+}
+
 #[tokio::test]
 async fn the_daemon_stays_while_a_connection_is_open() {
     let tmp = tempfile::tempdir().unwrap();
