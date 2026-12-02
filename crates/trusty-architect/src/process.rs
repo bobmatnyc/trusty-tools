@@ -48,7 +48,16 @@ fn drain(pipe: Option<impl Read + Send + 'static>) -> JoinHandle<Vec<u8>> {
     })
 }
 
-fn kill_and_reap(child: &mut Child) {
+/// Kills the child (and, with `group`, every process in its group), then reaps it.
+fn kill_and_reap(child: &mut Child, group: bool) {
+    if group {
+        // #12471: the child leads its own group (process_group(0) in
+        // run_bounded_group), so a grandchild holding the pipes dies too.
+        if let Ok(pid) = i32::try_from(child.id()) {
+            // SAFETY: killpg only sends a signal; ESRCH is harmless.
+            unsafe { libc::killpg(pid, libc::SIGKILL) };
+        }
+    }
     // The child may have exited between the last poll and the kill.
     let _ = child.kill();
     let _ = child.wait();
@@ -59,15 +68,36 @@ fn kill_and_reap(child: &mut Child) {
 /// Postcondition: when this returns, the child has been waited on (no zombie),
 /// whatever the result.
 pub(crate) fn run_bounded(cmd: Command, timeout: Duration) -> Result<Finished, RunFailure> {
-    run_bounded_input(cmd, None, timeout)
+    run_inner(cmd, None, timeout, false)
+}
+
+/// [`run_bounded`] with the child in its own process group, the whole group
+/// killed at the deadline (Python's `os.killpg(p.pid, SIGKILL)`; #12471).
+/// Test: `system_gh_kills_the_group_at_the_bound`.
+pub(crate) fn run_bounded_group(
+    mut cmd: Command,
+    timeout: Duration,
+) -> Result<Finished, RunFailure> {
+    use std::os::unix::process::CommandExt;
+    cmd.process_group(0);
+    run_inner(cmd, None, timeout, true)
 }
 
 /// [`run_bounded`] with `input` written to the child's stdin (#9779: the
 /// Slack push hands its token to curl this way, never in argv).
 pub(crate) fn run_bounded_input(
+    cmd: Command,
+    input: Option<Vec<u8>>,
+    timeout: Duration,
+) -> Result<Finished, RunFailure> {
+    run_inner(cmd, input, timeout, false)
+}
+
+fn run_inner(
     mut cmd: Command,
     input: Option<Vec<u8>>,
     timeout: Duration,
+    group: bool,
 ) -> Result<Finished, RunFailure> {
     let stdin = if input.is_some() {
         Stdio::piped()
@@ -92,14 +122,14 @@ pub(crate) fn run_bounded_input(
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if Instant::now() >= deadline => {
-                kill_and_reap(&mut child);
+                kill_and_reap(&mut child, group);
                 // The pipes close with the child; a grandchild holding them
                 // open must not block the caller, so the readers are detached.
                 return Err(RunFailure::Timeout);
             }
             Ok(None) => thread::sleep(POLL),
             Err(e) => {
-                kill_and_reap(&mut child);
+                kill_and_reap(&mut child, group);
                 return Err(RunFailure::Wait(e));
             }
         }
