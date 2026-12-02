@@ -257,9 +257,9 @@ def raise_cases():
 def live_case():
     tmux = "\n".join(["tm-a\t/p/a", "tm-b\t/p/b", "other\t/p/c", "tm-c\t", "tm-d\t/p/a", "notab", "tm-e\t/p/e",
                       "tm-f\t/p/f", "tm-g\t/p/g", "tm-h\t/p/h", "tm-i\t/p/i\twith tab"]) + "\n"
-    git = {"/p/a": {"out": "git@github.com:org-b/beta.git\n"}, "/p/b": {"out": "https://github.com/org-a/alpha"},
+    git = {"/p/a": {"out": "ssh.github.com:org-b/beta.git\n"}, "/p/b": {"out": "https://github.com/org-a/alpha"},
            "/p/e": {"code": 128, "err": "fatal: not a git repository"}, "/p/f": {"os": [2, "No such file or directory"]},
-           "/p/g": {"out": "https://gitlab.com/x/y.git\n"}, "/p/h": {"out": "git@github-work:org-c/zeta.git  \n"},
+           "/p/g": {"out": "https://gitlab.com/x/y.git\n"}, "/p/h": {"out": "github-work:org-c/zeta.git  \n"},
            "/p/i\twith tab": {"out": "https://github.com/org-c/a.b-c_d.git.git\n"}}
     good = {"tmux": {"out": tmux}, "git": git}
     st = [{"op": "live_repos", "now": T0, "script": good},
@@ -273,11 +273,11 @@ def live_case():
 
 
 def discover_case():
-    tree = {"org-a/alpha": "[remote \"origin\"]\n\turl = git@github.com:org-a/alpha.git\n",
+    tree = {"org-a/alpha": "[remote \"origin\"]\n\turl = ssh.github.com:org-a/alpha.git\n",
             "org-c/zeta": "\turl = https://github.com/org-c/zeta\n\tpushurl = https://github.com/org-x/push.git\n",
             "org-c/noconf": None,
             "org-d/other": "url = https://gitlab.com/o/r.git\n",
-            "org-e/multi": "[remote \"a\"]\n  url = https://github.com/org-e/one.git\n[remote \"b\"]\n  url=git@github.com:org-e/two\n",
+            "org-e/multi": "[remote \"a\"]\n  url = https://github.com/org-e/one.git\n[remote \"b\"]\n  url=ssh.github.com:org-e/two\n",
             "org-b/beta": "\turl = https://github.com/org-b/beta.git trailing\n"}
     return {"name": "discover_repos", "steps": [{"op": "discover_repos", "tree": tree, "files": ["loose.txt"]},
                                                 {"op": "discover_repos", "tree": None, "files": []}]}

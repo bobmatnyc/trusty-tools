@@ -324,10 +324,10 @@ fn refresh_matches_python_goldens() {
 fn remote_matches_the_python_pattern() {
     // Expected values printed by the frozen REMOTE.search on CPython 3.14.
     let cases = [
-        ("git@github.com:o/r.git", Some(("o", "r"))),
+        ("ssh.github.com:o/r.git", Some(("o", "r"))),
         ("https://github.com/o/r", Some(("o", "r"))),
         ("url = https://github.com/o/r.git trailing", None),
-        ("git@github-x:o/.git", Some(("o", ".git"))),
+        ("github-x:o/.git", Some(("o", ".git"))),
         ("https://gitlab.com/o/r", None),
         ("github.com/o/r.git.git \t", Some(("o", "r.git"))),
     ];

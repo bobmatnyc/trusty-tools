@@ -4447,7 +4447,7 @@
      },
      "git": {
       "/p/a": {
-       "out": "git@github.com:org-b/beta.git\n"
+       "out": "ssh.github.com:org-b/beta.git\n"
       },
       "/p/b": {
        "out": "https://github.com/org-a/alpha"
@@ -4466,7 +4466,7 @@
        "out": "https://gitlab.com/x/y.git\n"
       },
       "/p/h": {
-       "out": "git@github-work:org-c/zeta.git  \n"
+       "out": "github-work:org-c/zeta.git  \n"
       },
       "/p/i\twith tab": {
        "out": "https://github.com/org-c/a.b-c_d.git.git\n"
@@ -4483,7 +4483,7 @@
      },
      "git": {
       "/p/a": {
-       "out": "git@github.com:org-b/beta.git\n"
+       "out": "ssh.github.com:org-b/beta.git\n"
       },
       "/p/b": {
        "out": "https://github.com/org-a/alpha"
@@ -4502,7 +4502,7 @@
        "out": "https://gitlab.com/x/y.git\n"
       },
       "/p/h": {
-       "out": "git@github-work:org-c/zeta.git  \n"
+       "out": "github-work:org-c/zeta.git  \n"
       },
       "/p/i\twith tab": {
        "out": "https://github.com/org-c/a.b-c_d.git.git\n"
@@ -4572,11 +4572,11 @@
    {
     "op": "discover_repos",
     "tree": {
-     "org-a/alpha": "[remote \"origin\"]\n\turl = git@github.com:org-a/alpha.git\n",
+     "org-a/alpha": "[remote \"origin\"]\n\turl = ssh.github.com:org-a/alpha.git\n",
      "org-c/zeta": "\turl = https://github.com/org-c/zeta\n\tpushurl = https://github.com/org-x/push.git\n",
      "org-c/noconf": null,
      "org-d/other": "url = https://gitlab.com/o/r.git\n",
-     "org-e/multi": "[remote \"a\"]\n  url = https://github.com/org-e/one.git\n[remote \"b\"]\n  url=git@github.com:org-e/two\n",
+     "org-e/multi": "[remote \"a\"]\n  url = https://github.com/org-e/one.git\n[remote \"b\"]\n  url=ssh.github.com:org-e/two\n",
      "org-b/beta": "\turl = https://github.com/org-b/beta.git trailing\n"
     },
     "files": [
