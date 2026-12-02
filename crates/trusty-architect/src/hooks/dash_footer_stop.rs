@@ -14,8 +14,9 @@
 //! Departures from the script, each marked `// #12291:` at its site:
 //! - the chat prefix is `[<owner> chat ` built from [`Context::owner_name`]
 //!   (`owner_name` of the instance config), where the script carries the
-//!   owner's name as a literal; with no owner configured the chat exemption
-//!   is off and the reply needs the footer;
+//!   owner's name as a literal;
+//! - with no owner configured the turn is exempt (owner ruling: guards fail
+//!   permissive) and [`Outcome::warning`] carries [`OWNER_UNSET`];
 //! - a `transcript_path` that is a number is refused (the script's `open`
 //!   reads it as a file descriptor);
 //! - the footer comes from [`crate::dashboard::pydb::footer_line`], which
@@ -40,6 +41,19 @@ pub const MISSING: &str =
     "Reply is missing the dashboard footer. End your reply with this exact line:\n";
 /// The block reason for a footer with stale counts, before the footer line.
 pub const STALE: &str = "Footer counts are stale; replace it with this exact line:\n";
+/// The one warning line of a run with no owner name configured (#12291).
+pub const OWNER_UNSET: &str = "dash-footer-stop: no owner name configured (owner_name / ARCHITECT_OWNER_NAME); turn exempt, footer not checked";
+
+/// What [`decide`] settled.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Decision {
+    /// Print nothing.
+    Pass,
+    /// Block with this reason.
+    Block(String),
+    /// #12291: no owner name configured; pass, and warn once.
+    OwnerUnset,
+}
 
 /// What [`decide`] reads besides the hook payload.
 pub struct Context<'a> {
@@ -47,7 +61,7 @@ pub struct Context<'a> {
     pub env: &'a dyn Fn(&str) -> Option<String>,
     /// The directory a relative `transcript_path` resolves against.
     pub cwd: &'a Path,
-    /// The owner's name (`owner_name`); `""` turns the chat exemption off.
+    /// The owner's name (`owner_name`); `""` or blank exempts the turn.
     pub owner_name: &'a str,
     /// The footer line (`footer_line()`), normally [`crate::dashboard::pydb::footer_line`].
     pub footer: &'a dyn Fn() -> Result<String, FooterLineError>,
@@ -119,70 +133,83 @@ fn transcript_path(hook: &PyValue, cwd: &Path) -> Result<std::path::PathBuf, Hoo
 
 /// Why: a final reply must end with the footer, and every exempt case must
 /// pass without a forced second turn.
-/// What: `decide(hook)`: the block reason, or `None` when the reply passes,
-/// in the script's order (flags, headless, empty reply, marker present,
-/// trailing il block, chat post, missing footer).
+/// What: `decide(hook)`: the block reason, or a pass, in the script's order
+/// (flags, headless, empty reply, marker present, trailing il block, chat
+/// post, missing footer). No owner name configured is
+/// [`Decision::OwnerUnset`], tested after the headless check.
 /// Test: `dash_footer_stop_matches_python_goldens`,
-/// `chat_exemption_needs_an_owner_name`.
+/// `chat_exemption_needs_an_owner_name`,
+/// `owner_unset_fails_permissive_with_one_warning`.
 ///
 /// # Errors
 /// Every raise of the script: a payload that is not an object, no string
 /// `transcript_path`, an unreadable or malformed transcript, a footer that
 /// cannot be built.
-pub(crate) fn decide(hook: &PyValue, ctx: &Context) -> Result<Option<String>, HookError> {
+pub(crate) fn decide(hook: &PyValue, ctx: &Context) -> Result<Decision, HookError> {
     if !matches!(hook, PyValue::Dict(_)) {
         return Err(HookError::InputShape(crate::pyval::type_name(hook)));
     }
     if has(hook, "stop_hook_active") || has(hook, "agent_id") {
-        return Ok(None);
+        return Ok(Decision::Pass);
     }
     // Headless runs have no reader for the footer; the forced second turn costs tokens.
     let env = |k: &str| (ctx.env)(k);
     if env("CLAUDE_CODE_ENTRYPOINT").as_deref() == Some("sdk-cli")
         || env("CLAUDE_CODE_SESSION_ATTENDED").as_deref() == Some("0")
     {
-        return Ok(None);
+        return Ok(Decision::Pass);
+    }
+    // #12291: owner ruling: with no owner name the hook cannot judge the turn; fail permissive.
+    if strip(ctx.owner_name).is_empty() {
+        return Ok(Decision::OwnerUnset);
     }
     let path = transcript_path(hook, ctx.cwd)?;
     let text = last_assistant_text(&path)?;
     if strip(&text).is_empty() {
-        return Ok(None);
+        return Ok(Decision::Pass);
     }
     if text.contains(MARKER) {
-        return stale_footer_reason(&text, ctx);
+        return Ok(stale_footer_reason(&text, ctx)?.map_or(Decision::Pass, Decision::Block));
     }
     if ends_in_il_block(&text) {
-        return Ok(None);
+        return Ok(Decision::Pass);
     }
     // The script reads the prompt before it tests the prefix; its raise counts.
     let prompt = last_prompt(&path)?;
-    // #12291: the owner's name comes from config, never a literal; none means no exemption.
-    if !ctx.owner_name.is_empty() && prompt.starts_with(&format!("[{} chat ", ctx.owner_name)) {
-        return Ok(None);
+    // #12291: the owner's name comes from config, never a literal.
+    if prompt.starts_with(&format!("[{} chat ", ctx.owner_name)) {
+        return Ok(Decision::Pass);
     }
-    Ok(Some(format!("{MISSING}{}", ctx.footer_line()?)))
+    Ok(Decision::Block(format!("{MISSING}{}", ctx.footer_line()?)))
 }
 
 /// Why: the hook's whole contract is stdout and exit code.
 /// What: `main()`: parses stdin, [`decide`]s, and prints
 /// `json.dumps({"decision": "block", "reason": reason})` for a reason; any
-/// error prints nothing. Exit is always 0. Nothing is written or sent.
+/// error prints nothing. Exit is always 0. Nothing is written or sent. No
+/// owner name configured prints nothing and sets [`Outcome::warning`].
 /// Test: `dash_footer_stop_matches_python_goldens`,
-/// `every_error_arm_prints_nothing_and_exits_zero`.
+/// `every_error_arm_prints_nothing_and_exits_zero`,
+/// `owner_unset_fails_permissive_with_one_warning`.
 pub fn run(stdin: &[u8], ctx: &Context) -> Outcome {
     let r = stdin_text(stdin)
         .and_then(hook_object)
         .and_then(|hook| decide(&hook, ctx));
-    Outcome::from_result(r.map(|reason| {
-        reason.map(|reason| {
-            dumps(
-                &PyValue::Dict(vec![
-                    ("decision".into(), PyValue::Str("block".into())),
-                    ("reason".into(), PyValue::Str(reason)),
-                ]),
-                None,
-                true,
-            )
-        })
-    }))
+    let unset = matches!(r, Ok(Decision::OwnerUnset));
+    let mut out = Outcome::from_result(r.map(|d| match d {
+        Decision::Block(reason) => Some(dumps(
+            &PyValue::Dict(vec![
+                ("decision".into(), PyValue::Str("block".into())),
+                ("reason".into(), PyValue::Str(reason)),
+            ]),
+            None,
+            true,
+        )),
+        Decision::Pass | Decision::OwnerUnset => None,
+    }));
+    // #12291: the warning rides beside stdout, never in it.
+    if unset {
+        out.warning = Some(OWNER_UNSET.to_owned());
+    }
+    out
 }

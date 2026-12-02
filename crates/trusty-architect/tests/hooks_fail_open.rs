@@ -189,10 +189,10 @@ fn transcript_reads_raise_where_the_script_raises() {
     ));
 }
 
-/// Why: the owner's name is config, never a literal (#12291 departure); with
-/// none configured the exemption is off, which blocks rather than passes.
+/// Why: the owner's name is config, never a literal (#12291 departure). With
+/// none configured the turn is exempt: `owner_unset_fails_permissive_with_one_warning`.
 /// What: a chat-post reply passes for the matching owner, and is blocked for
-/// another owner and for no owner.
+/// another owner.
 /// Test: this test.
 #[test]
 fn chat_exemption_needs_an_owner_name() {
@@ -203,13 +203,60 @@ fn chat_exemption_needs_an_owner_name() {
     let ok = || Ok(FOOTER.to_owned());
     let out = stop_with(d, &payload(&p), "Zed", &ok);
     assert_eq!((out.stdout.as_str(), out.error), ("", None));
-    for owner in ["", "Ann"] {
+    for owner in ["Ann", "Zedd"] {
         let out = stop_with(d, &payload(&p), owner, &ok);
         assert!(out.error.is_none(), "{owner:?}: {:?}", out.error);
         let v: serde_json::Value = serde_json::from_str(&out.stdout).expect("block json");
         assert_eq!(v["decision"], "block");
         assert_eq!(v["reason"], format!("{MISSING}{FOOTER}"));
     }
+}
+
+/// Why: owner ruling (#12291): a guard with no owner name configured fails
+/// permissive; the Stop hook must not force a second turn it cannot judge.
+/// What: with `owner_name` empty (or blank), a reply missing its footer, a
+/// chat post and an unreadable transcript all pass with no output, exit 0,
+/// no error, and exactly one warning line naming the missing setting.
+/// Test: this test.
+#[test]
+fn owner_unset_fails_permissive_with_one_warning() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let d = dir.path();
+    let post = r#"{"type": "user", "message": {"content": "[Zed chat main 09:00Z] status?"}}"#;
+    let missing = transcript(d, &[USER, &reply("all fine")]);
+    let chat = d.join("chat.jsonl");
+    std::fs::write(&chat, format!("{post}\n{}\n", reply("ok"))).expect("write");
+    let chat = chat.to_string_lossy().into_owned();
+    let ok = || Ok(FOOTER.to_owned());
+    for owner in ["", "  "] {
+        for (name, p) in [
+            ("missing", &missing),
+            ("chat", &chat),
+            ("absent", &"none.jsonl".to_owned()),
+        ] {
+            let out = stop_with(d, &payload(p), owner, &ok);
+            assert_eq!(
+                out.stdout, "",
+                "{owner:?} {name}: blocked with no owner configured"
+            );
+            assert_eq!(out.exit, 0, "{owner:?} {name}");
+            assert!(out.error.is_none(), "{owner:?} {name}: {:?}", out.error);
+            let w = out.warning.as_deref().unwrap_or_default();
+            assert_eq!(w.lines().count(), 1, "{owner:?} {name}: {w:?}");
+            assert!(
+                w.contains("owner_name") && w.contains("ARCHITECT_OWNER_NAME"),
+                "{w:?}"
+            );
+        }
+    }
+    // A configured owner carries no warning; the flag pass-throughs carry none either.
+    let out = stop_with(d, &payload(&missing), "Ann", &ok);
+    assert!(
+        out.warning.is_none() && out.stdout.contains("block"),
+        "{out:?}"
+    );
+    let out = stop_with(d, r#"{"stop_hook_active": true}"#, "", &ok);
+    assert_eq!((out.stdout.as_str(), out.warning), ("", None));
 }
 
 fn tree(root: &Path) -> BTreeSet<String> {

@@ -73,6 +73,8 @@ pub struct Outcome {
     pub exit: i32,
     /// The error the run swallowed, if any; the scripts discard it.
     pub error: Option<HookError>,
+    /// One warning line for the caller's stderr, never stdout (#12291).
+    pub warning: Option<String>,
 }
 
 impl Outcome {
@@ -83,12 +85,14 @@ impl Outcome {
                 stdout: out.unwrap_or_default(),
                 exit: 0,
                 error: None,
+                warning: None,
             },
             // #12291: fail open as the script does; the error is kept, not printed.
             Err(e) => Self {
                 stdout: String::new(),
                 exit: 0,
                 error: Some(e),
+                warning: None,
             },
         }
     }
