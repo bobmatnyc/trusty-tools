@@ -72,6 +72,27 @@ $R record --out $D/full-file.json --seed full=r -- $P/ac_driver.py '{ROOT}/r'
 $R replay $D/*.json -- <target>/debug/examples/replay_port architect_config
 ```
 
+## architect_config_bundled (#12433)
+
+Thirteen runs of `architect_config.py` from the bundled
+`python/trusty-architect/scripts` (#12433: the bundled copy
+is the truth); `source.txt` names the trusty-tools commit, scripts tree and
+blob. The `install-*` and `schema-version` runs use `driver.py`
+(`replay_port architect_config`): install-path defaults from env and
+`install.toml`, their refusals, and `schema_version` as a known key. The
+`cli-*` runs call the script's own command line (`replay_port
+architect_config_cli`) with `ARCHITECT_CONFIG` inside the sandbox. The
+twenty-seven `architect_config/` recordings replay clean against the bundled
+copy too. Regenerate with `architect_config.py` at that commit and
+`driver.py` copied to a sandbox directory `P` under a path with no symlink
+(on macOS `/private/tmp`, not `/tmp`):
+
+```sh
+R=trusty-architect-replay; D=tests/fixtures/replay/architect_config_bundled
+$R record --out $D/install-env.json --seed r=r --env TRUSTY_MPM_CONFIG_DIR=/opt/cfg -- $P/ac_driver.py '{ROOT}/r'
+$R record --out $D/cli-poll-interval.json --seed cfg=cfg --env 'ARCHITECT_CONFIG={ROOT}/cfg/ok.json' -- $P/architect_config.py poll-interval
+```
+
 ## ledger_spec_check (not ported)
 
 `ledger_spec_check.py` imports `test_ledger_spec` from its own directory and

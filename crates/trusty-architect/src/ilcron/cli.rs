@@ -71,6 +71,8 @@ fn done(stdout: String, stderr: String, code: i32) -> Outcome {
 }
 
 /// The script's paths; #12294: a default with no checkout refuses (exit 1).
+/// #12433 (bundled #10571): `ARCHITECT_INBOX_DIR` outranks `SUPERVISOR_INBOX_DIR`.
+/// Test: `architect_inbox_dir_outranks_supervisor_inbox_dir_for_il_cron`.
 ///
 /// # Errors
 /// The exit-1 [`Outcome`] naming the variable to set.
@@ -86,7 +88,12 @@ pub fn paths(d: &Deps<'_>) -> Result<Paths, Outcome> {
     };
     let state = match var("IL_CRON_STATE") {
         Some(p) => p,
-        None => rooted("SUPERVISOR_INBOX_DIR", "inbox")?.join("il-cron-state.json"),
+        // #12433: the poller's inbox first, as the bundled copy reads it.
+        None => match var("ARCHITECT_INBOX_DIR") {
+            Some(dir) => dir,
+            None => rooted("SUPERVISOR_INBOX_DIR", "inbox")?,
+        }
+        .join("il-cron-state.json"),
     };
     Ok(Paths {
         schedule: rooted("IL_SCHEDULE", "local/il-schedule.json")?,

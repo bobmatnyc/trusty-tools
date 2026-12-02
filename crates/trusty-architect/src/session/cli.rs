@@ -14,7 +14,9 @@
 
 use std::path::{Path, PathBuf};
 
-use super::effort::{LEVELS, Rd, commit, decide, live_sessions, load_state, reading, save_state};
+use super::effort::{
+    LEVELS, Rd, commit, decide, live_sessions, load_state, reading, save_state, skip_sessions,
+};
 use super::idle::{check, newest_transcript};
 use super::send::{SendCtx, effort_send};
 use super::{DryRunSender, LiveReads, PaneSender, SessionTmux};
@@ -216,15 +218,17 @@ fn governor(verb: &str, args: &[String], d: &Deps<'_>) -> Outcome {
             Err(e) => done(String::new(), format!("{stderr}{me}: {e}\n"), 1),
         };
     }
+    // #12433: the skipped names come from the environment (bundled #10571 S1).
+    let skip = skip_sessions(d.env);
     let sessions: Vec<String> = match a.sessions.filter(|s| !s.is_empty()) {
         Some(list) => list.split(',').map(str::to_owned).collect(),
         None => {
-            let (names, warn) = live_sessions(d.tmux);
+            let (names, warn) = live_sessions(d.tmux, &skip);
             stderr.extend(warn.map(|w| format!("{me}: {w}\n")));
             names
         }
     };
-    match decide(&sessions, rd.as_ref(), &state) {
+    match decide(&sessions, rd.as_ref(), &state, &skip) {
         Ok(changes) => {
             let lines: String = changes
                 .iter()

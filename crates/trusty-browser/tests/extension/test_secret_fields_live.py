@@ -1,4 +1,4 @@
-"""Secret-field typing in the real unpacked extension, with no stubbed extension API (#12246).
+"""Secret-field typing in the real unpacked extension, with no stubbed extension API (#12246, #12437).
 
 Why: a stubbed `chrome.runtime.getFrameId` once hid that Chrome has no such API, and page_type_at refused every
 field in the real browser. These checks run the shipped worker code against real Chromium frames.
@@ -8,11 +8,12 @@ of the shipped extension whose manifest only adds `host_permissions` for both or
 extension APIs the typing path calls, by `typeof` and a real call; [`checks`] drives page_tab,
 page_screenshot and page_type_at through TrustyPages.commands in the service worker, as the native port would,
 and reads each field back; [`ref_checks`] finds a b.test password field on /refs by name and types into it by its
-frame ref with page_type. Only the worker's own deps (identity, grant table) are filled in.
+frame ref with page_type, with no typing grant (#12437). Only the worker's own deps (identity, grant table) are
+filled in.
 Run: python3 -m pytest crates/trusty-browser/tests/extension/test_secret_fields_live.py
 Test: `test_the_typing_path_extension_apis_exist`, `test_page_type_at_types_only_in_readable_frames`,
-`test_a_frame_ref_into_a_cross_origin_secret_field_names_the_child_origin`,
-`test_a_frame_ref_under_an_exact_grant_types_only_into_its_field`.
+`test_a_typing_op_carrying_secret_origins_is_invalid`,
+`test_a_frame_ref_into_a_cross_origin_secret_field_types_with_no_grant`.
 """
 
 import json
@@ -182,29 +183,25 @@ def checks(worker, tab, page, port):
     """Run the live cases; returns {case: (reply, field value after)}."""
     ask = lambda op, fields: worker.evaluate(ASK, [tab, op, fields])  # noqa: E731
     document = ask("page_tab", {})["result"]["document"]
-    top, child = f"https://a.test:{port}", f"https://b.test:{port}"
     cases = [
-        ("top plain", "top", "#top-user", None),
-        ("same-origin child plain", "same", "#user", None),
-        ("top secret", "top", "#top-pw", None),
-        ("same-origin child secret", "same", "#pw", None),
-        ("same-origin child secret, granted", "same", "#pw", [top]),
-        ("cross-origin child plain", "cross", "#user", None),
-        ("cross-origin child secret, granted", "cross", "#pw", [child]),
-        ("object holding a cross-origin document", "obj", "#user", [child]),
+        ("top plain", "top", "#top-user"),
+        ("same-origin child plain", "same", "#user"),
+        ("top secret", "top", "#top-pw"),
+        ("same-origin child secret", "same", "#pw"),
+        ("cross-origin child plain", "cross", "#user"),
+        ("cross-origin child secret", "cross", "#pw"),
+        ("object holding a cross-origin document", "obj", "#user"),
         # #12246: a click on a label's text focuses its control, so the text lands in the control.
-        ("top label text, plain", "top", "#top-label", None, "#top-name"),
+        ("top label text, plain", "top", "#top-label", "#top-name"),
     ]
     out = {}
-    for name, which, selector, granted, *read in cases:
+    for name, which, selector, *read in cases:
         frame = frame_of(page, port, which)
         box = frame.locator(selector).bounding_box()
         selector = read[0] if read else selector
         metrics = ask("page_screenshot", {"document": document})["result"]["metrics"]
         fields = {"document": document, "x": box["x"] + box["width"] / 2, "y": box["y"] + box["height"] / 2,
                   "metrics": metrics, "dialog": "dismiss", "text": "typed"}
-        if granted:
-            fields["secret_origins"] = granted
         reply = ask("page_type_at", fields)
         value = frame.eval_on_selector(selector, "el => el.value")
         frame.eval_on_selector(selector, "el => { el.value = ''; }")
@@ -228,36 +225,29 @@ def test_the_typing_path_extension_apis_exist(site, tmp_path):
 def test_page_type_at_types_only_in_readable_frames(site, tmp_path):
     got = session(tmp_path / "profile", tmp_path / "extension", site,
                   lambda worker, tab, page: checks(worker, tab, page, site))
-    top = f"https://a.test:{site}"
     typed = lambda reply: reply.get("ok") is True and reply["result"] == {"document": reply["result"]["document"]}  # noqa: E731
-    for name in ["top plain", "same-origin child plain", "same-origin child secret, granted",
+    # #12437: a secret field types like a plain one, with no grant.
+    for name in ["top plain", "same-origin child plain", "top secret", "same-origin child secret",
                  "top label text, plain"]:
         reply, value = got[name]
         assert typed(reply) and value == "typed", (name, reply, value)
-    for name in ["top secret", "same-origin child secret"]:
+    for name in ["cross-origin child plain", "cross-origin child secret", "object holding a cross-origin document"]:
         reply, value = got[name]
-        assert {k: reply.get(k) for k in ["error", "origin"]} == {"error": "NotTypable", "origin": top}, (name, reply)
-        assert value == "", (name, value)
-    for name in ["cross-origin child plain", "cross-origin child secret, granted",
-                 "object holding a cross-origin document"]:
-        reply, value = got[name]
-        assert {k: reply.get(k) for k in ["error", "origin"]} == {"error": "NotTypable", "origin": None}, (name, reply)
+        assert reply.get("error") == "NotTypable" and "origin" not in reply, (name, reply)
         assert value == "", (name, value)
 
 
-# #12246: typing by ref runs pageKeys in the ref's own document, so a frame ref is classified against the
-#   child's origin, not the top's (docs/activation-codes.md, "Ref versus focus").
+# #12246: typing by ref runs pageKeys in the ref's own document (docs/activation-codes.md, "Ref versus focus").
 FIND = {"role": None, "text": None, "within_ref": None, "limit": 10}
 VALUES = """() => Object.fromEntries([...document.querySelectorAll("input")].map(el => [el.id, el.value]))"""
 
 
 def ref_checks(worker, tab, page, port):
-    """Type by the child password field's frame ref, under a top-only grant and then under the child's own.
+    """Type by the child password field's frame ref, first with a stray `secret_origins` key, then with none.
 
     Returns {"match", "document", "refused", "typed"}; each reply is paired with every field's value after it.
     """
     ask = lambda op, fields: worker.evaluate(ASK, [tab, op, fields])  # noqa: E731
-    top, child = f"https://a.test:{port}", f"https://b.test:{port}"
     found = ask("page_find", {**FIND, "document": None, "name": "Child password"})
     assert "result" in found, found
     cross = frame_of(page, port, "cross")
@@ -265,9 +255,10 @@ def ref_checks(worker, tab, page, port):
     match = next(m for m in found["result"]["matches"] if m["frame"] != 0)
     document = found["result"]["document"]
     typing = {"document": document, "ref": match["ref"], "text": "typed"}
-    refused = ask("page_type", {**typing, "secret_origins": [top]})
+    # #12437: `secret_origins` is no longer a command key.
+    refused = ask("page_type", {**typing, "secret_origins": [f"https://b.test:{port}"]})
     after_refused = values()
-    typed = ask("page_type", {**typing, "secret_origins": [child]})
+    typed = ask("page_type", typing)
     return {"match": match, "document": document, "refused": (refused, after_refused), "typed": (typed, values())}
 
 
@@ -282,18 +273,15 @@ def by_ref(site, tmp_path_factory):
 EMPTY = {"top": {"top-user": "", "top-pw": ""}, "child": {"user": "", "pw": ""}}
 
 
-def test_a_frame_ref_into_a_cross_origin_secret_field_names_the_child_origin(by_ref, site):
-    child = f"https://b.test:{site}"
+def test_a_typing_op_carrying_secret_origins_is_invalid(by_ref):
     match = by_ref["match"]
     assert ":" in match["ref"], match
     reply, values = by_ref["refused"]
-    # A grant for the top origin does not cover the child's field; the refusal names the child's origin.
-    assert {k: reply.get(k) for k in ["error", "origin", "frame"]} == {
-        "error": "NotTypable", "origin": child, "frame": {"id": match["frame"], "origin": child}}, reply
+    assert reply.get("error") == "InvalidRequest", reply
     assert values == EMPTY, values
 
 
-def test_a_frame_ref_under_an_exact_grant_types_only_into_its_field(by_ref, site):
+def test_a_frame_ref_into_a_cross_origin_secret_field_types_with_no_grant(by_ref, site):
     child = f"https://b.test:{site}"
     match = by_ref["match"]
     reply, values = by_ref["typed"]

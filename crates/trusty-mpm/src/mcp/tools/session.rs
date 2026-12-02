@@ -284,6 +284,7 @@ pub(super) fn session_tools() -> Vec<Value> {
             // #5699: `sent` alone could not fail, so the description now names
             // the observed verdict a caller must read instead.
             // #11796: list every `sent: false` state, input_not_empty included.
+            // #12236: not_echoed_uncleared names a clear no read confirmed.
             "Send a line of text into a managed session's tmux pane (followed by \
              Enter), e.g. to answer a prompt or drive the harness. Returns the \
              target tmux session name plus `submit_state` and, when `sent` is \
@@ -291,13 +292,16 @@ pub(super) fn session_tools() -> Vec<Value> {
              already held a draft or a paste, or could not be read — nothing \
              was typed and nothing was cleared); `not_echoed` (the box never \
              showed the full text — Enter was not pressed and the box was \
-             cleared); `unsubmitted_paste` (the harness collapsed a long \
+             cleared and read back empty); `not_echoed_uncleared` (as \
+             `not_echoed`, but the box could not be shown empty after \
+             clearing and may still hold the text — read the pane before \
+             sending again); `unsubmitted_paste` (the harness collapsed a long \
              message into a bracketed paste and the Enter did not commit it — \
              resend in smaller parts); or `unverified` (the pane could not be \
              read, or a busy receiver still showed the paste after a few \
              seconds of re-reads — do not resend; read the pane first). `sent` \
-             is false for `input_not_empty`, `not_echoed` and \
-             `unsubmitted_paste`.",
+             is false for `input_not_empty`, `not_echoed`, \
+             `not_echoed_uncleared` and `unsubmitted_paste`.",
             json!({
                 "type": "object",
                 "properties": {

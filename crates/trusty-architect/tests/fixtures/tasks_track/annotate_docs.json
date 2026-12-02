@@ -1,0 +1,118 @@
+[
+ {
+  "id": "T1a",
+  "version": 3,
+  "data": {
+   "kind": "task",
+   "status": "open",
+   "il": "aq-T0b",
+   "created": "2026-11-19T00:00:00Z",
+   "goal": "G07",
+   "session": "tm-alpha",
+   "progress": {
+    "pct": 33.5,
+    "estimated_at": "2026-11-20T09:00:00Z"
+   },
+   "log": [
+    {
+     "at": "2026-11-20T09:30:00Z",
+     "text": "PR #45 merged"
+    },
+    "junk"
+   ],
+   "updates": [
+    {
+     "at": "2026-11-20T11:59:00Z"
+    }
+   ],
+   "status_at": "2026-11-20T11:00:00Z",
+   "steps": [
+    {
+     "id": "s1"
+    },
+    {
+     "title": "x"
+    },
+    "junk"
+   ],
+   "reported": {
+    "pct": 60,
+    "at": "2026-11-20T09:45:00Z",
+    "done": "pushed"
+   }
+  }
+ },
+ {
+  "id": "T2b",
+  "version": 1,
+  "data": {
+   "kind": "task",
+   "status": "open",
+   "created": "2026-11-20T00:00:00Z",
+   "parked": true,
+   "session": " tm-beta ",
+   "factory": {
+    "state": "overdue"
+   },
+   "goal": "G07"
+  }
+ },
+ {
+  "id": "T3c",
+  "version": 1,
+  "data": {
+   "kind": "task",
+   "status": "done",
+   "done_at": "2026-11-15T12:00:00Z",
+   "created": "2026-11-15T00:00:00Z",
+   "goal": "G07"
+  }
+ },
+ {
+  "id": "T4d",
+  "version": 1,
+  "data": {
+   "kind": "task",
+   "status": "done",
+   "done_at": "2026-11-16T12:00:00Z",
+   "created": "2026-11-16T00:00:00Z",
+   "goal": "G07"
+  }
+ },
+ {
+  "id": "T5e",
+  "version": 1,
+  "data": {
+   "kind": "task",
+   "status": "done",
+   "done_at": "2026-11-17T12:00:00Z",
+   "goal": "G07"
+  }
+ },
+ {
+  "id": "T6f",
+  "version": 1,
+  "data": {
+   "kind": "note",
+   "status": "open"
+  }
+ },
+ {
+  "id": "T7g",
+  "version": 1,
+  "data": {
+   "kind": "task",
+   "status": "cancelled"
+  }
+ },
+ {
+  "id": "T8h",
+  "version": 1,
+  "data": {
+   "kind": "task",
+   "status": "open",
+   "parked": true,
+   "created": "2026-11-10T00:00:00Z"
+  }
+ }
+]

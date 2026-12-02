@@ -138,6 +138,17 @@ TCODE_MOCK_LLM=echo scripts/sandbox_assistants_ask.sh --dir "$D" --role personal
 TCODE_MOCK_LLM=echo scripts/sandbox_assistants_ask.sh --dir "$D" --role cto cto-assistant "hello"
 ```
 
+`scripts/e2e_assistants_recovery.sh` checks that one conversation survives a
+switch of transport and a restart (#12453). It sends turns through the
+console HTTP API and the MCP `chat` tool, restarts the console, the MCP client
+and the daemon, and asserts the order of the turn log. It runs offline with
+the echo mock, in an empty sandbox. `scripts/e2e_assistants_recovery_selftest.sh`
+covers its arguments and refusals without binaries.
+
+```bash
+scripts/e2e_assistants_recovery.sh --ta-bin "$T/debug/ta" --console-bin "$T/debug/trusty-console"
+```
+
 ## Build and test
 
 ```bash

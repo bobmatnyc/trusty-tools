@@ -1352,16 +1352,16 @@ fn write_project_hooks_registers_pm_guard() {
         serde_json::json!(10),
         "the guard's registered timeout must stay above its read + audit budget"
     );
-    // #10600: a guard that times out or crashes blocks the call.
-    assert_eq!(guard["hooks"][0]["onFailure"], "block");
+    // #12435: a guard that times out or crashes lets the call through.
+    assert!(guard["hooks"][0].get("onFailure").is_none(), "{guard}");
 }
 
+/// 🔴 REGRESSION (#12435): the Claude Code PM/agent guard entry set
+/// `onFailure: "block"` (#10600), so a hook timeout or crash refused the call.
+/// Owner ruling 12-02: Claude Code session guards fail permissive. The written
+/// guard entry carries no `onFailure`, and no other hook gains one.
 #[test]
-fn pm_hook_entry_carries_block_on_failure() {
-    // #10600: the PM hook entry had `timeout: 10` and no failure handling, so a
-    // judgement slower than 10 s let the tool call through. The written entry
-    // must block on failure, and only the guard: every other hook keeps its
-    // behaviour (acceptance 4).
+fn pm_hook_entry_fails_open_12435() {
     let tmp = tempdir().unwrap();
     let project = tmp.path();
     write_project_hooks(
@@ -1375,6 +1375,7 @@ fn pm_hook_entry_carries_block_on_failure() {
         &std::fs::read_to_string(project.join(".claude").join("settings.json")).unwrap(),
     )
     .unwrap();
+    let mut guards = Vec::new();
     let mut blocking = Vec::new();
     for (event, groups) in value["hooks"].as_object().expect("hooks object") {
         for group in groups.as_array().into_iter().flatten() {
@@ -1382,19 +1383,19 @@ fn pm_hook_entry_carries_block_on_failure() {
                 if entry.get("onFailure").is_some() {
                     blocking.push((event.clone(), entry.clone()));
                 }
+                let is_guard = entry["command"]
+                    .as_str()
+                    .is_some_and(|c| c.ends_with(" hook --pm-guard"));
+                if is_guard {
+                    guards.push((event.clone(), entry.clone()));
+                }
             }
         }
     }
-    assert_eq!(blocking.len(), 1, "only the PM guard blocks: {blocking:?}");
-    let (event, entry) = &blocking[0];
-    assert_eq!(event, "PreToolUse");
-    assert_eq!(entry["onFailure"], "block");
-    assert!(
-        entry["command"]
-            .as_str()
-            .is_some_and(|c| c.ends_with(" hook --pm-guard")),
-        "{entry}"
-    );
+    assert_eq!(guards.len(), 1, "one PM guard entry: {guards:?}");
+    assert_eq!(guards[0].0, "PreToolUse");
+    assert_eq!(guards[0].1["timeout"], 10, "{:?}", guards[0]);
+    assert!(blocking.is_empty(), "no hook fails closed: {blocking:?}");
 }
 
 #[test]

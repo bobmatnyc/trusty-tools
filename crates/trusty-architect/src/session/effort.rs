@@ -8,19 +8,31 @@
 //! sent change, [`load_state`] / [`save_state`] read and write the state
 //! file as the script does, [`live_sessions`] lists the `tm-*` sessions.
 //! A shape the script crashes on is an `Err` with the exception's text.
+//! #12433: [`skip_sessions`] follows the bundled copy (#10571 S1) through
+//! `poller::skip`, the poller's own set: the Architect and its poller by
+//! `ARCHITECT_SESSION` / `ARCHITECT_POLL_SESSION`, plus `tm-supervisor-collector`.
 //! Test: `tests/session_parity.rs` (`governor_goldens_replay`).
 
 use std::io::ErrorKind;
 use std::path::Path;
 
 use super::SessionTmux;
-use crate::poller::SKIP_SESSIONS;
 use crate::poller::steps::usage::{Reading as Row, UtcTime, effective};
 use crate::profiles::odict::{dict, get, remove, set, setdefault, text};
 use crate::pyjson_load::{PyValue, loads};
 use crate::pystr::is_space;
 use crate::pyval::{dumps, truthy, type_name};
 use crate::writers::errno_text;
+
+/// `SKIP`: the sessions the governor never lists or changes.
+///
+/// Why: #12433 (bundled #10571 S1): a renamed Architect (`tm fleet init
+/// --session`) must stay ungoverned, and no instance's names are built in.
+/// What: [`crate::poller::skip::skip_sessions`], the one set the poller uses too.
+/// Test: `governor_goldens_replay` (the `gov_skip_named_*` and `gov_live_named_architect` cases).
+pub(crate) fn skip_sessions(env: &dyn Fn(&str) -> Option<String>) -> [String; 3] {
+    crate::poller::skip::skip_sessions(env)
+}
 
 /// `MEDIUM_AT`, `LOW_AT`.
 pub(crate) const MEDIUM_AT: f64 = 90.0;
@@ -94,6 +106,7 @@ pub(crate) fn decide(
     sessions: &[String],
     rd: Option<&Rd>,
     state: &PyValue,
+    skip: &[String],
 ) -> Result<Vec<Change>, String> {
     let Some(rd) = rd.filter(|r| !r.stale) else {
         return Ok(Vec::new());
@@ -105,7 +118,7 @@ pub(crate) fn decide(
     sorted.sort();
     let mut out = Vec::new();
     for s in sorted {
-        if SKIP_SESSIONS.contains(&s.as_str()) {
+        if skip.contains(s) {
             continue;
         }
         let cur = dict_get(mine, s)?.filter(|c| truthy(c));
@@ -240,7 +253,10 @@ pub(crate) fn save_state(state: &PyValue, path: &Path) -> Result<(), String> {
 /// tmux failed.
 // #12289: the script answers `[]` silently on any tmux failure; the port
 // keeps the `[]` and says so once on stderr.
-pub(crate) fn live_sessions(tmux: &dyn SessionTmux) -> (Vec<String>, Option<String>) {
+pub(crate) fn live_sessions(
+    tmux: &dyn SessionTmux,
+    skip: &[String],
+) -> (Vec<String>, Option<String>) {
     let failed = |why: String| {
         let line = format!("warning: tmux list-sessions {why}; no live sessions");
         (Vec::new(), Some(line))
@@ -250,7 +266,7 @@ pub(crate) fn live_sessions(tmux: &dyn SessionTmux) -> (Vec<String>, Option<Stri
             let out = String::from_utf8_lossy(&out);
             let names = out
                 .split(is_space)
-                .filter(|s| s.starts_with("tm-") && !SKIP_SESSIONS.contains(s))
+                .filter(|s| s.starts_with("tm-") && !skip.iter().any(|k| k == s))
                 .map(str::to_owned)
                 .collect();
             (names, None)

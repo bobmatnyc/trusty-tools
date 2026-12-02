@@ -52,6 +52,16 @@
    }
   }
  },
+ "bundled_source": {
+  "repo": "trusty-tools",
+  "commit": "6ef3c3d5ada7955f6fab54f114d2a09b26fa525d",
+  "scripts_tree": "e2d959fd99d548a45f51efcb777ad935fafc7a49",
+  "scripts": {
+   "architect_config.py": "10c5cd11bec7c0b6aee6094bed64036e5bbe05fb",
+   "rc-lib.sh": "b2c30a2847fade298bad72c8d4447af5d127637a",
+   "session-relaunch.sh": "e16414368d4f35a77ce05ef2fb2c62d45512e908"
+  }
+ },
  "now": 1791694800.0,
  "relaunch": [
   {
@@ -5688,7 +5698,8 @@
    ],
    "env": {},
    "files": [
-    "proj/.trusty-mpm/datg/state.json"
+    "proj/.trusty-mpm/datg/state.json",
+    "local/architect.json={\"owner_name\": \"Synth\"}"
    ],
    "state": {
     "panes": {
@@ -5918,7 +5929,8 @@
     "RELAUNCH_BRIEF_DIR": "ROOT/briefs2"
    },
    "files": [
-    "proj/.trusty-mpm/datg/state.json"
+    "proj/.trusty-mpm/datg/state.json",
+    "local/architect.json={\"owner_name\": \"Synth\"}"
    ],
    "state": {
     "panes": {
@@ -6145,7 +6157,9 @@
     "tm-x-01"
    ],
    "env": {},
-   "files": [],
+   "files": [
+    "local/architect.json={\"owner_name\": \"Synth\"}"
+   ],
    "state": {
     "panes": {
      "tm-x-01": {
@@ -6219,7 +6233,8 @@
    ],
    "env": {},
    "files": [
-    "proj/"
+    "proj/",
+    "local/architect.json={\"owner_name\": \"Synth\"}"
    ],
    "state": {
     "panes": {
@@ -6297,7 +6312,8 @@
     "proj/.trusty-mpm/dbatg/u1/state.json",
     "proj/.trusty-mpm/dbatg/u1/cron-prompts.md",
     "proj/.trusty-mpm/dbatg/.hidden/state.json",
-    "proj/.trusty-mpm/dbatg/u2/"
+    "proj/.trusty-mpm/dbatg/u2/",
+    "local/architect.json={\"owner_name\": \"Synth\"}"
    ],
    "state": {
     "panes": {
@@ -6526,7 +6542,8 @@
    ],
    "env": {},
    "files": [
-    "proj/.trusty-mpm/dbatg/u1/state.json"
+    "proj/.trusty-mpm/dbatg/u1/state.json",
+    "local/architect.json={\"owner_name\": \"Synth\"}"
    ],
    "state": {
     "panes": {
@@ -6755,7 +6772,8 @@
    "env": {},
    "files": [
     "proj/.trusty-mpm/dbatg/u1/state.json",
-    "proj/.trusty-mpm/dbatg/u2/state.json"
+    "proj/.trusty-mpm/dbatg/u2/state.json",
+    "local/architect.json={\"owner_name\": \"Synth\"}"
    ],
    "state": {
     "panes": {
@@ -6833,7 +6851,8 @@
    "env": {},
    "files": [
     "proj/.trusty-mpm/datg/s1/state.json",
-    "proj/.trusty-mpm/dbatg/s1/state.json"
+    "proj/.trusty-mpm/dbatg/s1/state.json",
+    "local/architect.json={\"owner_name\": \"Synth\"}"
    ],
    "state": {
     "panes": {
@@ -7063,7 +7082,8 @@
    ],
    "env": {},
    "files": [
-    "proj/.trusty-mpm/dbatg/s1/state.json"
+    "proj/.trusty-mpm/dbatg/s1/state.json",
+    "local/architect.json={\"owner_name\": \"Synth\"}"
    ],
    "state": {
     "panes": {
@@ -7293,7 +7313,8 @@
    ],
    "env": {},
    "files": [
-    "proj/.trusty-mpm/datg/state.json"
+    "proj/.trusty-mpm/datg/state.json",
+    "local/architect.json={\"owner_name\": \"Synth\"}"
    ],
    "state": {
     "panes": {
@@ -7368,7 +7389,8 @@
    ],
    "env": {},
    "files": [
-    "proj/.trusty-mpm/datg/state.json"
+    "proj/.trusty-mpm/datg/state.json",
+    "local/architect.json={\"owner_name\": \"Synth\"}"
    ],
    "state": {
     "panes": {
@@ -7450,7 +7472,8 @@
    ],
    "env": {},
    "files": [
-    "proj/.trusty-mpm/datg/state.json"
+    "proj/.trusty-mpm/datg/state.json",
+    "local/architect.json={\"owner_name\": \"Synth\"}"
    ],
    "state": {
     "panes": {
@@ -7539,7 +7562,8 @@
    ],
    "env": {},
    "files": [
-    "proj/.trusty-mpm/datg/state.json"
+    "proj/.trusty-mpm/datg/state.json",
+    "local/architect.json={\"owner_name\": \"Synth\"}"
    ],
    "state": {
     "panes": {
@@ -7789,7 +7813,8 @@
    ],
    "env": {},
    "files": [
-    "proj/.trusty-mpm/datg/state.json"
+    "proj/.trusty-mpm/datg/state.json",
+    "local/architect.json={\"owner_name\": \"Synth\"}"
    ],
    "state": {
     "panes": {
@@ -8448,7 +8473,8 @@
    ],
    "env": {},
    "files": [
-    "proj/.trusty-mpm/datg/state.json"
+    "proj/.trusty-mpm/datg/state.json",
+    "local/architect.json={\"owner_name\": \"Synth\"}"
    ],
    "state": {
     "panes": {
@@ -8548,7 +8574,9 @@
     "--il"
    ],
    "env": {},
-   "files": [],
+   "files": [
+    "local/architect.json={\"owner_name\": \"Synth\"}"
+   ],
    "state": {
     "panes": {
      "tm-x-01": {
@@ -8619,7 +8647,9 @@
     "--il-session"
    ],
    "env": {},
-   "files": [],
+   "files": [
+    "local/architect.json={\"owner_name\": \"Synth\"}"
+   ],
    "state": {
     "panes": {
      "tm-x-01": {
@@ -8763,7 +8793,9 @@
     "tm-x-01"
    ],
    "env": {},
-   "files": [],
+   "files": [
+    "local/architect.json={\"owner_name\": \"Synth\"}"
+   ],
    "state": {
     "panes": {
      "tm-x-01": {
@@ -8836,7 +8868,9 @@
     "tm-x-01"
    ],
    "env": {},
-   "files": [],
+   "files": [
+    "local/architect.json={\"owner_name\": \"Synth\"}"
+   ],
    "state": {
     "panes": {
      "tm-x-01": {
@@ -8955,6 +8989,646 @@
    "code": 1,
    "calls": [],
    "logs": {},
+   "exists": {
+    "inbox/self-clear.lock": false,
+    "inbox/wake-suppress": false,
+    "x/lock": false,
+    "x/suppress": false
+   },
+   "sent": {
+    "tm-x-01": []
+   }
+  },
+  {
+   "name": "rel_il_owner_unset",
+   "script": "session-relaunch.sh",
+   "argv": [
+    "--il",
+    "ROOT/proj",
+    "tm-x-01"
+   ],
+   "env": {},
+   "files": [
+    "proj/.trusty-mpm/datg/state.json",
+    "local/architect.json={\"dashboard_port\": 7890}"
+   ],
+   "state": {
+    "panes": {
+     "tm-x-01": {
+      "cmd": "claude",
+      "lines": [
+       "Done."
+      ],
+      "input": "",
+      "sugg": "",
+      "drop": [],
+      "mangle": [],
+      "on_exit": "zsh",
+      "on_tm": "claude",
+      "rc": "none",
+      "rc_on": false,
+      "dialog": false,
+      "fail": false,
+      "cu_ignored": false,
+      "pane_pid": "5151",
+      "sent": []
+     }
+    },
+    "list": [
+     {
+      "out": "",
+      "exit": 1
+     }
+    ],
+    "socket_path": "",
+    "pid": "4242",
+    "kill_exit": 0,
+    "tm_out": "resumed {s}\n",
+    "sync": 0,
+    "render": "echo",
+    "fresh": 0,
+    "digest": [
+     0,
+     "IL DIGEST x\nSESSION\n  task: t\n  next: n\n"
+    ],
+    "idle": [
+     0
+    ],
+    "turn": [
+     10
+    ]
+   },
+   "stdout": "",
+   "stderr": "",
+   "code": 0,
+   "calls": [
+    [
+     "py",
+     "relaunch_brief.py",
+     "sync",
+     "ROOT/local/briefs/relaunch-resume.md"
+    ],
+    [
+     "py",
+     "relaunch_brief.py",
+     "render",
+     "datg",
+     "python3 ROOT/scripts/datg.py --project ROOT/proj digest"
+    ],
+    [
+     "display",
+     "-p",
+     "-t",
+     "=tm-x-01:",
+     "#{pane_current_command}"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-x-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-x-01:",
+     "-l",
+     "/exit"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-x-01:",
+     "Enter"
+    ],
+    [
+     "sleep",
+     "2"
+    ],
+    [
+     "display",
+     "-p",
+     "-t",
+     "=tm-x-01:",
+     "#{pane_current_command}"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-x-01:",
+     "-l",
+     "tm"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-x-01:",
+     "Enter"
+    ],
+    [
+     "sleep",
+     "3"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-x-01:",
+     "-p"
+    ],
+    [
+     "display",
+     "-p",
+     "-t",
+     "=tm-x-01:",
+     "#{pane_current_command}"
+    ],
+    [
+     "sleep",
+     "3"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-x-01:",
+     "-l",
+     "/rename tm-x-01"
+    ],
+    [
+     "sleep",
+     "2"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-x-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-x-01:",
+     "Enter"
+    ],
+    [
+     "sleep",
+     "3"
+    ],
+    [
+     "rename-window",
+     "-t",
+     "=tm-x-01:",
+     "tm-x-01"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-x-01:",
+     "-l",
+     "[Architect 05:00Z] Architect answer: Resume via datg python3 ROOT/scripts/datg.py --project ROOT/proj digest"
+    ],
+    [
+     "sleep",
+     "2"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-x-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-x-01:",
+     "Enter"
+    ]
+   ],
+   "logs": {
+    "inbox/relaunch.log": "05:00:00Z tm-x-01 exited\n05:00:00Z tm-x-01 launched\n05:00:00Z tm-x-01 sent /rename tm-x-01\n05:00:00Z tm-x-01 rc: skipped (no --rc)\n05:00:00Z tm-x-01 sent IL resume\n"
+   },
+   "exists": {
+    "inbox/self-clear.lock": false,
+    "inbox/wake-suppress": false,
+    "x/lock": false,
+    "x/suppress": false
+   },
+   "sent": {
+    "tm-x-01": [
+     "/exit",
+     "tm",
+     "/rename tm-x-01",
+     "[Architect 05:00Z] Architect answer: Resume via datg python3 ROOT/scripts/datg.py --project ROOT/proj digest"
+    ]
+   }
+  },
+  {
+   "name": "rel_il_owner_env",
+   "script": "session-relaunch.sh",
+   "argv": [
+    "--il",
+    "ROOT/proj",
+    "tm-x-01"
+   ],
+   "env": {
+    "ARCHITECT_OWNER_NAME": "Envy"
+   },
+   "files": [
+    "proj/.trusty-mpm/datg/state.json",
+    "local/architect.json={\"owner_name\": \"Synth\"}"
+   ],
+   "state": {
+    "panes": {
+     "tm-x-01": {
+      "cmd": "claude",
+      "lines": [
+       "Done."
+      ],
+      "input": "",
+      "sugg": "",
+      "drop": [],
+      "mangle": [],
+      "on_exit": "zsh",
+      "on_tm": "claude",
+      "rc": "none",
+      "rc_on": false,
+      "dialog": false,
+      "fail": false,
+      "cu_ignored": false,
+      "pane_pid": "5151",
+      "sent": []
+     }
+    },
+    "list": [
+     {
+      "out": "",
+      "exit": 1
+     }
+    ],
+    "socket_path": "",
+    "pid": "4242",
+    "kill_exit": 0,
+    "tm_out": "resumed {s}\n",
+    "sync": 0,
+    "render": "echo",
+    "fresh": 0,
+    "digest": [
+     0,
+     "IL DIGEST x\nSESSION\n  task: t\n  next: n\n"
+    ],
+    "idle": [
+     0
+    ],
+    "turn": [
+     10
+    ]
+   },
+   "stdout": "",
+   "stderr": "",
+   "code": 0,
+   "calls": [
+    [
+     "py",
+     "relaunch_brief.py",
+     "sync",
+     "ROOT/local/briefs/relaunch-resume.md"
+    ],
+    [
+     "py",
+     "relaunch_brief.py",
+     "render",
+     "datg",
+     "python3 ROOT/scripts/datg.py --project ROOT/proj digest"
+    ],
+    [
+     "display",
+     "-p",
+     "-t",
+     "=tm-x-01:",
+     "#{pane_current_command}"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-x-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-x-01:",
+     "-l",
+     "/exit"
+    ],
+    [
+     "sleep",
+     "1"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-x-01:",
+     "Enter"
+    ],
+    [
+     "sleep",
+     "2"
+    ],
+    [
+     "display",
+     "-p",
+     "-t",
+     "=tm-x-01:",
+     "#{pane_current_command}"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-x-01:",
+     "-l",
+     "tm"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-x-01:",
+     "Enter"
+    ],
+    [
+     "sleep",
+     "3"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-x-01:",
+     "-p"
+    ],
+    [
+     "display",
+     "-p",
+     "-t",
+     "=tm-x-01:",
+     "#{pane_current_command}"
+    ],
+    [
+     "sleep",
+     "3"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-x-01:",
+     "-l",
+     "/rename tm-x-01"
+    ],
+    [
+     "sleep",
+     "2"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-x-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-x-01:",
+     "Enter"
+    ],
+    [
+     "sleep",
+     "3"
+    ],
+    [
+     "rename-window",
+     "-t",
+     "=tm-x-01:",
+     "tm-x-01"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-x-01:",
+     "-l",
+     "[Envy Architect 05:00Z] Architect answer: Resume via datg python3 ROOT/scripts/datg.py --project ROOT/proj digest"
+    ],
+    [
+     "sleep",
+     "2"
+    ],
+    [
+     "capture-pane",
+     "-t",
+     "=tm-x-01:",
+     "-p",
+     "-e"
+    ],
+    [
+     "send-keys",
+     "-t",
+     "=tm-x-01:",
+     "Enter"
+    ]
+   ],
+   "logs": {
+    "inbox/relaunch.log": "05:00:00Z tm-x-01 exited\n05:00:00Z tm-x-01 launched\n05:00:00Z tm-x-01 sent /rename tm-x-01\n05:00:00Z tm-x-01 rc: skipped (no --rc)\n05:00:00Z tm-x-01 sent IL resume\n"
+   },
+   "exists": {
+    "inbox/self-clear.lock": false,
+    "inbox/wake-suppress": false,
+    "x/lock": false,
+    "x/suppress": false
+   },
+   "sent": {
+    "tm-x-01": [
+     "/exit",
+     "tm",
+     "/rename tm-x-01",
+     "[Envy Architect 05:00Z] Architect answer: Resume via datg python3 ROOT/scripts/datg.py --project ROOT/proj digest"
+    ]
+   }
+  },
+  {
+   "name": "rel_il_config_broken",
+   "script": "session-relaunch.sh",
+   "argv": [
+    "--il",
+    "ROOT/proj",
+    "tm-x-01"
+   ],
+   "env": {},
+   "files": [
+    "proj/.trusty-mpm/datg/state.json",
+    "local/architect.json={\"dashboard_port\": 0}"
+   ],
+   "state": {
+    "panes": {
+     "tm-x-01": {
+      "cmd": "claude",
+      "lines": [
+       "Done."
+      ],
+      "input": "",
+      "sugg": "",
+      "drop": [],
+      "mangle": [],
+      "on_exit": "zsh",
+      "on_tm": "claude",
+      "rc": "none",
+      "rc_on": false,
+      "dialog": false,
+      "fail": false,
+      "cu_ignored": false,
+      "pane_pid": "5151",
+      "sent": []
+     }
+    },
+    "list": [
+     {
+      "out": "",
+      "exit": 1
+     }
+    ],
+    "socket_path": "",
+    "pid": "4242",
+    "kill_exit": 0,
+    "tm_out": "resumed {s}\n",
+    "sync": 0,
+    "render": "echo",
+    "fresh": 0,
+    "digest": [
+     0,
+     "IL DIGEST x\nSESSION\n  task: t\n  next: n\n"
+    ],
+    "idle": [
+     0
+    ],
+    "turn": [
+     10
+    ]
+   },
+   "stdout": "",
+   "stderr": "",
+   "code": 1,
+   "calls": [
+    [
+     "py",
+     "relaunch_brief.py",
+     "sync",
+     "ROOT/local/briefs/relaunch-resume.md"
+    ],
+    [
+     "py",
+     "relaunch_brief.py",
+     "render",
+     "datg",
+     "python3 ROOT/scripts/datg.py --project ROOT/proj digest"
+    ]
+   ],
+   "logs": {
+    "inbox/relaunch.log": "architect_config: ROOT/local/architect.json: dashboard_port: must be an integer in 1..65535\n05:00:00Z tm-x-01 IL-CONFIG local/architect.json\n"
+   },
+   "exists": {
+    "inbox/self-clear.lock": false,
+    "inbox/wake-suppress": false,
+    "x/lock": false,
+    "x/suppress": false
+   },
+   "sent": {
+    "tm-x-01": []
+   }
+  },
+  {
+   "name": "rel_il_config_not_json",
+   "script": "session-relaunch.sh",
+   "argv": [
+    "--il",
+    "ROOT/proj",
+    "tm-x-01"
+   ],
+   "env": {},
+   "files": [
+    "proj/.trusty-mpm/datg/state.json",
+    "local/architect.json={oops"
+   ],
+   "state": {
+    "panes": {
+     "tm-x-01": {
+      "cmd": "claude",
+      "lines": [
+       "Done."
+      ],
+      "input": "",
+      "sugg": "",
+      "drop": [],
+      "mangle": [],
+      "on_exit": "zsh",
+      "on_tm": "claude",
+      "rc": "none",
+      "rc_on": false,
+      "dialog": false,
+      "fail": false,
+      "cu_ignored": false,
+      "pane_pid": "5151",
+      "sent": []
+     }
+    },
+    "list": [
+     {
+      "out": "",
+      "exit": 1
+     }
+    ],
+    "socket_path": "",
+    "pid": "4242",
+    "kill_exit": 0,
+    "tm_out": "resumed {s}\n",
+    "sync": 0,
+    "render": "echo",
+    "fresh": 0,
+    "digest": [
+     0,
+     "IL DIGEST x\nSESSION\n  task: t\n  next: n\n"
+    ],
+    "idle": [
+     0
+    ],
+    "turn": [
+     10
+    ]
+   },
+   "stdout": "",
+   "stderr": "",
+   "code": 1,
+   "calls": [
+    [
+     "py",
+     "relaunch_brief.py",
+     "sync",
+     "ROOT/local/briefs/relaunch-resume.md"
+    ],
+    [
+     "py",
+     "relaunch_brief.py",
+     "render",
+     "datg",
+     "python3 ROOT/scripts/datg.py --project ROOT/proj digest"
+    ]
+   ],
+   "logs": {
+    "inbox/relaunch.log": "architect_config: ROOT/local/architect.json: not valid JSON (Expecting property name enclosed in double quotes at line 1 column 2)\n05:00:00Z tm-x-01 IL-CONFIG local/architect.json\n"
+   },
    "exists": {
     "inbox/self-clear.lock": false,
     "inbox/wake-suppress": false,

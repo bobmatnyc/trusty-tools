@@ -190,6 +190,11 @@ pub(super) const ARCHITECT_ROWS: &[(&str, &str, &str)] = &[
         "com.trusty.trusty-architect-task-wait-check",
     ),
     (
+        "trusty-architect-tasks", // #12292 W3d1
+        ARCHITECT_SET,
+        "com.trusty.trusty-architect-tasks",
+    ),
+    (
         "trusty-architect-usage",
         ARCHITECT_SET,
         "com.trusty.trusty-architect-usage",

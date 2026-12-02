@@ -109,7 +109,11 @@ An `OutcomeUnknown` from the extension names a `reason` and the `site` that
 raised it, and a frame action's names the `frame`. A click a cross-origin
 child frame did not see adds `landed`: `owner` or `top` when the top document
 received it instead, `none` when it did not, `unknown` when that could not be
-read (#12255).
+read (#12255). A click's refusal or `OutcomeUnknown` also names the `stage` it
+reached: `attach`, `page_enable`, `target`, `frame_locate`, `frame_watch` or
+`input_check` before any input was sent; `dispatch`, `settle` or `witness`
+after. A refused click's audit line records a known `holder` and `stage`
+(#12438).
 
 **Audit log.** `~/.trusty/browser/audit.jsonl` is an append-only, owner-only
 (0600) JSON-lines file. It rotates at 5 MiB and keeps two older files. A line

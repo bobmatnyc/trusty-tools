@@ -13,7 +13,8 @@ globalThis.TrustyEmulation = (() => {
   // #12244: Chrome refuses a second attach only from the extension that already holds the tab ("Another
   //   debugger is already attached"); DevTools, another extension or a raw CDP client do not block it. Any
   //   other refusal names the page itself, such as a frame of another extension.
-  const turns = new Map(), TURN_WAIT = 2000, ALREADY = /already attached/i;
+  // #12438: ATTACH_WAIT bounds Chrome's answer to an attach, so TURN_WAIT plus it stays under act's 5 s bound.
+  const turns = new Map(), TURN_WAIT = 2000, ATTACH_WAIT = 2000, ALREADY = /already attached/i;
   const ours = "another Trusty Browser command on this tab is still running; retry after it returns";
   const DEFAULTS = {javascript:true, color_scheme:null, width:0, height:0};
   const side = v => Number.isInteger(v) && v >= 0 && v <= 10000;
@@ -54,11 +55,34 @@ globalThis.TrustyEmulation = (() => {
         "Trusty Browser extension, then retry" : ours);
     }
     if (/chrome-extension:\/\//i.test(text)) {
+      // #12438: the remedy names the popup as well as the in-page menu.
       return named("extension-frame", "another extension, often a password manager, shows its own frame in this " +
-        "page and Chrome lets no extension debug such a page; close that extension's in-page menu or turn off its " +
-        "site access for this site, then retry");
+        "page and Chrome lets no extension debug such a page; close that extension's in-page menu or popup, or " +
+        "turn off its site access for this site, then retry");
     }
     return named("unknown", "Chrome refused the debugger for this page (see cause); reload the tab and retry");
+  }
+  // #12438: an attach Chrome has not answered within ATTACH_WAIT; no click was sent.
+  function hung(tabId) {
+    return refuse("DebuggerBusy", {tab:tabId, holder:"unknown",
+      cause:`chrome.debugger.attach did not answer within ${ATTACH_WAIT} ms`,
+      next:"Chrome did not answer the debugger for this page; another extension's in-page menu or popup, often a " +
+        "password manager's, can hold it: close it, or turn off that extension's site access for this site, then " +
+        "retry; if it persists, reload the tab"});
+  }
+  // Attaches, or detaches our own leftover once (`clear`: no command of ours runs) and attaches again; every
+  //   other refusal is `busy`'s named DebuggerBusy.
+  async function attach(tabId, clear) {
+    for (let tries = 0; ; tries++) {
+      try {
+        return await chrome.debugger.attach({tabId}, "1.3");
+      } catch (error) {
+        if (!clear || tries > 0 || !ALREADY.test(String(error?.message ?? error))) {
+          throw busy(tabId, error, clear && tries > 0);
+        }
+        await chrome.debugger.detach({tabId}).catch(() => {});
+      }
+    }
   }
   // Why: one user of a tab's attachment at a time, and a leftover attachment of ours must not refuse every
   //   later click (#12244).
@@ -66,11 +90,16 @@ globalThis.TrustyEmulation = (() => {
   //   PAGE_WAIT with act's 5 s bound), then shares a held emulation attachment (`own` false) or attaches.
   //   "Already attached" after a clear turn is our own leftover: detach it and attach once more. Every other
   //   refusal is `busy`'s named DebuggerBusy. `release(detach)` ends the turn, detaching first when asked.
+  //   #12438: an attach unanswered after ATTACH_WAIT ends the turn with `hung`'s DebuggerBusy, and an
+  //   attachment that lands later is detached once the tab's turns end, unless emulation holds it.
   // Test: tests/extension/test_emulation.mjs `a leftover attachment of ours is detached and the click lands`,
   //   `two clicks on one tab take turns instead of refusing DebuggerBusy`,
   //   `a click behind a command still running is named and never detaches it`,
   //   `an extension frame in the page names its holder and a next step`,
-  //   `an unknown attach refusal passes Chrome's text through without its URL`; real Chromium in
+  //   `an unknown attach refusal passes Chrome's text through without its URL`,
+  //   `an attach that never answers is refused by name and frees the tab's turn`,
+  //   `an attach that answers after the bound is detached, not leaked`,
+  //   `a late attach behind a newer refused claim is detached once that turn ends`; real Chromium in
   //   tests/extension/test_debugger_uat.py.
   async function claim(tabId) {
     const before = turns.get(tabId);
@@ -88,18 +117,25 @@ globalThis.TrustyEmulation = (() => {
       new Promise(done => { timer = setTimeout(() => done(false), TURN_WAIT); })]);
     clearTimeout(timer);
     if (held.has(tabId)) return {own:false, release};
-    for (let tries = 0; ; tries++) {
-      try {
-        await chrome.debugger.attach({tabId}, "1.3");
-        return {own:true, release};
-      } catch (error) {
-        if (!clear || tries > 0 || !ALREADY.test(String(error?.message ?? error))) {
-          await release(false);
-          throw busy(tabId, error, clear && tries > 0);
-        }
-        await chrome.debugger.detach({tabId}).catch(() => {});
-      }
-    }
+    // #12438: a hung attach once kept the turn forever, so every later click read holder "trusty-browser".
+    const attaching = attach(tabId, clear);
+    let answered;
+    try {
+      answered = await Promise.race([attaching.then(() => true),
+        new Promise(done => { timer = setTimeout(() => done(false), ATTACH_WAIT); })]);
+    } catch (error) {
+      await release(false);
+      throw error;
+    } finally { clearTimeout(timer); }
+    if (answered) return {own:true, release};
+    // A late attachment is detached once every turn on the tab has ended, unless emulation now holds it: a
+    //   user refused while its turn was registered would otherwise leave it attached.
+    attaching.then(async () => {
+      while (turns.has(tabId)) await turns.get(tabId);
+      if (!held.has(tabId)) await chrome.debugger.detach({tabId}).catch(() => {});
+    }, () => {});
+    await release(false);
+    throw hung(tabId);
   }
   async function apply(req) {
     const state = {javascript:req.javascript, color_scheme:req.color_scheme, width:req.width, height:req.height};

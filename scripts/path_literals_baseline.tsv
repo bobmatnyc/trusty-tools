@@ -4,7 +4,6 @@ crates/trusty-channels/src/policy/fs.rs	2
 crates/trusty-channels/src/policy/tests/load.rs	1
 crates/trusty-channels/src/policy/tests/reload.rs	1
 crates/trusty-channels/src/policy/tests/repo.rs	1
-crates/trusty-mpm/src/core/builders.rs	1
 crates/trusty-secrets/src/api/error.rs	4
 crates/trusty-secrets/src/server/errors.rs	7
 crates/trusty-secrets/src/server/onepassword_tests.rs	1

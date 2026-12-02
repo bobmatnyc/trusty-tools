@@ -327,8 +327,9 @@ def test_click_the_child_misses_names_where_it_landed(site, tmp_path):
         assert child.evaluate(DRAWN)
         clicked = ask("page_click", {"document": top, "ref": probe["ref"], "dialog": "dismiss"})
         frame = {"id": probe["frame"], "origin": f"https://b.test:{site}"}
+        # #12438: a lost click outcome names the step it reached; the witness check is the last one.
         assert clicked == {"error": "OutcomeUnknown", "reason": "click_not_witnessed", "site": "act.witness",
-                           "landed": "top", "frame": frame}, clicked
+                           "landed": "top", "frame": frame, "stage": "witness"}, clicked
         assert child.page.evaluate("document.getElementById('log').textContent") == "top clicked true"
         assert child.evaluate("document.getElementById('trust').textContent") == ""
     browse(tmp_path, site, ["a.test", "b.test"], body, "/inert")
@@ -340,7 +341,7 @@ def test_press_without_a_ref_never_lands_on_the_iframe_element(site, tmp_path):
         top, _ = find(ask, "Question")
         child.focus("input")
         refused = ask("page_press", {"document": top, "ref": None, "key": "a", "modifiers": []})
-        # #12246: an unreadable frame owner refuses NotTypable with a null origin.
-        assert refused == {"error": "NotTypable", "tab": refused.get("tab"), "origin": None}, refused
+        # #12246: an unreadable frame owner refuses NotTypable. #12437: the refusal names no origin.
+        assert refused == {"error": "NotTypable", "tab": refused.get("tab")}, refused
         assert child.evaluate("document.querySelector('input').value") == ""
     browse(tmp_path, site, ["a.test", "b.test"], body, "/form")

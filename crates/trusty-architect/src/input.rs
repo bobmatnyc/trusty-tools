@@ -14,9 +14,10 @@ use crate::tmux::{Keys, PaneId, Tmux, send_keys};
 /// which a plain capture shows exactly like a human's draft. The Architect must
 /// never submit or overwrite a draft.
 /// What: the states `input-state.py` reports, under the same names
-/// (`no-prompt`, `empty`, `suggestion`, `typed`, `poll`). [`classify_input`] is the
-/// parity port of the script's classifier; [`crate::input_state_for_send`] is
-/// the fail-closed reading `send_guarded` takes (#9171 A2).
+/// (`no-prompt`, `empty`, `suggestion`, `busy`, `typed`, `poll`). [`classify_input`]
+/// is the parity port of the script's box classifier, [`classify_turn`] of its
+/// `classify_turn` (adds `busy`); [`crate::input_state_for_send`] is the
+/// fail-closed reading `send_guarded` takes (#9171 A2).
 /// Test: `input_state_names_round_trip`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum InputState {
@@ -26,6 +27,9 @@ pub enum InputState {
     Empty,
     /// The box holds only a dim auto-suggestion, which typing replaces.
     Suggestion,
+    /// The box is empty or holds a suggestion while a turn runs: text typed
+    /// now queues behind the turn. Only [`classify_turn`] reports it (#12433).
+    Busy,
     /// The box holds text someone typed.
     Typed,
     /// The box holds only a poller wake line, left stale by an interrupted
@@ -35,10 +39,11 @@ pub enum InputState {
 
 impl InputState {
     /// Every state, in the order `input-state.py` documents them.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::NoPrompt,
         Self::Empty,
         Self::Suggestion,
+        Self::Busy,
         Self::Typed,
         Self::Poll,
     ];
@@ -49,6 +54,7 @@ impl InputState {
             Self::NoPrompt => "no-prompt",
             Self::Empty => "empty",
             Self::Suggestion => "suggestion",
+            Self::Busy => "busy",
             Self::Typed => "typed",
             Self::Poll => "poll",
         }
@@ -92,7 +98,8 @@ impl FromStr for InputState {
 /// the last such row, SGR escapes removed and stripped, is `Empty` when blank,
 /// `Suggestion` when the raw row carries dim (`ESC[2m`), else `Typed`. It reads
 /// one row only and does not check that the row is the input box; use
-/// [`crate::input_state_for_send`] before sending keys.
+/// [`crate::input_state_for_send`] before sending keys. It never reports
+/// `Busy`; [`classify_turn`] does.
 /// Test: `test_input_box_classifier_is_input_states`,
 /// `input_state_matches_python_goldens`.
 pub fn classify_input(capture: &str) -> (InputState, String) {
@@ -115,6 +122,49 @@ pub fn classify_input(capture: &str) -> (InputState, String) {
         InputState::Typed
     };
     (state, text)
+}
+
+/// `input-state.py`'s `classify_turn`: [`classify_input`], with `empty` and
+/// `suggestion` read as [`InputState::Busy`] while a turn runs.
+///
+/// Why: #12433: a box drawn under a running turn reads empty, and a
+/// line typed into it queues behind the turn instead of submitting. The
+/// `input-state` verb and the rc-lib ports read this state, never the bare box.
+/// What: `typed` and `poll` keep their state (typed text is never overwritten);
+/// `empty` and `suggestion` become `busy` when [`turn_running`] holds.
+/// Test: `input_state_turn_matches_checkout_golden`,
+/// `a_running_turn_reads_busy_never_empty`.
+pub fn classify_turn(capture: &str) -> (InputState, String) {
+    let (state, text) = classify_input(capture);
+    if state.accepts_input() && turn_running(capture) {
+        return (InputState::Busy, text);
+    }
+    (state, text)
+}
+
+/// `input-state.py`'s `turn_running`: "esc to interrupt" on or below the
+/// last `❯` row, or the nearest column-0 row above it (past blank, indented
+/// and rule rows) is a status line: a spinner glyph, a space, and a `…`.
+/// Test: `turn_running_reads_the_status_line_above_the_box`,
+/// `input_state_turn_matches_checkout_golden`.
+pub(crate) fn turn_running(capture: &str) -> bool {
+    let plain: Vec<String> = splitlines(capture).into_iter().map(strip_sgr).collect();
+    let Some(idx) = plain.iter().rposition(|l| l.contains('❯')) else {
+        return false;
+    };
+    if plain[idx..].iter().any(|l| l.contains("esc to interrupt")) {
+        return true;
+    }
+    for l in plain[..idx].iter().rev() {
+        let first = l.chars().next();
+        if strip(l).is_empty() || first.is_some_and(is_space) || l.contains('─') {
+            continue;
+        }
+        let mut c = l.chars();
+        let glyph = c.next().is_some_and(|g| "·✢✳✶✻✽*∗".contains(g));
+        return glyph && c.next() == Some(' ') && l.contains('…');
+    }
+    false
 }
 
 /// `box_text(capture)`: the last `❯` row's text after the glyph, plus the
