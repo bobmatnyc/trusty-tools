@@ -181,11 +181,13 @@ impl Fixture {
     /// Spawn the binder: it types the shim line into the pane, then holds
     /// where a binder waits for the `claude` to bind it.
     fn spawn_binder(&mut self, line: &str) {
-        let target = trusty_common::tmux::exact_window_target(&self.session);
+        // #12308: the exact `=<session>:` target is rendered in the shell line
+        // itself, so the #8443 gate sees the helper beside each `-t`.
         let script = format!(
-            "tmux -f /dev/null -L \"$1\" send-keys -t \"$2\" -l \"$3\" && \
-             tmux -f /dev/null -L \"$1\" send-keys -t \"$2\" Enter && \
-             exec sleep {BINDER_HOLD_SECS}"
+            "tmux -f /dev/null -L \"$1\" send-keys -t '{target}' -l \"$2\" && \
+             tmux -f /dev/null -L \"$1\" send-keys -t '{target}' Enter && \
+             exec sleep {BINDER_HOLD_SECS}",
+            target = trusty_common::tmux::exact_window_target(&self.session),
         );
         let mut cmd = Command::new("/bin/sh");
         cmd.env_clear();
@@ -195,7 +197,7 @@ impl Fixture {
             }
         }
         let child = cmd
-            .args(["-c", &script, "binder", &self.socket, &target, line])
+            .args(["-c", &script, "binder", &self.socket, line])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
