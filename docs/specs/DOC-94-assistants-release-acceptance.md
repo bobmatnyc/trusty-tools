@@ -74,6 +74,50 @@ The owner set these requirements on 2026-12-02.
 - **Container.** A pinned image with a persistent volume, backup, restore and rollback.
 - **Comparison.** Owner-approved journeys are run and scored on completion, corrections, latency and interaction count.
 
+### 4.4 R12 — self-organization: proposal and added criteria
+
+#### Proposal (not accepted)
+
+**Proposal (not accepted).** Nothing in this subsection is a requirement until it is accepted. Criteria 5 and 6 below are the exception: they are testable now.
+
+**Problem.** Assistants treat content like code. Modeling plus NLP make content handling deterministic, which gives speed and stability.
+
+**Proposed typed model.**
+
+| Entity | Required fields | Inference signals |
+|---|---|---|
+| Project | id (slug), area, parent? | path segment; name tokens; explicit project hint in input |
+| Area | id | top-level grouping; ontology lookup |
+| Document | kind (note, source, decision, spec, meeting, instruction), status (draft, stable, archived), version, source (inbox, upload, chat), project_ref, created | extension; filename date; version or backup suffix; origin channel; NLP project match |
+| Instruction | scope (global, project, agent), project_ref? | location; front matter |
+| Reference | from, to, type (cites, supersedes, derived-from) | links |
+| Promotion | doc, from (working tree), to (OKG sources), at | status change to stable |
+
+Content maps to code as follows: module = project, file = document, import = reference, build = promote and index.
+
+**Filing rule.** A deterministic path function of (project, kind, status, date, slug) yields one canonical path. NLP only chooses the arguments. Below a confidence threshold the item goes to an inbox queue for confirmation. Each project has two trees: a working tree and OKG sources. Promotion moves the document from one to the other. Both trees are indexed automatically.
+
+**Proposed synthetic UAT fixture.** A two-project tree (for example `project-orion` and `project-vega`) seeded with:
+
+- an ambiguous inbox item;
+- version drift (v1, v2, final);
+- a "(copy)" duplicate;
+- mixed date and separator styles;
+- deep nesting;
+- a backup-suffixed file;
+- a stable twin already in OKG sources;
+- an orphan filed under the wrong project;
+- an instruction filed under the wrong scope.
+
+Pass: each item maps to exactly one canonical path, collisions and the misfiles are flagged, and nothing crosses projects.
+
+A second typed model and UAT cases from the release reviewer will be folded in here as a proposal.
+
+#### Added acceptance criteria
+
+5. **Replay.** Re-running filing over unchanged input produces no new or duplicate filings and no repeated model inference, cached by content hash. A changed input re-files only that item.
+6. **Latency.** Cold and repeat runs of the same filing set are both measured and recorded. The repeat run is faster than the cold run and makes no model call.
+
 ## 5. Evidence rule {#SPEC-ASSTACC-05~draft}
 
 **ID:** SPEC-ASSTACC-05~draft
@@ -93,4 +137,5 @@ Each item is open. This document records none of them as decided.
 4. The stop semantics (R11).
 5. The issue-filing rule.
 6. The location of the API surface (R9).
-7. The stabilization rule for promotion (R12).
+7. The stabilization rule for promotion (R12): time unchanged plus confirmation, manual only, or assistant judgement.
+8. The confidence threshold and inbox confirmation flow (R12).
