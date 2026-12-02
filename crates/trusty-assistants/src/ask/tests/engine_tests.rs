@@ -26,7 +26,7 @@ fn add_ask_table(home: &AssistantHome, table: &str) {
 async fn a_second_ask_sees_the_first_turn() {
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
-    let first_q = "Correction: my name is Ann, not Rob.";
+    let first_q = "Correction: my name is Ann, not Bea.";
     let first_a = "Noted. I will call you Ann.";
 
     let llm = Arc::new(Scripted::new(vec![text(first_a)]));
