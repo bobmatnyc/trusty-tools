@@ -437,6 +437,21 @@ pub fn manage_strategy_for(binary: &str, daemon: bool) -> ManageStrategy {
 /// `all_ok` derivation handles it — a selection with no REQUIRED member gates
 /// on every member instead of vacuously passing.
 ///
+/// The release of the stable set as a whole, reported by `tctl version`.
+///
+/// Why: `tctl version` printed a Phase-0 placeholder, `0.0.0-scaffold`, on a
+/// build bound for the 2.0.0 stack release (#12477). The set [`stable_set`]
+/// lists ships as one release, so its version belongs beside the list.
+///
+/// What: The stack release this build of the set belongs to. It is a release
+/// decision: bump it here, in the same change that cuts a new stack release.
+/// trusty-mpm 2.0.0 is that release (docs/reference/semver-gate.md).
+///
+/// Test: `version_human_line_names_tool_and_stack_version`,
+/// `version_json_is_the_capability_discovery_object` (tests/version_output.rs).
+// #12477: one named source; no manifest exists yet to carry the value.
+pub const STACK_VERSION: &str = "2.0.0";
+
 /// #10042 — trusty-events is a SOFT member (ADR-0065 decision 4): OPTIONAL,
 /// and no HARD `dependency_graph` edge names it. A SOFT edge from each event
 /// producer selects it with that producer ([`select_members_transitive`]),

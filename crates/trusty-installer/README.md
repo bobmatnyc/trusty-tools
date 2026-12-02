@@ -97,9 +97,10 @@ there exits non-zero with `tm content update` as the remedy.
 
 Other supported surfaces include `start`, `stop`, `config`, `config keys`,
 `port`, `doctor`, `ui`, `self-update`, and macOS `sign`. Run `tctl <command>
---help` for the authoritative flags. Generic `<tool> <verb>` passthrough is
-still a compatibility stub and must not be treated as a completed dispatch
-path.
+--help` for the authoritative flags. tctl does not forward member commands:
+`tctl <member> <verb>` exits 2 and names the command to run instead, such as
+`<member> doctor` or `tctl doctor --self-check <member>`. `tctl version`
+reports the stack release, `STACK_VERSION` in `src/commands/stable_set.rs`.
 
 ## Configuration and output
 
