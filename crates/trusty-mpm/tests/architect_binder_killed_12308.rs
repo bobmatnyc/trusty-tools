@@ -37,7 +37,8 @@ const CLAUDE_HOLD_SECS: u32 = 150;
 
 /// How long the binder waits after typing, standing in for its wait to bind.
 /// The test kills it long before this ends.
-const BINDER_HOLD_SECS: u32 = 60;
+// #12308: outlives the 120s spawn WAIT, so the kill always finds the binder alive
+const BINDER_HOLD_SECS: u32 = 180;
 
 /// Bound on each wait: the shim spawning, and the record landing.
 // #12308: a run took 50s on a loaded host (first launch of a freshly built tm)
