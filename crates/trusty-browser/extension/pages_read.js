@@ -40,7 +40,7 @@ globalThis.TrustyPageRead = (() => {
       return text.slice(0, max);
     };
     const clean = value => String(value ?? "").replace(/\s+/g, " ").trim();
-    // #12246: the secret-field classifier; keep it identical to pages.js pageKeys's and pageFocus's copies.
+    // #12246: the secret-field classifier; keep it identical to pages.js pageKeys's copy.
     const SECRET = ["current-password","new-password","one-time-code"];
     const secret = node => {
       if (!node || node.nodeType !== 1) return false;
