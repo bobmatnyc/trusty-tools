@@ -13,12 +13,12 @@
 use crate::pystr::{digit_value, is_digit, is_space, is_word};
 
 /// `[0-9a-km-np-z]`: a base-34 id digit (no `l`, no `o`).
-fn b34(c: char) -> bool {
+pub(super) fn b34(c: char) -> bool {
     c.is_ascii_digit() || (c.is_ascii_lowercase() && c != 'l' && c != 'o')
 }
 
 /// `[a-z][a-z0-9]{1,7}-T[0-9a-km-np-z]{2}` at `t[i..]`: its length.
-fn il_len(t: &[char], i: usize) -> Option<usize> {
+pub(super) fn il_len(t: &[char], i: usize) -> Option<usize> {
     if !t.get(i).is_some_and(char::is_ascii_lowercase) {
         return None;
     }
@@ -59,7 +59,7 @@ fn loose_end(t: &[char], e: usize) -> bool {
 }
 
 /// `\d{4}` at `t[i..]`.
-fn four_digits(t: &[char], i: usize) -> bool {
+pub(super) fn four_digits(t: &[char], i: usize) -> bool {
     (i..i + 4).all(|k| t.get(k).is_some_and(|c| is_digit(*c)))
 }
 

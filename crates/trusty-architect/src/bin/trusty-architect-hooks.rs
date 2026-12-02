@@ -1,0 +1,68 @@
+//! `trusty-architect-hooks <hook> < hook.json`: the Rust port of the
+//! Architect's per-turn hooks (#12291 W3c-3): `dash-footer-stop`,
+//! `ilio-start`, `ilio-stop` and `pending-hook-dedupe`.
+//!
+//! Why: one binary for the ported hooks, so the cutover swaps one path per
+//! hook command. No hook config names it yet; the `.sh` wrappers still run
+//! the Python.
+//! What: reads all of stdin, finds the Architect checkout at or above the
+//! working directory, and runs [`cli::run`] on the system clock, with the
+//! tmux pane lookup bounded at 5 s as `datg.py` bounds it. Prints the hook's
+//! stdout and its warnings on stderr, and always exits 0 (fail open): a
+//! panic or a non-UTF-8 argument prints nothing on stdout and one stderr
+//! line. It writes only under the checkout's `local/shadow/hooks/`.
+//! Test: `the_binary_replays_one_golden_per_hook`,
+//! `malformed_stdin_prints_nothing_and_exits_zero`,
+//! `a_non_utf8_argument_prints_nothing_and_exits_zero`,
+//! `a_panic_prints_nothing_and_one_stderr_line`.
+
+use std::io::{Read, Write};
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::time::Duration;
+
+use trusty_architect::hooks::cli::{self, Printed};
+use trusty_architect::il_agent::cli::pane_session;
+use trusty_architect::writers::find_checkout;
+use trusty_architect::{SystemClock, SystemTmux};
+
+fn main() -> ExitCode {
+    // #12291: fail permissive on a panic: silence the default hook's
+    // multi-line report; `fail_open` prints one stderr line instead.
+    std::panic::set_hook(Box::new(|_| {}));
+    let out = cli::fail_open(hook);
+    // A closed pipe on the reader's side is not this program's failure.
+    let _ = std::io::stdout().write_all(out.stdout.as_bytes());
+    let _ = std::io::stderr().write_all(out.stderr.as_bytes());
+    ExitCode::SUCCESS
+}
+
+fn hook() -> Printed {
+    // #12291: `args()` panics on a non-UTF-8 argument; read it lossily, so
+    // it names no hook and takes the usage arm.
+    let argv: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    let mut stdin = Vec::new();
+    if let Err(e) = std::io::stdin().read_to_end(&mut stdin) {
+        // #12291: `json.load` raises OSError past every guard; the wrapper exits 0.
+        return Printed {
+            stdout: String::new(),
+            stderr: format!("trusty-architect-hooks: cannot read stdin: {e}\n"),
+        };
+    }
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let checkout = find_checkout(&cwd);
+    let env = |k: &str| std::env::var(k).ok();
+    let tmux = SystemTmux::new().with_timeout(Duration::from_secs(5));
+    let pane = |p: &str| pane_session(&tmux, p);
+    let deps = cli::Deps {
+        env: &env,
+        cwd: &cwd,
+        checkout: checkout.as_deref(),
+        clock: Arc::new(SystemClock),
+        pane_session: &pane,
+    };
+    cli::run(&argv, &stdin, &deps)
+}

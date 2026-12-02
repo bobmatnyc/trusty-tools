@@ -1,5 +1,9 @@
 # trusty-browser
 
+`trusty-browser` is a broker and MCP server that lets local AI agents drive your own Chrome profile through paired, per-workflow grants.
+
+Set it up and configure it through the Architect: run the installer, then `tm architect`. The commands below are the manual route, kept for reference.
+
 `trusty-browser` is a local broker that lets AI agents drive your own
 signed-in Google Chrome profiles. A Chrome extension that you pair with each
 profile connects to the broker through a native messaging host. The broker

@@ -158,7 +158,7 @@ fn a_mismatch_and_an_absent_prebuilt_are_different_outcomes() {
     let Outcome::ChecksumMismatch(m) = &mismatch else {
         panic!("a failed checksum must not be a fallback: {mismatch:?}")
     };
-    let Outcome::Fallback { reason } = &absent else {
+    let Outcome::Fallback { reason, .. } = &absent else {
         panic!("a 404 must stay a fallback: {absent:?}")
     };
 
@@ -418,7 +418,7 @@ async fn a_release_not_newer_than_the_floor_falls_back_before_download() {
     )
     .await;
 
-    let Outcome::Fallback { reason } = &outcome else {
+    let Outcome::Fallback { reason, .. } = &outcome else {
         panic!("a same-version prebuilt must not be placed as an upgrade: {outcome:?}")
     };
     assert!(

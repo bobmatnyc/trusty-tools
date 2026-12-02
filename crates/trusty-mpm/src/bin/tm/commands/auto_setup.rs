@@ -373,6 +373,10 @@ pub(crate) fn run_with(env: &Env, sign: bool) -> anyhow::Result<()> {
     for line in &signing.lines {
         println!("  {line}");
     }
+    // #12447: order pinned for tctl (#12443)
+    // `a_hooks_failure_is_reported_before_a_browser_sign_failure` and
+    // `a_failed_init_step_is_reported_before_a_browser_sign_failure`: this
+    // text must never be the only error when hooks wiring or init failed.
     anyhow::ensure!(
         !signing.failed,
         "trusty-browser was installed but not signed; run `tctl sign trusty-browser`"

@@ -162,6 +162,30 @@ if python3 -I "$helper" mcp "$WORK/mcp.json" amber; then fail "MCP accepted wron
 TCODE_MOCK_LLM=echo TRUSTY_LOCAL_API_KEY=fixture python3 -I "$helper" launch PATH=/usr/bin:/bin /bin/sh -c \
   '[ -z "${TCODE_MOCK_LLM+x}" ] && [ "$TRUSTY_LOCAL_API_KEY" = fixture ]' || fail "provider environment"
 
+# A worker that holds its lease but never becomes ready must fail the run,
+# release the FIFO, and exit. This needs no Unix socket or provider.
+cat > "$WORK/unready-ta" <<'STUB'
+#!/bin/sh
+case "$1" in
+  --version) echo fixture ;;
+  ask-daemon)
+    echo "$$" > "$HOME/worker.pid"
+    cat >/dev/null
+    echo released > "$HOME/worker.exit"
+    ;;
+  *) exit 2 ;;
+esac
+STUB
+chmod +x "$WORK/unready-ta"
+MID="$(empty_dir mid-run)"
+E2E_WAIT_SECS=1 expect unready-worker 1 "made no socket" --ta-bin "$WORK/unready-ta" \
+  --console-bin "$WORK/unready-ta" --dir "$MID" --bind "$BIND"
+[ -f "$MID/home/worker.exit" ] || fail "unready worker never observed lease release"
+[ ! -e "$MID/daemon.stdin" ] || fail "unready worker left its FIFO"
+if [ -s "$MID/home/worker.pid" ] && kill -0 "$(cat "$MID/home/worker.pid")" 2>/dev/null; then
+  fail "unready worker is still running"
+fi
+
 if [ -n "$FAILED" ]; then
   echo "e2e_assistants_recovery_selftest: FAILED:$FAILED" >&2
   exit 1

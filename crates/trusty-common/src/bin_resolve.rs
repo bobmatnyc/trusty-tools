@@ -571,6 +571,12 @@ const CRATE_BINARIES: &[(&str, &[&str])] = &[
     // #12265: every `src/bin` target of trusty-architect, scheduler first (the
     // installer's health-gate binary). Mirrors release.yml's BINARIES list.
     ("trusty-architect", ARCHITECT_BINARIES),
+    // #12470: the archive carries the PDF/Office converter worker; release.yml
+    // builds both in workers/summarizer-convert.
+    (
+        "trusty-summarizer",
+        &["trusty-summarizer", "trusty-summarizer-convert"],
+    ),
 ];
 
 /// The 35 binaries `cargo install trusty-architect` places (#12265).
@@ -588,6 +594,7 @@ const CRATE_BINARIES: &[(&str, &[&str])] = &[
 // #12289: added session, the W3a-1 session control port.
 // #12294: added il-jobs, the W3e-1 ctx-watch port.
 // #12292: added tasks, the W3d1 task-tracking script entry points.
+// #12291: added hooks, the W3c-3 per-turn hooks binary.
 const ARCHITECT_BINARIES: &[&str] = &[
     "trusty-architect-sched",
     "trusty-architect-aliases",
@@ -600,6 +607,7 @@ const ARCHITECT_BINARIES: &[&str] = &[
     "trusty-architect-dashboard-updates",
     "trusty-architect-dream-catchup",
     "trusty-architect-gh-session-track",
+    "trusty-architect-hooks", // #12291 W3c-3
     "trusty-architect-ids36",
     "trusty-architect-il",
     "trusty-architect-il-agent",
@@ -1185,6 +1193,8 @@ mod tests {
             // #12265: the two the Architect cannot run without.
             ("trusty-architect", "trusty-architect-sched"),
             ("trusty-architect", "trusty-architect-il"),
+            // #12470: PDF and Office files need the converter worker.
+            ("trusty-summarizer", "trusty-summarizer-convert"),
         ] {
             assert!(
                 installed_binaries(krate).iter().any(|b| b == alias),

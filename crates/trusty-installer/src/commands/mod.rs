@@ -12,12 +12,16 @@
 //! Test: Each module has its own test section; `cargo test -p trusty-installer`
 //! runs them all.
 
+// #12488: `tm install` deploys agents and skills once content is fetched.
+pub mod agent_skill_step;
 pub mod auto_update;
 // #4714: `tctl install` bundle keywords (`core`, `agents`).
 pub mod bundles;
 pub mod config;
 // #9396: `tm content update` once trusty-mpm lands.
 pub mod content_step;
+// #12487: hold each socket daemon's data dir at 0700 during install.
+pub mod data_dirs;
 pub mod dependency_graph;
 // #10607: what install placed, and whether the machine still matches it.
 mod deployment_probe;
@@ -26,6 +30,8 @@ pub mod doctor;
 pub mod ensure;
 // #10042: the launchd plist tctl writes for the trusty-events bus daemon.
 pub mod events_plist;
+// #12443: `tm install` and `tm fleet init --no-launch` once trusty-mpm lands.
+pub mod fleet_init_step;
 pub mod install;
 pub mod install_gate;
 pub mod lifecycle;
@@ -42,12 +48,16 @@ pub mod port_guard;
 #[cfg(test)]
 #[path = "bootstrap_sites_tests.rs"]
 mod bootstrap_sites_tests;
+// #12486: an on-demand start that fails carries the child's stderr tail.
+pub(crate) mod on_demand_start;
 pub mod prereqs;
 pub mod probe;
 // #4246: the HTTP `/health` transport behind every health verdict.
 pub mod probe_http;
 pub mod progress_ui;
 pub mod runtime;
+// #12484: per-member probe table for `doctor --self-check`.
+pub mod self_check_probe;
 pub mod self_update;
 pub mod service_bootstrap;
 pub mod shadow_check;
