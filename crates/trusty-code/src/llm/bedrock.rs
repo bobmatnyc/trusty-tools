@@ -7,7 +7,8 @@
 //! `trusty_common::inference::bedrock` adapter in #2407, so every consumer shares
 //! ONE implementation instead of tcode owning a private ~1000-SLOC copy. This
 //! module is what remains in tcode: a thin wrapper that delegates every method
-//! to the shared adapter — zero local Bedrock/Converse logic.
+//! to the shared adapter. Its one local rule: a request whose `temperature`
+//! the model rejects is sent once more without it (#12517).
 //! What: [`BedrockChatClient`] wraps a
 //! [`trusty_common::inference::BedrockAdapter`] and implements
 //! [`InferenceAdapter`] by delegation. Since #4425 unified trusty-code's wire
@@ -33,8 +34,8 @@
 
 use async_trait::async_trait;
 use trusty_common::inference::{
-    BedrockAdapter, ChatRequest, ChatResponse, ChatStream, InferenceAdapter, InferenceError,
-    ProviderCapabilities, ToolChoice,
+    BedrockAdapter, BedrockError, ChatRequest, ChatResponse, ChatStream, InferenceAdapter,
+    InferenceError, ProviderCapabilities, ToolChoice,
 };
 
 /// AWS Bedrock Converse transport, backed by the shared inference adapter.
@@ -105,6 +106,8 @@ impl BedrockChatClient {
 /// What: name/capabilities/chat/chat_stream/map_tool_choice all forward to
 /// [`BedrockAdapter`]. The capability-derived `supports_*` defaults need no
 /// override because they read `capabilities()`, which is forwarded.
+/// `chat`/`chat_stream` retry once without `temperature` when the model
+/// rejects it (#12517, `without_rejected_temperature`).
 /// Test: `bedrock::tests::*`; wire behaviour is covered by the shared adapter's
 /// own tests.
 #[async_trait]
@@ -137,24 +140,79 @@ impl InferenceAdapter for BedrockChatClient {
     }
 }
 
-/// One unary Converse turn through `inner`.
+/// The same request without `temperature`, when `err` says the model rejects
+/// that field; `None` otherwise.
 ///
+/// Why (#12517): the agent loop sends `temperature: Some(0.0)` on every turn,
+/// and the shared adapter drops it only for the models
+/// `trusty_common::claude_temperature::accepts_temperature` lists. A Bedrock
+/// model outside that list that rejects the field failed the whole run before
+/// turn 1. AWS names the field in its error, so one retry without it covers
+/// every such model; a model list cannot cover one nobody has named yet, and
+/// changing the loop's `temperature` default would change every other model.
+/// What: `Some` only when `request` carries a temperature and `err` is a
+/// Bedrock 400 `ValidationException` whose message mentions `temperature`.
+/// Test: `bedrock::tests::rejected_temperature_is_retried_without_it`,
+/// `bedrock::tests::accepted_temperature_and_other_validation_errors_are_untouched`.
+fn without_rejected_temperature(
+    request: &ChatRequest,
+    err: &InferenceError,
+) -> Option<ChatRequest> {
+    request.temperature?;
+    let InferenceError::Bedrock(BedrockError::Api {
+        status: 400,
+        code: Some(code),
+        message,
+    }) = err
+    else {
+        return None;
+    };
+    let names_temperature =
+        code == "ValidationException" && message.to_ascii_lowercase().contains("temperature");
+    names_temperature.then(|| ChatRequest {
+        temperature: None,
+        ..request.clone()
+    })
+}
+
+/// One unary Converse turn through `inner`, retried once without
+/// `temperature` when the model rejects it.
+///
+/// What: see [`without_rejected_temperature`]; any other outcome of the first
+/// call is returned unchanged.
 /// Test: `bedrock::tests::rejected_temperature_is_retried_without_it`.
 async fn chat_omitting_rejected_temperature<A: InferenceAdapter + ?Sized>(
     inner: &A,
     request: &ChatRequest,
 ) -> Result<ChatResponse, InferenceError> {
-    inner.chat(request).await
+    // #12517: retry once without a temperature the model rejected.
+    match inner.chat(request).await {
+        Err(err) => match without_rejected_temperature(request, &err) {
+            Some(retry) => inner.chat(&retry).await,
+            None => Err(err),
+        },
+        reply => reply,
+    }
 }
 
-/// One `ConverseStream` handshake through `inner`.
+/// One `ConverseStream` handshake through `inner`, retried once without
+/// `temperature` when the model rejects it.
 ///
+/// What: as [`chat_omitting_rejected_temperature`]. AWS validates the request
+/// at the handshake, before any event, so nothing has streamed when it retries.
 /// Test: `bedrock::tests::rejected_temperature_is_retried_without_it`.
 async fn chat_stream_omitting_rejected_temperature<A: InferenceAdapter + ?Sized>(
     inner: &A,
     request: &ChatRequest,
 ) -> Result<ChatStream, InferenceError> {
-    inner.chat_stream(request).await
+    // #12517: retry once without a temperature the model rejected.
+    match inner.chat_stream(request).await {
+        Err(err) => match without_rejected_temperature(request, &err) {
+            Some(retry) => inner.chat_stream(&retry).await,
+            None => Err(err),
+        },
+        opened => opened,
+    }
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
