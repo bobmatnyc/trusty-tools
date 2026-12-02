@@ -478,7 +478,10 @@ async fn probe_stdio(entry: &Value, timeout: Duration) -> McpTestOutcome {
 /// `kill_on_drop(true)`, so `child`'s `Drop` (run when this function returns,
 /// on every path — success, error, or the caller's `tokio::time::timeout`
 /// cancelling us mid-await) is what reaps the subprocess; no explicit kill is
-/// needed here.
+/// needed here. #12519: the spawn also carries this process's parent-death
+/// stamp, so a daemon the server autostarts does not outlive the probe's
+/// process. Test: `a_probe_daemon_exits_when_its_spawner_is_killed`,
+/// `a_probe_daemon_exits_when_its_spawner_panics`.
 async fn stdio_handshake(
     command: &str,
     args: &[String],
@@ -497,6 +500,10 @@ async fn stdio_handshake(
     for (k, v) in env {
         cmd.env(k, v);
     }
+    // #12519: `kill_on_drop` reaps only the bridge; the daemon a
+    // `trusty-memory serve --stdio` bridge autostarts inherits this stamp and
+    // exits when this process does, even after a panic or a SIGKILL.
+    trusty_common::parent_death::exit_with_parent_tokio(&mut cmd);
 
     let mut child = cmd
         .spawn()

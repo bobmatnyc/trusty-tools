@@ -13,7 +13,8 @@
 //! or waits to be SIGKILLed. The case then polls that one recorded pid and
 //! fails unless it exits within [`EXIT_BOUND`]. A [`RecordedDaemon`] guard
 //! stops the recorded pid when the assertion fails, so a red run leaks nothing.
-//! Test: `a_probe_daemon_exits_when_its_spawner_is_killed`,
+//! Test: `a_stdio_probe_spawn_carries_the_parent_death_stamp`,
+//! `a_probe_daemon_exits_when_its_spawner_is_killed`,
 //! `a_probe_daemon_exits_when_its_spawner_panics`,
 //! `a_tui_metrics_daemon_exits_when_its_spawner_is_killed`.
 
@@ -169,7 +170,10 @@ fn run_case(spawner: &str, end: End) {
     let Some(pid) = wait_for_pid(&out, &mut helper, START_BOUND) else {
         let _ = helper.kill();
         let _ = helper.wait();
-        panic!("{mode}: helper recorded no daemon pid; log:\n{}", helper_log());
+        panic!(
+            "{mode}: helper recorded no daemon pid; log:\n{}",
+            helper_log()
+        );
     };
     let daemon = RecordedDaemon(pid);
     eprintln!("#12519: {mode}: recorded daemon pid {pid}");
@@ -261,4 +265,29 @@ fn a_probe_daemon_exits_when_its_spawner_panics() {
 #[ignore = "requires trusty-memory on PATH; starts a real daemon in a temp dir"]
 fn a_tui_metrics_daemon_exits_when_its_spawner_is_killed() {
     run_case("tui", End::Kill);
+}
+
+/// The stdio probe's spawn carries this process's parent-death stamp.
+///
+/// Why: the live cases above need trusty-memory and are ignored, so CI would
+/// not see the stamp dropped; this case needs only `sh`.
+#[tokio::test]
+async fn a_stdio_probe_spawn_carries_the_parent_death_stamp() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let out = dir.path().join("stamp");
+    let script = format!(
+        "printf %s \"${}\" > '{}'",
+        trusty_common::parent_death::ENV_EXIT_WITH_PARENT,
+        out.display()
+    );
+    let entry = serde_json::json!({"type": "stdio", "command": "sh", "args": ["-c", script]});
+    let target = super::make_target("stamp".to_string(), entry);
+    // The server exits without answering; only its environment matters here.
+    let _ = super::probe_target(&target, Duration::from_secs(5)).await;
+    let stamp = std::fs::read_to_string(&out).expect("the stub server ran");
+    let pid = std::process::id().to_string();
+    assert!(
+        stamp == pid || stamp.starts_with(&format!("{pid}:")),
+        "stamp {stamp:?} does not name this process {pid}"
+    );
 }
