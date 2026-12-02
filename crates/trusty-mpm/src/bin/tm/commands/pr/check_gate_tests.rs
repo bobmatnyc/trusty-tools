@@ -271,6 +271,8 @@ impl FakeGh {
         gh.route("pr view", true, &view.to_string())
             .route("pr merge", true, "")
             .route("api --paginate repos/o/r/rules/branches/main", true, "[]")
+            // #12404: no other PR waits for the base.
+            .route("pr list", true, "[]")
     }
 
     /// Register a route that wins over every earlier one with a matching
