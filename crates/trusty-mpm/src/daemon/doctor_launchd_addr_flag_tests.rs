@@ -319,8 +319,10 @@ fn a_failed_write_leaves_the_plist_unchanged() {
 /// Why: a fresh install writes no `com.trusty.mpm` plist; the only LaunchAgent
 /// it writes is the supervisor (`trusty-installer` `PLIST_TEMPLATE`), which runs
 /// `tm supervisor`. This holds on main already, so the test pins it rather than
-/// proving a regression.
-/// What: reads a temp LaunchAgents directory holding only that supervisor plist,
+/// proving a regression. It covers the doctor row only: its supervisor plist is
+/// a hand-written stand-in, so it cannot see a change to the template. The
+/// writer half is trusty-installer's `supervisor_plist_template_passes_no_addr`.
+/// What: reads a temp LaunchAgents directory holding only a supervisor plist,
 /// chosen through the `TRUSTY_MPM_LAUNCH_AGENTS_DIR` seam, and asserts the row
 /// is `Ok`, `--fix --yes` has no step, no daemon plist appears, and no file in
 /// the directory carries `--addr`.
