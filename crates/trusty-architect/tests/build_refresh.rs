@@ -16,10 +16,13 @@ use trusty_architect::{Clock, FakeClock};
 
 const T0: f64 = 1_700_000_000.5;
 
+/// One script entry: the argv substrings, the answers, the answers used.
+type Entry = (Vec<&'static str>, Vec<GhOutcome>, usize);
+
 /// Answers each call from the first entry whose substrings all occur in the
 /// argv; an entry's answers are used in order, the last one repeating.
 struct FakeGh {
-    script: Mutex<Vec<(Vec<&'static str>, Vec<GhOutcome>, usize)>>,
+    script: Mutex<Vec<Entry>>,
     calls: Mutex<Vec<GhCall>>,
 }
 

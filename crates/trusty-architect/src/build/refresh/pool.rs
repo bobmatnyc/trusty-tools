@@ -451,10 +451,10 @@ impl RefreshPool {
                 let a = as_f64(&row.0[0]).map_or(f64::NAN, |at| now - at);
                 age = Some(age.map_or(a, |m| if a > m { a } else { m }));
             }
-            if let Some((_, e)) = st.errors.iter().find(|(k, _)| k == r) {
-                if !errors.iter().any(|(k, _)| k == r) {
-                    errors.push((r.clone(), PyValue::Str(e.clone())));
-                }
+            if let Some((_, e)) = st.errors.iter().find(|(k, _)| k == r)
+                && !errors.iter().any(|(k, _)| k == r)
+            {
+                errors.push((r.clone(), PyValue::Str(e.clone())));
             }
         }
         let meta = dict(vec![

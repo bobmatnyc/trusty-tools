@@ -98,11 +98,11 @@ impl Inner {
         }
         if let Some(PyValue::Dict(repos)) = get(&d, "repos") {
             for (repo, v) in repos {
-                if let PyValue::List(items) = v {
-                    if let ([a, b, c, e], None) = (items.as_slice(), st.row(repo)) {
-                        let row = Row([a.clone(), b.clone(), c.clone(), e.clone()]);
-                        st.put(repo, row);
-                    }
+                if let PyValue::List(items) = v
+                    && let ([a, b, c, e], None) = (items.as_slice(), st.row(repo))
+                {
+                    let row = Row([a.clone(), b.clone(), c.clone(), e.clone()]);
+                    st.put(repo, row);
                 }
             }
         }

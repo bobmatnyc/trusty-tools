@@ -22,9 +22,12 @@ impl Clock for TestClock {
     fn sleep(&self, _: std::time::Duration) {}
 }
 
+/// One script entry: the argv substrings, the answers, the answers used.
+type Entry = (Vec<String>, Vec<PyValue>, usize);
+
 /// A gh that answers from the case's script and records every call.
 struct ScriptGh {
-    script: Mutex<Vec<(Vec<String>, Vec<PyValue>, usize)>>,
+    script: Mutex<Vec<Entry>>,
     calls: Mutex<Vec<PyValue>>,
 }
 
