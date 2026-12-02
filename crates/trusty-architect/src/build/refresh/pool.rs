@@ -385,7 +385,7 @@ impl RefreshPool {
     pub fn fetch_all(&self, repos: &[String], opts: FetchOpts) -> FetchAll {
         let now = opts.now.unwrap_or_else(|| self.0.now());
         // `cache_dir or _persist["dir"]`: an empty path counts as unset.
-        let cache_dir = opts.cache_dir.filter(|d| !d.as_os_str().is_empty());
+        let cache_dir = opts.cache_dir.clone().filter(|d| !d.as_os_str().is_empty());
         if cache_dir.is_some() {
             self.0.lock().persist_dir.clone_from(&cache_dir);
         }
