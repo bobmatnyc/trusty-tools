@@ -8,16 +8,17 @@
 //! What: Probes crates.io for each stable-set member via
 //! `update_engine::gather_candidates`, then renders the installed→latest diff —
 //! either a human table (rustup-style narration) or a `--json` envelope. Never
-//! mutates anything. Returns exit 0 always (read-only).
+//! mutates anything. Exit 0, or 1 when any lookup failed (#12474).
 //!
-//! Test: `tests::report_serialises` covers the JSON shape; the network probe is
-//! side-effecting.
+//! Test: `tests::report_serialises` covers the JSON shape;
+//! `tests::failed_lookups_render_could_not_check_and_exit_nonzero` the
+//! fail-closed verdict; the network probe is side-effecting.
 
 use serde::Serialize;
 
 use super::runtime::block_on;
 use super::stable_set::stable_set;
-use super::update_engine::{gather_candidates, UpdateCandidate};
+use super::update_engine::{check_candidates, CheckOutcome, LookupFailure, UpdateCandidate};
 use crate::output::render_json;
 
 /// The `tctl updates` report.
@@ -34,19 +35,40 @@ pub struct UpdatesReport {
     pub candidates: Vec<UpdateCandidate>,
     /// Number of candidates (sugar for consumers).
     pub count: usize,
+    /// #12474: members whose crates.io lookup failed; non-empty means exit 1.
+    pub failures: Vec<LookupFailure>,
 }
 
 impl UpdatesReport {
-    /// Build a report from gathered candidates.
+    /// Build a report from a check outcome.
     ///
     /// Why: Centralises the `count` derivation.
-    /// What: Sets `command = "updates"` and `count = candidates.len()`.
+    /// What: Sets `command = "updates"` and `count = candidates.len()`, and
+    /// carries the failed lookups.
     /// Test: `tests::report_serialises`.
-    fn build(candidates: Vec<UpdateCandidate>) -> Self {
+    fn build(outcome: CheckOutcome) -> Self {
         Self {
             command: "updates",
-            count: candidates.len(),
-            candidates,
+            count: outcome.candidates.len(),
+            candidates: outcome.candidates,
+            failures: outcome.failures,
+        }
+    }
+
+    /// Process exit code: 1 when any lookup failed, else 0 (#12474).
+    ///
+    /// Why: with crates.io unreachable the check exited 0, so automation read
+    /// "up to date" from a check that never ran.
+    /// What: available updates alone still exit 0 (read-only listing).
+    /// Test: `tests::failed_lookups_render_could_not_check_and_exit_nonzero`,
+    /// `tests::all_current_keeps_up_to_date_line_and_exit_zero`,
+    /// `tests::available_updates_exit_zero`.
+    fn exit_code(&self) -> i32 {
+        // #12474: a failed lookup fails the check.
+        if self.failures.is_empty() {
+            0
+        } else {
+            1
         }
     }
 }
@@ -58,11 +80,13 @@ impl UpdatesReport {
 /// What: Gathers candidates across the stable set and renders them. `latest` is
 /// accepted for surface compatibility; the listing always reports the latest
 /// crates.io release (there is no separate BOM pin in Phase 1, so `--latest` and
-/// the default are equivalent today). Returns 0 (read-only, never fails the
-/// process on "updates available") — except exit 1 if a `--json` write to stdout
-/// fails, so automation never reads false success from a dropped JSON payload.
+/// the default are equivalent today). Returns 0 when every lookup succeeded,
+/// with or without updates available. Returns 1 when any lookup failed
+/// (#12474), or when a `--json` write to stdout fails, so automation never reads
+/// false success.
 ///
-/// Test: Side-effecting (network); the report shaping is tested via `UpdatesReport`.
+/// Test: `check_with_unreachable_crates_io_exits_nonzero_and_names_members`
+/// (tests/upgrade_check_fail_closed.rs); the report shaping via `UpdatesReport`.
 pub fn run(latest: bool, json: bool) -> i32 {
     // TODO(#1316): honour --latest once BOM/version pinning lands
     let _ = latest; // Phase 1: latest == default (no BOM pin yet).
@@ -75,33 +99,41 @@ pub fn run(latest: bool, json: bool) -> i32 {
             return 1;
         }
     } else {
-        print_human(&report);
+        print!("{}", render_human(&report));
     }
-    0
+    report.exit_code()
 }
 
 /// Probe the stable set for candidates and build the report.
 ///
 /// Why: The async core, isolated from the sync CLI shell.
-/// What: Calls `gather_candidates(stable_set())`.
-/// Test: Side-effecting; covered indirectly.
+/// What: Calls `check_candidates(stable_set())`, which keeps failed lookups.
+/// Test: `check_with_unreachable_crates_io_exits_nonzero_and_names_members`.
 async fn gather() -> UpdatesReport {
-    let candidates = gather_candidates(&stable_set()).await;
-    UpdatesReport::build(candidates)
+    UpdatesReport::build(check_candidates(&stable_set()).await)
 }
 
-/// Render the human-readable updates listing to stdout.
+/// Render the human-readable updates listing.
 ///
-/// Why: Operators want a quick scan of what is stale.
-/// What: Prints one line per candidate (`name installed → latest`), or a
-/// "everything up to date" line when there are none.
-/// Test: Side-effect-only; the data is tested via `UpdatesReport`.
-fn print_human(report: &UpdatesReport) {
-    if report.candidates.is_empty() {
-        println!("All stable-set tools are up to date.");
-        return;
+/// Why: Operators want a quick scan of what is stale, and of what could not be
+/// checked (#12474).
+/// What: One line per candidate (`name installed → latest`), then a
+/// "could not check" block naming each failed member and its error. The
+/// "up to date" line prints only when there are no candidates AND no failures.
+/// Test: `tests::failed_lookups_render_could_not_check_and_exit_nonzero`,
+/// `tests::partial_failure_lists_both`,
+/// `tests::all_current_keeps_up_to_date_line_and_exit_zero`.
+fn render_human(report: &UpdatesReport) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    // #12474: "up to date" only when every lookup answered.
+    if report.candidates.is_empty() && report.failures.is_empty() {
+        out.push_str("All stable-set tools are up to date.\n");
+        return out;
     }
-    println!("{} update(s) available:", report.count);
+    if !report.candidates.is_empty() {
+        let _ = writeln!(out, "{} update(s) available:", report.count);
+    }
     for c in &report.candidates {
         let installed = c.installed.as_deref().unwrap_or("(not installed)");
         // `is_install` distinguishes a fresh install (binary absent) from an
@@ -112,12 +144,26 @@ fn print_human(report: &UpdatesReport) {
         } else {
             "will upgrade"
         };
-        println!(
+        let _ = writeln!(
+            out,
             "  {}  {} → {}  ({action})",
             c.crate_name, installed, c.latest
         );
     }
-    println!("Run `tctl upgrade` to apply (you will be asked to confirm).");
+    if !report.candidates.is_empty() {
+        out.push_str("Run `tctl upgrade` to apply (you will be asked to confirm).\n");
+    }
+    if !report.failures.is_empty() {
+        let _ = writeln!(
+            out,
+            "could not check {} tool(s) (version lookup failed):",
+            report.failures.len()
+        );
+        for f in &report.failures {
+            let _ = writeln!(out, "  {}: {}", f.crate_name, f.reason);
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -125,23 +171,45 @@ mod tests {
     use super::*;
     use crate::commands::update_engine::UpdateCandidate;
 
-    /// Why: The JSON envelope is a public contract; pin its shape and count.
-    /// What: Builds a report with one candidate and asserts the keys.
-    /// Test: This is the test.
-    #[test]
-    fn report_serialises() {
-        let report = UpdatesReport::build(vec![UpdateCandidate {
-            crate_name: "trusty-search".to_owned(),
-            binary: "trusty-search".to_owned(),
+    fn candidate(name: &str) -> UpdateCandidate {
+        UpdateCandidate {
+            crate_name: name.to_owned(),
+            binary: name.to_owned(),
             installed: Some("0.19.0".to_owned()),
             latest: "0.20.0".to_owned(),
             daemon: true,
             is_install: false,
-        }]);
+        }
+    }
+
+    fn failure(name: &str) -> LookupFailure {
+        LookupFailure {
+            crate_name: name.to_owned(),
+            reason: "connection refused".to_owned(),
+        }
+    }
+
+    fn report(candidates: Vec<UpdateCandidate>, failures: Vec<LookupFailure>) -> UpdatesReport {
+        UpdatesReport::build(CheckOutcome {
+            candidates,
+            failures,
+        })
+    }
+
+    /// Why: The JSON envelope is a public contract; pin its shape and count.
+    /// What: Builds a report with one candidate and one failure; asserts the keys.
+    /// Test: This is the test.
+    #[test]
+    fn report_serialises() {
+        let report = report(
+            vec![candidate("trusty-search")],
+            vec![failure("trusty-memory")],
+        );
         let v = serde_json::to_value(&report).expect("serialises");
         assert_eq!(v["command"], "updates");
         assert_eq!(v["count"], 1);
         assert_eq!(v["candidates"][0]["latest"], "0.20.0");
+        assert_eq!(v["failures"][0]["crate_name"], "trusty-memory");
     }
 
     /// Why: An empty candidate list must report count 0 cleanly.
@@ -149,7 +217,62 @@ mod tests {
     /// Test: This is the test.
     #[test]
     fn empty_report_count_zero() {
-        let report = UpdatesReport::build(vec![]);
-        assert_eq!(report.count, 0);
+        assert_eq!(report(vec![], vec![]).count, 0);
+    }
+
+    /// Why (#12474): every lookup failing printed "up to date" and exited 0.
+    /// What: two failures, no candidate: exit 1, "could not check", both
+    /// members named, no "up to date" line.
+    /// Test: This is the test.
+    #[test]
+    fn failed_lookups_render_could_not_check_and_exit_nonzero() {
+        let r = report(
+            vec![],
+            vec![failure("trusty-search"), failure("trusty-memory")],
+        );
+        let text = render_human(&r);
+        assert_eq!(r.exit_code(), 1, "{text}");
+        assert!(text.contains("could not check 2 tool(s)"), "{text}");
+        assert!(text.contains("trusty-search: connection refused"), "{text}");
+        assert!(text.contains("trusty-memory: connection refused"), "{text}");
+        assert!(!text.contains("up to date"), "{text}");
+    }
+
+    /// Why (#12474): a partial outage must still list what was checked.
+    /// What: one candidate, one failure: both rendered, exit 1.
+    /// Test: This is the test.
+    #[test]
+    fn partial_failure_lists_both() {
+        let r = report(
+            vec![candidate("trusty-search")],
+            vec![failure("trusty-memory")],
+        );
+        let text = render_human(&r);
+        assert_eq!(r.exit_code(), 1, "{text}");
+        assert!(text.contains("trusty-search  0.19.0 → 0.20.0"), "{text}");
+        assert!(text.contains("could not check 1 tool(s)"), "{text}");
+        assert!(text.contains("trusty-memory: connection refused"), "{text}");
+    }
+
+    /// Why (#12474): the all-current output and exit 0 stay as they were.
+    /// What: no candidate, no failure: exactly the up-to-date line, exit 0.
+    /// Test: This is the test.
+    #[test]
+    fn all_current_keeps_up_to_date_line_and_exit_zero() {
+        let r = report(vec![], vec![]);
+        assert_eq!(render_human(&r), "All stable-set tools are up to date.\n");
+        assert_eq!(r.exit_code(), 0);
+    }
+
+    /// Why (#12474): available updates with every lookup answered keep exit 0.
+    /// What: one candidate, no failure: exit 0, no "could not check".
+    /// Test: This is the test.
+    #[test]
+    fn available_updates_exit_zero() {
+        let r = report(vec![candidate("trusty-search")], vec![]);
+        let text = render_human(&r);
+        assert_eq!(r.exit_code(), 0);
+        assert!(text.starts_with("1 update(s) available:"), "{text}");
+        assert!(!text.contains("could not check"), "{text}");
     }
 }
