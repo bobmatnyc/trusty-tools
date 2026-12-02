@@ -6,7 +6,7 @@ watches the other Claude Code sessions in tmux.
 Phases A1 and A2 of [#9171](https://github.com/bobmatnyc/trusty-tools/issues/9171)
 are here: the crate skeleton with its leaf contracts, and Rust ports of the
 poller's pure logic. The poller loop itself is ported in A3 and reached through
-`tm architect <verb>`. The crate's 34 `trusty-architect-*` binaries ship in
+`tm architect <verb>`. The crate's 35 `trusty-architect-*` binaries ship in
 the release archives and `tctl install` places them in `$CARGO_HOME/bin` (#12265).
 
 ## Parity baseline
@@ -447,6 +447,26 @@ Departures from the scripts:
   beside the binary; the script runs `python3 python/trusty-architect/scripts/datg.py`.
 - The checkout is the one at or above the working directory; none refuses,
   exit 1. The scripts use their own location.
+
+## Task tracking (`tasks::track`, `trusty-architect-tasks`)
+
+The ports of `task_progress.py`, `task_tokens.py`, `track_gh.py` and
+`task_ingest.py` (#12292), one verb each, with the scripts' arguments:
+
+```
+trusty-architect-tasks task-progress [--since ISO|today] [--dry-run] [--no-sync]
+trusty-architect-tasks task-tokens {scan | report [--days N] [--top N]}
+trusty-architect-tasks track-gh [--repo owner/name ...] [--db PATH] [--dry-run]
+trusty-architect-tasks task-ingest [--hook | --path P [P ..] | --sweep [--days N] | --backfill [DAYS] | --backfill-usage [DAYS]] [--reattribute DAYS] [--stats] [--db PATH] [--projects DIR]
+```
+
+Until the poller flip every verb writes only under
+`<checkout>/local/cache/shadow/`: the trial `tasks.db`, `task-progress.json`,
+`task-tokens-state.json`, `track-gh.json` and the trial IL ledger `il/`
+(seeded once from the live `state.json`). A `--db` naming any other file is
+refused with exit 2. Live files are read only. `task-progress` never starts
+`il_dashboard_sync`. Watched repos and gh config directories come from the rig
+table; the checkouts root from `local/architect.json` `projects_root`.
 
 ## Read-only database queries (`secrets_client::dbro`, `trusty-architect-cli-profile db-ro`)
 
