@@ -595,6 +595,17 @@ async fn install_from_urls(
         .into());
     }
 
+    // #12470: a crate that cannot work without every table binary refuses a
+    // partial archive instead of placing what it has.
+    let missing = missing_required_binaries(crate_name, &binary_names);
+    if !missing.is_empty() {
+        return Err(anyhow::anyhow!(
+            "{archive_name} lacks {missing:?}, which {crate_name} needs beside \
+             its CLI; refusing a partial install"
+        )
+        .into());
+    }
+
     // Atomically place into the install directory.
     let placed = fetch::place_binaries(&extract_dir, install_dir, &binary_names)
         .context("placing binaries into install directory")?;
@@ -633,6 +644,28 @@ fn expected_binaries_among(
     }
     warn_unshipped_binaries(crate_name, &expected, &kept);
     kept
+}
+
+/// Crates whose every `installed_binaries` entry must be in the archive.
+///
+/// Why (#12470): trusty-summarizer converts PDF and Office files only through
+/// `trusty-summarizer-convert`; an archive without it is a broken release, not
+/// the dropped-alias case [`warn_unshipped_binaries`] tolerates.
+const ALL_BINARIES_REQUIRED: &[&str] = &["trusty-summarizer"];
+
+/// The table binaries of `crate_name` missing from `kept`, when the crate is
+/// in [`ALL_BINARIES_REQUIRED`]; empty otherwise.
+///
+/// Test: `summarizer_release_tests::an_archive_without_the_converter_fails_the_install`,
+/// `summarizer_release_tests::an_archive_with_the_converter_places_both_binaries`.
+fn missing_required_binaries(crate_name: &str, kept: &[String]) -> Vec<String> {
+    if !ALL_BINARIES_REQUIRED.contains(&crate_name) {
+        return Vec::new();
+    }
+    trusty_common::bin_resolve::installed_binaries(crate_name)
+        .into_iter()
+        .filter(|b| !kept.contains(b))
+        .collect()
 }
 
 /// Warn about a binary the shared table promises but the tarball did not ship.

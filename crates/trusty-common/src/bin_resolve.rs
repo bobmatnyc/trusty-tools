@@ -571,6 +571,12 @@ const CRATE_BINARIES: &[(&str, &[&str])] = &[
     // #12265: every `src/bin` target of trusty-architect, scheduler first (the
     // installer's health-gate binary). Mirrors release.yml's BINARIES list.
     ("trusty-architect", ARCHITECT_BINARIES),
+    // #12470: the archive carries the PDF/Office converter worker; release.yml
+    // builds both in workers/summarizer-convert.
+    (
+        "trusty-summarizer",
+        &["trusty-summarizer", "trusty-summarizer-convert"],
+    ),
 ];
 
 /// The 34 binaries `cargo install trusty-architect` places (#12265).

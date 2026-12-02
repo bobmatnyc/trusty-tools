@@ -15,7 +15,7 @@
 //! `scripts/check_summarizer_clean_install.sh`.
 //! Test: this module.
 
-use super::test_fixture::{Routes, serve_fixture, sha256_hex};
+use super::test_fixture::{serve_fixture, sha256_hex, Routes};
 use super::*;
 
 const CRATE: &str = "trusty-summarizer";
@@ -176,7 +176,7 @@ fn release_yml_archive(
     version: &str,
     target: &str,
 ) -> (String, Vec<u8>) {
-    use flate2::{Compression, write::GzEncoder};
+    use flate2::{write::GzEncoder, Compression};
     // Spelled here, not via `release::asset_filename`, so a drift between the
     // installer's name and release.yml's `${CRATE}-${VERSION}-${SUFFIX}` fails.
     let asset = format!("{CRATE}-{version}-{target}");

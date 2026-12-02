@@ -311,6 +311,10 @@ jobs:
       #   al2023_features – --features value for the AL2023 build
       #   al2023_best_effort – "false" makes the AL2023 legs required
       #     (default "true", set before the crate blocks)
+      #   cargo_dir      – directory cargo runs in (default "."). Another value
+      #     is a separate workspace with its own rust-toolchain.toml, whose
+      #     channel the build job installs; cargo there builds every package
+      #     named in BINARIES into the repo's target/ (#12470)
       #
       # NOTE (#5682): `native_linux_link` and `al2023_variant` are INDEPENDENT.
       # Until #5682 the single `al2023_variant` flag answered both "does this
@@ -332,6 +336,8 @@ jobs:
           # df-Da9: AL2023 legs are best-effort unless a crate block says
           # otherwise; only read when AL2023_VARIANT is "true".
           AL2023_BEST_EFFORT="true"
+          # #12470: the root workspace builds every crate but trusty-summarizer.
+          CARGO_DIR="."
 
           if [[ "$CRATE" == "trusty-search" ]]; then
             # Binaries: trusty-search + trusty-embedderd + trusty-embedderd-py
@@ -598,10 +604,14 @@ jobs:
             # `ort-download-binaries-native-tls`, the prebuilt GNU-ABI ONNX
             # Runtime archive trusty-memory links (#5682), so both Linux legs
             # link natively. No `load-dynamic` feature, so no AL2023 asset.
-            # The PDF/Office converter worker (workers/summarizer-convert) is a
-            # separate workspace and is not in this archive.
+            # #12470: the archive carries the PDF/Office converter worker
+            # `trusty-summarizer-convert` beside the CLI. Its workspace,
+            # workers/summarizer-convert, pins Rust 1.98.1 (above the 1.94
+            # MSRV), so both binaries build there. Both package names equal
+            # their binary names.
             CARGO_PKG="trusty-summarizer"
-            BINARIES="trusty-summarizer"
+            BINARIES="trusty-summarizer trusty-summarizer-convert"
+            CARGO_DIR="workers/summarizer-convert"
             SKIP_UI_BUILD="false"
             CARGO_FEATURES=""
             NO_DEFAULT_FEATURES="false"
@@ -670,6 +680,7 @@ jobs:
             echo "al2023_no_default=$AL2023_NO_DEFAULT"
             echo "al2023_features=$AL2023_FEATURES"
             echo "al2023_best_effort=$AL2023_BEST_EFFORT"
+            echo "cargo_dir=$CARGO_DIR"
             echo "bundled=false"
           } >> "$GITHUB_OUTPUT"
           # #12265: name every binary this run packages, so a dry run's setup
@@ -720,6 +731,7 @@ jobs:
           AL2023_NO_DEFAULT:    ${{ steps.config.outputs.al2023_no_default }}
           AL2023_FEATURES:      ${{ steps.config.outputs.al2023_features }}
           AL2023_BEST_EFFORT:   ${{ steps.config.outputs.al2023_best_effort }}
+          CARGO_DIR:            ${{ steps.config.outputs.cargo_dir }}
           CRATE:               ${{ steps.parse.outputs.crate }}
           VERSION:              ${{ steps.parse.outputs.version }}
         run: |
@@ -747,6 +759,7 @@ jobs:
               cargo_pkg=pkg,
               binaries=bins,
               skip_ui_build=skip_ui,
+              cargo_dir=os.environ["CARGO_DIR"],
           )
 
           # Portable-Linux glibc baseline (issue #2037): manylinux2014's floor,
@@ -1225,6 +1238,20 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
+      # #12470: a separate workspace (matrix.cargo_dir) pins its own channel
+      # in rust-toolchain.toml; install it with this leg's target.
+      - name: Install the cargo_dir workspace toolchain
+        if: matrix.cargo_dir != '.'
+        shell: bash
+        run: |
+          TOOLCHAIN_FILE="${{ matrix.cargo_dir }}/rust-toolchain.toml"
+          CHANNEL="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$TOOLCHAIN_FILE")"
+          if [[ -z "$CHANNEL" ]]; then
+            echo "::error::no channel in $TOOLCHAIN_FILE"
+            exit 1
+          fi
+          rustup toolchain install "$CHANNEL" --profile minimal --target "${{ matrix.target }}"
+
       # ── Cargo cache ─────────────────────────────────────────────────────────
       # AL2023 uses actions/cache directly (Swatinem requires Node.js 20+,
       # which the amazonlinux:2023 runner image does not provide).
@@ -1406,6 +1433,18 @@ jobs:
           NK_TARGET_NEONSDOT: ${{ (matrix.variant == 'al2023' && startsWith(matrix.target, 'aarch64')) && '0' || '' }}
         run: |
           CARGO_ARGS="-p ${{ matrix.cargo_pkg }} --release"
+
+          # #12470: a separate workspace builds every package named in
+          # BINARIES, with its own toolchain, into the repo's target/ so the
+          # package step finds them where it finds every other binary.
+          if [[ "${{ matrix.cargo_dir }}" != "." ]]; then
+            CARGO_ARGS="--release"
+            for PKG in ${{ join(matrix.binaries, ' ') }}; do
+              CARGO_ARGS="$CARGO_ARGS -p $PKG"
+            done
+            export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target"
+            cd "${{ matrix.cargo_dir }}"
+          fi
 
           if [[ "${{ matrix.no_default_features }}" == "true" ]]; then
             CARGO_ARGS="$CARGO_ARGS --no-default-features"
