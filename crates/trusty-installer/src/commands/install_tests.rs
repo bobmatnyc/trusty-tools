@@ -366,7 +366,7 @@ fn assert_fails_the_install_naming(failed: InstallOutcome, needle: &str) {
 async fn a_release_list_403_fails_the_install_naming_it() {
     let routes = release_list_route(403, r#"{"message":"API rate limit exceeded"}"#);
     let failed = optional_summarizer_after_cargo_failure(routes).await;
-    assert_fails_the_install_naming(failed, "403 Forbidden");
+    assert_fails_the_install_naming(failed, "client error (403");
 }
 
 /// Why (#12262): a server fault is not "no release published" either.
@@ -377,7 +377,7 @@ async fn a_release_list_403_fails_the_install_naming_it() {
 async fn a_release_list_500_fails_the_install_naming_it() {
     let routes = release_list_route(500, "upstream fault");
     let failed = optional_summarizer_after_cargo_failure(routes).await;
-    assert_fails_the_install_naming(failed, "500 Internal Server Error");
+    assert_fails_the_install_naming(failed, "server error (500");
 }
 
 /// Why (#12341, #12262): a release list that fetched fine and holds no
