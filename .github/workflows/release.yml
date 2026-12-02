@@ -544,6 +544,7 @@ jobs:
             # #12287: project-lifecycle added with the W2g project lifecycle port.
             # #12289: session added with the W3a-1 session control port.
             # #12294: il-jobs added with the W3e-1 ctx-watch port.
+            # #12292: tasks added with the W3d1 task-tracking entry points.
             ARCHITECT_BINS=(
               trusty-architect-sched
               trusty-architect-aliases
@@ -576,6 +577,7 @@ jobs:
               trusty-architect-state-archive
               trusty-architect-statusline-tee
               trusty-architect-task-wait-check
+              trusty-architect-tasks
               trusty-architect-usage
               trusty-architect-usage-probe
               trusty-architect-verify-claim
@@ -647,7 +649,7 @@ jobs:
             echo "  trusty-analyze, trusty-review, trusty-mpm,"
             echo "  trusty-code, trusty-console, trusty-summarizer,"
             echo "  trusty-installer (+ tctl alias)."
-            echo "  trusty-architect (34 binaries, #12265)."
+            echo "  trusty-architect (35 binaries, #12265)."
             echo "Library-only / internal crates (green-skip, no standalone binary):"
             echo "  trusty-common, trusty-embedderd, trusty-progress,"
             echo "  trusty-assistants, trusty-agents-common, tc-services,"
