@@ -53,7 +53,7 @@ const TOP_HELP: &str = "usage: doc_sync.py [-h]
                    {register,status,prepare-publish,record-publish,pull} ...
 
 doc_sync.py: publish markdown masters to Google Docs and capture Doc-side
-edits back (Bob 2026-10-21 09:31Z).
+edits back.
 
 positional arguments:
   {register,status,prepare-publish,record-publish,pull}

@@ -10,6 +10,7 @@ import datetime as dt
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -40,10 +41,14 @@ dsync.datetime = FixedDT
 dsync.now_iso = lambda: NOW
 
 
+# Drops a dated owner stamp (a capitalised name, a date and a UTC time in parentheses); goldens never carry one.
+STAMP = re.compile(r" \([A-Z][a-z]+ \d{4}-\d{2}-\d{2} \d{2}:\d{2}Z\)")
+
+
 def mask(text, tmp):
     if text is None:
         return None
-    return text.replace(tmp, "<TMP>")
+    return STAMP.sub("", text.replace(tmp, "<TMP>"))
 
 
 def seed(tmp, files):

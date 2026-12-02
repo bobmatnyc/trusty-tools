@@ -8,7 +8,7 @@
     "argv": [
      "-h"
     ],
-    "stdout": "usage: doc_sync.py [-h]\n                   {register,status,prepare-publish,record-publish,pull} ...\n\ndoc_sync.py: publish markdown masters to Google Docs and capture Doc-side\nedits back (Bob 2026-10-21 09:31Z).\n\npositional arguments:\n  {register,status,prepare-publish,record-publish,pull}\n\noptions:\n  -h, --help            show this help message and exit\n",
+    "stdout": "usage: doc_sync.py [-h]\n                   {register,status,prepare-publish,record-publish,pull} ...\n\ndoc_sync.py: publish markdown masters to Google Docs and capture Doc-side\nedits back.\n\npositional arguments:\n  {register,status,prepare-publish,record-publish,pull}\n\noptions:\n  -h, --help            show this help message and exit\n",
     "stderr": "",
     "code": 0,
     "exc": null
