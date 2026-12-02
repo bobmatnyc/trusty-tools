@@ -15,24 +15,11 @@ use std::sync::Arc;
 
 use super::ctx::{Ctx, Res, RouteError};
 use super::guard::origin_allowed;
-use super::harness_cache::HarnessBuild;
 use super::route::architect_get;
 use super::seam::PaneOutcome;
 use super::url::{first, py_float, py_int};
 use crate::build::BuildError;
 use crate::pyjson_load::PyValue;
-
-fn loads(text: &str) -> Result<PyValue, String> {
-    crate::pyjson_load::loads(text).map_err(|e| e.py_str())
-}
-
-fn harness_build(cx: &Ctx, fast: bool) -> HarnessBuild {
-    let views = Arc::clone(&cx.st.views);
-    Arc::new(move || {
-        let text = views.harness(fast).map_err(|e| e.to_string())?;
-        loads(&text)
-    })
-}
 
 /// `GET /api/il`.
 pub(crate) fn il(cx: &mut Ctx) -> Res {
@@ -53,7 +40,10 @@ pub(crate) fn harness(cx: &mut Ctx) -> Res {
         let snap = cx
             .st
             .harness_fast
-            .get(harness_build(cx, true), Some(std::time::Duration::ZERO))
+            .get(
+                super::live::harness_build(cx, true),
+                Some(std::time::Duration::ZERO),
+            )
             .map_err(RouteError::Internal)?;
         let aged = super::harness_cache::with_age(&snap, cx.st.opts.clock.now_unix());
         let body = crate::pyval::dumps(&aged, None, true).into_bytes();
@@ -68,7 +58,7 @@ pub(crate) fn harness(cx: &mut Ctx) -> Res {
     let snap = cx
         .st
         .harness
-        .get(harness_build(cx, false), None)
+        .get(super::live::harness_build(cx, false), None)
         .map_err(RouteError::Internal)?;
     let (body, gz) = {
         let mut memo = cx.st.hbody.lock().unwrap_or_else(|p| p.into_inner());
@@ -91,22 +81,6 @@ pub(crate) fn harness(cx: &mut Ctx) -> Res {
     )
 }
 
-/// `GET /api/harness/diff?id=`.
-pub(crate) fn harness_diff(cx: &mut Ctx) -> Res {
-    if !architect_get(cx)? {
-        return Ok(());
-    }
-    cx.st
-        .harness
-        .get(harness_build(cx, false), None)
-        .map_err(RouteError::Internal)?;
-    let id = first(&cx.query, "id").unwrap_or("").to_owned();
-    match cx.st.views.harness_diff(&id)? {
-        Some(d) => cx.send_json(200, &d),
-        None => cx.err(404, "not_found", "no such change"),
-    }
-}
-
 /// `GET /api/pane?session=&lines=`.
 pub(crate) fn pane(cx: &mut Ctx) -> Res {
     if !architect_get(cx)? {
@@ -119,17 +93,6 @@ pub(crate) fn pane(cx: &mut Ctx) -> Res {
         PaneOutcome::Unavailable(m) => cx.err(503, "unavailable", &m),
         PaneOutcome::Body(b) => cx.send_json(200, &b),
     }
-}
-
-/// `GET /api/fleet`, cached 4 s.
-pub(crate) fn fleet(cx: &mut Ctx) -> Res {
-    if !architect_get(cx)? {
-        return Ok(());
-    }
-    let views = Arc::clone(&cx.st.views);
-    let build: HarnessBuild = Arc::new(move || loads(&views.fleet().map_err(|e| e.to_string())?));
-    let snap = cx.st.fleet.get(build, None).map_err(RouteError::Internal)?;
-    cx.send_value(200, &snap)
 }
 
 /// `GET /api/projects`: the view gets `{session name: doc id}`.

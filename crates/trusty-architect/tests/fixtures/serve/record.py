@@ -3,14 +3,17 @@
 Usage: python3 -I record.py <architect checkout> <freeze commit>
 Writes expected.json beside this file. The frozen `scripts/` tree is extracted with
 freeze_source.extract; dashboard-serve.py runs on 127.0.0.1 port 0 only, over a copy of
-tree/ in a temp dir. Every view module the server calls (W4b, harness, secrets, chat) is
-replaced by a fake that returns a fixed body from views.json or echoes its inputs, the same
-fakes tests/dashboard_serve_parity.rs plugs into the Rust seam. No tmux, gh, Keychain or
-tailscale call is made; cancel sends are no-ops.
+tree/ in a temp dir. Every view module the server calls (W4b, secrets, chat) is replaced by
+a fake that returns a fixed body from views.json or echoes its inputs, the same fakes
+tests/dashboard_serve_parity.rs plugs into the Rust seam. dashboard_harness runs for real
+over tree/inbox and tree/claude, with its clock fixed at NOW, a fixed tmux session set and
+dashboard_archctx.architect_ctx faked. `harness` in the golden holds direct calls of the
+harness functions (inputs and outputs), read by src/dashboard/harness/tests.rs. No tmux, gh,
+Keychain or tailscale call is made; cancel sends are no-ops.
 Normalised in the golden: Date and Server values, the temp tree path, plain or resolved (<ROOT>), a store add's
 random id (<ID>), and a gzip body (recorded decompressed, its length as <GZ-LEN>).
 """
-import copy, gzip, hashlib, json, os, re, shutil, socket, sys, tempfile, threading, time
+import copy, difflib, gzip, hashlib, json, os, re, shutil, socket, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -33,6 +36,8 @@ CASES = json.load(open(os.path.join(HERE, "cases.json")))
 MTIME = 4070908800
 TAILNET = "tail.example.ts.net"
 FIXED_TS = "2099-01-01T00:00:00Z"
+NOW = MTIME + 60          # the harness clock
+TMUX = {"tm-alpha", "tm-gamma"}
 
 
 # ---- fakes: the same echo rules as the Rust FakeViews ----
@@ -91,11 +96,18 @@ def _upload(store, item, name, rfile, n, sched, il, root, actor="page"):
     return {"item": item, "name": name, "bytes": len(data), "actor": actor}
 
 
+class FixedTime:
+    """dashboard_harness's `time` module: time() is NOW (the server's own clock stays real)."""
+    def time(self):
+        return float(NOW)
+
+
 def install_fakes():
     serve.dashboard_il.aggregate = lambda *a, **k: copy.deepcopy(V["il"])
-    serve.Handler._harness = lambda self, fast=False: copy.deepcopy(V["harness_fast" if fast else "harness"])
-    serve.Handler._fleet = lambda self: copy.deepcopy(V["fleet"])
-    serve.dashboard_harness.doc_diff = lambda i, now=None: copy.deepcopy(V["harness_diff"]) if i == "c0ffee" else None
+    serve.dashboard_harness.time = FixedTime()
+    serve.dashboard_harness.tmux_sessions = lambda run=None: set(TMUX)
+    serve.dashboard_harness.dashboard_archctx.architect_ctx = lambda pd, root: copy.deepcopy(V["archctx"])
+    serve.dashboard_il.session_views = lambda il, sessions: {"fake_il": sorted(sessions)}
     serve.dashboard_pane.capture = _pane
     serve.cli_profiles_mod.snapshot = _profiles
     serve.dashboard_build.build = lambda now, days, cache_dir=None, context=None: {"view": "build", "days": days}
@@ -240,9 +252,117 @@ def parse(data, tree):
     return {"status_line": lines[0], "headers": norm, "gzip": gz, "body": text}
 
 
+# ---- direct harness calls (#12302 W5b sub-slice 2) ----
+H_INPUTS = {
+    "sessions": [
+        {"name": "tm-alpha", "project": "fixture", "goal": "G01 · Ship the fixture", "summary": "Working on   the parser", "state": "working"},
+        {"name": "tm-beta", "state": "parked", "updated": "2099-01-01T00:00:00Z"},
+        {"name": "tm-gamma", "goal": "G02", "state": "refreshing"},
+        {"name": "tm-gone", "updated": "2098-12-31T12:00:00Z", "state": "working"},
+        {"name": "tm-old", "updated": "2098-01-01T00:00:00Z"},
+        "not a dict", {"note": "no name"}],
+    "items": [
+        {"kind": "task", "session": "tm-alpha", "status": "open", "id": "T1", "title": "Open   task"},
+        {"kind": "task", "session": "tm-alpha", "status": "done", "id": "T2", "title": "Done task"},
+        {"kind": "task", "session": "tm-alpha", "status": "open", "blocks_session": True, "title": "Blocked task"},
+        {"kind": "task", "session": "tm-alpha", "status": "wont_do", "id": "T4"},
+        {"status": "open", "blocks_session": True, "session": "tm-gamma"},
+        {"kind": "decision", "session": "tm-alpha", "status": "open"}],
+    "goals": [
+        {"kind": "factory", "sessions": ["tm-gamma"], "lifecycle": "active"},
+        {"kind": "factory", "sessions": ["tm-beta"], "lifecycle": "done"},
+        {"kind": "goal", "sessions": ["tm-alpha"]}],
+    "project_cwds": {"tm-alpha": "/fixture/alpha-proj", "tm-beta": "/fixture/beta-proj"},
+    "roots": {"fixture": "/fixture", "architect": "/fixture/arch"},
+    "tmux": ["tm-alpha", "tm-architect-poll", "tm-gamma", "tm-zeta"],
+    "session_status": [[d, a, r, g] for d in (None, "parked", "refreshing", "working", "idle") for a in (True, False)
+                       for r in (None, "working", "exited", "idle") for g in (False, True)],
+    "map_state": [
+        [None, None, None, True, [], False], [None, None, None, False, ["ok"], False], [None, None, None, False, ["slow", "done"], False],
+        [None, None, None, False, ["park"], False], [None, None, None, False, [], True], ["working", 0, 19999, False, [], False],
+        ["working", 0, 20000, False, [], False], ["working", 0, None, False, [], False], ["idle", 15, None, False, [], False],
+        ["idle", 16, None, False, [], False], ["idle", 16, None, False, [], True], ["idle", None, None, False, [], False],
+        ["idle", 0, 5, False, [], False], ["idle", 99.5, 5, False, [], False], ["working", 0, 19999.5, False, [], False]],
+    "architect_state": [[0, 0, None], [NOW - 600, 0, None], [NOW - 601, 0, "sleeping"], [0, NOW - 10, "sleeping"], [0, 0, "awake"]],
+    "one_line": [["  two   words  ", 160], ["x" * 20, 10], ["x" * 10, 10], [None, 160], [0, 160], [[1, 2], 160], [{"a": 1}, 160],
+                 [3.5, 160], [True, 160], ["token: abc and Secret=def", 160], ["\u017fecret=x", 160], ["api_\u212aey = v1", 160],
+                 ["apikey:v", 160], ["api-key:", 160], ["password  =  p w", 160], ["passwd=1 bearer=2", 160],
+                 ["Bearer\tabc", 160], ["secretkey=1", 160], ["\u0130token=x", 160], ["tab\tand\u00a0nbsp", 160],
+                 ["token=" + "y" * 200, 40]],
+    "scrub": ["ghp_abcdefghijkl", "xghp_abcdefghijklmnop", "AKIAABCDEFGHIJKL", "akiaabcdefghijklm", "sk-short",
+              "\u017fk-abcdefghijklmn", "github_pat_ABCDEFGHIJKL_more", "a sk-abcdefghijklmnop.b", None, 5, "",
+              "line one token=a\nsecret: b\n\npasswd = c d", "\u00e9ghp_abcdefghijklmn", "x" * 20010],
+    "denied": ["/a/b/.env", "/a/Secret.md", "/a/node_modules/x.md", "/a/target/x", "/a/.git/config", "/a/id_rsa.pub",
+               "/a/cert.PEM", "/a/ok.md", "/a/key.p12", "/a/b.pfx", "/a/my.envelope", "/a/b/credentials.json", "/targets/x.md"],
+    "resolve": [["gamma", ["tm-alpha", "tm-gamma"]], ["tm-alpha", ["tm-alpha"]], ["alpha", ["tm-alpha-2"]],
+                ["alpha-2", ["alpha-2-9"]], ["x", []], ["tm-x", ["tm-x-01"]]],
+    "unified_diff": [
+        ["", "a\nb\n"], ["a\nb\nc\n", ""], ["same\n", "same\n"], ["", ""],
+        ["\n".join("l%d" % i for i in range(20)), "\n".join(("L%d" % i if i in (3, 15) else "l%d" % i) for i in range(20))],
+        ["a\nb\nc\nd\ne", "a\nB\nc\nd\nE\nf"], ["x\r\ny\u2028z", "x\ny\nz"],
+        ["\n".join(["}"] * 5 + ["x"]), "\n".join(("}" if i % 2 else "line %d" % i) for i in range(250))]],
+    "titles": ["titles/titled.md", "titles/no-title_file.v2.md", "titles/blob.bin", "titles/missing-file.md", "titles/..hidden"],
+    "locs": ["titles/titled.md", "titles/no-title_file.v2.md", "titles/blob.bin", "titles/empty.txt", "titles/missing.txt", "titles"],
+    "tmux_runs": [[0, "tm-a\n tm-b \n\n", ""], [1, "", "no server running on /tmp/x"], [1, "", "error connecting"], None],
+}
+
+
+class _Run:
+    def __init__(self, spec):
+        self.spec = spec
+
+    def __call__(self, *a, **k):
+        if self.spec is None:
+            raise OSError("tmux not found")
+        code, out, err = self.spec
+        return type("R", (), {"returncode": code, "stdout": out, "stderr": err})()
+
+
+def record_harness():
+    """Direct calls of the frozen dashboard_harness over a temp copy of tree/; {inputs, now, cases}."""
+    H, I = serve.dashboard_harness, json.loads(json.dumps(H_INPUTS))
+    tree = make_tree()
+    inbox, claude = os.path.join(tree, "inbox"), os.path.join(tree, "claude")
+    real_ctx = H.dashboard_archctx.architect_ctx
+    H.dashboard_archctx.architect_ctx = lambda pd, root: dict(V["archctx"], root=root)
+    out = {}
+
+    def run(now, fast=False, tmux=True, user_state="sleeping"):
+        return H.build(inbox, claude, I["sessions"], I["items"], now=now, project_cwds=I["project_cwds"], roots=I["roots"],
+                       goal_docs=I["goals"], user_state=user_state, tmux=set(I["tmux"]) if tmux else None, fast=fast)
+    out["build"] = run(NOW)
+    out["build_fast"] = run(NOW, fast=True, tmux=False, user_state=None)
+    for d in out["build"]["docs"]:
+        out["diff:" + d["id"]] = H.doc_diff(d["id"])
+    out["diff:unknown"] = H.doc_diff("000000000000")
+    out["build_later"] = run(NOW + 2 * 3600)
+    live = H.read_json(os.path.join(inbox, "dashboard-live.json"))
+    out["fleet"] = H.fleet_status(I["sessions"], I["goals"], set(I["tmux"]), live, now=NOW)
+    out["fleet_no_tmux"] = H.fleet_status(I["sessions"], I["goals"], None, live, now=NOW)
+    out["fleet_no_live"] = H.fleet_status(I["sessions"], I["goals"], None, None, now=NOW)
+    out["session_status"] = [H.session_status(*c) for c in I["session_status"]]
+    out["map_state"] = [H.map_state(r, i, t, b, [{"state": a} for a in ag], messaged=m) for r, i, t, b, ag, m in I["map_state"]]
+    out["architect_state"] = [H.architect_state(w, m, u, NOW) for w, m, u in I["architect_state"]]
+    out["one_line"] = [H.one_line(t, n) for t, n in I["one_line"]]
+    out["scrub"] = [H._scrub(t) for t in I["scrub"]]
+    out["denied"] = [H._doc_denied(p) for p in I["denied"]]
+    out["resolve"] = [H.resolve_target(t, n) for t, n in I["resolve"]]
+    out["unified_diff"] = ["\n".join(difflib.unified_diff(a.splitlines(), b.splitlines(), "before", "after", lineterm="", n=2))
+                           for a, b in I["unified_diff"]]
+    out["titles"] = [H.doc_title(os.path.join(tree, r)) for r in I["titles"]]
+    out["locs"] = [H.file_loc(os.path.join(tree, r)) for r in I["locs"]]
+    out["tmux_runs"] = [(sorted(x) if x is not None else None) for x in (H.tmux_sessions(_Run(sp)) for sp in I["tmux_runs"])]
+    H.dashboard_archctx.architect_ctx = real_ctx
+    shutil.rmtree(os.path.dirname(tree))
+    return {"now": NOW, "inputs": I, "cases": {k: json.dumps(v) for k, v in out.items()}}
+
+
 def main():
-    install_fakes()
     seed_fixture()
+    harness = record_harness()   # before the fakes: the real tmux_sessions over a fake runner
+    install_fakes()
+    H = serve.dashboard_harness   # the server starts with fresh harness state, as the Rust server does
+    H._doc_state, H._agent_cache, H._title_cache, H._loc_cache = {"off": {}, "changes": [], "sends": []}, {}, {}, {}
     servers = {k: start(k) for k in ("architect", "session", "broken")}
     # brief_views.archive_root(): the architect server's tree/archive (moved briefs keep their old path)
     os.environ["ARCHITECT_BRIEFS_ARCHIVE"] = os.path.join(servers["architect"][1], "archive")
@@ -256,7 +376,7 @@ def main():
         out.append(dict(name=case["name"], **got))
         time.sleep(0.01)
     golden = {"source": freeze_source.source(CHECKOUT, FREEZE, ["dashboard-serve.py"], SRC),
-              "view_bodies": {k: json.dumps(v) for k, v in V.items()}, "cases": out}
+              "view_bodies": {k: json.dumps(v) for k, v in V.items()}, "cases": out, "harness": harness}
     with open(os.path.join(HERE, "expected.json"), "w") as f:
         json.dump(golden, f, indent=1)
         f.write("\n")

@@ -84,12 +84,9 @@
  },
  "view_bodies": {
   "il": "{\"projects\": [{\"name\": \"alpha\", \"open\": 2, \"ledger\": \"aq-001\"}], \"generated\": \"2099-01-01T00:00:00Z\"}",
-  "harness": "{\"generated\": \"2099-01-01T00:00:00Z\", \"epoch\": 4070908800, \"window_s\": 1800, \"architect\": {\"state\": \"ok\", \"ctx_k\": 120.5, \"approach_k\": null, \"bar_k\": null}, \"sessions\": [{\"name\": \"tm-alpha\", \"goal\": \"G01\", \"goal_title\": \"Ship the synthetic fixture\", \"state\": \"ok\", \"status\": \"working\", \"raw_state\": \"working\", \"idle_min\": 0, \"ctx_k\": 40, \"tokens_1h\": 30000, \"summary\": \"Writing the fixture tree for the parity test; nothing here is real data.\", \"agents\": [], \"tasks\": [{\"id\": \"aq-T01\", \"title\": \"Fixture task one\", \"state\": \"open\"}]}, {\"name\": \"tm-beta\", \"goal\": \"G02\", \"goal_title\": \"Second synthetic goal\", \"state\": \"slow\", \"status\": \"waiting\", \"raw_state\": \"idle\", \"idle_min\": 5, \"ctx_k\": 80, \"tokens_1h\": 100, \"summary\": \"Waiting on a synthetic decision; this padding keeps the body above the gzip threshold.\", \"agents\": [], \"tasks\": []}, {\"name\": \"tm-gamma\", \"goal\": \"\", \"goal_title\": \"\", \"state\": \"park\", \"status\": \"inactive\", \"raw_state\": null, \"idle_min\": 90, \"ctx_k\": null, \"tokens_1h\": null, \"summary\": \"Parked synthetic session with a long summary line so the snapshot is large enough to compress well.\", \"agents\": [], \"tasks\": []}], \"messages\": [{\"ts\": \"2099-01-01T00:00:00Z\", \"epoch\": 4070908800, \"dir\": \"in\", \"session\": \"tm-alpha\", \"kind\": \"msg\", \"text\": \"synthetic message one, padded out to make the harness snapshot body longer than fourteen hundred bytes\"}, {\"ts\": \"2099-01-01T00:00:01Z\", \"epoch\": 4070908801, \"dir\": \"out\", \"session\": \"tm-beta\", \"kind\": \"relay\", \"text\": \"synthetic relay two, padded out to make the harness snapshot body longer than fourteen hundred bytes\"}, {\"ts\": \"2099-01-01T00:00:02Z\", \"epoch\": 4070908802, \"dir\": \"in\", \"session\": \"tm-gamma\", \"kind\": \"blocker\", \"text\": \"synthetic blocker three, padded out to make the harness snapshot body longer than fourteen hundred bytes\"}], \"docs\": [], \"sources\": {\"live\": \"ok\", \"feed\": \"ok\", \"sessions\": \"ok\", \"items\": \"ok\", \"messages\": \"ok\", \"relays\": \"ok\", \"events\": \"ok\", \"agents\": \"ok\", \"docs\": \"empty\"}}",
-  "harness_fast": "{\"generated\": \"2099-01-01T00:00:00Z\", \"epoch\": 4070908800, \"sessions\": [], \"docs\": [], \"sources\": {\"docs\": \"pending\"}}",
-  "harness_diff": "{\"id\": \"c0ffee\", \"path\": \"/fixture/notes/plan.md\", \"tool\": \"Edit\", \"ts\": \"2099-01-01T00:00:00Z\", \"new_file\": false, \"diff\": \"--- before\\n+++ after\\n@@ -1 +1 @@\\n-old\\n+new\"}",
-  "fleet": "{\"sessions\": {\"tm-alpha\": {\"status\": \"working\", \"alive\": true, \"managed\": true}}, \"count\": 1, \"inactive\": 0, \"il\": {}}",
   "briefs": "[{\"project\": \"architect\", \"path\": \"docs/briefs/2026-01-01-b.md\", \"title\": \"Dated brief\", \"id\": \"B0aa\"}]",
-  "build_items": "[{\"kind\": \"ci\", \"repo\": \"org-a/alpha\", \"id\": \"11\", \"status\": \"running\"}, {\"kind\": \"ci\", \"repo\": \"org-a/alpha\", \"id\": \"12\", \"status\": \"completed\"}, {\"kind\": \"ci\", \"repo\": \"org-a/alpha\", \"id\": \"13\", \"status\": \"queued\"}]"
+  "build_items": "[{\"kind\": \"ci\", \"repo\": \"org-a/alpha\", \"id\": \"11\", \"status\": \"running\"}, {\"kind\": \"ci\", \"repo\": \"org-a/alpha\", \"id\": \"12\", \"status\": \"completed\"}, {\"kind\": \"ci\", \"repo\": \"org-a/alpha\", \"id\": \"13\", \"status\": \"queued\"}]",
+  "archctx": "{\"ctx_k\": 120.5, \"approach_k\": 150, \"bar_k\": 180}"
  },
  "cases": [
   {
@@ -2538,7 +2535,7 @@
     ],
     [
      "Content-Length",
-     "1988"
+     "4207"
     ],
     [
      "Cache-Control",
@@ -2554,7 +2551,7 @@
     ]
    ],
    "gzip": false,
-   "body": "{\"generated\": \"2099-01-01T00:00:00Z\", \"epoch\": 4070908800, \"window_s\": 1800, \"architect\": {\"state\": \"ok\", \"ctx_k\": 120.5, \"approach_k\": null, \"bar_k\": null}, \"sessions\": [{\"name\": \"tm-alpha\", \"goal\": \"G01\", \"goal_title\": \"Ship the synthetic fixture\", \"state\": \"ok\", \"status\": \"working\", \"raw_state\": \"working\", \"idle_min\": 0, \"ctx_k\": 40, \"tokens_1h\": 30000, \"summary\": \"Writing the fixture tree for the parity test; nothing here is real data.\", \"agents\": [], \"tasks\": [{\"id\": \"aq-T01\", \"title\": \"Fixture task one\", \"state\": \"open\"}]}, {\"name\": \"tm-beta\", \"goal\": \"G02\", \"goal_title\": \"Second synthetic goal\", \"state\": \"slow\", \"status\": \"waiting\", \"raw_state\": \"idle\", \"idle_min\": 5, \"ctx_k\": 80, \"tokens_1h\": 100, \"summary\": \"Waiting on a synthetic decision; this padding keeps the body above the gzip threshold.\", \"agents\": [], \"tasks\": []}, {\"name\": \"tm-gamma\", \"goal\": \"\", \"goal_title\": \"\", \"state\": \"park\", \"status\": \"inactive\", \"raw_state\": null, \"idle_min\": 90, \"ctx_k\": null, \"tokens_1h\": null, \"summary\": \"Parked synthetic session with a long summary line so the snapshot is large enough to compress well.\", \"agents\": [], \"tasks\": []}], \"messages\": [{\"ts\": \"2099-01-01T00:00:00Z\", \"epoch\": 4070908800, \"dir\": \"in\", \"session\": \"tm-alpha\", \"kind\": \"msg\", \"text\": \"synthetic message one, padded out to make the harness snapshot body longer than fourteen hundred bytes\"}, {\"ts\": \"2099-01-01T00:00:01Z\", \"epoch\": 4070908801, \"dir\": \"out\", \"session\": \"tm-beta\", \"kind\": \"relay\", \"text\": \"synthetic relay two, padded out to make the harness snapshot body longer than fourteen hundred bytes\"}, {\"ts\": \"2099-01-01T00:00:02Z\", \"epoch\": 4070908802, \"dir\": \"in\", \"session\": \"tm-gamma\", \"kind\": \"blocker\", \"text\": \"synthetic blocker three, padded out to make the harness snapshot body longer than fourteen hundred bytes\"}], \"docs\": [], \"sources\": {\"live\": \"ok\", \"feed\": \"ok\", \"sessions\": \"ok\", \"items\": \"ok\", \"messages\": \"ok\", \"relays\": \"ok\", \"events\": \"ok\", \"agents\": \"ok\", \"docs\": \"empty\"}}"
+   "body": "{\"generated\": \"2099-01-01T00:01:00Z\", \"epoch\": 4070908860, \"window_s\": 1800, \"architect\": {\"ctx_k\": 120.5, \"approach_k\": 150, \"bar_k\": 180, \"state\": \"ok\"}, \"sessions\": [{\"name\": \"tm-alpha\", \"goal\": \"\", \"goal_title\": \"\", \"state\": \"ok\", \"status\": \"working\", \"raw_state\": \"working\", \"idle_min\": 0, \"ctx_k\": 120.5, \"tokens_1h\": 15000, \"summary\": \"\", \"agents\": [{\"id\": \"a1b2c3d4\", \"type\": \"engineer\", \"task\": \"Port the fixture parser\", \"state\": \"ok\", \"elapsed_s\": 60, \"tokens\": 420, \"ctx_k\": 1.2, \"events\": [{\"epoch\": 4070908805, \"tool\": \"Read\", \"file\": \"parse.rs\"}, {\"epoch\": 4070908820, \"tool\": \"Edit\", \"file\": \"parse.rs\"}], \"act\": \"Edit parse.rs\", \"worktree\": true, \"branch\": \"port/fixture\"}], \"tasks\": []}, {\"name\": \"tm-architect-poll\", \"goal\": \"\", \"goal_title\": \"\", \"state\": \"slow\", \"status\": \"inactive\", \"raw_state\": \"idle\", \"idle_min\": 1, \"ctx_k\": null, \"tokens_1h\": null, \"summary\": \"\", \"agents\": [], \"tasks\": []}, {\"name\": \"tm-beta\", \"goal\": \"\", \"goal_title\": \"\", \"state\": \"stop\", \"status\": \"inactive\", \"raw_state\": \"idle\", \"idle_min\": 40, \"ctx_k\": null, \"tokens_1h\": null, \"summary\": \"\", \"agents\": [], \"tasks\": []}, {\"name\": \"tm-delta\", \"goal\": \"\", \"goal_title\": \"\", \"state\": \"slow\", \"status\": \"inactive\", \"raw_state\": \"exited\", \"idle_min\": null, \"ctx_k\": null, \"tokens_1h\": null, \"summary\": \"\", \"agents\": [], \"tasks\": []}, {\"name\": \"tm-gamma\", \"goal\": \"\", \"goal_title\": \"\", \"state\": \"ok\", \"status\": \"working\", \"raw_state\": \"idle\", \"idle_min\": 3, \"ctx_k\": 40, \"tokens_1h\": 30000, \"summary\": \"\", \"agents\": [{\"id\": \"cafe0001\", \"type\": \"agent\", \"task\": \"\", \"state\": \"ok\", \"elapsed_s\": 50, \"tokens\": 50, \"ctx_k\": null, \"events\": [{\"epoch\": 4070908815, \"tool\": \"Bash\", \"file\": \"\"}], \"act\": \"Bash\", \"worktree\": false, \"branch\": \"\"}], \"tasks\": []}], \"messages\": [{\"ts\": \"2099-01-01T00:00:20Z\", \"epoch\": 4070908820, \"dir\": \"in\", \"session\": \"tm-alpha\", \"kind\": \"msg\", \"text\": \"Status: parser landed\"}, {\"ts\": \"2099-01-01T00:00:30Z\", \"epoch\": 4070908830, \"dir\": \"in\", \"session\": \"tm-beta\", \"kind\": \"blocker\", \"text\": \"Blocked on fixture review, api_key=[redacted]\"}, {\"ts\": \"2099-01-01T00:00:40Z\", \"epoch\": 4070908840, \"dir\": \"out\", \"session\": \"tm-gamma\", \"kind\": \"relay\", \"text\": \"Relay: please rebase, token=[redacted]\"}], \"docs\": [{\"id\": \"966520e690d9\", \"title\": \"guide\", \"full\": \"/fixture/docs/guide.md\", \"path\": \"/fixture/docs/guide.md\", \"project\": \"docs\", \"rel\": \"guide.md\", \"view\": null, \"kind\": \"doc\", \"loc\": null, \"session\": \"tm-alpha\", \"agent\": \"f00dfeed\", \"tool\": \"Write\", \"ts\": \"2099-01-01T00:00:30Z\", \"epoch\": 4070908830, \"n\": 1}, {\"id\": \"6f0f82e28c91\", \"title\": \"parse.rs\", \"full\": \"/fixture/src/parse.rs\", \"path\": \"/fixture/src/parse.rs\", \"project\": \"src\", \"rel\": \"parse.rs\", \"view\": null, \"kind\": \"code\", \"loc\": null, \"session\": \"tm-alpha\", \"agent\": \"a1b2c3d4\", \"tool\": \"Edit\", \"ts\": \"2099-01-01T00:00:20Z\", \"epoch\": 4070908820, \"n\": 1}, {\"id\": \"434b67b9ed6b\", \"title\": \"README\", \"full\": \"/fixture/beta/README.md\", \"path\": \"/fixture/beta/README.md\", \"project\": \"beta\", \"rel\": \"README.md\", \"view\": null, \"kind\": \"doc\", \"loc\": null, \"session\": \"tm-beta\", \"agent\": \"\", \"tool\": \"Edit\", \"ts\": \"2098-12-31T23:40:00Z\", \"epoch\": 4070907600, \"n\": 1}, {\"id\": \"0e3f40b01c6d\", \"title\": \"keys\", \"full\": \"/fixture/notes/keys.md\", \"path\": \"/fixture/notes/keys.md\", \"project\": \"notes\", \"rel\": \"keys.md\", \"view\": null, \"kind\": \"doc\", \"loc\": null, \"session\": \"tm-alpha\", \"agent\": \"\", \"tool\": \"Write\", \"ts\": \"2098-12-31T23:26:00Z\", \"epoch\": 4070906760, \"n\": 1}, {\"id\": \"6c52ef6b0007\", \"title\": \"lib.rs\", \"full\": \"/fixture/src/lib.rs\", \"path\": \"/fixture/src/lib.rs\", \"project\": \"src\", \"rel\": \"lib.rs\", \"view\": null, \"kind\": \"code\", \"loc\": null, \"session\": \"tm-alpha\", \"agent\": \"\", \"tool\": \"MultiEdit\", \"ts\": \"2098-12-31T23:25:00Z\", \"epoch\": 4070906700, \"n\": 1}, {\"id\": \"8feb48be03c2\", \"title\": \"plan\", \"full\": \"/fixture/notes/plan.md\", \"path\": \"/fixture/notes/plan.md\", \"project\": \"notes\", \"rel\": \"plan.md\", \"view\": null, \"kind\": \"doc\", \"loc\": null, \"session\": \"tm-alpha\", \"agent\": \"\", \"tool\": \"Edit\", \"ts\": \"2098-12-31T23:20:00Z\", \"epoch\": 4070906400, \"n\": 2}], \"sources\": {\"live\": \"ok\", \"feed\": \"ok\", \"sessions\": \"ok\", \"items\": \"ok\", \"messages\": \"ok\", \"relays\": \"ok\", \"events\": \"ok\", \"agents\": \"ok\", \"docs\": \"ok\"}}"
   },
   {
    "name": "api-harness-gzip",
@@ -2598,7 +2595,7 @@
     ]
    ],
    "gzip": true,
-   "body": "{\"generated\": \"2099-01-01T00:00:00Z\", \"epoch\": 4070908800, \"window_s\": 1800, \"architect\": {\"state\": \"ok\", \"ctx_k\": 120.5, \"approach_k\": null, \"bar_k\": null}, \"sessions\": [{\"name\": \"tm-alpha\", \"goal\": \"G01\", \"goal_title\": \"Ship the synthetic fixture\", \"state\": \"ok\", \"status\": \"working\", \"raw_state\": \"working\", \"idle_min\": 0, \"ctx_k\": 40, \"tokens_1h\": 30000, \"summary\": \"Writing the fixture tree for the parity test; nothing here is real data.\", \"agents\": [], \"tasks\": [{\"id\": \"aq-T01\", \"title\": \"Fixture task one\", \"state\": \"open\"}]}, {\"name\": \"tm-beta\", \"goal\": \"G02\", \"goal_title\": \"Second synthetic goal\", \"state\": \"slow\", \"status\": \"waiting\", \"raw_state\": \"idle\", \"idle_min\": 5, \"ctx_k\": 80, \"tokens_1h\": 100, \"summary\": \"Waiting on a synthetic decision; this padding keeps the body above the gzip threshold.\", \"agents\": [], \"tasks\": []}, {\"name\": \"tm-gamma\", \"goal\": \"\", \"goal_title\": \"\", \"state\": \"park\", \"status\": \"inactive\", \"raw_state\": null, \"idle_min\": 90, \"ctx_k\": null, \"tokens_1h\": null, \"summary\": \"Parked synthetic session with a long summary line so the snapshot is large enough to compress well.\", \"agents\": [], \"tasks\": []}], \"messages\": [{\"ts\": \"2099-01-01T00:00:00Z\", \"epoch\": 4070908800, \"dir\": \"in\", \"session\": \"tm-alpha\", \"kind\": \"msg\", \"text\": \"synthetic message one, padded out to make the harness snapshot body longer than fourteen hundred bytes\"}, {\"ts\": \"2099-01-01T00:00:01Z\", \"epoch\": 4070908801, \"dir\": \"out\", \"session\": \"tm-beta\", \"kind\": \"relay\", \"text\": \"synthetic relay two, padded out to make the harness snapshot body longer than fourteen hundred bytes\"}, {\"ts\": \"2099-01-01T00:00:02Z\", \"epoch\": 4070908802, \"dir\": \"in\", \"session\": \"tm-gamma\", \"kind\": \"blocker\", \"text\": \"synthetic blocker three, padded out to make the harness snapshot body longer than fourteen hundred bytes\"}], \"docs\": [], \"sources\": {\"live\": \"ok\", \"feed\": \"ok\", \"sessions\": \"ok\", \"items\": \"ok\", \"messages\": \"ok\", \"relays\": \"ok\", \"events\": \"ok\", \"agents\": \"ok\", \"docs\": \"empty\"}}"
+   "body": "{\"generated\": \"2099-01-01T00:01:00Z\", \"epoch\": 4070908860, \"window_s\": 1800, \"architect\": {\"ctx_k\": 120.5, \"approach_k\": 150, \"bar_k\": 180, \"state\": \"ok\"}, \"sessions\": [{\"name\": \"tm-alpha\", \"goal\": \"\", \"goal_title\": \"\", \"state\": \"ok\", \"status\": \"working\", \"raw_state\": \"working\", \"idle_min\": 0, \"ctx_k\": 120.5, \"tokens_1h\": 15000, \"summary\": \"\", \"agents\": [{\"id\": \"a1b2c3d4\", \"type\": \"engineer\", \"task\": \"Port the fixture parser\", \"state\": \"ok\", \"elapsed_s\": 60, \"tokens\": 420, \"ctx_k\": 1.2, \"events\": [{\"epoch\": 4070908805, \"tool\": \"Read\", \"file\": \"parse.rs\"}, {\"epoch\": 4070908820, \"tool\": \"Edit\", \"file\": \"parse.rs\"}], \"act\": \"Edit parse.rs\", \"worktree\": true, \"branch\": \"port/fixture\"}], \"tasks\": []}, {\"name\": \"tm-architect-poll\", \"goal\": \"\", \"goal_title\": \"\", \"state\": \"slow\", \"status\": \"inactive\", \"raw_state\": \"idle\", \"idle_min\": 1, \"ctx_k\": null, \"tokens_1h\": null, \"summary\": \"\", \"agents\": [], \"tasks\": []}, {\"name\": \"tm-beta\", \"goal\": \"\", \"goal_title\": \"\", \"state\": \"stop\", \"status\": \"inactive\", \"raw_state\": \"idle\", \"idle_min\": 40, \"ctx_k\": null, \"tokens_1h\": null, \"summary\": \"\", \"agents\": [], \"tasks\": []}, {\"name\": \"tm-delta\", \"goal\": \"\", \"goal_title\": \"\", \"state\": \"slow\", \"status\": \"inactive\", \"raw_state\": \"exited\", \"idle_min\": null, \"ctx_k\": null, \"tokens_1h\": null, \"summary\": \"\", \"agents\": [], \"tasks\": []}, {\"name\": \"tm-gamma\", \"goal\": \"\", \"goal_title\": \"\", \"state\": \"ok\", \"status\": \"working\", \"raw_state\": \"idle\", \"idle_min\": 3, \"ctx_k\": 40, \"tokens_1h\": 30000, \"summary\": \"\", \"agents\": [{\"id\": \"cafe0001\", \"type\": \"agent\", \"task\": \"\", \"state\": \"ok\", \"elapsed_s\": 50, \"tokens\": 50, \"ctx_k\": null, \"events\": [{\"epoch\": 4070908815, \"tool\": \"Bash\", \"file\": \"\"}], \"act\": \"Bash\", \"worktree\": false, \"branch\": \"\"}], \"tasks\": []}], \"messages\": [{\"ts\": \"2099-01-01T00:00:20Z\", \"epoch\": 4070908820, \"dir\": \"in\", \"session\": \"tm-alpha\", \"kind\": \"msg\", \"text\": \"Status: parser landed\"}, {\"ts\": \"2099-01-01T00:00:30Z\", \"epoch\": 4070908830, \"dir\": \"in\", \"session\": \"tm-beta\", \"kind\": \"blocker\", \"text\": \"Blocked on fixture review, api_key=[redacted]\"}, {\"ts\": \"2099-01-01T00:00:40Z\", \"epoch\": 4070908840, \"dir\": \"out\", \"session\": \"tm-gamma\", \"kind\": \"relay\", \"text\": \"Relay: please rebase, token=[redacted]\"}], \"docs\": [{\"id\": \"966520e690d9\", \"title\": \"guide\", \"full\": \"/fixture/docs/guide.md\", \"path\": \"/fixture/docs/guide.md\", \"project\": \"docs\", \"rel\": \"guide.md\", \"view\": null, \"kind\": \"doc\", \"loc\": null, \"session\": \"tm-alpha\", \"agent\": \"f00dfeed\", \"tool\": \"Write\", \"ts\": \"2099-01-01T00:00:30Z\", \"epoch\": 4070908830, \"n\": 1}, {\"id\": \"6f0f82e28c91\", \"title\": \"parse.rs\", \"full\": \"/fixture/src/parse.rs\", \"path\": \"/fixture/src/parse.rs\", \"project\": \"src\", \"rel\": \"parse.rs\", \"view\": null, \"kind\": \"code\", \"loc\": null, \"session\": \"tm-alpha\", \"agent\": \"a1b2c3d4\", \"tool\": \"Edit\", \"ts\": \"2099-01-01T00:00:20Z\", \"epoch\": 4070908820, \"n\": 1}, {\"id\": \"434b67b9ed6b\", \"title\": \"README\", \"full\": \"/fixture/beta/README.md\", \"path\": \"/fixture/beta/README.md\", \"project\": \"beta\", \"rel\": \"README.md\", \"view\": null, \"kind\": \"doc\", \"loc\": null, \"session\": \"tm-beta\", \"agent\": \"\", \"tool\": \"Edit\", \"ts\": \"2098-12-31T23:40:00Z\", \"epoch\": 4070907600, \"n\": 1}, {\"id\": \"0e3f40b01c6d\", \"title\": \"keys\", \"full\": \"/fixture/notes/keys.md\", \"path\": \"/fixture/notes/keys.md\", \"project\": \"notes\", \"rel\": \"keys.md\", \"view\": null, \"kind\": \"doc\", \"loc\": null, \"session\": \"tm-alpha\", \"agent\": \"\", \"tool\": \"Write\", \"ts\": \"2098-12-31T23:26:00Z\", \"epoch\": 4070906760, \"n\": 1}, {\"id\": \"6c52ef6b0007\", \"title\": \"lib.rs\", \"full\": \"/fixture/src/lib.rs\", \"path\": \"/fixture/src/lib.rs\", \"project\": \"src\", \"rel\": \"lib.rs\", \"view\": null, \"kind\": \"code\", \"loc\": null, \"session\": \"tm-alpha\", \"agent\": \"\", \"tool\": \"MultiEdit\", \"ts\": \"2098-12-31T23:25:00Z\", \"epoch\": 4070906700, \"n\": 1}, {\"id\": \"8feb48be03c2\", \"title\": \"plan\", \"full\": \"/fixture/notes/plan.md\", \"path\": \"/fixture/notes/plan.md\", \"project\": \"notes\", \"rel\": \"plan.md\", \"view\": null, \"kind\": \"doc\", \"loc\": null, \"session\": \"tm-alpha\", \"agent\": \"\", \"tool\": \"Edit\", \"ts\": \"2098-12-31T23:20:00Z\", \"epoch\": 4070906400, \"n\": 2}], \"sources\": {\"live\": \"ok\", \"feed\": \"ok\", \"sessions\": \"ok\", \"items\": \"ok\", \"messages\": \"ok\", \"relays\": \"ok\", \"events\": \"ok\", \"agents\": \"ok\", \"docs\": \"ok\"}}"
   },
   {
    "name": "api-harness-fast",
@@ -2617,8 +2614,16 @@
      "application/json; charset=utf-8"
     ],
     [
+     "Vary",
+     "Accept-Encoding"
+    ],
+    [
+     "Content-Encoding",
+     "gzip"
+    ],
+    [
      "Content-Length",
-     "156"
+     "<GZ-LEN>"
     ],
     [
      "Cache-Control",
@@ -2633,8 +2638,8 @@
      "9d7db15d8b055591"
     ]
    ],
-   "gzip": false,
-   "body": "{\"generated\": \"2099-01-01T00:00:00Z\", \"epoch\": 4070908800, \"sessions\": [], \"docs\": [], \"sources\": {\"docs\": \"pending\"}, \"meta\": {\"age_s\": 0, \"stale\": false}}"
+   "gzip": true,
+   "body": "{\"generated\": \"2099-01-01T00:01:00Z\", \"epoch\": 4070908860, \"window_s\": 1800, \"architect\": {\"ctx_k\": 120.5, \"approach_k\": 150, \"bar_k\": 180, \"state\": \"ok\"}, \"sessions\": [{\"name\": \"tm-alpha\", \"goal\": \"\", \"goal_title\": \"\", \"state\": \"ok\", \"status\": \"working\", \"raw_state\": \"working\", \"idle_min\": 0, \"ctx_k\": 120.5, \"tokens_1h\": 15000, \"summary\": \"\", \"agents\": [{\"id\": \"a1b2c3d4\", \"type\": \"engineer\", \"task\": \"Port the fixture parser\", \"state\": \"ok\", \"elapsed_s\": 60, \"tokens\": 420, \"ctx_k\": 1.2, \"events\": [{\"epoch\": 4070908805, \"tool\": \"Read\", \"file\": \"parse.rs\"}, {\"epoch\": 4070908820, \"tool\": \"Edit\", \"file\": \"parse.rs\"}], \"act\": \"Edit parse.rs\", \"worktree\": true, \"branch\": \"port/fixture\"}], \"tasks\": []}, {\"name\": \"tm-architect-poll\", \"goal\": \"\", \"goal_title\": \"\", \"state\": \"slow\", \"status\": \"inactive\", \"raw_state\": \"idle\", \"idle_min\": 1, \"ctx_k\": null, \"tokens_1h\": null, \"summary\": \"\", \"agents\": [], \"tasks\": []}, {\"name\": \"tm-beta\", \"goal\": \"\", \"goal_title\": \"\", \"state\": \"stop\", \"status\": \"inactive\", \"raw_state\": \"idle\", \"idle_min\": 40, \"ctx_k\": null, \"tokens_1h\": null, \"summary\": \"\", \"agents\": [], \"tasks\": []}, {\"name\": \"tm-delta\", \"goal\": \"\", \"goal_title\": \"\", \"state\": \"slow\", \"status\": \"inactive\", \"raw_state\": \"exited\", \"idle_min\": null, \"ctx_k\": null, \"tokens_1h\": null, \"summary\": \"\", \"agents\": [], \"tasks\": []}, {\"name\": \"tm-gamma\", \"goal\": \"\", \"goal_title\": \"\", \"state\": \"ok\", \"status\": \"working\", \"raw_state\": \"idle\", \"idle_min\": 3, \"ctx_k\": 40, \"tokens_1h\": 30000, \"summary\": \"\", \"agents\": [{\"id\": \"cafe0001\", \"type\": \"agent\", \"task\": \"\", \"state\": \"ok\", \"elapsed_s\": 50, \"tokens\": 50, \"ctx_k\": null, \"events\": [{\"epoch\": 4070908815, \"tool\": \"Bash\", \"file\": \"\"}], \"act\": \"Bash\", \"worktree\": false, \"branch\": \"\"}], \"tasks\": []}], \"messages\": [{\"ts\": \"2099-01-01T00:00:20Z\", \"epoch\": 4070908820, \"dir\": \"in\", \"session\": \"tm-alpha\", \"kind\": \"msg\", \"text\": \"Status: parser landed\"}, {\"ts\": \"2099-01-01T00:00:30Z\", \"epoch\": 4070908830, \"dir\": \"in\", \"session\": \"tm-beta\", \"kind\": \"blocker\", \"text\": \"Blocked on fixture review, api_key=[redacted]\"}, {\"ts\": \"2099-01-01T00:00:40Z\", \"epoch\": 4070908840, \"dir\": \"out\", \"session\": \"tm-gamma\", \"kind\": \"relay\", \"text\": \"Relay: please rebase, token=[redacted]\"}], \"docs\": [], \"sources\": {\"live\": \"ok\", \"feed\": \"ok\", \"sessions\": \"ok\", \"items\": \"ok\", \"messages\": \"ok\", \"relays\": \"ok\", \"events\": \"ok\", \"agents\": \"ok\", \"docs\": \"pending\"}, \"meta\": {\"age_s\": 0, \"stale\": false}}"
   },
   {
    "name": "api-harness-diff",
@@ -2654,7 +2659,7 @@
     ],
     [
      "Content-Length",
-     "173"
+     "193"
     ],
     [
      "Cache-Control",
@@ -2670,7 +2675,7 @@
     ]
    ],
    "gzip": false,
-   "body": "{\"id\": \"c0ffee\", \"path\": \"/fixture/notes/plan.md\", \"tool\": \"Edit\", \"ts\": \"2099-01-01T00:00:00Z\", \"new_file\": false, \"diff\": \"--- before\\n+++ after\\n@@ -1 +1 @@\\n-old\\n+new\"}"
+   "body": "{\"id\": \"8feb48be03c2\", \"path\": \"/fixture/notes/plan.md\", \"tool\": \"Edit\", \"ts\": \"2098-12-31T23:20:00Z\", \"new_file\": false, \"diff\": \"--- before\\n+++ after\\n@@ -1 +1,2 @@\\n Step one.\\n+Step two.\"}"
   },
   {
    "name": "api-harness-diff-unknown",
@@ -2870,7 +2875,7 @@
     ],
     [
      "Content-Length",
-     "118"
+     "220"
     ],
     [
      "Cache-Control",
@@ -2886,7 +2891,7 @@
     ]
    ],
    "gzip": false,
-   "body": "{\"sessions\": {\"tm-alpha\": {\"status\": \"working\", \"alive\": true, \"managed\": true}}, \"count\": 1, \"inactive\": 0, \"il\": {}}"
+   "body": "{\"sessions\": {\"tm-alpha\": {\"status\": \"working\", \"alive\": true, \"managed\": true}, \"tm-gamma\": {\"status\": \"waiting\", \"alive\": true, \"managed\": true}}, \"count\": 2, \"inactive\": 0, \"il\": {\"fake_il\": [\"tm-alpha\", \"tm-gamma\"]}}"
   },
   {
    "name": "api-projects",
@@ -5836,5 +5841,1007 @@
    "gzip": false,
    "body": "{\"mode\": \"architect\", \"title\": \"Architect Dashboard\", \"briefs_base\": \"\", \"storage_key\": \"architect-dashboard\", \"briefs_abs\": \"<ROOT>/local/briefs/\", \"tailnet\": \"https://tail.example.ts.net:7890/\", \"nav\": [{\"name\": \"tm-alpha\", \"port\": 7901}, {\"name\": \"tm-gamma\", \"port\": 7903}], \"console\": \"https://tail.example.ts.net/\"}"
   }
- ]
+ ],
+ "harness": {
+  "now": 4070908860,
+  "inputs": {
+   "sessions": [
+    {
+     "name": "tm-alpha",
+     "project": "fixture",
+     "goal": "G01 \u00b7 Ship the fixture",
+     "summary": "Working on   the parser",
+     "state": "working"
+    },
+    {
+     "name": "tm-beta",
+     "state": "parked",
+     "updated": "2099-01-01T00:00:00Z"
+    },
+    {
+     "name": "tm-gamma",
+     "goal": "G02",
+     "state": "refreshing"
+    },
+    {
+     "name": "tm-gone",
+     "updated": "2098-12-31T12:00:00Z",
+     "state": "working"
+    },
+    {
+     "name": "tm-old",
+     "updated": "2098-01-01T00:00:00Z"
+    },
+    "not a dict",
+    {
+     "note": "no name"
+    }
+   ],
+   "items": [
+    {
+     "kind": "task",
+     "session": "tm-alpha",
+     "status": "open",
+     "id": "T1",
+     "title": "Open   task"
+    },
+    {
+     "kind": "task",
+     "session": "tm-alpha",
+     "status": "done",
+     "id": "T2",
+     "title": "Done task"
+    },
+    {
+     "kind": "task",
+     "session": "tm-alpha",
+     "status": "open",
+     "blocks_session": true,
+     "title": "Blocked task"
+    },
+    {
+     "kind": "task",
+     "session": "tm-alpha",
+     "status": "wont_do",
+     "id": "T4"
+    },
+    {
+     "status": "open",
+     "blocks_session": true,
+     "session": "tm-gamma"
+    },
+    {
+     "kind": "decision",
+     "session": "tm-alpha",
+     "status": "open"
+    }
+   ],
+   "goals": [
+    {
+     "kind": "factory",
+     "sessions": [
+      "tm-gamma"
+     ],
+     "lifecycle": "active"
+    },
+    {
+     "kind": "factory",
+     "sessions": [
+      "tm-beta"
+     ],
+     "lifecycle": "done"
+    },
+    {
+     "kind": "goal",
+     "sessions": [
+      "tm-alpha"
+     ]
+    }
+   ],
+   "project_cwds": {
+    "tm-alpha": "/fixture/alpha-proj",
+    "tm-beta": "/fixture/beta-proj"
+   },
+   "roots": {
+    "fixture": "/fixture",
+    "architect": "/fixture/arch"
+   },
+   "tmux": [
+    "tm-alpha",
+    "tm-architect-poll",
+    "tm-gamma",
+    "tm-zeta"
+   ],
+   "session_status": [
+    [
+     null,
+     true,
+     null,
+     false
+    ],
+    [
+     null,
+     true,
+     null,
+     true
+    ],
+    [
+     null,
+     true,
+     "working",
+     false
+    ],
+    [
+     null,
+     true,
+     "working",
+     true
+    ],
+    [
+     null,
+     true,
+     "exited",
+     false
+    ],
+    [
+     null,
+     true,
+     "exited",
+     true
+    ],
+    [
+     null,
+     true,
+     "idle",
+     false
+    ],
+    [
+     null,
+     true,
+     "idle",
+     true
+    ],
+    [
+     null,
+     false,
+     null,
+     false
+    ],
+    [
+     null,
+     false,
+     null,
+     true
+    ],
+    [
+     null,
+     false,
+     "working",
+     false
+    ],
+    [
+     null,
+     false,
+     "working",
+     true
+    ],
+    [
+     null,
+     false,
+     "exited",
+     false
+    ],
+    [
+     null,
+     false,
+     "exited",
+     true
+    ],
+    [
+     null,
+     false,
+     "idle",
+     false
+    ],
+    [
+     null,
+     false,
+     "idle",
+     true
+    ],
+    [
+     "parked",
+     true,
+     null,
+     false
+    ],
+    [
+     "parked",
+     true,
+     null,
+     true
+    ],
+    [
+     "parked",
+     true,
+     "working",
+     false
+    ],
+    [
+     "parked",
+     true,
+     "working",
+     true
+    ],
+    [
+     "parked",
+     true,
+     "exited",
+     false
+    ],
+    [
+     "parked",
+     true,
+     "exited",
+     true
+    ],
+    [
+     "parked",
+     true,
+     "idle",
+     false
+    ],
+    [
+     "parked",
+     true,
+     "idle",
+     true
+    ],
+    [
+     "parked",
+     false,
+     null,
+     false
+    ],
+    [
+     "parked",
+     false,
+     null,
+     true
+    ],
+    [
+     "parked",
+     false,
+     "working",
+     false
+    ],
+    [
+     "parked",
+     false,
+     "working",
+     true
+    ],
+    [
+     "parked",
+     false,
+     "exited",
+     false
+    ],
+    [
+     "parked",
+     false,
+     "exited",
+     true
+    ],
+    [
+     "parked",
+     false,
+     "idle",
+     false
+    ],
+    [
+     "parked",
+     false,
+     "idle",
+     true
+    ],
+    [
+     "refreshing",
+     true,
+     null,
+     false
+    ],
+    [
+     "refreshing",
+     true,
+     null,
+     true
+    ],
+    [
+     "refreshing",
+     true,
+     "working",
+     false
+    ],
+    [
+     "refreshing",
+     true,
+     "working",
+     true
+    ],
+    [
+     "refreshing",
+     true,
+     "exited",
+     false
+    ],
+    [
+     "refreshing",
+     true,
+     "exited",
+     true
+    ],
+    [
+     "refreshing",
+     true,
+     "idle",
+     false
+    ],
+    [
+     "refreshing",
+     true,
+     "idle",
+     true
+    ],
+    [
+     "refreshing",
+     false,
+     null,
+     false
+    ],
+    [
+     "refreshing",
+     false,
+     null,
+     true
+    ],
+    [
+     "refreshing",
+     false,
+     "working",
+     false
+    ],
+    [
+     "refreshing",
+     false,
+     "working",
+     true
+    ],
+    [
+     "refreshing",
+     false,
+     "exited",
+     false
+    ],
+    [
+     "refreshing",
+     false,
+     "exited",
+     true
+    ],
+    [
+     "refreshing",
+     false,
+     "idle",
+     false
+    ],
+    [
+     "refreshing",
+     false,
+     "idle",
+     true
+    ],
+    [
+     "working",
+     true,
+     null,
+     false
+    ],
+    [
+     "working",
+     true,
+     null,
+     true
+    ],
+    [
+     "working",
+     true,
+     "working",
+     false
+    ],
+    [
+     "working",
+     true,
+     "working",
+     true
+    ],
+    [
+     "working",
+     true,
+     "exited",
+     false
+    ],
+    [
+     "working",
+     true,
+     "exited",
+     true
+    ],
+    [
+     "working",
+     true,
+     "idle",
+     false
+    ],
+    [
+     "working",
+     true,
+     "idle",
+     true
+    ],
+    [
+     "working",
+     false,
+     null,
+     false
+    ],
+    [
+     "working",
+     false,
+     null,
+     true
+    ],
+    [
+     "working",
+     false,
+     "working",
+     false
+    ],
+    [
+     "working",
+     false,
+     "working",
+     true
+    ],
+    [
+     "working",
+     false,
+     "exited",
+     false
+    ],
+    [
+     "working",
+     false,
+     "exited",
+     true
+    ],
+    [
+     "working",
+     false,
+     "idle",
+     false
+    ],
+    [
+     "working",
+     false,
+     "idle",
+     true
+    ],
+    [
+     "idle",
+     true,
+     null,
+     false
+    ],
+    [
+     "idle",
+     true,
+     null,
+     true
+    ],
+    [
+     "idle",
+     true,
+     "working",
+     false
+    ],
+    [
+     "idle",
+     true,
+     "working",
+     true
+    ],
+    [
+     "idle",
+     true,
+     "exited",
+     false
+    ],
+    [
+     "idle",
+     true,
+     "exited",
+     true
+    ],
+    [
+     "idle",
+     true,
+     "idle",
+     false
+    ],
+    [
+     "idle",
+     true,
+     "idle",
+     true
+    ],
+    [
+     "idle",
+     false,
+     null,
+     false
+    ],
+    [
+     "idle",
+     false,
+     null,
+     true
+    ],
+    [
+     "idle",
+     false,
+     "working",
+     false
+    ],
+    [
+     "idle",
+     false,
+     "working",
+     true
+    ],
+    [
+     "idle",
+     false,
+     "exited",
+     false
+    ],
+    [
+     "idle",
+     false,
+     "exited",
+     true
+    ],
+    [
+     "idle",
+     false,
+     "idle",
+     false
+    ],
+    [
+     "idle",
+     false,
+     "idle",
+     true
+    ]
+   ],
+   "map_state": [
+    [
+     null,
+     null,
+     null,
+     true,
+     [],
+     false
+    ],
+    [
+     null,
+     null,
+     null,
+     false,
+     [
+      "ok"
+     ],
+     false
+    ],
+    [
+     null,
+     null,
+     null,
+     false,
+     [
+      "slow",
+      "done"
+     ],
+     false
+    ],
+    [
+     null,
+     null,
+     null,
+     false,
+     [
+      "park"
+     ],
+     false
+    ],
+    [
+     null,
+     null,
+     null,
+     false,
+     [],
+     true
+    ],
+    [
+     "working",
+     0,
+     19999,
+     false,
+     [],
+     false
+    ],
+    [
+     "working",
+     0,
+     20000,
+     false,
+     [],
+     false
+    ],
+    [
+     "working",
+     0,
+     null,
+     false,
+     [],
+     false
+    ],
+    [
+     "idle",
+     15,
+     null,
+     false,
+     [],
+     false
+    ],
+    [
+     "idle",
+     16,
+     null,
+     false,
+     [],
+     false
+    ],
+    [
+     "idle",
+     16,
+     null,
+     false,
+     [],
+     true
+    ],
+    [
+     "idle",
+     null,
+     null,
+     false,
+     [],
+     false
+    ],
+    [
+     "idle",
+     0,
+     5,
+     false,
+     [],
+     false
+    ],
+    [
+     "idle",
+     99.5,
+     5,
+     false,
+     [],
+     false
+    ],
+    [
+     "working",
+     0,
+     19999.5,
+     false,
+     [],
+     false
+    ]
+   ],
+   "architect_state": [
+    [
+     0,
+     0,
+     null
+    ],
+    [
+     4070908260,
+     0,
+     null
+    ],
+    [
+     4070908259,
+     0,
+     "sleeping"
+    ],
+    [
+     0,
+     4070908850,
+     "sleeping"
+    ],
+    [
+     0,
+     0,
+     "awake"
+    ]
+   ],
+   "one_line": [
+    [
+     "  two   words  ",
+     160
+    ],
+    [
+     "xxxxxxxxxxxxxxxxxxxx",
+     10
+    ],
+    [
+     "xxxxxxxxxx",
+     10
+    ],
+    [
+     null,
+     160
+    ],
+    [
+     0,
+     160
+    ],
+    [
+     [
+      1,
+      2
+     ],
+     160
+    ],
+    [
+     {
+      "a": 1
+     },
+     160
+    ],
+    [
+     3.5,
+     160
+    ],
+    [
+     true,
+     160
+    ],
+    [
+     "token: abc and Secret=def",
+     160
+    ],
+    [
+     "\u017fecret=x",
+     160
+    ],
+    [
+     "api_\u212aey = v1",
+     160
+    ],
+    [
+     "apikey:v",
+     160
+    ],
+    [
+     "api-key:",
+     160
+    ],
+    [
+     "password  =  p w",
+     160
+    ],
+    [
+     "passwd=1 bearer=2",
+     160
+    ],
+    [
+     "Bearer\tabc",
+     160
+    ],
+    [
+     "secretkey=1",
+     160
+    ],
+    [
+     "\u0130token=x",
+     160
+    ],
+    [
+     "tab\tand\u00a0nbsp",
+     160
+    ],
+    [
+     "token=yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+     40
+    ]
+   ],
+   "scrub": [
+    "ghp_abcdefghijkl",
+    "xghp_abcdefghijklmnop",
+    "AKIAABCDEFGHIJKL",
+    "akiaabcdefghijklm",
+    "sk-short",
+    "\u017fk-abcdefghijklmn",
+    "github_pat_ABCDEFGHIJKL_more",
+    "a sk-abcdefghijklmnop.b",
+    null,
+    5,
+    "",
+    "line one token=a\nsecret: b\n\npasswd = c d",
+    "\u00e9ghp_abcdefghijklmn",
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   ],
+   "denied": [
+    "/a/b/.env",
+    "/a/Secret.md",
+    "/a/node_modules/x.md",
+    "/a/target/x",
+    "/a/.git/config",
+    "/a/id_rsa.pub",
+    "/a/cert.PEM",
+    "/a/ok.md",
+    "/a/key.p12",
+    "/a/b.pfx",
+    "/a/my.envelope",
+    "/a/b/credentials.json",
+    "/targets/x.md"
+   ],
+   "resolve": [
+    [
+     "gamma",
+     [
+      "tm-alpha",
+      "tm-gamma"
+     ]
+    ],
+    [
+     "tm-alpha",
+     [
+      "tm-alpha"
+     ]
+    ],
+    [
+     "alpha",
+     [
+      "tm-alpha-2"
+     ]
+    ],
+    [
+     "alpha-2",
+     [
+      "alpha-2-9"
+     ]
+    ],
+    [
+     "x",
+     []
+    ],
+    [
+     "tm-x",
+     [
+      "tm-x-01"
+     ]
+    ]
+   ],
+   "unified_diff": [
+    [
+     "",
+     "a\nb\n"
+    ],
+    [
+     "a\nb\nc\n",
+     ""
+    ],
+    [
+     "same\n",
+     "same\n"
+    ],
+    [
+     "",
+     ""
+    ],
+    [
+     "l0\nl1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10\nl11\nl12\nl13\nl14\nl15\nl16\nl17\nl18\nl19",
+     "l0\nl1\nl2\nL3\nl4\nl5\nl6\nl7\nl8\nl9\nl10\nl11\nl12\nl13\nl14\nL15\nl16\nl17\nl18\nl19"
+    ],
+    [
+     "a\nb\nc\nd\ne",
+     "a\nB\nc\nd\nE\nf"
+    ],
+    [
+     "x\r\ny\u2028z",
+     "x\ny\nz"
+    ],
+    [
+     "}\n}\n}\n}\n}\nx",
+     "line 0\n}\nline 2\n}\nline 4\n}\nline 6\n}\nline 8\n}\nline 10\n}\nline 12\n}\nline 14\n}\nline 16\n}\nline 18\n}\nline 20\n}\nline 22\n}\nline 24\n}\nline 26\n}\nline 28\n}\nline 30\n}\nline 32\n}\nline 34\n}\nline 36\n}\nline 38\n}\nline 40\n}\nline 42\n}\nline 44\n}\nline 46\n}\nline 48\n}\nline 50\n}\nline 52\n}\nline 54\n}\nline 56\n}\nline 58\n}\nline 60\n}\nline 62\n}\nline 64\n}\nline 66\n}\nline 68\n}\nline 70\n}\nline 72\n}\nline 74\n}\nline 76\n}\nline 78\n}\nline 80\n}\nline 82\n}\nline 84\n}\nline 86\n}\nline 88\n}\nline 90\n}\nline 92\n}\nline 94\n}\nline 96\n}\nline 98\n}\nline 100\n}\nline 102\n}\nline 104\n}\nline 106\n}\nline 108\n}\nline 110\n}\nline 112\n}\nline 114\n}\nline 116\n}\nline 118\n}\nline 120\n}\nline 122\n}\nline 124\n}\nline 126\n}\nline 128\n}\nline 130\n}\nline 132\n}\nline 134\n}\nline 136\n}\nline 138\n}\nline 140\n}\nline 142\n}\nline 144\n}\nline 146\n}\nline 148\n}\nline 150\n}\nline 152\n}\nline 154\n}\nline 156\n}\nline 158\n}\nline 160\n}\nline 162\n}\nline 164\n}\nline 166\n}\nline 168\n}\nline 170\n}\nline 172\n}\nline 174\n}\nline 176\n}\nline 178\n}\nline 180\n}\nline 182\n}\nline 184\n}\nline 186\n}\nline 188\n}\nline 190\n}\nline 192\n}\nline 194\n}\nline 196\n}\nline 198\n}\nline 200\n}\nline 202\n}\nline 204\n}\nline 206\n}\nline 208\n}\nline 210\n}\nline 212\n}\nline 214\n}\nline 216\n}\nline 218\n}\nline 220\n}\nline 222\n}\nline 224\n}\nline 226\n}\nline 228\n}\nline 230\n}\nline 232\n}\nline 234\n}\nline 236\n}\nline 238\n}\nline 240\n}\nline 242\n}\nline 244\n}\nline 246\n}\nline 248\n}"
+    ]
+   ],
+   "titles": [
+    "titles/titled.md",
+    "titles/no-title_file.v2.md",
+    "titles/blob.bin",
+    "titles/missing-file.md",
+    "titles/..hidden"
+   ],
+   "locs": [
+    "titles/titled.md",
+    "titles/no-title_file.v2.md",
+    "titles/blob.bin",
+    "titles/empty.txt",
+    "titles/missing.txt",
+    "titles"
+   ],
+   "tmux_runs": [
+    [
+     0,
+     "tm-a\n tm-b \n\n",
+     ""
+    ],
+    [
+     1,
+     "",
+     "no server running on /tmp/x"
+    ],
+    [
+     1,
+     "",
+     "error connecting"
+    ],
+    null
+   ]
+  },
+  "cases": {
+   "build": "{\"generated\": \"2099-01-01T00:01:00Z\", \"epoch\": 4070908860, \"window_s\": 1800, \"architect\": {\"ctx_k\": 120.5, \"approach_k\": 150, \"bar_k\": 180, \"root\": \"/fixture/arch\", \"state\": \"ok\"}, \"sessions\": [{\"name\": \"tm-alpha\", \"goal\": \"G01\", \"goal_title\": \"Ship the fixture\", \"state\": \"stop\", \"status\": \"working\", \"raw_state\": \"working\", \"idle_min\": 0, \"ctx_k\": 120.5, \"tokens_1h\": 15000, \"summary\": \"Working on the parser\", \"agents\": [{\"id\": \"a1b2c3d4\", \"type\": \"engineer\", \"task\": \"Port the fixture parser\", \"state\": \"ok\", \"elapsed_s\": 60, \"tokens\": 420, \"ctx_k\": 1.2, \"events\": [{\"epoch\": 4070908805, \"tool\": \"Read\", \"file\": \"parse.rs\"}, {\"epoch\": 4070908820, \"tool\": \"Edit\", \"file\": \"parse.rs\"}], \"act\": \"Edit parse.rs\", \"worktree\": true, \"branch\": \"port/fixture\"}], \"tasks\": [{\"id\": \"T1\", \"title\": \"Open task\", \"state\": \"open\"}, {\"id\": \"T2\", \"title\": \"Done task\", \"state\": \"done\"}, {\"id\": \"\", \"title\": \"Blocked task\", \"state\": \"blocked\"}]}, {\"name\": \"tm-architect-poll\", \"goal\": \"\", \"goal_title\": \"\", \"state\": \"slow\", \"status\": \"waiting\", \"raw_state\": \"idle\", \"idle_min\": 1, \"ctx_k\": null, \"tokens_1h\": null, \"summary\": \"\", \"agents\": [], \"tasks\": []}, {\"name\": \"tm-beta\", \"goal\": \"\", \"goal_title\": \"\", \"state\": \"stop\", \"status\": \"inactive\", \"raw_state\": \"idle\", \"idle_min\": 40, \"ctx_k\": null, \"tokens_1h\": null, \"summary\": \"\", \"agents\": [], \"tasks\": []}, {\"name\": \"tm-delta\", \"goal\": \"\", \"goal_title\": \"\", \"state\": \"slow\", \"status\": \"inactive\", \"raw_state\": \"exited\", \"idle_min\": null, \"ctx_k\": null, \"tokens_1h\": null, \"summary\": \"\", \"agents\": [], \"tasks\": []}, {\"name\": \"tm-gamma\", \"goal\": \"G02\", \"goal_title\": \"\", \"state\": \"stop\", \"status\": \"paused\", \"raw_state\": \"idle\", \"idle_min\": 3, \"ctx_k\": 40, \"tokens_1h\": 30000, \"summary\": \"\", \"agents\": [{\"id\": \"cafe0001\", \"type\": \"agent\", \"task\": \"\", \"state\": \"ok\", \"elapsed_s\": 50, \"tokens\": 50, \"ctx_k\": null, \"events\": [{\"epoch\": 4070908815, \"tool\": \"Bash\", \"file\": \"\"}], \"act\": \"Bash\", \"worktree\": false, \"branch\": \"\"}], \"tasks\": [{\"id\": \"factory\", \"title\": \"Monitor boards for roadmap and bug/maintenance issues and address\", \"state\": \"factory\"}]}], \"messages\": [{\"ts\": \"2099-01-01T00:00:20Z\", \"epoch\": 4070908820, \"dir\": \"in\", \"session\": \"tm-alpha\", \"kind\": \"msg\", \"text\": \"Status: parser landed\"}, {\"ts\": \"2099-01-01T00:00:30Z\", \"epoch\": 4070908830, \"dir\": \"in\", \"session\": \"tm-beta\", \"kind\": \"blocker\", \"text\": \"Blocked on fixture review, api_key=[redacted]\"}, {\"ts\": \"2099-01-01T00:00:40Z\", \"epoch\": 4070908840, \"dir\": \"out\", \"session\": \"tm-gamma\", \"kind\": \"relay\", \"text\": \"Relay: please rebase, token=[redacted]\"}, {\"ts\": \"2099-01-01T00:00:50Z\", \"epoch\": 4070908850, \"dir\": \"out\", \"session\": \"tm-gamma\", \"kind\": \"sendmessage\", \"text\": \"Please rebase onto main\"}, {\"ts\": \"2099-01-01T00:00:50Z\", \"epoch\": 4070908850, \"dir\": \"out\", \"session\": \"tm-zeta\", \"kind\": \"sendmessage\", \"text\": \"Summary only\"}], \"docs\": [{\"id\": \"01e742228a7e\", \"title\": \"NOTES\", \"full\": \"/fixture/arch/NOTES.md\", \"path\": \"NOTES.md\", \"project\": \"architect\", \"rel\": \"NOTES.md\", \"view\": {\"project\": \"architect\", \"rel\": \"NOTES.md\"}, \"kind\": \"doc\", \"loc\": null, \"session\": \"tm-architect\", \"agent\": \"\", \"tool\": \"Write\", \"ts\": \"2099-01-01T00:00:50Z\", \"epoch\": 4070908850, \"n\": 1}, {\"id\": \"966520e690d9\", \"title\": \"guide\", \"full\": \"/fixture/docs/guide.md\", \"path\": \"docs/guide.md\", \"project\": \"fixture\", \"rel\": \"docs/guide.md\", \"view\": {\"project\": \"fixture\", \"rel\": \"docs/guide.md\"}, \"kind\": \"doc\", \"loc\": null, \"session\": \"tm-alpha\", \"agent\": \"f00dfeed\", \"tool\": \"Write\", \"ts\": \"2099-01-01T00:00:30Z\", \"epoch\": 4070908830, \"n\": 1}, {\"id\": \"6f0f82e28c91\", \"title\": \"parse.rs\", \"full\": \"/fixture/src/parse.rs\", \"path\": \"src/parse.rs\", \"project\": \"fixture\", \"rel\": \"src/parse.rs\", \"view\": null, \"kind\": \"code\", \"loc\": null, \"session\": \"tm-alpha\", \"agent\": \"a1b2c3d4\", \"tool\": \"Edit\", \"ts\": \"2099-01-01T00:00:20Z\", \"epoch\": 4070908820, \"n\": 1}, {\"id\": \"0e3f40b01c6d\", \"title\": \"keys\", \"full\": \"/fixture/notes/keys.md\", \"path\": \"notes/keys.md\", \"project\": \"fixture\", \"rel\": \"notes/keys.md\", \"view\": {\"project\": \"fixture\", \"rel\": \"notes/keys.md\"}, \"kind\": \"doc\", \"loc\": null, \"session\": \"tm-alpha\", \"agent\": \"\", \"tool\": \"Write\", \"ts\": \"2098-12-31T23:26:00Z\", \"epoch\": 4070906760, \"n\": 1}, {\"id\": \"6c52ef6b0007\", \"title\": \"lib.rs\", \"full\": \"/fixture/src/lib.rs\", \"path\": \"src/lib.rs\", \"project\": \"fixture\", \"rel\": \"src/lib.rs\", \"view\": null, \"kind\": \"code\", \"loc\": null, \"session\": \"tm-alpha\", \"agent\": \"\", \"tool\": \"MultiEdit\", \"ts\": \"2098-12-31T23:25:00Z\", \"epoch\": 4070906700, \"n\": 1}, {\"id\": \"8feb48be03c2\", \"title\": \"plan\", \"full\": \"/fixture/notes/plan.md\", \"path\": \"notes/plan.md\", \"project\": \"fixture\", \"rel\": \"notes/plan.md\", \"view\": {\"project\": \"fixture\", \"rel\": \"notes/plan.md\"}, \"kind\": \"doc\", \"loc\": null, \"session\": \"tm-alpha\", \"agent\": \"\", \"tool\": \"Edit\", \"ts\": \"2098-12-31T23:20:00Z\", \"epoch\": 4070906400, \"n\": 2}], \"sources\": {\"live\": \"ok\", \"feed\": \"ok\", \"sessions\": \"ok\", \"items\": \"ok\", \"messages\": \"ok\", \"relays\": \"ok\", \"events\": \"ok\", \"agents\": \"ok\", \"docs\": \"ok\"}}",
+   "build_fast": "{\"generated\": \"2099-01-01T00:01:00Z\", \"epoch\": 4070908860, \"window_s\": 1800, \"architect\": {\"ctx_k\": 120.5, \"approach_k\": 150, \"bar_k\": 180, \"root\": \"/fixture/arch\", \"state\": \"ok\"}, \"sessions\": [{\"name\": \"tm-alpha\", \"goal\": \"G01\", \"goal_title\": \"Ship the fixture\", \"state\": \"stop\", \"status\": \"working\", \"raw_state\": \"working\", \"idle_min\": 0, \"ctx_k\": 120.5, \"tokens_1h\": 15000, \"summary\": \"Working on the parser\", \"agents\": [{\"id\": \"a1b2c3d4\", \"type\": \"engineer\", \"task\": \"Port the fixture parser\", \"state\": \"ok\", \"elapsed_s\": 60, \"tokens\": 420, \"ctx_k\": 1.2, \"events\": [{\"epoch\": 4070908805, \"tool\": \"Read\", \"file\": \"parse.rs\"}, {\"epoch\": 4070908820, \"tool\": \"Edit\", \"file\": \"parse.rs\"}], \"act\": \"Edit parse.rs\", \"worktree\": true, \"branch\": \"port/fixture\"}], \"tasks\": [{\"id\": \"T1\", \"title\": \"Open task\", \"state\": \"open\"}, {\"id\": \"T2\", \"title\": \"Done task\", \"state\": \"done\"}, {\"id\": \"\", \"title\": \"Blocked task\", \"state\": \"blocked\"}]}, {\"name\": \"tm-architect-poll\", \"goal\": \"\", \"goal_title\": \"\", \"state\": \"slow\", \"status\": \"waiting\", \"raw_state\": \"idle\", \"idle_min\": 1, \"ctx_k\": null, \"tokens_1h\": null, \"summary\": \"\", \"agents\": [], \"tasks\": []}, {\"name\": \"tm-beta\", \"goal\": \"\", \"goal_title\": \"\", \"state\": \"stop\", \"status\": \"paused\", \"raw_state\": \"idle\", \"idle_min\": 40, \"ctx_k\": null, \"tokens_1h\": null, \"summary\": \"\", \"agents\": [], \"tasks\": []}, {\"name\": \"tm-delta\", \"goal\": \"\", \"goal_title\": \"\", \"state\": \"slow\", \"status\": \"inactive\", \"raw_state\": \"exited\", \"idle_min\": null, \"ctx_k\": null, \"tokens_1h\": null, \"summary\": \"\", \"agents\": [], \"tasks\": []}, {\"name\": \"tm-gamma\", \"goal\": \"G02\", \"goal_title\": \"\", \"state\": \"stop\", \"status\": \"paused\", \"raw_state\": \"idle\", \"idle_min\": 3, \"ctx_k\": 40, \"tokens_1h\": 30000, \"summary\": \"\", \"agents\": [{\"id\": \"cafe0001\", \"type\": \"agent\", \"task\": \"\", \"state\": \"ok\", \"elapsed_s\": 50, \"tokens\": 50, \"ctx_k\": null, \"events\": [{\"epoch\": 4070908815, \"tool\": \"Bash\", \"file\": \"\"}], \"act\": \"Bash\", \"worktree\": false, \"branch\": \"\"}], \"tasks\": [{\"id\": \"factory\", \"title\": \"Monitor boards for roadmap and bug/maintenance issues and address\", \"state\": \"factory\"}]}], \"messages\": [{\"ts\": \"2099-01-01T00:00:20Z\", \"epoch\": 4070908820, \"dir\": \"in\", \"session\": \"tm-alpha\", \"kind\": \"msg\", \"text\": \"Status: parser landed\"}, {\"ts\": \"2099-01-01T00:00:30Z\", \"epoch\": 4070908830, \"dir\": \"in\", \"session\": \"tm-beta\", \"kind\": \"blocker\", \"text\": \"Blocked on fixture review, api_key=[redacted]\"}, {\"ts\": \"2099-01-01T00:00:40Z\", \"epoch\": 4070908840, \"dir\": \"out\", \"session\": \"tm-gamma\", \"kind\": \"relay\", \"text\": \"Relay: please rebase, token=[redacted]\"}], \"docs\": [], \"sources\": {\"live\": \"ok\", \"feed\": \"ok\", \"sessions\": \"ok\", \"items\": \"ok\", \"messages\": \"ok\", \"relays\": \"ok\", \"events\": \"ok\", \"agents\": \"ok\", \"docs\": \"pending\"}}",
+   "diff:01e742228a7e": "{\"id\": \"01e742228a7e\", \"path\": \"/fixture/arch/NOTES.md\", \"tool\": \"Write\", \"ts\": \"2099-01-01T00:00:50Z\", \"new_file\": true, \"diff\": \"--- before\\n+++ after\\n@@ -0,0 +1 @@\\n+# Notes\"}",
+   "diff:966520e690d9": "{\"id\": \"966520e690d9\", \"path\": \"/fixture/docs/guide.md\", \"tool\": \"Write\", \"ts\": \"2099-01-01T00:00:30Z\", \"new_file\": true, \"diff\": \"--- before\\n+++ after\\n@@ -0,0 +1,2 @@\\n+Guide\\n+line two\"}",
+   "diff:6f0f82e28c91": "{\"id\": \"6f0f82e28c91\", \"path\": \"/fixture/src/parse.rs\", \"tool\": \"Edit\", \"ts\": \"2099-01-01T00:00:20Z\", \"new_file\": false, \"diff\": \"--- before\\n+++ after\\n@@ -1 +1 @@\\n-let x = 1;\\n+let x = 2;\"}",
+   "diff:0e3f40b01c6d": "{\"id\": \"0e3f40b01c6d\", \"path\": \"/fixture/notes/keys.md\", \"tool\": \"Write\", \"ts\": \"2098-12-31T23:26:00Z\", \"new_file\": true, \"diff\": \"--- before\\n+++ after\\n@@ -0,0 +1,2 @@\\n+[redacted] and [redacted]\\n+password=[redacted]\"}",
+   "diff:6c52ef6b0007": "{\"id\": \"6c52ef6b0007\", \"path\": \"/fixture/src/lib.rs\", \"tool\": \"MultiEdit\", \"ts\": \"2098-12-31T23:25:00Z\", \"new_file\": false, \"diff\": \"--- before\\n+++ after\\n@@ -1,7 +1,7 @@\\n fn a() {}\\n-fn b() {}\\n+fn b2() {}\\n fn c() {}\\n fn d() {}\\n fn e() {}\\n fn f() {}\\n-fn g() {}\\n+fn g2() {}\"}",
+   "diff:8feb48be03c2": "{\"id\": \"8feb48be03c2\", \"path\": \"/fixture/notes/plan.md\", \"tool\": \"Edit\", \"ts\": \"2098-12-31T23:20:00Z\", \"new_file\": false, \"diff\": \"--- before\\n+++ after\\n@@ -1 +1,2 @@\\n Step one.\\n+Step two.\"}",
+   "diff:unknown": "null",
+   "build_later": "{\"generated\": \"2099-01-01T02:01:00Z\", \"epoch\": 4070916060, \"window_s\": 1800, \"architect\": {\"ctx_k\": 120.5, \"approach_k\": 150, \"bar_k\": 180, \"root\": \"/fixture/arch\", \"state\": \"park\"}, \"sessions\": [{\"name\": \"tm-alpha\", \"goal\": \"G01\", \"goal_title\": \"Ship the fixture\", \"state\": \"stop\", \"status\": \"working\", \"raw_state\": \"working\", \"idle_min\": 0, \"ctx_k\": 120.5, \"tokens_1h\": 15000, \"summary\": \"Working on the parser\", \"agents\": [], \"tasks\": [{\"id\": \"T1\", \"title\": \"Open task\", \"state\": \"open\"}, {\"id\": \"T2\", \"title\": \"Done task\", \"state\": \"done\"}, {\"id\": \"\", \"title\": \"Blocked task\", \"state\": \"blocked\"}]}, {\"name\": \"tm-architect-poll\", \"goal\": \"\", \"goal_title\": \"\", \"state\": \"slow\", \"status\": \"waiting\", \"raw_state\": \"idle\", \"idle_min\": 1, \"ctx_k\": null, \"tokens_1h\": null, \"summary\": \"\", \"agents\": [], \"tasks\": []}, {\"name\": \"tm-beta\", \"goal\": \"\", \"goal_title\": \"\", \"state\": \"park\", \"status\": \"inactive\", \"raw_state\": \"idle\", \"idle_min\": 40, \"ctx_k\": null, \"tokens_1h\": null, \"summary\": \"\", \"agents\": [], \"tasks\": []}, {\"name\": \"tm-delta\", \"goal\": \"\", \"goal_title\": \"\", \"state\": \"slow\", \"status\": \"inactive\", \"raw_state\": \"exited\", \"idle_min\": null, \"ctx_k\": null, \"tokens_1h\": null, \"summary\": \"\", \"agents\": [], \"tasks\": []}, {\"name\": \"tm-gamma\", \"goal\": \"G02\", \"goal_title\": \"\", \"state\": \"stop\", \"status\": \"paused\", \"raw_state\": \"idle\", \"idle_min\": 3, \"ctx_k\": 40, \"tokens_1h\": 30000, \"summary\": \"\", \"agents\": [], \"tasks\": [{\"id\": \"factory\", \"title\": \"Monitor boards for roadmap and bug/maintenance issues and address\", \"state\": \"factory\"}]}], \"messages\": [], \"docs\": [{\"id\": \"01e742228a7e\", \"title\": \"NOTES\", \"full\": \"/fixture/arch/NOTES.md\", \"path\": \"NOTES.md\", \"project\": \"architect\", \"rel\": \"NOTES.md\", \"view\": {\"project\": \"architect\", \"rel\": \"NOTES.md\"}, \"kind\": \"doc\", \"loc\": null, \"session\": \"tm-architect\", \"agent\": \"\", \"tool\": \"Write\", \"ts\": \"2099-01-01T00:00:50Z\", \"epoch\": 4070908850, \"n\": 1}, {\"id\": \"966520e690d9\", \"title\": \"guide\", \"full\": \"/fixture/docs/guide.md\", \"path\": \"docs/guide.md\", \"project\": \"fixture\", \"rel\": \"docs/guide.md\", \"view\": {\"project\": \"fixture\", \"rel\": \"docs/guide.md\"}, \"kind\": \"doc\", \"loc\": null, \"session\": \"tm-alpha\", \"agent\": \"f00dfeed\", \"tool\": \"Write\", \"ts\": \"2099-01-01T00:00:30Z\", \"epoch\": 4070908830, \"n\": 1}, {\"id\": \"6f0f82e28c91\", \"title\": \"parse.rs\", \"full\": \"/fixture/src/parse.rs\", \"path\": \"src/parse.rs\", \"project\": \"fixture\", \"rel\": \"src/parse.rs\", \"view\": null, \"kind\": \"code\", \"loc\": null, \"session\": \"tm-alpha\", \"agent\": \"a1b2c3d4\", \"tool\": \"Edit\", \"ts\": \"2099-01-01T00:00:20Z\", \"epoch\": 4070908820, \"n\": 1}, {\"id\": \"0e3f40b01c6d\", \"title\": \"keys\", \"full\": \"/fixture/notes/keys.md\", \"path\": \"notes/keys.md\", \"project\": \"fixture\", \"rel\": \"notes/keys.md\", \"view\": {\"project\": \"fixture\", \"rel\": \"notes/keys.md\"}, \"kind\": \"doc\", \"loc\": null, \"session\": \"tm-alpha\", \"agent\": \"\", \"tool\": \"Write\", \"ts\": \"2098-12-31T23:26:00Z\", \"epoch\": 4070906760, \"n\": 1}, {\"id\": \"6c52ef6b0007\", \"title\": \"lib.rs\", \"full\": \"/fixture/src/lib.rs\", \"path\": \"src/lib.rs\", \"project\": \"fixture\", \"rel\": \"src/lib.rs\", \"view\": null, \"kind\": \"code\", \"loc\": null, \"session\": \"tm-alpha\", \"agent\": \"\", \"tool\": \"MultiEdit\", \"ts\": \"2098-12-31T23:25:00Z\", \"epoch\": 4070906700, \"n\": 1}, {\"id\": \"8feb48be03c2\", \"title\": \"plan\", \"full\": \"/fixture/notes/plan.md\", \"path\": \"notes/plan.md\", \"project\": \"fixture\", \"rel\": \"notes/plan.md\", \"view\": {\"project\": \"fixture\", \"rel\": \"notes/plan.md\"}, \"kind\": \"doc\", \"loc\": null, \"session\": \"tm-alpha\", \"agent\": \"\", \"tool\": \"Edit\", \"ts\": \"2098-12-31T23:20:00Z\", \"epoch\": 4070906400, \"n\": 2}], \"sources\": {\"live\": \"ok\", \"feed\": \"ok\", \"sessions\": \"ok\", \"items\": \"ok\", \"messages\": \"empty\", \"relays\": \"empty\", \"events\": \"ok\", \"agents\": \"ok\", \"docs\": \"ok\"}}",
+   "fleet": "{\"sessions\": {\"tm-alpha\": {\"status\": \"working\", \"alive\": true, \"managed\": true}, \"tm-beta\": {\"status\": \"inactive\", \"alive\": false, \"managed\": true}, \"tm-gamma\": {\"status\": \"paused\", \"alive\": true, \"managed\": true}, \"tm-gone\": {\"status\": \"inactive\", \"alive\": false, \"managed\": true}, \"tm-zeta\": {\"status\": \"waiting\", \"alive\": true, \"managed\": true}}, \"count\": 5, \"inactive\": 2}",
+   "fleet_no_tmux": "{\"sessions\": {\"tm-alpha\": {\"status\": \"working\", \"alive\": true, \"managed\": true}, \"tm-beta\": {\"status\": \"paused\", \"alive\": true, \"managed\": true}, \"tm-delta\": {\"status\": \"inactive\", \"alive\": true, \"managed\": true}, \"tm-gamma\": {\"status\": \"paused\", \"alive\": true, \"managed\": true}, \"tm-gone\": {\"status\": \"inactive\", \"alive\": false, \"managed\": true}}, \"count\": 5, \"inactive\": 2}",
+   "fleet_no_live": "{\"sessions\": {\"tm-beta\": {\"status\": \"inactive\", \"alive\": false, \"managed\": true}, \"tm-gone\": {\"status\": \"inactive\", \"alive\": false, \"managed\": true}}, \"count\": 2, \"inactive\": 2}",
+   "session_status": "[\"waiting\", \"working\", \"working\", \"working\", \"inactive\", \"inactive\", \"waiting\", \"working\", \"inactive\", \"inactive\", \"inactive\", \"inactive\", \"inactive\", \"inactive\", \"inactive\", \"inactive\", \"paused\", \"paused\", \"paused\", \"paused\", \"inactive\", \"inactive\", \"paused\", \"paused\", \"inactive\", \"inactive\", \"inactive\", \"inactive\", \"inactive\", \"inactive\", \"inactive\", \"inactive\", \"paused\", \"paused\", \"paused\", \"paused\", \"inactive\", \"inactive\", \"paused\", \"paused\", \"inactive\", \"inactive\", \"inactive\", \"inactive\", \"inactive\", \"inactive\", \"inactive\", \"inactive\", \"working\", \"working\", \"working\", \"working\", \"inactive\", \"inactive\", \"waiting\", \"working\", \"inactive\", \"inactive\", \"inactive\", \"inactive\", \"inactive\", \"inactive\", \"inactive\", \"inactive\", \"waiting\", \"working\", \"working\", \"working\", \"inactive\", \"inactive\", \"waiting\", \"working\", \"inactive\", \"inactive\", \"inactive\", \"inactive\", \"inactive\", \"inactive\", \"inactive\", \"inactive\"]",
+   "map_state": "[\"stop\", \"ok\", \"slow\", \"park\", \"slow\", \"slow\", \"ok\", \"ok\", \"slow\", \"park\", \"slow\", \"slow\", \"slow\", \"park\", \"slow\"]",
+   "architect_state": "[\"slow\", \"ok\", \"park\", \"ok\", \"slow\"]",
+   "one_line": "[\"two words\", \"xxxxxxxxx\\u2026\", \"xxxxxxxxxx\", \"\", \"\", \"[1, 2]\", \"{'a': 1}\", \"3.5\", \"True\", \"token=[redacted] and Secret=[redacted]\", \"\\u017fecret=[redacted]\", \"api_\\u212aey=[redacted]\", \"apikey=[redacted]\", \"api-key:\", \"password=[redacted] w\", \"passwd=[redacted] bearer=[redacted]\", \"Bearer abc\", \"secretkey=1\", \"\\u0130token=[redacted]\", \"tab and nbsp\", \"token=[redacted]\"]",
+   "scrub": "[\"[redacted]\", \"xghp_abcdefghijklmnop\", \"[redacted]\", \"[redacted]\", \"sk-short\", \"[redacted]\", \"[redacted]\", \"a [redacted].b\", \"\", \"5\", \"\", \"line one token=[redacted]\\nsecret=[redacted]\\n\\npasswd=[redacted] d\", \"\\u00e9ghp_abcdefghijklmn\", \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"]",
+   "denied": "[true, true, true, true, true, true, true, false, true, true, true, true, false]",
+   "resolve": "[\"tm-gamma\", \"tm-alpha\", \"tm-alpha-2\", \"alpha-2-9\", \"x\", \"tm-x-01\"]",
+   "unified_diff": "[\"--- before\\n+++ after\\n@@ -0,0 +1,2 @@\\n+a\\n+b\", \"--- before\\n+++ after\\n@@ -1,3 +0,0 @@\\n-a\\n-b\\n-c\", \"\", \"\", \"--- before\\n+++ after\\n@@ -2,5 +2,5 @@\\n l1\\n l2\\n-l3\\n+L3\\n l4\\n l5\\n@@ -14,5 +14,5 @@\\n l13\\n l14\\n-l15\\n+L15\\n l16\\n l17\", \"--- before\\n+++ after\\n@@ -1,5 +1,6 @@\\n a\\n-b\\n+B\\n c\\n d\\n-e\\n+E\\n+f\", \"\", \"--- before\\n+++ after\\n@@ -1,6 +1,250 @@\\n-}\\n-}\\n-}\\n-}\\n-}\\n-x\\n+line 0\\n+}\\n+line 2\\n+}\\n+line 4\\n+}\\n+line 6\\n+}\\n+line 8\\n+}\\n+line 10\\n+}\\n+line 12\\n+}\\n+line 14\\n+}\\n+line 16\\n+}\\n+line 18\\n+}\\n+line 20\\n+}\\n+line 22\\n+}\\n+line 24\\n+}\\n+line 26\\n+}\\n+line 28\\n+}\\n+line 30\\n+}\\n+line 32\\n+}\\n+line 34\\n+}\\n+line 36\\n+}\\n+line 38\\n+}\\n+line 40\\n+}\\n+line 42\\n+}\\n+line 44\\n+}\\n+line 46\\n+}\\n+line 48\\n+}\\n+line 50\\n+}\\n+line 52\\n+}\\n+line 54\\n+}\\n+line 56\\n+}\\n+line 58\\n+}\\n+line 60\\n+}\\n+line 62\\n+}\\n+line 64\\n+}\\n+line 66\\n+}\\n+line 68\\n+}\\n+line 70\\n+}\\n+line 72\\n+}\\n+line 74\\n+}\\n+line 76\\n+}\\n+line 78\\n+}\\n+line 80\\n+}\\n+line 82\\n+}\\n+line 84\\n+}\\n+line 86\\n+}\\n+line 88\\n+}\\n+line 90\\n+}\\n+line 92\\n+}\\n+line 94\\n+}\\n+line 96\\n+}\\n+line 98\\n+}\\n+line 100\\n+}\\n+line 102\\n+}\\n+line 104\\n+}\\n+line 106\\n+}\\n+line 108\\n+}\\n+line 110\\n+}\\n+line 112\\n+}\\n+line 114\\n+}\\n+line 116\\n+}\\n+line 118\\n+}\\n+line 120\\n+}\\n+line 122\\n+}\\n+line 124\\n+}\\n+line 126\\n+}\\n+line 128\\n+}\\n+line 130\\n+}\\n+line 132\\n+}\\n+line 134\\n+}\\n+line 136\\n+}\\n+line 138\\n+}\\n+line 140\\n+}\\n+line 142\\n+}\\n+line 144\\n+}\\n+line 146\\n+}\\n+line 148\\n+}\\n+line 150\\n+}\\n+line 152\\n+}\\n+line 154\\n+}\\n+line 156\\n+}\\n+line 158\\n+}\\n+line 160\\n+}\\n+line 162\\n+}\\n+line 164\\n+}\\n+line 166\\n+}\\n+line 168\\n+}\\n+line 170\\n+}\\n+line 172\\n+}\\n+line 174\\n+}\\n+line 176\\n+}\\n+line 178\\n+}\\n+line 180\\n+}\\n+line 182\\n+}\\n+line 184\\n+}\\n+line 186\\n+}\\n+line 188\\n+}\\n+line 190\\n+}\\n+line 192\\n+}\\n+line 194\\n+}\\n+line 196\\n+}\\n+line 198\\n+}\\n+line 200\\n+}\\n+line 202\\n+}\\n+line 204\\n+}\\n+line 206\\n+}\\n+line 208\\n+}\\n+line 210\\n+}\\n+line 212\\n+}\\n+line 214\\n+}\\n+line 216\\n+}\\n+line 218\\n+}\\n+line 220\\n+}\\n+line 222\\n+}\\n+line 224\\n+}\\n+line 226\\n+}\\n+line 228\\n+}\\n+line 230\\n+}\\n+line 232\\n+}\\n+line 234\\n+}\\n+line 236\\n+}\\n+line 238\\n+}\\n+line 240\\n+}\\n+line 242\\n+}\\n+line 244\\n+}\\n+line 246\\n+}\\n+line 248\\n+}\"]",
+   "titles": "[\"Real   Title\", \"no title file v2\", \"blob\", \"missing file\", \"hidden\"]",
+   "locs": "[4, 2, null, 0, null, null]",
+   "tmux_runs": "[[\"tm-a\", \"tm-b\"], [], null, null]"
+  }
+ }
 }

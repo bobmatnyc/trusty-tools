@@ -72,7 +72,7 @@
  {"name": "api-harness", "method": "GET", "path": "/api/harness", "headers": [["Host", "{host}"]]},
  {"name": "api-harness-gzip", "method": "GET", "path": "/api/harness", "headers": [["Host", "{host}"], ["Accept-Encoding", "gzip"]]},
  {"name": "api-harness-fast", "method": "GET", "path": "/api/harness?fast=1", "headers": [["Host", "{host}"], ["Accept-Encoding", "gzip"]]},
- {"name": "api-harness-diff", "method": "GET", "path": "/api/harness/diff?id=c0ffee", "headers": [["Host", "{host}"]]},
+ {"name": "api-harness-diff", "method": "GET", "path": "/api/harness/diff?id=8feb48be03c2", "headers": [["Host", "{host}"]]},
  {"name": "api-harness-diff-unknown", "method": "GET", "path": "/api/harness/diff?id=bad", "headers": [["Host", "{host}"]]},
  {"name": "api-pane-ok", "method": "GET", "path": "/api/pane?session=tm-alpha&lines=20", "headers": [["Host", "{host}"]]},
  {"name": "api-pane-gone", "method": "GET", "path": "/api/pane?session=tm-gone", "headers": [["Host", "{host}"]]},

@@ -1,12 +1,12 @@
 //! The view-dispatch seam: every call the server makes into a view module
 //! (W4b) or a script outside this slice.
 //!
-//! Why: the server port (#12302) lands before the W4b views (#12299), the
-//! harness build and several W3 pieces. The server must still route, guard,
+//! Why: the server port (#12302) lands before the W4b views (#12299) and
+//! several W3 pieces. The server must still route, guard,
 //! cache and frame their answers, so it calls them through one trait that
 //! takes its inputs explicitly and keeps no globals.
 //! What: [`Views`] has one method per in-process view call of
-//! `dashboard-serve.py` (`dashboard_il`, `dashboard_harness`, `dashboard_pane`,
+//! `dashboard-serve.py` (`dashboard_il`, `dashboard_pane`,
 //! `dashboard_projects`, `dashboard_keynames`, `cli_profiles`, `dashboard_build`,
 //! `dashboard_tasks`, `dashboard_viz`, `dashboard_media`, `brief_views`, `share_sync`,
 //! `dashboard_attach`, `dashboard_updates`, `dashboard_archctx`, the
@@ -131,27 +131,24 @@ pub trait Views: Send + Sync {
     /// # Errors
     /// The view failed.
     fn il(&self) -> Result<String, ViewError>;
-    /// `Handler._harness(fast)`: `dashboard_harness.build` over the store
-    /// docs, with `dashboard_archctx.architect_ctx` inside (`GET /api/harness`).
+    /// `dashboard_archctx.architect_ctx(projects_dir, root)`: the
+    /// Architect's context band dict, inside the harness build.
     ///
     /// # Errors
-    /// The build failed.
-    fn harness(&self, fast: bool) -> Result<String, ViewError>;
-    /// `dashboard_harness.doc_diff(id)`: `None` for an unknown id.
-    ///
-    /// # Errors
-    /// The view failed.
-    fn harness_diff(&self, id: &str) -> Result<Option<String>, ViewError>;
+    /// The view failed; the build fails with it.
+    fn architect_ctx(&self, projects_dir: &Path, root: Option<&str>) -> Result<String, ViewError>;
     /// `dashboard_pane.capture(session, lines)`.
     ///
     /// # Errors
     /// The capture raised.
     fn pane(&self, session: &str, lines: Option<&str>) -> Result<PaneOutcome, ViewError>;
-    /// `Handler._fleet()` (`GET /api/fleet`).
+    /// `dashboard_il.session_views(dashboard_il.aggregate(...), sessions)`
+    /// for `GET /api/fleet`; `sessions` is the dumped fleet status map. A
+    /// failure leaves `il` as `{}`.
     ///
     /// # Errors
     /// The view failed.
-    fn fleet(&self) -> Result<String, ViewError>;
+    fn fleet_il(&self, sessions: &str) -> Result<String, ViewError>;
     /// `projects_view.get(sess_ids)`; `session_ids` is the dumped `{name: doc id}`.
     ///
     /// # Errors

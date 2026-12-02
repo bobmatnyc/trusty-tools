@@ -60,7 +60,7 @@ pub(crate) fn new_state(
     let source: Arc<dyn VersionSource> = Arc::new(open_store(&opts)?);
     let hp = |n: &str| opts.viz_cache_dir.as_ref().map(|d| d.join(n));
     Ok(State {
-        store,
+        store: Arc::new(store),
         port,
         revs: super::page::RevCache::default(),
         gzip: super::gzip::GzipMemo::default(),
@@ -73,6 +73,7 @@ pub(crate) fn new_state(
             hp("harness-fast.json"),
         ),
         fleet: HarnessCache::new(super::harness_cache::CACHE_TTL, false, None),
+        harness_state: Arc::default(),
         hbody: Mutex::new(None),
         broker: Broker::new(source, INTERVAL),
         doc_put: Mutex::new(()),

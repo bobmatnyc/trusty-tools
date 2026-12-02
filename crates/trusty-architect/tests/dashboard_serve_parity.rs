@@ -19,13 +19,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::Value;
-use trusty_architect::SystemClock;
 use trusty_architect::dashboard::serve::{
     Attachment, DashServer, DiskSwr, Exchange, OwnRoute, PaneOutcome, ServeOptions, ViewError,
     Views, session_config,
 };
+use trusty_architect::{FakeClock, SystemClock};
 
 const MTIME: u64 = 4_070_908_800;
+/// The recorder's harness clock (`NOW`).
+const HARNESS_NOW: f64 = 4_070_908_860.0;
 const TAILNET: &str = "tail.example.ts.net";
 
 fn fixture(name: &str) -> PathBuf {
@@ -61,11 +63,12 @@ impl Views for FakeViews {
     fn il(&self) -> Result<String, ViewError> {
         Ok(self.body("il"))
     }
-    fn harness(&self, fast: bool) -> Result<String, ViewError> {
-        Ok(self.body(if fast { "harness_fast" } else { "harness" }))
-    }
-    fn harness_diff(&self, id: &str) -> Result<Option<String>, ViewError> {
-        Ok((id == "c0ffee").then(|| self.body("harness_diff")))
+    fn architect_ctx(
+        &self,
+        _projects_dir: &Path,
+        _root: Option<&str>,
+    ) -> Result<String, ViewError> {
+        Ok(self.body("archctx"))
     }
     fn pane(&self, session: &str, lines: Option<&str>) -> Result<PaneOutcome, ViewError> {
         Ok(match session {
@@ -79,8 +82,14 @@ impl Views for FakeViews {
             )),
         })
     }
-    fn fleet(&self) -> Result<String, ViewError> {
-        Ok(self.body("fleet"))
+    fn fleet_il(&self, sessions: &str) -> Result<String, ViewError> {
+        let v: Value = serde_json::from_str(sessions).expect("sessions JSON");
+        let mut names: Vec<String> = v
+            .as_object()
+            .map(|m| m.keys().map(|k| js(k)).collect())
+            .unwrap_or_default();
+        names.sort();
+        Ok(format!("{{\"fake_il\": [{}]}}", names.join(", ")))
     }
     fn projects(&self, ids: &str) -> Result<String, ViewError> {
         Ok(format!("{{\"projects\": [], \"session_ids\": {ids}}}"))
@@ -227,6 +236,15 @@ impl Views for FakeViews {
     }
 }
 
+/// The recorder's `os.utime` to `MTIME`, for a file or a directory.
+fn set_mtime(p: &Path) {
+    let t = std::time::UNIX_EPOCH + Duration::from_secs(MTIME);
+    std::fs::File::open(p)
+        .expect("open")
+        .set_modified(t)
+        .expect("mtime");
+}
+
 fn copy_tree(src: &Path, dst: &Path) {
     std::fs::create_dir_all(dst).expect("mkdir");
     for e in std::fs::read_dir(src).expect("read_dir") {
@@ -234,6 +252,7 @@ fn copy_tree(src: &Path, dst: &Path) {
         let to = dst.join(e.file_name());
         if e.file_type().expect("type").is_dir() {
             copy_tree(&e.path(), &to);
+            set_mtime(&to);
         } else {
             std::fs::copy(e.path(), &to).expect("copy");
             let t = std::time::UNIX_EPOCH + Duration::from_secs(MTIME);
@@ -260,6 +279,7 @@ fn start_with(kind: &str, bodies: &HashMap<String, String>, fail_lookup: bool) -
     let dir = tempfile::tempdir().expect("tempdir");
     let tree = dir.path().join("tree");
     copy_tree(&fixture("tree"), &tree);
+    set_mtime(&tree);
     let tpl = tree.join("templates/dashboard");
     let config = if kind == "session" {
         session_config("Fixture IL", "https://example.invalid/briefs/", "tm-alpha")
@@ -309,6 +329,9 @@ fn start_with(kind: &str, bodies: &HashMap<String, String>, fail_lookup: bool) -
         viz_cache_dir: None,
         media_ttl: Duration::from_secs(30),
         clock: Arc::new(SystemClock),
+        claude_projects: tree.join("claude"),
+        tmux: Arc::new(|| Some(["tm-alpha", "tm-gamma"].map(String::from).into())),
+        harness_clock: Arc::new(FakeClock::new(HARNESS_NOW)),
     };
     let views = Arc::new(FakeViews {
         bodies: bodies.clone(),
@@ -641,6 +664,9 @@ fn dashboard_serve_refuses_a_non_loopback_bind() {
         viz_cache_dir: None,
         media_ttl: Duration::from_secs(30),
         clock: Arc::new(SystemClock),
+        claude_projects: dir.path().join("claude"),
+        tmux: Arc::new(|| None),
+        harness_clock: Arc::new(SystemClock),
     };
     let err = DashServer::start(opts, views).err().expect("refused");
     assert!(err.to_string().contains("loopback"), "{err}");
@@ -700,6 +726,7 @@ fn cancel_answers_500_when_the_lookup_or_audit_fails() {
     );
 
     let r = start("architect", &bodies);
+    std::fs::remove_dir_all(r.tree.join("inbox")).expect("clear inbox");
     std::fs::write(r.tree.join("inbox"), "a file where the inbox goes").expect("block inbox");
     let got = cancel_post(r.server.addr().port(), "11");
     assert_eq!(got.status_line, "HTTP/1.0 500 Internal Server Error");

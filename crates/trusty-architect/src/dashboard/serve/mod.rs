@@ -8,13 +8,13 @@
 //! connection and one thread per connection, as `ThreadingHTTPServer` does.
 //! The server owns its shared state explicitly ([`State`]): the store, the
 //! `X-Page-Rev` cache, the gzip memo, the media [`SwrCache`], the viz
-//! [`DiskSwr`], the three [`HarnessCache`]s, the SSE [`Broker`] and the doc
-//! edit lock. Every view call goes through the [`Views`] seam.
+//! [`DiskSwr`], the three [`HarnessCache`]s, the harness read state, the SSE
+//! [`Broker`] and the doc edit lock. Every view call goes through the [`Views`] seam.
 //! Module map: `http` (framing), `ctx` (`_send`/`_err`), `route` (the
 //! dispatch table), `api` (the store API), `docs` (files, doc reader, media
-//! files), `page` (shim, rev, nav), `guard`, `gzip`, `url`, the caches and
-//! `events`.
-//! Known gaps: the harness build, the brief listing (`list_briefs`), the
+//! files), `live` (the harness and fleet routes over `dashboard::harness`),
+//! `page` (shim, rev, nav), `guard`, `gzip`, `url`, the caches and `events`.
+//! Known gaps: the brief listing (`list_briefs`), the
 //! project allowlist reader (`load_projects`), tailscale lookup, the
 //! discovery file and the command line are not ported in this slice.
 //! Test: `tests/dashboard_serve_parity.rs` (goldens from the frozen Python),
@@ -32,6 +32,7 @@ mod gzip;
 mod harness_cache;
 mod http;
 mod items;
+mod live;
 pub(crate) mod page;
 mod reader;
 mod route;
@@ -70,6 +71,9 @@ pub(crate) const MAX_BODY: usize = 1 << 20;
 
 /// `{name: root}` of the doc reader's projects, read per request.
 pub type ProjectsFn = Arc<dyn Fn() -> Vec<(String, PathBuf)> + Send + Sync>;
+
+/// The live tmux session names, `None` when unknown.
+pub type TmuxProbe = Arc<dyn Fn() -> Option<std::collections::BTreeSet<String>> + Send + Sync>;
 
 /// Everything the server is given; no field has a live default.
 #[derive(Clone)]
@@ -114,6 +118,13 @@ pub struct ServeOptions {
     pub media_ttl: Duration,
     /// The store's and the audit rows' clock.
     pub clock: Arc<dyn Clock + Send + Sync>,
+    /// `claude_projects`: the transcript tree the harness reads.
+    pub claude_projects: PathBuf,
+    /// `dashboard_harness.tmux_sessions()`: the live tmux sessions, `None`
+    /// when tmux cannot be asked ([`crate::dashboard::harness::tmux_live`]).
+    pub tmux: TmuxProbe,
+    /// `dashboard_harness`'s `time.time()`: the Live snapshot's `now`.
+    pub harness_clock: Arc<dyn Clock + Send + Sync>,
 }
 
 impl ServeOptions {
@@ -157,7 +168,7 @@ pub(crate) type HarnessBody = (Arc<PyValue>, Vec<u8>, Vec<u8>);
 pub(crate) struct State {
     pub(crate) opts: ServeOptions,
     pub(crate) views: Arc<dyn Views>,
-    pub(crate) store: PyStore,
+    pub(crate) store: Arc<PyStore>,
     pub(crate) port: u16,
     pub(crate) revs: page::RevCache,
     pub(crate) gzip: gzip::GzipMemo,
@@ -166,6 +177,7 @@ pub(crate) struct State {
     pub(crate) harness: HarnessCache,
     pub(crate) harness_fast: HarnessCache,
     pub(crate) fleet: HarnessCache,
+    pub(crate) harness_state: Arc<crate::dashboard::harness::HarnessState>,
     pub(crate) hbody: Mutex<Option<HarnessBody>>,
     pub(crate) broker: Broker,
     pub(crate) doc_put: Mutex<()>,

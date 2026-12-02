@@ -1,25 +1,6 @@
 {
  "il": {"projects": [{"name": "alpha", "open": 2, "ledger": "aq-001"}], "generated": "2099-01-01T00:00:00Z"},
- "harness": {"generated": "2099-01-01T00:00:00Z", "epoch": 4070908800, "window_s": 1800,
-  "architect": {"state": "ok", "ctx_k": 120.5, "approach_k": null, "bar_k": null},
-  "sessions": [
-   {"name": "tm-alpha", "goal": "G01", "goal_title": "Ship the synthetic fixture", "state": "ok", "status": "working", "raw_state": "working", "idle_min": 0, "ctx_k": 40, "tokens_1h": 30000, "summary": "Writing the fixture tree for the parity test; nothing here is real data.", "agents": [], "tasks": [{"id": "aq-T01", "title": "Fixture task one", "state": "open"}]},
-   {"name": "tm-beta", "goal": "G02", "goal_title": "Second synthetic goal", "state": "slow", "status": "waiting", "raw_state": "idle", "idle_min": 5, "ctx_k": 80, "tokens_1h": 100, "summary": "Waiting on a synthetic decision; this padding keeps the body above the gzip threshold.", "agents": [], "tasks": []},
-   {"name": "tm-gamma", "goal": "", "goal_title": "", "state": "park", "status": "inactive", "raw_state": null, "idle_min": 90, "ctx_k": null, "tokens_1h": null, "summary": "Parked synthetic session with a long summary line so the snapshot is large enough to compress well.", "agents": [], "tasks": []}
-  ],
-  "messages": [
-   {"ts": "2099-01-01T00:00:00Z", "epoch": 4070908800, "dir": "in", "session": "tm-alpha", "kind": "msg", "text": "synthetic message one, padded out to make the harness snapshot body longer than fourteen hundred bytes"},
-   {"ts": "2099-01-01T00:00:01Z", "epoch": 4070908801, "dir": "out", "session": "tm-beta", "kind": "relay", "text": "synthetic relay two, padded out to make the harness snapshot body longer than fourteen hundred bytes"},
-   {"ts": "2099-01-01T00:00:02Z", "epoch": 4070908802, "dir": "in", "session": "tm-gamma", "kind": "blocker", "text": "synthetic blocker three, padded out to make the harness snapshot body longer than fourteen hundred bytes"}
-  ],
-  "docs": [], "sources": {"live": "ok", "feed": "ok", "sessions": "ok", "items": "ok", "messages": "ok", "relays": "ok", "events": "ok", "agents": "ok", "docs": "empty"}},
- "harness_fast": {"generated": "2099-01-01T00:00:00Z", "epoch": 4070908800, "sessions": [], "docs": [], "sources": {"docs": "pending"}},
- "harness_diff": {"id": "c0ffee", "path": "/fixture/notes/plan.md", "tool": "Edit", "ts": "2099-01-01T00:00:00Z", "new_file": false, "diff": "--- before\n+++ after\n@@ -1 +1 @@\n-old\n+new"},
- "fleet": {"sessions": {"tm-alpha": {"status": "working", "alive": true, "managed": true}}, "count": 1, "inactive": 0, "il": {}},
  "briefs": [{"project": "architect", "path": "docs/briefs/2026-01-01-b.md", "title": "Dated brief", "id": "B0aa"}],
- "build_items": [
-  {"kind": "ci", "repo": "org-a/alpha", "id": "11", "status": "running"},
-  {"kind": "ci", "repo": "org-a/alpha", "id": "12", "status": "completed"},
-  {"kind": "ci", "repo": "org-a/alpha", "id": "13", "status": "queued"}
- ]
+ "build_items": [{"kind": "ci", "repo": "org-a/alpha", "id": "11", "status": "running"}, {"kind": "ci", "repo": "org-a/alpha", "id": "12", "status": "completed"}, {"kind": "ci", "repo": "org-a/alpha", "id": "13", "status": "queued"}],
+ "archctx": {"ctx_k": 120.5, "approach_k": 150, "bar_k": 180}
 }
