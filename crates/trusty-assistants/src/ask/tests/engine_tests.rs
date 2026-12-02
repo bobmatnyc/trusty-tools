@@ -226,6 +226,47 @@ async fn replay_is_bounded_by_the_turn_and_char_limits() {
     assert_eq!(log.read().unwrap().len(), 202);
 }
 
+/// #12453 M2 (failing first): a fact stated before the replay window still
+/// reaches the model request, by retrieval over the turn log. Red until
+/// retrieval beyond the window exists.
+#[tokio::test]
+async fn a_fact_older_than_the_window_reaches_the_request_by_retrieval() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    add_ask_table(&home, "[ask]\nmax_replay_turns = 2\n");
+    for (question, answer) in [
+        ("Please remember the archive code FEN-9382.", "Noted."),
+        ("What is the weather like on Mars?", "Cold and dusty."),
+        ("Suggest a name for a cat.", "Miso."),
+    ] {
+        let llm = Arc::new(Scripted::new(vec![text(answer)]));
+        engine(&home, &llm, &tmp).ask(question).await.unwrap();
+    }
+
+    let llm = Arc::new(Scripted::new(vec![text("FEN-9382")]));
+    engine(&home, &llm, &tmp)
+        .ask("What was the archive code?")
+        .await
+        .unwrap();
+    let contents: Vec<String> = llm
+        .requests()
+        .iter()
+        .flat_map(|r| r.messages.iter().skip(1))
+        .map(|m| m.content.clone().unwrap_or_default())
+        .collect();
+    let system_has_it = llm.requests().iter().any(|r| {
+        r.messages[0]
+            .content
+            .as_deref()
+            .unwrap_or_default()
+            .contains("FEN-9382")
+    });
+    assert!(
+        system_has_it || contents.iter().any(|c| c.contains("FEN-9382")),
+        "no message in turn 4's request(s) carries FEN-9382; non-system messages: {contents:?}"
+    );
+}
+
 /// #11650 item 2: a partial last line no longer blocks every later ask.
 #[tokio::test]
 async fn an_ask_recovers_from_a_corrupt_last_line() {
