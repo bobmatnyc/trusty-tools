@@ -515,3 +515,7 @@ async fn task_run_with_permissions(
 #[cfg(test)]
 #[path = "protocol_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "protocol_durable_tests.rs"]
+mod durable_tests;
