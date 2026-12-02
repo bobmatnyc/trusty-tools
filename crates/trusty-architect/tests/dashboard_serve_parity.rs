@@ -28,7 +28,7 @@ use trusty_architect::{FakeClock, SystemClock};
 const MTIME: u64 = 4_070_908_800;
 /// The recorder's harness clock (`NOW`).
 const HARNESS_NOW: f64 = 4_070_908_860.0;
-const TAILNET: &str = "tail.example.ts.net";
+const TAILNET: &str = "tail.example.com";
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))

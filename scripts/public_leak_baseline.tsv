@@ -178,6 +178,12 @@ crates/trusty-architect/tests/fixtures/replay/dashboard_updates/cli-list-docs-fa
 crates/trusty-architect/tests/fixtures/replay/dashboard_updates/cli-note-dir.json	ARCH_ID	1
 crates/trusty-architect/tests/fixtures/replay/dashboard_updates/cli-note-jsonl.json	ARCH_ID	5
 crates/trusty-architect/tests/fixtures/replay/dashboard_updates/cli-note-noinbox-jsonl.json	ARCH_ID	4
+crates/trusty-architect/tests/fixtures/serve/cases.json	BRIEF_PATH	5
+crates/trusty-architect/tests/fixtures/serve/expected.json	BRIEF_PATH	5
+crates/trusty-architect/tests/fixtures/serve/tree/archive/architect/local/briefs/2025-01-01-old.md	BRIEF_PATH	1
+crates/trusty-architect/tests/fixtures/serve/tree/docs/briefs/2026-01-01-b.md	BRIEF_PATH	1
+crates/trusty-architect/tests/fixtures/serve/tree/docs/briefs/secret-review.md	BRIEF_PATH	1
+crates/trusty-architect/tests/fixtures/serve/views.json	BRIEF_PATH	1
 crates/trusty-architect/tests/self_ctx_ported.rs	OPERATOR_PATH	1
 crates/trusty-browser/README.md	HOSTNAME	1
 crates/trusty-browser/extension/worker.js	HOSTNAME	2

@@ -215,7 +215,7 @@
     ],
     [
      "Content-Length",
-     "379"
+     "373"
     ],
     [
      "Cache-Control",
@@ -231,7 +231,7 @@
     ]
    ],
    "gzip": false,
-   "body": "{\"mode\": \"architect\", \"title\": \"Architect Dashboard\", \"briefs_base\": \"\", \"storage_key\": \"architect-dashboard\", \"briefs_abs\": \"<ROOT>/local/briefs/\", \"tailnet\": \"https://tail.example.ts.net:7890/\", \"nav\": [{\"name\": \"tm-alpha\", \"port\": 7901}, {\"name\": \"tm-gamma\", \"port\": 7903}], \"console\": \"https://tail.example.ts.net/\"}"
+   "body": "{\"mode\": \"architect\", \"title\": \"Architect Dashboard\", \"briefs_base\": \"\", \"storage_key\": \"architect-dashboard\", \"briefs_abs\": \"<ROOT>/local/briefs/\", \"tailnet\": \"https://tail.example.com:7890/\", \"nav\": [{\"name\": \"tm-alpha\", \"port\": 7901}, {\"name\": \"tm-gamma\", \"port\": 7903}], \"console\": \"https://tail.example.com/\"}"
   },
   {
    "name": "guard-host-tailnet-443",
@@ -251,7 +251,7 @@
     ],
     [
      "Content-Length",
-     "379"
+     "373"
     ],
     [
      "Cache-Control",
@@ -267,7 +267,7 @@
     ]
    ],
    "gzip": false,
-   "body": "{\"mode\": \"architect\", \"title\": \"Architect Dashboard\", \"briefs_base\": \"\", \"storage_key\": \"architect-dashboard\", \"briefs_abs\": \"<ROOT>/local/briefs/\", \"tailnet\": \"https://tail.example.ts.net:7890/\", \"nav\": [{\"name\": \"tm-alpha\", \"port\": 7901}, {\"name\": \"tm-gamma\", \"port\": 7903}], \"console\": \"https://tail.example.ts.net/\"}"
+   "body": "{\"mode\": \"architect\", \"title\": \"Architect Dashboard\", \"briefs_base\": \"\", \"storage_key\": \"architect-dashboard\", \"briefs_abs\": \"<ROOT>/local/briefs/\", \"tailnet\": \"https://tail.example.com:7890/\", \"nav\": [{\"name\": \"tm-alpha\", \"port\": 7901}, {\"name\": \"tm-gamma\", \"port\": 7903}], \"console\": \"https://tail.example.com/\"}"
   },
   {
    "name": "guard-host-localhost",
@@ -287,7 +287,7 @@
     ],
     [
      "Content-Length",
-     "379"
+     "373"
     ],
     [
      "Cache-Control",
@@ -303,7 +303,7 @@
     ]
    ],
    "gzip": false,
-   "body": "{\"mode\": \"architect\", \"title\": \"Architect Dashboard\", \"briefs_base\": \"\", \"storage_key\": \"architect-dashboard\", \"briefs_abs\": \"<ROOT>/local/briefs/\", \"tailnet\": \"https://tail.example.ts.net:7890/\", \"nav\": [{\"name\": \"tm-alpha\", \"port\": 7901}, {\"name\": \"tm-gamma\", \"port\": 7903}], \"console\": \"https://tail.example.ts.net/\"}"
+   "body": "{\"mode\": \"architect\", \"title\": \"Architect Dashboard\", \"briefs_base\": \"\", \"storage_key\": \"architect-dashboard\", \"briefs_abs\": \"<ROOT>/local/briefs/\", \"tailnet\": \"https://tail.example.com:7890/\", \"nav\": [{\"name\": \"tm-alpha\", \"port\": 7901}, {\"name\": \"tm-gamma\", \"port\": 7903}], \"console\": \"https://tail.example.com/\"}"
   },
   {
    "name": "guard-origin-foreign-write",
@@ -359,7 +359,7 @@
     ],
     [
      "Content-Length",
-     "379"
+     "373"
     ],
     [
      "Cache-Control",
@@ -375,7 +375,7 @@
     ]
    ],
    "gzip": false,
-   "body": "{\"mode\": \"architect\", \"title\": \"Architect Dashboard\", \"briefs_base\": \"\", \"storage_key\": \"architect-dashboard\", \"briefs_abs\": \"<ROOT>/local/briefs/\", \"tailnet\": \"https://tail.example.ts.net:7890/\", \"nav\": [{\"name\": \"tm-alpha\", \"port\": 7901}, {\"name\": \"tm-gamma\", \"port\": 7903}], \"console\": \"https://tail.example.ts.net/\"}"
+   "body": "{\"mode\": \"architect\", \"title\": \"Architect Dashboard\", \"briefs_base\": \"\", \"storage_key\": \"architect-dashboard\", \"briefs_abs\": \"<ROOT>/local/briefs/\", \"tailnet\": \"https://tail.example.com:7890/\", \"nav\": [{\"name\": \"tm-alpha\", \"port\": 7901}, {\"name\": \"tm-gamma\", \"port\": 7903}], \"console\": \"https://tail.example.com/\"}"
   },
   {
    "name": "guard-origin-tailnet-write",
@@ -631,7 +631,7 @@
     ],
     [
      "Content-Length",
-     "379"
+     "373"
     ],
     [
      "Cache-Control",
@@ -647,7 +647,7 @@
     ]
    ],
    "gzip": false,
-   "body": "{\"mode\": \"architect\", \"title\": \"Architect Dashboard\", \"briefs_base\": \"\", \"storage_key\": \"architect-dashboard\", \"briefs_abs\": \"<ROOT>/local/briefs/\", \"tailnet\": \"https://tail.example.ts.net:7890/\", \"nav\": [{\"name\": \"tm-alpha\", \"port\": 7901}, {\"name\": \"tm-gamma\", \"port\": 7903}], \"console\": \"https://tail.example.ts.net/\"}"
+   "body": "{\"mode\": \"architect\", \"title\": \"Architect Dashboard\", \"briefs_base\": \"\", \"storage_key\": \"architect-dashboard\", \"briefs_abs\": \"<ROOT>/local/briefs/\", \"tailnet\": \"https://tail.example.com:7890/\", \"nav\": [{\"name\": \"tm-alpha\", \"port\": 7901}, {\"name\": \"tm-gamma\", \"port\": 7903}], \"console\": \"https://tail.example.com/\"}"
   },
   {
    "name": "config-json-put-405",
@@ -5539,7 +5539,7 @@
     ],
     [
      "Content-Length",
-     "234"
+     "228"
     ],
     [
      "Cache-Control",
@@ -5555,7 +5555,7 @@
     ]
    ],
    "gzip": false,
-   "body": "{\"mode\": \"session\", \"title\": \"Fixture IL\", \"briefs_base\": \"https://example.invalid/briefs/\", \"storage_key\": \"tm-alpha-il-dashboard\", \"nav\": [], \"tailnet\": \"https://tail.example.ts.net:7890/\", \"console\": \"https://tail.example.ts.net/\"}"
+   "body": "{\"mode\": \"session\", \"title\": \"Fixture IL\", \"briefs_base\": \"https://example.invalid/briefs/\", \"storage_key\": \"tm-alpha-il-dashboard\", \"nav\": [], \"tailnet\": \"https://tail.example.com:7890/\", \"console\": \"https://tail.example.com/\"}"
   },
   {
    "name": "session-il-404",
@@ -5827,7 +5827,7 @@
     ],
     [
      "Content-Length",
-     "379"
+     "373"
     ],
     [
      "Cache-Control",
@@ -5839,7 +5839,7 @@
     ]
    ],
    "gzip": false,
-   "body": "{\"mode\": \"architect\", \"title\": \"Architect Dashboard\", \"briefs_base\": \"\", \"storage_key\": \"architect-dashboard\", \"briefs_abs\": \"<ROOT>/local/briefs/\", \"tailnet\": \"https://tail.example.ts.net:7890/\", \"nav\": [{\"name\": \"tm-alpha\", \"port\": 7901}, {\"name\": \"tm-gamma\", \"port\": 7903}], \"console\": \"https://tail.example.ts.net/\"}"
+   "body": "{\"mode\": \"architect\", \"title\": \"Architect Dashboard\", \"briefs_base\": \"\", \"storage_key\": \"architect-dashboard\", \"briefs_abs\": \"<ROOT>/local/briefs/\", \"tailnet\": \"https://tail.example.com:7890/\", \"nav\": [{\"name\": \"tm-alpha\", \"port\": 7901}, {\"name\": \"tm-gamma\", \"port\": 7903}], \"console\": \"https://tail.example.com/\"}"
   }
  ],
  "harness": {
