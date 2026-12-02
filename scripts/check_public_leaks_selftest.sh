@@ -29,6 +29,8 @@
 #   paths-outside-root    a given path outside the repo       FAIL SCAN_PATHS
 #   paths-baseline-only   only the gate's own baseline file   OK, excluded by design
 #   paths-dir-unscannable a directory given, nothing scanned  FAIL SCAN_PATHS
+#   paths-dir-named       a directory beside a scanned file   OK, named on stderr
+#   rel-paths-shadow      the name exists under cwd and root  both scanned
 #   private-<form>        the name camel, glued, with digits, plural, hyphen,
 #                         underscore, URL and @ forms         FAIL PRIVATE_NAME
 #   private-near-miss     a different word                    OK
@@ -256,6 +258,13 @@ ARGS="$TMP_ROOT/names.txt" expect paths-outside-root 1 "FAIL SCAN_PATHS: outside
 ARGS="scripts/public_leak_baseline.tsv" expect paths-baseline-only 0 "0 file(s) scanned of 1 path(s) given; 1 excluded by design"
 SUBDIR=scripts ARGS="public_leak_baseline.tsv" expect paths-baseline-only-subdir 0 "0 file(s) scanned of 1 path(s) given; 1 excluded by design"
 ARGS="sub" expect paths-dir-unscannable 1 "FAIL SCAN_PATHS: 0 of 1 given path(s) scanned"
+ARGS="doc.md sub" expect paths-dir-named 0 "1 given path(s) not a regular file, not scanned: sub"
+# #12444: a relative path naming a file under both the cwd and the root scans both.
+new_repo rel-paths-shadow
+w n.md "$HOST_LINE"
+w sub/n.md 'a clean sub page'
+SUBDIR=sub ARGS="n.md" expect rel-paths-shadow 1 "FAIL ${EH}: n.md:1"
+result rel-paths-shadow-count "public-leaks: scanned=2 given=1 excluded=0 baselined=1 private_names=NOT_RUN result=FAIL"
 
 # The private-name class: every glued form of the synthetic name.
 while IFS='|' read -r form line; do

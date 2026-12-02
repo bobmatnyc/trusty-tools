@@ -160,10 +160,13 @@ def _given(root, paths, fail):
 
     Why: a root-relative path given from a subdirectory resolved against the
       cwd, named no file, and the gate passed with 0 files scanned (#12444).
-    What: a relative path is tried against the cwd, then against the root; an
-      absolute path is taken as is. A path that lands outside the root fails.
+    What: a relative path is tried against the cwd and against the root, and
+      every existing candidate inside the root is kept, so when both exist both
+      are scanned. An absolute path is taken as is. A path whose candidates
+      exist only outside the root, or point outside it, fails.
     Test: selftest cases rel-paths-subdir-hit, rel-paths-subdir-count,
-      rel-paths-cwd-relative, paths-some-missing, paths-outside-root.
+      rel-paths-cwd-relative, rel-paths-shadow, paths-some-missing,
+      paths-outside-root.
     """
     top = root.resolve()
     rels, missing = [], []
@@ -171,11 +174,12 @@ def _given(root, paths, fail):
         p = Path(given)
         tries = [p] if p.is_absolute() else [Path.cwd() / p, top / p]
         found = [t.resolve() for t in tries if t.exists()]
-        target = found[0] if found else tries[-1].resolve()
-        if not target.is_relative_to(top):
+        inside = [f for f in found if f.is_relative_to(top)]
+        # #12444: keep every in-root candidate; cwd-first dropped a leaking root file.
+        if inside:
+            rels.extend(dict.fromkeys(f.relative_to(top).as_posix() for f in inside))
+        elif found or not tries[-1].resolve().is_relative_to(top):
             raise fail(f"SCAN_PATHS: outside the scan root {top}: {given}")
-        if found:
-            rels.append(target.relative_to(top).as_posix())
         else:
             missing.append(given)
     return rels, missing
@@ -323,6 +327,11 @@ def _run(root, load_leak_rules, leak_findings, fail, paths, update, strict, st):
         if missing:
             print(f"check_content public-leaks: {len(missing)} given path(s) not found, not scanned: "
                   + ", ".join(missing), file=sys.stderr)
+        seen = {rel for rel, _ in files}
+        odd = sorted(r for r in set(rels) if r not in seen and not _by_design(root, r))
+        if odd:  # #12444: a directory or other non-file given beside scanned files is named
+            print(f"check_content public-leaks: {len(odd)} given path(s) not a regular file, not scanned: "
+                  + ", ".join(odd), file=sys.stderr)
     else:
         files = list(_tracked(root))
         st["scanned"], st["excluded"] = len(files), 0
