@@ -56,6 +56,8 @@ pub mod probe;
 pub mod probe_http;
 pub mod progress_ui;
 pub mod runtime;
+// #12484: per-member probe table for `doctor --self-check`.
+pub mod self_check_probe;
 pub mod self_update;
 pub mod service_bootstrap;
 pub mod shadow_check;
