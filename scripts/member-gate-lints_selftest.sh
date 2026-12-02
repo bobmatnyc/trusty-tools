@@ -6,11 +6,12 @@
 # Why: the member gate exists so the CI-only lints run before a rollup. A gate
 #   that dropped one from its list, or turned a failure into a pass, would
 #   report green exactly like a clean tree.
-# What: `--list` must name all three lints at rung 3 and the rustdoc ratchet
+# What: `--list` must name all seven lints at rung 3, and the rustdoc ratchet
 #   at no rung below 3. The run cases copy the gate into a throwaway fixture
-#   whose `scripts/` holds stub lints, so no real lint and no cargo runs: a
-#   failing stub fails the gate and the later stubs still run, a missing stub
-#   fails it, rung 2 skips the rustdoc stub, and a bad --rung is a usage error.
+#   whose `scripts/` holds stub lints, so no real lint and no cargo runs: each
+#   lint's failing stub fails the gate and the later stubs still run, a missing
+#   stub fails it, rung 2 skips the rustdoc stub, and a bad --rung is a usage
+#   error.
 #
 # Usage: bash scripts/member-gate-lints_selftest.sh [--gate <path>]
 #   --gate  run the cases against another copy of the gate (mutation demo).
@@ -30,19 +31,33 @@ FAILED=0
 TMP_ROOT="$(mktemp -d)"
 trap 'rm -rf "$TMP_ROOT"' EXIT
 
+# #12452: every lint the gate must run. The rustdoc ratchet is rung 3+; the
+# rest run at every rung.
+STATIC_LINTS="check_tmux_exact_targets.sh check_path_literals.py check_teardown_guard.sh
+check_context_budget.sh check_engine_import_path.sh check_non_exhaustive_errors.sh"
+ALL_LINTS="$STATIC_LINTS check_rustdoc_links.sh"
+
 ok() { PASSED=$((PASSED + 1)); echo "ok   $1"; }
 bad() { FAILED=$((FAILED + 1)); echo "FAIL $1: $2"; }
 
-# new_fixture <name> <tmux-rc> <path-rc> <rustdoc-rc>: the gate plus three
-# stub lints. Each stub exits with its code and leaves a marker that it ran.
+# new_fixture <name> [<failing-lint> <rc>]: the gate plus one stub per lint.
+# Each stub leaves a `ran-<lint>` marker and exits 0, except the named one,
+# which exits <rc>.
 new_fixture() {
-  local dir="$TMP_ROOT/$1"
+  local dir="$TMP_ROOT/$1" fail="${2:-}" frc="${3:-0}" s rc
   mkdir -p "$dir/scripts"
   cp "$GATE" "$dir/scripts/member-gate-lints.sh"
-  printf 'touch "%s/ran-tmux"; exit %s\n' "$dir" "$2" > "$dir/scripts/check_tmux_exact_targets.sh"
-  printf 'import pathlib, sys\npathlib.Path("%s/ran-path").touch()\nsys.exit(%s)\n' \
-    "$dir" "$3" > "$dir/scripts/check_path_literals.py"
-  printf 'touch "%s/ran-rustdoc"; exit %s\n' "$dir" "$4" > "$dir/scripts/check_rustdoc_links.sh"
+  for s in $ALL_LINTS; do
+    rc=0
+    if [ "$s" = "$fail" ]; then rc="$frc"; fi
+    case "$s" in
+      *.py)
+        printf 'import pathlib, sys\npathlib.Path("%s/ran-%s").touch()\nsys.exit(%s)\n' \
+          "$dir" "$s" "$rc" > "$dir/scripts/$s"
+        ;;
+      *) printf 'touch "%s/ran-%s"; exit %s\n' "$dir" "$s" "$rc" > "$dir/scripts/$s" ;;
+    esac
+  done
   echo "$dir"
 }
 
@@ -54,9 +69,15 @@ run_gate() {
   OUT="$(bash "$dir/scripts/member-gate-lints.sh" "$@" 2>&1)" || RC=$?
 }
 
+# all_ran <dir>: every stub left its marker.
+all_ran() {
+  local s
+  for s in $ALL_LINTS; do [ -f "$1/ran-$s" ] || return 1; done
+}
+
 # --- the check list (the #12452 regression) ---------------------------------
 LIST3="$(bash "$GATE" --rung 3 --list)"
-for s in check_tmux_exact_targets.sh check_path_literals.py check_rustdoc_links.sh; do
+for s in $ALL_LINTS; do
   if printf '%s\n' "$LIST3" | grep -q "scripts/$s\$"; then
     ok "rung 3 list names $s"
   else
@@ -65,35 +86,42 @@ for s in check_tmux_exact_targets.sh check_path_literals.py check_rustdoc_links.
 done
 for r in 1 2; do
   L="$(bash "$GATE" --rung "$r" --list)"
-  if printf '%s\n' "$L" | grep -q 'check_rustdoc_links' \
-    || ! printf '%s\n' "$L" | grep -q 'check_tmux_exact_targets' \
-    || ! printf '%s\n' "$L" | grep -q 'check_path_literals'; then
-    bad "rung $r list is the two static scans only" "got: $L"
+  good=1
+  if printf '%s\n' "$L" | grep -q 'check_rustdoc_links'; then good=0; fi
+  for s in $STATIC_LINTS; do
+    printf '%s\n' "$L" | grep -q "scripts/$s\$" || good=0
+  done
+  if [ "$good" -eq 1 ]; then
+    ok "rung $r list is the six static scans only"
   else
-    ok "rung $r list is the two static scans only"
+    bad "rung $r list is the six static scans only" "got: $L"
   fi
 done
 
 # --- run cases against stubs -------------------------------------------------
-d="$(new_fixture all-pass 0 0 0)"
+d="$(new_fixture all-pass)"
 run_gate "$d" --rung 3
-if [ "$RC" -eq 0 ] && [ -f "$d/ran-tmux" ] && [ -f "$d/ran-path" ] && [ -f "$d/ran-rustdoc" ] \
+if [ "$RC" -eq 0 ] && all_ran "$d" \
   && printf '%s\n' "$OUT" | tail -n 1 | grep -q $'^VERDICT\tPASS'; then
   ok "all stubs pass: exit 0, every stub ran"
 else
   bad "all stubs pass" "rc=$RC out=$OUT"
 fi
 
-d="$(new_fixture path-fails 0 1 0)"
-run_gate "$d" --rung 3
-if [ "$RC" -eq 1 ] && [ -f "$d/ran-rustdoc" ] \
-  && printf '%s\n' "$OUT" | tail -n 1 | grep -q 'check_path_literals.py (exit 1)'; then
-  ok "a failing lint fails the gate and later lints still run"
-else
-  bad "a failing lint fails the gate" "rc=$RC out=$OUT"
-fi
+# One failure-path row per lint: its failing stub fails the gate, the VERDICT
+# names it, and every other stub still ran.
+for s in $ALL_LINTS; do
+  d="$(new_fixture "fails-$s" "$s" 1)"
+  run_gate "$d" --rung 3
+  if [ "$RC" -eq 1 ] && all_ran "$d" \
+    && printf '%s\n' "$OUT" | tail -n 1 | grep -qF "scripts/$s (exit 1)"; then
+    ok "a failing $s fails the gate and the other lints still run"
+  else
+    bad "a failing $s fails the gate" "rc=$RC out=$OUT"
+  fi
+done
 
-d="$(new_fixture rustdoc-fails 0 0 3)"
+d="$(new_fixture rustdoc-no-verdict check_rustdoc_links.sh 3)"
 run_gate "$d" --rung 4
 if [ "$RC" -eq 1 ] && printf '%s\n' "$OUT" | tail -n 1 | grep -q 'check_rustdoc_links.sh (exit 3)'; then
   ok "a rustdoc no-verdict exit (3) fails the gate"
@@ -101,15 +129,15 @@ else
   bad "a rustdoc no-verdict exit fails the gate" "rc=$RC out=$OUT"
 fi
 
-d="$(new_fixture rung2-skips-rustdoc 0 0 1)"
+d="$(new_fixture rung2-skips-rustdoc check_rustdoc_links.sh 1)"
 run_gate "$d" --rung 2
-if [ "$RC" -eq 0 ] && [ ! -f "$d/ran-rustdoc" ]; then
+if [ "$RC" -eq 0 ] && [ ! -f "$d/ran-check_rustdoc_links.sh" ]; then
   ok "rung 2 does not run the rustdoc ratchet"
 else
   bad "rung 2 does not run the rustdoc ratchet" "rc=$RC out=$OUT"
 fi
 
-d="$(new_fixture missing 0 0 0)"
+d="$(new_fixture missing)"
 rm "$d/scripts/check_tmux_exact_targets.sh"
 run_gate "$d" --rung 1
 if [ "$RC" -eq 1 ] && printf '%s\n' "$OUT" | grep -q 'check_tmux_exact_targets.sh (missing)'; then

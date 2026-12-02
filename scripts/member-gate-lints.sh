@@ -4,10 +4,12 @@
 #   (#12452).
 #
 # Why: a rollup member has no PR of its own, so GitHub CI never runs on it.
-#   Three lints run ONLY in CI — the tmux exact-target scan, the path-literal
-#   ratchet and the rustdoc broken-link ratchet — so a member could pass every
-#   gate its rung names and still turn the rollup PR red (#12448). This script
-#   is the one local command that runs them before a member head is offered.
+#   Seven lints run ONLY in CI — the tmux exact-target scan, the path-literal
+#   ratchet, the rustdoc broken-link ratchet, the teardown-guard scan, the
+#   startup-context budget, the engine import-path scan and the
+#   non-exhaustive error-enum scan — so a member could pass every gate its rung
+#   names and still turn the rollup PR red (#12448). This script is the one
+#   local command that runs them before a member head is offered.
 #
 # What: runs every check in CHECKS whose minimum rung is at or below --rung,
 #   in order, and does NOT stop at the first failure, so one red lint cannot
@@ -16,9 +18,11 @@
 #   is no warning-only outcome (Fail-Open Check). The LAST output line is a
 #   `VERDICT PASS|FAIL` row naming the exit status.
 #
-#   Rungs: the two static scans take seconds and run at every rung. The rustdoc
-#   ratchet runs `cargo doc --workspace` once per feature lane, so it runs at
-#   rung 3 and above. It has no per-crate mode, and one is not cheap: its
+#   Rungs: the six static scans take seconds each and run at every rung, as CI
+#   runs them on every change set (the `changes` job's steps carry no `if:`;
+#   the tmux and teardown jobs skip only a diff their detector calls
+#   irrelevant, and fail closed). The rustdoc ratchet runs `cargo doc
+#   --workspace` once per feature lane, so it runs at rung 3 and above. It has no per-crate mode, and one is not cheap: its
 #   doc-unit census, feature-lane coverage and baseline all assume a
 #   workspace run (docs/reference/ci-scripts.md).
 #
@@ -44,6 +48,10 @@ CHECKS=(
   "1 bash check_tmux_exact_targets.sh"
   "1 python3 check_path_literals.py"
   "3 bash check_rustdoc_links.sh"
+  "1 bash check_teardown_guard.sh"
+  "1 bash check_context_budget.sh"
+  "1 bash check_engine_import_path.sh"
+  "1 bash check_non_exhaustive_errors.sh"
 )
 
 usage() {

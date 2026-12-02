@@ -17,7 +17,7 @@ Risk labels map onto the rungs (1–2 Low, 3–4 Normal, 5–6 High).
 
 | # | Change class | Risk | PR gate, in short |
 |---|---|---|---|
-| 1 | Docs, comments, changelog fragments only | Low | Doc gates only (`check_sld.sh`, `check_test_pointers.sh`, plus doc-numbers / line-cap if touched), plus `scripts/member-gate-lints.sh --rung 1` (tmux exact-target + path-literal scans). No Cargo test by default. |
+| 1 | Docs, comments, changelog fragments only | Low | Doc gates only (`check_sld.sh`, `check_test_pointers.sh`, plus doc-numbers / line-cap if touched), plus `scripts/member-gate-lints.sh --rung 1` (the six static CI-only scans). No Cargo test by default. |
 | 2 | Test-only stabilization — flake fix, fixture, test harness | Low | `fmt --check` + `test -p <crate> --no-fail-fast`, with the flake re-run ~10×, plus `scripts/member-gate-lints.sh --rung 2` |
 | 3 | Localized behavior inside one crate | Normal | `fmt --check` + `check` + `clippy` + `test --no-fail-fast`, all `-p <crate>`, plus one regression test that provably failed before, plus doc gates if a doc comment changed (`check_line_cap.sh`, `check_changelog_fragment.sh`, `check_test_pointers.sh`), plus `scripts/member-gate-lints.sh --rung 3` (adds the rustdoc broken-link ratchet; rungs 4–6 pass their own number) |
 | 4 | **Cross-crate change** — public API or shared library (`trusty-common`, `trusty-embedderd`, …) | Normal → High | Rung 3 on the library, then `check --workspace` + `test -p <consumer> --no-fail-fast` for **each direct dependent** |
@@ -52,7 +52,7 @@ Risk labels map onto the rungs (1–2 Low, 3–4 Normal, 5–6 High).
 
 ### The CI-only lints run in the member gate (#12452)
 
-Three lints run in CI and nowhere else, so a rollup member, which has no PR,
+Seven lints run in CI and nowhere else, so a rollup member, which has no PR,
 reached the rollup without them (#12448). `scripts/member-gate-lints.sh --rung
 <N>` runs them locally. Run it before a member head is offered to a rollup,
 and before any PR push. Every failure fails the gate; none is a warning.
@@ -62,8 +62,12 @@ and before any PR push. Every failure fails the gate; none is a warning.
 | Every tmux `-t` target is exact | `scripts/check_tmux_exact_targets.sh` | 1–6 |
 | Hard-coded project-home / config-dir paths | `scripts/check_path_literals.py` | 1–6 |
 | Rustdoc broken intra-doc link ratchet | `scripts/check_rustdoc_links.sh` | 3–6 |
+| Durable writes hold the teardown guard | `scripts/check_teardown_guard.sh` | 1–6 |
+| Startup-context size budget | `scripts/check_context_budget.sh` | 1–6 |
+| Memory engine import path | `scripts/check_engine_import_path.sh` | 1–6 |
+| Public trusty-memory error enums are `#[non_exhaustive]` | `scripts/check_non_exhaustive_errors.sh` | 1–6 |
 
-The two scans take seconds. The rustdoc ratchet runs `cargo doc --workspace`
+The six scans take seconds each, and CI runs them on every change set. The rustdoc ratchet runs `cargo doc --workspace`
 once per feature lane, so it starts at rung 3. It has no per-crate mode: its
 doc-unit census, lane coverage and baseline assume a workspace run
 ([ci-scripts.md](ci-scripts.md)). Self-test:

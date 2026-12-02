@@ -57,8 +57,10 @@ what it stops; the header says why it exists.
 | `check_context_budget.sh` | `bash scripts/check_context_budget.sh [--update]` | `ci.yml` (`changes`) | Sums the bytes of `CLAUDE.md`, the framework instruction sections and the active output style against `scripts/context-budget-baseline.tsv`, and fails when the TOTAL grew more than 5% or any one file more than 10%. Every managed session pays for those three on its first assistant turn; #4513's audits measured 98k–107k tokens against a 50k target, and the creep between them was many small additions rather than one reviewable commit, so no single PR ever looked like the problem (#7424). A deliberate growth is recorded in the same PR with `--update`. It is a STEP of the existing `changes` job, not a job of its own: a new required context wedges every open PR that predates it (#5962). Reading and the trim levers: [startup-context-budget.md](startup-context-budget.md). |
 
 **Running the CI-only lints locally (#12452).** `scripts/member-gate-lints.sh
---rung <N>` runs `check_tmux_exact_targets.sh`, `check_path_literals.py` and,
-from rung 3, `check_rustdoc_links.sh`, and fails on any failure. A rollup
+--rung <N>` runs `check_tmux_exact_targets.sh`, `check_path_literals.py`,
+`check_teardown_guard.sh`, `check_context_budget.sh`,
+`check_engine_import_path.sh`, `check_non_exhaustive_errors.sh` and, from
+rung 3, `check_rustdoc_links.sh`, and fails on any failure. A rollup
 member has no PR and gets no CI run, so its owner runs this before offering
 the head. Rungs: [test-ladder-baseline.md](test-ladder-baseline.md). Its
 self-test, `scripts/member-gate-lints_selftest.sh`, runs in `ci.yml`'s

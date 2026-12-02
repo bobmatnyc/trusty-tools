@@ -337,8 +337,8 @@ Architect's pin, and nothing force-pushes to a member branch.
 
 **Member gate.** A member has no PR, so CI never runs on it. Before its owner
 offers the head, it passes its rung's gate plus `scripts/member-gate-lints.sh
---rung <N>`, where the project ships one: the CI-only lints (tmux exact
-targets, path literals, and the rustdoc link ratchet from rung 3) (#12452).
+--rung <N>`, where the project ships one: the seven CI-only lints, with the
+rustdoc link ratchet from rung 3 (#12452).
 
 **Build.**
 1. Branch `rollup/<name>` from current `origin/main`.
