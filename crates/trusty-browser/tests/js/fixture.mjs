@@ -158,7 +158,8 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
       if (!accessible(t)) throw new Error("Cannot access contents of the page");
       if (target.documentIds && !target.documentIds.includes(t.doc)) throw new Error("No document with id");
       if (func.name !== "pageProbe") ran.push({tab:target.tabId, func:func.name, args});
-      const result = func.name === "pageProbe" ? [t.origin, t.title]
+      // #12440: `t.visibility` is the document.visibilityState pageProbe reports (undefined when unset).
+      const result = func.name === "pageProbe" ? [t.origin, t.title, undefined, t.visibility]
         : func.name === "pageInspect" ? t.readResult ?? {origin:t.origin, url:t.origin + "/secret-path?q=1", title:t.title,
           text:"private page text", elements:[{ref:"1.0", tag:"button", role:"button", name:"Go"}], truncated:false}
         // #12246: `t.byFunc` answers one injected function by name (pageFocus after a coordinate click); a

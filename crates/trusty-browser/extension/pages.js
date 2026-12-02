@@ -8,8 +8,11 @@ if (!globalThis.TrustyEmulation && typeof importScripts === "function") importSc
 // #11808: actions inside cross-origin child frames.
 if (!globalThis.TrustyFrameActs && typeof importScripts === "function") importScripts("pages_frames.js");
 globalThis.TrustyPages = (() => {
-  // Returns [origin, title, url] and changes nothing; the InjectionResult supplies the documentId.
-  function pageProbe() { return [location.origin, document.title, location.href.slice(0, 2048)]; }
+  // Returns [origin, title, url, visibilityState] and changes nothing; the InjectionResult supplies the documentId.
+  // #12440: visibilityState tells page_read the tab draws no frames (a background tab or a hidden window).
+  function pageProbe() {
+    return [location.origin, document.title, location.href.slice(0, 2048), document.visibilityState];
+  }
 
   // Why: a trusted click must land only on the element a read of this document reported (#11294); the
   //   worker then drives real input at the point this returns.
@@ -1254,6 +1257,51 @@ TrustyPages.commands = deps => {
     return {ok:true, x:req.x, y:req.y};
   };
 
+  // #12440: true when the tab's top document is hidden: a background tab, or a minimized or covered window.
+  async function hidden(tabId) {
+    try {
+      const [hit] = await chrome.scripting.executeScript({target:{tabId, frameIds:[0]}, func:pageProbe});
+      return hit?.result?.[3] === "hidden";
+    } catch { return false; }
+  }
+
+  // Why: a hidden tab draws no frames, so a streamed page's Suspense swap (React's `$RC` reveal, which waits on
+  //   a rendering frame) never runs and a read returns the loading fallback (#12440).
+  // What: takes the tab's debugger turn (TrustyEmulation.claim) and sends one CDP Page.captureScreenshot,
+  //   whose image it discards: Chrome draws a frame for it without activating the tab or focusing its window,
+  //   and the frame runs the page's animation-frame callbacks. A JPEG at quality 1 with no clip is the cheapest
+  //   form of the capture page_screenshot already takes (a clip would set a device-metrics override). Bounded at
+  //   PAINT_WAIT, claim included; it never refuses. Returns null after a frame, else why none was forced:
+  //   "debugger_busy" (the attach was refused), "timed_out" or "capture_failed". The turn ends, detaching an
+  //   attachment of its own, before it returns or, after a timeout, once the claim resolves.
+  // Test: tests/js/pages.test.mjs `a read of a hidden tab forces one frame before it reads`,
+  //   `a read of a visible tab never attaches the debugger`,
+  //   `a read of a hidden tab whose debugger is busy still reads and names why`; real Chromium in
+  //   tests/extension/test_streamed_read.mjs.
+  const PAINT_WAIT = 2000;
+  async function painted(tabId) {
+    let turn = null, ended = false, late = false, timer;
+    const end = async () => {
+      if (!turn || ended) return;
+      ended = true;
+      await turn.release(turn.own);
+    };
+    const work = (async () => {
+      try { turn = await TrustyEmulation.claim(tabId); } catch { return "debugger_busy"; }
+      if (late) { await end(); return "timed_out"; }
+      await chrome.debugger.sendCommand({tabId}, "Page.captureScreenshot",
+        {format:"jpeg", quality:1, captureBeyondViewport:false});
+      return null;
+    })().catch(() => "capture_failed");
+    const bound = new Promise(done => {
+      timer = setTimeout(() => { late = true; done("timed_out"); }, PAINT_WAIT);
+    });
+    try { return await Promise.race([work, bound]); } finally {
+      clearTimeout(timer);
+      await end();
+    }
+  }
+
   const run = {
     async page_tabs(req, row) {
       let tabs;
@@ -1270,9 +1318,13 @@ TrustyPages.commands = deps => {
     page_tab:req => probe(req.tab),
     async page_read(req) {
       await landed(req.tab);
+      // #12440: a hidden tab draws one frame first, so a streamed swap waiting on a frame has run; a read that
+      //   could not force one still reads and says why in `unpainted`.
+      const unpainted = await hidden(req.tab) ? await painted(req.tab) : null;
+      const noted = out => unpainted ? {...out, unpainted} : out;
       const options = {scope_ref:req.scope_ref, max_chars:req.max_chars, viewport_only:req.viewport_only,
         include_text:req.include_text};
-      if (FRAME_REF.test(req.scope_ref ?? "")) return frameScoped(req, "read", "scope_ref", options);
+      if (FRAME_REF.test(req.scope_ref ?? "")) return noted(await frameScoped(req, "read", "scope_ref", options));
       // #11301: an unscoped read also reads the granted cross-origin child frames, which share half the budget.
       const plan = req.scope_ref === null ? await framesOf(req.tab) : null;
       const many = plan !== null && (plan.frames.length > 0 || plan.denied.length > 0);
@@ -1289,9 +1341,9 @@ TrustyPages.commands = deps => {
       await deps.remember(req.tab, result.origin);
       const base = {document:hit.documentId, origin:result.origin, url:result.url, title:result.title,
         text:result.text, elements:result.elements, truncated:result.truncated};
-      if (!many || hit.documentId !== plan.top.documentId) return base;
-      return withFrames(req, base, plan, "read", {scope_ref:null, max_chars:Math.max(1, share),
-        viewport_only:req.viewport_only, include_text:req.include_text}, 500, budget);
+      if (!many || hit.documentId !== plan.top.documentId) return noted(base);
+      return noted(await withFrames(req, base, plan, "read", {scope_ref:null, max_chars:Math.max(1, share),
+        viewport_only:req.viewport_only, include_text:req.include_text}, 500, budget));
     },
     // #11357: a read like page_read, of matches only.
     async page_find(req) {

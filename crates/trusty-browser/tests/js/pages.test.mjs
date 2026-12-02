@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import vm from "node:vm";
 
-import {cdpSteps, codeFixture, connectGrant, plain, seedRow, settle} from "./fixture.mjs";
+import {READ, cdpSteps, codeFixture, connectGrant, plain, seedRow, settle} from "./fixture.mjs";
 
 const email = "qa@example.org";
 const M = {css_width:800, css_height:600, device_pixel_ratio:2, scroll_x:0, scroll_y:40};
@@ -351,4 +351,68 @@ test("typing ops pass no granted origins to the page and relay NotTypable", asyn
     const r = await f.command(op, {...req, secret_origins:["https://a.test"]});
     assert.equal(r.error, "InvalidRequest", op);
   }
+});
+
+// #12440: a hidden tab draws no frames, so a streamed page's Suspense swap waits; one capture draws a frame.
+const readHidden = async (visibility = "hidden") => {
+  const f = await codeFixture();
+  const {grant} = await connectGrant(f);
+  f.tabs.get(7).visibility = visibility;
+  const order = [], exec = f.chrome.scripting.executeScript, cmd = f.chrome.debugger.sendCommand;
+  f.chrome.scripting.executeScript = async o => { order.push(o.func.name); return exec(o); };
+  f.chrome.debugger.sendCommand = async (d, method, params) => { order.push(method); return cmd(d, method, params); };
+  return {f, order, req:{grant, tab:7, document:"doc-7", ...READ, include_text:true}};
+};
+
+test("a read of a hidden tab forces one frame before it reads", async () => {
+  const {f, order, req} = await readHidden();
+  const r = await f.command("page_read", req);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.result.text, "private page text");
+  assert.equal("unpainted" in r.result, false);
+  assert.deepEqual(cdpSteps(f), ["attach", "Page.captureScreenshot", "detach"]);
+  assert.deepEqual({...f.cdp[1].params}, {format:"jpeg", quality:1, captureBeyondViewport:false});
+  assert.ok(order.indexOf("Page.captureScreenshot") < order.indexOf("pageInspect"), order.join());
+  // The tab is never activated and its window never focused.
+  assert.deepEqual([f.switches, f.focused], [[], []]);
+});
+
+test("a read of a visible tab never attaches the debugger", async () => {
+  for (const visibility of ["visible", null]) {
+    const {f, req} = await readHidden(visibility);
+    const r = await f.command("page_read", req);
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.equal("unpainted" in r.result, false);
+    assert.deepEqual([...f.cdp], [], String(visibility));
+  }
+});
+
+test("a read of a hidden tab whose debugger is busy still reads and names why", async () => {
+  const {f, req} = await readHidden();
+  f.tabs.get(7).busy = true;
+  const r = await f.command("page_read", req);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.equal(r.result.unpainted, "debugger_busy");
+  assert.equal(r.result.text, "private page text");
+  assert.equal(shots(f).length, 0);
+});
+
+test("a read whose frame capture hangs reads after the bound and detaches", async () => {
+  const {f, req} = await readHidden();
+  f.tabs.get(7).hang = "Page.captureScreenshot";
+  const pending = f.native.onMessage.fire({id:"slow", op:"page_read", email, ...req});
+  await settle();
+  assert.equal(f.ran.filter(r => r.func === "pageInspect").length, 0);
+  const [key, bound] = [...f.timers].findLast(([, t]) => t.ms === 2000);
+  f.timers.delete(key);
+  bound.fn();
+  await pending;
+  await settle();
+  const r = plain(f.sent.findLast(m => m.id === "slow"));
+  assert.equal(r.result.unpainted, "timed_out", JSON.stringify(r));
+  assert.equal(r.result.text, "private page text");
+  assert.equal(f.cdp.at(-1).method, "detach");
+  f.tabs.get(7).release();
+  await settle();
+  assert.deepEqual(cdpSteps(f), ["attach", "Page.captureScreenshot", "detach"]);
 });
