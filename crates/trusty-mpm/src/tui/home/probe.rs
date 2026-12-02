@@ -365,29 +365,10 @@ async fn call_metrics(
     args: &[&str],
     deadline: Duration,
 ) -> anyhow::Result<ConsoleMetricsReport> {
-    // #12519: stamped, so a daemon the server autostarts exits with tm.
-    let mut client =
-        StdioMcpClient::spawn_with_env(binary, args, "tm-tui", &parent_link_env()).await?;
+    let mut client = StdioMcpClient::spawn(binary, args, "tm-tui").await?;
     client.initialize().await?;
     let raw = client
         .call_tool_with_timeout(CONSOLE_METRICS_METHOD, json!({}), deadline)
         .await?;
     parse_report(&raw)
-}
-
-/// The env overlay that links a spawned stdio server to this process's life.
-///
-/// Why (#12519): `trusty-memory serve --stdio` autostarts a detached daemon
-/// that the client's kill on drop never reaches; only the daemon's own
-/// parent-death watchdog stops it, and that arms from this stamp alone.
-/// What: `{TRUSTY_EXIT_WITH_PARENT: <this pid>:<start>}`, read back from a
-/// `Command` that [`trusty_common::parent_death::exit_with_parent`] stamped, so
-/// the value is written in one place.
-/// Test: `a_tui_metrics_daemon_exits_when_its_spawner_is_killed`.
-fn parent_link_env() -> std::collections::HashMap<String, String> {
-    let mut cmd = std::process::Command::new("true");
-    trusty_common::parent_death::exit_with_parent(&mut cmd);
-    cmd.get_envs()
-        .filter_map(|(k, v)| Some((k.to_str()?.to_string(), v?.to_str()?.to_string())))
-        .collect()
 }

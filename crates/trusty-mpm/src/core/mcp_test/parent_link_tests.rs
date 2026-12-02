@@ -15,8 +15,7 @@
 //! stops the recorded pid when the assertion fails, so a red run leaks nothing.
 //! Test: `a_stdio_probe_spawn_carries_the_parent_death_stamp`,
 //! `a_probe_daemon_exits_when_its_spawner_is_killed`,
-//! `a_probe_daemon_exits_when_its_spawner_panics`,
-//! `a_tui_metrics_daemon_exits_when_its_spawner_is_killed`.
+//! `a_probe_daemon_exits_when_its_spawner_panics`.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -218,15 +217,6 @@ async fn spawner_helper() {
             let outcome = super::probe_target(&target, bound).await;
             eprintln!("#12519 helper: probe outcome {outcome:?}");
         }
-        #[cfg(feature = "tui")]
-        "tui" => {
-            let update = crate::tui::home::probe::fetch_metrics(
-                crate::tui::home::services::ServiceId::Memory,
-                bound,
-            )
-            .await;
-            eprintln!("#12519 helper: metrics ok = {}", update.result.is_ok());
-        }
         other => panic!("unknown spawner {other}"),
     }
     let socket = trusty_common::daemon_socket_path("trusty-memory").expect("socket path");
@@ -260,14 +250,6 @@ fn a_probe_daemon_exits_when_its_spawner_is_killed() {
 #[ignore = "requires trusty-memory on PATH; starts a real daemon in a temp dir"]
 fn a_probe_daemon_exits_when_its_spawner_panics() {
     run_case("probe", End::Panic);
-}
-
-/// The TUI home's metrics fallback: SIGKILL its spawner and the daemon exits.
-#[cfg(feature = "tui")]
-#[test]
-#[ignore = "requires trusty-memory on PATH; starts a real daemon in a temp dir"]
-fn a_tui_metrics_daemon_exits_when_its_spawner_is_killed() {
-    run_case("tui", End::Kill);
 }
 
 /// The stdio probe's spawn carries this process's parent-death stamp.
