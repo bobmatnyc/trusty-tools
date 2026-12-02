@@ -690,7 +690,7 @@ async fn upgrade_one(
         Outcome::CargoRecord(e) => Err(anyhow::Error::new(e)),
         // #10584: only `tctl install` passes the no-downgrade guard; terminal.
         Outcome::Refused(e) => Err(anyhow::Error::new(e)),
-        Outcome::Fallback { reason } => {
+        Outcome::Fallback { reason, .. } => {
             tracing::info!(crate_name = %c.crate_name, %reason, "prebuilt unavailable; using cargo install");
             // Verify cargo is available before attempting the fallback.
             which::which("cargo").map_err(|_| {

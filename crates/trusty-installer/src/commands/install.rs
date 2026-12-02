@@ -558,54 +558,29 @@ async fn install_all(
                     // This member installed and health-gated, so its artifact
                     // passed verification by construction.
                     integrity_ok: true,
+                    release_ok: true,
                 });
             }
             Err(e) => {
-                // #5518: a checksum mismatch is never "skipped (optional, no
-                // prebuilt for this platform)". The graceful-degrade branch
-                // below would have rendered a tamper signal on an OPTIONAL
-                // member as an info-level skip AND left the run exiting 0 —
-                // re-conflating, one layer up, exactly what `Outcome` was split
-                // to separate.
-                let integrity_ok = !is_integrity_failure(&e);
-                // Graceful degrade (demo-critical fix): an OPTIONAL member's
-                // install failure (e.g. no prebuilt for this platform, no
-                // Rust toolchain to fall back to `cargo install`) is reported
-                // softly — never as an error — so a from-scratch install
-                // never prints a scary FAILED line for a component the run
-                // does not need to succeed. The checklist row itself (glyph +
-                // label) already carries this distinction in live mode, so no
-                // separate `note` is needed there.
-                if m.required || !integrity_ok {
+                // #5518: a checksum mismatch is never an optional skip, and
+                // #12278: nor is a resolved release missing its archive. Any
+                // other OPTIONAL failure (no release, no prebuilt for this
+                // platform, no cargo to fall back to) degrades softly, naming
+                // its real cause, so a from-scratch install never prints a
+                // FAILED line for a component the run does not need.
+                let failed = InstallOutcome::failed(&m.crate_name, m.required, m.soft, &e);
+                if failed.is_hard_failure() {
                     checklist.set(&m.crate_name, ComponentState::Failed(short_reason(&e)));
                     if !live {
-                        let _ = narr.error(&format!("{}: {e}", m.crate_name));
+                        let _ = narr.error(&format!("{}: {e:#}", m.crate_name));
                     }
                 } else {
-                    checklist.set(
-                        &m.crate_name,
-                        ComponentState::Skipped("no prebuilt for this platform".to_owned()),
-                    );
+                    checklist.set(&m.crate_name, ComponentState::Skipped(short_reason(&e)));
                     if !live {
-                        let _ = narr.info(&format!(
-                            "{}: skipped (optional, no prebuilt for this platform): {e}",
-                            m.crate_name
-                        ));
+                        let _ = narr.info(&format!("{}: skipped (optional): {e:#}", m.crate_name));
                     }
                 }
-                let (service_ok, service_detail) = InstallOutcome::service_not_attempted();
-                outcomes.push(InstallOutcome {
-                    member: m.crate_name.clone(),
-                    ok: false,
-                    detail: e.to_string(),
-                    service_ok,
-                    service_detail,
-                    shadow_ok: true,
-                    shadow_detail: String::new(),
-                    required: m.required,
-                    soft: m.soft,
-                    integrity_ok,
-                });
+                outcomes.push(failed);
             }
         }
     }
@@ -874,47 +849,77 @@ async fn install_one(m: &StableMember) -> anyhow::Result<InstalledBinary> {
         // #9974: binaries placed, cargo's launcher record not taken over.
         Outcome::CargoRecord(e) => Err(anyhow::Error::new(e)),
         Outcome::Refused(e) => Err(anyhow::Error::new(e)),
-        Outcome::Fallback { reason } => {
+        Outcome::Fallback { ref reason, .. } => {
             tracing::info!(crate_name = %m.crate_name, %reason, "prebuilt unavailable; using cargo install");
-            // #10584: `cargo install` places crates.io's newest — same guard.
-            vg::guard_cargo_fallback(&m.crate_name, have.as_ref()).await?;
-            // Verify cargo is available before attempting the fallback.
-            which::which("cargo").map_err(|_| {
-                anyhow::anyhow!(
-                    "no Rust toolchain found on PATH (cargo not available); \
-                     cannot fall back to `cargo install {}`",
-                    m.crate_name
-                )
-            })?;
-            // #3830: `_captured` (never `perform_upgrade`) — this call runs
-            // inside `install_all`'s per-component loop, which may still have
-            // an interactive `LiveChecklist` actively animating other rows;
-            // `Outcome::Fallback` fires on ANY prebuilt-download failure, not
-            // just an unsupported platform, so this is reachable on a Tier-1
-            // machine too (traced by code-critic on PR #3834).
-            // #9974: --force over a standalone trusty-embedderd-py launcher record.
-            super::standalone_launcher::cargo_install(&m.crate_name, true).await?;
-            // #3554: `cargo install` always lands in the cargo bin dir
-            // (`$CARGO_HOME/bin`, falling back to `~/.cargo/bin`) — resolve
-            // that CONCRETE destination directly rather than a name lookup.
-            let bin_path = cargo_fallback_bin_path(&m.binary, &install_dir);
-            let reported = trusty_common::update::verify_installed_binary_at_path(&bin_path)
-                .await
-                .map_err(|e| {
+            let fallback = async {
+                // #10584: `cargo install` places crates.io's newest — same guard.
+                vg::guard_cargo_fallback(&m.crate_name, have.as_ref()).await?;
+                // Verify cargo is available before attempting the fallback.
+                which::which("cargo").map_err(|_| {
                     anyhow::anyhow!(
-                        "health gate failed for {} at {}: {e}",
-                        m.crate_name,
-                        bin_path.display()
+                        "no Rust toolchain found on PATH (cargo not available); \
+                         cannot fall back to `cargo install {}`",
+                        m.crate_name
                     )
                 })?;
-            let version = super::update_engine::extract_version_from_line(&reported)
-                .unwrap_or_else(|| reported.trim().to_owned());
-            Ok(InstalledBinary {
-                path: bin_path,
-                version,
-                existed_before: existed_at_cargo_bin,
-            })
+                // #3830: `_captured` (never `perform_upgrade`) — this call runs
+                // inside `install_all`'s per-component loop, which may still have
+                // an interactive `LiveChecklist` actively animating other rows;
+                // `Outcome::Fallback` fires on ANY prebuilt-download failure, not
+                // just an unsupported platform, so this is reachable on a Tier-1
+                // machine too (traced by code-critic on PR #3834).
+                // #9974: --force over a standalone trusty-embedderd-py launcher record.
+                super::standalone_launcher::cargo_install(&m.crate_name, true).await?;
+                // #3554: `cargo install` always lands in the cargo bin dir
+                // (`$CARGO_HOME/bin`, falling back to `~/.cargo/bin`) — resolve
+                // that CONCRETE destination directly rather than a name lookup.
+                let bin_path = cargo_fallback_bin_path(&m.binary, &install_dir);
+                let reported = trusty_common::update::verify_installed_binary_at_path(&bin_path)
+                    .await
+                    .map_err(|e| {
+                        anyhow::anyhow!(
+                            "health gate failed for {} at {}: {e}",
+                            m.crate_name,
+                            bin_path.display()
+                        )
+                    })?;
+                let version = super::update_engine::extract_version_from_line(&reported)
+                    .unwrap_or_else(|| reported.trim().to_owned());
+                Ok::<_, anyhow::Error>(InstalledBinary {
+                    path: bin_path,
+                    version,
+                    existed_before: existed_at_cargo_bin,
+                })
+            };
+            fallback.await.map_err(|e| fallback_error(&outcome, e))
         }
+    }
+}
+
+/// The error `install_one` returns when the cargo fallback after a prebuilt
+/// [`crate::download::Outcome::Fallback`] fails.
+///
+/// Why: `install_all` classifies this error into an error row or an optional
+/// skip, so the facts the prebuilt path learned must reach it (#12278), and
+/// both lines must name the real cause, not only cargo's error (#12262).
+/// What: a [`crate::download::PrebuiltFailure`] is attached as its typed fact;
+/// any other fallback attaches its `reason` as text.
+/// Test: `tests::install_one_attaches_the_missing_archive_to_the_cargo_failure`,
+/// `tests::a_release_list_403_fails_the_install_naming_it`,
+/// `tests::an_empty_release_list_skips_naming_the_missing_release`.
+fn fallback_error(fallback: &crate::download::Outcome, e: anyhow::Error) -> anyhow::Error {
+    use crate::download::{Outcome, PrebuiltFailure};
+    match fallback {
+        Outcome::Fallback {
+            failure: Some(PrebuiltFailure::Archive(missing)),
+            ..
+        } => e.context(missing.clone()),
+        Outcome::Fallback {
+            failure: Some(PrebuiltFailure::ReleaseList(unfetched)),
+            ..
+        } => e.context(unfetched.clone()),
+        Outcome::Fallback { reason, .. } => e.context(reason.clone()),
+        _ => e,
     }
 }
 
