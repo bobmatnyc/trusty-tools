@@ -51,6 +51,9 @@
 #                         undecodable or empty, outside CI
 #   private-absent-ci     no names file, CI=true              FAIL
 #   private-empty-ci      empty names file, GITHUB_ACTIONS    FAIL
+#   private-strict-<x>    PUBLIC_LEAK_REQUIRE_PRIVATE_NAMES=1 or --require-private-names:
+#                         unset FAIL PATTERNS; a good names file RUN
+#   result-line-<x>       one well-formed result line on OK, FAIL and early FAIL
 #   update-baseline       --update-baseline then a plain run  OK
 #
 # Exit: 0 when every case holds; 1 naming each case that did not.
@@ -92,6 +95,22 @@ w() {
   git -C "$REPO" add "$rel"
 }
 
+# #12444: the one machine-readable result line, as documented in scripts/public_leaks.py.
+RESULT_RE='^public-leaks: scanned=([0-9]+|-) given=[0-9]+ excluded=([0-9]+|-) baselined=([0-9]+|-) private_names=(RUN|NOT_RUN) result=(OK|FAIL)$'
+
+# result <case> <exact line> — LAST holds exactly one well-formed result line, and it is this one.
+result() {
+  local n
+  n="$(printf '%s\n' "$LAST" | grep -cE "$RESULT_RE" || true)"
+  if [[ "$n" != 1 ]] || ! printf '%s\n' "$LAST" | grep -qxF "$2"; then
+    echo "FAIL $1: want exactly one result line '$2', found $n well-formed:"
+    printf '%s\n' "$LAST" | sed 's/^/    /'
+    fail=1
+  else
+    echo "ok   $1"
+  fi
+}
+
 base() { printf '%s\t%s\t%s\n' "$1" "$2" "$3" >>"$REPO/scripts/public_leak_baseline.tsv"; }
 
 # expect <case> <exit> <needle> [VAR=value...] — run the gate outside CI unless overridden.
@@ -100,7 +119,7 @@ expect() {
   shift 3
   set +e
   # #12444: SUBDIR runs the gate from a subdirectory of the repo.
-  out="$(cd "$REPO/${SUBDIR:-}" && env -u CI -u GITHUB_ACTIONS -u PUBLIC_LEAK_PRIVATE_NAMES_FILE "$@" \
+  out="$(cd "$REPO/${SUBDIR:-}" && env -u CI -u GITHUB_ACTIONS -u PUBLIC_LEAK_PRIVATE_NAMES_FILE -u PUBLIC_LEAK_REQUIRE_PRIVATE_NAMES "$@" \
     python3 "$REPO/scripts/check_content.py" public-leaks ${ARGS:-} 2>&1)"
   rc=$?
   set -e
@@ -116,11 +135,13 @@ expect() {
 
 new_repo clean
 expect clean 0 "1 file(s) scanned, 0 baselined hit(s) — OK"
+result result-line-ok "public-leaks: scanned=1 given=0 excluded=0 baselined=0 private_names=NOT_RUN result=OK"
 
 HOST_LINE="run it on evo${J}-linux first"
 new_repo new-hit
 w notes.md "$HOST_LINE"
 expect new-hit 1 "FAIL ${EH}: notes.md:1: 1 hit(s), baseline allows 0"
+result result-line-fail "public-leaks: scanned=2 given=0 excluded=0 baselined=1 private_names=NOT_RUN result=FAIL"
 
 while IFS='|' read -r id line; do
   id="$(eval "printf '%s' \"$id\"")"
@@ -218,6 +239,7 @@ new_repo staged-paths
 w notes.md "$HOST_LINE"
 ARGS="doc.md" expect staged-paths 0 "1 file(s) scanned"
 ARGS="notes.md" expect staged-paths-hit 1 "FAIL ${EH}: notes.md:1"
+result result-line-paths-fail "public-leaks: scanned=1 given=1 excluded=0 baselined=1 private_names=NOT_RUN result=FAIL"
 
 # #12444: root-relative paths given from a subdirectory are scanned, not dropped.
 new_repo rel-paths
@@ -303,6 +325,13 @@ expect private-unset-local 0 "OK; PRIVATE_NAME lane NOT RUN"
 # #12444: a names file that is set but cannot be read fails, outside CI too.
 printf '\n' >"$TMP_ROOT/empty.txt"
 expect private-absent-local 1 "FAIL PATTERNS: PUBLIC_LEAK_PRIVATE_NAMES_FILE names no readable file" PUBLIC_LEAK_PRIVATE_NAMES_FILE="$TMP_ROOT/none.txt"
+result result-line-early-fail "public-leaks: scanned=- given=0 excluded=- baselined=- private_names=NOT_RUN result=FAIL"
+# #12444: strict mode (env or flag) turns an unset names variable into a failure, for pre-push.
+expect private-strict-unset 1 "FAIL PATTERNS: PUBLIC_LEAK_PRIVATE_NAMES_FILE is unset and strict mode requires the PRIVATE_NAME lane" PUBLIC_LEAK_REQUIRE_PRIVATE_NAMES=1
+ARGS="--require-private-names" expect private-strict-flag-unset 1 "FAIL PATTERNS: PUBLIC_LEAK_PRIVATE_NAMES_FILE is unset and strict mode requires the PRIVATE_NAME lane"
+w notes.md 'a clean note'
+expect private-strict-good 0 "OK" PUBLIC_LEAK_REQUIRE_PRIVATE_NAMES=1 PUBLIC_LEAK_PRIVATE_NAMES_FILE="$NAMES"
+result result-line-strict-run "public-leaks: scanned=2 given=0 excluded=0 baselined=0 private_names=RUN result=OK"
 expect private-dir-local 1 "FAIL PATTERNS: PUBLIC_LEAK_PRIVATE_NAMES_FILE names no readable file" PUBLIC_LEAK_PRIVATE_NAMES_FILE="$TMP_ROOT"
 printf '\xff\xfe\n' >"$TMP_ROOT/bad.txt"
 expect private-unreadable-local 1 "FAIL PATTERNS: PUBLIC_LEAK_PRIVATE_NAMES_FILE could not be read" PUBLIC_LEAK_PRIVATE_NAMES_FILE="$TMP_ROOT/bad.txt"
