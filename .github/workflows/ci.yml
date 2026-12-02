@@ -307,6 +307,11 @@ jobs:
           bash scripts/rustdoc-links-scope-selftest.sh
           bash scripts/check_rustdoc_links_selftest.sh
 
+      # #12452: the member gate runs the CI-only lints before a rollup. Stub
+      # lints only; no cargo.
+      - name: Member-gate lints selftest (#12452)
+        run: bash scripts/member-gate-lints_selftest.sh
+
       # #9539: pre-publish.yml Gates 5-6 resolve their crate through
       # scripts/resolve_contract_target.sh. Its selftest also pins that wiring,
       # and needs no toolchain.

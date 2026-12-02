@@ -603,3 +603,30 @@ fn finish_at_records_then_audits() {
     let none = dir.path().join("none.json");
     assert_eq!(finish_at(Ok(none), &[], true, &good, &not_applicable), None);
 }
+
+/// REGRESSION (#12485): the `--no-service` audit asks no daemon.
+///
+/// Why: the running-version probe starts trusty-analyze (#6350); an opted-out
+/// install must not, yet a wrong binary must still fail the run.
+/// What: [`no_daemon_probe`] answers without probing; an audit through it is
+/// clean on a matching `--version` and blocks the install on a wrong one.
+/// Test: This is the test.
+#[test]
+fn no_service_audit_probes_no_daemon_12485() {
+    assert_eq!(
+        no_daemon_probe("trusty-analyze"),
+        RunningVersion::NotApplicable
+    );
+    let (dir, bin, _record) = recorded("tool");
+    let path = dir.path().join("fresh.json");
+    let placements = [Placement::new("tool", &bin, "1.0.0")];
+    let good = Scripted::reporting("1.0.0");
+    let clean = finish_at(Ok(path.clone()), &placements, true, &good, &no_daemon_probe);
+    assert_eq!(clean.expect("audited").state, "clean");
+    let bad = Scripted::reporting("0.9.0");
+    let drifted = finish_at(Ok(path), &[], true, &bad, &no_daemon_probe).expect("audited");
+    assert!(
+        drifted.blocks_install(),
+        "--no-service masked a wrong version"
+    );
+}

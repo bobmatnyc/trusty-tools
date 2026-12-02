@@ -6,7 +6,8 @@
 //! supervisor stamp, and that `status` exits 1 until it does.
 //! What: each test owns a scratch HOME and its own tmux server directory
 //! (`TMUX_TMPDIR`, with `TMUX_SOCKET` removed), and puts a fake `claude` and
-//! a fake `launchctl` (#11961) first on `PATH`; the server is
+//! a fake `launchctl` (#11961) first on `PATH`, in the pane's login shell
+//! too, each run once before `tm` sees it (#12442); the server is
 //! killed when the test ends. Nothing reaches the operator's home or tmux.
 //! Test: `cargo test -p trusty-mpm --test integration tm_fleet::`.
 
@@ -73,8 +74,12 @@ impl FleetEnv {
             ),
         )
         .expect("fake launchctl");
+        warm(&claude, &["--version"]);
+        warm(&bin.path().join("launchctl"), &["warm"]);
+        let home = tempfile::tempdir().expect("scratch home");
+        pin_pane_path(home.path(), bin.path());
         Self {
-            home: tempfile::tempdir().expect("scratch home"),
+            home,
             // Short path: tmux refuses a socket path over `sun_path` (104 bytes).
             tmux_dir: tempfile::Builder::new()
                 .prefix("tmf")
@@ -278,6 +283,7 @@ impl FleetEnv {
         let tmux = self.bin.path().join("tmux");
         // See #10248
         trusty_common::exec_stub::write_executable(&tmux, script).expect("tmux wrapper");
+        warm(&tmux, &["-V"]);
     }
 
     /// Create the marker `name` in the fake `bin` dir.
@@ -361,6 +367,38 @@ impl FleetEnv {
     /// `tm fleet status --json` for the Architect directory.
     fn status_json(&self) -> serde_json::Value {
         json(&self.tm(&["fleet", "status", "--json", "--dir", dir_arg(&self.dir())]))
+    }
+}
+
+/// Run a freshly written stub once, before any `tm` time limit applies.
+///
+/// Why: #12442 — macOS checks a new executable file on its first exec. Under
+/// load that check took up to ~37 s for a two-line script, against `tm`'s 5 s
+/// `claude --version` probe and 10 s pane wait; a second exec took ~15 ms.
+/// What: runs `path` with `args` and drops the output; only the first-exec
+/// check is wanted. A spawn error panics.
+fn warm(path: &Path, args: &[&str]) {
+    Command::new(path)
+        .args(args)
+        .output()
+        .unwrap_or_else(|e| panic!("warm {}: {e}", path.display()));
+}
+
+/// Put `bin` first on the `PATH` of a login shell under `home`.
+///
+/// Why: #12442 — a tmux pane runs a login shell, and on macOS its system
+/// profile (`path_helper`) moves `/etc/paths` and `/etc/paths.d` (Homebrew)
+/// ahead of the inherited `PATH`. The pane's launch shim then ran the host
+/// `tmux`, not the fake one, so the #12378 note-write fault never fired.
+/// What: writes `~/.zprofile` (zsh) and `~/.profile` (sh, bash), read after
+/// the system profile, each prepending `bin`.
+fn pin_pane_path(home: &Path, bin: &Path) {
+    let line = format!(
+        "PATH={:?}:\"$PATH\"; export PATH\n",
+        bin.display().to_string()
+    );
+    for profile in [".zprofile", ".profile"] {
+        std::fs::write(home.join(profile), &line).expect("scratch login profile");
     }
 }
 
@@ -2387,6 +2425,7 @@ fn fleet_init_never_reaches_the_server_an_inherited_tmux_names_10701() {
         ),
     )
     .expect("tmux logger");
+    warm(&env.bin.path().join("tmux"), &["-V"]);
     let dir = env.dir();
     let tmux_env = decoy.tmux_env();
     let out = env.tm_in_session(

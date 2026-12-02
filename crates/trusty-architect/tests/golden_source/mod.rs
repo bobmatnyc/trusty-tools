@@ -8,11 +8,14 @@
 
 use serde_json::Value;
 
-/// #12285: the phase freeze commits a golden may be recorded from (P1, P2, P3).
-pub const FREEZES: [&str; 3] = [
+/// #12285: the phase freeze commits a golden may be recorded from (P1, P2, P3,
+/// then the W3c hook baseline).
+pub const FREEZES: [&str; 4] = [
     "60d8a977506d64d4039c20dd184573f2d0916568",
     "0fbbc81eedbd44359fd8f6b884d6cb018abc7908",
     "2088d57a4b5813d1f21ba4d7ca4a02ddf2dd9fef",
+    // #12291: one golden baseline for both W3c hook slices (Architect ruling 10:43Z).
+    "703709e56fae6f8aa4459d49559e410c2548d83f",
 ];
 
 /// #12433: the trusty-tools commits a golden may record the bundled

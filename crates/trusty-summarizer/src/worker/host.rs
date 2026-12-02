@@ -89,6 +89,39 @@ pub fn locate_worker(configured: Option<&Path>) -> std::result::Result<PathBuf, 
     ))
 }
 
+/// What a caller does when no worker can serve a document (#12470): the
+/// agent fallback in BASE-AGENT, "Read Long Documents".
+pub const MISSING_FALLBACK: &str = "read the document directly";
+
+/// The `worker_missing` error for `why`, naming [`MISSING_FALLBACK`].
+fn missing(why: &str) -> Error {
+    Error::Worker {
+        failure: WorkerFailure::Missing,
+        message: format!("{why}; until a worker is installed, {MISSING_FALLBACK}"),
+    }
+}
+
+/// Checks that a worker can serve documents, before any is converted.
+///
+/// Why (#12470): the Read hook and an install check must know whether PDF
+/// and Office files will convert; a located binary of another build still
+/// fails every file, so finding it is not enough.
+/// What: locates the worker as [`WorkerConverter::new`] does, starts it and
+/// checks its hello within `convert.start_timeout_ms`, then stops it.
+/// Returns its path, or the [`Error::Worker`] every file would get.
+/// Test: `absent_worker_names_the_read_directly_fallback`;
+/// `workers/summarizer-convert/tests/release_layout.rs` (the release layout)
+pub fn probe(config: &ConvertConfig) -> Result<PathBuf> {
+    let program = locate_worker(config.worker.as_deref()).map_err(|m| missing(&m))?;
+    // Dropping the process kills it; only the hello matters here.
+    Process::start(
+        &program,
+        Duration::from_millis(config.start_timeout_ms),
+        config.max_output_bytes,
+    )?;
+    Ok(program)
+}
+
 /// A [`Converter`] backed by a pool of worker processes.
 ///
 /// Thread-safe: concurrent `convert` calls use different processes, up to
@@ -150,10 +183,7 @@ impl WorkerConverter {
     /// Takes an idle process, or starts one when fewer than
     /// `convert.workers` are alive, or waits for one to be returned.
     fn acquire(&self) -> Result<Process> {
-        let program = self.program.as_ref().map_err(|m| Error::Worker {
-            failure: WorkerFailure::Missing,
-            message: m.clone(),
-        })?;
+        let program = self.program.as_ref().map_err(|m| missing(m.as_str()))?;
         let mut pool = self.pool.lock().unwrap_or_else(|p| p.into_inner());
         loop {
             if let Some(p) = pool.idle.pop() {

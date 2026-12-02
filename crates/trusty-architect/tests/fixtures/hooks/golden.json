@@ -1,0 +1,791 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "703709e56fae6f8aa4459d49559e410c2548d83f",
+  "scripts_tree": "09fcd9b1be7f45b3e1bf1fb15b8a361e789d8fad",
+  "scripts": {
+   "architect_config.py": "ee30585527db76ec01ba75e869e2bac3dae67a91",
+   "dash-footer-stop.py": "bfab4b50fe92d0bd7dd12252f63c2344d488fd5c",
+   "dashboard-db.py": "6e40812af82386572a9d8fd766cadf2c22fd616a",
+   "dashboard_derive.py": "4bf3d43b4018339f4c909f825ad63df273204459",
+   "dashboard_store.py": "88086b86edac333febeb2f4078bbf4769d6e41e3",
+   "ilio-start.py": "fe7ca78763328909f551a63439709c2679389718",
+   "ilio.py": "654fea57ee7d39cfc5aafd11d4ecf88b91850cee"
+  }
+ },
+ "footer": [
+  {
+   "name": "footer-present",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"done\\nDashboard: [local](http://127.0.0.1:7890/) \\u2014 1 decisions, 0 blockers\"}]}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "",
+   "exit": 0
+  },
+  {
+   "name": "footer-absent",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"done\"}]}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "{\"decision\": \"block\", \"reason\": \"Reply is missing the dashboard footer. End your reply with this exact line:\\nDashboard: [local](http://127.0.0.1:7890/) \\u2014 1 decisions, 0 blockers\"}",
+   "exit": 0
+  },
+  {
+   "name": "footer-absent-blockers",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"done\"}]}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}",
+    "store/items/D02.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}",
+    "store/items/B01.json": "{\"kind\": \"blocker\", \"status\": \"open\", \"version\": 1}",
+    "store/items/D03.json": "{\"kind\": \"question\", \"status\": \"done\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "{\"decision\": \"block\", \"reason\": \"Reply is missing the dashboard footer. End your reply with this exact line:\\nDashboard: [local](http://127.0.0.1:7890/) \\u2014 2 decisions, 1 blockers\"}",
+   "exit": 0
+  },
+  {
+   "name": "stop-hook-active",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"stop_hook_active\": true}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"done\"}]}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "",
+   "exit": 0
+  },
+  {
+   "name": "stop-hook-active-falsy",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"stop_hook_active\": 0}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"done\"}]}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "{\"decision\": \"block\", \"reason\": \"Reply is missing the dashboard footer. End your reply with this exact line:\\nDashboard: [local](http://127.0.0.1:7890/) \\u2014 1 decisions, 0 blockers\"}",
+   "exit": 0
+  },
+  {
+   "name": "subagent",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"agent_id\": \"a1\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"done\"}]}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "",
+   "exit": 0
+  },
+  {
+   "name": "subagent-empty-id",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"agent_id\": \"\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"done\"}]}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "{\"decision\": \"block\", \"reason\": \"Reply is missing the dashboard footer. End your reply with this exact line:\\nDashboard: [local](http://127.0.0.1:7890/) \\u2014 1 decisions, 0 blockers\"}",
+   "exit": 0
+  },
+  {
+   "name": "sdk-cli",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"done\"}]}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store",
+    "CLAUDE_CODE_ENTRYPOINT": "sdk-cli"
+   },
+   "stdout": "",
+   "exit": 0
+  },
+  {
+   "name": "unattended",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"done\"}]}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store",
+    "CLAUDE_CODE_SESSION_ATTENDED": "0"
+   },
+   "stdout": "",
+   "exit": 0
+  },
+  {
+   "name": "attended",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"done\"}]}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store",
+    "CLAUDE_CODE_SESSION_ATTENDED": "1"
+   },
+   "stdout": "{\"decision\": \"block\", \"reason\": \"Reply is missing the dashboard footer. End your reply with this exact line:\\nDashboard: [local](http://127.0.0.1:7890/) \\u2014 1 decisions, 0 blockers\"}",
+   "exit": 0
+  },
+  {
+   "name": "missing-transcript",
+   "stdin": "{\"transcript_path\": \"<W>/none.jsonl\"}",
+   "transcript": null,
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "",
+   "exit": 0
+  },
+  {
+   "name": "tool-only-last",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"earlier\"}]}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"x\", \"name\": \"Bash\", \"input\": {}}]}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "",
+   "exit": 0
+  },
+  {
+   "name": "no-assistant",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "",
+   "exit": 0
+  },
+  {
+   "name": "whitespace-reply",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \" \\n\\t\"}]}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "",
+   "exit": 0
+  },
+  {
+   "name": "store-absent",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"done\"}]}}\n",
+   "files": {},
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "",
+   "exit": 0
+  },
+  {
+   "name": "chat-reply",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"<CHAT> main 21:10Z] status?\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"checking\"}]}}\n{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": [{\"type\": \"tool_result\", \"tool_use_id\": \"x\", \"content\": \"ok\"}]}}\n{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"<task-notification><summary>done</summary></task-notification>\"}}\n{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"<system-reminder>r</system-reminder>\"}, \"isMeta\": true}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"all green\"}]}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "",
+   "exit": 0
+  },
+  {
+   "name": "chat-queued",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"owner in the pane\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"working\"}]}}\n{\"type\": \"attachment\", \"attachment\": {\"type\": \"queued_command\", \"prompt\": \"<CHAT> D0f 21:11Z] and D0f?\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"D0f is open\"}]}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "",
+   "exit": 0
+  },
+  {
+   "name": "chat-then-pane",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"<CHAT> main 21:10Z] status?\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"fine\"}]}}\n{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"and now from the terminal\"}]}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"done\"}]}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "{\"decision\": \"block\", \"reason\": \"Reply is missing the dashboard footer. End your reply with this exact line:\\nDashboard: [local](http://127.0.0.1:7890/) \\u2014 1 decisions, 0 blockers\"}",
+   "exit": 0
+  },
+  {
+   "name": "chat-after-reminder",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"<system-reminder>x\\ny</system-reminder>\\n <CHAT> main 09:00Z] hi\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"ok\"}]}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "",
+   "exit": 0
+  },
+  {
+   "name": "chat-meta-ignored",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"pane prompt\"}}\n{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"<CHAT> main 09:00Z] hi\"}, \"isMeta\": true}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"ok\"}]}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "{\"decision\": \"block\", \"reason\": \"Reply is missing the dashboard footer. End your reply with this exact line:\\nDashboard: [local](http://127.0.0.1:7890/) \\u2014 1 decisions, 0 blockers\"}",
+   "exit": 0
+  },
+  {
+   "name": "chat-blocks-joined",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"<CHAT>\"}, {\"type\": \"text\", \"text\": \" x\"}]}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"ok\"}]}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "{\"decision\": \"block\", \"reason\": \"Reply is missing the dashboard footer. End your reply with this exact line:\\nDashboard: [local](http://127.0.0.1:7890/) \\u2014 1 decisions, 0 blockers\"}",
+   "exit": 0
+  },
+  {
+   "name": "chat-other-attachment",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"<CHAT> main 09:00Z] hi\"}}\n{\"type\": \"attachment\", \"attachment\": {\"type\": \"file\", \"prompt\": \"pane\"}}\n{\"type\": \"attachment\", \"attachment\": \"not a dict\"}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"ok\"}]}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "",
+   "exit": 0
+  },
+  {
+   "name": "stale-counts",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"done\\nDashboard: [local](http://127.0.0.1:7890/) \\u2014 7 decisions, 7 blockers\"}]}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "{\"decision\": \"block\", \"reason\": \"Footer counts are stale; replace it with this exact line:\\nDashboard: [local](http://127.0.0.1:7890/) \\u2014 1 decisions, 0 blockers\"}",
+   "exit": 0
+  },
+  {
+   "name": "marker-mid-line",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"see Dashboard: [local](x) \\u2014 1 decisions, 0 blockers trailing  \"}]}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "{\"decision\": \"block\", \"reason\": \"Footer counts are stale; replace it with this exact line:\\nDashboard: [local](http://127.0.0.1:7890/) \\u2014 1 decisions, 0 blockers\"}",
+   "exit": 0
+  },
+  {
+   "name": "marker-no-dash",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Dashboard: [local](x) 1 decisions\"}]}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "{\"decision\": \"block\", \"reason\": \"Footer counts are stale; replace it with this exact line:\\nDashboard: [local](http://127.0.0.1:7890/) \\u2014 1 decisions, 0 blockers\"}",
+   "exit": 0
+  },
+  {
+   "name": "pure-il",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"```il\\ngoal: aq-G01\\ntask: aq-T01\\ndone: free: x\\npct: 5\\nnext: y\\n```\\n\"}]}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "",
+   "exit": 0
+  },
+  {
+   "name": "il-mid-text",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Example:\\n```il\\ngoal: aq-G01\\ntask: aq-T01\\ndone: free: x\\npct: 5\\nnext: y\\n```\\nThat is the format.\"}]}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "{\"decision\": \"block\", \"reason\": \"Reply is missing the dashboard footer. End your reply with this exact line:\\nDashboard: [local](http://127.0.0.1:7890/) \\u2014 1 decisions, 0 blockers\"}",
+   "exit": 0
+  },
+  {
+   "name": "il-unclosed",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Reply text.\\n```il\\ngoal: aq-G01\\n\"}]}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "{\"decision\": \"block\", \"reason\": \"Reply is missing the dashboard footer. End your reply with this exact line:\\nDashboard: [local](http://127.0.0.1:7890/) \\u2014 1 decisions, 0 blockers\"}",
+   "exit": 0
+  },
+  {
+   "name": "il-tab-pad",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"prose\\n```il \\t\\ntask: x\\n```  \\n\"}]}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "",
+   "exit": 0
+  },
+  {
+   "name": "il-no-newline",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"prose\\n```il task: x\\n```\"}]}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "{\"decision\": \"block\", \"reason\": \"Reply is missing the dashboard footer. End your reply with this exact line:\\nDashboard: [local](http://127.0.0.1:7890/) \\u2014 1 decisions, 0 blockers\"}",
+   "exit": 0
+  },
+  {
+   "name": "content-string",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": \"plain string reply\"}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "{\"decision\": \"block\", \"reason\": \"Reply is missing the dashboard footer. End your reply with this exact line:\\nDashboard: [local](http://127.0.0.1:7890/) \\u2014 1 decisions, 0 blockers\"}",
+   "exit": 0
+  },
+  {
+   "name": "content-dict",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": {\"text\": \"x\"}}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "",
+   "exit": 0
+  },
+  {
+   "name": "content-int",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": 5}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "",
+   "exit": 0
+  },
+  {
+   "name": "content-zero",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": 0}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "",
+   "exit": 0
+  },
+  {
+   "name": "text-not-str",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": 5}]}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "",
+   "exit": 0
+  },
+  {
+   "name": "text-missing",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\"}, {\"type\": \"text\", \"text\": \"y\"}]}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "{\"decision\": \"block\", \"reason\": \"Reply is missing the dashboard footer. End your reply with this exact line:\\nDashboard: [local](http://127.0.0.1:7890/) \\u2014 1 decisions, 0 blockers\"}",
+   "exit": 0
+  },
+  {
+   "name": "assistant-msg-not-dict",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"done\"}]}}\n{\"type\": \"assistant\", \"message\": \"x\"}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "{\"decision\": \"block\", \"reason\": \"Reply is missing the dashboard footer. End your reply with this exact line:\\nDashboard: [local](http://127.0.0.1:7890/) \\u2014 1 decisions, 0 blockers\"}",
+   "exit": 0
+  },
+  {
+   "name": "bad-line",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"done\"}]}}\nnot json\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "",
+   "exit": 0
+  },
+  {
+   "name": "list-line",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"done\"}]}}\n[1]\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "",
+   "exit": 0
+  },
+  {
+   "name": "blank-lines",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "\n{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}\n  \n\f\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"done\"}]}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "{\"decision\": \"block\", \"reason\": \"Reply is missing the dashboard footer. End your reply with this exact line:\\nDashboard: [local](http://127.0.0.1:7890/) \\u2014 1 decisions, 0 blockers\"}",
+   "exit": 0
+  },
+  {
+   "name": "crlf",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}\r\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"done\"}]}}\r\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "{\"decision\": \"block\", \"reason\": \"Reply is missing the dashboard footer. End your reply with this exact line:\\nDashboard: [local](http://127.0.0.1:7890/) \\u2014 1 decisions, 0 blockers\"}",
+   "exit": 0
+  },
+  {
+   "name": "prompt-msg-not-dict",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": [\"x\"]}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"done\"}]}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "",
+   "exit": 0
+  },
+  {
+   "name": "prompt-msg-falsy",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": \"\"}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"done\"}]}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "{\"decision\": \"block\", \"reason\": \"Reply is missing the dashboard footer. End your reply with this exact line:\\nDashboard: [local](http://127.0.0.1:7890/) \\u2014 1 decisions, 0 blockers\"}",
+   "exit": 0
+  },
+  {
+   "name": "prompt-text-not-str",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": null}]}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"done\"}]}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "",
+   "exit": 0
+  },
+  {
+   "name": "non-ascii",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"caf\\u00e9 \\u2713 \\ud83d\\ude00\"}]}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "{\"decision\": \"block\", \"reason\": \"Reply is missing the dashboard footer. End your reply with this exact line:\\nDashboard: [local](http://127.0.0.1:7890/) \\u2014 1 decisions, 0 blockers\"}",
+   "exit": 0
+  },
+  {
+   "name": "tailnet",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}\n{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"done\"}]}}\n",
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store",
+    "DASHBOARD_TAILNET_URL": "http://tail.example:7890/"
+   },
+   "stdout": "{\"decision\": \"block\", \"reason\": \"Reply is missing the dashboard footer. End your reply with this exact line:\\nDashboard: [local](http://127.0.0.1:7890/) \\u00b7 [tail](http://tail.example:7890/) \\u2014 1 decisions, 0 blockers\"}",
+   "exit": 0
+  },
+  {
+   "name": "stdin-empty",
+   "stdin": "",
+   "transcript": null,
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "",
+   "exit": 0
+  },
+  {
+   "name": "stdin-bad",
+   "stdin": "{nope",
+   "transcript": null,
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "",
+   "exit": 0
+  },
+  {
+   "name": "stdin-list",
+   "stdin": "[1, 2]",
+   "transcript": null,
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "",
+   "exit": 0
+  },
+  {
+   "name": "stdin-no-path",
+   "stdin": "{\"session_id\": \"s\"}",
+   "transcript": null,
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "",
+   "exit": 0
+  },
+  {
+   "name": "stdin-path-null",
+   "stdin": "{\"transcript_path\": null}",
+   "transcript": null,
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "",
+   "exit": 0
+  },
+  {
+   "name": "transcript-bad-utf8",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": null,
+   "files": {
+    "store/items/D01.json": "{\"kind\": \"question\", \"status\": \"open\", \"version\": 1}"
+   },
+   "env": {
+    "DASHBOARD_ROOT": "<W>/store"
+   },
+   "stdout": "",
+   "exit": 0
+  }
+ ],
+ "start": [
+  {
+   "name": "start-empty",
+   "stdin": "",
+   "env": {},
+   "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"additionalContext\": \"IL response model (skill il-response-model). Ledger <REPO>/local/il (ids `ar-...`; `python3 scripts/ilio.py table` lists the ids and the R replies). A turn that is NOT an owner-facing reply (poll wake, heartbeat, MCP or cross-session message, relay, handback) ends with exactly one ```il fenced block and no prose beside it. Required fields: task, done, pct, next (order and the other fields: il-response-model). Pipe the block through `python3 scripts/ilio.py apply` (`ilio.py check` validates first). A reply to the owner stays prose with the dashboard footer and tally, no il block. No secret values. Before a clear: `python3 scripts/ilio.py collapse`; INVARIANT FAILED means do not clear.\"}}",
+   "exit": 0
+  },
+  {
+   "name": "start-object",
+   "stdin": "{}",
+   "env": {},
+   "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"additionalContext\": \"IL response model (skill il-response-model). Ledger <REPO>/local/il (ids `ar-...`; `python3 scripts/ilio.py table` lists the ids and the R replies). A turn that is NOT an owner-facing reply (poll wake, heartbeat, MCP or cross-session message, relay, handback) ends with exactly one ```il fenced block and no prose beside it. Required fields: task, done, pct, next (order and the other fields: il-response-model). Pipe the block through `python3 scripts/ilio.py apply` (`ilio.py check` validates first). A reply to the owner stays prose with the dashboard footer and tally, no il block. No secret values. Before a clear: `python3 scripts/ilio.py collapse`; INVARIANT FAILED means do not clear.\"}}",
+   "exit": 0
+  },
+  {
+   "name": "start-session",
+   "stdin": "{\"hook_event_name\": \"SessionStart\", \"session_id\": \"s\"}",
+   "env": {},
+   "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"additionalContext\": \"IL response model (skill il-response-model). Ledger <REPO>/local/il (ids `ar-...`; `python3 scripts/ilio.py table` lists the ids and the R replies). A turn that is NOT an owner-facing reply (poll wake, heartbeat, MCP or cross-session message, relay, handback) ends with exactly one ```il fenced block and no prose beside it. Required fields: task, done, pct, next (order and the other fields: il-response-model). Pipe the block through `python3 scripts/ilio.py apply` (`ilio.py check` validates first). A reply to the owner stays prose with the dashboard footer and tally, no il block. No secret values. Before a clear: `python3 scripts/ilio.py collapse`; INVARIANT FAILED means do not clear.\"}}",
+   "exit": 0
+  },
+  {
+   "name": "start-null-event",
+   "stdin": "{\"hook_event_name\": null}",
+   "env": {},
+   "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"additionalContext\": \"IL response model (skill il-response-model). Ledger <REPO>/local/il (ids `ar-...`; `python3 scripts/ilio.py table` lists the ids and the R replies). A turn that is NOT an owner-facing reply (poll wake, heartbeat, MCP or cross-session message, relay, handback) ends with exactly one ```il fenced block and no prose beside it. Required fields: task, done, pct, next (order and the other fields: il-response-model). Pipe the block through `python3 scripts/ilio.py apply` (`ilio.py check` validates first). A reply to the owner stays prose with the dashboard footer and tally, no il block. No secret values. Before a clear: `python3 scripts/ilio.py collapse`; INVARIANT FAILED means do not clear.\"}}",
+   "exit": 0
+  },
+  {
+   "name": "start-other-event",
+   "stdin": "{\"hook_event_name\": \"Stop\"}",
+   "env": {},
+   "stdout": "",
+   "exit": 0
+  },
+  {
+   "name": "start-subagent",
+   "stdin": "{\"agent_id\": \"a1\"}",
+   "env": {},
+   "stdout": "",
+   "exit": 0
+  },
+  {
+   "name": "start-project",
+   "stdin": "{}",
+   "env": {
+    "ILIO_PROJECT": "<W>/pm-ledger"
+   },
+   "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"additionalContext\": \"IL response model (skill il-response-model). Ledger <W>/pm-ledger (ids `ar-...`; `python3 scripts/ilio.py table` lists the ids and the R replies). A turn that is NOT an owner-facing reply (poll wake, heartbeat, MCP or cross-session message, relay, handback) ends with exactly one ```il fenced block and no prose beside it. Required fields: task, done, pct, next (order and the other fields: il-response-model). Pipe the block through `python3 scripts/ilio.py apply` (`ilio.py check` validates first). A reply to the owner stays prose with the dashboard footer and tally, no il block. No secret values. Before a clear: `python3 scripts/ilio.py collapse`; INVARIANT FAILED means do not clear.\"}}",
+   "exit": 0
+  },
+  {
+   "name": "start-project-empty",
+   "stdin": "{}",
+   "env": {
+    "ILIO_PROJECT": ""
+   },
+   "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"additionalContext\": \"IL response model (skill il-response-model). Ledger <REPO>/local/il (ids `ar-...`; `python3 scripts/ilio.py table` lists the ids and the R replies). A turn that is NOT an owner-facing reply (poll wake, heartbeat, MCP or cross-session message, relay, handback) ends with exactly one ```il fenced block and no prose beside it. Required fields: task, done, pct, next (order and the other fields: il-response-model). Pipe the block through `python3 scripts/ilio.py apply` (`ilio.py check` validates first). A reply to the owner stays prose with the dashboard footer and tally, no il block. No secret values. Before a clear: `python3 scripts/ilio.py collapse`; INVARIANT FAILED means do not clear.\"}}",
+   "exit": 0
+  },
+  {
+   "name": "start-project-non-ascii",
+   "stdin": "{}",
+   "env": {
+    "ILIO_PROJECT": "<W>/café"
+   },
+   "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"SessionStart\", \"additionalContext\": \"IL response model (skill il-response-model). Ledger <W>/caf\\u00e9 (ids `ar-...`; `python3 scripts/ilio.py table` lists the ids and the R replies). A turn that is NOT an owner-facing reply (poll wake, heartbeat, MCP or cross-session message, relay, handback) ends with exactly one ```il fenced block and no prose beside it. Required fields: task, done, pct, next (order and the other fields: il-response-model). Pipe the block through `python3 scripts/ilio.py apply` (`ilio.py check` validates first). A reply to the owner stays prose with the dashboard footer and tally, no il block. No secret values. Before a clear: `python3 scripts/ilio.py collapse`; INVARIANT FAILED means do not clear.\"}}",
+   "exit": 0
+  },
+  {
+   "name": "start-bad-json",
+   "stdin": "{nope",
+   "env": {},
+   "stdout": "",
+   "exit": 0
+  },
+  {
+   "name": "start-whitespace",
+   "stdin": "  ",
+   "env": {},
+   "stdout": "",
+   "exit": 0
+  },
+  {
+   "name": "start-list",
+   "stdin": "[]",
+   "env": {},
+   "stdout": "",
+   "exit": 0
+  }
+ ]
+}

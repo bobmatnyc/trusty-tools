@@ -270,6 +270,17 @@ const MACOS: ShippedSkill = ShippedSkill {
     previous: &["442541a32d8c81f2cdcc4d9e74f0fc3e993ae535f5d94ca9f3223af48487077b"],
 };
 
+/// `trusty-tools`, the crate reference and configuration map (#12441).
+const TRUSTY_TOOLS: ShippedSkill = ShippedSkill {
+    stem: "trusty-tools",
+    // #12441: the texts that named the environment-variables page by a
+    // `docs/` path, which `tm fleet init` does not seed.
+    previous: &[
+        "c9eea9a0d301ad44dd542f9224b7c39d79f033654047bb5834aa8fa6f610e441",
+        "928d3e1d281704467c841b5be3a419a804edb5ff5acd04f363d47a78fad44add",
+    ],
+};
+
 /// A skill on its first release: no earlier shipped text to recognise.
 const fn first_release(stem: &'static str) -> ShippedSkill {
     ShippedSkill {
@@ -304,6 +315,8 @@ pub const SHIPPED: &[ShippedSkill] = &[
     DASHBOARD,
     // #11896 (ruling D2f): `architect-drift-guard` and `architect-improver`
     // ship as the `drift-guard` and `improver` agents, not skills.
+    // #12441: the crate reference and configuration map.
+    TRUSTY_TOOLS,
 ];
 
 /// The deploy record, beside the skills in the project tier.
