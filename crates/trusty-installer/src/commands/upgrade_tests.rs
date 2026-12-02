@@ -720,3 +720,39 @@ fn upgrade_records_and_audits_what_it_placed_10607() {
     assert_eq!(report.deployment.as_ref().map(|a| a.state), Some("drifted"));
     assert_eq!(report.exit_code(), 2);
 }
+
+/// Why (#12470 critic HIGH): `tctl upgrade` takes the same cargo fallback as
+/// `tctl install` when the archive lacks the converter, and `cargo install
+/// trusty-summarizer` builds the CLI alone; an advancing `--version` reported
+/// the upgrade as done with no converter.
+/// What: a CLI-only archive yields the fallback; a cargo step that "succeeds"
+/// by placing a 0.2.0 CLI stub (no converter) over 0.1.0 must still fail
+/// `upgrade_via_cargo` with an error naming the converter.
+/// Test: This is the test.
+#[tokio::test]
+async fn a_cli_only_cargo_fallback_fails_the_upgrade_naming_the_converter() {
+    use crate::download::summarizer_release_tests::{cli_only_archive_fallback, summarizer_stub};
+    cli_only_archive_fallback().await;
+    let c = UpdateCandidate {
+        crate_name: "trusty-summarizer".to_owned(),
+        binary: "trusty-summarizer".to_owned(),
+        installed: Some("0.1.0".to_owned()),
+        latest: "0.2.0".to_owned(),
+        daemon: false,
+        is_install: false,
+    };
+    let cargo_bin = tempfile::tempdir().unwrap();
+    let bin_path = cargo_bin.path().join("trusty-summarizer");
+    let cargo_step = async {
+        summarizer_stub(cargo_bin.path(), "0.2.0");
+        Ok(())
+    };
+    let result = upgrade_via_cargo(&c, &bin_path, cargo_step).await;
+    let Err(e) = result else {
+        panic!("a CLI-only cargo fallback must not report the upgrade done")
+    };
+    assert!(
+        e.to_string().contains("trusty-summarizer-convert"),
+        "the error must name the converter: {e:#}"
+    );
+}

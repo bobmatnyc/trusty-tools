@@ -1125,4 +1125,4 @@ mod cargo_record_tests;
 
 // #12262, #12278: the trusty-summarizer archive path, incl. the clean-HOME check.
 #[cfg(test)]
-mod summarizer_release_tests;
+pub(crate) mod summarizer_release_tests;

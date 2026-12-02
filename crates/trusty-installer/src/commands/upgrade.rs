@@ -661,30 +661,47 @@ async fn upgrade_one(
         Outcome::Refused(e) => Err(anyhow::Error::new(e)),
         Outcome::Fallback { reason, .. } => {
             tracing::info!(crate_name = %c.crate_name, %reason, "prebuilt unavailable; using cargo install");
-            // Verify cargo is available before attempting the fallback.
-            which::which("cargo").map_err(|_| {
-                anyhow::anyhow!(
-                    "no Rust toolchain found on PATH (cargo not available); \
-                     cannot fall back to `cargo install {}`",
-                    c.crate_name
-                )
-            })?;
-            // #9974: --force over a standalone trusty-embedderd-py launcher record.
-            super::standalone_launcher::cargo_install(&c.crate_name, false).await?;
+            let cargo_step = async {
+                // Verify cargo is available before attempting the fallback.
+                which::which("cargo").map_err(|_| {
+                    anyhow::anyhow!(
+                        "no Rust toolchain found on PATH (cargo not available); \
+                         cannot fall back to `cargo install {}`",
+                        c.crate_name
+                    )
+                })?;
+                // #9974: --force over a standalone trusty-embedderd-py launcher record.
+                super::standalone_launcher::cargo_install(&c.crate_name, false).await
+            };
             // #3554: `cargo install` always lands in the cargo bin dir —
             // resolve that CONCRETE destination directly rather than a name
             // lookup.
             let bin_path = trusty_common::bin_resolve::canonical_bin_dir()
                 .unwrap_or_else(|| install_dir.clone())
                 .join(&c.binary);
-            let reported =
-                trusty_common::update::verify_installed_binary_at_path(&bin_path).await?;
-            // #8642: cargo could not advance it either → an error, not "ok".
-            let applied = verify_applied(c, None, &reported)
-                .map_err(|e| placed_state_error(e, &bin_path, &reported))?;
+            let applied = upgrade_via_cargo(c, &bin_path, cargo_step).await?;
             finish_member(c, applied, bin_path, path_env, signer).await
         }
     }
+}
+
+/// The cargo-fallback branch of [`upgrade_one`]: run `cargo_step`, then check
+/// the binary it placed at `bin_path`.
+///
+/// Why (#12470): the step is injected so a test can stand in a `cargo install`
+/// that succeeds without running cargo.
+/// What: awaits `cargo_step`, probes `bin_path` with `--version` and, #8642,
+/// requires that version to advance the install. Returns the applied version.
+/// Test: `tests::a_cli_only_cargo_fallback_fails_the_upgrade_naming_the_converter`.
+async fn upgrade_via_cargo(
+    c: &UpdateCandidate,
+    bin_path: &std::path::Path,
+    cargo_step: impl std::future::Future<Output = anyhow::Result<()>>,
+) -> anyhow::Result<String> {
+    cargo_step.await?;
+    let reported = trusty_common::update::verify_installed_binary_at_path(bin_path).await?;
+    // #8642: cargo could not advance it either → an error, not "ok".
+    verify_applied(c, None, &reported).map_err(|e| placed_state_error(e, bin_path, &reported))
 }
 
 /// Activate (daemon) or shadow-check (non-daemon) a verified upgrade.

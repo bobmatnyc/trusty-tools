@@ -268,6 +268,43 @@ async fn an_archive_without_the_converter_fails_the_install() {
     );
 }
 
+/// The outcome of installing a trusty-summarizer 0.2.0 archive that holds the
+/// CLI only, the state that sends `tctl install` and `tctl upgrade` to their
+/// cargo fallback (#12470). Asserts it is that fallback.
+pub(crate) async fn cli_only_archive_fallback() -> Outcome {
+    let target = tier1();
+    let dir = tempfile::tempdir().unwrap();
+    let files = [(CRATE, b"#!/bin/sh\n".to_vec())];
+    let outcome = install_against(release_routes(&files, "0.2.0", target), dir.path()).await;
+    assert!(
+        matches!(outcome, Outcome::Fallback { .. }),
+        "a CLI-only archive falls back: {outcome:?}"
+    );
+    outcome
+}
+
+/// Write a `trusty-summarizer` stub into `dir` that prints
+/// `trusty-summarizer <version>` for `--version` and, for `worker`, answers
+/// as the real CLI does: `status: ok` naming the converter beside it, or a
+/// `worker_missing` error and exit 2 when there is none (#12470).
+pub(crate) fn summarizer_stub(dir: &std::path::Path, version: &str) -> std::path::PathBuf {
+    let path = dir.join(CRATE);
+    let body = format!(
+        "#!/bin/sh\n\
+         d=$(cd \"$(dirname \"$0\")\" && pwd)\n\
+         case \"$1\" in\n\
+         --version) echo '{CRATE} {version}' ;;\n\
+         worker) if [ -x \"$d/{CONVERTER}\" ]; then\n\
+           echo \"{{\\\"status\\\":\\\"ok\\\",\\\"worker\\\":\\\"$d/{CONVERTER}\\\"}}\"\n\
+         else\n\
+           echo '{{\"status\":\"error\",\"error\":{{\"kind\":\"worker_missing\"}}}}'; exit 2\n\
+         fi ;;\n\
+         esac\n"
+    );
+    trusty_common::exec_stub::write_executable(&path, body).expect("write the summarizer stub");
+    path
+}
+
 /// A converter fixture from the worker's committed set (no author metadata;
 /// see `workers/summarizer-convert/tests/fixtures/README.md`).
 fn converter_fixture(name: &str) -> std::path::PathBuf {
