@@ -341,3 +341,51 @@ fn a_config_error_exempts_the_footer_with_a_warning() {
     assert!(out.stderr.starts_with("hooks: config: "), "{}", out.stderr);
     assert!(out.stderr.contains(OWNER_UNSET), "{}", out.stderr);
 }
+
+/// Why: `std::env::args` panics on a non-UTF-8 argument before any guard,
+/// and the binary must fail permissive on every path (#12291).
+/// What: the built binary with one argument that is not UTF-8 exits 0,
+/// prints nothing on stdout, and one usage line on stderr.
+/// Test: this test.
+#[test]
+fn a_non_utf8_argument_prints_nothing_and_exits_zero() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let (_d, w, _ws) = checkout();
+    let out = Command::new(BIN)
+        .arg(OsStr::from_bytes(b"ilio-stop\xff"))
+        .current_dir(&w)
+        .env_clear()
+        .env("HOME", &w)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run");
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "");
+    assert_eq!(
+        text(&out.stderr),
+        format!("trusty-architect-hooks: {USAGE}\n")
+    );
+}
+
+/// Why: a panic anywhere in hook handling must not exit 101 or print a
+/// backtrace (#12291). No input panics the port, so the wrapper the binary
+/// runs every hook through is driven with a closure that panics.
+/// What: `fail_open` over a panic prints nothing on stdout and exactly one
+/// stderr line carrying the message; over a normal run it returns the
+/// run's output unchanged.
+/// Test: this test.
+#[test]
+fn a_panic_prints_nothing_and_one_stderr_line() {
+    let out = cli::fail_open(|| panic!("aq-7 boom\nsecond line"));
+    assert_eq!(out.stdout, "");
+    assert_eq!(
+        out.stderr,
+        "trusty-architect-hooks: panic: aq-7 boom second line\n"
+    );
+    let ok = Printed {
+        stdout: "x\n".to_owned(),
+        stderr: String::new(),
+    };
+    assert_eq!(cli::fail_open(|| ok.clone()), ok);
+}

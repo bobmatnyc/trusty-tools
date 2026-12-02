@@ -8,31 +8,49 @@
 //! What: reads all of stdin, finds the Architect checkout at or above the
 //! working directory, and runs [`cli::run`] on the system clock, with the
 //! tmux pane lookup bounded at 5 s as `datg.py` bounds it. Prints the hook's
-//! stdout and its warnings on stderr, and always exits 0 (fail open). It
-//! writes only under the checkout's `local/shadow/hooks/`.
+//! stdout and its warnings on stderr, and always exits 0 (fail open): a
+//! panic or a non-UTF-8 argument prints nothing on stdout and one stderr
+//! line. It writes only under the checkout's `local/shadow/hooks/`.
 //! Test: `the_binary_replays_one_golden_per_hook`,
-//! `malformed_stdin_prints_nothing_and_exits_zero`.
+//! `malformed_stdin_prints_nothing_and_exits_zero`,
+//! `a_non_utf8_argument_prints_nothing_and_exits_zero`,
+//! `a_panic_prints_nothing_and_one_stderr_line`.
 
 use std::io::{Read, Write};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use trusty_architect::hooks::cli;
+use trusty_architect::hooks::cli::{self, Printed};
 use trusty_architect::il_agent::cli::pane_session;
 use trusty_architect::writers::find_checkout;
 use trusty_architect::{SystemClock, SystemTmux};
 
 fn main() -> ExitCode {
-    let argv: Vec<String> = std::env::args().skip(1).collect();
+    // #12291: fail permissive on a panic: silence the default hook's
+    // multi-line report; `fail_open` prints one stderr line instead.
+    std::panic::set_hook(Box::new(|_| {}));
+    let out = cli::fail_open(hook);
+    // A closed pipe on the reader's side is not this program's failure.
+    let _ = std::io::stdout().write_all(out.stdout.as_bytes());
+    let _ = std::io::stderr().write_all(out.stderr.as_bytes());
+    ExitCode::SUCCESS
+}
+
+fn hook() -> Printed {
+    // #12291: `args()` panics on a non-UTF-8 argument; read it lossily, so
+    // it names no hook and takes the usage arm.
+    let argv: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
     let mut stdin = Vec::new();
     if let Err(e) = std::io::stdin().read_to_end(&mut stdin) {
         // #12291: `json.load` raises OSError past every guard; the wrapper exits 0.
-        let _ = writeln!(
-            std::io::stderr(),
-            "trusty-architect-hooks: cannot read stdin: {e}"
-        );
-        return ExitCode::SUCCESS;
+        return Printed {
+            stdout: String::new(),
+            stderr: format!("trusty-architect-hooks: cannot read stdin: {e}\n"),
+        };
     }
     let cwd = std::env::current_dir().unwrap_or_default();
     let checkout = find_checkout(&cwd);
@@ -46,9 +64,5 @@ fn main() -> ExitCode {
         clock: Arc::new(SystemClock),
         pane_session: &pane,
     };
-    let out = cli::run(&argv, &stdin, &deps);
-    // A closed pipe on the reader's side is not this program's failure.
-    let _ = std::io::stdout().write_all(out.stdout.as_bytes());
-    let _ = std::io::stderr().write_all(out.stderr.as_bytes());
-    ExitCode::SUCCESS
+    cli::run(&argv, &stdin, &deps)
 }

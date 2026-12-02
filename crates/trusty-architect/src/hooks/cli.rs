@@ -21,6 +21,8 @@
 //!
 //! Test: `tests/hooks_bin.rs`.
 
+use std::any::Any;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -246,4 +248,31 @@ pub fn run(argv: &[String], stdin: &[u8], deps: &Deps) -> Printed {
         stdout: out.stdout,
         stderr,
     }
+}
+
+/// The text of a panic payload: the `&str` or `String` `panic!` carries.
+fn panic_text(payload: &(dyn Any + Send)) -> &str {
+    payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("non-string panic payload")
+}
+
+/// Why: the hooks binary fails permissive on every path (#12291 owner
+/// contract); a panic would otherwise exit 101 with a report on stderr.
+/// What: runs `f`; on a panic returns empty stdout and one stderr line,
+/// `trusty-architect-hooks: panic: <message>` with newlines folded to
+/// spaces. The caller silences the default panic hook so that line is the
+/// only one. State `f` touched is dropped, so unwind safety is asserted.
+/// Test: `a_panic_prints_nothing_and_one_stderr_line`.
+// #12291: the binary's catch_unwind, as `trusty-architect-inbox` wraps its hook.
+pub fn fail_open(f: impl FnOnce() -> Printed) -> Printed {
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|payload| Printed {
+        stdout: String::new(),
+        stderr: format!(
+            "trusty-architect-hooks: panic: {}\n",
+            panic_text(&*payload).replace(['\r', '\n'], " ")
+        ),
+    })
 }
