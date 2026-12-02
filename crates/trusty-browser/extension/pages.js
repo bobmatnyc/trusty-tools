@@ -678,8 +678,9 @@ TrustyPages.commands = deps => {
   // #11808: `frame` names the child a refused frame action had resolved.
   // #12244: `holder`, `cause` and `next` say who refused the debugger and what to do.
   // #12255: `reason`, `site` and `landed` say which check could not confirm an outcome, and where a click went.
+  // #12438: `stage` says which step of a click was reached when it was refused or its outcome was lost.
   const RELAYED = ["tab","origin","access","document","typed","accepted","entered","frame","holder","cause","next",
-    "reason","site","landed"];
+    "reason","site","landed","stage"];
   const REASONS = ["revoked","tab_closed","browser_gone","unenrolled","audit","closed","expired"];
   const REF = /^[0-9]{1,9}\.[0-9]{1,6}$/;
   const tab = v => Number.isInteger(v) && v >= 0;
@@ -744,6 +745,11 @@ TrustyPages.commands = deps => {
   const refuse = (error, fields = {}) => Object.assign(new Error(error), {fields});
   // #12255: an OutcomeUnknown names a distinct `reason` and the `site` that raised it.
   const unknown = (reason, site, fields = {}) => refuse("OutcomeUnknown", {reason, site, ...fields});
+  // #12438: names the click step a refusal or lost outcome left at, unless it already names one.
+  const staged = (error, stage) => {
+    if (error?.fields && error.fields.stage === undefined) error.fields.stage = stage;
+    return error;
+  };
   const none = {access:false, document:null, origin:null, title:null};
 
   // `withUrl` adds the top document's url (#11301); page_tab's PROBE result carries none.
@@ -1048,12 +1054,16 @@ TrustyPages.commands = deps => {
   //   native dialog is answered by `req.dialog` (an alert is always acknowledged); an answer Chrome
   //   rejects, or a command outlasting its time bound, answers OutcomeUnknown. It waits 100 ms in the page
   //   for a late dialog, then always detaches; after that its leftover work sends no CDP command. The
-  //   reply names the last dialog seen. (#12255) Each OutcomeUnknown names its `reason` and `site`; a click a
+  //   reply names the last dialog seen. #12438: a refusal or OutcomeUnknown from the attach on names the
+  //   `stage` reached (attach, page_enable, target, frame_locate, frame_watch, input_check, then dispatch,
+  //   settle, witness once input was sent). (#12255) Each OutcomeUnknown names its `reason` and `site`; a click a
   //   child frame did not see adds `landed`, where the top document saw it ("owner", "top", "none", "unknown").
   // Test: tests/test_worker.mjs `click drives trusted input and answers dialogs`,
   //   `stale document refuses before the page runs`, `trusted input rechecks the document before every event`,
   //   `a no-access tab is never debugger-attached`, `a failed dialog answer or a hung command answers OutcomeUnknown`,
-  //   `a timed-out click sends no input after a later attach`.
+  //   `a timed-out click sends no input after a later attach`; tests/extension/test_emulation.mjs
+  //   `a click that stalls before any input names the stage it reached`,
+  //   `a click that stalls in a mouse event is OutcomeUnknown at stage dispatch`.
   // #11211: `aim` replaces the ref lookup with another source of the point (a captured coordinate).
   async function act(req, drive, aim) {
     const changed = now => refuse("DocumentChanged", {tab:req.tab, access:now.access, document:now.document});
@@ -1069,13 +1079,17 @@ TrustyPages.commands = deps => {
     const target = frame ? frame.document : req.document;
     // #11294: once act returns, its leftover work must not reach a later attachment to this tab.
     let aborted = false;
+    // #12438: the step reached, named on a refusal or a lost outcome. From `dispatch` on, input was sent.
+    let stage = "attach";
     const debuggee = {tabId:req.tab}, raw = async (method, params = {}) => {
       if (aborted) throw unknown("after_return", "act.raw");
+      if (method.startsWith("Input.")) stage = "dispatch";
       return chrome.debugger.sendCommand(debuggee, method, params);
     };
     // Every input event runs only while the lease's document and origin are still the tab's top document.
     const send = async (method, params = {}, gate = null) => {
       if (method.startsWith("Input.")) {
+        if (stage !== "dispatch") stage = "input_check";
         // An open dialog blocks the page probe, so its answer settles first.
         if (!(await answered)) throw unknown("dialog_unanswered", "act.send");
         const now = await probe(req.tab);
@@ -1087,7 +1101,8 @@ TrustyPages.commands = deps => {
     };
     // #11371: an emulated tab keeps its attachment; act() shares it and leaves it attached.
     // #12244: a refused attach names its holder and a next step; our own leftover is freed and retried.
-    const {own, release} = await claimed(req);
+    const {own, release} = await claimed(req).catch(error => { throw staged(error, stage); });
+    stage = "page_enable";
     let seen = null, answered = Promise.resolve(true), timer;
     const answer = (source, method, params) => {
       if (source.tabId !== req.tab || method !== "Page.javascriptDialogOpening") return;
@@ -1101,6 +1116,10 @@ TrustyPages.commands = deps => {
     });
     try {
       await Promise.race([bound, steps()]);
+    } catch (error) {
+      // An error Chrome threw carries no fields: name it as failure() and frameActs.tag would, plus the stage.
+      const named = frame ? unknown("frame_exception", "frames.tag") : unknown("exception", "failure");
+      throw staged(error?.fields ? error : named, stage);
     } finally {
       aborted = true;
       clearTimeout(timer);
@@ -1112,17 +1131,22 @@ TrustyPages.commands = deps => {
 
     async function steps() {
       await raw("Page.enable");
+      stage = "target";
       const point = await (aim || byRef)();
       // #11808: a child's point is in its own viewport; CDP maps it through the owner iframe's quad, and the
       //   child must then confirm a trusted pointer event reached the target.
+      if (frame) stage = "frame_locate";
       const at = frame ? await frameActs.locate(req, frame, point, raw) : point;
       // #12255: no witness is installed once act() has returned.
+      if (frame) stage = "frame_watch";
       const witness = frame ? await frameActs.watch(req, frame, () => aborted) : null;
       let seen = null;
       try {
         await drive(send, at);
+        stage = "settle";
         await raw("Runtime.evaluate", {expression:"new Promise(done => setTimeout(done, 100))", awaitPromise:true})
           .catch(() => {});
+        if (witness) stage = "witness";
         // A dialog Chrome would not close leaves the page blocked: the outcome is not the one reported.
         if (!(await answered)) throw unknown("dialog_left_open", "act.dialog");
         // #12255: a click the child did not see says where the top document saw it land, if anywhere.

@@ -32,6 +32,10 @@ pub const FIELDS: &[&str] = &[
     "replaced",
     // #11301: the URL hosts of the cross-origin child frames a read returned.
     "frames",
+    // #12438: who held the debugger on a refused click (`trusty-browser`, `extension-frame`, `unknown`).
+    "holder",
+    // #12438: the click step a refused or unknown click reached (`broker_agent::STAGES`).
+    "stage",
 ];
 
 /// Refusal reason codes (`docs/activation-codes.md`, "Refusal log").

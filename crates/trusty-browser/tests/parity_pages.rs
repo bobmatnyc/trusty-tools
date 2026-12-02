@@ -646,6 +646,8 @@ async fn an_unknown_click_outcome_names_its_site_and_where_it_landed() {
 /// #12244: a `DebuggerBusy` refusal reaches the agent with the worker's
 /// `holder`, `cause` and `next` (in `REFUSAL_FIELDS` order, an unlisted field
 /// dropped), and keeps the lease, so the next click still reaches the worker.
+/// #12438: the `operation` audit line records a known `holder` token, never a
+/// free-text one.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_debugger_busy_click_names_the_holder_and_keeps_the_lease() {
     let dir = state_dir();
@@ -664,10 +666,75 @@ async fn a_debugger_busy_click_names_the_holder_and_keeps_the_lease() {
         wire(&recv_json(&mut a).await),
         r#"{"ok":false,"error":"DebuggerBusy","tab":7,"holder":"extension-frame","cause":"Cannot access a chrome-extension:// URL of different extension","next":"close it, then retry"}"#
     );
+    let line = last_audit(state);
+    assert_eq!(line.get("outcome"), Some(&Json::from("DebuggerBusy")));
+    assert_eq!(line.get("holder"), Some(&Json::from("extension-frame")));
     send_json(&mut a, &click("b2")).await;
-    let cmd = recv_json(&mut worker).await;
-    assert_eq!(cmd.get("op"), Some(&Json::from("page_click")));
+    refuse_next(
+        &mut worker,
+        "DebuggerBusy",
+        r#","holder":"1Password menu","tab":7"#,
+    )
+    .await;
+    recv_json(&mut a).await;
+    let line = last_audit(state);
+    assert_eq!(line.get("outcome"), Some(&Json::from("DebuggerBusy")));
+    assert_eq!(
+        line.get("holder"),
+        None,
+        "a free-text holder stays out of the log"
+    );
     broker.close().await;
+}
+
+/// #12438: a stalled click's `stage` reaches the agent and the `operation`
+/// audit line, on an `OutcomeUnknown` and on a refusal; a stage that is not
+/// a known token stays out of the log. An `OutcomeUnknown` drops the lease, so
+/// each case runs on its own broker.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stalled_click_is_audited_with_its_stage() {
+    let cases = [
+        (
+            "OutcomeUnknown",
+            r#","reason":"timed_out","site":"act.bound","stage":"page_enable""#,
+            r#"{"ok":false,"error":"OutcomeUnknown","reason":"timed_out","site":"act.bound","stage":"page_enable"}"#,
+            Some("page_enable"),
+        ),
+        (
+            "DebuggerBusy",
+            r#","tab":7,"holder":"unknown","stage":"attach""#,
+            r#"{"ok":false,"error":"DebuggerBusy","tab":7,"holder":"unknown","stage":"attach"}"#,
+            Some("attach"),
+        ),
+        (
+            "Obscured",
+            r#","tab":7,"stage":"somewhere_else""#,
+            r#"{"ok":false,"error":"Obscured","tab":7,"stage":"somewhere_else"}"#,
+            None,
+        ),
+    ];
+    for (error, fields, want, stage) in cases {
+        let dir = state_dir();
+        let state = dir.path();
+        let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+        let mut conns = replay(state, Some("select-reply")).await;
+        let mut a = conns.remove("a").expect("a");
+        let mut worker = conns.remove("worker").expect("worker");
+        let click = format!(
+            r#"{{"op":"page_click","lease":"{A_LEASE}","request_id":"s1","ref":"7:22.1"}}"#
+        );
+        send_json(&mut a, &click).await;
+        refuse_next(&mut worker, error, fields).await;
+        assert_eq!(wire(&recv_json(&mut a).await), want, "{fields}");
+        let line = last_audit(state);
+        assert_eq!(line.get("outcome"), Some(&Json::from(error)));
+        assert_eq!(
+            line.get("stage"),
+            stage.map(Json::from).as_ref(),
+            "{fields}"
+        );
+        broker.close().await;
+    }
 }
 
 /// #11211 AC2: `page_screenshot` on a tab this session does not lease (another
