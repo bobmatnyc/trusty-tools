@@ -10,12 +10,20 @@
 //! `doc_sync.py` comparison form that [`links::content_hash`] hashes.
 //! Records cross the public API as [`ShareJson`], a JSON value that keeps
 //! Python's key order and number spelling.
+//! #12296 W3g: [`doc_sync`] is the rest of `doc_sync.py` (registry,
+//! publish, 3-way pull, comments) over [`difflib`], and [`dashboard`] is
+//! `dashboard_share.py`, the dashboard's `/api/share` route.
 //! Not ported: `share_sync.py` and `share_gdoc.py` (they need the
-//! `notion_sync.py` and `doc_sync.py` merge ports and an HTTPS client).
+//! `notion_sync.py` merge port and an HTTPS client).
 //! Test: `share_requests_cli_matches_python_goldens`,
 //! `share_links_store_matches_python_goldens`,
-//! `share_normalise_matches_python_goldens`.
+//! `share_normalise_matches_python_goldens`,
+//! `share_doc_sync_matches_python_goldens`,
+//! `share_dashboard_matches_python_goldens`.
 
+pub mod dashboard;
+pub(crate) mod difflib;
+pub mod doc_sync;
 pub mod legacy;
 pub mod links;
 pub mod normalise;
