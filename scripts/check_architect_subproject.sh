@@ -266,7 +266,6 @@ templates/local/architect.json|crates/trusty-mpm/src/assets/architect/templates/
 templates/local/il-schedule.json|crates/trusty-mpm/src/assets/architect/templates/local/il-schedule.json
 scripts/architect-start.sh|crates/trusty-mpm/src/assets/architect/scripts/architect-start.sh
 scripts/poll-supervise.sh|crates/trusty-mpm/src/assets/architect/scripts/poll-supervise.sh
-scripts/poll-reset-wake.py|crates/trusty-mpm/src/assets/architect/scripts/poll-reset-wake.py
 scripts/rc-restore.sh|crates/trusty-mpm/src/assets/architect/scripts/rc-restore.sh
 scripts/rc-disconnect.sh|crates/trusty-mpm/src/assets/architect/scripts/rc-disconnect.sh
 scripts/session-relaunch.sh|crates/trusty-mpm/src/assets/architect/scripts/session-relaunch.sh
