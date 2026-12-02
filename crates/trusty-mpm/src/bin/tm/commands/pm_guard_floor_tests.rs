@@ -827,6 +827,31 @@ fn the_floor_verdicts_are_unchanged_per_role() {
     }
 }
 
+/// 🔴 REGRESSION (#12199): the logged `pkill -x make` from a subagent is
+/// refused on both paths; the PM's main thread is out of the ruling's scope,
+/// and a subagent's own-pid kill runs.
+#[test]
+fn a_subagent_name_kill_is_refused_and_a_pm_one_runs_12199() {
+    let fx = fixture();
+    let rule = |command: &str, subagent: bool, bypassed: bool| {
+        let mut call = bash(&fx, command);
+        if subagent {
+            call["agent_id"] = json!("agent-12199");
+        }
+        let gate = ArchitectGate::new(&call, pm_env(&fx), MpmConfig::default);
+        evaluate_floors(&call, &fx.cwd, &gate, &probes(&NoArchitect), bypassed).map(|d| d.rule)
+    };
+    for bypassed in [false, true] {
+        assert_eq!(
+            rule("pkill -x make", true, bypassed),
+            Some(PROCESS_NAME_KILL_RULE),
+            "bypassed={bypassed}"
+        );
+        assert_eq!(rule("kill -- -4242", true, bypassed), None);
+    }
+    assert_eq!(rule("pkill -x make", false, false), None);
+}
+
 #[test]
 fn every_deny_names_a_policy_id() {
     // #10641: every audit label a deny site records, by constant or literal,
@@ -841,6 +866,7 @@ fn every_deny_names_a_policy_id() {
         TMUX_TARGET_RULE,
         FLEET_RELAUNCH_RULE,
         TRUST_ANCHOR_RULE,
+        PROCESS_NAME_KILL_RULE,
         crate::commands::pm_guard_architect_envfile::SECRET_FILE_READ_RULE,
         crate::commands::pm_guard_kuzu_store::KUZU_STORE_RULE,
         crate::commands::pm_guard_kuzu_exception::KUZU_IMPORT_PYTHON_RULE,

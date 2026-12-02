@@ -488,6 +488,17 @@ pub static LIVE_ROOT_REMOVAL: GuardPolicy = policy(
     GUARD_STAYS_ON,
 );
 
+// #12199: a subagent's `pkill -x make` ended another session's gate.
+pub static PROCESS_NAME_KILL: GuardPolicy = policy(
+    "GP-055",
+    "process-name-kill",
+    "A subagent kills only processes it started: no pkill by name or pattern and no killall <name>; kill by recorded pid or process group, or pkill -f an absolute path under the session's own temp dir.",
+    "#12199",
+    AGENT,
+    true,
+    None,
+);
+
 /// Every entry once, in id order.
 pub static POLICIES: &[&GuardPolicy] = &[
     &POLICY_LOOKUP_MISS,
@@ -545,4 +556,5 @@ pub static POLICIES: &[&GuardPolicy] = &[
     &STALE_INPUT_HASH,
     &LOCKED_PATH_WRITE,
     &LIVE_ROOT_REMOVAL,
+    &PROCESS_NAME_KILL,
 ];
