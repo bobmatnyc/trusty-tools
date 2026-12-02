@@ -1,0 +1,2 @@
+Added
+- `tctl install` sets the Architect up once trusty-mpm lands: after the content step it runs the placed `tm install`, then `tm fleet init --no-launch`, one report line each. It never launches a session. A failure keeps the binaries, exits non-zero and names the one command to retry; an Architect already recorded elsewhere is a WARN. `install.sh` now prints `tm architect` as the single next step (#12443).

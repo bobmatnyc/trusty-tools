@@ -139,6 +139,10 @@ pub struct InstallReport {
     /// `None` when trusty-mpm was not placed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub content: Option<ContentStepOutcome>,
+    /// #12443: `tm install` then `tm fleet init --no-launch`, run after the
+    /// content step; `None` when trusty-mpm was not placed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub architect_setup: Option<crate::commands::fleet_init_step::ArchitectSetupOutcome>,
     /// #10607: what the machine holds against what install placed; `None` when
     /// `--no-verify` skipped the audit and the record was written.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -208,6 +212,7 @@ impl InstallReport {
             all_ok,
             verify: None,
             content: None,
+            architect_setup: None,
             deployment: None,
             signing: Vec::new(),
         }
@@ -277,6 +282,24 @@ impl InstallReport {
             self.all_ok = false;
         }
         self.content = content;
+        self
+    }
+
+    /// Fold the Architect setup step's outcome into this report (#12443).
+    ///
+    /// Why: a failed `tm install` or `tm fleet init` leaves no Architect to hand
+    /// off to, so the run must not exit 0; the binaries stay placed.
+    /// What: attaches `setup`; one that is not `ok` flips `all_ok`. A WARN is `ok`.
+    /// Test: `a_failed_architect_setup_keeps_the_install_and_exits_non_zero`,
+    /// `an_architect_setup_warn_does_not_fail_the_install`.
+    pub(super) fn with_architect_setup(
+        mut self,
+        setup: Option<crate::commands::fleet_init_step::ArchitectSetupOutcome>,
+    ) -> Self {
+        if setup.as_ref().is_some_and(|s| !s.ok) {
+            self.all_ok = false;
+        }
+        self.architect_setup = setup;
         self
     }
 
@@ -375,6 +398,10 @@ pub struct DryRunReport {
     /// lands; `None` when trusty-mpm is not selected. Reported, never run.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub content_update: Option<String>,
+    /// #12443: the Architect setup the install would run after the content
+    /// step; `None` when trusty-mpm is not selected. Reported, never run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub architect_setup: Option<String>,
 }
 
 /// Whether an install (real or previewed) would attempt a launchd service
@@ -457,6 +484,10 @@ pub(super) fn build_dry_run_report(
             selected.iter().map(|m| m.crate_name.as_str()),
             install_dir,
         ),
+        architect_setup: crate::commands::fleet_init_step::dry_run_command(
+            selected.iter().map(|m| m.crate_name.as_str()),
+            install_dir,
+        ),
     }
 }
 
@@ -507,6 +538,9 @@ pub(super) fn print_dry_run(selected: &[StableMember], service_enabled: bool, js
     }
     if let Some(cmd) = &report.content_update {
         eprintln!("tctl install:   then: {cmd} (instructional content; not run)");
+    }
+    if let Some(cmd) = &report.architect_setup {
+        eprintln!("tctl install:   then: {cmd} (Architect setup, no launch; not run)");
     }
     eprintln!("tctl install: dry run complete — no changes made.");
     0
@@ -630,6 +664,19 @@ pub(super) fn summary_lines(report: &InstallReport) -> SummaryLines {
             .iter()
             .filter(|c| !c.ok)
             .map(|c| format!("content: {}", c.detail)),
+    );
+    // #12443: a failed Architect setup gates the exit code; name its retry.
+    errors.extend(
+        report
+            .architect_setup
+            .iter()
+            .filter(|s| !s.ok)
+            .flat_map(|s| s.lines.iter())
+            .filter(|l| {
+                use crate::commands::fleet_init_step::SetupStatus;
+                matches!(l.status, SetupStatus::Failed | SetupStatus::NotRun)
+            })
+            .map(|l| l.line.clone()),
     );
     // #11587: a failed signing gates the exit code too, so the footer names it.
     errors.extend(

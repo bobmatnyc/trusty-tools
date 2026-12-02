@@ -26,6 +26,8 @@ pub mod doctor;
 pub mod ensure;
 // #10042: the launchd plist tctl writes for the trusty-events bus daemon.
 pub mod events_plist;
+// #12443: `tm install` and `tm fleet init --no-launch` once trusty-mpm lands.
+pub mod fleet_init_step;
 pub mod install;
 pub mod install_gate;
 pub mod lifecycle;
