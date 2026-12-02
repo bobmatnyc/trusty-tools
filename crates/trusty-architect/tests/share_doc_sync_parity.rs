@@ -13,8 +13,8 @@ use std::path::Path;
 use std::process::Command;
 
 use serde_json::Value;
-use trusty_architect::share::doc_sync::DocSync;
 use trusty_architect::share::doc_sync::cli::{run, shadow, shadow_dir};
+use trusty_architect::share::doc_sync::{DocSync, DocSyncError};
 
 const NOW: &str = "2026-11-01T12:00:00Z";
 
@@ -283,4 +283,136 @@ fn doc_sync_binary_writes_only_the_shadow() {
     assert!(
         String::from_utf8_lossy(&refused.stderr).starts_with("doc_sync.py: no Architect checkout")
     );
+}
+
+/// Every file under `root` outside the shadow data dir.
+fn outside_shadow(root: &Path) -> BTreeMap<String, String> {
+    let mut all = snapshot(root, "<none>");
+    all.retain(|k, _| !k.starts_with("local/cache/shadow/doc-sync/"));
+    all
+}
+
+const TRAVERSAL: &str = "../../../../../x";
+
+#[test]
+fn doc_sync_shadow_register_refuses_a_traversal_id() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = fs::canonicalize(dir.path()).expect("canonical");
+    let now = || NOW.to_owned();
+    write(&root.join("plan.md"), MASTER);
+    let ds = shadow(&root, None, &now).expect("shadow");
+    for bad in [TRAVERSAL, "", "a/b", "a\\b", "..", "a..b", "a\0b"] {
+        let err = ds
+            .register(bad, "plan.md", "gdoc-0001", "user@example.invalid", "Plan")
+            .expect_err("unsafe id refused");
+        let msg = match err {
+            DocSyncError::Exit(msg) => msg,
+            other => panic!("{bad:?}: not an Exit refusal: {other:?}"),
+        };
+        assert!(msg.starts_with("doc_sync: refusing doc id "), "{msg}");
+    }
+    let out = run(
+        &[
+            "register".into(),
+            TRAVERSAL.into(),
+            "--master".into(),
+            "plan.md".into(),
+            "--gdoc".into(),
+            "gdoc-0001".into(),
+            "--account".into(),
+            "user@example.invalid".into(),
+            "--title".into(),
+            "Plan".into(),
+        ],
+        &ds,
+        &|_: &[String]| Ok(0),
+    );
+    assert_eq!(out.code, 1, "{}", out.stdout);
+    assert_eq!(
+        out.stderr,
+        "doc_sync: refusing doc id '../../../../../x': in shadow mode an id must be non-empty \
+         and hold no '/', '\\', '..' or NUL\n"
+    );
+    assert!(
+        !shadow_dir(&root).join("registry.json").exists(),
+        "nothing written"
+    );
+    // Without a sink the script's behaviour is kept: `register` builds no path from the id.
+    let lib = DocSync {
+        data_dir: root.join("data").to_string_lossy().into_owned(),
+        root: root.to_string_lossy().into_owned(),
+        now: &now,
+        master_sink: None,
+    };
+    lib.register(
+        "a/b",
+        "plan.md",
+        "gdoc-0001",
+        "user@example.invalid",
+        "Plan",
+    )
+    .expect("library caller keeps the script's behaviour");
+}
+
+#[test]
+fn doc_sync_shadow_refuses_a_seeded_traversal_id_and_writes_nothing_outside() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = fs::canonicalize(dir.path()).expect("canonical");
+    let now = || NOW.to_owned();
+    write(&root.join("plan.md"), MASTER);
+    write(&root.join("exp/base.txt"), "Plan\nOld paragraph.\n");
+    write(&root.join("exp/doc.txt"), "Plan\nNew paragraph.\n");
+    let base = root.join("exp/base.txt").to_string_lossy().into_owned();
+    let registry = serde_json::json!({
+        TRAVERSAL: {
+            "account": "user@example.invalid",
+            "gdoc_id": "gdoc-0001",
+            "last_publish": {
+                "at": "2026-10-21T09:20:31Z",
+                "base_snapshot": base,
+                "drive_version": "1",
+                "master_sha256": "0"
+            },
+            "master": "plan.md",
+            "title": "Plan"
+        }
+    });
+    write(
+        &root.join("local/doc-sync/registry.json"),
+        &serde_json::to_string_pretty(&registry).expect("json"),
+    );
+    let ds = shadow(&root, None, &now).expect("shadow");
+    let before = outside_shadow(&root);
+    let export = root.join("exp/doc.txt").to_string_lossy().into_owned();
+    let argvs: [&[&str]; 4] = [
+        &["pull", TRAVERSAL, "--export", &export, "--apply"],
+        &["status", TRAVERSAL],
+        &["prepare-publish", TRAVERSAL, "--force"],
+        &[
+            "record-publish",
+            TRAVERSAL,
+            "--drive-version",
+            "2",
+            "--export",
+            &export,
+        ],
+    ];
+    for argv in argvs {
+        let argv: Vec<String> = argv.iter().map(|a| (*a).to_owned()).collect();
+        let out = run(&argv, &ds, &|_: &[String]| Ok(0));
+        assert_eq!(out.code, 1, "{argv:?}: {}", out.stdout);
+        assert!(
+            out.stderr.starts_with("doc_sync: refusing doc id "),
+            "{argv:?}: {}",
+            out.stderr
+        );
+    }
+    assert_eq!(
+        outside_shadow(&root),
+        before,
+        "nothing written outside the shadow"
+    );
+    let shadow = shadow_dir(&root);
+    assert!(!shadow.join("pulls").exists(), "no pull files built");
+    assert!(!shadow.join("applied").exists(), "no merged master written");
 }

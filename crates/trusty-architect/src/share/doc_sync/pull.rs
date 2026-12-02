@@ -262,7 +262,7 @@ impl DocSync<'_> {
         apply: bool,
     ) -> Res<ShareJson> {
         let reg = self.load_registry()?;
-        let e = super::entry(&reg, doc_id)?;
+        let e = self.entry(&reg, doc_id)?;
         if !get(e, "last_publish").is_some_and(truthy) {
             return Err(DocSyncError::Exit(
                 "doc_sync: never published; record-publish a baseline before pull".into(),

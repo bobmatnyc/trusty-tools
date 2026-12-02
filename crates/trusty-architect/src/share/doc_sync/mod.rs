@@ -14,7 +14,8 @@
 //! order; the CLI prints them as `json.dumps(res, indent=2)`.
 //! Shadow: with `master_sink` set, `pull --apply` writes the merged master
 //! to `<sink>/<id>.md` and leaves the real master alone (#12296: writes
-//! stay off live files until the flip).
+//! stay off live files until the flip). In shadow mode a doc id that could
+//! escape the data dir is refused ([`DocSync::check_id`]).
 //! Test: `share_doc_sync_matches_python_goldens`,
 //! `doc_sync_apply_with_a_sink_leaves_the_master`.
 
@@ -193,6 +194,43 @@ impl DocSync<'_> {
         write(&self.registry_path(), &text)
     }
 
+    /// Why: verbs build `snapshots/<id>`, `out/<id>.docx`, `pulls/<id>-*` and
+    /// `<sink>/<id>.md` from the id, so a traversal id escapes the shadow
+    /// (#12296). Without a sink the script's behaviour is kept.
+    /// What: in shadow mode (`master_sink` set) an [`unsafe_id`] is an `Exit`
+    /// refusal. [`DocSync::register`] and [`DocSync::entry`] call it before
+    /// any path is built, so every verb is covered.
+    /// Test: `doc_sync_shadow_register_refuses_a_traversal_id`,
+    /// `doc_sync_shadow_refuses_a_seeded_traversal_id_and_writes_nothing_outside`.
+    ///
+    /// # Errors
+    /// `Exit` for an unsafe id in shadow mode.
+    pub(crate) fn check_id(&self, doc_id: &str) -> Res<()> {
+        if self.master_sink.is_some() && unsafe_id(doc_id) {
+            return Err(DocSyncError::Exit(format!(
+                "doc_sync: refusing doc id {}: in shadow mode an id must be non-empty and \
+                 hold no '/', '\\', '..' or NUL",
+                py_repr(doc_id)
+            )));
+        }
+        Ok(())
+    }
+
+    /// `entry(reg, doc_id)`, after [`DocSync::check_id`].
+    ///
+    /// # Errors
+    /// `Exit` for an unsafe id in shadow mode or an unknown id.
+    pub(crate) fn entry<'r>(&self, reg: &'r PyValue, doc_id: &str) -> Res<&'r PyValue> {
+        self.check_id(doc_id)?;
+        if !contains(reg, doc_id)? {
+            return Err(DocSyncError::Exit(format!(
+                "doc_sync: unknown doc id {}; register it first",
+                py_repr(doc_id)
+            )));
+        }
+        need(reg, doc_id)
+    }
+
     /// `base_text(e)`: the Doc text at the last publish, `None` before one.
     pub(crate) fn base_text(&self, e: &PyValue) -> Res<Option<String>> {
         let Some(lp) = get(e, "last_publish").filter(|v| truthy(v)) else {
@@ -214,6 +252,7 @@ impl DocSync<'_> {
         account: &str,
         title: &str,
     ) -> Res<ShareJson> {
+        self.check_id(doc_id)?;
         let mut reg = self.load_registry()?;
         if contains(&reg, doc_id)? {
             return Err(DocSyncError::Exit(format!(
@@ -244,7 +283,7 @@ impl DocSync<'_> {
     /// `Exit` for an unknown id; a missing file or key as the script raises it.
     pub fn status(&self, doc_id: &str, export: Option<&str>) -> Res<ShareJson> {
         let reg = self.load_registry()?;
-        let e = entry(&reg, doc_id)?;
+        let e = self.entry(&reg, doc_id)?;
         let lp = get(e, "last_publish").cloned().unwrap_or(PyValue::Null);
         let master = read(&self.resolve(path_of(need(e, "master")?)?))?;
         let mut st = dict(vec![
@@ -283,7 +322,7 @@ impl DocSync<'_> {
         force: bool,
     ) -> Res<ShareJson> {
         let mut reg = self.load_registry()?;
-        let e = entry(&reg, doc_id)?.clone();
+        let e = self.entry(&reg, doc_id)?.clone();
         let master_abs = self.resolve(path_of(need(&e, "master")?)?);
         if get(&e, "last_publish").is_some_and(truthy) && !force {
             let Some(export) = export.filter(|x| !x.is_empty()) else {
@@ -337,7 +376,7 @@ impl DocSync<'_> {
         at: Option<&str>,
     ) -> Res<ShareJson> {
         let mut reg = self.load_registry()?;
-        let mut e = entry(&reg, doc_id)?.clone();
+        let mut e = self.entry(&reg, doc_id)?.clone();
         let master = read(&self.resolve(path_of(need(&e, "master")?)?))?;
         let pend = get(&e, "pending").filter(|v| truthy(v));
         let mut warn = PyValue::Null;
@@ -392,15 +431,9 @@ fn contains(reg: &PyValue, doc_id: &str) -> Res<bool> {
     }
 }
 
-/// `entry(reg, doc_id)`.
-pub(crate) fn entry<'r>(reg: &'r PyValue, doc_id: &str) -> Res<&'r PyValue> {
-    if !contains(reg, doc_id)? {
-        return Err(DocSyncError::Exit(format!(
-            "doc_sync: unknown doc id {}; register it first",
-            py_repr(doc_id)
-        )));
-    }
-    need(reg, doc_id)
+/// An id that cannot name a file: empty, or holding `/`, `\`, `..` or NUL.
+fn unsafe_id(doc_id: &str) -> bool {
+    doc_id.is_empty() || doc_id.contains(['/', '\\', '\0']) || doc_id.contains("..")
 }
 
 /// `same_content(a, b)`: equal comparison forms, line by line.
