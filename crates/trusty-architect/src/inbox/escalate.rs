@@ -213,7 +213,8 @@ pub fn inject_block(
     let shown_mcp: Vec<&&Message> = shown.iter().filter(|m| needs(m)).collect();
     let shown_pm: Vec<&&Message> = shown.iter().filter(|m| !needs(m)).collect();
     if !shown_mcp.is_empty() {
-        lines.push("MCP MESSAGES UNREAD (outside agent waits on a reply; answer with: python3 scripts/architect-mcp.py reply <id> \"<text>\", which also acks; pm_intake.py ack is refused)".to_owned());
+        // #12320 (bundled #12249): name only seeded commands; none writes a reply yet.
+        lines.push("MCP MESSAGES UNREAD (outside agent waits on a reply; no seeded command writes one yet; pm_intake.py ack is refused, so ack without a reply with: python3 scripts/pm_intake.py ack <id> --outcome ... --no-reply-needed)".to_owned());
         lines.extend(shown_mcp.iter().map(|m| format!("[MCP] {}", line(m))));
     }
     if !shown_pm.is_empty() {

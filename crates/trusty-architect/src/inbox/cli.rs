@@ -5,7 +5,8 @@
 //! the push hook from `install-notify-hook.sh`; the port answers each the
 //! same way on stdout and in its exit code.
 //! What: [`run`] dispatches `pm-notify` (`pm_intake.notify`: one JSON line
-//! appended with one `O_APPEND` write, `queued`), `unread [--wake-only]`,
+//! appended with one `O_APPEND` write and read back, `queued-local <id>: …`;
+//! a failed append exits 2, #12320), `receipt ID`, `unread [--wake-only]`,
 //! `ack IDS --outcome T [--no-reply-needed]`, `ack-through ID --outcome T`,
 //! `push-due [--mark]`, `inject` (the hook block), `record-wake RESULT` and
 //! `install-hook DIR [--remove]`. The inbox is `ARCHITECT_INBOX_DIR`, else
@@ -15,13 +16,13 @@
 //! is reported the argparse way but by this module, not the shared parser.
 //! Test: `inbox_cursor_matches_python_goldens` (tests/inbox_parity.rs).
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::cursor::{Inbox, line};
 use super::escalate::{SummarySync, inject_block};
 use super::install::install_hook;
+use super::receipt::{append_read_back, receipt};
 use crate::argparse::{self, Args, HELP, Nargs, Opt, Parsed, Pos};
 use crate::classify::alerts::iso;
 use crate::clock::Clock;
@@ -198,21 +199,28 @@ fn notify(args: &[String], inbox: &Inbox, now: f64) -> Outcome {
         }
     }
     msg.push(("text", text(&words.join(" "))));
-    let body = format!(
-        "{}\n",
-        dumps(&crate::profiles::odict::dict(msg), None, false)
-    );
-    let written = std::fs::create_dir_all(&inbox.dir).and_then(|()| {
-        let mut f = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(inbox.path("pm-messages.jsonl"))?;
-        f.write_all(body.as_bytes())
-    });
-    match written {
-        Ok(()) => outcome("queued\n".to_owned(), String::new(), 0),
-        Err(e) => outcome(String::new(), format!("{e}\n"), 1),
+    let text = dumps(&crate::profiles::odict::dict(msg), None, false);
+    let path = inbox.path("pm-messages.jsonl");
+    // #12320 (bundled #10723): read back, never a bare `queued`; a failed append exits 2.
+    if let Err(e) = append_read_back(&path, format!("{text}\n").as_bytes()) {
+        return outcome(
+            String::new(),
+            format!("pm_intake: append failed {e}; not queued\n"),
+            2,
+        );
     }
+    let mid: String = crate::sha1::sha1_hex(text.as_bytes())
+        .chars()
+        .take(12)
+        .collect();
+    outcome(
+        format!(
+            "queued-local {mid}: appended to {}, delivery unconfirmed (not yet acked by the Architect; do not resend; check: pm_intake.py receipt {mid})\n",
+            path.display()
+        ),
+        String::new(),
+        0,
+    )
 }
 
 const fn flag(long: &'static str) -> Opt {
@@ -231,7 +239,7 @@ const ACK_OPTS: [Opt; 3] = [HELP, OUTCOME, flag("--no-reply-needed")];
 const ACK_USAGE: &str = "usage: pm_intake.py ack [-h] --outcome OUTCOME [--no-reply-needed]\n                        ids [ids ...]\n";
 const THROUGH_USAGE: &str =
     "usage: pm_intake.py ack-through [-h] --outcome OUTCOME [--no-reply-needed] ids\n";
-const REPLY_HELP: &str = "  -h, --help         show this help message and exit\n  --outcome OUTCOME\n  --no-reply-needed  ack an MCP-channel message that needs no reply (recorded\n                     in the outcome)\n";
+const REPLY_HELP: &str = "  -h, --help         show this help message and exit\n  --outcome OUTCOME\n  --no-reply-needed\n";
 
 /// One cursor verb's parse: its settings, or the help / error outcome.
 fn parse_verb(cmd: &str, args: &[String]) -> Result<Args, Outcome> {
@@ -353,18 +361,8 @@ fn cursor(cmd: &str, args: &[String], inbox: &Inbox, now: f64) -> Outcome {
     match result {
         Err(e) => io_fail(e),
         Ok(Err(e)) => outcome(String::new(), format!("pm_intake: {e}\n"), 1),
-        Ok(Ok((done, skipped))) => {
-            let err = if skipped.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    "pm_intake: skipped {} unreplied MCP message(s): {}; reply with architect-mcp.py reply <id> \"<text>\" or rerun with --no-reply-needed\n",
-                    skipped.len(),
-                    skipped.join(" ")
-                )
-            };
-            outcome(summary(&done), err, 0)
-        }
+        // #12320: the bundled `ack-through` prints no note for a skipped MCP message.
+        Ok(Ok((done, _skipped))) => outcome(summary(&done), String::new(), 0),
     }
 }
 
@@ -397,6 +395,18 @@ pub fn run(args: &[String], opts: &Options<'_>) -> Outcome {
     };
     match cmd.as_str() {
         "pm-notify" => notify(rest, &inbox, now),
+        // #12320: `pm_intake.py receipt <id>`; any other arity is a usage error.
+        "receipt" => match rest {
+            [mid] => match receipt(&inbox, mid) {
+                (2, line) => outcome(String::new(), format!("{line}\n"), 2),
+                (code, line) => outcome(format!("{line}\n"), String::new(), code),
+            },
+            _ => outcome(
+                String::new(),
+                "usage: trusty-architect-inbox receipt <id>\n".to_owned(),
+                2,
+            ),
+        },
         "unread" | "ack" | "ack-through" | "push-due" => cursor(cmd, rest, &inbox, now),
         "inject" => match inject_block(&inbox, now, opts.sync) {
             Ok(Some(block)) => outcome(format!("{block}\n"), String::new(), 0),
