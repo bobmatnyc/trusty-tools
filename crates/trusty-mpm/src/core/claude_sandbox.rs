@@ -152,6 +152,82 @@ pub fn opted_in_launch_sandbox(
     )))
 }
 
+/// An opt-in with `CLAUDE_CONFIG_DIR` unset (#10102 criterion 1, #12501).
+///
+/// Why: with no `CLAUDE_CONFIG_DIR` the session's user-level settings target
+/// falls back to the operator's own `~/.claude`, which every other Claude
+/// Code on the host reads; criterion 1 refuses that launch with a remedy.
+/// Test: `an_opt_in_without_a_config_dir_refuses_naming_the_variable_12501`.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "TM_CLAUDE_SANDBOX=1 asks for the Claude Code sandbox, but `CLAUDE_CONFIG_DIR` is unset, \
+     so the session's user-level settings would fall back to your own `~/.claude`; refusing \
+     the launch (#10102). Export `CLAUDE_CONFIG_DIR` to a tm-owned directory (`tm doctor` \
+     names it), or unset TM_CLAUDE_SANDBOX to launch without the sandbox"
+)]
+pub struct NoConfigDirForSandbox;
+
+/// Refuse an opt-in launch whose `CLAUDE_CONFIG_DIR` is unset (#12501).
+///
+/// Why: #12501 — #12077 dropped the #10102 criterion 1 refusal with the
+/// settings-file writer, so `tm launch` and `tm session start` launched an
+/// opted-in session with no `CLAUDE_CONFIG_DIR`. One check serves both.
+/// What: `Err` only when `opted_in` and `config_dir` is `None`; reads nothing.
+///
+/// # Errors
+///
+/// [`NoConfigDirForSandbox`] when `opted_in` and `config_dir` is `None`.
+///
+/// Test: `an_opt_in_without_a_config_dir_refuses_naming_the_variable_12501`.
+pub fn refuse_opt_in_without_config_dir(
+    opted_in: bool,
+    config_dir: Option<&Path>,
+) -> Result<(), NoConfigDirForSandbox> {
+    match (opted_in, config_dir) {
+        (true, None) => Err(NoConfigDirForSandbox),
+        _ => Ok(()),
+    }
+}
+
+/// The two env values the #12501 refusal reads, passed as one value so a test
+/// injects them instead of writing the banned `CLAUDE_CONFIG_DIR` (#5544).
+///
+/// Test: `an_opted_in_launch_without_claude_config_dir_is_refused_first_12501`.
+#[derive(Debug, Clone, Default)]
+pub struct SandboxEnv {
+    /// Whether [`SANDBOX_OPT_IN_ENV`] opts in.
+    pub opted_in: bool,
+    /// The non-blank `CLAUDE_CONFIG_DIR`, if any.
+    pub config_dir: Option<std::path::PathBuf>,
+}
+
+impl SandboxEnv {
+    /// This process's switch and its non-blank `CLAUDE_CONFIG_DIR`.
+    pub fn from_process() -> Self {
+        Self {
+            opted_in: sandbox_opted_in(),
+            config_dir: crate::core::session_record::claude_config_dir_override(),
+        }
+    }
+
+    /// [`refuse_opt_in_without_config_dir`] over these values.
+    ///
+    /// # Errors
+    ///
+    /// [`NoConfigDirForSandbox`] when opted in with no config dir.
+    pub fn refuse_without_config_dir(&self) -> Result<(), NoConfigDirForSandbox> {
+        refuse_opt_in_without_config_dir(self.opted_in, self.config_dir.as_deref())
+    }
+}
+
+/// [`SandboxEnv::refuse_without_config_dir`] over [`SandboxEnv::from_process`]
+/// (#12501): the first step of `tm connect` and `tm session start`.
+///
+/// Test: `an_opt_in_without_a_config_dir_refuses_naming_the_variable_12501`.
+pub fn require_config_dir_for_opt_in() -> Result<(), NoConfigDirForSandbox> {
+    SandboxEnv::from_process().refuse_without_config_dir()
+}
+
 /// Merge `payload` into `slot`: objects recurse, lists gain each entry they
 /// lack, every other value replaces.
 ///

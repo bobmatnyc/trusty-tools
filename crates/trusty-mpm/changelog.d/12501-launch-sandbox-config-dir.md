@@ -1,0 +1,2 @@
+Fixed
+- `tm launch`, `tm connect` and `tm session start` with `TM_CLAUDE_SANDBOX=1` and no `CLAUDE_CONFIG_DIR` refuse again, naming the variable and the remedy (export `CLAUDE_CONFIG_DIR` to a tm-owned directory, or unset `TM_CLAUDE_SANDBOX`). The refusal runs first, before any daemon call, tmux session or settings write. #12077 dropped it when the sandbox moved inline; without the opt-in nothing changes (#12501, #10102).

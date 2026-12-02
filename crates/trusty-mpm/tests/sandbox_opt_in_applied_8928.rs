@@ -18,7 +18,8 @@
 //! exactly one `--settings` whose JSON contains the PM role's
 //! `inline_sandbox_settings` for that workspace and home.
 //! Test: `an_opted_in_connect_starts_claude_with_the_pm_sandbox_8928`,
-//! `an_opted_in_session_start_starts_claude_with_the_pm_sandbox_8928`.
+//! `an_opted_in_session_start_starts_claude_with_the_pm_sandbox_8928`,
+//! `an_opted_in_launch_without_claude_config_dir_is_refused_12501`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -90,8 +91,10 @@ impl Scratch {
     }
 
     /// Run `tm --url <stub> <args>` with `TM_CLAUDE_SANDBOX=1`; returns the
-    /// stub, the exit success and stderr.
-    fn tm_opted_in(&self, args: &[&str]) -> (StubDaemon, bool, String) {
+    /// stub, the exit success and stderr. #12501: `with_config_dir` sets the
+    /// child's `CLAUDE_CONFIG_DIR` to a scratch dir; without it the opt-in
+    /// is refused.
+    fn tm_opted_in(&self, args: &[&str], with_config_dir: bool) -> (StubDaemon, bool, String) {
         let sock = self.root.join("sock");
         std::fs::create_dir_all(&sock).expect("sock dir");
         let daemon = StubDaemon::start(&sock);
@@ -103,6 +106,9 @@ impl Scratch {
         let mut cmd = tm_command_in(&self.home);
         for key in SCRUBBED {
             cmd.env_remove(key);
+        }
+        if with_config_dir {
+            cmd.env("CLAUDE_CONFIG_DIR", self.root.join("claude-config"));
         }
         let out = cmd
             .arg("--url")
@@ -231,7 +237,7 @@ fn assert_contains(got: &serde_json::Value, want: &serde_json::Value, at: &str) 
 #[test]
 fn an_opted_in_connect_starts_claude_with_the_pm_sandbox_8928() {
     let s = Scratch::new();
-    let (daemon, ok, stderr) = s.tm_opted_in(&["connect", &s.project_arg()]);
+    let (daemon, ok, stderr) = s.tm_opted_in(&["connect", &s.project_arg()], true);
     assert_started_with_the_pm_sandbox(&s, &daemon, ok, &stderr);
 }
 
@@ -242,6 +248,30 @@ fn an_opted_in_connect_starts_claude_with_the_pm_sandbox_8928() {
 fn an_opted_in_session_start_starts_claude_with_the_pm_sandbox_8928() {
     let s = Scratch::new();
     // No remote: the in-place path, not the managed route.
-    let (daemon, ok, stderr) = s.tm_opted_in(&["session", "start", "--dir", &s.project_arg()]);
+    let (daemon, ok, stderr) =
+        s.tm_opted_in(&["session", "start", "--dir", &s.project_arg()], true);
     assert_started_with_the_pm_sandbox(&s, &daemon, ok, &stderr);
+}
+
+/// #12501: with `CLAUDE_CONFIG_DIR` unset, an opted-in `tm connect` and
+/// in-place `tm session start` refuse naming the variable, before any daemon
+/// call or tmux call (#10102 criterion 1).
+#[test]
+fn an_opted_in_launch_without_claude_config_dir_is_refused_12501() {
+    for args in [&["connect"][..], &["session", "start", "--dir"][..]] {
+        let s = Scratch::new();
+        let project = s.project_arg();
+        let argv: Vec<&str> = args.iter().copied().chain([project.as_str()]).collect();
+        let (daemon, ok, stderr) = s.tm_opted_in(&argv, false);
+        assert!(!ok, "{args:?} must refuse; stderr: {stderr}");
+        assert!(
+            stderr.contains("`CLAUDE_CONFIG_DIR` is unset"),
+            "{args:?}: {stderr}"
+        );
+        assert_eq!(daemon.calls(), Vec::<String>::new(), "{args:?}: {stderr}");
+        assert!(
+            !s.root.join("tmux.log").exists(),
+            "{args:?}: tmux was called"
+        );
+    }
 }

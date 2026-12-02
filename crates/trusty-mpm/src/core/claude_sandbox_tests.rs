@@ -92,6 +92,27 @@ fn an_opt_in_with_no_home_refuses_naming_the_switch_12077() {
     }
 }
 
+/// #12501: an opt-in with no `CLAUDE_CONFIG_DIR` is refused with a message
+/// naming the variable and the remedy; a config dir, or no opt-in, passes.
+#[test]
+fn an_opt_in_without_a_config_dir_refuses_naming_the_variable_12501() {
+    let dir = Path::new("/tm/claude-config");
+    assert!(refuse_opt_in_without_config_dir(false, None).is_ok());
+    assert!(refuse_opt_in_without_config_dir(false, Some(dir)).is_ok());
+    assert!(refuse_opt_in_without_config_dir(true, Some(dir)).is_ok());
+    let text = refuse_opt_in_without_config_dir(true, None)
+        .expect_err("refused")
+        .to_string();
+    for want in [
+        "CLAUDE_CONFIG_DIR",
+        "TM_CLAUDE_SANDBOX",
+        "Export",
+        "~/.claude",
+    ] {
+        assert!(text.contains(want), "missing {want:?}: {text}");
+    }
+}
+
 /// #12077: with no payload the spec unsets the switch, so a stale `1` from
 /// the tmux server cannot turn a session's relaunch or divert worker on; with
 /// one it assigns `1` exactly once. A `tm run` command removes it the same way.
