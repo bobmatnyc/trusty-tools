@@ -340,3 +340,21 @@ fn remote_matches_the_python_pattern() {
         );
     }
 }
+
+#[test]
+fn fetch_all_treats_an_empty_cache_dir_as_unset() {
+    // #12471: `cache_dir or _persist["dir"]`; an empty path must not become the cwd.
+    let gh = Arc::new(ScriptGh {
+        script: Mutex::new(Vec::new()),
+        calls: Mutex::new(Vec::new()),
+    });
+    let pool = RefreshPool::with_workers(rig(), gh, Arc::new(TestClock(Mutex::new(0.0))), 1);
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let opts = |d: PathBuf| FetchOpts {
+        cache_dir: Some(d),
+        ..FetchOpts::default()
+    };
+    pool.fetch_all(&[], opts(tmp.path().to_path_buf()));
+    pool.fetch_all(&[], opts(PathBuf::new()));
+    assert_eq!(pool.0.lock().persist_dir.as_deref(), Some(tmp.path()));
+}

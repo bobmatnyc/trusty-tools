@@ -384,10 +384,12 @@ impl RefreshPool {
     /// `fetch_all_serves_the_cache_while_a_refresh_runs`.
     pub fn fetch_all(&self, repos: &[String], opts: FetchOpts) -> FetchAll {
         let now = opts.now.unwrap_or_else(|| self.0.now());
-        if opts.cache_dir.is_some() {
-            self.0.lock().persist_dir.clone_from(&opts.cache_dir);
+        // `cache_dir or _persist["dir"]`: an empty path counts as unset.
+        let cache_dir = opts.cache_dir.filter(|d| !d.as_os_str().is_empty());
+        if cache_dir.is_some() {
+            self.0.lock().persist_dir.clone_from(&cache_dir);
         }
-        self.0.load_persisted(opts.cache_dir.as_deref());
+        self.0.load_persisted(cache_dir.as_deref());
         let backing = self.0.backing_off(now);
         let todo: Vec<String> = {
             let mut st = self.0.lock();
