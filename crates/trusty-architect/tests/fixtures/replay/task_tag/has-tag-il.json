@@ -8,7 +8,9 @@
   "env": {
     "TZ": "UTC"
   },
-  "files": {},
+  "files": {
+    "local/architect.json": "{\"owner_name\": \"Owner\"}\n"
+  },
   "reads": [],
   "stdout": "",
   "stderr": "",

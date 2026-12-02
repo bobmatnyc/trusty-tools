@@ -20,10 +20,12 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 CLOCK = 1795784400            # 2026-11-27T13:00:00Z
 SHADOW = "local/cache/shadow"
-# A trial log an earlier run left; the port creates an empty one on a dry run, the script none.
+# A trial log an earlier run left: a dry run leaves it as it is (the `*-no-log` cases run without one).
 PRIOR_LOG = {f"{SHADOW}/dashboard-writes.jsonl": '{"op":"update","coll":"items","id":"T0a","if_version":1,"data":{}}\n'}
 STORE = "local/owner-queue"
 LEDGER = "local/il/.trusty-mpm/datg/state.json"
+# The Architect config: a synthetic owner name for the voice-relay marker (task_tag).
+CONFIG = {"local/architect.json": json.dumps({"owner_name": "Owner"}) + "\n"}
 
 
 def dump(v):
@@ -55,7 +57,7 @@ def task_tag():
     relay = ["relay-check", "--kind", "task-assign", "--session", "pm-alpha"]
     old = {f"{SHADOW}/task-compliance.jsonl": jsonl([{"ts": "2026-11-26T09:00:00Z", "kind": "relay", "who": "pm-beta",
                                                        "reason": "task-assign relay without a Task token"}])}
-    return [
+    return [{**c, "files": {**CONFIG, **c["files"]}} for c in [
         case("has-tag-il", ["has-tag", "please run it\nTask: aq-T0b@1127"]),
         case("has-tag-dash", ["has-tag", "Task: T1a"]),
         case("has-tag-none", ["has-tag", "no task token here; Task:aq-T0bx is glued"]),
@@ -69,7 +71,9 @@ def task_tag():
         case("relay-urgent", relay + ["--urgent", "build the parser"], env={"TASK_TAG_MODE": "refuse"}),
         case("relay-urgent-text", relay + ["  URGENT: build the parser"], env={"TASK_TAG_MODE": "refuse"}),
         case("relay-other-kind", ["relay-check", "--kind", "status", "build the parser"], env={"TASK_TAG_MODE": "refuse"}),
-    ]
+        case("relay-voice", relay + ["[Owner via Codex] build the parser"], env={"TASK_TAG_MODE": "refuse"}),
+        case("relay-voice-other-name", relay + ["[Pat via Codex] build the parser"], env={"TASK_TAG_MODE": "refuse"}),
+    ]]
 
 
 # ---- task_steer -------------------------------------------------------------------------------------------------
@@ -92,6 +96,7 @@ def task_steer():
         case("add-by-id-by", ["add", "T1b", "first step", "--by", "relay"], files=s),
         case("add-by-task", ["add", "aq-T1c", "café wide", "--by", "pm-relay"], files=s),
         case("add-repeat-newest", ["add", "aq-T0b", " go left ", "--by", "pm-relay"], files=s),
+        case("add-long-text", ["add", "T1b", "step " * 299 + "a\tb  " + "x" * 80, "--by", "pm-relay"], files=s),
         case("add-closed-task", ["add", "aq-T2d", "reopen", "--by", "x"], files=s),
         case("add-unknown-id", ["add", "aq-Tzz", "nothing", "--by", "x"], files=s),
         case("add-blank-text", ["add", "T1b", "   ", "--by", "x"], files=s),
@@ -253,10 +258,14 @@ def factory_tasks():
     return [
         case("seed-dry-run", ["seed", "--dry-run"], files=f),
         case("seed-dry-run-2x", ["seed", "--dry-run", "--cadence", "2x-daily"], files=f),
+        case("seed-dry-run-no-log", ["seed", "--dry-run"], files={k: v for k, v in f.items() if k not in PRIOR_LOG}),
+        case("seed-dry-run-ids", ["seed", "--dry-run"],
+             files={**f, "local/rig.json": dump({"factory_sessions": ["pm-delta", "pm-theta", "pm-iota"]})}),
         case("check", ["check"], files=f),
         case("check-root", ["check", "--root", "{ROOT}/q"],
              files={k.replace(STORE, "q"): v for k, v in f.items()}),
         case("seed-bad-cadence", ["seed", "--dry-run", "--cadence", "weekly"], files=f),
+        case("usage-no-cmd", ["--dry-run"], files=f),
     ]
 
 
@@ -384,6 +393,7 @@ def task_pulse():
         case("status", ["status"], files=f),
         case("status-empty", ["status"], files={}),
         case("signals-dry-run", ["signals", "--dry-run"], files={**f, **PRIOR_LOG}, fakes=GH),
+        case("signals-dry-run-no-log", ["signals", "--dry-run"], files=f, fakes=GH),
         case("signals", ["signals"], files=f, fakes=GH),
         case("dash-root-env", ["stale"], files={k.replace(STORE, "q"): v for k, v in f.items()},
              env={"DASHBOARD_ROOT": "{ROOT}/q"}),

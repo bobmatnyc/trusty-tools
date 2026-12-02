@@ -13,9 +13,11 @@
     "TZ": "UTC"
   },
   "files": {
+    "local/architect.json": "{\"owner_name\": \"Owner\"}\n",
     "local/task-mode": "strict\n"
   },
   "reads": [
+    "local/architect.json",
     "local/task-mode"
   ],
   "stdout": "",

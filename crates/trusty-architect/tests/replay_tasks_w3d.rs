@@ -50,7 +50,8 @@ fn replay_all(script: &str) -> Vec<String> {
 
 #[test]
 fn task_tag_recordings_replay_clean_against_the_port() {
-    // Failure path: a refused task-assign relay (exit 3), by env and by file.
+    // Failure path: a refused task-assign relay (exit 3), by env and by file,
+    // and a voice marker naming someone other than the configured owner.
     assert_eq!(
         replay_all("task_tag"),
         [
@@ -65,6 +66,8 @@ fn task_tag_recordings_replay_clean_against_the_port() {
             "relay-tagged.json",
             "relay-urgent-text.json",
             "relay-urgent.json",
+            "relay-voice-other-name.json",
+            "relay-voice.json",
             "relay-warn-appends.json",
             "relay-warn.json",
         ]
@@ -83,6 +86,7 @@ fn task_steer_recordings_replay_clean_against_the_port() {
             "add-by-task.json",
             "add-closed-task.json",
             "add-env-root.json",
+            "add-long-text.json",
             "add-repeat-newest.json",
             "add-unknown-id.json",
             "by-without-value.json",
@@ -138,8 +142,7 @@ fn goal_reconcile_recordings_replay_clean_against_the_port() {
 
 #[test]
 fn factory_tasks_recordings_replay_clean_against_the_port() {
-    // Failure path: a bad cadence (the argparse usage errors differ; see
-    // the fixture README).
+    // Failure paths: a bad cadence and a missing command (argparse usage).
     assert_eq!(
         replay_all("factory_tasks"),
         [
@@ -147,7 +150,10 @@ fn factory_tasks_recordings_replay_clean_against_the_port() {
             "check.json",
             "seed-bad-cadence.json",
             "seed-dry-run-2x.json",
+            "seed-dry-run-ids.json",
+            "seed-dry-run-no-log.json",
             "seed-dry-run.json",
+            "usage-no-cmd.json",
         ]
     );
 }
@@ -186,6 +192,7 @@ fn task_pulse_recordings_replay_clean_against_the_port() {
             "compliance-json.json",
             "compliance-text.json",
             "dash-root-env.json",
+            "signals-dry-run-no-log.json",
             "signals-dry-run.json",
             "signals.json",
             "stale-json.json",

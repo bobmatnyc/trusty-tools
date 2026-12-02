@@ -1200,7 +1200,7 @@ $R replay $D/*.json -- <target>/debug/trusty-architect-statusline-tee
 
 ## task_pulse, task_tag, task_steer, task_reconcile, factory_tasks, work_driver and goal_reconcile (#12471 item e)
 
-The #12293 AC1 replay clause: seventy-eight runs of the W3d2 and W3d3 task
+The #12293 AC1 replay clause: eighty-five runs of the W3d2 and W3d3 task
 scripts, replayed in `tests/replay_tasks_w3d.rs` against
 `examples/replay_port/tasks_w3d.rs`, which runs each script's
 `trusty-architect-tasks` verb. `gen_tasks_w3d.py` holds every case and
@@ -1218,23 +1218,27 @@ compliance misses, the push state, the consolidation marker and the trial
 ledger. `task_reconcile` builds `tasks.db` from `tasks.sql` and removes it
 after the run, on both sides. `work_driver.py` has no `main()`; its driver
 runs `step()` on the port's `--cycle FILE` surface. A traceback is printed
-as the one line the port prints.
+as the one line the port prints. The frozen `task_tag.py` names one person
+in its voice-relay marker; the port reads the name from the Architect
+config's `owner_name`, so every `task_tag` case seeds `local/architect.json`
+with the synthetic name `Owner`, and the `task_tag` driver builds the marker
+from that config.
 
-Not recorded, because the port differs from the frozen script:
+The five differences the first recording round found (#12471) are fixed in
+the port and recorded: `add-long-text` (1300 characters of steering text),
+`relay-voice` and `relay-voice-other-name` (only the configured owner's
+marker counts), `seed-dry-run-ids` (a dry run names one next id for every
+session), `usage-no-cmd` (the usage wraps as argparse does), and
+`seed-dry-run-no-log` and `signals-dry-run-no-log` (a dry run creates no
+trial log).
 
-- `task_steer.py` keeps 1300 characters of steering text (`TEXT_MAX`); the
-  port keeps 300.
-- `task_tag.py` treats only `[<the owner's name> via Codex` as a voice relay;
-  the port takes any name (the bundled copy's rule).
-- `factory_tasks.py seed --dry-run` names the same next id for every session
-  it would create; the port numbers them in turn.
-- `factory_tasks.py`'s argparse usage wraps `{seed,check}` onto a second
-  line; the port prints one line.
-- On a dry run (`factory_tasks.py seed`, `task_pulse.py signals`) the port
-  creates an empty `dashboard-writes.jsonl` when none exists; the script
-  writes nothing. The dry-run recordings seed an earlier trial log.
+Not recorded:
+
 - The default `--by tm-architect` of `task_steer.py add` is a session-shaped
   token that a recording refuses, so every steering case passes `--by`.
+- `factory_tasks.py` with an unknown command (argparse's `invalid choice`)
+  and `-h`: the port's text differs (#12471 follow-ups).
+- A `task_tag` config that does not load.
 
 Regenerate (never inside the live checkout):
 

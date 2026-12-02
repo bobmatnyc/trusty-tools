@@ -13,8 +13,12 @@
     "TASK_TAG_MODE": "refuse",
     "TZ": "UTC"
   },
-  "files": {},
-  "reads": [],
+  "files": {
+    "local/architect.json": "{\"owner_name\": \"Owner\"}\n"
+  },
+  "reads": [
+    "local/architect.json"
+  ],
   "stdout": "",
   "stderr": "REFUSED: relay has no 'Task: <id>' token (task-assign relays carry one; --no-task to override)\n",
   "exit": 3,

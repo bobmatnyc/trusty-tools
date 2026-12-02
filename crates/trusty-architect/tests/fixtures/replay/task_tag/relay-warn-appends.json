@@ -13,9 +13,12 @@
     "TZ": "UTC"
   },
   "files": {
+    "local/architect.json": "{\"owner_name\": \"Owner\"}\n",
     "local/cache/shadow/task-compliance.jsonl": "{\"ts\": \"2026-11-26T09:00:00Z\", \"kind\": \"relay\", \"who\": \"pm-beta\", \"reason\": \"task-assign relay without a Task token\"}\n"
   },
-  "reads": [],
+  "reads": [
+    "local/architect.json"
+  ],
   "stdout": "",
   "stderr": "WARN: relay has no 'Task: <id>' token (task-assign relays carry one; --no-task to override)\n",
   "exit": 0,
