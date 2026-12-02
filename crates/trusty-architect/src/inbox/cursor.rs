@@ -68,7 +68,7 @@ impl Message {
 pub struct AckError(pub String);
 
 /// Python text-mode lines: `\r\n` and `\r` read as `\n`.
-fn text_lines(bytes: &[u8]) -> Vec<String> {
+pub(crate) fn text_lines(bytes: &[u8]) -> Vec<String> {
     let t = String::from_utf8_lossy(bytes)
         .replace("\r\n", "\n")
         .replace('\r', "\n");
@@ -230,12 +230,17 @@ impl Inbox {
         }
         let stranded = self.split_stranded(&todo, &msgs);
         if !stranded.is_empty() && !no_reply_needed {
+            // #12320 (bundled #12249): no seeded command writes a reply yet; name the no-reply ack.
             let cmds: Vec<String> = stranded
                 .iter()
-                .map(|i| format!("python3 scripts/architect-mcp.py reply {i} \"<text>\""))
+                .map(|i| {
+                    format!(
+                        "python3 scripts/pm_intake.py ack {i} --outcome \"<text>\" --no-reply-needed"
+                    )
+                })
                 .collect();
             return Ok(Err(AckError(format!(
-                "MCP message has no reply; the sender would stay pending. Reply with: {} (it also acks), or ack with --no-reply-needed",
+                "MCP message has no reply; the sender would stay pending. No seeded command writes a reply yet; to ack without one: {}",
                 cmds.join("; ")
             ))));
         }

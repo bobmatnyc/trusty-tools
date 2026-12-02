@@ -184,6 +184,11 @@ path = "src/bin/trusty-architect-il-jobs.rs"
 name = "trusty-architect-tasks"
 path = "src/bin/trusty-architect-tasks.rs"
 
+# #12291 W3c-3: the ported per-turn hooks, one verb each.
+[[bin]]
+name = "trusty-architect-hooks"
+path = "src/bin/trusty-architect-hooks.rs"
+
 [dependencies]
 # #9171 A1: dependencies are limited to std, serde, thiserror, tracing and
 # libc. A2 adds serde/serde_json for the parity JSON; regex and hashing are

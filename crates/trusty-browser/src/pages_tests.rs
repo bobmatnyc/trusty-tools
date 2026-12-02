@@ -261,6 +261,35 @@ fn clicked_and_shaped_match_python() {
     assert!(shaped(&parse(r#"{"window":1,"focused":true}"#), SWITCHED).is_ok());
 }
 
+/// #12446: a click result's `path` is `trusted` or `script`; only `script`
+/// carries the refused attach's `holder`, one of the two that fall back.
+#[test]
+fn a_click_result_names_its_path() {
+    let ok = [
+        r#"{"document":"d","path":"trusted"}"#,
+        r#"{"document":"d","path":"script","holder":"extension-frame"}"#,
+        r#"{"document":"d","path":"script","holder":"unknown","dialog":{"type":"alert","message":"","accepted":false}}"#,
+    ];
+    for raw in ok {
+        assert_eq!(clicked(&parse(raw)), Ok(parse(raw)), "{raw}");
+    }
+    let refused = [
+        r#"{"document":"d","path":"cdp"}"#,
+        r#"{"document":"d","path":"script"}"#,
+        r#"{"document":"d","path":"script","holder":"trusty-browser"}"#,
+        r#"{"document":"d","path":"trusted","holder":"unknown"}"#,
+        r#"{"document":"d","holder":"unknown"}"#,
+        r#"{"document":"d","path":1}"#,
+    ];
+    for raw in refused {
+        assert_eq!(
+            clicked(&parse(raw)),
+            Err(Refusal::new("BrowserRefused")),
+            "{raw}"
+        );
+    }
+}
+
 #[test]
 fn journal_copy_and_equality_follow_python() {
     let request =

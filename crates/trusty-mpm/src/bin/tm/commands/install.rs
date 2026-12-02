@@ -277,10 +277,25 @@ pub(crate) async fn install(
     // #11587: a failed trusty-browser sign does fail it, after the hooks verdict.
     let signing = crate::commands::auto_setup::run_and_print();
 
-    let done = install_outcome(hooks)?;
-    anyhow::Context::context(signing, "install incomplete")?;
+    let done = finish_install(hooks, signing)?;
     println!("{done}");
     Ok(())
+}
+
+/// The closing verdict of `tm install`: the hooks result first, then signing.
+///
+/// Why (#12447): `tctl install` (#12443) reads the browser-sign error text as
+/// "only the browser is unsigned"; that holds only while a hooks failure is
+/// reported ahead of the sign failure.
+/// What: a pure extraction of the former inline pair, no behaviour change.
+/// Test: `a_hooks_failure_is_reported_before_a_browser_sign_failure`.
+pub(crate) fn finish_install(
+    hooks: anyhow::Result<usize>,
+    signing: anyhow::Result<()>,
+) -> anyhow::Result<&'static str> {
+    let done = install_outcome(hooks)?;
+    anyhow::Context::context(signing, "install incomplete")?;
+    Ok(done)
 }
 
 /// The closing line of `tm install`, or the error that makes it exit non-zero.

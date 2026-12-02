@@ -155,3 +155,50 @@ fn a_fifo_log_path_still_gets_the_deny() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("\"permissionDecision\":\"deny\""), "{text}");
 }
+
+/// A Bash payload for `cmd`; `agent_id` set makes the caller a subagent.
+fn bash_as(cmd: &str, agent_id: Option<&str>) -> Vec<u8> {
+    let mut payload =
+        json!({ "session_id": "s-e2e", "tool_name": "Bash", "tool_input": { "command": cmd } });
+    if let Some(id) = agent_id {
+        payload["agent_id"] = json!(id);
+    }
+    payload.to_string().into_bytes()
+}
+
+/// #12505: GP-055 (#12199) refuses a subagent's by-name kill under
+/// `--pm-guard-shadow` as it does under `--pm-guard`; the main session and a
+/// recorded-pid `kill` are allowed.
+#[test]
+fn shadow_refuses_a_subagent_pattern_kill_with_gp055_12505() {
+    let home = tempfile::tempdir().expect("home");
+    let kills = [
+        "pkill -f 'sleep 60'", // the 2026-12-02 12:28Z incident command
+        "pkill -f \"sleep 60\"",
+        "pkill sleep",
+        "killall sleep",
+    ];
+    for cmd in kills {
+        let out = hook(home.path(), &bash_as(cmd, Some("agent-12505")));
+        let deny: serde_json::Value = serde_json::from_str(out.trim())
+            .unwrap_or_else(|e| panic!("`{cmd}` must be refused, got {out:?}: {e}"));
+        let body = &deny["hookSpecificOutput"];
+        assert_eq!(body["permissionDecision"], "deny", "{cmd}: {out}");
+        let reason = body["permissionDecisionReason"].as_str().unwrap_or("");
+        assert!(reason.starts_with("tm pm-guard: `"), "{cmd}: {reason}");
+        assert!(
+            reason.contains("kills every process that matches the name"),
+            "{cmd}: {reason}"
+        );
+        assert!(
+            reason.contains("[policy GP-055 process-name-kill"),
+            "{cmd}: {reason}"
+        );
+    }
+    // Main session: unchanged, no rule added.
+    for cmd in kills {
+        run(home.path(), &bash_as(cmd, None));
+    }
+    // A recorded-pid kill stays allowed for a subagent.
+    run(home.path(), &bash_as("kill 4242", Some("agent-12505")));
+}

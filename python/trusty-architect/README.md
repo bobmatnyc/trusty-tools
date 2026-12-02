@@ -1,5 +1,9 @@
 # trusty-architect
 
+`trusty-architect` is a prototype: the content and Python helpers for the Architect, the one fleet session per user. It is not a Cargo workspace member; `tm fleet init` writes its skills, agents and templates into the Architect project.
+
+Set up and configure the Architect through the installer and `tm architect`: run the installer, then `tm architect`. The contents below are a reference for how the Architect is built.
+
 Content for the Architect, the one fleet session per user that
 trusty-mpm 2.0 sets up (trusty-tools #8436). The Architect watches the PM
 sessions of the projects a user names, relays between them and the user, and

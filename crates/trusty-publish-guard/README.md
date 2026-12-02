@@ -1,5 +1,9 @@
 # trusty-publish-guard
 
+`trusty-publish-guard` is an internal release-safety check that detects unpublished source drift under an already-published crate version; contributors run it, users do not.
+
+Nothing to configure here. Setup of the tools that use it goes through the Architect: run the installer, then `tm architect`.
+
 Internal release-safety check that detects local source drift under a crate
 version already published to crates.io. It walks publishable workspace crates,
 downloads the matching crates.io source archive when one exists, compares the

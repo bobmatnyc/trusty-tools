@@ -687,6 +687,69 @@ async fn a_debugger_busy_click_names_the_holder_and_keeps_the_lease() {
     broker.close().await;
 }
 
+/// #12446: a click reply names the path that ran. A script click reaches the
+/// agent with `path` and the refused attach's `holder`, and its `operation`
+/// audit line records both; a trusted click records `path` alone; a holder on a
+/// trusted click is refused. A refusal's `fallback` (why the script click did
+/// not run) reaches the agent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_script_click_is_audited_with_its_path_and_holder() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("select-reply")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    let click = |id: &str| {
+        format!(r#"{{"op":"page_click","lease":"{A_LEASE}","request_id":"{id}","ref":"e1"}}"#)
+    };
+    send_json(&mut a, &click("p1")).await;
+    answer(
+        &mut worker,
+        r#"{"document":"d","path":"script","holder":"extension-frame"}"#,
+    )
+    .await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":true,"tab":7,"document":"d","path":"script","holder":"extension-frame"}"#
+    );
+    let line = last_audit(state);
+    assert_eq!(line.get("outcome"), Some(&Json::from("ok")));
+    assert_eq!(line.get("path"), Some(&Json::from("script")));
+    assert_eq!(line.get("holder"), Some(&Json::from("extension-frame")));
+    send_json(&mut a, &click("p2")).await;
+    answer(&mut worker, r#"{"document":"d","path":"trusted"}"#).await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":true,"tab":7,"document":"d","path":"trusted"}"#
+    );
+    let line = last_audit(state);
+    assert_eq!(line.get("path"), Some(&Json::from("trusted")));
+    assert_eq!(line.get("holder"), None);
+    send_json(&mut a, &click("p3")).await;
+    answer(
+        &mut worker,
+        r#"{"document":"d","path":"trusted","holder":"unknown"}"#,
+    )
+    .await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":false,"error":"BrowserRefused"}"#
+    );
+    send_json(&mut a, &click("p4")).await;
+    refuse_next(
+        &mut worker,
+        "DebuggerBusy",
+        r#","tab":7,"holder":"extension-frame","stage":"attach","fallback":"obscured""#,
+    )
+    .await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":false,"error":"DebuggerBusy","tab":7,"holder":"extension-frame","stage":"attach","fallback":"obscured"}"#
+    );
+    broker.close().await;
+}
+
 /// #12438: a stalled click's `stage` reaches the agent and the `operation`
 /// audit line, on an `OutcomeUnknown` and on a refusal; a stage that is not
 /// a known token stays out of the log. An `OutcomeUnknown` drops the lease, so

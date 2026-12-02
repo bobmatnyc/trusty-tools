@@ -73,6 +73,15 @@ pub(crate) fn run_post_report_actions(flags: &DoctorFlags) -> anyhow::Result<()>
     failed
 }
 
+/// Whether `flags` opt into at least one post-report action.
+///
+/// Why (#12475): a run with an action exits on that action's result, not on
+/// the report's verdict; see `doctor_local::report_exit`.
+/// Test: `an_action_flag_selects_a_post_report_action`.
+pub(crate) fn has_post_report_action(flags: &DoctorFlags) -> bool {
+    !post_report_actions(flags).is_empty()
+}
+
 /// One post-report action `tm doctor` can run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PostReportAction {
@@ -497,6 +506,26 @@ mod tests {
         assert!(
             !post_report_actions(&doctor_flags(&["--fix"])).contains(&PostReportAction::RotateDeps)
         );
+    }
+
+    /// #12475: report-only flags select no action, so the report's verdict
+    /// sets the exit; every action flag selects one.
+    #[test]
+    fn an_action_flag_selects_a_post_report_action() {
+        for args in [&[][..], &["--network"]] {
+            assert!(!has_post_report_action(&doctor_flags(args)), "{args:?}");
+        }
+        for args in [
+            &["--fix"][..],
+            &["--fix-skills"],
+            &["--fix-agents"],
+            &["--fix-launchd-secrets"],
+            &["--rotate-deps"],
+            &["--prune-stale-skills"],
+            &["--quarantine-mcp", "/home/someone/.mcp.json"],
+        ] {
+            assert!(has_post_report_action(&doctor_flags(args)), "{args:?}");
+        }
     }
 
     #[test]

@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+# #12446: every launch carries the keychain flags.
+from browser_args import with_keychain
 from playwright.sync_api import sync_playwright
 
 
@@ -10,7 +12,7 @@ def test_control_notice_is_visible_accessible_and_clears():
 
     script = Path(service.__file__).with_name("extension") / "indicator_content.js"
     with sync_playwright() as driver:
-        browser = driver.chromium.launch()
+        browser = driver.chromium.launch(args=with_keychain())
         try:
             page = browser.new_page(viewport={"width": 480, "height": 300})
             page.set_content("""

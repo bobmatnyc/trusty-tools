@@ -5,7 +5,10 @@
 //! `install-notify-hook.sh` on temp copies. Message ids read `@N` (the Nth
 //! entry of the message list), temp paths `ROOT`, hook stamps `TS`, the
 //! receiver command `NOTIFY_CMD`. `source` names the Architect freeze commit
-//! the scripts came from (P2 `0fbbc81eed`) and each script's blob id.
+//! the scripts came from (P2 `0fbbc81eed`) and each script's blob id;
+//! #12320: `pm_intake.py` and `pm_cursor.py` come from the bundled
+//! `python/trusty-architect/scripts/` instead, and their entries name that
+//! repo and commit.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -30,10 +33,12 @@ fn golden() -> Value {
 }
 
 /// Why: a golden is parity evidence only against the script it came from;
-/// the parity target is the Architect checkout at a phase freeze commit.
+/// the parity target is the Architect checkout at a phase freeze commit,
+/// or the bundled copy for a script ported from it (#12320).
 /// What: every `*.json` golden here carries `source` with a portable repo
 /// label (no path), a 40-hex freeze sha, and one entry per script that ran,
-/// covering the four scripts these tests replay.
+/// covering the four scripts these tests replay; each entry names its own
+/// portable repo label, 40-hex commit and blob id.
 /// Test: this test.
 #[test]
 fn every_golden_records_its_source() {
@@ -75,8 +80,12 @@ fn every_golden_records_its_source() {
             );
         }
         for (name, s) in &scripts {
-            assert_eq!(s["repo"], src["repo"], "{name}");
-            assert_eq!(s["sha"], src["sha"], "{name}");
+            let repo = s["repo"].as_str().unwrap_or_default();
+            assert!(
+                !repo.is_empty() && !repo.contains(['/', '\\', '~']),
+                "{name}: no portable repo label"
+            );
+            assert!(hex40(&s["sha"]), "{name}: no source commit");
             assert!(hex40(&s["blob"]), "{name}: no blob id");
         }
     }
@@ -184,6 +193,9 @@ fn inbox_cursor_matches_python_goldens() {
         let now = op["now"].as_f64().unwrap_or(0.0);
         let ids: Vec<String> = inbox.messages().into_iter().map(|m| m.id).collect();
         let expand = |a: &str| {
+            if a == "@last" {
+                return ids.last().cloned().unwrap_or_default();
+            }
             a.strip_prefix('@')
                 .and_then(|k| k.parse::<usize>().ok())
                 .and_then(|k| ids.get(k).cloned())
@@ -194,9 +206,20 @@ fn inbox_cursor_matches_python_goldens() {
             calls: RefCell::new(Vec::new()),
             ids: RefCell::new(ids.clone()),
         };
+        // #12320: an op on a blocked inbox: its parent is a regular file.
+        let environ = if op["inbox"] == "blocked" {
+            let blocked = PathBuf::from(&root).join("blocked");
+            std::fs::write(&blocked, "").unwrap();
+            vec![(
+                "ARCHITECT_INBOX_DIR".to_owned(),
+                blocked.join("inbox").to_string_lossy().into_owned(),
+            )]
+        } else {
+            environ.clone()
+        };
         let opts = Options {
             checkout: None,
-            environ: environ.clone(),
+            environ,
             clock: Arc::new(FakeClock::new(now)),
             hook_command: &hook,
             sync: &sync,
@@ -210,6 +233,8 @@ fn inbox_cursor_matches_python_goldens() {
                     .map(|a| expand(a.as_str().unwrap()))
                     .collect();
                 let out = run(&argv, &opts);
+                // Named after the op, as gen.py does: a queued message is named too.
+                let ids: Vec<String> = inbox.messages().into_iter().map(|m| m.id).collect();
                 Some(
                     serde_json::json!({"stdout": named(&out.stdout, &ids, &root), "stderr": named(&out.stderr, &ids, &root), "code": out.code}),
                 )

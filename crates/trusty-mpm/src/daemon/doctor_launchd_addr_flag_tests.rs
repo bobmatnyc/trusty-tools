@@ -313,3 +313,70 @@ fn a_failed_write_leaves_the_plist_unchanged() {
         OWNER_PLIST
     );
 }
+
+/// PIN (#12468): a fresh install leaves the row green and writes no `--addr`.
+///
+/// Why: a fresh install writes no `com.trusty.mpm` plist; the only LaunchAgent
+/// it writes is the supervisor (`trusty-installer` `PLIST_TEMPLATE`), which runs
+/// `tm supervisor`. This holds on main already, so the test pins it rather than
+/// proving a regression. It covers the doctor row only: its supervisor plist is
+/// a hand-written stand-in, so it cannot see a change to the template. The
+/// writer half is trusty-installer's `supervisor_plist_template_passes_no_addr`.
+/// What: reads a temp LaunchAgents directory holding only a supervisor plist,
+/// chosen through the `TRUSTY_MPM_LAUNCH_AGENTS_DIR` seam, and asserts the row
+/// is `Ok`, `--fix --yes` has no step, no daemon plist appears, and no file in
+/// the directory carries `--addr`.
+/// Test: `a_fresh_install_leaves_the_row_green_and_writes_no_addr`.
+#[test]
+fn a_fresh_install_leaves_the_row_green_and_writes_no_addr() {
+    use super::super::doctor_launchd_process_type::launch_agents_dir_from;
+    use trusty_common::launchd_labels::MPM_SUPERVISOR;
+
+    let home = tempfile::tempdir().expect("home");
+    let agents = tempfile::tempdir().expect("agents");
+    let supervisor = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>{MPM_SUPERVISOR}</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/someone/.cargo/bin/tm</string>
+        <string>supervisor</string>
+    </array>
+</dict>
+</plist>"#
+    );
+    std::fs::write(
+        agents.path().join(format!("{MPM_SUPERVISOR}.plist")),
+        supervisor,
+    )
+    .expect("write supervisor plist");
+
+    // The env seam, passed as a value so the test never writes the process env.
+    let dir = launch_agents_dir_from(home.path(), Some(agents.path().into()), false);
+    assert!(dir.from_env, "the seam chose the directory: {dir:?}");
+    assert_eq!(dir.path, agents.path());
+
+    let row = check_launchd_addr_flag_in(&dir);
+    assert_eq!(row.name, CHECK_NAME);
+    assert_eq!(row.status, CheckStatus::Ok, "{}", row.message);
+    assert!(
+        row.message
+            .contains("no `com.trusty.mpm` LaunchAgent plist is installed")
+            && row.message.contains(LAUNCH_AGENTS_DIR_ENV),
+        "{}",
+        row.message
+    );
+
+    assert!(
+        repair_addr_flag_in(&dir.path, RepairMode::Apply).is_empty(),
+        "--fix has nothing to do on a fresh install"
+    );
+    assert!(!dir.path.join(format!("{MPM}.plist")).exists());
+    for entry in std::fs::read_dir(&dir.path).expect("read agents") {
+        let body = std::fs::read_to_string(entry.expect("entry").path()).expect("read");
+        assert!(!body.contains(FLAG), "no plist carries --addr: {body}");
+    }
+}
