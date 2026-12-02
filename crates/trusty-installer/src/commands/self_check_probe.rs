@@ -10,15 +10,15 @@
 //! What: [`probe_mode`] is the static table; [`resolve_target`] maps a name to
 //! its member, binary and mode; [`check_member_at`] runs that mode's probe and
 //! never falls back from one mode to the other; [`exit_code`] folds results to
-//! 0 / 3 / 1 and [`version_only_note`] words the exit-3 line.
+//! 0 / 4 / 2 and [`version_only_note`] words the exit-4 line.
 //!
 //! Test: `tests::every_stable_set_member_has_a_probe_mode`,
 //! `tests::contract_member_passing_exits_0`,
-//! `tests::version_only_member_answering_version_exits_3`,
-//! `tests::broken_members_exit_1`,
+//! `tests::version_only_member_answering_version_exits_4`,
+//! `tests::broken_members_exit_2`, `tests::version_only_timeout_exits_2`,
 //! `tests::contract_member_never_falls_back_to_version`,
 //! `tests::a_failure_wins_over_version_only`; the CLI path is covered by
-//! `self_check_12484::version_only_member_exits_3_not_2`.
+//! `self_check_12484::version_only_member_exits_4_not_2`.
 
 use std::path::Path;
 
@@ -149,21 +149,11 @@ pub struct SelfCheckResult {
 /// or binary name and a semver token. A contract member is never retried with
 /// `--version`. A missing binary fails in either mode.
 /// Test: `tests::contract_member_passing_exits_0`,
-/// `tests::version_only_member_answering_version_exits_3`,
-/// `tests::broken_members_exit_1`,
+/// `tests::version_only_member_answering_version_exits_4`,
+/// `tests::broken_members_exit_2`,
 /// `tests::contract_member_never_falls_back_to_version`.
 pub fn check_member_at(target: &Target, path: Option<&Path>) -> SelfCheckResult {
-    let mut r = SelfCheckResult {
-        command: "doctor --self-check",
-        member: target.member.clone(),
-        binary: target.binary.clone(),
-        probe_mode: target.mode,
-        probed: false,
-        passed: false,
-        conformance: None,
-        version_output: None,
-        detail: String::new(),
-    };
+    let mut r = new_result(target);
     let Some(path) = path else {
         r.detail = format!("{} is not installed (not on PATH)", target.binary);
         return r;
@@ -189,21 +179,50 @@ pub fn check_member_at(target: &Target, path: Option<&Path>) -> SelfCheckResult 
                 Err(e) => r.detail = e.to_string(),
             }
         }
-        ProbeMode::VersionOnly => match block_on(spawn_version_at_path(path, &target.binary)) {
-            Ok(text) => {
-                r.probed = true;
-                r.passed = names_member_and_semver(&text, &target.member, &target.binary);
-                r.detail = if r.passed {
-                    format!("answers --version ({text}); no `version --json` contract")
-                } else {
-                    format!("`--version` output names neither the member nor a semver: {text:?}")
-                };
-                r.version_output = Some(text);
-            }
-            Err(e) => r.detail = e.to_string(),
-        },
+        ProbeMode::VersionOnly => {
+            let reply = block_on(spawn_version_at_path(path, &target.binary));
+            record_version_reply(&mut r, reply);
+        }
     }
     r
+}
+
+/// A not-yet-probed, failing result for `target`.
+fn new_result(target: &Target) -> SelfCheckResult {
+    SelfCheckResult {
+        command: "doctor --self-check",
+        member: target.member.clone(),
+        binary: target.binary.clone(),
+        probe_mode: target.mode,
+        probed: false,
+        passed: false,
+        conformance: None,
+        version_output: None,
+        detail: String::new(),
+    }
+}
+
+/// Judge a version-only member's `--version` reply into `r`.
+///
+/// Why (#12484): split from [`check_member_at`] so the timeout arm can be
+/// tested on tokio's paused clock, which a nested `block_on` cannot use.
+/// What: `Ok` passes iff the text names the member and a semver; `Err`
+/// (spawn failure, timeout, non-zero exit) fails with the error as detail.
+/// Test: `tests::version_only_timeout_exits_2`.
+fn record_version_reply(r: &mut SelfCheckResult, reply: anyhow::Result<String>) {
+    match reply {
+        Ok(text) => {
+            r.probed = true;
+            r.passed = names_member_and_semver(&text, &r.member, &r.binary);
+            r.detail = if r.passed {
+                format!("answers --version ({text}); no `version --json` contract")
+            } else {
+                format!("`--version` output names neither the member nor a semver: {text:?}")
+            };
+            r.version_output = Some(text);
+        }
+        Err(e) => r.detail = e.to_string(),
+    }
 }
 
 /// Spawn `<path> --version` under [`VERB_TIMEOUT`] and return its trimmed stdout.
@@ -211,7 +230,7 @@ pub fn check_member_at(target: &Target, path: Option<&Path>) -> SelfCheckResult 
 /// Why (#12484): the version-only probe; the deadline matches
 /// `spawn_json_at_path` so a hung member cannot freeze the self-check.
 /// What: `Err` on spawn failure, timeout or a non-zero exit.
-/// Test: `tests::broken_members_exit_1`.
+/// Test: `tests::broken_members_exit_2`, `tests::version_only_timeout_exits_2`.
 async fn spawn_version_at_path(path: &Path, label: &str) -> anyhow::Result<String> {
     let out = match tokio::time::timeout(
         VERB_TIMEOUT,
@@ -248,30 +267,30 @@ fn names_member_and_semver(text: &str, member: &str, binary: &str) -> bool {
 ///
 /// Why: CI and operators gate on the code, so a `--version` pass must not read
 /// as a full contract pass, and a real failure must never be masked by it.
-/// What: `1` when any member failed (or nothing was checked); else `3` when
-/// any member is version-only; else `0`.
+/// What: `2` when any member failed (or nothing was checked); else `4` when
+/// any member is version-only; else `0`. Exit `3` stays the CLI usage error.
 /// Test: `tests::a_failure_wins_over_version_only`.
 pub fn exit_code(results: &[SelfCheckResult]) -> i32 {
     if results.is_empty() || results.iter().any(|r| !r.passed) {
-        1
+        2
     } else if results
         .iter()
         .any(|r| r.probe_mode == ProbeMode::VersionOnly)
     {
-        3
+        4
     } else {
         0
     }
 }
 
-/// The one-line exit-3 notice, or `None` for any other outcome.
+/// The one-line exit-4 notice, or `None` for any other outcome.
 ///
-/// Why (#12484): the ruling requires the 3 outcome to say which members are
+/// Why (#12484): the ruling requires the 4 outcome to say which members are
 /// version-only and that this is not a full contract pass.
-/// What: names the version-only members when [`exit_code`] is 3.
-/// Test: `tests::version_only_member_answering_version_exits_3`.
+/// What: names the version-only members when [`exit_code`] is 4.
+/// Test: `tests::version_only_member_answering_version_exits_4`.
 pub fn version_only_note(results: &[SelfCheckResult]) -> Option<String> {
-    if exit_code(results) != 3 {
+    if exit_code(results) != 4 {
         return None;
     }
     let names: Vec<&str> = results
@@ -281,7 +300,7 @@ pub fn version_only_note(results: &[SelfCheckResult]) -> Option<String> {
         .collect();
     Some(format!(
         "tctl doctor --self-check: version-only members ({}) answer --version but \
-         not `version --json`; this is not a full contract pass (exit 3)",
+         not `version --json`; this is not a full contract pass (exit 4)",
         names.join(", ")
     ))
 }

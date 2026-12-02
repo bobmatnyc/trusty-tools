@@ -80,12 +80,12 @@ fn contract_member_passing_exits_0() {
     assert_eq!(version_only_note(&[r]), None);
 }
 
-/// Why (#12484): a version-only member answering `--version` is exit 3, and the
+/// Why (#12484): a version-only member answering `--version` is exit 4, and the
 /// notice names it and says this is not a full contract pass.
-/// What: a fake with only `--version` passes, exits 3, and gets the note.
+/// What: a fake with only `--version` passes, exits 4, and gets the note.
 /// Test: This is the test.
 #[test]
-fn version_only_member_answering_version_exits_3() {
+fn version_only_member_answering_version_exits_4() {
     let dir = tempfile::tempdir().expect("tempdir");
     let bin = fake(
         dir.path(),
@@ -96,17 +96,17 @@ fn version_only_member_answering_version_exits_3() {
     let r = check_member_at(&target("trusty-mpm", ProbeMode::VersionOnly), Some(&bin));
     assert!(r.passed, "{}", r.detail);
     assert_eq!(r.version_output.as_deref(), Some("trusty-mpm 1.15.1"));
-    assert_eq!(exit_code(std::slice::from_ref(&r)), 3);
-    let note = version_only_note(&[r]).expect("exit 3 has a note");
+    assert_eq!(exit_code(std::slice::from_ref(&r)), 4);
+    let note = version_only_note(&[r]).expect("exit 4 has a note");
     assert!(note.contains("trusty-mpm") && note.contains("not a full contract pass"));
 }
 
-/// Why: every real failure is exit 1 — a broken envelope, a failing or
+/// Why: every real failure is exit 2 — a broken envelope, a failing or
 /// unrecognisable `--version`, or a missing binary.
-/// What: each case fails its probe and folds to exit 1.
+/// What: each case fails its probe and folds to exit 2.
 /// Test: This is the test.
 #[test]
-fn broken_members_exit_1() {
+fn broken_members_exit_2() {
     let dir = tempfile::tempdir().expect("tempdir");
     let d = dir.path();
     let cases = [
@@ -147,7 +147,7 @@ fn broken_members_exit_1() {
     for (t, bin) in cases {
         let r = check_member_at(&t, bin.as_deref());
         assert!(!r.passed, "{} must fail: {}", t.member, r.detail);
-        assert_eq!(exit_code(&[r]), 1, "{}", t.member);
+        assert_eq!(exit_code(&[r]), 2, "{}", t.member);
     }
 }
 
@@ -167,11 +167,11 @@ fn contract_member_never_falls_back_to_version() {
     let r = check_member_at(&target("trusty-analyze", ProbeMode::Contract), Some(&bin));
     assert!(!r.passed);
     assert_eq!(r.version_output, None);
-    assert_eq!(exit_code(&[r]), 1);
+    assert_eq!(exit_code(&[r]), 2);
 }
 
-/// Why: a failure must always win over the exit-3 outcome.
-/// What: a passing version-only result plus a failed one folds to 1.
+/// Why: a failure must always win over the exit-4 outcome.
+/// What: a passing version-only result plus a failed one folds to 2.
 /// Test: This is the test.
 #[test]
 fn a_failure_wins_over_version_only() {
@@ -184,9 +184,9 @@ fn a_failure_wins_over_version_only() {
     );
     let ok = check_member_at(&target("trusty-mpm", ProbeMode::VersionOnly), Some(&good));
     let bad = check_member_at(&target("trusty-analyze", ProbeMode::Contract), None);
-    assert_eq!(exit_code(&[ok.clone(), bad]), 1);
-    assert_eq!(exit_code(&[ok]), 3);
-    assert_eq!(exit_code(&[]), 1);
+    assert_eq!(exit_code(&[ok.clone(), bad]), 2);
+    assert_eq!(exit_code(&[ok]), 4);
+    assert_eq!(exit_code(&[]), 2);
 }
 
 /// Why (#12484 ruling point 4): `--json` labels each member's probe mode.
@@ -201,4 +201,27 @@ fn result_json_labels_the_probe_mode() {
     let c = check_member_at(&target("trusty-review", ProbeMode::Contract), None);
     let v = serde_json::to_value(&c).expect("serialises");
     assert_eq!(v["probe_mode"], ProbeMode::Contract.label());
+}
+
+/// Why (#12484): a version-only member that hangs on `--version` is a real
+/// failure (exit 2), not a pass and not a frozen self-check.
+/// What: on tokio's paused clock, a fake that sleeps on `--version` hits the
+/// deadline; the recorded result fails and folds to exit 2.
+/// Test: This is the test.
+#[tokio::test(start_paused = true)]
+async fn version_only_timeout_exits_2() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let bin = fake(dir.path(), "trusty-mpm", NO_JSON, "sleep 300");
+    let t = target("trusty-mpm", ProbeMode::VersionOnly);
+    let started = tokio::time::Instant::now();
+    let reply = spawn_version_at_path(&bin, &t.binary).await;
+    assert!(
+        started.elapsed() >= VERB_TIMEOUT,
+        "the deadline must expire"
+    );
+    let mut r = new_result(&t);
+    record_version_reply(&mut r, reply);
+    assert!(r.detail.contains("did not answer"), "{}", r.detail);
+    assert!(!r.passed);
+    assert_eq!(exit_code(&[r]), 2);
 }

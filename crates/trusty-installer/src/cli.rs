@@ -418,9 +418,9 @@ pub enum Commands {
     /// and `verbs[]`; a `version-only` member must answer `--version` with its
     /// name and a semver (#12484).
     ///
-    /// Exit codes: 0 = contract member, passed. 3 = version-only member
-    /// answered `--version` (not a full contract pass). 1 = failure (broken
-    /// reply, failed `--version`, or missing binary). 2 = usage error.
+    /// Exit codes: 0 = contract member, passed. 4 = version-only member
+    /// answered `--version` (not a full contract pass). 2 = failure (broken
+    /// reply, failed `--version`, missing binary, or timeout). 3 = usage error.
     Doctor {
         /// Run the conformance self-check rather than a stack doctor.
         #[arg(long)]

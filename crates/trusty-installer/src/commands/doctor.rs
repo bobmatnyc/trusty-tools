@@ -14,7 +14,7 @@
 //!
 //! Test: `tests::missing_member_is_usage_error`; the probes and the exit fold
 //! are tested in `self_check_probe`, and the CLI path by
-//! `self_check_12484::version_only_member_exits_3_not_2`.
+//! `self_check_12484::version_only_member_exits_4_not_2`.
 
 use super::self_check_probe::{check_member_at, exit_code, resolve_target, version_only_note};
 use crate::output::render_json;
@@ -27,10 +27,10 @@ pub use super::self_check_probe::SelfCheckResult;
 /// Why: Phase-2 entry point for the conformance self-check (DOC-6 §8).
 /// What: requires `--self-check` AND a member; probes it by its
 /// `self_check_probe` mode and renders the result. Exit codes (#12484):
-/// `0` the member is a contract member and passed; `3` the member is
-/// version-only and answered `--version` (not a full contract pass); `1` any
-/// real failure (broken envelope, failed `--version`, missing binary); `2`
-/// usage error (no member). A failure always wins over `3`.
+/// `0` the member is a contract member and passed; `4` the member is
+/// version-only and answered `--version` (not a full contract pass); `2` any
+/// real failure (broken envelope, failed `--version`, missing binary,
+/// timeout); `3` usage error (no member). A failure always wins over `4`.
 /// Test: `tests::missing_member_is_usage_error`,
 /// `self_check_probe::tests::a_failure_wins_over_version_only`.
 pub fn run(self_check: bool, member: Option<&str>, json: bool) -> i32 {
@@ -43,8 +43,7 @@ pub fn run(self_check: bool, member: Option<&str>, json: bool) -> i32 {
                  conformance audit, or `tctl <member> doctor` for a member's own doctor"
             );
         }
-        // #12484: usage is exit 2 so exit 3 means only "version-only pass".
-        return 2;
+        return 3;
     };
 
     // #12484: probe by the member's table mode; never fall back between modes.
@@ -81,13 +80,12 @@ pub fn run(self_check: bool, member: Option<&str>, json: bool) -> i32 {
 mod tests {
     use super::*;
 
-    /// Why: a missing member must be a clean usage error (exit 2, #12484), not
-    /// a crash, and must not collide with the version-only exit 3.
-    /// What: calls `run` with no member; asserts exit 2.
+    /// Why: a missing member must be a clean usage error (exit 3), not a crash.
+    /// What: calls `run` with no member; asserts exit 3.
     /// Test: This is the test.
     #[test]
     fn missing_member_is_usage_error() {
-        assert_eq!(run(true, None, true), 2);
-        assert_eq!(run(false, None, false), 2);
+        assert_eq!(run(true, None, true), 3);
+        assert_eq!(run(false, None, false), 3);
     }
 }
