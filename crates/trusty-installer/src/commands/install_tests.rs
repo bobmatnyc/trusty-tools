@@ -1474,7 +1474,13 @@ fn install_runs_content_update_after_tm_lands() {
         outcome("trusty-search", true, "installed"),
         outcome("trusty-mpm", true, "installed"),
     ];
-    let report = report_with_content(outcomes, &placed_with_mpm(dir.path()), &runner, true);
+    let report = report_with_content(
+        outcomes,
+        &placed_with_mpm(dir.path()),
+        &runner,
+        &runner,
+        true,
+    );
     // #12488: `tm install` follows; its own test is
     // `install_deploys_agents_and_skills_after_tm_lands_12488`.
     assert_eq!(
@@ -1506,7 +1512,13 @@ fn a_failed_content_update_keeps_the_install_and_exits_non_zero() {
         outcome("trusty-search", true, "installed"),
         outcome("trusty-mpm", true, "installed"),
     ];
-    let report = report_with_content(outcomes, &placed_with_mpm(dir.path()), &runner, true);
+    let report = report_with_content(
+        outcomes,
+        &placed_with_mpm(dir.path()),
+        &runner,
+        &runner,
+        true,
+    );
     assert_eq!(runner.calls().len(), 1, "the step ran once, after the loop");
     assert!(
         report
@@ -1544,7 +1556,7 @@ fn install_fails_when_content_is_older_than_a_placed_binary() {
         outcome("trusty-review", true, "installed"),
     ];
     let placed = placed_with_mpm_and_review(dir.path());
-    let report = report_with_content(outcomes, &placed, &runner, true);
+    let report = report_with_content(outcomes, &placed, &runner, &runner, true);
     let args = |a: &str, b: &str| vec![a.to_owned(), b.to_owned()];
     assert_eq!(
         runner.calls(),
@@ -1577,7 +1589,7 @@ fn install_passes_when_content_serves_every_placed_binary() {
         outcome("trusty-review", true, "installed"),
     ];
     let placed = placed_with_mpm_and_review(dir.path());
-    let report = report_with_content(outcomes, &placed, &runner, true);
+    let report = report_with_content(outcomes, &placed, &runner, &runner, true);
     // #12488: then `tm install`.
     assert_eq!(
         runner.calls().len(),
@@ -1602,7 +1614,7 @@ fn a_failed_content_update_skips_the_content_check() {
     let runner = FakeRunner::failing();
     let outcomes = vec![outcome("trusty-review", true, "installed")];
     let placed = placed_with_mpm_and_review(dir.path());
-    let report = report_with_content(outcomes, &placed, &runner, true);
+    let report = report_with_content(outcomes, &placed, &runner, &runner, true);
     assert_eq!(runner.calls().len(), 1, "only the update ran");
     let content = report.content.as_ref().expect("the content step ran");
     assert!(content.detail.contains("could not reach"), "{content:?}");
@@ -1618,7 +1630,7 @@ fn a_placed_trusty_review_alone_checks_the_installed_content() {
     let runner = FakeRunner::review_newer_than_content();
     let placed = vec![("trusty-review".to_owned(), dir.path().join("trusty-review"))];
     let outcomes = vec![outcome("trusty-review", true, "installed")];
-    let report = report_with_content(outcomes, &placed, &runner, true);
+    let report = report_with_content(outcomes, &placed, &runner, &runner, true);
     assert_eq!(runner.calls().len(), 1, "only the check ran");
     let content = report.content.as_ref().expect("the check ran");
     assert!(content.detail.contains(PRINCIPLES), "{content:?}");
@@ -1634,7 +1646,13 @@ fn install_deploys_agents_and_skills_after_tm_lands_12488() {
     let dir = tempfile::tempdir().expect("tempdir");
     let runner = FakeRunner::succeeding();
     let outcomes = vec![outcome("trusty-mpm", true, "installed")];
-    let report = report_with_content(outcomes, &placed_with_mpm(dir.path()), &runner, true);
+    let report = report_with_content(
+        outcomes,
+        &placed_with_mpm(dir.path()),
+        &runner,
+        &runner,
+        true,
+    );
     let tm = dir.path().join("tm");
     assert_eq!(
         runner.calls(),
@@ -1670,7 +1688,13 @@ fn a_failed_agent_skill_deploy_keeps_the_install_and_exits_non_zero_12488() {
         })
     });
     let outcomes = vec![outcome("trusty-mpm", true, "installed")];
-    let report = report_with_content(outcomes, &placed_with_mpm(dir.path()), &runner, true);
+    let report = report_with_content(
+        outcomes,
+        &placed_with_mpm(dir.path()),
+        &runner,
+        &runner,
+        true,
+    );
     assert!(report.members.iter().all(|m| m.ok), "{:?}", report.members);
     assert!(report.content.as_ref().is_some_and(|c| c.ok));
     let deploy = report.agents_skills.as_ref().expect("the deploy ran");
@@ -1693,7 +1717,13 @@ fn a_failed_content_step_skips_the_deploy_and_names_tm_install_12488() {
     let dir = tempfile::tempdir().expect("tempdir");
     let runner = FakeRunner::failing();
     let outcomes = vec![outcome("trusty-mpm", true, "installed")];
-    let report = report_with_content(outcomes, &placed_with_mpm(dir.path()), &runner, true);
+    let report = report_with_content(
+        outcomes,
+        &placed_with_mpm(dir.path()),
+        &runner,
+        &runner,
+        true,
+    );
     assert_eq!(runner.calls().len(), 1, "only `tm content update` ran");
     let deploy = report.agents_skills.as_ref().expect("the step reported");
     assert!(!deploy.ok);

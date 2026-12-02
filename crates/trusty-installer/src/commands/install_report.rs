@@ -701,7 +701,8 @@ pub(super) fn summary_lines(report: &InstallReport) -> SummaryLines {
 }
 
 /// Build the install report from `outcomes`, then run the content step for
-/// what `placed` holds (#9396), then the agent and skill deploy (#12488).
+/// what `placed` holds (#9396), then the agent and skill deploy (#12488)
+/// through `deploy_runner`, which carries its own deadline.
 ///
 /// Why: one place orders the two — the step runs after every member's own
 /// steps finished, and its failure only adds to the report.
@@ -715,6 +716,7 @@ pub(super) fn report_with_content(
     outcomes: Vec<InstallOutcome>,
     placed: &[(String, std::path::PathBuf)],
     runner: &dyn CommandRunner,
+    deploy_runner: &dyn CommandRunner,
     json: bool,
 ) -> InstallReport {
     // #10588: the update, then a check that the content serves each placed binary.
@@ -723,7 +725,7 @@ pub(super) fn report_with_content(
     let deploy = crate::commands::agent_skill_step::run_after_content(
         placed,
         content.as_ref(),
-        runner,
+        deploy_runner,
         json,
     );
     InstallReport::build(outcomes)

@@ -634,8 +634,10 @@ async fn install_all(
         eprintln!("{}", super::macos_signing::signing_persistence_tip());
     }
     let runner = super::content_step::ProcessRunner::fetch();
+    // #12488: `tm install` gets its own, longer deadline.
+    let deploy = super::agent_skill_step::deploy_runner();
     (
-        report_with_content(outcomes, &placed, &runner, json).with_signing(signing),
+        report_with_content(outcomes, &placed, &runner, &deploy, json).with_signing(signing),
         placements,
     )
 }
