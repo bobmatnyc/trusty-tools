@@ -4,9 +4,13 @@
 
 ✓ **Claude Code** — You need Claude Code installed. If not, install it from https://claude.com/download.
 
-✓ **Git & tmux** — Standard Unix tools. The installer can install these if missing; see the interactive prompts.
+✓ **Git & tmux** — Standard Unix tools. `tctl install` checks for them and prints an install hint for each one it cannot find.
 
-✓ **Rust (optional)** — Only needed if the prebuilt binary for your platform is unavailable. Installer falls back to `cargo install` automatically.
+✓ **rtk** — `tm compress` shells out to it; without it `tm` falls back to a slower native compressor. macOS: `brew install rtk`. Linux: the installer prints no remedy; see https://github.com/rtk-ai/rtk. Do not run `rtk init`.
+
+✓ **cargo and uv** — `tctl install --help` states that the install requires `cargo` and, for the orchestrator (`trusty-mpm`), `uv` on `PATH`. `cargo` is also the fallback when no prebuilt binary exists for your platform.
+
+✓ **Network access** — The install downloads prebuilt binaries and the content bundle from GitHub, and falls back to `cargo install` (crates.io). When a build is already installed and the crates.io version lookup fails, the installer refuses to replace it and changes nothing. For the offline content route, see [Content step](#content-step-tm-content-update).
 
 **Supported platforms:**
 - macOS (Apple Silicon: M1, M2, M3, …)
@@ -128,7 +132,32 @@ This command:
 - Automatically installs trusty-mpm **and its transitive dependencies** (trusty-memory, trusty-search) in the correct order.
 - Prefers prebuilt binaries (fast download + verify). Falls back to `cargo install` if prebuilts are unavailable.
 - Health-gates each installation (verifies the binary exists and responds to `--version`).
-- Starts daemons as system services (launchd on macOS, systemd on Linux).
+- Starts daemons as system services (launchd on macOS, systemd on Linux). Linux units are tracked in [#12469](https://github.com/bobmatnyc/trusty-tools/issues/12469).
+- Runs `tm content update` once `trusty-mpm` is placed; see [Content step](#content-step-tm-content-update).
+
+**Flags** (`tctl install --help` is authoritative):
+
+| Flag | Effect |
+|---|---|
+| `--dry-run` | Preview the members, binaries and planned service actions; installs nothing. |
+| `--no-service` | Install binaries only, with no service bootstrap. Also settable with `TCTL_NO_SERVICE_BOOTSTRAP`. |
+| `--no-verify` | Skip the post-install `ensure` and `stack health` pass. |
+| `--force` | Let the `trusty-mpm` supervisor bootstrap replace an older-or-equal registered launchd supervisor. |
+
+To check one member against the DOC-1 contract afterwards, run `tctl doctor --self-check <member>`.
+
+#### Content step: `tm content update`
+
+A fresh install runs `tm content update`, which fetches the content release from GitHub. Until it has run, the content checks in `tm doctor` fail. A failure of the step exits non-zero and names `tm content update` as the remedy; the binaries stay in place.
+
+Offline, download the content release where you have access, then install it by hand. The release's `.sha256` sidecar must sit beside the bundle, so download both assets into `<dir>`:
+
+```bash
+gh release download <content-vX.Y.Z tag> --repo bobmatnyc/trusty-tools
+tm content install --from <dir>/<content-vX.Y.Z tag>.tar.gz
+```
+
+`TRUSTY_CONTENT_OFFLINE=1` turns off the first-use fetch that `tm` runs itself.
 
 **If you want all installed members (including trusty-analyze, trusty-console):**
 ```bash
@@ -148,22 +177,21 @@ Check the status of all daemons:
 tctl status
 ```
 
-**Expected output:**
+**Example output (trimmed; `tctl status` is authoritative):** the real output has one row per stable-set member, in this order: `trusty-search`, `trusty-memory`, `trusty-analyze`, `trusty-review`, `tga`, `trusty-events`, `trusty-console`, `trusty-architect`, `trusty-summarizer`, `trusty-mpm`, `trusty-installer` (11 rows). The health values and the verdict depend on your host.
 ```
 tctl status — stack summary
   trusty-search      <version>    up
   trusty-memory      <version>    up
   trusty-analyze     <version>    down
-  trusty-review      <version>    down
-  tga                <version>    n/a
-  trusty-console     <version>    down
+  ...
   trusty-mpm         <version>    up
+  trusty-installer   <version>    <health>
 verdict: healthy (exit 0)
 ```
 
-Each row shows the installed version of that member. `tctl version` prints the same versions.
+Each row shows the installed version of that member, or `(absent)`. `tctl version` prints the same versions.
 
-The core members (`trusty-search`, `trusty-memory`, `trusty-mpm`) should be **up**. The analysis and review daemons are optional.
+The core members (`trusty-search`, `trusty-memory`, `trusty-mpm`) should be **up**. The other daemons are optional.
 
 Run a deeper diagnostic:
 
@@ -345,11 +373,11 @@ Every name should print nothing.
 
 1. **Check for missing tools:**
    ```bash
-   which git tmux cargo
+   which claude git tmux cargo uv rtk
    ```
-   If any are missing, the installer will prompt you to install them. Follow the guidance.
+   If any are missing, `tctl install` prints an install hint for the ones it checks. Install them, then re-run.
 
-2. **Check network:** The installer downloads prebuilt binaries from GitHub Releases. Verify you can reach `github.com`:
+2. **Check network:** The installer downloads prebuilt binaries and the content bundle from GitHub, and consults crates.io before a `cargo install` fallback replaces an installed build. A failed lookup makes it refuse and change nothing. Verify you can reach `github.com`:
    ```bash
    curl -I https://github.com/
    ```

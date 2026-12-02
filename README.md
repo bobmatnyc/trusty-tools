@@ -324,6 +324,27 @@ curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.
 | `TRUSTY_FORCE=1` | Re-download even if already installed (same as `--force`) |
 | `TRUSTY_NO_MODIFY_PATH=1` | Don't modify your shell PATH |
 
+**Install directory:** every binary goes to `~/.cargo/bin` (`$CARGO_HOME/bin` if set), whether it came from a prebuilt release or from `cargo install`. The script offers to add that directory to your `PATH`; `TRUSTY_NO_MODIFY_PATH=1` turns the offer off, and you then add it yourself: `export PATH="$HOME/.cargo/bin:$PATH"`.
+
+**Prerequisites:**
+
+- `claude` (Claude Code), `git` and `tmux`. The installer checks these and prints a hint for each one it cannot find.
+- `rtk`, which `tm compress` uses (without it `tm` falls back to a slower native compressor). On macOS, `brew install rtk`. On Linux the installer prints no remedy; see https://github.com/rtk-ai/rtk. Do not run `rtk init`.
+- `cargo` and, for `trusty-mpm`, `uv` on `PATH`: `tctl install --help` states that the install requires them.
+
+**Network:** the install needs network access. It downloads prebuilt binaries from GitHub Releases and falls back to `cargo install`. When a build is already installed and the crates.io version lookup fails, the installer refuses to replace it and changes nothing.
+
+**Content step:** a fresh install runs `tm content update`, which reaches GitHub. Until it has run, the `content` checks in `tm doctor` fail. Offline, fetch the bundle on a machine with access and install it by hand:
+
+```bash
+gh release download <content-vX.Y.Z tag> --repo bobmatnyc/trusty-tools
+tm content install --from <dir>/<content-vX.Y.Z tag>.tar.gz
+```
+
+The release's `.sha256` sidecar must sit beside the bundle, so download both assets into `<dir>`.
+
+`tctl install` places no Linux service units yet; that is tracked in [#12469](https://github.com/bobmatnyc/trusty-tools/issues/12469).
+
 **Supported platforms:** macOS (Apple Silicon), Linux x86_64, and Linux arm64 (`aarch64-unknown-linux-gnu`). macOS Intel is not supported — build from source with `cargo install trusty-installer`.
 
 **Security:** The installer is served over HTTPS and every downloaded binary is SHA-256 verified against its published checksum. The installer script itself is not signed — review it before running if you require higher assurance: https://github.com/bobmatnyc/trusty-tools/blob/main/install.sh
@@ -349,7 +370,10 @@ tctl install                       # the full managed set
 tctl install trusty-search         # one member
 tctl install trusty-search --dry-run
 tctl status                        # what is installed, and which daemons are up
+tctl doctor --self-check trusty-search   # DOC-1 conformance check of one member
 ```
+
+`tctl install` takes `--dry-run` (preview, installs nothing), `--no-service` (binaries only, no service bootstrap; also `TCTL_NO_SERVICE_BOOTSTRAP`) and `--no-verify` (skip the post-install `ensure` and `stack health` pass). `tctl install --help` is authoritative.
 
 `trusty-architect` and `trusty-summarizer` are optional members: a host with no
 prebuilt binary for them still gets the rest of the stack. The installer
