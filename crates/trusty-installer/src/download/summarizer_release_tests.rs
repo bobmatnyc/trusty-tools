@@ -134,15 +134,19 @@ fn release_yml_archive(bin: &std::path::Path, version: &str, target: &str) -> (S
     // installer's name and release.yml's `${CRATE}-${VERSION}-${SUFFIX}` fails.
     let asset = format!("{CRATE}-{version}-{target}");
     let mut ar = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
-    ar.append_path_with_name(bin, format!("{asset}/{CRATE}"))
-        .expect("add the binary");
-    let license = b"MIT\n";
-    let mut header = tar::Header::new_gnu();
-    header.set_size(license.len() as u64);
-    header.set_mode(0o644);
-    header.set_cksum();
-    ar.append_data(&mut header, format!("{asset}/LICENSE"), &license[..])
-        .expect("add LICENSE");
+    let entries: [(&str, Vec<u8>, u32); 2] = [
+        (CRATE, std::fs::read(bin).expect("read the binary"), 0o755),
+        ("LICENSE", b"MIT\n".to_vec(), 0o644),
+    ];
+    for (name, data, mode) in entries {
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(tar::EntryType::Regular);
+        header.set_size(data.len() as u64);
+        header.set_mode(mode);
+        header.set_cksum();
+        ar.append_data(&mut header, format!("{asset}/{name}"), data.as_slice())
+            .expect("add an archive entry");
+    }
     let bytes = ar.into_inner().unwrap().finish().unwrap();
     (format!("{asset}.tar.gz"), bytes)
 }
