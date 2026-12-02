@@ -8,8 +8,8 @@
 //! recorded.
 //! What: [`pm_guard_shadow`] reads one `PreToolUse` payload and [`decide`]s
 //! it. A rule-1 hit, or any failure to reach a rule-1 answer (unreadable or
-//! oversized stdin, non-JSON, no tool name, no home dir, a panic), is a
-//! refusal: one JSON line is appended to `~/.trusty-mpm/guard/shadow.jsonl`
+//! oversized stdin, non-JSON, no tool name, no home dir, a panic in rule 1),
+//! is a refusal: one JSON line is appended to `~/.trusty-mpm/guard/shadow.jsonl`
 //! and the prefixed `permissionDecision: "deny"` is printed. Rules 2, 3 and 5
 //! ([`rules::observed`]; none for the Architect) only append the line and
 //! allow; a failure there allows. The old `--pm-guard` is untouched.
@@ -17,6 +17,8 @@
 //! for the bound Architect's main thread only ([`binding::Binding`]).
 //! #12505: GP-055 (#12199), a subagent's by-name `pkill`/`killall`, also
 //! enforces in every mode, with the full guard's own reason ([`name_kill`]).
+//! A panic in that name-kill check allows the call: guards fail permissive
+//! (owner ruling 12-02), as the full guard's floor does. See #12505.
 //! Test: `shadow_tests.rs`, `enforce_tests.rs`, `replay_tests.rs`,
 //! `tests/tm_hook_pm_guard_shadow_11431.rs`.
 
