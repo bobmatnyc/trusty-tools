@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use super::pool::Inner;
 use super::{GH_TIMEOUT_S, GQL_CMDS, GQL_HOUR_MAX, GQL_RUN_MAX, RATE_FALLBACK_S};
-use crate::process::{RunFailure, run_bounded};
+use crate::process::{RunFailure, run_bounded_group};
 use crate::pyjson_load::{PyValue, loads};
 use crate::pystr::{
     contains_ci, digit_value, is_digit, is_space, is_word, py_repr, starts_with_ci, strip,
@@ -57,21 +57,22 @@ pub trait GhRunner: Send + Sync {
     fn run(&self, call: &GhCall) -> GhOutcome;
 }
 
-/// The real gh: stdin closed, its own process group, killed at the bound.
+/// The real gh: stdin closed, its own process group, the group killed at the bound.
+/// Test: `system_gh_kills_the_group_at_the_bound`, `system_gh_filters_tokens_and_maps_exits`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SystemGh;
 
 impl GhRunner for SystemGh {
     fn run(&self, call: &GhCall) -> GhOutcome {
-        use std::os::unix::process::{CommandExt, ExitStatusExt};
+        use std::os::unix::process::ExitStatusExt;
         let mut cmd = Command::new("gh");
-        cmd.args(&call.argv).env_clear().process_group(0);
+        cmd.args(&call.argv).env_clear();
         cmd.envs(
             std::env::vars()
                 .filter(|(k, _)| k != "GH_TOKEN" && k != "GITHUB_TOKEN" && k != "GH_CONFIG_DIR"),
         );
         cmd.env("GH_CONFIG_DIR", &call.config_dir);
-        match run_bounded(cmd, Duration::from_secs(call.timeout_s)) {
+        match run_bounded_group(cmd, Duration::from_secs(call.timeout_s)) {
             Ok(done) => GhOutcome::Exit {
                 code: done
                     .status
