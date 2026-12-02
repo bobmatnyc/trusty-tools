@@ -687,6 +687,56 @@ async fn a_debugger_busy_click_names_the_holder_and_keeps_the_lease() {
     broker.close().await;
 }
 
+/// #12438: a stalled click's `stage` reaches the agent and the `operation`
+/// audit line, on an `OutcomeUnknown` and on a refusal; a stage that is not
+/// a known token stays out of the log. An `OutcomeUnknown` drops the lease, so
+/// each case runs on its own broker.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stalled_click_is_audited_with_its_stage() {
+    let cases = [
+        (
+            "OutcomeUnknown",
+            r#","reason":"timed_out","site":"act.bound","stage":"page_enable""#,
+            r#"{"ok":false,"error":"OutcomeUnknown","reason":"timed_out","site":"act.bound","stage":"page_enable"}"#,
+            Some("page_enable"),
+        ),
+        (
+            "DebuggerBusy",
+            r#","tab":7,"holder":"unknown","stage":"attach""#,
+            r#"{"ok":false,"error":"DebuggerBusy","tab":7,"holder":"unknown","stage":"attach"}"#,
+            Some("attach"),
+        ),
+        (
+            "Obscured",
+            r#","tab":7,"stage":"somewhere_else""#,
+            r#"{"ok":false,"error":"Obscured","tab":7,"stage":"somewhere_else"}"#,
+            None,
+        ),
+    ];
+    for (error, fields, want, stage) in cases {
+        let dir = state_dir();
+        let state = dir.path();
+        let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+        let mut conns = replay(state, Some("select-reply")).await;
+        let mut a = conns.remove("a").expect("a");
+        let mut worker = conns.remove("worker").expect("worker");
+        let click = format!(
+            r#"{{"op":"page_click","lease":"{A_LEASE}","request_id":"s1","ref":"7:22.1"}}"#
+        );
+        send_json(&mut a, &click).await;
+        refuse_next(&mut worker, error, fields).await;
+        assert_eq!(wire(&recv_json(&mut a).await), want, "{fields}");
+        let line = last_audit(state);
+        assert_eq!(line.get("outcome"), Some(&Json::from(error)));
+        assert_eq!(
+            line.get("stage"),
+            stage.map(Json::from).as_ref(),
+            "{fields}"
+        );
+        broker.close().await;
+    }
+}
+
 /// #11211 AC2: `page_screenshot` on a tab this session does not lease (another
 /// session's live lease, or no lease) is refused `StaleLease` by `leased` and
 /// sends the worker no capture; the holder's own lease does reach the worker.

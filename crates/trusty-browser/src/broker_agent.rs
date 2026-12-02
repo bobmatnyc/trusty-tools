@@ -263,6 +263,8 @@ async fn dispatch(core: &Arc<Core>, session: &mut Session, request: &Json) -> Re
                 ("site", not_typable_site(&exc)),
                 // #12438: the debugger holder a refused click named, so an incident reads from the log.
                 ("holder", debugger_holder(&exc)),
+                // #12438: the click step it reached, so a stall reads from the log.
+                ("stage", click_stage(&exc)),
             ];
             core.audit.best_effort("operation", &line(&after, extra));
             if !after.active && exc.code != "OutcomeUnknown" {
@@ -344,5 +346,32 @@ fn debugger_holder(exc: &Refusal) -> Option<Json> {
         .find(|(k, _)| k == "holder")
         .and_then(|(_, v)| v.as_str())
         .filter(|h| ["trusty-browser", "extension-frame", "unknown"].contains(h))
+        .map(Json::from)
+}
+
+/// #12438: the click steps the extension names (`stage`), in order; `dispatch`
+/// and later mean input was sent.
+const STAGES: &[&str] = &[
+    "attach",
+    "page_enable",
+    "target",
+    "frame_locate",
+    "frame_watch",
+    "input_check",
+    "dispatch",
+    "settle",
+    "witness",
+];
+
+/// #12438: the `stage` a refused or unknown click named, for the audit line;
+/// only a [`STAGES`] token.
+///
+/// Test: `a_stalled_click_is_audited_with_its_stage` in `tests/parity_pages.rs`.
+fn click_stage(exc: &Refusal) -> Option<Json> {
+    exc.details
+        .iter()
+        .find(|(k, _)| k == "stage")
+        .and_then(|(_, v)| v.as_str())
+        .filter(|s| STAGES.contains(s))
         .map(Json::from)
 }

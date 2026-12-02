@@ -119,7 +119,8 @@ test("coordinate input refuses a changed viewport or an outside point and types 
   f.cdp.length = 0;
   const moved = await f.command("page_click_at", {grant, tab:7, document:"doc-7", x:1, y:1,
     metrics:{...metrics, scroll_y:41}, dialog:"dismiss"});
-  assert.deepEqual(moved, {id:moved.id, ok:false, error:"StaleCapture", tab:7});
+  // #12438: a refused click names the step it reached.
+  assert.deepEqual(moved, {id:moved.id, ok:false, error:"StaleCapture", tab:7, stage:"target"});
   assert.ok(!f.cdp.some(c => c.method === "Input.dispatchMouseEvent"));
   const out = await f.command("page_click_at", {grant, tab:7, document:"doc-7", x:800, y:1, metrics, dialog:"dismiss"});
   assert.equal(out.error, "OutOfViewport");
@@ -189,12 +190,13 @@ test("page_type_at into a secret field needs a typing grant", async () => {
   const t = f.tabs.get(7);
   t.byFunc = {pageFocus:{error:"NotTypable", origin:"https://a.test"}};
   const refused = await f.command("page_type_at", at);
-  assert.deepEqual(refused, {id:refused.id, ok:false, error:"NotTypable", tab:7, origin:"https://a.test"});
+  assert.deepEqual(refused, {id:refused.id, ok:false, error:"NotTypable", tab:7, origin:"https://a.test",
+    stage:"dispatch"});
   assert.ok(!f.cdp.some(c => c.method === "Input.insertText"));
   assert.equal(f.cdp.at(-1).method, "detach");
   t.byFunc = {pageFocus:{ok:false}};
   const unresolved = await f.command("page_type_at", at);
-  assert.deepEqual(unresolved, {id:unresolved.id, ok:false, error:"NotTypable", tab:7, origin:null});
+  assert.deepEqual(unresolved, {id:unresolved.id, ok:false, error:"NotTypable", tab:7, origin:null, stage:"dispatch"});
   assert.ok(!f.cdp.some(c => c.method === "Input.insertText"));
   t.byFunc = {pageFocus:{ok:true}};
   const typed = await f.command("page_type_at", {...at, secret_origins:["https://a.test"]});
@@ -212,7 +214,8 @@ const typeAt = async () => {
   const at = {grant, tab:7, document:"doc-7", x:150, y:80, metrics:{...M, zoom:1}, dialog:"dismiss", text:"typed-secret"};
   return {f, at, t:f.tabs.get(7), typed:() => f.cdp.some(c => c.method === "Input.insertText")};
 };
-const nullOrigin = r => ({id:r.id, ok:false, error:"NotTypable", tab:7, origin:null});
+// #12438: the focus check runs after the click, so the refusal names stage `dispatch`.
+const nullOrigin = r => ({id:r.id, ok:false, error:"NotTypable", tab:7, origin:null, stage:"dispatch"});
 
 test("page_type_at refuses when the focus check injection fails", async () => {
   const {f, at, t, typed} = await typeAt();
@@ -262,7 +265,8 @@ test("page_type_at refuses when the focus does not hold the click point", async 
   page.top.activeElement = page.frame;
   page.child.activeElement = page.pw;
   const refused = await f.command("page_type_at", at);
-  assert.deepEqual(refused, {id:refused.id, ok:false, error:"NotTypable", tab:7, origin:"https://a.test"});
+  assert.deepEqual(refused, {id:refused.id, ok:false, error:"NotTypable", tab:7, origin:"https://a.test",
+    stage:"dispatch"});
   assert.ok(!typed());
   const ok = await f.command("page_type_at", {...at, secret_origins:["https://a.test"]});
   assert.deepEqual(ok.result, {document:"doc-7"});

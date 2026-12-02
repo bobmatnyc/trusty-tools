@@ -448,7 +448,7 @@ test("a click is refused when the owner is ambiguous, covered or unconfirmed", a
   const reply = plain(cmds.failure({id:1, op:"page_click"}, await act(cmds, "page_click",
     {ref:"7:22.1", dialog:"dismiss"}).catch(e => e)));
   assert.deepEqual(reply, {id:1, ok:false, error:"OutcomeUnknown", frame:{id:7, origin:CHILD},
-    reason:"click_not_witnessed", site:"act.witness", landed:"none"});
+    reason:"click_not_witnessed", site:"act.witness", landed:"none", stage:"witness"});
 });
 
 // #12255: on a cold start the browser routes input by the child's last drawn frame, so the child must draw,
@@ -477,7 +477,7 @@ test("a click the child missed names where it landed", async () => {
     const cmds = commands(b);
     const error = await act(cmds, "page_click", {ref:"7:22.1", dialog:"dismiss"}, await lease(cmds)).catch(e => e);
     assert.deepEqual(plain(cmds.failure({id:1, op:"page_click"}, error)), {id:1, ok:false, error:"OutcomeUnknown",
-      reason:"click_not_witnessed", site:"act.witness", landed, frame:{id:7, origin:CHILD}});
+      reason:"click_not_witnessed", site:"act.witness", landed, frame:{id:7, origin:CHILD}, stage:"witness"});
     // The top witness ran in the lease's top document only, and was read back after the click.
     assert.deepEqual(ran(b, "pageWitnessTop").map(c => c.target.documentIds), [["D0"]]);
     assert.deepEqual(ran(b, "pageWitnessed").map(c => c.target.documentIds), [["D7"], ["D0"]]);
@@ -531,14 +531,15 @@ test("click witnesses are removed on every exit path", async () => {
 test("each OutcomeUnknown of a frame action names its reason, site and frame", async () => {
   const cases = [
     // The witness could not be installed in the child.
-    [b => { b.fail = {pageWitness:{ok:false}}; }, "witness_not_installed", "frames.watch"],
+    // #12438: the last entry is the click stage each case names.
+    [b => { b.fail = {pageWitness:{ok:false}}; }, "witness_not_installed", "frames.watch", "frame_watch"],
     // The top document's witness could not be installed.
-    [b => { b.fail = {pageWitnessTop:{ok:false}}; }, "top_witness_not_installed", "frames.watch_top"],
+    [b => { b.fail = {pageWitnessTop:{ok:false}}; }, "top_witness_not_installed", "frames.watch_top", "frame_watch"],
     // The child answered no target, though it still answers a probe.
-    [b => { b.fail = {pageTarget:{ok:true, x:"x"}}; }, "target_unconfirmed", "act.target.reply"],
+    [b => { b.fail = {pageTarget:{ok:true, x:"x"}}; }, "target_unconfirmed", "act.target.reply", "target"],
   ];
   const seen = new Set();
-  for (const [arrange, reason, site] of cases) {
+  for (const [arrange, reason, site, stage] of cases) {
     const b = browser({frames:form(), allowed:[TOP + "/*", CHILD + "/*"]});
     const cmds = commands(b);
     const top = await lease(cmds);
@@ -550,7 +551,7 @@ test("each OutcomeUnknown of a frame action names its reason, site and frame", a
     };
     const error = await act(cmds, "page_click", {ref:"7:22.1", dialog:"dismiss"}, top).catch(e => e);
     assert.deepEqual(plain(cmds.failure({id:1, op:"page_click"}, error)),
-      {id:1, ok:false, error:"OutcomeUnknown", reason, site, frame:{id:7, origin:CHILD}}, site);
+      {id:1, ok:false, error:"OutcomeUnknown", reason, site, frame:{id:7, origin:CHILD}, stage}, site);
     assert.ok(!b.input.some(([m]) => m === "Input.dispatchMouseEvent"), "no input for " + site);
     seen.add(reason);
   }
@@ -562,7 +563,8 @@ test("each OutcomeUnknown of a frame action names its reason, site and frame", a
   b.chrome.debugger.sendCommand = async () => { throw new TypeError("boom"); };
   const error = await act(cmds, "page_click", {ref:"7:22.1", dialog:"dismiss"}, top).catch(e => e);
   assert.deepEqual(plain(cmds.failure({id:1, op:"page_click"}, error)),
-    {id:1, ok:false, error:"OutcomeUnknown", reason:"frame_exception", site:"frames.tag", frame:{id:7, origin:CHILD}});
+    {id:1, ok:false, error:"OutcomeUnknown", reason:"frame_exception", site:"frames.tag", frame:{id:7, origin:CHILD},
+      stage:"page_enable"});
 });
 
 test("a refused frame action names the frame it had resolved", async () => {

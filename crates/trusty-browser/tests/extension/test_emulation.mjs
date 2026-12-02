@@ -25,10 +25,11 @@ function event() {
 // A chrome.debugger that tracks attachments and the CDP commands each tab received.
 // #12244: a second attach from this extension fails with Chrome 148's text; `refusals` maps a tab to the text
 //   Chrome gives for a page it will not let any extension debug.
-// #12438: `hangs` maps a tab to a promise its attach awaits first (one that never settles is a hung attach).
-function debuggerMock({attached = [], slow = false, refusals = {}, hangs = {}} = {}) {
+// #12438: `hangs` maps a tab to a promise its attach awaits first (one that never settles is a hung attach);
+//   `stalls` maps a CDP method (or "Input.dispatchMouseEvent:<type>") to a promise that command awaits.
+function debuggerMock({attached = [], slow = false, refusals = {}, hangs = {}, stalls = {}} = {}) {
   const on = new Set(), log = [];
-  return {on, log, refusals, hangs, api:{
+  return {on, log, refusals, hangs, stalls, api:{
     onDetach:event(), onEvent:event(),
     async attach({tabId}) {
       if (hangs[tabId]) await hangs[tabId];
@@ -40,6 +41,8 @@ function debuggerMock({attached = [], slow = false, refusals = {}, hangs = {}} =
     async sendCommand({tabId}, method, params) {
       if (!on.has(tabId)) throw new Error("not attached");
       log.push([method, tabId, params]);
+      const stall = stalls[method] ?? stalls[`${method}:${params?.type}`];
+      if (stall) await stall;
       if (method === "Runtime.evaluate") return {};
       return {};
     },
@@ -183,6 +186,7 @@ test("an attach that never answers is refused by name and frees the tab's turn",
   assert.equal(reply.error, "DebuggerBusy", JSON.stringify(reply));
   assert.ok(took < 5000, `refused after ${took} ms, past act's 5 s bound`);
   assert.equal(reply.holder, "unknown");
+  assert.equal(reply.stage, "attach");
   assert.match(reply.cause, /did not answer/);
   assert.match(reply.next, /in-page menu or popup.*then retry/);
   delete p.dbg.hangs[1];
@@ -203,13 +207,55 @@ test("an attach that answers after the bound is detached, not leaked", async () 
   assert.deepEqual(methods(p.dbg, 1), ["attach", "detach"]);
 });
 
+// #12438 (critic): a late attach that lands while a newer claim's turn is registered, and that claim is refused,
+//   was left attached; it is detached once that turn ends.
+test("a late attach behind a newer refused claim is detached once that turn ends", async () => {
+  const p = pages();
+  let answer;
+  p.dbg.hangs[1] = new Promise(done => { answer = done; });
+  const first = await within(refusal(p, "page_click", CLICK), PAGE_WAIT);
+  assert.equal(first.error, "DebuggerBusy", JSON.stringify(first));
+  p.dbg.hangs[1] = new Promise(() => {}); // the newer claim's own attach never answers
+  const newer = p.ctx.TrustyEmulation.claim(1).catch(error => error);
+  await settle();
+  answer();
+  await settle();
+  assert.ok(p.dbg.on.has(1), "the late attach landed while the newer turn is registered");
+  assert.equal((await newer).fields.holder, "unknown", "the newer claim is refused");
+  await settle();
+  assert.ok(!p.dbg.on.has(1), "the late attachment was released after the newer turn ended");
+});
+
+// #12438: a click that stalls names the step it reached. Before any input it is `page_enable` (or `target`,
+//   `input_check`); from the first Input event on it is `dispatch`, and the outcome stays OutcomeUnknown.
+test("a click that stalls before any input names the stage it reached", async () => {
+  const p = pages();
+  p.dbg.stalls["Page.enable"] = new Promise(() => {});
+  const reply = await within(refusal(p, "page_click", CLICK), PAGE_WAIT);
+  assert.equal(reply.error, "OutcomeUnknown", JSON.stringify(reply));
+  assert.equal(reply.stage, "page_enable", JSON.stringify(reply));
+  assert.equal(methods(p.dbg, 1).filter(m => m.startsWith("Input.")).length, 0, "no input was sent");
+  assert.ok(!p.dbg.on.has(1), "the attachment and the turn were released");
+  delete p.dbg.stalls["Page.enable"];
+  assert.equal((await within(refusal(p, "page_click", CLICK), PAGE_WAIT)).ok, true);
+});
+
+test("a click that stalls in a mouse event is OutcomeUnknown at stage dispatch", async () => {
+  const p = pages();
+  p.dbg.stalls["Input.dispatchMouseEvent:mousePressed"] = new Promise(() => {});
+  const reply = await within(refusal(p, "page_click", CLICK), PAGE_WAIT);
+  assert.equal(reply.error, "OutcomeUnknown", JSON.stringify(reply));
+  assert.equal(reply.stage, "dispatch", JSON.stringify(reply));
+  assert.equal(reply.reason, "timed_out");
+});
+
 test("an unknown attach refusal passes Chrome's text through without its URL", async () => {
   const p = pages();
   p.dbg.refusals[1] = 'Cannot access contents of url "https://a.test/secret?token=1". Extension manifest must request permission.';
   const reply = await refusal(p, "page_click", CLICK);
   assert.deepEqual({...reply}, {id:1, ok:false, error:"DebuggerBusy", tab:1, holder:"unknown",
     cause:'Cannot access contents of url "<url>". Extension manifest must request permission.',
-    next:"Chrome refused the debugger for this page (see cause); reload the tab and retry"});
+    next:"Chrome refused the debugger for this page (see cause); reload the tab and retry", stage:"attach"});
   const emulate = await refusal(p, "page_emulate", {tab:1, ...DARK});
   assert.equal(emulate.holder, "unknown", "page_emulate names the holder the same way");
 });

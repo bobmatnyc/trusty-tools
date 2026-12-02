@@ -27,8 +27,9 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// #12244: pages.js and emulation.js name the debugger holder on a refused attach;
 /// #12255: pages_frames.js settles the child before a click, and each OutcomeUnknown names its site;
 /// #12246: page_type_at checks that the focus holds the click point, last before the text;
-/// #12438: emulation.js bounds the debugger attach and frees the tab's turn when it hangs).
-const EMBEDDED_SIGNATURE: &str = "347a1d677eb28580e7d6abbfeaf7b3d23a711eadc65e7eda22f150aca7147e16";
+/// #12438: emulation.js bounds the debugger attach and frees the tab's turn when it hangs, and
+/// pages.js names the click stage on a refusal or OutcomeUnknown).
+const EMBEDDED_SIGNATURE: &str = "da637211ac6d16e36cf0881012272a3800e2c54c9ce2984bff9b387dfe06b451";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";

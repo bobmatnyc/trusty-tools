@@ -91,14 +91,15 @@ globalThis.TrustyEmulation = (() => {
   //   "Already attached" after a clear turn is our own leftover: detach it and attach once more. Every other
   //   refusal is `busy`'s named DebuggerBusy. `release(detach)` ends the turn, detaching first when asked.
   //   #12438: an attach unanswered after ATTACH_WAIT ends the turn with `hung`'s DebuggerBusy, and an
-  //   attachment that lands later is detached unless a newer user holds the tab.
+  //   attachment that lands later is detached once the tab's turns end, unless emulation holds it.
   // Test: tests/extension/test_emulation.mjs `a leftover attachment of ours is detached and the click lands`,
   //   `two clicks on one tab take turns instead of refusing DebuggerBusy`,
   //   `a click behind a command still running is named and never detaches it`,
   //   `an extension frame in the page names its holder and a next step`,
   //   `an unknown attach refusal passes Chrome's text through without its URL`,
   //   `an attach that never answers is refused by name and frees the tab's turn`,
-  //   `an attach that answers after the bound is detached, not leaked`; real Chromium in
+  //   `an attach that answers after the bound is detached, not leaked`,
+  //   `a late attach behind a newer refused claim is detached once that turn ends`; real Chromium in
   //   tests/extension/test_debugger_uat.py.
   async function claim(tabId) {
     const before = turns.get(tabId);
@@ -127,9 +128,11 @@ globalThis.TrustyEmulation = (() => {
       throw error;
     } finally { clearTimeout(timer); }
     if (answered) return {own:true, release};
-    // A later user that finds this attachment detaches it as our leftover; with none, it is detached here.
-    attaching.then(() => {
-      if (!turns.has(tabId) && !held.has(tabId)) return chrome.debugger.detach({tabId}).catch(() => {});
+    // A late attachment is detached once every turn on the tab has ended, unless emulation now holds it: a
+    //   user refused while its turn was registered would otherwise leave it attached.
+    attaching.then(async () => {
+      while (turns.has(tabId)) await turns.get(tabId);
+      if (!held.has(tabId)) await chrome.debugger.detach({tabId}).catch(() => {});
     }, () => {});
     await release(false);
     throw hung(tabId);

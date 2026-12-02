@@ -74,9 +74,10 @@ pub const MUTATING: &[&str] = &[
 
 /// The only worker refusal fields relayed to the agent, in relay order.
 // #12244: `holder`, `cause` and `next` name who refused the debugger and the next step.
+// #12438: `stage` names the click step a refusal was reached at.
 pub const REFUSAL_FIELDS: &[&str] = &[
     "tab", "origin", "access", "document", "typed", "accepted", "entered", "holder", "cause",
-    "next",
+    "next", "stage",
 ];
 
 /// Worker names for a command it could not finish; relayed with only
@@ -87,7 +88,8 @@ pub const UNFINISHED: &[&str] = &["OutcomeUnknown", "BrowserDisconnected"];
 /// [`diagnostic_ok`] token.
 // #12255: `reason` and `site` name the check that could not confirm the outcome;
 // `landed` says where the top document saw a click a child frame missed.
-pub const UNFINISHED_FIELDS: &[&str] = &["reason", "site", "landed"];
+// #12438: `stage` names the click step reached when the outcome was lost.
+pub const UNFINISHED_FIELDS: &[&str] = &["reason", "site", "landed", "stage"];
 
 /// True for a short lowercase token (`[a-z0-9_.]`, 1 to 64 characters), the
 /// only shape a worker diagnostic takes, so no page text or URL is relayed.
