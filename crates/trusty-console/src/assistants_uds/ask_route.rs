@@ -30,7 +30,7 @@ use super::ask::{AskFailure, AskLimits, ask_socket};
 use super::routes::{
     blocking, error, instances_or_500, list_handler, turns_handler, unknown_instance,
 };
-use super::{AGENTS_APP_NAME, InstanceId, ReplyErrorKind, socket_path_in};
+use super::{AGENTS_APP_NAME, InstanceId, ReplyErrorKind, socket_path_in, stopped_reason};
 use crate::routes::origin_guard::WriteOrigins;
 use crate::server::AppState;
 use crate::tailnet_peer::AdmittedBy;
@@ -151,7 +151,8 @@ struct AskLog {
 /// order: `400` invalid id (before any filesystem or socket access); `413`
 /// body over [`MAX_ASK_BODY_BYTES`] or question over [`MAX_QUESTION_BYTES`];
 /// `400` malformed body or blank question; `404` an id `ta list` does not
-/// name, with `available`; `503` with a `ta ask-daemon` hint when no daemon serves
+/// name, with `available`; `409` `{"error","kind":"stopped","reason"}` when the
+/// instance was stopped with `ta stop` (#12453), before any dial; `503` with a `ta ask-daemon` hint when no daemon serves
 /// the socket (the console never starts one); `504` on a connect or ask
 /// timeout; `502` with a `kind` for a daemon error or a bad reply; `500` when
 /// the root or data directory cannot be resolved. No body names a path. One
@@ -244,6 +245,7 @@ async fn ask(state: &AppState, raw_id: &str, body: Body, log: &mut AskLog) -> Re
             return error(StatusCode::INTERNAL_SERVER_ERROR, e);
         }
     };
+    let home = root.join(id.as_str());
     let work_id = id.clone();
     let listed = blocking(move || {
         let available = instances_or_500(&root)?;
@@ -261,6 +263,25 @@ async fn ask(state: &AppState, raw_id: &str, body: Body, log: &mut AskLog) -> Re
             "list_failed"
         };
         return resp;
+    }
+    // #12453: a stopped instance is refused before its socket is dialed.
+    if let Some(reason) = blocking(move || Ok::<_, Response>(stopped_reason(&home)))
+        .await
+        .unwrap_or(Some(
+            "the assistant's stop marker cannot be checked, so it counts as stopped",
+        ))
+    {
+        log.outcome = "stopped";
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "error": "assistant stopped",
+                "kind": "stopped",
+                "instance": id,
+                "reason": reason,
+            })),
+        )
+            .into_response();
     }
     let data_dir = match state.assistants_data_dir() {
         Ok(dir) => dir,

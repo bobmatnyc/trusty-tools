@@ -43,12 +43,16 @@ pub mod bus;
 pub mod channels;
 // #11632: the `ta` argv dispatch left after the harness cut.
 pub mod cli;
+// #12453: `ta stop`, `ta agenda` and `ta handoff --resolve`.
+mod cli_lifecycle;
 // #11742: per-verb help and `ta list`.
 mod cli_verbs;
 pub mod env_compat;
 pub mod events;
 pub mod identity;
 pub mod intent;
+// #12453: the user-confirmed stop and the goals/commitments agenda.
+pub mod lifecycle;
 // #10746 S11: the agent-side KB glue over trusty-okf, moved from the deleted
 // trusty-kb crate (SPEC-OKF-01 §2.7.2).
 pub mod kb;

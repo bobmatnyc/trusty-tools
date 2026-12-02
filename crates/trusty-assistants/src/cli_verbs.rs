@@ -8,7 +8,7 @@
 //! prints the instance homes.
 //! Test: `subcommand_help_exits_zero_and_prints_usage`
 //! (`tests/help_exit_code.rs`), `list_names_only_instance_homes`
-//! (`tests/instance_list.rs`).
+//! (`tests/instance_list.rs`), `stopped_stays_stopped` (`tests/ask_daemon.rs`).
 
 use anyhow::{Context, Result};
 
@@ -43,6 +43,9 @@ durable `tm serve --stdio` session; tc runs `task.run` on the\n               \
 shared tcode socket\n  \
 --key <key>  Idempotency key; the same key again replays the first handoff.\n               \
 Omitted, a new key is minted and printed\n  \
+--resolve <key> [--note <text…>]\n               \
+Instead of a handoff: mark the key's delegation dealt with, so it\n               \
+is no longer listed as open. Nothing is sent or undone\n  \
 --           End of options; every later word is task text\n  \
 -h, --help   Print this help\n",
 );
@@ -53,7 +56,8 @@ const LIST_USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " list\n\n\
 Print the assistant instances, one id per line. An instance is a directory\n\
-under ~/trusty-agents/ (or $TA_ASSISTANTS_DIR) that holds instructions.md.\n\n\
+under ~/trusty-agents/ (or $TA_ASSISTANTS_DIR) that holds instructions.md.\n\
+A stopped instance's line reads `<id> (stopped)`.\n\n\
 Options:\n  -h, --help  Print this help\n",
 );
 
@@ -85,6 +89,10 @@ pub(crate) enum Verb {
     Handoff,
     List,
     McpServe,
+    /// #12453.
+    Stop,
+    /// #12453.
+    Agenda,
 }
 
 /// The usage text `<verb> --help` prints.
@@ -96,6 +104,8 @@ pub(crate) fn verb_usage(verb: Verb) -> &'static str {
         Verb::Handoff => HANDOFF_USAGE,
         Verb::List => LIST_USAGE,
         Verb::McpServe => MCP_SERVE_USAGE,
+        Verb::Stop => crate::cli_lifecycle::STOP_USAGE,
+        Verb::Agenda => crate::cli_lifecycle::AGENDA_USAGE,
     }
 }
 
@@ -103,15 +113,17 @@ pub(crate) fn verb_usage(verb: Verb) -> &'static str {
 ///
 /// Why (#11742): a help word inside a question or task text is that text,
 /// not a request for usage; only the flag region may ask for help.
-/// What: `ask` — the first word, or the word after the instance when it is
-/// the last word. `handoff` — the instance slot or a word in the flag
+/// What: `ask`, `stop`, `agenda` — the first word, or the word after the
+/// instance when it is the last word. `handoff` — the instance slot or a word in the flag
 /// region, which ends at `--` or the first word that is not `--to`/`--key`
 /// (with their values). Other verbs take no free text: any word before `--`.
 /// Test: `cli::tests::help_words_before_the_terminator_ask_for_help`.
 pub(crate) fn wants_help(verb: Verb, tail: &[String]) -> bool {
     let is_help = |w: &String| w == "--help" || w == "-h";
     match verb {
-        Verb::Ask => match tail {
+        // #12453: agenda text may hold a help word; only the first word, or
+        // the word after the instance when it is the last word, asks for help.
+        Verb::Ask | Verb::Stop | Verb::Agenda => match tail {
             [first, ..] if is_help(first) => true,
             [_, second] => is_help(second),
             _ => false,
@@ -145,7 +157,8 @@ pub(crate) fn wants_help(verb: Verb, tail: &[String]) -> bool {
 /// Why (#11742): the names `ta ask` accepts were visible nowhere.
 /// What: lists [`crate::assistants::list_instances`] under
 /// [`crate::assistants::assistants_root`]. With none, prints one line on
-/// stderr naming the root and exits 0, so stdout stays a plain list.
+/// stderr naming the root and exits 0, so stdout stays a plain list. A
+/// stopped instance prints as `<id> (stopped)` (#12453).
 /// Test: `list_names_only_instance_homes`, `list_on_an_empty_root_says_so`
 /// (`tests/instance_list.rs`).
 pub(crate) fn run_list() -> Result<()> {
@@ -160,7 +173,11 @@ pub(crate) fn run_list() -> Result<()> {
         );
     }
     for id in ids {
-        println!("{id}");
+        let home = crate::assistants::AssistantHome::under(&root, id.clone());
+        match crate::lifecycle::stop_state(&home) {
+            crate::lifecycle::StopState::Running => println!("{id}"),
+            crate::lifecycle::StopState::Stopped { .. } => println!("{id} (stopped)"),
+        }
     }
     Ok(())
 }

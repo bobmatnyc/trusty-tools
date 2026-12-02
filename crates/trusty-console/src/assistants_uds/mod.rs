@@ -91,6 +91,31 @@ pub fn daemon_hint(id: &InstanceId) -> String {
     )
 }
 
+/// The file whose existence means an instance is stopped
+/// (`trusty-assistants/src/lifecycle/mod.rs` `STOPPED_FILE`, #12453).
+/// Test: `tests::the_mirrored_constants_match_the_source`.
+pub const STOPPED_FILE: &str = "stopped.json";
+
+/// Why the instance at `home` refuses asks, or `None` when it may answer.
+///
+/// Why: #12453 — `ta stop` is terminal and the console has no stop or resume
+/// verb; it must refuse a stopped instance before dialing its socket, since
+/// a daemon from before the stop may still be serving it.
+/// What: existence of [`STOPPED_FILE`] means stopped, like `ta`; any stat
+/// error other than `NotFound` also refuses (fail closed). The marker is not
+/// parsed. The reason names no path.
+/// Test: `ask_to_a_stopped_instance_is_409_and_never_dials` (`tests/assistants_ask.rs`).
+pub fn stopped_reason(home: &Path) -> Option<&'static str> {
+    match std::fs::symlink_metadata(home.join(STOPPED_FILE)) {
+        Err(e) if e.kind() == ErrorKind::NotFound => None,
+        Ok(_) => Some(
+            "the assistant was stopped with `ta stop`; it stays stopped until its owner \
+             removes the stop marker by hand",
+        ),
+        Err(_) => Some("the assistant's stop marker cannot be checked, so it counts as stopped"),
+    }
+}
+
 /// Longest accepted instance id (`assistants/instance.rs` `MAX_ID_LEN`).
 const MAX_ID_LEN: usize = 64;
 
