@@ -10,8 +10,10 @@
 //! [`super::prompt_run::run_child`]. No tmux session is made and `tm prompt`
 //! registers nothing itself: the run's own hooks record it with the daemon,
 //! and its `SessionEnd` leaves that record Stopped, never live (#9879 AC4).
-//! With no daemon to reach, [`warn_if_unrecorded`] says so and the run goes
-//! on. Claude Code records its own transcript as for any session.
+//! A run tm kills on a timeout or a signal runs no `SessionEnd` hook, so
+//! [`end_killed_record`] posts that run's `SessionEnd` itself. With no daemon
+//! to reach, [`warn_if_unrecorded`] says so and the run goes on. Claude Code
+//! records its own transcript as for any session.
 //! Test: `prompt_tests.rs` (args, prompt source, argv) and
 //! `tests/tm_prompt_9879.rs` (the built `tm` against a fake `claude`).
 
@@ -83,6 +85,10 @@ pub(crate) async fn run(args: PromptArgs) -> i32 {
     let timeout = Duration::from_secs(args.timeout_secs);
     let end = run_child(cmd, &prompt, timeout, shutdown).await;
     drop(composed); // removes the prompt file before any output
+    // #9879: a killed run ran no SessionEnd hook; end its record here.
+    if let Some(id) = end.as_ref().ok().and_then(|e| e.killed_session_id()) {
+        end_killed_record(id, &dir).await;
+    }
     match end {
         Ok(end) => emit(&report(&end, args.json)),
         Err(e) => fail(EXIT_FAILED, &e),
@@ -115,6 +121,36 @@ async fn warn_if_unrecorded() {
              be recorded in `tm sessions`"
         );
     }
+}
+
+/// End the record of a run tm killed (#9879 AC4).
+///
+/// Why: SIGKILL of the run's group runs no `SessionEnd` hook, so the record
+/// its `SessionStart` registered would read Active until the reaper removes
+/// it.
+/// What: posts one headless-marked `SessionEnd` for `session_id` through the
+/// hook transport (`hook_notify::post_lifecycle_via_socket`), so the daemon's
+/// headless `SessionEnd` branch marks the record Stopped. Best-effort and
+/// bounded at 2 s; it prints nothing, because [`warn_if_unrecorded`] already
+/// named an unreachable daemon, and it never changes the exit code.
+/// Test: `a_timed_out_run_leaves_its_record_stopped`.
+async fn end_killed_record(session_id: &str, dir: &Path) {
+    use trusty_mpm::core::headless_prompt::{HEADLESS_PROMPT_VALUE, mark_payload};
+    let mut payload = serde_json::json!({
+        "hook_event_name": "SessionEnd",
+        "session_id": session_id,
+        "cwd": dir.to_string_lossy(),
+        "reason": "other",
+    });
+    mark_payload(&mut payload, Some(HEADLESS_PROMPT_VALUE));
+    let body = serde_json::json!({
+        "session_id": session_id,
+        "event": "SessionEnd",
+        "payload": payload,
+    });
+    let url = trusty_mpm::core::resolve_daemon_url(None);
+    let client = trusty_mpm::client::http_client::default_client();
+    super::hook_notify::post_lifecycle_via_socket(&client, &url, &body).await;
 }
 
 fn fail(code: i32, err: &anyhow::Error) -> i32 {
