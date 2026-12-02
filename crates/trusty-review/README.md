@@ -634,8 +634,10 @@ mere credential presence) because it issues a GitHub ticket fetch and is opt-in.
 Turn it on explicitly:
 
 ```bash
-# Env (one-shot)
-TRUSTY_REVIEW_CONTEXT_CONFORMANCE_ENABLED=true trusty-review serve
+# Env (one-shot): applies to every review the MCP stdio process runs.
+# `mcp` is a foreground stdio JSON-RPC process, not a daemon; it exits when
+# its client closes stdin.
+TRUSTY_REVIEW_CONTEXT_CONFORMANCE_ENABLED=true trusty-review mcp
 
 # …or in $XDG_CONFIG_HOME/trusty-review/config.toml
 [context.sources.conformance]
