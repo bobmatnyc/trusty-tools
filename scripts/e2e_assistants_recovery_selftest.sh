@@ -25,6 +25,15 @@
 #                  directory (the port already answers) removes it again
 #     dry-run      valid arguments print the plan, exit 0, leave --dir empty
 #                  and run neither stub
+#     miss-*       the turn check (scripts/lib/e2e_assistants_checks.sh, the
+#                  one the script calls after every turn) exits non-zero with
+#                  a "FAIL: ... turn log is [got], expected [want]" line for
+#                  a wrong turn, a missing turn, a swapped order and an absent
+#                  log, and exits 0 for a matching log (the control)
+#     commit-*     the evidence commit is --commit, else the checkout's HEAD,
+#                  else the revision in `ta --version`, else the whole version
+#                  line, and "unknown" only with no source at all
+#     usage-commit --commit without a value exits 2; with a value it is accepted
 #
 # Usage: ./scripts/e2e_assistants_recovery_selftest.sh
 # Exit:  0 when every case behaves; 1 naming each case that does not.
@@ -87,6 +96,8 @@ expect usage-none 2 "usage:"
 expect usage-unknown 2 "unknown argument: --bogus" --ta-bin "$TA" --console-bin "$CONSOLE" --bogus
 expect usage-missing 2 "are required" --ta-bin "$TA"
 
+expect usage-commit 2 "usage:" --ta-bin "$TA" --console-bin "$CONSOLE" --commit
+
 expect bin-relative 1 "not absolute" --ta-bin ta --console-bin "$CONSOLE" --bind "$BIND"
 expect bin-not-exec 1 "not an executable" --ta-bin "$TA" --console-bin "$WORK/plain" --bind "$BIND"
 
@@ -141,6 +152,43 @@ DRY="$(empty_dir dry)"
 expect dry-run 0 "dry run; nothing created or started" --ta-bin "$TA" --console-bin "$CONSOLE" --bind "$BIND" --dir "$DRY" --dry-run
 [ -z "$(ls -A "$DRY")" ] || fail "dry-run: --dir is no longer empty"
 [ ! -e "$WORK/ta.ran" ] && [ ! -e "$WORK/console.ran" ] || fail "dry-run: a stub binary ran"
+expect dry-run-commit 0 "dry run; nothing created or started" --ta-bin "$TA" --console-bin "$CONSOLE" --bind "$BIND" --dir "$DRY" --commit abc1234 --dry-run
+
+# miss-*: the turn check must exit non-zero on any miss. Each case runs the
+# real check function in a child bash, so its `exit 1` ends only the child.
+CHECKS="$SCRIPT_DIR/lib/e2e_assistants_checks.sh"
+turn_line() { printf '{"question":"%s","answer":"echo"}\n' "$1"; }
+{ turn_line q1; turn_line q2; } > "$WORK/turns.jsonl"
+# miss NAME RC PATTERN FILE EXPECTED...
+miss() {
+  local name="$1" want="$2" pattern="$3" file="$4" rc=0
+  shift 4
+  ME=selftest bash -c '. "$1"; shift; expect_turns "$@"' _ "$CHECKS" a "$file" "$@" > "$WORK/$name.out" 2>&1 || rc=$?
+  if [ "$rc" -ne "$want" ]; then
+    fail "$name: exit $rc, expected $want: $(head -c 300 "$WORK/$name.out")"
+  elif [ -n "$pattern" ] && ! grep -q -- "$pattern" "$WORK/$name.out"; then
+    fail "$name: output lacks '$pattern': $(head -c 300 "$WORK/$name.out")"
+  else
+    echo "ok: $name"
+  fi
+}
+miss miss-control 0 "" "$WORK/turns.jsonl" q1 q2
+miss miss-wrong 1 "FAIL: a turn log is \[q1 q2\], expected \[q1 q3\]" "$WORK/turns.jsonl" q1 q3
+miss miss-missing 1 "FAIL: a turn log is \[q1 q2\], expected \[q1 q2 q3\]" "$WORK/turns.jsonl" q1 q2 q3
+miss miss-order 1 "FAIL: a turn log is \[q1 q2\], expected \[q2 q1\]" "$WORK/turns.jsonl" q2 q1
+miss miss-no-log 1 "FAIL: a turn log is \[\], expected \[q1\]" "$WORK/absent.jsonl" q1
+
+# commit-*: the evidence commit, source by source.
+commit_of() { bash -c '. "$1"; shift; resolve_commit "$@"' _ "$CHECKS" "$@"; }
+VERSION_LINE="trusty-assistants v0.1.0 (4e94dce51, 2026-12-03T02:39:26+07:00)"
+[ "$(commit_of abc123 "$WORK" "$VERSION_LINE")" = "abc123" ] || fail "commit-explicit: --commit did not win"
+if git -C "$SCRIPT_DIR" rev-parse HEAD > "$WORK/head.sha" 2>/dev/null; then
+  [ "$(commit_of "" "$SCRIPT_DIR" "$VERSION_LINE")" = "$(cat "$WORK/head.sha")" ] || fail "commit-git: not the checkout HEAD"
+fi
+[ "$(commit_of "" "$WORK" "$VERSION_LINE")" = "4e94dce51" ] || fail "commit-version: not the ta --version revision"
+[ "$(commit_of "" "$WORK" "trusty-assistants v0.1.0")" = "trusty-assistants v0.1.0" ] || fail "commit-version-whole: not the version line"
+[ "$(commit_of "" "$WORK" "")" = "unknown" ] || fail "commit-none: not unknown with no source"
+echo "ok: commit-*"
 
 if [ -n "$FAILED" ]; then
   echo "e2e_assistants_recovery_selftest: FAILED:$FAILED" >&2
