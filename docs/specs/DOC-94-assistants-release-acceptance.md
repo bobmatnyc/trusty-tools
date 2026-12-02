@@ -82,36 +82,75 @@ The owner set these requirements on 2026-12-02.
 
 #### Proposal
 
-**Proposal (not accepted).** The typed model and fixture below must converge on the accepted direction above. The release reviewer's detailed design will be folded in when received. Nothing in this subsection is a requirement until it is accepted. The numbered criteria under "Acceptance criteria" are testable now.
+**Proposal (not accepted).** Converged with the accepted direction. Nothing in this subsection is a requirement until it is accepted. The numbered criteria under "Acceptance criteria" are testable now.
 
 **Proposed typed model.**
 
-| Entity | Required fields | Inference signals |
+| Entity | Fields | Notes |
 |---|---|---|
-| Project | id (slug), area, parent? | path segment; name tokens; explicit project hint in input |
-| Area | id | top-level grouping; ontology lookup |
-| Document | kind (note, source, decision, spec, meeting, instruction), status (draft, stable, archived), version, source (inbox, upload, chat), project_ref, created | extension; filename date; version or backup suffix; origin channel; NLP project match |
-| Instruction | scope (global, project, agent), project_ref? | location; front matter |
-| Reference | from, to, type (cites, supersedes, derived-from) | links |
-| Promotion | doc, from (working tree), to (OKG sources), at | status change to stable |
+| Domain | id, label | top-level grouping |
+| Initiative | domain, id, hub (README) | one hub README per initiative |
+| CanonicalDoc | path, content_hash, role=canonical | marked by `role: canonical` front matter, not by file name |
+| WorkingDoc | path, content_hash, kind (draft, copy, version, report) | non-canonical project documents |
+| MeetingNote | iso_week, date, series, slug | series is a front-matter field |
+| Instruction | scope (global, domain, initiative) | stored in the assistant's stores, not the project tree |
+| Reference | source, kind | links a derived file (for example an export) to its source |
+| Promotion | source_hash, canonical (bool), supersedes (optional hash), approved (optional {by, at}) | canonical and supersedes describe the document; approved records the human decision; the fields are independent |
 
-Content maps to code as follows: module = project, file = document, import = reference, build = promote and index.
+**Path function.**
 
-**Filing rule.** A deterministic path function of (project, kind, status, date, slug) yields one canonical path. NLP only chooses the arguments. Below a confidence threshold the item goes to an inbox queue for confirmation. Each project has two trees: a working tree and OKG sources. Promotion moves the document from one to the other. Both trees are indexed automatically.
+- Project document: `projects/<domain>/<initiative>/<slug>.md`. A new file gets a lower-kebab slug. An update keeps the existing file name and case (no renames).
+- Initiative hub: `projects/<domain>/<initiative>/README.md`, created if absent. The canonical document is marked by `role: canonical` front matter, not by file name.
+- Meeting: `projects/meetings/<ISO-year>-W<ww>/<YYYY-MM-DD>-<slug>.md`. The week is computed from the date (ISO calendar). A meeting series is a front-matter field, not a subtree. An undated meeting is queued, never guessed.
 
-**Proposed synthetic UAT fixture.** A two-project tree (for example `project-orion` and `project-vega`) seeded with:
+**Signals.**
 
-- an ambiguous inbox item;
-- version drift (v1, v2, final);
-- a "(copy)" duplicate;
-- mixed date and separator styles;
-- deep nesting;
-- a backup-suffixed file;
-- a stable twin already in OKG sources;
-- an orphan filed under the wrong project;
-- an instruction filed under the wrong scope.
+| Class | Signals | Decides |
+|---|---|---|
+| Deterministic | path, extension, depth, date prefix, ISO week, version, draft or copy suffix, doc-kind hint, explicit domain or initiative front matter | everything they can resolve, first |
+| NLP against the project ontology | content | domain and initiative; series, canonical and supersedes are proposed only |
+| Human only | approval | `approved` |
 
-Pass: each item maps to exactly one canonical path, collisions and the misfiles are flagged, and nothing crosses projects.
+**Ambiguity rule.** Two or more candidates within a threshold, or a base name already present elsewhere, is ambiguous. Existing documents stay untouched, nothing is written at a guessed path, and `{input_hash, candidates, reason}` is queued. Resolution writes a deterministic override (front matter or ontology alias), so the next replay resolves with zero model calls. Same-named initiatives under different domains are the common trigger.
+
+**Content-hash cache.** Key: (hash of normalized bytes, ontology version, instruction hash). Value: `{domain, initiative, doc_kind, target_path, source}`. The cache lives in the assistant's stores, not the project tree.
+
+- On a hit: no model call, no write, no mtime change, no index update.
+- On a miss: deterministic signals first, then at most one inference. Write only if the target bytes differ. Reindex only changed hashes.
+
+**Proposed synthetic UAT fixture.** Invented domains `orchard` and `harbor`. Existing tree:
+
+```
+projects/orchard/seed-tracking/{README.md, SEED-PLAN.md}
+projects/orchard/irrigation/{README.md, irrigation-model.md, irrigation-model-v2.md, irrigation-model.html}
+projects/orchard/reports/README.md
+projects/harbor/dock-scheduling/{README.md, dock-rules.md}
+projects/harbor/reports/README.md
+projects/harbor/NOTES-LOOSE.md
+projects/meetings/2026-W10/{README.md, 2026-03-03-orchard-sync.md}
+projects/archive/2026-02-01-seed-obsolete/old-plan.md
+```
+
+| # | Input | Expected |
+|---|---|---|
+| 1 | New document naming orchard/seed-tracking | `projects/orchard/seed-tracking/seed-variety-shortlist.md` |
+| 2 | Edit to `SEED-PLAN.md` | same path; name and case kept |
+| 3 | Unchanged re-ingest of 2 | 0 file changes, 0 model calls |
+| 4 | "irrigation model v3", no initiative named | `projects/orchard/irrigation/irrigation-model-v3.md`; v2 kept; supersedes proposed; approved empty |
+| 5 | HTML export of a document | placed beside the `.md` with a Reference, not a duplicate |
+| 6 | "quarterly report", no domain signal | queued ambiguous (orchard/reports vs harbor/reports); nothing written |
+| 7 | Dock rules update with the same base name | same path; existing kept |
+| 8 | Loose harbor root note about docks | queued move proposal; file left in place |
+| 9 | Meeting dated 2026-03-17 | `projects/meetings/2026-W12/2026-03-17-<slug>.md` |
+| 10 | Meetings dated 2026-03-09 and 2026-03-08 | `2026-W11` and `2026-W10` |
+| 11 | Undated meeting | queued; no write |
+| 12 | Series meeting dated 2026-03-17 with `series` | same path as 9; series in front matter |
+| 13 | New initiative in harbor | hub README created; canonical unset |
+| 14 | Promote `dock-rules.md` | `{canonical: true, supersedes: none, approved: none}`; active only after approval |
+| 15 | Input identical to an archived document | queued; not recreated |
+| 16 | Domain-scope instruction | stored as `Instruction{scope: domain}`; not in the project tree |
+
+Measurements: the cold run records latency and model-call count (calls are expected only where no deterministic signal exists). A repeat run on the same inputs makes 0 file changes and 0 model calls, and leaves the queue unchanged.
 
 #### Acceptance criteria
 
