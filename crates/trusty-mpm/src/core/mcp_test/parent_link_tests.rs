@@ -235,7 +235,10 @@ async fn spawner_helper() {
         .expect("the probe left a daemon serving the override socket");
     let pid = trusty_common::uds::peer_pid(&stream).expect("daemon peer pid");
     drop(stream);
-    eprintln!("#12519 helper: daemon pid {pid}");
+    eprintln!(
+        "#12519 helper: daemon pid {pid}, helper pid {}",
+        std::process::id()
+    );
     std::fs::write(&out, pid.to_string()).expect("write daemon pid");
     if end == "panic" {
         panic!("#12519 helper: deliberate panic after the probe");
