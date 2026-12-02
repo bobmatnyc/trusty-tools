@@ -35,10 +35,9 @@
 //!   the access prompt once. A hook that meets it does not wait out
 //!   [`KEYCHAIN_TIMEOUT`]: the guard's 8 s deadline (release builds,
 //!   GP-049 `guard-timeout`) or Claude Code's 10 s hook timeout (debug
-//!   builds) ends the run first. The release deadline refuses with the timeout
-//!   text, not the presence remedy; the debug timeout refuses only in the
-//!   Architect's session (`onFailure: "block"`), and a PM or agent call runs
-//!   (#12435).
+//!   builds) ends the run first. In the Architect's session either one
+//!   refuses with the timeout text, not the presence remedy; a PM or agent
+//!   call runs (#12435).
 //!
 //! Test: `presence_tests.rs` (`a_forged_grant_without_the_key_is_refused`,
 //! `a_sandbox_key_file_round_trips_and_refuses_a_symlink`);

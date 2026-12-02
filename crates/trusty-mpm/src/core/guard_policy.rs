@@ -163,15 +163,17 @@ pub fn render_markdown() -> String {
          `TM_UPDATE_GUARD_POLICY_DOC=1 cargo test -p trusty-mpm --lib policy_doc_matches_table`.\n\n\
          Every `tm hook --pm-guard` and `tm hook --egress-guard` refusal ends with \
          `[policy <id> <rule>; source: <source>]`.\n\n\
-         When the guard fails (it panics, errors, or, in a release build, has not decided 8 s \
-         after it starts) it still refuses writes; read-only tools and exactly `tm doctor`, \
-         `tm install ...` and `cargo install trusty-mpm --version <v> --locked` run. A debug \
-         build arms no watchdog, because an unoptimized `tm` can take longer than 8 s on a \
-         megabyte command; there a stall falls through to Claude Code's 10 s hook timeout. The PM \
-         and agent hook entry sets no `onFailure` (#12435); the Architect's entry keeps \
-         `onFailure: \"block\"`, so in the Architect's session a guard hook that times out, or a \
-         `tm` binary that is missing or cannot start, refuses every tool: from a terminal outside \
-         the session, reinstall with \
+         In a PM or agent Claude Code session a guard that fails (it panics, errors, or, in a \
+         release build, has not decided 8 s after it starts) lets the call run, and the hook \
+         entry sets no `onFailure`, so a hook timeout or a `tm` binary that is missing or cannot \
+         start lets it run too (#12435). In the Architect's session a failing guard still refuses \
+         writes; read-only tools and exactly `tm doctor`, `tm install ...` and \
+         `cargo install trusty-mpm --version <v> --locked` run. A debug build arms no watchdog, \
+         because an unoptimized `tm` can take longer than 8 s on a megabyte command; there a \
+         stall falls through to Claude Code's 10 s hook timeout. The Architect's entry keeps \
+         `onFailure: \"block\"`, so there a guard hook that times out, or a `tm` binary that \
+         is missing or cannot start, refuses every tool: from a terminal outside the session, \
+         reinstall with \
          `cargo install trusty-mpm --version <v> --locked`, or set `[pm_guard] enabled = false` \
          in `~/.trusty-mpm/config.toml` and relaunch the session.\n\n", // path-literal: allow
         "| Id | Rule | Binds | Absolute | Architect core limit | Source | Summary |\n\

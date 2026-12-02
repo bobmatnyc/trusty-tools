@@ -82,10 +82,9 @@ program reading it shows an access prompt.
   access prompt once; allow it for `tm` by running `tm presence local` at the
   Studio. A hook that meets the prompt does not wait for it: the guard's
   8-second deadline (release builds, GP-049 `guard-timeout`) or Claude Code's
-  10-second hook timeout (debug builds) ends the run. The release deadline
-  refuses with the timeout text, not the `tm presence local` remedy. The debug
-  timeout refuses only in the Architect's session (`onFailure: "block"`); a PM
-  or agent call runs (#12435).
+  10-second hook timeout (debug builds) ends the run. In the Architect's
+  session either one refuses with the timeout text, not the
+  `tm presence local` remedy; a PM or agent call runs (#12435).
 - The key moves to the file `architect-launch/presence-hmac.key` in the
   scratch home only under the sandbox's full marker: `TRUSTY_SANDBOX=1`, a
   non-empty `TRUSTY_DATA_DIR_OVERRIDE`, and a `$HOME` that is not the

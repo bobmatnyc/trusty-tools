@@ -8,8 +8,10 @@
 //! refusal of EVERY tool, which locks a session out of its own repair
 //! (#12435: only the Architect's entry still carries it; a PM or agent entry
 //! fails open). This
-//! module decides in-process first: a failure refuses writes and lets the
-//! fixed recovery allowlist through (`pm_guard_recovery`). It also gives every
+//! module decides in-process first: in the Architect's session a failure
+//! refuses writes and lets the fixed recovery allowlist through
+//! (`pm_guard_recovery`); in a PM or agent session it allows the call
+//! (#12435, `FailMode`). It also gives every
 //! deny site one call that audits under the policy's own label (#10641).
 //! What: [`Decision`] lets exactly one decision object reach stdout; [`emit`]
 //! prints through the process-wide one. [`refuse`] audits and emits a deny.
@@ -30,7 +32,7 @@ use serde_json::Value;
 use trusty_mpm::core::guard_policy::{self, GuardPolicy};
 
 use crate::commands::pm_guard_deny_log::{DenyContext, audit_denied_tool};
-use crate::commands::pm_guard_recovery::failure_verdict;
+use crate::commands::pm_guard_recovery::{FailMode, failure_verdict};
 use crate::commands::pm_guard_response::build_pm_guard_deny_response;
 
 /// By when, from process start, the guard decides or the watchdog does.
@@ -149,14 +151,16 @@ pub(crate) async fn refuse(refused: &DenyContext<'_>, policy: &GuardPolicy, reas
 /// Why: a judgement can block its thread (a CPU-bound scan, a slow
 /// filesystem), so only another OS thread can decide in time.
 /// What: after `wait`, applies [`failure_verdict`] under
-/// [`guard_policy::GUARD_TIMEOUT`] to `payload()`: a deny is printed through
+/// [`guard_policy::GUARD_TIMEOUT`] and `mode` to `payload()`: a deny is printed through
 /// `decision`, an allow claims it. Both do nothing once decided. Then
 /// `on_expire` runs — `exit(0)` in production, so a printed decision is not
 /// discarded by Claude Code's cancel.
-/// Test: `a_slow_judgement_is_decided_by_the_watchdog`.
+/// Test: `a_slow_judgement_is_decided_by_the_watchdog`,
+/// `a_pm_session_watchdog_allows_a_write_12435`.
 pub(crate) fn spawn_watchdog(
     decision: &'static Decision,
     wait: Duration,
+    mode: FailMode,
     payload: impl FnOnce() -> Option<Value> + Send + 'static,
     mut out: impl Write + Send + 'static,
     on_expire: impl FnOnce() + Send + 'static,
@@ -165,7 +169,8 @@ pub(crate) fn spawn_watchdog(
         std::thread::sleep(wait);
         let payload = payload();
         let how = "it did not decide before its deadline";
-        match failure_verdict(&guard_policy::GUARD_TIMEOUT, how, payload.as_ref()) {
+        // #12435: `mode` decides whether the timeout refuses at all.
+        match failure_verdict(&guard_policy::GUARD_TIMEOUT, how, payload.as_ref(), mode) {
             Some(deny) => {
                 decision.print_once(&mut out, &deny);
             }
@@ -183,13 +188,15 @@ pub(crate) fn spawn_watchdog(
 /// so a test can drive every arm without the process-wide state.
 /// What: polls `run` under `catch_unwind`. A completed run, or a failure
 /// after a decision was printed, is `None`; otherwise [`failure_verdict`]
-/// under [`guard_policy::GUARD_FAILURE`] — `None` (allow) for the recovery
-/// allowlist, else the deny.
+/// under [`guard_policy::GUARD_FAILURE`] and `mode` — `None` (allow) for a
+/// PM or agent session (#12435) or the recovery allowlist, else the deny.
 /// Test: `a_panicking_guard_denies`, `an_erroring_guard_denies`,
 /// `a_failing_guard_allows_a_recovery_command`,
-/// `a_completed_guard_keeps_its_own_answer`.
+/// `a_completed_guard_keeps_its_own_answer`,
+/// `a_pm_session_guard_error_or_panic_allows_12435`.
 pub(crate) async fn fail_closed<F>(
     run: F,
+    mode: FailMode,
     already_printed: impl Fn() -> bool,
     payload: impl Fn() -> Option<Value>,
 ) -> Option<Value>
@@ -204,13 +211,14 @@ where
     if already_printed() {
         return None;
     }
-    failure_verdict(&guard_policy::GUARD_FAILURE, &how, payload().as_ref())
+    failure_verdict(&guard_policy::GUARD_FAILURE, &how, payload().as_ref(), mode)
 }
 
 /// `tm hook --pm-guard` entry point: `pm_guard::pm_guard` that fails closed,
-/// bar the recovery allowlist.
+/// bar the recovery allowlist, in the Architect's session and open in a PM or
+/// agent session (#12435).
 ///
-/// What: when [`watchdog_enabled`] (release builds), arms [`spawn_watchdog`]
+/// What: reads [`FailMode::ambient`] once. When [`watchdog_enabled`] (release builds), arms [`spawn_watchdog`]
 /// for what is left of [`GUARD_DEADLINE`]; runs the guard under
 /// [`fail_closed`], emits a returned deny, then claims the decision so the
 /// watchdog cannot decide during shutdown. Always `Ok`.
@@ -219,19 +227,21 @@ where
 /// end in `tests/tm_hook_pm_guard.rs`.
 pub(crate) async fn run(url: &str, started: std::time::Instant) -> anyhow::Result<()> {
     let payload = || PAYLOAD.get().cloned();
+    // #12435: only the Architect's launch stamp keeps the failure arms closed.
+    let mode = FailMode::ambient();
     // #10641: decide before Claude Code's 10 s cancel, so the allowlist
     // applies — release builds only (Architect ruling, option 3). A plain
     // `if` on a const, not `#[cfg]`, so the debug build still compiles and
     // lints the watchdog path.
     if watchdog_enabled() {
         let wait = GUARD_DEADLINE.saturating_sub(started.elapsed());
-        spawn_watchdog(&DECISION, wait, payload, std::io::stdout(), || {
+        spawn_watchdog(&DECISION, wait, mode, payload, std::io::stdout(), || {
             std::process::exit(0)
         });
     }
     // #10600: a guard that panics or errors decides here; it never exits non-zero.
     let guard = crate::commands::pm_guard::pm_guard(url, started);
-    if let Some(deny) = fail_closed(guard, || DECISION.is_decided(), payload).await {
+    if let Some(deny) = fail_closed(guard, mode, || DECISION.is_decided(), payload).await {
         emit(deny);
     }
     DECISION.claim();

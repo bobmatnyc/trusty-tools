@@ -18,6 +18,8 @@ const PM_AGENT: &[Role] = &[Role::Pm, Role::Agent];
 const PM_ARCHITECT: &[Role] = &[Role::Pm, Role::Architect];
 const PM: &[Role] = &[Role::Pm];
 const AGENT: &[Role] = &[Role::Agent];
+// #12435: a failed guard refuses only in the Architect's session.
+const ARCHITECT: &[Role] = &[Role::Architect];
 
 // The Architect core hard limits an entry cites (`content/instructions/architect/core.md`).
 const GUARD_STAYS_ON: Option<&str> = Some("the guard stays on");
@@ -60,9 +62,9 @@ pub static UNCLASSIFIABLE_PAYLOAD: GuardPolicy = policy(
 pub static GUARD_FAILURE: GuardPolicy = policy(
     "GP-003",
     "guard-failure",
-    "A guard run that panics or errors before deciding refuses the call, bar the recovery allowlist.",
-    "#10600, #10641",
-    ALL,
+    "In the Architect's session a guard run that panics or errors before deciding refuses the call, bar the recovery allowlist; a PM or agent call runs.",
+    "#10600, #10641, #12435",
+    ARCHITECT,
     true,
     GUARD_STAYS_ON,
 );
@@ -423,9 +425,9 @@ pub static PM_TOOL_POLICY: GuardPolicy = policy(
 pub static GUARD_TIMEOUT: GuardPolicy = policy(
     "GP-049",
     "guard-timeout",
-    "Release builds: a guard run that has not decided by its 8 s deadline refuses the call, bar the recovery allowlist.",
-    "#10600, #10641",
-    ALL,
+    "Release builds, Architect's session: a guard run that has not decided by its 8 s deadline refuses the call, bar the recovery allowlist; a PM or agent call runs.",
+    "#10600, #10641, #12435",
+    ARCHITECT,
     true,
     GUARD_STAYS_ON,
 );
