@@ -3,11 +3,6 @@
   "repo": "architect",
   "sha": "0fbbc81eedbd44359fd8f6b884d6cb018abc7908",
   "scripts": {
-   "scripts/effort-governor.py": {
-    "repo": "architect",
-    "sha": "0fbbc81eedbd44359fd8f6b884d6cb018abc7908",
-    "blob": "55e14e60463caf5db0c044f8880a76b89b57d807"
-   },
    "scripts/effort-send.sh": {
     "repo": "architect",
     "sha": "0fbbc81eedbd44359fd8f6b884d6cb018abc7908",
@@ -43,6 +38,14 @@
     "sha": "0fbbc81eedbd44359fd8f6b884d6cb018abc7908",
     "blob": "e47ab52fe495a249265f227a769f20870a6d1e06"
    }
+  }
+ },
+ "bundled_source": {
+  "repo": "trusty-tools",
+  "commit": "6ef3c3d5ada7955f6fab54f114d2a09b26fa525d",
+  "scripts_tree": "e2d959fd99d548a45f51efcb777ad935fafc7a49",
+  "scripts": {
+   "effort-governor.py": "499822d3f95f1c563d8fb6b63bccd280f0f0e34f"
   }
  },
  "now": 1791694800.0,
@@ -337,6 +340,93 @@
    "state_after": null
   },
   {
+   "name": "gov_skip_named_architect",
+   "argv": [
+    "--sessions",
+    "tm-architect,tm-boss,tm-boss-poll,tm-supervisor-collector,tm-a"
+   ],
+   "ledger": [
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 99, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
+   ],
+   "state": null,
+   "tmux": null,
+   "env": {
+    "ARCHITECT_SESSION": "tm-boss"
+   },
+   "stdout": "tm-a low acct-one@example.com at 99%\ntm-architect low acct-one@example.com at 99%\n",
+   "stderr": "",
+   "code": 0,
+   "calls": [],
+   "state_after": null
+  },
+  {
+   "name": "gov_skip_named_poller",
+   "argv": [
+    "--sessions",
+    "tm-architect,tm-architect-poll,tm-p,tm-a"
+   ],
+   "ledger": [
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 99, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
+   ],
+   "state": null,
+   "tmux": null,
+   "env": {
+    "ARCHITECT_POLL_SESSION": "tm-p"
+   },
+   "stdout": "tm-a low acct-one@example.com at 99%\ntm-architect-poll low acct-one@example.com at 99%\n",
+   "stderr": "",
+   "code": 0,
+   "calls": [],
+   "state_after": null
+  },
+  {
+   "name": "gov_skip_empty_names",
+   "argv": [
+    "--sessions",
+    "tm-architect,tm-architect-poll,tm-architect-ilio,tm-a"
+   ],
+   "ledger": [
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 99, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
+   ],
+   "state": null,
+   "tmux": null,
+   "env": {
+    "ARCHITECT_SESSION": "",
+    "ARCHITECT_POLL_SESSION": ""
+   },
+   "stdout": "tm-a low acct-one@example.com at 99%\ntm-architect-ilio low acct-one@example.com at 99%\n",
+   "stderr": "",
+   "code": 0,
+   "calls": [],
+   "state_after": null
+  },
+  {
+   "name": "gov_live_named_architect",
+   "argv": [],
+   "ledger": [
+    "{\"ts\": \"2026-10-11T04:58:00Z\", \"account\": \"acct-one@example.com\", \"pct5h\": 10, \"reset5h\": \"2026-10-11T07:20:00Z\", \"pctwk\": 96, \"resetwk\": \"2026-10-17T15:00:00Z\"}"
+   ],
+   "state": null,
+   "tmux": {
+    "out": "tm-a\ntm-boss\ntm-boss-poll\ntm-architect\n",
+    "exit": 0
+   },
+   "env": {
+    "ARCHITECT_SESSION": "tm-boss"
+   },
+   "stdout": "tm-a low acct-one@example.com at 96%\ntm-architect low acct-one@example.com at 96%\n",
+   "stderr": "",
+   "code": 0,
+   "calls": [
+    [
+     "list-sessions",
+     "-F",
+     "#{session_name}"
+    ]
+   ],
+   "state_after": null
+  },
+  {
    "name": "gov_empty_ledger",
    "argv": [
     "--sessions",
@@ -402,7 +492,7 @@
     "exit": 0
    },
    "env": {},
-   "stdout": "tm-a low acct-one@example.com at 96%\ntm-b low acct-one@example.com at 96%\n",
+   "stdout": "tm-a low acct-one@example.com at 96%\ntm-architect-ilio-poll low acct-one@example.com at 96%\ntm-b low acct-one@example.com at 96%\n",
    "stderr": "",
    "code": 0,
    "calls": [
@@ -428,7 +518,7 @@
    "env": {
     "TMUX_SOCKET": "/tmp/session-fixture.sock"
    },
-   "stdout": "tm-a low acct-one@example.com at 96%\ntm-b low acct-one@example.com at 96%\n",
+   "stdout": "tm-a low acct-one@example.com at 96%\ntm-architect-ilio-poll low acct-one@example.com at 96%\ntm-b low acct-one@example.com at 96%\n",
    "stderr": "",
    "code": 0,
    "calls": [

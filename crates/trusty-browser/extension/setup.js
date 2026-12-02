@@ -40,9 +40,18 @@ async function request(message) {
 }
 // Owner ruling Dqw 2026-11-16: a refusal shows the broker's reason code, never a bare "Unauthorized".
 // Test: tests/test_activation_dom.py `test_a_refused_connect_shows_the_broker_reason_code`.
+// #12436: a refusal with a known remedy names its cause and what to do, still followed by the code.
+// Test: tests/js/popup.test.mjs `a parent-not-chrome refusal tells the owner to relaunch Chrome`.
+const REMEDIES = {
+  host_parent_not_chrome: "Trusty Browser could not confirm this is Google Chrome from /Applications."
+    + " If Chrome updated while it was running, relaunch Chrome (quit it, then open it again) and click Connect.",
+};
 function errorMessage(error) {
   if (/native messaging host|enrollment disconnected|BrowserDisconnected/i.test(error.message)) {
     return "Trusty Browser could not reach its local service. Start the service and try again.";
+  }
+  if (typeof error.reason === "string" && Object.hasOwn(REMEDIES, error.reason)) {
+    return REMEDIES[error.reason] + " (" + error.reason + ")";
   }
   return error.reason ? error.message + " (" + error.reason + ")" : error.message;
 }
@@ -67,51 +76,7 @@ function render(state) {
   $("online").hidden = !state.connected;
   $("connected-email").textContent = state.connected ? state.email : "";
   connectButton.disabled = false;
-  if (state.connected) void renderTyping(); else $("typing-grants").replaceChildren();
 }
-// Why: typing into a secret field needs the owner's grant for that exact site, made here by a click (#12246).
-// What: offers the active tab's origin (https, or http on 127.0.0.1), lists the profile's typing grants with
-//   a Revoke button each. Disconnect ends them in the broker.
-// Test: tests/js/grants.test.mjs `a typing grant is created only from the action popup`.
-let typingSite = null;
-async function activeSite() {
-  try {
-    const [tab] = await chrome.tabs.query({active:true, currentWindow:true});
-    const url = new URL(tab?.url ?? "");
-    if (url.protocol === "https:" || (url.protocol === "http:" && url.hostname === "127.0.0.1")) return url.origin;
-  } catch { /* No tab or no URL access: nothing to offer. */ }
-  return null;
-}
-async function renderTyping() {
-  typingSite = await activeSite();
-  $("typing-site").textContent = typingSite ?? "this site";
-  $("allow-typing").hidden = typingSite === null;
-  const list = $("typing-grants");
-  try {
-    const {grants} = await request({type:"typing_grants"});
-    list.replaceChildren(...grants.map(g => {
-      const item = document.createElement("li"), revoke = document.createElement("button");
-      item.textContent = g.site + " ";
-      revoke.className = "secondary";
-      revoke.textContent = "Revoke";
-      revoke.addEventListener("click", async () => {
-        try { await request({type:"revoke_typing_grant", grant:g.grant}); } catch (error) { statusLine.textContent = errorMessage(error); }
-        void renderTyping();
-      });
-      item.append(revoke);
-      return item;
-    }));
-  } catch (error) { statusLine.textContent = errorMessage(error); }
-}
-$("allow-typing").addEventListener("click", async () => {
-  if (!typingSite) return;
-  statusLine.textContent = "";
-  try {
-    await request({type:"typing_grant", site:typingSite});
-    statusLine.textContent = "Typing into password fields allowed on " + typingSite;
-  } catch (error) { statusLine.textContent = errorMessage(error); }
-  void renderTyping();
-});
 async function load() {
   try {
     const state = await request({type:"status"});

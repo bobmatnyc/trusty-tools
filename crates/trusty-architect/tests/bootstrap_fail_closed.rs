@@ -1,8 +1,10 @@
 //! #12290 W3b-1: architect-start and init fail closed (the departures in `crate::bootstrap`).
 //!
-//! The script exits 0 when the poller does not start or the RC restore fails;
-//! the port exits 1 after the rest of its output, and `init --start` stops
-//! there. With no checkout every verb refuses.
+//! The script exits 0 when the RC restore fails; the port exits 1 after the
+//! rest of its output. A poller that does not start stops both (#12433: the
+//! bundled script does too), and `init --start` stops there. With no
+//! checkout every verb refuses. #12433 adds the bundled script's cadence,
+//! session, socket and config-refusal behaviour.
 
 use std::path::{Path, PathBuf};
 
@@ -81,7 +83,8 @@ fn args(a: &[&str]) -> Vec<String> {
 }
 
 /// Why: a poller that did not start leaves the install half-deployed (#12290).
-/// What: `start-fleet-poll.sh` exits 3: the report still prints, the exit is 1.
+/// What: `start-fleet-poll.sh` exits 3: #12433: the run stops with the
+/// bundled script's `not started` line, before the interval line, exit 1.
 /// Test: this test.
 #[test]
 fn start_fails_when_the_poller_does_not_start() {
@@ -92,8 +95,11 @@ fn start_fails_when_the_poller_does_not_start() {
     );
     let lookup = |k: &str| wd.env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
     let out = start::run(&[], &wd.deps(&lookup, Some(&wd.root)));
-    assert_eq!(out.stdout, "running: tm-architect\n");
-    assert_eq!(out.stderr, "poll down\n");
+    assert_eq!(out.stdout, "");
+    assert_eq!(
+        out.stderr,
+        "poll down\nnot started: start-fleet-poll.sh failed (see above)\n"
+    );
     assert_eq!(out.code, 1);
 }
 
@@ -106,7 +112,10 @@ fn start_fails_when_rc_restore_fails() {
     wd.script("scripts/rc-restore.sh", "#!/bin/sh\nexit 2\n");
     let lookup = |k: &str| wd.env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
     let out = start::run(&args(&["--rc"]), &wd.deps(&lookup, Some(&wd.root)));
-    assert_eq!(out.stdout, "poll --interval 600\nrunning: tm-architect\n");
+    assert_eq!(
+        out.stdout,
+        "poll\npoll interval: 60s (poll_interval_s)\nrunning: tm-architect\n"
+    );
     assert_eq!(out.code, 1);
 }
 
@@ -150,9 +159,10 @@ fn init_start_stops_when_the_poller_does_not_start() {
     let out = init::run(&args(&["--start"]), &wd.deps(&lookup, Some(&wd.root)));
     assert_eq!(out.code, 1, "{}", out.stderr);
     assert!(
-        out.stdout.ends_with("running: tm-architect\n"),
+        out.stderr
+            .ends_with("not started: start-fleet-poll.sh failed (see above)\n"),
         "{}",
-        out.stdout
+        out.stderr
     );
     assert!(
         !out.stdout.contains("Next (full checklist"),
@@ -184,4 +194,78 @@ fn bootstrap_verbs_without_a_checkout_refuse() {
         );
     }
     assert!(!wd.root.join("local").exists());
+}
+
+/// Why: #12433 (bundled #11369): the cadence has one source, `poll_interval_s`;
+/// the frozen port passed `--interval 600` and ignored it.
+/// What: `poll_interval_s` 45: the poller gets no `--interval` and the report
+/// prints `poll interval: 45s (poll_interval_s)`.
+/// Test: this test.
+#[test]
+fn start_reads_the_poll_interval_from_the_config() {
+    let wd = World::new();
+    wd.write("local/architect.json", "{\"poll_interval_s\": 45}\n");
+    let lookup = |k: &str| wd.env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+    let out = start::run(&[], &wd.deps(&lookup, Some(&wd.root)));
+    assert_eq!(
+        out.stdout,
+        "poll\npoll interval: 45s (poll_interval_s)\nrunning: tm-architect\n"
+    );
+    assert_eq!((out.stderr.as_str(), out.code), ("", 0));
+}
+
+/// Why: #12433: a config that does not load must not start a poller at a cadence nobody configured.
+/// What: `poll_interval_s` 0: the config error and `not started` on stderr,
+/// exit 1, and neither the poller nor RC ran (their stubs leave a marker).
+/// Test: this test.
+#[test]
+fn start_stops_before_anything_when_the_config_does_not_load() {
+    let wd = World::new();
+    let ran = wd.root.join("ran");
+    let marker = format!("#!/bin/sh\ntouch {}\n", ran.display());
+    wd.script("scripts/start-fleet-poll.sh", &marker);
+    wd.script("scripts/rc-restore.sh", &marker);
+    wd.write("local/architect.json", "{\"poll_interval_s\": 0}\n");
+    let lookup = |k: &str| wd.env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+    let out = start::run(&args(&["--rc"]), &wd.deps(&lookup, Some(&wd.root)));
+    let file = wd.root.join("local/architect.json");
+    assert_eq!(
+        out.stderr,
+        format!(
+            "architect_config: {}: poll_interval_s: must be a whole number of seconds, at least 1\nnot started: local/architect.json does not load (see above)\n",
+            file.display()
+        )
+    );
+    assert_eq!((out.stdout.as_str(), out.code), ("", 1));
+    assert!(!ran.exists(), "the poller or RC step ran");
+}
+
+/// Why: #12433: the bundled script names the Architect session from
+/// `ARCHITECT_SESSION` and reaches tmux through `TMUX_SOCKET`.
+/// What: a tmux stub logs its argv: the probe is `-S <socket> has-session -t
+/// =tm-other`, the report and the RC restore name `tm-other`.
+/// Test: this test.
+#[test]
+fn start_follows_architect_session_and_tmux_socket() {
+    let mut wd = World::new();
+    let log = wd.root.join("tmux.log");
+    wd.script(
+        "bin/tmux",
+        &format!("#!/bin/sh\necho \"$*\" >> {}\nexit 0\n", log.display()),
+    );
+    wd.env
+        .push(("ARCHITECT_SESSION".to_owned(), "tm-other".to_owned()));
+    wd.env
+        .push(("TMUX_SOCKET".to_owned(), "/tmp/sock".to_owned()));
+    let lookup = |k: &str| wd.env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+    let out = start::run(&args(&["--rc"]), &wd.deps(&lookup, Some(&wd.root)));
+    assert_eq!(
+        out.stdout,
+        "poll\npoll interval: 60s (poll_interval_s)\nrunning: tm-other\nrc tm-other\n"
+    );
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(
+        std::fs::read_to_string(&log).expect("log"),
+        "-S /tmp/sock has-session -t =tm-other\n"
+    );
 }

@@ -87,7 +87,9 @@ impl EgressAnchors {
     /// `egress_anchor_unresolvable_location_denies_every_write`,
     /// `the_install_file_is_an_anchor`,
     /// `the_carrier_body_directory_is_an_anchor_12077`,
-    /// `an_unresolvable_carrier_body_directory_denies_every_write_12077`.
+    /// `an_unresolvable_carrier_body_directory_denies_every_write_12077`,
+    /// `a_home_config_yaml_write_is_denied_when_config_dir_moves_12439`,
+    /// `a_home_trusty_common_config_write_is_denied_when_config_dir_moves_12439`.
     pub(super) fn locate(home: &Path) -> Result<Self, PathBuf> {
         // #11821 P3: under the configured config dir of `home`.
         let base = trusty_mpm::core::config_base::config_base_under(home);
@@ -104,13 +106,23 @@ impl EgressAnchors {
             // #11821: install.toml decides where every other anchor lives.
             trusty_common::install_paths::install_file_path(home),
         ];
+        // #12439: the Slack-read lift (`read_host_ceiling`) and the
+        // trusty-secrets remote-host allowlist read `$HOME`'s config.yaml
+        // whatever `config_dir` says, so guard those copies too.
+        let home_config = (base.as_path() != home)
+            .then(|| {
+                [CRATE_NAME, TRUSTY_COMMON]
+                    .map(|name| trusty_common::crate_config::crate_config_path_at(home, name))
+            })
+            .into_iter()
+            .flatten();
         let mut out = Self {
             guarded: Vec::new(),
             paths: Vec::new(),
             ids: Vec::new(),
             fence: Vec::new(),
         };
-        for path in lexical {
+        for path in lexical.into_iter().chain(home_config) {
             let Resolved::Path(resolved) = resolve(&path) else {
                 return Err(path);
             };

@@ -383,3 +383,22 @@ fn the_golden_pids_read_alive_and_dead() {
     assert!(live_pid(g["live_pid"].as_i64().expect("live")));
     assert!(!live_pid(g["dead_pid"].as_i64().expect("dead")));
 }
+
+/// See #12433: the PM bar stays at 350k and
+/// "approaching" at 90% of it, in ctx-watch's defaults and the poller's bar.
+/// Test: this test.
+#[test]
+fn ctx_watch_keeps_the_350k_pm_bar_and_approaches_at_90_percent() {
+    use trusty_architect::ctxwatch::DEFAULT_THRESHOLDS;
+    use trusty_architect::poller::ctx_bar::{PM_APPROACH, PM_BAR, levels_for_bar};
+    let get = |k: &str| {
+        DEFAULT_THRESHOLDS
+            .iter()
+            .find(|(n, _)| *n == k)
+            .map(|(_, v)| *v)
+    };
+    assert_eq!(get("bar_ctx"), Some(350_000));
+    assert_eq!(get("approach_ctx"), Some(315_000));
+    assert_eq!((PM_BAR, PM_APPROACH), (350_000, 315_000));
+    assert_eq!(levels_for_bar(PM_BAR).1, PM_BAR * 9 / 10);
+}

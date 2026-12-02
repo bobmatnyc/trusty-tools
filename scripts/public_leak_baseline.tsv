@@ -152,7 +152,6 @@ crates/trusty-architect/src/poller/config.rs	ARCH_ID	1
 crates/trusty-architect/src/poller/config.rs	OPERATOR_PATH	3
 crates/trusty-architect/src/poller/digest.rs	BRIEF_PATH	2
 crates/trusty-architect/src/poller/inbox_alerts.rs	ARCH_ID	1
-crates/trusty-architect/src/poller/mod.rs	ARCH_ID	1
 crates/trusty-architect/src/poller/routines.rs	RULING_DATED	1
 crates/trusty-architect/src/poller/steps/ledger_shim.rs	RULING_DATED	1
 crates/trusty-architect/src/poller/wake.rs	ARCH_ID	2
@@ -180,7 +179,6 @@ crates/trusty-architect/tests/fixtures/replay/dashboard_updates/cli-note-dir.jso
 crates/trusty-architect/tests/fixtures/replay/dashboard_updates/cli-note-jsonl.json	ARCH_ID	5
 crates/trusty-architect/tests/fixtures/replay/dashboard_updates/cli-note-noinbox-jsonl.json	ARCH_ID	4
 crates/trusty-architect/tests/self_ctx_ported.rs	OPERATOR_PATH	1
-crates/trusty-architect/tests/verbs_poll.rs	OPERATOR_PATH	2
 crates/trusty-browser/README.md	HOSTNAME	1
 crates/trusty-browser/extension/worker.js	HOSTNAME	2
 crates/trusty-browser/src/grants.rs	EMAIL	1

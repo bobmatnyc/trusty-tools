@@ -627,12 +627,14 @@ fn write_project_hooks_locked(
 /// no-op under Claude Code's minimal `PATH`, leaving the guard un-fired.
 /// What: returns the `PreToolUse` handler-group array with `matcher: ""` (fires
 /// for every tool) invoking `<abs-path> hook --pm-guard` with a short timeout
-/// and `onFailure: "block"` (#10600): a guard that times out, crashes or
-/// cannot start denies the call instead of letting it through. Claude Code
-/// honours the key from v2.1.295; an older one ignores it, which is the
-/// pre-#10600 behaviour. A stdin payload the guard cannot read denies (#7975).
+/// and no `onFailure` (#12435, owner ruling 12-02): a guard that times out,
+/// crashes or cannot start lets the call through, as Claude Code does for any
+/// failed hook. A deny the guard prints still refuses. The Architect's
+/// exec-form entry (`architect_hooks`) keeps `onFailure: "block"`, and
+/// trusty-code sessions write no hook here. A stdin payload the guard cannot
+/// read denies (#7975).
 /// Test: `write_project_hooks_registers_pm_guard`,
-/// `pm_hook_entry_carries_block_on_failure`.
+/// `pm_hook_entry_fails_open_12435`.
 pub(super) fn pm_guard_hook_value() -> serde_json::Value {
     serde_json::json!([
         {
@@ -641,9 +643,8 @@ pub(super) fn pm_guard_hook_value() -> serde_json::Value {
                 {
                     "type": "command",
                     "command": format!("{}{PM_GUARD_SUFFIX}", resolve_statusline_binary()),
-                    "timeout": 10,
-                    // #10600: fail closed on timeout or crash, as the Architect's guard does.
-                    "onFailure": "block"
+                    // #12435: no `onFailure`; a timeout or crash fails open.
+                    "timeout": 10
                 }
             ]
         }

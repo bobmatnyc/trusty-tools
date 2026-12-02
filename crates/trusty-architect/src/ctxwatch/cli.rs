@@ -95,7 +95,9 @@ fn done(stdout: String, stderr: String, code: i32) -> Outcome {
 /// default under the checkout. #12294: the session registry and transcripts
 /// default under the install's config dir ([`install_paths::config_dir`],
 /// #11821) where the script reads `~`; a default with no checkout refuses
-/// the run (exit 1).
+/// the run (exit 1). #12433 (bundled #10571): `ARCHITECT_INBOX_DIR`, the
+/// poller's inbox, outranks `SUPERVISOR_INBOX_DIR`.
+/// Test: `architect_inbox_dir_outranks_supervisor_inbox_dir`.
 ///
 /// # Errors
 /// The exit-1 [`Outcome`] for a missing checkout or an unresolvable config dir.
@@ -109,7 +111,11 @@ pub fn paths(d: &Deps<'_>) -> Result<Paths, Outcome> {
             (None, None) => Err(no_checkout("ctx-watch", &format!(" (or set {name})"))),
         }
     };
-    let inbox = rooted("SUPERVISOR_INBOX_DIR", "inbox")?;
+    // #12433: the poller's inbox first, as the bundled copy reads it.
+    let inbox = match var("ARCHITECT_INBOX_DIR") {
+        Some(dir) => dir,
+        None => rooted("SUPERVISOR_INBOX_DIR", "inbox")?,
+    };
     let schedule = rooted("IL_SCHEDULE", "local/il-schedule.json")?;
     let proxy = rooted("CTX_PROXY_LOG", "local/usage/ctx-proxy.jsonl")?;
     let cycle_jsonl = rooted("CTX_CYCLE_JSONL", "local/usage/ctx-cycle.jsonl")?;

@@ -1,0 +1,4 @@
+{
+ "status": "{\"ts\": 1795176000.25, \"repos\": 2, \"rows\": 3, \"errors\": [\"acme/x: boom \\u00e9\"]}",
+ "stdout": "track_gh: repos=2 new_rows=3 errors=1\n"
+}

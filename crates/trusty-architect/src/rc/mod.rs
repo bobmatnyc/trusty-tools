@@ -99,6 +99,17 @@ pub(crate) struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
+    /// Appends `text` as is: a child's stderr the script sends to the log
+    /// with `2>>"$L"` (#12433).
+    pub(crate) fn append(&self, text: &str) -> Result<(), RcError> {
+        (&self.log.file)
+            .write_all(text.as_bytes())
+            .map_err(|source| RcError::Log {
+                path: self.log.path.clone(),
+                source,
+            })
+    }
+
     /// The scripts' `log`: `<HH:MM:SSZ> <session> <msg>` appended, or
     /// `<HH:MM:SSZ> <msg>` when the caller's log names no session.
     pub(crate) fn log(&self, session: &str, msg: &str) -> Result<(), RcError> {

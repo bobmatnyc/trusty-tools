@@ -1,7 +1,12 @@
 """Records the session goldens for tests/session_parity.rs (#12289).
 
-Usage: python3 -I gen.py <architect checkout> <freeze sha> > golden.json
-       python3 -I gen.py <architect checkout> <freeze sha> control > golden_control.json
+Usage: python3 -I gen.py <architect checkout> <freeze sha> --bundled <trusty-tools checkout> <commit> > golden.json
+       python3 -I gen.py <architect checkout> <freeze sha> control --bundled <trusty-tools checkout> <commit> > golden_control.json
+#12433: with --bundled, effort-governor.py is the bundled
+python/trusty-architect/scripts copy at <commit>, laid over the freeze export, and
+the golden's `bundled_source` records it; every other script stays the freeze's. In `control` mode
+the relaunch cases run the bundled session-relaunch.sh, rc-lib.sh and architect_config.py
+instead (REL_BUNDLE); input-state.py, self-clear and fleet-restart stay frozen.
 The `control` mode (W3a-2) is documented at CONTROL below.
 Exports `scripts/` at the freeze commit (`git archive`) and runs the frozen
 effort-governor.py, effort-send.sh, turn-active.py and architect-idle.py.
@@ -33,14 +38,27 @@ import tempfile
 import time
 from datetime import datetime, timedelta, timezone
 
-REPO = sys.argv[1]
-SHA = subprocess.check_output(["git", "-C", REPO, "rev-parse", sys.argv[2] + "^{commit}"], text=True).strip()
+ARGS = sys.argv[1:]
+TOOLS = BUNDLED = None
+if "--bundled" in ARGS:
+    i = ARGS.index("--bundled")
+    TOOLS, BUNDLED = ARGS[i + 1], ARGS[i + 2]
+    del ARGS[i:i + 3]
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import freeze_source  # noqa: E402
+
+REPO = ARGS[0]
+SHA = subprocess.check_output(["git", "-C", REPO, "rev-parse", ARGS[1] + "^{commit}"], text=True).strip()
 LABEL = os.path.basename(subprocess.check_output(["git", "-C", REPO, "rev-parse", "--show-toplevel"], text=True).strip())
 EXPORT = os.path.realpath(tempfile.mkdtemp())
 subprocess.run(f"git -C '{REPO}' archive {SHA} scripts | tar -x -C '{EXPORT}'", shell=True, check=True)
 SCRIPTS = os.path.join(EXPORT, "scripts")
-RAN = ["effort-governor.py", "effort-send.sh", "turn-active.py", "architect-idle.py",
-       "usage.py", "input-state.py", "fleet-classify.py", "self-ctx.py"]
+FROM_BUNDLE = ["effort-governor.py"] if BUNDLED and "control" not in ARGS else []
+RAN = [n for n in ["effort-governor.py", "effort-send.sh", "turn-active.py", "architect-idle.py",
+                   "usage.py", "input-state.py", "fleet-classify.py", "self-ctx.py"] if n not in FROM_BUNDLE]
+BSRC = freeze_source.extract_bundled(TOOLS, BUNDLED) if BUNDLED else None
+for _n in FROM_BUNDLE:
+    shutil.copy2(os.path.join(BSRC, _n), os.path.join(SCRIPTS, _n))
 REAL_PATH = os.environ["PATH"]
 
 NOW = datetime(2026, 10, 11, 5, 0, tzinfo=timezone.utc)
@@ -128,6 +146,15 @@ GOV = [
     gcase("gov_restore_no_weekly_figure", AB, [row(None)], LOW_A),
     gcase("gov_stale_reading", AB, [row(99, age_min=25 * 60, r5=None, rw=None)], LOW_A),
     gcase("gov_skip_sessions", ["--sessions", "tm-architect,tm-architect-poll,tm-supervisor-collector,tm-a"], [row(99)]),
+    # #12433: the bundled SKIP follows ARCHITECT_SESSION / ARCHITECT_POLL_SESSION (#10571 S1).
+    gcase("gov_skip_named_architect", ["--sessions", "tm-architect,tm-boss,tm-boss-poll,tm-supervisor-collector,tm-a"],
+          [row(99)], env={"ARCHITECT_SESSION": "tm-boss"}),
+    gcase("gov_skip_named_poller", ["--sessions", "tm-architect,tm-architect-poll,tm-p,tm-a"], [row(99)],
+          env={"ARCHITECT_POLL_SESSION": "tm-p"}),
+    gcase("gov_skip_empty_names", ["--sessions", "tm-architect,tm-architect-poll,tm-architect-ilio,tm-a"], [row(99)],
+          env={"ARCHITECT_SESSION": "", "ARCHITECT_POLL_SESSION": ""}),
+    gcase("gov_live_named_architect", [], [row(96)], tmux={"out": "tm-a\ntm-boss\ntm-boss-poll\ntm-architect\n", "exit": 0},
+          env={"ARCHITECT_SESSION": "tm-boss"}),
     gcase("gov_empty_ledger", AB),
     gcase("gov_invalid_rows_ignored", AB, [row(99, invalid=True), "not json", row(91, age_min=5)]),
     gcase("gov_duplicate_and_empty_sessions", ["--sessions", "tm-b,tm-a,,tm-a"], [row(96)]),
@@ -442,9 +469,14 @@ def blob(name):
 # recorded blob ids are the unpatched freeze blobs.
 import re  # noqa: E402 - the control section's only extra import
 
-MODE = sys.argv[3] if len(sys.argv) > 3 else "effort"
+MODE = ARGS[2] if len(ARGS) > 2 else "effort"
 CTRL_RAN = ["session-relaunch.sh", "self-clear.sh", "fleet-restart.sh", "rc-lib.sh", "input-state.py"]
 CTRL_STUBBED = ["relaunch_brief.py", "datg.py", "architect-idle.py", "turn-active.py"]
+# #12433: the relaunch cases run these from the bundled copy (owner marker, IL-CONFIG, `=$s:` targets).
+# input-state.py stays frozen: it is outside #12433's script list, and the bundled copy reads a busy pane
+# differently (rel_busy_box); that drift is reported on #12433, not ported here.
+REL_BUNDLE = ["session-relaunch.sh", "rc-lib.sh", "architect_config.py"] if BUNDLED else []
+OWNER_CFG = "local/architect.json=" + json.dumps({"owner_name": "Synth"})
 
 STUB_CTRL = "#!" + sys.executable + r'''
 import json, os, re, sys
@@ -671,7 +703,20 @@ REL = [
     ccase("rel_usage_il_session_dotdot", "session-relaunch.sh", ["--il", "ROOT/proj", "--il-session", "..", X],
           {X: cpane()}),
     ccase("rel_missing_session", "session-relaunch.sh", [], {X: cpane()}),
+    # #12433: the bundled marker name and config refusal (#10571 S2).
+    ccase("rel_il_owner_unset", "session-relaunch.sh", ["--il", "ROOT/proj", X], {X: cpane()},
+          files=DATG + ["local/architect.json={\"dashboard_port\": 7890}"]),
+    ccase("rel_il_owner_env", "session-relaunch.sh", ["--il", "ROOT/proj", X], {X: cpane()}, files=DATG,
+          env={"ARCHITECT_OWNER_NAME": "Envy"}),
+    ccase("rel_il_config_broken", "session-relaunch.sh", ["--il", "ROOT/proj", X], {X: cpane()},
+          files=DATG + ["local/architect.json={\"dashboard_port\": 0}"]),
+    ccase("rel_il_config_not_json", "session-relaunch.sh", ["--il", "ROOT/proj", X], {X: cpane()},
+          files=DATG + ["local/architect.json={oops"]),
 ]
+# #12433: an --il case reads owner_name from the config; a case naming no config gets a synthetic owner.
+for _c in REL:
+    if "--il" in _c["argv"] and not any(f.startswith("local/architect.json") for f in _c["files"]):
+        _c["files"].append(OWNER_CFG)
 
 A = "tm-architect"
 IDLE3 = {"idle": [0], "turn": [10]}
@@ -774,6 +819,9 @@ def run_ctrl(c):
             body = re.sub(r"\[\w+ Architect \$\(date", "[Synth Architect $(date", body)
         open(os.path.join(sdir, n), "w").write(body)
         os.chmod(os.path.join(sdir, n), 0o755)
+    if c["script"] == "session-relaunch.sh":
+        for n in REL_BUNDLE:
+            shutil.copy2(os.path.join(BSRC, n), os.path.join(sdir, n))
     for n in CTRL_STUBBED:
         open(os.path.join(sdir, n), "w").write(STUB_PY)
     live, dead = os.getpid(), dead_pid()
@@ -813,6 +861,7 @@ if MODE == "control":
         "source": {"repo": LABEL, "sha": SHA,
                    "scripts": {f"scripts/{x}": {"repo": LABEL, "sha": SHA, "blob": blob(x)} for x in CTRL_RAN},
                    "stubbed": {f"scripts/{x}": {"repo": LABEL, "sha": SHA, "blob": blob(x)} for x in CTRL_STUBBED}},
+        **({"bundled_source": freeze_source.bundled_source(TOOLS, BUNDLED, REL_BUNDLE)} if REL_BUNDLE else {}),
         "now": NOW.timestamp(),
         "relaunch": [run_ctrl(c) for c in REL],
         "self_clear": [run_ctrl(c) for c in SC],
@@ -826,6 +875,7 @@ if MODE == "control":
 doc = {
     "source": {"repo": LABEL, "sha": SHA,
                "scripts": {f"scripts/{n}": {"repo": LABEL, "sha": SHA, "blob": blob(n)} for n in RAN}},
+    **({"bundled_source": freeze_source.bundled_source(TOOLS, BUNDLED, FROM_BUNDLE)} if FROM_BUNDLE else {}),
     "now": NOW.timestamp(),
     "governor": [run_gov(c) for c in GOV],
     "send": [run_send(c) for c in SEND],

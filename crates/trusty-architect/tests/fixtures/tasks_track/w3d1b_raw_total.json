@@ -1,0 +1,21 @@
+{
+ "expected": {
+  "all": [
+   1213.5,
+   5
+  ],
+  "s1": [
+   203.5,
+   4
+  ],
+  "s2": [
+   1010.0,
+   1
+  ]
+ },
+ "files": {
+  "p1/s1.jsonl": "{\"type\":\"assistant\",\"message\":{\"usage\":{\"input_tokens\":5,\"output_tokens\":5,\"cache_read_input_tokens\":100}}}\n{\"type\":\"assistant\",\"message\":{\"usage\":{\"input_tokens\":10,\"output_tokens\":2,\"cache_read_input_tokens\":100},\"id\":\"a\"}}\n{\"type\":\"assistant\",\"message\":{\"usage\":{\"input_tokens\":10,\"output_tokens\":2,\"cache_read_input_tokens\":100},\"id\":\"a\"}}\n{\"type\":\"assistant\",\"message\":{\"usage\":{\"input_tokens\":1,\"output_tokens\":1,\"cache_read_input_tokens\":100,\"cache_creation\":{\"ephemeral_1h_input_tokens\":20},\"cache_creation_input_tokens\":50},\"id\":\"b\"}}\nnot json \"type\":\"assistant\" \"usage\"\n{\"type\":\"assistant\",\"message\":{\"usage\":{\"input_tokens\":3,\"output_tokens\":3,\"cache_read_input_tokens\":100},\"id\":\"a\"}}\n",
+  "p1/s1/subagents/agent-x.jsonl": "{\"type\":\"assistant\",\"message\":{\"usage\":{\"input_tokens\":7,\"output_tokens\":7,\"cache_read_input_tokens\":100},\"id\":\"c\"}}\n{\"type\":\"assistant\",\"message\":{\"usage\":{\"input_tokens\":7,\"output_tokens\":7,\"cache_read_input_tokens\":100},\"id\":\"c\"}}\n",
+  "p1/s2.jsonl": "{\"type\":\"assistant\",\"message\":{\"usage\":{\"input_tokens\":1000,\"output_tokens\":0,\"cache_read_input_tokens\":100},\"id\":\"d\"}}\n"
+ }
+}

@@ -817,6 +817,47 @@ fn a_configured_config_dir_anchor_write_is_denied() {
     );
 }
 
+/// #12439: the Slack-read lift reads `$HOME`'s `config.yaml` whatever
+/// `config_dir` says, so the floor still guards that copy once it moves.
+#[test]
+fn a_home_config_yaml_write_is_denied_when_config_dir_moves_12439() {
+    let fx = fixture();
+    relocate_config_dir(&fx);
+    let yaml = trusty_common::crate_config::crate_config_path_at(
+        &fx.home,
+        trusty_mpm::core::trusty_tools_config::CRATE_NAME,
+    );
+    std::fs::create_dir_all(yaml.parent().expect("crate dir")).expect("mkdir crate dir");
+    std::fs::write(&yaml, "channels: {}\n").expect("write home config.yaml");
+    let reason = pm_verdict(&fx, "Write", write_input(&yaml))
+        .unwrap_or_else(|| panic!("{} must be denied", yaml.display()));
+    assert!(reason.contains("trust anchor"), "{reason}");
+    let cmd = format!("echo 'x: 1' >> {}", yaml.display());
+    assert!(
+        pm_bash(&fx, &cmd).is_some(),
+        "a Bash write must be denied too"
+    );
+}
+
+/// #12439: trusty-secrets reads `secrets.remote_hosts` from `$HOME`'s
+/// trusty-common `config.yaml` whatever `config_dir` says (#11463).
+#[test]
+fn a_home_trusty_common_config_write_is_denied_when_config_dir_moves_12439() {
+    let fx = fixture();
+    relocate_config_dir(&fx);
+    let yaml = trusty_common::crate_config::crate_config_path_at(&fx.home, "trusty-common");
+    std::fs::create_dir_all(yaml.parent().expect("crate dir")).expect("mkdir crate dir");
+    std::fs::write(&yaml, "secrets: {}\n").expect("write home config.yaml");
+    let reason = pm_verdict(&fx, "Write", write_input(&yaml))
+        .unwrap_or_else(|| panic!("{} must be denied", yaml.display()));
+    assert!(reason.contains("trust anchor"), "{reason}");
+    let cmd = format!("echo 'x: 1' >> {}", yaml.display());
+    assert!(
+        pm_bash(&fx, &cmd).is_some(),
+        "a Bash write must be denied too"
+    );
+}
+
 /// #11821 P3 (C2): `install.toml` decides where the anchors live, so the
 /// enforcing floor guards it.
 #[test]

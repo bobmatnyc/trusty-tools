@@ -36,6 +36,7 @@ use super::body;
 use super::check_gate::{self, CheckGate};
 use super::critic_verdict;
 use super::rollup::RollupEntry;
+use super::rollup_gate::{self, RollupGate};
 use super::{EXIT_BLOCKED, EXIT_OK, GhRunner, argv, repo_slug};
 use crate::cli::PrMergeArgs;
 
@@ -433,7 +434,12 @@ fn merged_after_failure<R: GhRunner>(gh: &R, args: &PrMergeArgs) -> Option<Merge
 /// push after the read is refused by GitHub. A head that differs between the
 /// decision read and the verdict read refuses (#10796 review). Known limit: a
 /// raw `gh pr merge` skips this gate entirely.
-/// Test: `pr_10724_a_block_pinned_to_the_head_refuses`,
+///
+/// #12404: after the verdict gate, [`rollup_gate::gate`] refuses while another
+/// reviewed PR waits for the same base; `rollup/*` heads pass, and
+/// `--allow-single-merge` passes with a warning and a line heading the body.
+/// Test: `pr_12404_a_reviewed_peer_refuses_and_names_it`,
+/// `pr_10724_a_block_pinned_to_the_head_refuses`,
 /// `pr_10724_a_head_that_moved_between_the_reads_refuses`,
 /// `pr_10724_the_merge_call_matches_the_assessed_head`,
 /// `pr_10724_a_verdict_read_failure_refuses`,
@@ -504,6 +510,27 @@ pub(crate) fn run<R: GhRunner>(gh: &R, args: &PrMergeArgs) -> anyhow::Result<i32
         eprintln!("tm pr merge: #{}: warning — {warning}", args.pr);
     }
 
+    // #12404: reviewed PRs reach the base as one rollup. A read that fails is
+    // an error and nothing merges, so an unanswered question never reads as
+    // "nothing waits".
+    let single = match rollup_gate::gate(gh, args, &view)
+        .context("cannot confirm that no reviewed PR waits for the same branch")?
+    {
+        RollupGate::Pass => false,
+        RollupGate::Overridden => true,
+        RollupGate::Refuse(reason) => return Ok(refuse(args.pr, &reason)),
+    };
+    if single {
+        eprintln!(
+            "tm pr merge: #{}: warning — --allow-single-merge skipped the rollup check (#12404)",
+            args.pr
+        );
+        tracing::warn!(
+            pr = args.pr,
+            "--allow-single-merge skipped the rollup check (#12404)"
+        );
+    }
+
     // #8614: the checks gate, after every other hold signal passed.
     let required =
         if check_gate::needs_required(&view.rollup, &args.allow_failing, args.allow_no_checks) {
@@ -539,7 +566,12 @@ pub(crate) fn run<R: GhRunner>(gh: &R, args: &PrMergeArgs) -> anyhow::Result<i32
     // #6808: the temp file must outlive the `gh` call, so bind it.
     let mut tmp = tempfile::NamedTempFile::new()
         .context("cannot create the temp file holding the squash commit body")?;
-    tmp.write_all(check_gate::commit_body(&view.body, &waived).as_bytes())
+    let mut commit_body = check_gate::commit_body(&view.body, &waived);
+    if single {
+        // #12404: the landing commit records the override.
+        commit_body = format!("{}\n\n{commit_body}", rollup_gate::override_note());
+    }
+    tmp.write_all(commit_body.as_bytes())
         .and_then(|()| tmp.flush())
         .context("cannot write the squash commit body to its temp file")?;
 

@@ -100,7 +100,7 @@ use serde::Serialize;
 
 use super::record::{ManagedSessionId, SessionRecord};
 use super::worktree_ownership::{OWNERLESS_GRACE, SentinelOwner, read_sentinel_owner};
-use super::worktree_registry::{Admission, ScannedWorktree, scan_registered_worktrees};
+use super::worktree_registry::{Admission, ScannedWorktree, scan_registered_worktrees_until};
 use super::worktree_safety::{git_command, inspect_dirt};
 
 /// Git's own identity for a worktree's registry entry (#4288).
@@ -433,7 +433,8 @@ pub(crate) fn reconcile_worktrees_until(
     // disagreement between two registries about one path is precisely the state
     // this whole slice exists to surface. See `classify`'s contested branch.
     let mut scanned: BTreeMap<PathBuf, Vec<ScannedWorktree>> = BTreeMap::new();
-    for s in scan_registered_worktrees(repos_root, adopted) {
+    // #12403: the scan checks `stop` per project; it ran `git` past the deadline.
+    for s in scan_registered_worktrees_until(repos_root, adopted, stop)? {
         scanned.entry(s.path.clone()).or_default().push(s);
     }
     if stop() {

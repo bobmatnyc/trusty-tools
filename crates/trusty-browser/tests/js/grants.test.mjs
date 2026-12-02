@@ -40,29 +40,15 @@ test("a broker that returns without the grant ends the row and the permission", 
   assert.equal(r.error, "UnknownGrant", JSON.stringify(r));
 });
 
-// #12246: the owner's typing grant is made by a click in the action popup, never from a tab.
-test("a typing grant is created only from the action popup", async () => {
+// #12437: the per-site typing grant is gone; the popup channel answers none of its verbs and the broker
+//   never sees one.
+test("no typing-grant verb is answered on the popup channel", async () => {
   const f = await codeFixture();
   await connectGrant(f);
-  const typing = [];
-  f.setBroker(msg => {
-    if (msg.op === "typing_grant") { typing.push(msg); return {ok:true, grant:"t-000000000001", site:msg.site}; }
-    if (msg.op === "typing_grants") return {ok:true, grants:typing.map(m => ({grant:"t-000000000001", site:m.site}))};
-    if (msg.op === "revoke_typing_grant") return {ok:true, revoked:1};
-    return f.fakeBroker(msg);
-  });
-  const id = f.chrome.runtime.id, url = "chrome-extension://" + id + "/setup.html";
-  const fromTab = await new Promise(resolve =>
-    f.chrome.runtime.onMessage.fire({type:"typing_grant", site:"https://a.test"}, {id, url, tab:{id:7}}, resolve));
-  assert.deepEqual(plain(fromTab), {ok:false, error:"InvalidRequest"});
-  assert.equal(typing.length, 0);
-  const made = await f.popup({type:"typing_grant", site:"https://a.test"});
-  assert.deepEqual(made, {ok:true, grant:"t-000000000001", site:"https://a.test"});
-  assert.deepEqual(Object.keys(typing[0]).sort(), ["email","key","op","profile","site"]);
-  const listed = await f.popup({type:"typing_grants"});
-  assert.deepEqual(listed, {ok:true, grants:[{grant:"t-000000000001", site:"https://a.test"}]});
-  const revoked = await f.popup({type:"revoke_typing_grant", grant:"t-000000000001"});
-  assert.deepEqual(revoked, {ok:true, revoked:1});
-  const bad = await f.popup({type:"typing_grant"});
-  assert.equal(bad.ok, false);
+  const seen = [];
+  f.setBroker(msg => { seen.push(msg.op); return f.fakeBroker(msg); });
+  for (const type of ["typing_grant","typing_grants","revoke_typing_grant","revoke_typing_grants"]) {
+    await assert.rejects(f.popup({type, site:"https://a.test", grant:"t-000000000001"}), /port closed/, type);
+  }
+  assert.deepEqual(seen.filter(op => op.includes("typing")), []);
 });
