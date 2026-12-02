@@ -91,8 +91,12 @@ pub(crate) async fn verify_companions(crate_name: &str, cli: &Path) -> anyhow::R
     let probe: serde_json::Value = serde_json::from_str(line.trim()).unwrap_or_default();
     let worker = probe["worker"].as_str().map(Path::new);
     let expected = companions.first().map(|b| cli.with_file_name(b));
+    // Both paths must resolve; two failed resolutions are not a match.
     let same = match (worker, &expected) {
-        (Some(w), Some(e)) => w.canonicalize().ok() == e.canonicalize().ok(),
+        (Some(w), Some(e)) => matches!(
+            (w.canonicalize(), e.canonicalize()),
+            (Ok(w), Ok(e)) if w == e
+        ),
         _ => false,
     };
     if probe["status"] != "ok" || !same {
