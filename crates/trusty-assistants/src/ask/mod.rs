@@ -163,7 +163,8 @@ impl AskEngine {
     /// `tests::engine_tests::no_match_leaves_the_system_prompt_unchanged`,
     /// `tests::engine_tests::a_paraphrased_question_recalls_a_fact_from_thirty_turns_back`,
     /// `tests::engine_tests::a_correction_is_recalled_after_the_original_and_labelled_current`,
-    /// `tests::engine_tests::paraphrase_recall_never_crosses_into_another_home`.
+    /// `tests::engine_tests::paraphrase_recall_never_crosses_into_another_home`,
+    /// `tests::engine_tests::an_open_task_from_thirty_turns_back_is_recalled`.
     pub async fn ask_with_cancel(
         &self,
         question: &str,

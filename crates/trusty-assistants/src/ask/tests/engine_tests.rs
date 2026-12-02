@@ -440,6 +440,38 @@ async fn a_paraphrased_question_recalls_a_fact_from_thirty_turns_back() {
     );
 }
 
+/// #12453 M2.1: an open task from 30 turns back is recalled by its subject
+/// and by a "what is left" question, with its turn number and timestamp.
+#[tokio::test]
+async fn an_open_task_from_thirty_turns_back_is_recalled() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    add_ask_table(&home, "[ask]\nmax_replay_turns = 2\n");
+    let log = TurnLog::for_home(&home);
+    log.append(&TurnRecord::now(
+        "Remind me to renew the passport.",
+        "I will remind you.",
+    ))
+    .unwrap();
+    for i in 2..=30 {
+        log.append(&TurnRecord::now(
+            &format!("Garden note {i}: water the tomatoes."),
+            "Done.",
+        ))
+        .unwrap();
+    }
+    let tag = format!("[turn 1 · {}]", log.read().unwrap()[0].at);
+
+    for question in [
+        "Did I need to renew anything?",
+        "What do I still need to do?",
+    ] {
+        let system = system_for(&home, &tmp, question).await;
+        let entry = entry_with(&system, "renew the passport");
+        assert!(entry.starts_with(&tag), "{question:?}: {entry}");
+    }
+}
+
 /// #12453 M2 criterion 2: a correction and its original are both recalled,
 /// the correction after the original, and the correction entry itself is
 /// labelled current.

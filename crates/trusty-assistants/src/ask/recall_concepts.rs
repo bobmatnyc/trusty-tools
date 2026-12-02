@@ -10,10 +10,13 @@
 //! no group maps to itself. [`is_correction_cue`] names the words that mark a
 //! turn as a correction of an earlier one.
 //! Known limits: only the words in [`CONCEPT_GROUPS`] are linked; a paraphrase
-//! outside the table is still missed. English only, no stemming beyond the
-//! plural `s`, and no word sense: "date" always means a day.
+//! outside the table is still missed. Ambiguous words ("called", "cell",
+//! "class", "drive") are left out of the table on purpose (#12453 M2.1).
+//! English only, no stemming beyond the plural `s`, and no word sense: "date"
+//! always means a day.
 //! Test: `super::tests::recall_tests::concept_groups_are_disjoint`,
-//! `super::tests::recall_tests::paraphrased_questions_recall_facts_that_share_no_word`.
+//! `super::tests::recall_tests::paraphrased_questions_recall_facts_that_share_no_word`,
+//! `super::tests::recall_tests::a_new_fact_or_a_stray_cue_is_not_a_correction`.
 
 /// Words that name one concept; the first word is the concept's name. A word
 /// appears in at most one group.
@@ -30,7 +33,7 @@ pub const CONCEPT_GROUPS: &[&[&str]] = &[
         "girl",
         "offspring",
     ],
-    &["name", "named", "called", "nickname", "surname"],
+    &["name", "named", "nickname", "surname"],
     &["spouse", "wife", "husband", "partner", "fiance", "fiancee"],
     &["parent", "mother", "mom", "mum", "father", "dad"],
     &["sibling", "brother", "sister"],
@@ -110,8 +113,12 @@ pub const CONCEPT_GROUPS: &[&[&str]] = &[
         "vacation",
         "holiday",
     ],
-    &["car", "vehicle", "drive", "driving"],
-    &["phone", "mobile", "cell", "telephone"],
+    &["car", "vehicle", "driving"],
+    // #12453 M2.1: an open task matches "what do I still need to do?".
+    &[
+        "task", "todo", "to-do", "remind", "reminder", "pending", "need", "errand", "chore",
+    ],
+    &["phone", "mobile", "telephone"],
     &["email", "mail", "inbox"],
     &[
         "food",
@@ -131,7 +138,6 @@ pub const CONCEPT_GROUPS: &[&[&str]] = &[
         "school",
         "college",
         "university",
-        "class",
         "teacher",
         "study",
         "studies",
@@ -144,18 +150,9 @@ pub const CONCEPT_GROUPS: &[&[&str]] = &[
 ];
 
 /// Words in a turn's question that mark it as correcting an earlier turn.
-const CORRECTION_CUES: &[&str] = &[
-    "actually",
-    "correction",
-    "corrected",
-    "changed",
-    "moved",
-    "rescheduled",
-    "instead",
-    "updated",
-    "wrong",
-    "mistake",
-];
+// #12453 M2.1: narrow on purpose. "actually", "instead", "changed",
+// "updated" and "wrong" also open new facts, so they marked false corrections.
+const CORRECTION_CUES: &[&str] = &["correction", "corrected", "moved", "rescheduled", "mistake"];
 
 /// The concept `token` belongs to, or `token` itself.
 pub fn concept(token: &str) -> String {
