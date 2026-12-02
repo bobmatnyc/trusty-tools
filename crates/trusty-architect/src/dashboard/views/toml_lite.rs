@@ -10,7 +10,11 @@
 //! scalar types (the view drops it, as it drops a `datetime`). A duplicate
 //! key or table is an error. Known gaps: integers past `i64` and the full
 //! date grammar's validation read as errors or are accepted loosely.
-//! Test: `toml_reads_tables_arrays_and_strings`, `toml_refuses_duplicates_and_junk`.
+//! Arrays and inline tables nest at most [`MAX_DEPTH`] deep; deeper is an
+//! error, so a hostile manifest cannot overflow the stack.
+//! Test: `toml_reads_tables_arrays_and_strings`, `toml_refuses_duplicates_and_junk`,
+//! `toml_refuses_runaway_nesting`, `toml_refuses_runaway_inline_tables`,
+//! `toml_parses_nesting_at_the_limit`.
 
 /// One TOML value; tables keep document order.
 #[derive(Debug, Clone, PartialEq)]
@@ -63,9 +67,14 @@ impl Toml {
 
 type Res<T> = Result<T, ()>;
 
+/// The deepest nesting of arrays and inline tables [`parse`] accepts.
+const MAX_DEPTH: usize = 128;
+
 struct P {
     c: Vec<char>,
     i: usize,
+    /// Open arrays and inline tables around the cursor.
+    depth: usize,
 }
 
 impl P {
@@ -140,6 +149,7 @@ pub(crate) fn parse(text: &str) -> Res<Toml> {
     let mut p = P {
         c: text.chars().collect(),
         i: 0,
+        depth: 0,
     };
     let mut root = Vec::new();
     let mut cur: Vec<String> = Vec::new();
@@ -264,7 +274,22 @@ fn key_path(p: &mut P) -> Res<Vec<String>> {
     }
 }
 
+/// [`value_at`] with one nesting level per `[` or `{`, refused past [`MAX_DEPTH`].
 fn value(p: &mut P) -> Res<Toml> {
+    if !matches!(p.peek(), Some('[' | '{')) {
+        return value_at(p);
+    }
+    // #12299: unbounded recursion here overflowed the stack and aborted the process.
+    if p.depth >= MAX_DEPTH {
+        return Err(());
+    }
+    p.depth += 1;
+    let v = value_at(p);
+    p.depth -= 1;
+    v
+}
+
+fn value_at(p: &mut P) -> Res<Toml> {
     match p.peek().ok_or(())? {
         '"' if p.at("\"\"\"") => multi(p, '"').map(Toml::Str),
         '"' => basic(p).map(Toml::Str),
@@ -566,5 +591,32 @@ mod tests {
         ] {
             assert!(parse(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn toml_refuses_runaway_nesting() {
+        let doc = format!("a = {}", "[".repeat(70_000));
+        assert!(parse(&doc).is_err());
+    }
+
+    #[test]
+    fn toml_refuses_runaway_inline_tables() {
+        let doc = format!("a = {}", "{a=".repeat(70_000));
+        assert!(parse(&doc).is_err());
+    }
+
+    #[test]
+    fn toml_parses_nesting_at_the_limit() {
+        let arr = |n: usize| format!("a = {}{}\n", "[".repeat(n), "]".repeat(n));
+        assert!(parse(&arr(MAX_DEPTH)).is_ok());
+        assert!(parse(&arr(MAX_DEPTH + 1)).is_err());
+        let tbl = |n: usize| format!("a = {}1{}\n", "{a=".repeat(n), "}".repeat(n));
+        let doc = parse(&tbl(MAX_DEPTH)).unwrap();
+        let mut v = doc.get("a");
+        for _ in 1..MAX_DEPTH {
+            v = v.and_then(|t| t.get("a"));
+        }
+        assert_eq!(v.and_then(|t| t.get("a")), Some(&Toml::Int(1)));
+        assert!(parse(&tbl(MAX_DEPTH + 1)).is_err());
     }
 }

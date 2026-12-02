@@ -100,7 +100,9 @@ fn thresholds(root: &str) -> Option<(PyValue, PyValue)> {
         _ => None,
     };
     if let Some(ab) = ab {
-        out = (k(Some(&super::int(ab * 9 / 10))), k(Some(&super::int(ab))));
+        // #12299: `ab * 9 // 10` without the i64 overflow of `ab * 9`.
+        let approach = ab / 10 * 9 + ab % 10 * 9 / 10;
+        out = (k(Some(&super::int(approach))), k(Some(&super::int(ab))));
     }
     Some(out)
 }
@@ -144,5 +146,23 @@ mod tests {
         assert_eq!(k(Some(&super::super::int(0))), PyValue::Null);
         assert_eq!(k(Some(&PyValue::Bool(true))), PyValue::Float(0.0));
         assert_eq!(k(Some(&text("9"))), PyValue::Null);
+    }
+
+    #[test]
+    fn thresholds_scale_a_huge_architect_bar_without_overflow() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("local")).unwrap();
+        let doc = format!(
+            "{{\"thresholds\": {{\"approach_ctx\": 1, \"bar_ctx\": 2, \"architect_bar_ctx\": {}}}}}",
+            i64::MAX
+        );
+        std::fs::write(dir.path().join("local/il-schedule.json"), doc).unwrap();
+        let root = dir.path().to_str().unwrap();
+        // Python: 9223372036854775807 * 9 // 10 == 8301034833169298226.
+        let want = (
+            k(Some(&super::super::int(8_301_034_833_169_298_226))),
+            k(Some(&super::super::int(i64::MAX))),
+        );
+        assert_eq!(thresholds(root), Some(want));
     }
 }
