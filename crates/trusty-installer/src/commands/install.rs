@@ -398,6 +398,8 @@ struct InstalledBinary {
 /// (`macos_signing`) is collected in ALL modes and printed once, after every
 /// row has reached a terminal state, so a multi-line advisory block can never
 /// interrupt the per-component checklist (see `post_install_notes` below).
+/// #12443: after the content step, the Architect setup
+/// (`super::fleet_init_step::run_if_mpm_placed`) runs and folds into the report.
 /// Test: Side-effecting; the report shaping is tested via `InstallReport` and the
 /// per-member service policy is tested in `super::service_bootstrap::tests`.
 async fn install_all(
@@ -634,8 +636,19 @@ async fn install_all(
         eprintln!("{}", super::macos_signing::signing_persistence_tip());
     }
     let runner = super::content_step::ProcessRunner::fetch();
+    let report = report_with_content(outcomes, &placed, &runner, json);
+    // #12443: then `tm install` and `tm fleet init --no-launch`, never a launch.
+    let setup_runner =
+        super::content_step::ProcessRunner::with_deadline(super::fleet_init_step::SETUP_DEADLINE);
+    let setup = super::fleet_init_step::run_if_mpm_placed(
+        &placed,
+        report.content.as_ref(),
+        &setup_runner,
+        service_enabled,
+        json,
+    );
     (
-        report_with_content(outcomes, &placed, &runner, json).with_signing(signing),
+        report.with_architect_setup(setup).with_signing(signing),
         placements,
     )
 }

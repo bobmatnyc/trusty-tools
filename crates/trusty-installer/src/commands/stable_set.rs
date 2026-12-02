@@ -456,6 +456,7 @@ pub fn manage_strategy_for(binary: &str, daemon: bool) -> ManageStrategy {
 /// Test: `tests::stable_set_is_pinned`, `tests::tga_crate_and_binary_names`,
 /// `tests::daemon_flags_match_spec`, `tests::mpm_uses_own_verb`,
 /// `tests::required_vs_optional_classification`,
+/// `tests::the_architect_is_a_default_member_12443`,
 /// `tests::internal_flag_is_only_trusty_events`,
 /// `tests::summarizer_is_an_optional_cli_member_before_mpm`.
 pub fn stable_set() -> Vec<StableMember> {
@@ -471,8 +472,10 @@ pub fn stable_set() -> Vec<StableMember> {
         StableMember::new("trusty-events", "trusty-events", true, false).mark_internal(),
         StableMember::new("trusty-console", "trusty-console", true, false),
         // #12265: the Architect's scheduler and tools, placed before `tm`, which
-        // runs them. Non-daemon (its launchd agent is the Architect's own) and
-        // OPTIONAL (an Architect is opt-in). `trusty-architect-sched` answers
+        // runs them. Non-daemon (its launchd agent is the Architect's own).
+        // #12443: a default member, set up by `tm fleet init` after the
+        // install; OPTIONAL so a host with no prebuilt skips it.
+        // `trusty-architect-sched` answers
         // `--version`, so it is the health-gate binary.
         // Its sched CLI rejects `config`, so no contract verb is forwarded.
         StableMember::new("trusty-architect", "trusty-architect-sched", false, false)
@@ -1531,7 +1534,8 @@ mod tests {
             // #12262: a host with no prebuilt for it still installs the stack.
             "trusty-summarizer",
             "tga",
-            // #12265: an Architect is opt-in (one per user, `tm fleet init`).
+            // #12443: a default member, OPTIONAL so a host with no prebuilt
+            // for it skips it and still installs the stack.
             "trusty-architect",
             // #5805: a bulk install runs FROM a working installer, so failing
             // to refresh that copy leaves the stack usable. Naming it
@@ -1541,6 +1545,28 @@ mod tests {
         ] {
             assert!(!required(c), "{c} must be OPTIONAL");
         }
+    }
+
+    /// Why (#12443): the installer sets the Architect up by default, so a bare
+    /// `tctl install` must place trusty-architect, and the picker must offer it.
+    /// What: the full-set selection holds it, not internal and not required.
+    /// Test: This is the test.
+    #[test]
+    fn the_architect_is_a_default_member_12443() {
+        let full = select_members_transitive(&[]);
+        let architect = full
+            .members
+            .iter()
+            .find(|m| m.crate_name == "trusty-architect")
+            .expect("a bare `tctl install` selects trusty-architect");
+        let StableMember {
+            internal, required, ..
+        } = architect;
+        assert!(!internal, "an internal member is never fetched");
+        assert!(!required, "no prebuilt must skip, not fail");
+        assert!(crate::commands::picker::pickable_members()
+            .iter()
+            .any(|m| m.crate_name == "trusty-architect"));
     }
 
     /// Why: Upgrade restarts only daemons; the daemon flags drive that.

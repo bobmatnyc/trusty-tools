@@ -1958,3 +1958,149 @@ fn a_failed_signing_flips_all_ok_but_no_identity_does_not() {
     let json = serde_json::to_value(&warned).expect("serialize");
     assert_eq!(json["signing"][0]["status"], "no_identity", "{json}");
 }
+
+/// #12443 AC3: a failed Architect setup keeps every member's outcome, exits
+/// non-zero, and the footer names the one retry command.
+#[test]
+fn a_failed_architect_setup_keeps_the_install_and_exits_non_zero() {
+    use crate::commands::fleet_init_step::{
+        ArchitectSetupOutcome, SetupLine, SetupStatus, RETRY_FROM_FLEET,
+    };
+    let setup = ArchitectSetupOutcome {
+        ok: false,
+        lines: vec![SetupLine {
+            command: "/b/tm fleet init --no-launch".to_owned(),
+            status: SetupStatus::Failed,
+            line: format!("architect setup: failed; retry with `{RETRY_FROM_FLEET}`"),
+        }],
+        retry: Some(RETRY_FROM_FLEET.to_owned()),
+    };
+    let report = InstallReport::build(vec![outcome("trusty-mpm", true, "installed")])
+        .with_architect_setup(Some(setup));
+    assert!(report.members.iter().all(|m| m.ok), "{:?}", report.members);
+    assert!(!report.all_ok);
+    assert_eq!(report.exit_code(), 2);
+    let lines = install_report::summary_lines(&report);
+    assert!(
+        lines.errors.iter().any(|l| l.contains(RETRY_FROM_FLEET)),
+        "{lines:?}"
+    );
+    let json = serde_json::to_value(&report).expect("json");
+    assert_eq!(json["architect_setup"]["retry"], RETRY_FROM_FLEET);
+}
+
+/// #12443: a WARN (an Architect recorded elsewhere) never fails the install.
+#[test]
+fn an_architect_setup_warn_does_not_fail_the_install() {
+    use crate::commands::fleet_init_step::{ArchitectSetupOutcome, SetupLine, SetupStatus};
+    let setup = ArchitectSetupOutcome {
+        ok: true,
+        lines: vec![SetupLine {
+            command: "/b/tm fleet init --no-launch".to_owned(),
+            status: SetupStatus::Warn,
+            line: "architect setup: WARN an Architect is already set up at /srv".to_owned(),
+        }],
+        retry: None,
+    };
+    let report = InstallReport::build(vec![outcome("trusty-mpm", true, "installed")])
+        .with_architect_setup(Some(setup));
+    assert!(report.all_ok);
+    assert_eq!(report.exit_code(), 0);
+    assert!(report.architect_setup.is_some(), "the outcome is attached");
+    // The footer names the WARN as a non-gating gap, never as an error.
+    let lines = install_report::summary_lines(&report);
+    assert!(lines.errors.is_empty(), "{lines:?}");
+    assert!(
+        lines
+            .skipped
+            .iter()
+            .any(|l| l.contains("already set up at /srv")),
+        "{lines:?}"
+    );
+}
+
+/// #12443 ruling 05:00Z: `tm install` builds trusty-browser and the sign
+/// fails; `tm fleet init` then finds the browser present and does not sign it
+/// again. The sign failure stays in the report and fails the install.
+#[test]
+fn an_unsigned_browser_that_fleet_init_found_present_fails_the_install() {
+    use crate::commands::content_step::tests::{placed_with_mpm, FakeRunner};
+    use crate::commands::content_step::{ContentStepOutcome, RunOutput};
+    use crate::commands::fleet_init_step::{run_if_mpm_placed, RETRY_BROWSER_SIGN};
+    let fake = FakeRunner::by_program(|_, args| {
+        Ok(match args.first() {
+            Some(&"install") => RunOutput {
+                success: false,
+                code: Some(1),
+                stdout: "  trusty-browser-mcp: installed now; registered\n  trusty-browser: NOT \
+                         signed: `tctl sign trusty-browser` failed (exit status: 1); then run \
+                         `tctl sign trusty-browser`\n"
+                    .to_owned(),
+                stderr: "Error: install incomplete\n\nCaused by:\n    trusty-browser was \
+                         installed but not signed; run `tctl sign trusty-browser`\n"
+                    .to_owned(),
+            },
+            _ => RunOutput {
+                success: true,
+                code: Some(0),
+                stdout: "  done       created project directory /p\nArchitect set up.\n\
+                         Setting up trusty-browser and trusty-computer MCP servers\n  \
+                         trusty-browser-mcp: installed; already registered\n"
+                    .to_owned(),
+                stderr: String::new(),
+            },
+        })
+    });
+    let dir = tempfile::tempdir().expect("tempdir");
+    let content = ContentStepOutcome {
+        ok: true,
+        command: "tm content update".to_owned(),
+        detail: "pinned".to_owned(),
+    };
+    let setup = run_if_mpm_placed(
+        &placed_with_mpm(dir.path()),
+        Some(&content),
+        &fake,
+        true,
+        true,
+    );
+    let report = InstallReport::build(vec![outcome("trusty-mpm", true, "installed")])
+        .with_architect_setup(setup);
+    let lines = install_report::summary_lines(&report);
+    assert!(
+        lines
+            .errors
+            .iter()
+            .any(|l| l.contains("not signed") && l.contains(&format!("`{RETRY_BROWSER_SIGN}`"))),
+        "{lines:?}"
+    );
+    assert!(!report.all_ok, "{:?}", report.architect_setup);
+    assert_eq!(report.exit_code(), 2);
+}
+
+/// #12443: `--dry-run` names the Architect setup when trusty-mpm is selected.
+#[test]
+fn dry_run_reports_the_architect_setup_without_running_it() {
+    let dir = std::path::Path::new("/tmp/tctl-test-bin");
+    let with_mpm = vec![stable_member_for_test(
+        "trusty-mpm",
+        "trusty-mpm",
+        ManageStrategy::OwnVerb,
+    )];
+    assert_eq!(
+        build_dry_run_report(&with_mpm, true, dir)
+            .architect_setup
+            .as_deref(),
+        Some("/tmp/tctl-test-bin/tm install && /tmp/tctl-test-bin/tm fleet init --no-launch")
+    );
+    let without = vec![stable_member_for_test("tga", "tga", ManageStrategy::None)];
+    assert_eq!(
+        build_dry_run_report(&without, true, dir).architect_setup,
+        None
+    );
+    // #12443: `--no-service` skips the setup, so the preview names none.
+    assert_eq!(
+        build_dry_run_report(&with_mpm, false, dir).architect_setup,
+        None
+    );
+}
