@@ -1,5 +1,9 @@
 # trusty-events
 
+`trusty-events` is the trusty-* event bus daemon: one Unix socket for `HarnessEvent` ingest and `events.subscribe`, a bounded ring and a day-rotated NDJSON log.
+
+Set it up and configure it through the Architect: run the installer, then `tm architect`. The commands below are the manual route, kept for reference.
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
 The event bus for the trusty-* tools, run as its own daemon. Producers push

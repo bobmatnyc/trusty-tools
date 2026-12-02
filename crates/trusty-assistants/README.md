@@ -1,5 +1,9 @@
 # trusty-assistants
 
+`trusty-assistants` (binary `ta`) is the assistant core: channels, listeners, memory, knowledge and OKG, with a stdio MCP dispatch surface.
+
+Set it up and configure it through the Architect: run the installer, then `tm architect`. The commands below are the manual route, kept for reference.
+
 Formerly `trusty-agents`; #11632 renamed the crate and its binary (`tagent`
 is now `ta`, and `tagent` stays as a deprecated alias for one release).
 

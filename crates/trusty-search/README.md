@@ -1,5 +1,9 @@
 # trusty-search
 
+`trusty-search` is a machine-wide hybrid code search service (BM25, vector and knowledge graph) with an MCP server.
+
+Set it up and configure it through the Architect: run the installer, then `tm architect`. The commands below are the manual route, kept for reference.
+
 [![CI](https://github.com/bobmatnyc/trusty-tools/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/bobmatnyc/trusty-tools/actions/workflows/ci.yml)
 [![crates.io](https://img.shields.io/crates/v/trusty-search.svg)](https://crates.io/crates/trusty-search)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)

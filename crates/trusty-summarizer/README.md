@@ -1,5 +1,9 @@
 # trusty-summarizer
 
+`trusty-summarizer` is a fast, low-inference file summarizer and classifier with line-range outlines.
+
+Set it up and configure it through the Architect: run the installer, then `tm architect`. The commands below are the manual route, kept for reference.
+
 Fast, low-inference summaries, classes and outlines for files, so you can
 sort and review many files before spending expensive inference on them.
 Plan: `docs/summarizer/2026-11-14-trusty-summarizer-plan.md`.

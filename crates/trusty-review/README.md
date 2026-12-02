@@ -1,5 +1,9 @@
 # trusty-review
 
+`trusty-review` is an LLM-backed code review service that reviews GitHub PRs and unified diffs through AWS Bedrock or OpenRouter.
+
+Set it up and configure it through the Architect: run the installer, then `tm architect`. The commands below are the manual route, kept for reference.
+
 Fast local PR-review service — LLM-backed code review with search and analysis context.
 
 `trusty-review` fetches GitHub PR diffs, retrieves code context from

@@ -1,5 +1,9 @@
 # trusty-sld-lint
 
+`trusty-sld-lint` is the Spec-Linked Documentation (DOC-38) linter for contributors; it validates reference grammar, frontmatter and anchors across a repository.
+
+Nothing to configure here. Setup of the tools that use it goes through the Architect: run the installer, then `tm architect`.
+
 Repository linter and traceability reporter for Spec-Linked Documentation
 (SLD). It validates the reference grammar, frontmatter, anchors, catalog
 entries, revision drift, and the relationship between behavior contracts and

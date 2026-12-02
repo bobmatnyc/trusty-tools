@@ -1,5 +1,9 @@
 # trusty-console
 
+`trusty-console` is a web console that detects running trusty services and shows them as a home page with one card per service.
+
+Set it up and configure it through the Architect: run the installer, then `tm architect`. The commands below are the manual route, kept for reference.
+
 Web dashboard that detects the trusty services running on your machine and
 shows a home page with a card per service.
 
