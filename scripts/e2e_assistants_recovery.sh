@@ -18,12 +18,14 @@
 #        its idle exit waits for), stderr appended to A's instance log; start
 #        `trusty-console serve --http <bind>`
 #     2. HTTP ask to A (the console's own Origin), then MCP `chat` to A;
-#        MCP `chat` to A, then HTTP ask to A
+#        MCP `chat` to A, then HTTP ask to A, then `ta ask A <question>`
+#        (the CLI; it reaches the daemon already serving A)
 #     3. MCP `chat` to B (cold-starts B's daemon)
 #     4. stop the console, release A's lease (the daemon exits idle), wait
 #        for B's daemon to exit idle; start a new daemon and console
 #     5. HTTP ask to A, then MCP `chat` to A; stop everything
-#   Each MCP call is a fresh `ta mcp-serve` (initialize, then tools/call).
+#   Each MCP call is a fresh `ta mcp-serve` (initialize, then tools/call);
+#   the CLI turn is a fresh `ta ask`, with the same env -i and mock client.
 #   Assertions: after each turn, the questions in
 #   trusty-agents/<id>/stores/ask-turns.jsonl under HOME are exactly the ones
 #   sent so far, in order (the echo mock ignores its input, so answer text is
@@ -41,11 +43,15 @@
 #   Teardown runs on EXIT, INT and TERM: it closes the lease and TERMs (then
 #   KILLs) only pids this script started or the instance logs name, and only
 #   while their argv still ends in the token this script gave them.
-#   On success it prints a summary: commit, host, inference=mock(echo),
+#   The CLI turn is bounded by E2E_WAIT_SECS; a timeout is a failed check.
+#   Any failed check exits 1 with one `FAIL:` line (selftest cases miss-*).
+#   On success it prints a summary: commit (--commit SHA, else the binary's revision
+#   from `ta --version`, flagged MISMATCH when the checkout HEAD differs; HEAD
+#   only when the version has none; `unknown` only with none), host, inference=mock(echo),
 #   binary versions, the turn order and the daemon pids.
 #
 # Usage: scripts/e2e_assistants_recovery.sh --ta-bin PATH --console-bin PATH
-#            [--dir DIR] [--bind 127.0.0.1:PORT] [--allow-stale] [--dry-run] [--local-model MODEL]
+#            [--dir DIR] [--bind 127.0.0.1:PORT] [--commit SHA] [--allow-stale] [--dry-run] [--local-model MODEL]
 #   --local-model local/NAME runs real recall checks through the configured
 #   loopback OLLAMA_HOST (default localhost:11434). On the intended host,
 #   the local adapter can inherit TRUSTY_LOCAL_API_KEY. The key never enters
@@ -54,7 +60,8 @@
 # Exit: 0 when every check holds; 1 on a refusal or a failed check; 2 on a
 #   usage error.
 #
-# Test: scripts/e2e_assistants_recovery_selftest.sh (arguments and refusals).
+# Test: scripts/e2e_assistants_recovery_selftest.sh (arguments, refusals, the
+#   turn check's non-zero exit, commit resolution).
 # Refs #12453
 # Portability: bash 3.2 (macOS) and bash 5 (Linux).
 
@@ -64,10 +71,11 @@ set -euo pipefail
 umask 077
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ME="e2e_assistants_recovery"
 # shellcheck source=scripts/lib/bin_fresh.sh
 . "$SCRIPT_DIR/lib/bin_fresh.sh"
-
-ME="e2e_assistants_recovery"
+# shellcheck source=scripts/lib/e2e_assistants_checks.sh
+. "$SCRIPT_DIR/lib/e2e_assistants_checks.sh"
 SANDBOX_PATH="/usr/bin:/bin"
 WAIT_SECS="${E2E_WAIT_SECS:-60}"
 A="recall-a"
@@ -78,14 +86,9 @@ die() {
   exit 1
 }
 
-fail() {
-  echo "$ME: FAIL: $*" >&2
-  exit 1
-}
-
 usage() {
   echo "usage: scripts/e2e_assistants_recovery.sh --ta-bin PATH --console-bin PATH" >&2
-  echo "           [--dir DIR] [--bind 127.0.0.1:PORT] [--allow-stale] [--dry-run] [--local-model MODEL]" >&2
+  echo "           [--dir DIR] [--bind 127.0.0.1:PORT] [--commit SHA] [--allow-stale] [--dry-run] [--local-model MODEL]" >&2
   exit 2
 }
 
@@ -152,6 +155,7 @@ TA_BIN=""
 CONSOLE_BIN=""
 DIR=""
 BIND="127.0.0.1:17893"
+COMMIT_ARG=""
 ALLOW_STALE=0
 LOCAL_MODEL=""
 DRY_RUN=0
@@ -162,6 +166,7 @@ while [ "$#" -gt 0 ]; do
     --dir) [ "$#" -ge 2 ] || usage; DIR="$2"; shift 2 ;;
     --local-model) [ "$#" -ge 2 ] || usage; LOCAL_MODEL="$2"; [ -n "$LOCAL_MODEL" ] || usage; shift 2 ;;
     --bind) [ "$#" -ge 2 ] || usage; BIND="$2"; shift 2 ;;
+    --commit) [ "$#" -ge 2 ] || usage; COMMIT_ARG="$2"; shift 2 ;;
     --allow-stale) ALLOW_STALE=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help) usage ;;
@@ -285,6 +290,7 @@ CONSOLE_PID=""
 DAEMON_PID=""
 MCP_PID=""
 LEASE_OPEN=0
+BOUNDED_TOKEN=""
 
 # served_pids LOG: every pid LOG says served, one per line.
 served_pids() {
@@ -299,6 +305,7 @@ teardown() {
   if [ "$LEASE_OPEN" -eq 1 ]; then exec 9>&-; LEASE_OPEN=0; fi
   [ -z "$CONSOLE_PID" ] || stop_owned "$CONSOLE_PID" "--http $BIND" || left="$left console:$CONSOLE_PID"
   [ -z "$MCP_PID" ] || stop_owned "$MCP_PID" "mcp-serve" || left="$left mcp:$MCP_PID"
+  [ -z "$BOUNDED_PID" ] || stop_owned "$BOUNDED_PID" "$BOUNDED_TOKEN" || left="$left cli:$BOUNDED_PID"
   # A released daemon exits idle by itself; give it the wait bound first.
   [ -z "$DAEMON_PID" ] || wait_dead "$DAEMON_PID" $((WAIT_SECS * 10)) || true
   for pid in $DAEMON_PID $(served_pids "$LOG_A"); do
@@ -431,19 +438,19 @@ mcp_chat() {
   echo "$ME: MCP   -> $1: $2 (isError:false)"
 }
 
-# questions FILE: the question of every turn in FILE, space-joined.
-questions() {
-  [ -f "$1" ] || return 0
-  sed -n 's/.*"question":"\([^"]*\)".*/\1/p' "$1" | tr '\n' ' ' | sed 's/ $//'
+# cli_ask ID QUESTION: one `ta ask`, bounded by E2E_WAIT_SECS like the MCP
+# turns; fails on a timeout, a non-zero exit or an empty answer.
+cli_ask() {
+  local out="$SANDBOX/cli-$2.out" rc=0
+  BOUNDED_TOKEN="$2"
+  bounded_run $((WAIT_SECS * 10)) "$out" "$SANDBOX/cli-$2.err" "${LAUNCH[@]}" "${TA_ENV[@]}" "$TA_BIN" ask "$1" "$2" || rc=$?
+  [ "$rc" -ne 124 ] || fail "ta ask '$2' to $1 did not finish in ${WAIT_SECS}s"
+  [ "$rc" -eq 0 ] || fail "ta ask '$2' to $1 exited $rc"
+  [ -s "$out" ] || fail "ta ask '$2' to $1 printed no answer"
+  echo "$ME: CLI   -> $1: $2 (exit 0)"
 }
 
-# expect_turns ID FILE EXPECTED...: FILE's questions are EXPECTED, in order.
-expect_turns() {
-  local id="$1" file="$2" got
-  shift 2
-  got="$(questions "$file")"
-  [ "$got" = "$*" ] || fail "$id turn log is [$got], expected [$*]"
-}
+# questions and expect_turns come from scripts/lib/e2e_assistants_checks.sh.
 
 # wait_idle ID LOG SOCKET: every served pid in LOG logged its exit and is dead.
 wait_idle() {
@@ -469,8 +476,9 @@ Q2="a2-mcp-next-$N"
 Q3="a3-mcp-fact-$N"
 Q4="a4-http-next-$N"
 QB="b1-mcp-only-$N"
-Q5="a5-http-after-restart-$N"
-Q6="a6-mcp-after-restart-$N"
+QC="a5-cli-next-$N"
+Q5="a6-http-after-restart-$N"
+Q6="a7-mcp-after-restart-$N"
 
 if [ -n "$LOCAL_MODEL" ]; then
   CODE1="$(python3 -I -c 'import secrets; print(secrets.token_hex(8))')"
@@ -496,6 +504,8 @@ mcp_chat "$A" "$Q3"
 expect_turns "$A" "$TURNS_A" "$Q1" "$Q2" "$Q3"
 http_ask "$A" "$Q4" ${LOCAL_MODEL:+"$CODE2"}
 expect_turns "$A" "$TURNS_A" "$Q1" "$Q2" "$Q3" "$Q4"
+cli_ask "$A" "$QC"
+expect_turns "$A" "$TURNS_A" "$Q1" "$Q2" "$Q3" "$Q4" "$QC"
 
 A_SUM="$(cksum < "$TURNS_A")"
 mcp_chat "$B" "$QB" ${LOCAL_MODEL:+"UNKNOWN"}
@@ -513,9 +523,9 @@ start_daemon 2
 start_console 2
 
 http_ask "$A" "$Q5" ${LOCAL_MODEL:+"$CODE2"}
-expect_turns "$A" "$TURNS_A" "$Q1" "$Q2" "$Q3" "$Q4" "$Q5"
+expect_turns "$A" "$TURNS_A" "$Q1" "$Q2" "$Q3" "$Q4" "$QC" "$Q5"
 mcp_chat "$A" "$Q6" ${LOCAL_MODEL:+"$CODE1"}
-expect_turns "$A" "$TURNS_A" "$Q1" "$Q2" "$Q3" "$Q4" "$Q5" "$Q6"
+expect_turns "$A" "$TURNS_A" "$Q1" "$Q2" "$Q3" "$Q4" "$QC" "$Q5" "$Q6"
 
 stop_console 2
 stop_daemon 2
@@ -537,7 +547,7 @@ done
 [ ! -e "$SOCKET_A" ] && [ ! -e "$SOCKET_B" ] || fail "a daemon socket is left in $DATA"
 B_PIDS="$(served_pids "$LOG_B" | sort -u | tr '\n' ' ' | sed 's/ $//')"
 
-COMMIT="$(git -C "$SRC_ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
+COMMIT="$(resolve_commit "$COMMIT_ARG" "$SRC_ROOT" "$TA_VERSION")"
 echo "$ME: PASS"
 echo "  commit: $COMMIT"
 echo "  host: $(uname -n)"
@@ -545,7 +555,7 @@ echo "  inference=$INFERENCE"
 echo "  ta: $TA_VERSION"
 echo "  trusty-console: $CONSOLE_VERSION"
 echo "  sandbox: $SANDBOX"
-echo "  $A turns (in order): http mcp | mcp http | restart | http mcp = $(wc -l < "$TURNS_A" | tr -d ' ') turns"
+echo "  $A turns (in order): http mcp | mcp http cli | restart | http mcp = $(wc -l < "$TURNS_A" | tr -d ' ') turns"
 echo "  $A daemon pids (each one exit line): $A_PIDS"
 echo "  $B turns: $(questions "$TURNS_B"); $B daemon pids: $B_PIDS; $A log has no $B text"
 echo "  running children left: none"
