@@ -1183,6 +1183,8 @@ mod tests {
             // #12265: the two the Architect cannot run without.
             ("trusty-architect", "trusty-architect-sched"),
             ("trusty-architect", "trusty-architect-il"),
+            // #12470: PDF and Office files need the converter worker.
+            ("trusty-summarizer", "trusty-summarizer-convert"),
         ] {
             assert!(
                 installed_binaries(krate).iter().any(|b| b == alias),
