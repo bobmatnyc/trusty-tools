@@ -11509,10 +11509,12 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
+ "serial_test",
  "tempfile",
  "thiserror 1.0.69",
  "toml 0.8.23",
  "tracing",
+ "trusty-common",
  "unicode-normalization",
 ]
 
