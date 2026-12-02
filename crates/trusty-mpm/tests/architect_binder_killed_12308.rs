@@ -32,15 +32,16 @@ use crate::common;
 
 /// How long the stub "claude" stays alive: past every wait below, and short
 /// enough that it exits on its own if teardown cannot reach it.
-const CLAUDE_HOLD_SECS: u32 = 20;
+// #12308: outlives the 120s WAIT, so a slow record never reads as a dead claude
+const CLAUDE_HOLD_SECS: u32 = 150;
 
 /// How long the binder waits after typing, standing in for its wait to bind.
 /// The test kills it long before this ends.
 const BINDER_HOLD_SECS: u32 = 60;
 
 /// Bound on each wait: the shim spawning, and the record landing.
-// #12308: first launch of a freshly built tm can take ~20s on a loaded host
-const WAIT: Duration = Duration::from_secs(60);
+// #12308: a run took 50s on a loaded host (first launch of a freshly built tm)
+const WAIT: Duration = Duration::from_secs(120);
 
 /// One scratch install with its own tmux server and session.
 struct Fixture {
