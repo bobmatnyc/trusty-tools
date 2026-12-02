@@ -118,7 +118,11 @@ fn pin_il_mtimes(rest: &[String]) {
     };
     let at = SystemTime::UNIX_EPOCH + Duration::from_secs(IL_MTIME);
     let paths = doc.get("il").and_then(|v| v.as_object());
-    for p in paths.into_iter().flat_map(|m| m.values()).filter_map(|v| v.as_str()) {
+    for p in paths
+        .into_iter()
+        .flat_map(|m| m.values())
+        .filter_map(|v| v.as_str())
+    {
         if let Ok(f) = std::fs::File::options().write(true).open(p) {
             let _ = f.set_modified(at);
         }
