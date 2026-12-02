@@ -484,6 +484,57 @@ mod tests {
     use super::*;
 
     #[test]
+    fn answer_and_scan_caches_follow_the_clock() {
+        use std::sync::Arc;
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path())
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let cargo = format!("{root}/p/Cargo.toml");
+        std::fs::create_dir_all(format!("{root}/p")).unwrap();
+        std::fs::write(&cargo, "[package]\nname = \"one\"\n").unwrap();
+        let now = Arc::new(Mutex::new(1000.0_f64));
+        let clock = Arc::clone(&now);
+        let reg_root = root.clone();
+        let view = ProjectsView::new(ProjectsSources {
+            registry: Box::new(move || {
+                Ok(vec![Row {
+                    name: "p".into(),
+                    path: Some(format!("{reg_root}/p")),
+                    owner: None,
+                    repo: None,
+                }])
+            }),
+            allow: Box::new(Vec::new),
+            tmux: Box::new(|_| TmuxOutcome::Failed),
+            lifecycle: Box::new(|| Ok(Vec::new())),
+            clock: Box::new(move || *clock.lock().unwrap()),
+            home: format!("{root}/home"),
+        });
+        let name_at = |t: f64| {
+            *now.lock().unwrap() = t;
+            let v: Value = serde_json::from_str(&view.get("{}").unwrap()).unwrap();
+            v["projects"][0]["stack"][0]["name"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        assert_eq!(name_at(1000.0), "one");
+        std::fs::write(&cargo, "[package]\nname = \"two\"\n").unwrap();
+        assert_eq!(name_at(1009.0), "one", "answer cached for 10 s");
+        assert_eq!(name_at(1011.0), "one", "scan cached for 120 s");
+        assert_eq!(name_at(1121.0), "two", "scan expired");
+        std::fs::write(&cargo, "[package]\nname = \"three\"\n").unwrap();
+        view.invalidate();
+        assert_eq!(
+            name_at(1122.0),
+            "two",
+            "invalidate drops the answer, not the scan"
+        );
+    }
+
+    #[test]
     fn py_int_reads_like_python_int() {
         assert_eq!(py_int(" 12 "), Some(12));
         assert_eq!(py_int("1_0"), Some(10));
