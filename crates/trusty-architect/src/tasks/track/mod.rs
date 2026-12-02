@@ -25,7 +25,7 @@
 //! from the same [`shadow::ShadowRoot`], and the `factory-tasks`, `task-tag`
 //! and `task-pulse` verbs join the script entry points.
 //! W3d3 (#12471) adds the structured `il` block ([`tag_block`] over
-//! [`mask_shapes`]).
+//! [`mask_shapes`]) and the `task_pulse.py` read verbs ([`pulse_views`]).
 //! Test: `tests/tasks_track_parity.rs`, `tests/tasks_track_part2.rs`,
 //! `tests/tasks_track_ingest.rs`, `tests/tasks_track_cli.rs`,
 //! `tests/tasks_w3d2.rs` and the `tests/tasks_w3d2_*.rs` files.
@@ -34,6 +34,7 @@ pub mod annotate;
 pub mod budget;
 pub mod cli; // #12292: the script entry points
 mod cli_ingest;
+mod cli_pulse; // #12471: W3d3 c, every task_pulse.py verb
 mod cli_w3d2; // #12293: the W3d2 verbs
 pub mod dash_ctx;
 pub mod drive_io; // #12293: W3d2 shared helpers
@@ -56,6 +57,7 @@ pub mod progress;
 pub mod progress_run;
 pub mod pulse; // #12293: W3d2
 pub mod pulse_run; // #12293: W3d2
+pub mod pulse_views; // #12471: W3d3 c
 pub mod reconcile; // #12293: W3d2
 pub mod resolve;
 pub mod shadow;
