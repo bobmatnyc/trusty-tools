@@ -70,6 +70,11 @@ fn subcommand_help_exits_zero_and_prints_usage() {
         (&["list"], "ta list"),
         (&["mcp-serve"], "ta mcp-serve"),
         (&["ask-daemon"], "ta ask-daemon <instance>"),
+        // #12453: the stop and agenda verbs.
+        (&["stop"], "ta stop <instance> --confirm <nonce>"),
+        (&["stop", "izzie"], "ta stop <instance>"),
+        (&["agenda"], "ta agenda <instance> add goal"),
+        (&["agenda", "izzie"], "ta agenda <instance> done <n>"),
     ];
     for (verb, usage) in cases {
         for flag in ["--help", "-h"] {

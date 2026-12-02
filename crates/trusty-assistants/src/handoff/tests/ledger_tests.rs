@@ -175,3 +175,93 @@ async fn concurrent_appends_keep_every_line_whole() {
     }
     assert_eq!(Ledger::open(&path).await.expect("open").entries().len(), 16);
 }
+
+fn resolved(key: &str) -> LedgerRecord {
+    LedgerRecord::Resolved {
+        v: LEDGER_RECORD_VERSION,
+        key: key.into(),
+        at: "2026-11-23T00:00:02Z".into(),
+        note: Some("checked by hand".into()),
+    }
+}
+
+/// Why: #12453 — a resolved key stops counting as open; a later intent for
+/// the same key (a retry) opens it again.
+/// Test: itself.
+#[tokio::test]
+async fn a_resolution_folds_into_the_entry() {
+    let (_root, home) = home();
+    let path = Ledger::path_for(&home);
+    std::fs::create_dir_all(home.stores_dir()).expect("stores");
+    let dispatched = Outcome::Dispatched {
+        handle: "tc-1".into(),
+        tm_session: None,
+    };
+    let body = [
+        line(&intent("a", Target::Tc, "x")),
+        line(&done("a", dispatched.clone())),
+        line(&resolved("a")),
+        line(&resolved("ghost")),
+    ]
+    .concat();
+    std::fs::write(&path, &body).expect("seed");
+    let ledger = Ledger::open(&path).await.expect("open");
+    let entries = ledger.entries();
+    let a = entries.get("a").expect("a");
+    assert_eq!(a.resolved.as_deref(), Some("2026-11-23T00:00:02Z"));
+    assert_eq!(a.outcome, dispatched);
+    assert!(
+        !entries.contains_key("ghost"),
+        "a resolution alone makes no key"
+    );
+    drop(ledger);
+    std::fs::write(&path, [body, line(&intent("a", Target::Tc, "x"))].concat()).expect("seed");
+    let ledger = Ledger::open(&path).await.expect("reopen");
+    assert_eq!(
+        ledger.entries()["a"].resolved,
+        None,
+        "a retry reopens the key"
+    );
+}
+
+/// Why: #12453 — the ask path reads the ledger while a handoff may hold its
+/// lock or be mid-append; the read must neither wait, nor truncate a tail a
+/// live writer is still finishing.
+/// Test: itself.
+#[tokio::test]
+async fn a_snapshot_ignores_a_torn_tail_and_never_truncates() {
+    let (_root, home) = home();
+    let path = Ledger::path_for(&home);
+    assert!(
+        Ledger::snapshot(&path)
+            .expect("absent")
+            .entries()
+            .is_empty()
+    );
+    std::fs::create_dir_all(home.stores_dir()).expect("stores");
+    let body = format!(
+        "{}{}{{\"kind\":\"done\",\"v\":1,\"ke",
+        line(&intent("a", Target::Tm, "x")),
+        line(&intent("b", Target::Tc, "y"))
+    );
+    std::fs::write(&path, &body).expect("seed");
+    // Held by a "handoff": the snapshot must not wait for it.
+    let held = Ledger::open(&path).await;
+    let snapshot = Ledger::snapshot(&path).expect("snapshot");
+    assert_eq!(snapshot.open_delegations().len(), 2);
+    drop(held);
+    // `open` quarantined the torn tail; reseed and check the snapshot alone.
+    std::fs::write(&path, &body).expect("reseed");
+    Ledger::snapshot(&path).expect("snapshot");
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("read"),
+        body,
+        "never truncated"
+    );
+    let bad = format!("{}not json\n", line(&intent("a", Target::Tm, "x")));
+    std::fs::write(&path, bad).expect("seed bad");
+    assert!(matches!(
+        Ledger::snapshot(&path).unwrap_err(),
+        HandoffError::CorruptLedger { line: 2, .. }
+    ));
+}
