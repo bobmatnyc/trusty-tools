@@ -392,6 +392,22 @@ pub fn manage_strategy_for(binary: &str, daemon: bool) -> ManageStrategy {
     }
 }
 
+/// The release of the stable set as a whole, reported by `tctl version`.
+///
+/// Why: `tctl version` printed a Phase-0 placeholder, `0.0.0-scaffold`, on a
+/// build bound for the 2.0.0 stack release (#12477). The set [`stable_set`]
+/// lists ships as one release, so its version belongs beside the list.
+///
+/// What: The stack release this build of the set belongs to. It is a release
+/// decision: bump it here, in the same change that cuts a new stack release.
+/// trusty-mpm 2.0.0 is that release (docs/reference/semver-gate.md).
+///
+/// Test: `tests::stack_version_is_strict_semver_release`;
+/// `version_human_line_names_tool_and_stack_version`,
+/// `version_json_is_the_capability_discovery_object` (tests/version_output.rs).
+// #12477: one named source; no manifest exists yet to carry the value.
+pub const STACK_VERSION: &str = "2.0.0";
+
 /// The ordered, agreed STABLE trusty tool set (#1316).
 ///
 /// Why: This is the single source of truth for what `tctl install` brings up and
@@ -437,21 +453,6 @@ pub fn manage_strategy_for(binary: &str, daemon: bool) -> ManageStrategy {
 /// `all_ok` derivation handles it — a selection with no REQUIRED member gates
 /// on every member instead of vacuously passing.
 ///
-/// The release of the stable set as a whole, reported by `tctl version`.
-///
-/// Why: `tctl version` printed a Phase-0 placeholder, `0.0.0-scaffold`, on a
-/// build bound for the 2.0.0 stack release (#12477). The set [`stable_set`]
-/// lists ships as one release, so its version belongs beside the list.
-///
-/// What: The stack release this build of the set belongs to. It is a release
-/// decision: bump it here, in the same change that cuts a new stack release.
-/// trusty-mpm 2.0.0 is that release (docs/reference/semver-gate.md).
-///
-/// Test: `version_human_line_names_tool_and_stack_version`,
-/// `version_json_is_the_capability_discovery_object` (tests/version_output.rs).
-// #12477: one named source; no manifest exists yet to carry the value.
-pub const STACK_VERSION: &str = "2.0.0";
-
 /// #10042 — trusty-events is a SOFT member (ADR-0065 decision 4): OPTIONAL,
 /// and no HARD `dependency_graph` edge names it. A SOFT edge from each event
 /// producer selects it with that producer ([`select_members_transitive`]),
@@ -750,6 +751,20 @@ pub(crate) fn stable_set_with_published_bus() -> Vec<StableMember> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Why: #12477 — `STACK_VERSION` is hand-bumped at a stack release, so a
+    /// typo or a placeholder must fail here, not reach `tctl version`.
+    /// What: parses it as strict semver with no pre-release and rejects the
+    /// old `0.0.0-scaffold` placeholder.
+    /// Test: This is the test.
+    #[test]
+    fn stack_version_is_strict_semver_release() {
+        assert_ne!(STACK_VERSION, "0.0.0-scaffold");
+        let v = semver::Version::parse(STACK_VERSION)
+            .unwrap_or_else(|e| panic!("STACK_VERSION {STACK_VERSION:?} is not semver: {e}"));
+        assert!(v.pre.is_empty(), "STACK_VERSION has a pre-release: {v}");
+        assert!(v.build.is_empty(), "STACK_VERSION has build metadata: {v}");
+    }
 
     /// Why: The set + its order is the load-bearing contract for install; pin it.
     /// What: Asserts the exact ordered crate-name sequence.
