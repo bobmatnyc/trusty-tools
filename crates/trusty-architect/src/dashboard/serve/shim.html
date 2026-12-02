@@ -8,7 +8,7 @@
   function checkRev(res) {
     var rev = res && res.headers && res.headers.get ? res.headers.get("X-Page-Rev") : null;
     if (!rev || !PAGE_REV || rev === PAGE_REV || reloading) return;
-    if (window.__opt && typeof window.__opt.pending === "function" && window.__opt.pending() > 0) return;   /* ar-Tc1: a write is unconfirmed; a reload now would drop the submitted state and abort the request. The next API response or rev poll asks again. */
+    if (window.__opt && typeof window.__opt.pending === "function" && window.__opt.pending() > 0) return;   /* a write is unconfirmed; a reload now would drop the submitted state and abort the request. The next API response or rev poll asks again. */
     reloading = true;
     try { if (window.__stashDrafts) window.__stashDrafts(); } catch (_) {}
     location.reload();
@@ -31,7 +31,7 @@
     e.code = (body && body.code) || "unavailable"; e.status = status; return e;
   }
   async function api(method, path, body) {
-    /* ar-T9n: a GET revalidates with the server's ETag (a 304 costs no body) and gives up after FETCH_TIMEOUT_MS, sized for a phone link; writes keep no-store and no timeout. */
+    /* a GET revalidates with the server's ETag (a 304 costs no body) and gives up after FETCH_TIMEOUT_MS, sized for a phone link; writes keep no-store and no timeout. */
     var ctl = method === "GET" && typeof AbortController === "function" ? new AbortController() : null, tm = ctl ? setTimeout(function () { ctl.abort(); }, FETCH_TIMEOUT_MS) : 0, res;
     try {
       res = await fetch("/api/" + path, { method: method, cache: method === "GET" ? "no-cache" : "no-store", signal: ctl ? ctl.signal : undefined,
@@ -74,7 +74,7 @@
   }
   function subscribe(coll, load, cb, err, ok) {
     var last = null, fails = 0, failed = false, stopped = false, inflight = 0, started = 0, applied = 0, retryAt = 0;
-    function tick() { return Date.now() < retryAt ? undefined : run(false); }   /* ar-T9n: after a failure the poll backs off 4 s, 8 s, then 10 s */
+    function tick() { return Date.now() < retryAt ? undefined : run(false); }   /* after a failure the poll backs off 4 s, 8 s, then 10 s */
     /* refresh(): a fetch that starts now even when a poll is in flight (that poll began before the write and may carry old data). Results apply in start order: a slower, older fetch that lands after a newer one is dropped. */
     function refresh() { return run(true); }
     // The first load runs even in a hidden tab (else the page shows "Loading…" until shown); later polls run while hidden too (the browser throttles them), so a new decision can still beep.
@@ -88,11 +88,11 @@
       inflight--;
     }
     var h = { tick: tick, refresh: refresh, coll: coll }; listeners.add(h); run(true);
-    var timer = setInterval(function () { if (!sseUp || Date.now() - lastRun > SSE_SLOW_MS) tick(); }, POLL_MS);   /* ar-T76: with the event stream up the 2 s poll idles to a 30 s safety net */
+    var timer = setInterval(function () { if (!sseUp || Date.now() - lastRun > SSE_SLOW_MS) tick(); }, POLL_MS);   /* with the event stream up the 2 s poll idles to a 30 s safety net */
     document.addEventListener("visibilitychange", tick);
     return function () { stopped = true; clearInterval(timer); listeners.delete(h); document.removeEventListener("visibilitychange", tick); };
   }
-  /* ar-T76: one EventSource on /api/events. An event {coll, id, version} refetches that collection's subscriptions (coalesced over 60 ms); "*" or a (re)connect refetches all. Closed or failing, sseUp is false and the 2 s poll above runs as before; EventSource reconnects by itself. */
+  /* one EventSource on /api/events. An event {coll, id, version} refetches that collection's subscriptions (coalesced over 60 ms); "*" or a (re)connect refetches all. Closed or failing, sseUp is false and the 2 s poll above runs as before; EventSource reconnects by itself. */
   (function sse() {
     if (typeof EventSource !== "function") return;
     var pend = null, timer = 0, es = new EventSource("/api/events");
@@ -120,8 +120,8 @@
     this.doc = function (id) { return new DocRef(coll, id); };
     this.orderBy = function (f, dir) { return new Query(coll, Object.assign({}, o, { order_by: f, dir: dir === "desc" ? "desc" : "asc" })); };
     this.limit = function (n) { return new Query(coll, Object.assign({}, o, { limit: n })); };
-    this.view = function (v) { return new Query(coll, Object.assign({}, o, { view: v })); };   /* ar-Tac: one list per dashboard view (decisions, blockers, tasks, history) */
-    this.openOnly = function () { return new Query(coll, Object.assign({}, o, { open: "1" })); };   /* ar-T9n: items that are not history */
+    this.view = function (v) { return new Query(coll, Object.assign({}, o, { view: v })); };   /* one list per dashboard view (decisions, blockers, tasks, history) */
+    this.openOnly = function () { return new Query(coll, Object.assign({}, o, { open: "1" })); };   /* items that are not history */
     function qs() { var p = new URLSearchParams(o); var s = p.toString(); return coll + (s ? "?" + s : ""); }
     this.get = async function () { return querySnap(await api("GET", qs())); };
     this.add = async function (data) { var r = await write("POST", coll, { data: data }); return new DocRef(coll, r.id); };

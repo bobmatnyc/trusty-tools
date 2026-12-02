@@ -31,7 +31,7 @@ pub(crate) fn il(cx: &mut Ctx) -> Res {
 }
 
 /// `GET /api/harness[?fast=1]`: `fast` never waits on a rebuild and carries
-/// the data's age (`with_age`, ar-Tcq).
+/// the data's age (`with_age`).
 pub(crate) fn harness(cx: &mut Ctx) -> Res {
     if !architect_get(cx)? {
         return Ok(());

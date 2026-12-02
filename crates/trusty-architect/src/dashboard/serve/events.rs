@@ -2,7 +2,7 @@
 //! `GET /api/events` stream.
 //!
 //! Why: a write by any process must reach open pages within a second
-//! without the 2 s poll (ar-T76).
+//! without the 2 s poll.
 //! What: [`Broker`] keeps one bounded queue per client; a full queue is
 //! replaced by one resync event (`{"coll": "*"}`), so a slow client never
 //! blocks the others. While any client is connected one watcher thread

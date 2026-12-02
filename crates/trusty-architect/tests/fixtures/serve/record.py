@@ -12,6 +12,8 @@ harness functions (inputs and outputs), read by src/dashboard/harness/tests.rs. 
 Keychain or tailscale call is made; cancel sends are no-ops.
 Normalised in the golden: Date and Server values, the temp tree path, plain or resolved (<ROOT>), a store add's
 random id (<ID>), and a gzip body (recorded decompressed, its length as <GZ-LEN>).
+The shim's comments drop their Architect task-id prefixes (TASK_ID; Content-Length follows), as
+src/dashboard/serve/shim.html does, so no task id is committed.
 """
 import copy, difflib, gzip, hashlib, json, os, re, shutil, socket, sys, tempfile, threading, time
 
@@ -38,6 +40,7 @@ TAILNET = "tail.example.ts.net"
 FIXED_TS = "2099-01-01T00:00:00Z"
 NOW = MTIME + 60          # the harness clock
 TMUX = {"tm-alpha", "tm-gamma"}
+TASK_ID = re.compile(r"\bar-[A-Z][0-9A-Za-z]{1,3}: ")  # an Architect task id leading a shim comment
 
 
 # ---- fakes: the same echo rules as the Rust FakeViews ----
@@ -240,14 +243,18 @@ def parse(data, tree):
     gz = any(k == "Content-Encoding" and v == "gzip" for k, v in hdrs)
     if gz:
         body = gzip.decompress(body)
+    raw = body.decode("utf-8")
+    scrubbed = TASK_ID.sub("", raw)
     norm = []
     for k, v in hdrs:
+        if k == "Content-Length" and not gz and scrubbed != raw:
+            v = str(len(scrubbed.encode("utf-8")))
         if k in ("Date", "Server"):
             v = f"<{k.upper()}>"
         elif k == "Content-Length" and gz:
             v = "<GZ-LEN>"
         norm.append([k, v.replace(os.path.realpath(tree), "<ROOT>").replace(tree, "<ROOT>")])
-    text = body.decode("utf-8").replace(os.path.realpath(tree), "<ROOT>").replace(tree, "<ROOT>")
+    text = scrubbed.replace(os.path.realpath(tree), "<ROOT>").replace(tree, "<ROOT>")
     text = re.sub(r'"id": "[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{3}"', '"id": "<ID>"', text)
     return {"status_line": lines[0], "headers": norm, "gzip": gz, "body": text}
 

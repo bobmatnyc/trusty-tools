@@ -3,7 +3,7 @@
 //!
 //! Why: the page loads one list per view (decisions, blockers, tasks,
 //! history) and revalidates with an ETag built from the ids, versions and
-//! computed fields, so a repeat poll costs a 304 (ar-T9n, ar-Tac).
+//! computed fields, so a repeat poll costs a 304.
 //! What: [`is_open_item`], [`item_kind`], [`in_item_view`], [`rev_of`].
 //! Test: `store-list-*` cases in `tests/dashboard_serve_parity.rs`.
 

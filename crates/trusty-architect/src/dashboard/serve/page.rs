@@ -16,7 +16,7 @@ use std::sync::Mutex;
 
 use crate::pyjson_load::{PyInt, PyValue};
 
-/// `SHIM`, byte for byte.
+/// `SHIM`, byte for byte, less the task-id prefixes on its comments (`record.py` `TASK_ID`).
 pub(crate) const SHIM: &str = include_str!("shim.html");
 
 /// `tokens_link(rev)`.

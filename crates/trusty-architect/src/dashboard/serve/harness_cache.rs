@@ -3,7 +3,7 @@
 //! `?fast=1` and `/api/fleet`).
 //!
 //! Why: a harness build can take seconds under host load; Live must never
-//! hang on it, and a build that hangs must not freeze the cache (ar-Taf).
+//! hang on it, and a build that hangs must not freeze the cache.
 //! What: without `swr` an expired [`HarnessCache::get`] rebuilds inline.
 //! With `swr` the first get builds inline; later an expired get returns the
 //! held snapshot and starts one background rebuild. A rebuild running past
@@ -264,8 +264,8 @@ impl HarnessCache {
     /// # Errors
     /// An inline build failed.
     /// `wait` bounds the wait for a running rebuild of an over-[`STALE_S`]
-    /// snapshot (`None`: [`WAIT_FRESH`]; zero serves the last good one at once,
-    /// ar-Tcq `?fast=1`).
+    /// snapshot (`None`: [`WAIT_FRESH`]; zero serves the last good one at once:
+    /// `?fast=1`).
     pub(crate) fn get(
         &self,
         build: HarnessBuild,
