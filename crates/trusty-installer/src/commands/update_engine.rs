@@ -259,7 +259,7 @@ pub async fn check_candidates(members: &[StableMember]) -> CheckOutcome {
 /// lookup injected (test seam). `lookup` returns the newest stable version,
 /// `Ok(None)` when crates.io has no such crate.
 /// Test: `tests::check_splits_successes_from_failures`.
-pub(crate) async fn check_candidates_with<I, L, F>(
+async fn check_candidates_with<I, L, F>(
     members: &[StableMember],
     installed: I,
     lookup: L,

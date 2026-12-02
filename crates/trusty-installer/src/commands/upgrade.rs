@@ -17,7 +17,9 @@
 //! migration retires it. Until then, read "restarted" as exactly that and no
 //! more on pre-flip hosts.
 //!
-//! What: Gathers candidates (`update_engine`), runs the pure confirm-then-apply
+//! What: Gathers candidates (`update_engine::check_candidates`); any failed
+//! lookup stops the run before the prompt with "could not check" (#12474).
+//! Otherwise runs the pure confirm-then-apply
 //! gate (`decide_apply`), and — only on `Apply` — upgrades each member: prebuilt
 //! download first, `cargo install` as the fallback, then a concrete-path health
 //! gate, then (daemons only) a restart through the same launchd path `tctl
@@ -49,7 +51,8 @@ use super::runtime::with_runtime;
 use super::shadow_check;
 use super::stable_set::select_members;
 use super::update_engine::{
-    decide_apply, gather_candidates, ApplyDecision, ApplyInputs, UpdateCandidate,
+    check_candidates, decide_apply, ApplyDecision, ApplyInputs, CheckOutcome, LookupFailure,
+    UpdateCandidate,
 };
 use crate::output::render_json;
 use upgrade_verify::{placed_state_error, verify_applied};
@@ -99,7 +102,8 @@ pub struct UpgradeOutcome {
 pub struct UpgradeReport {
     /// Fixed command tag.
     pub command: &'static str,
-    /// `applied` | `declined` | `needs_confirmation` | `nothing_to_do`.
+    /// `applied` | `declined` | `needs_confirmation` | `nothing_to_do` |
+    /// `could_not_check` (#12474).
     pub status: &'static str,
     /// The candidates considered (always populated for transparency).
     pub candidates: Vec<UpdateCandidate>,
@@ -114,6 +118,9 @@ pub struct UpgradeReport {
     /// #10607: what the machine holds against what upgrade placed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub deployment: Option<super::deployment_record::DeploymentAudit>,
+    /// #12474: members whose crates.io lookup failed (`could_not_check`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub failures: Vec<LookupFailure>,
 }
 
 impl UpgradeReport {
@@ -131,7 +138,25 @@ impl UpgradeReport {
             all_ok: true,
             content: None,
             deployment: None,
+            failures: Vec::new(),
         }
+    }
+
+    /// The candidates to offer, or a `could_not_check` report when any lookup
+    /// failed (#12474).
+    ///
+    /// Why: a failed lookup read as "up to date"; and applying only the members
+    /// that answered would move part of the set silently.
+    /// What: no failures → `Ok(candidates)`; otherwise `Err` with both the
+    /// candidates found and the failures, so nothing is prompted or applied.
+    /// Test: `tests::a_failed_lookup_applies_nothing_and_exits_one`.
+    fn plan(outcome: CheckOutcome) -> Result<Vec<UpdateCandidate>, Self> {
+        if outcome.failures.is_empty() {
+            return Ok(outcome.candidates);
+        }
+        let mut report = Self::non_applying("could_not_check", outcome.candidates);
+        report.failures = outcome.failures;
+        Err(report)
     }
 
     /// Build an applied report from per-member outcomes.
@@ -155,6 +180,7 @@ impl UpgradeReport {
             all_ok,
             content: None,
             deployment: None,
+            failures: Vec::new(),
         }
     }
 
@@ -188,8 +214,9 @@ impl UpgradeReport {
     /// Why: Automation branches on this.
     /// What: `applied` → 0 if all_ok else 2; `needs_confirmation` → 3 (could not
     /// confirm — automation should pass `--yes`); `declined` → 4 (user said no);
-    /// `nothing_to_do` → 0.
-    /// Test: `tests::exit_codes_per_status`.
+    /// `nothing_to_do` → 0; `could_not_check` → 1 (#12474).
+    /// Test: `tests::exit_codes_per_status`,
+    /// `tests::a_failed_lookup_applies_nothing_and_exits_one`.
     fn exit_code(&self) -> i32 {
         match self.status {
             "applied" => {
@@ -201,6 +228,7 @@ impl UpgradeReport {
             }
             "needs_confirmation" => 3,
             "declined" => 4,
+            "could_not_check" => 1,
             _ => 0,
         }
     }
@@ -258,8 +286,11 @@ pub fn run(
     // share the same handle (no per-future runtime construction, no nested
     // runtime panic risk).
     let report = with_runtime(|handle| {
-        let candidates = handle.block_on(gather_candidates(&selected));
-        resolve_and_apply(handle, candidates, yes, json)
+        // #12474: a failed lookup stops the run before any prompt or apply.
+        match UpgradeReport::plan(handle.block_on(check_candidates(&selected))) {
+            Ok(candidates) => resolve_and_apply(handle, candidates, yes, json),
+            Err(report) => report,
+        }
     });
     if json {
         // A failed machine-readable write must not exit 0: automation would
@@ -863,6 +894,7 @@ fn restart_plan(binary: &str, daemon: bool, macos: bool) -> RestartPlan {
 fn print_human(report: &UpgradeReport) {
     match report.status {
         "nothing_to_do" => println!("All stable-set tools are up to date."),
+        "could_not_check" => print!("{}", render_could_not_check(report)),
         "needs_confirmation" => eprintln!(
             "tctl upgrade: {} update(s) available but not applied — re-run on a terminal or pass --yes to confirm.",
             report.candidates.len()
@@ -892,6 +924,29 @@ fn print_human(report: &UpgradeReport) {
         }
         _ => {}
     }
+}
+
+/// The `could_not_check` summary: updates found, the failed lookups, and that
+/// nothing was applied (#12474).
+/// Test: `tests::a_failed_lookup_applies_nothing_and_exits_one`.
+fn render_could_not_check(report: &UpgradeReport) -> String {
+    let mut out = String::new();
+    if !report.candidates.is_empty() {
+        out.push_str(&format!(
+            "{} update(s) found, not applied:\n",
+            report.candidates.len()
+        ));
+    }
+    for c in &report.candidates {
+        let installed = c.installed.as_deref().unwrap_or("(absent)");
+        out.push_str(&format!(
+            "  {} {} → {}\n",
+            c.crate_name, installed, c.latest
+        ));
+    }
+    out.push_str(&super::updates::render_failures(&report.failures));
+    out.push_str("Nothing was applied. Re-run `tctl upgrade` once every lookup succeeds.\n");
+    out
 }
 
 /// One applied member's human line: `<member>: <installed> → <applied> (<size>)`.

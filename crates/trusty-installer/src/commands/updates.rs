@@ -6,7 +6,7 @@
 //! reuses.
 //!
 //! What: Probes crates.io for each stable-set member via
-//! `update_engine::gather_candidates`, then renders the installed→latest diff —
+//! `update_engine::check_candidates`, then renders the installed→latest diff —
 //! either a human table (rustup-style narration) or a `--json` envelope. Never
 //! mutates anything. Exit 0, or 1 when any lookup failed (#12474).
 //!
@@ -153,15 +153,26 @@ fn render_human(report: &UpdatesReport) -> String {
     if !report.candidates.is_empty() {
         out.push_str("Run `tctl upgrade` to apply (you will be asked to confirm).\n");
     }
-    if !report.failures.is_empty() {
-        let _ = writeln!(
-            out,
-            "could not check {} tool(s) (version lookup failed):",
-            report.failures.len()
-        );
-        for f in &report.failures {
-            let _ = writeln!(out, "  {}: {}", f.crate_name, f.reason);
-        }
+    out.push_str(&render_failures(&report.failures));
+    out
+}
+
+/// The "could not check" block naming each failed member (#12474); empty when
+/// there are no failures. Shared with `tctl upgrade`.
+/// Test: `tests::failed_lookups_render_could_not_check_and_exit_nonzero`.
+pub(super) fn render_failures(failures: &[LookupFailure]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    if failures.is_empty() {
+        return out;
+    }
+    let _ = writeln!(
+        out,
+        "could not check {} tool(s) (version lookup failed):",
+        failures.len()
+    );
+    for f in failures {
+        let _ = writeln!(out, "  {}: {}", f.crate_name, f.reason);
     }
     out
 }

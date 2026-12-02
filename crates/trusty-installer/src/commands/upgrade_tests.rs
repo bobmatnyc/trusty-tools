@@ -127,6 +127,43 @@ fn exit_codes_per_status() {
     assert_eq!(applied_ok.exit_code(), 0);
 }
 
+/// Why (#12474): a failed lookup read as "up to date", and applying only the
+/// members that answered would move part of the set silently.
+/// What: a partial outcome (one candidate, one failure) plans no apply: the
+/// report is `could_not_check`, exits 1, lists both, says nothing was applied
+/// and never says "up to date". A clean outcome passes its candidates through.
+/// Test: This is the test.
+#[test]
+fn a_failed_lookup_applies_nothing_and_exits_one() {
+    let failure = LookupFailure {
+        crate_name: "trusty-memory".to_owned(),
+        reason: "connection refused".to_owned(),
+    };
+    let report = UpgradeReport::plan(CheckOutcome {
+        candidates: vec![candidate()],
+        failures: vec![failure],
+    })
+    .expect_err("a failed lookup must not plan an apply");
+    assert_eq!(report.status, "could_not_check");
+    assert_eq!(report.exit_code(), 1);
+    assert!(report.members.is_empty());
+    let text = render_could_not_check(&report);
+    assert!(text.contains("trusty-search 0.19.0 → 0.20.0"), "{text}");
+    assert!(text.contains("could not check 1 tool(s)"), "{text}");
+    assert!(text.contains("trusty-memory: connection refused"), "{text}");
+    assert!(text.contains("Nothing was applied"), "{text}");
+    assert!(!text.contains("up to date"), "{text}");
+    let json = serde_json::to_value(&report).expect("serialises");
+    assert_eq!(json["failures"][0]["crate_name"], "trusty-memory");
+
+    let clean = UpgradeReport::plan(CheckOutcome {
+        candidates: vec![candidate()],
+        failures: vec![],
+    })
+    .expect("every lookup answered");
+    assert_eq!(clean, vec![candidate()]);
+}
+
 /// Why: The load-bearing safety invariant from re-review: the `tty` value
 /// that gates the interactive prompt MUST be the same value fed to
 /// `decide_apply` as `is_tty`. A divergence would let a user answer "yes"
