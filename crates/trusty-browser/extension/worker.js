@@ -255,13 +255,9 @@ chrome.runtime.onMessage.addListener((msg,sender,reply) => {
   storageReady.then(() => codes.setup(msg)).then(reply,error => reply({ok:false,error:error.message,...reason(error)}));
   return true;
 });
-// #11239: a profile that used the removed site enrollment holds registered scripts naming content.js.
-void (async () => {
-  try {
-    const ids = (await chrome.scripting.getRegisteredContentScripts()).map(s => s.id).filter(i => i.startsWith("site-"));
-    if (ids.length) await chrome.scripting.unregisterContentScripts({ids});
-  } catch { /* Nothing registered, or no scripting API. */ }
-})();
+// #12437: each start retires what the removed per-site features left (per-site host permissions, the
+//   `site-*` scripts of #11239, the workflow `pending` record); it never throws and nothing waits for it.
+void storageReady.catch(() => {}).then(() => codes.retireSiteAccess());
 chrome.identity.onSignInChanged.addListener(reconnect);
 chrome.runtime.onStartup.addListener(connect);
 chrome.runtime.onInstalled.addListener(connect);

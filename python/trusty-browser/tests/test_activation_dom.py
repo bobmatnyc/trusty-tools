@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+# #12446: every launch carries the keychain flags.
+from browser_args import with_keychain
 from playwright.sync_api import expect, sync_playwright
 
 from trusty_browser import service
@@ -35,7 +37,7 @@ FAKE = """
 
 
 def popup(driver, held="false", fails="false", height=420):
-    browser = driver.chromium.launch()
+    browser = driver.chromium.launch(args=with_keychain())
     page = browser.new_page(viewport={"width": 284, "height": height})
     page.add_init_script(FAKE % {"held": held, "fails": fails})
     page.goto(POPUP.as_uri())
@@ -150,7 +152,7 @@ def test_the_robot_follows_the_pointer_and_holds_still_under_reduced_motion():
 
 def test_an_unreachable_service_offers_retry():
     with sync_playwright() as driver:
-        browser = driver.chromium.launch()
+        browser = driver.chromium.launch(args=with_keychain())
         try:
             page = browser.new_page()
             page.add_init_script("""

@@ -73,8 +73,12 @@ fields are refused.
   `debugger` (#11294). No `host_permissions`. The optional `https://*/*` stays
   declared. Adding a permission requires one re-approval per install (owner
   ruling 2026-11-15). The manifest declares no content scripts (the site
-  adapter is removed); the worker unregisters any `site-*` script a profile
-  registered under the removed site enrollment.
+  adapter is removed). At every start the worker unregisters any `site-*`
+  script a profile registered under the removed site enrollment, removes every
+  host permission the manifest does not declare (a per-site grant such as
+  `https://example.com/*`; `https://*/*` stays), and deletes the dead workflow
+  `pending` record from the extension's local storage. A failed step is
+  logged with `console.error` and never stops the worker (#12437).
 - Page code runs only through `chrome.scripting.executeScript` in the default
   `ISOLATED` world, on the top frame, of a tab the worker names by explicit id.
   `page_read` and `page_find` also inject into every frame (`allFrames`) and

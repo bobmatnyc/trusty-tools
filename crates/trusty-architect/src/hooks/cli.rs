@@ -13,13 +13,16 @@
 //! - the checkout is the one at or above the working directory (the scripts
 //!   use their own location);
 //! - writes go only to [`shadow_dir`] (ilio-stop's files, the dedupe state);
-//!   the ledger apply and every pending-hook-dedupe source are no-ops
-//!   ([`NoSources`]) until the cutover, so that hook prints only the lines
-//!   its own throttles make (user state, technical level);
+//!   the ledger apply is a no-op until the cutover;
+//! - pending-hook-dedupe runs on [`NoSources`] by default, so it prints only
+//!   the lines its own throttles make; `ARCHITECT_HOOKS_SOURCES=live`
+//!   selects [`LiveSources`] (#12291 W3c-5), whose writes also stay in
+//!   [`shadow_dir`] or are no-ops; any other non-empty value but `none` is a
+//!   warning and the default;
 //! - the owner name comes from the Architect config, never a literal; a
 //!   config that does not load is a warning and an unset name.
 //!
-//! Test: `tests/hooks_bin.rs`.
+//! Test: `tests/hooks_bin.rs`, `tests/hooks_live_sources.rs`.
 
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -29,6 +32,7 @@ use std::time::Duration;
 
 use crate::Clock;
 use crate::dashboard::pydb::{Kick, Options, footer_line};
+use crate::hooks::live_sources::{KNOB, LiveDeps, LiveSources};
 use crate::hooks::pending_output::{self, Sources};
 use crate::hooks::py::PyErr;
 use crate::hooks::{HookError, Outcome, dash_footer_stop, ilio_start, ilio_stop};
@@ -207,8 +211,33 @@ fn pending(stdin: &[u8], checkout: &Path, deps: &Deps) -> Outcome {
         now: deps.clock.now_unix(),
         owner_name: &name,
     };
-    let mut out = pending_output::run(stdin, &NoSources, &ctx);
-    out.warning = join(join(warn, made), out.warning);
+    // #12291 W3c-5: the live sources only behind the explicit knob.
+    let (live, knob) = match (deps.env)(KNOB).as_deref() {
+        Some("live") => (true, None),
+        None | Some("" | "none") => (false, None),
+        Some(v) => (
+            false,
+            Some(format!("hooks: {KNOB}={v}: use none or live; none used")),
+        ),
+    };
+    let mut out = if live {
+        let src = LiveSources::new(LiveDeps {
+            checkout,
+            cwd: deps.cwd,
+            env: deps.env,
+            clock: deps.clock.clone(),
+            pane_session: deps.pane_session,
+            shadow: dir.clone(),
+            owner: name.clone(),
+        });
+        let mut out = pending_output::run(stdin, &src, &ctx);
+        let notes = src.take_warnings();
+        out.warning = join(out.warning, (!notes.is_empty()).then(|| notes.join("\n")));
+        out
+    } else {
+        pending_output::run(stdin, &NoSources, &ctx)
+    };
+    out.warning = join(join(join(warn, made), knob), out.warning);
     // `print(json.dumps(out))`: this script ends its line, the others do not.
     if !out.stdout.is_empty() {
         out.stdout.push('\n');
