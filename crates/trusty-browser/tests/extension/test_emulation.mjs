@@ -25,11 +25,13 @@ function event() {
 // A chrome.debugger that tracks attachments and the CDP commands each tab received.
 // #12244: a second attach from this extension fails with Chrome 148's text; `refusals` maps a tab to the text
 //   Chrome gives for a page it will not let any extension debug.
-function debuggerMock({attached = [], slow = false, refusals = {}} = {}) {
+// #12438: `hangs` maps a tab to a promise its attach awaits first (one that never settles is a hung attach).
+function debuggerMock({attached = [], slow = false, refusals = {}, hangs = {}} = {}) {
   const on = new Set(), log = [];
-  return {on, log, refusals, api:{
+  return {on, log, refusals, hangs, api:{
     onDetach:event(), onEvent:event(),
     async attach({tabId}) {
+      if (hangs[tabId]) await hangs[tabId];
       if (refusals[tabId]) throw new Error(refusals[tabId]);
       if (on.has(tabId)) throw new Error(`Another debugger is already attached to the tab with id: ${tabId}.`);
       on.add(tabId); log.push(["attach", tabId]);
@@ -157,7 +159,48 @@ test("an extension frame in the page names its holder and a next step", async ()
   assert.equal(reply.holder, "extension-frame");
   assert.equal(reply.cause, "Cannot access a chrome-extension:// URL of different extension");
   assert.match(reply.next, /password manager.*then retry/);
+  // #12438: the remedy names both ways out.
+  assert.match(reply.next, /in-page menu or popup.*turn off its site access/);
   assert.deepEqual(methods(p.dbg, 1), [], "no input was sent and nothing was detached");
+});
+
+// #12438: an attach Chrome never answers. Before the change the click waited out the broker's 8 s PAGE_WAIT
+//   (OutcomeUnknown) and kept the tab's turn, so every later click read DebuggerBusy holder "trusty-browser".
+const PAGE_WAIT = 8000;
+const within = async (promise, ms) => {
+  let timer;
+  try {
+    return await Promise.race([promise, new Promise(done => { timer = setTimeout(() => done({timedOut:ms}), ms); })]);
+  } finally { clearTimeout(timer); }
+};
+
+test("an attach that never answers is refused by name and frees the tab's turn", async () => {
+  const p = pages();
+  p.dbg.hangs[1] = new Promise(() => {});
+  const started = Date.now();
+  const reply = await within(refusal(p, "page_click", CLICK), PAGE_WAIT);
+  const took = Date.now() - started;
+  assert.equal(reply.error, "DebuggerBusy", JSON.stringify(reply));
+  assert.ok(took < 5000, `refused after ${took} ms, past act's 5 s bound`);
+  assert.equal(reply.holder, "unknown");
+  assert.match(reply.cause, /did not answer/);
+  assert.match(reply.next, /in-page menu or popup.*then retry/);
+  delete p.dbg.hangs[1];
+  const next = await within(refusal(p, "page_click", CLICK), PAGE_WAIT);
+  assert.notEqual(next.holder, "trusty-browser", JSON.stringify(next));
+  assert.equal(next.ok, true, JSON.stringify(next));
+});
+
+test("an attach that answers after the bound is detached, not leaked", async () => {
+  const p = pages();
+  let answer;
+  p.dbg.hangs[1] = new Promise(done => { answer = done; });
+  const reply = await within(refusal(p, "page_click", CLICK), PAGE_WAIT);
+  assert.equal(reply.error, "DebuggerBusy", JSON.stringify(reply));
+  answer();
+  await settle();
+  assert.ok(!p.dbg.on.has(1), "the late attachment was released");
+  assert.deepEqual(methods(p.dbg, 1), ["attach", "detach"]);
 });
 
 test("an unknown attach refusal passes Chrome's text through without its URL", async () => {

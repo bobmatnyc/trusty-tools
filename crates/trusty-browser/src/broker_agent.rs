@@ -261,6 +261,8 @@ async fn dispatch(core: &Arc<Core>, session: &mut Session, request: &Json) -> Re
                 ("frames", crate::pages_frames::refusal_hosts(&exc.details)),
                 // #12246: the refused secret field's site; never the text.
                 ("site", not_typable_site(&exc)),
+                // #12438: the debugger holder a refused click named, so an incident reads from the log.
+                ("holder", debugger_holder(&exc)),
             ];
             core.audit.best_effort("operation", &line(&after, extra));
             if !after.active && exc.code != "OutcomeUnknown" {
@@ -326,5 +328,21 @@ fn not_typable_site(exc: &Refusal) -> Option<Json> {
         .iter()
         .find(|(k, _)| k == "origin")
         .and_then(|(_, v)| v.as_str())
+        .map(Json::from)
+}
+
+/// #12438: the `holder` a `DebuggerBusy` refusal names, for the audit line;
+/// only the worker's three tokens, never free text.
+///
+/// Test: `a_debugger_busy_click_names_the_holder_and_keeps_the_lease` in `tests/parity_pages.rs`.
+fn debugger_holder(exc: &Refusal) -> Option<Json> {
+    if exc.code != "DebuggerBusy" {
+        return None;
+    }
+    exc.details
+        .iter()
+        .find(|(k, _)| k == "holder")
+        .and_then(|(_, v)| v.as_str())
+        .filter(|h| ["trusty-browser", "extension-frame", "unknown"].contains(h))
         .map(Json::from)
 }
