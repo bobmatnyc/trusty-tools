@@ -227,9 +227,7 @@ function bootstrap(request) {
 
 // #11239: the verified enroll channel carries pairing, Connect, the grant list and revoke; the workflow
 // enroll ops are gone.
-// #12246: the owner's typing grants for secret fields travel the same verified channel.
-const CODE_OPS = new Set(["connect","grants","revoke_grant","revoke_grants","pair","unpair",
-  "typing_grant","typing_grants","revoke_typing_grant","revoke_typing_grants"]);
+const CODE_OPS = new Set(["connect","grants","revoke_grant","revoke_grants","pair","unpair"]);
 let originChain = Promise.resolve();
 const origins = {
   remember(tab, value) {
@@ -249,13 +247,9 @@ let pageCommands;
 const pageOps = () => pageCommands ||= TrustyPages.commands({identity, ended:(grant, last) => codes.ended(grant, last),
   grant:async grant => (await codes.readTable())[grant] || null, ...origins});
 const codes = TrustyCodes({bootstrap, identity, online, reconnect:() => reconnect()});
-const codeTypes = ["status","connect","pair","unpair","grants","revoke_grant","revoke_grants",
-  "typing_grant","typing_grants","revoke_typing_grant","revoke_typing_grants"];
+const codeTypes = ["status","connect","pair","unpair","grants","revoke_grant","revoke_grants"];
 chrome.runtime.onMessage.addListener((msg,sender,reply) => {
   if (sender.id !== chrome.runtime.id || sender.url !== origin + "/setup.html" || !codeTypes.includes(msg?.type)) return;
-  // #12246: only the action popup creates a typing grant; setup.html opened in a tab (the options page) has
-  //   `sender.tab`, and a tab is what a debugger-driven agent could reach.
-  if (msg.type === "typing_grant" && sender.tab !== undefined) { reply({ok:false, error:"InvalidRequest"}); return; }
   // Owner ruling Dqw 2026-11-16: the broker's reason code reaches the popup.
   const reason = error => /^[a-z_]{1,40}$/.test(error.response?.reason ?? "") ? {reason:error.response.reason} : {};
   storageReady.then(() => codes.setup(msg)).then(reply,error => reply({ok:false,error:error.message,...reason(error)}));

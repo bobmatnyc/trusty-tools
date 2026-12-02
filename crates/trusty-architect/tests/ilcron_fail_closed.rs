@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use trusty_architect::SystemClock;
-use trusty_architect::ilcron::cli::{Deps, run};
+use trusty_architect::ilcron::cli::{Deps, paths, run};
 use trusty_architect::spec_drift::Outcome;
 
 const NOW: &str = "2026-10-17T06:00:00Z";
@@ -209,4 +209,43 @@ fn a_missing_schedule_alerts_and_writes_no_state() {
         Some(r#"{"jobs": {}, "last_cycle": 5.0}"#)
     );
     assert!(!ran(&w));
+}
+
+/// Why: #12433 (bundled #10571): il-cron keeps its state in the poller's
+/// inbox, `ARCHITECT_INBOX_DIR`, before `SUPERVISOR_INBOX_DIR`.
+/// What: the state path under each precedence rung; `IL_CRON_STATE` still wins
+/// and an empty `ARCHITECT_INBOX_DIR` counts as unset.
+/// Test: this test.
+#[test]
+fn architect_inbox_dir_outranks_supervisor_inbox_dir_for_il_cron() {
+    let root = Path::new("/srv/arch");
+    let state = |vars: &[(&str, &str)]| {
+        let env = |k: &str| {
+            vars.iter()
+                .find(|(n, _)| *n == k)
+                .map(|(_, v)| (*v).to_owned())
+        };
+        let d = Deps {
+            clock: &SystemClock,
+            env: &env,
+            environ: &[],
+            checkout: Some(root),
+            datg: Vec::new(),
+            archive: Vec::new(),
+        };
+        paths(&d).map(|p| p.state).map_err(|o| o.stderr)
+    };
+    let both = [
+        ("ARCHITECT_INBOX_DIR", "/a"),
+        ("SUPERVISOR_INBOX_DIR", "/s"),
+    ];
+    assert_eq!(state(&both), Ok(PathBuf::from("/a/il-cron-state.json")));
+    let empty = [("ARCHITECT_INBOX_DIR", ""), ("SUPERVISOR_INBOX_DIR", "/s")];
+    assert_eq!(state(&empty), Ok(PathBuf::from("/s/il-cron-state.json")));
+    assert_eq!(
+        state(&[]),
+        Ok(PathBuf::from("/srv/arch/inbox/il-cron-state.json"))
+    );
+    let named = [("IL_CRON_STATE", "/x.json"), ("ARCHITECT_INBOX_DIR", "/a")];
+    assert_eq!(state(&named), Ok(PathBuf::from("/x.json")));
 }

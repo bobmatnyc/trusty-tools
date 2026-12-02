@@ -1,0 +1,295 @@
+//! The trial store: where every tracking writer writes until the poller flip.
+//!
+//! Why: the writers of `track_events.py` (`record`) and `task_tokens.py`
+//! (`TokenLedger.save`) are ported now, but nothing may reach the live
+//! `tasks.db`, owner queue, dashboard state or IL ledger until the poller
+//! switches to Rust (#12292 item 3). A writer that takes a bare path can be
+//! pointed at the live file by any caller; one that takes a [`ShadowRoot`]
+//! cannot, because every path it hands out sits under `<root>/shadow/`.
+//! What: [`ShadowRoot`] (the only source of writer paths, the budget audit
+//! log's included) and [`record`]
+//! (`track_events.record`: schema ensured, `INSERT OR IGNORE`, through the
+//! system `sqlite3` as `commit_hooks::tasks_db` does). No binary and no
+//! poller job constructs a `ShadowRoot`; `shadow_writers_are_unreachable_from_entry_points`
+//! keeps it that way.
+//! Test: `record_writes_only_under_the_shadow_dir`,
+//! `shadow_writers_are_unreachable_from_entry_points`,
+//! `shadow_root_count_covers_every_track_file`.
+// #12292: W3d1 part 2, the writer guard.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+use crate::commit_hooks::tasks_db::{SCHEMA, lit, real};
+use crate::process::run_bounded_input;
+
+/// The subdirectory every writer path lives under.
+pub const SHADOW_DIR: &str = "shadow";
+
+/// A trial store root: writers get their paths from here and nowhere else.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShadowRoot {
+    dir: PathBuf,
+}
+
+impl ShadowRoot {
+    /// The trial store under `root` (`<root>/shadow`).
+    pub fn new(root: &Path) -> Self {
+        Self {
+            dir: root.join(SHADOW_DIR),
+        }
+    }
+
+    /// `<root>/shadow`.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// The trial `tasks.db`.
+    pub fn tasks_db(&self) -> PathBuf {
+        self.dir.join("tasks.db")
+    }
+
+    /// The trial `task-tokens-state.json`.
+    pub fn token_state(&self) -> PathBuf {
+        self.dir.join("task-tokens-state.json")
+    }
+
+    /// The trial `task-progress.json` (`task_progress.run`'s state).
+    // #12292: W3d1, the progress pass writes only here and under `progress_il`.
+    pub fn progress_state(&self) -> PathBuf {
+        self.dir.join("task-progress.json")
+    }
+
+    /// The trial IL ledger directory the progress pulses go to.
+    pub fn progress_il(&self) -> PathBuf {
+        self.dir.join("il")
+    }
+
+    /// The trial `track-gh.json` status file.
+    pub fn track_gh_status(&self) -> PathBuf {
+        self.dir.join("track-gh.json")
+    }
+
+    /// The trial `task-budget-log.jsonl` ([`super::budget::append_log`]).
+    // #12292: the budget audit writer takes its path from here, never a bare path.
+    pub fn budget_log(&self) -> PathBuf {
+        self.dir.join("task-budget-log.jsonl")
+    }
+}
+
+/// One `events` row as `track_events.record` takes it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EventRow<'a> {
+    /// `commit`, `pr`, `ci`, ...
+    pub kind: &'a str,
+    /// Epoch seconds of the event.
+    pub ts: f64,
+    /// `real` (stored 1 or 0).
+    pub real: bool,
+    /// `id@MMDD`, a bare id, or none.
+    pub task: Option<&'a str>,
+    /// `stamp` or `inferred`.
+    pub src: &'a str,
+    /// The `ref` column.
+    pub reference: &'a str,
+    /// The `msg_id` column (`''` when absent).
+    pub msg_id: &'a str,
+    /// The `session` column.
+    pub session: Option<&'a str>,
+}
+
+/// A SQL literal or `NULL`.
+fn opt(v: Option<&str>) -> String {
+    v.map_or_else(|| "NULL".to_owned(), lit)
+}
+
+/// `track_events.record(...)` into the trial `tasks.db`: `Ok(true)` for a
+/// new row, `Ok(false)` for a duplicate (`UNIQUE(kind, ref, msg_id, ts)`).
+///
+/// # Errors
+/// The failure text when the directory, `sqlite3` or the write fails (the
+/// script answered `False`; see the changelog fragment).
+pub fn record(shadow: &ShadowRoot, row: &EventRow<'_>, now: f64) -> Result<bool, String> {
+    let db = shadow.tasks_db();
+    std::fs::create_dir_all(shadow.dir())
+        .map_err(|e| format!("{}: {e}", shadow.dir().display()))?;
+    let script = format!(
+        "{SCHEMA}INSERT OR IGNORE INTO events (ts, ingested, kind, real, task, session, msg_id, ref, src) VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {});\nSELECT changes();\n",
+        real(row.ts),
+        real(now),
+        lit(row.kind),
+        i32::from(row.real),
+        opt(row.task),
+        opt(row.session),
+        lit(row.msg_id),
+        lit(row.reference),
+        lit(row.src)
+    );
+    let mut cmd = Command::new("sqlite3");
+    cmd.args(["-batch", "-noheader", "-cmd", ".timeout 5000"])
+        .arg(&db);
+    let done = crate::commit_hooks::checked(
+        "sqlite3",
+        run_bounded_input(cmd, Some(script.into_bytes()), Duration::from_secs(10)),
+    )?;
+    Ok(String::from_utf8_lossy(&done.stdout).trim() == "1")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every `.rs` file under `dir`, recursively.
+    fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                rust_files(&p, out);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                out.push(p);
+            }
+        }
+    }
+
+    #[test]
+    fn shadow_writers_are_unreachable_from_entry_points() {
+        // #12292 item 3: until the poller flip, only `tasks::track` itself
+        // (and its tests) may name the trial store or its writers.
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        rust_files(&src, &mut files);
+        let track = src.join("tasks").join("track");
+        // #12292: the one shipping entry point to the writers is the
+        // `trusty-architect-tasks` binary, through `tasks::track::cli`, whose
+        // verbs take every writer path from `cli::shadow_of` (see
+        // `cli_writes_only_under_the_shadow_dir`).
+        let tasks_bin = src.join("bin").join("trusty-architect-tasks.rs");
+        let writers = [
+            "ShadowRoot",
+            "track::shadow",
+            "save_shadow",
+            "budget::append_log",
+            "progress_run",
+            "write_status",
+            "ingest_db",
+            "track::ingest",
+            "Ingest::new",
+            "Db::connect",
+            "shadow_of",
+        ];
+        let offenders: Vec<String> = files
+            .iter()
+            .filter(|p| !p.starts_with(&track))
+            .filter(|p| {
+                // #12292: an unreadable source fails the guard, never passes it.
+                let t = std::fs::read_to_string(p)
+                    .unwrap_or_else(|e| panic!("read {}: {e}", p.display()));
+                writers.iter().any(|w| t.contains(w))
+                    || (t.contains("tasks::track::cli") && **p != tasks_bin)
+            })
+            .map(|p| p.display().to_string())
+            .collect();
+        assert!(files.len() > 50, "the walk found the sources");
+        assert!(offenders.is_empty(), "live callers: {offenders:?}");
+        let bin = std::fs::read_to_string(&tasks_bin).expect("the tasks binary");
+        assert!(
+            bin.contains("tasks::track::cli::{Deps, run}"),
+            "the binary runs the cli only"
+        );
+        // #12292: counted over every file of `tasks::track`, not cli.rs only.
+        assert_eq!(
+            shadow_root_constructions(&track),
+            vec![(track.join("cli.rs"), 1)],
+            "one trial root, in shadow_of"
+        );
+    }
+
+    /// Every file under `track` whose non-test code constructs a
+    /// [`ShadowRoot`], with the count; a file's text from its first
+    /// `#[cfg(test)]` on is test code and is not counted.
+    fn shadow_root_constructions(track: &Path) -> Vec<(PathBuf, usize)> {
+        let mut files = Vec::new();
+        rust_files(track, &mut files);
+        files.sort();
+        files
+            .into_iter()
+            .filter_map(|p| {
+                let t = std::fs::read_to_string(&p)
+                    .unwrap_or_else(|e| panic!("read {}: {e}", p.display()));
+                let code = t.split("#[cfg(test)]").next().unwrap_or_default();
+                let n = code.matches("ShadowRoot::new(").count();
+                (n > 0).then_some((p, n))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn shadow_root_count_covers_every_track_file() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let w = |rel: &str, text: &str| {
+            let p = tmp.path().join(rel);
+            std::fs::create_dir_all(p.parent().expect("parent")).expect("mkdir");
+            std::fs::write(p, text).expect("write");
+        };
+        w("cli.rs", "fn a() { ShadowRoot::new(x) }\n");
+        w("deep/other.rs", "fn b() { ShadowRoot::new(y) }\n");
+        w(
+            "tested.rs",
+            "fn c() {}\n#[cfg(test)]\nmod tests { fn t() { ShadowRoot::new(z); } }\n",
+        );
+        assert_eq!(
+            shadow_root_constructions(tmp.path()),
+            vec![
+                (tmp.path().join("cli.rs"), 1),
+                (tmp.path().join("deep/other.rs"), 1)
+            ],
+            "a constructor outside cli.rs is counted; test code is not"
+        );
+    }
+
+    #[test]
+    fn record_writes_only_under_the_shadow_dir() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let shadow = ShadowRoot::new(tmp.path());
+        assert!(shadow.tasks_db().starts_with(tmp.path().join(SHADOW_DIR)));
+        assert!(
+            shadow
+                .token_state()
+                .starts_with(tmp.path().join(SHADOW_DIR))
+        );
+        assert!(shadow.budget_log().starts_with(tmp.path().join(SHADOW_DIR)));
+        let row = EventRow {
+            kind: "pr",
+            ts: 1_795_169_700.5,
+            real: true,
+            task: Some("aq-T0b@1120"),
+            src: "stamp",
+            reference: "acme/app#7",
+            msg_id: "OPEN",
+            session: None,
+        };
+        // Needs the host `sqlite3`, as `commit_hooks::tasks_db` does.
+        let first = record(&shadow, &row, 1_795_170_000.0).expect("sqlite3 write");
+        assert!(first, "a new row");
+        assert_eq!(
+            record(&shadow, &row, 1_795_170_001.0),
+            Ok(false),
+            "duplicate"
+        );
+        let names: Vec<String> = std::fs::read_dir(tmp.path())
+            .expect("read")
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            names,
+            vec![SHADOW_DIR.to_owned()],
+            "nothing outside shadow/"
+        );
+    }
+}

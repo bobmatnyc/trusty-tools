@@ -8,6 +8,9 @@
 //! clock, and must make the same tmux calls in the same order, print the
 //! same stdout and exit code, and leave the same state file. `source` names
 //! the Architect freeze commit (`0fbbc81eed`) and each script's blob id.
+//! #12433: `golden.json`'s governor is the bundled copy (`bundled_source`).
+
+mod golden_source;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -60,8 +63,18 @@ fn every_golden_records_its_source() {
         // (`the_control_golden_records_its_source`).
         let effort = path.file_name().is_some_and(|n| n == "golden.json");
         assert!(!scripts.is_empty(), "{}: no scripts", path.display());
+        // #12433: the governor is recorded from the bundled copy.
+        if effort {
+            assert_eq!(
+                golden_source::bundled_source_problems(&doc),
+                Vec::<String>::new()
+            );
+            assert!(
+                doc["bundled_source"]["scripts"]["effort-governor.py"].is_string(),
+                "effort-governor.py has no bundled source"
+            );
+        }
         for want in [
-            "effort-governor.py",
             "effort-send.sh",
             "turn-active.py",
             "architect-idle.py",

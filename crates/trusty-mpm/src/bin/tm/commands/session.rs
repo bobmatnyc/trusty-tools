@@ -293,7 +293,16 @@ pub(crate) async fn session(
             let summary = body.get("summary").and_then(|v| v.as_str()).unwrap_or("");
             println!("paused {id_or_name}: {summary}");
         }
-        SessionAction::Resume { id_or_name } => {
+        // #10329: `--all` resumes every stopped managed session.
+        SessionAction::Resume {
+            id_or_name: None,
+            dry_run,
+            ..
+        } => crate::commands::resume_all::session_resume_all(daemon, dry_run).await?,
+        SessionAction::Resume {
+            id_or_name: Some(id_or_name),
+            ..
+        } => {
             // #1218: `resume` is managed-aware (mirrors `Stop`). A managed
             // session id/name routes (via the canonical chat-core resolver) to
             // the managed resume endpoint; anything else falls back to the

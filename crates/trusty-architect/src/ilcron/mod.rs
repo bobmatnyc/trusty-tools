@@ -126,7 +126,8 @@ pub(crate) fn list_of(v: Option<&Json>) -> Result<&[Json], Crash> {
 pub struct Paths {
     /// `IL_SCHEDULE`, else `<checkout>/local/il-schedule.json`.
     pub schedule: PathBuf,
-    /// `IL_CRON_STATE`, else `<inbox>/il-cron-state.json`.
+    /// `IL_CRON_STATE`, else `<inbox>/il-cron-state.json` (`ARCHITECT_INBOX_DIR`,
+    /// then `SUPERVISOR_INBOX_DIR`, then `<checkout>/inbox`).
     pub state: PathBuf,
     /// `IL_BRIEFS_DIR`, else `<checkout>/local/briefs`; `None` with neither.
     pub briefs: Option<PathBuf>,

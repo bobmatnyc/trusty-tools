@@ -24,7 +24,8 @@
 //! `tm fleet relaunch` (`pm_guard_bash::evaluate_fleet_relaunch`); since
 //! #11821 P6b, any `tm paths set` (`pm_guard_paths_set`); since
 //! #10665, a tmux kill of the fleet's server or of a `tm-` session
-//! (`pm_guard_bash::kill_server`); since #8878 PR2a, a write of the presence
+//! (`pm_guard_bash::kill_server`); since #12199, a subagent's by-name
+//! `pkill`/`killall` (`pm_guard_bash::kill_server::name_kill`); since #8878 PR2a, a write of the presence
 //! key's Keychain item (`pm_guard_presence_key`); its other findings are log-only (ruling
 //! Dac): [`ArchitectGate::record_would_refuse`] keeps one, and
 //! [`deny_floors`] records it.
@@ -54,6 +55,9 @@ use crate::commands::pm_guard_architect_reason::{
 use crate::commands::pm_guard_bash::fleet_relaunch::{
     FLEET_RELAUNCH_RULE, evaluate_fleet_relaunch,
 };
+use crate::commands::pm_guard_bash::kill_server::name_kill::{
+    PROCESS_NAME_KILL_RULE, evaluate_name_kill,
+};
 use crate::commands::pm_guard_bash::kill_server::{
     KillVerdict, ServerEnv, TMUX_KILL_SERVER_RULE, evaluate_tmux_kill_server,
 };
@@ -63,6 +67,7 @@ use crate::commands::pm_guard_bash::{
     evaluate_tmux_exact_target, unclassifiable_reason,
 };
 use crate::commands::pm_guard_deny_log::{DenyContext, record_would_refuse};
+use crate::commands::pm_guard_fanout::caller_is_subagent;
 use crate::commands::pm_guard_paths_set::evaluate_paths_set;
 use crate::commands::pm_guard_presence::evaluate_presence_verbs;
 use crate::commands::pm_guard_presence_key::evaluate_presence_key_write;
@@ -219,7 +224,8 @@ pub(crate) async fn deny_floors(
 /// `the_architect_is_exempt_from_the_d4_remainder`,
 /// `every_identity_failure_denies_the_d4_remainder`,
 /// `fleet_relaunch_binds_every_caller_on_every_path`,
-/// `paths_set_binds_every_caller_on_every_path`.
+/// `paths_set_binds_every_caller_on_every_path`,
+/// `a_subagent_name_kill_is_refused_and_a_pm_one_runs_12199`.
 pub(crate) fn evaluate_floors(
     payload: &Value,
     hook_cwd: &Path,
@@ -270,6 +276,17 @@ pub(crate) fn evaluate_floors(
                 }
             }
         }
+    }
+    // #12199: an agent stops only what it started; a by-name `pkill` or
+    // `killall` from a subagent is refused (ruling 12-02: observed shape only).
+    if let Some(reason) = command
+        .filter(|_| caller_is_subagent(payload))
+        .and_then(|c| evaluate_name_kill(c, payload.get("session_id").and_then(Value::as_str)))
+    {
+        return Some(FloorDeny {
+            rule: PROCESS_NAME_KILL_RULE,
+            reason,
+        });
     }
     // #8902: no tmux verb aimed at the Architect's pane; the Architect is exempt.
     if let Some(reason) = command.and_then(|c| evaluate_architect_pane(c, probes.panes))

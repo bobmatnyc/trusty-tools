@@ -8,6 +8,11 @@
 //! do, and must make the same calls in the same order, write the same log,
 //! print the same stdout and stderr, exit with the same code, and leave the
 //! same lock and marker files. `source` names the freeze commit and blobs.
+//! #12433: the relaunch cases ran the bundled `session-relaunch.sh`,
+//! `rc-lib.sh` and `architect_config.py` (`bundled_source`); the port reads
+//! the owner through `relaunch_owner`, as the script reads the case's config.
+
+mod golden_source;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -15,7 +20,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use trusty_architect::Clock;
-use trusty_architect::session::control::{ControlDeps, run};
+use trusty_architect::session::control::{ControlDeps, relaunch_owner, run};
 use trusty_architect::session::host::Host;
 use trusty_architect::session::{FleetControl, PaneSender, SessionError, SessionTmux};
 
@@ -451,6 +456,15 @@ fn replay(section: &str, verb: &str) {
             .map(|(k, v)| (k.clone(), sub(v)))
             .collect();
         let env = |k: &str| vars.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+        // gen.py ran each case with HOME at its root.
+        let owner_env = |k: &str| {
+            if k == "HOME" {
+                Some(rs.clone())
+            } else {
+                env(k)
+            }
+        };
+        let owner = || relaunch_owner(Some(&root), &owner_env);
         let fake = Fake {
             st: RefCell::new(case["state"].clone()),
             calls: RefCell::default(),
@@ -468,7 +482,7 @@ fn replay(section: &str, verb: &str) {
                 clock: &fake,
                 env: &env,
                 checkout: Some(&root),
-                owner: &|| Ok("Synth".to_owned()),
+                owner: &owner,
             },
         );
         let n = |t: &str| t.replace(&rs, "ROOT").replace(LIVE_PID, "PID");
@@ -577,6 +591,17 @@ fn fleet_goldens_replay() {
 #[test]
 fn the_control_golden_records_its_source() {
     let doc = golden();
+    // #12433: the relaunch scripts are the bundled copy's.
+    assert_eq!(
+        golden_source::bundled_source_problems(&doc),
+        Vec::<String>::new()
+    );
+    for n in ["session-relaunch.sh", "rc-lib.sh", "architect_config.py"] {
+        assert!(
+            doc["bundled_source"]["scripts"][n].is_string(),
+            "{n} has no bundled source"
+        );
+    }
     let src = &doc["source"];
     assert_eq!(src["sha"].as_str().unwrap().len(), 40);
     assert!(!s(&src["repo"]).contains('/'));

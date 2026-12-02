@@ -723,10 +723,27 @@ pub(crate) fn scan_registered_worktrees(
     repos_root: &Path,
     adopted: &[PathBuf],
 ) -> Vec<ScannedWorktree> {
+    // A predicate that never stops cannot yield `None`.
+    scan_registered_worktrees_until(repos_root, adopted, &|| false).unwrap_or_default()
+}
+
+/// [`scan_registered_worktrees`], ended at `stop` (#12403).
+///
+/// Why: the scan runs `git` per project anchor, so on a host with many
+/// projects it alone outran the doctor inventory's 8 s deadline, which was
+/// checked only before and after it.
+/// What: the same scan, with `stop` checked before each project and each
+/// adopted checkout. `None` means `stop` answered true first; no partial list.
+/// Test: `a_scan_past_its_deadline_answers_none`.
+pub(crate) fn scan_registered_worktrees_until(
+    repos_root: &Path,
+    adopted: &[PathBuf],
+    stop: &dyn Fn() -> bool,
+) -> Option<Vec<ScannedWorktree>> {
     let canonical_root = std::fs::canonicalize(repos_root).unwrap_or_else(|_| repos_root.into());
     let mut found: BTreeSet<(PathBuf, PathBuf, ScannedKey)> = BTreeSet::new();
     let Ok(owner_entries) = std::fs::read_dir(repos_root) else {
-        return Vec::new();
+        return Some(Vec::new());
     };
     for owner_entry in owner_entries.flatten() {
         let owner_path = owner_entry.path();
@@ -737,6 +754,9 @@ pub(crate) fn scan_registered_worktrees(
             continue;
         };
         for repo_entry in repo_entries.flatten() {
+            if stop() {
+                return None;
+            }
             let repo_path = repo_entry.path();
             // The containment boundary below is expressed against the project's
             // RESOLVED path. A project directory that will not canonicalize
@@ -751,17 +771,21 @@ pub(crate) fn scan_registered_worktrees(
             }
         }
     }
-    scan_adopted_checkouts(adopted, &canonical_root, &mut found);
-    found
-        .into_iter()
-        .map(|(path, registry_root, key)| ScannedWorktree {
-            path,
-            project: key.project,
-            registry_root,
-            branch: key.branch,
-            admission: key.admission,
-        })
-        .collect()
+    if !scan_adopted_checkouts(adopted, &canonical_root, &mut found, stop) {
+        return None;
+    }
+    Some(
+        found
+            .into_iter()
+            .map(|(path, registry_root, key)| ScannedWorktree {
+                path,
+                project: key.project,
+                registry_root,
+                branch: key.branch,
+                admission: key.admission,
+            })
+            .collect(),
+    )
 }
 
 /// [`scan_registered_worktrees`], keeping only the rows `scope` admits (#8782).
@@ -792,12 +816,17 @@ pub(crate) fn scan_registered_worktrees_in(
 /// Test: `scan_admits_a_worktree_under_an_adopted_checkout`,
 /// `scan_ignores_an_adopted_checkout_inside_the_repos_root`,
 /// `scan_does_not_duplicate_a_repeated_adopted_checkout`.
+/// #12403: `false` when `stop` ended it before every checkout was read.
 fn scan_adopted_checkouts(
     adopted: &[PathBuf],
     canonical_root: &Path,
     found: &mut BTreeSet<(PathBuf, PathBuf, ScannedKey)>,
-) {
+    stop: &dyn Fn() -> bool,
+) -> bool {
     for checkout in adopted {
+        if stop() {
+            return false;
+        }
         let Ok(canonical_checkout) = std::fs::canonicalize(checkout) else {
             continue;
         };
@@ -825,6 +854,7 @@ fn scan_adopted_checkouts(
             }
         }
     }
+    true
 }
 
 /// The non-key remainder of a [`ScannedWorktree`], carried through the dedup

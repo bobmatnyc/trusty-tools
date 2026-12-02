@@ -36,9 +36,7 @@
 use super::cli;
 use super::{UsageError, UsagePaths, UtcTime};
 use crate::classify::input_state_for_send;
-use crate::classify::matchers::strip_sgr;
 use crate::input::send_guarded;
-use crate::pystr::{is_space, splitlines, strip};
 use crate::rc::{box_is_ours, box_line, echoed, sleep_env, tries};
 use crate::tmux::{Keys, NamedKey, PaneId, SystemTmux, Tmux, send_keys};
 use crate::writers::{Outcome, outcome};
@@ -295,32 +293,11 @@ fn fresh_lines(before: &str, after: &str) -> String {
     a[seen..].join("\n")
 }
 
-/// `input-state.py`'s `turn_running`: "esc to interrupt" on or below the
-/// last `❯` row, or the nearest column-0 row above it is a status line
-/// (`<glyph> ` and a `…`).
-pub(crate) fn turn_running(capture: &str) -> bool {
-    let plain: Vec<String> = splitlines(capture).into_iter().map(strip_sgr).collect();
-    let Some(idx) = plain.iter().rposition(|l| l.contains('❯')) else {
-        return false;
-    };
-    if plain[idx..].iter().any(|l| l.contains("esc to interrupt")) {
-        return true;
-    }
-    for l in plain[..idx].iter().rev() {
-        let first = l.chars().next();
-        if strip(l).is_empty() || first.is_some_and(is_space) || l.contains('─') {
-            continue;
-        }
-        let mut c = l.chars();
-        let glyph = c.next().is_some_and(|g| "·✢✳✶✻✽*∗".contains(g));
-        return glyph && c.next() == Some(' ') && l.contains('…');
-    }
-    false
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    // #12433: the one turn reading lives with the input-state port.
+    use crate::input::turn_running;
 
     #[test]
     fn echo_and_own_text_rules_match_rc_lib() {

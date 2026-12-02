@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "argv": [
+    "{ROOT}/r"
+  ],
+  "stdin": "",
+  "env": {
+    "TRUSTY_MPM_WORKSPACE_ROOT": "rel"
+  },
+  "files": {
+    "r/local/architect.json": "{\"schema_version\": 1, \"owner_name\": \"Sample Owner\"}\n"
+  },
+  "reads": [
+    "r/local/architect.json"
+  ],
+  "stdout": "default_path: {ROOT}/r/local/architect.json\ndefault_claude_config_dir: {ROOT}/.trusty-tools/trusty-mpm/claude-config\n",
+  "stderr": "ConfigError: TRUSTY_MPM_WORKSPACE_ROOT: projects_root: must be a non-empty absolute path\n",
+  "exit": 1,
+  "writes": {}
+}

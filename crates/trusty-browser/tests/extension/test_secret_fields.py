@@ -1,22 +1,23 @@
-"""Secret-field classification, the NotTypable refusal and the read leak, in headless Chromium (#12246).
+"""Secret-field typing, the focus checks and the read leak, in headless Chromium (#12246, #12437).
 
 Why: whether a field is secret depends on the computed `type`, the `autocomplete` tokens, shadow roots and
 frames, which only a real DOM shows; the mocked-chrome tests return canned results.
 What: serves fixtures/secret_fields.html over http on 127.0.0.1 (the cross-origin child is `child.test`,
 mapped to 127.0.0.1), injects the shipped extension/pages_read.js and pages.js, and checks that a read
-omits every secret value, that typing and character presses into a secret field answer NotTypable with
-the field document's origin unless that exact origin is granted, and that pageFocus classifies focus.
+omits every secret value, that typing and character presses into a secret field work with no grant
+(#12437), and that pageFocus refuses a focus that does not hold the click point or sits on an unreadable
+frame owner.
 Run: python3 -m pytest crates/trusty-browser/tests/extension/test_secret_fields.py
 Test: `test_read_omits_the_value_of_every_secret_field`, `test_read_omits_a_secret_value_in_a_child_frame`,
-`test_typing_into_a_secret_field_needs_a_grant_for_its_origin`, `test_a_tab_into_a_secret_field_stops_the_typing`,
-`test_a_character_press_into_a_secret_field_needs_a_grant`,
-`test_a_grant_for_the_top_origin_does_not_cover_a_cross_origin_child`,
-`test_focus_check_classifies_the_focused_field`, `test_focus_inside_an_object_document_is_classified`,
+`test_typing_into_a_secret_field_needs_no_grant`, `test_a_tab_into_a_secret_field_keeps_typing`,
+`test_a_character_press_into_a_secret_field_needs_no_grant`,
+`test_a_cross_origin_child_secret_field_types_by_ref`,
+`test_focus_check_accepts_the_focused_field`, `test_focus_inside_an_object_document_is_accepted`,
 `test_focus_on_an_unreadable_frame_owner_refuses`, `test_a_press_on_an_unreadable_frame_owner_refuses`,
 `test_focus_that_does_not_hold_the_click_point_refuses`,
 `test_no_name_or_find_match_carries_secret_content`,
 `test_include_text_redacts_secret_editing_hosts`, `test_a_secret_input_value_is_not_stripped_from_text`,
-`test_the_three_classifier_copies_are_identical`. No extension API is stubbed; the real-extension checks are in
+`test_the_two_classifier_copies_are_identical`. No extension API is stubbed; the real-extension checks are in
 test_secret_fields_live.py.
 """
 
@@ -123,8 +124,8 @@ def refs(frame):
     return {e["name"]: e for e in result["elements"]}
 
 
-def type_into(frame, ref, text, granted):
-    return frame.evaluate("([r, t, g]) => TrustyPages.pageType(r, t, g)", [ref, text, granted])
+def type_into(frame, ref, text):
+    return frame.evaluate("([r, t]) => TrustyPages.pageType(r, t)", [ref, text])
 
 
 def test_read_omits_the_value_of_every_secret_field(tab):
@@ -145,99 +146,84 @@ def test_read_omits_a_secret_value_in_a_child_frame(tab):
     assert entries["frame-user"]["value"] == "plain-frame-user"
 
 
+# #12437: no grant exists; every secret field types like a plain one.
 @pytest.mark.parametrize("name", SECRET[:-1])
-def test_typing_into_a_secret_field_needs_a_grant_for_its_origin(tab, server, name):
+def test_typing_into_a_secret_field_needs_no_grant(tab, name):
     ref = refs(tab.main_frame)[name]["ref"]
-    before = tab.evaluate(VALUE, name)
-    for granted in [[], ["https://127.0.0.1"], [f"http://127.0.0.1:{server + 1}"]]:
-        refused = type_into(tab, ref, "typed-secret", granted)
-        assert refused == {"error": "NotTypable", "origin": top_origin(server)}, granted
-        assert tab.evaluate(VALUE, name) == before
-    assert type_into(tab, ref, "typed-secret", [top_origin(server)]) == {"ok": True}
+    assert type_into(tab, ref, "typed-secret") == {"ok": True}
     assert tab.evaluate(VALUE, name) == "typed-secret"
 
 
 def test_plain_fields_type_without_a_grant(tab):
     ref = refs(tab.main_frame)["note"]["ref"]
-    assert type_into(tab, ref, "hello", []) == {"ok": True}
+    assert type_into(tab, ref, "hello") == {"ok": True}
     assert tab.evaluate(VALUE, "note") == "hello"
 
 
-def test_a_tab_into_a_secret_field_stops_the_typing(tab, server):
+# #12437: a Tab into a secret field no longer stops the typing.
+def test_a_tab_into_a_secret_field_keeps_typing(tab):
     ref = refs(tab.main_frame)["user"]["ref"]
-    refused = type_into(tab, ref, "ab\tsecret", [])
-    assert refused == {"error": "NotTypable", "origin": top_origin(server)}
-    assert tab.evaluate(VALUE, "pw") == "leak-pw"
+    assert type_into(tab, ref, "ab\tsecret") == {"ok": True}
     assert tab.evaluate(VALUE, "user") == "ab"
+    assert "secret" in tab.evaluate(VALUE, "pw")
 
 
-def test_a_character_press_into_a_secret_field_needs_a_grant(tab, server):
-    press = "([k, g]) => TrustyPages.pagePress(null, k, [], g)"
+def test_a_character_press_into_a_secret_field_needs_no_grant(tab):
+    press = "k => TrustyPages.pagePress(null, k, [])"
     tab.evaluate(FOCUS, "pw")
-    assert tab.evaluate(press, ["x", []]) == {"error": "NotTypable", "origin": top_origin(server)}
-    assert tab.evaluate(press, ["Space", []])["error"] == "NotTypable"
-    assert tab.evaluate(VALUE, "pw") == "leak-pw"
-    # A key that types nothing is not refused.
-    assert tab.evaluate(press, ["ArrowLeft", []]) == {"ok": True}
-    assert tab.evaluate(press, ["x", [top_origin(server)]]) == {"ok": True}
+    assert tab.evaluate(press, "ArrowLeft") == {"ok": True}
+    assert tab.evaluate(press, "x") == {"ok": True}
     assert tab.evaluate(VALUE, "pw") != "leak-pw"
 
 
-def test_a_grant_for_the_top_origin_does_not_cover_a_cross_origin_child(tab, server):
+# #12437: a frame-scoped ref types into a cross-origin child's secret field with no grant.
+def test_a_cross_origin_child_secret_field_types_by_ref(tab):
     frame = child(tab)
     ref = refs(frame)["frame-pw"]["ref"]
-    other = f"http://child.test:{server}"
-    assert type_into(frame, ref, "s", [top_origin(server)]) == {"error": "NotTypable", "origin": other}
-    assert frame.evaluate("() => document.querySelector('[aria-label=frame-pw]').value") == "leak-frame-pw"
-    assert type_into(frame, ref, "s", [other]) == {"ok": True}
+    assert type_into(frame, ref, "s") == {"ok": True}
+    assert frame.evaluate("() => document.querySelector('[aria-label=frame-pw]').value") == "s"
 
 
-def focus_answer(tab, granted, at):
-    return tab.evaluate("([g, p]) => TrustyPages.pageFocus(g, p)", [granted, tab.evaluate(POINT, at)])
+def focus_answer(tab, at):
+    return tab.evaluate("p => TrustyPages.pageFocus(p)", tab.evaluate(POINT, at))
 
 
-
-
-@pytest.mark.parametrize("name, secret", [("pw", True), ("otp-edit", True), ("shadow-pw", True),
-                                          ("frame-pw", True), ("user", False), ("frame-user", False)])
-def test_focus_check_classifies_the_focused_field(tab, server, name, secret):
+# #12437: the focus check answers ok for a secret field and a plain one alike.
+@pytest.mark.parametrize("name", ["pw", "otp-edit", "shadow-pw", "frame-pw", "user", "frame-user"])
+def test_focus_check_accepts_the_focused_field(tab, name):
     tab.evaluate(FOCUS, name)
-    got = focus_answer(tab, [], name)
-    assert got == ({"error": "NotTypable", "origin": top_origin(server)} if secret else {"ok": True})
-    assert focus_answer(tab, [top_origin(server)], name) == {"ok": True}
+    assert focus_answer(tab, name) == {"ok": True}
 
 
-def test_focus_inside_an_object_document_is_classified(tab, server):
+def test_focus_inside_an_object_document_is_accepted(tab):
     tab.evaluate(FOCUS, "object-pw")
-    assert focus_answer(tab, [], "object-pw") == {"error": "NotTypable", "origin": top_origin(server)}
-    assert focus_answer(tab, [top_origin(server)], "object-pw") == {"ok": True}
+    assert focus_answer(tab, "object-pw") == {"ok": True}
 
 
-# #12246: a focus that does not hold the click point (it lagged the click or moved after it) is not classified.
-def test_focus_that_does_not_hold_the_click_point_refuses(tab, server):
+# #12246: a focus that does not hold the click point (it lagged the click or moved after it) refuses.
+def test_focus_that_does_not_hold_the_click_point_refuses(tab):
     tab.evaluate(FOCUS, "user")
-    assert focus_answer(tab, [top_origin(server)], "pw") == {"error": "NotTypable", "origin": None}
-    assert focus_answer(tab, [top_origin(server)], "user") == {"ok": True}
+    assert focus_answer(tab, "pw") == {"error": "NotTypable"}
+    assert focus_answer(tab, "user") == {"ok": True}
 
 
-# #12246 rescope: a frame owner whose document is unreadable cannot be classified, so it is never typable.
+# #12246 rescope: a frame owner whose document is unreadable holds a focus the check cannot follow.
 @pytest.mark.parametrize("owner", ["cross", "xobj"])
-def test_focus_on_an_unreadable_frame_owner_refuses(tab, server, owner):
+def test_focus_on_an_unreadable_frame_owner_refuses(tab, owner):
     if owner == "cross":
         child(tab).evaluate("() => document.querySelector('[aria-label=frame-user]').focus()")
     else:
         tab.evaluate("() => document.getElementById('xobj').focus()")
     assert tab.evaluate("() => document.activeElement.id") == owner
-    assert focus_answer(tab, [top_origin(server), f"http://child.test:{server}"], owner) == {
-        "error": "NotTypable", "origin": None}
+    assert focus_answer(tab, owner) == {"error": "NotTypable"}
 
 
-def test_a_press_on_an_unreadable_frame_owner_refuses(tab, server):
+def test_a_press_on_an_unreadable_frame_owner_refuses(tab):
     frame = child(tab)
     frame.evaluate("() => document.querySelector('[aria-label=frame-user]').focus()")
     for key in ["x", "Enter"]:
-        got = tab.evaluate("k => TrustyPages.pagePress(null, k, [], [])", key)
-        assert got == {"error": "NotTypable", "origin": None}, key
+        got = tab.evaluate("k => TrustyPages.pagePress(null, k, [])", key)
+        assert got == {"error": "NotTypable"}, key
     assert frame.evaluate("() => document.querySelector('[aria-label=frame-user]').value") == "plain-frame-user"
 
 
@@ -257,11 +243,11 @@ def test_include_text_redacts_secret_editing_hosts(tab):
     assert "leak-" not in text, text
 
 
-def test_the_three_classifier_copies_are_identical():
+def test_the_two_classifier_copies_are_identical():
     block = re.compile(r"const SECRET = \[.*?\n\s*return false;\n\s*\};", re.S)
     copies = [re.sub(r"\s+", " ", m) for name in ["pages.js", "pages_read.js"]
               for m in block.findall((EXTENSION / name).read_text())]
-    assert len(copies) == 3, copies
+    assert len(copies) == 2, copies  # #12437: pageFocus no longer classifies
     assert len(set(copies)) == 1
 
 

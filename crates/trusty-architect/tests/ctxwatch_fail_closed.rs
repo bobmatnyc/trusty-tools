@@ -131,3 +131,26 @@ fn a_missing_debounce_state_starts_empty_and_is_written() {
         r#"{"s2_last": {"tm-x": 1792216800.0}}"#
     );
 }
+
+/// Why: #12433 (bundled #10571): ctx-watch writes its debounce state in the
+/// poller's inbox, `ARCHITECT_INBOX_DIR`, before `SUPERVISOR_INBOX_DIR`.
+/// What: with both set, the state lands under `ARCHITECT_INBOX_DIR` and the
+/// `SUPERVISOR_INBOX_DIR` folder gets none; an empty `ARCHITECT_INBOX_DIR`
+/// counts as unset.
+/// Test: this test.
+#[test]
+fn architect_inbox_dir_outranks_supervisor_inbox_dir() {
+    let mut c = case();
+    c["env"]["ARCHITECT_INBOX_DIR"] = Value::from("<W>/ainbox");
+    let (_dir, w) = world(&c);
+    std::fs::create_dir_all(format!("{w}/ainbox")).expect("ainbox");
+    let out = run_in(&c, &w);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(Path::new(&format!("{w}/ainbox/ctx-watch-state.json")).is_file());
+    assert!(!Path::new(&format!("{w}/{STATE}")).exists());
+    c["env"]["ARCHITECT_INBOX_DIR"] = Value::from("");
+    let (_dir, w) = world(&c);
+    let out = run_in(&c, &w);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(Path::new(&format!("{w}/{STATE}")).is_file());
+}

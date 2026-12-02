@@ -6,7 +6,7 @@ watches the other Claude Code sessions in tmux.
 Phases A1 and A2 of [#9171](https://github.com/bobmatnyc/trusty-tools/issues/9171)
 are here: the crate skeleton with its leaf contracts, and Rust ports of the
 poller's pure logic. The poller loop itself is ported in A3 and reached through
-`tm architect <verb>`. The crate's 34 `trusty-architect-*` binaries ship in
+`tm architect <verb>`. The crate's 35 `trusty-architect-*` binaries ship in
 the release archives and `tctl install` places them in `$CARGO_HOME/bin` (#12265).
 
 ## Parity baseline
@@ -414,13 +414,25 @@ Departures from the Python:
 ## Checkout setup (`bootstrap`, `trusty-architect-session init | doctor | architect-start`)
 
 The ports of `init.sh`, `doctor.sh` and `architect-start.sh` (#12290 W3b-1),
-run against the checkout at or above the working directory.
+run against the checkout at or above the working directory. `architect-start`
+and `architect-config` follow the bundled `python/trusty-architect/scripts`
+copy (#12433).
 
 ```text
 trusty-architect-session init [--start]          # create local/, owner/, ledgers; merge two settings keys; doctor
 trusty-architect-session doctor [--no-host]      # OK/FAIL per check; exit 1 on any FAIL
-trusty-architect-session architect-start [--rc]  # start the 600 s poller; RC restore with --rc
+trusty-architect-session architect-start [--rc]  # start the poller at poll_interval_s; RC restore with --rc
+trusty-architect-session architect-config poll-interval|owner-name  # one local/architect.json value
 ```
+
+`architect-start` reads `local/architect.json` first: a file that does not
+load prints `architect_config: <error>` and `not started: ...`, exit 1,
+before anything starts. It runs `start-fleet-poll.sh` with no `--interval`
+(the poller reads `poll_interval_s`, default 60), stops with exit 1 when that
+fails, then prints `poll interval: <n>s (poll_interval_s)`. The Architect
+session is `ARCHITECT_SESSION` (default `tm-architect`), probed through
+`-S $TMUX_SOCKET` when set. `architect-config` prints one value, or exits 2
+with a usage line or the `architect_config:` error.
 
 `init` copies the templates without overwriting, links `inbox/briefs` to
 `local/briefs`, sets `env.TRUSTY_MPM_PM_UNRESTRICTED=1` and the status line
@@ -434,12 +446,14 @@ scripts' goldens; `tests/bootstrap_fail_closed.rs` holds the departures.
 
 Departures from the scripts:
 
-- `architect-start` exits 1 when `start-fleet-poll.sh` or `rc-restore.sh`
-  fails or cannot run, after the rest of its output; the script exits 0.
-  `init --start` therefore stops there with exit 1, before the Next block.
+- `architect-start` exits 1 when `rc-restore.sh` fails or cannot run, after
+  the rest of its output; the bundled script exits 0. A `start-fleet-poll.sh`
+  that cannot run is one `architect-start: <path>: <error>` line where bash
+  prints its own. `init --start` stops with exit 1 before the Next block
+  when the start step fails, as `init.sh` does under `set -e`.
 - `architect-start` with a `tmux` that cannot run prints
   `architect-start: tmux cannot run` on stderr and exits 1 before the poller
-  and RC steps; the script prints "not running: tm-architect" and exits 0.
+  and RC steps; the script starts the poller, prints "not running" and exits 0.
 - A `.claude/settings.json` that does not parse or has the wrong shape is
   one `init: .claude/settings.json: <reason>` line, exit 1; the script
   prints a Python traceback. Both leave the file as it was.
@@ -447,6 +461,26 @@ Departures from the scripts:
   beside the binary; the script runs `python3 python/trusty-architect/scripts/datg.py`.
 - The checkout is the one at or above the working directory; none refuses,
   exit 1. The scripts use their own location.
+
+## Task tracking (`tasks::track`, `trusty-architect-tasks`)
+
+The ports of `task_progress.py`, `task_tokens.py`, `track_gh.py` and
+`task_ingest.py` (#12292), one verb each, with the scripts' arguments:
+
+```
+trusty-architect-tasks task-progress [--since ISO|today] [--dry-run] [--no-sync]
+trusty-architect-tasks task-tokens {scan | report [--days N] [--top N]}
+trusty-architect-tasks track-gh [--repo owner/name ...] [--db PATH] [--dry-run]
+trusty-architect-tasks task-ingest [--hook | --path P [P ..] | --sweep [--days N] | --backfill [DAYS] | --backfill-usage [DAYS]] [--reattribute DAYS] [--stats] [--db PATH] [--projects DIR]
+```
+
+Until the poller flip every verb writes only under
+`<checkout>/local/cache/shadow/`: the trial `tasks.db`, `task-progress.json`,
+`task-tokens-state.json`, `track-gh.json` and the trial IL ledger `il/`
+(seeded once from the live `state.json`). A `--db` naming any other file is
+refused with exit 2. Live files are read only. `task-progress` never starts
+`il_dashboard_sync`. Watched repos and gh config directories come from the rig
+table; the checkouts root from `local/architect.json` `projects_root`.
 
 ## Read-only database queries (`secrets_client::dbro`, `trusty-architect-cli-profile db-ro`)
 

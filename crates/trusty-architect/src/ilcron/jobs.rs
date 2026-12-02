@@ -427,3 +427,7 @@ pub(crate) fn run_job(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "jobs_size_tests.rs"]
+mod size_tests;

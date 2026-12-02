@@ -16,7 +16,7 @@
 mod hook;
 mod ledger;
 mod refs;
-mod tasks_db;
+pub(crate) mod tasks_db; // #12292: the tasks slice reuses the events schema
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

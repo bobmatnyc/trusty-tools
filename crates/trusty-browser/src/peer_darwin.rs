@@ -28,6 +28,10 @@ use std::time::{Duration, Instant};
 pub const ORIGIN: &str = "chrome-extension://jabfhcolknbbdajilgpficniedhcfahc/";
 /// Chrome Stable's executable.
 pub const CHROME_EXE: &str = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+/// The directory, under the per-user `/private/var/folders/<a>/<b>/X`, that holds
+/// Chrome's `code_sign_clone` copy of its running app bundle.
+// #12436: after an on-disk update, `proc_pidpath` of the still-running Chrome names this copy.
+pub const CHROME_CLONE_DIR: &str = "com.google.Chrome.code_sign_clone";
 /// Chrome's designated requirement, checked against the running parent PID.
 pub const CHROME_REQUIREMENT: &str = "anchor apple generic and identifier \"com.google.Chrome\" and certificate leaf[subject.OU] = \"EQHXZ8M8AV\"";
 /// Chrome flags that load another profile store or extension, open a debugger,
@@ -294,6 +298,61 @@ pub fn has_unsafe_flag(chrome_argv: &[String]) -> bool {
         })
 }
 
+/// True when `exe` (a canonical `proc_pidpath`) is Chrome Stable's executable:
+/// [`CHROME_EXE`], or Chrome's `code_sign_clone` copy of that same bundle.
+///
+/// Why: a Chrome that keeps running after its app bundle is replaced on disk
+/// reports its executable inside the clone, so a pin on [`CHROME_EXE`] alone
+/// refused every enrolment until Chrome was relaunched (#12436). The path is
+/// not the identity proof; the live [`CHROME_REQUIREMENT`] check on the
+/// parent PID is. The path keeps a copy of Chrome elsewhere (an old bundle in
+/// Downloads, say) from passing on its signature alone.
+/// What: accepts exactly
+/// `/private/var/folders/<a>/<b>/X/com.google.Chrome.code_sign_clone/code_sign_clone.<id>/Google Chrome.app.bundle/Contents/MacOS/Google Chrome`,
+/// every component a plain name (no `.` or `..`) and `<id>` non-empty.
+/// Test: `chrome_parent_path_accepts_the_update_clone`,
+/// `chrome_parent_path_refuses_other_shapes`.
+pub fn parent_exe_is_chrome(exe: &Path) -> bool {
+    use std::path::Component;
+    if exe == Path::new(CHROME_EXE) {
+        return true;
+    }
+    let mut parts = exe.components();
+    if parts.next() != Some(Component::RootDir) {
+        return false;
+    }
+    let names: Option<Vec<&str>> = parts
+        .map(|c| match c {
+            Component::Normal(n) => n.to_str(),
+            _ => None,
+        })
+        .collect();
+    let Some(names) = names else {
+        return false;
+    };
+    let [
+        "private",
+        "var",
+        "folders",
+        _,
+        _,
+        "X",
+        dir,
+        clone,
+        "Google Chrome.app.bundle",
+        "Contents",
+        "MacOS",
+        "Google Chrome",
+    ] = names.as_slice()
+    else {
+        return false;
+    };
+    *dir == CHROME_CLONE_DIR
+        && clone
+            .strip_prefix("code_sign_clone.")
+            .is_some_and(|id| !id.is_empty())
+}
+
 /// `codesign -v -R=<requirement> <pid>` with a 5 s bound; `Ok(true)` when it passes.
 pub fn codesign_pid(pid: i32, requirement: &str) -> io::Result<bool> {
     let mut child = Command::new("/usr/bin/codesign")
@@ -349,10 +408,12 @@ pub fn verify_chrome_host(sock: &impl AsRawFd, state: &Path) -> Result<(), HostR
             "the enrolled Chrome native host is required",
         ));
     }
-    if process_exe(parent).map_err(not_host)? != Path::new(CHROME_EXE) {
+    // #12436: a running Chrome whose bundle was updated on disk reports its
+    // code_sign_clone path; the codesign check below stays the identity proof.
+    if !parent_exe_is_chrome(&process_exe(parent).map_err(not_host)?) {
         return Err(HostRefused::new(
             "host_parent_not_chrome",
-            "the native host's parent is not Chrome",
+            "the native host's parent is not Chrome from /Applications; relaunch Chrome",
         ));
     }
     if has_unsafe_flag(&process_argv(parent).map_err(not_host)?) {
@@ -420,6 +481,46 @@ pub fn verify_enrollment_service(_sock: &impl AsRawFd, _path: &Path) -> io::Resu
     Err(denied(
         "popup enrollment currently requires macOS peer verification",
     ))
+}
+
+// #12436: the parent-path classification is pure, so it runs on every OS.
+#[cfg(test)]
+mod parent_path_tests {
+    use super::*;
+
+    const CLONE: &str = "/private/var/folders/zz/zyxvpxvq6csfxvn_n0000000000000/X/com.google.Chrome.code_sign_clone/code_sign_clone.Ab12Cd/Google Chrome.app.bundle/Contents/MacOS/Google Chrome";
+
+    #[test]
+    fn chrome_parent_path_accepts_the_update_clone() {
+        assert!(parent_exe_is_chrome(Path::new(CHROME_EXE)));
+        assert!(parent_exe_is_chrome(Path::new(CLONE)));
+    }
+
+    #[test]
+    fn chrome_parent_path_refuses_other_shapes() {
+        let bad: [&str; 13] = [
+            "/Users/me/Downloads/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/Applications/Google Chrome Beta.app/Contents/MacOS/Google Chrome Beta",
+            // Not canonical: `/var` is `/private/var` after realpath.
+            &CLONE.replacen("/private/var", "/var", 1),
+            &CLONE.replace(
+                "com.google.Chrome.code_sign_clone",
+                "com.evil.code_sign_clone",
+            ),
+            &CLONE.replace("code_sign_clone.Ab12Cd", "code_sign_clone."),
+            &CLONE.replace("code_sign_clone.Ab12Cd", "Ab12Cd"),
+            &CLONE.replace("/X/", "/T/"),
+            &CLONE.replace("/X/", "/X/../X/"),
+            &CLONE.replace("/zz/", "/zz/extra/"),
+            &CLONE.replace("Google Chrome.app.bundle", "Google Chrome.app"),
+            &format!("{CLONE} Helper"),
+            &format!("{CLONE}/x"),
+            "private/var/folders/zz/zz/X/com.google.Chrome.code_sign_clone/code_sign_clone.a/Google Chrome.app.bundle/Contents/MacOS/Google Chrome",
+        ];
+        for p in bad {
+            assert!(!parent_exe_is_chrome(Path::new(p)), "{p}");
+        }
+    }
 }
 
 #[cfg(all(test, target_os = "macos"))]

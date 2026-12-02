@@ -1,0 +1,3 @@
+Changed
+- `trusty-architect poll`'s `configured_interval` reads `poll_interval_s` through `architect_config::load`, so the poller refuses any `local/architect.json` the bundled `architect_config.py` refuses (a bad `dashboard_port`, a non-string `owner_name`, a bad cap), not only a bad interval (#12433).
+- `trusty-architect-session effort-governor` skips the Architect and its poller by `ARCHITECT_SESSION` / `ARCHITECT_POLL_SESSION` (defaults `tm-architect`, `<that>-poll`) plus `tm-supervisor-collector`, as the bundled copy does (#12433, bundled #10571 S1). The fixed `tm-architect-ilio` and `tm-architect-ilio-poll` names are no longer skipped. The governor golden is recorded from the bundled copy at `6ef3c3d5ad`.

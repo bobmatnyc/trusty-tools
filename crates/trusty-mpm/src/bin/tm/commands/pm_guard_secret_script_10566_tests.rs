@@ -3,6 +3,8 @@
 
 use super::*;
 
+use std::time::Duration;
+
 use crate::commands::pm_guard_bash::{MAX_SUBSTITUTION_DEPTH, blank_shell_comments};
 use crate::commands::pm_guard_secret_script_read::MAX_SCRIPT_BYTES;
 
@@ -460,49 +462,118 @@ fn a_toplevel_inherits_the_invoking_git_environment_10622() {
     }
 }
 
-/// Fastest of three `resolve_self_paths` runs over `lines` toplevel idioms,
-/// each run checked to resolve every idiom to `root`.
-fn min_resolve_time(lines: usize, script: &Path, root: &str) -> std::time::Duration {
-    let body = "echo \"$(git rev-parse --show-toplevel)\"\n".repeat(lines);
-    (0..3)
-        .map(|_| {
-            let started = std::time::Instant::now();
-            let resolved = resolve_self_paths(&body, script);
-            let elapsed = started.elapsed();
-            assert_eq!(
-                resolved.matches(root).count(),
-                lines,
-                "every idiom resolves"
-            );
-            elapsed
-        })
-        .min()
-        .unwrap_or_default()
+/// One toplevel idiom line, the unit the scaling checks below repeat.
+const TOPLEVEL_LINE: &str = "echo \"$(git rev-parse --show-toplevel)\"\n";
+
+/// The large input is this many times the small one (#12401).
+const SIZE_FACTOR: usize = 4;
+
+/// Timed rounds per size; each round times the small input, then the large.
+const SCALING_ROUNDS: usize = 5;
+
+/// The small and large idiom bodies; the large one fills the script size cap.
+fn scaling_bodies() -> (String, String) {
+    let large = MAX_SCRIPT_BYTES as usize / TOPLEVEL_LINE.len() - 1;
+    (
+        TOPLEVEL_LINE.repeat(large / SIZE_FACTOR),
+        TOPLEVEL_LINE.repeat(large),
+    )
+}
+
+/// Fastest time of `run` over `small` and over `large`, sampled interleaved.
+///
+/// Why (#12401): two back-to-back min-of-3 blocks let a load burst land on one
+/// size only; CI saw a linear resolver at ratio 3.02 that way.
+/// What: [`SCALING_ROUNDS`] rounds, each timing `small` then `large`, keeping
+/// each size's minimum, so a burst inflates both sizes or neither.
+/// Test: `a_body_full_of_toplevel_idioms_resolves_in_linear_time_10622`,
+/// `the_scaling_check_flags_a_quadratic_stand_in_12401`.
+fn interleaved_min_times<T>(
+    small: &str,
+    large: &str,
+    run: impl Fn(&str) -> T,
+) -> (Duration, Duration) {
+    let time = |body: &str| {
+        let started = std::time::Instant::now();
+        // Dropped at the closure's end, outside the timed span.
+        let _out = std::hint::black_box(run(body));
+        started.elapsed()
+    };
+    (0..SCALING_ROUNDS).fold((Duration::MAX, Duration::MAX), |(s, l), _| {
+        let s = s.min(time(small));
+        (s, l.min(time(large)))
+    })
+}
+
+/// The time ratio when `large` grew super-linearly from `small`, else `None`.
+///
+/// Why (#12401): linear growth gives a ratio near [`SIZE_FACTOR`] (4) and
+/// quadratic near its square (16); the bound is their geometric mean (8), so
+/// either side needs a 2x timing error to be misjudged. A `large` under 5 ms is
+/// too short to judge and passes.
+/// Test: `a_body_full_of_toplevel_idioms_resolves_in_linear_time_10622`,
+/// `the_scaling_check_flags_a_quadratic_stand_in_12401`.
+fn super_linear_ratio(small: Duration, large: Duration) -> Option<f64> {
+    let ratio = large.as_secs_f64() / small.as_secs_f64().max(f64::EPSILON);
+    let bound = (SIZE_FACTOR as f64).powf(1.5);
+    (large >= Duration::from_millis(5) && ratio >= bound).then_some(ratio)
 }
 
 /// 🔴 REGRESSION (#10622 round 2, bounded time).
 /// Why: a quadratic resolver lets a near-cap script stall the guard (#10622).
-/// What: doubling the idiom count to the size cap must not triple the time.
-/// Test: this test; a quadratic resolver gives a ratio near 4.
+/// What: growing the idiom count 4x to the size cap must not grow the time 8x.
+/// Test: this test; `the_scaling_check_flags_a_quadratic_stand_in_12401` shows
+/// the same check rejects quadratic growth.
 #[test]
 fn a_body_full_of_toplevel_idioms_resolves_in_linear_time_10622() {
     let (_dir, scripts, target) = checkout();
-    let line = "echo \"$(git rev-parse --show-toplevel)\"\n";
-    // #12241: a ratio of N and 2N lines, min of 3, replaces the 500 ms
-    // wall-clock bound that a loaded runner broke; 2N stays under the cap.
-    let n = (MAX_SCRIPT_BYTES as usize / line.len() - 1) / 2;
     let (script, root) = (
         scripts.join("gate.sh"),
         target.trim_end_matches("/scripts/x.sh"),
     );
-    let small = min_resolve_time(n, &script, root);
-    let large = min_resolve_time(2 * n, &script, root);
-    let ratio = large.as_secs_f64() / small.as_secs_f64().max(f64::EPSILON);
-    eprintln!("#12241 n={n} t(n)={small:?} t(2n)={large:?} ratio={ratio:.2}");
+    let (small_body, large_body) = scaling_bodies();
+    for body in [&small_body, &large_body] {
+        let lines = body.matches(TOPLEVEL_LINE).count();
+        let resolved = resolve_self_paths(body, &script);
+        assert_eq!(
+            resolved.matches(root).count(),
+            lines,
+            "every idiom resolves"
+        );
+    }
+    // #12401: interleaved min-of-5 at N and 4N, judged against 4^1.5, replaces
+    // the min-of-3 N/2N ratio (#12241) a loaded runner pushed to 3.02.
+    let (small, large) =
+        interleaved_min_times(&small_body, &large_body, |b| resolve_self_paths(b, &script));
+    let verdict = super_linear_ratio(small, large);
+    eprintln!("#12401 t(n)={small:?} t({SIZE_FACTOR}n)={large:?} super_linear={verdict:?}");
     assert!(
-        large < small * 3 || large < std::time::Duration::from_millis(5),
-        "{n} idioms took {small:?}, {} took {large:?}: ratio {ratio:.2} is super-linear",
-        2 * n
+        verdict.is_none(),
+        "t(n)={small:?}, t({SIZE_FACTOR}n)={large:?}: ratio {verdict:?} is super-linear"
+    );
+}
+
+/// A deliberately quadratic stand-in: copies the body prefix before every
+/// line, the shape of a resolver that rescans from the top per idiom.
+fn quadratic_stand_in(body: &str) -> usize {
+    body.match_indices('\n')
+        .map(|(end, _)| std::hint::black_box(body[..end].to_owned()).len())
+        .sum()
+}
+
+/// #12401: the check the linear-time test relies on still catches quadratic
+/// growth over the same inputs, so the load tolerance did not blind it.
+#[test]
+fn the_scaling_check_flags_a_quadratic_stand_in_12401() {
+    let (small_body, large_body) = scaling_bodies();
+    let (small, large) = interleaved_min_times(&small_body, &large_body, quadratic_stand_in);
+    let verdict = super_linear_ratio(small, large);
+    eprintln!(
+        "#12401 stand-in t(n)={small:?} t({SIZE_FACTOR}n)={large:?} super_linear={verdict:?}"
+    );
+    assert!(
+        verdict.is_some(),
+        "a quadratic stand-in must be flagged: t(n)={small:?}, t({SIZE_FACTOR}n)={large:?}"
     );
 }
 

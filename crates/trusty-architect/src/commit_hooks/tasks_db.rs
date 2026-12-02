@@ -21,7 +21,7 @@ use crate::poller::pyfmt::py_float_repr;
 use crate::process::{run_bounded, run_bounded_input};
 
 /// `track_events.SCHEMA`.
-const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS events (
+pub(crate) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS events (
   eid INTEGER PRIMARY KEY, ts REAL NOT NULL, ingested REAL NOT NULL, kind TEXT NOT NULL, real INTEGER NOT NULL,
   task TEXT, parent_task TEXT, session TEXT, claude_session TEXT, turn TEXT, msg_id TEXT NOT NULL DEFAULT '', agent_id TEXT, ref TEXT NOT NULL DEFAULT '',
   model TEXT, account TEXT, tokens_in INT, tokens_out INT, saved_pct REAL, src TEXT NOT NULL,
@@ -29,13 +29,18 @@ const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS events_task ON events(task, ts);
 ";
 
-/// A SQL string literal.
-fn lit(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "''"))
+/// Why: every value reaches `sqlite3` as a literal in its stdin script.
+/// What: a quoted SQL string literal; a NUL becomes U+FFFD, because the
+/// `sqlite3` shell ends its input line at a NUL and the script then fails
+/// with a syntax error on every run (#12292).
+/// Test: `lit_keeps_a_nul_from_breaking_the_script`.
+pub(crate) fn lit(s: &str) -> String {
+    // #12292: a NUL would cut the sqlite3 input line short.
+    format!("'{}'", s.replace('\'', "''").replace('\0', "\u{FFFD}"))
 }
 
 /// A SQL real literal, as Python binds a float.
-fn real(x: f64) -> String {
+pub(crate) fn real(x: f64) -> String {
     py_float_repr(x)
 }
 
@@ -110,4 +115,26 @@ pub(crate) fn record_commit(
         run_bounded_input(cmd, Some(script.into_bytes()), Duration::from_secs(10)),
     )?;
     Ok(String::from_utf8_lossy(&done.stdout).trim() == "1")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lit_keeps_a_nul_from_breaking_the_script() {
+        // #12292: a NUL in a value cut the sqlite3 input line short.
+        assert_eq!(lit("a'b"), "'a''b'");
+        assert_eq!(lit("a\0b"), "'a\u{FFFD}b'");
+        let tmp = tempfile::tempdir().expect("tmp");
+        let db = tmp.path().join("tasks.db");
+        // Needs the host `sqlite3`, as the hook does.
+        let first = record_commit(&db, 1.0, "aq-T0b@1120", "stamp", "s\0ha", 2.0);
+        assert_eq!(first, Ok(true), "the write survives the NUL");
+        assert_eq!(
+            record_commit(&db, 1.0, "aq-T0b@1120", "stamp", "s\0ha", 3.0),
+            Ok(false),
+            "the same row, so the same stored ref"
+        );
+    }
 }

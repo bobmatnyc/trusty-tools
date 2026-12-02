@@ -30,6 +30,8 @@
 //! `pipe_and_background_segments_are_judged_alone`,
 //! `a_kill_in_a_loop_or_if_head_is_refused`,
 //! `an_unlisted_wrapper_or_leading_redirect_fails_closed`.
+//! #12199: `process_name_kill` reuses the unit, segment and command-position
+//! readers.
 
 use super::super::super::split_shell_segments;
 use super::{ServerEnv, scratch_server};
@@ -60,7 +62,7 @@ const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "ksh"];
 const MAX_DEPTH: usize = 4;
 
 /// Words that end a kill word's operands at nesting depth zero.
-const STOPS: &[&str] = &[
+pub(super) const STOPS: &[&str] = &[
     ";", "&&", "||", "|", "&", "do", "done", "then", "fi", "else", "}", ")",
 ];
 
@@ -79,7 +81,7 @@ pub(super) fn signal_kill(command: &str, env: &ServerEnv) -> Option<String> {
 }
 
 /// `command` and, recursively, its substitution bodies and `eval`/`-c` strings.
-fn collect_units(command: &str, depth: usize, out: &mut Vec<String>) {
+pub(super) fn collect_units(command: &str, depth: usize, out: &mut Vec<String>) {
     out.push(command.to_string());
     if depth >= MAX_DEPTH {
         return;
@@ -169,7 +171,7 @@ fn xargs_kill(segment: &str, command: &str, env: &ServerEnv) -> Option<String> {
 
 /// `text` split on `;`, `&&`, `||` and newline outside quotes, `$(…)` and
 /// backticks (#10702 r3), so `kill 1\necho tmux` is two commands.
-fn compound_segments(text: &str) -> Vec<String> {
+pub(super) fn compound_segments(text: &str) -> Vec<String> {
     let bytes = text.as_bytes();
     let (mut out, mut start, mut i) = (Vec::new(), 0, 0);
     let (mut single, mut double, mut tick, mut depth) = (false, false, false, 0usize);
@@ -239,7 +241,7 @@ fn data_opener(words: &[String]) -> bool {
 }
 
 /// The kill program `words[i]` runs, when it sits in command position.
-fn runs_kill(words: &[String], i: usize) -> Option<&'static str> {
+pub(super) fn runs_kill(words: &[String], i: usize) -> Option<&'static str> {
     let program = kill_word(&words[i])?;
     let opener = words[i]
         .rsplit('=')
@@ -356,7 +358,7 @@ fn refusal(program: &str) -> String {
 }
 
 /// `text` split as the shell would, or on whitespace when it cannot parse.
-fn shell_words(text: &str) -> Vec<String> {
+pub(super) fn shell_words(text: &str) -> Vec<String> {
     shlex::split(text).unwrap_or_else(|| text.split_whitespace().map(str::to_string).collect())
 }
 

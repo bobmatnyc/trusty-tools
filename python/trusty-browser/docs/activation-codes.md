@@ -148,43 +148,35 @@ active grant whose browser is connected has no deadline. It is re-armed after
 every port loss or hello and every sweep, and cancelled with its in-flight
 sweep when the broker closes. A sweep that raises is logged and still re-arms.
 
-## Typing grants (#12246, Rust broker only)
+## Secret fields (#12246, #12437, Rust broker only)
 
-Owner ruling on #12246, "Allow with an owner grant"; Architect defaults on
-#12246. A field is secret when its computed `type` is `password`, or
-any `autocomplete` token (case-insensitive) on the field or its editing host is
-`current-password`, `new-password` or `one-time-code`. The worker classifies
-the field when the action runs, in the field's own document, and again after
-focus. `page_type`, `page_type_at` and a character `page_press` into a secret
-field answer `NotTypable` with `tab` and `origin` unless the owner granted
-typing for that exact origin (scheme, host, port). A grant for the top
-document does not cover a cross-origin child frame. `page_read` and
-`page_find` never report a secret field's `value`, and no name, `text`
-match or `include_text` text carries a secret field's content.
+Owner ruling on #12437, "remove it": the per-site typing grant of #12246 is
+gone. A connected profile types into every field on every site, password,
+new-password and one-time-code fields included, with no popup click. A field
+is secret when its computed `type` is `password`, or any `autocomplete` token
+(case-insensitive) on the field or its editing host is `current-password`,
+`new-password` or `one-time-code`. `page_read` and `page_find` never report a
+secret field's `value`, and no name, `text` match or `include_text` text
+carries a secret field's content. No line, reply or refusal carries typed
+text; a `TextDropped` that reached a secret field has an empty `entered`. No
+socket answers `typing_grant`, `typing_grants`, `revoke_typing_grant` or
+`revoke_typing_grants`, and a typing op that carries `secret_origins` is
+`InvalidRequest`.
 
 ### Ref versus focus
 
-A typing op reaches its field one of two ways. The way decides which frame's
-document is classified and which origin a refusal names.
+A typing op reaches its field one of two ways.
 
 - **By ref** — `page_type`, and `page_press` with a `ref`. The worker runs
   `pageKeys` in the ref's own document only: the lease's top document for a
   plain ref, or the child `documentId` a read recorded for a frame-scoped ref
-  (#11808, "Actions in child frames"). The field is classified there, against
-  that document's own origin. A secret field refuses `NotTypable` with that
-  origin unless `secret_origins` lists that exact origin. For a frame ref the
-  refusal also carries `frame` (`id`, `origin`), and a grant for the top
-  origin does not cover the child. A grant for the child's exact origin types
-  into the child's field only. The popup grants only the active tab's top
-  origin, so a child-origin grant exists only when the owner granted that
-  origin while it was a tab's top document. Code:
+  (#11808, "Actions in child frames"). Code:
   `crates/trusty-browser/extension/pages.js` — `inject` and `injected` pick
-  the target document, `pageKeys` (`guard`) classifies; the frame ref
-  resolves in `crates/trusty-browser/extension/pages_frames.js`
+  the target document; the frame ref resolves in
+  `crates/trusty-browser/extension/pages_frames.js`
   (`TrustyFrameActs.worker`, `of`). Live test:
   `crates/trusty-browser/tests/extension/test_secret_fields_live.py`
-  `test_a_frame_ref_into_a_cross_origin_secret_field_names_the_child_origin`,
-  `test_a_frame_ref_under_an_exact_grant_types_only_into_its_field`.
+  `test_a_frame_ref_into_a_cross_origin_secret_field_types_with_no_grant`.
 - **By focus** — `page_type_at`, and `page_press` with a null `ref`.
   `page_type_at` clicks, then runs the `Input.insertText` checks (dialog
   answered, same document and origin), then `pageFocus` as the last step
@@ -197,46 +189,23 @@ document is classified and which origin a refusal names.
   tree holds the focused element. In every other case where the focused
   element is not that element or one of its ancestors (the focus lagged the
   click or moved after it, or a wrapper's script moved it with `focus()`),
-  `page_type_at` answers `NotTypable` with a null `origin`. Otherwise the
-  field the focus ends on is classified against its own document's origin, so a same-origin
-  child's secret field needs a grant for that origin. `page_press` with a
-  null `ref` sends keys to the top document's focused element. When the focus
-  sits on a frame owner whose document is not readable (a cross-origin
-  `iframe` or `frame`, an `embed`, an `object` holding another origin, a
-  `fencedframe`), both answer `NotTypable` with a null `origin`, for a plain
-  field and for every key, Enter included. An `embed` refuses whatever its
-  origin, because it has no `contentDocument`. In `page_type_at` any
-  exception also refuses `NotTypable` with a null `origin`; in null-ref
-  `page_press` an exception answers `OutcomeUnknown`. Chrome
-  has no API that names the frame an owner element hosts
-  (`chrome.runtime.getFrameId` is Firefox-only), so typing into a
-  cross-origin child through focus is #12311. Code:
-  `crates/trusty-browser/extension/pages.js` — `typable` and `pageFocus`
-  (`page_type_at`), `pageKeys` (`unreadableOwner`, null-ref `page_press`).
-  Live test: `test_secret_fields_live.py`
+  `page_type_at` answers `NotTypable`. `page_press` with a null `ref` sends
+  keys to the top document's focused element. When the focus sits on a frame
+  owner whose document is not readable (a cross-origin `iframe` or `frame`,
+  an `embed`, an `object` holding another origin, a `fencedframe`), both
+  answer `NotTypable`, for every key, Enter included. An `embed` refuses
+  whatever its origin, because it has no `contentDocument`. In
+  `page_type_at` any exception also refuses `NotTypable`; in null-ref
+  `page_press` an exception answers `OutcomeUnknown`. Chrome has no API that
+  names the frame an owner element hosts (`chrome.runtime.getFrameId` is
+  Firefox-only), so typing into a cross-origin child through focus is
+  #12311. Code: `crates/trusty-browser/extension/pages.js` — `typable` and
+  `pageFocus` (`page_type_at`), `pageKeys` (`unreadableOwner`, null-ref
+  `page_press`). Live test: `test_secret_fields_live.py`
   `test_page_type_at_types_only_in_readable_frames`.
 
 Use a frame-scoped ref from `page_read` or `page_find` to type into a
 cross-origin child frame.
-
-### Grant lifecycle
-
-- Only a click in the action popup creates a grant: the popup sends
-  `typing_grant` with `site` and the credential on `enrollment.sock`. No
-  `agent.sock`, `operator.sock` or MCP request creates or widens one; the
-  worker refuses `typing_grant` from `setup.html` opened in a tab.
-- One grant per profile and site covers every typing op. The broker holds
-  grants in memory only; they end with the profile's last standing grant
-  (Disconnect, revoke, browser restart, unpair) and with a broker restart.
-- The popup lists grants (`typing_grants`) and revokes one
-  (`revoke_typing_grant`, `grant`) or all (`revoke_typing_grants`).
-- While the profile holds a grant, the broker adds `secret_origins` (the
-  granted sites) to `page_type`, `page_press` and `page_type_at` commands;
-  with none the command bytes are unchanged.
-- Audit lines `typing_grant` (`profile`, `site`, `outcome`) and
-  `typing_revoke` (`profile`, `site`, `reason`, `outcome`); a refused op's
-  `operation` line carries `site`. No line, reply or refusal carries typed
-  text; a `TextDropped` that reached a secret field has an empty `entered`.
 
 ## pair — `enrollment.sock` only
 
@@ -460,7 +429,7 @@ Refusals on these ops (`{"ok": false, "error": <name>, ...}`):
 | `NavigationPending` | `tab` | `page_read`: the tab is still loading a navigation 3 s after the read arrived, so the new document has not committed. The lease stays; read again (#11354) |
 | `StaleElement` | `tab` | `ref` names no element of this document's registry, the element is no longer connected (the page removed or replaced it), or its role or name changed (#11355). Call `page_read` and use its refs |
 | `NotEditable` | `tab` | `page_type`: the element is not a supported editable target |
-| `NotTypable` | `tab`, `origin` | `page_type`, `page_type_at`, or a character `page_press`: the field is secret (computed `type` `password`, or an `autocomplete` token `current-password`, `new-password` or `one-time-code`) and the owner granted no typing for `origin`, the exact origin of the field's own document. Nothing was typed into it; the lease stays (#12246). `origin` is null when the focus sits on a frame owner whose document is not readable (a cross-origin child frame, an `embed`, an `object` holding another origin, a `fencedframe`), or, for `page_type_at`, when the focus does not hold the click point; cross-origin child typing through focus is refused for now (#12311). A frame-scoped ref names the child's own origin (see "Ref versus focus") |
+| `NotTypable` | `tab` | `page_type`, `page_type_at`, or `page_press`: the focus sits on a frame owner whose document is not readable (a cross-origin child frame, an `embed`, an `object` holding another origin, a `fencedframe`), or, for `page_type_at`, the focus does not hold the click point. Nothing was typed; the lease stays (#12246). Cross-origin child typing through focus is refused for now (#12311). A secret field never refuses (#12437; see "Secret fields") |
 | `NotSelectable` | `tab` | `page_select`: the element is not an enabled single-choice `select` |
 | `NoSuchOption` | `tab` | `page_select`: no enabled option has that value or label |
 | `Obscured` | `tab` | `page_click`: another element covers the element's centre; nothing was clicked |
@@ -605,7 +574,7 @@ build:
 | `DocumentChanged` | `tab`, `access`, `document` | `page_click`, `page_type`, `page_press`: the top document differs from `document`, or `document` is null |
 | `StaleElement` | `tab` | See "Element addressing" |
 | `NotEditable`, `NotSelectable`, `NoSuchOption`, `NotDraggable` | `tab` | See "Element addressing" |
-| `NotTypable` | `tab`, `origin` | A secret field whose document's origin is not in the command's `secret_origins`; or (`origin` null) focus on a frame owner whose document is not readable (#12246) |
+| `NotTypable` | `tab` | Focus on a frame owner whose document is not readable, or (`page_type_at`) focus that does not hold the click point (#12246, #12437) |
 | `Obscured` | `tab` | See "Element addressing" |
 | `DebuggerBusy` | `tab` | `chrome.debugger.attach` failed while the lease's document is current |
 | `InvalidUrl` | none | `page_navigate`: the URL fails the URL floor |
@@ -805,7 +774,7 @@ input, the child must confirm that a trusted pointerdown, mousedown or click
 reached the target; otherwise the click answers `OutcomeUnknown`.
 
 `page_press` with a null `ref` while focus sits inside a cross-origin child
-frame answers `NotTypable` with a null `origin`: the keys would reach the
+frame answers `NotTypable`: the keys would reach the
 `<iframe>` element in the top document (#12246, "Ref versus focus"). Pass the
 child's frame-scoped ref instead.
 

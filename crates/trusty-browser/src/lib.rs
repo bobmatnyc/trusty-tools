@@ -63,8 +63,6 @@ pub mod proof;
 pub mod pyjson;
 pub mod refusal;
 pub mod registry;
-// #12246: owner grants to type into secret fields.
-pub mod typing_grants;
 pub mod vault;
 pub mod wire;
 

@@ -75,12 +75,23 @@ pub(crate) async fn doctor(
         "{}",
         project_header(project_dir.as_deref(), flags.dir.is_some())
     );
-    let report = local_report(project_dir.as_deref()).await?;
+    // #12403: the battery, the daemon rows and the settings walk run together;
+    // the walk alone used to add its whole 20 s bound after the battery.
+    let (report, daemon_checks, hook_rows) = tokio::join!(
+        local_report(project_dir.as_deref()),
+        daemon_rows(daemon),
+        hook_interpreter_rows_within(project_dir.clone(), SETTINGS_WALK_TIMEOUT),
+    );
+    // #12403: the walk may still hold a blocking thread; exit without waiting.
+    let report = match report {
+        Ok(report) => report,
+        Err(e) => exit_now(Err(e)),
+    };
     let mut overall = report.overall;
     for check in &report.checks {
         print_check(check);
     }
-    for check in daemon_rows(daemon).await {
+    for check in daemon_checks {
         overall = overall.worst(check.status);
         print_check(&check);
     }
@@ -116,7 +127,7 @@ pub(crate) async fn doctor(
     overall = overall.worst(gcloud.status);
     print_check(&gcloud);
     // #10263: bare-script hook commands, over the list `--fix` repairs.
-    for check in hook_interpreter_rows_within(project_dir.clone(), SETTINGS_WALK_TIMEOUT).await {
+    for check in hook_rows {
         overall = overall.worst(check.status);
         print_check(&check);
     }
@@ -228,7 +239,10 @@ const FAIL_UNDER_ACTION_NOTE: &str =
 const UNKNOWN_VERDICT_NOTE: &str = "note: doctor health is UNKNOWN (\u{2754} rows above); exit 0";
 
 /// How long the machine-wide settings walk behind `hook-interpreter` may run (#11885).
-const SETTINGS_WALK_TIMEOUT: Duration = Duration::from_secs(20);
+///
+/// #12403: the row budget, not 20 s; the walk now starts with the battery.
+/// Test: `the_settings_walk_bound_is_the_row_budget`.
+const SETTINGS_WALK_TIMEOUT: Duration = trusty_mpm::core::doctor_bounded::ROW_BUDGET;
 
 /// The `hook-interpreter` and `notify-supervisor-asset` rows, bounded.
 ///
@@ -388,7 +402,14 @@ async fn daemon_rows(daemon: &trusty_mpm::client::DaemonClient) -> Vec<DoctorChe
     // #8451: the slot pool's volume against the daemon's eviction threshold.
     rows.push(super::doctor_slot_pool::slot_pool_budget_row());
     // #10212: debug/deps entry counts, bounded so the check never stalls the host.
-    rows.push(super::doctor_deps_budget::deps_budget_row());
+    // #12403: off the runtime thread, so the battery joined beside it runs on.
+    rows.push(
+        trusty_mpm::core::doctor_bounded::blocking_row(
+            "deps_budget",
+            super::doctor_deps_budget::deps_budget_row,
+        )
+        .await,
+    );
     // #8454 S2c: read-only channel route policy rows, each load bounded.
     rows.extend(super::doctor_channels::channel_rows().await);
     rows
@@ -512,6 +533,16 @@ mod tests {
         for status in [CheckStatus::Ok, CheckStatus::Warn] {
             assert_eq!(exit_note(status, false), None, "{status:?}");
         }
+    }
+
+    /// #12403: the walk's own bound may not exceed one row's budget; 20 s was
+    /// over the whole 15 s doctor budget.
+    #[test]
+    fn the_settings_walk_bound_is_the_row_budget() {
+        assert!(
+            SETTINGS_WALK_TIMEOUT <= trusty_mpm::core::doctor_bounded::ROW_BUDGET,
+            "{SETTINGS_WALK_TIMEOUT:?}"
+        );
     }
 
     /// #11885: a walk that does not finish costs one `Unknown` timeout row,
