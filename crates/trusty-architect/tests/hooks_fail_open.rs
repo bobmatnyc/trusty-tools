@@ -1,0 +1,312 @@
+//! #12291 W3c-1: the per-turn hooks' error arms and departures.
+//!
+//! Both scripts fail open: an error prints nothing and exits 0, so a broken
+//! hook never blocks a turn (AC2 of #12034). The port keeps that and names
+//! the error in `Outcome::error`, so a failure is never read as a pass with
+//! nothing to report. The port also writes nothing, on any arm.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use trusty_architect::FakeClock;
+use trusty_architect::dashboard::pydb::{FooterLineError, Kick, Options, footer_line};
+use trusty_architect::hooks::dash_footer_stop::{Context, MISSING, STALE, run};
+use trusty_architect::hooks::transcript::{last_assistant_text, last_prompt};
+use trusty_architect::hooks::{HookError, Outcome, ilio_start};
+
+const FOOTER: &str = "Dashboard: [local](http://127.0.0.1:7890/) \u{2014} 1 decisions, 0 blockers";
+const USER: &str = r#"{"type": "user", "message": {"role": "user", "content": "hi"}}"#;
+
+fn reply(text: &str) -> String {
+    serde_json::json!({"type": "assistant", "message": {"role": "assistant",
+        "content": [{"type": "text", "text": text}]}})
+    .to_string()
+}
+
+fn transcript(dir: &Path, lines: &[&str]) -> String {
+    let p = dir.join("t.jsonl");
+    std::fs::write(&p, lines.join("\n") + "\n").expect("write");
+    p.to_string_lossy().into_owned()
+}
+
+fn stop_with(
+    dir: &Path,
+    stdin: &str,
+    owner: &str,
+    footer: &dyn Fn() -> Result<String, FooterLineError>,
+) -> Outcome {
+    let env = |_: &str| None;
+    let ctx = Context {
+        env: &env,
+        cwd: dir,
+        owner_name: owner,
+        footer,
+    };
+    run(stdin.as_bytes(), &ctx)
+}
+
+fn stop(dir: &Path, stdin: &str) -> Outcome {
+    stop_with(dir, stdin, "Ann", &|| Ok(FOOTER.to_owned()))
+}
+
+fn payload(path: &str) -> String {
+    serde_json::json!({ "transcript_path": path }).to_string()
+}
+
+/// One error arm: its name, the stdin, and the error it must report.
+type Case = (&'static str, Vec<u8>, fn(&HookError) -> bool);
+
+fn assert_fail_open(out: &Outcome, name: &str) -> HookError {
+    assert_eq!(out.stdout, "", "{name}: printed on an error arm");
+    assert_eq!(out.exit, 0, "{name}: blocked on an error arm");
+    out.error
+        .clone()
+        .unwrap_or_else(|| panic!("{name}: error arm reported no error"))
+}
+
+/// Why: AC2 of #12034: malformed input never blocks, and the failure is named.
+/// What: one run per error branch of `dash-footer-stop`, each checked for no
+/// output, exit 0 and the matching [`HookError`].
+/// Test: this test.
+#[test]
+fn every_error_arm_prints_nothing_and_exits_zero() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let d = dir.path();
+    let good = transcript(d, &[USER, &reply("done")]);
+    let cases: Vec<Case> = vec![
+        ("stdin not utf-8", b"\xff{}".to_vec(), |e| {
+            matches!(e, HookError::InputEncoding)
+        }),
+        ("stdin not json", b"{nope".to_vec(), |e| {
+            matches!(e, HookError::InputJson(_))
+        }),
+        ("stdin empty", Vec::new(), |e| {
+            matches!(e, HookError::InputJson(_))
+        }),
+        ("stdin a list", b"[1]".to_vec(), |e| {
+            matches!(e, HookError::InputShape("list"))
+        }),
+        ("no path", b"{}".to_vec(), |e| {
+            matches!(e, HookError::TranscriptPath)
+        }),
+        (
+            "path a number",
+            br#"{"transcript_path": 0}"#.to_vec(),
+            |e| matches!(e, HookError::TranscriptPath),
+        ),
+        ("path null", br#"{"transcript_path": null}"#.to_vec(), |e| {
+            matches!(e, HookError::TranscriptPath)
+        }),
+        ("missing file", payload("none.jsonl").into_bytes(), |e| {
+            matches!(e, HookError::Read { .. })
+        }),
+        ("a directory", payload(".").into_bytes(), |e| {
+            matches!(e, HookError::Read { .. })
+        }),
+    ];
+    for (name, stdin, want) in cases {
+        let env = |_: &str| None;
+        let footer = || Ok(FOOTER.to_owned());
+        let ctx = Context {
+            env: &env,
+            cwd: d,
+            owner_name: "Ann",
+            footer: &footer,
+        };
+        let e = assert_fail_open(&run(&stdin, &ctx), name);
+        assert!(want(&e), "{name}: {e:?}");
+    }
+    // The footer source failing, on both the missing and the stale path.
+    let broken = || {
+        Err(FooterLineError(
+            "dashboard-db: store root not readable".into(),
+        ))
+    };
+    let e = assert_fail_open(&stop_with(d, &payload(&good), "Ann", &broken), "footer");
+    assert!(matches!(e, HookError::Footer(_)), "{e:?}");
+    let stale = transcript(d, &[USER, &reply(&format!("x\n{FOOTER}"))]);
+    let e = assert_fail_open(&stop_with(d, &payload(&stale), "Ann", &broken), "stale");
+    assert!(matches!(e, HookError::Footer(_)), "{e:?}");
+}
+
+/// Why: the transcript arms raise exactly where the script raises; a skipped
+/// line there would turn a fail-open into a block.
+/// What: each malformed shape through `run` and through the two readers.
+/// Test: this test.
+#[test]
+fn transcript_reads_raise_where_the_script_raises() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let d = dir.path();
+    let done = reply("done");
+    let shapes: [(&str, Vec<&str>); 6] = [
+        ("bad json line", vec![USER, &done, "not json"]),
+        ("list line", vec![USER, &done, "[1]"]),
+        ("null line", vec![USER, &done, "null"]),
+        (
+            "content int",
+            vec![USER, r#"{"type": "assistant", "message": {"content": 5}}"#],
+        ),
+        (
+            "text not str",
+            vec![
+                USER,
+                r#"{"type": "assistant", "message": {"content": [{"type": "text", "text": 5}]}}"#,
+            ],
+        ),
+        (
+            "prompt message a list",
+            vec![r#"{"type": "user", "message": ["x"]}"#, &done],
+        ),
+    ];
+    for (name, lines) in shapes {
+        let p = transcript(d, &lines);
+        let e = assert_fail_open(&stop(d, &payload(&p)), name);
+        assert!(matches!(e, HookError::Record { .. }), "{name}: {e:?}");
+    }
+    let p = d.join("bad.jsonl");
+    std::fs::write(&p, b"\xff\n").expect("write");
+    assert!(matches!(
+        last_assistant_text(&p),
+        Err(HookError::Encoding(_))
+    ));
+    assert!(matches!(last_prompt(&p), Err(HookError::Encoding(_))));
+    // `last_prompt` skips a line that is not JSON; `last_assistant_text` does not.
+    let p = transcript(
+        d,
+        &[r#"{"type": "user", "message": {"content": "q"}}"#, "nope"],
+    );
+    assert_eq!(last_prompt(Path::new(&p)).expect("skips"), "q");
+    assert!(last_assistant_text(Path::new(&p)).is_err());
+    let p = transcript(
+        d,
+        &[r#"{"type": "user", "message": {"content": [{"type": "text", "text": null}]}}"#],
+    );
+    assert!(matches!(
+        last_prompt(Path::new(&p)),
+        Err(HookError::Record { .. })
+    ));
+}
+
+/// Why: the owner's name is config, never a literal (#12291 departure); with
+/// none configured the exemption is off, which blocks rather than passes.
+/// What: a chat-post reply passes for the matching owner, and is blocked for
+/// another owner and for no owner.
+/// Test: this test.
+#[test]
+fn chat_exemption_needs_an_owner_name() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let d = dir.path();
+    let post = r#"{"type": "user", "message": {"content": "[Zed chat main 09:00Z] status?"}}"#;
+    let p = transcript(d, &[post, &reply("all fine")]);
+    let ok = || Ok(FOOTER.to_owned());
+    let out = stop_with(d, &payload(&p), "Zed", &ok);
+    assert_eq!((out.stdout.as_str(), out.error), ("", None));
+    for owner in ["", "Ann"] {
+        let out = stop_with(d, &payload(&p), owner, &ok);
+        assert!(out.error.is_none(), "{owner:?}: {:?}", out.error);
+        let v: serde_json::Value = serde_json::from_str(&out.stdout).expect("block json");
+        assert_eq!(v["decision"], "block");
+        assert_eq!(v["reason"], format!("{MISSING}{FOOTER}"));
+    }
+}
+
+fn tree(root: &Path) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).expect("read_dir").flatten() {
+            let p = e.path();
+            let len = e.metadata().map(|m| m.len()).unwrap_or(0);
+            out.insert(format!("{} {len}", p.display()));
+            if p.is_dir() {
+                stack.push(p);
+            }
+        }
+    }
+    out
+}
+
+fn no_kick() -> Kick {
+    Arc::new(|| Err("the kick must not run here".into()))
+}
+
+/// Why: until the flip the port writes nothing and sends nothing; the store
+/// footer is read, never stamped.
+/// What: a block and a stale run against a real store through
+/// [`footer_line`], and an absent store: the tree is unchanged after each,
+/// and the absent store is a named footer error with no output.
+/// Test: this test (`footer_line_error_fails_open_without_output` arm included).
+#[test]
+fn footer_line_error_fails_open_without_output() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let d = dir.path();
+    std::fs::create_dir_all(d.join("store/items")).expect("mkdir");
+    std::fs::write(
+        d.join("store/items/D01.json"),
+        r#"{"kind": "question", "status": "open", "version": 1}"#,
+    )
+    .expect("item");
+    let p = transcript(d, &[USER, &reply("done")]);
+    let s = d.join("s.jsonl");
+    std::fs::write(&s, format!("{USER}\n{}\n", reply(&format!("x\n{FOOTER}7")))).expect("write");
+    let s = s.to_string_lossy().into_owned();
+    for (root, want_ok) in [("store", true), ("absent", false)] {
+        let root = d.join(root).to_string_lossy().into_owned();
+        let lookup = |k: &str| (k == "DASHBOARD_ROOT").then(|| root.clone());
+        let o = Options {
+            checkout: d.join("checkout"),
+            cwd: d.to_path_buf(),
+            env: &lookup,
+            clock: Arc::new(FakeClock::new(1_790_000_000.0)),
+            datg: d.join("no-datg"),
+            kick: no_kick(),
+            kick_timeout: Duration::from_secs(1),
+        };
+        let footer = || footer_line(&o);
+        let before = tree(d);
+        for (path, head) in [(&p, MISSING), (&s, STALE)] {
+            let ctx = Context {
+                env: &lookup,
+                cwd: d,
+                owner_name: "Ann",
+                footer: &footer,
+            };
+            let out = run(payload(path).as_bytes(), &ctx);
+            if want_ok {
+                assert!(out.error.is_none(), "{:?}", out.error);
+                let v: serde_json::Value = serde_json::from_str(&out.stdout).expect("json");
+                assert_eq!(v["reason"], format!("{head}{FOOTER}"));
+            } else {
+                let e = assert_fail_open(&out, "absent store");
+                assert!(
+                    matches!(&e, HookError::Footer(m) if m.contains("store root not readable")),
+                    "{e:?}"
+                );
+            }
+        }
+        assert_eq!(before, tree(d), "a hook run changed the tree");
+    }
+}
+
+/// Why: the SessionStart hook fails open too.
+/// What: each error branch of `ilio-start`: no output, exit 0, the error named.
+/// Test: this test.
+#[test]
+fn ilio_start_error_arms_print_nothing() {
+    let env = |_: &str| None;
+    let repo = Path::new("/nonexistent/repo");
+    for (stdin, name) in [
+        (&b"\xff"[..], "not utf-8"),
+        (b"{nope", "not json"),
+        (b" ", "whitespace"),
+        (b"[]", "a list"),
+        (b"\"x\"", "a string"),
+    ] {
+        let out = ilio_start::run(stdin, &env, repo);
+        assert_fail_open(&out, name);
+    }
+    let out = ilio_start::run(b"", &env, repo);
+    assert!(out.error.is_none() && out.stdout.contains("/nonexistent/repo/local/il"));
+}

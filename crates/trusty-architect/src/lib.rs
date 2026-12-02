@@ -70,6 +70,7 @@ mod error;
 pub(crate) mod exec_stub;
 mod fake;
 pub mod gh_session_track; // See #12087
+pub mod hooks; // See #12291 W3c-1
 mod input;
 // #11821 P4-f2: the local install.toml reader, parity-tested against trusty-common.
 pub mod install_paths;
