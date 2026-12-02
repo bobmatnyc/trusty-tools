@@ -1,0 +1,2 @@
+Fixed
+- `tm doctor` exits 1 when any check fails (`overall: ❌`), with `Error: one or more doctor checks failed` on stderr. It used to exit 0 while printing the FAIL verdict. A run whose worst row is a warning or an unknown still exits 0. A run with a repair flag (`--fix`, `--fix-skills`, `--fix-agents`, `--fix-launchd-secrets`, `--rotate-deps`, `--prune-stale-skills`, `--quarantine-mcp`) keeps its own exit code: the repair's result, not the report's verdict. A clean HOME with no installed content now makes `tm doctor` exit 1 (#12475).
