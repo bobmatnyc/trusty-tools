@@ -1,7 +1,7 @@
 //! `tctl install`: set up the Architect once trusty-mpm has landed (#12443).
 //!
-//! Why: owner ruling 2026-12-02 — the installer does all deterministic
-//! installation, and the Architect handles configuration that needs judgment.
+//! Why: the installer does every deterministic setup step; the Architect does
+//! configuration that needs judgment (#12443, ADR 0078).
 //! Before this step a fresh install never ran `tm install` or `tm fleet init`,
 //! so the operator had to know both commands before `tm architect` worked.
 //! What: after the content step, when trusty-mpm was placed, runs the placed

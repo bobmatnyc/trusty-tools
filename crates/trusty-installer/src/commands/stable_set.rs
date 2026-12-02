@@ -1559,8 +1559,11 @@ mod tests {
             .iter()
             .find(|m| m.crate_name == "trusty-architect")
             .expect("a bare `tctl install` selects trusty-architect");
-        assert!(!architect.internal, "an internal member is never fetched");
-        assert!(!architect.required, "no prebuilt must skip, not fail");
+        let StableMember {
+            internal, required, ..
+        } = architect;
+        assert!(!internal, "an internal member is never fetched");
+        assert!(!required, "no prebuilt must skip, not fail");
         assert!(crate::commands::picker::pickable_members()
             .iter()
             .any(|m| m.crate_name == "trusty-architect"));

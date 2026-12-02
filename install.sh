@@ -942,8 +942,9 @@ post_install() {
 #      `${BIN} install` (#2560) already ran its own ensure + `stack health`
 #      verify tail, and (#12443) `tm install` plus `tm fleet init --no-launch`,
 #      and exited non-zero here if any of it failed (see `post_install`'s
-#      exit-code propagation). Owner ruling 2026-12-02: the installer does the
-#      deterministic installation; the Architect configures the rest.
+#      exit-code propagation). The installer does every deterministic setup
+#      step; the Architect does configuration that needs judgment (#12443,
+#      ADR 0078).
 # What: Print the final next-steps box: `tm architect` as the single next
 #      command, and one line saying the Architect configures the rest.
 # Test: Run end-to-end and confirm the box is the last thing printed; the

@@ -9,7 +9,7 @@ use crate::commands::content_step::tests::{placed_with_mpm, FakeRunner};
 use crate::commands::content_step::RunOutput;
 
 /// The project directory the fake `tm fleet init` reports.
-const PROJECT: &str = "/home/op/trusty-mpm-projects/architect";
+const PROJECT: &str = "/home/user/trusty-mpm-projects/architect";
 
 fn ok(stdout: &str) -> std::io::Result<RunOutput> {
     Ok(RunOutput {
@@ -308,7 +308,7 @@ fn two_recorded_architects_is_a_failure_not_a_warn() {
     let dir = tempfile::tempdir().expect("tempdir");
     let fake = runner(installed, || {
         exit1(
-            "Error: /home/op/.trusty-mpm/config.toml records more than one Architect in \
+            "Error: /home/user/.trusty-mpm/config.toml records more than one Architect in \
              `[supervisor] projects` (/a, /b); pass --dir\n",
         )
     });
