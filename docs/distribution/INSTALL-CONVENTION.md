@@ -174,7 +174,6 @@ Insert the appropriate prerequisites block in the `{{PREREQUISITES_SLOT}}` of th
 #### Optional: GPU Acceleration
 
 - **macOS with Apple Silicon (M1/M2/M3/M4)**: CoreML GPU acceleration is enabled automatically. No configuration needed. The startup log will confirm: `provider=CoreML (Metal GPU / ANE)`.
-- **NVIDIA GPU (CUDA)**: Install with `cargo install --git https://github.com/bobmatnyc/trusty-tools trusty-search --features cuda --locked`. Requires CUDA toolkit installed on the host. See `CLAUDE.md` in the repository for `ORT_DYLIB_PATH` setup on Amazon Linux 2023.
 
 #### Note: UI-Embedded Build
 
@@ -253,22 +252,18 @@ This crate embeds a Svelte admin UI compiled into the binary. The UI is pre-buil
 
 #### LLM Configuration (required for code review)
 
-The code review daemon requires an LLM for analysis. Configure via environment variables:
+`trusty-review` is not a daemon; `trusty-review run` reviews one PR per invocation. It requires an LLM for analysis. Configure via environment variables:
 
 ```bash
 # OpenRouter (default, requires API key)
 export OPENROUTER_API_KEY=sk-or-v1-...
-trusty-review start
+trusty-review run <owner> <repo> <pr>
 
 # AWS Bedrock (optional alternative)
 export TRUSTY_LLM_MODEL=bedrock/us.anthropic.claude-sonnet-4-6
 export AWS_REGION=us-east-1
-trusty-review start
+trusty-review run <owner> <repo> <pr>
 ```
-
-#### Optional: NVIDIA GPU (CUDA)
-
-Install with `cargo install --git https://github.com/bobmatnyc/trusty-tools trusty-review --features cuda --locked`. Requires CUDA toolkit.
 ```
 
 ### trusty-mpm (trusty-mpm binaries)

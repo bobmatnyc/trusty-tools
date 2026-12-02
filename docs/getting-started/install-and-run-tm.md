@@ -70,8 +70,8 @@ to `~/.cargo/bin` (or `$CARGO_HOME/bin` if set), whether the installer used a
 prebuilt binary or fell back to `cargo install` for your platform:
 
 - **`trusty-mpm`** (binaries: `trusty-mpm` and `tm`) — the session orchestrator. Manages Claude Code sessions, coordinates with daemons, provides the CLI and daemon interface.
-- **`trusty-memory`** — long-term memory storage daemon. Stores development context, notes, snippets. Started automatically as a macOS/Linux service.
-- **`trusty-search`** — hybrid code search daemon (BM25 + vector + knowledge graph). Indexes your projects. Started automatically as a macOS/Linux service.
+- **`trusty-memory`** — long-term memory storage daemon. Stores development context, notes, snippets. Runs as a launchd service on macOS. Linux has no unit for it; run `trusty-memory start`.
+- **`trusty-search`** — hybrid code search daemon (BM25 + vector + knowledge graph). Indexes your projects. Runs as a launchd service on macOS; on Linux, install the system unit `deploy/systemd/trusty-search.service`.
 
 These three form the core of the trusty-mpm platform. The installer also sets up `tctl` (a transitional alias to `trusty-installer`, the control plane binary) which orchestrates installation, upgrades, and system health checks.
 
@@ -177,23 +177,20 @@ This performs a full health check:
 - Checks for orphaned session worktrees.
 - Reports any misconfigurations.
 
-**Expected output:**
+**Example output (excerpt; the real report lists about 100 rows, and the paths are your own):**
 ```
 trusty-mpm doctor
-  ✅ instructions  instruction pipeline ran
-  ✅ agents        <n> agent(s) deployed
-  ✅ skills        <n> skill(s) available
-  ✅ skill_source  <n> skill file(s) available
-  ✅ memory        trusty-memory healthy at 127.0.0.1:7070
-  ✅ search        trusty-search healthy at <socket path>, `<index>` index present
-  ✅ worktrees     no orphaned worktrees found
-  ✅ worktree_registry  <n> worktree(s) across <n> project(s), <x> GiB measured
-  ⚠️  gh_account    gh is not authenticated
-
-overall: ⚠️ passed with warnings
+  ✅ agents                45 agent file(s) deployed in ~/.trusty-tools/trusty-mpm/claude-config/agents with manifest; 45 delegatable
+  ✅ skills                312 skill(s) in ~/.claude/skills
+  ✅ skill_source          64 skill file(s) available in ~/.trusty-mpm/framework/skills
+  ✅ memory                trusty-memory healthy at ~/Library/Application Support/trusty-memory/trusty-memory.sock, workers progressing
+  ✅ events                trusty-events serving at ~/Library/Application Support/trusty-events/trusty-events.sock: the bus answered a subscription within 2s.
+  ✅ gh_account            active gh account: `bobmatnyc`
+  ✅ trusty_mpm_daemon     trusty-mpm daemon: reachable (via unix socket ~/Library/Application Support/trusty-mpm/trusty-mpm.sock)
+  ✅ daemon_version        running daemon (v1.15.0, build 1796093980325113000) matches the installed binary
 ```
 
-⚠️ is OK; it's just warning that GitHub (`gh`) is not authenticated (optional for now).
+Each row starts with ✅ (pass), ⚠️ (warning), ❌ (failure) or ❔ (timed out, state unknown). The last line is the verdict, for example `overall: ❌ one or more checks failed`. A warning or failure row names the fix, often a `tm doctor --fix` or `tm repair` command.
 
 ### Step 4: First Run — Try tm
 
@@ -276,11 +273,17 @@ different label, and leaves the daemon down if the bootstrap fails.
 
 [#4868]: https://github.com/bobmatnyc/trusty-tools/issues/4868
 
-On Linux, use `systemctl`:
+On Linux, the repository ships two units. Neither is installed for you: copy them in place yourself.
+
 ```bash
-systemctl --user stop trusty-search trusty-memory trusty-mpm
-systemctl --user start trusty-search trusty-memory trusty-mpm
+# trusty-search: a system unit (deploy/systemd/trusty-search.service)
+sudo systemctl restart trusty-search
+
+# trusty-mpm supervisor: a user unit (crates/trusty-mpm/deploy/supervisor/trusty-mpm-supervisor.service)
+systemctl --user restart trusty-mpm-supervisor
 ```
+
+There is no `trusty-memory` unit. Restart it with `trusty-memory restart`.
 
 ### Q: How do I uninstall?
 

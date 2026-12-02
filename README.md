@@ -60,7 +60,7 @@ delegating coding tasks to `trusty-code`.
 ```bash
 cargo install trusty-mpm --locked
 tm start
-tm launch
+tm launch   # run from the project directory, or pass it: tm launch <dir>
 ```
 
 See [crates/trusty-mpm/README.md](crates/trusty-mpm/README.md) for full documentation.
@@ -82,7 +82,7 @@ Long-term memory storage with semantic search, persistent embedding index, and e
 ```bash
 cargo run -p trusty-memory -- serve
 # Or via MCP stdio:
-# Add to ~/.claude/claude_desktop_config.json:
+# Claude Desktop config (macOS: ~/Library/Application Support/Claude/claude_desktop_config.json):
 # "trusty-memory": {
 #   "command": "cargo",
 #   "args": ["run", "-p", "trusty-memory", "--", "serve"]
