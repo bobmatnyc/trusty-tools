@@ -6,7 +6,7 @@ watches the other Claude Code sessions in tmux.
 Phases A1 and A2 of [#9171](https://github.com/bobmatnyc/trusty-tools/issues/9171)
 are here: the crate skeleton with its leaf contracts, and Rust ports of the
 poller's pure logic. The poller loop itself is ported in A3 and reached through
-`tm architect <verb>`. The crate's 34 `trusty-architect-*` binaries ship in
+`tm architect <verb>`. The crate's 35 `trusty-architect-*` binaries ship in
 the release archives and `tctl install` places them in `$CARGO_HOME/bin` (#12265).
 
 ## Parity baseline
@@ -410,6 +410,36 @@ Departures from the Python:
   own directory and the password database.
 - An exception the script does not catch is one `hydrate: error: <Class>:
   <text>` line, exit 1; the script prints a traceback.
+
+## Per-turn hooks (`hooks`, `trusty-architect-hooks`)
+
+The ports of `dash-footer-stop.py`, `ilio-start.py`, `ilio-stop.py` and
+`pending_hook_dedupe.py` (#12291), one verb each. The binary reads the hook
+JSON on stdin, prints the hook's stdout, writes warnings to stderr and
+always exits 0, as the `|| exit 0` wrappers do. No hook config names it
+yet; the `.sh` wrappers still run the Python.
+
+```text
+trusty-architect-hooks {dash-footer-stop|ilio-start|ilio-stop|pending-hook-dedupe} < hook.json
+```
+
+`tests/hooks_parity.rs` and `tests/hooks_w3c2_parity.rs` replay the goldens
+recorded at the W3c baseline; `tests/hooks_bin.rs` replays one per hook
+through the binary.
+
+Departures from the Python:
+
+- The checkout is the one at or above the working directory (an
+  `ARCHITECT.md`), not the script's location; none prints nothing.
+- Every write goes to `<checkout>/local/shadow/hooks/` (ilio-stop's
+  metrics, reject counter and pass log; the dedupe state). The ledger apply
+  is a no-op, and every source `pending-hook-dedupe` reads is empty, so it
+  prints only the user-state and technical-level lines its own throttles
+  make.
+- The owner name comes from the Architect config (`owner_name`,
+  `ARCHITECT_OWNER_NAME`); a config that does not load is a warning and an
+  unset name, which exempts the turn.
+- A hook error the script swallows silently is one stderr line.
 
 ## Checkout setup (`bootstrap`, `trusty-architect-session init | doctor | architect-start`)
 

@@ -4,7 +4,8 @@
 //!
 //! Why: the hooks run on every turn, so they move to Rust with the rest of
 //! the Architect; the Python stays until the cutover slice flips the hook
-//! commands. This slice is library code only: no binary, no hook flip.
+//! commands. W3c-3 adds [`cli`], the one `trusty-architect-hooks` entry;
+//! no hook config names it yet (no hook flip).
 //! What: each `run` takes the hook's stdin bytes and returns the [`Outcome`]
 //! the script would print. All fail open, as the scripts do: any error
 //! prints nothing and exits 0, and the error rides along in
@@ -13,6 +14,7 @@
 //! Test: `tests/hooks_parity.rs`, `tests/hooks_w3c2_parity.rs` (goldens
 //! recorded from the scripts) and `tests/hooks_fail_open.rs`.
 
+pub mod cli; // See #12291 W3c-3
 pub mod dash_footer_stop;
 pub mod ilio_start;
 pub mod ilio_stop; // See #12291 W3c-2
@@ -80,6 +82,12 @@ pub enum HookError {
     /// The script raised past its own guards (`Kind: message`).
     #[error("raised: {0}")]
     Raised(String),
+    /// #12291 W3c-3: the binary was not given exactly one known hook name.
+    #[error("{0}")]
+    Usage(String),
+    /// #12291 W3c-3: no Architect checkout at or above the working directory.
+    #[error("no Architect checkout (ARCHITECT.md) at or above {0}")]
+    NoCheckout(PathBuf),
 }
 
 /// What a hook run prints.
