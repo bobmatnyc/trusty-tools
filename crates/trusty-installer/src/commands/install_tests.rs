@@ -17,6 +17,9 @@
 use super::*;
 // Not re-exported by `install.rs` itself (only used internally by
 // `install_report.rs`'s own `print_dry_run`), so pulled in directly here.
+use super::install_member::{
+    cargo_fallback_bin_path, existed_before_at_both, fallback_error, install_via_cargo,
+};
 use super::install_report::build_dry_run_report;
 use crate::commands::stable_set::{stable_set, ManageStrategy, TransitiveSelection};
 

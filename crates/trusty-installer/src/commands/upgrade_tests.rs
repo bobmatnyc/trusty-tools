@@ -8,6 +8,7 @@
 //! What: the report shaping and exit codes, the TTY/consent invariant, and the
 //! #4964 Phase 1 restart-plan and no-`upgrade_and_restart` guards.
 
+use super::upgrade_finish::{evict_result, restart_plan, upgrade_summary, RestartPlan};
 use super::*;
 use crate::commands::deployment_record::DeploymentAudit;
 
