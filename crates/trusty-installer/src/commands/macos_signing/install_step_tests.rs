@@ -384,7 +384,7 @@ fn a_failed_sign_never_starts_the_service() {
 /// site starts a service around it. `tctl install` (`install_all`) and `tctl
 /// upgrade` (`finish_member`, both install branches) are the two that start
 /// or restart a daemon.
-/// What: in `install.rs` and `upgrade.rs`, every non-comment call of the
+/// What: in `install.rs` and `upgrade_finish.rs`, every non-comment call of the
 /// start (`install_start::start_member`) or restart (`restart_daemon_member`)
 /// sits inside a `sign_then_start(` call opened on the same line or one of
 /// the two before it; each file has at least one such site, and `install.rs`
@@ -398,7 +398,10 @@ fn every_service_start_goes_through_the_sign_gate() {
     let gate = format!("{}(", "sign_then_start");
     let starts = [
         ("install.rs", format!("install_start::{}(", "start_member")),
-        ("upgrade.rs", format!("{}(c)", "restart_daemon_member")),
+        (
+            "upgrade_finish.rs",
+            format!("{}(c)", "restart_daemon_member"),
+        ),
     ];
     for (file, start) in &starts {
         let text = read(file);

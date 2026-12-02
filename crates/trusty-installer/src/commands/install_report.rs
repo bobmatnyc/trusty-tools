@@ -86,6 +86,11 @@ pub struct InstallOutcome {
     /// tampered download, and a run that exits 0 after seeing one has not
     /// reported it.
     pub integrity_ok: bool,
+    /// #12262, #12278: `false` ONLY when the cargo fallback failed after the
+    /// release list could not be fetched or a resolved release's archive was
+    /// not. Like `integrity_ok` it is not filtered by `required`: neither is
+    /// "no release published".
+    pub release_ok: bool,
     /// #10042: selected only through a soft edge (an event producer's bus,
     /// `StableMember::soft`). Never gates the verdict.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -105,6 +110,43 @@ impl InstallOutcome {
     /// yields `all_ok == false` from `ok`, independent of this default).
     pub(super) fn service_not_attempted() -> (bool, String) {
         (true, String::new())
+    }
+
+    /// The outcome of a member whose install failed (#12278).
+    ///
+    /// Why: `install_all` decides from these fields whether the row is an
+    /// error or an optional skip, and the report folds the same fields into
+    /// the exit code, so both read one classification.
+    /// What: `integrity_ok` from [`super::is_integrity_failure`]; `release_ok`
+    /// is `false` when the error carries a
+    /// [`crate::download::ArchiveUnavailable`] or a
+    /// [`crate::download::ReleaseListUnavailable`]; `detail` is the full chain.
+    /// Test: `tests::an_optional_member_missing_its_release_archive_fails_the_install`,
+    /// `tests::a_release_list_403_fails_the_install_naming_it`.
+    pub(super) fn failed(member: &str, required: bool, soft: bool, e: &anyhow::Error) -> Self {
+        let (service_ok, service_detail) = Self::service_not_attempted();
+        Self {
+            member: member.to_owned(),
+            ok: false,
+            detail: format!("{e:#}"),
+            service_ok,
+            service_detail,
+            shadow_ok: true,
+            shadow_detail: String::new(),
+            required,
+            soft,
+            integrity_ok: !super::is_integrity_failure(e),
+            release_ok: e
+                .downcast_ref::<crate::download::ArchiveUnavailable>()
+                .is_none()
+                && e.downcast_ref::<crate::download::ReleaseListUnavailable>()
+                    .is_none(),
+        }
+    }
+
+    /// Whether this failed row is an error rather than an optional skip.
+    pub(super) fn is_hard_failure(&self) -> bool {
+        self.required || !self.integrity_ok || !self.release_ok
     }
 }
 
@@ -139,6 +181,14 @@ pub struct InstallReport {
     /// `None` when trusty-mpm was not placed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub content: Option<ContentStepOutcome>,
+    /// #12443: `tm install` then `tm fleet init --no-launch`, run after the
+    /// content step; `None` when trusty-mpm was not placed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub architect_setup: Option<crate::commands::fleet_init_step::ArchitectSetupOutcome>,
+    /// #12488: the `tm install` agent and skill deploy run after the content
+    /// step; `None` when trusty-mpm was not placed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agents_skills: Option<ContentStepOutcome>,
     /// #10607: what the machine holds against what install placed; `None` when
     /// `--no-verify` skipped the audit and the record was written.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -201,13 +251,16 @@ impl InstallReport {
                 |m| m.soft,
                 |m| m.ok && m.service_ok && m.shadow_ok,
             )
-            && members.iter().all(|m| m.integrity_ok);
+            // #12262, #12278: an unusable release fails the run too.
+            && members.iter().all(|m| m.integrity_ok && m.release_ok);
         Self {
             command: "install",
             members,
             all_ok,
             verify: None,
             content: None,
+            architect_setup: None,
+            agents_skills: None,
             deployment: None,
             signing: Vec::new(),
         }
@@ -277,6 +330,38 @@ impl InstallReport {
             self.all_ok = false;
         }
         self.content = content;
+        self
+    }
+
+    /// Fold the Architect setup step's outcome into this report (#12443).
+    ///
+    /// Why: a failed `tm install` or `tm fleet init` leaves no Architect to hand
+    /// off to, so the run must not exit 0; the binaries stay placed.
+    /// What: attaches `setup`; one that is not `ok` flips `all_ok`. A WARN is `ok`.
+    /// Test: `a_failed_architect_setup_keeps_the_install_and_exits_non_zero`,
+    /// `an_architect_setup_warn_does_not_fail_the_install`.
+    pub(super) fn with_architect_setup(
+        mut self,
+        setup: Option<crate::commands::fleet_init_step::ArchitectSetupOutcome>,
+    ) -> Self {
+        if setup.as_ref().is_some_and(|s| !s.ok) {
+            self.all_ok = false;
+        }
+        self.architect_setup = setup;
+        self
+    }
+
+    /// Fold the agent and skill deploy's outcome into this report (#12488).
+    ///
+    /// Why: without deployed agents and skills `tm doctor` fails four rows, so
+    /// the run must not exit 0 over a failed or skipped deploy.
+    /// What: attaches `agents_skills`; a failed one flips `all_ok` to `false`.
+    /// Test: `a_failed_agent_skill_deploy_keeps_the_install_and_exits_non_zero_12488`.
+    pub(super) fn with_agents_skills(mut self, deploy: Option<ContentStepOutcome>) -> Self {
+        if deploy.as_ref().is_some_and(|d| !d.ok) {
+            self.all_ok = false;
+        }
+        self.agents_skills = deploy;
         self
     }
 
@@ -375,6 +460,14 @@ pub struct DryRunReport {
     /// lands; `None` when trusty-mpm is not selected. Reported, never run.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub content_update: Option<String>,
+    /// #12443: the Architect setup the install would run after the content
+    /// step; `None` when trusty-mpm is not selected. Reported, never run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub architect_setup: Option<String>,
+    /// #12488: the `tm install` agent and skill deploy the install would run
+    /// after the content step; `None` when trusty-mpm is not selected.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agents_skills_deploy: Option<String>,
 }
 
 /// Whether an install (real or previewed) would attempt a launchd service
@@ -457,6 +550,16 @@ pub(super) fn build_dry_run_report(
             selected.iter().map(|m| m.crate_name.as_str()),
             install_dir,
         ),
+        // #12443: `--no-service` skips the Architect setup, so the preview does.
+        architect_setup: crate::commands::fleet_init_step::dry_run_command(
+            selected.iter().map(|m| m.crate_name.as_str()),
+            install_dir,
+        )
+        .filter(|_| service_enabled),
+        agents_skills_deploy: crate::commands::agent_skill_step::dry_run_command(
+            selected.iter().map(|m| m.crate_name.as_str()),
+            install_dir,
+        ),
     }
 }
 
@@ -507,6 +610,12 @@ pub(super) fn print_dry_run(selected: &[StableMember], service_enabled: bool, js
     }
     if let Some(cmd) = &report.content_update {
         eprintln!("tctl install:   then: {cmd} (instructional content; not run)");
+    }
+    if let Some(cmd) = &report.architect_setup {
+        eprintln!("tctl install:   then: {cmd} (Architect setup, no launch; not run)");
+    }
+    if let Some(cmd) = &report.agents_skills_deploy {
+        eprintln!("tctl install:   then: {cmd} (agents and skills; not run)");
     }
     eprintln!("tctl install: dry run complete — no changes made.");
     0
@@ -619,7 +728,7 @@ pub(super) fn summary_lines(report: &InstallReport) -> SummaryLines {
         split
             .non_gating
             .iter()
-            .filter(|m| !m.integrity_ok)
+            .filter(|m| !m.integrity_ok || !m.release_ok)
             .map(|m| format!("{}: {}", m.member, m.detail)),
     );
 
@@ -630,6 +739,27 @@ pub(super) fn summary_lines(report: &InstallReport) -> SummaryLines {
             .iter()
             .filter(|c| !c.ok)
             .map(|c| format!("content: {}", c.detail)),
+    );
+    // #12443: a failed Architect setup gates the exit code; name its retry.
+    errors.extend(
+        report
+            .architect_setup
+            .iter()
+            .filter(|s| !s.ok)
+            .flat_map(|s| s.lines.iter())
+            .filter(|l| {
+                use crate::commands::fleet_init_step::SetupStatus;
+                matches!(l.status, SetupStatus::Failed | SetupStatus::NotRun)
+            })
+            .map(|l| l.line.clone()),
+    );
+    // #12488: so does the agent and skill deploy.
+    errors.extend(
+        report
+            .agents_skills
+            .iter()
+            .filter(|d| !d.ok)
+            .map(|d| format!("agents and skills: {}", d.detail)),
     );
     // #11587: a failed signing gates the exit code too, so the footer names it.
     errors.extend(
@@ -648,22 +778,39 @@ pub(super) fn summary_lines(report: &InstallReport) -> SummaryLines {
         skipped: split
             .non_gating
             .iter()
-            .filter(|m| !m.ok && m.integrity_ok)
+            .filter(|m| !m.ok && m.integrity_ok && m.release_ok)
             .map(|m| {
                 // #10042: a soft member was never asked for.
-                let why = if m.soft {
-                    "optional, used by a selected member"
+                if m.soft {
+                    format!(
+                        "{}: skipped (optional, used by a selected member)",
+                        m.member
+                    )
                 } else {
-                    "no prebuilt for this platform"
-                };
-                format!("{}: skipped ({why})", m.member)
+                    // #12278: name the real cause, not a fixed platform reason.
+                    let cause = m.detail.lines().next().unwrap_or_default();
+                    format!("{}: skipped (optional: {cause})", m.member)
+                }
             })
+            // #12443: a non-gating Architect setup gap (a WARN, or the
+            // `--no-service` skip) names its part and its own retry here.
+            .chain(
+                report
+                    .architect_setup
+                    .iter()
+                    .flat_map(|s| s.lines.iter())
+                    .filter(|l| {
+                        use crate::commands::fleet_init_step::SetupStatus;
+                        matches!(l.status, SetupStatus::Warn | SetupStatus::Skipped)
+                    })
+                    .map(|l| l.line.clone()),
+            )
             .collect(),
     }
 }
 
 /// Build the install report from `outcomes`, then run the content step for
-/// what `placed` holds (#9396).
+/// what `placed` holds (#9396), then the agent and skill deploy (#12488).
 ///
 /// Why: one place orders the two — the step runs after every member's own
 /// steps finished, and its failure only adds to the report.
@@ -671,7 +818,8 @@ pub(super) fn summary_lines(report: &InstallReport) -> SummaryLines {
 /// [`crate::commands::content_step::run_content_steps`].
 /// Test: `install_runs_content_update_after_tm_lands`,
 /// `a_failed_content_update_keeps_the_install_and_exits_non_zero`,
-/// `install_fails_when_content_is_older_than_a_placed_binary`.
+/// `install_fails_when_content_is_older_than_a_placed_binary`,
+/// `install_deploys_agents_and_skills_after_tm_lands_12488`.
 pub(super) fn report_with_content(
     outcomes: Vec<InstallOutcome>,
     placed: &[(String, std::path::PathBuf)],
@@ -680,7 +828,16 @@ pub(super) fn report_with_content(
 ) -> InstallReport {
     // #10588: the update, then a check that the content serves each placed binary.
     let content = crate::commands::content_step::run_content_steps(placed, runner, json);
-    InstallReport::build(outcomes).with_content(content)
+    // #12488: then tm's own agent and skill deploy, which reads that content.
+    let deploy = crate::commands::agent_skill_step::run_after_content(
+        placed,
+        content.as_ref(),
+        runner,
+        json,
+    );
+    InstallReport::build(outcomes)
+        .with_content(content)
+        .with_agents_skills(deploy)
 }
 
 /// Shorten an install error to a single-line reason for the live checklist row.

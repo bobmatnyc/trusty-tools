@@ -335,6 +335,11 @@ PR. Only listed commits go in; a commit that exists only locally is valid,
 because every session shares the repository. Nothing merges without the
 Architect's pin, and nothing force-pushes to a member branch.
 
+**Member gate.** A member has no PR, so CI never runs on it. Before its owner
+offers the head, it passes its rung's gate plus `scripts/member-gate-lints.sh
+--rung <N>`, where the project ships one: the seven CI-only lints, with the
+rustdoc link ratchet from rung 3 (#12452).
+
 **Build.**
 1. Branch `rollup/<name>` from current `origin/main`.
 2. Merge each member at its listed commit, in list order, as one `--no-ff`

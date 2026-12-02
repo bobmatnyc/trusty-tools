@@ -1,5 +1,9 @@
 # trusty-secrets
 
+`trusty-secrets` provides project- and owner-scoped secret storage for the trusty-* tools, with an OS Keychain backend.
+
+Set it up and configure it through the Architect: run the installer, then `tm architect`. The commands below are the manual route, kept for reference.
+
 [![crates.io](https://img.shields.io/crates/v/trusty-secrets.svg)](https://crates.io/crates/trusty-secrets)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
