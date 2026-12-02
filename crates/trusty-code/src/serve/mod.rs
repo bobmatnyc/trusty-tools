@@ -149,6 +149,13 @@ pub async fn build_router(
 /// What: identical to `build_router`'s full docs otherwise — loads (or
 /// creates) the workstream store at `data_dir` via `binding`'s derived
 /// filename, runs boot reconciliation, and registers every method group.
+/// (#12518) Boot reconciliation keeps durable session ids, which it asks
+/// trusty-memory for only when some workstream links a session id: with no
+/// link there is nothing to prune, and a slow memory daemon must not hold the
+/// router. When links exist and memory cannot answer, nothing is pruned.
+/// Test: `build_router_reconciles_dangling_active_pointer_on_boot`,
+/// `serve_boot_memory_e2e::serve_boot_with_no_linked_sessions_makes_no_memory_call`
+/// (integration target).
 async fn build_router_at(
     binding: ProjectBinding,
     data_dir: &std::path::Path,
@@ -173,14 +180,25 @@ async fn build_router_at(
     let live_session_ids: std::collections::HashSet<String> =
         sessions.list().into_iter().map(|s| s.id).collect();
     // #12518: keep the ids of durable sessions a later adopt restores; when
-    // memory cannot say which those are, prune no session id at all.
-    let durable_ids = durable
-        .durable_session_ids(&binding)
+    // memory cannot say which those are, prune no session id at all. With no
+    // linked session id there is nothing to prune: make no memory call.
+    let has_links = workstream_store
+        .list()
         .await
-        .inspect_err(|e| {
-            tracing::warn!(error = %e, "workstream boot: durable session ids unavailable (#12518)")
-        })
-        .ok();
+        .context("listing workstreams on boot")?
+        .iter()
+        .any(|w| !w.session_ids.is_empty());
+    let durable_ids = if has_links {
+        durable
+            .durable_session_ids(&binding)
+            .await
+            .inspect_err(|e| {
+                tracing::warn!(error = %e, "workstream boot: durable session ids unavailable (#12518)")
+            })
+            .ok()
+    } else {
+        Some(std::collections::HashSet::new())
+    };
     let keep = crate::session::durable::boot_keep_set(&live_session_ids, durable_ids);
     workstream_store
         .reconcile_on_boot_keeping(keep.as_ref())
