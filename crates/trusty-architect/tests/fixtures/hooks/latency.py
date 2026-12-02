@@ -1,24 +1,27 @@
 """Measures per-turn hook latency, Rust binary against the Python script (#12291 W3c-4, AC3 of #12034).
 
 Run: env -i PATH=/usr/bin:/bin HOME=/tmp/aq-w3c4/home python3 -I latency.py <hooks binary> <architect checkout> <commit>
-     <root> [runs]
-<root> must be a new directory under /tmp. The script exports scripts/ at <commit> with `git archive` into
-<root>/repo (an ARCHITECT.md beside it), then times each hook on one golden case per hook, the same input for both
-implementations: footer-absent, start-session (golden.json), prose-poll and the empty dedupe build (golden_w3c2.json).
+     <root> [runs] [--keep]
+<root> must be a new directory under /tmp; it is removed at exit unless --keep is given. The script exports
+scripts/ at <commit> with `git archive` into <root>/repo (an ARCHITECT.md beside it), then times each hook on one
+golden case per hook, the same input for both implementations: footer-absent, start-session (golden.json),
+prose-poll and the empty dedupe build (golden_w3c2.json).
 Every run gets a fresh world under <root>/w and starts under `env -i` with PATH, HOME=<root>/home and the case's own
 variables, so no real home, transcript, ledger or config is read. The Python runs through a wrapper shaped like
 today's `.sh` (`exec python3 <script> 2>/dev/null || exit 0`) pointing at the export; the Rust runs the binary in
 its world. Runs alternate between implementations. Run 1 of each is reported as cold; p50/p95/max are over the rest.
 AC3 reference: today's shell start, the same wrapper exec'ing `python3 -c ''`. PASS when, for every hook, the Rust
 warm p95 sits under the shell-start p50, every output matches, and the slow-tmux Stop run (a per-PM ledger plus a
-`tmux` that never answers, so the 5 s pane-lookup bound fires) ends inside the 10 s Stop hook timeout. The cold run
-is reported on its own line, not gated: the first exec of a new binary pays the macOS executable scan once, as the
-first Python run pays its bytecode compile once. Prints the table and PASS or FAIL; exits 0 or 1.
+`tmux` that never answers, so the 5 s pane-lookup bound fires) ends inside the 10 s Stop hook timeout and lasts at
+least 4 s (shorter means the slow path was not exercised). The cold run is reported on its own line, not gated: the
+first exec of a new binary pays the macOS executable scan once, as the first Python run pays its bytecode compile.
+Prints the table and PASS or FAIL; exits 0 or 1.
 No owner name is read or written: the Rust side uses the synthetic owner `Ann`.
 """
 import io
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -28,6 +31,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 OWNER = "Ann"
 STOP_BUDGET = 10.0  # the Stop hook `timeout` in the Architect's .claude/settings.json
+SLOW_FLOOR = 4.0  # under this, the 5 s tmux bound never fired: the slow path was not exercised
 WRAP = {"dash-footer-stop": "dash-footer-stop.py", "ilio-start": "ilio-start.py", "ilio-stop": "ilio-stop.py",
         "pending-hook-dedupe": "pending_hook_dedupe.py"}
 
@@ -57,7 +61,7 @@ class Bench:
         with tarfile.open(fileobj=io.BytesIO(tar.stdout)) as t:
             t.extractall(self.repo, filter="data")
         write(os.path.join(self.repo, "ARCHITECT.md"), "synthetic\n")
-        self.wrappers = {k: self._wrapper(k, "exec python3 " + os.path.join(self.repo, "scripts", v))
+        self.wrappers = {k: self._wrapper(k, "exec python3 " + shlex.quote(os.path.join(self.repo, "scripts", v)))
                          for k, v in WRAP.items()}
         self.wrappers["shell-start"] = self._wrapper("shell-start", "exec python3 -c ''")
         self.g1, self.g2 = golden("golden.json"), golden("golden_w3c2.json")
@@ -141,13 +145,22 @@ def stats(xs):
 
 
 def main():
-    binary, checkout, commit, root = sys.argv[1:5]
-    runs = int(sys.argv[5]) if len(sys.argv) > 5 else 50
+    args = [a for a in sys.argv[1:] if a != "--keep"]
+    binary, checkout, commit, root = args[:4]
+    runs = int(args[4]) if len(args) > 4 else 50
     root = os.path.realpath(root)
     if not root.startswith(("/tmp/", "/private/tmp/")) or os.path.exists(root):
         sys.exit("root must be a new directory under /tmp")
     if not os.environ.get("HOME", "").startswith(("/tmp/", "/private/tmp/")):
         sys.exit("run under env -i with HOME under /tmp")
+    try:
+        return measure(binary, checkout, commit, root, runs)
+    finally:
+        if "--keep" not in sys.argv[1:]:
+            shutil.rmtree(root, ignore_errors=True)
+
+
+def measure(binary, checkout, commit, root, runs):
     b = Bench(binary, checkout, commit, root)
     path = os.environ["PATH"]
     hooks = list(WRAP)
@@ -196,6 +209,9 @@ def main():
         print(f"{'ilio-stop slow tmux':22} {impl:6} max {ms(max(xs))} over {len(xs)} runs (budget {STOP_BUDGET:.0f} s)")
     if max(slow_t["rust"]) >= STOP_BUDGET:
         fail.append("rust slow-tmux Stop run reached the budget")
+    if max(slow_t["rust"]) < SLOW_FLOOR:
+        fail.append(f"rust slow-tmux Stop run max {ms(max(slow_t['rust'])).strip()} ms under {SLOW_FLOOR:.0f} s: "
+                    "the slow path was not exercised")
     if cold:
         print(f"cold note (not gated): rust first run over shell-start p50 {ms(sp50).strip()} ms: " + ", ".join(cold))
     if bad:
