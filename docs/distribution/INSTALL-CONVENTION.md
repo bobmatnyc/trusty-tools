@@ -17,6 +17,16 @@ This document defines the canonical installation convention that every distribut
 
 **Out of scope**: library-only crates, internal binaries, `publish = false` crates (e.g. `trusty-code-gui`), and crates that have simply never been published (e.g. `trusty-agents` — no `publish` field, no `trusty-agents-v*` release tag, zero crates.io or GitHub releases; install it with `cargo install --path crates/trusty-agents --locked` from a source checkout instead).
 
+## Installer and Architect division
+
+The installer does all deterministic installation: binaries, content, default
+configuration and the Architect's own files. It never launches a session. The
+Architect, started with `tm architect`, does the configuration and optimization
+that need judgment: watched projects, per-project skills and agents,
+preferences and tuning. A deterministic step the installer does not do is an
+installer gap. The decision is recorded in
+[ADR-0078](../adr/0078-installer-does-deterministic-installation-the-architect-does-configuration-that-needs-judgment.md).
+
 ## Installation Channels
 
 The workspace supports three installation channels per crate. Every distributable crate **must** present them in this order in the README:

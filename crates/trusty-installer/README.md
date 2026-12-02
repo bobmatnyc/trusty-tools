@@ -1,19 +1,43 @@
 # trusty-installer
 
-Install, upgrade, health, lifecycle, configuration, and signing control plane
-for the Trusty tool stack. The package installs two equivalent binaries:
-`trusty-installer` is the canonical name and `tctl` is the transitional alias.
+The installer is the first step of a trusty setup. It sets up the harness
+(`trusty-mpm` and the services it needs) and the Architect's files. It then
+hands off to the Architect, which configures everything else. Run it once:
+
+```bash
+curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh
+```
+
+After it places the binaries and the content update, `tctl install` runs
+`tm install`, then `tm fleet init --no-launch`. It prints one line for each
+command and never starts a session. A re-run reports that `tm fleet init`
+changed nothing. When it finishes, it prints the next step: run `tm architect`.
+The Architect configures the rest.
+
+Under `--no-service` or `TCTL_NO_SERVICE_BOOTSTRAP`, as in CI, the installer
+skips this setup. It prints the command to run later:
+
+```bash
+tm install && tm fleet init --no-launch
+```
+
+Beyond the first install, this crate is the install, upgrade, health,
+lifecycle, configuration, and signing control plane for the Trusty tool stack.
+The package installs two equivalent binaries: `trusty-installer` is the
+canonical name and `tctl` is the transitional alias. The commands below are
+the direct route, for reference. Ask the Architect to run them for you.
 
 The current implementation manages the application set declared in
 [`src/commands/stable_set.rs`](src/commands/stable_set.rs): trusty-search,
-trusty-memory, trusty-analyze, trusty-review, tga, trusty-console, and
-trusty-mpm. It also installs and updates itself. Required/optional status,
-daemon strategy, binary bundles, and dependency expansion are code-owned
-rather than copied into this README.
+trusty-memory, trusty-analyze, trusty-review, tga, trusty-console,
+trusty-architect, trusty-summarizer, and trusty-mpm. It also installs and
+updates itself. Required/optional status, daemon strategy, binary bundles, and
+dependency expansion are code-owned rather than copied into this README.
 
 ## Installation
 
-The repository bootstrap installs the latest supported release:
+The bootstrap script installs the latest supported release to `~/.cargo/bin`
+(or `$CARGO_HOME/bin`) and then runs `trusty-installer install`:
 
 ```bash
 curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh

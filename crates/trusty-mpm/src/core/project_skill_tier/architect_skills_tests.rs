@@ -258,7 +258,7 @@ fn other_bytes_with_no_record_stay_custom_even_with_a_history() {
 fn the_shipped_history_is_pinned_so_an_asset_edit_trips() {
     // Drift guard: editing an asset without moving its old hash into
     // `previous` would make a `tm fleet init` seed of the old text look custom.
-    const PINNED: [(&str, &str); 17] = [
+    const PINNED: [(&str, &str); 18] = [
         (
             "tm-fleet-check",
             "8e41b332fcb147ddf9d81d95936315986e5768c4efcd9d91a4149f2e3e7b55fd",
@@ -328,15 +328,21 @@ fn the_shipped_history_is_pinned_so_an_asset_edit_trips() {
             // #9457: `fleet init` names when it starts the dashboard on macOS.
             "908deda6a43c699d7c2d355c3cb0fbfbb64d33d12b6117915aa49e14abc4b0c7",
         ),
+        (
+            "trusty-tools",
+            "c9eea9a0d301ad44dd542f9224b7c39d79f033654047bb5834aa8fa6f610e441",
+        ),
     ];
     // #9997: a skill on its first release has no earlier text; its first
     // edit moves it off this list and its old hash into `previous`.
     // #11896: the drift-guard and improver skills moved into their agents.
-    const FIRST_RELEASE: [&str; 4] = [
+    const FIRST_RELEASE: [&str; 5] = [
         "architect-github",
         "architect-owner-model",
         "architect-drift-check",
         "architect-review",
+        // #12441: the crate reference and configuration map.
+        "trusty-tools",
     ];
     assert_eq!(PINNED.len(), SHIPPED.len());
     for (skill, (stem, pinned)) in shipped().iter().zip(PINNED) {

@@ -1,5 +1,9 @@
 # trusty-mpm
 
+`trusty-mpm` (binary `tm`) is the unified multi-agent orchestration platform: core, daemon, CLI, TUI and Telegram.
+
+Set it up and configure it through the Architect: run the installer, then `tm architect`. The commands below are the manual route, kept for reference.
+
 **Harness role:** The **Meta-Harness** — PM-style multi-agent orchestration
 over coding work. Manages multi-project sessions, relays hooks, and exposes an
 MCP server to Claude Code sessions. Delegates coding tasks to `trusty-code`

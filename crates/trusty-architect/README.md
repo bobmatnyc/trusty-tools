@@ -1,5 +1,9 @@
 # trusty-architect
 
+The Architect's scheduler and helper binaries (the `trusty-architect-*` set that `tctl` installs), plus the library trusty-mpm uses for the Architect: tmux access behind a trait and the guarded send path that never overwrites a typed draft.
+
+Setup of these tools goes through the Architect: run the installer, then `tm architect`. The notes below are for contributors.
+
 Leaf library for the trusty-mpm Architect, the one fleet session per user that
 watches the other Claude Code sessions in tmux.
 

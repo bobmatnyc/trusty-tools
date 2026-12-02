@@ -1,5 +1,9 @@
 # trusty-memory
 
+`trusty-memory` is an MCP server (stdio and Unix socket) that stores and retrieves memories in memory palaces.
+
+Set it up and configure it through the Architect: run the installer, then `tm architect`. The commands below are the manual route, kept for reference.
+
 [![crates.io](https://img.shields.io/crates/v/trusty-memory.svg)](https://crates.io/crates/trusty-memory)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 

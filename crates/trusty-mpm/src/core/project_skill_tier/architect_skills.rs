@@ -304,6 +304,8 @@ pub const SHIPPED: &[ShippedSkill] = &[
     DASHBOARD,
     // #11896 (ruling D2f): `architect-drift-guard` and `architect-improver`
     // ship as the `drift-guard` and `improver` agents, not skills.
+    // #12441: the crate reference and configuration map.
+    first_release("trusty-tools"),
 ];
 
 /// The deploy record, beside the skills in the project tier.
