@@ -836,6 +836,8 @@ async fn install_one(m: &StableMember) -> anyhow::Result<InstalledBinary> {
                     bin_path.display(),
                 );
             }
+            // #12470: the CLI alone is not a working trusty-summarizer.
+            download::verify_companions(&m.crate_name, &bin_path).await?;
             Ok(InstalledBinary {
                 path: bin_path,
                 version,
@@ -851,7 +853,7 @@ async fn install_one(m: &StableMember) -> anyhow::Result<InstalledBinary> {
         Outcome::Refused(e) => Err(anyhow::Error::new(e)),
         Outcome::Fallback { ref reason, .. } => {
             tracing::info!(crate_name = %m.crate_name, %reason, "prebuilt unavailable; using cargo install");
-            let fallback = async {
+            let cargo_step = async {
                 // #10584: `cargo install` places crates.io's newest — same guard.
                 vg::guard_cargo_fallback(&m.crate_name, have.as_ref()).await?;
                 // Verify cargo is available before attempting the fallback.
@@ -870,30 +872,52 @@ async fn install_one(m: &StableMember) -> anyhow::Result<InstalledBinary> {
                 // machine too (traced by code-critic on PR #3834).
                 // #9974: --force over a standalone trusty-embedderd-py launcher record.
                 super::standalone_launcher::cargo_install(&m.crate_name, true).await?;
-                // #3554: `cargo install` always lands in the cargo bin dir
-                // (`$CARGO_HOME/bin`, falling back to `~/.cargo/bin`) — resolve
-                // that CONCRETE destination directly rather than a name lookup.
-                let bin_path = cargo_fallback_bin_path(&m.binary, &install_dir);
-                let reported = trusty_common::update::verify_installed_binary_at_path(&bin_path)
-                    .await
-                    .map_err(|e| {
-                        anyhow::anyhow!(
-                            "health gate failed for {} at {}: {e}",
-                            m.crate_name,
-                            bin_path.display()
-                        )
-                    })?;
-                let version = super::update_engine::extract_version_from_line(&reported)
-                    .unwrap_or_else(|| reported.trim().to_owned());
-                Ok::<_, anyhow::Error>(InstalledBinary {
-                    path: bin_path,
-                    version,
-                    existed_before: existed_at_cargo_bin,
-                })
+                Ok::<_, anyhow::Error>(())
             };
-            fallback.await.map_err(|e| fallback_error(&outcome, e))
+            // #3554: `cargo install` always lands in the cargo bin dir
+            // (`$CARGO_HOME/bin`, falling back to `~/.cargo/bin`) — resolve
+            // that CONCRETE destination directly rather than a name lookup.
+            let bin_path = cargo_fallback_bin_path(&m.binary, &install_dir);
+            install_via_cargo(&m.crate_name, bin_path, existed_at_cargo_bin, cargo_step)
+                .await
+                .map_err(|e| fallback_error(&outcome, e))
         }
     }
+}
+
+/// The cargo-fallback branch of [`install_one`]: run `cargo_step`, then gate
+/// the binary it placed at `bin_path`.
+///
+/// Why (#12470): the step is injected so a test can stand in a `cargo install`
+/// that succeeds without running cargo.
+/// What: awaits `cargo_step`, health-gates `bin_path` with `--version` and
+/// [`crate::download::verify_companions`], and returns the [`InstalledBinary`]
+/// it reports.
+/// Test: `tests::a_cli_only_cargo_fallback_fails_the_install_naming_the_converter`.
+async fn install_via_cargo(
+    crate_name: &str,
+    bin_path: PathBuf,
+    existed_before: bool,
+    cargo_step: impl std::future::Future<Output = anyhow::Result<()>>,
+) -> anyhow::Result<InstalledBinary> {
+    cargo_step.await?;
+    let reported = trusty_common::update::verify_installed_binary_at_path(&bin_path)
+        .await
+        .map_err(|e| {
+            anyhow::anyhow!(
+                "health gate failed for {crate_name} at {}: {e}",
+                bin_path.display()
+            )
+        })?;
+    // #12470: `cargo install trusty-summarizer` builds the CLI only.
+    crate::download::verify_companions(crate_name, &bin_path).await?;
+    let version = super::update_engine::extract_version_from_line(&reported)
+        .unwrap_or_else(|| reported.trim().to_owned());
+    Ok(InstalledBinary {
+        path: bin_path,
+        version,
+        existed_before,
+    })
 }
 
 /// The error `install_one` returns when the cargo fallback after a prebuilt

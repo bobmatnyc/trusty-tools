@@ -106,6 +106,14 @@ converted locally once (seconds, no model) and cached. Exit 2 when a file
 failed (`{"path","error"}`).
 
 ```sh
+# Can PDF and Office files be converted? Starts and stops the worker; reads
+# no document. Exit 0, or 2 with the failure and the fallback.
+trusty-summarizer worker
+# {"converter":"xberg-1.3.10+w1","formats":["pdf",...],"status":"ok","worker":"/usr/local/bin/trusty-summarizer-convert"}
+# {"error":{"kind":"worker_missing","message":"..."},"fallback":"read the document directly","status":"error"}
+```
+
+```sh
 trusty-summarizer server status   # JSON; "running": false when none runs
 trusty-summarizer server stop     # stop it and wait for it to exit
 ```
@@ -213,6 +221,7 @@ needs `python3`. It reads the hook input on stdin (`tool_name`,
 | `.pdf`, `.docx`, `.pptx`, `.html`, `.htm`, `.eml` | deny: the reason lists the `size`, `summarize`, `find` and `read` commands for that file |
 | `.txt`, `.text`, `.md`, `.markdown` at 15,000 tokens or more (characters / 4, rounded up) | deny, same reason |
 | `.xlsx`, source code, smaller text, anything else | allow |
+| `.pdf`, `.docx`, `.pptx`, `.html`, `.htm`, `.eml` when `trusty-summarizer worker` reports `worker_missing`, `worker_protocol` or `worker_spawn_failed` (no worker, one of another build, or one that cannot start) | allow, with a note on stderr: the agent reads the file directly (#12470). Any other outcome (a CLI without `worker`, a timeout, unparseable output) keeps the deny |
 | `trusty-summarizer` not on `PATH`, file missing, bad input, any error | allow, with a note on stderr |
 
 Allow is exit 0 with no output, so the session's own permission rules
@@ -451,7 +460,10 @@ The CLI looks for the worker, in order: `convert.worker` in the config,
 `$TRUSTY_SUMMARIZER_CONVERT`, the directory holding `trusty-summarizer`
 (so two binaries installed side by side, or built into one target
 directory, work), then `PATH`. When none is found, each document gets a
-`worker_missing` error record and text files still work.
+`worker_missing` error record and text files still work. The record's
+message ends with the fallback, "read the document directly": the agent
+instructions (BASE-AGENT, "Read Long Documents") send the agent to read the
+file itself, and the Read hook lets that Read through (#12470).
 
 Per-file failures and their record `kind`:
 
@@ -520,8 +532,11 @@ cargo build --locked --manifest-path workers/summarizer-convert/Cargo.toml --all
 cargo test --locked --manifest-path workers/summarizer-convert/Cargo.toml --no-fail-fast
 ```
 
-Install both binaries into one directory, so the CLI finds the worker
-beside itself:
+The release archive must carry both binaries side by side, so a release
+install converts PDF and Office files with no further step (#12470;
+`workers/summarizer-convert/tests/release_layout.rs` pins that layout).
+From source, install both binaries into one directory, so the CLI finds the
+worker beside itself:
 
 ```sh
 cargo install --locked --path crates/trusty-summarizer

@@ -31,6 +31,8 @@ mod archive_unavailable;
 mod prebuilt_failure;
 // #9974: a prebuilt that places the launcher takes cargo's record of it over.
 mod cargo_record;
+// #12470: a CLI that needs its companion binary beside it.
+mod companions;
 // Tools released outside this workspace (tga, trusty-audit) — ruling 2026-09-28.
 pub(crate) mod external;
 pub mod fetch;
@@ -55,6 +57,7 @@ use std::path::PathBuf;
 use anyhow::Context;
 pub use archive_unavailable::ArchiveUnavailable;
 pub use cargo_record::CargoRecordError;
+pub(crate) use companions::verify_companions;
 pub use prebuilt_failure::{PrebuiltFailure, ReleaseListUnavailable};
 // #5777: the `DEFAULT_INSTALL_DIR = "~/.local/bin"` const that lived here was
 // deleted with the Phase 3 destination flip — no code read it, and the real
@@ -595,6 +598,17 @@ async fn install_from_urls(
         .into());
     }
 
+    // #12470: a crate that cannot work without every table binary refuses a
+    // partial archive instead of placing what it has.
+    let missing = companions::missing_required_binaries(crate_name, &binary_names);
+    if !missing.is_empty() {
+        return Err(anyhow::anyhow!(
+            "{archive_name} lacks {missing:?}, which {crate_name} needs beside \
+             its CLI; refusing a partial install"
+        )
+        .into());
+    }
+
     // Atomically place into the install directory.
     let placed = fetch::place_binaries(&extract_dir, install_dir, &binary_names)
         .context("placing binaries into install directory")?;
@@ -1092,4 +1106,4 @@ mod cargo_record_tests;
 
 // #12262, #12278: the trusty-summarizer archive path, incl. the clean-HOME check.
 #[cfg(test)]
-mod summarizer_release_tests;
+pub(crate) mod summarizer_release_tests;

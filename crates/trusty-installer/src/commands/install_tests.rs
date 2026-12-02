@@ -416,6 +416,41 @@ async fn install_one_attaches_the_missing_archive_to_the_cargo_failure() {
     assert_fails_the_install_naming(failed, &format!("trusty-summarizer-0.2.0-{target}.tar.gz"));
 }
 
+/// Why (#12470 critic HIGH): an archive without the converter falls back to
+/// `cargo install trusty-summarizer`, which builds the CLI alone (the
+/// converter is `publish = false`). Once the crate is on crates.io that
+/// fallback succeeds and the install reported success with no converter.
+/// What: a CLI-only archive yields the fallback; a cargo step that "succeeds"
+/// by placing a CLI stub (no converter) must still fail `install_via_cargo`,
+/// and the classified failure is an error row naming the converter.
+/// Test: This is the test.
+#[tokio::test]
+async fn a_cli_only_cargo_fallback_fails_the_install_naming_the_converter() {
+    use crate::download::summarizer_release_tests::{cli_only_archive_fallback, summarizer_stub};
+    let outcome = cli_only_archive_fallback().await;
+    let cargo_bin = tempfile::tempdir().unwrap();
+    let bin_path = cargo_bin.path().join("trusty-summarizer");
+    let cargo_step = async {
+        summarizer_stub(cargo_bin.path(), "0.2.0");
+        Ok(())
+    };
+    let result = install_via_cargo("trusty-summarizer", bin_path, false, cargo_step).await;
+    let Err(e) = result else {
+        panic!("a CLI-only cargo fallback must not report success")
+    };
+    assert!(
+        e.to_string().contains("trusty-summarizer-convert"),
+        "the gate's own error must name the converter: {e:#}"
+    );
+    let failed = InstallOutcome::failed(
+        "trusty-summarizer",
+        false,
+        false,
+        &fallback_error(&outcome, e),
+    );
+    assert_fails_the_install_naming(failed, "trusty-summarizer-convert");
+}
+
 /// Why: The JSON envelope is a public contract; pin its shape.
 /// What: Builds a report and asserts the serialised keys/values.
 /// Test: This is the test.

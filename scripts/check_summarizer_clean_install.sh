@@ -1,20 +1,26 @@
 #!/usr/bin/env bash
 #
 # check_summarizer_clean_install.sh — a clean-HOME install of trusty-summarizer
-# from a locally built release archive (#12262).
+# from a locally built release archive (#12262, #12470).
 #
-# Why: 2.0.0 ships trusty-summarizer as a prebuilt archive, and after a fresh
-#   install `trusty-summarizer --version` must run from PATH. Before a tag
-#   exists, only a local archive can prove the release layout, the asset name
-#   and the installer's fetch-and-extract agree.
-# What: builds trusty-summarizer, then runs the ignored installer test
-#   `summarizer_archive_installs_into_a_clean_home`. That test packages the
-#   binary as release.yml's "Package" step does, serves it on loopback as
-#   release `trusty-summarizer-v<version>`, installs it with the installer's
-#   prebuilt path into an empty temp HOME (no crates.io, no cargo fallback),
-#   and runs `trusty-summarizer --version` with a cleared environment.
+# Why: 2.0.0 ships trusty-summarizer as a prebuilt archive holding the CLI and
+#   its converter worker `trusty-summarizer-convert`. After a fresh install
+#   `trusty-summarizer --version` must run from PATH and a PDF and a .docx must
+#   convert with no extra step. Before a tag exists, only a local archive can
+#   prove the release layout, the asset name and the installer's
+#   fetch-and-extract agree.
+# What: builds both binaries through the worker workspace, as release.yml
+#   does (workers/summarizer-convert pins its own toolchain), then runs the
+#   ignored installer test `summarizer_archive_installs_into_a_clean_home`.
+#   That test packages both binaries as release.yml's "Package" step does,
+#   serves them on loopback as release `trusty-summarizer-v<version>`, installs
+#   them with the installer's prebuilt path into an empty temp HOME (no
+#   crates.io, no cargo fallback), and with a cleared environment runs
+#   `trusty-summarizer --version`, `worker`, `size` and `read` on a PDF and a
+#   .docx fixture.
 # Usage: scripts/check_summarizer_clean_install.sh
-#   Uses the caller's CARGO_TARGET_DIR (the repo .envrc exports it). Runs two
+#   The worker build writes to <CARGO_TARGET_DIR or ./target>/summarizer-convert,
+#   apart from the workspace build, because it uses another toolchain. Runs two
 #   cargo commands one after the other. On a remote builder, run the same two
 #   commands from one clean worktree.
 # Test: the test named above, in
@@ -23,8 +29,17 @@ if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+ROOT="$PWD"
+WORKER_TARGET="${CARGO_TARGET_DIR:-$ROOT/target}/summarizer-convert"
 
-cargo build -p trusty-summarizer --bin trusty-summarizer
-cargo test -p trusty-installer --lib \
+# The worker directory's rust-toolchain.toml applies only with it as the cwd.
+cd "$ROOT/workers/summarizer-convert"
+CARGO_TARGET_DIR="$WORKER_TARGET" cargo build \
+  -p trusty-summarizer -p trusty-summarizer-convert
+cd "$ROOT"
+
+TRUSTY_SUMMARIZER_BIN="$WORKER_TARGET/debug/trusty-summarizer" \
+TRUSTY_SUMMARIZER_CONVERT_BIN="$WORKER_TARGET/debug/trusty-summarizer-convert" \
+  cargo test -p trusty-installer --lib \
   download::summarizer_release_tests::summarizer_archive_installs_into_a_clean_home \
   -- --ignored --exact
