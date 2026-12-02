@@ -361,6 +361,8 @@ pub(crate) mod push_guard;
 // #9313: `tm sessions rebind` — re-bind a record to its live tmux pane.
 pub(crate) mod rebind;
 pub(crate) mod reconcile_worktrees;
+// #10329: `tm sessions resume --all` — restore every stopped managed session.
+pub(crate) mod resume_all;
 // #4912: `tm register` positional resolution — URL first, alias optional, with
 // the legacy alias-first order still accepted.
 pub(crate) mod register_args;

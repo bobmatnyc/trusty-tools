@@ -1,0 +1,2 @@
+Added
+- `tm sessions resume --all` resumes every stopped or errored managed session, for example after a reboot, and skips live ones. It prints one line per session naming its prior state (`resumed <name> (was stopped)`, `skipped <name>: live (active)` or `failed <name> (was errored): <reason>`) and exits non-zero when any session failed. A session whose workspace is gone, or whose state tm does not know, counts as failed and is not resumed. `--dry-run` prints `would resume <name> (was <state>)` lines and resumes nothing (#10329).

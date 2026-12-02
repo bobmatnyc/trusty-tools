@@ -106,10 +106,20 @@ pub(crate) enum SessionAction {
     ///
     /// Managed-aware (#1218): if the id/name is a managed session, this re-spawns
     /// its runtime in the existing workspace; otherwise it resumes the local
-    /// paused project session.
+    /// paused project session. `--all` (#10329) resumes every stopped managed
+    /// session, skipping live ones, and prints one line per session.
+    /// Test: `cli_parses_session_resume`, `cli_parses_sessions_resume_all`.
     Resume {
         /// Session id or friendly name.
-        id_or_name: String,
+        #[arg(conflicts_with_all = ["all", "dry_run"], required_unless_present = "all")]
+        id_or_name: Option<String>,
+        /// Resume every stopped managed session instead of one (e.g. after a
+        /// reboot); live sessions are skipped. Exits non-zero if any fails.
+        #[arg(long)]
+        all: bool,
+        /// With `--all`: list what would resume, and resume nothing.
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Send a command to a session's tmux pane.
     Run {
