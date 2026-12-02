@@ -40,9 +40,18 @@ async function request(message) {
 }
 // Owner ruling Dqw 2026-11-16: a refusal shows the broker's reason code, never a bare "Unauthorized".
 // Test: tests/test_activation_dom.py `test_a_refused_connect_shows_the_broker_reason_code`.
+// #12436: a refusal with a known remedy names its cause and what to do, still followed by the code.
+// Test: tests/js/popup.test.mjs `a parent-not-chrome refusal tells the owner to relaunch Chrome`.
+const REMEDIES = {
+  host_parent_not_chrome: "Trusty Browser could not confirm this is Google Chrome from /Applications."
+    + " If Chrome updated while it was running, relaunch Chrome (quit it, then open it again) and click Connect.",
+};
 function errorMessage(error) {
   if (/native messaging host|enrollment disconnected|BrowserDisconnected/i.test(error.message)) {
     return "Trusty Browser could not reach its local service. Start the service and try again.";
+  }
+  if (typeof error.reason === "string" && Object.hasOwn(REMEDIES, error.reason)) {
+    return REMEDIES[error.reason] + " (" + error.reason + ")";
   }
   return error.reason ? error.message + " (" + error.reason + ")" : error.message;
 }
