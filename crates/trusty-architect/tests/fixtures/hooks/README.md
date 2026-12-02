@@ -39,7 +39,8 @@ AC3: "Hook latency stays under today's shell start time, measured and recorded;
 a slow run does not delay the Stop hook past the budget." #12034 names no place
 for the record, so it sits here beside the goldens the harness reads.
 
-Criteria, fixed before any steady-state number was seen:
+Criteria, fixed before any steady-state number was seen (except the 4 s
+floor, see below):
 
 - Reference: today's shell start, the `.sh` wrapper starting `sh` and exec'ing
   `python3 -c ''`; its warm median (p50).
@@ -47,13 +48,17 @@ Criteria, fixed before any steady-state number was seen:
   output matches.
 - Slow run: a per-PM ledger and a `tmux` that never answers, so the pane lookup
   hits its 5 s bound. The Rust run must end inside the 10 s Stop hook
-  `timeout`, and must last at least 4 s, or the slow path was not exercised.
+  `timeout`.
+- The slow-run floor (the Rust slow run must last at least 4 s, or the slow
+  path was not exercised) was added after the first numbers were seen, as a
+  harness check from review; it guards the measurement, not the hook.
 
 The first launch after a build is excluded from PASS/FAIL. That exclusion was
 decided after the first measurement showed a 175 ms first launch: macOS scans
 a new executable once, outside the hook's control. Measured first launches:
-175 ms on the first build, 37 ms on the second, 256 ms on the build measured
-below. They are reported, not gated.
+175 ms on the first build, 37 ms on a re-run of that same binary, 256 ms on
+the build measured below. They are reported, not gated. The harness prints
+this column as `cold`; the table below calls it `first`.
 
 `latency.py` times each hook on one golden case, the same input for both
 implementations: `footer-absent`, `start-session`, `prose-poll` and the empty
