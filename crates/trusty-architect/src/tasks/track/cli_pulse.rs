@@ -14,7 +14,10 @@
 //! Departures: `-h` prints the usage line only; option abbreviations
 //! (`--hour`) are not accepted; a corrupt `il-schedule.json` exits 2 for
 //! `run` and `wip` (#12293), where the script read it as no ledgers; a
-//! JSONL file that is not UTF-8 exits 2 (the script raised a traceback).
+//! JSONL file that is not UTF-8 exits 2 (the script raised a traceback);
+//! a ledger `state.json` that does not load (`datg.load_state`'s shape
+//! check included) is a `run` error that holds the cursor (#12471 item f),
+//! where the script filed an orphan.
 //! Test: `cli_pulse_verbs_match_python`, `cli_pulse_usage_errors_match_python`
 //! (tests/tasks_w3d3_cli.rs), `cli_w3d2_verbs_write_only_under_the_shadow_dir`.
 // #12471: W3d3 item c (moved from cli_w3d2 and widened to every verb).
@@ -418,9 +421,10 @@ fn task_run(
         Err(e) => return os_err(&e),
     };
     let mut ledger = |code: &str| -> Option<Result<Json, String>> {
+        // #12471: `datg.load_state`'s shape check too; a wrong-shape state
+        // is an error that holds the cursor, never an empty ledger.
         ledger_dir(schedule.as_ref(), code).map(|d| {
-            drive_io::read_state(&d.join("state.json"))
-                .and_then(|s| s.ok_or_else(|| "no state.json".to_owned()))
+            crate::il::store::load_state(&crate::il::Paths::at(d)).map_err(|e| e.to_string())
         })
     };
     let writable = |code: &str| a.ledgers == "all" || (a.ledgers == "own" && code == "ar");

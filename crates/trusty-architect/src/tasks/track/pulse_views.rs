@@ -14,9 +14,11 @@
 //! Departures: a `gh pr view` answer that is not a JSON object, or a
 //! `gh run list` answer that is not a list, reads as no signal (the script
 //! raised `AttributeError` or `TypeError`). With no store there is no
-//! version conflict, so `signals` never prints `conflict (rerun)`.
+//! version conflict, so `signals` never prints `conflict (rerun)`. A ref
+//! whose repo, path or branch starts with `-` runs no command and has no
+//! signal (#12471; the script passed it to `gh` or `git` as an option).
 //! Source: the bundled `task_pulse.py`.
-//! Test: `pulse_views_match_python`.
+//! Test: `pulse_views_match_python`, `ref_times_refuses_option_shaped_arguments`.
 // #12471: W3d3 item c.
 
 use super::drive_io::{DashWrite, ascii, gm_iso};
@@ -61,7 +63,10 @@ pub fn ref_times(r: &str, runner: &mut Runner<'_>) -> Vec<f64> {
     let parsed = |s: Option<String>, empty: &str| {
         Json::parse(s.as_deref().filter(|s| !s.is_empty()).unwrap_or(empty)).ok()
     };
-    if let Some((repo, n)) = ref_pr(r) {
+    // #12471: a ref-derived argument starting with `-` would be read as an
+    // option (`--output=/file`); such a ref runs nothing and has no signal.
+    let opt = |s: &str| s.starts_with('-');
+    if let Some((repo, n)) = ref_pr(r).filter(|(repo, _)| !opt(repo)) {
         let j = runner(&cmd(&[
             "gh",
             "pr",
@@ -84,6 +89,9 @@ pub fn ref_times(r: &str, runner: &mut Runner<'_>) -> Vec<f64> {
         }
     } else if let Some(rest) = r.strip_prefix("git:").filter(|s| s.contains(':')) {
         let (path, branch) = rest.split_once(':').unwrap_or_default();
+        if opt(path) || opt(branch) {
+            return Vec::new();
+        }
         let s = runner(&cmd(&[
             "git",
             "-C",
@@ -96,6 +104,9 @@ pub fn ref_times(r: &str, runner: &mut Runner<'_>) -> Vec<f64> {
         out.push(crate::pystr::strip(&s.unwrap_or_default()).into());
     } else if let Some(rest) = r.strip_prefix("ci:").filter(|s| s.contains(':')) {
         let (repo, branch) = rest.split_once(':').unwrap_or_default();
+        if opt(repo) || opt(branch) {
+            return Vec::new();
+        }
         let j = runner(&cmd(&[
             "gh",
             "run",

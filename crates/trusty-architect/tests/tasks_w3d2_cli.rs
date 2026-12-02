@@ -51,15 +51,20 @@ fn world(root: &Path) -> PathBuf {
     );
     w(&co.join("inbox/pm-messages.jsonl"), &pm);
     let proj = root.join("proj");
-    w(
-        &proj.join(".trusty-mpm/datg/state.json"),
-        &pulse
-            .get("ledgers")
-            .expect("l")
-            .get("zyx")
-            .expect("zyx")
-            .dump(),
-    );
+    // #12471: `task-pulse run` loads a ledger with `datg.load_state`'s shape
+    // check, so the fixture's tasks-only ledger gets the rest of a real state.
+    let mut ledger =
+        Json::parse(r#"{"code": "zyx", "v": 1, "next": {}, "goals": [], "items": []}"#)
+            .expect("shape");
+    let tasks = pulse
+        .get("ledgers")
+        .expect("l")
+        .get("zyx")
+        .expect("zyx")
+        .get("tasks")
+        .expect("tasks");
+    ledger.set("tasks", tasks.clone());
+    w(&proj.join(".trusty-mpm/datg/state.json"), &ledger.dump());
     w(
         &co.join("local/il-schedule.json"),
         &format!(

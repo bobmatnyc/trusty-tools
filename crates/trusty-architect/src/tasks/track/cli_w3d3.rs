@@ -18,10 +18,12 @@
 //! as JSON (`panes`, `band`, `projection`, `multi`, `quiet`, `il`), the
 //! box-empty probe answers idle and the sender is a no-op that reports a
 //! failed send, so a cue is logged and counted in the trial state only.
-//! `goal-reconcile` reads no tmux sessions when `tmux` cannot start (the
-//! script raised). `-h` prints the usage line only.
+//! `goal-reconcile` exits 1 when `tmux` cannot start or times out (the
+//! script raised on a missing `tmux`; #12471). `-h` prints the usage line
+//! only.
 //! Test: `cli_w3d3_steer_matches_python`, `cli_w3d3_reconcile_matches_python`,
-//! `cli_w3d3_goal_reconcile_matches_python`, `cli_w3d3_work_driver_writes_only_the_shadow`,
+//! `cli_w3d3_goal_reconcile_matches_python`, `cli_w3d3_goal_reconcile_fails_when_tmux_cannot_start`,
+//! `cli_w3d3_work_driver_writes_only_the_shadow`,
 //! `cli_w3d3_usage_errors_match_python` (tests/tasks_w3d3_cli.rs).
 // #12471: W3d3 item d.
 
@@ -303,16 +305,25 @@ const GOAL_USAGE: &str = "usage: goal_reconcile.py [-h] [--root ROOT] [--il IL]
                          [--improvements IMPROVEMENTS] [--apply]
                          [--note-file NOTE_FILE]";
 
-/// `live_tmux()`: the session names `tmux ls` prints; none when it fails.
-fn live_tmux() -> BTreeSet<String> {
+/// `live_tmux()`: the session names `tmux ls` prints; none when `tmux ls`
+/// exits non-zero (no server).
+///
+/// # Errors
+/// `tmux` could not start or ran past the bound (#12471): an empty answer
+/// would flag every goal `session_not_live`.
+fn live_tmux() -> Result<BTreeSet<String>, String> {
     let mut c = std::process::Command::new("tmux");
     c.args(["ls", "-F", "#{session_name}"]);
     match crate::process::run_bounded(c, Duration::from_secs(10)) {
-        Ok(d) if d.status.success() => String::from_utf8_lossy(&d.stdout)
+        Ok(d) if d.status.success() => Ok(String::from_utf8_lossy(&d.stdout)
             .split_whitespace()
             .map(str::to_owned)
-            .collect(),
-        _ => BTreeSet::new(),
+            .collect()),
+        Ok(_) => Ok(BTreeSet::new()),
+        // #12471: fail closed: no live-session answer, no goal judged.
+        Err(crate::process::RunFailure::Timeout) => Err("tmux ls timed out after 10s".into()),
+        Err(crate::process::RunFailure::Spawn(e)) => Err(e.to_string()),
+        Err(crate::process::RunFailure::Wait(e)) => Err(e.to_string()),
     }
 }
 
@@ -384,7 +395,17 @@ fn goal_reconcile(
         err.push_str(&format!("goal_reconcile: IL not read ({e})\n"));
         Vec::new()
     });
-    let recs = goals::reconcile(&g, &it, &il_tasks, &live_tmux(), now);
+    let live = match live_tmux() {
+        Ok(l) => l,
+        Err(e) => {
+            return outcome(
+                String::new(),
+                format!("{err}goal_reconcile: tmux: {e}\n"),
+                1,
+            );
+        }
+    };
+    let recs = goals::reconcile(&g, &it, &il_tasks, &live, now);
     let st = match goals::improvement_status(&imp, now) {
         Ok(s) => s,
         Err(e) => return outcome(String::new(), format!("{err}goal_reconcile: {e}\n"), 1),

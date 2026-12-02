@@ -648,3 +648,100 @@ fn cli_w3d3_work_driver_writes_only_the_shadow() {
         "work-driver writes only under shadow/"
     );
 }
+
+// ---- review round (#12471): fail-closed ledger shape, tmux errors -------
+
+/// `trusty-architect-tasks` with `PATH` set to exactly `path`.
+fn tasks_with_path(root: &Path, cwd: &Path, path: &str, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_trusty-architect-tasks"))
+        .args(args)
+        .current_dir(cwd)
+        .env_clear()
+        .env("PATH", path)
+        .env("HOME", root.join("home"))
+        .output()
+        .expect("run the binary")
+}
+
+#[test]
+fn cli_pulse_run_holds_the_cursor_on_a_bad_ledger() {
+    // #12471: a ledger state.json that does not parse, or parses to the
+    // wrong shape, stops `run` with exit 1 before the line that needs it.
+    for bad in ["{corrupt", "{}", "[]", "null", r#"{"tasks": 5}"#] {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let root = std::fs::canonicalize(tmp.path()).expect("realpath");
+        let co = world(&root);
+        // The first PM line tags zyx-T0b; proj0 holds the zyx ledger.
+        w(&root.join("proj0/.trusty-mpm/datg/state.json"), bad);
+        let out = tasks(&root, &co, &["task-pulse", "run"]);
+        assert_eq!(out.status.code(), Some(1), "{bad}: {}", text(&out.stdout));
+        let first = text(&out.stdout);
+        assert!(
+            first.starts_with("zyx-T0b: error (ledger unreadable: "),
+            "{bad}: {first}"
+        );
+        let shadow = ShadowRoot::new(&co.join("local/cache"));
+        let st = Json::parse(&std::fs::read_to_string(shadow.pulse_state()).expect("state"))
+            .expect("json");
+        assert_eq!(
+            st.i("offset"),
+            Some(0),
+            "{bad}: the cursor holds before the line"
+        );
+        assert!(
+            !shadow.pulse_orphans().exists()
+                || !std::fs::read_to_string(shadow.pulse_orphans())
+                    .expect("o")
+                    .contains("zyx-T0b"),
+            "{bad}: not an orphan"
+        );
+    }
+}
+
+#[test]
+fn cli_w3d3_goal_reconcile_fails_when_tmux_cannot_start() {
+    let tmp = tempfile::tempdir().expect("tmp");
+    let root = std::fs::canonicalize(tmp.path()).expect("realpath");
+    let co = world(&root);
+    w(
+        &co.join("local/owner-queue/goals/G01.json"),
+        r#"{"lifecycle": "active", "rank": 1, "sessions": ["tm-z"], "version": 1}"#,
+    );
+    w(&root.join("notes.json"), r#"{"G01": "on track"}"#);
+    let note = root.join("notes.json").display().to_string();
+    // No tmux on PATH: no live-session answer, so no goal is judged and nothing is stamped.
+    let bin = root.join("bin").display().to_string();
+    let out = tasks_with_path(
+        &root,
+        &co,
+        &bin,
+        &["goal-reconcile", "--apply", "--note-file", &note],
+    );
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stdout));
+    assert!(
+        text(&out.stderr).contains("goal_reconcile: tmux: "),
+        "{}",
+        text(&out.stderr)
+    );
+    assert!(text(&out.stdout).is_empty());
+    assert!(
+        !ShadowRoot::new(&co.join("local/cache"))
+            .dashboard_writes()
+            .exists(),
+        "no note stamped"
+    );
+    // `tmux ls` with no server exits non-zero: no live sessions, not an error.
+    stub(
+        &root,
+        "tmux",
+        "#!/bin/sh\necho 'no server running' >&2\nexit 1\n",
+    );
+    let out = tasks_with_path(&root, &co, &bin, &["goal-reconcile"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let g = Json::parse(text(&out.stdout).lines().next().expect("line")).expect("json");
+    assert!(
+        g.arr("flags")
+            .iter()
+            .any(|f| f.as_str() == Some("session_not_live"))
+    );
+}

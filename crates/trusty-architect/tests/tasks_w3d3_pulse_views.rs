@@ -147,3 +147,34 @@ fn pulse_views_match_python() {
     let written: Vec<&str> = writes.iter().map(|w| w.id.as_str()).collect();
     assert_eq!(written, ["T93", "T99"], "only newer stamps are written");
 }
+
+#[test]
+fn ref_times_refuses_option_shaped_arguments() {
+    // #12471: a ref's repo, path or branch that starts with `-` would be
+    // read by gh or git as an option (`--output=/file`); no command runs.
+    let calls = std::cell::RefCell::new(Vec::<Vec<String>>::new());
+    let mut runner = |cmd: &[String]| {
+        calls.borrow_mut().push(cmd.to_vec());
+        Some("2026-11-20T10:00:00Z".to_owned())
+    };
+    for r in [
+        "git:/work/zyx:--output=/tmp/x",
+        "git:-C:main",
+        "git:--exec-path=/x:main",
+        "ci:own/repo:--json=x",
+        "ci:-own/repo:main",
+        "-own/repo#12",
+    ] {
+        assert_eq!(ref_times(r, &mut runner), Vec::<f64>::new(), "{r}");
+    }
+    assert!(
+        calls.borrow().is_empty(),
+        "no command ran: {:?}",
+        calls.borrow()
+    );
+    assert_eq!(
+        ref_times("git:/work/zyx:main", &mut runner).len(),
+        1,
+        "a plain ref still reads"
+    );
+}
