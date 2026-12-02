@@ -1,2 +1,2 @@
 Security
-- The trust-anchor floor now also guards `~/.trusty-tools/trusty-mpm/config.yaml` when `install.toml` moves `config_dir`. The Slack-read lift reads its `slack_read_allowlist` from that `$HOME` copy, so before this a session could add an entry there and lift the Slack-read deny (#12439).
+- The trust-anchor floor now also guards `~/.trusty-tools/trusty-mpm/config.yaml` and `~/.trusty-tools/trusty-common/config.yaml` when `install.toml` moves `config_dir`. The Slack-read lift reads its `slack_read_allowlist`, and trusty-secrets its `secrets.remote_hosts`, from those `$HOME` copies, so before this a session could add an entry there and lift the Slack-read deny or add a remote host (#12439).
