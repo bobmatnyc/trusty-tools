@@ -46,7 +46,7 @@ const USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " config profile <verb> Show or set the user profile\n  ",
     env!("TA_BIN_NAME"),
-    " mcp-serve             Serve the dispatch_task tool as a stdio MCP server\n  ",
+    " mcp-serve             Serve chat and dispatch_task as a stdio MCP server\n  ",
     env!("TA_BIN_NAME"),
     " list                  List the assistant instances `ask` accepts\n  ",
     env!("TA_BIN_NAME"),
