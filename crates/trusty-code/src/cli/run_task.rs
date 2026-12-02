@@ -263,6 +263,21 @@ fn build_run_params(
     })
 }
 
+// #12518 failing-first seam: today's client ignores `TM_MANAGED_SESSION_ID`
+// and never checks the echoed id. The feat commit replaces both bodies.
+#[allow(dead_code)]
+fn managed_session_id_from_env_value(raw: Option<&str>) -> Result<Option<String>> {
+    let _ = raw;
+    Ok(None)
+}
+
+// #12518 failing-first seam: see `managed_session_id_from_env_value`.
+#[allow(dead_code)]
+fn check_managed_echo(sent: Option<&str>, returned: &str) -> Result<()> {
+    let _ = (sent, returned);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::build_run_params;
@@ -329,5 +344,41 @@ mod tests {
         assert_eq!(doc["usage"]["prompt_tokens"], 40);
         assert_eq!(doc["usage"]["completion_tokens"], 10);
         assert!(doc.get("cost_usd").is_some_and(serde_json::Value::is_null));
+    }
+
+    /// #12518 managed id, as tm exports it.
+    const MANAGED_ID: &str = "3d2c1b0a-9f8e-4d7c-8b6a-5f4e3d2c1b0a";
+
+    /// #12518: a set `TM_MANAGED_SESSION_ID` is sent; unset or blank sends none.
+    /// Test: this test.
+    #[test]
+    fn managed_session_id_is_read_from_the_env_value() {
+        let got = super::managed_session_id_from_env_value(Some(MANAGED_ID))
+            .expect("a UUID env value must parse");
+        assert_eq!(got.as_deref(), Some(MANAGED_ID));
+        let unset = super::managed_session_id_from_env_value(None).expect("unset is fine");
+        assert_eq!(unset, None);
+        let blank = super::managed_session_id_from_env_value(Some("  ")).expect("blank is fine");
+        assert_eq!(blank, None);
+    }
+
+    /// #12518: a malformed `TM_MANAGED_SESSION_ID` fails before any daemon call.
+    /// Test: this test.
+    #[test]
+    fn managed_session_id_rejects_a_malformed_env_value() {
+        assert!(super::managed_session_id_from_env_value(Some("pane-7")).is_err());
+    }
+
+    /// #12518 rolling-deploy guard: an old daemon that ignores the field mints
+    /// a different id, and the client must fail rather than run under it.
+    /// Test: this test.
+    #[test]
+    fn run_task_fails_when_the_daemon_echoes_a_different_session_id() {
+        let other = "11111111-2222-4333-8444-555555555555";
+        let err = super::check_managed_echo(Some(MANAGED_ID), other)
+            .expect_err("a different echoed id must fail");
+        assert!(err.to_string().contains("TM_MANAGED_SESSION_ID"), "{err}");
+        assert!(super::check_managed_echo(Some(MANAGED_ID), MANAGED_ID).is_ok());
+        assert!(super::check_managed_echo(None, other).is_ok());
     }
 }

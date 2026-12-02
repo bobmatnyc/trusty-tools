@@ -1221,3 +1221,222 @@ async fn task_run_rejects_zero_max_turns() {
     .unwrap_err();
     assert_eq!(err.code, -32003);
 }
+
+// ---------------------------------------------------------------------------
+// #12518 (S1): `managed_session_id` — a tm-managed id survives a restart.
+// ---------------------------------------------------------------------------
+
+/// A tm-style managed session id (a UUID, as `TM_MANAGED_SESSION_ID` carries).
+const MANAGED_ID: &str = "6f1c2e4a-8b3d-4c5e-9f7a-1b2c3d4e5f60";
+
+/// Drive `task_run` with the offline echo LLM, serialized on the env lock.
+async fn run_with_mock_llm(
+    registry: Arc<SessionRegistry>,
+    params: Value,
+    binding: ProjectBinding,
+) -> Result<Value, RpcError> {
+    let _guard = super::super::mock_llm::MOCK_LLM_ENV_LOCK.lock().await;
+    // SAFETY: test-only env mutation; serialized by the lock above.
+    unsafe {
+        std::env::set_var(
+            super::super::mock_llm::MOCK_LLM_ENV,
+            super::super::mock_llm::MOCK_LLM_ECHO,
+        );
+    }
+    let agents = agents_dir();
+    let result = task_run(
+        registry,
+        params,
+        binding,
+        agents.path().to_path_buf(),
+        crate::workstreams::test_shared_store().await,
+    )
+    .await;
+    unsafe {
+        std::env::remove_var(super::super::mock_llm::MOCK_LLM_ENV);
+    }
+    result
+}
+
+/// Call `session.create` through a real router over `registry`.
+async fn session_create_rpc(
+    registry: &Arc<SessionRegistry>,
+    params: Value,
+) -> crate::jsonrpc::Response {
+    let mut router = Router::new();
+    crate::session::protocol::register(
+        &mut router,
+        Arc::clone(registry),
+        crate::workstreams::test_shared_store().await,
+    );
+    let req = Request {
+        jsonrpc: Some("2.0".to_string()),
+        id: Some(json!(1)),
+        method: "session.create".to_string(),
+        params: Some(params),
+    };
+    router.dispatch(req, &test_ctx()).await
+}
+
+/// #12518: an unknown `managed_session_id` mints the session under exactly
+/// that id. Fails before #12518: the id is a fresh UUIDv4.
+/// Test: this test.
+#[tokio::test]
+async fn task_run_mints_under_an_unknown_managed_session_id() {
+    let registry = Arc::new(SessionRegistry::new());
+    let value = run_with_mock_llm(
+        Arc::clone(&registry),
+        json!({"task_description": "say hi", "managed_session_id": MANAGED_ID}),
+        ProjectBinding::None,
+    )
+    .await
+    .expect("task.run with a managed id must succeed");
+    assert_eq!(value["session_id"], MANAGED_ID, "got {value}");
+    assert!(
+        registry.status(MANAGED_ID).is_ok(),
+        "the registry must hold the managed id"
+    );
+}
+
+/// #12518 identity half of the restart test: a second `task.run` with the same
+/// managed id against a NEW registry (a restarted daemon) gets the same
+/// session id back. State restore is S2 and is not asserted here.
+/// Test: this test.
+#[tokio::test]
+async fn task_run_managed_session_id_survives_a_registry_restart() {
+    let before = Arc::new(SessionRegistry::new());
+    let first = run_with_mock_llm(
+        before,
+        json!({"task_description": "first run", "managed_session_id": MANAGED_ID}),
+        ProjectBinding::None,
+    )
+    .await
+    .expect("first task.run must succeed");
+
+    // The daemon restarts: every in-memory session is gone.
+    let after = Arc::new(SessionRegistry::new());
+    let second = run_with_mock_llm(
+        Arc::clone(&after),
+        json!({"task_description": "second run", "managed_session_id": MANAGED_ID}),
+        ProjectBinding::None,
+    )
+    .await
+    .expect("task.run after the restart must succeed");
+
+    assert_eq!(first["session_id"], MANAGED_ID, "first run: {first}");
+    assert_eq!(
+        second["session_id"], first["session_id"],
+        "the restarted daemon must hand back the same session id"
+    );
+}
+
+/// #12518: a KNOWN managed id is adopted, not minted again.
+/// Test: this test.
+#[tokio::test]
+async fn task_run_adopts_a_known_managed_session_id() {
+    let registry = Arc::new(SessionRegistry::new());
+    let created = session_create_rpc(
+        &registry,
+        json!({"task": "say hi", "managed_session_id": MANAGED_ID}),
+    )
+    .await;
+    assert!(
+        created.error.is_none(),
+        "session.create: {:?}",
+        created.error
+    );
+
+    let value = run_with_mock_llm(
+        Arc::clone(&registry),
+        json!({"task_description": "say hi", "managed_session_id": MANAGED_ID}),
+        ProjectBinding::None,
+    )
+    .await
+    .expect("adopting a known managed id must succeed");
+    assert_eq!(value["session_id"], MANAGED_ID, "got {value}");
+    assert_eq!(
+        registry.list().len(),
+        1,
+        "adopt must not mint a second session"
+    );
+}
+
+/// #12518: adopting a known managed id keeps the reuse arm's project guard.
+/// Test: this test.
+#[tokio::test]
+async fn task_run_managed_session_id_adopt_keeps_the_project_guard() {
+    let registry = Arc::new(SessionRegistry::new());
+    let session_project = tempfile::tempdir().expect("session project tempdir");
+    let other_project = tempfile::tempdir().expect("other project tempdir");
+    let created = session_create_rpc(
+        &registry,
+        json!({
+            "task": "say hi",
+            "project": session_project.path().to_string_lossy(),
+            "managed_session_id": MANAGED_ID,
+        }),
+    )
+    .await;
+    assert!(
+        created.error.is_none(),
+        "session.create: {:?}",
+        created.error
+    );
+
+    let err = run_with_mock_llm(
+        registry,
+        json!({
+            "task_description": "say hi",
+            "managed_session_id": MANAGED_ID,
+            "project": other_project.path().to_string_lossy(),
+        }),
+        ProjectBinding::None,
+    )
+    .await
+    .expect_err("a different project must be rejected on adopt");
+    assert_eq!(err.code, -32003);
+    assert!(
+        err.message.contains("does not match session"),
+        "{}",
+        err.message
+    );
+}
+
+/// #12518: a malformed managed id is `-32003 invalid_argument`.
+/// Test: this test.
+#[tokio::test]
+async fn task_run_rejects_a_malformed_managed_session_id() {
+    let registry = Arc::new(SessionRegistry::new());
+    let err = run_with_mock_llm(
+        Arc::clone(&registry),
+        json!({"task_description": "say hi", "managed_session_id": "not-a-uuid"}),
+        ProjectBinding::None,
+    )
+    .await
+    .expect_err("a malformed managed id must be rejected");
+    assert_eq!(err.code, -32003);
+    assert!(
+        registry.list().is_empty(),
+        "a rejected call must mint nothing"
+    );
+}
+
+/// #12518: `session_id` and `managed_session_id` together are ambiguous.
+/// Test: this test.
+#[tokio::test]
+async fn task_run_rejects_session_id_with_managed_session_id() {
+    let registry = Arc::new(SessionRegistry::new());
+    let existing = registry.create("say hi".to_string(), None, ProjectBinding::None);
+    let err = run_with_mock_llm(
+        registry,
+        json!({
+            "task_description": "say hi",
+            "session_id": existing.id,
+            "managed_session_id": MANAGED_ID,
+        }),
+        ProjectBinding::None,
+    )
+    .await
+    .expect_err("both ids at once must be rejected");
+    assert_eq!(err.code, -32003);
+}

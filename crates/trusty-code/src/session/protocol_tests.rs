@@ -509,3 +509,69 @@ fn the_cancel_grace_fits_inside_the_clients_call_budget() {
         );
     }
 }
+
+// #12518 (S1): `session.create` accepts a tm-managed session id.
+
+/// A tm-style managed session id (a UUID, as `TM_MANAGED_SESSION_ID` carries).
+const MANAGED_ID: &str = "0b7e3c1d-2a4f-4e6b-8c9d-0e1f2a3b4c5d";
+
+/// #12518: an unknown managed id mints the session under exactly that id.
+/// Fails before #12518: the id is a fresh UUIDv4.
+/// Test: this test.
+#[tokio::test]
+async fn create_mints_under_an_unknown_managed_session_id() {
+    let registry = SessionRegistry::new();
+    let workstreams = crate::workstreams::test_shared_store().await;
+    let value = create(
+        &registry,
+        &workstreams,
+        json!({"task": "ship it", "managed_session_id": MANAGED_ID}),
+        test_ctx(),
+    )
+    .await
+    .expect("create with a managed id must succeed");
+    assert_eq!(value["id"], MANAGED_ID, "got {value}");
+}
+
+/// #12518: a second `session.create` with a known managed id adopts it.
+/// Test: this test.
+#[tokio::test]
+async fn create_adopts_a_known_managed_session_id() {
+    let registry = SessionRegistry::new();
+    let workstreams = crate::workstreams::test_shared_store().await;
+    let params = json!({"task": "ship it", "managed_session_id": MANAGED_ID});
+    let first = create(&registry, &workstreams, params.clone(), test_ctx())
+        .await
+        .expect("first create must succeed");
+    let second = create(&registry, &workstreams, params, test_ctx())
+        .await
+        .expect("second create must adopt");
+    assert_eq!(first["id"], MANAGED_ID, "got {first}");
+    assert_eq!(second["id"], first["id"]);
+    assert_eq!(
+        registry.list().len(),
+        1,
+        "adopt must not mint a second session"
+    );
+}
+
+/// #12518: a malformed managed id is `-32003 invalid_argument`.
+/// Test: this test.
+#[tokio::test]
+async fn create_rejects_a_malformed_managed_session_id() {
+    let registry = SessionRegistry::new();
+    let workstreams = crate::workstreams::test_shared_store().await;
+    let err = create(
+        &registry,
+        &workstreams,
+        json!({"task": "ship it", "managed_session_id": "session-42"}),
+        test_ctx(),
+    )
+    .await
+    .expect_err("a malformed managed id must be rejected");
+    assert_eq!(err.code, -32003);
+    assert!(
+        registry.list().is_empty(),
+        "a rejected call must mint nothing"
+    );
+}
