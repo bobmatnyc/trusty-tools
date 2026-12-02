@@ -15,3 +15,19 @@ Goldens for `tests/hooks_parity.rs`, the parity test of `src/hooks/`.
   `golden.json` records it as `null` and the Rust test writes the same bytes.
 
 Regenerate: `python3 -I gen.py <architect checkout> 2088d57a4b > golden.json`.
+
+## W3c-2 (#12291): `ilio-stop.py`, `pending_hook_dedupe.py`
+
+Goldens for `tests/hooks_w3c2_parity.rs`.
+
+- `gen_w3c2.py` runs `ilio-stop.py`'s `main()` and the functions of
+  `pending_hook_dedupe.py` in process at the Architect checkout commit
+  `703709e56f` (the brief's truth; the P3 freeze predates the shared
+  `NON_OWNER` and the current `owner_prompt`). `ilio.apply_block` and the
+  sibling modules `build_output` reads are fakes each case describes, and the
+  clock is fixed, so nothing live is read or written.
+- Placeholders: `<W>` is the world directory; `<OWNER>` the owner's name in
+  the reminders line, read from the script, never written here.
+- Ids are synthetic `aq-` ids.
+
+Regenerate: `python3 -I gen_w3c2.py <architect checkout> 703709e56f > golden_w3c2.json`.

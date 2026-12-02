@@ -357,3 +357,229 @@ fn ilio_start_error_arms_print_nothing() {
     let out = ilio_start::run(b"", &env, repo);
     assert!(out.error.is_none() && out.stdout.contains("/nonexistent/repo/local/il"));
 }
+
+// ---- #12291 W3c-2 -------------------------------------------------------------------------------
+
+const LEDGER: &str = r#"{"code": "aq", "v": 1, "next": {"T": 2}, "goals": [], "items": [], "tasks": [{"id": "aq-T01", "goal": "", "title": "t", "status": "running", "pct": 0}], "session": {}}"#;
+const POLL: &str = r#"{"type": "user", "message": {"content": "[poll 10:00Z] wake"}}"#;
+
+/// One IL Stop world: a ledger, a transcript ending in prose after a poll, a shadow dir.
+fn stop_world(d: &Path) -> (String, std::path::PathBuf) {
+    let led = d.join("il/.trusty-mpm/datg");
+    std::fs::create_dir_all(&led).expect("mkdir");
+    std::fs::write(led.join("state.json"), LEDGER).expect("ledger");
+    let p = transcript(d, &[POLL, &reply("prose only")]);
+    let body = serde_json::json!({ "transcript_path": p, "session_id": "s1" }).to_string();
+    (body, d.join("shadow"))
+}
+
+fn run_stop(d: &Path, stdin: &[u8], shadow: &Path, extra: &[(&str, &str)]) -> Outcome {
+    let project = d.join("il").to_string_lossy().into_owned();
+    let env = |k: &str| {
+        extra
+            .iter()
+            .find(|(x, _)| *x == k)
+            .map(|(_, v)| (*v).to_owned())
+            .or_else(|| (k == "ILIO_PROJECT").then(|| project.clone()))
+    };
+    let apply = |_: &str| Err("ledger locked".to_owned());
+    let ctx = trusty_architect::hooks::ilio_stop::Context {
+        env: &env,
+        cwd: d,
+        checkout: &d.join("checkout"),
+        shadow,
+        now: 1_790_000_000.5,
+        pane_session: &|_| None,
+        apply: &apply,
+    };
+    trusty_architect::hooks::ilio_stop::run(stdin, &ctx)
+}
+
+/// Why: AC2 of #12034 for the IL Stop hook: malformed input never blocks, and
+/// a failed write never leaves a block reported with its count unrecorded.
+/// What: each error branch of `ilio-stop`: no output, exit 0, the error
+/// named, and the reject counter not advanced.
+/// Test: this test.
+#[test]
+fn ilio_stop_error_arms_fail_open() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let d = dir.path();
+    let (good, shadow) = stop_world(d);
+    let inputs: Vec<Case> = vec![
+        ("not utf-8", b"\xff".to_vec(), |e| {
+            matches!(e, HookError::InputEncoding)
+        }),
+        ("not json", b"{nope".to_vec(), |e| {
+            matches!(e, HookError::InputJson(_))
+        }),
+        ("a list", b"[1]".to_vec(), |e| {
+            matches!(e, HookError::InputShape("list"))
+        }),
+        ("no path", b"{}".to_vec(), |e| {
+            matches!(e, HookError::TranscriptPath)
+        }),
+        (
+            "path a number",
+            br#"{"transcript_path": 3}"#.to_vec(),
+            |e| matches!(e, HookError::TranscriptPath),
+        ),
+        ("missing file", payload("none.jsonl").into_bytes(), |e| {
+            matches!(e, HookError::Read { .. })
+        }),
+    ];
+    for (name, stdin, want) in inputs {
+        let e = assert_fail_open(&run_stop(d, &stdin, &shadow, &[]), name);
+        assert!(want(&e), "{name}: {e:?}");
+    }
+    // The ledger missing, then malformed.
+    let other = tempfile::tempdir().expect("tmp");
+    let p = transcript(other.path(), &[POLL, &reply("prose")]);
+    let e = assert_fail_open(
+        &run_stop(other.path(), payload(&p).as_bytes(), &shadow, &[]),
+        "no ledger",
+    );
+    assert!(matches!(e, HookError::Ledger(_)), "{e:?}");
+    // A bad limit raises before the counter is written.
+    let e = assert_fail_open(
+        &run_stop(d, good.as_bytes(), &shadow, &[("ILIO_MAX_REJECTS", "two")]),
+        "bad limit",
+    );
+    assert!(
+        matches!(&e, HookError::Raised(m) if m.starts_with("ValueError")),
+        "{e:?}"
+    );
+    assert!(
+        !shadow.join("stop-rejects.json").exists(),
+        "counter advanced on a raise"
+    );
+    // The metrics row cannot be written: the shadow is a file.
+    let blocked = d.join("shadow-file");
+    std::fs::write(&blocked, "x").expect("file");
+    let e = assert_fail_open(&run_stop(d, good.as_bytes(), &blocked, &[]), "record");
+    assert!(matches!(e, HookError::Write { .. }), "{e:?}");
+    // The counter cannot be written: no block is reported for an uncounted reject.
+    let sd = d.join("shadow-dir");
+    std::fs::create_dir_all(sd.join("stop-rejects.json")).expect("dir");
+    let e = assert_fail_open(&run_stop(d, good.as_bytes(), &sd, &[]), "counter");
+    assert!(matches!(e, HookError::Write { .. }), "{e:?}");
+    // The pass log cannot be written at the limit.
+    let sp = d.join("shadow-pass");
+    std::fs::create_dir_all(sp.join("stop-pass.log")).expect("dir");
+    let e = assert_fail_open(
+        &run_stop(d, good.as_bytes(), &sp, &[("ILIO_MAX_REJECTS", "0")]),
+        "pass log",
+    );
+    assert!(matches!(e, HookError::Write { .. }), "{e:?}");
+    // The happy path blocks once and counts it; the apply failure is a warning, not an error.
+    let out = run_stop(d, good.as_bytes(), &shadow, &[]);
+    assert!(
+        out.error.is_none() && out.stdout.contains("NO-BLOCK"),
+        "{out:?}"
+    );
+    let counted = std::fs::read_to_string(shadow.join("stop-rejects.json")).expect("counter");
+    assert_eq!(counted, r#"{"s1:0": 1}"#);
+    let valid = reply("x\n```il\ntask: aq-T01\ndone: d\npct: 5\nnext: n\n```");
+    let p = transcript(d, &[USER, &valid]);
+    let out = run_stop(d, payload(&p).as_bytes(), &shadow, &[]);
+    assert_eq!((out.stdout.as_str(), out.error.as_ref()), ("", None));
+    assert_eq!(
+        out.warning.as_deref(),
+        Some("ilio-stop: apply failed: ledger locked")
+    );
+}
+
+/// Sources whose pending read is set by the test; every other source is quiet.
+struct Quiet(
+    Result<String, trusty_architect::hooks::py::PyErr>,
+    std::cell::Cell<usize>,
+);
+
+impl trusty_architect::hooks::pending_output::Sources for Quiet {
+    fn record_signal(&self, _: f64) -> Result<(), trusty_architect::hooks::py::PyErr> {
+        Ok(())
+    }
+    fn sync_signal(&self, _: f64) -> Result<(), trusty_architect::hooks::py::PyErr> {
+        self.1.set(self.1.get() + 1);
+        Ok(())
+    }
+    fn pending(&self) -> Result<String, trusty_architect::hooks::py::PyErr> {
+        self.0.clone()
+    }
+    fn effective(&self, _: f64) -> Result<(String, String), trusty_architect::hooks::py::PyErr> {
+        Ok((String::new(), String::new()))
+    }
+    fn level(&self) -> Result<String, trusty_architect::hooks::py::PyErr> {
+        Ok("pm".into())
+    }
+    fn inject_block(&self, _: f64) -> Result<String, trusty_architect::hooks::py::PyErr> {
+        Ok(String::new())
+    }
+    fn resolve_names(&self, _: &str) -> Result<String, trusty_architect::hooks::py::PyErr> {
+        Ok(String::new())
+    }
+    fn intake(&self) -> Result<String, trusty_architect::hooks::py::PyErr> {
+        Ok(String::new())
+    }
+    fn remind_ready(&self) -> Result<bool, trusty_architect::hooks::py::PyErr> {
+        Ok(false)
+    }
+    fn remind_ack(
+        &self,
+        _: &str,
+        _: f64,
+    ) -> Result<(Vec<String>, Vec<String>), trusty_architect::hooks::py::PyErr> {
+        Ok((Vec::new(), Vec::new()))
+    }
+    fn remind_footer(&self, _: f64) -> Result<Option<String>, trusty_architect::hooks::py::PyErr> {
+        Ok(None)
+    }
+    fn stalled_line(&self) -> Result<String, trusty_architect::hooks::py::PyErr> {
+        Ok(String::new())
+    }
+    fn unasked_line(&self) -> Result<String, trusty_architect::hooks::py::PyErr> {
+        Ok(String::new())
+    }
+    fn tick(&self, _: f64) -> Result<(), trusty_architect::hooks::py::PyErr> {
+        Ok(())
+    }
+}
+
+/// Why: the pending hook never blocks a tool call; an unguarded raise prints
+/// nothing and is named, and it leaves the state file untouched.
+/// What: a `KeyError` from the pending read and an item missing `id`: no
+/// output, exit 0, the raise named, no state file; malformed stdin runs as
+/// `{}`; a subagent reads no source.
+/// Test: this test.
+#[test]
+fn pending_output_error_arms() {
+    use trusty_architect::hooks::pending_output::{Context as PCtx, run as prun};
+    use trusty_architect::hooks::py::PyErr;
+    let dir = tempfile::tempdir().expect("tmp");
+    let state = dir.path().join("state.json");
+    let ctx = PCtx {
+        state_path: &state,
+        now: 1_790_000_000.5,
+        owner_name: "",
+    };
+    let ptu = br#"{"hook_event_name": "PostToolUse", "session_id": "s1"}"#;
+    for src in [
+        Quiet(Err(PyErr::new("KeyError", "id")), Default::default()),
+        Quiet(Ok(r#"[{"kind": "x", "at": 1}]"#.into()), Default::default()),
+    ] {
+        let e = assert_fail_open(&prun(ptu, &src, &ctx), "raise");
+        assert!(
+            matches!(&e, HookError::Raised(m) if m.starts_with("KeyError")),
+            "{e:?}"
+        );
+        assert!(!state.exists(), "a raise wrote the state file");
+    }
+    let src = Quiet(Ok("[]".into()), Default::default());
+    let out = prun(b"\xff not json", &src, &ctx);
+    assert!(
+        out.error.is_none() && out.stdout.contains("TECHNICAL LEVEL: pm"),
+        "{out:?}"
+    );
+    let src = Quiet(Ok("[]".into()), Default::default());
+    let out = prun(br#"{"agent_id": "a"}"#, &src, &ctx);
+    assert_eq!((out.stdout.as_str(), src.1.get()), ("", 0));
+}

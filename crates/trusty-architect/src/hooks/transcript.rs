@@ -25,7 +25,7 @@ const REMINDER_OPEN: &str = "<system-reminder>";
 const REMINDER_CLOSE: &str = "</system-reminder>";
 
 /// `open(path, encoding="utf-8")` iterated by line: `\r\n` and `\r` read as `\n`.
-fn lines(path: &Path) -> Result<Vec<String>, HookError> {
+pub(crate) fn lines(path: &Path) -> Result<Vec<String>, HookError> {
     let bytes = std::fs::read(path).map_err(|e| HookError::Read {
         path: path.to_path_buf(),
         msg: e.to_string(),
@@ -35,7 +35,7 @@ fn lines(path: &Path) -> Result<Vec<String>, HookError> {
     Ok(text.split('\n').map(str::to_owned).collect())
 }
 
-fn record_err(path: &Path, line: usize, msg: impl Into<String>) -> HookError {
+pub(crate) fn record_err(path: &Path, line: usize, msg: impl Into<String>) -> HookError {
     HookError::Record {
         path: PathBuf::from(path),
         line,
@@ -45,7 +45,7 @@ fn record_err(path: &Path, line: usize, msg: impl Into<String>) -> HookError {
 
 /// `"".join(...)` / `"\n".join(...)` of the `text` of each `type: text` block;
 /// a non-string `text` is the script's `TypeError`.
-fn join_text(blocks: &[PyValue], sep: &str) -> Result<String, String> {
+pub(crate) fn join_text(blocks: &[PyValue], sep: &str) -> Result<String, String> {
     let mut parts = Vec::new();
     for b in blocks {
         if !matches!(b, PyValue::Dict(_)) || !is_str(get(b, "type"), "text") {

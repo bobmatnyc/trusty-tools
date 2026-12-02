@@ -1,20 +1,24 @@
-//! The Architect's per-turn hooks (#12291 W3c-1): library ports of
-//! `dash-footer-stop.py` and `ilio-start.py`, plus the transcript reads the
-//! Stop hook makes.
+//! The Architect's per-turn hooks (#12291): library ports of
+//! `dash-footer-stop.py` and `ilio-start.py` (W3c-1), `ilio-stop.py` and
+//! `pending_hook_dedupe.py` (W3c-2), plus the transcript reads they make.
 //!
 //! Why: the hooks run on every turn, so they move to Rust with the rest of
 //! the Architect; the Python stays until the cutover slice flips the hook
 //! commands. This slice is library code only: no binary, no hook flip.
-//! What: [`dash_footer_stop::run`] and [`ilio_start::run`] take the hook's
-//! stdin bytes and return the [`Outcome`] the script would print. Both fail
-//! open, as the scripts do: any error prints nothing and exits 0, and the
-//! error rides along in [`Outcome::error`] so a caller can log it. Neither
-//! writes a file or sends anything; the caller prints `stdout`.
-//! Test: `tests/hooks_parity.rs` (goldens recorded from the frozen scripts)
-//! and `tests/hooks_fail_open.rs`.
+//! What: each `run` takes the hook's stdin bytes and returns the [`Outcome`]
+//! the script would print. All fail open, as the scripts do: any error
+//! prints nothing and exits 0, and the error rides along in
+//! [`Outcome::error`] so a caller can log it. None sends anything; the W3c-2
+//! hooks write only to the shadow paths their caller passes.
+//! Test: `tests/hooks_parity.rs`, `tests/hooks_w3c2_parity.rs` (goldens
+//! recorded from the scripts) and `tests/hooks_fail_open.rs`.
 
 pub mod dash_footer_stop;
 pub mod ilio_start;
+pub mod ilio_stop; // See #12291 W3c-2
+pub mod pending_dedupe; // See #12291 W3c-2
+pub mod pending_output; // See #12291 W3c-2
+pub mod py; // See #12291 W3c-2
 pub mod transcript;
 
 use std::path::PathBuf;
@@ -62,6 +66,20 @@ pub enum HookError {
     /// The dashboard footer could not be built.
     #[error("footer: {0}")]
     Footer(String),
+    /// The ledger could not be resolved or loaded (`datg.load_state` raised).
+    #[error("ledger: {0}")]
+    Ledger(String),
+    /// A hook file could not be written; nothing after it ran.
+    #[error("{path}: cannot write: {msg}")]
+    Write {
+        /// The file.
+        path: PathBuf,
+        /// The I/O error text.
+        msg: String,
+    },
+    /// The script raised past its own guards (`Kind: message`).
+    #[error("raised: {0}")]
+    Raised(String),
 }
 
 /// What a hook run prints.
@@ -73,7 +91,7 @@ pub struct Outcome {
     pub exit: i32,
     /// The error the run swallowed, if any; the scripts discard it.
     pub error: Option<HookError>,
-    /// One warning line for the caller's stderr, never stdout (#12291).
+    /// Text for the caller's stderr, one line per warning, never stdout (#12291).
     pub warning: Option<String>,
 }
 
