@@ -59,6 +59,10 @@
 #                   with its cwd under <dir>; teardown stops it, exit 0
 #     teardown-foreign  (#10922, #12423) a holder of <dir> the daemon did not
 #                   spawn is named, left running, exit 1
+#     stop-after-launcher-kill  (#12519) the launcher is SIGKILLed while a
+#                   stub daemon runs beside a setsid-style orphan holding
+#                   <dir>/data; `--stop --dir` stops both, exit 0
+#     stop-unmarked (#12519) `--stop` on a dir with no marker refuses, exit 1
 #     dir-broad     (#12423) --dir / or the real home's parent refuses (dry
 #                   run), so teardown never sweeps a broad dir
 #     teardown-symlink-entry  (#10922) a socket entry symlinked to a scratch
@@ -539,6 +543,60 @@ else
 fi
 kill -KILL "$FOPID" 2>/dev/null || true
 wait "$FOPID" 2>/dev/null || true
+
+# 10c''. stop-after-launcher-kill (#12519): a SIGKILLed launcher runs no
+# teardown; its daemon and the daemon's orphaned helper holding <dir>/data
+# (as trusty-memory's setsid daemon does) survive until `--stop --dir`.
+DIRST="$TMP_ROOT/casest"
+mkdir -p "$DIRST"
+ST_STUB="$TMP_ROOT/stub-st-tm"
+# shellcheck disable=SC2016  # expands in the stub, not here
+printf '%s\n' '#!/bin/sh' \
+  '( (cd "$TRUSTY_DATA_DIR_OVERRIDE" && exec sleep 619) > /dev/null 2>&1 & echo $! > "$HOME/mem-pid" )' \
+  'echo $$ > "$HOME/tm-pid"' 'exec sleep 621 > /dev/null 2>&1' > "$ST_STUB"
+chmod +x "$ST_STUB"
+env -i PATH="$PATH" bash "$LAUNCHER" --bin "$ST_STUB" --dir "$DIRST" > "$TMP_ROOT/st-launch.log" 2>&1 &
+STLAUNCH=$!
+STTM=""; STMEM=""
+# 60 s: a loaded host took 18 s to run the stub once.
+for _ in $(seq 1 600); do
+  STTM="$(cat "$DIRST/home/tm-pid" 2>/dev/null || true)"
+  STMEM="$(cat "$DIRST/home/mem-pid" 2>/dev/null || true)"
+  [ -z "$STTM" ] || [ -z "$STMEM" ] || break
+  sleep 0.1
+done
+kill -KILL "$STLAUNCH" 2>/dev/null || true
+wait "$STLAUNCH" 2>/dev/null || true
+if [ -z "$STTM" ] || [ -z "$STMEM" ] || ! kill -0 "$STTM" 2>/dev/null || ! kill -0 "$STMEM" 2>/dev/null; then
+  fail stop-after-launcher-kill "the stub daemon or its helper was not running after the launcher died"
+else
+  set +e
+  OUTST="$(env -i PATH="$PATH" bash "$LAUNCHER" --stop --dir "$DIRST" 2>&1)"
+  STATUSST=$?
+  set -e
+  sleep 0.5
+  if [ "$STATUSST" -ne 0 ] || kill -0 "$STTM" 2>/dev/null || kill -0 "$STMEM" 2>/dev/null; then
+    fail stop-after-launcher-kill "exit $STATUSST (want 0), daemon $STTM or helper $STMEM still alive"
+    printf '%s\n' "$OUTST" | sed 's/^/    /'
+  else
+    pass stop-after-launcher-kill
+  fi
+fi
+[ -z "$STTM" ] || kill -KILL "$STTM" 2>/dev/null || true
+[ -z "$STMEM" ] || kill -KILL "$STMEM" 2>/dev/null || true
+
+# stop-unmarked (#12519): no marker, no teardown.
+DIRSU="$TMP_ROOT/casesu"
+mkdir -p "$DIRSU"
+set +e
+OUTSU="$(env -i PATH="$PATH" bash "$LAUNCHER" --stop --dir "$DIRSU" 2>&1)"
+STATUSSU=$?
+set -e
+if [ "$STATUSSU" -eq 1 ] && printf '%s' "$OUTSU" | grep -q "has no sandbox marker"; then
+  pass stop-unmarked
+else
+  fail stop-unmarked "exit $STATUSSU (want 1): $OUTSU"
+fi
 
 # 10d-10f use a fake tmux that logs every call and answers no list-sessions;
 # $TMP_ROOT/fake-panes, when present, answers list-panes. The paths are baked

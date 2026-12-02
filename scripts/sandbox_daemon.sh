@@ -70,7 +70,13 @@
 #   daemon is reaped. Stop the sandbox with Ctrl-C in the script's terminal,
 #   or `kill -TERM "$(cat <dir>/daemon.pid)"`; either way the teardown above
 #   runs. With --credential the recorded pid is `tm secrets exec`, which
-#   forwards the signal to the daemon. WARNING: a `tm stop` older than the
+#   forwards the signal to the daemon. A launcher that dies uncleanly
+#   (#12519: SIGKILL, a closed terminal) runs no teardown, and the daemon and
+#   the trusty-memory daemon holding <dir>/data run on as orphans. Run
+#   `scripts/sandbox_daemon.sh --stop --dir <dir>` then: it runs the same
+#   teardown on that marked <dir> and starts nothing. It refuses while the
+#   recorded daemon still has a live launcher; stop that one by its pid.
+#   WARNING: a `tm stop` older than the
 #   #12226 fix stops every trusty-mpm daemon on the host, the operator's real
 #   daemon included, whatever env it runs under.
 #   Socket (#6288): every tm client reaches the daemon over its Unix socket,
@@ -107,6 +113,7 @@
 #                                  [--credential NAME=<ref>]
 #                                  [--allow-stale] [--dry-run]
 #                                  [--projects-root PATH] [--config-dir PATH]
+#        scripts/sandbox_daemon.sh --stop --dir DIR
 #   --bin PATH  the tm binary (default: `tm` on PATH). A build-lease slot's
 #               binary is <slot>/debug/tm; the lease prints <slot> on stderr
 #   --allow-stale  run a build artifact older than its sources, with a warning
@@ -118,6 +125,9 @@
 #   --credential NAME=<ref>  admit one provider key, resolved from <ref> by
 #               `tm secrets exec` (#10721); the ref is never printed
 #   --dry-run   validate and print what would run; create and start nothing
+#   --stop      (#12519) tear down the marked --dir a dead launcher left:
+#               tmux servers, then every orphan holding <dir>/home or
+#               <dir>/data (the tm daemon and its trusty-memory daemon)
 #   --projects-root PATH, --config-dir PATH  move the sandbox's install paths
 #               (#11821): written to <dir>/home/.trusty-tools/install.toml;
 #               each must be absolute and inside --dir, which they require.
@@ -163,6 +173,7 @@ die() {
 usage() {
   echo "usage: scripts/sandbox_daemon.sh [--bin PATH] [--port N] [--dir DIR] [--credential NAME=<ref>] [--allow-stale] [--dry-run]" >&2
   echo "                                   [--projects-root PATH] [--config-dir PATH]" >&2
+  echo "       scripts/sandbox_daemon.sh --stop --dir DIR" >&2
   exit 2
 }
 
@@ -184,6 +195,7 @@ resolve() {
 BIN=""
 DIR=""
 DRY_RUN=0
+STOP=0
 ALLOW_STALE=0
 CRED_SPEC=""
 # #10721: `tm secrets exec` derives the vault from the caller's checkout.
@@ -203,6 +215,8 @@ while [ "$#" -gt 0 ]; do
       [ -z "$CRED_SPEC" ] || die "--credential may be given once"
       CRED_SPEC="$2"; shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
+    # #12519: teardown only, for a <dir> whose launcher died uncleanly.
+    --stop) STOP=1; shift ;;
     --allow-stale) ALLOW_STALE=1; shift ;;
     # #11821 P6a: validated by sip_check once the sandbox dir is known.
     --projects-root) [ "$#" -ge 2 ] || usage; SIP_PROJECTS="$2"; shift 2 ;;
@@ -229,6 +243,14 @@ if [ -n "$CRED_SPEC" ]; then
   [ -n "$CRED_REF" ] || die "--credential $CRED_NAME has an empty reference"
 fi
 
+# #12519: --stop starts nothing, so it needs no binary; it needs the marked dir.
+if [ "$STOP" -eq 1 ]; then
+  [ -n "$DIR" ] || die "--stop needs --dir"
+  [ "$DRY_RUN" -eq 0 ] && [ -z "$CRED_SPEC" ] || die "--stop takes only --dir"
+  BIN="${BIN:-$(command -v tm || true)}"
+  BIN="${BIN:-/usr/bin/true}"
+  ALLOW_STALE=1
+fi
 if [ -z "$BIN" ]; then
   BIN="$(command -v tm || true)"
   [ -n "$BIN" ] || die "no tm binary on PATH; pass --bin"
@@ -240,8 +262,8 @@ BIN_DIR="$(resolve "$(dirname "$BIN")")"
 BIN="$BIN_DIR/$(basename "$BIN")"
 # #10755: refuse a stale build artifact before anything is created.
 # examples/issue-state is compiled in by include_str! outside src/.
-bin_fresh_check sandbox_daemon "$BIN" "$ALLOW_STALE" "${SANDBOX_SRC_ROOT:-$SCRIPT_DIR/..}" \
-  trusty-mpm crates/trusty-mpm/examples/issue-state || exit 1
+[ "$STOP" -eq 1 ] || bin_fresh_check sandbox_daemon "$BIN" "$ALLOW_STALE" \
+  "${SANDBOX_SRC_ROOT:-$SCRIPT_DIR/..}" trusty-mpm crates/trusty-mpm/examples/issue-state || exit 1
 
 REAL_HOME="$(real_home)"
 [ -n "$REAL_HOME" ] || die "the password database names no home for this user"
@@ -322,35 +344,49 @@ done
 
 [ -z "$CRED_NAME" ] || PASSED_NAMES="$PASSED_NAMES $CRED_NAME"
 
-echo "sandbox_daemon: sandbox dir: $SANDBOX"
-echo "sandbox_daemon: daemon socket: $DAEMON_SOCK"
-# #11077: the sandbox flag and data override make `tm launch`/`tm connect`
-# write their launch files under $SANDBOX/home, not the caller's home.
-echo "sandbox_daemon: client: TRUSTY_SANDBOX=1 TRUSTY_DATA_DIR_OVERRIDE=$SANDBOX/data TRUSTY_MPM_SOCKET=$DAEMON_SOCK tm <command>"
-echo "sandbox_daemon: variables passed (names only): $PASSED_NAMES"
-echo "sandbox_daemon: working directory: $SANDBOX/home"
-echo "sandbox_daemon: tmux socket: $SOCK"
-if [ -z "$CRED_NAME" ]; then
-  echo "sandbox_daemon: command: env -i $PASSED_NAMES $BIN daemon --sandbox"
-else
-  echo "sandbox_daemon: credential: $CRED_NAME, by vault reference (not shown)"
-  echo "sandbox_daemon: command: $BIN secrets exec --env $CRED_NAME=<ref> -- $SCRIPT_DIR/lib/sandbox_exec.sh $SANDBOX $BIN $CRED_NAME"
+# #12519: --stop runs the teardown below on the marked <dir> and exits.
+if [ "$STOP" -eq 1 ]; then
+  sbx_marked "$SANDBOX" sandbox_daemon || die "--stop: $SANDBOX has no sandbox marker; nothing signalled"
+  OLD_PID="$(cat "$SANDBOX/daemon.pid" 2>/dev/null || true)"
+  case "$OLD_PID" in ''|*[!0-9]*) OLD_PID="" ;; esac
+  if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null \
+    && [ "$(ps -p "$OLD_PID" -o ppid= 2>/dev/null | tr -d ' ')" != 1 ]; then
+    die "--stop: daemon pid $OLD_PID still has its launcher; stop it with kill -TERM $OLD_PID"
+  fi
 fi
 
-if [ "$DRY_RUN" -eq 1 ]; then
-  echo "sandbox_daemon: dry run; nothing started"
-  exit 0
-fi
+# #12519: --stop prints, creates and starts nothing.
+if [ "$STOP" -eq 0 ]; then
+  echo "sandbox_daemon: sandbox dir: $SANDBOX"
+  echo "sandbox_daemon: daemon socket: $DAEMON_SOCK"
+  # #11077: the sandbox flag and data override make `tm launch`/`tm connect`
+  # write their launch files under $SANDBOX/home, not the caller's home.
+  echo "sandbox_daemon: client: TRUSTY_SANDBOX=1 TRUSTY_DATA_DIR_OVERRIDE=$SANDBOX/data TRUSTY_MPM_SOCKET=$DAEMON_SOCK tm <command>"
+  echo "sandbox_daemon: variables passed (names only): $PASSED_NAMES"
+  echo "sandbox_daemon: working directory: $SANDBOX/home"
+  echo "sandbox_daemon: tmux socket: $SOCK"
+  if [ -z "$CRED_NAME" ]; then
+    echo "sandbox_daemon: command: env -i $PASSED_NAMES $BIN daemon --sandbox"
+  else
+    echo "sandbox_daemon: credential: $CRED_NAME, by vault reference (not shown)"
+    echo "sandbox_daemon: command: $BIN secrets exec --env $CRED_NAME=<ref> -- $SCRIPT_DIR/lib/sandbox_exec.sh $SANDBOX $BIN $CRED_NAME"
+  fi
 
-mkdir -p "$SANDBOX/home" "$SANDBOX/data"
-sip_write sandbox_daemon "$SANDBOX" || exit 1
-# #12423: the marker teardown requires before it sweeps <dir>.
-sbx_mark "$SANDBOX" sandbox_daemon || die "cannot write the sandbox marker in $SANDBOX"
-# #9161: never the caller's cwd; see the Working directory note in the header.
-# CDPATH stays set: the path is absolute, and CDPATH never rewrites one.
-cd "$SANDBOX/home" || die "cannot enter <dir>/home: $SANDBOX/home"
-# #9557: 0700, since the daemon refuses a socket dir others can write.
-{ mkdir -p "$TMUX_DIR" && chmod 700 "$TMUX_DIR"; } || die "cannot create the tmux socket dir: $TMUX_DIR"
+  if [ "$DRY_RUN" -eq 1 ]; then
+    echo "sandbox_daemon: dry run; nothing started"
+    exit 0
+  fi
+
+  mkdir -p "$SANDBOX/home" "$SANDBOX/data"
+  sip_write sandbox_daemon "$SANDBOX" || exit 1
+  # #12423: the marker teardown requires before it sweeps <dir>.
+  sbx_mark "$SANDBOX" sandbox_daemon || die "cannot write the sandbox marker in $SANDBOX"
+  # #9161: never the caller's cwd; see the Working directory note in the header.
+  # CDPATH stays set: the path is absolute, and CDPATH never rewrites one.
+  cd "$SANDBOX/home" || die "cannot enter <dir>/home: $SANDBOX/home"
+  # #9557: 0700, since the daemon refuses a socket dir others can write.
+  { mkdir -p "$TMUX_DIR" && chmod 700 "$TMUX_DIR"; } || die "cannot create the tmux socket dir: $TMUX_DIR"
+fi
 
 # sbx_tmux ARGS...: tmux with no inherited TMUX; callers always pass -S.
 sbx_tmux() { env -i PATH="$PATH" tmux "$@"; }
@@ -438,6 +474,15 @@ teardown() {
   fi
   return "$failed"
 }
+
+# #12519: a dead launcher's <dir>: teardown only, then exit.
+if [ "$STOP" -eq 1 ]; then
+  echo "sandbox_daemon: --stop: tearing down $SANDBOX"
+  STATUS=0
+  teardown || STATUS=1
+  rm -f "$SANDBOX/daemon.pid"
+  exit "$STATUS"
+fi
 
 if [ -z "$CRED_NAME" ]; then
   # `${EXTRA[@]+...}`: bash 3.2 treats an empty array as unset under `set -u`.
