@@ -26,9 +26,17 @@ CLOCK = [T0]
 db.time.time = lambda: CLOCK[0]
 db.os.killpg = lambda pid, sig: None
 db.PRIORITY = ("org-a/alpha",)
-db.DUETTO_OWNERS = {"org-b"}
-db.GH_DUETTO = "<cfg-b>"
-db.GH_BOB = "<cfg-a>"
+
+# The per-owner gh config rig, found by shape rather than by name: the one
+# module-level owner set, then the two ~/.config/gh-* directories in source
+# order (the owner set's directory first, the default second).
+OWNER_SETS = [k for k, v in vars(db).items() if k.endswith("_OWNERS") and isinstance(v, set)]
+GH_DIRS = [k for k, v in vars(db).items()
+           if isinstance(v, str) and v.startswith(os.path.expanduser("~/.config/gh-"))]
+assert len(OWNER_SETS) == 1 and len(GH_DIRS) == 2, (len(OWNER_SETS), len(GH_DIRS))
+setattr(db, OWNER_SETS[0], {"org-b"})
+setattr(db, GH_DIRS[0], "<cfg-b>")
+setattr(db, GH_DIRS[1], "<cfg-a>")
 db.POOL = 1
 sys.stderr = open(os.devnull, "w")
 

@@ -83,7 +83,7 @@ pub const PR_FIELDS: &str = "number,title,body,headRefName,headRefOid,url,state,
 pub struct RefreshRig {
     /// Repos always fetched first, with the shorter PR TTL (`PRIORITY`).
     pub priority: Vec<String>,
-    /// The gh config directory per owner (`GH_DUETTO`, `GH_BOB`).
+    /// The per-owner gh config directories and the default one.
     pub gh_dirs: GhDirs,
 }
 
