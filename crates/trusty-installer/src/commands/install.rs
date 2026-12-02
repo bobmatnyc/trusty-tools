@@ -823,6 +823,8 @@ async fn install_one(m: &StableMember) -> anyhow::Result<InstalledBinary> {
                     bin_path.display(),
                 );
             }
+            // #12470: the CLI alone is not a working trusty-summarizer.
+            download::verify_companions(&m.crate_name, &bin_path).await?;
             Ok(InstalledBinary {
                 path: bin_path,
                 version,
@@ -875,8 +877,9 @@ async fn install_one(m: &StableMember) -> anyhow::Result<InstalledBinary> {
 ///
 /// Why (#12470): the step is injected so a test can stand in a `cargo install`
 /// that succeeds without running cargo.
-/// What: awaits `cargo_step`, health-gates `bin_path` with `--version`, and
-/// returns the [`InstalledBinary`] it reports.
+/// What: awaits `cargo_step`, health-gates `bin_path` with `--version` and
+/// [`crate::download::verify_companions`], and returns the [`InstalledBinary`]
+/// it reports.
 /// Test: `tests::a_cli_only_cargo_fallback_fails_the_install_naming_the_converter`.
 async fn install_via_cargo(
     crate_name: &str,
@@ -893,6 +896,8 @@ async fn install_via_cargo(
                 bin_path.display()
             )
         })?;
+    // #12470: `cargo install trusty-summarizer` builds the CLI only.
+    crate::download::verify_companions(crate_name, &bin_path).await?;
     let version = super::update_engine::extract_version_from_line(&reported)
         .unwrap_or_else(|| reported.trim().to_owned());
     Ok(InstalledBinary {

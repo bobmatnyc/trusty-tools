@@ -648,6 +648,8 @@ async fn upgrade_one(
             // #4964: no `cargo install` on this branch — only activation.
             let applied = verify_applied(c, Some(&version), &reported)
                 .map_err(|e| placed_state_error(e, &bin_path, &reported))?;
+            // #12470: the CLI alone is not a working trusty-summarizer.
+            download::verify_companions(&c.crate_name, &bin_path).await?;
             finish_member(c, applied, bin_path, path_env, signer).await
         }
         // #5518: verification failed — abort this candidate instead of
@@ -690,8 +692,9 @@ async fn upgrade_one(
 ///
 /// Why (#12470): the step is injected so a test can stand in a `cargo install`
 /// that succeeds without running cargo.
-/// What: awaits `cargo_step`, probes `bin_path` with `--version` and, #8642,
-/// requires that version to advance the install. Returns the applied version.
+/// What: awaits `cargo_step`, probes `bin_path` with `--version`, requires
+/// that version to advance the install (#8642), then runs
+/// [`crate::download::verify_companions`]. Returns the applied version.
 /// Test: `tests::a_cli_only_cargo_fallback_fails_the_upgrade_naming_the_converter`.
 async fn upgrade_via_cargo(
     c: &UpdateCandidate,
@@ -701,7 +704,11 @@ async fn upgrade_via_cargo(
     cargo_step.await?;
     let reported = trusty_common::update::verify_installed_binary_at_path(bin_path).await?;
     // #8642: cargo could not advance it either → an error, not "ok".
-    verify_applied(c, None, &reported).map_err(|e| placed_state_error(e, bin_path, &reported))
+    let applied = verify_applied(c, None, &reported)
+        .map_err(|e| placed_state_error(e, bin_path, &reported))?;
+    // #12470: `cargo install trusty-summarizer` builds the CLI only.
+    crate::download::verify_companions(&c.crate_name, bin_path).await?;
+    Ok(applied)
 }
 
 /// Activate (daemon) or shadow-check (non-daemon) a verified upgrade.

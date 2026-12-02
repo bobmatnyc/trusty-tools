@@ -243,13 +243,15 @@ async fn an_archive_with_the_converter_places_both_binaries() {
 
 /// Why (#12470): an archive without the converter installed the CLI alone
 /// with a warn line, so PDF and Office files failed later with no install
-/// error. That is a broken release, and the install must say so.
+/// error. The prebuilt path must refuse it and name the converter.
 /// What: an archive with `trusty-summarizer` only; asserts the outcome is a
 /// `Fallback` whose archive failure names `trusty-summarizer-convert`, and
-/// that nothing was placed.
+/// that nothing was placed. The cargo fallback that follows is gated by
+/// `companions::verify_companions` (see the install and upgrade
+/// `a_cli_only_cargo_fallback_*` tests).
 /// Test: This is the test.
 #[tokio::test]
-async fn an_archive_without_the_converter_fails_the_install() {
+async fn an_archive_without_the_converter_falls_back_naming_it() {
     let target = tier1();
     let dir = tempfile::tempdir().unwrap();
     let files = [(CRATE, b"#!/bin/sh\n".to_vec())];
