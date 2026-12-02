@@ -23,6 +23,13 @@ printf '%s\n' "$@" > "$here/argv"
 echo $$ > "$here/pid"
 mode=$(cat "$here/mode")
 if [ "$mode" = hang ]; then exec sleep 300; fi
+if [ "$mode" = hangrecord ]; then
+  # #9879: a run that registers, says who it is, then hangs past the timeout.
+  printf '{"hook_event_name":"SessionStart","session_id":"%s","cwd":"%s","source":"startup"}' "$TM_9879_RECORD_ID" "$PWD" \
+    | "$TM_9879_HOOK_BIN" hook > /dev/null 2>&1
+  printf '{"type":"system","subtype":"init","session_id":"%s"}\n' "$TM_9879_RECORD_ID"
+  exec sleep 300
+fi
 if [ "$mode" = hook ]; then
   # The `--settings` body must carry a plain `<exe> hook` command; it is run
   # as the built tm, which the carrier never names (it refuses a build path).
@@ -437,6 +444,16 @@ async fn sessions(s: &Scratch, socket: &Path, args: &[&str]) -> Output {
         .expect("run tm sessions")
 }
 
+/// A real daemon state under `s`, served on a fresh socket.
+async fn serve_daemon(s: &Scratch) -> crate::common::socket::DaemonSocket {
+    let paths = trusty_mpm::core::paths::FrameworkPaths::under(s.root.join("fw"));
+    for dir in [&paths.hooks, &paths.instructions, &paths.agents] {
+        std::fs::create_dir_all(dir).expect("framework dir");
+    }
+    let state = std::sync::Arc::new(trusty_mpm::daemon::state::DaemonState::with_paths(&paths));
+    crate::common::socket::serve_state(state).await
+}
+
 /// #9879 AC4: a run is recorded like any session and is not live afterwards.
 /// The fake sends `SessionStart`, `UserPromptSubmit` and `SessionEnd` through
 /// the built `tm hook` to a real in-process daemon; `tm sessions info` and
@@ -444,14 +461,8 @@ async fn sessions(s: &Scratch, socket: &Path, args: &[&str]) -> Output {
 /// `tm sessions ls` lists no live session for it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_run_is_recorded_and_ends_stopped() {
-    use std::sync::Arc;
     let s = Scratch::new("record");
-    let paths = trusty_mpm::core::paths::FrameworkPaths::under(s.root.join("fw"));
-    for dir in [&paths.hooks, &paths.instructions, &paths.agents] {
-        std::fs::create_dir_all(dir).expect("framework dir");
-    }
-    let state = Arc::new(trusty_mpm::daemon::state::DaemonState::with_paths(&paths));
-    let daemon = crate::common::socket::serve_state(Arc::clone(&state)).await;
+    let daemon = serve_daemon(&s).await;
     let hook_bin = PathBuf::from(tm_command_in(&s.home).get_program());
     let id = PathBuf::from(RECORD_ID);
     let (child, _stub) = s.start(
@@ -511,4 +522,43 @@ fn an_unreachable_daemon_warns_and_the_run_still_succeeds() {
     assert_eq!(out.status.code(), Some(0), "stderr: {stderr}");
     assert_eq!(text(&out.stdout), "PONG\n");
     assert!(stderr.contains(NOT_RECORDED), "no warning: {stderr}");
+}
+
+/// #9879 AC4 (critic HIGH): a run the timeout kills runs no `SessionEnd` hook
+/// of its own, so `tm prompt` ends the record itself: it reads `Stopped`,
+/// never `Active`, and the exit code stays 124.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_timed_out_run_leaves_its_record_stopped() {
+    let s = Scratch::new("hangrecord");
+    let daemon = serve_daemon(&s).await;
+    let hook_bin = PathBuf::from(tm_command_in(&s.home).get_program());
+    let id = PathBuf::from(RECORD_ID);
+    let (child, _stub) = s.start(
+        &["go", "--timeout-secs", "15"],
+        "",
+        &[
+            ("TRUSTY_MPM_SOCKET", daemon.path.as_path()),
+            ("TM_9879_HOOK_BIN", hook_bin.as_path()),
+            ("TM_9879_RECORD_ID", id.as_path()),
+        ],
+    );
+    let out = tokio::task::spawn_blocking(move || child.wait_with_output())
+        .await
+        .expect("join")
+        .expect("wait tm");
+    assert_failed_without_result(&out, 124, "a timeout");
+
+    let info = sessions(&s, &daemon.path, &["info", RECORD_ID]).await;
+    assert!(info.status.success(), "info: {}", text(&info.stderr));
+    let record: serde_json::Value = serde_json::from_slice(&info.stdout).expect("info JSON");
+    assert_eq!(
+        record["status"], "Stopped",
+        "the killed run reads live: {record}"
+    );
+    let events = sessions(&s, &daemon.path, &["events", RECORD_ID]).await;
+    assert!(
+        text(&events.stdout).contains("SessionEnd"),
+        "no SessionEnd: {}",
+        text(&events.stdout)
+    );
 }
