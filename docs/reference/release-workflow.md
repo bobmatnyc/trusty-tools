@@ -634,7 +634,7 @@ context rather than always-on, to preserve BOTH pre-PR behaviors exactly:
 | `trusty-agents` (`tagent`) | N/A — not a `tctl install` member (#4277) | **on** |
 | `trusty-memory` + `trusty-memory-mcp-bridge` | **off** (same ONNX exposure as trusty-search) | **on** |
 | `trusty-analyze` | **off** (same ONNX exposure as trusty-search) | **on** |
-| `trusty-architect` (34 `trusty-architect-*` binaries, #12265) | **off** (untested under Hardened Runtime) | **on** |
+| `trusty-architect` (35 `trusty-architect-*` binaries, #12265) | **off** (untested under Hardened Runtime) | **on** |
 
 trusty-search/embedderd load an ONNX runtime dylib, and Hardened Runtime's
 library-validation restriction has not yet been empirically verified safe for

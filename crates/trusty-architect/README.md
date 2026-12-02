@@ -415,6 +415,36 @@ Departures from the Python:
 - An exception the script does not catch is one `hydrate: error: <Class>:
   <text>` line, exit 1; the script prints a traceback.
 
+## Per-turn hooks (`hooks`, `trusty-architect-hooks`)
+
+The ports of `dash-footer-stop.py`, `ilio-start.py`, `ilio-stop.py` and
+`pending_hook_dedupe.py` (#12291), one verb each. The binary reads the hook
+JSON on stdin, prints the hook's stdout, writes warnings to stderr and
+always exits 0, as the `|| exit 0` wrappers do. No hook config names it
+yet; the `.sh` wrappers still run the Python.
+
+```text
+trusty-architect-hooks {dash-footer-stop|ilio-start|ilio-stop|pending-hook-dedupe} < hook.json
+```
+
+`tests/hooks_parity.rs` and `tests/hooks_w3c2_parity.rs` replay the goldens
+recorded at the W3c baseline; `tests/hooks_bin.rs` replays one per hook
+through the binary.
+
+Departures from the Python:
+
+- The checkout is the one at or above the working directory (an
+  `ARCHITECT.md`), not the script's location; none prints nothing.
+- Every write goes to `<checkout>/local/shadow/hooks/` (ilio-stop's
+  metrics, reject counter and pass log; the dedupe state). The ledger apply
+  is a no-op, and every source `pending-hook-dedupe` reads is empty, so it
+  prints only the user-state and technical-level lines its own throttles
+  make.
+- The owner name comes from the Architect config (`owner_name`,
+  `ARCHITECT_OWNER_NAME`); a config that does not load is a warning and an
+  unset name, which exempts the turn.
+- A hook error the script swallows silently is one stderr line.
+
 ## Checkout setup (`bootstrap`, `trusty-architect-session init | doctor | architect-start`)
 
 The ports of `init.sh`, `doctor.sh` and `architect-start.sh` (#12290 W3b-1),

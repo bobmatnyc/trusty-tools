@@ -46,7 +46,7 @@ use crate::pyjson_load::{PyInt, PyValue};
 use crate::pyval::get;
 use crate::tasks::store_read::PyDoc;
 
-pub use cli::{Kick, Options, run};
+pub use cli::{FooterLineError, Kick, Options, footer_line, run};
 #[doc(hidden)]
 pub use replay::replay;
 

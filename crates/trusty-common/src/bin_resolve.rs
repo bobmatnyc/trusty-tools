@@ -588,6 +588,7 @@ const CRATE_BINARIES: &[(&str, &[&str])] = &[
 // #12289: added session, the W3a-1 session control port.
 // #12294: added il-jobs, the W3e-1 ctx-watch port.
 // #12292: added tasks, the W3d1 task-tracking script entry points.
+// #12291: added hooks, the W3c-3 per-turn hooks binary.
 const ARCHITECT_BINARIES: &[&str] = &[
     "trusty-architect-sched",
     "trusty-architect-aliases",
@@ -600,6 +601,7 @@ const ARCHITECT_BINARIES: &[&str] = &[
     "trusty-architect-dashboard-updates",
     "trusty-architect-dream-catchup",
     "trusty-architect-gh-session-track",
+    "trusty-architect-hooks", // #12291 W3c-3
     "trusty-architect-ids36",
     "trusty-architect-il",
     "trusty-architect-il-agent",
