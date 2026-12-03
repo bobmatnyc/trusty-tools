@@ -28,6 +28,33 @@ regeneration command. The prototype's tests that pass against `fleet-poll.py`
 are ported by name in `tests/classify_ported.rs`, `tests/quiet_ported.rs` and
 `tests/self_ctx_ported.rs`.
 
+### Golden sources (#12433)
+
+Each golden of a script in the #12433 sweep records the commit it was
+recorded from: `source` (an Architect freeze, checked by
+`golden_source::source_problems`) or `bundled_source` (the bundled
+`python/trusty-architect/scripts`, checked by `bundled_source_problems`).
+
+| Golden (`tests/fixtures/`) | Script | Source commit |
+|---|---|---|
+| `session/golden.json` | effort-governor, effort-send, turn-active, architect-idle | freeze `0fbbc81eed`; bundled `6ef3c3d5ad` for effort-governor |
+| `session/golden_control.json` | session-relaunch, self-clear, fleet-restart | freeze `0fbbc81eed`; bundled `6ef3c3d5ad` for session-relaunch, rc-lib, architect_config |
+| `ctxcycle/golden.json` | ctx-cycle (not bundled) | freeze `0fbbc81eed` |
+| `ctxwatch/golden.json` | ctx-watch | bundled `6ef3c3d5ad` |
+| `ilcron/golden.json` | il-cron | freeze `0fbbc81eed` (removals kept, see Cadence jobs) |
+| `ilarchive/golden.json` | il-archive | freeze `0fbbc81eed` |
+| `hydrate/golden.json` | hydrate (not bundled) | freeze `0fbbc81eed` |
+| `bootstrap/golden.json` | init, doctor (not bundled), architect-start | freeze `0fbbc81eed`; bundled `6ef3c3d5ad` for architect-start, architect_config |
+| `secrets_client/dbro.json` | db-ro (not bundled) | freeze `0fbbc81eed` |
+| `secrets_client/secret_run.json` | secret-run (not bundled) | freeze `0fbbc81eed` |
+| `input_state/golden.json` | input-state | freeze `0fbbc81eed` |
+
+The `il-cron` and `il-archive` goldens stay at the freeze: the port keeps
+the freeze's behaviour where the bundled copy removed it, and each other
+difference is a departure below. Goldens outside the sweep that carry no
+source record: `build/cancel/cases.json`, `chat/goldens.json`,
+`dashboard/*`, `instructions/goldens.json`, `transcript/goldens.json`.
+
 ## What it provides
 
 - `Tmux`: one tmux command per `run` call. `SystemTmux` spawns `tmux`
@@ -263,7 +290,13 @@ trusty-architect-il-jobs ctx-watch [--json] [--now ISO] [--no-state] [--session 
 
 The script's variables (`IL_SCHEDULE`, `SESSIONS_DIR`, `TRANSCRIPT_BASE`,
 `SUPERVISOR_INBOX_DIR`, `CTX_PROXY_LOG`, `CTX_CYCLE_JSONL`) override the
-defaults. `tests/ctxwatch_parity.rs` replays the frozen script's goldens.
+defaults. `tests/ctxwatch_parity.rs` replays the bundled script's goldens
+(`python/trusty-architect/scripts` at `6ef3c3d5ad`, #12433).
+
+The built-in bar is the bundled copy's: `bar_ctx` 250,000 and
+`approach_ctx` 220,000 (#12433). An installation sets its own in the
+schedule's `thresholds` (`bar_ctx`, `approach_ctx`), and a schedule entry's
+own `thresholds` win over the schedule's.
 `ctx-cycle` (W3a-3) uses the library readers: `iso`, `parse_iso`,
 `state_path_for`, `entry_dir`, `datg_env`, `read_il`, `registry_entry`,
 `transcript_for`, `last_turn`, `ctx_of`, `load_schedule`, `thresholds_for`.
@@ -294,6 +327,17 @@ Departures from the Python:
   `ctx-watch: <Class>: <text>` line, exit 1, with nothing written; the
   script prints a traceback.
 - The `pane_idle` argument of `evaluate` is not ported: no caller passes it.
+- #12433: the port keeps what the bundled copy removed from the P2 freeze,
+  because `ctx-cycle` and `il-cron` need it:
+  - The Architect-only bar: for the `ARCHITECT_SESSION` entry, a positive
+    integer `thresholds.architect_bar_ctx` sets its bar, approach and guard
+    (the bundled `ctx_bar.py` rule). The bundled `ctx-watch.py` ignores the
+    key, so a 410k Architect at a 450k bar gets no S5 there
+    (`architect-bar` golden case).
+  - `datg/<session>/` is the state home only once it holds a `state.json`.
+    The bundled copy takes any directory, so an attachments-only directory
+    hides the live `datg/state.json` (`il_state_paths_follow_the_entry_only`).
+  - `entry_dir`, `datg_env` and `il_task_complete` stay in the library.
 
 ## Archive to memory (`ilarchive`, `trusty-architect-il-jobs il-archive`)
 
@@ -329,6 +373,14 @@ Departures from the Python:
 - A dashboard note's items are counted by item. The script re-splits the
   note body, so a line break in `created` lets one note delete the next
   note's first item before that note is written.
+- #12433: `dashboard retire --keep-free` defaults to a quarter of the id
+  space, 289 of 1,156. Ids are a prefix letter plus two base-34 digits (owner
+  id-scheme ruling, 2026-11-12). The bundled `il-archive.py` default of 64
+  predates that scheme: it is a quarter of the 256-id hex space. The bundled
+  copy now reads `dashboard_derive.SPACE // 4`, the same rule; its
+  `dashboard_derive` is still hex, so the value there stays 64. The bundled copy also re-checks `status == done`
+  before a delete; the port's candidates come from the same snapshot, done
+  items only, so no item differs.
 
 ## Cadence jobs (`ilcron`, `trusty-architect-il-jobs il-cron`)
 
@@ -374,6 +426,16 @@ Departures from the Python:
   and no variable refuses, exit 1.
 - The command line exits 1 when a cycle raised an error or config alert, and
   `--list` of a state that does not load exits 1; the script exits 0.
+- #12433: the port keeps what the bundled copy removed from the P2 freeze,
+  and its goldens stay recorded from `0fbbc81eed`:
+  - `prune` also runs `il-archive pm-ledger prune` per initialized project
+    (SPEC-IL-01 section 3.4); the bundled copy skips that memory step.
+  - Each datg and il-archive child gets `DATG_STATE_DIR` set to the entry's
+    own directory, and `rotate` uses that directory, so two PMs in one
+    project never read each other's state.
+  - `size-check` names the file and where its bytes are (`size_report`), and
+    keeps the 8 KB default bar with a per-session `size_bar`; the bundled
+    copy prints the session and size against `datg_store`'s bar (32 KB).
 
 ## Fleet report (`bootstrap::hydrate`, `trusty-architect-il-jobs hydrate`)
 
