@@ -268,6 +268,51 @@ mod tests {
         assert!(resp.first_tool_calls().is_empty());
     }
 
+    /// Why (#12453): OpenRouter sends `message.reasoning` as a string for a
+    /// reasoning model and as `null` otherwise. The OpenAI-compatible adapter
+    /// parses its raw body into `ChatResponse`, so that key must stay ignored,
+    /// whatever its shape, as it was before reasoning blocks existed.
+    /// What: each provider shape parses, with empty reasoning and the same
+    /// content and tool calls.
+    /// Test: itself.
+    #[test]
+    fn provider_reasoning_key_is_ignored_in_any_shape() {
+        let shapes = [
+            ("string", r#""thinking...""#),
+            ("null", "null"),
+            ("number", "7"),
+            ("object", r#"{"effort":"high"}"#),
+            (
+                "block array",
+                r#"[{"type":"text","text":"t","signature":"s"}]"#,
+            ),
+        ];
+        // Every shape is checked before the assert, so a failure names them all.
+        let mut failures = Vec::new();
+        for (name, reasoning) in shapes {
+            let fixture = format!(
+                r#"{{"id":"gen-or","model":"deepseek/deepseek-r1","choices":[{{"message":{{
+                    "role":"assistant","content":"Hello","reasoning":{reasoning},
+                    "tool_calls":[{{"id":"call_1","type":"function",
+                        "function":{{"name":"get_weather","arguments":"{{}}"}}}}]}},
+                    "finish_reason":"tool_calls"}}],"usage":{{}}}}"#
+            );
+            match serde_json::from_str::<ChatResponse>(&fixture) {
+                Err(e) => failures.push(format!("{name}: does not parse: {e}")),
+                Ok(resp) => {
+                    let msg = &resp.choices[0].message;
+                    let same = msg.content.as_deref() == Some("Hello")
+                        && msg.tool_calls.len() == 1
+                        && msg.reasoning.is_empty();
+                    if !same {
+                        failures.push(format!("{name}: parsed differently: {msg:?}"));
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
     /// Why: recorders must prefer the resolved model, falling back to requested.
     /// Test: itself.
     #[test]
