@@ -674,7 +674,10 @@ fn gzip_round_trips_through_flate2() {
     for path in ["/", "/api/harness", "/api/sessions"] {
         let gz = [host.clone(), ("Accept-Encoding", "gzip".to_owned())];
         let zipped = parse(&send(&r.server, "GET", path, &gz, ""), &r.tree);
-        let plain = parse(&send(&r.server, "GET", path, &[host.clone()], ""), &r.tree);
+        let plain = parse(
+            &send(&r.server, "GET", path, std::slice::from_ref(&host), ""),
+            &r.tree,
+        );
         assert!(zipped.gzip || plain.body.len() <= 1400, "{path} gzipped");
         assert_eq!(zipped.body, plain.body, "{path}");
     }
