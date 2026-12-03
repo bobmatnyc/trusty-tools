@@ -1,0 +1,87 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "a2e093f551036500d7933966097d25c001eccd39",
+  "scripts_tree": "fc0fade3ef3b9f709d8b0a21373fd9816cc2ae61",
+  "scripts": {
+   "dashboard_alerts.py": "77c897ce891de87e95113f616a9e3a718c54bc0c",
+   "dashboard_archctx.py": "fec9ce4d90bab46958cd8a42c6775929df149860",
+   "dashboard_il.py": "aab1ca89f9faf83ef278e04bf05dc21d1dcb3131",
+   "dashboard_projects.py": "4f64ea816703fb3e370664396445df89446ba5bb",
+   "self-ctx.py": "e47ab52fe495a249265f227a769f20870a6d1e06"
+  }
+ },
+ "view": "archctx",
+ "cases": [
+  {
+   "name": "main",
+   "files": {
+    "arch/local/il-schedule.json": "{\n \"thresholds\": {\n  \"approach_ctx\": 150000,\n  \"bar_ctx\": 200001.0\n }\n}",
+    "arch/local/il/.trusty-mpm/datg/state.json": "{\n \"tasks\": [\n  {\n   \"id\": \"qa-Tgk\",\n   \"title\": \"  spaced \\t out\\n title \",\n   \"status\": \"open\"\n  },\n  {\n   \"id\": \"qa-Tgm\",\n   \"title\": \"tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt\",\n   \"status\": \"running\"\n  },\n  {\n   \"id\": \"qa-Tgn\",\n   \"title\": \"closed\",\n   \"status\": \"done\"\n  },\n  \"junk\",\n  {\n   \"id\": 9,\n   \"title\": null,\n   \"status\": \"open\"\n  }\n ]\n}",
+    "projects/$ENCROOT-arch/s1.jsonl": "{\"type\": \"user\", \"entrypoint\": \"cli\"}\n{\"type\": \"assistant\", \"entrypoint\": \"cli\", \"message\": {\"usage\": {\"input_tokens\": 10, \"cache_read_input_tokens\": 120000, \"cache_creation_input_tokens\": 3456}}}\n"
+   },
+   "call": {
+    "projects_dir": "$ROOT/projects",
+    "root": "$ROOT/arch"
+   },
+   "expect": "{\"ctx_k\": 123.5, \"approach_k\": 150.0, \"bar_k\": 200.0, \"tasks\": [{\"id\": \"qa-Tgk\", \"title\": \"spaced out title\", \"state\": \"open\"}, {\"id\": \"qa-Tgm\", \"title\": \"tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt\", \"state\": \"open\"}, {\"id\": \"9\", \"title\": \"\", \"state\": \"open\"}]}"
+  },
+  {
+   "name": "architect-bar",
+   "files": {
+    "arch/local/il-schedule.json": "{\n \"thresholds\": {\n  \"approach_ctx\": 1,\n  \"bar_ctx\": 2,\n  \"architect_bar_ctx\": 333333\n }\n}",
+    "projects/$ENCROOT-arch/s1.jsonl": "{\"type\": \"user\", \"entrypoint\": \"sdk-cli\"}\n{\"type\": \"assistant\", \"entrypoint\": \"sdk-cli\", \"message\": {\"usage\": {\"input_tokens\": 0}}}\n"
+   },
+   "call": {
+    "projects_dir": "$ROOT/projects",
+    "root": "$ROOT/arch"
+   },
+   "expect": "{\"ctx_k\": null, \"approach_k\": 300.0, \"bar_k\": 333.3, \"tasks\": []}"
+  },
+  {
+   "name": "no-root",
+   "files": {},
+   "call": {
+    "projects_dir": "$ROOT/projects",
+    "root": null
+   },
+   "expect": "{\"ctx_k\": null, \"approach_k\": null, \"bar_k\": null, \"tasks\": []}"
+  },
+  {
+   "name": "missing-everything",
+   "files": {
+    "arch/local/il/.trusty-mpm/datg/state.json": "{bad"
+   },
+   "call": {
+    "projects_dir": "$ROOT/projects",
+    "root": "$ROOT/arch"
+   },
+   "expect": "{\"ctx_k\": null, \"approach_k\": null, \"bar_k\": null, \"tasks\": []}"
+  },
+  {
+   "name": "bad-thresholds",
+   "files": {
+    "arch/local/il-schedule.json": "{\n \"thresholds\": [\n  \"x\"\n ]\n}",
+    "arch/local/il/.trusty-mpm/datg/state.json": "[\n \"not\",\n \"a\",\n \"dict\"\n]"
+   },
+   "call": {
+    "projects_dir": "$ROOT/projects",
+    "root": "$ROOT/arch"
+   },
+   "expect": "{\"ctx_k\": null, \"approach_k\": null, \"bar_k\": null, \"tasks\": []}"
+  },
+  {
+   "name": "tasks-not-iterable",
+   "files": {
+    "arch/local/il/.trusty-mpm/datg/state.json": "{\n \"tasks\": 3\n}"
+   },
+   "call": {
+    "projects_dir": "$ROOT/projects",
+    "root": "$ROOT/arch"
+   },
+   "expect": {
+    "raised": "TypeError: 'int' object is not iterable"
+   }
+  }
+ ]
+}

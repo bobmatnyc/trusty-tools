@@ -437,7 +437,7 @@
    ],
    [
     0,
-    ""
+    "WARN: relay has no 'Task: <id>' token (task-assign relays carry one; --no-task to override)"
    ]
   ],
   [
@@ -452,6 +452,34 @@
    [
     0,
     "WARN: relay has no 'Task: <id>' token (task-assign relays carry one; --no-task to override)"
+   ]
+  ],
+  [
+   "warn",
+   [
+    "[Other via Codex] go",
+    "task-assign",
+    false,
+    false,
+    "tm-b"
+   ],
+   [
+    0,
+    "WARN: relay has no 'Task: <id>' token (task-assign relays carry one; --no-task to override)"
+   ]
+  ],
+  [
+   "warn",
+   [
+    "see [Owner via Codex",
+    "task-assign",
+    false,
+    false,
+    "tm-b"
+   ],
+   [
+    0,
+    ""
    ]
   ],
   [
@@ -576,8 +604,8 @@
     "tm-a"
    ],
    [
-    0,
-    ""
+    1,
+    "REFUSED: relay has no 'Task: <id>' token (task-assign relays carry one; --no-task to override)"
    ]
   ],
   [
@@ -592,6 +620,34 @@
    [
     1,
     "REFUSED: relay has no 'Task: <id>' token (task-assign relays carry one; --no-task to override)"
+   ]
+  ],
+  [
+   "refuse",
+   [
+    "[Other via Codex] go",
+    "task-assign",
+    false,
+    false,
+    "tm-b"
+   ],
+   [
+    1,
+    "REFUSED: relay has no 'Task: <id>' token (task-assign relays carry one; --no-task to override)"
+   ]
+  ],
+  [
+   "refuse",
+   [
+    "see [Owner via Codex",
+    "task-assign",
+    false,
+    false,
+    "tm-b"
+   ],
+   [
+    0,
+    ""
    ]
   ],
   [
@@ -639,9 +695,13 @@
  ],
  "log": [
   "{\"ts\": \"<TS>\", \"kind\": \"relay\", \"who\": \"tm-a\", \"reason\": \"task-assign relay without a Task token\"}",
+  "{\"ts\": \"<TS>\", \"kind\": \"relay\", \"who\": \"tm-a\", \"reason\": \"task-assign relay without a Task token\"}",
+  "{\"ts\": \"<TS>\", \"kind\": \"relay\", \"who\": \"tm-b\", \"reason\": \"task-assign relay without a Task token\"}",
   "{\"ts\": \"<TS>\", \"kind\": \"relay\", \"who\": \"tm-b\", \"reason\": \"task-assign relay without a Task token\"}",
   "{\"ts\": \"<TS>\", \"kind\": \"relay\", \"who\": \"tm-\u00e9\", \"reason\": \"task-assign relay without a Task token\"}",
   "{\"ts\": \"<TS>\", \"kind\": \"relay\", \"who\": \"tm-a\", \"reason\": \"task-assign relay without a Task token\"}",
+  "{\"ts\": \"<TS>\", \"kind\": \"relay\", \"who\": \"tm-a\", \"reason\": \"task-assign relay without a Task token\"}",
+  "{\"ts\": \"<TS>\", \"kind\": \"relay\", \"who\": \"tm-b\", \"reason\": \"task-assign relay without a Task token\"}",
   "{\"ts\": \"<TS>\", \"kind\": \"relay\", \"who\": \"tm-b\", \"reason\": \"task-assign relay without a Task token\"}",
   "{\"ts\": \"<TS>\", \"kind\": \"relay\", \"who\": \"tm-\u00e9\", \"reason\": \"task-assign relay without a Task token\"}"
  ]

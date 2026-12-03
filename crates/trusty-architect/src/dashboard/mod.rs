@@ -51,6 +51,7 @@ pub mod schema_check;
 pub mod store;
 pub mod tally;
 pub mod verbs;
+pub mod views; // See #12299
 
 pub use derive::{GoalSessions, RunProgress, goal_sessions, ordered, run_progress};
 pub use error::DashError;

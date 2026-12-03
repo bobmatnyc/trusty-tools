@@ -1197,3 +1197,52 @@ $R record --out $D/rate-limits.json --stdin-file $S/rate-limits.stdin --env TM_B
   --seed $S/rate-limits/cfg=cfg -- $P/statusline-tee.sh
 $R replay $D/*.json -- <target>/debug/trusty-architect-statusline-tee
 ```
+
+## task_pulse, task_tag, task_steer, task_reconcile, factory_tasks, work_driver and goal_reconcile (#12471 item e)
+
+The #12293 AC1 replay clause: eighty-five runs of the W3d2 and W3d3 task
+scripts, replayed in `tests/replay_tasks_w3d.rs` against
+`examples/replay_port/tasks_w3d.rs`, which runs each script's
+`trusty-architect-tasks` verb. `gen_tasks_w3d.py` holds every case and
+records them; every input is synthetic (`aq-` ledger ids, `pm-` session
+names, a PM transcript as `inbox/pm-messages.jsonl`, and `tasks.db` as the
+SQL text `local/cache/tasks.sql`). The Python reference is the Architect
+checkout at `29498ef7cfc5bc9c208f0d1edecfc647600f1a24`, exported with
+`git archive` to a temp directory. All runs use `--clock 1795784400`.
+
+Each script runs through the `driver.py` in its directory. A driver points
+the script's checkout at the sandbox root and its writes at the trial store
+`local/cache/shadow`, where the port writes (#12293): dashboard updates as
+lines of `dashboard-writes.jsonl`, the pulse and work-driver state, the
+compliance misses, the push state, the consolidation marker and the trial
+ledger. `task_reconcile` builds `tasks.db` from `tasks.sql` and removes it
+after the run, on both sides. `work_driver.py` has no `main()`; its driver
+runs `step()` on the port's `--cycle FILE` surface. A traceback is printed
+as the one line the port prints. The frozen `task_tag.py` names one person
+in its voice-relay marker; the port reads the name from the Architect
+config's `owner_name`, so every `task_tag` case seeds `local/architect.json`
+with the synthetic name `Owner`, and the `task_tag` driver builds the marker
+from that config.
+
+The five differences the first recording round found (#12471) are fixed in
+the port and recorded: `add-long-text` (1300 characters of steering text),
+`relay-voice` and `relay-voice-other-name` (only the configured owner's
+marker counts), `seed-dry-run-ids` (a dry run names one next id for every
+session), `usage-no-cmd` (the usage wraps as argparse does), and
+`seed-dry-run-no-log` and `signals-dry-run-no-log` (a dry run creates no
+trial log).
+
+Not recorded:
+
+- The default `--by tm-architect` of `task_steer.py add` is a session-shaped
+  token that a recording refuses, so every steering case passes `--by`.
+- `factory_tasks.py` with an unknown command (argparse's `invalid choice`)
+  and `-h`: the port's text differs (#12471 follow-ups).
+- A `task_tag` config that does not load.
+
+Regenerate (never inside the live checkout):
+
+```sh
+git -C <architect> archive <sha> scripts | tar -x -C $TMP
+python3 -I -B tests/fixtures/replay/gen_tasks_w3d.py $TMP/scripts <target>/debug/trusty-architect-replay [script...]
+```
