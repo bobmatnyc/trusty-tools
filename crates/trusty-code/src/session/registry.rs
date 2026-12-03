@@ -296,6 +296,9 @@ struct Execution {
 pub struct SessionRegistry {
     sessions: Mutex<HashMap<String, SessionEntry>>,
     ring_capacity: usize,
+    /// #12518: writes managed sessions to trusty-memory; `None` keeps state
+    /// in memory only (see `registry_durable.rs`).
+    durable: Option<Arc<super::durable::DurableStore>>,
 }
 
 impl Default for SessionRegistry {
@@ -318,6 +321,7 @@ impl SessionRegistry {
         Self {
             sessions: Mutex::new(HashMap::new()),
             ring_capacity,
+            durable: None,
         }
     }
 
@@ -868,7 +872,8 @@ impl SessionRegistry {
                 existing.push_user(task);
                 existing
             }
-            None => Transcript::seed(system, task),
+            // #12518: a restored session continues from its text history.
+            None => self.seed_pm_transcript(id, system, task),
         })
     }
 
@@ -910,11 +915,14 @@ impl SessionRegistry {
     /// Test: `registry_tests::set_mode_stores_on_session`,
     /// `registry_tests::set_mode_unknown_session_errors`.
     pub fn set_mode(&self, id: &str, mode: HarnessMode) -> Result<(), RpcError> {
-        let mut sessions = self.lock();
-        let entry = sessions
-            .get_mut(id)
-            .ok_or_else(|| RpcError::session_not_found(id))?;
-        entry.session.mode = Some(mode);
+        {
+            let mut sessions = self.lock();
+            let entry = sessions
+                .get_mut(id)
+                .ok_or_else(|| RpcError::session_not_found(id))?;
+            entry.session.mode = Some(mode);
+        }
+        self.stage_durable_record(id); // #12518
         Ok(())
     }
 
@@ -1001,6 +1009,7 @@ impl SessionRegistry {
                 status: status.as_str().to_string(),
             },
         );
+        self.stage_durable_record(id); // #12518
     }
 
     /// Lock the session map, recovering from poisoning.
@@ -1087,6 +1096,11 @@ mod todo_ops;
 /// `events` above.
 #[path = "registry_managed_id.rs"]
 mod managed_id_ops;
+
+/// #12518 (S2a): durable-state hooks and the adopt-arm restore.
+#[path = "registry_durable.rs"]
+mod durable_ops;
+pub(crate) use durable_ops::AdoptLookup;
 
 #[cfg(test)]
 #[path = "registry_tests.rs"]

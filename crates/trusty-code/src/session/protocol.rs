@@ -393,8 +393,20 @@ async fn create(
         .map_err(|e| RpcError::invalid_argument(format!("session.create: {e}")))?;
     let managed =
         super::managed_id::parse_param(p.managed_session_id.as_deref(), "session.create")?;
-    // #12518: a known managed id is adopted under the reuse guards.
-    if let Some(existing) = managed.as_deref().and_then(|id| registry.status(id).ok()) {
+    // #12518: a known managed id is adopted under the reuse guards; one with
+    // a durable record is restored first, and an unreadable memory fails closed.
+    let mut durable_target = None;
+    let known = match managed.as_deref() {
+        Some(id) => match registry.lookup_managed(id, &binding).await? {
+            super::registry::AdoptLookup::Known(session) => Some(*session),
+            super::registry::AdoptLookup::Mint(target) => {
+                durable_target = target;
+                None
+            }
+        },
+        None => None,
+    };
+    if let Some(existing) = known {
         let shape = if p.delegate {
             super::managed_id::ShapeRequest::Delegating
         } else {
@@ -409,7 +421,8 @@ async fn create(
         )?;
         return Ok(json!(existing));
     }
-    protocol_workstream::mint_bound_session(
+    let managed_id = managed.clone();
+    let created = protocol_workstream::mint_bound_session(
         registry,
         workstreams,
         p.workstream_id.as_deref(),
@@ -426,7 +439,13 @@ async fn create(
                 .id),
         },
     )
-    .await
+    .await?;
+    // #12518: a minted managed session's record is durable before the reply.
+    if let Some(id) = managed_id {
+        registry.track_durable(&id, durable_target);
+        registry.flush_durable(&id).await;
+    }
+    Ok(created)
 }
 
 /// `session.list() -> [Session]` (vision spec Axiom 4).

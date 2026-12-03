@@ -77,31 +77,7 @@ impl SessionRegistry {
                 result: None,
                 no_delegate,
             };
-            sessions.insert(
-                id,
-                SessionEntry {
-                    session: session.clone(),
-                    seq: 0,
-                    ring: VecDeque::new(),
-                    attachments: HashMap::new(),
-                    // #8100: nobody is watching a brand-new session yet.
-                    prompters: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
-                    execution: None,
-                    transcript: Vec::new(),
-                    usage: TokenUsage::default(),
-                    cost_usd: None,
-                    pm_transcript: None,
-                    memory_sink: None,
-                    memory_durability: MemoryDurabilityStatus::default(),
-                    memory_outcomes: Default::default(),
-                    readiness: None,
-                    context_budget: None,
-                    context_floor: super::super::registry_context_floor::ContextFloorState::default(
-                    ),
-                    agents: Vec::new(),
-                    search_audit: VecDeque::new(),
-                },
-            );
+            sessions.insert(id, SessionEntry::fresh(session.clone()));
             session
         };
         let id = session.id.clone();
@@ -117,5 +93,33 @@ impl SessionRegistry {
         );
         self.transition(&id, SessionStatus::Running);
         Ok(self.status(&id).unwrap_or(session))
+    }
+}
+
+impl SessionEntry {
+    /// A just-registered session's entry: no events, no run, no transcript.
+    /// Shared by the mint and the #12518 restore.
+    pub(super) fn fresh(session: Session) -> Self {
+        Self {
+            session,
+            seq: 0,
+            ring: VecDeque::new(),
+            attachments: HashMap::new(),
+            // #8100: nobody is watching a brand-new session yet.
+            prompters: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            execution: None,
+            transcript: Vec::new(),
+            usage: TokenUsage::default(),
+            cost_usd: None,
+            pm_transcript: None,
+            memory_sink: None,
+            memory_durability: MemoryDurabilityStatus::default(),
+            memory_outcomes: Default::default(),
+            readiness: None,
+            context_budget: None,
+            context_floor: super::super::registry_context_floor::ContextFloorState::default(),
+            agents: Vec::new(),
+            search_audit: VecDeque::new(),
+        }
     }
 }
