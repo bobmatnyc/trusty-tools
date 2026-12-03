@@ -26,7 +26,8 @@ use super::drive_io::{gm_iso, num};
 use super::steer::Item;
 use crate::il::json::{Json, obj};
 use crate::pystr::{is_space, is_word, splitlines, strip};
-use crate::pystrptime::strptime;
+// #12299: the pure readers live outside the guarded module.
+pub use crate::tasks::run_window::{epoch, run_state, window_pct};
 
 /// One factory cycle (seconds).
 pub const CYCLE_S: f64 = 3600.0;
@@ -104,14 +105,6 @@ pub fn parse_cadence(c: &Json) -> Result<i64, String> {
     n.ok_or_else(bad)
 }
 
-/// `epoch(s)`: `%Y-%m-%dT%H:%M:%SZ`, else with `.%f`; `None` otherwise.
-pub fn epoch(s: Option<&Json>) -> Option<f64> {
-    let s = s?.as_str()?;
-    strptime(s, "%Y-%m-%dT%H:%M:%SZ")
-        .or_else(|| strptime(s, "%Y-%m-%dT%H:%M:%S.%fZ"))
-        .map(|(us, _)| us as f64 / 1e6)
-}
-
 /// `(?i)\bfactory\b` over `str(text or "")`.
 pub fn is_factory_report(text: Option<&Json>) -> bool {
     let t = text
@@ -183,29 +176,6 @@ pub fn summarize(text: &str) -> String {
         "{}\u{2026}",
         word.trim_end_matches([',', ';', ':', '-', ' '])
     )
-}
-
-/// `run_state(f, now)`: `waiting`, `overdue` or `moving`.
-pub fn run_state(f: &Json, now: f64) -> &'static str {
-    if !f.get("last_run_at").is_some_and(Json::truthy) {
-        return "waiting";
-    }
-    match epoch(f.get("next_due")) {
-        Some(due) if now > due => "overdue",
-        _ => "moving",
-    }
-}
-
-/// Why: `window_pct(f, now)`, the Tasks view's bar for a factory task's
-/// current cadence window (#12299).
-/// What: 100 while [`run_state`] is `moving`, else 0.
-/// Test: `window_pct_matches_python` (tests/views_parity.rs).
-pub fn window_pct(f: &Json, now: f64) -> i64 {
-    if run_state(f, now) == "moving" {
-        100
-    } else {
-        0
-    }
 }
 
 /// `run_progress(state, now)`.

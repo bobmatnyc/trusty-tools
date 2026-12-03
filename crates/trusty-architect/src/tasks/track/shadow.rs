@@ -267,19 +267,13 @@ mod tests {
             "track::reconcile",
             "drive_io",
         ];
-        // #12299: pure readers a live view may name by full path; they write
-        // nothing and reach no writer. Any other `track::factory` use still fails.
-        let readers = ["track::factory::window_pct"];
         let offenders: Vec<String> = files
             .iter()
             .filter(|p| !p.starts_with(&track))
             .filter(|p| {
                 // #12292: an unreadable source fails the guard, never passes it.
-                let mut t = std::fs::read_to_string(p)
+                let t = std::fs::read_to_string(p)
                     .unwrap_or_else(|e| panic!("read {}: {e}", p.display()));
-                for r in readers {
-                    t = t.replace(r, "");
-                }
                 writers.iter().any(|w| t.contains(w))
                     || (t.contains("tasks::track::cli") && **p != tasks_bin)
             })

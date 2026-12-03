@@ -9,7 +9,7 @@
 //! files, gap}`; [`stream`] returns `{cursor, now, events}` for the messages
 //! ingested after a cursor. Columns come from `dash_ctx::columns_for` (the
 //! resolver the ingest shares); a factory column's bar is
-//! `factory::window_pct`. Departure: the unused `claude_projects` argument
+//! `run_window::window_pct`. Departure: the unused `claude_projects` argument
 //! is dropped. Every root, the store and the clock value are inputs.
 //! Test: `tasks_matches_python_goldens`, `tasks_stream_matches_python_goldens`
 //! (tests/views_parity.rs).
@@ -103,7 +103,7 @@ fn bar_pct(c: &Column, now: f64) -> Result<PyValue, ViewsError> {
     match &c.factory {
         Some(f) => {
             let j = Json::parse(&f.to_string()).map_err(|e| ViewsError::new("ValueError", e))?;
-            Ok(int(crate::tasks::track::factory::window_pct(&j, now)))
+            Ok(int(crate::tasks::run_window::window_pct(&j, now)))
         }
         None => Ok(c.pct.as_ref().map_or(PyValue::Null, number)),
     }
