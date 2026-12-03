@@ -43,6 +43,7 @@ fn validate_and_repair(
         Some(Path::new(crate::test_support::STABLE_HOOK_EXE)),
         dirs::home_dir().as_deref(),
         None,
+        false,
     )
 }
 
@@ -760,6 +761,7 @@ fn repair_writes_the_user_tier_under_claude_config_dir() {
         Some(Path::new(crate::test_support::STABLE_HOOK_EXE)),
         Some(home.path()),
         Some(config_dir.path()),
+        false,
     );
 
     let settings: serde_json::Value =
