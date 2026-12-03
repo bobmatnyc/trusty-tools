@@ -182,7 +182,7 @@ pub(crate) fn doc_put(cx: &mut Ctx) -> Res {
     }
     let origin_ok = cx
         .header("Origin")
-        .is_some_and(|o| origin_allowed(o, cx.st.port, &cx.st.opts.tailnet_names));
+        .is_some_and(|o| origin_allowed(o, cx.st.opts.port, &cx.st.opts.tailnet_names));
     if !origin_ok {
         return cx.err(403, "permission_denied", "same-origin Origin required");
     }
