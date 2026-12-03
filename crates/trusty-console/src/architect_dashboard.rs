@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use axum::body::{Body, to_bytes};
 use axum::extract::{Request, State};
-use axum::http::header::{HeaderName, HeaderValue, ORIGIN};
+use axum::http::header::{CONTENT_LENGTH, HeaderName, HeaderValue, ORIGIN};
 use axum::http::{Method, StatusCode};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
@@ -146,7 +146,9 @@ fn map_target(uri: &axum::http::Uri, prefix: &str, base: &str) -> String {
 }
 
 /// Adapts `req` to the dashboard, runs it on a blocking thread, and adapts
-/// the answer back. A body over [`Dashboard::max_body`] is `413` unread.
+/// the answer back. A body over [`Dashboard::max_body`] is `413` unread; a
+/// body sent without `Content-Length` is given one, as the dashboard reads
+/// by length.
 async fn serve(dash: Arc<Dashboard>, req: Request, target: String) -> Response {
     let (parts, body) = req.into_parts();
     let limit = usize::try_from(dash.max_body()).unwrap_or(usize::MAX);
@@ -157,7 +159,7 @@ async fn serve(dash: Arc<Dashboard>, req: Request, target: String) -> Response {
             return refuse(StatusCode::PAYLOAD_TOO_LARGE, "request body too large");
         }
     };
-    let headers = parts
+    let mut headers: Vec<(String, String)> = parts
         .headers
         .iter()
         .map(|(k, v)| {
@@ -167,6 +169,11 @@ async fn serve(dash: Arc<Dashboard>, req: Request, target: String) -> Response {
             )
         })
         .collect();
+    // #12302: the dashboard reads `Content-Length` bytes; a chunked body has
+    // none, so name the length of the body already read.
+    if !parts.headers.contains_key(CONTENT_LENGTH) {
+        headers.push(("content-length".to_owned(), body.len().to_string()));
+    }
     let dreq = DashRequest {
         method: parts.method.as_str().to_owned(),
         target,
