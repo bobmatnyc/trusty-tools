@@ -368,6 +368,33 @@ fn tasks_stream_unopenable_database_is_an_error() {
     assert_eq!(err.class, "OperationalError", "{err}");
 }
 
+/// #12299: the lock swallow reads the sqlite message, never the db path,
+/// so an unopenable tasks.db under a `blocked/` directory is still an error.
+#[test]
+fn tasks_stream_unopenable_database_under_blocked_dir_is_an_error() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let parent = dir.path().join("blocked");
+    std::fs::create_dir(&parent).expect("blocked dir");
+    let db = parent.join("tasks.db");
+    std::fs::create_dir(&db).expect("a directory where tasks.db should be");
+    let inp = tasks::TasksInputs {
+        store: Arc::new(FakeStore(Json::Null)),
+        il_dir: dir.path().join("il"),
+        inbox: dir.path().join("inbox"),
+        db,
+        repos_root: dir.path().join("repos"),
+        architect_root: dir.path().join("arch").display().to_string(),
+    };
+    let got = tasks::stream(
+        &inp,
+        &mut tasks::TitleCache::default(),
+        Some(NOW - 60.0),
+        NOW,
+    );
+    let err = got.expect_err("a path containing 'locked' is not a lock");
+    assert_eq!(err.class, "OperationalError", "{err}");
+}
+
 #[test]
 fn window_pct_matches_python() {
     check_kind("tasks", Some("window_pct"));
