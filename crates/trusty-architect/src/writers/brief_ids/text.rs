@@ -12,7 +12,7 @@ use super::id_like;
 use crate::pystr::{is_digit, is_space, lstrip, strip};
 
 /// `_split_front(text)`: the YAML frontmatter block (or `""`) and the rest.
-fn split_front(text: &str) -> (&str, &str) {
+pub(crate) fn split_front(text: &str) -> (&str, &str) {
     if let Some(rest) = text.strip_prefix("---\n")
         && let Some(i) = rest.find("\n---\n")
     {
@@ -68,7 +68,7 @@ fn h1_index(lines: &[&str]) -> Option<usize> {
 }
 
 /// `H1_ID_RE.sub("", h, count=1)`: a leading `MBxxxx:` and its whitespace removed.
-fn drop_id(h: &str) -> &str {
+pub(crate) fn drop_id(h: &str) -> &str {
     let len = if h.starts_with('M') { 6 } else { 5 };
     let Some(id) = h.get(..len) else { return h };
     if !id_like(id, false) || id.ends_with('\n') {

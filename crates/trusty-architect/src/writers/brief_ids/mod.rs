@@ -21,6 +21,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 pub use text::{marker_id, stamp, title_of};
+// #12299: the dashboard brief views read the same frontmatter and H1 id rules.
+pub(crate) use text::{drop_id, split_front};
 
 use crate::Clock;
 use crate::pyjson_load::{PyValue, loads};
