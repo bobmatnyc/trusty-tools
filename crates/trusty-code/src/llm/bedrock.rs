@@ -7,9 +7,11 @@
 //! `trusty_common::inference::bedrock` adapter in #2407, so every consumer shares
 //! ONE implementation instead of tcode owning a private ~1000-SLOC copy. This
 //! module is what remains in tcode: a thin wrapper that delegates every method
-//! to the shared adapter. Its one local rule: a request whose `temperature`
+//! to the shared adapter. Its local rules: a request whose `temperature`
 //! (#12517) or `cachePoint` blocks (#12453) the model rejects is sent again
-//! without them, once per field.
+//! without them, once per field; and an Ergo request ending in parallel tool
+//! results is sent without cache points after them (#12453,
+//! `bedrock_tool_results.rs`).
 //! What: [`BedrockChatClient`] wraps a
 //! [`trusty_common::inference::BedrockAdapter`] and implements
 //! [`InferenceAdapter`] by delegation. Since #4425 unified trusty-code's wire
@@ -40,6 +42,10 @@ use trusty_common::inference::{
     BedrockAdapter, BedrockError, ChatRequest, ChatResponse, ChatStream, InferenceAdapter,
     InferenceError, ProviderCapabilities, ToolChoice,
 };
+
+// #12453: cache-point placement after parallel tool results for Ergo.
+#[path = "bedrock_tool_results.rs"]
+mod tool_results;
 
 /// AWS Bedrock Converse transport, backed by the shared inference adapter.
 ///
@@ -227,16 +233,19 @@ fn without_cache_markers(request: &ChatRequest) -> ChatRequest {
 /// One unary Converse turn through `inner`, retried without each field the
 /// model rejects.
 ///
-/// What: see [`without_rejected_field`]; at most [`MAX_FIELD_RETRIES`]
-/// retries, and any other outcome is returned unchanged.
+/// What: the request is first shaped by `tool_results::placed_for_model`
+/// (#12453), then retried as [`without_rejected_field`] says; at most
+/// [`MAX_FIELD_RETRIES`] retries, and any other outcome is returned unchanged.
 /// Test: `bedrock::tests::rejected_temperature_is_retried_without_it`,
-/// `bedrock::tests::cache_point_and_temperature_rejections_retry_once_each`.
+/// `bedrock::tests::cache_point_and_temperature_rejections_retry_once_each`,
+/// `bedrock::tool_results_tests::ergo_sends_no_cache_point_after_parallel_tool_results`.
 async fn chat_omitting_rejected_fields<A: InferenceAdapter + ?Sized>(
     inner: &A,
     request: &ChatRequest,
 ) -> Result<ChatResponse, InferenceError> {
-    // #12453: retry without each field the model rejected, at most once each.
-    let mut current = Cow::Borrowed(request);
+    // #12453: no cache point after Ergo's parallel tool results; then retry
+    // without each field the model rejected, at most once each.
+    let mut current = tool_results::placed_for_model(request);
     for _ in 0..MAX_FIELD_RETRIES {
         match inner.chat(&current).await {
             Err(err) => match without_rejected_field(&current, &err) {
@@ -254,13 +263,15 @@ async fn chat_omitting_rejected_fields<A: InferenceAdapter + ?Sized>(
 ///
 /// What: as [`chat_omitting_rejected_fields`]. AWS validates the request at
 /// the handshake, before any event, so nothing has streamed when it retries.
-/// Test: `bedrock::tests::rejected_cache_point_is_retried_without_cache_markers`.
+/// Test: `bedrock::tests::rejected_cache_point_is_retried_without_cache_markers`,
+/// `bedrock::tool_results_tests::ergo_sends_no_cache_point_after_parallel_tool_results`.
 async fn chat_stream_omitting_rejected_fields<A: InferenceAdapter + ?Sized>(
     inner: &A,
     request: &ChatRequest,
 ) -> Result<ChatStream, InferenceError> {
-    // #12453: retry without each field the model rejected, at most once each.
-    let mut current = Cow::Borrowed(request);
+    // #12453: no cache point after Ergo's parallel tool results; then retry
+    // without each field the model rejected, at most once each.
+    let mut current = tool_results::placed_for_model(request);
     for _ in 0..MAX_FIELD_RETRIES {
         match inner.chat_stream(&current).await {
             Err(err) => match without_rejected_field(&current, &err) {
@@ -274,6 +285,11 @@ async fn chat_stream_omitting_rejected_fields<A: InferenceAdapter + ?Sized>(
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
+
+// #12453: cache-point placement after parallel tool results.
+#[cfg(test)]
+#[path = "bedrock_tool_results_tests.rs"]
+mod tool_results_tests;
 
 #[cfg(test)]
 mod tests {
