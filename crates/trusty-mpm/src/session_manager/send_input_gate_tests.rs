@@ -634,3 +634,143 @@ async fn send_input_observed_clears_again_when_the_first_clear_misses() {
     assert!(!state.delivered());
     assert_eq!(clear_keys(&fake), 2, "cleared, re-read, cleared again");
 }
+
+/// #12236: the residual a `not_echoed_uncleared` send reported.
+fn residual_of(outcome: &super::SubmitOutcome) -> super::BoxResidual {
+    assert_eq!(outcome.state.as_str(), "not_echoed_uncleared");
+    assert!(!outcome.state.delivered());
+    outcome
+        .residual
+        .clone()
+        .expect("an uncleared box carries a residual")
+}
+
+/// #12236 (c): every read inside the clear window shows the dropped-head
+/// tail, and the full paste lands after the last `C-u`, past the 1 s clear
+/// deadline. The answer reports the text the post-deadline read saw.
+/// Pre-fix `clear_unechoed_box` returned a bare bool and dropped every read.
+/// Test: this function IS the test.
+#[tokio::test(start_paused = true)]
+async fn send_input_observed_reports_a_paste_that_lands_after_the_clear_deadline() {
+    let in_window = (super::submit_probe::CLEAR_DEADLINE.as_millis()
+        / super::submit_probe::CLEAR_POLL.as_millis()) as usize;
+    let dir = crate::test_support::hermetic_temp_dir();
+    let (mgr, fake, id) = unechoed_session(&dir, &vec![HELD_TAIL; in_window]).await;
+    fake.escaped_capture_responses.lock().unwrap().insert(
+        "%1".to_string(),
+        format!("out\n────────────\n❯ {LONG}\n────────────\n"),
+    );
+
+    let outcome = mgr
+        .send_input_observed_outcome(&id, LONG)
+        .await
+        .expect("send");
+
+    assert_eq!(
+        clear_keys(&fake),
+        in_window,
+        "the paste landed after the last C-u"
+    );
+    assert_eq!(
+        residual_of(&outcome),
+        super::BoxResidual::Text {
+            text: LONG.to_string(),
+            truncated: false
+        }
+    );
+}
+
+/// #12236 (c): the box keeps a truncated prefix of the text, wrapped over
+/// two rows and styled; the answer reports that prefix, escapes stripped,
+/// and nothing from above the box. Pre-fix the prefix was never reported.
+/// Test: this function IS the test.
+#[tokio::test(start_paused = true)]
+async fn send_input_observed_reports_a_truncated_prefix_left_in_the_box() {
+    let dir = crate::test_support::hermetic_temp_dir();
+    let (mgr, fake, id) = unechoed_session(&dir, &[]).await;
+    fake.escaped_capture_responses.lock().unwrap().insert(
+        "%1".to_string(),
+        "private output\n────────────\n❯ \u{1b}[1mCheck the guard source before editing \
+         anything, then\u{1b}[0m\n  report the rule it enforces, so we know which\n────────────\n"
+            .into(),
+    );
+
+    let outcome = mgr
+        .send_input_observed_outcome(&id, LONG)
+        .await
+        .expect("send");
+
+    assert_eq!(
+        residual_of(&outcome),
+        super::BoxResidual::Text {
+            text: "Check the guard source before editing anything, then\n\
+                   report the rule it enforces, so we know which"
+                .into(),
+            truncated: false
+        }
+    );
+    assert!(clear_keys(&fake) > 1, "the clear was retried");
+}
+
+/// #12236 (c): no read after the clear succeeds, so the box text is
+/// unknown, never reported as empty. Pre-fix no residual existed.
+/// Test: this function IS the test.
+#[tokio::test(start_paused = true)]
+async fn send_input_observed_reports_unknown_text_when_the_box_read_fails() {
+    let dir = crate::test_support::hermetic_temp_dir();
+    let (mgr, fake, id) = unechoed_session(&dir, &[]).await;
+    fake.escaped_capture_responses.lock().unwrap().clear();
+
+    let outcome = mgr
+        .send_input_observed_outcome(&id, LONG)
+        .await
+        .expect("send");
+
+    let residual = residual_of(&outcome);
+    assert_eq!(residual, super::BoxResidual::Unknown);
+    assert_eq!(residual.to_json()["known"], false);
+    assert!(residual.to_json()["text"].is_null(), "unknown, not empty");
+}
+
+/// #12236 (d): the 12-01 incident's receiver was mid-turn (a busy marker on
+/// the pane). The text never echoes and the box keeps a prefix: the send
+/// answers `not_echoed_uncleared` with that prefix and never presses Enter.
+/// Pre-fix no not_echoed test used a busy pane and no residual existed.
+/// Test: this function IS the test.
+#[tokio::test(start_paused = true)]
+async fn send_input_observed_never_presses_enter_on_a_busy_unechoed_pane() {
+    let dir = crate::test_support::hermetic_temp_dir();
+    let busy = "✻ Waiting for 1 background agent (esc to interrupt)\n";
+    assert!(
+        super::submit_probe::BUSY_MARKERS
+            .iter()
+            .all(|m| busy.contains(m))
+    );
+    let (mgr, fake, id) = active_session_showing(&dir, &format!("{busy}❯ owner at\n")).await;
+    fake.escaped_capture_script
+        .lock()
+        .unwrap()
+        .push_back(format!("{busy}────────────\n❯ \n────────────\n"));
+    fake.escaped_capture_responses.lock().unwrap().insert(
+        "%1".to_string(),
+        format!("{busy}────────────\n❯ Check the guard source before editing\n────────────\n"),
+    );
+
+    let outcome = mgr
+        .send_input_observed_outcome(&id, LONG)
+        .await
+        .expect("send");
+
+    assert_eq!(
+        residual_of(&outcome),
+        super::BoxResidual::Text {
+            text: "Check the guard source before editing".into(),
+            truncated: false
+        }
+    );
+    assert!(clear_keys(&fake) > 1, "cleared, never Enter");
+    assert!(
+        fake.pane_send_calls.lock().unwrap().is_empty(),
+        "no text+Enter send"
+    );
+}
