@@ -912,7 +912,8 @@ fn push_response_keeps_reasoning_for_the_next_request() {
                     "type": "function",
                     "function": { "name": "bash", "arguments": "{\"command\":\"ls\"}" }
                 }],
-                "reasoning": [
+                // #12453: the internal key; a provider's `reasoning` is ignored.
+                "trusty_reasoning": [
                     { "type": "redacted", "data": "AAFvcGFxdWU=" },
                     { "type": "text", "text": "call bash", "signature": "sig-1" }
                 ]

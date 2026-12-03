@@ -65,7 +65,7 @@ impl StopReason {
 /// What: `content` is the text (or `None` for tool-only turns); `tool_calls`
 /// carries any function invocations; `reasoning` (#12453) the provider's
 /// reasoning blocks, empty for a provider that sends none.
-/// Test: `deserialises_tool_call`.
+/// Test: `deserialises_tool_call`, `provider_reasoning_key_is_ignored_in_any_shape`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AssistantMessage {
     /// Text content; `None` when the turn is solely tool calls.
@@ -73,8 +73,16 @@ pub struct AssistantMessage {
     /// Tool calls emitted this turn.
     #[serde(default)]
     pub tool_calls: Vec<ToolCall>,
-    /// #12453: reasoning blocks the provider returned, kept for replay.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// #12453: reasoning blocks the provider returned, kept for replay. Only
+    /// adapters set it in code; its serde key is one no provider sends, so a
+    /// provider's own `reasoning` value (OpenRouter: a string or `null`) is
+    /// ignored when the OpenAI-compatible adapter parses a raw body.
+    /// Test: `provider_reasoning_key_is_ignored_in_any_shape`.
+    #[serde(
+        default,
+        rename = "trusty_reasoning",
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub reasoning: Vec<ReasoningBlock>,
 }
 
