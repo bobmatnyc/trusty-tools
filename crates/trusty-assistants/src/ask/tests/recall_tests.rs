@@ -228,3 +228,44 @@ fn recalled_text_cannot_forge_the_framing() {
     // The header quotes the footer once; the footer is the other one.
     assert_eq!(block.matches("end of quoted history").count(), 2, "{block}");
 }
+
+/// #12453 M2.1: a re-correction worded without a correction word still means
+/// the earlier correction is not current, and the newest value comes last.
+#[test]
+fn a_recorrection_without_a_correction_word_leaves_no_stale_current() {
+    let log = [
+        turn(0, "The meeting is on Tuesday.", "Noted."),
+        turn(1, "Correction: the meeting moved to Thursday.", "Updated."),
+        turn(2, "Actually the meeting is Monday now.", "Updated."),
+    ];
+    let block = recall_block(&log, "When is the meeting?").expect("a match");
+    assert_eq!(entry_lines(&block), [1, 2, 3]);
+    for needle in ["Tuesday", "Thursday"] {
+        assert!(
+            !entry_with(&block, needle).contains("(current)"),
+            "{needle}: {block}"
+        );
+    }
+}
+
+/// #12453 M2.1: "moved" on the same subject ("meeting notes were moved") is
+/// not a correction of the meeting's day; no entry is labelled current.
+#[test]
+fn a_moved_turn_on_another_matter_is_not_a_correction() {
+    let log = [
+        turn(0, "The meeting is on Tuesday.", "Noted."),
+        turn(
+            1,
+            "The meeting notes were moved to the shared drive.",
+            "Okay.",
+        ),
+    ];
+    let block = recall_block(&log, "When is the meeting?").expect("a match");
+    assert_eq!(entry_lines(&block), [1, 2]);
+    for needle in ["Tuesday", "shared drive"] {
+        assert!(
+            !entry_with(&block, needle).contains("(current)"),
+            "{needle}: {block}"
+        );
+    }
+}

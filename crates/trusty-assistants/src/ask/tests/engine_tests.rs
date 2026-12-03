@@ -509,6 +509,37 @@ async fn a_correction_is_recalled_after_the_original_and_labelled_current() {
     );
 }
 
+/// #12453 M2.1: a newer correction inside the replay window means no
+/// recalled entry is current, and the system message says the replayed turns
+/// are newer than every recalled entry.
+#[tokio::test]
+async fn a_newer_correction_in_the_replay_window_leaves_no_stale_current() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    add_ask_table(&home, "[ask]\nmax_replay_turns = 2\n");
+    ask_all(
+        &home,
+        &tmp,
+        &[
+            ("The meeting is on Tuesday.", "Noted."),
+            ("Correction: the meeting moved to Thursday.", "Updated."),
+            ("Garden note: water the tomatoes.", "Done."),
+            ("The meeting is Monday now.", "Updated."),
+        ],
+    )
+    .await;
+
+    let system = system_for(&home, &tmp, "When is the meeting?").await;
+    assert!(!system.contains("Monday"), "Monday is replayed: {system}");
+    for needle in ["Tuesday", "Thursday"] {
+        assert!(
+            !entry_with(&system, needle).contains("(current)"),
+            "{needle}: {system}"
+        );
+    }
+    assert!(system.contains("newer than every quoted entry"), "{system}");
+}
+
 /// #12453 M2 criterion 3: concept matching reads only the asking home's log.
 #[tokio::test]
 async fn paraphrase_recall_never_crosses_into_another_home() {
