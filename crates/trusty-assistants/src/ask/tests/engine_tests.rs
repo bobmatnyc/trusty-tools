@@ -472,11 +472,11 @@ async fn an_open_task_from_thirty_turns_back_is_recalled() {
     }
 }
 
-/// #12453 M2 criterion 2: a correction and its original are both recalled,
-/// the correction after the original, and the correction entry itself is
-/// labelled current.
+/// #12453 M2 criterion 2: a correction and its original are both recalled
+/// by a paraphrase, the correction after the original, so the later entry is
+/// the newer value; no entry carries a `(current)` label (#12453 M2.1).
 #[tokio::test]
-async fn a_correction_is_recalled_after_the_original_and_labelled_current() {
+async fn a_paraphrased_correction_is_recalled_after_the_original() {
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
     add_ask_table(&home, "[ask]\nmax_replay_turns = 2\n");
@@ -499,14 +499,12 @@ async fn a_correction_is_recalled_after_the_original_and_labelled_current() {
         old < new,
         "the correction comes after the original: {system}"
     );
-    assert!(
-        entry_with(&system, "Thursday").contains("(current)"),
-        "{system}"
-    );
-    assert!(
-        !entry_with(&system, "Tuesday").contains("(current)"),
-        "{system}"
-    );
+    for needle in ["Tuesday", "Thursday"] {
+        assert!(
+            !entry_with(&system, needle).contains("(current)"),
+            "{system}"
+        );
+    }
 }
 
 /// #12453 M2.1: a newer correction inside the replay window means no

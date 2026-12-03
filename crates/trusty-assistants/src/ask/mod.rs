@@ -162,7 +162,8 @@ impl AskEngine {
     /// `tests::engine_tests::an_open_task_is_recalled_by_its_subject`,
     /// `tests::engine_tests::no_match_leaves_the_system_prompt_unchanged`,
     /// `tests::engine_tests::a_paraphrased_question_recalls_a_fact_from_thirty_turns_back`,
-    /// `tests::engine_tests::a_correction_is_recalled_after_the_original_and_labelled_current`,
+    /// `tests::engine_tests::a_paraphrased_correction_is_recalled_after_the_original`,
+    /// `tests::engine_tests::a_newer_correction_in_the_replay_window_leaves_no_stale_current`,
     /// `tests::engine_tests::paraphrase_recall_never_crosses_into_another_home`,
     /// `tests::engine_tests::an_open_task_from_thirty_turns_back_is_recalled`.
     pub async fn ask_with_cancel(
@@ -207,6 +208,8 @@ impl AskEngine {
         let window = replay_window(&turns, limits.max_replay_turns, limits.max_replay_chars);
         // #12453: recall matching turns from before the window into the system
         // message, which compaction never shrinks; none match, nothing changes.
+        // #12453 M2.1: its header says every replayed turn is newer than every
+        // recalled entry, so a newer value in the window wins.
         if let Some(block) = recall_block(&turns[..turns.len() - window.len()], question) {
             system.push('\n');
             system.push_str(&block);

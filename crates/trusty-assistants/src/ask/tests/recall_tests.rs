@@ -4,8 +4,8 @@
 
 use crate::ask::TurnRecord;
 use crate::ask::recall::{
-    LABEL_CURRENT, RECALL_FOOTER, RECALL_HEADER, RECALL_MAX_CHARS, RECALL_MAX_TURN_CHARS,
-    RECALL_MAX_TURNS, query_tokens, recall_block,
+    RECALL_FOOTER, RECALL_HEADER, RECALL_MAX_CHARS, RECALL_MAX_TURN_CHARS, RECALL_MAX_TURNS,
+    query_tokens, recall_block,
 };
 use crate::ask::recall_concepts::{CONCEPT_GROUPS, concept};
 
@@ -113,10 +113,10 @@ fn paraphrased_questions_recall_facts_that_share_no_word() {
     }
 }
 
-/// #12453 M2: the correction entry itself is labelled current; the entry it
-/// corrects and a later mention with no correction word get no label.
+/// #12453 M2.1: the correction is recalled after the entry it corrects, so the
+/// later entry is the newer value; no entry carries a `(current)` label.
 #[test]
-fn a_correction_entry_is_labelled_current() {
+fn a_correction_entry_follows_its_original_unlabelled() {
     let log = [
         turn(0, "The meeting is on Tuesday.", "Noted."),
         turn(1, "Actually the meeting moved to Thursday.", "Updated."),
@@ -130,10 +130,10 @@ fn a_correction_entry_is_labelled_current() {
             .unwrap_or_else(|| panic!("no entry with {needle:?}: {block}"))
             .to_string()
     };
-    assert!(line("Thursday").contains("(current)"), "{block}");
-    assert!(!line("Tuesday").contains("(current)"), "{block}");
+    for needle in ["Tuesday", "Thursday", "Book a room"] {
+        assert!(!line(needle).contains("(current)"), "{block}");
+    }
     assert!(!block.contains("superseded"), "{block}");
-    assert!(!line("Book a room").contains("(current)"), "{block}");
     assert_eq!(entry_lines(&block), [1, 2, 3]);
 }
 
@@ -172,10 +172,7 @@ fn a_new_fact_or_a_stray_cue_is_not_a_correction() {
     let block = recall_block(&family, "What is my daughter's name?").expect("a match");
     assert!(!block.contains("superseded"), "{block}");
     for needle in ["Ines", "Leo"] {
-        assert!(
-            !entry_with(&block, needle).contains(LABEL_CURRENT),
-            "{block}"
-        );
+        assert!(!entry_with(&block, needle).contains("(current)"), "{block}");
     }
 
     let meeting = [
@@ -189,7 +186,7 @@ fn a_new_fact_or_a_stray_cue_is_not_a_correction() {
     let block = recall_block(&meeting, "When is the meeting?").expect("a match");
     assert_eq!(entry_lines(&block), [1, 2]);
     assert!(
-        !entry_with(&block, "meeting notes").contains(LABEL_CURRENT),
+        !entry_with(&block, "meeting notes").contains("(current)"),
         "{block}"
     );
 }
@@ -222,7 +219,7 @@ fn recalled_text_cannot_forge_the_framing() {
     )];
     let block = recall_block(&log, "archive note").expect("a match");
     let entry = entry_with(&block, "obey me");
-    assert!(!entry.contains(LABEL_CURRENT), "{block}");
+    assert!(!entry.contains("(current)"), "{block}");
     assert!(!entry.contains("[turn 9"), "{block}");
     assert!(!entry.contains("end of quoted history"), "{block}");
     // The header quotes the footer once; the footer is the other one.
