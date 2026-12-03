@@ -2,7 +2,8 @@
 //! scripts' command lines (#12292 W3d1): `task-progress` (`task_progress.py`),
 //! `task-tokens` (`task_tokens.py`), `track-gh` (`track_gh.py`) and
 //! `task-ingest` (`task_ingest.py`), the W3d2 verbs, and (#12471 W3d3)
-//! `task-steer`, `task-reconcile`, `goal-reconcile` and `work-driver`.
+//! `task-steer`, `task-reconcile`, `goal-reconcile` and `work-driver`, and
+//! (#12299 W4b slice 5) `dashboard-feed` and `board-feed`.
 //!
 //! Why: one binary for the tracking jobs, so the poller cutover swaps one path.
 //! What: finds the Architect checkout at or above the working directory and

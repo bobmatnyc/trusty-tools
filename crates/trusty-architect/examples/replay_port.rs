@@ -49,7 +49,8 @@
 //! `dashboard_updates_recordings_replay_clean_against_the_port`,
 //! `dashboard_attach_recordings_replay_clean_against_the_port` and
 //! `dashboard_add_recordings_replay_clean_against_the_port`, and the
-//! `tests/replay_tasks_w3d.rs` tests (#12471 item e).
+//! `tests/replay_tasks_w3d.rs` tests (#12471 item e), and the
+//! `tests/replay_feeds.rs` tests (#12299 W4b slice 5).
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -306,7 +307,9 @@ fn main() -> ExitCode {
         // #12471 item e: the W3d2 and W3d3 task scripts, run as their
         // `trusty-architect-tasks` verbs on the sandbox root.
         "task_pulse" | "task_tag" | "task_steer" | "task_reconcile" | "factory_tasks"
-        | "work_driver" | "goal_reconcile" => tasks_w3d::run(&script, &rest, frozen)
+        | "work_driver" | "goal_reconcile"
+        // #12299: W4b slice 5, the dashboard feeds, as the same binary's verbs.
+        | "dashboard_feed" | "board_feed" => tasks_w3d::run(&script, &rest, frozen)
             .unwrap_or_else(|| out(String::new(), String::new(), 2)),
         other => {
             eprintln!(

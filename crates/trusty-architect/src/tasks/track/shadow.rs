@@ -139,6 +139,22 @@ impl ShadowRoot {
     pub fn pulse_orphans(&self) -> PathBuf {
         self.dir.join("task-pulse-orphans.jsonl")
     }
+
+    // #12299: W4b slice 5, the feed writers take their paths from here too.
+    /// The trial `dashboard-feed.json` (`dashboard_feed.py --out`).
+    pub fn dashboard_feed(&self) -> PathBuf {
+        self.dir.join("dashboard-feed.json")
+    }
+
+    /// The trial dashboard store the feeds write documents to.
+    pub fn owner_queue(&self) -> PathBuf {
+        self.dir.join("owner-queue")
+    }
+
+    /// The trial `board-feed-state.json` (`board_feed.py --state`).
+    pub fn board_feed_state(&self) -> PathBuf {
+        self.dir.join("board-feed-state.json")
+    }
 }
 
 /// One `events` row as `track_events.record` takes it.
