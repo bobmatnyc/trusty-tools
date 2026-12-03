@@ -19,7 +19,21 @@ Setup takes two steps. You do not configure any crate by hand.
    curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh
    ```
 
-2. **Start the Architect.** The installer prints this as its next step:
+   When it succeeds, the installer ends with this box:
+
+   ```text
+   ===================================================================
+   Installation complete and verified (ensure + stack health passed).
+
+   Next step:
+     tm architect
+   The Architect configures the rest.
+
+   Docs: https://github.com/bobmatnyc/trusty-tools
+   ===================================================================
+   ```
+
+2. **Start the Architect.** Run the command the box names:
 
    ```bash
    tm architect

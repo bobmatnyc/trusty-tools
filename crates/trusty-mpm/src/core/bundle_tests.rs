@@ -438,6 +438,41 @@ fn the_labels_project_milestone_standard_is_stated_once() {
     );
 }
 
+#[test]
+fn the_jira_and_linear_tables_are_present_and_marked_unverified_9399() {
+    // #9399 AC3: one table per tracker, each headed "(unverified)", and the
+    // marked rule sentence says so.
+    let skill = skill_text("skills/tm-ticketing.md");
+    assert!(has_rule(
+        skill,
+        "tm-ticketing/other-tracker-tables-unverified"
+    ));
+    for tracker in ["JIRA", "Linear"] {
+        let heading = format!("### {tracker} (unverified)");
+        let at = skill
+            .find(&heading)
+            .unwrap_or_else(|| panic!("missing `{heading}`"));
+        let table: Vec<&str> = skill[at..]
+            .lines()
+            .skip(1)
+            .skip_while(|l| l.trim().is_empty())
+            .take_while(|l| l.starts_with('|'))
+            .collect();
+        assert!(table.len() >= 8, "{tracker} table has too few rows");
+        assert!(
+            table[0].contains("Verified"),
+            "{tracker} table lost its Verified column"
+        );
+        assert!(
+            table
+                .iter()
+                .skip(2)
+                .all(|r| r.trim_end().ends_with("| no |")),
+            "every {tracker} row must be marked unverified"
+        );
+    }
+}
+
 /// The rule id of the milestone/relationships/state rule (#10045, #10058).
 const EVERY_ISSUE_RULE_ID: &str = "tm-ticketing/every-issue-milestone-relationships-state";
 
