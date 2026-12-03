@@ -246,8 +246,10 @@ pub(super) struct UnregisterOutcome {
 const DELETE_QUIESCE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 /// Test build uses a short deadline so the refusal path is exercised in
 /// milliseconds. See the production value above for the real semantics.
+// #10938: crate-visible so `corpus_reopen_tests` advances by the real value.
 #[cfg(test)]
-const DELETE_QUIESCE_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(1500);
+pub(crate) const DELETE_QUIESCE_TIMEOUT: std::time::Duration =
+    std::time::Duration::from_millis(1500);
 
 /// Fully unregister an index from the running daemon.
 ///
