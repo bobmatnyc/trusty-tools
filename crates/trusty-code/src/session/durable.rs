@@ -114,6 +114,15 @@ pub fn aspect_tag(aspect: SlotAspect) -> String {
     format!("tcstate:{}", aspect.as_str())
 }
 
+/// The tag naming one slot of session `id`: `tcslot:<id>/<aspect>`.
+///
+/// Why (#12518, S2b): the session listing can be incomplete; a restore then
+/// reads a missing slot through this narrower tag.
+/// Test: `session::durable_s2b_tests::a_goals_slot_past_an_incomplete_listing_is_never_overwritten`.
+pub fn slot_tag(id: &str, aspect: SlotAspect) -> String {
+    format!("tcslot:{id}/{}", aspect.as_str())
+}
+
 /// Why a durable read or write did not complete.
 #[derive(Debug, thiserror::Error)]
 pub enum DurableError {
@@ -461,7 +470,8 @@ async fn write_slot(
         "text": text,
         "fact_key": slot_key(id, aspect),
         "expires_at": expires_at.to_rfc3339(),
-        "tags": [session_tag(id), aspect_tag(aspect)],
+        // #12518 (S2b): `slot_tag` lets a restore read this slot alone.
+        "tags": [session_tag(id), aspect_tag(aspect), slot_tag(id, aspect)],
         "force": true,
     });
     let reply = call_tool_wrapped(socket, "memory_remember", args)

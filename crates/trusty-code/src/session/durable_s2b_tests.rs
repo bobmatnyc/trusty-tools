@@ -510,7 +510,8 @@ const RESTORE_LIST_LIMIT: usize = 2000;
 /// listing does not return is unknown, not empty. Displaced `/budget` rows
 /// fill the session listing past its limit, so `/goals` is the oldest live
 /// row and falls off it. After the restore and one run, the `/goals` slot
-/// still holds the original goal. Fails before the fix: the restore decodes
+/// still holds the original goal; a slot whose own read is also incomplete
+/// fails the adopt closed. Fails before the fix: the restore decodes
 /// `goals: []` and the run's end writes `[]` over the real slot.
 /// Test: this test.
 #[tokio::test]
@@ -591,4 +592,16 @@ async fn a_goals_slot_past_an_incomplete_listing_is_never_overwritten() {
     drop(mem);
     let restored = after.get_goals(ID).expect("goals");
     assert_eq!(restored.len(), 1, "goals restored: {restored:?}");
+
+    // A slot whose own read is incomplete too stays unknown: the adopt fails
+    // closed (`-32011`) and registers nothing.
+    state
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .force_truncated = true;
+    let third = durable_registry(memory.socket(), project.path());
+    let resp = call(&third, "session.create", create_params(project.path())).await;
+    let err = resp.error.expect("an unknown slot must fail closed");
+    assert_eq!(err.code, -32011, "{err:?}");
+    assert!(third.list().is_empty(), "no session may be registered");
 }
