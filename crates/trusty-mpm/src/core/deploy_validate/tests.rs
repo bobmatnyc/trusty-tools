@@ -990,3 +990,62 @@ fn a_launch_record_without_an_output_style_is_still_a_gap_12488() {
     assert_eq!(report.gaps, vec![DeploymentGap::OutputStyleKeyMissing]);
     assert!(report.notes.is_empty(), "{:?}", report.notes);
 }
+
+/// Why: #12488 — the never-launched note holds only if the first launch writes
+/// the launch-settings record and the output style; otherwise the note would
+/// hide a workspace that stays without a style after it launches.
+/// What: a managed workspace with no record (the note state), prepared by
+/// [`crate::core::session_launch::prepare_session_for_managed_from`] — the
+/// prep the managed spawn runs (`prepare_inproject_session`) — then holds a
+/// record carrying `outputStyle`, and validates with no gap and no note.
+/// Test: This is the test.
+#[test]
+#[serial_test::serial]
+fn the_first_launch_writes_the_record_and_its_output_style_12488() {
+    // #3965: `#[serial]` + `$HOME` override — see `HomeGuard` above.
+    let fake_home = TempDir::new().unwrap();
+    let _home_guard = {
+        let prior = std::env::var("HOME").ok();
+        // SAFETY: serialized via `#[serial_test::serial]`.
+        unsafe { std::env::set_var("HOME", fake_home.path()) };
+        HomeGuard(prior)
+    };
+    let tmp = TempDir::new().unwrap();
+    let workspace = tmp.path().join("workspace");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let mut fw = FrameworkPaths::for_managed_project(tmp.path(), &workspace);
+    fw.trusty_mpm_root = None;
+    seed_agent_source(&fw, &["engineer"]);
+    seed_skill_source(&fw, &["tm-doctor"]);
+    let record = crate::core::session_launch::launch_keys_record_path(&workspace);
+    assert!(!record.exists(), "the fixture has no launch record");
+    assert_eq!(
+        validate_workspace(&fw).notes,
+        vec![OUTPUT_STYLE_AT_FIRST_LAUNCH.to_owned()],
+        "before the first launch the workspace is in the note state"
+    );
+
+    crate::core::session_launch::prepare_session_for_managed_from(
+        &fw,
+        &workspace,
+        &workspace,
+        None,
+        "first-launch-12488",
+        Some(fake_home.path()),
+        None,
+    )
+    .expect("the first launch prepares");
+
+    let keys = crate::core::session_launch::read_launch_keys(&workspace)
+        .expect("the record reads")
+        .expect("the first launch writes the record");
+    assert!(
+        keys.get(crate::core::session_launch::launch_keys::OUTPUT_STYLE_KEY)
+            .and_then(serde_json::Value::as_str)
+            .is_some(),
+        "the record carries outputStyle: {keys:?}"
+    );
+    let after = validate_workspace(&fw);
+    assert!(after.gaps.is_empty(), "{:?}", after.gaps);
+    assert!(after.notes.is_empty(), "{:?}", after.notes);
+}
