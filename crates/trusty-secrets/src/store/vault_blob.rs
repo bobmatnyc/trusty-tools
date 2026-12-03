@@ -65,9 +65,18 @@ impl ItemId {
         Self::new(BLOB_SERVICE, BLOB_ACCOUNT)
     }
 
-    /// The migration backup item.
+    /// The migration backup item older builds wrote: backup slot 0.
     pub(crate) fn backup() -> Self {
         Self::new(BACKUP_SERVICE, BLOB_ACCOUNT)
+    }
+
+    /// Migration backup slot `slot`: 0 is [`Self::backup`], `n` is account
+    /// `v1.n` (#12479). A higher slot is always a later backup.
+    pub(crate) fn backup_at(slot: usize) -> Self {
+        match slot {
+            0 => Self::backup(),
+            n => Self::new(BACKUP_SERVICE, format!("{BLOB_ACCOUNT}.{n}")),
+        }
     }
 }
 
