@@ -37,20 +37,11 @@ use crate::poller::pyfmt::py_float_repr;
 use crate::pyjson_file::{LoadError, load};
 
 /// `DEFAULT_THRESHOLDS`, in the script's key order.
-///
-/// Why: the built-in values must be the bundled `ctx-watch.py`'s, so a fresh
-/// install with no `thresholds` in its schedule acts as the bundled copy does.
-/// What: an installation's own bar (`thresholds.bar_ctx`,
-/// `thresholds.approach_ctx` in `local/il-schedule.json`) overrides these in
-/// [`thresholds_for`]; 350k/315k was one installation's setting.
-/// Test: `ctx_watch_defaults_are_the_bundled_250k_bar`,
-/// `ctx_watch_schedule_thresholds_win_over_the_defaults`.
 pub const DEFAULT_THRESHOLDS: [(&str, i64); 15] = [
     ("floor_ctx", 150_000),
     ("stale_pct", 70),
-    // #12433: the bundled ctx-watch.py's bar and approach (Architect ruling).
-    ("bar_ctx", 250_000),
-    ("approach_ctx", 220_000),
+    ("bar_ctx", 350_000),
+    ("approach_ctx", 315_000),
     ("guard_ctx", 400_000),
     ("s2_refire_s", 900),
     ("s3_min_idle_s", 600),
@@ -293,10 +284,8 @@ fn update(t: &mut Json, layer: Option<&Json>) -> Result<(), CtxWatchError> {
 /// What: defaults, then `sched.thresholds`, then `entry.thresholds`; when
 /// the entry is the Architect session and the merged `architect_bar_ctx` is
 /// a positive integer, `bar_ctx`, `approach_ctx` and `guard_ctx` become its
-/// levels ([`levels_for_bar`]). The Architect bar is a kept departure: the
-/// bundled copy dropped it (#12433, see the README).
-/// Test: `ctxwatch_goldens_replay_against_the_port` (`architect-bar` case),
-/// `ctx_watch_schedule_thresholds_win_over_the_defaults`.
+/// levels ([`levels_for_bar`]).
+/// Test: `ctxwatch_goldens_replay_against_the_port` (`architect-bar` case).
 ///
 /// # Errors
 /// `TypeError` (fatal) for a `thresholds` value that is not an object.
