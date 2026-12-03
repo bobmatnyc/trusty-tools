@@ -94,10 +94,13 @@ fn row_value(r: &DirRow) -> Vec<(&'static str, PyValue)> {
 }
 
 /// `datetime.fromtimestamp(t, utc).strftime(fmt)`.
-fn utc(t: f64, fmt: &str) -> String {
+///
+/// # Errors
+/// A time outside the calendar (Python's `OverflowError`/`ValueError`).
+fn utc(t: f64, fmt: &str) -> Result<String, ViewsError> {
     chrono::DateTime::from_timestamp(t.floor() as i64, 0)
         .map(|d| d.format(fmt).to_string())
-        .unwrap_or_default()
+        .ok_or_else(|| ViewsError::new("OverflowError", format!("timestamp {t} out of range")))
 }
 
 /// `at[:16] < since[:16]`, with Python's `TypeError` for a non-`str` `at`.
@@ -239,7 +242,7 @@ pub fn build(
             .map(|(_, r)| r.goal.clone())
             .unwrap_or_default()
     };
-    let agg = tokens_from_state(&state, &goal, &utc(start, "%Y-%m-%dT%H"));
+    let agg = tokens_from_state(&state, &goal, &utc(start, "%Y-%m-%dT%H")?)?;
     let mut plist: Vec<(i64, PyValue)> = attr
         .iter()
         .map(|(d, r)| {
@@ -259,13 +262,13 @@ pub fn build(
     };
     let closed = il_closed(
         &discover(&il),
-        &utc(start, "%Y-%m-%dT%H:%M"),
+        &utc(start, "%Y-%m-%dT%H:%M")?,
         &sessions,
         &goals,
     )?;
     Ok(dumps(&dict(vec![
-        ("generated_at", text(utc(now, "%Y-%m-%dT%H:%M:%SZ"))),
-        ("since", text(utc(start, "%Y-%m-%dT%H:%M:%SZ"))),
+        ("generated_at", text(utc(now, "%Y-%m-%dT%H:%M:%SZ")?)),
+        ("since", text(utc(start, "%Y-%m-%dT%H:%M:%SZ")?)),
         ("tokens", agg.rows),
         (
             "projects",

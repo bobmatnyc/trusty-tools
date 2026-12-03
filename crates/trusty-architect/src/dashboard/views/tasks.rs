@@ -95,13 +95,17 @@ fn number(v: &Value) -> PyValue {
 }
 
 /// `bar_pct(c, now)` for an IL column.
-fn bar_pct(c: &Column, now: f64) -> PyValue {
+///
+/// # Errors
+/// A factory object the ledger JSON reader refuses (never expected: it
+/// came from a parsed document).
+fn bar_pct(c: &Column, now: f64) -> Result<PyValue, ViewsError> {
     match &c.factory {
         Some(f) => {
-            let j = Json::parse(&f.to_string()).unwrap_or(Json::Null);
-            int(crate::tasks::track::factory::window_pct(&j, now))
+            let j = Json::parse(&f.to_string()).map_err(|e| ViewsError::new("ValueError", e))?;
+            Ok(int(crate::tasks::track::factory::window_pct(&j, now)))
         }
-        None => c.pct.as_ref().map_or(PyValue::Null, number),
+        None => Ok(c.pct.as_ref().map_or(PyValue::Null, number)),
     }
 }
 
@@ -150,21 +154,21 @@ fn columns(
     tot: &BTreeMap<Option<String>, Tot>,
     goal_title: &BTreeMap<String, String>,
     now: f64,
-) -> Vec<Col> {
+) -> Result<Vec<Col>, ViewsError> {
     let mut cols: Vec<Col> = il
         .iter()
         .map(|c| {
-            col_head(
+            Ok(col_head(
                 &c.id,
                 c.title.clone(),
                 "il",
                 &c.to,
                 c.created,
-                bar_pct(c, now),
+                bar_pct(c, now)?,
                 &c.goal,
-            )
+            ))
         })
-        .collect();
+        .collect::<Result<_, ViewsError>>()?;
     let mut goals: Vec<&str> = tot
         .keys()
         .flatten()
@@ -193,7 +197,7 @@ fn columns(
             .then(a.created.total_cmp(&b.created))
             .then_with(|| a.id.cmp(&b.id))
     });
-    cols
+    Ok(cols)
 }
 
 /// Why: `build(store, il_dir, claude_projects, inbox, now, days)`.
@@ -233,7 +237,7 @@ pub fn build(inp: &TasksInputs, now: f64, days: i64) -> Result<String, ViewsErro
         urls: rc_urls(&inp.inbox),
     };
     let mut rows = read_rows(&q, &lit(since), &newest_titles(&tl), &mut files)?;
-    let cols = columns(&il, &rows.tot, &goal_title, now);
+    let cols = columns(&il, &rows.tot, &goal_title, now)?;
     let mut used = std::collections::BTreeSet::new();
     let (mut out_cols, mut live) = (Vec::new(), Vec::new());
     let (mut attributed, mut in_unassigned) = (0, 0);

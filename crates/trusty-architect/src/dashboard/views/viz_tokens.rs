@@ -135,11 +135,26 @@ fn fold_worktree(p: &str) -> String {
     p.to_owned()
 }
 
-/// `int(v or 0)`: `Ok(None)` where Python raises `ValueError`/`TypeError`.
-fn int_or_zero(v: Option<&PyValue>) -> Option<i64> {
+/// The `OverflowError` for a count past `i64`. Departure: Python's ints
+/// are unbounded; the port refuses the scan instead of wrapping.
+fn overflow() -> ViewsError {
+    ViewsError::new("OverflowError", "token count past the 64-bit range")
+}
+
+/// `int(v or 0)`: `Ok(None)` where Python raises `ValueError`/`TypeError`
+/// (the line is skipped).
+///
+/// # Errors
+/// An infinite float (Python's uncaught `OverflowError`) or an int past `i64`.
+fn int_or_zero(v: Option<&PyValue>) -> Result<Option<i64>, ViewsError> {
     match v.filter(|x| truthy(x)) {
-        None => Some(0),
-        Some(x) => py_int(x),
+        None => Ok(Some(0)),
+        Some(PyValue::Float(f)) if f.is_infinite() => Err(ViewsError::new(
+            "OverflowError",
+            "cannot convert float infinity to integer",
+        )),
+        Some(PyValue::Int(PyInt::Big(_))) => Err(overflow()),
+        Some(x) => Ok(py_int(x)),
     }
 }
 
@@ -204,11 +219,13 @@ pub fn read_token_state(path: &Path, prev: Option<&TokenState>) -> Result<TokenS
         else {
             continue;
         };
-        let (Some(n), Some(turns), Some(p50)) = (
-            int_or_zero(get(&r, "out_tokens")),
-            int_or_zero(get(&r, "turns")),
-            int_or_zero(get(&r, "ctx_p50")),
-        ) else {
+        let Some(n) = int_or_zero(get(&r, "out_tokens"))? else {
+            continue;
+        };
+        let Some(turns) = int_or_zero(get(&r, "turns"))? else {
+            continue;
+        };
+        let Some(p50) = int_or_zero(get(&r, "ctx_p50"))? else {
             continue;
         };
         let PyValue::Str(hour) = hour else {
@@ -220,9 +237,10 @@ pub fn read_token_state(path: &Path, prev: Option<&TokenState>) -> Result<TokenS
             cells.len() - 1
         });
         let e = &mut cells[i].1;
-        e[0] = e[0].saturating_add(turns);
-        e[1] = e[1].saturating_add(turns.saturating_mul(p50));
-        e[2] = e[2].saturating_add(n);
+        let ctx = turns.checked_mul(p50).ok_or_else(overflow)?;
+        e[0] = e[0].checked_add(turns).ok_or_else(overflow)?;
+        e[1] = e[1].checked_add(ctx).ok_or_else(overflow)?;
+        e[2] = e[2].checked_add(n).ok_or_else(overflow)?;
     }
     off += end as u64;
     Ok(TokenState {
@@ -253,11 +271,14 @@ pub(crate) struct Aggregate {
 
 /// `tokens_from_state(state, attr, since_hour)`; `goal_of(dir)` is
 /// `attr.get(d, {}).get("goal", "")`.
+///
+/// # Errors
+/// A sum past `i64` (see [`overflow`]).
 pub(crate) fn tokens_from_state(
     state: &TokenState,
     goal_of: &dyn Fn(&str) -> String,
     since_hour: &str,
-) -> Aggregate {
+) -> Result<Aggregate, ViewsError> {
     let mut agg: BTreeMap<(String, String), i64> = BTreeMap::new();
     let mut totals: BTreeMap<String, i64> = BTreeMap::new();
     let mut ctx: BTreeMap<(String, String), [i64; 3]> = BTreeMap::new();
@@ -269,9 +290,9 @@ pub(crate) fn tokens_from_state(
             continue;
         }
         let a = agg.entry((hour.to_owned(), goal_of(d))).or_insert(0);
-        *a = a.saturating_add(cell[2]);
+        *a = a.checked_add(cell[2]).ok_or_else(overflow)?;
         let t = totals.entry(d.to_owned()).or_insert(0);
-        *t = t.saturating_add(cell[2]);
+        *t = t.checked_add(cell[2]).ok_or_else(overflow)?;
         ctx.insert((hour.to_owned(), d.to_owned()), *cell);
     }
     let rows = agg
@@ -291,9 +312,9 @@ pub(crate) fn tokens_from_state(
             ])
         })
         .collect();
-    Aggregate {
+    Ok(Aggregate {
         rows: PyValue::List(rows),
         totals,
         ctx_hours: PyValue::List(ctx_hours),
-    }
+    })
 }

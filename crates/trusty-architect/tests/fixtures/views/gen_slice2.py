@@ -199,6 +199,14 @@ def tokfile(n):
                                "ctx_p50": 2}) + "\n", "count": n}
 
 
+def head_changed(n):
+    """tokfile(n)'s text with the first line's count changed (same length): only the head digest differs."""
+    spec = tokfile(n)
+    lines = [spec["seq"].replace("{i}", "%05d" % i) for i in range(n)]
+    lines[0] = lines[0].replace('"out_tokens": 3', '"out_tokens": 4')
+    return "".join(lines)
+
+
 SMALL = tok("2025-12-02T17", "-zzqx-a", 5, 1, 2) + "\n" + tok("2025-12-02T17", "-zzqx-b", 6) + "\n"
 SMALL_MORE = SMALL + tok("2025-12-02T18", "-zzqx-a", 7, 2, 3) + "\n" + tok("2025-12-02T18", "-zzqx-c", 8)
 VIZ = [
@@ -228,6 +236,8 @@ VIZ = [
     {"name": "tokens-cursor-mid-file", "files": {"t.jsonl": SMALL_MORE, "head.jsonl": SMALL},
      "call": {"kind": "tokens", "file": "$ROOT/t.jsonl", "prev_file": "$ROOT/head.jsonl"}},
     {"name": "tokens-cursor-past-4k", "files": {"t.jsonl": tokfile(120), "head.jsonl": tokfile(70)},
+     "call": {"kind": "tokens", "file": "$ROOT/t.jsonl", "prev_file": "$ROOT/head.jsonl"}},
+    {"name": "tokens-head-changed-past-4k", "files": {"t.jsonl": tokfile(120), "head.jsonl": head_changed(70)},
      "call": {"kind": "tokens", "file": "$ROOT/t.jsonl", "prev_file": "$ROOT/head.jsonl"}},
     {"name": "tokens-prefix-changed", "files": {"t.jsonl": SMALL_MORE, "head.jsonl": SMALL.replace("-zzqx-a", "-zzqx-z")},
      "call": {"kind": "tokens", "file": "$ROOT/t.jsonl", "prev_file": "$ROOT/head.jsonl"}},
