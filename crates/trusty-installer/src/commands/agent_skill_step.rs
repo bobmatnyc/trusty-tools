@@ -144,9 +144,9 @@ pub fn run_after_content(
 /// [`DriftKind::TmDeploymentIncomplete`] listing each gap; any other failure
 /// to answer is [`DriftKind::TmDeploymentUnverified`]. Both name
 /// [`VALIDATE_REMEDY`]. Only an exit 0 is a pass.
-/// Test: `a_fresh_home_deployment_gap_is_never_reported_clean_12488`,
+/// Test: `a_real_tm_deployment_gap_is_never_reported_clean_12488`,
 /// `an_unchecked_tm_deployment_is_never_reported_clean_12488`,
-/// `a_complete_tm_deployment_keeps_the_install_clean_12488`.
+/// `a_fresh_home_tm_deployment_keeps_the_install_clean_12488`.
 pub fn check_tm_deployment(
     placed: &[(String, PathBuf)],
     deploy: Option<&ContentStepOutcome>,

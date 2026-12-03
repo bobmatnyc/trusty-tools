@@ -1941,19 +1941,32 @@ fn a_failed_content_step_skips_the_deploy_and_names_tm_install_12488() {
     assert_eq!(report.exit_code(), 2);
 }
 
-/// #12488: the gap `tm doctor`'s `deployment` row reported after a fresh-HOME
-/// `tctl install` on the dogfood run.
-const FRESH_HOME_GAP: &str = "no outputStyle on the launch-settings record or in settings.json";
+/// #12488: a real gap — a launched project whose launch record has no
+/// `outputStyle`.
+const REAL_GAP: &str = "no outputStyle on the launch-settings record or in settings.json";
 
-/// What `tm validate` prints in a fresh HOME after `tm install` (#12488).
-fn fresh_home_validate() -> crate::commands::content_step::RunOutput {
+/// What `tm validate` prints for a launched project missing its style (#12488).
+fn real_gap_validate() -> crate::commands::content_step::RunOutput {
     crate::commands::content_step::RunOutput {
         success: false,
         code: Some(1),
-        stdout: format!("tm validate: /tmp/fresh-home\n  - {FRESH_HOME_GAP}\n"),
-        stderr: "deployment is INCOMPLETE — run `tm validate --path /tmp/fresh-home --repair` \
+        stdout: format!("tm validate: /tmp/launched\n  - {REAL_GAP}\n"),
+        stderr: "deployment is INCOMPLETE — run `tm validate --path /tmp/launched --repair` \
                  to auto-repair\n"
             .to_owned(),
+    }
+}
+
+/// What `tm validate` prints in a fresh HOME after `tm install` (#12488): no
+/// launch record yet is an info line, and it exits 0.
+fn fresh_home_validate() -> crate::commands::content_step::RunOutput {
+    crate::commands::content_step::RunOutput {
+        success: true,
+        code: Some(0),
+        stdout: "tm validate: /tmp/fresh-home\n  info: output style is set at first launch \
+                 (no launch-settings record yet)\n  no gaps found\ndeployment is complete\n"
+            .to_owned(),
+        stderr: String::new(),
     }
 }
 
@@ -1978,20 +1991,19 @@ fn clean_binaries(
     })
 }
 
-/// Why: #12488 — after a fresh-HOME install the tail printed `deployment:
-/// clean` and exit 0 while `tm doctor`'s `deployment` row failed naming `tm
-/// validate --repair`.
-/// What: a `tm` whose `validate` answers the fresh-HOME gap, and a clean binary
-/// audit; the install's deployment verdict is not `clean`, names the gap and
-/// `tm validate --repair`, the footer names the repair, and the run exits 2.
+/// Why: #12488 — the install tail printed `deployment: clean` and exit 0 while
+/// `tm doctor`'s `deployment` row failed naming `tm validate --repair`.
+/// What: a `tm` whose `validate` answers a real gap, and a clean binary audit;
+/// the install's deployment verdict is not `clean`, names the gap and `tm
+/// validate --repair`, the footer names the repair, and the run exits 2.
 /// Test: This is the test.
 #[test]
-fn a_fresh_home_deployment_gap_is_never_reported_clean_12488() {
+fn a_real_tm_deployment_gap_is_never_reported_clean_12488() {
     use crate::commands::content_step::tests::{placed_with_mpm, FakeRunner};
     let dir = tempfile::tempdir().expect("tempdir");
     let runner = FakeRunner::by_program(|_, args| {
         Ok(if args == ["validate"] {
-            fresh_home_validate()
+            real_gap_validate()
         } else {
             tm_ok()
         })
@@ -2005,7 +2017,7 @@ fn a_fresh_home_deployment_gap_is_never_reported_clean_12488() {
         audit
             .findings
             .iter()
-            .any(|f| f.detail.contains(FRESH_HOME_GAP)
+            .any(|f| f.detail.contains(REAL_GAP)
                 && f.detail.contains("run `tm validate --repair`")),
         "{audit:?}"
     );
@@ -2062,16 +2074,22 @@ fn an_unchecked_tm_deployment_is_never_reported_clean_12488() {
     }
 }
 
-/// Why: #12488 — a deployment tm's own check passes keeps the install clean,
-/// and the check is what decided it.
-/// What: every `tm` verb succeeds; the last call is `<tm> validate`, the
-/// verdict stays `clean`, and the run exits 0.
+/// Why: #12488 — a fresh install, which tm's check passes with only the
+/// first-launch info line, ends clean and agrees with `tm doctor`.
+/// What: `tm validate` answers the fresh-HOME output (exit 0, info line); the
+/// last call is `<tm> validate`, the verdict stays `clean`, and the run exits 0.
 /// Test: This is the test.
 #[test]
-fn a_complete_tm_deployment_keeps_the_install_clean_12488() {
+fn a_fresh_home_tm_deployment_keeps_the_install_clean_12488() {
     use crate::commands::content_step::tests::{placed_with_mpm, FakeRunner};
     let dir = tempfile::tempdir().expect("tempdir");
-    let runner = FakeRunner::succeeding();
+    let runner = FakeRunner::by_program(|_, args| {
+        Ok(if args == ["validate"] {
+            fresh_home_validate()
+        } else {
+            tm_ok()
+        })
+    });
     let outcomes = vec![outcome("trusty-mpm", true, "installed")];
     let report = report_with_content(outcomes, &placed_with_mpm(dir.path()), &runner, true)
         .finish_deployment(&[], false, &clean_binaries);
