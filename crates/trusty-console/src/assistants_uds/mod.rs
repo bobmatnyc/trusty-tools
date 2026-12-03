@@ -14,6 +14,7 @@
 //! - `ask` and `ask_route`, the #11748 ask client and
 //!   `POST /api/console/assistants/{id}/ask`, with the guards on every route;
 //! - `turns`, the tolerant tail read of `<home>/stores/ask-turns.jsonl`;
+//! - `handoffs`, the tolerant fold of `<home>/stores/handoffs.jsonl` (#12453);
 //! - `routes`, the two `GET /api/console/assistants…` handlers.
 //!
 //! Test: `tests.rs` (rules and contract) and `tests/assistants_routes.rs`
@@ -21,6 +22,8 @@
 
 pub mod ask;
 pub mod ask_route;
+// #12453: `GET /api/console/assistants/{id}/handoffs`.
+pub mod handoffs;
 pub mod routes;
 pub mod turns;
 
