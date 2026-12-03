@@ -210,6 +210,7 @@ pub(super) const PINNED_RULES: &[(&str, &[&str])] = &[
             "tm-ticketing/every-issue-milestone-relationships-state",
             "tm-ticketing/propose-a-milestone-set",
             "tm-ticketing/status-and-label-name-one-stage",
+            "tm-ticketing/other-tracker-tables-unverified",
         ],
     ),
     (
