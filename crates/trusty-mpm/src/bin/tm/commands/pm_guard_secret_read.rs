@@ -545,7 +545,7 @@ fn is_ssh_public_key_name(basename: &str) -> bool {
 /// `denies_a_glob_that_expands_onto_a_secret_file`,
 /// `allows_program_text_that_only_looks_like_a_brace_group`,
 /// `denies_program_text_with_an_unresolvable_brace_word`.
-fn denies_as_a_read_target(path: &str, scan: Scan) -> bool {
+pub(crate) fn denies_as_a_read_target(path: &str, scan: Scan) -> bool {
     // #8523: pm2's `save` file holds every managed process's environment.
     if names_a_process_manager_dump(path) {
         return true;
@@ -1430,7 +1430,7 @@ pub(crate) fn command_basename(token: &str) -> String {
 
 /// The deny reason, naming the file, the command that named it, and the way
 /// through (issue #7266).
-fn deny_reason(target: &str, how: &str) -> String {
+pub(crate) fn deny_reason(target: &str, how: &str) -> String {
     // #10761: an unreadable bracket word is refused for that, not its class.
     if let Some(reason) = unreadable_reason(target, how) {
         return reason;
