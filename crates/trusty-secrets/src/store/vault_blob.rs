@@ -28,6 +28,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
+use super::caller_signing::CallerSigning;
 use crate::api::{BackendId, SecretsError};
 
 /// The Keychain service of the vault blob item.
@@ -81,6 +82,9 @@ pub trait ItemStore: Send + Sync + fmt::Debug {
     fn write(&self, id: &ItemId, text: &str) -> Result<(), SecretsError>;
     /// Remove the item; whether it existed.
     fn delete(&self, id: &ItemId) -> Result<bool, SecretsError>;
+    /// How this process is signed, so how an item it creates is pinned.
+    // #12479: an update keeps an item's ACL; only delete + add re-pins it.
+    fn signing(&self) -> CallerSigning;
 }
 
 /// A [`SecretsError::Backend`] about item `id`, with fixed `reason` text.

@@ -1,0 +1,3 @@
+Fixed
+- `secrets.migrate` run by a Developer ID signed binary now rewrites the vault blob and its backup by delete + add, so their Keychain access control trusts the binary's designated requirement and no longer prompts after every `tctl upgrade`; a failed add restores the item and is reported. An ad-hoc binary re-pins nothing and the reply says why (`repinned`, `repin_skipped`). ([#12479](https://github.com/bobmatnyc/trusty-tools/issues/12479))
+- `secrets.migrate` gets a 300 s deadline instead of 15 s, and the server no longer idle-exits while a migrate is waiting on a Keychain prompt. ([#12479](https://github.com/bobmatnyc/trusty-tools/issues/12479))

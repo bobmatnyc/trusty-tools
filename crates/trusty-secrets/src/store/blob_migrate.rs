@@ -10,7 +10,11 @@
 //!   item and verify it by read-back (same ids, same values, compared in
 //!   memory); write the blob and verify it the same way. A failed blob step
 //!   deletes the blob again, so reads stay on the per-item items. The old
-//!   items are never deleted here. With a blob present it changes nothing.
+//!   items are never deleted here. With a blob present it changes no value.
+//!   #12479: run by a Developer ID binary, it writes the backup by delete +
+//!   add, and with a blob present re-pins the backup and the blob the same
+//!   way (`blob_repin`), so their ACLs trust the designated requirement and
+//!   survive `tctl upgrade`. An ad-hoc binary re-pins nothing and says why.
 //! - [`finish`]: with a blob and a backup present, delete the old per-item
 //!   items. A failure stops it, names how many went, and leaves the rest;
 //!   running it again continues.
@@ -25,6 +29,8 @@
 
 use super::ControlItem;
 use super::blob_keychain::{control_item_id, value_item};
+use super::blob_repin;
+use super::caller_signing::CallerSigning;
 use super::vault_blob::{Blob, BlobStore, ItemId, item_error};
 use crate::api::{SecretKey, SecretsError, VaultName};
 
@@ -47,6 +53,10 @@ pub(crate) struct StepReport {
     pub(crate) already: bool,
     /// Rollback's source: `blob`, or `backup` when the blob is corrupt.
     pub(crate) source: Option<&'static str>,
+    /// Owned items now trusting the designated requirement (#12479).
+    pub(crate) repinned: usize,
+    /// Why no item was re-pinned: the binary is ad-hoc (#12479).
+    pub(crate) repin_skipped: Option<&'static str>,
 }
 
 /// Every per-item item the index can name: per vault its deny-migration
@@ -99,16 +109,32 @@ fn verify(store: &BlobStore, id: &ItemId, expected: &Blob) -> Result<(), Secrets
 ///
 /// What: see the module docs. Any error leaves the old items in place and
 /// no blob behind (a leftover blob that cannot be deleted is named in the
-/// error, so `rollback` can clear it).
+/// error, so `rollback` can clear it). A failed re-pin restores its item
+/// and is returned as an error.
+/// Test: `repin_by_a_signed_binary_pins_the_blob_to_the_designated_requirement`,
+/// `repin_by_an_ad_hoc_binary_rewrites_nothing_and_says_why`,
+/// `fresh_migrate_by_a_signed_binary_re_adds_a_stale_backup`.
 pub(crate) fn migrate(
     store: &BlobStore,
     legacy: &[ItemId],
     dry_run: bool,
 ) -> Result<StepReport, SecretsError> {
     let _writes = store.write_lock();
+    let signing = store.items().signing();
+    let repin_skipped = match signing {
+        CallerSigning::Designated => None,
+        CallerSigning::AdHoc(reason) => Some(reason),
+    };
     if let Some(blob) = store.read_blob()? {
+        // #12479: an update keeps the old ACL; delete + add re-pins it.
+        let repinned = match signing {
+            CallerSigning::Designated if !dry_run => blob_repin::owned(store.items())?,
+            _ => 0,
+        };
         return Ok(StepReport {
             already: true,
+            repinned,
+            repin_skipped,
             ..report_of(&blob)
         });
     }
@@ -118,12 +144,27 @@ pub(crate) fn migrate(
             blob.insert(id.clone(), &value);
         }
     }
-    let report = report_of(&blob);
+    let mut report = StepReport {
+        repin_skipped,
+        ..report_of(&blob)
+    };
     if dry_run {
         return Ok(report);
     }
     let text = blob.encode()?;
-    store.items().write(&ItemId::backup(), &text)?;
+    match signing {
+        // #12479: a backup left by an earlier run keeps its ACL on update.
+        CallerSigning::Designated => {
+            let old = store.items().read(&ItemId::backup())?;
+            blob_repin::replace(
+                store.items(),
+                &ItemId::backup(),
+                old.as_deref().map(|t| t.as_str()),
+                &text,
+            )?;
+        }
+        CallerSigning::AdHoc(_) => store.items().write(&ItemId::backup(), &text)?,
+    }
     verify(store, &ItemId::backup(), &blob)?;
     let landed = store
         .items()
@@ -139,6 +180,10 @@ pub(crate) fn migrate(
                  `tm secrets migrate --rollback`",
             ),
         });
+    }
+    // #12479: both items were just created by this binary.
+    if repin_skipped.is_none() {
+        report.repinned = 2;
     }
     Ok(report)
 }

@@ -16,6 +16,12 @@ mod blob_keychain;
 // #10524: `secrets.migrate` — per-item Keychain items into the blob and back.
 #[cfg_attr(not(feature = "server"), allow(dead_code))]
 pub(crate) mod blob_migrate;
+// #12479: re-pin an owned item's ACL by delete + add, restoring on failure.
+#[cfg_attr(not(feature = "server"), allow(dead_code))]
+pub(crate) mod blob_repin;
+// #12479: whether this binary's new Keychain items trust a stable requirement.
+#[cfg_attr(not(feature = "server"), allow(dead_code))]
+pub(crate) mod caller_signing;
 // #7520: the server's per-session cache of CLI-backed values; only the
 // server builds one, so without `server` it is never constructed.
 #[cfg_attr(
