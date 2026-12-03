@@ -16,7 +16,6 @@ use super::check::check;
 use super::collapse::collapse;
 use super::warn::{log_warnings, warn_all};
 use super::{Lib, expand, fit_rows, parse_block, relay_text, table_rows};
-use crate::Clock as _;
 use crate::il::args::Spec;
 use crate::il::cli::{Cx, parse_args};
 use crate::il::error::{IlError, IlResult, invalid};
