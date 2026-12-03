@@ -823,6 +823,47 @@ fn inference_config_temperature_covers_every_compare_candidate() {
     );
 }
 
+/// Amazon Ergo ids in each shape trusty-review can be configured with.
+// #12453: `us.amazon.ergo-1.0` is the profile the MB1786 trial called.
+const ERGO_MODEL_IDS: &[&str] = &[
+    "us.amazon.ergo-1.0",
+    "bedrock/us.amazon.ergo-1.0",
+    "eu.amazon.ergo-1.0",
+    "global.amazon.ergo-1.0",
+    "amazon.ergo-1.0",
+    "arn:aws:bedrock:us-east-1:111122223333:inference-profile/us.amazon.ergo-1.0",
+    "arn:aws:bedrock:us-east-1::foundation-model/amazon.ergo-1.0",
+];
+
+/// The Converse request omits `temperature` for Amazon Ergo in every id
+/// shape, while Claude 4.x and Nova keep it.
+///
+/// Why: Bedrock answers every Ergo call carrying `temperature` with HTTP 400
+/// ("This model doesn't support the temperature field"), so every review
+/// call to Ergo failed (#12453).
+/// What: builds the inference configuration for each [`ERGO_MODEL_IDS`] id
+/// and checks `temperature` is absent and `max_tokens` kept; then checks a
+/// Claude 4.5, a Claude 4.6 and a Nova id still carry the request's value.
+/// Test: this test.
+#[test]
+fn inference_config_omits_temperature_for_amazon_ergo() {
+    let req = structured_request("reviewer");
+    for model in ERGO_MODEL_IDS {
+        let config = super::inference_config(&req, model);
+        assert_eq!(config.temperature(), None, "{model} must omit temperature");
+        assert_eq!(config.max_tokens(), Some(512), "{model} keeps max_tokens");
+    }
+    for model in [
+        "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+        "bedrock/us.anthropic.claude-sonnet-4-6",
+        "us.amazon.nova-pro-v1:0",
+        "amazon.nova-pro-v1:0",
+    ] {
+        let config = super::inference_config(&req, model);
+        assert_eq!(config.temperature(), Some(0.3), "{model} keeps temperature");
+    }
+}
+
 /// A Converse reply holding one text block and no `toolUse` block.
 fn text_only_reply(text: &str) -> aws_sdk_bedrockruntime::operation::converse::ConverseOutput {
     reply_with_blocks(vec![aws_sdk_bedrockruntime::types::ContentBlock::Text(
