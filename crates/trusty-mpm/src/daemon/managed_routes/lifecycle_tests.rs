@@ -687,12 +687,64 @@ fn ensure_deployment_complete_noops_for_unknown_workspace() {
 /// Test: itself.
 #[test]
 fn ensure_deployment_complete_ok_when_already_complete() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (fw, workspace) = manifested_workspace(
+        tmp.path(),
+        r#"{"outputStyle": "trusty-mpm", "hooks": {"SessionStart": []}}"#,
+    );
+    let id = ManagedSessionId::new();
+    let result = ensure_deployment_complete(&fw, &workspace, None, &id, RepairHost::default());
+    assert!(result.is_ok(), "expected Ok, got {result:?}");
+}
+
+/// Why: #12488 — the resume path never runs session preparation, so a
+/// workspace whose launch record was lost (moved dir, removed record dir)
+/// reports only the never-launched note; the gate must still rewrite the
+/// record, or the resumed session launches without `outputStyle`.
+/// What: a complete, manifested workspace with no `outputStyle` and no launch
+/// record goes through [`ensure_deployment_complete`]; afterwards the record
+/// exists and carries `outputStyle`.
+/// Test: This is the test.
+#[test]
+#[serial_test::serial]
+fn the_gate_rewrites_a_missing_launch_record_before_resume_12488() {
+    let fake_home = tempfile::tempdir().unwrap();
+    let _home = set_home(fake_home.path());
+    let tmp = tempfile::tempdir().unwrap();
+    let (fw, workspace) = manifested_workspace(tmp.path(), "{}");
+    let report = crate::core::deploy_validate::validate_workspace(&fw);
+    assert!(report.is_complete(), "{:?}", report.gaps);
+    assert!(!report.notes.is_empty(), "the fixture is in the note state");
+
+    let host = RepairHost {
+        home: Some(fake_home.path().to_path_buf()),
+        claude_config_dir: None,
+    };
+    let result = ensure_deployment_complete(&fw, &workspace, None, &ManagedSessionId::new(), host);
+    assert!(result.is_ok(), "expected Ok, got {result:?}");
+
+    let keys = crate::core::session_launch::read_launch_keys(&workspace)
+        .expect("the record reads")
+        .expect("the gate rewrites the launch record");
+    assert!(
+        keys.get(crate::core::session_launch::launch_keys::OUTPUT_STYLE_KEY)
+            .and_then(serde_json::Value::as_str)
+            .is_some(),
+        "the record carries outputStyle: {keys:?}"
+    );
+}
+
+/// A managed workspace under `base` with empty agent/skill manifests, the
+/// default output-style file, and `settings` as its `settings.json`.
+fn manifested_workspace(
+    base: &std::path::Path,
+    settings: &str,
+) -> (crate::core::paths::FrameworkPaths, std::path::PathBuf) {
     use crate::core::agent_manifest::AgentManifest;
     use crate::core::paths::FrameworkPaths;
     use crate::core::skill_manifest::SkillManifest;
 
-    let tmp = tempfile::tempdir().unwrap();
-    let workspace = tmp.path().join("workspace");
+    let workspace = base.join("workspace");
     std::fs::create_dir_all(&workspace).unwrap();
 
     // Fully hermetic: `trusty_mpm_root = None` forces the canonical SOURCE
@@ -702,7 +754,7 @@ fn ensure_deployment_complete_ok_when_already_complete() {
     // machine running it. An empty canonical roster plus a fully
     // manifested + settings-configured target is "complete" by
     // definition (nothing to diff against).
-    let mut fw = FrameworkPaths::for_managed_project(tmp.path(), &workspace);
+    let mut fw = FrameworkPaths::for_managed_project(base, &workspace);
     fw.trusty_mpm_root = None;
     // #4409: the agent ownership manifest lives in the tm-managed config-dir
     // tier now, not the workspace.
@@ -719,11 +771,7 @@ fn ensure_deployment_complete_ok_when_already_complete() {
     // creating the workspace skill tier above. That tier moved, so create it.
     let claude_dir = workspace.join(".claude");
     std::fs::create_dir_all(&claude_dir).unwrap();
-    std::fs::write(
-        claude_dir.join("settings.json"),
-        r#"{"outputStyle": "trusty-mpm", "hooks": {"SessionStart": []}}"#,
-    )
-    .unwrap();
+    std::fs::write(claude_dir.join("settings.json"), settings).unwrap();
     let style_dir = claude_dir.join("output-styles");
     std::fs::create_dir_all(&style_dir).unwrap();
     let default_style = crate::core::bundle::OUTPUT_STYLES[0];
@@ -732,10 +780,7 @@ fn ensure_deployment_complete_ok_when_already_complete() {
         default_style.content(rc()),
     )
     .unwrap();
-
-    let id = ManagedSessionId::new();
-    let result = ensure_deployment_complete(&fw, &workspace, None, &id, RepairHost::default());
-    assert!(result.is_ok(), "expected Ok, got {result:?}");
+    (fw, workspace)
 }
 
 /// #9999: the daemon's deployment repair takes its user tier from the state —
