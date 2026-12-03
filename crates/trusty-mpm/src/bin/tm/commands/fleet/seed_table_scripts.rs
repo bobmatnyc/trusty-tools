@@ -152,7 +152,6 @@ pub(super) const SCRIPTS: &[Embedded] = &[
     // ships with S1.
     script!("architect-start.sh", true),
     script!("poll-supervise.sh", true),
-    script!("poll-reset-wake.py", true),
     script!("rc-restore.sh", true),
     script!("rc-disconnect.sh", true),
     script!("session-relaunch.sh", true),

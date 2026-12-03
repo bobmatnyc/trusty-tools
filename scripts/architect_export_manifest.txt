@@ -274,8 +274,8 @@ scripts/effort-send.sh
 # -- Re-sync, Phase 2: poller + PM relay.
 # #10571 S2 (P1b): the poller helpers and the #11369 cadence, from architect-target-2026-11-24. Every row
 # is hand-merged (see the note at the top): owner names are scrubbed from comments; architect-start.sh and
-# poll-supervise.sh read poll_interval_s through architect_config.py (#11369); poll-reset-wake.py takes the
-# poller session from the environment; session-relaunch.sh, relaunch_brief.py, dashboard_updates.py and
+# poll-supervise.sh read poll_interval_s through architect_config.py (#11369);
+# session-relaunch.sh, relaunch_brief.py, dashboard_updates.py and
 # dream_catchup.py read owner_name or claude_config_dir from local/architect.json; dashboard_feed.py loads
 # token_watch.py (S1) optionally. The tests drop the cases that drive fleet-poll.py (S3) or the S4 modules;
 # test_fleet_poll_morning_brief.py becomes tests/test_morning_brief.py. tests/test_il_timeline.py and
@@ -284,7 +284,6 @@ scripts/effort-send.sh
 # dashboard_ids counters and the items-schema `factory` object, and hold the instance's factory session table).
 scripts/architect-start.sh
 scripts/poll-supervise.sh
-scripts/poll-reset-wake.py
 scripts/rc-restore.sh
 scripts/rc-disconnect.sh
 scripts/session-relaunch.sh
