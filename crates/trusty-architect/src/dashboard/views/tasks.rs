@@ -347,6 +347,24 @@ fn titles<'a>(
     &cache.map
 }
 
+/// Why: the script's `execute` swallows a missing column or table and a
+/// lock, but its `connect` raises; the sqlite3 CLI reports both the same
+/// way, and its open-failure text embeds the db path (`.../blocked/...`).
+/// What: true only for an `OperationalError` whose parsed sqlite message is
+/// a missing column or table or a database, table or schema lock.
+/// Test: `stream_swallows_a_lock_but_not_a_path_naming_locked`,
+/// `tasks_stream_unopenable_database_under_blocked_dir_is_an_error`
+// See #12299
+fn stream_swallows(e: &ViewsError) -> bool {
+    let m = e.message.as_str();
+    e.class == "OperationalError"
+        && (m.starts_with("no such column:")
+            || m.starts_with("no such table:")
+            || m == "database is locked"
+            || m.starts_with("database table is locked")
+            || m.starts_with("database schema is locked"))
+}
+
 /// Why: `stream(store, il_dir, since, now)`: the Tasks page's live feed.
 /// What: no `since` gives no events and the cursor `now`; with no
 /// database the cursor stays `since`; else each message ingested after
@@ -356,7 +374,8 @@ fn titles<'a>(
 /// unattributed message share the id `unassigned`. A database without the
 /// `ing` column (or without `msgs`), or a locked one, streams nothing.
 /// Test: `tasks_stream_matches_python_goldens`,
-/// `tasks_stream_unopenable_database_is_an_error`.
+/// `tasks_stream_unopenable_database_is_an_error`,
+/// `tasks_stream_unopenable_database_under_blocked_dir_is_an_error`.
 ///
 /// # Errors
 /// A corrupt `tasks.db` (`DatabaseError`), as Python raises it; any other
@@ -388,17 +407,7 @@ pub fn stream(
     );
     let rows = match query(&inp.db, &sql) {
         Ok(r) => r,
-        // #12299: swallow only what the script's `execute` can raise (a
-        // missing column or table, a lock); an unopenable file raised from
-        // its `connect`, and a failed or timed-out sqlite3 is not an answer.
-        Err(e)
-            if e.class == "OperationalError"
-                && ["no such column", "no such table", "locked"]
-                    .iter()
-                    .any(|m| e.message.contains(m)) =>
-        {
-            Vec::new()
-        }
+        Err(e) if stream_swallows(&e) => Vec::new(),
         Err(e) => return Err(e),
     };
     let (mut events, mut cursor) = (Vec::new(), since);
@@ -433,4 +442,24 @@ pub fn stream(
         }
     }
     Ok(answer(cursor, events))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tasks_db::sql_error;
+    use super::stream_swallows;
+
+    #[test]
+    fn stream_swallows_a_lock_but_not_a_path_naming_locked() {
+        for stderr in [
+            "Error: in prepare, database is locked (5)",
+            "Error: in prepare, no such column: ing",
+            "Error: in prepare, no such table: msgs",
+            "Error: stepping, database table is locked: msgs (6)",
+        ] {
+            assert!(stream_swallows(&sql_error(stderr)), "{stderr}");
+        }
+        let open = "Error: unable to open database \"/tmp/x/blocked/tasks.db\": unable to open database file";
+        assert!(!stream_swallows(&sql_error(open)), "{open}");
+    }
 }

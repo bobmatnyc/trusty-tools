@@ -28,7 +28,7 @@ const QUERY_TIMEOUT: Duration = Duration::from_secs(60);
 /// The class and message of a failed `sqlite3` run, as Python's `sqlite3`
 /// module would raise them: `SQLITE_CORRUPT` (11) and `SQLITE_NOTADB` (26)
 /// are `DatabaseError`, the rest `OperationalError`.
-fn sql_error(stderr: &str) -> ViewsError {
+pub(super) fn sql_error(stderr: &str) -> ViewsError {
     // #12299: a parse error is followed by the SQL and a caret line, both
     // indented; the message is the last unindented line.
     let last = stderr
