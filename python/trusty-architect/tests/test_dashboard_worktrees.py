@@ -23,6 +23,7 @@ import dashboard_fleet as fl  # noqa: E402
 import dashboard_harness as dh  # noqa: E402
 
 LIVE = os.path.join(ROOT, "templates", "dashboard", "live.html")
+INDEX = os.path.join(ROOT, "templates", "dashboard", "index.html")
 
 PORCELAIN = """worktree /home/user/projects/app
 HEAD 1111111111111111111111111111111111111111
@@ -200,6 +201,54 @@ class TestRealGit(unittest.TestCase):
             self.assertEqual([r["current"] for r in out["tm-b"]], [False, True])
             self.assertEqual(out["tm-c"], [])
             self.assertEqual(sorted(os.listdir(t)), before)   # nothing created or removed
+
+
+NODE_HARNESS = """
+const wtMap = %s;
+const txt = (v) => (v == null ? "" : String(v));
+const bindOpen = () => {};
+function el(tag, cls, text) { const n = {tag, cls: cls || "", text: text == null ? "" : String(text), kids: []}; n.append = (...k) => n.kids.push(...k); n.appendChild = (k) => n.kids.push(k); return n; }
+const flat = (n) => [n.text].concat(n.kids.map(flat)).join("|");
+%s
+const out = {};
+%s
+console.log(JSON.stringify(out));
+"""
+
+
+class TestRootPage(unittest.TestCase):
+    """ar-T4f: the root page (index.html) shows each session's worktrees in its Sessions rows, from GET /api/harness."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.src = open(INDEX, encoding="utf-8").read()
+
+    def test_wiring_reads_the_harness_worktrees_once_per_poll(self):
+        self.assertIn('fetch("/api/harness"', self.src)
+        self.assertIn("x.worktrees", self.src)
+        self.assertIn("worktreesEl(s)", self.src)
+        self.assertEqual(self.src.count("function worktreesEl"), 1)
+        self.assertEqual(self.src.count("setInterval(pollWt, 15000)"), 1)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_row_shows_path_branch_detached_sha_and_this_session_mark(self):
+        a = self.src.index("function worktreesEl")
+        b = self.src.index("function renderSession(")
+        fn = self.src[a:b]
+        rows = [
+            {"path": "/w/app", "branch": "main", "short": "1111111", "detached": False, "bare": False, "current": True, "locked": False, "prunable": False},
+            {"path": "/w/app-x", "branch": None, "short": "2222222", "detached": True, "bare": False, "current": False, "locked": False, "prunable": True},
+        ]
+        script = NODE_HARNESS % (json.dumps({"tm-a": rows}), fn,
+                                 'out.a = flat(worktreesEl({name: "tm-a", id: "a"})); out.none = worktreesEl({name: "tm-none", id: "n"});')
+        r = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=20)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        got = json.loads(r.stdout)
+        self.assertIn("Worktrees (2)", got["a"])
+        for want in ("/w/app", "main", "this session", "/w/app-x", "detached 2222222", "prunable"):
+            self.assertIn(want, got["a"])
+        self.assertEqual(got["a"].count("this session"), 1)
+        self.assertIsNone(got["none"])   # no git repo: nothing shown
 
 
 if __name__ == "__main__":
