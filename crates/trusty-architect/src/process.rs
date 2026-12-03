@@ -73,7 +73,7 @@ pub(crate) fn run_bounded(cmd: Command, timeout: Duration) -> Result<Finished, R
 
 /// [`run_bounded`] with the child in its own process group, the whole group
 /// killed at the deadline (Python's `os.killpg(p.pid, SIGKILL)`; #12471).
-/// Test: `system_gh_kills_the_group_at_the_bound`.
+/// Test: trusty-crate-contracts `tests/build_refresh_gh.rs` (system_gh_kills_the_group_at_the_bound).
 pub(crate) fn run_bounded_group(
     mut cmd: Command,
     timeout: Duration,

@@ -58,7 +58,8 @@ pub trait GhRunner: Send + Sync {
 }
 
 /// The real gh: stdin closed, its own process group, the group killed at the bound.
-/// Test: `system_gh_kills_the_group_at_the_bound`, `system_gh_filters_tokens_and_maps_exits`.
+/// Test: trusty-crate-contracts `tests/build_refresh_gh.rs` (system_gh_kills_the_group_at_the_bound,
+/// system_gh_filters_tokens_and_maps_exits).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SystemGh;
 
