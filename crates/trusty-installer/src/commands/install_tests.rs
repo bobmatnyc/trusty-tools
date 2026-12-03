@@ -1939,6 +1939,149 @@ fn a_failed_content_step_skips_the_deploy_and_names_tm_install_12488() {
     assert_eq!(report.exit_code(), 2);
 }
 
+/// #12488: the gap `tm doctor`'s `deployment` row reported after a fresh-HOME
+/// `tctl install` on the dogfood run.
+const FRESH_HOME_GAP: &str = "no outputStyle on the launch-settings record or in settings.json";
+
+/// What `tm validate` prints in a fresh HOME after `tm install` (#12488).
+fn fresh_home_validate() -> crate::commands::content_step::RunOutput {
+    crate::commands::content_step::RunOutput {
+        success: false,
+        code: Some(1),
+        stdout: format!("tm validate: /tmp/fresh-home\n  - {FRESH_HOME_GAP}\n"),
+        stderr: "deployment is INCOMPLETE — run `tm validate --path /tmp/fresh-home --repair` \
+                 to auto-repair\n"
+            .to_owned(),
+    }
+}
+
+/// A `tm` run that succeeds, for every verb but the one a test scripts.
+fn tm_ok() -> crate::commands::content_step::RunOutput {
+    crate::commands::content_step::RunOutput {
+        success: true,
+        code: Some(0),
+        stdout: "Framework installed.\n".to_owned(),
+        stderr: String::new(),
+    }
+}
+
+/// tctl's binary audit answering clean, as it did on the dogfood run (#12488).
+fn clean_binaries(
+    _: &[crate::commands::deployment_record::Placement],
+    _: bool,
+) -> Option<crate::commands::deployment_record::DeploymentAudit> {
+    Some(crate::commands::deployment_record::DeploymentAudit {
+        state: "clean",
+        findings: Vec::new(),
+    })
+}
+
+/// Why: #12488 — after a fresh-HOME install the tail printed `deployment:
+/// clean` and exit 0 while `tm doctor`'s `deployment` row failed naming `tm
+/// validate --repair`.
+/// What: a `tm` whose `validate` answers the fresh-HOME gap, and a clean binary
+/// audit; the install's deployment verdict is not `clean`, names the gap and
+/// `tm validate --repair`, the footer names the repair, and the run exits 2.
+/// Test: This is the test.
+#[test]
+fn a_fresh_home_deployment_gap_is_never_reported_clean_12488() {
+    use crate::commands::content_step::tests::{placed_with_mpm, FakeRunner};
+    let dir = tempfile::tempdir().expect("tempdir");
+    let runner = FakeRunner::by_program(|_, args| {
+        Ok(if args == ["validate"] {
+            fresh_home_validate()
+        } else {
+            tm_ok()
+        })
+    });
+    let outcomes = vec![outcome("trusty-mpm", true, "installed")];
+    let report = report_with_content(outcomes, &placed_with_mpm(dir.path()), &runner, true)
+        .finish_deployment(&[], false, &clean_binaries);
+    let audit = report.deployment.as_ref().expect("the audit ran");
+    assert_ne!(audit.state, "clean", "{audit:?}");
+    assert!(
+        audit
+            .findings
+            .iter()
+            .any(|f| f.detail.contains(FRESH_HOME_GAP)
+                && f.detail.contains("run `tm validate --repair`")),
+        "{audit:?}"
+    );
+    assert_eq!(report.exit_code(), 2);
+    let lines = install_report::summary_lines(&report);
+    assert!(
+        lines
+            .errors
+            .iter()
+            .any(|l| l.contains("run `tm validate --repair`")),
+        "{lines:?}"
+    );
+}
+
+/// Why: #12488 Fail-Open Check — `clean` must mean tm's deployment check ran
+/// and passed, never that it was skipped or could not answer.
+/// What: a `tm validate` that cannot run, then a `tm install` that failed so
+/// the check never ran; neither verdict is `clean`, and both exit 2.
+/// Test: This is the test.
+#[test]
+fn an_unchecked_tm_deployment_is_never_reported_clean_12488() {
+    use crate::commands::content_step::tests::{placed_with_mpm, FakeRunner};
+    use crate::commands::content_step::RunOutput;
+    let unrunnable = FakeRunner::by_program(|_, args| {
+        if args == ["validate"] {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "did not exit within 300s and was killed",
+            ))
+        } else {
+            Ok(tm_ok())
+        }
+    });
+    let failed_deploy = FakeRunner::by_program(|_, args| {
+        Ok(if args == ["install"] {
+            RunOutput {
+                success: false,
+                code: Some(1),
+                stdout: String::new(),
+                stderr: "Error: agent roster missing\n".to_owned(),
+            }
+        } else {
+            tm_ok()
+        })
+    });
+    for (case, runner) in [("unrunnable", unrunnable), ("failed deploy", failed_deploy)] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let outcomes = vec![outcome("trusty-mpm", true, "installed")];
+        let report = report_with_content(outcomes, &placed_with_mpm(dir.path()), &runner, true)
+            .finish_deployment(&[], false, &clean_binaries);
+        let audit = report.deployment.as_ref().expect("the audit ran");
+        assert_ne!(audit.state, "clean", "{case}: {audit:?}");
+        assert_eq!(report.exit_code(), 2, "{case}");
+    }
+}
+
+/// Why: #12488 — a deployment tm's own check passes keeps the install clean,
+/// and the check is what decided it.
+/// What: every `tm` verb succeeds; the last call is `<tm> validate`, the
+/// verdict stays `clean`, and the run exits 0.
+/// Test: This is the test.
+#[test]
+fn a_complete_tm_deployment_keeps_the_install_clean_12488() {
+    use crate::commands::content_step::tests::{placed_with_mpm, FakeRunner};
+    let dir = tempfile::tempdir().expect("tempdir");
+    let runner = FakeRunner::succeeding();
+    let outcomes = vec![outcome("trusty-mpm", true, "installed")];
+    let report = report_with_content(outcomes, &placed_with_mpm(dir.path()), &runner, true)
+        .finish_deployment(&[], false, &clean_binaries);
+    assert_eq!(
+        runner.calls().last(),
+        Some(&(dir.path().join("tm"), vec!["validate".to_owned()])),
+        "tm's own deployment check ran last"
+    );
+    assert_eq!(report.deployment.as_ref().map(|a| a.state), Some("clean"));
+    assert_eq!(report.exit_code(), 0);
+}
+
 /// #12488: `--dry-run` names the deploy when trusty-mpm is selected.
 #[test]
 fn dry_run_reports_the_agent_skill_deploy_without_running_it_12488() {
