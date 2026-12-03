@@ -708,6 +708,9 @@ fn ensure_deployment_complete_ok_when_already_complete() {
 #[test]
 #[serial_test::serial]
 fn the_gate_rewrites_a_missing_launch_record_before_resume_12488() {
+    // #12488: the gate's repair names credential-shaped launch keys, so the
+    // #9123 scan counts this a credential test; the sandbox isolates it.
+    let _sandbox = trusty_common::credentials::test_sandbox::CredentialSandbox::enter();
     let fake_home = tempfile::tempdir().unwrap();
     let _home = set_home(fake_home.path());
     let tmp = tempfile::tempdir().unwrap();

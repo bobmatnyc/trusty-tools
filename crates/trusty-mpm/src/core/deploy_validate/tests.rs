@@ -553,6 +553,10 @@ fn repair_is_not_reported_when_the_pipeline_fails_fatally() {
     seed_skill_source(&fw, &["tm-doctor"]);
     std::fs::create_dir_all(workspace.join("CLAUDE.md"))
         .expect("plant a directory where CLAUDE.md goes");
+    // #12488: a launched project (a record without `outputStyle`), so the
+    // missing style is a real gap the refused repair must leave standing; with
+    // no record it is only the never-launched note.
+    seed_record_without_style(&fw);
 
     assert!(
         !validate_workspace(&fw).is_complete(),
@@ -1004,6 +1008,9 @@ fn a_launch_record_without_an_output_style_is_still_a_gap_12488() {
 #[test]
 #[serial_test::serial]
 fn the_first_launch_writes_the_record_and_its_output_style_12488() {
+    // #12488: the prep names credential-shaped launch keys, so the #9123 scan
+    // counts this a credential test; the sandbox isolates the environment.
+    let _sandbox = trusty_common::credentials::test_sandbox::CredentialSandbox::enter();
     // #3965: `#[serial]` + `$HOME` override — see `HomeGuard` above.
     let fake_home = TempDir::new().unwrap();
     let _home_guard = {
