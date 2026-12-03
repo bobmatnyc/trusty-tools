@@ -3,8 +3,9 @@
 //! Why: the views replace `dashboard_il.py`, `dashboard_archctx.py`,
 //! `dashboard_alerts.py`, `dashboard_projects.py` (slice 1),
 //! `dashboard_viz.py`, `dashboard_tasks.py` and `factory_tasks.window_pct`
-//! (slice 2); the server sends their JSON text as is, so the text must match
-//! byte for byte.
+//! (slice 2), `dashboard_pane.py`, `dashboard_pane_tail.py` and
+//! `dashboard_tasks.activity` (slice 3); the server sends their JSON text as
+//! is, so the text must match byte for byte.
 //! What: each case of `tests/fixtures/views/golden_<view>.json` (recorded by
 //! `gen.py` from the freeze) is written into a fresh temp root, the Rust view
 //! runs with the same fakes (clock, tmux, registry, lifecycle, home, store,
@@ -23,7 +24,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use trusty_architect::dashboard::views::ViewsError;
-use trusty_architect::dashboard::views::{alerts, archctx, il, projects, tasks, viz};
+use trusty_architect::dashboard::views::{
+    activity, alerts, archctx, il, pane, pane_tail, projects, tasks, viz,
+};
 use trusty_architect::il::Json;
 use trusty_architect::lifecycle::Row;
 
@@ -220,6 +223,8 @@ fn run(view: &str, c: &Json) -> Result<String, ViewsError> {
         "projects" => run_projects(c),
         "viz" => run_viz(c),
         "tasks" => run_tasks(c),
+        "pane" => run_pane(c),
+        "activity" => run_activity(c),
         other => panic!("unknown view {other}"),
     }
 }
@@ -581,4 +586,230 @@ fn run_tasks(c: &Json) -> Result<String, ViewsError> {
         return tasks::stream(&inp, &mut tasks::TitleCache::default(), since, NOW);
     }
     tasks::build(&inp, NOW, c.i("days").unwrap_or(7))
+}
+
+// ---------------------------------------------------------------- slice 3
+
+#[test]
+fn pane_matches_python_goldens() {
+    check_kind("pane", Some("capture"));
+}
+
+#[test]
+fn pane_tail_matches_python_goldens() {
+    check_kind("pane", Some("tail"));
+}
+
+#[test]
+fn activity_matches_python_goldens() {
+    check("activity");
+}
+
+#[test]
+fn slice3_goldens_record_the_frozen_source() {
+    for (view, script) in [
+        ("pane", "dashboard_pane.py"),
+        ("pane", "dashboard_pane_tail.py"),
+        ("pane", "dashboard_mask.py"),
+        ("activity", "dashboard_tasks.py"),
+    ] {
+        let g = golden(view);
+        let src = g.get("source").expect("source");
+        assert_eq!(src.s("repo"), "architect");
+        assert_eq!(src.s("commit").len(), 40, "{view}: full freeze sha");
+        assert!(
+            src.get("scripts").and_then(|x| x.get(script)).is_some(),
+            "{view}: {script} recorded"
+        );
+    }
+}
+
+/// A JSON string as Python's `json.dumps` writes an ASCII one.
+fn jstr(s: &str) -> String {
+    assert!(s.is_ascii(), "argv is ASCII");
+    serde_json::to_string(s).expect("string")
+}
+
+/// The `i`-th answer of a fake's list (the last repeats).
+fn nth(spec: &[Json], i: usize) -> &Json {
+    &spec[i.min(spec.len() - 1)]
+}
+
+fn bytes_of(r: &Json, text_key: &str, hex_key: &str) -> Vec<u8> {
+    match r.get(hex_key).and_then(Json::as_str) {
+        Some(h) => (0..h.len() / 2)
+            .map(|i| u8::from_str_radix(&h[2 * i..2 * i + 2], 16).expect("hex"))
+            .collect(),
+        None => r.s(text_key).as_bytes().to_vec(),
+    }
+}
+
+/// `capture` per call against one cache and a fake tmux; the answer is
+/// `{"results": [...], "argv": [...]}` as gen_slice3.py records it.
+fn run_capture(c: &Json) -> Result<String, ViewsError> {
+    let tmux = c.get("tmux").expect("tmux");
+    let used: RefCell<BTreeMap<String, usize>> = RefCell::default();
+    let argv: RefCell<Vec<String>> = RefCell::default();
+    let run = |args: &[&str]| -> pane::TmuxRun {
+        let verb = args[0];
+        let mut all = vec!["tmux"];
+        all.extend_from_slice(args);
+        argv.borrow_mut().push(format!(
+            "[{}]",
+            all.iter().map(|a| jstr(a)).collect::<Vec<_>>().join(", ")
+        ));
+        let mut u = used.borrow_mut();
+        let n = u.entry(verb.to_owned()).or_insert(0);
+        let r = nth(tmux.arr(verb), *n).clone();
+        *n += 1;
+        if r.as_str().is_some() {
+            return pane::TmuxRun::Failed;
+        }
+        pane::TmuxRun::Ran {
+            code: i32::try_from(r.i("code").unwrap_or(0)).expect("code"),
+            stdout: bytes_of(&r, "stdout", "hex"),
+            stderr: bytes_of(&r, "stderr", "stderr_hex"),
+        }
+    };
+    let cache = pane::PaneCache::default();
+    let mut results = Vec::new();
+    for k in c.arr("calls") {
+        let now = num(k.get("now"));
+        let use_cache = !matches!(k.get("use_cache"), Some(Json::Bool(false)));
+        let got = pane::capture(
+            k.s("session"),
+            k.get("lines").and_then(Json::as_str),
+            &run,
+            &|| now,
+            &cache,
+            use_cache,
+        )?;
+        results.push(got.to_json());
+    }
+    Ok(format!(
+        "{{\"results\": [{}], \"argv\": [{}]}}",
+        results.join(", "),
+        argv.borrow().join(", ")
+    ))
+}
+
+/// The fake `fleet-poll.py` poller of a `tail` case.
+struct FakePoller {
+    panes: Json,
+    captures: Vec<Json>,
+    used: RefCell<usize>,
+    log: RefCell<Vec<String>>,
+}
+
+fn raised(msg: &str) -> pane_tail::PollFail {
+    pane_tail::PollFail::Raised(ViewsError {
+        class: "OSError".into(),
+        message: msg.into(),
+    })
+}
+
+impl pane_tail::PanePoller for FakePoller {
+    fn list_panes(&self) -> Result<Vec<serde_json::Value>, pane_tail::PollFail> {
+        if let Some(e) = self.panes.get("error") {
+            return Err(pane_tail::PollFail::Tmux(
+                e.as_str().unwrap_or_default().into(),
+            ));
+        }
+        if let Some(e) = self.panes.get("raise") {
+            return Err(raised(e.as_str().unwrap_or_default()));
+        }
+        Ok(serde_json::from_str(&self.panes.dump()).expect("panes"))
+    }
+
+    fn capture_pane(
+        &self,
+        pane: &serde_json::Value,
+        history: usize,
+        join: bool,
+    ) -> Result<serde_json::Value, pane_tail::PollFail> {
+        self.log.borrow_mut().push(format!(
+            "[{}, {history}, {join}]",
+            jstr(pane["pane"].as_str().expect("pane id"))
+        ));
+        let i = self.used.replace_with(|n| *n + 1);
+        let spec = nth(&self.captures, i);
+        if let Some(e) = spec.get("error") {
+            return Err(pane_tail::PollFail::Tmux(
+                e.as_str().unwrap_or_default().into(),
+            ));
+        }
+        if let Some(e) = spec.get("raise") {
+            return Err(raised(e.as_str().unwrap_or_default()));
+        }
+        if let Some(v) = spec.get("value") {
+            return Ok(serde_json::from_str(&v.dump()).expect("value"));
+        }
+        if let Some(r) = spec.get("repeat") {
+            let n = usize::try_from(spec.i("count").unwrap_or(0)).expect("count");
+            return Ok(serde_json::Value::String(
+                r.as_str().unwrap_or_default().repeat(n),
+            ));
+        }
+        Ok(serde_json::Value::String(
+            spec.as_str().expect("capture text").into(),
+        ))
+    }
+}
+
+/// `session_pane_tail` per call against one provider; the answer is
+/// `{"results": [...], "captures": [...]}` as gen_slice3.py records it.
+fn run_tail(c: &Json) -> Result<String, ViewsError> {
+    let clock = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let read = Arc::clone(&clock);
+    let poller = FakePoller {
+        panes: c.get("panes").cloned().unwrap_or(Json::Null),
+        captures: c.arr("captures").to_vec(),
+        used: RefCell::new(0),
+        log: RefCell::default(),
+    };
+    let prov = pane_tail::PaneTailProvider::new(
+        poller,
+        pane_tail::TTL,
+        Box::new(move || f64::from_bits(read.load(std::sync::atomic::Ordering::SeqCst))),
+    );
+    let mut results = Vec::new();
+    for k in c.arr("calls") {
+        clock.store(
+            num(k.get("now")).to_bits(),
+            std::sync::atomic::Ordering::SeqCst,
+        );
+        let n = k.get("n").and_then(Json::as_i64);
+        results.push(prov.session_pane_tail(k.s("name"), n)?.to_json());
+    }
+    Ok(format!(
+        "{{\"results\": [{}], \"captures\": [{}]}}",
+        results.join(", "),
+        prov.poller().log.borrow().join(", ")
+    ))
+}
+
+fn run_pane(c: &Json) -> Result<String, ViewsError> {
+    match c.s("kind") {
+        "tail" => run_tail(c),
+        _ => run_capture(c),
+    }
+}
+
+fn run_activity(c: &Json) -> Result<String, ViewsError> {
+    let items: Vec<(String, std::collections::BTreeSet<String>)> = c
+        .get("items")
+        .map(Json::entries)
+        .unwrap_or_default()
+        .iter()
+        .map(|(k, v)| {
+            let ids = v
+                .as_arr()
+                .unwrap_or_default()
+                .iter()
+                .map(|x| x.as_str().unwrap_or_default().to_owned())
+                .collect();
+            (k.clone(), ids)
+        })
+        .collect();
+    activity::activity(&items, num(c.get("now")), Path::new(c.s("db")))
 }
