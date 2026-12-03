@@ -174,7 +174,7 @@ def pane_cwds(run=subprocess.run):
     {} when tmux cannot be asked. Read-only: list-panes changes nothing."""
     fmt = "#{session_name}\t#{window_active}#{pane_active}\t#{pane_current_path}"
     try:
-        r = run(["tmux", "list-panes", "-a", "-F", fmt], capture_output=True, text=True, timeout=3)
+        r = run(["tmux", "list-panes", "-a", "-F", fmt], capture_output=True, text=True, errors="replace", timeout=3)
     except (OSError, subprocess.SubprocessError):
         return {}
     if r.returncode != 0:
@@ -223,13 +223,14 @@ def _wt_log(name, reason):
         sys.stderr.write(f"dashboard: worktrees for {name}: {reason}\n")
 
 
-def _list_worktrees(name, cwd, run):
-    """Parsed worktrees of the repository holding `cwd`; [] for a cwd that is no directory or no git repo, and when git fails (logged once)."""
+def _list_worktrees(name, cwd, run, timeout=3):
+    """Parsed worktrees of the repository holding `cwd`; [] for a cwd that is no directory or no git repo, and when git fails (logged once).
+    Output is decoded with errors="replace": a non-UTF-8 path or branch name shows U+FFFD instead of raising."""
     if not cwd or not os.path.isdir(cwd):
         return []
     try:
-        r = run(["git", "-C", cwd, "worktree", "list", "--porcelain"], capture_output=True, text=True, timeout=3,
-                stdin=subprocess.DEVNULL)
+        r = run(["git", "-C", cwd, "worktree", "list", "--porcelain"], capture_output=True, text=True, errors="replace",
+                timeout=timeout, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError) as e:
         _wt_log(name, f"git failed ({type(e).__name__})")
         return []
@@ -244,18 +245,29 @@ def _inside(cwd, path):
     return cwd == path or cwd.startswith(path.rstrip(os.sep) + os.sep)
 
 
-def collect_worktrees(names, pane, recorded, run=subprocess.run):
+WT_BUDGET_S = 5.0   # total time one collect_worktrees may spend in git; each call gets min(3 s, what is left)
+
+
+def collect_worktrees(names, pane, recorded, run=subprocess.run, budget_s=WT_BUDGET_S, clock=time.monotonic):
     """{session: [row + short + current]} for `names`: the repository of its pane cwd (`pane`), else of its recorded project path (`recorded`).
     `short` is the 7-character HEAD; `current` marks the one worktree holding the session's cwd (the deepest, as worktrees nest).
-    A session whose cwd is not a git repo, or where git fails, gets [] and never raises. Read-only: only `git worktree list` runs."""
+    A session whose cwd is not a git repo, or where git fails, gets [] and never raises. Read-only: only `git worktree list` runs.
+    One collection spends at most `budget_s` seconds in git: the deadline is checked between calls and a call's timeout is min(3, time left).
+    A cwd reached after the budget is spent shows [] this round, and one stderr line says so."""
     memo, out = {}, {}
+    deadline = clock() + budget_s
     for n in names:
         cwd = pane.get(n) or (recorded or {}).get(n)
         if not cwd:
             out[n] = []
             continue
         if cwd not in memo:
-            memo[cwd] = _list_worktrees(n, cwd, run)
+            left = deadline - clock()
+            if left <= 0:
+                _wt_log("all sessions", "time budget spent; later sessions show no worktrees this round")
+                memo[cwd] = []
+            else:
+                memo[cwd] = _list_worktrees(n, cwd, run, min(3, left))
         real = os.path.realpath(cwd)
         rows = [dict(r, short=r["head"][:7], current=False) for r in memo[cwd]]
         hits = [r for r in rows if not r["bare"] and _inside(real, os.path.realpath(r["path"]))]

@@ -88,12 +88,77 @@ class TestPaneCwds(unittest.TestCase):
         self.assertEqual(fl.pane_cwds(lambda *a, **k: Res(1, "", "no server running")), {})
 
 
+def emit_bytes(raw):
+    """A `run` stand-in that is a real subprocess printing `raw` (undecodable bytes included), so subprocess's own decoding is exercised."""
+    code = "import sys; sys.stdout.buffer.write(%r)" % raw
+
+    def run(cmd, **k):
+        return subprocess.run([sys.executable, "-c", code], **k)
+    return run
+
+
+class TestUndecodableOutput(unittest.TestCase):
+    """ar-T4f fix round: a non-UTF-8 path or branch used to raise UnicodeDecodeError (a ValueError) out of the snapshot build."""
+
+    def setUp(self):
+        fl._WT_LOGGED.clear()
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.dir = os.path.realpath(self._tmp.name)
+
+    def test_git_output_with_bad_bytes_gives_rows_not_an_exception(self):
+        raw = b"worktree /p/caf\xe9\nHEAD " + b"d" * 40 + b"\nbranch refs/heads/b\xff\n"
+        out = fl.collect_worktrees(["tm-a"], {"tm-a": self.dir}, {}, emit_bytes(raw))
+        self.assertEqual(len(out["tm-a"]), 1)
+        self.assertIn("�", out["tm-a"][0]["path"])
+        self.assertIn("�", out["tm-a"][0]["branch"])
+
+    def test_one_bad_session_does_not_break_the_others(self):
+        other = os.path.join(self.dir, "x")
+        os.makedirs(other)
+        good = b"worktree " + other.encode() + b"\nHEAD " + b"e" * 40 + b"\nbranch refs/heads/main\n"
+        bad = b"worktree /p/\xff\xfe\nHEAD " + b"f" * 40 + b"\nbranch refs/heads/main\n"
+        runs = {self.dir: emit_bytes(bad), other: emit_bytes(good)}
+        out = fl.collect_worktrees(["tm-a", "tm-b"], {"tm-a": self.dir, "tm-b": other}, {},
+                                   lambda cmd, **k: runs[cmd[2]](cmd, **k))
+        self.assertEqual(len(out["tm-a"]), 1)
+        self.assertEqual([r["path"] for r in out["tm-b"]], [other])
+
+    def test_pane_listing_with_a_bad_path_keeps_every_session(self):
+        raw = b"tm-a\t11\t/p/caf\xe9\ntm-b\t11\t/p/b\n"
+        out = fl.pane_cwds(emit_bytes(raw))
+        self.assertEqual(set(out), {"tm-a", "tm-b"})
+        self.assertEqual(out["tm-b"], "/p/b")
+
+
 class TestCollect(unittest.TestCase):
     def setUp(self):
         fl._WT_LOGGED.clear()
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.dir = os.path.realpath(self._tmp.name)
+
+    def test_total_time_budget_skips_later_cwds_and_logs_once(self):
+        dirs = []
+        for i in range(4):
+            d = os.path.join(self.dir, f"r{i}")
+            os.makedirs(d)
+            dirs.append(d)
+        now, timeouts = [0.0], []
+
+        def run(cmd, timeout=None, **k):   # a git that always hangs until its timeout
+            timeouts.append(timeout)
+            now[0] += timeout
+            raise subprocess.TimeoutExpired(cmd, timeout)
+        names = [f"tm-{i}" for i in range(4)]
+        err = io.StringIO()
+        with redirect_stderr(err):
+            for _ in range(2):   # a standing failure must not repeat on the next round
+                now[0], timeouts[:] = 0.0, []
+                out = fl.collect_worktrees(names, dict(zip(names, dirs)), {}, run, budget_s=5, clock=lambda: now[0])
+        self.assertEqual(timeouts, [3, 2])   # min(3, left): 3 s, then the 2 s that remain; the other two cwds are never asked
+        self.assertEqual(out, {n: [] for n in names})
+        self.assertEqual(err.getvalue().count("time budget spent"), 1, err.getvalue())
 
     def test_current_is_the_deepest_worktree_holding_the_cwd(self):
         outer, inner = self.dir, os.path.join(self.dir, ".claude", "worktrees", "feature-x")
