@@ -1,11 +1,12 @@
-"""Records the dashboard view goldens for tests/views_parity.rs (#12299, W4b slices 1 and 2).
+"""Records the dashboard view goldens for tests/views_parity.rs (#12299, W4b slices 1 to 3).
 
 Usage: python3 -I gen.py <architect checkout> <freeze sha> <out dir>
 Exports `scripts/` at the freeze commit (git archive, read-only) and runs the
 frozen dashboard_il.py, dashboard_archctx.py, dashboard_alerts.py,
 dashboard_projects.py (slice 1), dashboard_viz.py, dashboard_tasks.py and
-factory_tasks.window_pct (slice 2) in this process, one fresh temp tree per
-case.
+factory_tasks.window_pct (slice 2), dashboard_pane.py, dashboard_pane_tail.py
+and dashboard_tasks.activity (slice 3, gen_slice3.py) in this process, one
+fresh temp tree per case.
 
 Each golden file holds `source` (freeze_source.source) and `cases`: the files
 the case writes, the call it makes, and `expect`, the `json.dumps` text of
@@ -381,10 +382,13 @@ PROJECTS = [
 ]
 
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "gen_slice2.py"), encoding="utf-8").read())
+exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "gen_slice3.py"), encoding="utf-8").read())
 
-VIEWS = {"il": IL, "archctx": ARCHCTX, "alerts": ALERTS, "projects": PROJECTS, "viz": VIZ, "tasks": TASKS}
+VIEWS = {"il": IL, "archctx": ARCHCTX, "alerts": ALERTS, "projects": PROJECTS, "viz": VIZ, "tasks": TASKS,
+         "pane": PANE, "activity": ACTIVITY}
 RAN = ["dashboard_il.py", "dashboard_archctx.py", "dashboard_alerts.py", "dashboard_projects.py", "self-ctx.py"]
-RAN2 = {"viz": ["dashboard_viz.py"], "tasks": ["dashboard_tasks.py", "factory_tasks.py"]}
+RAN2 = {"viz": ["dashboard_viz.py"], "tasks": ["dashboard_tasks.py", "factory_tasks.py"],
+        "pane": ["dashboard_pane.py", "dashboard_pane_tail.py"], "activity": ["dashboard_tasks.py"]}
 
 for view, cases in VIEWS.items():
     rows = [{"name": c["name"], "files": c["files"], "call": c["call"], "expect": run_case(view, c)} for c in cases]

@@ -6,20 +6,31 @@
 //! What: [`il`] (`dashboard_il.py`: the consolidated Intent Ledger and the
 //! fleet cards), [`archctx`] (`dashboard_archctx.py`: the Architect's context
 //! band), [`alerts`] (`dashboard_alerts.py`: reminders and messages) and
-//! [`projects`] (`dashboard_projects.py`: the Projects nav). Every clock,
+//! [`projects`] (`dashboard_projects.py`: the Projects nav); slice 2 adds
+//! [`viz`] and [`tasks`]; slice 3 adds [`pane`] (`dashboard_pane.py`:
+//! `/api/pane`), [`pane_tail`] (`dashboard_pane_tail.py` over
+//! `dashboard_mask.py`) and [`activity`] (`dashboard_tasks.activity`). Every clock,
 //! command runner, registry, home and root is a parameter; nothing here reads
 //! the environment or picks a default path. [`ViewsError`] is an exception the
 //! Python lets escape (the server answers 500), never one of its fallbacks.
 //! Test: `tests/views_parity.rs` (`il_matches_python_goldens`,
 //! `archctx_matches_python_goldens`, `alerts_matches_python_goldens`,
-//! `projects_matches_python_goldens`).
+//! `projects_matches_python_goldens`, `pane_matches_python_goldens`,
+//! `activity_matches_python_goldens`).
 
+pub mod activity;
 pub mod alerts;
 pub mod archctx;
 pub mod il;
 mod il_cards;
+pub mod pane;
+mod pane_mask;
+pub mod pane_tail;
+mod pane_tail_mask;
+mod pane_tail_rules;
 pub mod projects;
 mod projects_scan;
+mod pyre;
 pub mod tasks;
 mod tasks_db;
 mod tasks_rows;
