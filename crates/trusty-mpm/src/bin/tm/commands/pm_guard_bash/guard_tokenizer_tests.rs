@@ -629,46 +629,64 @@ fn guard_12361_an_assigned_variable_cannot_reach_an_anchor_or_secret() {
     let h = |dest: &str| format!("cat > {dest} <<'EOF'\n{body}\nEOF");
     let rows = [
         // Indirection.
-        format!("S=/home/u/.claude\nT=$S\n{}", h("\"$T/settings.json\"")),
+        format!("S=/home/user/.claude\nT=$S\n{}", h("\"$T/settings.json\"")),
         format!("S=$HOME/.trusty-mpm\n{}", h("\"$S/config.toml\"")), // path-literal: allow (guard input)
-        format!("S=$(echo /home/u/.claude)\n{}", h("\"$S/settings.json\"")),
-        format!("S=`echo /home/u/.claude`\n{}", h("\"$S/settings.json\"")),
+        format!(
+            "S=$(echo /home/user/.claude)\n{}",
+            h("\"$S/settings.json\"")
+        ),
+        format!("S=`echo /home/user/.claude`\n{}", h("\"$S/settings.json\"")),
         // Reassignment.
         format!(
-            "S=/tmp/ok; S=/home/u/.claude/settings.json\n{}",
+            "S=/tmp/ok; S=/home/user/.claude/settings.json\n{}",
             h("\"$S\"")
         ),
         format!(
-            "S=/tmp/ok; S=/home/u/.claude\n{}",
+            "S=/tmp/ok; S=/home/user/.claude\n{}",
             h("\"$S/settings.json\"")
         ),
-        format!("S=/tmp/ok S=/home/u/.claude\n{}", h("\"$S/settings.json\"")),
-        format!("{}\nS=/home/u/.claude/settings.json", h("\"$S\"")),
-        format!("(S=/home/u/.claude/settings.json)\n{}", h("\"$S\"")),
-        format!("true && S=/home/u/.claude/settings.json\n{}", h("\"$S\"")),
+        format!(
+            "S=/tmp/ok S=/home/user/.claude\n{}",
+            h("\"$S/settings.json\"")
+        ),
+        format!("{}\nS=/home/user/.claude/settings.json", h("\"$S\"")),
+        format!("(S=/home/user/.claude/settings.json)\n{}", h("\"$S\"")),
+        format!(
+            "true && S=/home/user/.claude/settings.json\n{}",
+            h("\"$S\"")
+        ),
         // Expansion in the name or value.
-        format!("S=/home/u/.claude\n{}", h("\"${S}/settings.json\"")),
-        format!("S=/tmp\n{}", h("\"${S:-/home/u/.claude}/settings.json\"")),
-        format!("P=S; S=/home/u/.claude\n{}", h("\"${!P}/settings.json\"")),
-        format!("S=/home/u/.cl; X=aude\n{}", h("\"$S$X/settings.json\"")),
+        format!("S=/home/user/.claude\n{}", h("\"${S}/settings.json\"")),
+        format!(
+            "S=/tmp\n{}",
+            h("\"${S:-/home/user/.claude}/settings.json\"")
+        ),
+        format!(
+            "P=S; S=/home/user/.claude\n{}",
+            h("\"${!P}/settings.json\"")
+        ),
+        format!("S=/home/user/.cl; X=aude\n{}", h("\"$S$X/settings.json\"")),
         format!(
             "S=/tmp/x\n{}",
-            h("\"$S\"/../../home/u/.claude/settings.json")
+            h("\"$S\"/../../home/user/.claude/settings.json")
         ),
         format!("S=~/.claude\n{}", h("\"$S/settings.json\"")),
         format!("S=/tmp/*/x\n{}", h("\"$S/settings.json\"")),
         format!("S=/tmp/x\n{}", h("\"$S$T/settings.json\"")),
         // Each trust-anchor class.
-        format!("S=/home/u/.trusty-mpm\n{}", h("\"$S/config.toml\"")), // path-literal: allow (guard input)
-        format!("S=/home/u/.trusty-mpm\n{}", h("\"$S/install.toml\"")), // path-literal: allow (guard input)
-        format!("S=/home/u/.trusty-mpm/twin/armed\n{}", h("\"$S/a.json\"")), // path-literal: allow (guard input)
+        format!("S=/home/user/.trusty-mpm\n{}", h("\"$S/config.toml\"")), // path-literal: allow (guard input)
+        format!("S=/home/user/.trusty-mpm\n{}", h("\"$S/install.toml\"")), // path-literal: allow (guard input)
         format!(
-            "S=/home/u/.trusty-mpm/architect-launch\n{}",
+            "S=/home/user/.trusty-mpm/twin/armed\n{}",
+            h("\"$S/a.json\"")
+        ), // path-literal: allow (guard input)
+        format!(
+            "S=/home/user/.trusty-mpm/architect-launch\n{}",
             h("\"$S/r.json\"")
         ), // path-literal: allow (guard input)
-        format!("S=/home/u/.trusty-mpm/config.toml\n{}", h("\"$S\"")), // path-literal: allow (guard input)
-        format!("S=/home/u/.claude\n{}", h("\"$S/settings.json\"")),
-        format!("S=/home/u/.ssh\n{}", h("\"$S/authorized_keys\"")),
+        format!("S=/home/user/.trusty-mpm/config.toml\n{}", h("\"$S\"")), // path-literal: allow (guard input)
+        format!("S=/home/user/.claude\n{}", h("\"$S/settings.json\"")),
+        format!("S=/home/user/.ssh\n{}", h("\"$S/authorized_keys\"")),
         // Secret-shaped names, under a temp root too.
         format!("S=/tmp/x\n{}", h("\"$S/.env\"")),
         format!("S=/tmp/x\n{}", h("\"$S/.env.local\"")),
@@ -695,15 +713,15 @@ fn guard_12361_an_assigned_variable_cannot_reach_an_anchor_or_secret() {
     // by `"$S$T"` or `"${S}v"` resolve to `.env`. The grant applied to each.
     for command in [
         format!(
-            "S=/tmp/x\u{a0}A=/../../home/u/.claude\n{}",
+            "S=/tmp/x\u{a0}A=/../../home/user/.claude\n{}",
             h("\"$S/settings.json\"")
         ),
         format!(
-            "S=/tmp/x\u{b}A=/../../home/u/.claude\n{}",
+            "S=/tmp/x\u{b}A=/../../home/user/.claude\n{}",
             h("\"$S/settings.json\"")
         ),
         format!(
-            "S=/tmp/x\u{c}A=/../../home/u/.claude\n{}",
+            "S=/tmp/x\u{c}A=/../../home/user/.claude\n{}",
             h("\"$S/settings.json\"")
         ),
         "S=/tmp/x/.en\nT=v\ncat > \"$S$T\" <<'EOF'\nX=1\nEOF".to_string(),

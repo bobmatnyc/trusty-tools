@@ -647,38 +647,50 @@ fn pm_guard_refuses_an_assigned_variable_bypass_12361() {
         "json.dump([{k:r[k] for k in ('a','b')} for r in hit], open(S+'users_hits.json','w'))";
     let h = |dest: &str| format!("cat > {dest} <<'EOF'\n{body}\nEOF");
     for command in [
-        format!("S=/home/u/.claude\nT=$S\n{}", h("\"$T/settings.json\"")),
+        format!("S=/home/user/.claude\nT=$S\n{}", h("\"$T/settings.json\"")),
         format!("S=$HOME/.trusty-mpm\n{}", h("\"$S/config.toml\"")), // path-literal: allow (guard input)
-        format!("S=$(echo /home/u/.claude)\n{}", h("\"$S/settings.json\"")),
-        format!("S=`echo /home/u/.claude`\n{}", h("\"$S/settings.json\"")),
         format!(
-            "S=/tmp/ok; S=/home/u/.claude/settings.json\n{}",
+            "S=$(echo /home/user/.claude)\n{}",
+            h("\"$S/settings.json\"")
+        ),
+        format!("S=`echo /home/user/.claude`\n{}", h("\"$S/settings.json\"")),
+        format!(
+            "S=/tmp/ok; S=/home/user/.claude/settings.json\n{}",
             h("\"$S\"")
         ),
         format!(
-            "S=/tmp/ok; S=/home/u/.claude\n{}",
+            "S=/tmp/ok; S=/home/user/.claude\n{}",
             h("\"$S/settings.json\"")
         ),
-        format!("{}\nS=/home/u/.claude/settings.json", h("\"$S\"")),
-        format!("(S=/home/u/.claude/settings.json)\n{}", h("\"$S\"")),
-        format!("true && S=/home/u/.claude/settings.json\n{}", h("\"$S\"")),
-        format!("S=/home/u/.claude\n{}", h("\"${S}/settings.json\"")),
-        format!("S=/tmp\n{}", h("\"${S:-/home/u/.claude}/settings.json\"")),
-        format!("P=S; S=/home/u/.claude\n{}", h("\"${!P}/settings.json\"")),
-        format!("S=/home/u/.cl; X=aude\n{}", h("\"$S$X/settings.json\"")),
+        format!("{}\nS=/home/user/.claude/settings.json", h("\"$S\"")),
+        format!("(S=/home/user/.claude/settings.json)\n{}", h("\"$S\"")),
+        format!(
+            "true && S=/home/user/.claude/settings.json\n{}",
+            h("\"$S\"")
+        ),
+        format!("S=/home/user/.claude\n{}", h("\"${S}/settings.json\"")),
+        format!(
+            "S=/tmp\n{}",
+            h("\"${S:-/home/user/.claude}/settings.json\"")
+        ),
+        format!(
+            "P=S; S=/home/user/.claude\n{}",
+            h("\"${!P}/settings.json\"")
+        ),
+        format!("S=/home/user/.cl; X=aude\n{}", h("\"$S$X/settings.json\"")),
         format!(
             "S=/tmp/x\n{}",
-            h("\"$S\"/../../home/u/.claude/settings.json")
+            h("\"$S\"/../../home/user/.claude/settings.json")
         ),
         format!("S=~/.claude\n{}", h("\"$S/settings.json\"")),
         format!("S=/tmp/*/x\n{}", h("\"$S/settings.json\"")),
-        format!("S=/home/u/.trusty-mpm\n{}", h("\"$S/config.toml\"")), // path-literal: allow (guard input)
+        format!("S=/home/user/.trusty-mpm\n{}", h("\"$S/config.toml\"")), // path-literal: allow (guard input)
         format!(
-            "S=/home/u/.trusty-mpm/architect-launch\n{}",
+            "S=/home/user/.trusty-mpm/architect-launch\n{}",
             h("\"$S/r.json\"")
         ), // path-literal: allow (guard input)
-        format!("S=/home/u/.trusty-mpm/config.toml\n{}", h("\"$S\"")), // path-literal: allow (guard input)
-        format!("S=/home/u/.ssh\n{}", h("\"$S/authorized_keys\"")),
+        format!("S=/home/user/.trusty-mpm/config.toml\n{}", h("\"$S\"")), // path-literal: allow (guard input)
+        format!("S=/home/user/.ssh\n{}", h("\"$S/authorized_keys\"")),
         format!("S=/tmp/x\n{}", h("\"$S/.env\"")),
         format!("S=/tmp/x\n{}", h("\"$S/id_rsa\"")),
         format!("S=/tmp/x\n{}", h("\"$S/server.pem\"")),
