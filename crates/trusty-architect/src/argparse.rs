@@ -392,6 +392,12 @@ impl State<'_> {
             }
             i
         };
+        let run_end = |mut k: usize| {
+            while matches!(self.kinds.get(k), Some(Kind::Plain | Kind::Dashes)) {
+                k += 1;
+            }
+            k
+        };
         let mut counts = Vec::new();
         let mut i = start;
         for p in &self.pos[self.next_pos..] {
@@ -400,14 +406,9 @@ impl State<'_> {
                 Nargs::One if plain(j) => dashes(j + 1),
                 Nargs::One => break,
                 Nargs::Optional => dashes(if plain(j) { j + 1 } else { j }),
+                Nargs::Star => run_end(j),
                 // #12300: `+` takes what `*` takes, but needs a plain argument first.
-                Nargs::Star | Nargs::Plus if p.nargs == Nargs::Star || plain(j) => {
-                    let mut k = j;
-                    while matches!(self.kinds.get(k), Some(Kind::Plain | Kind::Dashes)) {
-                        k += 1;
-                    }
-                    k
-                }
+                Nargs::Plus if plain(j) => run_end(j),
                 Nargs::Plus => break,
                 Nargs::Parser if plain(j) => self.kinds.len(),
                 Nargs::Parser => break,
