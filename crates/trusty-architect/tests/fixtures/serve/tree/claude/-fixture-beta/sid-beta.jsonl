@@ -1,0 +1,1 @@
+{"type": "assistant", "timestamp": "2098-12-31T23:40:00.000Z", "message": {"role": "assistant", "stop_reason": "tool_use", "content": [{"type": "tool_use", "id": "toolu_x", "name": "Edit", "input": {"file_path": "/fixture/beta/README.md", "old_string": "Beta", "new_string": "Beta two"}}]}}

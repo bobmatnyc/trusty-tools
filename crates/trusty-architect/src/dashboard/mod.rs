@@ -35,6 +35,7 @@ pub mod derive;
 mod error;
 pub mod ids;
 // #10063 PR 3: the method types and the verb bodies.
+pub mod harness; // See #12302 W5b
 pub mod pending;
 pub mod pyadd; // See #12029 P2i
 pub mod pyanswers; // See #12029 P2e
@@ -48,6 +49,7 @@ pub mod pyremind; // See #12029 P2i
 pub mod pyupdates; // See #12029 P2h
 pub mod rpc;
 pub mod schema_check;
+pub mod serve; // See #12302 W5b
 pub mod store;
 pub mod tally;
 pub mod verbs;
