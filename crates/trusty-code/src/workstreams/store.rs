@@ -583,6 +583,28 @@ impl WorkstreamStore {
         }
         Ok(outcome)
     }
+
+    /// Drop exactly the session ids in `drop` from every workstream (#12518).
+    ///
+    /// Why: the boot prune runs in the background after the server is up, so
+    /// links can be added while it looks up durable ids; it must remove only
+    /// ids it decided on, never a link it did not see.
+    /// What: reloads, removes each listed id, saves once iff anything changed,
+    /// and returns how many links were removed. Records are never removed.
+    /// Test: `serve::boot_prune::tests::a_link_added_during_the_boot_lookup_is_not_pruned`.
+    pub async fn prune_session_ids(&mut self, drop: &HashSet<String>) -> Result<usize, StoreError> {
+        self.reload_if_changed().await?;
+        let mut pruned = 0;
+        for ws in &mut self.data.workstreams {
+            let before = ws.session_ids.len();
+            ws.session_ids.retain(|sid| !drop.contains(sid));
+            pruned += before - ws.session_ids.len();
+        }
+        if pruned > 0 {
+            self.save().await?;
+        }
+        Ok(pruned)
+    }
 }
 
 #[cfg(test)]

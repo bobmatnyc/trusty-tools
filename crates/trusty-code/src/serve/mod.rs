@@ -30,6 +30,8 @@
 //! [`uds::run_daemon`]: crate::serve::uds::run_daemon
 //! [`transport::run_stdio_loop`]: crate::serve::transport::run_stdio_loop
 
+// #12518 (S2b): the boot pass's durable lookup and prune, in the background.
+mod boot_prune;
 pub mod methods;
 pub mod transport;
 // #6637: the daemon's only persistent transport.
@@ -152,19 +154,24 @@ pub async fn build_router(
 /// What: identical to `build_router`'s full docs otherwise — loads (or
 /// creates) the workstream store at `data_dir` via `binding`'s derived
 /// filename, runs boot reconciliation, and registers every method group.
-/// (#12518) Boot reconciliation keeps durable session ids, which it asks
-/// trusty-memory for only when some workstream links a session id: with no
-/// link there is nothing to prune, and a slow memory daemon must not hold the
-/// router. When links exist and memory cannot answer, nothing is pruned.
+/// (#12518) Boot repairs the active pointer at once and prunes no session id
+/// before serving. When some workstream links a session id, the durable
+/// lookup and the prune run in a background task (`boot_prune`), so a slow
+/// memory daemon never holds the router; when memory cannot answer, nothing
+/// is pruned. With no link there is nothing to prune and no memory call.
 /// Test: `build_router_reconciles_dangling_active_pointer_on_boot`,
-/// `serve_boot_memory_e2e::serve_boot_with_no_linked_sessions_makes_no_memory_call`
+/// `serve_boot_memory_e2e::serve_boot_with_no_linked_sessions_makes_no_memory_call`,
+/// `serve_boot_memory_e2e::serve_boot_with_linked_sessions_and_a_hung_memory_answers_health`
 /// (integration target).
 async fn build_router_at(
     binding: ProjectBinding,
     data_dir: &std::path::Path,
 ) -> Result<(Router, Arc<SessionRegistry>, SharedWorkstreamStore)> {
-    // #12518 (S2a): managed sessions persist to trusty-memory.
-    let durable = Arc::new(crate::session::durable::DurableStore::resolve());
+    // #12518 (S2a): managed sessions persist to trusty-memory; (S2b) a plain
+    // `session_id` restores from this daemon's binding.
+    let durable = Arc::new(
+        crate::session::durable::DurableStore::resolve().with_boot_binding(binding.clone()),
+    );
     let sessions = Arc::new(SessionRegistry::new().with_durable_store(Arc::clone(&durable)));
     // #2074: materialize the embedded roster to `<project>/.trusty-code/agents/`
     // before resolving the agents directory, so every shipped role has a file, a
@@ -176,35 +183,18 @@ async fn build_router_at(
         .await
         .context("loading workstream store")?;
     // #4579: the registry is in-memory, so at boot it is empty and every
-    // persisted session_id is dangling — reconciliation prunes them against
-    // the live set. Deriving the set from `sessions` (rather than passing an
-    // empty one) keeps this correct if a future boot path pre-populates the
-    // registry before reconciling.
-    let live_session_ids: std::collections::HashSet<String> =
-        sessions.list().into_iter().map(|s| s.id).collect();
-    // #12518: keep the ids of durable sessions a later adopt restores; when
-    // memory cannot say which those are, prune no session id at all. With no
-    // linked session id there is nothing to prune: make no memory call.
-    let has_links = workstream_store
+    // persisted session_id is dangling unless trusty-memory holds it durable.
+    // #12518 (S2b): snapshot the links now; the lookup and prune run after the
+    // router is built, and only ids in this snapshot can be pruned.
+    let linked: std::collections::HashSet<String> = workstream_store
         .list()
         .await
         .context("listing workstreams on boot")?
-        .iter()
-        .any(|w| !w.session_ids.is_empty());
-    let durable_ids = if has_links {
-        durable
-            .durable_session_ids(&binding)
-            .await
-            .inspect_err(|e| {
-                tracing::warn!(error = %e, "workstream boot: durable session ids unavailable (#12518)")
-            })
-            .ok()
-    } else {
-        Some(std::collections::HashSet::new())
-    };
-    let keep = crate::session::durable::boot_keep_set(&live_session_ids, durable_ids);
+        .into_iter()
+        .flat_map(|w| w.session_ids)
+        .collect();
     workstream_store
-        .reconcile_on_boot_keeping(keep.as_ref())
+        .reconcile_on_boot_keeping(None)
         .await
         .context("reconciling workstream store on boot")?;
     let workstreams = Arc::new(Mutex::new(workstream_store));
@@ -228,6 +218,7 @@ async fn build_router_at(
     // and the answering client meet on the same state.
     let permissions = Arc::new(crate::permissions::PermissionBroker::new());
     crate::permissions::protocol::register(&mut router, Arc::clone(&permissions));
+    let boot_binding = binding.clone();
     crate::task::protocol::register_with_permissions(
         &mut router,
         sessions.clone(),
@@ -237,6 +228,15 @@ async fn build_router_at(
         Some(permissions),
     );
     crate::workstreams::protocol::register(&mut router, workstreams.clone());
+    if !linked.is_empty() {
+        tokio::spawn(boot_prune::prune_after_boot(
+            durable,
+            boot_binding,
+            sessions.clone(),
+            workstreams.clone(),
+            linked,
+        ));
+    }
     Ok((router, sessions, workstreams))
 }
 

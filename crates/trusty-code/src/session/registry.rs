@@ -891,10 +891,11 @@ impl SessionRegistry {
     /// Test: `registry_tests::begin_pm_transcript_appends_on_second_call`
     /// (exercises both halves of the round trip).
     pub fn store_pm_transcript(&self, id: &str, transcript: Transcript) {
-        let mut sessions = self.lock();
-        if let Some(entry) = sessions.get_mut(id) {
+        if let Some(entry) = self.lock().get_mut(id) {
             entry.pm_transcript = Some(transcript);
         }
+        // #12518 (S2b): goals the model set during the run reach the slot.
+        self.stage_durable_goals(id);
     }
 
     /// `task.run`: persist the resolved `HarnessMode` onto the session
@@ -1100,6 +1101,10 @@ mod managed_id_ops;
 /// #12518 (S2a): durable-state hooks and the adopt-arm restore.
 #[path = "registry_durable.rs"]
 mod durable_ops;
+
+/// #12518 (S2b): the goals/todos/approvals/budget slot hooks.
+#[path = "registry_durable_slots.rs"]
+mod durable_slot_ops;
 pub(crate) use durable_ops::AdoptLookup;
 
 #[cfg(test)]

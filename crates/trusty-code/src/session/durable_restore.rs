@@ -1,4 +1,4 @@
-//! Rebuild a managed session from trusty-memory (#12518, S2a).
+//! Rebuild a managed session from trusty-memory (#12518, S2a, S2b).
 //!
 //! Why: adopting a managed id after a restart must find the session's
 //! durable record, or prove there is none, before the call proceeds. Minting
@@ -7,7 +7,8 @@
 //! What: `DurableStore::lookup` answers a tri-state: `Ok(Found)`,
 //! `Ok(NotFound)` (memory answered and holds no live `/record`), or
 //! `Err` (unavailable: fail closed). [`DurableStore::durable_session_ids`]
-//! lists every live record id for the workstream boot pass.
+//! lists every live record id for the workstream boot pass. (S2b) A found
+//! session also carries its goals, todos, approvals and budget slots.
 //! `restored_transcript` rebuilds a PM transcript from text turns.
 //! Test: `task::protocol::durable_tests::*`, `session::durable_tests::*`.
 
@@ -21,8 +22,8 @@ use crate::agent_loop::Transcript;
 use crate::binding::ProjectBinding;
 use crate::memory_envelope::call_tool_wrapped;
 use crate::session::durable::{
-    DurableError, DurableStore, DurableTarget, HistoryPair, SlotAspect, aspect_tag, session_tag,
-    slot_key,
+    DurableError, DurableStore, DurableTarget, HistoryPair, RestoredSlots, SlotAspect, aspect_tag,
+    session_tag, slot_key, slot_tag,
 };
 use crate::session::memory_sink::{PalaceCreation, derive_palace_id_for_project};
 use crate::session::model::Session;
@@ -37,7 +38,19 @@ pub(crate) const RECORD_VERSION: u64 = 1;
 /// that reaches this bound fails closed.
 const RESTORE_LIST_LIMIT: u64 = 2000;
 
+/// The S2b state slots a restore decodes; each is read on its own when the
+/// session listing is incomplete (#12518).
+const STATE_ASPECTS: [SlotAspect; 4] = [
+    SlotAspect::Goals,
+    SlotAspect::Todos,
+    SlotAspect::Approvals,
+    SlotAspect::Budget,
+];
+
 /// Upper bound on records read by the boot pass; reaching it is incomplete.
+/// A listing past the memory client's 32 MiB frame is a transport error, so
+/// it is not an answer either: the boot pass prunes nothing (#12518 S2b,
+/// deferred finding 6).
 const BOOT_LIST_LIMIT: u64 = 20_000;
 
 /// A session rebuilt from its slots.
@@ -51,6 +64,8 @@ pub(crate) struct Restored {
     /// How many live slots were read.
     pub slots: usize,
     pub target: DurableTarget,
+    /// #12518 (S2b): goals, todos, approvals and budget.
+    pub state: RestoredSlots,
 }
 
 /// What a lookup found when memory answered.
@@ -169,6 +184,37 @@ fn history_pairs(reply: &Value) -> Vec<HistoryPair> {
 
 impl DurableStore {
     /// Does `palace` exist? `Err` when the daemon did not answer.
+    /// Session `id`'s live `aspect` row, read through its own slot tag.
+    ///
+    /// Why (#12518, S2b): a slot missing from an incomplete session listing is
+    /// unknown, not empty; decoding it as empty lets the next write retire it.
+    /// What: lists by `slot_tag`; the slot's live holder is `Some`. `None`
+    /// only when this listing is complete; an incomplete one or any transport
+    /// failure is `Unavailable` (fail closed).
+    /// Test: `session::durable_s2b_tests::a_goals_slot_past_an_incomplete_listing_is_never_overwritten`.
+    async fn read_slot(
+        &self,
+        palace: &str,
+        id: &str,
+        aspect: SlotAspect,
+    ) -> Result<Option<(String, String)>, DurableError> {
+        let args = json!({
+            "palace": palace,
+            "tag": slot_tag(id, aspect),
+            "limit": RESTORE_LIST_LIMIT,
+            "full": true,
+        });
+        let reply = call_tool_wrapped(self.socket(), "memory_list", args)
+            .await
+            .map_err(|e| unavailable(&e))?;
+        let key = slot_key(id, aspect);
+        if let Some(row) = live_slots(&reply)?.into_iter().find(|(k, _)| *k == key) {
+            return Ok(Some(row));
+        }
+        require_complete(&reply, RESTORE_LIST_LIMIT)?;
+        Ok(None)
+    }
+
     async fn palace_exists(&self, palace: &str) -> Result<bool, DurableError> {
         match call_tool_wrapped(self.socket(), "palace_info", json!({"palace": palace})).await {
             Ok(_) => Ok(true),
@@ -184,11 +230,14 @@ impl DurableStore {
     /// under an id whose state it could not check.
     /// What: resolves the palace (`target_for`); probes it; lists the
     /// session's slots by tag; decodes `/record`; reads the chat history when
-    /// a run completed. A missing palace or record is `NotFound`; a chat read
-    /// the daemon refused is a partial restore; any transport failure, an
-    /// unreadable listing, or a corrupt record is `Err`.
+    /// a run completed. When that listing is incomplete, each S2b slot it did
+    /// not return is read through its own tag (`read_slot`). A missing palace
+    /// or record is `NotFound`; a chat read the daemon refused is a partial
+    /// restore; any transport failure, an unreadable or incomplete listing
+    /// that leaves a slot unknown, or a corrupt record is `Err`.
     /// Test: `task::protocol::durable_tests::task_run_restores_a_managed_session_after_a_registry_restart`,
-    /// `task::protocol::durable_tests::task_run_fails_closed_when_memory_is_down_on_adopt`.
+    /// `task::protocol::durable_tests::task_run_fails_closed_when_memory_is_down_on_adopt`,
+    /// `session::durable_s2b_tests::a_goals_slot_past_an_incomplete_listing_is_never_overwritten`.
     pub(crate) async fn lookup(
         &self,
         id: &str,
@@ -215,7 +264,7 @@ impl DurableStore {
         let reply = call_tool_wrapped(self.socket(), "memory_list", args)
             .await
             .map_err(|e| unavailable(&e))?;
-        let slots = live_slots(&reply)?;
+        let mut slots = live_slots(&reply)?;
         let record_key = slot_key(id, SlotAspect::Record);
         // #12518: one drawer at most holds a fact_key, so a listed holder is
         // authoritative even in a truncated or limit-filled listing; only
@@ -245,7 +294,21 @@ impl DurableStore {
                 Err(e) => return Err(unavailable(&e)),
             }
         };
-        let partial = (history.len() as u64) < runs_completed;
+        // #12518 (S2b): a state slot an incomplete listing did not return is
+        // unknown, never empty: read it on its own, or fail closed.
+        if require_complete(&reply, RESTORE_LIST_LIMIT).is_err() {
+            for aspect in STATE_ASPECTS {
+                let key = slot_key(id, aspect);
+                if !slots.iter().any(|(k, _)| *k == key)
+                    && let Some(row) = self.read_slot(&target.palace, id, aspect).await?
+                {
+                    slots.push(row);
+                }
+            }
+        }
+        // #12518 (S2b): an undecodable state slot is skipped, never fatal.
+        let state = RestoredSlots::decode(id, &slots);
+        let partial = (history.len() as u64) < runs_completed || state.undecodable;
         Ok(Lookup::Found(Box::new(Restored {
             session,
             runs_completed,
@@ -253,6 +316,7 @@ impl DurableStore {
             partial,
             slots: slots.len(),
             target,
+            state,
         })))
     }
 

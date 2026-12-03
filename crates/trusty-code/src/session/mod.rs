@@ -38,6 +38,9 @@ pub(crate) mod durable_fake;
 #[path = "durable_restore.rs"]
 mod durable_restore;
 #[cfg(test)]
+#[path = "durable_s2b_tests.rs"]
+mod durable_s2b_tests;
+#[cfg(test)]
 #[path = "durable_tests.rs"]
 mod durable_tests;
 /// (#6637) `session.events`: the socket transport's live tail of one session,

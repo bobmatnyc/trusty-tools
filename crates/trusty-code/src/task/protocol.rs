@@ -408,7 +408,8 @@ async fn task_run_with_permissions(
     let mut durable_target = None;
     let existing = match (&p.session_id, &managed) {
         // Strict: an unknown id propagates `session_not_found` verbatim.
-        (Some(id), _) => Some(registry.status(id)?),
+        // #12518 (S2b): a durable one is restored first; memory down fails closed.
+        (Some(id), _) => Some(registry.restore_strict(id, &binding).await?),
         // #12518: unknown is restored from memory, else minted below; an
         // unreadable memory fails closed.
         (None, Some(id)) => match registry.lookup_managed(id, &binding).await? {

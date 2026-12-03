@@ -1,4 +1,4 @@
-//! `SessionRegistry`'s durable-state hooks (#12518, S2a). A child module of
+//! `SessionRegistry`'s durable-state hooks (#12518, S2a, S2b). A child module of
 //! `registry`, so it reaches the private `lock` helper and `SessionEntry`.
 //!
 //! Why: every state change of a managed session must reach trusty-memory,
@@ -7,9 +7,13 @@
 //! and 3). `registry.rs` is near its SLOC cap, so the hooks live here.
 //! What: [`SessionRegistry::with_durable_store`] wires a
 //! [`DurableStore`]; `SessionRegistry::lookup_managed` is the adopt-arm
-//! tri-state; the `stage_*`/`durable_*` methods stage and flush slots.
+//! tri-state; (S2b) `SessionRegistry::restore_strict` and
+//! `SessionRegistry::restore_for_session_call` give the strict `session_id`
+//! arm the same lookup; the `stage_*`/`durable_*` methods stage and flush
+//! slots (the S2b slots' hooks are in `registry_durable_slots.rs`).
 //! Test: `task::protocol::durable_tests::*`, `session::durable_tests::*`.
 
+use serde_json::Value;
 use tracing::warn;
 
 use crate::session::durable::{DurableStore, DurableTarget, SlotAspect};
@@ -81,9 +85,64 @@ impl SessionRegistry {
         }
     }
 
+    /// Resolve a plain (strict) `session_id` for a call bound to `binding`.
+    ///
+    /// Why: ta, the GUI and the TUI send `session_id`, not
+    /// `managed_session_id`; after a restart that id must restore too, with
+    /// no wire change (#12518, S2b).
+    /// What: a registered id is its session. An id that is not a managed id
+    /// (not a canonical UUID), or a registry with no durable store, is
+    /// `session_not_found` with no memory call. Otherwise
+    /// `Self::lookup_managed`: a durable record is restored; no record is
+    /// `session_not_found` and mints nothing; an unreadable memory is the
+    /// retryable `-32011` and registers nothing.
+    /// Test: `task::protocol::durable_tests::task_run_with_a_plain_session_id_restores_after_a_restart`,
+    /// `task::protocol::durable_tests::task_run_with_a_plain_session_id_fails_closed_when_memory_is_down`.
+    pub(crate) async fn restore_strict(
+        &self,
+        id: &str,
+        binding: &ProjectBinding,
+    ) -> Result<Session, RpcError> {
+        if let Ok(session) = self.status(id) {
+            return Ok(session);
+        }
+        let managed = crate::session::managed_id::parse_managed_session_id(id).ok();
+        if self.durable.is_none() || managed.as_deref() != Some(id) {
+            return Err(RpcError::session_not_found(id));
+        }
+        match self.lookup_managed(id, binding).await? {
+            AdoptLookup::Known(session) => Ok(*session),
+            AdoptLookup::Mint(_) => Err(RpcError::session_not_found(id)),
+        }
+    }
+
+    /// Restore the `session_id` of a `session.*` call before its handler runs.
+    ///
+    /// Why: `session.*` handlers read the registry synchronously; a durable
+    /// session the restarted daemon has not seen yet must be in it first.
+    /// What: no-op without a string `session_id`, without a durable store
+    /// boot binding, or for a registered id. Otherwise `Self::restore_strict`
+    /// against the boot binding: `session_not_found` is left for the handler
+    /// to report; only an unreadable memory fails the call (`-32011`).
+    /// Test: `session::durable_s2b_tests::strict_session_id_restores_a_durable_session_on_get_goals`,
+    /// `session::durable_s2b_tests::strict_session_id_fails_closed_when_memory_is_down`.
+    pub(crate) async fn restore_for_session_call(&self, params: &Value) -> Result<(), RpcError> {
+        let Some(id) = params.get("session_id").and_then(Value::as_str) else {
+            return Ok(());
+        };
+        let Some(binding) = self.durable.as_ref().and_then(|d| d.boot_binding()) else {
+            return Ok(());
+        };
+        match self.restore_strict(id, binding).await {
+            Err(e) if e.code == RpcError::session_not_found(id).code => Ok(()),
+            other => other.map(|_| ()),
+        }
+    }
+
     /// Register a restored session; a concurrent restore that won keeps its
     /// entry. A non-terminal status had no live process: it becomes `Failed`.
-    fn insert_restored(&self, store: &DurableStore, restored: Restored) -> Session {
+    /// (S2b) Its todo rows, budget, goals and approvals come back too.
+    fn insert_restored(&self, store: &Arc<DurableStore>, restored: Restored) -> Session {
         let Restored {
             mut session,
             runs_completed,
@@ -91,6 +150,7 @@ impl SessionRegistry {
             partial,
             slots,
             target,
+            state,
         } = restored;
         let unfinished = !session.status.is_terminal();
         if unfinished {
@@ -103,13 +163,19 @@ impl SessionRegistry {
             if let Some(existing) = sessions.get(&id) {
                 return existing.session.clone();
             }
-            sessions.insert(id.clone(), SessionEntry::fresh(session.clone()));
+            let mut entry = SessionEntry::fresh(session.clone());
+            Self::apply_restored_rows(&mut entry, &state);
+            sessions.insert(id.clone(), entry);
             store.track(&id, target, runs_completed, Some(history));
         }
+        let expired = self.finish_restored_state(store, &id, state);
         let mut message =
             format!("session restored from memory: {turns} turns, {slots} slots (#12518)");
         if partial {
-            message.push_str("; earlier history is incomplete");
+            message.push_str("; earlier history or state is incomplete");
+        }
+        if expired > 0 {
+            message.push_str(&format!("; {expired} pending approval(s) expired"));
         }
         if unfinished {
             message.push_str("; the previous run did not finish");
@@ -211,11 +277,14 @@ impl SessionRegistry {
         }
     }
 
-    /// Seed a PM transcript, from the restored text history when there is one.
+    /// Seed a PM transcript, from the restored text history when there is
+    /// one, and (S2b) with the restored goals.
     pub(super) fn seed_pm_transcript(&self, id: &str, system: &str, task: &str) -> Transcript {
-        match self.durable.as_ref().and_then(|d| d.take_history(id)) {
+        let transcript = match self.durable.as_ref().and_then(|d| d.take_history(id)) {
             Some(history) => restored_transcript(system, &history, task),
             None => Transcript::seed(system, task),
-        }
+        };
+        self.apply_restored_goals(id, &transcript);
+        transcript
     }
 }
