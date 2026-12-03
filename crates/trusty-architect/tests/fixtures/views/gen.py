@@ -1,9 +1,11 @@
-"""Records the dashboard view goldens for tests/views_parity.rs (#12299, W4b slice 1).
+"""Records the dashboard view goldens for tests/views_parity.rs (#12299, W4b slices 1 and 2).
 
 Usage: python3 -I gen.py <architect checkout> <freeze sha> <out dir>
 Exports `scripts/` at the freeze commit (git archive, read-only) and runs the
-frozen dashboard_il.py, dashboard_archctx.py, dashboard_alerts.py and
-dashboard_projects.py in this process, one fresh temp tree per case.
+frozen dashboard_il.py, dashboard_archctx.py, dashboard_alerts.py,
+dashboard_projects.py (slice 1), dashboard_viz.py, dashboard_tasks.py and
+factory_tasks.window_pct (slice 2) in this process, one fresh temp tree per
+case.
 
 Each golden file holds `source` (freeze_source.source) and `cases`: the files
 the case writes, the call it makes, and `expect`, the `json.dumps` text of
@@ -11,10 +13,12 @@ the answer (or `{"raised": "<Class>: <message>"}` when the Python raised).
 Paths in fixtures and answers are written as `$ROOT` (the case's temp root,
 resolved, then padded to ROOT_LEN characters) and `$ENCROOT` (that root
 encoded as a Claude transcript directory name). A file spec is text,
-`{hex}`, `{repeat, count}`, `{seq, count}` (`{i}` as five digits), `{dir}` or
-`{symlink}`, with an optional `mode`. An Architect task id is written
+`{hex}`, `{repeat, count}`, `{seq, count}` (`{i}` as five digits), `{dir}`,
+`{symlink}` or `{sql}` (an SQLite database built from the script), with an
+optional `mode`. An Architect task id is written
 `{AR}-T..` and expanded at load, so no id-shaped literal sits in the repo. The clock, tmux, the registry, the
-lifecycle state and HOME are fakes; nothing reads the real home or tmux.
+lifecycle state, the dashboard store, the viz cache, HOME and every root are
+fakes or temp paths; nothing reads the real home, tmux or tasks.db.
 Every name and value is synthetic.
 """
 import datetime as dt
@@ -22,6 +26,7 @@ import importlib
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -62,6 +67,11 @@ def materialize(root, files):
             os.makedirs(p, exist_ok=True)
             continue
         os.makedirs(os.path.dirname(p), exist_ok=True)
+        if isinstance(spec, dict) and "sql" in spec:
+            con = sqlite3.connect(p)
+            con.executescript(expand(spec["sql"], root))
+            con.close()
+            continue
         if isinstance(spec, dict) and "symlink" in spec:
             os.symlink(expand(spec["symlink"], root), p)
             continue
@@ -370,12 +380,15 @@ PROJECTS = [
      "call": dict(PROJ_CALL, lifecycle={})},
 ]
 
-VIEWS = {"il": IL, "archctx": ARCHCTX, "alerts": ALERTS, "projects": PROJECTS}
+exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "gen_slice2.py"), encoding="utf-8").read())
+
+VIEWS = {"il": IL, "archctx": ARCHCTX, "alerts": ALERTS, "projects": PROJECTS, "viz": VIZ, "tasks": TASKS}
 RAN = ["dashboard_il.py", "dashboard_archctx.py", "dashboard_alerts.py", "dashboard_projects.py", "self-ctx.py"]
+RAN2 = {"viz": ["dashboard_viz.py"], "tasks": ["dashboard_tasks.py", "factory_tasks.py"]}
 
 for view, cases in VIEWS.items():
     rows = [{"name": c["name"], "files": c["files"], "call": c["call"], "expect": run_case(view, c)} for c in cases]
-    doc = {"source": freeze_source.source(REPO, FREEZE, RAN, SCRIPTS), "view": view, "cases": rows}
+    doc = {"source": freeze_source.source(REPO, FREEZE, RAN + RAN2.get(view, []), SCRIPTS), "view": view, "cases": rows}
     with open(os.path.join(OUT, f"golden_{view}.json"), "w", encoding="utf-8") as f:
         json.dump(doc, f, indent=1, ensure_ascii=False)
         f.write("\n")

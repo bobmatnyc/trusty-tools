@@ -1,23 +1,29 @@
-//! Parity of the four ported dashboard views against the frozen Python (#12299).
+//! Parity of the ported dashboard views against the frozen Python (#12299).
 //!
 //! Why: the views replace `dashboard_il.py`, `dashboard_archctx.py`,
-//! `dashboard_alerts.py` and `dashboard_projects.py`; the server sends their
-//! JSON text as is, so the text must match byte for byte.
+//! `dashboard_alerts.py`, `dashboard_projects.py` (slice 1),
+//! `dashboard_viz.py`, `dashboard_tasks.py` and `factory_tasks.window_pct`
+//! (slice 2); the server sends their JSON text as is, so the text must match
+//! byte for byte.
 //! What: each case of `tests/fixtures/views/golden_<view>.json` (recorded by
 //! `gen.py` from the freeze) is written into a fresh temp root, the Rust view
-//! runs with the same fakes (clock, tmux, registry, lifecycle, home), and its
+//! runs with the same fakes (clock, tmux, registry, lifecycle, home, store,
+//! cache; `tasks.db` is built from the case's SQL), and its
 //! answer (with the root written `$ROOT`) must equal the recorded `expect`;
 //! a recorded `raised` must be the same `ViewsError`. Each case also proves
 //! the view wrote nothing: the tree's paths, sizes, modes and mtimes are
 //! unchanged.
 //! Test: this file.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use trusty_architect::dashboard::views::ViewsError;
-use trusty_architect::dashboard::views::{alerts, archctx, il, projects};
+use trusty_architect::dashboard::views::{alerts, archctx, il, projects, tasks, viz};
 use trusty_architect::il::Json;
 use trusty_architect::lifecycle::Row;
 
@@ -55,6 +61,10 @@ fn materialize(root: &str, files: &Json) {
             continue;
         }
         std::fs::create_dir_all(p.parent().expect("parent")).expect("mkdir");
+        if let Some(sql) = spec.get("sql").and_then(Json::as_str) {
+            build_db(&p, &expand(sql, root));
+            continue;
+        }
         if let Some(t) = spec.get("symlink").and_then(Json::as_str) {
             std::os::unix::fs::symlink(expand(t, root), &p).expect("symlink");
             continue;
@@ -208,6 +218,8 @@ fn run(view: &str, c: &Json) -> Result<String, ViewsError> {
             alerts::build(Ok(&state), c.s("inbox"), c.s("since"), now)
         }
         "projects" => run_projects(c),
+        "viz" => run_viz(c),
+        "tasks" => run_tasks(c),
         other => panic!("unknown view {other}"),
     }
 }
@@ -227,9 +239,18 @@ fn expand_json(j: &Json, root: &str) -> Json {
 }
 
 fn check(view: &str) {
+    check_kind(view, None);
+}
+
+/// Runs the cases of `view` whose `call.kind` is `kind` (every case for `None`).
+fn check_kind(view: &str, kind: Option<&str>) {
     let g = golden(view);
     assert_eq!(g.s("view"), view);
-    let cases = g.arr("cases");
+    let cases: Vec<&Json> = g
+        .arr("cases")
+        .iter()
+        .filter(|c| kind.is_none_or(|k| c.get("call").is_some_and(|x| x.s("kind") == k)))
+        .collect();
     assert!(!cases.is_empty(), "{view}: no cases");
     let mut failed = Vec::new();
     for case in cases {
@@ -292,6 +313,59 @@ fn projects_matches_python_goldens() {
 }
 
 #[test]
+fn viz_matches_python_goldens() {
+    check_kind("viz", Some("build"));
+}
+
+#[test]
+fn viz_token_state_matches_python_goldens() {
+    check_kind("viz", Some("tokens"));
+}
+
+#[test]
+fn viz_cached_matches_python_goldens() {
+    check_kind("viz", Some("cached"));
+}
+
+#[test]
+fn viz_with_projects_matches_python_goldens() {
+    check_kind("viz", Some("items"));
+}
+
+#[test]
+fn tasks_matches_python_goldens() {
+    check_kind("tasks", Some("build"));
+}
+
+#[test]
+fn tasks_stream_matches_python_goldens() {
+    check_kind("tasks", Some("stream"));
+}
+
+#[test]
+fn window_pct_matches_python() {
+    check_kind("tasks", Some("window_pct"));
+}
+
+#[test]
+fn slice2_goldens_record_the_frozen_source() {
+    for (view, script) in [
+        ("viz", "dashboard_viz.py"),
+        ("tasks", "dashboard_tasks.py"),
+        ("tasks", "factory_tasks.py"),
+    ] {
+        let g = golden(view);
+        let src = g.get("source").expect("source");
+        assert_eq!(src.s("repo"), "architect");
+        assert_eq!(src.s("commit").len(), 40, "{view}: full freeze sha");
+        assert!(
+            src.get("scripts").and_then(|x| x.get(script)).is_some(),
+            "{view}: {script} recorded"
+        );
+    }
+}
+
+#[test]
 fn goldens_record_the_frozen_source() {
     for view in ["il", "archctx", "alerts", "projects"] {
         let g = golden(view);
@@ -302,4 +376,156 @@ fn goldens_record_the_frozen_source() {
         let want = format!("dashboard_{view}.py");
         assert!(scripts.get(&want).is_some(), "{view}: {want} recorded");
     }
+}
+
+// ---------------------------------------------------------------- slice 2
+
+/// Builds an SQLite database at `p` from `script` with the host `sqlite3`.
+fn build_db(p: &Path, script: &str) {
+    let mut child = std::process::Command::new("sqlite3")
+        .arg(p)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .expect("sqlite3 runs");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(script.as_bytes())
+        .expect("script written");
+    assert!(
+        child.wait().expect("sqlite3 exits").success(),
+        "fixture SQL"
+    );
+}
+
+/// `FakeStore`: the case's documents per collection; `"error"` fails.
+struct FakeStore(Json);
+
+impl viz::DocStore for FakeStore {
+    fn list_docs(&self, coll: &str) -> Result<Vec<serde_json::Value>, String> {
+        match self.0.get(coll) {
+            Some(Json::Str(_)) => Err("collection unreadable".into()),
+            Some(v) => serde_json::from_str(&v.dump()).map_err(|e| e.to_string()),
+            None => Ok(Vec::new()),
+        }
+    }
+}
+
+/// `PassCache`: computes on every get, keeping the cursor.
+#[derive(Default)]
+struct PassCache {
+    cursor: RefCell<Option<String>>,
+}
+
+impl viz::VizCache for PassCache {
+    fn get(
+        &self,
+        name: &str,
+        schema: i64,
+        compute: viz::VizCompute,
+        _wait: bool,
+    ) -> Result<String, ViewsError> {
+        let (payload, cursor) = compute(self.cursor.take())?;
+        self.cursor.replace(Some(cursor));
+        Ok(format!(
+            "{{\"name\": \"{name}\", \"schema\": {schema}, \"payload\": {payload}}}"
+        ))
+    }
+}
+
+fn num(j: Option<&Json>) -> f64 {
+    match j {
+        Some(Json::Float(f)) => *f,
+        other => other.and_then(Json::as_i64).unwrap_or(0) as f64,
+    }
+}
+
+fn viz_inputs(c: &Json) -> viz::VizInputs {
+    let env = opt(c.get("architect_session_env"));
+    let reg = c.get("registry").cloned().unwrap_or(Json::Null);
+    let rows: Vec<Row> = reg
+        .arr("rows")
+        .iter()
+        .map(|r| Row {
+            name: r.s("name").to_owned(),
+            path: opt(r.get("path")),
+            owner: opt(r.get("owner")),
+            repo: opt(r.get("repo")),
+        })
+        .collect();
+    let error = reg
+        .get("error")
+        .map(|e| e.as_str().unwrap_or_default().to_owned());
+    viz::VizInputs {
+        store: Arc::new(FakeStore(c.get("store").cloned().unwrap_or(Json::Null))),
+        token_file: PathBuf::from(c.s("token_file")),
+        projects: pairs(c.get("projects")),
+        il_schedule: c.s("schedule").to_owned(),
+        architect_il: opt(c.get("architect_il")),
+        architect_session: il::architect_session(&|k| {
+            (k == "ARCHITECT_SESSION").then(|| env.clone()).flatten()
+        }),
+        registry: Arc::new(move || error.clone().map_or_else(|| Ok(rows.clone()), Err)),
+        projects_root: c.s("projects_root").to_owned(),
+        clock: Arc::new(|| NOW),
+    }
+}
+
+fn run_viz(c: &Json) -> Result<String, ViewsError> {
+    match c.s("kind") {
+        "tokens" => {
+            let prev = match (c.get("prev_file"), c.get("prev")) {
+                (Some(f), _) => Some(viz::read_token_state(
+                    Path::new(f.as_str().unwrap_or_default()),
+                    None,
+                )?),
+                (None, Some(p)) => viz::TokenState::from_json(&p.dump()),
+                (None, None) => None,
+            };
+            Ok(viz::read_token_state(Path::new(c.s("file")), prev.as_ref())?.to_json())
+        }
+        "items" => {
+            let docs = c.get("docs").map_or_else(|| "[]".to_owned(), Json::dump);
+            viz::with_projects(&docs, &viz::tm_session_projects(Path::new(c.s("mpm_root"))))
+        }
+        "cached" => {
+            let (cache, inp) = (PassCache::default(), Arc::new(viz_inputs(c)));
+            let days = c.i("days").unwrap_or(7);
+            let first = viz::cached(&cache, Arc::clone(&inp), days, false)?;
+            let second = viz::cached(&cache, inp, days, false)?;
+            assert_eq!(first, second, "the incremental refresh changed the payload");
+            Ok(second)
+        }
+        _ => viz::build(&viz_inputs(c), NOW, c.i("days").unwrap_or(7), None),
+    }
+}
+
+fn run_tasks(c: &Json) -> Result<String, ViewsError> {
+    if c.s("kind") == "window_pct" {
+        let got: Vec<String> = c
+            .arr("pairs")
+            .iter()
+            .map(|p| {
+                let p = p.as_arr().expect("pair");
+                trusty_architect::tasks::track::factory::window_pct(&p[0], num(p.get(1)))
+                    .to_string()
+            })
+            .collect();
+        return Ok(format!("[{}]", got.join(", ")));
+    }
+    let inp = tasks::TasksInputs {
+        store: Arc::new(FakeStore(c.get("store").cloned().unwrap_or(Json::Null))),
+        il_dir: PathBuf::from(c.s("il_dir")),
+        inbox: PathBuf::from(c.s("inbox")),
+        db: PathBuf::from(c.s("db")),
+        repos_root: PathBuf::from(c.s("repos_root")),
+        architect_root: c.s("architect_root").to_owned(),
+    };
+    if c.s("kind") == "stream" {
+        let since = c.get("since").filter(|s| !matches!(s, Json::Null));
+        let since = since.map(|s| num(Some(s)));
+        return tasks::stream(&inp, &mut tasks::TitleCache::default(), since, NOW);
+    }
+    tasks::build(&inp, NOW, c.i("days").unwrap_or(7))
 }
