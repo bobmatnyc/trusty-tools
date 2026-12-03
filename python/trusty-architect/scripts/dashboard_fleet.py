@@ -248,13 +248,18 @@ def _inside(cwd, path):
 WT_BUDGET_S = 5.0   # total time one collect_worktrees may spend in git; each call gets min(3 s, what is left)
 
 
+class Worktrees(dict):
+    """collect_worktrees result, {session: rows}; `partial` is True when the time budget skipped a cwd, so a [] may mean "not collected"."""
+    partial = False
+
+
 def collect_worktrees(names, pane, recorded, run=subprocess.run, budget_s=WT_BUDGET_S, clock=time.monotonic):
     """{session: [row + short + current]} for `names`: the repository of its pane cwd (`pane`), else of its recorded project path (`recorded`).
     `short` is the 7-character HEAD; `current` marks the one worktree holding the session's cwd (the deepest, as worktrees nest).
     A session whose cwd is not a git repo, or where git fails, gets [] and never raises. Read-only: only `git worktree list` runs.
     One collection spends at most `budget_s` seconds in git: the deadline is checked between calls and a call's timeout is min(3, time left).
-    A cwd reached after the budget is spent shows [] this round, and one stderr line says so."""
-    memo, out = {}, {}
+    A cwd reached after the budget is spent shows [] this round, one stderr line says so, and the result's `partial` is True."""
+    memo, out = {}, Worktrees()
     deadline = clock() + budget_s
     for n in names:
         cwd = pane.get(n) or (recorded or {}).get(n)
@@ -265,6 +270,7 @@ def collect_worktrees(names, pane, recorded, run=subprocess.run, budget_s=WT_BUD
             left = deadline - clock()
             if left <= 0:
                 _wt_log("all sessions", "time budget spent; later sessions show no worktrees this round")
+                out.partial = True
                 memo[cwd] = []
             else:
                 memo[cwd] = _list_worktrees(n, cwd, run, min(3, left))

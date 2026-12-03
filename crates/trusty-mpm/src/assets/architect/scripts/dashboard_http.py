@@ -268,9 +268,11 @@ class Handler(BaseHTTPRequestHandler):
         settings = next((d["data"] for d in snap["meta"] if d["id"] == "settings"), None)
         ustate = settings.get("user_state") if isinstance(settings, dict) else None   # settings absent: unknown, never sleeping
         pane = dashboard_harness.pane_cwds()   # one git call per distinct cwd, read-only; the 4 s harness cache bounds the rate
-        wt = dashboard_harness.collect_worktrees(sorted({n for n in pane if n.startswith("tm-")} | set(cwds)), pane, cwds)
+        read = lambda f: dashboard_harness.read_json(os.path.join(sv.inbox, f))
+        shown = dashboard_harness.shown_names(read("dashboard-live.json"), read("dashboard-feed.json"))   # only the sessions build() serves spend the git budget
+        wt = dashboard_harness.collect_worktrees(shown, pane, cwds)
         return dashboard_harness.build(sv.inbox, sv.claude_projects, sdocs, idocs, project_cwds=cwds, roots=roots, goal_docs=gdocs,
-                                       user_state=ustate, tmux=dashboard_harness.tmux_sessions(), worktrees=wt)
+                                       user_state=ustate, tmux=dashboard_harness.tmux_sessions(), worktrees=wt, worktrees_partial=wt.partial)
 
     def _file(self, path):
         """Serve /files/local/briefs/<rel>. Anything that does not resolve to a regular file

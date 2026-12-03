@@ -5858,6 +5858,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     const ag = ((wtMap[s.name] || {}).agents || []).filter((w) => w && w.path);
     if (!ag.length) return null;
     const d = el("details", "swt-agents");
+    bindOpen(d, "swt:" + s.id, false);   /* an opened list stays open across renders */
     d.appendChild(el("summary", null, "Agent worktrees (" + ag.length + ")"));
     ag.forEach((w) => { const ref = wtRef(w); d.appendChild(el("div", "swt-row", txt(w.path) + (ref ? "  \u00b7  " + ref : ""))); });
     return d;

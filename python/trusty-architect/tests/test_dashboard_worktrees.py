@@ -13,14 +13,19 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+import urllib.request
 from contextlib import redirect_stderr
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 import dashboard_fleet as fl  # noqa: E402
 import dashboard_harness as dh  # noqa: E402
+import dashboard_store as ds  # noqa: E402
+from test_dashboard_store import serve  # noqa: E402
 
 LIVE = os.path.join(ROOT, "templates", "dashboard", "live.html")
 INDEX = os.path.join(ROOT, "templates", "dashboard", "index.html")
@@ -158,7 +163,12 @@ class TestCollect(unittest.TestCase):
                 out = fl.collect_worktrees(names, dict(zip(names, dirs)), {}, run, budget_s=5, clock=lambda: now[0])
         self.assertEqual(timeouts, [3, 2])   # min(3, left): 3 s, then the 2 s that remain; the other two cwds are never asked
         self.assertEqual(out, {n: [] for n in names})
+        self.assertTrue(out.partial)   # the skipped cwds are visible: a [] is not read as "no worktrees"
         self.assertEqual(err.getvalue().count("time budget spent"), 1, err.getvalue())
+
+    def test_a_collection_inside_its_budget_is_not_partial(self):
+        out = fl.collect_worktrees(["tm-a"], {"tm-a": self.dir}, {}, lambda *a, **k: Res(0, PORCELAIN))
+        self.assertFalse(out.partial)
 
     def test_current_is_the_deepest_worktree_holding_the_cwd(self):
         outer, inner = self.dir, os.path.join(self.dir, ".claude", "worktrees", "feature-x")
@@ -256,7 +266,7 @@ class TestHarnessAndPage(unittest.TestCase):
             {"path": "/w/app-x", "branch": None, "short": "2222222", "detached": True, "bare": False, "current": True},
         ]
         script = ("const esc = (v) => String(v);\n" + src[a:b] + "\nconst h = {wt: %s};\nconst rows0 = %s;\n" % (json.dumps(rows), json.dumps([dict(rows[1])])) +
-                  "const ag = [{path: '/w/app/.claude/worktrees/agent-a1', branch: 'DE-1-x', short: '3333333', detached: false}, {path: '/w/app/.claude/worktrees/agent-b2', branch: null, short: '4444444', detached: true}];\n"
+                  "const ag = [{path: '/w/app/.claude/worktrees/agent-a1', branch: 'feature-1', short: '3333333', detached: false}, {path: '/w/app/.claude/worktrees/agent-b2', branch: null, short: '4444444', detached: true}];\n"
                   "console.log(JSON.stringify([worktreesView(h), worktreesView({wt: [%s]}), worktreesView({}), worktreesView({wt: rows0, awt: ag}), worktreesView({awt: ag}), worktreesView({wt: rows0, awt: []})]));" % json.dumps(rows[0]))
         r = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=20)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -269,7 +279,7 @@ class TestHarnessAndPage(unittest.TestCase):
         self.assertNotIn("Agent worktrees", no_agents)
         self.assertIn("Agent worktrees (2)", both)
         self.assertIn("/w/app/.claude/worktrees/agent-a1", both)
-        self.assertIn("DE-1-x", both)
+        self.assertIn("feature-1", both)
         self.assertIn("detached 4444444", both)
         self.assertLess(both.index("/w/app-x"), both.index("Agent worktrees (2)"))   # own line first
         self.assertIn("Agent worktrees (2)", only_agents)
@@ -348,6 +358,52 @@ class TestAgentAttribution(unittest.TestCase):
         json.dumps(snap)
 
 
+class TestHarnessCollectsOnlyShownSessions(unittest.TestCase):
+    """ar-T4f fix round 3: GET /api/harness runs git only for the sessions the snapshot shows, so a hidden tm-* pane (the poller's) spends none of the budget."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        t = os.path.realpath(self._tmp.name)
+        inbox, proj = os.path.join(t, "inbox"), os.path.join(t, "projects")
+        os.makedirs(inbox)
+        os.makedirs(proj)
+        json.dump({"tm-a": {"state": "idle", "idle_min": 1}}, open(os.path.join(inbox, "dashboard-live.json"), "w"))
+        self.dirs = {n: os.path.join(t, n) for n in ("tm-a", "tm-a-poll")}
+        for d in self.dirs.values():
+            os.makedirs(d)
+        page = os.path.join(t, "index.html")
+        open(page, "w").write("<html><head></head><body></body></html>")
+        self.srv = serve.DashboardServer(0, ds.Store(os.path.join(t, "q")), page, projects={}, inbox=inbox, claude_projects=proj)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.addCleanup(self.srv.server_close)
+        self.addCleanup(self.srv.shutdown)
+        self.asked = []
+
+    def harness(self, budget_s):
+        real = fl.collect_worktrees
+
+        def run(cmd, **k):
+            self.asked.append(cmd[2])
+            return Res(0, PORCELAIN)
+        with mock.patch.object(dh, "pane_cwds", lambda *a, **k: dict(self.dirs)), mock.patch.object(dh, "tmux_sessions", lambda *a, **k: set(self.dirs)), \
+                mock.patch.object(dh, "collect_worktrees", lambda names, pane, rec: real(names, pane, rec, run, budget_s=budget_s)):
+            with urllib.request.urlopen(f"http://127.0.0.1:{self.srv.server_address[1]}/api/harness", timeout=5) as r:
+                return json.loads(r.read())
+
+    def test_a_hidden_session_runs_no_git(self):
+        snap = self.harness(5)
+        self.assertEqual([s["name"] for s in snap["sessions"]], ["tm-a"])
+        self.assertEqual(self.asked, [self.dirs["tm-a"]])   # nothing is asked for tm-a-poll
+        self.assertEqual(len(snap["sessions"][0]["worktrees"]), 5)
+        self.assertFalse(snap["worktrees_partial"])
+
+    def test_a_spent_budget_is_flagged_in_the_snapshot(self):
+        snap = self.harness(0)
+        self.assertEqual(snap["sessions"][0]["worktrees"], [])
+        self.assertTrue(snap["worktrees_partial"])
+
+
 @unittest.skipUnless(shutil.which("git"), "git not installed")
 class TestRealGit(unittest.TestCase):
     def git(self, cwd, *args):
@@ -376,7 +432,8 @@ class TestRealGit(unittest.TestCase):
 NODE_HARNESS = """
 const wtMap = %s;
 const txt = (v) => (v == null ? "" : String(v));
-const bindOpen = () => {};
+const bound = [];
+const bindOpen = (d, key, def) => bound.push([key, def]);
 function el(tag, cls, text) { const n = {tag, cls: cls || "", text: text == null ? "" : String(text), kids: []}; n.append = (...k) => n.kids.push(...k); n.appendChild = (k) => n.kids.push(k); return n; }
 const flat = (n) => [n.text].concat(n.kids.map(flat)).join("|");
 %s
@@ -414,14 +471,14 @@ class TestRootPage(unittest.TestCase):
         wt = {
             "tm-a": {"cur": {"path": "/w/app", "branch": "main", "short": "1111111", "detached": False, "bare": False, "current": True}, "agents": []},
             "tm-d": {"cur": {"path": "/w/app-x", "branch": None, "short": "2222222", "detached": True, "bare": False, "current": True}, "agents": [
-                {"path": "/w/app/.claude/worktrees/agent-a1", "branch": "DE-1-x", "short": "3333333", "detached": False},
+                {"path": "/w/app/.claude/worktrees/agent-a1", "branch": "feature-1", "short": "3333333", "detached": False},
                 {"path": "/w/app/.claude/worktrees/agent-b2", "branch": None, "short": "4444444", "detached": True}]},
             "tm-g": {"cur": None, "agents": [{"path": "/w/app/.claude/worktrees/agent-c3", "branch": "x", "short": "5555555", "detached": False}]},
         }
         script = NODE_HARNESS % (json.dumps(wt), fn,
                                  'out.a = flat(worktreeEl({name: "tm-a", id: "a"})); out.d = flat(worktreeEl({name: "tm-d", id: "d"})); '
                                  'out.none = worktreeEl({name: "tm-none", id: "n"}); out.noneAg = agentWorktreesEl({name: "tm-a"}); '
-                                 'out.ag = flat(agentWorktreesEl({name: "tm-d"})); out.g = flat(worktreeEl({name: "tm-g"}));')
+                                 'bound.length = 0; out.ag = flat(agentWorktreesEl({name: "tm-d", id: "d"})); out.bound = bound.slice(); out.g = flat(worktreeEl({name: "tm-g"}));')
         r = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=20)
         self.assertEqual(r.returncode, 0, r.stderr)
         got = json.loads(r.stdout)
@@ -435,8 +492,9 @@ class TestRootPage(unittest.TestCase):
         self.assertIsNone(got["noneAg"])
         self.assertIn("2 agent worktrees", got["d"])
         self.assertIn("Agent worktrees (2)", got["ag"])
-        self.assertIn("/w/app/.claude/worktrees/agent-a1  \u00b7  DE-1-x", got["ag"])
+        self.assertIn("/w/app/.claude/worktrees/agent-a1  \u00b7  feature-1", got["ag"])
         self.assertIn("detached 4444444", got["ag"])
+        self.assertEqual(got["bound"], [["swt:d", False]])   # the list is persisted like every other details element, so an opened one survives a render
         self.assertEqual(got["g"].strip("|"), "1 agent worktree")
 
 

@@ -28,7 +28,8 @@ user_state is "sleeping", else slow. SendMessage sends count as relays: the `rel
 Subagent-to-session join: the transcript session directory name is matched to the tmux session whose newest event carries that session_id; else
 the directory's cwd owner (events cwd); a session with no event at all is matched to a transcript dir by name (tm-<stem>[-NN] -> dir ending -<stem>).
 Each session also carries `worktrees`: the rows collect_worktrees read from `git worktree list --porcelain` in its pane cwd (else its project path),
-[] when that is not a git repo; the caller computes them, build() makes no git call. Read-only.
+[] when that is not a git repo; the caller computes them, build() makes no git call. Read-only. The snapshot's `worktrees_partial` is true when the
+collection's time budget skipped a session, so a [] that round may mean "not collected"; the caller collects only for shown_names().
 `agent_worktrees` (ar-T4f) is the subset of those rows (the session's own current row excluded) that sit at .../agent-<id> where <id> is a subagent of the
 session: the subagents dirs of every Claude session id the session's events carry, plus an event cwd that is itself an agent worktree. Others are listed nowhere.
 Never serves transcript content for agents: only agentType, description, tool NAMEs and file basenames, token counts and times.
@@ -432,8 +433,15 @@ def doc_diff(doc_id_, now=None):
 # ---- session status: the four labels every surface shows (the owner 2026-10-25 12:02Z) ----
 
 
-def build(inbox, projects_dir, session_docs, item_docs, now=None, project_cwds=None, roots=None, goal_docs=None, user_state=None, tmux=None, worktrees=None):
-    """Snapshot dict. session_docs/item_docs/goal_docs are the store docs' `data` dicts; project_cwds = {session: cwd} fallback; worktrees = {session: rows} from collect_worktrees."""
+def shown_names(live, feed):
+    """The session names build() serves: those of the live file, else those of the feed (ar-T4f: worktrees are collected only for these)."""
+    return sorted((live or {}).keys() | (set((feed or {}).get("sessions") or {}) if not live else set()))
+
+
+def build(inbox, projects_dir, session_docs, item_docs, now=None, project_cwds=None, roots=None, goal_docs=None, user_state=None, tmux=None, worktrees=None,
+          worktrees_partial=False):
+    """Snapshot dict. session_docs/item_docs/goal_docs are the store docs' `data` dicts; project_cwds = {session: cwd} fallback; worktrees = {session: rows} from collect_worktrees;
+    worktrees_partial = collect_worktrees ran out of time (served as `worktrees_partial`, so an empty list is not read as "no worktrees")."""
     now = time.time() if now is None else now
     live = read_json(os.path.join(inbox, "dashboard-live.json"))
     feed = read_json(os.path.join(inbox, "dashboard-feed.json"))
@@ -452,7 +460,7 @@ def build(inbox, projects_dir, session_docs, item_docs, now=None, project_cwds=N
     cwds = session_cwds(None, project_cwds, ev_rows or [])
     sids = session_sids(ev_rows)
     sources["events"] = "ok" if cwds else "missing"
-    names = sorted((live or {}).keys() | ({n for n in fsess} if not live else set()))
+    names = shown_names(live, feed)
     placed = {s for ss in cwds.values() for s in ss}
     for d, ss in name_dirs(projects_dir, [n for n in names if n not in placed], cwds).items():   # no event for it: join by name
         cwds.setdefault(d, []).extend(ss)
@@ -506,4 +514,5 @@ def build(inbox, projects_dir, session_docs, item_docs, now=None, project_cwds=N
     arch = dashboard_archctx.architect_ctx(projects_dir, (roots or {}).get("architect"))
     arch["state"] = architect_state(dir_mtime(projects_dir, arch_dir) if arch_dir else 0, max(m["epoch"] for m in msgs) if msgs else 0, user_state, now)
     return {"generated": datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "epoch": int(now),
-            "window_s": WINDOW_S, "architect": arch, "sessions": sessions, "messages": msgs[-200:], "docs": doc_rows, "sources": sources}
+            "window_s": WINDOW_S, "architect": arch, "sessions": sessions, "messages": msgs[-200:], "docs": doc_rows, "sources": sources,
+            "worktrees_partial": bool(worktrees_partial)}
