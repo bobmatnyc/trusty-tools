@@ -496,6 +496,25 @@ fn cli_sweep_prints_progress_on_stderr_only() {
 }
 
 #[test]
+fn cli_sweep_with_no_fresh_files_prints_nothing() {
+    // #12497: an empty sweep writes no start line; the poller runs one every 60 s.
+    let tmp = tempfile::tempdir().expect("tmp");
+    let root = std::fs::canonicalize(tmp.path()).expect("realpath");
+    let co = world(&root);
+    let projects = root.join("sweep");
+    std::fs::create_dir_all(projects.join("p1")).expect("mkdir");
+    let projects_arg = projects.to_str().expect("utf8");
+    let out = tasks(
+        &root,
+        &co,
+        &["task-ingest", "--sweep", "--projects", projects_arg],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stderr), "", "no progress for an empty sweep");
+    assert_eq!(text(&out.stdout), "", "stdout is the script's: empty");
+}
+
+#[test]
 fn cli_defaults_follow_the_config_dir() {
     // #12292: with no TRANSCRIPT_BASE, task-tokens reads the claude-config
     // projects dir under the resolved config dir (#11821), and an

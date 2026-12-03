@@ -7,8 +7,11 @@
 //! [`Progress::step`] writes `task_ingest: sweep N/M files, K rows, Xs`
 //! every [`EVERY_FILES`] files or [`EVERY`], whichever comes first;
 //! [`Progress::finish`] writes the last count when it was not written yet.
+//! A sweep with no fresh files writes nothing, so a caller that sweeps every
+//! minute does not grow its log.
 //! A failed write is ignored: progress never fails a sweep.
-//! Test: `cli_sweep_prints_progress_on_stderr_only`, `progress_is_due`.
+//! Test: `cli_sweep_prints_progress_on_stderr_only`, `progress_is_due`,
+//! `cli_sweep_with_no_fresh_files_prints_nothing`.
 // #12497: progress lines so a sweep never sits silent for minutes.
 
 use std::io::Write;
@@ -31,9 +34,13 @@ pub struct Progress<'a> {
 }
 
 impl<'a> Progress<'a> {
-    /// Writes `task_ingest: sweep start, M fresh files` and starts the clock.
+    /// Writes `task_ingest: sweep start, M fresh files` and starts the clock;
+    /// writes nothing when `total` is 0.
     pub fn start(out: &'a mut dyn Write, total: usize) -> Self {
-        let _ = writeln!(out, "task_ingest: sweep start, {total} fresh files");
+        // #12497: no line for an empty sweep (the poller sweeps every 60 s).
+        if total > 0 {
+            let _ = writeln!(out, "task_ingest: sweep start, {total} fresh files");
+        }
         let t0 = Instant::now();
         Self {
             out,

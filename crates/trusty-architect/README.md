@@ -579,7 +579,7 @@ refused with exit 2. Live files are read only. `task-progress` never starts
 table; the checkouts root from `local/architect.json` `projects_root`.
 `task-ingest --sweep` and `--backfill` print progress to stderr only: the
 fresh file count at the start, then `task_ingest: sweep N/M files, K rows,
-Xs` every 50 files or 5 s and once at the end (#12497). Their stdout is the
+Xs` every 50 files or 5 s and once at the end; nothing when no file is fresh (#12497). Their stdout is the
 script's.
 
 ## Read-only database queries (`secrets_client::dbro`, `trusty-architect-cli-profile db-ro`)
