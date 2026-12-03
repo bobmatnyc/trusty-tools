@@ -36,7 +36,11 @@ use crate::core::session_record::claude_config_dir_override;
 /// --repair` otherwise.
 /// #9156: a home-scoped run reads `settings.json` from `CLAUDE_CONFIG_DIR`
 /// when that is set; see [`user_tier_settings_dir`].
+/// #12488: a project with no launch record yet passes, its report's note
+/// appended; a launched project missing its style still fails.
 /// Test: `deployment_check_ok_when_complete`, `deployment_check_fail_lists_gaps`,
+/// `deployment_check_passes_a_fresh_home_with_no_launch_record_12488`,
+/// `deployment_check_fails_a_launch_record_without_output_style_12488`,
 /// `deployment_check_reads_settings_from_claude_config_dir`,
 /// `deployment_check_keeps_the_project_tier_under_claude_config_dir`.
 pub(super) fn check_deployment_completeness(paths: &FrameworkPaths) -> DoctorCheck {
@@ -45,11 +49,15 @@ pub(super) fn check_deployment_completeness(paths: &FrameworkPaths) -> DoctorChe
         None => validate_workspace(paths),
     };
     if report.is_complete() {
-        return DoctorCheck::new(
-            "deployment",
-            CheckStatus::Ok,
-            "deployed .claude/{agents,skills} and settings.json match the canonical roster",
-        );
+        // #12488: a note (no launch record yet) rides an `Ok` row, never a fail.
+        let mut message =
+            "deployed .claude/{agents,skills} and settings.json match the canonical roster"
+                .to_owned();
+        for note in &report.notes {
+            message.push_str("; ");
+            message.push_str(note);
+        }
+        return DoctorCheck::new("deployment", CheckStatus::Ok, message);
     }
     let detail: Vec<String> = report.gaps.iter().map(|g| g.describe()).collect();
     DoctorCheck::new(
@@ -173,6 +181,8 @@ mod tests {
         paths.trusty_mpm_root = None;
         seed_manifests(&paths);
         seed_settings(&config_dir);
+        // #12488: a launched project, so its missing style is a real gap.
+        seed_record_without_style(&paths);
         let _env = EnvVarGuard::set("CLAUDE_CONFIG_DIR", &config_dir);
 
         let check = check_deployment_completeness(&paths);
@@ -186,6 +196,121 @@ mod tests {
         // would carry is.
         assert!(
             check.message.contains("no outputStyle"),
+            "{}",
+            check.message
+        );
+    }
+
+    /// A launch record for `paths`' project with no `outputStyle` (#12488).
+    fn seed_record_without_style(paths: &FrameworkPaths) {
+        crate::core::session_launch::set_launch_key(
+            &paths.claude_home_dir(),
+            "autoMemoryEnabled",
+            serde_json::json!(false),
+        )
+        .unwrap();
+    }
+
+    /// Why: #12488 — after a fresh `tctl install` the row failed on `no
+    /// outputStyle` though no session had launched to set one.
+    /// What: deployed manifests, no settings file and no launch record pass.
+    /// Test: This is the test.
+    #[serial_test::serial]
+    #[test]
+    fn deployment_check_passes_a_fresh_home_with_no_launch_record_12488() {
+        let _env = EnvVarGuard::unset("CLAUDE_CONFIG_DIR");
+        let tmp = tempfile::tempdir().unwrap();
+        let mut paths = FrameworkPaths::under(tmp.path());
+        paths.trusty_mpm_root = None;
+        seed_manifests(&paths);
+
+        let check = check_deployment_completeness(&paths);
+        assert_eq!(check.status, CheckStatus::Ok, "message: {}", check.message);
+        assert!(
+            check
+                .message
+                .contains(crate::core::deploy_validate::OUTPUT_STYLE_AT_FIRST_LAUNCH),
+            "{}",
+            check.message
+        );
+    }
+
+    /// Why: #12488 — on a fresh HOME no doctor row may warn or fail because
+    /// no session has launched to set the output style yet.
+    /// What: a never-launched HOME (deployed manifests, no settings file, no
+    /// launch record), checked from that HOME as `tm doctor` is: the
+    /// `deployment`, `output_style`, `output_style_staleness` and
+    /// `output_style_legacy_ids` rows are neither `Warn` nor `Fail`, and the
+    /// two rows that read the style carry the first-launch note.
+    /// Test: This is the test.
+    #[serial_test::serial]
+    #[test]
+    fn no_doctor_row_warns_on_a_never_launched_home_12488() {
+        use super::super::doctor_output_style::{
+            check_output_style, check_output_style_legacy_ids, check_output_style_staleness,
+        };
+        let _env = EnvVarGuard::unset("CLAUDE_CONFIG_DIR");
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let mut paths = FrameworkPaths::under(home);
+        paths.trusty_mpm_root = None;
+        seed_manifests(&paths);
+        assert!(
+            !crate::core::session_launch::launch_keys_record_path(home).exists(),
+            "the fixture has no launch record"
+        );
+
+        let note = crate::core::deploy_validate::OUTPUT_STYLE_AT_FIRST_LAUNCH;
+        let deployment = check_deployment_completeness(&paths);
+        let output_style = check_output_style(Some(home), home);
+        for check in [&deployment, &output_style] {
+            assert!(
+                check.message.contains(note),
+                "{}: {}",
+                check.name,
+                check.message
+            );
+        }
+        let rows = [
+            deployment,
+            output_style,
+            check_output_style_staleness(Some(home), home, &paths),
+            check_output_style_legacy_ids(Some(home), home),
+        ];
+        for check in &rows {
+            assert!(
+                !matches!(check.status, CheckStatus::Warn | CheckStatus::Fail),
+                "{} is {:?}: {}",
+                check.name,
+                check.status,
+                check.message
+            );
+        }
+    }
+
+    /// Why: #12488 Fail-Open Check — a launched project missing its style
+    /// still fails and names the repair.
+    /// What: a launch record with no `outputStyle` fails the row.
+    /// Test: This is the test.
+    #[serial_test::serial]
+    #[test]
+    fn deployment_check_fails_a_launch_record_without_output_style_12488() {
+        let _env = EnvVarGuard::unset("CLAUDE_CONFIG_DIR");
+        let tmp = tempfile::tempdir().unwrap();
+        let mut paths = FrameworkPaths::under(tmp.path());
+        paths.trusty_mpm_root = None;
+        seed_manifests(&paths);
+        seed_record_without_style(&paths);
+
+        let check = check_deployment_completeness(&paths);
+        assert_eq!(check.status, CheckStatus::Fail, "{}", check.message);
+        assert!(
+            check.message.contains("no outputStyle"),
+            "{}",
+            check.message
+        );
+        assert!(
+            check.message.contains("tm validate --repair"),
             "{}",
             check.message
         );

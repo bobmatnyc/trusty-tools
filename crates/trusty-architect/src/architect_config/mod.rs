@@ -28,8 +28,11 @@ mod install;
 mod paths;
 // #12277: the rig table (`local/rig.json`), one place for rig names.
 mod rig;
+// #12299: the rig table's `boards` key (board_feed.py).
+mod rig_boards;
 
 pub use rig::{RIG_ENV, Rig, load_rig, rig_path};
+pub use rig_boards::RigBoard;
 
 use std::path::Path;
 

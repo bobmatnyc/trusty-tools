@@ -13,8 +13,11 @@
 //! from `local/cache/tasks.sql` with the host `sqlite3` and removes it after
 //! the run, and `work_driver` sets each IL file named by `--cycle` to the
 //! fixed mtime the driver sets.
+//! #12299 adds `dashboard_feed` and `board_feed` (W4b slice 5), whose drivers
+//! point the defaults at the trial store as the verbs do.
 //! Test: `task_tag_recordings_replay_clean_against_the_port` and the other
-//! tests in `tests/replay_tasks_w3d.rs`.
+//! tests in `tests/replay_tasks_w3d.rs`; `dashboard_feed_recordings_replay_clean_against_the_port`
+//! and `board_feed_recordings_replay_clean_against_the_port` (tests/replay_feeds.rs).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -27,7 +30,7 @@ use super::drivers::out;
 use trusty_architect::{Clock, FakeClock, SystemClock};
 
 /// The script each `replay_port` name stands for, and its verb.
-const VERBS: [(&str, &str); 7] = [
+const VERBS: [(&str, &str); 9] = [
     ("task_pulse", "task-pulse"),
     ("task_tag", "task-tag"),
     ("task_steer", "task-steer"),
@@ -35,6 +38,9 @@ const VERBS: [(&str, &str); 7] = [
     ("factory_tasks", "factory-tasks"),
     ("work_driver", "work-driver"),
     ("goal_reconcile", "goal-reconcile"),
+    // #12299: W4b slice 5, the dashboard feeds (the same binary).
+    ("dashboard_feed", "dashboard-feed"),
+    ("board_feed", "board-feed"),
 ];
 
 /// The IL mtime `work_driver/driver.py` sets (`IL_MTIME`).

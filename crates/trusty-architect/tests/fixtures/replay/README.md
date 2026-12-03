@@ -1247,6 +1247,40 @@ git -C <architect> archive <sha> scripts | tar -x -C $TMP
 python3 -I -B tests/fixtures/replay/gen_tasks_w3d.py $TMP/scripts <target>/debug/trusty-architect-replay [script...]
 ```
 
+## dashboard_feed and board_feed (#12299 W4b slice 5)
+
+The #12032 replay criterion, carried into #12299: twenty-eight runs of the
+frozen `dashboard_feed.py` (15) and `board_feed.py` (13), replayed in
+`tests/replay_feeds.rs` against `examples/replay_port/tasks_w3d.rs`, which
+runs the `trusty-architect-tasks dashboard-feed` and `board-feed` verbs.
+`gen_feeds.py` holds every case and records them. The Python reference is
+the Architect checkout at `13d320864616d09fdef923f4016adfd5647ba0f8`,
+exported with `git archive` to a temp directory. All runs use
+`--clock 1795784400`. Every input is synthetic: `pm-` session names, `s-`
+session ids, `owner-a`/`org-b` boards on `host.example.com`, example.com
+accounts; every `gh` call is a fake whose graphql argv is built from the
+frozen `board_feed.items_query`.
+
+Each script runs through the `driver.py` in its directory. A driver points
+the script's checkout at the sandbox root and its default write paths
+(`--out`, `--state`, `--store-root`) at the trial store
+`local/cache/shadow`, where the port writes (#12292 item 3); the
+`board_feed` driver takes `BOARDS` from the rig table's `boards` key, as
+the port does. A `dashboard_feed` traceback is printed as its last line.
+Seeded transcripts carry the copy time as their mtime, later than the
+frozen clock, so every unfinished subagent reads as active on both sides.
+
+Not recorded: a write path outside the trial store (the port refuses it
+with exit 2; `tests/tasks_feeds_cli.rs`), a rig table that does not load
+(the port prints `board_feed: ERROR ConfigError: ...`), and a `gh` timeout.
+
+Regenerate (never inside the live checkout):
+
+```sh
+git -C <architect> archive <sha> scripts | tar -x -C $TMP
+python3 -I -B tests/fixtures/replay/gen_feeds.py $TMP/scripts <target>/debug/trusty-architect-replay [script...]
+```
+
 ## architect_mcp (#12300 W4c)
 
 Fifty-two runs of `architect-mcp.py` at the Architect freeze `0fbbc81eed`

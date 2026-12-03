@@ -28,6 +28,7 @@
 //! | `owner_handles` | list of names | the owner's handle in `OWNER_WHO` (work_driver.py) |
 //! | `runner_name` | build-runner label | the build runner named in gate reports (dashboard_build.py) |
 //! | `runner_jobs_log` | path | the runner's job log (dashboard_build.py) |
+//! | `boards` | list of board objects | `BOARDS` (board_feed.py; parsed in `rig_boards.rs`, #12299) |
 //!
 //! No key, by design: the transcript directories of dream_catchup.py,
 //! model_compare.py and chat-serve.py derive from `claude_config_dir` and the
@@ -82,6 +83,8 @@ pub struct Rig {
     pub runner_name: String,
     /// `runner_jobs_log`, `""` when unset.
     pub runner_jobs_log: String,
+    /// `boards`: the Project boards `board_feed` polls (#12299).
+    pub boards: Vec<super::RigBoard>,
 }
 
 const LISTS: [&str; 8] = [
@@ -219,6 +222,9 @@ pub fn load_rig(root: &Path, env: Env<'_>) -> Result<Rig, ConfigError> {
             if let Some(slot) = rig.string_mut(key) {
                 slot.clone_from(s);
             }
+        } else if key == "boards" {
+            // #12299: board_feed.py's BOARDS table.
+            rig.boards = super::rig_boards::parse_boards(&path, value)?;
         } else {
             return Err(ConfigError(format!("{path}: {key}: is not a rig key")));
         }

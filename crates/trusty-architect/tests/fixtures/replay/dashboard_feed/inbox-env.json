@@ -1,0 +1,53 @@
+{
+  "version": 3,
+  "argv": [],
+  "stdin": "",
+  "env": {
+    "SESSIONS_DIR": "{ROOT}/sess",
+    "SUPERVISOR_INBOX_DIR": "{ROOT}/altbox",
+    "TRANSCRIPT_BASE": "{ROOT}/t",
+    "TZ": "UTC"
+  },
+  "files": {
+    "altbox/token-watch-state.json": "{\n \"files\": {\n  \"f1\": {\n   \"kind\": \"main\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-aa01\",\n   \"agent_id\": \"\",\n   \"last_ts\": 1795784000.0,\n   \"recent\": [\n    [\n     1000,\n     200,\n     30\n    ],\n    [\n     4000,\n     1500,\n     49\n    ]\n   ],\n   \"polls\": []\n  },\n  \"f2\": {\n   \"kind\": \"main\",\n   \"project\": \"-Users-x-proj\",\n   \"session\": \"s-cc03\",\n   \"agent_id\": \"\",\n   \"last_ts\": 1795784100,\n   \"recent\": [\n    [\n     12345,\n     0,\n     0\n    ]\n   ],\n   \"polls\": []\n  }\n },\n \"open\": {\n  \"2026-11-27T13|-Users-x-proj|s-aa01|main|claude-opus-x|high\": {\n   \"turns\": 2,\n   \"think\": 0,\n   \"ctx\": [\n    100,\n    300\n   ],\n   \"out\": 40,\n   \"rd\": 10,\n   \"cc\": 5,\n   \"in\": 1,\n   \"rw_exp\": 0,\n   \"rw_unexp\": 0,\n   \"polls\": 0,\n   \"units\": 0.1234\n  },\n  \"2026-11-20T01|-Users-x-proj|s-aa01|main|claude-opus-x|high\": {\n   \"turns\": 2,\n   \"think\": 0,\n   \"ctx\": [\n    100,\n    300\n   ],\n   \"out\": 999,\n   \"rd\": 10,\n   \"cc\": 5,\n   \"in\": 1,\n   \"rw_exp\": 0,\n   \"rw_unexp\": 0,\n   \"polls\": 0,\n   \"units\": 9.0\n  }\n },\n \"seen\": []\n}\n",
+    "local/usage/ledger.jsonl": "{\"account\": \"ops@example.com\", \"pct5h\": 12, \"ts\": \"2026-11-27T11:00:00Z\", \"source\": \"probe\"}\n{\"account\": \"ops@example.com\", \"pct5h\": 99, \"ts\": \"2026-11-26T11:00:00Z\", \"source\": \"old\"}\n{\"account\": \"acct6\", \"pct5h\": 1, \"ts\": \"2026-11-27T12:00:00Z\"}\n{\"account\": \"dev@host.example.com\", \"pctwk\": 30, \"ts\": \"2026-11-27T10:00:00Z\"}\n",
+    "local/usage/token-hourly.jsonl": "{\"hour\": \"2026-11-27T12\", \"project\": \"-Users-x-proj\", \"session\": \"s-aa01\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 100, \"units\": 0.5}\n{\"hour\": \"2026-11-27T08\", \"project\": \"-Users-x-proj\", \"session\": \"s-bb02\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 1000, \"units\": 1.25}\n{\"hour\": \"2026-11-27T08\", \"project\": \"-Users-x-proj\", \"session\": \"s-zz99\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 50, \"units\": 0.333}\n{\"hour\": \"2026-11-20T01\", \"project\": \"-Users-x-proj\", \"session\": \"s-aa01\", \"agent_type\": \"main\", \"model\": \"claude-opus-x\", \"effort\": \"high\", \"out_tokens\": 77777, \"units\": 50.0}\nnot json\n",
+    "sess/101.json": "{\"sessionId\": \"s-aa01\", \"tmux\": \"pm-alpha:0.0\"}",
+    "sess/102.json": "{\"sessionId\": \"s-bb02\", \"tmux\": \"pm-alpha:1.0\"}",
+    "sess/103.json": "{\"sessionId\": \"s-cc03\", \"tmux\": \"pm-beta:0.0\"}",
+    "sess/104.json": "{\"sessionId\": \"s-dd04\", \"tmux\": \"no-colon\"}",
+    "sess/notes.txt": "x",
+    "t/-Users-x-proj/s-aa01/subagents/agent-a1.jsonl": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\"}}\n",
+    "t/-Users-x-proj/s-aa01/subagents/agent-a2.jsonl": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n",
+    "t/-Users-x-proj/s-aa01/subagents/agent-done.jsonl": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"end_turn\"}}\n",
+    "t/-Users-x-proj/s-aa01/subagents/deep/agent-a3.jsonl": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\"}}\n",
+    "t/-Users-x-proj/s-bb02/subagents/agent-b1.jsonl": "{\"type\": \"user\", \"message\": {\"content\": \"x\"}}\n{\"type\": \"assistant\", \"message\": {\"stop_reason\": \"tool_use\"}}\n",
+    "t/-Users-x-proj/s-bb02/subagents/notes.txt": "x\n"
+  },
+  "reads": [
+    "altbox/token-watch-state.json",
+    "local/usage/ledger.jsonl",
+    "local/usage/token-hourly.jsonl",
+    "sess/101.json",
+    "sess/102.json",
+    "sess/103.json",
+    "sess/104.json",
+    "sess/notes.txt",
+    "t/-Users-x-proj/s-aa01/subagents/agent-a1.jsonl",
+    "t/-Users-x-proj/s-aa01/subagents/agent-a2.jsonl",
+    "t/-Users-x-proj/s-aa01/subagents/agent-done.jsonl",
+    "t/-Users-x-proj/s-aa01/subagents/deep/agent-a3.jsonl",
+    "t/-Users-x-proj/s-bb02/subagents/agent-b1.jsonl",
+    "t/-Users-x-proj/s-bb02/subagents/notes.txt"
+  ],
+  "stdout": "dashboard_feed: accounts written: dev-host-example-com, ops-example-com\ndashboard_feed: 2 sessions -> {ROOT}/local/cache/shadow/dashboard-feed.json fleet={\"agents_active\": 4, \"agents_parked\": 0, \"out_tokens_1h\": 140, \"out_tokens_24h\": 1190, \"units_24h\": 2.21, \"agents_sub\": 4, \"agents_main\": 0, \"agents_total\": 4, \"measured_at\": \"2026-11-27T13:00:00Z\"}\n",
+  "stderr": "",
+  "exit": 0,
+  "writes": {
+    "local/cache/shadow/dashboard-feed.json": "{\n \"fleet\": {\n  \"agents_active\": 4,\n  \"agents_main\": 0,\n  \"agents_parked\": 0,\n  \"agents_sub\": 4,\n  \"agents_total\": 4,\n  \"measured_at\": \"2026-11-27T13:00:00Z\",\n  \"out_tokens_1h\": 140,\n  \"out_tokens_24h\": 1190,\n  \"units_24h\": 2.21\n },\n \"sessions\": {\n  \"pm-alpha\": {\n   \"agents_active\": 4,\n   \"agents_parked\": 0,\n   \"ctx_k\": 5.5,\n   \"idle_min\": 0,\n   \"live_state\": \"unknown\",\n   \"measured_at\": \"2026-11-27T13:00:00Z\",\n   \"out_tokens_1h\": 140,\n   \"out_tokens_24h\": 1140,\n   \"units_24h\": 1.87\n  },\n  \"pm-beta\": {\n   \"agents_active\": 0,\n   \"agents_parked\": 0,\n   \"ctx_k\": 12.3,\n   \"idle_min\": 0,\n   \"live_state\": \"unknown\",\n   \"measured_at\": \"2026-11-27T13:00:00Z\",\n   \"out_tokens_1h\": 0,\n   \"out_tokens_24h\": 0,\n   \"units_24h\": 0.0\n  }\n }\n}",
+    "local/cache/shadow/owner-queue/.lock": "",
+    "local/cache/shadow/owner-queue/accounts/dev-host-example-com.json": "{\n  \"account\": \"dev@host.example.com\",\n  \"pct5h\": null,\n  \"pctwk\": 30,\n  \"reset5h\": null,\n  \"resetwk\": null,\n  \"source\": null,\n  \"ts\": \"2026-11-27T10:00:00Z\",\n  \"version\": 1\n}\n",
+    "local/cache/shadow/owner-queue/accounts/ops-example-com.json": "{\n  \"account\": \"ops@example.com\",\n  \"pct5h\": 12,\n  \"pctwk\": null,\n  \"reset5h\": null,\n  \"resetwk\": null,\n  \"source\": \"probe\",\n  \"ts\": \"2026-11-27T11:00:00Z\",\n  \"version\": 1\n}\n"
+  },
+  "clock": 1795784400
+}

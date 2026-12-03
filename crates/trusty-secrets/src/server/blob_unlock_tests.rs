@@ -540,3 +540,102 @@ async fn unlock_past_its_deadline_answers_the_prompt_and_opens_no_grant() {
     );
     assert!(!grant().holds_blob());
 }
+
+/// Why: #12479 AC2 — a Keychain prompt left open past `READ_DEADLINE` plus
+/// `BODY_GRACE` (17 s) made the router answer `deadline_exceeded` while the
+/// migrate body kept waiting, and the 60 s idle exit then abandoned it,
+/// possibly between a re-pin's delete and its add.
+/// What: under a paused clock, a signed migrate runs through the router's
+/// `run_blocking` with the real `secrets.migrate` deadline while the blob
+/// read is held open 25 s. The request is still waiting, the server defers
+/// its idle exit, and once the prompt is answered the reply carries the
+/// re-pin and the blob trusts the designated requirement. With the old
+/// 15 s deadline the request has already failed at the 25 s mark.
+/// Test: itself.
+#[tokio::test(start_paused = true)]
+async fn migrate_held_past_the_old_bound_still_saves_and_defers_idle_exit() {
+    use crate::server::deadline::request_deadline;
+    use crate::store::mem_items::FakeCaller;
+    const DR: &str = "identifier \"com.trusty.trusty-secrets\" and anchor apple generic";
+
+    let fx = fixture();
+    let (items, state, _) = blob_state(&fx);
+    step(&state, "migrate", false).unwrap();
+    items.act_as(FakeCaller::Signed(DR.to_owned()));
+    let (entered, held) = std::sync::mpsc::channel::<()>();
+    let (answer_prompt, prompt) = std::sync::mpsc::channel::<()>();
+    *items.read_hook.lock().unwrap() = Some(ReadHook(
+        ItemId::blob(),
+        Box::new(move || {
+            entered.send(()).ok();
+            prompt.recv().ok();
+        }),
+    ));
+    let state = Arc::new(state);
+    let deadline = std::time::Instant::now() + request_deadline(method::MIGRATE);
+    let call = tokio::spawn(crate::server::router::run_blocking(
+        Arc::clone(&state),
+        Arc::new(tokio::sync::Semaphore::new(1)),
+        deadline,
+        migrate::migrate,
+        caller(),
+        json!({"project": "ignored", "step": "migrate", "dry_run": false}),
+    ));
+    while held.try_recv().is_err() {
+        tokio::task::yield_now().await;
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+
+    tokio::time::advance(std::time::Duration::from_secs(25)).await;
+    for _ in 0..10 {
+        tokio::task::yield_now().await;
+    }
+    assert!(
+        !call.is_finished(),
+        "the request gave up while the prompt was open"
+    );
+    assert!(migrate::keeps_serving(&state), "the server would idle-exit");
+
+    answer_prompt.send(()).unwrap();
+    let answer = call.await.unwrap().unwrap();
+    // #12479: the blob only; a backup is never re-pinned.
+    assert_eq!(answer["repinned"], 1, "{answer}");
+    assert_eq!(items.trusted_by(&ItemId::blob()).as_deref(), Some(DR));
+    assert!(!migrate::keeps_serving(&state));
+}
+
+/// Why: #12479 HIGH 1 — the unlock read took no lock, so between a
+/// re-pin's delete and its add it found no blob and answered `Ok(false)`,
+/// opening a grant with no blob held. The add is slowed (`write_delay`) and
+/// unlock runs inside the window: it must wait and hold the blob. The
+/// pre-fix unlock answered `blob_held: false`.
+/// Test: itself.
+#[test]
+fn unlock_during_a_repin_window_holds_the_blob() {
+    use crate::store::mem_items::FakeCaller;
+    use std::time::{Duration, Instant};
+    const DR: &str = "identifier \"com.trusty.trusty-secrets\" and anchor apple generic";
+
+    let fx = fixture();
+    let (items, state, _) = blob_state(&fx);
+    step(&state, "migrate", false).unwrap();
+    items.act_as(FakeCaller::Signed(DR.to_owned()));
+    *items.write_delay.lock().unwrap() = Some(Duration::from_millis(400));
+
+    std::thread::scope(|s| {
+        let repin = s.spawn(|| step(&state, "migrate", false));
+        let start = Instant::now();
+        while items.raw(&ItemId::blob()).is_some() {
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "no re-pin window"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let answer = unlock::unlock(&state, caller(), json!({"project": "ignored"})).unwrap();
+        assert_eq!(answer["blob_held"], true, "{answer}");
+        let repinned = repin.join().unwrap().unwrap();
+        // #12479: the blob only; a backup is never re-pinned.
+        assert_eq!(repinned["repinned"], 1, "{repinned}");
+    });
+}

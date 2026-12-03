@@ -208,7 +208,7 @@ pub(crate) async fn validate(cmd: crate::cli::Command) -> anyhow::Result<()> {
     let complete = if repair && dry_run {
         let report = validate_workspace(&fw);
         println!("repair dry run — nothing will be written");
-        print_gaps(&report.gaps);
+        print_gaps(&report);
         println!("  would {}", report.repair_plan().describe());
         report.is_complete()
     } else if repair {
@@ -228,11 +228,11 @@ pub(crate) async fn validate(cmd: crate::cli::Command) -> anyhow::Result<()> {
                 eprintln!("auto-repair did NOT restore the workspace");
             }
         }
-        print_gaps(&outcome.after.gaps);
+        print_gaps(&outcome.after);
         outcome.is_complete()
     } else {
         let report = validate_workspace(&fw);
-        print_gaps(&report.gaps);
+        print_gaps(&report);
         report.is_complete()
     };
 
@@ -250,19 +250,22 @@ pub(crate) async fn validate(cmd: crate::cli::Command) -> anyhow::Result<()> {
 }
 
 /// Print each deployment gap as one `  - <description>` line, or a
-/// "no gaps" line when the slice is empty.
+/// "no gaps" line when there is none; #12488: each note first, as `  info:`.
 ///
 /// Why: shared by both branches of [`validate`] so the report formatting
 /// cannot drift between the plain and `--repair` paths.
 /// What: thin formatting loop over [`trusty_mpm::core::deploy_validate::DeploymentGap::describe`].
 /// Test: covered indirectly via `validate`'s own behaviour; the gap
 /// descriptions themselves are unit-tested in `core::deploy_validate`.
-fn print_gaps(gaps: &[trusty_mpm::core::deploy_validate::DeploymentGap]) {
-    if gaps.is_empty() {
-        println!("  no gaps found");
-        return;
+fn print_gaps(report: &trusty_mpm::core::deploy_validate::ValidationReport) {
+    // #12488: a note (no launch record yet) is an info line; it never fails.
+    for note in &report.notes {
+        println!("  info: {note}");
     }
-    for gap in gaps {
+    if report.gaps.is_empty() {
+        println!("  no gaps found");
+    }
+    for gap in &report.gaps {
         println!("  - {}", gap.describe());
     }
 }

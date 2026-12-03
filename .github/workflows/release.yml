@@ -532,7 +532,7 @@ jobs:
 
           elif [[ "$CRATE" == "trusty-architect" ]]; then
             # #12265: the Architect's scheduler and tools. Every `src/bin` target
-            # ships: `cargo install trusty-architect` places all 22, and the
+            # ships: `cargo install trusty-architect` places all 37, and the
             # installer's tarball allowlist and ownership guard read the same
             # list (trusty-common CRATE_BINARIES). The scheduler is FIRST: it is
             # the formula's `test do` target and tctl's health-gate binary, and

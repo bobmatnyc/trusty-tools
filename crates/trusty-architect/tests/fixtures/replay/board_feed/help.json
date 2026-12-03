@@ -1,0 +1,17 @@
+{
+  "version": 3,
+  "argv": [
+    "--help"
+  ],
+  "stdin": "",
+  "env": {
+    "TZ": "UTC"
+  },
+  "files": {},
+  "reads": [],
+  "stdout": "usage: board_feed.py [-h] [--dry-run] [--force] [--state STATE]\n                     [--store-root STORE_ROOT]\n\nboard_feed.py: GitHub Project board counts and recent moves on the dashboard\nsession rows (stdlib + gh).\n\noptions:\n  -h, --help            show this help message and exit\n  --dry-run             print computed counts; write nothing\n  --force               ignore the cadence gate\n  --state STATE\n  --store-root STORE_ROOT\n",
+  "stderr": "",
+  "exit": 0,
+  "writes": {},
+  "clock": 1795784400
+}
