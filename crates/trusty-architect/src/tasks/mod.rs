@@ -12,6 +12,7 @@
 //! the script skips the file, a skip; it never reads as an empty input.
 //! Test: `tests/replay_tasks.rs`, `tests/tasks_smoke.rs`.
 
+pub mod run_window; // #12299: pure factory-run readers the Tasks view may name
 pub mod stale;
 pub mod stalled;
 pub(crate) mod store_read; // #12087: gh-session-track reads the store the same way
