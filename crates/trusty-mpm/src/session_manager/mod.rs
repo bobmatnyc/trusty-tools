@@ -112,6 +112,8 @@ pub mod store_integrity;
 // #5699: the post-send submit probe — what a pane read can actually establish
 // about a `session_send` that tmux accepted.
 pub mod submit_probe;
+// #12236: the box text a failed clear left, reported by `session_send`.
+pub mod box_residual;
 pub mod task_inject;
 pub mod workspace_guard;
 // #6497: the explicit ownership transfer for a tree whose owner is provably
@@ -388,6 +390,7 @@ pub use architect_register::{
     ArchitectRegistration, BindingVerifier, RegisterError, RegisteredSession, RegistrationReport,
 };
 pub use blocked_prompt::BlockedPrompt;
+pub use box_residual::BoxResidual;
 pub use decision::{AnswerClaim, AnswerOutcome, Claim, DecisionAnswer, DecisionId};
 pub use injection_status::InjectionStatus;
 pub use manager::{ManagedError, ManagedTmuxDriver, ReconcileReport, SessionManager};
@@ -403,7 +406,7 @@ pub use session_kind::SessionKind;
 pub use slots::{NumberedSlot, SlotRegistry};
 pub use stop::StopReport;
 pub use store::{SessionStore, StoreDegradation, StoreError};
-pub use submit_probe::{SubmitState, classify_submit};
+pub use submit_probe::{SubmitOutcome, SubmitState, classify_submit};
 pub use task_inject::should_inject_task;
 pub use worktree_claude_registry::host_claude_config_roots;
 pub use worktree_safety::{DirtyWorktree, DirtyWorktreePolicy};
