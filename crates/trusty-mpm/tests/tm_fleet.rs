@@ -1162,6 +1162,14 @@ impl ReadOnlyRecords {
         let records = root.join("architect-launch");
         std::fs::create_dir_all(records.join("launch-grants")).unwrap();
         std::fs::set_permissions(&records, std::fs::Permissions::from_mode(0o500)).unwrap();
+        // #12513: a writable directory (e.g. run as root) would let the record
+        // write succeed and fail the caller on an unrelated assertion.
+        let probe = records.join("write-probe");
+        assert!(
+            std::fs::write(&probe, "").is_err(),
+            "{} accepts writes at mode 0500; run the test as a non-root user",
+            records.display()
+        );
         Self(records)
     }
 }
@@ -1246,11 +1254,17 @@ fn fleet_init_fails_when_no_claude_appears_and_the_shim_never_wrote_its_note_123
 /// `init` with a read-only launch record directory and `marker` set on the
 /// wrapped tmux exits 1, its stderr holds each of `needles`, and nothing of
 /// the Architect runs afterwards (#12378).
+///
+/// What: the shim's record write fails on the read-only directory, and
+/// [`PANE_UNREADABLE`] makes `init`'s pane probe find no `claude` at once.
+/// #12513: without it, `init` could find the shim's `claude` before the shim
+/// stopped it and fail on its own record write instead (always on macOS).
 fn assert_unrecorded_init_fails(marker: &str, needles: &[&str]) {
     let env = FleetEnv::new();
     let dir = env.dir();
     let _records = ReadOnlyRecords::new(&env.home.path().join(MPM_DIR_NAME));
     env.wrap_tmux();
+    env.mark(PANE_UNREADABLE);
     env.mark(marker);
     let out = env.tm(&["fleet", "init", "--dir", dir_arg(&dir)]);
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
