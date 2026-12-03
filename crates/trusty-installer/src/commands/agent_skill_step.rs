@@ -13,12 +13,17 @@
 //! code and never rolls back a binary. The child runs with [`DEPLOY_ENV`], so
 //! tm skips its browser/computer MCP auto-setup (a `cargo install` source
 //! build); the tail prints [`browser_opt_in_line`] instead.
+//! #12488: [`check_tm_deployment`] then runs `tm validate`, the engine behind
+//! `tm doctor`'s `deployment` row, and returns a deployment finding.
 //! Test: `agent_skill_step_tests.rs`, and the report folding in
 //! `install_tests.rs`.
 
 use std::path::{Path, PathBuf};
 
-use super::content_step::{last_line, tm_beside, CommandRunner, ContentStepOutcome, MPM_CRATE};
+use super::content_step::{
+    last_line, tm_beside, CommandRunner, ContentStepOutcome, RunOutput, MPM_CRATE,
+};
+use super::deployment_record::{DriftFinding, DriftKind};
 use super::progress_ui::narrator;
 
 /// The command an operator runs when the deploy step fails or was skipped.
@@ -29,6 +34,12 @@ pub const DEPLOY_ARGS: [&str; 1] = ["install"];
 
 /// The label every report line of this step carries.
 pub const LABEL: &str = "agents and skills";
+
+/// The arguments of tm's own deployment check (#12488).
+pub const VALIDATE_ARGS: [&str; 1] = ["validate"];
+
+/// The repair tm's deployment check and `tm doctor`'s `deployment` row name.
+pub const VALIDATE_REMEDY: &str = "tm validate --repair";
 
 /// The variable that makes `tm install` skip its MCP auto-setup (tm's
 /// `auto_setup::run_and_print`; documented in
@@ -117,6 +128,103 @@ pub fn run_after_content(
         let _ = narr.error(&format!("{LABEL}: {}", outcome.detail));
     }
     Some(outcome)
+}
+
+/// tm's own deployment check after the deploy, as a deployment finding (#12488).
+///
+/// Why: after a fresh-HOME install the tail printed `deployment: clean` (tctl's
+/// binary audit) while `tm doctor`'s `deployment` row failed on `no
+/// outputStyle`. `tm validate` runs the same `validate_workspace` engine as
+/// that row, so tctl asks tm rather than copying the check.
+/// What: `None` when trusty-mpm was not placed, or the check passed. A deploy
+/// that did not succeed is a [`DriftKind::TmDeploymentUnverified`] finding
+/// naming [`REMEDY`]; the check is not run over a tier the deploy did not fill.
+/// Otherwise runs `<tm> validate` in tctl's working directory, the directory a
+/// following `tm doctor` in the same shell checks. Exit 1 is
+/// [`DriftKind::TmDeploymentIncomplete`] listing each gap; any other failure
+/// to answer is [`DriftKind::TmDeploymentUnverified`]. Both name
+/// [`VALIDATE_REMEDY`]. Only an exit 0 is a pass.
+/// Test: `a_fresh_home_deployment_gap_is_never_reported_clean_12488`,
+/// `an_unchecked_tm_deployment_is_never_reported_clean_12488`,
+/// `a_complete_tm_deployment_keeps_the_install_clean_12488`.
+pub fn check_tm_deployment(
+    placed: &[(String, PathBuf)],
+    deploy: Option<&ContentStepOutcome>,
+    runner: &dyn CommandRunner,
+    json: bool,
+) -> Option<DriftFinding> {
+    let (_, placed_mpm) = placed.iter().find(|(name, _)| name == MPM_CRATE)?;
+    let finding = |kind: DriftKind, detail: String| DriftFinding {
+        member: MPM_CRATE.to_owned(),
+        kind,
+        detail,
+    };
+    // #12488 Fail-Open Check: a skipped check is never a pass.
+    if !deploy.is_some_and(|d| d.ok) {
+        return Some(finding(
+            DriftKind::TmDeploymentUnverified,
+            format!(
+                "tm's deployment check was not run, because the {LABEL} deploy did not \
+                 succeed; run `{REMEDY}`, then `{VALIDATE_REMEDY}`"
+            ),
+        ));
+    }
+    let tm = tm_beside(placed_mpm);
+    let command = format!("{} {}", tm.display(), VALIDATE_ARGS.join(" "));
+    let narr = narrator(json);
+    let _ = narr.info(&format!("checking tm's deployment: {command}"));
+    let found = match runner.run(&tm, &VALIDATE_ARGS) {
+        Ok(out) if out.success => None,
+        Ok(out) if out.code == Some(1) => Some(finding(
+            DriftKind::TmDeploymentIncomplete,
+            format!(
+                "`{command}` found the deployment incomplete: {}; run `{VALIDATE_REMEDY}`",
+                gaps(&out)
+            ),
+        )),
+        Ok(out) => {
+            let code = out
+                .code
+                .map_or_else(|| "a signal".to_owned(), |c| format!("code {c}"));
+            Some(finding(
+                DriftKind::TmDeploymentUnverified,
+                format!(
+                    "`{command}` exited with {code}: {}; run `{VALIDATE_REMEDY}`",
+                    gaps(&out)
+                ),
+            ))
+        }
+        Err(e) => Some(finding(
+            DriftKind::TmDeploymentUnverified,
+            format!("could not run `{command}`: {e}; run `{VALIDATE_REMEDY}`"),
+        )),
+    };
+    match &found {
+        Some(f) => {
+            let _ = narr.error(&format!("tm deployment check: {}", f.detail));
+        }
+        None => {
+            let _ = narr.info("tm deployment check: complete");
+        }
+    }
+    found
+}
+
+/// The `  - <gap>` lines `tm validate` printed, joined; else its last line.
+fn gaps(out: &RunOutput) -> String {
+    let listed: Vec<&str> = out
+        .stdout
+        .lines()
+        .filter_map(|l| l.trim_start().strip_prefix("- "))
+        .collect();
+    if listed.is_empty() {
+        last_line(&out.stderr)
+            .or_else(|| last_line(&out.stdout))
+            .unwrap_or("no output")
+            .to_owned()
+    } else {
+        listed.join("; ")
+    }
 }
 
 /// `TM_SKIP_MCP_AUTO_SETUP=1 <tm> install`, as reported.

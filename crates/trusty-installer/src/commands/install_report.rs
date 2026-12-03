@@ -189,6 +189,10 @@ pub struct InstallReport {
     /// step; `None` when trusty-mpm was not placed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agents_skills: Option<ContentStepOutcome>,
+    /// #12488: what tm's own deployment check (`tm validate`) found after the
+    /// deploy; `None` when trusty-mpm was not placed or the check passed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tm_deployment: Option<crate::commands::deployment_record::DriftFinding>,
     /// #10607: what the machine holds against what install placed; `None` when
     /// `--no-verify` skipped the audit and the record was written.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -261,6 +265,7 @@ impl InstallReport {
             content: None,
             architect_setup: None,
             agents_skills: None,
+            tm_deployment: None,
             deployment: None,
             signing: Vec::new(),
         }
@@ -290,11 +295,19 @@ impl InstallReport {
     ///
     /// Why: an install must not exit 0 over a deployed set it left stale or mixed.
     /// What: attaches `audit`; one that blocks an install flips `all_ok`.
-    /// Test: `tests::a_deployment_drift_flips_all_ok`.
+    /// #12488: [`Self::tm_deployment`] is folded into `audit`, so the tail
+    /// never reads `clean` while `tm doctor`'s `deployment` row fails.
+    /// Test: `tests::a_deployment_drift_flips_all_ok`,
+    /// `a_fresh_home_deployment_gap_is_never_reported_clean_12488`.
     pub(super) fn with_deployment(
         mut self,
         audit: Option<crate::commands::deployment_record::DeploymentAudit>,
     ) -> Self {
+        // #12488: one verdict over tctl's binary audit and tm's own check.
+        let audit = match (audit, &self.tm_deployment) {
+            (Some(audit), Some(finding)) => Some(audit.with_finding(finding.clone())),
+            (audit, _) => audit,
+        };
         if audit.as_ref().is_some_and(|a| a.blocks_install()) {
             self.all_ok = false;
         }
@@ -362,6 +375,23 @@ impl InstallReport {
             self.all_ok = false;
         }
         self.agents_skills = deploy;
+        self
+    }
+
+    /// Fold tm's own deployment check into this report (#12488).
+    ///
+    /// Why: `--no-verify` skips the audit, and the run must still not exit 0
+    /// over a deployment tm's check failed or could not run.
+    /// What: attaches `finding`; any finding flips `all_ok`.
+    /// Test: `a_fresh_home_deployment_gap_is_never_reported_clean_12488`.
+    pub(super) fn with_tm_deployment(
+        mut self,
+        finding: Option<crate::commands::deployment_record::DriftFinding>,
+    ) -> Self {
+        if finding.is_some() {
+            self.all_ok = false;
+        }
+        self.tm_deployment = finding;
         self
     }
 
@@ -761,6 +791,13 @@ pub(super) fn summary_lines(report: &InstallReport) -> SummaryLines {
             .filter(|d| !d.ok)
             .map(|d| format!("agents and skills: {}", d.detail)),
     );
+    // #12488: and tm's own deployment check, which names its repair.
+    errors.extend(
+        report
+            .tm_deployment
+            .iter()
+            .map(|f| format!("tm deployment check: {}", f.detail)),
+    );
     // #11587: a failed signing gates the exit code too, so the footer names it.
     errors.extend(
         report
@@ -815,7 +852,8 @@ pub(super) fn summary_lines(report: &InstallReport) -> SummaryLines {
 /// Why: one place orders the two — the step runs after every member's own
 /// steps finished, and its failure only adds to the report.
 /// What: [`InstallReport::build`] then [`InstallReport::with_content`] over
-/// [`crate::commands::content_step::run_content_steps`].
+/// [`crate::commands::content_step::run_content_steps`], then the deploy and
+/// tm's own deployment check (#12488).
 /// Test: `install_runs_content_update_after_tm_lands`,
 /// `a_failed_content_update_keeps_the_install_and_exits_non_zero`,
 /// `install_fails_when_content_is_older_than_a_placed_binary`,
@@ -835,9 +873,17 @@ pub(super) fn report_with_content(
         runner,
         json,
     );
+    // #12488: then tm's own deployment check, the engine `tm doctor` runs.
+    let tm_deployment = crate::commands::agent_skill_step::check_tm_deployment(
+        placed,
+        deploy.as_ref(),
+        runner,
+        json,
+    );
     InstallReport::build(outcomes)
         .with_content(content)
         .with_agents_skills(deploy)
+        .with_tm_deployment(tm_deployment)
 }
 
 /// Shorten an install error to a single-line reason for the live checklist row.
