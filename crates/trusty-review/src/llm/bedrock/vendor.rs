@@ -33,6 +33,26 @@ fn is_foundation_id(id: &str) -> bool {
 /// `None`.
 /// Test: `bedrock_vendor_reads_every_id_shape`.
 pub(crate) fn bedrock_vendor(model: &str) -> Option<&str> {
+    foundation_model(model)?
+        .split_once('.')
+        .map(|(vendor, _)| vendor)
+}
+
+/// Whether `model` names an Amazon Ergo model, in any region or ARN shape.
+///
+/// Why: Ergo rejects fields the other Bedrock models accept (#12453), and
+/// its family keeps the region segment the Anthropic parser strips, so a
+/// family-list entry cannot match every region.
+/// What: `true` when the foundation id behind `model` starts `amazon.ergo-`;
+/// `false` for an application-inference-profile ARN, which hides its model.
+/// Test: `inference_config_omits_temperature_for_amazon_ergo`.
+pub(crate) fn names_amazon_ergo(model: &str) -> bool {
+    foundation_model(model).is_some_and(|id| id.starts_with("amazon.ergo-"))
+}
+
+/// The `vendor.model` foundation id behind `model`, or `None` when the id
+/// hides it; shared by [`bedrock_vendor`] and [`names_amazon_ergo`].
+fn foundation_model(model: &str) -> Option<&str> {
     let model = model.strip_prefix(BEDROCK_MODEL_PREFIX).unwrap_or(model);
     let id = match arn::parse(model) {
         None => model,
@@ -43,10 +63,7 @@ pub(crate) fn bedrock_vendor(model: &str) -> Option<&str> {
     } else {
         id.split_once('.')?.1
     };
-    if !is_foundation_id(foundation) {
-        return None;
-    }
-    foundation.split_once('.').map(|(vendor, _)| vendor)
+    is_foundation_id(foundation).then_some(foundation)
 }
 
 /// Whether `model_id` is a bare foundation-model id from a vendor other than
