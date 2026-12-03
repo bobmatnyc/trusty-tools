@@ -579,7 +579,7 @@ const CRATE_BINARIES: &[(&str, &[&str])] = &[
     ),
 ];
 
-/// The 35 binaries `cargo install trusty-architect` places (#12265).
+/// The 36 binaries `cargo install trusty-architect` places (#12265, #12290).
 ///
 /// Why: the installer's ownership guard and tarball allowlist must know every
 /// one, or a release install drops 23 of them and a cargo install collides.
@@ -595,6 +595,7 @@ const CRATE_BINARIES: &[(&str, &[&str])] = &[
 // #12294: added il-jobs, the W3e-1 ctx-watch port.
 // #12292: added tasks, the W3d1 task-tracking script entry points.
 // #12291: added hooks, the W3c-3 per-turn hooks binary.
+// #12290: the count in the doc line above is the list's length, 36.
 const ARCHITECT_BINARIES: &[&str] = &[
     "trusty-architect-sched",
     "trusty-architect-aliases",
