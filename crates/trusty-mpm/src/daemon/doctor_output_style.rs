@@ -468,7 +468,7 @@ fn evaluate_project_style(
 /// Test: `staleness_orphan_exempts_configured_custom_id`.
 fn resolve_effective_style_id(project_dir: Option<&Path>, home: &Path) -> Option<String> {
     // #12077: the record outranks every file layer, as in `check_output_style`.
-    if let Some(Ok(Some((id, _)))) = project_dir.map(record_style) {
+    if let Some(Ok((Some((id, _)), _))) = project_dir.map(record_style) {
         return Some(id);
     }
     for (path, _) in resolution_layers(project_dir, home) {
