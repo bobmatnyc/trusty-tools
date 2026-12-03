@@ -8,7 +8,8 @@
 //! ONE implementation instead of tcode owning a private ~1000-SLOC copy. This
 //! module is what remains in tcode: a thin wrapper that delegates every method
 //! to the shared adapter. Its one local rule: a request whose `temperature`
-//! the model rejects is sent once more without it (#12517).
+//! (#12517) or `cachePoint` blocks (#12453) the model rejects is sent again
+//! without them, once per field.
 //! What: [`BedrockChatClient`] wraps a
 //! [`trusty_common::inference::BedrockAdapter`] and implements
 //! [`InferenceAdapter`] by delegation. Since #4425 unified trusty-code's wire
@@ -31,6 +32,8 @@
 //! Test: `bedrock::tests::*` (offline construction) plus the shared adapter's own
 //! conversion + `#[ignore]`-gated live coverage in
 //! `trusty_common::inference::bedrock`.
+
+use std::borrow::Cow;
 
 use async_trait::async_trait;
 use trusty_common::inference::{
@@ -106,8 +109,8 @@ impl BedrockChatClient {
 /// What: name/capabilities/chat/chat_stream/map_tool_choice all forward to
 /// [`BedrockAdapter`]. The capability-derived `supports_*` defaults need no
 /// override because they read `capabilities()`, which is forwarded.
-/// `chat`/`chat_stream` retry once without `temperature` when the model
-/// rejects it (#12517, `without_rejected_temperature`).
+/// `chat`/`chat_stream` retry without `temperature` or the cache markers when
+/// the model rejects them (#12517, #12453, `without_rejected_field`).
 /// Test: `bedrock::tests::*`; wire behaviour is covered by the shared adapter's
 /// own tests.
 #[async_trait]
@@ -128,11 +131,11 @@ impl InferenceAdapter for BedrockChatClient {
     }
 
     async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse, InferenceError> {
-        chat_omitting_rejected_temperature(&self.inner, request).await
+        chat_omitting_rejected_fields(&self.inner, request).await
     }
 
     async fn chat_stream(&self, request: &ChatRequest) -> Result<ChatStream, InferenceError> {
-        chat_stream_omitting_rejected_temperature(&self.inner, request).await
+        chat_stream_omitting_rejected_fields(&self.inner, request).await
     }
 
     fn map_tool_choice(&self, choice: ToolChoice) -> serde_json::Value {
@@ -140,25 +143,33 @@ impl InferenceAdapter for BedrockChatClient {
     }
 }
 
-/// The same request without `temperature`, when `err` says the model rejects
-/// that field; `None` otherwise.
+/// Most field-rejection retries one turn gets (#12453): one per field this
+/// wrapper can drop (`cachePoint`, `temperature`).
+const MAX_FIELD_RETRIES: usize = 2;
+
+/// The same request without the field `err` says the model rejects; `None`
+/// when `err` names no field this wrapper can drop, or the field is already
+/// gone.
 ///
-/// Why (#12517): the agent loop sends `temperature: Some(0.0)` on every turn,
-/// and the shared adapter drops it only for the models
-/// `trusty_common::claude_temperature::accepts_temperature` lists. A Bedrock
-/// model outside that list that rejects the field failed the whole run before
-/// turn 1. AWS names the field in its error, so one retry without it covers
-/// every such model; a model list cannot cover one nobody has named yet, and
-/// changing the loop's `temperature` default would change every other model.
-/// What: `Some` only when `request` carries a temperature and `err` is a
-/// Bedrock 400 `ValidationException` whose message mentions `temperature`.
+/// Why: the agent loop sends `temperature: Some(0.0)` and cache markers on
+/// every turn. A Bedrock model that rejects either field failed the whole run
+/// before turn 1 (#12517 for `temperature`, #12453 for `cachePoint`). AWS
+/// names the field in its error, so a retry without it covers every such
+/// model; a model list cannot cover one nobody has named yet, and a model
+/// that caches (Opus, Sonnet) never sees the retry, so it keeps its cache
+/// points.
+/// What: only a Bedrock 400 `ValidationException` counts, and only its reason
+/// (the text after `ValidationException:`) is read. A reason naming
+/// `cachePoint` drops every cache marker (system prompt, history, tools) when
+/// the request carries one; a message naming `temperature` drops the
+/// temperature when it is set. Each field can be dropped once, which bounds
+/// the retries.
 /// Test: `bedrock::tests::rejected_temperature_is_retried_without_it`,
-/// `bedrock::tests::accepted_temperature_and_other_validation_errors_are_untouched`.
-fn without_rejected_temperature(
-    request: &ChatRequest,
-    err: &InferenceError,
-) -> Option<ChatRequest> {
-    request.temperature?;
+/// `bedrock::tests::accepted_temperature_and_other_validation_errors_are_untouched`,
+/// `bedrock::tests::rejected_cache_point_is_retried_without_cache_markers`,
+/// `bedrock::tests::a_caching_model_keeps_its_cache_markers`,
+/// `bedrock::tests::cache_point_and_temperature_rejections_retry_once_each`.
+fn without_rejected_field(request: &ChatRequest, err: &InferenceError) -> Option<ChatRequest> {
     let InferenceError::Bedrock(BedrockError::Api {
         status: 400,
         code: Some(code),
@@ -167,52 +178,99 @@ fn without_rejected_temperature(
     else {
         return None;
     };
-    let names_temperature =
-        code == "ValidationException" && message.to_ascii_lowercase().contains("temperature");
-    names_temperature.then(|| ChatRequest {
-        temperature: None,
-        ..request.clone()
-    })
+    if code != "ValidationException" {
+        return None;
+    }
+    // #12453: read only AWS's reason, never the model id the message quotes
+    // ahead of it — a slug can itself contain "temperature".
+    let reason = message
+        .rsplit_once("ValidationException:")
+        .map_or(message.as_str(), |(_, reason)| reason)
+        .to_ascii_lowercase();
+    // #12453: a model that does not cache rejects every cachePoint block.
+    if reason.contains("cachepoint") && carries_cache_markers(request) {
+        return Some(without_cache_markers(request));
+    }
+    if reason.contains("temperature") && request.temperature.is_some() {
+        return Some(ChatRequest {
+            temperature: None,
+            ..request.clone()
+        });
+    }
+    None
 }
 
-/// One unary Converse turn through `inner`, retried once without
-/// `temperature` when the model rejects it.
+/// Whether any message or tool carries a cache marker — the three sources
+/// the shared adapter turns into Converse `cachePoint` blocks.
+fn carries_cache_markers(request: &ChatRequest) -> bool {
+    request.messages.iter().any(|m| m.cache_control.is_some())
+        || request
+            .tools
+            .iter()
+            .flatten()
+            .any(|t| t.function.cache_control.is_some())
+}
+
+/// `request` with every message and tool cache marker cleared, so the shared
+/// adapter emits no `cachePoint` block.
+fn without_cache_markers(request: &ChatRequest) -> ChatRequest {
+    let mut stripped = request.clone();
+    for message in &mut stripped.messages {
+        message.cache_control = None;
+    }
+    for tool in stripped.tools.iter_mut().flatten() {
+        tool.function.cache_control = None;
+    }
+    stripped
+}
+
+/// One unary Converse turn through `inner`, retried without each field the
+/// model rejects.
 ///
-/// What: see [`without_rejected_temperature`]; any other outcome of the first
-/// call is returned unchanged.
-/// Test: `bedrock::tests::rejected_temperature_is_retried_without_it`.
-async fn chat_omitting_rejected_temperature<A: InferenceAdapter + ?Sized>(
+/// What: see [`without_rejected_field`]; at most [`MAX_FIELD_RETRIES`]
+/// retries, and any other outcome is returned unchanged.
+/// Test: `bedrock::tests::rejected_temperature_is_retried_without_it`,
+/// `bedrock::tests::cache_point_and_temperature_rejections_retry_once_each`.
+async fn chat_omitting_rejected_fields<A: InferenceAdapter + ?Sized>(
     inner: &A,
     request: &ChatRequest,
 ) -> Result<ChatResponse, InferenceError> {
-    // #12517: retry once without a temperature the model rejected.
-    match inner.chat(request).await {
-        Err(err) => match without_rejected_temperature(request, &err) {
-            Some(retry) => inner.chat(&retry).await,
-            None => Err(err),
-        },
-        reply => reply,
+    // #12453: retry without each field the model rejected, at most once each.
+    let mut current = Cow::Borrowed(request);
+    for _ in 0..MAX_FIELD_RETRIES {
+        match inner.chat(&current).await {
+            Err(err) => match without_rejected_field(&current, &err) {
+                Some(retry) => current = Cow::Owned(retry),
+                None => return Err(err),
+            },
+            reply => return reply,
+        }
     }
+    inner.chat(&current).await
 }
 
-/// One `ConverseStream` handshake through `inner`, retried once without
-/// `temperature` when the model rejects it.
+/// One `ConverseStream` handshake through `inner`, retried without each field
+/// the model rejects.
 ///
-/// What: as [`chat_omitting_rejected_temperature`]. AWS validates the request
-/// at the handshake, before any event, so nothing has streamed when it retries.
-/// Test: `bedrock::tests::rejected_temperature_is_retried_without_it`.
-async fn chat_stream_omitting_rejected_temperature<A: InferenceAdapter + ?Sized>(
+/// What: as [`chat_omitting_rejected_fields`]. AWS validates the request at
+/// the handshake, before any event, so nothing has streamed when it retries.
+/// Test: `bedrock::tests::rejected_cache_point_is_retried_without_cache_markers`.
+async fn chat_stream_omitting_rejected_fields<A: InferenceAdapter + ?Sized>(
     inner: &A,
     request: &ChatRequest,
 ) -> Result<ChatStream, InferenceError> {
-    // #12517: retry once without a temperature the model rejected.
-    match inner.chat_stream(request).await {
-        Err(err) => match without_rejected_temperature(request, &err) {
-            Some(retry) => inner.chat_stream(&retry).await,
-            None => Err(err),
-        },
-        opened => opened,
+    // #12453: retry without each field the model rejected, at most once each.
+    let mut current = Cow::Borrowed(request);
+    for _ in 0..MAX_FIELD_RETRIES {
+        match inner.chat_stream(&current).await {
+            Err(err) => match without_rejected_field(&current, &err) {
+                Some(retry) => current = Cow::Owned(retry),
+                None => return Err(err),
+            },
+            opened => return opened,
+        }
     }
+    inner.chat_stream(&current).await
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
@@ -333,7 +391,7 @@ mod tests {
                 .lock()
                 .expect("stub mutex")
                 .push(request.temperature);
-            let cached = has_cache_markers(request);
+            let cached = carries_cache_markers(request);
             self.seen_cache.lock().expect("stub mutex").push(cached);
             if self.always_reject_cache || (self.reject_cache && cached) {
                 return Err(Self::rejection(request, CACHE_POINT_REJECTION));
@@ -343,16 +401,6 @@ mod tests {
                 _ => Ok(()),
             }
         }
-    }
-
-    /// Whether any of the three Converse cachePoint sources is marked.
-    fn has_cache_markers(request: &ChatRequest) -> bool {
-        request.messages.iter().any(|m| m.cache_control.is_some())
-            || request
-                .tools
-                .iter()
-                .flatten()
-                .any(|t| t.function.cache_control.is_some())
     }
 
     #[async_trait]
@@ -410,12 +458,12 @@ mod tests {
         let request = turn_request(UNLISTED_MODEL);
 
         let unary = StubConverse::new(Some(reason));
-        let reply = chat_omitting_rejected_temperature(&unary, &request).await;
+        let reply = chat_omitting_rejected_fields(&unary, &request).await;
         assert!(reply.is_ok(), "unary turn must reach the model: {reply:?}");
         assert_eq!(unary.seen(), vec![Some(0.0), None]);
 
         let stream = StubConverse::new(Some(reason));
-        let opened = chat_stream_omitting_rejected_temperature(&stream, &request).await;
+        let opened = chat_stream_omitting_rejected_fields(&stream, &request).await;
         assert!(
             opened.is_ok(),
             "stream turn must reach the model: {:?}",
@@ -436,19 +484,19 @@ mod tests {
 
         let accepting = StubConverse::new(None);
         assert!(
-            chat_omitting_rejected_temperature(&accepting, &request)
+            chat_omitting_rejected_fields(&accepting, &request)
                 .await
                 .is_ok()
         );
         assert!(
-            chat_stream_omitting_rejected_temperature(&accepting, &request)
+            chat_stream_omitting_rejected_fields(&accepting, &request)
                 .await
                 .is_ok()
         );
         assert_eq!(accepting.seen(), vec![Some(0.0), Some(0.0)]);
 
         let other = StubConverse::new(Some("The provided model identifier is invalid."));
-        let reply = chat_omitting_rejected_temperature(&other, &request).await;
+        let reply = chat_omitting_rejected_fields(&other, &request).await;
         assert!(reply.is_err(), "an unrelated 400 must surface");
         assert_eq!(other.seen(), vec![Some(0.0)]);
     }
@@ -485,12 +533,12 @@ mod tests {
         let request = cached_turn_request("bedrock/us.amazon.ergo-1.0");
 
         let unary = StubConverse::rejecting_cache(None);
-        let reply = chat_omitting_rejected_temperature(&unary, &request).await;
+        let reply = chat_omitting_rejected_fields(&unary, &request).await;
         assert!(reply.is_ok(), "unary turn must reach the model: {reply:?}");
         assert_eq!(unary.seen_cache(), vec![true, false]);
 
         let stream = StubConverse::rejecting_cache(None);
-        let opened = chat_stream_omitting_rejected_temperature(&stream, &request).await;
+        let opened = chat_stream_omitting_rejected_fields(&stream, &request).await;
         assert!(
             opened.is_ok(),
             "stream turn must reach the model: {:?}",
@@ -510,12 +558,12 @@ mod tests {
 
         let accepting = StubConverse::new(None);
         assert!(
-            chat_omitting_rejected_temperature(&accepting, &request)
+            chat_omitting_rejected_fields(&accepting, &request)
                 .await
                 .is_ok()
         );
         assert!(
-            chat_stream_omitting_rejected_temperature(&accepting, &request)
+            chat_stream_omitting_rejected_fields(&accepting, &request)
                 .await
                 .is_ok()
         );
@@ -524,7 +572,7 @@ mod tests {
         let temperature_only =
             StubConverse::new(Some("This model doesn't support the temperature field."));
         assert!(
-            chat_omitting_rejected_temperature(&temperature_only, &request)
+            chat_omitting_rejected_fields(&temperature_only, &request)
                 .await
                 .is_ok()
         );
@@ -546,13 +594,13 @@ mod tests {
         let reason = "This model doesn't support the temperature field.";
 
         let both = StubConverse::rejecting_cache(Some(reason));
-        let reply = chat_omitting_rejected_temperature(&both, &request).await;
+        let reply = chat_omitting_rejected_fields(&both, &request).await;
         assert!(reply.is_ok(), "the turn must reach the model: {reply:?}");
         assert_eq!(both.seen(), vec![Some(0.0), Some(0.0), None]);
         assert_eq!(both.seen_cache(), vec![true, false, false]);
 
         let both_stream = StubConverse::rejecting_cache(Some(reason));
-        let opened = chat_stream_omitting_rejected_temperature(&both_stream, &request).await;
+        let opened = chat_stream_omitting_rejected_fields(&both_stream, &request).await;
         assert!(opened.is_ok(), "stream: {:?}", opened.err());
         assert_eq!(both_stream.seen_cache(), vec![true, false, false]);
 
@@ -560,7 +608,7 @@ mod tests {
             always_reject_cache: true,
             ..StubConverse::new(None)
         };
-        let reply = chat_omitting_rejected_temperature(&stubborn, &request).await;
+        let reply = chat_omitting_rejected_fields(&stubborn, &request).await;
         assert!(
             reply.is_err(),
             "a rejection that survives the retry surfaces"
