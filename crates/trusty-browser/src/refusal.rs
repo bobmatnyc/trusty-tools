@@ -75,9 +75,10 @@ pub const MUTATING: &[&str] = &[
 /// The only worker refusal fields relayed to the agent, in relay order.
 // #12244: `holder`, `cause` and `next` name who refused the debugger and the next step.
 // #12438: `stage` names the click step a refusal was reached at.
+// #12446: `fallback` says why the script click did not run after a refused attach.
 pub const REFUSAL_FIELDS: &[&str] = &[
     "tab", "origin", "access", "document", "typed", "accepted", "entered", "holder", "cause",
-    "next", "stage",
+    "next", "stage", "fallback",
 ];
 
 /// Worker names for a command it could not finish; relayed with only

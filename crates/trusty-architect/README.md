@@ -1,5 +1,9 @@
 # trusty-architect
 
+The Architect's scheduler and helper binaries (the `trusty-architect-*` set that `tctl` installs), plus the library trusty-mpm uses for the Architect: tmux access behind a trait and the guarded send path that never overwrites a typed draft.
+
+Setup of these tools goes through the Architect: run the installer, then `tm architect`. The notes below are for contributors.
+
 Leaf library for the trusty-mpm Architect, the one fleet session per user that
 watches the other Claude Code sessions in tmux.
 
@@ -23,6 +27,33 @@ Rust output with goldens the prototype Python writes, byte for byte, including
 regeneration command. The prototype's tests that pass against `fleet-poll.py`
 are ported by name in `tests/classify_ported.rs`, `tests/quiet_ported.rs` and
 `tests/self_ctx_ported.rs`.
+
+### Golden sources (#12433)
+
+Each golden of a script in the #12433 sweep records the commit it was
+recorded from: `source` (an Architect freeze, checked by
+`golden_source::source_problems`) or `bundled_source` (the bundled
+`python/trusty-architect/scripts`, checked by `bundled_source_problems`).
+
+| Golden (`tests/fixtures/`) | Script | Source commit |
+|---|---|---|
+| `session/golden.json` | effort-governor, effort-send, turn-active, architect-idle | freeze `0fbbc81eed`; bundled `6ef3c3d5ad` for effort-governor |
+| `session/golden_control.json` | session-relaunch, self-clear, fleet-restart | freeze `0fbbc81eed`; bundled `6ef3c3d5ad` for session-relaunch, rc-lib, architect_config |
+| `ctxcycle/golden.json` | ctx-cycle (not bundled) | freeze `0fbbc81eed` |
+| `ctxwatch/golden.json` | ctx-watch | bundled `6ef3c3d5ad` |
+| `ilcron/golden.json` | il-cron | freeze `0fbbc81eed` (removals kept, see Cadence jobs) |
+| `ilarchive/golden.json` | il-archive | freeze `0fbbc81eed` |
+| `hydrate/golden.json` | hydrate (not bundled) | freeze `0fbbc81eed` |
+| `bootstrap/golden.json` | init, doctor (not bundled), architect-start | freeze `0fbbc81eed`; bundled `6ef3c3d5ad` for architect-start, architect_config |
+| `secrets_client/dbro.json` | db-ro (not bundled) | freeze `0fbbc81eed` |
+| `secrets_client/secret_run.json` | secret-run (not bundled) | freeze `0fbbc81eed` |
+| `input_state/golden.json` | input-state | freeze `0fbbc81eed` |
+
+The `il-cron` and `il-archive` goldens stay at the freeze: the port keeps
+the freeze's behaviour where the bundled copy removed it, and each other
+difference is a departure below. Goldens outside the sweep that carry no
+source record: `build/cancel/cases.json`, `chat/goldens.json`,
+`dashboard/*`, `instructions/goldens.json`, `transcript/goldens.json`.
 
 ## What it provides
 
@@ -259,7 +290,13 @@ trusty-architect-il-jobs ctx-watch [--json] [--now ISO] [--no-state] [--session 
 
 The script's variables (`IL_SCHEDULE`, `SESSIONS_DIR`, `TRANSCRIPT_BASE`,
 `SUPERVISOR_INBOX_DIR`, `CTX_PROXY_LOG`, `CTX_CYCLE_JSONL`) override the
-defaults. `tests/ctxwatch_parity.rs` replays the frozen script's goldens.
+defaults. `tests/ctxwatch_parity.rs` replays the bundled script's goldens
+(`python/trusty-architect/scripts` at `6ef3c3d5ad`, #12433).
+
+The built-in bar is the bundled copy's: `bar_ctx` 250,000 and
+`approach_ctx` 220,000 (#12433). An installation sets its own in the
+schedule's `thresholds` (`bar_ctx`, `approach_ctx`), and a schedule entry's
+own `thresholds` win over the schedule's.
 `ctx-cycle` (W3a-3) uses the library readers: `iso`, `parse_iso`,
 `state_path_for`, `entry_dir`, `datg_env`, `read_il`, `registry_entry`,
 `transcript_for`, `last_turn`, `ctx_of`, `load_schedule`, `thresholds_for`.
@@ -290,6 +327,17 @@ Departures from the Python:
   `ctx-watch: <Class>: <text>` line, exit 1, with nothing written; the
   script prints a traceback.
 - The `pane_idle` argument of `evaluate` is not ported: no caller passes it.
+- #12433: the port keeps what the bundled copy removed from the P2 freeze,
+  because `ctx-cycle` and `il-cron` need it:
+  - The Architect-only bar: for the `ARCHITECT_SESSION` entry, a positive
+    integer `thresholds.architect_bar_ctx` sets its bar, approach and guard
+    (the bundled `ctx_bar.py` rule). The bundled `ctx-watch.py` ignores the
+    key, so a 410k Architect at a 450k bar gets no S5 there
+    (`architect-bar` golden case).
+  - `datg/<session>/` is the state home only once it holds a `state.json`.
+    The bundled copy takes any directory, so an attachments-only directory
+    hides the live `datg/state.json` (`il_state_paths_follow_the_entry_only`).
+  - `entry_dir`, `datg_env` and `il_task_complete` stay in the library.
 
 ## Archive to memory (`ilarchive`, `trusty-architect-il-jobs il-archive`)
 
@@ -325,6 +373,14 @@ Departures from the Python:
 - A dashboard note's items are counted by item. The script re-splits the
   note body, so a line break in `created` lets one note delete the next
   note's first item before that note is written.
+- #12433: `dashboard retire --keep-free` defaults to a quarter of the id
+  space, 289 of 1,156. Ids are a prefix letter plus two base-34 digits (owner
+  id-scheme ruling, 2026-11-12). The bundled `il-archive.py` default of 64
+  predates that scheme: it is a quarter of the 256-id hex space. The bundled
+  copy now reads `dashboard_derive.SPACE // 4`, the same rule; its
+  `dashboard_derive` is still hex, so the value there stays 64. The bundled copy also re-checks `status == done`
+  before a delete; the port's candidates come from the same snapshot, done
+  items only, so no item differs.
 
 ## Cadence jobs (`ilcron`, `trusty-architect-il-jobs il-cron`)
 
@@ -370,6 +426,16 @@ Departures from the Python:
   and no variable refuses, exit 1.
 - The command line exits 1 when a cycle raised an error or config alert, and
   `--list` of a state that does not load exits 1; the script exits 0.
+- #12433: the port keeps what the bundled copy removed from the P2 freeze,
+  and its goldens stay recorded from `0fbbc81eed`:
+  - `prune` also runs `il-archive pm-ledger prune` per initialized project
+    (SPEC-IL-01 section 3.4); the bundled copy skips that memory step.
+  - Each datg and il-archive child gets `DATG_STATE_DIR` set to the entry's
+    own directory, and `rotate` uses that directory, so two PMs in one
+    project never read each other's state.
+  - `size-check` names the file and where its bytes are (`size_report`), and
+    keeps the 8 KB default bar with a per-session `size_bar`; the bundled
+    copy prints the session and size against `datg_store`'s bar (32 KB).
 
 ## Fleet report (`bootstrap::hydrate`, `trusty-architect-il-jobs hydrate`)
 
@@ -410,6 +476,36 @@ Departures from the Python:
   own directory and the password database.
 - An exception the script does not catch is one `hydrate: error: <Class>:
   <text>` line, exit 1; the script prints a traceback.
+
+## Per-turn hooks (`hooks`, `trusty-architect-hooks`)
+
+The ports of `dash-footer-stop.py`, `ilio-start.py`, `ilio-stop.py` and
+`pending_hook_dedupe.py` (#12291), one verb each. The binary reads the hook
+JSON on stdin, prints the hook's stdout, writes warnings to stderr and
+always exits 0, as the `|| exit 0` wrappers do. No hook config names it
+yet; the `.sh` wrappers still run the Python.
+
+```text
+trusty-architect-hooks {dash-footer-stop|ilio-start|ilio-stop|pending-hook-dedupe} < hook.json
+```
+
+`tests/hooks_parity.rs` and `tests/hooks_w3c2_parity.rs` replay the goldens
+recorded at the W3c baseline; `tests/hooks_bin.rs` replays one per hook
+through the binary.
+
+Departures from the Python:
+
+- The checkout is the one at or above the working directory (an
+  `ARCHITECT.md`), not the script's location; none prints nothing.
+- Every write goes to `<checkout>/local/shadow/hooks/` (ilio-stop's
+  metrics, reject counter and pass log; the dedupe state). The ledger apply
+  is a no-op, and every source `pending-hook-dedupe` reads is empty, so it
+  prints only the user-state and technical-level lines its own throttles
+  make.
+- The owner name comes from the Architect config (`owner_name`,
+  `ARCHITECT_OWNER_NAME`); a config that does not load is a warning and an
+  unset name, which exempts the turn.
+- A hook error the script swallows silently is one stderr line.
 
 ## Checkout setup (`bootstrap`, `trusty-architect-session init | doctor | architect-start`)
 
@@ -544,6 +640,28 @@ Departures from the Python:
   from its URL reached the caller.
 - A `--timeout` of `nan` or `inf`, and an OS error other than not-found or
   not-executable, refuse with exit 2; the script raised a traceback.
+
+## Doc sync and the share route (`share::doc_sync`, `share::dashboard`)
+
+The ports of `doc_sync.py` and `dashboard_share.py` (#12296 W3g).
+
+```text
+trusty-architect-share-requests doc-sync register ID --master M --gdoc G --account A --title T
+trusty-architect-share-requests doc-sync status ID [--export FILE]
+trusty-architect-share-requests doc-sync prepare-publish ID [--export FILE] [--force] [--run]
+trusty-architect-share-requests doc-sync record-publish ID --drive-version V --export FILE [--at ISO]
+trusty-architect-share-requests doc-sync pull ID --export FILE [--comments FILE] [--apply]
+```
+
+The verb takes the script's arguments and prints its JSON. Until the flip it
+writes only under `<checkout>/local/cache/shadow/doc-sync/`: the registry
+(copied once from the live `DOC_SYNC_DIR`, else `local/doc-sync`), snapshots,
+`out/` and `pulls/`. `pull --apply` writes the merged master to
+`shadow/doc-sync/applied/<id>.md` and leaves the real master alone. The
+3-way merge uses a port of `difflib.SequenceMatcher` (`autojunk` included).
+`share::dashboard::handle` is the `/api/share` route; the dashboard server
+port supplies the request guard, the path check and the inbox. It is not
+wired into a live server.
 
 ## Dependency rule
 

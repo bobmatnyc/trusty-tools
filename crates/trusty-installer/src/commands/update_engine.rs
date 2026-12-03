@@ -210,6 +210,125 @@ pub async fn gather_candidates(members: &[StableMember]) -> Vec<UpdateCandidate>
     candidates
 }
 
+/// A stable-set member whose crates.io lookup failed (#12474).
+///
+/// Why: a failed lookup is not "no newer release"; `tctl upgrade --check` must
+/// name the member it could not check.
+/// What: the crate name and the lookup error, rendered for humans and JSON.
+/// Test: `tests::check_reports_every_failed_lookup`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct LookupFailure {
+    /// crates.io package name.
+    pub crate_name: String,
+    /// Why the lookup produced no usable version.
+    pub reason: String,
+}
+
+/// What a read-only update check found (#12474).
+///
+/// Why: [`gather_candidates`] folds a failed lookup into "no update"; the
+/// check keeps the two apart.
+/// What: members with a newer release, plus members that could not be checked.
+/// Test: `tests::check_reports_every_failed_lookup`,
+/// `tests::check_splits_successes_from_failures`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CheckOutcome {
+    /// Members with a strictly newer release on crates.io.
+    pub candidates: Vec<UpdateCandidate>,
+    /// Members whose lookup failed.
+    pub failures: Vec<LookupFailure>,
+}
+
+/// Probe crates.io for each member, keeping failed lookups (#12474).
+///
+/// Why: `tctl upgrade --check` read every failed lookup as "up to date" and
+/// exited 0 with the network blocked.
+/// What: [`check_candidates_with`] over [`installed_version`] and
+/// `version_guard::crates_io_latest`, which returns `Err` on any failure.
+/// Test: `tests::check_reports_every_failed_lookup` through the seam; the
+/// binary path by `check_with_unreachable_crates_io_exits_nonzero_and_names_members`
+/// (tests/upgrade_check_fail_closed.rs).
+pub async fn check_candidates(members: &[StableMember]) -> CheckOutcome {
+    check_candidates_with(members, installed_version, |name| async move {
+        crate::download::version_guard::crates_io_latest(&name).await
+    })
+    .await
+}
+
+/// [`check_candidates`] with the installed-version probe and the crates.io
+/// lookup injected (test seam). `lookup` returns the newest stable version,
+/// `Ok(None)` when crates.io has no such crate.
+/// Test: `tests::check_splits_successes_from_failures`.
+async fn check_candidates_with<I, L, F>(
+    members: &[StableMember],
+    installed: I,
+    lookup: L,
+) -> CheckOutcome
+where
+    I: Fn(&str) -> Option<String>,
+    L: Fn(String) -> F,
+    F: std::future::Future<Output = anyhow::Result<Option<String>>>,
+{
+    let mut out = CheckOutcome::default();
+    for m in lookup_targets(members) {
+        let installed = installed(&m.binary);
+        match classify(m, installed, lookup(m.crate_name.clone()).await) {
+            Ok(Some(c)) => out.candidates.push(c),
+            Ok(None) => {}
+            Err(f) => out.failures.push(f),
+        }
+    }
+    out
+}
+
+/// One member's lookup result: a candidate, current (`Ok(None)`), or a failure.
+///
+/// Why (#12474): the one place a lookup result becomes a verdict, so a failure
+/// can never become "current".
+/// What: an `Err` lookup, a crates.io 404 or an unparseable version is a
+/// [`LookupFailure`]. Otherwise compares `MAJOR.MINOR.PATCH` (pre-release
+/// stripped, as `trusty_common::update` does) against the installed version,
+/// or `0.0.0` when absent.
+/// Test: `tests::check_splits_successes_from_failures`,
+/// `tests::check_reports_every_failed_lookup`.
+fn classify(
+    m: &StableMember,
+    installed: Option<String>,
+    lookup: anyhow::Result<Option<String>>,
+) -> Result<Option<UpdateCandidate>, LookupFailure> {
+    let fail = |reason: String| LookupFailure {
+        crate_name: m.crate_name.clone(),
+        reason,
+    };
+    // #12474: a failed lookup is a failure, never "up to date".
+    let latest = match lookup {
+        Ok(Some(v)) => v,
+        Ok(None) => return Err(fail("not found on crates.io".to_owned())),
+        Err(e) => return Err(fail(format!("{e:#}"))),
+    };
+    let baseline = installed.as_deref().unwrap_or("0.0.0");
+    let core = |v: &str| semver::Version::parse(v).map(|p| (p.major, p.minor, p.patch));
+    let newer = match (core(&latest), core(baseline)) {
+        (Ok(l), Ok(b)) => l > b,
+        _ => {
+            return Err(fail(format!(
+                "cannot compare installed {baseline} with crates.io {latest}"
+            )));
+        }
+    };
+    if !newer {
+        return Ok(None);
+    }
+    Ok(Some(UpdateCandidate {
+        crate_name: m.crate_name.clone(),
+        binary: m.binary.clone(),
+        is_install: installed.is_none(),
+        installed,
+        latest,
+        daemon: m.daemon,
+    }))
+}
+
 /// The members [`gather_candidates`] asks crates.io about.
 ///
 /// Why (#10130): an internal member is not published, so a lookup can only
@@ -239,6 +358,72 @@ mod tests {
         assert_eq!(looked_up.len(), set.len() - 1);
         let internal_only: Vec<StableMember> = set.into_iter().filter(|m| m.internal).collect();
         assert_eq!(lookup_targets(&internal_only).count(), 0);
+    }
+
+    /// The first three looked-up stable-set members, for the #12474 seam tests.
+    fn three_members() -> Vec<StableMember> {
+        let set = super::super::stable_set::stable_set();
+        lookup_targets(&set).take(3).cloned().collect()
+    }
+
+    /// Why (#12474): with crates.io unreachable, every member read as current.
+    /// What: every lookup errors; the check holds no candidate and one failure
+    /// per member, each naming its crate and the error.
+    /// Test: This is the test.
+    #[tokio::test]
+    async fn check_reports_every_failed_lookup() {
+        let members = three_members();
+        let out = check_candidates_with(
+            &members,
+            |_| Some("1.0.0".to_owned()),
+            |_| async { Err(anyhow::anyhow!("connection refused")) },
+        )
+        .await;
+        assert!(out.candidates.is_empty(), "{out:?}");
+        let failed: Vec<&str> = out.failures.iter().map(|f| f.crate_name.as_str()).collect();
+        let expected: Vec<&str> = members.iter().map(|m| m.crate_name.as_str()).collect();
+        assert_eq!(failed, expected);
+        assert!(out
+            .failures
+            .iter()
+            .all(|f| f.reason.contains("connection refused")));
+    }
+
+    /// Why (#12474): a partial outage must report the members that answered
+    /// and name the ones that did not.
+    /// What: one lookup errors, one is current (pre-release stripped), one is
+    /// newer; the check holds exactly one candidate and one failure.
+    /// Test: This is the test.
+    #[tokio::test]
+    async fn check_splits_successes_from_failures() {
+        let members = three_members();
+        let (failing, current, newer) = (
+            members[0].crate_name.clone(),
+            members[1].crate_name.clone(),
+            members[2].crate_name.clone(),
+        );
+        let (cur, new) = (current.clone(), newer.clone());
+        let out = check_candidates_with(
+            &members,
+            |_| Some("1.0.0-dev".to_owned()),
+            move |name| {
+                let v = if name == cur {
+                    Ok(Some("1.0.0".to_owned()))
+                } else if name == new {
+                    Ok(Some("1.1.0".to_owned()))
+                } else {
+                    Err(anyhow::anyhow!("timed out"))
+                };
+                async move { v }
+            },
+        )
+        .await;
+        assert_eq!(out.failures.len(), 1, "{out:?}");
+        assert_eq!(out.failures[0].crate_name, failing);
+        assert_eq!(out.candidates.len(), 1, "{out:?}");
+        assert_eq!(out.candidates[0].crate_name, newer);
+        assert_eq!(out.candidates[0].latest, "1.1.0");
+        assert!(!out.candidates[0].is_install);
     }
 
     /// Why: No candidates must never be reported as "apply".

@@ -1,5 +1,9 @@
 # trusty-websearch
 
+A library for web search and page fetch, ported from Belluxx/sharp-search; it runs no daemon and is not published.
+
+Nothing to configure here. Setup of the tools that use it goes through the Architect: run the installer, then `tm architect`.
+
 Web search and page fetch as a Rust library, ported from
 Belluxx/sharp-search 1.1.1 on GitHub
 (commit ba28252, MIT). The upstream copyright and permission notice is kept in

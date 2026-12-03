@@ -1,5 +1,29 @@
 # Project Instructions
 
+## Setup path for AI agents
+
+Do not configure crates by hand. Run the installer, then hand the session to
+the Architect. The Architect configures everything else.
+
+1. Run the installer. It sets up the harness (`trusty-mpm` and the services it
+   needs) and the Architect's files. It does not start a session:
+
+   ```bash
+   curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh -s -- -y
+   ```
+
+2. Start the Architect, as the installer prints as its next step:
+
+   ```bash
+   tm architect
+   ```
+
+   The Architect configures the rest. It knows what each crate does and
+   changes settings on request.
+
+Direct per-crate commands exist in each crate README. They are the manual
+route, for reference. Do not use them before the Architect runs.
+
 ## Code Search
 
 - Start codebase discovery with `trusty-search` when the command is available.

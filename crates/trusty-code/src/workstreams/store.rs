@@ -535,6 +535,21 @@ impl WorkstreamStore {
         &mut self,
         live_session_ids: &HashSet<String>,
     ) -> Result<ReconcileOutcome, StoreError> {
+        self.reconcile_on_boot_keeping(Some(live_session_ids)).await
+    }
+
+    /// [`Self::reconcile_on_boot`] with an optional keep set (#12518).
+    ///
+    /// Why: a durable session is absent from the fresh registry yet will be
+    /// restored on adopt, so its workstream link must survive the boot pass.
+    /// What: `Some(keep)` prunes every `session_id` not in `keep`; `None`
+    /// (durable ids unknown) prunes none. The active-pointer repair is the same.
+    /// Test: `store_tests::reconcile_keeps_durable_session_ids`,
+    /// `store_tests::reconcile_without_a_durable_answer_prunes_no_session_id`.
+    pub async fn reconcile_on_boot_keeping(
+        &mut self,
+        keep: Option<&HashSet<String>>,
+    ) -> Result<ReconcileOutcome, StoreError> {
         self.reload_if_changed().await?;
         let mut outcome = ReconcileOutcome {
             workstream_count: self.data.workstreams.len(),
@@ -554,9 +569,10 @@ impl WorkstreamStore {
         }
         // #4579: prune session_ids whose session is gone from the in-memory
         // registry, keeping every live one.
-        for ws in &mut self.data.workstreams {
+        for ws in self.data.workstreams.iter_mut().filter(|_| keep.is_some()) {
             let before = ws.session_ids.len();
-            ws.session_ids.retain(|sid| live_session_ids.contains(sid));
+            ws.session_ids
+                .retain(|sid| keep.is_some_and(|k| k.contains(sid)));
             outcome.sessions_pruned += before - ws.session_ids.len();
         }
         if outcome.sessions_pruned > 0 {
@@ -566,6 +582,28 @@ impl WorkstreamStore {
             self.save().await?;
         }
         Ok(outcome)
+    }
+
+    /// Drop exactly the session ids in `drop` from every workstream (#12518).
+    ///
+    /// Why: the boot prune runs in the background after the server is up, so
+    /// links can be added while it looks up durable ids; it must remove only
+    /// ids it decided on, never a link it did not see.
+    /// What: reloads, removes each listed id, saves once iff anything changed,
+    /// and returns how many links were removed. Records are never removed.
+    /// Test: `serve::boot_prune::tests::a_link_added_during_the_boot_lookup_is_not_pruned`.
+    pub async fn prune_session_ids(&mut self, drop: &HashSet<String>) -> Result<usize, StoreError> {
+        self.reload_if_changed().await?;
+        let mut pruned = 0;
+        for ws in &mut self.data.workstreams {
+            let before = ws.session_ids.len();
+            ws.session_ids.retain(|sid| !drop.contains(sid));
+            pruned += before - ws.session_ids.len();
+        }
+        if pruned > 0 {
+            self.save().await?;
+        }
+        Ok(pruned)
     }
 }
 

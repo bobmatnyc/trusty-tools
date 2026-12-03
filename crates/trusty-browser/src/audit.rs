@@ -36,6 +36,8 @@ pub const FIELDS: &[&str] = &[
     "holder",
     // #12438: the click step a refused or unknown click reached (`broker_agent::STAGES`).
     "stage",
+    // #12446: the click that ran, `trusted` or `script`.
+    "path",
 ];
 
 /// Refusal reason codes (`docs/activation-codes.md`, "Refusal log").

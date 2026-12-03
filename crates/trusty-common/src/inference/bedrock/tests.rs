@@ -343,6 +343,7 @@ fn build_converse_messages_merges_consecutive_tool_results() {
         tool_call_id: None,
         name: None,
         cache_control: None,
+        reasoning: Vec::new(),
     });
     req.messages
         .push(ChatMessage::tool_result("call_1", "get_weather", "72F"));
@@ -383,6 +384,7 @@ fn build_converse_messages_maps_tool_use_arguments_to_document() {
         tool_call_id: None,
         name: None,
         cache_control: None,
+        reasoning: Vec::new(),
     });
 
     let (_, messages) = build_converse_messages(&req).expect("convert");
@@ -471,6 +473,7 @@ fn enforce_tool_pairing_synthesizes_placeholder_for_unanswered_tool_use() {
         tool_call_id: None,
         name: None,
         cache_control: None,
+        reasoning: Vec::new(),
     });
 
     let (_, messages) = build_converse_messages(&req).expect("convert");
@@ -519,6 +522,7 @@ fn enforce_tool_pairing_leaves_valid_conversation_unchanged() {
         tool_call_id: None,
         name: None,
         cache_control: None,
+        reasoning: Vec::new(),
     });
     req.messages
         .push(ChatMessage::tool_result("call_1", "bash", "ok"));

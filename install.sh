@@ -938,23 +938,25 @@ post_install() {
     return "${_bootstrap_status}"
 }
 
-# Why: Leave the user with concrete next steps regardless of platform/path.
+# Why: Leave the user with one next command regardless of platform/path.
 #      `${BIN} install` (#2560) already ran its own ensure + `stack health`
-#      verify tail and exited non-zero here if the stack was not verified
-#      (see `post_install`'s exit-code propagation) — these are follow-up
-#      commands for later checks, not a substitute for that automated pass.
-# What: Print the final next-steps box.
-# Test: Run end-to-end and confirm the box is the last thing printed.
+#      verify tail, and (#12443) `tm install` plus `tm fleet init --no-launch`,
+#      and exited non-zero here if any of it failed (see `post_install`'s
+#      exit-code propagation). The installer does every deterministic setup
+#      step; the Architect does configuration that needs judgment (#12443,
+#      ADR 0078).
+# What: Print the final next-steps box: `tm architect` as the single next
+#      command, and one line saying the Architect configures the rest.
+# Test: Run end-to-end and confirm the box is the last thing printed; the
+#      README's install steps quote these lines word for word (#12443).
 print_next_steps() {
     say ""
     say "==================================================================="
     say "Installation complete and verified (ensure + stack health passed)."
     say ""
-    say "Next steps:"
-    say "  ${BIN} status          # check all daemon statuses"
-    say "  ${BIN} stack health    # re-run the platform health check anytime"
-    say ""
-    say "Restart Claude Code to load the new MCP servers."
+    say "Next step:"
+    say "  tm architect"
+    say "The Architect configures the rest."
     say ""
     say "Docs: ${REPO_URL}"
     say "==================================================================="

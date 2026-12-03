@@ -276,6 +276,9 @@ const RAW_BIN_BUDGET: &[(&str, usize)] = &[
     // #10571: `scripts/sandbox_daemon.sh --bin` takes the binary's path; the
     // isolation goes on the script, which starts the daemon under `env -i`.
     ("tests/architect_turn_active_chain_10571.rs", 1),
+    // #12308: the shim line typed into a tmux pane names the binary by path;
+    // the isolation goes on the tmux server, whose environment the pane inherits.
+    ("tests/architect_binder_killed_12308.rs", 1),
 ];
 
 /// `crates/trusty-mpm/tests`.

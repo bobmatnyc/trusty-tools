@@ -1,0 +1,37 @@
+{
+  "version": 3,
+  "argv": [
+    "compliance",
+    "--days",
+    "3",
+    "--json"
+  ],
+  "stdin": "",
+  "env": {
+    "TZ": "UTC"
+  },
+  "files": {
+    "inbox/pm-messages.jsonl": "{\"ts\": \"2026-11-27T10:00:00Z\", \"kind\": \"progress\", \"session\": \"mcp:pm-alpha\", \"text\": \"did it\\nTask: aq-T0b@1127\"}\n{\"ts\": \"2026-11-27T09:00:00Z\", \"kind\": \"done\", \"sender\": \"pm-alpha\", \"text\": \"no tag\"}\n{\"ts\": \"2026-11-26T09:00:00Z\", \"kind\": \"blocker\", \"session\": \"pm-beta\", \"text\": \"Task: T1b stuck\"}\n{\"ts\": \"2026-11-26T09:00:00Z\", \"kind\": \"chat\", \"session\": \"pm-beta\", \"text\": \"not reportable\"}\n{\"ts\": \"2026-11-01T09:00:00Z\", \"kind\": \"progress\", \"session\": \"pm-beta\", \"text\": \"too old\"}\n{\"ts\": \"2026-11-28T09:00:00Z\", \"kind\": \"progress\", \"session\": \"pm-beta\", \"text\": \"from the future\"}\n{\"kind\": \"progress\", \"session\": \"pm-beta\", \"text\": \"no time\"}\nnot json\n[1]\n",
+    "local/cache/shadow/task-compliance.jsonl": "{\"ts\": \"2026-11-26T00:00:00Z\", \"kind\": \"relay\", \"who\": \"pm-alpha\", \"reason\": \"x\"}\n{\"ts\": \"2026-10-01T00:00:00Z\", \"kind\": \"relay\", \"who\": \"pm-alpha\", \"reason\": \"old\"}\n",
+    "local/cache/shadow/task-pulse-orphans.jsonl": "",
+    "local/cache/shadow/task-pulse-rejects.jsonl": "{\"ts\": \"2026-11-26T00:00:00Z\", \"kind\": \"relay\", \"who\": \"pm-alpha\", \"reason\": \"x\"}\n{\"ts\": \"2026-10-01T00:00:00Z\", \"kind\": \"relay\", \"who\": \"pm-alpha\", \"reason\": \"old\"}\njunk\n",
+    "local/il-schedule.json": "{\n \"sessions\": [\n  {\n   \"name\": \"pm-alpha\",\n   \"project\": \"proj-a\",\n   \"code\": \"aq\"\n  },\n  {\n   \"name\": \"pm-beta\",\n   \"project\": \"proj-b\",\n   \"code\": \"bq\"\n  },\n  {\n   \"name\": \"pm-dup\",\n   \"project\": \"proj-a\",\n   \"code\": \"aq\"\n  },\n  {\n   \"name\": \"pm-none\",\n   \"project\": \"nowhere\",\n   \"code\": \"zq\"\n  },\n  {\n   \"name\": \"no-project\"\n  }\n ]\n}\n",
+    "local/owner-queue/items/T1a.json": "{\n \"kind\": \"task\",\n \"status\": \"open\",\n \"il\": \"aq-T0b\",\n \"title\": \"parser\",\n \"session\": \"pm-alpha\",\n \"last_signal_at\": \"2026-11-25T10:00:00Z\",\n \"last_msg_at\": \"2026-11-27T10:00Z\",\n \"refs\": [\n  \"acme/widgets#12\",\n  \"ci:acme/widgets:main\"\n ],\n \"version\": 1\n}\n",
+    "local/owner-queue/items/T1b.json": "{\n \"kind\": \"task\",\n \"status\": \"open\",\n \"title\": \"never signalled\",\n \"created\": \"2026-11-26T05:00:00Z\",\n \"refs\": [\n  \"git:proj-a:main\"\n ],\n \"version\": 1\n}\n",
+    "local/owner-queue/items/T1c.json": "{\n \"kind\": \"task\",\n \"status\": \"open\",\n \"parked\": true,\n \"created\": \"2026-11-01T00:00:00Z\",\n \"version\": 1\n}\n",
+    "local/owner-queue/items/T1d.json": "{\n \"kind\": \"task\",\n \"status\": \"done\",\n \"created\": \"2026-11-01T00:00:00Z\",\n \"version\": 1\n}\n",
+    "local/owner-queue/items/T1e.json": "{\n \"kind\": \"task\",\n \"status\": \"open\",\n \"created\": \"2026-11-27T10:00:00Z\",\n \"refs\": [\n  \"nothing:here\"\n ],\n \"version\": 1\n}\n",
+    "local/owner-queue/items/T1f.json": "{\n \"kind\": \"task\",\n \"status\": \"open\",\n \"il\": \"aq-T3e\",\n \"title\": \"fresh signal\",\n \"last_signal_at\": \"2026-11-27T10:30:00Z\",\n \"refs\": [\n  \"acme/widgets#13\"\n ],\n \"version\": 2\n}\n",
+    "proj-a/.trusty-mpm/datg/state.json": "{\n \"code\": \"aq\",\n \"v\": 7,\n \"next\": {\n  \"T\": \"3a\"\n },\n \"goals\": [],\n \"items\": [],\n \"tasks\": [\n  {\n   \"id\": \"aq-T0b\",\n   \"status\": \"open\",\n   \"title\": \"parser\",\n   \"last_signal_at\": \"2026-11-27T09:00:00Z\"\n  },\n  {\n   \"id\": \"aq-T1c\",\n   \"status\": \"running\",\n   \"title\": \"lexer\",\n   \"created\": \"2026-11-20T00:00Z\"\n  },\n  {\n   \"id\": \"aq-T2d\",\n   \"status\": \"parked\",\n   \"title\": \"docs\"\n  },\n  {\n   \"id\": \"aq-T3e\",\n   \"status\": \"open\",\n   \"title\": \"spike\"\n  }\n ],\n \"session\": {}\n}\n",
+    "proj-b/.trusty-mpm/datg/state.json": "{\n \"code\": \"bq\",\n \"v\": 7,\n \"next\": {},\n \"goals\": [],\n \"items\": [],\n \"tasks\": [\n  {\n   \"id\": \"bq-T0b\",\n   \"status\": \"open\",\n   \"title\": \"only\"\n  }\n ],\n \"session\": {\n  \"wip_cap\": 0\n }\n}\n"
+  },
+  "reads": [
+    "inbox/pm-messages.jsonl",
+    "local/cache/shadow/task-compliance.jsonl"
+  ],
+  "stdout": "{\n \"days\": 3,\n \"kinds\": [\n  \"progress\",\n  \"done\",\n  \"head\",\n  \"blocker\",\n  \"decision\"\n ],\n \"per_pm\": [\n  {\n   \"pm\": \"pm-alpha\",\n   \"tagged\": 1,\n   \"untagged\": 1,\n   \"total\": 2,\n   \"pct\": 50.0\n  },\n  {\n   \"pm\": \"pm-beta\",\n   \"tagged\": 1,\n   \"untagged\": 0,\n   \"total\": 1,\n   \"pct\": 100.0\n  }\n ],\n \"tagged\": 2,\n \"total\": 3,\n \"pct\": 66.7,\n \"dispatch_relay_misses\": 1,\n \"refuse_eligible\": false,\n \"blockers\": [\n  \"66.7% < 90% over 3 days\"\n ]\n}\n",
+  "stderr": "",
+  "exit": 0,
+  "writes": {},
+  "clock": 1795784400
+}

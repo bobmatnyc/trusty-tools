@@ -11505,6 +11505,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "fd-lock",
+ "flate2",
  "libc",
  "serde",
  "serde_json",
@@ -11624,7 +11625,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-code"
-version = "0.8.2"
+version = "0.8.4"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -11841,6 +11842,7 @@ dependencies = [
  "tower-http 0.6.11",
  "tracing",
  "tracing-subscriber",
+ "trusty-architect",
  "trusty-common",
  "trusty-secrets",
  "which 6.0.3",
@@ -11852,6 +11854,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "axum",
+ "libc",
  "serde_json",
  "serial_test",
  "tempfile",

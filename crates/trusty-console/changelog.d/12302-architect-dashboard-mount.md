@@ -1,0 +1,2 @@
+Added
+- `architect_dashboard::router`, behind the new non-default `architect-dashboard` feature: serves the Architect dashboard port (`trusty_architect::dashboard::serve::Dashboard`) in-process at `/api/architect/{*path}` (the dashboard's `/api/...`) and `/tools/architect/` (its page and other paths). Every route refuses a request no gated listener admitted, and every write needs the console's own `Origin`. `build_router` does not mount it yet, and the SSE stream `GET /api/architect/events` is not served (404) (#12302).

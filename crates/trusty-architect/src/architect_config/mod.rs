@@ -102,7 +102,7 @@ impl Cap {
 pub struct Config {
     /// The file read (or that would have been).
     pub path: String,
-    /// `""`: no owner is configured.
+    /// `""`: no owner is configured, and no relay counts as a voice relay (#12471).
     pub owner_name: String,
     /// `""`: the caller derives it.
     pub memory_palace: String,

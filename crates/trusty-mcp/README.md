@@ -1,5 +1,9 @@
 # trusty-mcp
 
+A library used by the trusty-* MCP servers for shared JSON-RPC 2.0 and MCP protocol primitives: request and response envelopes, the stdio dispatch loop, OpenRPC document building and the daemon-bridge startup guard.
+
+Nothing to configure here. Setup of the tools that use it goes through the Architect: run the installer, then `tm architect`.
+
 Shared JSON-RPC 2.0 / MCP protocol primitives for the trusty-* ecosystem.
 
 Every trusty-* MCP server speaks the same line-delimited JSON-RPC over stdio and

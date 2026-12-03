@@ -136,7 +136,7 @@ async fn an_ask_round_trips_and_the_daemon_exits_idle() {
     let home = instance(&tmp);
     let dir = short_dir();
     let socket = instance_socket_in(&dir.path().join("d"), home.id());
-    let llm = Arc::new(Scripted::new(vec![text("Hello, Robert.")]));
+    let llm = Arc::new(Scripted::new(vec![text("Hello, Ann.")]));
     let running = serve(
         &socket,
         factory(&home, &llm, empty_servers(&tmp)),
@@ -146,7 +146,7 @@ async fn an_ask_round_trips_and_the_daemon_exits_idle() {
     .await;
 
     let answer = ask_at(&socket, "Say hello").await.expect("answer");
-    assert_eq!(answer, "Hello, Robert.");
+    assert_eq!(answer, "Hello, Ann.");
 
     let summary = running.finish().await;
     assert_eq!(summary.exit, ServeExit::Idle);
@@ -154,7 +154,7 @@ async fn an_ask_round_trips_and_the_daemon_exits_idle() {
     assert!(!socket.exists(), "the daemon removes its socket on exit");
     let turns = TurnLog::for_home(&home).read().unwrap();
     assert_eq!(turns.len(), 1);
-    assert_eq!(turns[0].answer, "Hello, Robert.");
+    assert_eq!(turns[0].answer, "Hello, Ann.");
 }
 
 const SEED_Q: &str = "Remember: my locker code is LOCK-4417.";

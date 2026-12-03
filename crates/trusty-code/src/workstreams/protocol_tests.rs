@@ -519,7 +519,7 @@ async fn rename_invalid_params_maps_to_invalid_params() {
 fn tracked_mint(
     id: &str,
 ) -> (
-    impl FnOnce() -> String,
+    impl FnOnce() -> Result<String, crate::jsonrpc::RpcError>,
     std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) {
     let minted = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -528,7 +528,7 @@ fn tracked_mint(
     (
         move || {
             flag.store(true, std::sync::atomic::Ordering::SeqCst);
-            id
+            Ok(id)
         },
         minted,
     )
@@ -545,7 +545,7 @@ async fn resolve_validate_bind_explicit_wins_over_active() {
 
     let (session_id, bound) =
         resolve_validate_bind(&store, Some(&explicit.to_string()), "test", || {
-            "s-1".to_string()
+            Ok("s-1".to_string())
         })
         .await
         .expect("resolve");
@@ -563,7 +563,7 @@ async fn resolve_validate_bind_falls_back_to_active() {
         .await
         .expect("activate");
 
-    let (_, bound) = resolve_validate_bind(&store, None, "test", || "s-1".to_string())
+    let (_, bound) = resolve_validate_bind(&store, None, "test", || Ok("s-1".to_string()))
         .await
         .expect("resolve");
     assert_eq!(bound, Some(active));
@@ -572,7 +572,7 @@ async fn resolve_validate_bind_falls_back_to_active() {
 #[tokio::test]
 async fn resolve_validate_bind_none_when_nothing_active() {
     let (store, _dir) = shared_store().await;
-    let (session_id, bound) = resolve_validate_bind(&store, None, "test", || "s-1".to_string())
+    let (session_id, bound) = resolve_validate_bind(&store, None, "test", || Ok("s-1".to_string()))
         .await
         .expect("resolve");
     assert_eq!(session_id, "s-1", "the projectless path must still mint");

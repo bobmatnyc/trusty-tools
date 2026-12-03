@@ -1,5 +1,9 @@
 # trusty-crate-contracts
 
+A test-only crate that holds the cross-crate contract tests, so no production crate dev-depends on another; it is never published.
+
+Nothing to configure here. Setup of the tools that use it goes through the Architect: run the installer, then `tm architect`.
+
 Test-only workspace member. It holds the tests that span two production crates,
 so that neither production crate has to dev-depend on the other.
 

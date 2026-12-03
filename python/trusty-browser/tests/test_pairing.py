@@ -38,15 +38,16 @@ async def paired(rig, name="gamma"):
 
 
 @pytest.fixture
-def keychain(monkeypatch):
+def keychain(monkeypatch, memory_keychain):
     # The real vault seals here; only the Chrome-host check is stubbed.
+    # #12451: the vault's wrapping key lives in `memory_keychain`, never the login Keychain.
     root = Path(tempfile.mkdtemp(dir="/tmp"))
     monkeypatch.setattr(service, "verify_chrome_host", lambda *_: None)
     yield root / "s"
     shutil.rmtree(root)
 
 
-def test_pair_is_idempotent_and_seals_exactly_one_key(keychain):
+def test_pair_is_idempotent_and_seals_exactly_one_key(keychain, memory_keychain):
     async def body():
         rig = Rig(keychain)
         rig.writers = []
@@ -65,6 +66,8 @@ def test_pair_is_idempotent_and_seals_exactly_one_key(keychain):
                 vault.unseal(keychain, "browser:" + cred["profile"], sealed)
                 == (cred["key"])
             )
+            # #12451: one wrapping key for this state, held in the in-memory keyring.
+            assert list(memory_keychain) == [(vault.SERVICE, str(keychain.resolve()))]
             reply, _ = await session(rig, cred)
             assert reply["ok"] and reply["profile"] == cred["profile"]
             browser.writer.close()

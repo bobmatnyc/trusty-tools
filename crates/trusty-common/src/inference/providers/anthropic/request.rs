@@ -374,6 +374,7 @@ mod tests {
             tool_call_id: None,
             name: None,
             cache_control: None,
+            reasoning: Vec::new(),
         };
         let req = ChatRequest::new(
             "claude-sonnet-4-5",
