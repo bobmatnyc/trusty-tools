@@ -125,6 +125,17 @@ rand_core          = { workspace = true }
 # #9066 (Architect Q2): `proc_pidinfo` for the macOS peer-pid lookup.
 libc               = { workspace = true }
 
+# #12302: the Architect dashboard port (`architect_dashboard`). Optional and
+# off by default: the routes are shadow-only until the cutover wires them.
+# The edge is console -> architect; trusty-architect is a leaf and never
+# depends back.
+trusty-architect   = { workspace = true, optional = true }
+
+[features]
+default = []
+# #12302: compile `architect_dashboard::router` and its adapter.
+architect-dashboard = ["dep:trusty-architect"]
+
 [dev-dependencies]
 tempfile       = { workspace = true }
 # #9076: tests build `HarnessEvent`s, whose `at` is a chrono timestamp.
