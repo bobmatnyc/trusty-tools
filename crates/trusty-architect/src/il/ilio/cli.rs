@@ -7,13 +7,16 @@
 //! and `collapse` against `$ILIO_PROJECT` (the ledger project directory) and
 //! `$ILIO_DIR` (R library, `epoch.json`). `check` exits 1 with
 //! `IL-REJECT ...` on stdout; a refused write exits 2 as `ilio: <msg>`. `record`
-//! is not ported. `apply` writes the ledger only (see `apply.rs`).
+//! is not ported. `apply` writes the ledger only (see `apply.rs`). #12502: an
+//! accepted `check` or `apply` prints its `IL-WARN LONG` lines on stderr.
 //! Test: `tests/il_ilio.rs`.
 
 use super::apply::apply_block;
 use super::check::check;
 use super::collapse::collapse;
+use super::warn::{log_warnings, warn_all};
 use super::{Lib, expand, fit_rows, parse_block, relay_text, table_rows};
+use crate::Clock as _;
 use crate::il::args::Spec;
 use crate::il::cli::{Cx, parse_args};
 use crate::il::error::{IlError, IlResult, invalid};
@@ -141,6 +144,9 @@ fn stdin_verb(
         }
         "check" => {
             let err = check(text, st, lib);
+            if err.is_none() {
+                warn(cx, "check", text);
+            }
             cx.out.println(err.as_deref().unwrap_or("OK"));
             Ok(i32::from(err.is_some()))
         }
@@ -157,8 +163,34 @@ fn stdin_verb(
             let mut ctx = cx.ctx();
             let msg = apply_block(ledger, &mut ctx, text, &who, no_dash)?;
             cx.out.println(&msg);
+            warn(cx, "apply", text);
             cx.flush_warnings(&ctx, "datg");
             Ok(0)
         }
+    }
+}
+
+/// Why: an accepted 241-400 character line warns, never refuses (#12502).
+/// What: ilio `warn(verb, text)`: each `IL-WARN LONG` line on stderr, and one
+/// `warn` row per line in `$ILIO_DIR/metrics.jsonl` (`ILIO_SESSION`, default
+/// `tm-architect`); a failed write prints `ilio: warning not logged: <e>`.
+/// With no `$ILIO_DIR` no row is written.
+/// Test: `ilio_check_warns_on_a_long_line_and_refuses_over_400`.
+fn warn(cx: &mut Cx, verb: &str, text: &str) {
+    let lines = warn_all(text);
+    for ln in &lines {
+        cx.out.eprintln(ln);
+    }
+    let Some(dir) = cx.env.get("ILIO_DIR").map(PathBuf::from) else {
+        return;
+    };
+    let session = cx
+        .env
+        .get("ILIO_SESSION")
+        .unwrap_or("tm-architect")
+        .to_owned();
+    let now = cx.clock.now_unix();
+    if let Err(e) = log_warnings(&dir, verb, &session, &lines, text, now) {
+        cx.out.eprintln(&format!("ilio: warning not logged: {e}"));
     }
 }

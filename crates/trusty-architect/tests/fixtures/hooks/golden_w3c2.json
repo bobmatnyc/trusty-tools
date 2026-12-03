@@ -1,18 +1,20 @@
 {
  "source": {
   "repo": "architect",
-  "commit": "703709e56fae6f8aa4459d49559e410c2548d83f",
-  "scripts_tree": "09fcd9b1be7f45b3e1bf1fb15b8a361e789d8fad",
+  "commit": "57cb71a473231f47a03d972ca6591353691d12b3",
+  "scripts_tree": "b4c6b6833deb61759c9545ce11dfd82010183ec7",
   "scripts": {
    "dashboard_jsonl.py": "871099de2c1734a6a8e855578b3dedbb0dccfba2",
    "dashboard_schema.py": "86d88516d389eaa4ed6c154b2e704f0f3fa22a22",
    "dashboard_store.py": "88086b86edac333febeb2f4078bbf4769d6e41e3",
+   "datg_store.py": "47f9cd833c7eb21eb36ca3d54c22f95b845f1905",
    "ids36.py": "c33da18526c2d101be65b915c9b4436b9880d36b",
-   "ilio-stop.py": "4865201dee86f727b0e1d1af236611314731fb37",
-   "ilio.py": "654fea57ee7d39cfc5aafd11d4ecf88b91850cee",
+   "ilio-stop.py": "4e0a5abbf3fe00a4fee3456a69cc65187e3bd2ff",
+   "ilio.py": "74c28eb7a602f053f970545b552bd5ef109dd632",
    "instructions_adr.py": "6ef418873e4ac414533b8046af715421d046da49",
-   "instructions_verify.py": "9e547264e231409e021f6639af72c6696dcf1d2f",
-   "pending_hook_dedupe.py": "7393f5bba181af6bccc56b158b48705fa922078e",
+   "instructions_verify.py": "1ed63ba50a7fa175599745650a3f782e8357be9c",
+   "msg_limits.py": "823257c42e4325e9d89be9e3be103f1c21c6d78d",
+   "pending_hook_dedupe.py": "92e9d3380320c56e2ce235c03d7eefc5f1b135d6",
    "task_tag.py": "cecf5a0671cf8eb9e88dca28a9a49063d9de4d9e",
    "technical_level.py": "91732a1bc39c9c227edf251b5b4dd1bb6a32860d"
   }
@@ -1151,12 +1153,205 @@
    "files": {
     "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": true, \"valid\": true, \"reject\": \"\", \"chars\": 78, \"fields\": 4, \"free\": true}\n"
    }
+  },
+  {
+   "name": "long-241-owner",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Ported.\\n```il\\ntask: aq-T01\\ndone: ported the reader\\npct: 20\\nnext: nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\\n```\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 1,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": true, \"valid\": true, \"reject\": \"\", \"chars\": 304, \"fields\": 4, \"free\": false}\n{\"ts\": \"2026-09-21T14:13:20Z\", \"event\": \"warn\", \"verb\": \"stop\", \"session\": \"tm-architect\", \"valid\": true, \"code\": \"LONG\", \"field\": \"next\", \"chars\": 304, \"fields\": 4}\n"
+   }
+  },
+  {
+   "name": "long-300-poll",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 10:00Z] wake\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Ported.\\n```il\\ntask: aq-T01\\ndone: ported the reader\\npct: 20\\nnext: nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\\n```\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 1,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": true, \"valid\": true, \"reject\": \"\", \"chars\": 363, \"fields\": 4, \"free\": false}\n{\"ts\": \"2026-09-21T14:13:20Z\", \"event\": \"warn\", \"verb\": \"stop\", \"session\": \"tm-architect\", \"valid\": true, \"code\": \"LONG\", \"field\": \"next\", \"chars\": 363, \"fields\": 4}\n"
+   }
+  },
+  {
+   "name": "long-400-owner",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Ported.\\n```il\\ntask: aq-T01\\ndone: ported the reader\\npct: 20\\nnext: nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\\n```\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 1,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": true, \"valid\": true, \"reject\": \"\", \"chars\": 463, \"fields\": 4, \"free\": false}\n{\"ts\": \"2026-09-21T14:13:20Z\", \"event\": \"warn\", \"verb\": \"stop\", \"session\": \"tm-architect\", \"valid\": true, \"code\": \"LONG\", \"field\": \"next\", \"chars\": 463, \"fields\": 4}\n"
+   }
+  },
+  {
+   "name": "long-240-owner",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Ported.\\n```il\\ntask: aq-T01\\ndone: ported the reader\\npct: 20\\nnext: nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\\n```\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 1,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": true, \"valid\": true, \"reject\": \"\", \"chars\": 303, \"fields\": 4, \"free\": false}\n"
+   }
+  },
+  {
+   "name": "long-401-owner",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Ported.\\n```il\\ntask: aq-T01\\ndone: ported the reader\\npct: 20\\nnext: nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\\n```\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "{\"decision\": \"block\", \"reason\": \"IL-REJECT LONG next: 401 > 400\"}",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": true, \"valid\": false, \"reject\": \"LONG\", \"chars\": 464, \"fields\": 4, \"free\": false}\n",
+    "stop-rejects.json": "{\"s1:0\": 1}"
+   }
+  },
+  {
+   "name": "long-401-poll",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 10:00Z] wake\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Ported.\\n```il\\ntask: aq-T01\\ndone: ported the reader\\npct: 20\\nnext: nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\\n```\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "{\"decision\": \"block\", \"reason\": \"IL-REJECT LONG next: 401 > 400\"}",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": true, \"valid\": false, \"reject\": \"LONG\", \"chars\": 464, \"fields\": 4, \"free\": false}\n",
+    "stop-rejects.json": "{\"s1:0\": 1}"
+   }
+  },
+  {
+   "name": "long-two-warns",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Ported.\\n```il\\ntask: aq-T01\\ndone: dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\\npct: 20\\nnext: nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\\n```\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 1,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": true, \"valid\": true, \"reject\": \"\", \"chars\": 600, \"fields\": 4, \"free\": false}\n{\"ts\": \"2026-09-21T14:13:20Z\", \"event\": \"warn\", \"verb\": \"stop\", \"session\": \"tm-architect\", \"valid\": true, \"code\": \"LONG\", \"field\": \"done\", \"chars\": 600, \"fields\": 4}\n{\"ts\": \"2026-09-21T14:13:20Z\", \"event\": \"warn\", \"verb\": \"stop\", \"session\": \"tm-architect\", \"valid\": true, \"code\": \"LONG\", \"field\": \"next\", \"chars\": 600, \"fields\": 4}\n"
+   }
+  },
+  {
+   "name": "long-warn-mode",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 10:00Z] wake\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Ported.\\n```il\\ntask: aq-T01\\ndone: ported the reader\\npct: 20\\nnext: nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\\n```\"}]}}"
+   ],
+   "env": {
+    "ILIO_MODE": "warn"
+   },
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": true, \"valid\": false, \"reject\": \"LONG\", \"chars\": 563, \"fields\": 4, \"free\": false}\n"
+   }
+  },
+  {
+   "name": "prose-poll-footer",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 10:00Z] wake\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"All done, here is the summary.\\nDashboard: [local](http://127.0.0.1:7890/) \\u2014 1 decisions, 0 blockers\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": false, \"valid\": false, \"reject\": \"NO-BLOCK\", \"chars\": 99, \"fields\": 0, \"free\": false}\n"
+   }
   }
  ],
  "dedupe": {
   "decide": [
    {
-    "ret": "USER STATE: active (owner signal)\nOWNER ANSWERS PENDING (relay now, r-183): dash:D2 (answer): pick fast; INTERACTIVE: D1 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx -> run scripts/start-architect-questions.sh D1; never a dialog in tm-architect; NUDGE N1: move it (relay to pm-a: check in and move it; then write nudge_cleared_at); NUDGE N2: move it too (relay to the owning PM: check in and move it; then write nudge_cleared_at); STATUS S1: how is it (write a status update, then status_at); S2 (status_request): plain; aq:T9 (architect_do): do the thing | task aq-T01 | session MISSING; T8 (architect_do): a titled do | task MISSING | session MISSING; ADDED #12 (issue, dashboard D9): add a page (added from the page, already filed; set il_steers K1 status filed); ADDED #13 (None, dashboard None): no type (added from the page, already filed; set il_steers K2 status filed)",
+    "ret": "USER STATE: active (owner signal)\nOWNER ANSWERS PENDING (relay now, r-183): dash:D2 (answer): pick fast; INTERACTIVE: D1 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx -> run scripts/start-architect-questions.sh D1; never a dialog in tm-architect; NUDGE N1: move it (relay to pm-a: check in and move it; then write nudge_cleared_at); NUDGE N2: move it too (relay to the owning PM: check in and move it; then write nudge_cleared_at); STATUS S1: how is it (write a status update, then status_at); S2 (status_request): plain; aq:T9 (architect_do): do the thing | task aq-T01 | session MISSING; T8 (architect_do): a titled do | task MISSING | session MISSING; ADDED #12 (issue, dashboard D9): add a page (added from the page, already filed; set il_steers K1 status filed); ADDED #13 (None, dashboard None): no type (added from the page, already filed; set il_steers K2 status filed)",
     "name": "all-kinds",
     "state": null,
     "after": "{\"s1\": {\"fp\": \"[[\\\"D1\\\", \\\"interactive\\\", 3.0], [\\\"D2\\\", \\\"answer\\\", 5.0], [\\\"K1\\\", \\\"ask\\\", 6.0], [\\\"K2\\\", \\\"ask\\\", 6.0], [\\\"N1\\\", \\\"nudge\\\", 1.0], [\\\"N2\\\", \\\"nudge\\\", 1.0], [\\\"S1\\\", \\\"status_request\\\", 2.0], [\\\"S2\\\", \\\"status_request\\\", 2.0], [\\\"T8\\\", \\\"architect_do\\\", 4.0], [\\\"T9\\\", \\\"architect_do\\\", 4.0]]\", \"last\": 1790000000.5, \"us\": \"active\", \"us_last\": 1790000000.5}}",
@@ -1563,7 +1758,7 @@
     }
    },
    {
-    "ret": "OWNER ANSWERS PENDING (relay now, r-183): a (k): éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+    "ret": "OWNER ANSWERS PENDING (relay now, r-183): a (k): ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé✓",
     "name": "unicode-text",
     "state": null,
     "after": "{\"s1\": {\"fp\": \"[[\\\"a\\\", \\\"k\\\", 1]]\", \"last\": 1790000000.5}}",

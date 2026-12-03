@@ -17,6 +17,7 @@ pub mod collapse;
 pub mod idre;
 pub mod newline;
 pub mod secret;
+pub mod warn; // #12502: IL-WARN LONG lines and their metrics rows.
 
 use crate::il::json::Json;
 use crate::pystr::{is_space, splitlines, strip};

@@ -209,19 +209,18 @@ pub fn plan(text: &str, st: &Json, who: &str, now: i64, no_dashboard: bool) -> I
     if !get(rows, "next").is_empty() {
         ops.push(obj([
             ("op", "session".into()),
-            ("next", cut(get(rows, "next"), 200).into()),
+            // #12502: stored whole; datg bounds `next` at 400.
+            ("next", get(rows, "next").into()),
         ]));
     }
     let tid = task_id(st, get(rows, "task"));
-    let note: String = cut(
-        &["decided", "delta"]
-            .iter()
-            .filter(|k| !get(rows, k).is_empty())
-            .map(|k| format!("{k}: {}", get(rows, k)))
-            .collect::<Vec<_>>()
-            .join("; "),
-        200,
-    );
+    // #12502: the note is stored whole; datg bounds the pulse at PULSE_MAX (820).
+    let note: String = ["decided", "delta"]
+        .iter()
+        .filter(|k| !get(rows, k).is_empty())
+        .map(|k| format!("{k}: {}", get(rows, k)))
+        .collect::<Vec<_>>()
+        .join("; ");
     if let Some(tid) = &tid
         && !note.is_empty()
     {
@@ -252,7 +251,8 @@ pub fn plan(text: &str, st: &Json, who: &str, now: i64, no_dashboard: bool) -> I
             ("op", "pulse".into()),
             ("id", tid.as_str().into()),
             ("pct", pct.into()),
-            ("progress_note", cut(get(rows, "done"), 200).into()),
+            // #12502: stored whole; datg bounds `progress_note` at 400.
+            ("progress_note", get(rows, "done").into()),
             ("est", or_null(get(rows, "est"))),
             ("remaining", or_null(get(rows, "remaining"))),
             ("progress_at", fmt_sec(now).into()),
@@ -277,7 +277,8 @@ pub fn plan(text: &str, st: &Json, who: &str, now: i64, no_dashboard: bool) -> I
             ops.push(obj([
                 ("op", "close".into()),
                 ("id", full.into()),
-                ("outcome", cut(outcome, 200).into()),
+                // #12502: stored whole; datg bounds `outcome` at 400.
+                ("outcome", outcome.into()),
             ]));
         }
     }
