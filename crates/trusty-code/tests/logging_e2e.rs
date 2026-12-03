@@ -8,19 +8,28 @@ const WARNING: &str = "durable-memory-test-warning";
 const PROTOCOL: &str = r#"{"jsonrpc":"2.0","id":1,"result":"ok"}"#;
 const FILE_LOG_CHILD_ENV: &str = "TCODE_FILE_LOG_TEST_CHILD";
 
+const PROFILE_INFO: &str = "synthetic-profile-info";
+const PROFILE_WARNING: &str = "synthetic-profile-warning";
+
+fn emit_profile_records() {
+    tracing::info!(target: "aws_config::profile::credentials", "{PROFILE_INFO}");
+    tracing::warn!(target: "aws_config::profile::credentials", "{PROFILE_WARNING}");
+}
+
 #[test]
 fn logging_child() {
     if std::env::var_os(CHILD_ENV).is_none() {
         return;
     }
     trusty_code::logging::init_tracing();
+    emit_profile_records();
     tracing::warn!("{WARNING}");
     println!("{PROTOCOL}");
 }
 
 #[test]
 fn unset_rust_log_keeps_warnings_on_stderr_and_stdout_protocol_clean() {
-    for rust_log in [None, Some("[invalid")] {
+    for rust_log in [None, Some("[invalid"), Some("trace")] {
         let mut command = Command::new(std::env::current_exe().expect("current test binary"));
         command
             .args(["--exact", "logging_child", "--nocapture"])
@@ -41,6 +50,8 @@ fn unset_rust_log_keeps_warnings_on_stderr_and_stdout_protocol_clean() {
             !stdout.contains(WARNING),
             "warning contaminated stdout: {stdout}"
         );
+        assert!(!stderr.contains(PROFILE_INFO));
+        assert!(stderr.contains(PROFILE_WARNING));
         assert!(stdout.lines().any(|line| line == PROTOCOL));
     }
 }
@@ -53,6 +64,7 @@ fn file_log_child() {
         return;
     }
     let _guard = trusty_code::logging::init_tracing_with_file_log();
+    emit_profile_records();
     tracing::info!("file-log-permissions-test-line");
 }
 
@@ -79,6 +91,7 @@ fn file_log_dir_and_current_file_are_owner_only() {
     command
         .args(["--exact", "file_log_child", "--nocapture"])
         .env(FILE_LOG_CHILD_ENV, "1")
+        .env("RUST_LOG", "trace")
         .env("HOME", home.path());
     let output = command.output().expect("run file_log_child");
     assert!(
@@ -113,7 +126,9 @@ fn file_log_dir_and_current_file_are_owner_only() {
             "log file {:?} mode was {file_mode:o}",
             entry.path()
         );
-        checked_a_file = true;
+        let contents = std::fs::read_to_string(entry.path()).expect("read rolled log");
+        assert!(!contents.contains(PROFILE_INFO));
+        checked_a_file |= contents.contains(PROFILE_WARNING);
     }
-    assert!(checked_a_file, "expected at least one rolled log file");
+    assert!(checked_a_file, "expected a rolled log containing the SDK warning");
 }

@@ -49,6 +49,7 @@ use std::path::PathBuf;
 
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::Layer as _;
+use tracing_subscriber::fmt::writer::MakeWriterExt as _;
 use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::util::SubscriberInitExt as _;
 
@@ -64,6 +65,15 @@ fn env_filter() -> EnvFilter {
     EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(DEFAULT_LOG_LEVEL))
 }
 
+/// The AWS SDK profile credential provider includes access key IDs in its INFO
+/// diagnostics (#12453). Apply this to both output writers so a verbose
+/// RUST_LOG cannot re-enable those records. Preserve warnings and errors.
+/// Test: `tests/logging_e2e.rs` exercises stderr and the rolling file.
+fn allow_log_record(meta: &tracing::Metadata<'_>) -> bool {
+    *meta.level() <= tracing::Level::WARN
+        || !meta.target().starts_with("aws_config::profile::credentials")
+}
+
 /// Initialise the global tracing subscriber.
 ///
 /// Why: All daemons and CLI entry points call this once at startup to ensure
@@ -74,7 +84,7 @@ fn env_filter() -> EnvFilter {
 pub fn init_tracing() {
     tracing_subscriber::fmt()
         .with_env_filter(env_filter())
-        .with_writer(std::io::stderr)
+        .with_writer(std::io::stderr.with_filter(allow_log_record))
         .init();
 }
 
@@ -88,7 +98,7 @@ pub fn init_tracing() {
 pub fn init_tracing_for_test() {
     let _ = tracing_subscriber::fmt()
         .with_env_filter(env_filter())
-        .with_writer(std::io::stderr)
+        .with_writer(std::io::stderr.with_filter(allow_log_record))
         .try_init();
 }
 
@@ -151,7 +161,7 @@ pub fn file_log_dir() -> PathBuf {
 /// (a subprocess with `HOME` pointed at a tempdir, for the same reason).
 pub fn init_tracing_with_file_log() -> Option<tracing_appender::non_blocking::WorkerGuard> {
     let stderr_layer = tracing_subscriber::fmt::layer()
-        .with_writer(std::io::stderr)
+        .with_writer(std::io::stderr.with_filter(allow_log_record))
         .with_filter(env_filter());
 
     let log_dir = file_log_dir();
@@ -163,7 +173,7 @@ pub fn init_tracing_with_file_log() -> Option<tracing_appender::non_blocking::Wo
             chmod_log_files_owner_only(&log_dir);
             let (non_blocking, guard) = tracing_appender::non_blocking(appender);
             let layer = tracing_subscriber::fmt::layer()
-                .with_writer(non_blocking)
+                .with_writer(non_blocking.with_filter(allow_log_record))
                 .with_ansi(false)
                 .with_filter(env_filter());
             (Some(layer), Some(guard))
