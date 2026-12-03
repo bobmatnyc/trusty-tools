@@ -55,6 +55,9 @@ use crate::workstreams::{SharedWorkstreamStore, WorkstreamStore};
 /// guarantee (see `SessionRegistry::shutdown_executions`'s docs).
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 
+/// Bound on the shutdown write of pending durable session slots (#12518).
+const DURABLE_SHUTDOWN_FLUSH: Duration = Duration::from_secs(5);
+
 /// Assemble the router (+ its session registry) with every method this
 /// build of `tcode` knows about, scoped to `project`.
 ///
@@ -258,6 +261,8 @@ pub async fn run_stdio(binding: ProjectBinding) -> Result<()> {
     let (router, sessions, _workstreams) = build_router(binding).await?;
     transport::run_stdio_loop(router).await?;
     sessions.shutdown_executions(SHUTDOWN_GRACE).await;
+    // #12518: one time-boxed write of pending durable slots, after executions.
+    sessions.shutdown_durable(DURABLE_SHUTDOWN_FLUSH).await;
     info!("tcode serve --stdio: stopped");
     Ok(())
 }

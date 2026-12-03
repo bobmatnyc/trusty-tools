@@ -12,7 +12,10 @@
 //! (`tc-session:<id>/<aspect>`), so it replaces the slot's previous drawer,
 //! and a [`RETENTION_DAYS`]-day `expires_at` refreshed on every write (owner
 //! decision Dyd). A failed write is logged, counted
-//! ([`DurableStore::failed_writes`]) and kept pending for the next flush.
+//! ([`DurableStore::failed_writes`]) and kept pending; the drain retries it
+//! on its own after `RETRY_BASE`, doubling to `RETRY_CAP`, until nothing
+//! is pending. `DurableStore::shutdown_flush` makes one time-boxed attempt
+//! at graceful shutdown.
 //! Only sessions minted or restored under a managed id are tracked; other
 //! sessions write nothing. The read side is `session::durable_restore`.
 //! Test: `session::durable_tests::*`, `task::protocol::durable_tests::*`.
@@ -37,6 +40,12 @@ pub const RETENTION_DAYS: i64 = 30;
 
 /// How long staged changes wait for siblings before the drain writes them.
 pub const COALESCE_WINDOW: Duration = Duration::from_millis(1500);
+
+/// First delay before the drain retries a failed write (#12518).
+pub const RETRY_BASE: Duration = Duration::from_secs(1);
+
+/// Longest delay between two retries of a failed write (#12518).
+pub const RETRY_CAP: Duration = Duration::from_secs(60);
 
 /// The ADR-0028 `<domain>` of every tcode session slot key.
 const SLOT_DOMAIN: &str = "tc-session";
@@ -150,6 +159,8 @@ pub struct DurableStore {
     write_lock: tokio::sync::Mutex<()>,
     wake: Arc<Notify>,
     drain_spawned: AtomicBool,
+    /// #12518: set by `shutdown_flush`; the drain stops retrying.
+    closed: AtomicBool,
     failed_writes: AtomicU64,
 }
 
@@ -162,6 +173,7 @@ impl DurableStore {
             write_lock: tokio::sync::Mutex::new(()),
             wake: Arc::new(Notify::new()),
             drain_spawned: AtomicBool::new(false),
+            closed: AtomicBool::new(false),
             failed_writes: AtomicU64::new(0),
         }
     }
@@ -332,15 +344,18 @@ impl DurableStore {
     }
 
     /// Book one slot's outcome: a success becomes the last-written value; a
-    /// failure is counted and re-queued unless a newer value is pending.
+    /// failure is counted, re-queued unless a newer value is pending, and
+    /// wakes the drain so it is retried even if the session stays idle.
     fn settle(&self, id: &str, aspect: SlotAspect, text: String, ok: bool) {
         if !ok {
             self.failed_writes.fetch_add(1, Ordering::Relaxed);
             warn!(
                 session_id = %id,
                 aspect = aspect.as_str(),
-                "durable session: slot write failed; kept pending for the next flush (#12518)"
+                "durable session: slot write failed; kept pending and retried with backoff (#12518)"
             );
+            // #12518: an explicit flush can fail while the drain is idle.
+            self.wake.notify_one();
         }
         let mut tracked = self.lock();
         let Some(t) = tracked.get_mut(id) else {
@@ -368,7 +383,40 @@ impl DurableStore {
         }
     }
 
+    /// Whether any tracked session has a slot waiting to be written.
+    fn has_pending(&self) -> bool {
+        self.lock().values().any(|t| !t.pending.is_empty())
+    }
+
+    /// Write every pending slot once, within `bound`, at graceful shutdown.
+    ///
+    /// Why: a change staged inside the coalesce window, or a write still
+    /// waiting on its retry, is lost when the daemon exits (#12518).
+    /// What: stops the drain's retries, then runs one pass over every session
+    /// with pending slots; gives up after `bound` so a hung trusty-memory
+    /// never holds shutdown. Returns whether the pass finished in time.
+    /// Test: `session::durable_tests::shutdown_flushes_pending_slots_within_a_bound`.
+    pub async fn shutdown_flush(&self, bound: Duration) -> bool {
+        self.closed.store(true, Ordering::Release);
+        let finished = tokio::time::timeout(bound, self.flush_all()).await.is_ok();
+        if !finished {
+            warn!(
+                bound_ms = bound.as_millis() as u64,
+                "durable session: shutdown flush timed out; pending slots not written (#12518)"
+            );
+        }
+        finished
+    }
+
     /// Spawn the coalescing drain once, when a tokio runtime is present.
+    ///
+    /// Why: a failed write must reach memory once it recovers, even when the
+    /// session never stages again (#12518).
+    /// What: one task per store. Idle, it waits for a wake and the coalesce
+    /// window; while slots stay pending after a pass it sleeps
+    /// `next_retry_delay` instead (no wake can shorten it). It holds only a
+    /// weak reference and ends when the store is dropped or shut down.
+    /// Test: `session::durable_tests::a_failed_write_is_retried_with_backoff_after_the_session_goes_idle`.
     fn ensure_drain(self: &Arc<Self>) {
         if self.drain_spawned.load(Ordering::Acquire) {
             return;
@@ -382,13 +430,24 @@ impl DurableStore {
         let weak = Arc::downgrade(self);
         let wake = Arc::clone(&self.wake);
         handle.spawn(async move {
+            let mut retry: Option<Duration> = None;
             loop {
-                wake.notified().await;
-                tokio::time::sleep(COALESCE_WINDOW).await;
+                match retry {
+                    Some(delay) => tokio::time::sleep(delay).await,
+                    None => {
+                        wake.notified().await;
+                        tokio::time::sleep(COALESCE_WINDOW).await;
+                    }
+                }
                 let Some(store) = weak.upgrade() else {
                     break;
                 };
+                if store.closed.load(Ordering::Acquire) {
+                    break;
+                }
                 store.flush_all().await;
+                // #12518: retry on a bounded backoff while anything is pending.
+                retry = store.has_pending().then(|| next_retry_delay(retry));
             }
         });
     }
@@ -409,6 +468,11 @@ impl DurableStore {
     pub(crate) fn pending_slots(&self, id: &str) -> usize {
         self.lock().get(id).map_or(0, |t| t.pending.len())
     }
+}
+
+/// The next retry delay: `RETRY_BASE` first, then doubled up to `RETRY_CAP`.
+fn next_retry_delay(previous: Option<Duration>) -> Duration {
+    previous.map_or(RETRY_BASE, |d| d.saturating_mul(2).min(RETRY_CAP))
 }
 
 fn job_json(job: &JobState, state: &str, ended_at: Option<DateTime<Utc>>) -> Value {

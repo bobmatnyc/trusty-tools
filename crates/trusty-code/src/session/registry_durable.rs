@@ -191,14 +191,25 @@ impl SessionRegistry {
             let _ = self.record_log(
                 id,
                 "warn",
-                "durable session state was not written to trusty-memory; it is retried on the \
-                 next change (#12518)",
+                "durable session state was not written to trusty-memory; it is retried with \
+                 backoff (#12518)",
             );
         }
     }
 
-    /// Stub for the shutdown flush (#12518); implemented by the next commit.
-    pub async fn shutdown_durable(&self, _bound: std::time::Duration) {}
+    /// Write every pending durable slot once, within `bound`, at shutdown.
+    ///
+    /// Why: the daemon's graceful exit must not drop staged or requeued
+    /// session state (#12518).
+    /// What: no-op without a durable store; otherwise
+    /// `DurableStore::shutdown_flush`. Call after executions are shut down,
+    /// so their final state is staged.
+    /// Test: `session::durable_tests::shutdown_flushes_pending_slots_within_a_bound`.
+    pub async fn shutdown_durable(&self, bound: std::time::Duration) {
+        if let Some(store) = &self.durable {
+            store.shutdown_flush(bound).await;
+        }
+    }
 
     /// Seed a PM transcript, from the restored text history when there is one.
     pub(super) fn seed_pm_transcript(&self, id: &str, system: &str, task: &str) -> Transcript {
