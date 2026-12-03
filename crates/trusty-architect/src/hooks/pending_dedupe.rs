@@ -99,14 +99,14 @@ fn req<'a>(i: &'a PyValue, k: &str) -> Result<&'a PyValue, PyErr> {
 }
 
 /// #12502 (baseline 57cb71a473): `ITEM_TEXT`, an item's text in a hook line.
-pub const ITEM_TEXT: usize = 120;
+pub(crate) const ITEM_TEXT: usize = 120;
 
 /// Why: a hard slice ended an item mid-word; the reader must see it is cut.
 /// What: `msg_limits.short(text, limit)`: `str(text or "")` with whitespace
 /// runs folded to one space; unchanged when it fits, else cut at the last
 /// word that fits, trailing ` ,;:-` dropped, and ended with `…`.
 /// Test: `pending_dedupe_matches_python_goldens` (`all-kinds`, `unicode-text`).
-pub fn short(v: &PyValue, limit: usize) -> String {
+pub(crate) fn short(v: &PyValue, limit: usize) -> String {
     let raw = if truthy(v) { py_str(v) } else { String::new() };
     let t: Vec<char> = raw
         .split(crate::pystr::is_space)
