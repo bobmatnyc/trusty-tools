@@ -24,9 +24,9 @@
 //! `tests/mcp_stub.rs` (the stub), and the unit tests in `tests.rs`.
 
 pub mod cli;
-pub mod rpc;
-pub mod tools;
-pub mod verbs;
+pub(crate) mod rpc;
+pub(crate) mod tools;
+pub(crate) mod verbs;
 
 #[cfg(test)]
 mod tests;
