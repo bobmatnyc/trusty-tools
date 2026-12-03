@@ -6,6 +6,7 @@
 
 use super::tests::{Fixture, fixture, payload, pm_env};
 use super::*;
+use crate::commands::pm_guard_bash::{CommitVerdict, evaluate_main_checkout_commit_command};
 use crate::commands::pm_guard_write_boundary::evaluate_main_checkout_write;
 use serde_json::json;
 
@@ -100,6 +101,47 @@ fn the_logged_architect_command_is_allowed_12429() {
     let fx = main_checkout();
     assert_eq!(anchor_writes(LOGGED_12429).err(), None);
     assert_eq!(verdict(&fx, LOGGED_12429), None);
+}
+
+/// 🔴 REGRESSION (#12429 AC1): the commit-placement rule (GP-019) also allows
+/// the logged command outside a main checkout. On tm 1.15.1 it refused it as a
+/// commit it "cannot place": the here-document body's apostrophe was read as
+/// an open quote. A commit in a real unclosed `(` is still refused (AC2), and
+/// so is the unclosed `$(` write control (GP-023).
+#[test]
+fn the_logged_architect_command_passes_the_commit_rule_12429() {
+    let outside = tempfile::tempdir().expect("tempdir");
+    let unplaced = |command: &str| {
+        matches!(
+            evaluate_main_checkout_commit_command(command, outside.path()),
+            Some(CommitVerdict::Deny(reason)) if reason.contains("cannot place it")
+        )
+    };
+    assert!(!unplaced(LOGGED_12429), "GP-019 refused the logged command");
+    for command in [
+        "( git commit -q -m \"a (b)\" <<'E'\nthe pane's box\nE",
+        "echo \"a (b)\"; ( git commit -m x\ncat > /tmp/f.txt <<'E'\nit's\nE",
+    ] {
+        assert!(unplaced(command), "allowed: {command}");
+    }
+    // #12429 AC1 on GP-023 (main-checkout write): the logged command is
+    // allowed from a main checkout; the unclosed `$(` control is refused by
+    // GP-023 itself, with its own text.
+    let fx = main_checkout();
+    let gp023 = |command: &str| {
+        evaluate_main_checkout_write("Bash", Some(&json!({ "command": command })), &fx.cwd)
+    };
+    assert_eq!(
+        gp023(LOGGED_12429),
+        None,
+        "GP-023 refused the logged command"
+    );
+    let control = "echo $(cp /tmp/x ~/Library/LaunchAgents/com.trusty.livecheck.plist";
+    let reason = gp023(control).unwrap_or_else(|| panic!("allowed: {control}"));
+    assert!(
+        reason.contains("Write target could not be placed") && reason.contains("never closes"),
+        "{control}: {reason}"
+    );
 }
 
 /// #12429: a body or substitution that never closes is still refused, and a
