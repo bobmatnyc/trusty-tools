@@ -399,6 +399,8 @@ fn the_ledger_mirror_matches_the_source() {
         "    OutcomeUnknown { error: String },",
         // The fold: the first intent keeps target and task; a later one reopens.
         ".and_modify(|e| e.outcome = open.clone())",
+        // #12453 (critic): an open intent reads `OutcomeUnknown` in `ta`.
+        "let open = Outcome::OutcomeUnknown {",
         "A completion with no intent before it is\n    /// ignored.",
     ] {
         declares(LEDGER, needle);

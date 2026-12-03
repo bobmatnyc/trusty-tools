@@ -93,6 +93,13 @@ enum LedgerRecord {
     },
 }
 
+/// The two fields read back from a line that is not a valid record (#12453).
+#[derive(Debug, Deserialize)]
+struct LooseRecord {
+    kind: String,
+    key: String,
+}
+
 impl LedgerRecord {
     fn version(&self) -> u32 {
         match self {
@@ -106,8 +113,8 @@ impl LedgerRecord {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskOutcome {
-    /// An intent with no completion after it. The console reads without
-    /// `ta`'s lock, so the handoff may still be running.
+    /// An open intent that is the ledger's last line: `ta` may still hold its
+    /// lock for this handoff. An earlier open intent reads `OutcomeUnknown`.
     Pending,
     /// The target accepted the work.
     Dispatched,
@@ -169,15 +176,21 @@ pub fn task_title(task: &str) -> String {
 /// What: reads at most [`LEDGER_WINDOW_BYTES`] from the end (bounded and
 /// FIFO-safe, as for the turn log), then folds the lines as `ta`'s
 /// `Ledger::entries` does: a key's harness, time and title come from its
-/// first intent; its outcome is its latest completion, or
-/// [`TaskOutcome::Pending`] when an intent is its last record; a completion
-/// with no intent before it is ignored. A line that is not a version-1
-/// record adds one to `skipped`, including a last line `ta` is appending.
+/// first intent; its outcome is its latest completion, or, when an intent is
+/// its latest record, [`TaskOutcome::OutcomeUnknown`] — except an intent that
+/// is the file's last line, which reads [`TaskOutcome::Pending`] because `ta`
+/// may still hold the lock for it. A completion with no intent before it is
+/// ignored. A line that is not a version-1 record adds one to `skipped`,
+/// including a last line `ta` is appending; when such a line still names
+/// `"kind":"done"` and a known key, that task reads
+/// [`TaskOutcome::OutcomeUnknown`].
 ///
 /// # Errors
 ///
 /// An I/O failure other than the file's absence, or a non-regular file.
 /// Test: `handoffs_intent_only_reads_pending`,
+/// `handoffs_an_open_intent_before_the_last_record_is_outcome_unknown`,
+/// `handoffs_an_unreadable_done_for_a_known_key_is_outcome_unknown`,
 /// `handoffs_lists_two_keys_newest_first`,
 /// `handoffs_skips_and_counts_a_malformed_line` (`tests/assistants_handoffs.rs`).
 pub fn read_ledger(path: &Path) -> std::io::Result<Option<HandoffList>> {
@@ -199,13 +212,34 @@ fn fold(raw: &[u8]) -> HandoffList {
     // Tasks in first-intent order; the ledger is append-only, so file order
     // is time order without trusting the `at` strings.
     let mut by_key: HashMap<String, usize> = HashMap::new();
-    for line in body.split(|b| *b == b'\n') {
-        let record = std::str::from_utf8(line)
-            .ok()
+    let mut lines = body.split(|b| *b == b'\n').peekable();
+    while let Some(line) = lines.next() {
+        // #12453 (critic HIGH): `ta` holds one exclusive lock per handoff, so
+        // only the file's last record can be an intent still in flight; an
+        // earlier open intent was abandoned and reads `outcome_unknown`, as
+        // `ta`'s `Ledger::entries` reads it.
+        let open = if lines.peek().is_none() {
+            TaskOutcome::Pending
+        } else {
+            TaskOutcome::OutcomeUnknown
+        };
+        let text = std::str::from_utf8(line).ok();
+        let record = text
             .and_then(|text| serde_json::from_str::<LedgerRecord>(text).ok())
             .filter(|r| r.version() == LEDGER_RECORD_VERSION);
         match record {
-            None => list.skipped += 1,
+            None => {
+                list.skipped += 1;
+                // #12453 (critic MEDIUM): an unreadable completion for a known
+                // key must not leave the task reading as progress.
+                let loose = text.and_then(|t| serde_json::from_str::<LooseRecord>(t).ok());
+                if let Some(LooseRecord { kind, key }) = loose
+                    && kind == "done"
+                    && let Some(&i) = by_key.get(&key)
+                {
+                    list.tasks[i].outcome = TaskOutcome::OutcomeUnknown;
+                }
+            }
             Some(LedgerRecord::Intent {
                 key,
                 at,
@@ -213,14 +247,14 @@ fn fold(raw: &[u8]) -> HandoffList {
                 task,
                 ..
             }) => match by_key.get(&key) {
-                Some(&i) => list.tasks[i].outcome = TaskOutcome::Pending,
+                Some(&i) => list.tasks[i].outcome = open,
                 None => {
                     by_key.insert(key.clone(), list.tasks.len());
                     list.tasks.push(Task {
                         key,
                         harness: target,
                         at,
-                        outcome: TaskOutcome::Pending,
+                        outcome: open,
                         title: task_title(&task),
                     });
                 }
