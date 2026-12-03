@@ -4,8 +4,9 @@
 //! `dashboard_alerts.py`, `dashboard_projects.py` (slice 1),
 //! `dashboard_viz.py`, `dashboard_tasks.py` and `factory_tasks.window_pct`
 //! (slice 2), `dashboard_pane.py`, `dashboard_pane_tail.py` and
-//! `dashboard_tasks.activity` (slice 3); the server sends their JSON text as
-//! is, so the text must match byte for byte.
+//! `dashboard_tasks.activity` (slice 3), `brief_views.py` and
+//! `dashboard_media.py` (slice 4); the server sends their JSON text as is,
+//! so the text must match byte for byte.
 //! What: each case of `tests/fixtures/views/golden_<view>.json` (recorded by
 //! `gen.py` from the freeze) is written into a fresh temp root, the Rust view
 //! runs with the same fakes (clock, tmux, registry, lifecycle, home, store,
@@ -13,7 +14,7 @@
 //! answer (with the root written `$ROOT`) must equal the recorded `expect`;
 //! a recorded `raised` must be the same `ViewsError`. Each case also proves
 //! the view wrote nothing: the tree's paths, sizes, modes and mtimes are
-//! unchanged.
+//! unchanged (a media `store` case writes, and records what it left).
 //! Test: this file.
 
 use std::cell::RefCell;
@@ -25,7 +26,7 @@ use std::sync::Arc;
 
 use trusty_architect::dashboard::views::ViewsError;
 use trusty_architect::dashboard::views::{
-    activity, alerts, archctx, il, pane, pane_tail, projects, tasks, viz,
+    activity, alerts, archctx, briefs, il, media, media_ids, pane, pane_tail, projects, tasks, viz,
 };
 use trusty_architect::il::Json;
 use trusty_architect::lifecycle::Row;
@@ -89,6 +90,11 @@ fn materialize(root: &str, files: &Json) {
             s => s.s("repeat").repeat(count(s)).into_bytes(),
         };
         std::fs::write(&p, data).expect("write");
+        if let Some(m) = spec.i("mtime") {
+            let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(m.unsigned_abs());
+            let f = std::fs::File::options().write(true).open(&p).expect("open");
+            f.set_modified(t).expect("mtime");
+        }
         if let Some(mode) = spec.i("mode") {
             let mode = u32::try_from(mode).expect("mode");
             std::fs::set_permissions(&p, std::fs::Permissions::from_mode(mode)).expect("chmod");
@@ -225,6 +231,8 @@ fn run(view: &str, c: &Json) -> Result<String, ViewsError> {
         "tasks" => run_tasks(c),
         "pane" => run_pane(c),
         "activity" => run_activity(c),
+        "briefs" => run_briefs(c),
+        "media" => run_media(c),
         other => panic!("unknown view {other}"),
     }
 }
@@ -270,12 +278,15 @@ fn check_kind(view: &str, kind: Option<&str>) {
         let root_s = root.to_string_lossy().into_owned();
         materialize(&root_s, case.get("files").expect("files"));
         let before = snapshot(&root);
-        let got = run(view, &expand_json(case.get("call").expect("call"), &root_s));
-        assert_eq!(
-            before,
-            snapshot(&root),
-            "{view}/{name}: the view changed the tree"
-        );
+        let call = expand_json(case.get("call").expect("call"), &root_s);
+        let got = run(view, &call);
+        if call.s("kind") != "store" {
+            assert_eq!(
+                before,
+                snapshot(&root),
+                "{view}/{name}: the view changed the tree"
+            );
+        }
         let want = case.get("expect").expect("expect");
         let ok = match (&got, want.get("raised")) {
             (Err(e), Some(r)) => shrink(&e.to_string(), &root_s) == r.as_str().unwrap_or_default(),
@@ -812,4 +823,252 @@ fn run_activity(c: &Json) -> Result<String, ViewsError> {
         })
         .collect();
     activity::activity(&items, num(c.get("now")), Path::new(c.s("db")))
+}
+
+// ---------------------------------------------------------------- slice 4
+
+#[test]
+fn briefs_matches_python_goldens() {
+    check("briefs");
+}
+
+#[test]
+fn media_matches_python_goldens() {
+    check_kind("media", Some("resolve"));
+    check_kind("media", Some("list"));
+}
+
+#[test]
+fn media_ids_matches_python_goldens() {
+    check_kind("media", Some("store"));
+}
+
+#[test]
+fn slice4_goldens_record_the_frozen_source() {
+    for (view, script) in [
+        ("briefs", "brief_views.py"),
+        ("briefs", "brief_ids.py"),
+        ("media", "dashboard_media.py"),
+        ("media", "brief_views.py"),
+        ("media", "dashboard_store.py"),
+    ] {
+        let g = golden(view);
+        let src = g.get("source").expect("source");
+        assert_eq!(src.s("repo"), "architect");
+        assert_eq!(src.s("commit").len(), 40, "{view}: full freeze sha");
+        assert!(
+            src.get("scripts").and_then(|x| x.get(script)).is_some(),
+            "{view}: {script} recorded"
+        );
+    }
+}
+
+/// A string as Python's `json.dumps` writes it (`ensure_ascii=True`).
+fn py_jstr(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            c if c.is_ascii() && !c.is_ascii_control() => out.push(c),
+            c => {
+                let mut buf = [0u16; 2];
+                for u in c.encode_utf16(&mut buf) {
+                    out.push_str(&format!("\\u{u:04x}"));
+                }
+            }
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn py_list(items: &[String]) -> String {
+    format!("[{}]", items.join(", "))
+}
+
+fn raised_json(e: &ViewsError) -> String {
+    format!("{{\"raised\": {}}}", py_jstr(&e.to_string()))
+}
+
+fn strs(j: &Json) -> Vec<String> {
+    j.as_arr()
+        .unwrap_or_default()
+        .iter()
+        .map(|x| x.as_str().unwrap_or_default().to_owned())
+        .collect()
+}
+
+fn projects_of(c: &Json) -> Vec<(String, String)> {
+    c.arr("projects")
+        .iter()
+        .map(|p| {
+            let v = strs(p);
+            (v[0].clone(), v[1].clone())
+        })
+        .collect()
+}
+
+/// gen_slice4.DENIED.
+fn deny(segs: &[String], name: &str) -> bool {
+    segs.iter()
+        .any(|x| x.starts_with('.') || x == "node_modules" || x == "target")
+        || name.to_lowercase().contains("secret")
+}
+
+fn run_briefs(c: &Json) -> Result<String, ViewsError> {
+    match c.s("kind") {
+        "parse" => Ok(py_list(
+            &c.arr("paths")
+                .iter()
+                .map(
+                    |p| match briefs::parse_brief_json(p.as_str().unwrap_or_default()) {
+                        Ok(t) => format!("{{\"ok\": {t}}}"),
+                        Err(e) => raised_json(&e),
+                    },
+                )
+                .collect::<Vec<_>>(),
+        )),
+        "mark" => {
+            let rows = c.get("rows").map_or_else(|| "[]".into(), Json::dump);
+            let items = c.get("items").map(Json::dump);
+            let pinned = c.get("pinned").map_or_else(|| "[]".into(), Json::dump);
+            let for_you = items.as_deref().map(|i| (i, pinned.as_str()));
+            briefs::mark_briefs(&rows, c.s("registry"), for_you)
+        }
+        "roots" => {
+            let projects = projects_of(c);
+            Ok(py_list(
+                &c.arr("queries")
+                    .iter()
+                    .map(|q| {
+                        let a = q.as_arr().unwrap_or_default();
+                        let roots = briefs::project_roots(
+                            &projects,
+                            a[0].as_str().unwrap_or_default(),
+                            &strs(&a[1]),
+                            c.s("archive"),
+                        );
+                        py_list(&roots.iter().map(|r| py_jstr(r)).collect::<Vec<_>>())
+                    })
+                    .collect::<Vec<_>>(),
+            ))
+        }
+        _ => {
+            let mut got = briefs::archived_files(&projects_of(c), c.s("archive"));
+            got.sort();
+            Ok(py_list(
+                &got.iter()
+                    .map(|(p, segs, real)| {
+                        let segs: Vec<String> = segs.iter().map(|s| py_jstr(s)).collect();
+                        format!("[{}, {}, {}]", py_jstr(p), py_list(&segs), py_jstr(real))
+                    })
+                    .collect::<Vec<_>>(),
+            ))
+        }
+    }
+}
+
+/// Every file path under `root`, dot names left out, as gen_slice4._tree lists them.
+fn tree(root: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).expect("readdir") {
+            let p = e.expect("entry").path();
+            let name = p.file_name().expect("name").to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                continue;
+            }
+            if std::fs::metadata(&p).is_ok_and(|m| m.is_dir()) {
+                if !std::fs::symlink_metadata(&p)
+                    .expect("lstat")
+                    .file_type()
+                    .is_symlink()
+                {
+                    stack.push(p);
+                }
+            } else {
+                let rel = p.strip_prefix(root).expect("under root");
+                out.push(rel.to_string_lossy().into_owned());
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+fn run_media(c: &Json) -> Result<String, ViewsError> {
+    let projects = projects_of(c);
+    let archive = c.s("archive");
+    let briefs_json = c.get("briefs").map_or_else(|| "[]".into(), Json::dump);
+    let types = strs(c.get("types").unwrap_or(&Json::Null));
+    let types: Vec<&str> = types.iter().map(String::as_str).collect();
+    match c.s("kind") {
+        "resolve" => Ok(py_list(
+            &c.arr("queries")
+                .iter()
+                .map(|q| {
+                    let a = q.as_arr().unwrap_or_default();
+                    let md = matches!(a[2], Json::Bool(true));
+                    let p = a[0].as_str().unwrap_or_default();
+                    media::resolve_media(&projects, p, &strs(&a[1]), &deny, md, archive)
+                        .map_or_else(|| "null".to_owned(), |r| py_jstr(&r))
+                })
+                .collect::<Vec<_>>(),
+        )),
+        "list" => media::media_rows(None, &projects, &types, &deny, &briefs_json, archive),
+        _ => {
+            let root = archive
+                .strip_suffix("/archive")
+                .expect("archive under root");
+            let store = if c.get("no_store").is_some_and(Json::truthy) {
+                None
+            } else {
+                let clock = Arc::new(trusty_architect::FakeClock::new(NOW));
+                Some(media_ids::MediaStore::open(
+                    &format!("{root}/oq"),
+                    "dir",
+                    "views-test",
+                    clock,
+                )?)
+            };
+            let got = match c.s("op") {
+                "rows" => media::media_rows(
+                    store.as_ref(),
+                    &projects,
+                    &types,
+                    &deny,
+                    &briefs_json,
+                    archive,
+                ),
+                "brief_rows" => {
+                    media::brief_rows(store.as_ref(), &projects, &briefs_json, &deny, archive)
+                }
+                _ => media_ids::archive_media(
+                    store.as_ref().expect("archive needs a store"),
+                    &projects,
+                    c.s("id"),
+                    &deny,
+                    archive,
+                    &|| "20251202T182640Z".to_owned(),
+                ),
+            };
+            let result = got.unwrap_or_else(|e| raised_json(&e));
+            let docs = match &store {
+                Some(s) => s.media_docs_json()?,
+                None => "[]".to_owned(),
+            };
+            let files: Vec<String> = tree(Path::new(root)).iter().map(|f| py_jstr(f)).collect();
+            Ok(format!(
+                "{{\"result\": {result}, \"docs\": {docs}, \"tree\": {}}}",
+                py_list(&files)
+            ))
+        }
+    }
 }
