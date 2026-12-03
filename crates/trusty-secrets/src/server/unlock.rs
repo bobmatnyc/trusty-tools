@@ -236,8 +236,9 @@ fn read_blob(
             let _ = tx.send(store.read_blob_settled());
         })
         .map_err(|_| ErrorKind::Internal)?;
-    // See #7524: an abandoned read stays blocked on its prompt; it holds
-    // nothing and writes nothing.
+    // See #7524: an abandoned read stays blocked on its prompt and writes
+    // nothing; during its settled second read it holds the blob's write
+    // lock until that read returns (#12479).
     match rx.recv_timeout(keychain_wait()) {
         Ok(read) => read.map_err(ErrorKind::from),
         Err(_) => Err(ErrorKind::BackendTimeout),

@@ -127,8 +127,11 @@ fn backup_lacking(store: &BlobStore, blob: &Blob) -> Result<usize, SecretsError>
 ///
 /// Why: a blob lost after `finish` leaves the backup as the last copy.
 /// What: never overwrites an item that exists, so a value changed since the
-/// migration stays; a failed write or read-back stops it with an error.
-/// Test: `rollback_with_a_lost_blob_restores_from_the_backup`.
+/// migration stays; a failed write or read-back stops it with an error. A
+/// read-back mismatch removes the item (best effort) and names the count
+/// restored, so a re-run retries it and migrate still refuses.
+/// Test: `rollback_with_a_lost_blob_restores_from_the_backup`,
+/// `rollback_with_a_garbled_restore_removes_it_and_keeps_the_backup`.
 fn restore_missing(
     store: &BlobStore,
     backup: &Blob,
@@ -153,13 +156,20 @@ fn restore_missing(
     if dry_run {
         return Ok(report);
     }
-    for (id, value) in missing.items() {
+    for (restored, (id, value)) in missing.items().enumerate() {
         store.items().write(id, value)?;
         let back = store.items().read(id)?;
         if back.as_deref().map(String::as_str) != Some(value) {
+            // #12479: a bad item left in place reads as present, so a re-run
+            // would skip it and migrate would overwrite the backup with it.
+            let _ = store.items().delete(id);
             return Err(item_error(
                 id,
-                "the read-back does not match what was written",
+                format!(
+                    "rollback stopped after restoring {restored} items: the read-back \
+                     does not match what was written, so the item was removed; run \
+                     `tm secrets migrate --rollback` again"
+                ),
             ));
         }
     }
