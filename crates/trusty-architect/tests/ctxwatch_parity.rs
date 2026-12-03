@@ -1,7 +1,8 @@
 //! #12294 W3e-1: the ctx-watch goldens replay against the port.
 //!
-//! `fixtures/ctxwatch/gen.py` ran the frozen `ctx-watch.py` (P2 freeze
-//! `0fbbc81eed`) on synthetic worlds: a session registry (pid 1 alive, pid
+//! `fixtures/ctxwatch/gen.py` ran the bundled `ctx-watch.py`
+//! (`python/trusty-architect/scripts` at `6ef3c3d5ad`, #12433; recorded from the
+//! P2 freeze `0fbbc81eed` before) on synthetic worlds: a session registry (pid 1 alive, pid
 //! 99999999 dead; liveness is `kill(pid, 0)`, nothing is signalled),
 //! transcripts, IL state, a schedule, `ctx-cycle.jsonl` and a debounce
 //! state, all under one temp dir. Each run here rebuilds the world, runs
@@ -10,7 +11,8 @@
 //! port's stderr is the script's plus its `ctx-watch: warning:` lines;
 //! [`WARNINGS`] pins which case warns about what, and every other case must
 //! not warn. [`DEPARTURES`] lists the case the port answers differently on
-//! purpose (see the README), with the check that holds instead.
+//! purpose (see the README), with the check that holds instead;
+//! [`ARCHITECT_BAR`] is the kept Architect-only bar (#12433).
 
 mod golden_source;
 
@@ -18,7 +20,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
-use golden_source::source_problems;
+use golden_source::bundled_source_problems;
 use serde_json::Value;
 use trusty_architect::SystemClock;
 use trusty_architect::ctxwatch::cli::{Deps, live_pid, run};
@@ -56,17 +58,41 @@ const DEPARTURES: [&str; 1] = ["schedule-bad-threshold-stops"];
 /// prints one `ctx-watch: error: ` line and exits 1.
 const FAIL_CLOSED: [&str; 1] = ["state-malformed-reads-empty"];
 
+/// #12433: the port keeps the Architect-only bar (`thresholds.architect_bar_ctx`,
+/// D8f) that the bundled copy dropped. In this case the Architect's guard
+/// moves to 110% of 450k, so the bundled copy's `tm-architect` S5 line is not
+/// printed and its proxy row fires S2 only.
+const ARCHITECT_BAR: &str = "architect-bar";
+
+/// The bundled answer with the Architect's S5 withheld, for [`ARCHITECT_BAR`].
+fn without_architect_s5(text: &str) -> String {
+    let arch = r#""session": "tm-architect""#;
+    text.split_inclusive('\n')
+        .filter(|l| !(l.contains(arch) && l.contains(r#""signal": "S5""#)))
+        .map(|l| {
+            if l.contains(arch) {
+                l.replace(r#""fired": ["S2", "S5"]"#, r#""fired": ["S2"]"#)
+            } else {
+                l.to_owned()
+            }
+        })
+        .collect()
+}
+
 const WARN: &str = "ctx-watch: warning: ";
 
-/// Why: a golden is parity evidence only against the frozen scripts it came from.
-/// What: `source` names the freeze and the three scripts the run loaded.
+/// Why: a golden is parity evidence only against the scripts it came from.
+/// What: #12433: `bundled_source` names the bundled commit and the two scripts the run loaded.
 /// Test: this test.
 #[test]
 fn ctxwatch_golden_records_its_source() {
     let g = golden();
-    assert_eq!(source_problems(&g), Vec::<String>::new());
-    for s in ["ctx-watch.py", "self-ctx.py", "ctx_bar.py"] {
-        assert!(g["source"]["scripts"].get(s).is_some(), "{s} has no source");
+    assert_eq!(bundled_source_problems(&g), Vec::<String>::new());
+    for s in ["ctx-watch.py", "self-ctx.py"] {
+        assert!(
+            g["bundled_source"]["scripts"].get(s).is_some(),
+            "{s} has no source"
+        );
     }
 }
 
@@ -174,6 +200,14 @@ fn ctxwatch_goldens_replay_against_the_port() {
                 continue;
             }
             check("code", Value::from(out.code), &want["code"]);
+            let mut want = want.clone();
+            if name == ARCHITECT_BAR {
+                for k in ["stdout", "proxy"] {
+                    let text = want[k].as_str().map(without_architect_s5);
+                    want[k] = text.map_or(Value::Null, Value::String);
+                }
+            }
+            let want = &want;
             check("stdout", Value::String(scrub(&out.stdout)), &want["stdout"]);
             if DEPARTURES.contains(&name) {
                 let last = want["stderr"]
@@ -384,21 +418,48 @@ fn the_golden_pids_read_alive_and_dead() {
     assert!(!live_pid(g["dead_pid"].as_i64().expect("dead")));
 }
 
-/// See #12433: the PM bar stays at 350k and
-/// "approaching" at 90% of it, in ctx-watch's defaults and the poller's bar.
+/// Why: #12433 ruling: the built-in bar is the bundled copy's, 250k with
+/// "approaching" at 220k; the poller's PM bar (bundled `ctx_bar.py`) stays 350k.
+/// What: `DEFAULT_THRESHOLDS` and `thresholds_for` with no schedule thresholds.
 /// Test: this test.
 #[test]
-fn ctx_watch_keeps_the_350k_pm_bar_and_approaches_at_90_percent() {
-    use trusty_architect::ctxwatch::DEFAULT_THRESHOLDS;
-    use trusty_architect::poller::ctx_bar::{PM_APPROACH, PM_BAR, levels_for_bar};
+fn ctx_watch_defaults_are_the_bundled_250k_bar() {
+    use trusty_architect::ctxwatch::{DEFAULT_THRESHOLDS, thresholds_for};
+    use trusty_architect::il::json::Json;
+    use trusty_architect::poller::ctx_bar::{PM_APPROACH, PM_BAR};
     let get = |k: &str| {
         DEFAULT_THRESHOLDS
             .iter()
             .find(|(n, _)| *n == k)
             .map(|(_, v)| *v)
     };
-    assert_eq!(get("bar_ctx"), Some(350_000));
-    assert_eq!(get("approach_ctx"), Some(315_000));
+    assert_eq!(get("bar_ctx"), Some(250_000));
+    assert_eq!(get("approach_ctx"), Some(220_000));
+    let sched = Json::parse(r#"{"sessions": []}"#).expect("sched");
+    let entry = Json::parse(r#"{"name": "tm-x", "project": "/p"}"#).expect("entry");
+    let th = thresholds_for(&sched, &entry).expect("thresholds");
+    assert_eq!(th.num("bar_ctx").expect("bar"), 250_000.0);
+    assert_eq!(th.num("approach_ctx").expect("approach"), 220_000.0);
     assert_eq!((PM_BAR, PM_APPROACH), (350_000, 315_000));
-    assert_eq!(levels_for_bar(PM_BAR).1, PM_BAR * 9 / 10);
+}
+
+/// Why: #12433 ruling: an installation's own bar lives in its schedule and wins.
+/// What: `thresholds.bar_ctx` / `approach_ctx` in the schedule override the
+/// defaults, and an entry's own `thresholds` override the schedule's.
+/// Test: this test.
+#[test]
+fn ctx_watch_schedule_thresholds_win_over_the_defaults() {
+    use trusty_architect::ctxwatch::thresholds_for;
+    use trusty_architect::il::json::Json;
+    let sched = Json::parse(r#"{"thresholds": {"bar_ctx": 350000, "approach_ctx": 315000}}"#)
+        .expect("sched");
+    let entry = Json::parse(r#"{"name": "tm-x", "project": "/p"}"#).expect("entry");
+    let th = thresholds_for(&sched, &entry).expect("thresholds");
+    assert_eq!(th.num("bar_ctx").expect("bar"), 350_000.0);
+    assert_eq!(th.num("approach_ctx").expect("approach"), 315_000.0);
+    let own = Json::parse(r#"{"name": "tm-x", "thresholds": {"bar_ctx": 300000}}"#)
+        .expect("own");
+    let th = thresholds_for(&sched, &own).expect("thresholds");
+    assert_eq!(th.num("bar_ctx").expect("bar"), 300_000.0);
+    assert_eq!(th.num("approach_ctx").expect("approach"), 315_000.0);
 }
