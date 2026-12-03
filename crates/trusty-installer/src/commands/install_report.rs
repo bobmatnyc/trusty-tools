@@ -298,7 +298,7 @@ impl InstallReport {
     /// #12488: [`Self::tm_deployment`] is folded into `audit`, so the tail
     /// never reads `clean` while `tm doctor`'s `deployment` row fails.
     /// Test: `tests::a_deployment_drift_flips_all_ok`,
-    /// `a_fresh_home_deployment_gap_is_never_reported_clean_12488`.
+    /// `a_real_tm_deployment_gap_is_never_reported_clean_12488`.
     pub(super) fn with_deployment(
         mut self,
         audit: Option<crate::commands::deployment_record::DeploymentAudit>,
@@ -383,7 +383,7 @@ impl InstallReport {
     /// Why: `--no-verify` skips the audit, and the run must still not exit 0
     /// over a deployment tm's check failed or could not run.
     /// What: attaches `finding`; any finding flips `all_ok`.
-    /// Test: `a_fresh_home_deployment_gap_is_never_reported_clean_12488`.
+    /// Test: `a_real_tm_deployment_gap_is_never_reported_clean_12488`.
     pub(super) fn with_tm_deployment(
         mut self,
         finding: Option<crate::commands::deployment_record::DriftFinding>,

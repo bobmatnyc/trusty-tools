@@ -232,7 +232,7 @@ impl DeploymentAudit {
     ///
     /// Why: `tctl install` folds tm's own deployment check into its audit, so
     /// the tail reads `clean` only when that check passed too.
-    /// Test: `a_fresh_home_deployment_gap_is_never_reported_clean_12488`.
+    /// Test: `a_real_tm_deployment_gap_is_never_reported_clean_12488`.
     pub fn with_finding(self, finding: DriftFinding) -> Self {
         let mut findings = self.findings;
         findings.push(finding);
