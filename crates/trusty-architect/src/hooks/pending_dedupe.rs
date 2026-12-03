@@ -98,19 +98,43 @@ fn req<'a>(i: &'a PyValue, k: &str) -> Result<&'a PyValue, PyErr> {
     get(i, k).ok_or_else(|| key_err(k))
 }
 
-/// `i[k][:60]` of a str value.
-fn text60(v: &PyValue) -> Result<String, PyErr> {
-    match v {
-        PyValue::Str(s) => Ok(s.chars().take(60).collect()),
-        // #12291: the script slices a list too; the port refuses any non-str text.
-        other => Err(PyErr::new(
-            "TypeError",
-            format!(
-                "'{}' object is not subscriptable",
-                crate::pyval::type_name(other)
-            ),
-        )),
+/// #12502 (baseline 57cb71a473): `ITEM_TEXT`, an item's text in a hook line.
+pub const ITEM_TEXT: usize = 120;
+
+/// Why: a hard slice ended an item mid-word; the reader must see it is cut.
+/// What: `msg_limits.short(text, limit)`: `str(text or "")` with whitespace
+/// runs folded to one space; unchanged when it fits, else cut at the last
+/// word that fits, trailing ` ,;:-` dropped, and ended with `…`.
+/// Test: `pending_dedupe_matches_python_goldens` (`all-kinds`, `unicode-text`).
+pub fn short(v: &PyValue, limit: usize) -> String {
+    let raw = if truthy(v) { py_str(v) } else { String::new() };
+    let t: Vec<char> = raw
+        .split(crate::pystr::is_space)
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .collect();
+    if t.len() <= limit {
+        return t.into_iter().collect();
     }
+    let mut head = &t[..limit.saturating_sub(1)];
+    if t.get(limit.saturating_sub(1)) != Some(&' ')
+        && let Some(sp) = head.iter().rposition(|c| *c == ' ')
+        && sp > 0
+    {
+        head = &head[..sp];
+    }
+    let kept: String = head.iter().collect();
+    format!(
+        "{}\u{2026}",
+        kept.trim_end_matches([' ', ',', ';', ':', '-'])
+    )
+}
+
+/// `_cut(i[k])`: [`short`] at [`ITEM_TEXT`] (#12502; was `i[k][:60]`).
+fn cut(v: &PyValue) -> String {
+    short(v, ITEM_TEXT)
 }
 
 /// `x or y`, formatted with `str()`.
@@ -131,8 +155,8 @@ fn qid(i: &PyValue) -> Result<String, PyErr> {
 /// `architect_do_text(i)`.
 fn architect_do_text(i: &PyValue) -> Result<String, PyErr> {
     let title = match get(i, "title") {
-        Some(t) if truthy(t) => text60(t)?,
-        _ => text60(req(i, "text")?)?,
+        Some(t) if truthy(t) => cut(t),
+        _ => cut(req(i, "text")?),
     };
     let task = or_str(get(i, "task"), || Ok("MISSING".into()))?;
     let session = or_str(get(i, "session"), || Ok("MISSING".into()))?;
@@ -147,7 +171,7 @@ fn item_text(i: &PyValue) -> Result<String, PyErr> {
     let kind = req(i, "kind")?;
     let k = |s: &str| is_str(Some(kind), s);
     let id = || req(i, "id").map(py_str);
-    let text = || req(i, "text").and_then(text60);
+    let text = || req(i, "text").map(cut);
     Ok(if k("interactive") {
         let id = id()?;
         format!(

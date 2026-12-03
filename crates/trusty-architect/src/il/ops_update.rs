@@ -17,6 +17,9 @@ use super::ops::{Ctx, Ev, bucket, ev, find, slot};
 use super::wip::{promote_overflow, rebalance, wip_cap, wip_count};
 use crate::pystr::strip;
 
+/// #12502: datg `PULSE_MAX`, an il block's `decided: ..; delta: ..` note (two 400-character lines, joined).
+pub const PULSE_MAX: usize = 820;
+
 /// `evidence_warning`: a closing task whose outcome cites nothing checkable.
 fn evidence_warning(o: &Json, warnings: &mut Vec<String>) {
     if !has_evidence(o.s("outcome")) {
@@ -148,7 +151,8 @@ pub fn apply_update(st: &mut Json, a: &Json, ctx: &mut Ctx) -> IlResult<Vec<Ev>>
         if pre == 'G' {
             return invalid("outcome does not apply to goals");
         }
-        let v = lim(Some(out), "outcome", 300, false, true)?;
+        // #12502: outcome stores up to 400 characters (was 300).
+        let v = lim(Some(out), "outcome", 400, false, true)?;
         slot(st, pre, i).set("outcome", v);
     }
     if let Some(s) = a.opt("status") {
@@ -242,7 +246,8 @@ pub fn apply_pulse(st: &mut Json, a: &Json) -> IlResult<Ev> {
         return invalid("pulse applies to tasks");
     }
     if let Some(n) = a.opt("note") {
-        let v = lim(Some(n), "pulse", 200, false, false)?;
+        // #12502: decided and delta lines of up to 400 characters each, joined.
+        let v = lim(Some(n), "pulse", PULSE_MAX, false, false)?;
         slot(st, pre, i).set("pulse", v);
     }
     for k in ["last_msg_at", "last_signal_at", "progress_at"] {
@@ -264,7 +269,8 @@ pub fn apply_pulse(st: &mut Json, a: &Json) -> IlResult<Ev> {
         }
     }
     if let Some(v) = a.opt("progress_note") {
-        let s = lim(Some(v), "progress_note", 200, false, false)?;
+        // #12502: msg_limits PROGRESS_NOTE_MAX, 400 (was 200).
+        let s = lim(Some(v), "progress_note", 400, false, false)?;
         slot(st, pre, i).set("progress_note", s);
     }
     for k in ["est_in", "est_out", "act_in", "act_out"] {

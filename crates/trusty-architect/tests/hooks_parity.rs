@@ -1,7 +1,7 @@
 //! #12291 W3c-1: the per-turn hook goldens replay against the port.
 //!
 //! `fixtures/hooks/gen.py` ran the frozen `dash-footer-stop.py` and
-//! `ilio-start.py` (W3c baseline `703709e56f`, #12291) on synthetic worlds: a hook
+//! `ilio-start.py` (W3c baseline `57cb71a473`, #12502; was `703709e56f`, #12291) on synthetic worlds: a hook
 //! payload, a transcript, a dashboard store and an environment. Each case
 //! here rebuilds the world, runs the port with the same stdin and
 //! environment, and must match stdout and the exit code. `<W>` is the world
@@ -143,10 +143,10 @@ fn ilio_start_matches_python_goldens() {
 #[test]
 fn hooks_golden_records_its_source() {
     let g = golden();
-    // #12291: one golden baseline for both W3c slices.
+    // #12291: one golden baseline for both W3c slices; #12502 moved it to 57cb71a473.
     assert_eq!(
         g["source"]["commit"],
-        "703709e56fae6f8aa4459d49559e410c2548d83f"
+        "57cb71a473231f47a03d972ca6591353691d12b3"
     );
     assert_eq!(source_problems(&g), Vec::<String>::new());
     for s in ["dash-footer-stop.py", "ilio-start.py", "dashboard-db.py"] {

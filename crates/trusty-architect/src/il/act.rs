@@ -21,11 +21,12 @@ use crate::pystr::splitlines;
 /// `ACT_LIMITS`: field, maximum characters, required.
 pub const ACT_LIMITS: [(&str, usize, bool); 6] = [
     ("who", 60, true),
-    ("what", 240, true),
+    // #12502: what, evidence and refs store up to 400 characters.
+    ("what", 400, true),
     ("owner_words", 400, false),
-    ("evidence", 240, false),
+    ("evidence", 400, false),
     ("goal", 24, false),
-    ("refs", 240, false),
+    ("refs", 400, false),
 ];
 
 /// Characters of an act line in the digest, and how many lines.
@@ -180,9 +181,9 @@ mod tests {
         let bad = obj([("who", "me".into())]);
         assert_eq!(
             act_record(&bad, 0, "").unwrap_err().to_string(),
-            "act what must be one line, <= 240 chars, non-empty"
+            "act what must be one line, <= 400 chars, non-empty"
         );
-        let long = obj([("who", "m".into()), ("what", "x".repeat(241).into())]);
+        let long = obj([("who", "m".into()), ("what", "x".repeat(401).into())]);
         assert!(act_record(&long, 0, "").is_err());
     }
 
