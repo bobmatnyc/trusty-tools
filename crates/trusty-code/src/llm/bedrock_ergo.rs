@@ -1,0 +1,61 @@
+//! Request shaping for Amazon Ergo on Bedrock (#12453).
+//!
+//! Why: Ergo answers HTTP 400 to every `cachePoint` ("This model doesn't
+//! support the cachePoint field") and to every `temperature` ("... the
+//! temperature field"). A cache point inside a merged Converse user message —
+//! after one of several tool results, or after a tool result followed by a
+//! user message — gets a third answer, "Cache point cannot be inserted after
+//! the preceding content block for this model", which AWS checks first. In
+//! MB1786 every accepted Ergo call cost two rejected attempts (the cachePoint
+//! and temperature retries in `super::without_rejected_field`), and slot 20
+//! failed on the placement answer. Opus and Nova accept all three.
+//! What: [`placed_for_model`] sends an Ergo request with no cache marker and
+//! no temperature, so the first request is the accepted one; every other
+//! request passes through borrowed and unchanged.
+//! Test: `bedrock::ergo_tests::*`.
+
+use std::borrow::Cow;
+
+use trusty_common::inference::ChatRequest;
+
+/// Whether `model` names an Amazon Ergo model.
+///
+/// Why: only Ergo is seen to reject these fields, so the fix must not
+/// change what any other model is sent.
+/// What: strips a `bedrock/` routing prefix and an ARN's path head, then one
+/// leading inference-profile region (`us.`, `eu.`, `global.`), and matches the
+/// `amazon.ergo-` model family. An application-inference-profile ARN hides
+/// the model and does not match; the retry in `super::without_rejected_field`
+/// covers it.
+/// Test: `bedrock::ergo_tests::names_ergo_matches_every_ergo_spelling_and_nothing_else`.
+pub(super) fn names_ergo(model: &str) -> bool {
+    let id = model.strip_prefix("bedrock/").unwrap_or(model);
+    let id = id.rsplit_once('/').map_or(id, |(_, resource)| resource);
+    let id = match id.split_once('.') {
+        Some((region, rest)) if region != "amazon" => rest,
+        _ => id,
+    };
+    id.starts_with("amazon.ergo-")
+}
+
+/// `request` shaped for the fields its model accepts.
+///
+/// What: for an Ergo model carrying any cache marker (system prompt,
+/// history, tool list) or a temperature, a copy with every marker and the
+/// temperature cleared. Any other request is returned borrowed.
+/// Test: `bedrock::ergo_tests::ergo_slot20_tool_then_user_turn_is_one_accepted_request`,
+/// `bedrock::ergo_tests::ergo_sends_no_cache_point_after_parallel_tool_results`,
+/// `bedrock::ergo_tests::ergo_sends_no_cache_point_after_a_single_tool_result`,
+/// `bedrock::ergo_tests::opus_and_nova_keep_cache_points_and_temperature`.
+pub(super) fn placed_for_model(request: &ChatRequest) -> Cow<'_, ChatRequest> {
+    // #12453: Ergo rejects every cachePoint and every temperature (MB1786
+    // slot 20), so send neither rather than spend two rejected attempts.
+    let shaped = names_ergo(&request.model)
+        && (super::carries_cache_markers(request) || request.temperature.is_some());
+    if !shaped {
+        return Cow::Borrowed(request);
+    }
+    let mut placed = super::without_cache_markers(request);
+    placed.temperature = None;
+    Cow::Owned(placed)
+}
