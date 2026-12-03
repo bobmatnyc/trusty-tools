@@ -44,7 +44,8 @@ use super::doctor_daemon_row::{self, DaemonReachability};
 /// rows over the machine-wide settings list (#10263), the `notification_hook`
 /// row over the managed settings (#10885), and folds every status
 /// into one overall verdict, then prints the once-per-release whats-new
-/// notice (#11003). When
+/// notice (#11003). The exit code comes from [`report_exit`]: 1 on a FAIL
+/// verdict for a plain report (#12475). When
 /// `prune_stale_skills` is set (hidden `--prune-stale-skills` flag), also runs
 /// `prune_stale_skills_locally` as a manual troubleshooting escape hatch —
 /// normal operation cleans up pre-rename `mpm-*` skill directories
@@ -74,12 +75,23 @@ pub(crate) async fn doctor(
         "{}",
         project_header(project_dir.as_deref(), flags.dir.is_some())
     );
-    let report = local_report(project_dir.as_deref()).await?;
+    // #12403: the battery, the daemon rows and the settings walk run together;
+    // the walk alone used to add its whole 20 s bound after the battery.
+    let (report, daemon_checks, hook_rows) = tokio::join!(
+        local_report(project_dir.as_deref()),
+        daemon_rows(daemon),
+        hook_interpreter_rows_within(project_dir.clone(), SETTINGS_WALK_TIMEOUT),
+    );
+    // #12403: the walk may still hold a blocking thread; exit without waiting.
+    let report = match report {
+        Ok(report) => report,
+        Err(e) => exit_now(Err(e)),
+    };
     let mut overall = report.overall;
     for check in &report.checks {
         print_check(check);
     }
-    for check in daemon_rows(daemon).await {
+    for check in daemon_checks {
         overall = overall.worst(check.status);
         print_check(&check);
     }
@@ -88,6 +100,10 @@ pub(crate) async fn doctor(
         super::doctor_session_target_dir::session_target_dir_row(project_dir.as_deref());
     overall = overall.worst(session_target.status);
     print_check(&session_target);
+    // #8692: a raw cargo the lease cannot refuse, in a shared target directory.
+    let raw_cargo = super::doctor_raw_cargo::raw_cargo_row(project_dir.as_deref());
+    overall = overall.worst(raw_cargo.status);
+    print_check(&raw_cargo);
     // #11058: a kept core fleet script lacking this release's sibling wiring.
     let wiring = match dirs::home_dir() {
         Some(home) => super::fleet::seed_wiring_doctor_row(&home),
@@ -111,7 +127,7 @@ pub(crate) async fn doctor(
     overall = overall.worst(gcloud.status);
     print_check(&gcloud);
     // #10263: bare-script hook commands, over the list `--fix` repairs.
-    for check in hook_interpreter_rows_within(project_dir.clone(), SETTINGS_WALK_TIMEOUT).await {
+    for check in hook_rows {
         overall = overall.worst(check.status);
         print_check(&check);
     }
@@ -152,13 +168,81 @@ pub(crate) async fn doctor(
     // together.
     // #10212: a `--rotate-deps` FAIL row makes the command exit non-zero.
     let result = super::doctor_repair::run_post_report_actions(flags);
+    // #12475: a plain report exits non-zero on any FAIL row.
+    let action_selected = super::doctor_repair::has_post_report_action(flags);
+    // #12475: a verdict the exit code does not carry gets one stderr note.
+    if let Some(note) = exit_note(overall, action_selected) {
+        eprintln!("{note}");
+    }
+    let result = report_exit(overall, action_selected, result);
     // #11885: a timed-out phase still holds a blocking-pool thread, and the
     // runtime's drop waits for every one; exit now rather than wait on it.
     exit_now(result)
 }
 
+/// The exit result of one `tm doctor` run.
+///
+/// Why (#12475): doctor printed `overall: ❌ one or more checks failed` and
+/// exited 0, so a script or install check read a failed report as a pass;
+/// `docs/plans/tm-release-regression-gate.md` requires a non-zero exit on any
+/// FAIL row.
+/// What: with an opt-in action selected (`--fix`, `--fix-skills`,
+/// `--rotate-deps`, ...), returns `actions` unchanged: the report above it
+/// lists the rows the action repairs, so the action's own result is the
+/// outcome. Otherwise `Err` when `overall` is `Fail`, and `Ok` for `Ok`, `Warn`
+/// and `Unknown`, which keep exiting 0.
+/// Test: `a_plain_report_exits_non_zero_only_on_a_fail_verdict`,
+/// `an_action_run_exits_on_the_actions_result_alone`,
+/// `tm_doctor_exits_non_zero_when_a_check_fails`.
+fn report_exit(
+    overall: CheckStatus,
+    action_selected: bool,
+    actions: anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    if action_selected {
+        return actions;
+    }
+    actions?;
+    match overall {
+        CheckStatus::Fail => Err(anyhow::anyhow!(
+            "one or more doctor checks failed (the \u{274c} rows above)"
+        )),
+        CheckStatus::Ok | CheckStatus::Warn | CheckStatus::Unknown => Ok(()),
+    }
+}
+
+/// The one stderr note for a verdict the exit code does not carry, if any.
+///
+/// Why (#12475, Architect ruling): two runs exit without signalling a non-pass
+/// verdict — an action run, whose exit is the action's result, after a FAIL
+/// report; and a plain report whose verdict is UNKNOWN, which exits 0. A script
+/// reading only the exit code would miss both.
+/// What: the FAIL note for an action run with a `Fail` verdict; the UNKNOWN
+/// note for a plain report with an `Unknown` verdict; `None` otherwise. An
+/// action run with an `Unknown` verdict gets no note, because its exit code
+/// is the action's, not 0.
+/// Test: `a_fail_verdict_under_an_action_gets_one_note`,
+/// `an_unknown_verdict_on_a_plain_report_gets_one_note`.
+fn exit_note(overall: CheckStatus, action_selected: bool) -> Option<&'static str> {
+    match (overall, action_selected) {
+        (CheckStatus::Fail, true) => Some(FAIL_UNDER_ACTION_NOTE),
+        (CheckStatus::Unknown, false) => Some(UNKNOWN_VERDICT_NOTE),
+        _ => None,
+    }
+}
+
+/// Stderr note: an action run's exit code hides a FAIL report (#12475).
+const FAIL_UNDER_ACTION_NOTE: &str =
+    "note: report verdict was FAIL; exit code is the action's result";
+
+/// Stderr note: an UNKNOWN report exits 0 (#12475).
+const UNKNOWN_VERDICT_NOTE: &str = "note: doctor health is UNKNOWN (\u{2754} rows above); exit 0";
+
 /// How long the machine-wide settings walk behind `hook-interpreter` may run (#11885).
-const SETTINGS_WALK_TIMEOUT: Duration = Duration::from_secs(20);
+///
+/// #12403: the row budget, not 20 s; the walk now starts with the battery.
+/// Test: `the_settings_walk_bound_is_the_row_budget`.
+const SETTINGS_WALK_TIMEOUT: Duration = trusty_mpm::core::doctor_bounded::ROW_BUDGET;
 
 /// The `hook-interpreter` and `notify-supervisor-asset` rows, bounded.
 ///
@@ -305,11 +389,8 @@ async fn daemon_rows(daemon: &trusty_mpm::client::DaemonClient) -> Vec<DoctorChe
         debug_assert_eq!(reachability, DaemonReachability::Reachable);
         // #4230: the restart hint is resolved from this host's launchd state,
         // because `tm restart` is a hard error where launchd owns the daemon.
-        let restart_hint = super::launchd_probe::daemon_restart_command();
-        rows.push(super::doctor_stale::stale_daemon_check(
-            snapshot,
-            &restart_hint,
-        ));
+        // #12412: except in an isolated environment, which skips the lookup.
+        rows.push(super::doctor_stale::stale_daemon_row(snapshot));
         rows.push(super::doctor_orphan::orphan_daemon_check(Some(snapshot)));
     }
     // #9007: the records live in the daemon's memory; no answer is a Warn, never Ok.
@@ -321,7 +402,14 @@ async fn daemon_rows(daemon: &trusty_mpm::client::DaemonClient) -> Vec<DoctorChe
     // #8451: the slot pool's volume against the daemon's eviction threshold.
     rows.push(super::doctor_slot_pool::slot_pool_budget_row());
     // #10212: debug/deps entry counts, bounded so the check never stalls the host.
-    rows.push(super::doctor_deps_budget::deps_budget_row());
+    // #12403: off the runtime thread, so the battery joined beside it runs on.
+    rows.push(
+        trusty_mpm::core::doctor_bounded::blocking_row(
+            "deps_budget",
+            super::doctor_deps_budget::deps_budget_row,
+        )
+        .await,
+    );
     // #8454 S2c: read-only channel route policy rows, each load bounded.
     rows.extend(super::doctor_channels::channel_rows().await);
     rows
@@ -394,6 +482,66 @@ mod tests {
         assert_eq!(
             project_header(None, false),
             "project: none (cwd unreadable)"
+        );
+    }
+
+    /// #12475: only a FAIL verdict fails a plain report; WARN and UNKNOWN exit 0.
+    #[test]
+    fn a_plain_report_exits_non_zero_only_on_a_fail_verdict() {
+        let err = report_exit(CheckStatus::Fail, false, Ok(())).unwrap_err();
+        assert!(err.to_string().contains("checks failed"), "{err}");
+        for status in [CheckStatus::Ok, CheckStatus::Warn, CheckStatus::Unknown] {
+            assert!(report_exit(status, false, Ok(())).is_ok(), "{status:?}");
+        }
+    }
+
+    /// #12475: `--fix` and the other actions keep their own exit: a FAIL
+    /// report with a clean action exits 0, and an action error still fails.
+    #[test]
+    fn an_action_run_exits_on_the_actions_result_alone() {
+        assert!(report_exit(CheckStatus::Fail, true, Ok(())).is_ok());
+        let failed = report_exit(CheckStatus::Ok, true, Err(anyhow::anyhow!("rotate FAIL")));
+        assert!(failed.is_err());
+    }
+
+    /// #12475: an action run after a FAIL report prints the FAIL note, once.
+    #[test]
+    fn a_fail_verdict_under_an_action_gets_one_note() {
+        let note = exit_note(CheckStatus::Fail, true).expect("a FAIL note");
+        assert_eq!(
+            note,
+            "note: report verdict was FAIL; exit code is the action's result"
+        );
+        assert_eq!(note.lines().count(), 1);
+        // A plain FAIL report already exits 1 with its error line: no note.
+        assert_eq!(exit_note(CheckStatus::Fail, false), None);
+        for status in [CheckStatus::Ok, CheckStatus::Warn, CheckStatus::Unknown] {
+            assert_eq!(exit_note(status, true), None, "{status:?}");
+        }
+    }
+
+    /// #12475: a plain UNKNOWN report exits 0 and prints the UNKNOWN note, once.
+    #[test]
+    fn an_unknown_verdict_on_a_plain_report_gets_one_note() {
+        let note = exit_note(CheckStatus::Unknown, false).expect("an UNKNOWN note");
+        assert_eq!(
+            note,
+            "note: doctor health is UNKNOWN (\u{2754} rows above); exit 0"
+        );
+        assert_eq!(note.lines().count(), 1);
+        assert!(report_exit(CheckStatus::Unknown, false, Ok(())).is_ok());
+        for status in [CheckStatus::Ok, CheckStatus::Warn] {
+            assert_eq!(exit_note(status, false), None, "{status:?}");
+        }
+    }
+
+    /// #12403: the walk's own bound may not exceed one row's budget; 20 s was
+    /// over the whole 15 s doctor budget.
+    #[test]
+    fn the_settings_walk_bound_is_the_row_budget() {
+        assert!(
+            SETTINGS_WALK_TIMEOUT <= trusty_mpm::core::doctor_bounded::ROW_BUDGET,
+            "{SETTINGS_WALK_TIMEOUT:?}"
         );
     }
 

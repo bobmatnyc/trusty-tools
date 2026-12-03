@@ -4,9 +4,6 @@
 globalThis.TrustyCodes = deps => {
   const {bootstrap, identity, reconnect, online} = deps;
   const ALL_HTTPS = {origins:["https://*/*"]};
-  // RECONNECT_GRACE (45 s) plus a minute. A broker this worker has not reached for that long holds no grant of
-  // the profile: a lost port ends every grant of its pairing generation after the grace.
-  const QUIET_MS = 105000;
   // The one wait before Connect retries after a fresh pair (owner ruling Dqw 2026-11-16).
   const PAIR_RETRY_MS = 750;
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -95,27 +92,13 @@ globalThis.TrustyCodes = deps => {
     // A row left beside `last` is a connect racing this end or a missed end; the broker's list tells which.
     if (last && (next === null || Object.keys(next).length)) void reconcile();
   }
-  const offline = {
-    lost:() => serial(async () => {
-      const {offline_since:since} = await chrome.storage.session.get("offline_since");
-      if (!Number.isFinite(since)) await chrome.storage.session.set({offline_since:Date.now()});
-    }).catch(() => {}),
-    minted:() => serial(async () => {
-      const {offline_since:since} = await chrome.storage.session.get("offline_since");
-      if (Number.isFinite(since)) await chrome.storage.session.set({offline_since:Date.now()});
-    }).catch(() => {}),
-  };
-  // The service.sock acknowledgement: `live` lists every unredeemed code and live grant of the profile.
+  // Why: only the broker ends a grant, and an unreachable broker still holds it (#11570), so no clock here
+  //   empties the table; the next acknowledgement is the only prune.
+  // What: `live` lists every unredeemed code and live grant of the profile; the table keeps only those.
+  // Test: tests/js/grants.test.mjs `a quiet broker link alone never ends a grant while the browser is open`,
+  //   `a broker that returns without the grant ends the row and the permission`.
   async function acknowledged(live, fresh) {
-    await serial(() => chrome.storage.session.set({offline_since:null})).catch(() => {});
     await keepListed(new Set(live), fresh, live.length === 0);
-  }
-  // Why: a broker that stays unreachable sends no acknowledgement, yet then holds nothing of this profile.
-  // What: after QUIET_MS without an acknowledgement and without a connect, empties the table and the permission.
-  // Test: tests/test_worker.mjs `an unreachable broker ends the table and the permission after the code lifetime`.
-  async function tick() {
-    const {offline_since:since} = await chrome.storage.session.get("offline_since");
-    if (Number.isFinite(since) && Date.now() - since >= QUIET_MS) await changeTable(() => ({}), true);
   }
 
   // Why: one Connect click grants the whole profile to local agents (#11239 owner ruling 03:37Z).
@@ -157,7 +140,6 @@ globalThis.TrustyCodes = deps => {
       throw error;
     }
     minting--;
-    await offline.minted();
     return {ok:true, grant, profile:cred.profile};
   }
 
@@ -258,6 +240,34 @@ globalThis.TrustyCodes = deps => {
     await changeTable(() => ({}), true);
     return {ok:true, revoked};
   }
-  return {setup, credential, stored, readTable, ended, acknowledged, watchMints,
-    unwatch:fresh => watchers.delete(fresh), offline, tick};
+
+  // #12437: an upgraded profile kept the per-site host permission and the removed site enrollment's state.
+  // Why: Connect grants the whole profile, so nothing site-scoped from an earlier build may outlive an upgrade.
+  // What: removes every host permission the manifest does not declare (its host_permissions and
+  //   optional_host_permissions, so https://*/* stays), every `site-*` registered script (#11239) and the
+  //   dead workflow `pending` record. Each step runs alone; a failure goes to console.error, never a throw,
+  //   so the worker always starts. A clean profile changes nothing, so it runs at every worker start.
+  // Test: tests/js/grants.test.mjs `an upgrade revokes the old per-site grants and clears their state`,
+  //   `a refused revoke is reported and the worker still connects`.
+  async function retireSiteAccess() {
+    const report = (step, error) => globalThis.console?.error?.("trusty-browser: per-site cleanup (#12437): " + step +
+      ": " + (error?.message ?? error));
+    try {
+      const {host_permissions:hosts = [], optional_host_permissions:optional = []} = chrome.runtime.getManifest();
+      const keep = new Set([...hosts, ...optional]);
+      const {origins = []} = await chrome.permissions.getAll();
+      for (const pattern of origins.filter(o => !keep.has(o))) {
+        try {
+          if (await chrome.permissions.remove({origins:[pattern]}) !== true) report("revoke " + pattern, "not removed");
+        } catch (error) { report("revoke " + pattern, error); }
+      }
+    } catch (error) { report("host permissions", error); }
+    try {
+      const ids = (await chrome.scripting.getRegisteredContentScripts()).map(s => s.id).filter(i => i.startsWith("site-"));
+      if (ids.length) await chrome.scripting.unregisterContentScripts({ids});
+    } catch (error) { report("site scripts", error); }
+    try { await chrome.storage.local.remove("pending"); } catch (error) { report("storage pending", error); }
+  }
+  return {setup, credential, stored, readTable, ended, acknowledged, watchMints, retireSiteAccess,
+    unwatch:fresh => watchers.delete(fresh)};
 };

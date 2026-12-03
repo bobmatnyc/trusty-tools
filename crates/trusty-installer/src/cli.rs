@@ -137,6 +137,9 @@ pub enum AnalyzeCoreArg {
 /// `trusty-memory-mcp-bridge`; `Analyze` → the
 /// `trusty-analyze` set, a single binary (both owner ruling 2026-08-06);
 /// `Secrets` → the `trusty-secrets` set, a single binary (#11587).
+/// #11587 (sign at install): `Browser`, `Console`, `Review` and `Installer`
+/// name the sets `tctl install` now signs as well. #12265: `Architect` names
+/// the `trusty-architect` set.
 ///
 /// Test: `cli_tests::parse_sign` round-trips each value.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]
@@ -161,6 +164,21 @@ pub enum SignTargetArg {
     /// `trusty-secrets` (single binary), signed after a registry install. (#11587)
     #[value(name = "trusty-secrets")]
     Secrets,
+    /// `trusty-browser` and `trusty-browser-mcp`, identifier `com.trusty.browser`. (#11587)
+    #[value(name = "trusty-browser")]
+    Browser,
+    /// `trusty-console` (single binary). (#11587)
+    #[value(name = "trusty-console")]
+    Console,
+    /// `trusty-review` (single binary). (#11587)
+    #[value(name = "trusty-review")]
+    Review,
+    /// `trusty-installer` and its `tctl` alias. (#11587)
+    #[value(name = "trusty-installer")]
+    Installer,
+    /// The 36 `trusty-architect-*` binaries. (#12265, #12279, #12281, #12282, #12283, #12284, #12286, #12287, #12288, #12289, #12291, #12292, #12294)
+    #[value(name = "trusty-architect")]
+    Architect,
 }
 
 impl SignTargetArg {
@@ -184,6 +202,13 @@ impl SignTargetArg {
             SignTargetArg::Analyze => "trusty-analyze",
             // #11587: the trusty-secrets set.
             SignTargetArg::Secrets => "trusty-secrets",
+            // #11587: the sets the install sign step added.
+            SignTargetArg::Browser => "trusty-browser",
+            SignTargetArg::Console => "trusty-console",
+            SignTargetArg::Review => "trusty-review",
+            SignTargetArg::Installer => "trusty-installer",
+            // #12265
+            SignTargetArg::Architect => "trusty-architect",
         }
     }
 }
@@ -250,6 +275,13 @@ pub enum Commands {
 
         /// Install binaries only — skip the post-install launchd service
         /// bootstrap (#2556). Also settable via `TCTL_NO_SERVICE_BOOTSTRAP`.
+        ///
+        /// The verify step then checks binaries and versions only. It starts,
+        /// probes and waits for no daemon, and prints the command that starts
+        /// them (`tctl start && tctl status`), then `tctl ensure` to patch
+        /// `.mcp.json` and register the project. Exit code: 0 when every binary
+        /// installs and reports its version, 2 when any install or version
+        /// check fails (#12485).
         #[arg(long)]
         no_service: bool,
 
@@ -388,6 +420,14 @@ pub enum Commands {
     ///
     /// Validates that the named member speaks the DOC-1 contract envelope,
     /// advertises `verbs[]`, and correctly redacts secrets.
+    ///
+    /// A `contract` member must answer `version --json` with `contract_version`
+    /// and `verbs[]`; a `version-only` member must answer `--version` with its
+    /// name and a semver (#12484).
+    ///
+    /// Exit codes: 0 = contract member, passed. 4 = version-only member
+    /// answered `--version` (not a full contract pass). 2 = failure (broken
+    /// reply, failed `--version`, missing binary, or timeout). 3 = usage error.
     Doctor {
         /// Run the conformance self-check rather than a stack doctor.
         #[arg(long)]
@@ -419,8 +459,8 @@ pub enum Commands {
     /// Developer-ID codesign a signable binary set — macOS only. (#2558)
     ///
     /// The single source of truth for the FDA/App-Data-TCC persistent-signing
-    /// story: `tctl install` already runs this automatically (fail-soft) after
-    /// `trusty-search` / `trusty-mpm` land, but this standalone verb lets an
+    /// story: `tctl install` already signs every installed trusty binary
+    /// (#11587), but this standalone verb lets an
     /// operator (re-)sign binaries built from local source
     /// (`cargo install --path …`) directly, and is what
     /// `scripts/install-trusty-search-signed.sh` shells out to instead of

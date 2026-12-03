@@ -3,7 +3,7 @@ name: tm-workflow
 description: The single trusty-mpm delivery workflow — phases and gates, the ticketing/workflow/version-control ownership boundary and handoff, worktree and branch discipline, changelog, PR body, review gate, squash-merge, cleanup, and how a project customizes the workflow via CLAUDE.md
 user-invocable: true
 metadata:
-  version: "2.4.0"
+  version: "2.5.0"
 category: pm-workflow
 tags: [workflow, delivery-chain, pr, branch-protection, worktree, changelog, customization, verification-gates, pm-required]
 effort: medium
@@ -321,6 +321,63 @@ deleting, `git fetch origin`, then confirm `git merge-tree --write-tree
 origin/<base> <head>` equals `git rev-parse origin/<base>^{tree}`; never
 compare the tip's tree against the squash commit's tree, which differ
 whenever `<base>` advanced after the merge.
+
+## Rollup Merge — Reviewed PRs Land as One
+
+Reviewed PRs waiting for a pin reach main as ONE rollup: one PR, one CI run,
+one remote build gate, one pin (owner ruling). Review stays per PR; only delivery is
+batched.
+
+**Roles.** The Architect sends the member list in merge order: PR number,
+exact reviewed commit, crate, owner session. One integrator session builds the
+rollup; the other sessions send members and never push to or update a queued
+PR. Only listed commits go in; a commit that exists only locally is valid,
+because every session shares the repository. Nothing merges without the
+Architect's pin, and nothing force-pushes to a member branch.
+
+**Member gate.** A member has no PR, so CI never runs on it. Before its owner
+offers the head, it passes its rung's gate plus `scripts/member-gate-lints.sh
+--rung <N>`, where the project ships one: the seven CI-only lints, with the
+rustdoc link ratchet from rung 3 (#12452).
+
+**Build.**
+1. Branch `rollup/<name>` from current `origin/main`.
+2. Merge each member at its listed commit, in list order, as one `--no-ff`
+   merge commit per member.
+3. A member that conflicts is aborted and left out; record its number and the
+   conflicting files. Never resolve a member-vs-member conflict and never edit
+   member code. A member that fails a local check (line cap, content bump,
+   changelog fragment) is left out the same way.
+4. Open one PR, ready for review. The body is the member table: PR, commit,
+   owner, and each left-out member with its reason.
+
+**Local checks before push** are whole-tree and cargo-free: line cap,
+`check_content.py tree` and `bump`, changelog fragments, test pointers. They
+catch failures that appear only in combination: two members together over the
+SLOC cap, or a content member changed after a content tag with no bump member
+in the same rollup.
+
+**CI and the gate.** One CI wait per head. Confirm every required context by
+name from `scripts/required-checks.sh` (8 on main, including "CI gate"); a
+duplicate CI run at the same head can hold `mergeStateStatus` BLOCKED until it
+settles. Run one remote build gate per head, only on the Architect's GO, scoped to the
+crates the members touch plus their direct dependents. Wait with one
+background loop at a 60 s interval and one blocking wait, not a turn per read.
+A red check: name the failing member from the log, drop it, re-run once; a
+second red goes to the Architect.
+
+**Main moves.** If main moves and the rollup PR goes dirty, merge `origin/main`
+into the rollup branch once, resolve only that conflict, have `code-critic`
+read the resolution, scan the delta, and push once.
+
+**Landing.** Main requires linear history. The rollup branch holds the member
+merge commits, but it lands as ONE squash commit whose message lists every
+member PR and its reviewed commit; member commits do not land by id. The pin
+ask carries the head, member table, checks and gate result.
+
+**After the merge,** each owner session closes its member PRs with a pointer to
+the squash commit and moves its issues to Merged. Left-out members go to the
+next rollup after their owner rebases.
 
 ## Shipped Defaults on the PR
 

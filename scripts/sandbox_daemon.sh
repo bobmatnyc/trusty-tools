@@ -47,7 +47,14 @@
 #   descendant of the live panes (a `claude` survives kill-server's SIGHUP),
 #   and KILL 3 s later. It never follows a symlink: a symlinked <dir>/data,
 #   <dir>/data/tmux or tmux-<uid> (or one that resolves elsewhere) refuses the
-#   tmux step with exit 1, and a symlinked socket entry is skipped. Last it
+#   tmux step with exit 1, and a symlinked socket entry is skipped. Then
+#   (#12423) it stops the helpers the daemon spawned: every orphan (ppid 1)
+#   holding a cwd, file or socket under <dir>/home or <dir>/data, each pid
+#   named first (scripts/lib/sandbox_sweep.sh). A holder that is no orphan,
+#   such as a shell cd'd into <dir>, is never signalled. The sweep runs only
+#   in a <dir> holding the .trusty-sandbox marker this script writes at
+#   start; --dir refuses /, the real home or an ancestor of it, $TMPDIR and
+#   the system roots, so that marker never lands in one. Last it
 #   confirms that no tmux server answers under that dir and that no process of
 #   this user holds a cwd, an open file or a bound unix socket under <dir>
 #   (/proc and /proc/net/unix on Linux, /usr/sbin/lsof on macOS); a survivor
@@ -56,6 +63,25 @@
 #   call addresses any server but by -S path, and each runs under `env -i`, so
 #   an inherited TMUX never reaches tmux. SIGINT, SIGTERM and SIGHUP are passed
 #   to the daemon first.
+#   Stopping the sandbox (#12226): stop it by its recorded pid, never with
+#   `tm stop`, `tm restart` or pkill. The script prints
+#   `sandbox_daemon: daemon pid: <pid>` and writes the pid to
+#   <dir>/daemon.pid while the daemon runs; it removes that file once the
+#   daemon is reaped. Stop the sandbox with Ctrl-C in the script's terminal,
+#   or `kill -TERM "$(cat <dir>/daemon.pid)"`; either way the teardown above
+#   runs. With --credential the recorded pid is `tm secrets exec`, which
+#   forwards the signal to the daemon. A launcher that dies uncleanly
+#   (#12519: SIGKILL, a closed terminal) runs no teardown, and the daemon and
+#   the trusty-memory daemon holding <dir>/data run on as orphans. Run
+#   `scripts/sandbox_daemon.sh --stop --dir <dir>` then: it runs the same
+#   teardown on that marked <dir> and starts nothing. It refuses while the
+#   launcher still runs: the launcher records itself as pid@start in
+#   <dir>/launcher.pid and removes that file on a clean exit, and --stop also
+#   refuses while the recorded daemon has a live parent. Stop a live launcher
+#   by its pid.
+#   WARNING: a `tm stop` older than the
+#   #12226 fix stops every trusty-mpm daemon on the host, the operator's real
+#   daemon included, whatever env it runs under.
 #   Socket (#6288): every tm client reaches the daemon over its Unix socket,
 #   <dir>/data/trusty-mpm/trusty-mpm.sock; the script prints that path and the
 #   TRUSTY_MPM_SOCKET pin a client uses to reach this sandbox. A --dir whose
@@ -90,6 +116,7 @@
 #                                  [--credential NAME=<ref>]
 #                                  [--allow-stale] [--dry-run]
 #                                  [--projects-root PATH] [--config-dir PATH]
+#        scripts/sandbox_daemon.sh --stop --dir DIR
 #   --bin PATH  the tm binary (default: `tm` on PATH). A build-lease slot's
 #               binary is <slot>/debug/tm; the lease prints <slot> on stderr
 #   --allow-stale  run a build artifact older than its sources, with a warning
@@ -101,6 +128,9 @@
 #   --credential NAME=<ref>  admit one provider key, resolved from <ref> by
 #               `tm secrets exec` (#10721); the ref is never printed
 #   --dry-run   validate and print what would run; create and start nothing
+#   --stop      (#12519) tear down the marked --dir a dead launcher left:
+#               tmux servers, then every orphan holding <dir>/home or
+#               <dir>/data (the tm daemon and its trusty-memory daemon)
 #   --projects-root PATH, --config-dir PATH  move the sandbox's install paths
 #               (#11821): written to <dir>/home/.trusty-tools/install.toml;
 #               each must be absolute and inside --dir, which they require.
@@ -122,6 +152,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/lib/bin_fresh.sh"
 # shellcheck source=scripts/lib/sandbox_install_paths.sh
 . "$SCRIPT_DIR/lib/sandbox_install_paths.sh"
+# shellcheck source=scripts/lib/sandbox_sweep.sh
+. "$SCRIPT_DIR/lib/sandbox_sweep.sh"
+# #12423: shared helper sweep; SBX_ME is read by the lib.
+# shellcheck disable=SC2034  # read by scripts/lib/sandbox_sweep.sh
+SBX_ME="sandbox_daemon"
 
 # Always set by this script. Keep in step with the exec below.
 # #9178: TRUSTY_SANDBOX=1 stops trusty-common loading any `.env.local`.
@@ -141,6 +176,7 @@ die() {
 usage() {
   echo "usage: scripts/sandbox_daemon.sh [--bin PATH] [--port N] [--dir DIR] [--credential NAME=<ref>] [--allow-stale] [--dry-run]" >&2
   echo "                                   [--projects-root PATH] [--config-dir PATH]" >&2
+  echo "       scripts/sandbox_daemon.sh --stop --dir DIR" >&2
   exit 2
 }
 
@@ -162,6 +198,7 @@ resolve() {
 BIN=""
 DIR=""
 DRY_RUN=0
+STOP=0
 ALLOW_STALE=0
 CRED_SPEC=""
 # #10721: `tm secrets exec` derives the vault from the caller's checkout.
@@ -181,6 +218,8 @@ while [ "$#" -gt 0 ]; do
       [ -z "$CRED_SPEC" ] || die "--credential may be given once"
       CRED_SPEC="$2"; shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
+    # #12519: teardown only, for a <dir> whose launcher died uncleanly.
+    --stop) STOP=1; shift ;;
     --allow-stale) ALLOW_STALE=1; shift ;;
     # #11821 P6a: validated by sip_check once the sandbox dir is known.
     --projects-root) [ "$#" -ge 2 ] || usage; SIP_PROJECTS="$2"; shift 2 ;;
@@ -207,6 +246,14 @@ if [ -n "$CRED_SPEC" ]; then
   [ -n "$CRED_REF" ] || die "--credential $CRED_NAME has an empty reference"
 fi
 
+# #12519: --stop starts nothing, so it needs no binary; it needs the marked dir.
+if [ "$STOP" -eq 1 ]; then
+  [ -n "$DIR" ] || die "--stop needs --dir"
+  [ "$DRY_RUN" -eq 0 ] && [ -z "$CRED_SPEC" ] || die "--stop takes only --dir"
+  BIN="${BIN:-$(command -v tm || true)}"
+  BIN="${BIN:-/usr/bin/true}"
+  ALLOW_STALE=1
+fi
 if [ -z "$BIN" ]; then
   BIN="$(command -v tm || true)"
   [ -n "$BIN" ] || die "no tm binary on PATH; pass --bin"
@@ -218,8 +265,8 @@ BIN_DIR="$(resolve "$(dirname "$BIN")")"
 BIN="$BIN_DIR/$(basename "$BIN")"
 # #10755: refuse a stale build artifact before anything is created.
 # examples/issue-state is compiled in by include_str! outside src/.
-bin_fresh_check sandbox_daemon "$BIN" "$ALLOW_STALE" "${SANDBOX_SRC_ROOT:-$SCRIPT_DIR/..}" \
-  trusty-mpm crates/trusty-mpm/examples/issue-state || exit 1
+[ "$STOP" -eq 1 ] || bin_fresh_check sandbox_daemon "$BIN" "$ALLOW_STALE" \
+  "${SANDBOX_SRC_ROOT:-$SCRIPT_DIR/..}" trusty-mpm crates/trusty-mpm/examples/issue-state || exit 1
 
 REAL_HOME="$(real_home)"
 [ -n "$REAL_HOME" ] || die "the password database names no home for this user"
@@ -230,6 +277,8 @@ if [ -n "$DIR" ]; then
   SANDBOX="$(resolve "$DIR")"
   [ -n "$SANDBOX" ] || die "--dir is not an existing directory: $DIR"
   [ "$SANDBOX" != "$REAL_HOME_RESOLVED" ] || die "--dir resolves to the real home"
+  # #12423: teardown sweeps <dir>, so a broad one refuses up front.
+  if why="$(sbx_broad "$SANDBOX")"; then die "--dir: $why"; fi
   if [ -d "$SANDBOX/home" ] && [ "$(resolve "$SANDBOX/home")" = "$REAL_HOME_RESOLVED" ]; then
     die "<dir>/home resolves to the real home"
   fi
@@ -298,90 +347,65 @@ done
 
 [ -z "$CRED_NAME" ] || PASSED_NAMES="$PASSED_NAMES $CRED_NAME"
 
-echo "sandbox_daemon: sandbox dir: $SANDBOX"
-echo "sandbox_daemon: daemon socket: $DAEMON_SOCK"
-# #11077: the sandbox flag and data override make `tm launch`/`tm connect`
-# write their launch files under $SANDBOX/home, not the caller's home.
-echo "sandbox_daemon: client: TRUSTY_SANDBOX=1 TRUSTY_DATA_DIR_OVERRIDE=$SANDBOX/data TRUSTY_MPM_SOCKET=$DAEMON_SOCK tm <command>"
-echo "sandbox_daemon: variables passed (names only): $PASSED_NAMES"
-echo "sandbox_daemon: working directory: $SANDBOX/home"
-echo "sandbox_daemon: tmux socket: $SOCK"
-if [ -z "$CRED_NAME" ]; then
-  echo "sandbox_daemon: command: env -i $PASSED_NAMES $BIN daemon --sandbox"
-else
-  echo "sandbox_daemon: credential: $CRED_NAME, by vault reference (not shown)"
-  echo "sandbox_daemon: command: $BIN secrets exec --env $CRED_NAME=<ref> -- $SCRIPT_DIR/lib/sandbox_exec.sh $SANDBOX $BIN $CRED_NAME"
+# #12519: --stop runs the teardown below on the marked <dir> and exits.
+if [ "$STOP" -eq 1 ]; then
+  sbx_marked "$SANDBOX" sandbox_daemon || die "--stop: $SANDBOX has no sandbox marker; nothing signalled"
+  # #12519: key on the launcher itself, pid@start, so a reused pid never reads
+  # as live and an absent or dead daemon.pid never hides a live launcher.
+  LAUNCHER_TOK="$(cat "$SANDBOX/launcher.pid" 2>/dev/null || true)"
+  case "$LAUNCHER_TOK" in [0-9]*@?*) ;; *) LAUNCHER_TOK="" ;; esac
+  if [ -n "$LAUNCHER_TOK" ] && sbx_same "$LAUNCHER_TOK"; then
+    die "--stop: launcher pid ${LAUNCHER_TOK%%@*} still runs; stop it with kill -TERM ${LAUNCHER_TOK%%@*}"
+  fi
+  OLD_PID="$(cat "$SANDBOX/daemon.pid" 2>/dev/null || true)"
+  case "$OLD_PID" in ''|*[!0-9]*) OLD_PID="" ;; esac
+  if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null \
+    && [ "$(ps -p "$OLD_PID" -o ppid= 2>/dev/null | tr -d ' ')" != 1 ]; then
+    die "--stop: daemon pid $OLD_PID still has its launcher; stop it with kill -TERM $OLD_PID"
+  fi
 fi
 
-if [ "$DRY_RUN" -eq 1 ]; then
-  echo "sandbox_daemon: dry run; nothing started"
-  exit 0
-fi
+# #12519: --stop prints, creates and starts nothing.
+if [ "$STOP" -eq 0 ]; then
+  echo "sandbox_daemon: sandbox dir: $SANDBOX"
+  echo "sandbox_daemon: daemon socket: $DAEMON_SOCK"
+  # #11077: the sandbox flag and data override make `tm launch`/`tm connect`
+  # write their launch files under $SANDBOX/home, not the caller's home.
+  echo "sandbox_daemon: client: TRUSTY_SANDBOX=1 TRUSTY_DATA_DIR_OVERRIDE=$SANDBOX/data TRUSTY_MPM_SOCKET=$DAEMON_SOCK tm <command>"
+  echo "sandbox_daemon: variables passed (names only): $PASSED_NAMES"
+  echo "sandbox_daemon: working directory: $SANDBOX/home"
+  echo "sandbox_daemon: tmux socket: $SOCK"
+  if [ -z "$CRED_NAME" ]; then
+    echo "sandbox_daemon: command: env -i $PASSED_NAMES $BIN daemon --sandbox"
+  else
+    echo "sandbox_daemon: credential: $CRED_NAME, by vault reference (not shown)"
+    echo "sandbox_daemon: command: $BIN secrets exec --env $CRED_NAME=<ref> -- $SCRIPT_DIR/lib/sandbox_exec.sh $SANDBOX $BIN $CRED_NAME"
+  fi
 
-mkdir -p "$SANDBOX/home" "$SANDBOX/data"
-sip_write sandbox_daemon "$SANDBOX" || exit 1
-# #9161: never the caller's cwd; see the Working directory note in the header.
-# CDPATH stays set: the path is absolute, and CDPATH never rewrites one.
-cd "$SANDBOX/home" || die "cannot enter <dir>/home: $SANDBOX/home"
-# #9557: 0700, since the daemon refuses a socket dir others can write.
-{ mkdir -p "$TMUX_DIR" && chmod 700 "$TMUX_DIR"; } || die "cannot create the tmux socket dir: $TMUX_DIR"
+  if [ "$DRY_RUN" -eq 1 ]; then
+    echo "sandbox_daemon: dry run; nothing started"
+    exit 0
+  fi
+
+  mkdir -p "$SANDBOX/home" "$SANDBOX/data"
+  sip_write sandbox_daemon "$SANDBOX" || exit 1
+  # #12423: the marker teardown requires before it sweeps <dir>.
+  sbx_mark "$SANDBOX" sandbox_daemon || die "cannot write the sandbox marker in $SANDBOX"
+  # #12519: this launcher's identity, read by --stop; removed on a clean exit.
+  sbx_stamped "$$" | tr -d ' ' > "$SANDBOX/launcher.pid" \
+    || die "cannot record the launcher in $SANDBOX/launcher.pid"
+  # #9161: never the caller's cwd; see the Working directory note in the header.
+  # CDPATH stays set: the path is absolute, and CDPATH never rewrites one.
+  cd "$SANDBOX/home" || die "cannot enter <dir>/home: $SANDBOX/home"
+  # #9557: 0700, since the daemon refuses a socket dir others can write.
+  { mkdir -p "$TMUX_DIR" && chmod 700 "$TMUX_DIR"; } || die "cannot create the tmux socket dir: $TMUX_DIR"
+fi
 
 # sbx_tmux ARGS...: tmux with no inherited TMUX; callers always pass -S.
 sbx_tmux() { env -i PATH="$PATH" tmux "$@"; }
 
-# descendants PID...: every descendant of the given pids, from one ps table.
-descendants() {
-  local table frontier next all="" pid ppid
-  table="$(ps -A -o pid= -o ppid= 2>/dev/null || true)"
-  frontier=" $* "
-  while [ -n "${frontier// /}" ]; do
-    next=""
-    while read -r pid ppid; do
-      case "$frontier" in *" $ppid "*) next="$next $pid" ;; esac
-    done <<< "$table"
-    all="$all$next"
-    frontier=" $next "
-  done
-  echo "$all"
-}
-
-# held_under DIR: pids of this user with a cwd, an open file or a bound unix
-# socket at DIR or below it. #10922: a probe that cannot run returns 1 and
-# names the missing check on stderr; it never reads as "nothing held".
-# SANDBOX_LSOF (selftest only) forces the lsof probe with that binary;
-# SANDBOX_PROC (selftest only) moves the Linux probe off /proc.
-held_under() {
-  local lsof="${SANDBOX_LSOF:-}" proc="${SANDBOX_PROC:-/proc}" raw inodes uid
-  uid="$(id -u)"
-  if [ -z "$lsof" ] && [ -d "$proc/self/fd" ]; then
-    # Linux: /proc/<pid>/{cwd,fd/*}, plus /proc/net/unix for socket paths.
-    [ -r "$proc/net/unix" ] || { echo "sandbox_daemon: survivor check failed: $proc/net/unix is not readable" >&2; return 1; }
-    command -v find >/dev/null 2>&1 || { echo "sandbox_daemon: survivor check failed: no find for $proc" >&2; return 1; }
-    # #10922: prove find can read and print links under $proc before trusting
-    # its output; a find without -printf, or one denied $proc/self, would
-    # otherwise read as "nothing held".
-    [ -n "$(find "$proc/self/cwd" -maxdepth 0 -printf '%l' 2>/dev/null)" ] \
-      && [ -n "$(find "$proc/self/fd" -mindepth 1 -maxdepth 1 -printf '%l' 2>/dev/null)" ] \
-      || { echo "sandbox_daemon: survivor check failed: find cannot list $proc/<pid>/cwd and fd links" >&2; return 1; }
-    inodes=" $(awk -v d="$1" 'NR > 1 && ($8 == d || index($8, d "/") == 1) { printf "%s ", $7 }' "$proc/net/unix") "
-    # find exits non-zero when a pid vanishes mid-walk; that is not a failure.
-    { find "$proc"/[0-9]*/cwd -maxdepth 0 -user "$uid" -printf '%p\t%l\n' 2>/dev/null || true
-      find "$proc"/[0-9]*/fd -mindepth 1 -maxdepth 1 -user "$uid" -printf '%p\t%l\n' 2>/dev/null || true
-    } | awk -F '\t' -v d="$1" -v inodes="$inodes" '{
-        pid = $1; sub(/\/(cwd|fd\/[^\/]*)$/, "", pid); sub(/.*\//, "", pid); t = $2
-        if (t == d || index(t, d "/") == 1) print pid
-        else if (t ~ /^socket:\[/ && index(inodes, " " substr(t, 9, length(t) - 9) " ")) print pid
-      }' | sort -u
-    return 0
-  fi
-  [ -n "$lsof" ] || [ "$(uname -s)" != Darwin ] || lsof=/usr/sbin/lsof
-  [ -n "$lsof" ] || { echo "sandbox_daemon: survivor check failed: no /proc and no lsof probe on $(uname -s)" >&2; return 1; }
-  [ -x "$lsof" ] || { echo "sandbox_daemon: survivor check failed: $lsof is missing or not executable" >&2; return 1; }
-  # -n -P: no host or port lookups (36 s against 0.4 s on a measured Mac).
-  raw="$("$lsof" -w -n -P -u "$uid" -Fpn 2>/dev/null)" || { echo "sandbox_daemon: survivor check failed: $lsof exited $?" >&2; return 1; }
-  printf '%s\n' "$raw" | awk -v d="$1" '/^p/ { p = substr($0, 2) }
-    /^n/ { n = substr($0, 2); if (n == d || index(n, d "/") == 1) print p }' | sort -u
-}
+# #12423: sbx_descendants, sbx_held_under and sbx_sweep come from
+# scripts/lib/sandbox_sweep.sh, shared with sandbox_secrets_console.sh.
 
 # tmux_dir_ok DIR: 0 when DIR is absent, or when no component from
 # <dir>/data down is a symlink and DIR resolves to itself. #10922: teardown
@@ -427,7 +451,7 @@ teardown() {
       done <<< "$(sbx_tmux -S "$s" list-panes -a -F '#{pid} #{pane_pid} #{pane_dead}' 2>/dev/null || true)"
     done
     # shellcheck disable=SC2086  # $panes is a word list of pids
-    [ -z "${panes// /}" ] || tracked="$tracked $panes $(descendants $panes)"
+    [ -z "${panes// /}" ] || tracked="$tracked $panes $(sbx_descendants $panes)"
     for s in ${sockets[@]+"${sockets[@]}"}; do sbx_tmux -S "$s" kill-server >/dev/null 2>&1 || true; done
   fi
   # TERM what kill-server left, 3 s, then KILL, 2 s.
@@ -440,12 +464,16 @@ teardown() {
     [ "$i" -ne 10 ] || for pid in $survivors; do kill -KILL "$pid" 2>/dev/null || true; done
     sleep 0.3
   done
+  # #12423: the daemon is reaped, so the helpers it spawned are orphans
+  # (ppid 1); stop those holding <dir>/home or <dir>/data, in a <dir> this
+  # script marked. The confirm below names the rest.
+  sbx_sweep "$SANDBOX" "" sandbox_daemon || true
   # Confirm: no server answers under <dir>, and no process of this user holds
   # a cwd, an open file or a bound socket under <dir>.
   for s in ${sockets[@]+"${sockets[@]}"}; do
     sbx_tmux -S "$s" list-sessions >/dev/null 2>&1 && survivors="$survivors tmux:$s"
   done
-  if held="$(held_under "$SANDBOX")"; then
+  if held="$(sbx_held_under "$SANDBOX")"; then
     for pid in $held; do
       [ "$pid" != "$$" ] || continue
       case " $survivors " in *" $pid "*) ;; *) survivors="$survivors $pid" ;; esac
@@ -459,6 +487,15 @@ teardown() {
   fi
   return "$failed"
 }
+
+# #12519: a dead launcher's <dir>: teardown only, then exit.
+if [ "$STOP" -eq 1 ]; then
+  echo "sandbox_daemon: --stop: tearing down $SANDBOX"
+  STATUS=0
+  teardown || STATUS=1
+  rm -f "$SANDBOX/daemon.pid" "$SANDBOX/launcher.pid"
+  exit "$STATUS"
+fi
 
 if [ -z "$CRED_NAME" ]; then
   # `${EXTRA[@]+...}`: bash 3.2 treats an empty array as unset under `set -u`.
@@ -479,6 +516,10 @@ else
     "$SCRIPT_DIR/lib/sandbox_exec.sh" "$SANDBOX" "$BIN" "$CRED_NAME") &
 fi
 DAEMON_PID=$!
+# #12226: teardown is by this recorded pid; see "Stopping the sandbox" above.
+PID_FILE="$SANDBOX/daemon.pid"
+printf '%s\n' "$DAEMON_PID" > "$PID_FILE" || echo "sandbox_daemon: could not write $PID_FILE" >&2
+echo "sandbox_daemon: daemon pid: $DAEMON_PID (stop: kill -TERM $DAEMON_PID; never tm stop)"
 trap 'kill -TERM "$DAEMON_PID" 2>/dev/null || true' INT TERM HUP
 # A trapped signal ends `wait` early; wait again until the daemon is reaped.
 while :; do
@@ -488,9 +529,12 @@ while :; do
   set -e
   kill -0 "$DAEMON_PID" 2>/dev/null || break
 done
+# #12226: the pid is reaped and may be reused; never leave it recorded.
+rm -f "$PID_FILE"
 # #10922: the daemon is reaped, so its pid may be reused; a signal during
 # teardown must not reach `kill -TERM "$DAEMON_PID"`.
 trap '' INT TERM HUP
 # #10922: a survivor turns a clean daemon exit into exit 1.
 if ! teardown && [ "$STATUS" -eq 0 ]; then STATUS=1; fi
+rm -f "$SANDBOX/launcher.pid"
 exit "$STATUS"

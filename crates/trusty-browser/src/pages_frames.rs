@@ -86,6 +86,28 @@ pub fn framed(value: &Json, shape: Shape) -> Result<Json, Refusal> {
     Ok(value.clone())
 }
 
+/// Why a `page_read` of a hidden tab ran without a forced frame (#12440).
+pub const UNPAINTED: &[&str] = &["debugger_busy", "timed_out", "capture_failed"];
+
+/// Why: a read of a hidden tab first forces one rendering frame; when it
+/// cannot, it still reads and says why, and a read without the note must stay
+/// byte for byte what it was (#12440).
+/// What: when `read` is true, splits the optional `unpainted` key off a worker
+/// result; its value must be one of [`UNPAINTED`], else `BrowserRefused`.
+/// Returns the rest, for the op's own shape check, and the note. With `read`
+/// false the result passes unchanged, so the shape check refuses the key.
+/// Test: `a_read_names_why_it_forced_no_frame_or_is_refused`.
+pub fn unpainted(raw: &Json, read: bool) -> Result<(Json, Option<Json>), Refusal> {
+    let (true, Json::Object(pairs), Some(note)) = (read, raw, raw.get("unpainted")) else {
+        return Ok((raw.clone(), None));
+    };
+    if !note.as_str().is_some_and(|r| UNPAINTED.contains(&r)) {
+        return Err(refused());
+    }
+    let rest = pairs.iter().filter(|(k, _)| k != "unpainted").cloned();
+    Ok((Json::Object(rest.collect()), Some(note.clone())))
+}
+
 /// One action result's `frame`: the child frame a frame-scoped ref acted in (#11808).
 pub const ACTED_IN: Shape = &[("id", &[Ty::Int]), ("origin", &[Ty::Str])];
 
@@ -212,6 +234,25 @@ mod tests {
             Some(Json::Array(vec![Json::from("b.test")]))
         );
         assert_eq!(child_hosts(&parse(&format!("{{{READ}}}"))), None);
+    }
+
+    // #12440: a read may name why no frame was forced; only a read, and only a known reason.
+    #[test]
+    fn a_read_names_why_it_forced_no_frame_or_is_refused() {
+        let plain = parse(&format!("{{{READ}}}"));
+        assert_eq!(unpainted(&plain, true).ok(), Some((plain.clone(), None)));
+        let noted = parse(&format!(r#"{{{READ},"unpainted":"debugger_busy"}}"#));
+        let (rest, note) = unpainted(&noted, true).unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!(rest, plain);
+        assert_eq!(note, Some(Json::from("debugger_busy")));
+        assert!(framed(&rest, pages::READ).is_ok());
+        for bad in [r#""why""#, "1", "null"] {
+            let text = format!(r#"{{{READ},"unpainted":{bad}}}"#);
+            assert!(unpainted(&parse(&text), true).is_err(), "{text}");
+        }
+        let (kept, none) = unpainted(&noted, false).unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!((kept.clone(), none), (noted, None));
+        assert!(framed(&kept, pages::READ).is_err());
     }
 
     // #11808: a frame action's result keeps its op shape and names one child.

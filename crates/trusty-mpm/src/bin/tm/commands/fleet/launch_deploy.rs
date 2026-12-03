@@ -26,7 +26,7 @@ use trusty_mpm::core::project_skill_tier::architect_seed::ArchitectSeed;
 
 use super::launch::PaneState;
 use super::launch_backup::{self, Kept};
-use super::seed::plan::{Disposition, of_live};
+use super::seed::plan::{self, Disposition, of_live};
 use super::seed::{self, ShippedBefore, refresh};
 use super::session_name::SessionNames;
 use super::{Step, TMUX, dashboard_agent, poller, status};
@@ -93,6 +93,9 @@ pub(crate) struct Mode {
     /// Restart a running poller or dashboard whose scripts changed; `false`
     /// inside Claude Code (Q7).
     pub(crate) restart: bool,
+    /// #12406: also replace an edited `scripts/` file, after keeping its
+    /// bytes; `false` everywhere but `tm architect up --replace-edited`.
+    pub(crate) replace_edited: bool,
 }
 
 /// Runs one deploy in an Architect directory; production passes [`live`].
@@ -266,26 +269,66 @@ pub(crate) fn live(dir: &Path, names: &SessionNames, mode: Mode) -> anyhow::Resu
 /// `an_unchanged_deploy_does_not_restart_the_poller_11368`,
 /// `a_changed_poller_script_restarts_it_exactly_once_11368`,
 /// `a_stopped_poller_is_not_started_by_a_restart_11368`,
-/// `dry_run_writes_nothing_11368`.
+/// `dry_run_writes_nothing_11368`,
+/// `an_edited_script_is_kept_without_the_flag_12406`,
+/// `a_failed_backup_aborts_before_replacing_an_edited_script_12406`,
+/// `a_file_changed_between_plan_and_write_is_left_as_is_12406`.
 pub(crate) fn run(
     dir: &Path,
     names: &SessionNames,
     mode: Mode,
     ctx: &Ctx<'_>,
 ) -> anyhow::Result<Vec<Step>> {
-    let planned = plan(dir, ctx)?;
+    let planned = plan(dir, ctx, mode.replace_edited)?;
+    // #12406: name each edited script left as is, and the flag that replaces it.
+    let hint = edited_hint(&planned);
     if mode.dry_run {
-        return Ok(render_plan(&planned, names, ctx.version));
+        let mut steps = render_plan(&planned, names, ctx.version);
+        steps.extend(hint);
+        return Ok(steps);
     }
     let before = hashes(dir);
     let kept: Vec<Kept> = planned.into_iter().filter_map(|p| p.kept).collect();
     // #11368 Q8: a failed backup returns before the first write.
     let mut steps = launch_backup::keep(dir, ctx.version, &kept)?;
-    let deployed = seed::deploy_with(dir, ctx.seed, ctx.shipped_before)?;
+    // #12406: the write replaces only the bytes this plan kept.
+    let shas: BTreeMap<String, String> = kept
+        .iter()
+        .map(|k| (k.dest.clone(), refresh::sha256_hex(&k.bytes)))
+        .collect();
+    let guard = plan::Guard {
+        replace_edited: mode.replace_edited,
+        kept: &shas,
+    };
+    #[cfg(test)]
+    seam::run();
+    let deployed = seed::deploy_planned(dir, ctx.seed, ctx.shipped_before, Some(&guard))?;
     steps.extend(summarize(deployed));
+    steps.extend(hint);
     let after = hashes(dir);
     steps.extend(restarts(dir, names, mode, &before, &after, ctx.host));
     Ok(steps)
+}
+
+/// One `Skipped` line naming the edited scripts the deploy leaves as is.
+///
+/// Why: #12406 — a stale edited script was reported only as kept, with no
+/// way named to replace it. What: the edited `scripts/` files of `planned`;
+/// `None` when there are none.
+/// Test: `an_edited_script_is_kept_without_the_flag_12406`.
+fn edited_hint(planned: &[Planned]) -> Option<Step> {
+    let edited: Vec<&str> = planned
+        .iter()
+        .filter(|p| p.disposition == Some(Disposition::Edited) && plan::replaceable_edit(&p.dest))
+        .map(|p| p.dest.as_str())
+        .collect();
+    (!edited.is_empty()).then(|| {
+        Step::Skipped(format!(
+            "edited, left as is: {}; re-run `tm architect up --replace-edited` to replace \
+             them (a copy is kept for `tm architect restore`)",
+            edited.join(", ")
+        ))
+    })
 }
 
 /// One file's planned write.
@@ -294,12 +337,12 @@ struct Planned {
     dest: String,
     /// `None` when absent; else what `seed::deploy` does with it.
     disposition: Option<Disposition>,
-    /// The bytes to keep, for a [`Disposition::Replace`].
+    /// The bytes to keep, for a [`Disposition::Replace`] or `ReplaceEdited`.
     kept: Option<Kept>,
 }
 
 /// Read-only: what `seed::deploy_with` will do with each file.
-fn plan(dir: &Path, ctx: &Ctx<'_>) -> anyhow::Result<Vec<Planned>> {
+fn plan(dir: &Path, ctx: &Ctx<'_>, replace_edited: bool) -> anyhow::Result<Vec<Planned>> {
     let records_era = dir.join(status::STALE_RECORDS_DIR).is_dir();
     let mut out = Vec::new();
     for file in seed::files(ctx.seed) {
@@ -320,8 +363,16 @@ fn plan(dir: &Path, ctx: &Ctx<'_>) -> anyhow::Result<Vec<Planned>> {
             }
             Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
         };
-        let disposition = of_live(&file.dest, shipped, &live, ctx.shipped_before);
-        let kept = if disposition == Disposition::Replace {
+        // #12406: the same decision `seed::deploy_planned` makes.
+        let disposition = of_live(
+            &file.dest,
+            shipped,
+            &live,
+            ctx.shipped_before,
+            replace_edited,
+        );
+        let edited = disposition == Disposition::ReplaceEdited;
+        let kept = if edited || disposition == Disposition::Replace {
             let meta = std::fs::metadata(&path)
                 .with_context(|| format!("cannot read {}", path.display()))?;
             Some(Kept {
@@ -329,6 +380,7 @@ fn plan(dir: &Path, ctx: &Ctx<'_>) -> anyhow::Result<Vec<Planned>> {
                 bytes: live,
                 mode: launch_backup::mode_of(&meta),
                 new_sha: refresh::sha256_hex(shipped),
+                edited,
             })
         } else {
             None
@@ -355,6 +407,12 @@ fn render_plan(planned: &[Planned], names: &SessionNames, version: &str) -> Vec<
                 p.dest,
                 launch_backup::ROOT
             ),
+            // #12406: `--replace-edited` keeps the edit, then replaces it.
+            Some(Disposition::ReplaceEdited) => format!(
+                "would replace the edited {} and keep its bytes under {}/{version}/",
+                p.dest,
+                launch_backup::ROOT
+            ),
             Some(Disposition::Edited) => format!(
                 "would keep the edited {0} and write {0}{1}",
                 p.dest,
@@ -365,7 +423,10 @@ fn render_plan(planned: &[Planned], names: &SessionNames, version: &str) -> Vec<
                 continue;
             }
         };
-        if matches!(p.disposition, None | Some(Disposition::Replace)) {
+        if matches!(
+            p.disposition,
+            None | Some(Disposition::Replace | Disposition::ReplaceEdited)
+        ) {
             touched.push(&p.dest);
         }
         steps.push(Step::Skipped(format!("dry run: {line}")));
@@ -513,6 +574,28 @@ pub(crate) fn failed_text(steps: &[Step]) -> Option<String> {
         })
         .collect();
     (!failed.is_empty()).then(|| failed.join("; "))
+}
+
+/// #12406: test seam between the backup and the write of [`run`].
+#[cfg(test)]
+pub(crate) mod seam {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static BETWEEN: RefCell<Option<Box<dyn FnOnce()>>> = RefCell::new(None);
+    }
+
+    /// Run `f` once, after the next deploy's backup on this thread.
+    pub(crate) fn set(f: impl FnOnce() + 'static) {
+        BETWEEN.with(|h| *h.borrow_mut() = Some(Box::new(f)));
+    }
+
+    /// Run and clear the pending hook, if any.
+    pub(super) fn run() {
+        if let Some(f) = BETWEEN.with(|h| h.borrow_mut().take()) {
+            f();
+        }
+    }
 }
 
 // The fixtures are shared with `up_tests.rs`.

@@ -151,7 +151,8 @@ use crate::commands::pm_guard_dispatch_deny::blocking_records;
 use crate::commands::pm_guard_write_boundary::write_lands_in_a_scratchpad_clone;
 
 // #9146: which directories a command may stand in across `cd`s.
-mod cd_tracking;
+// #12224: `pub(super)` so the live-root rule reads a raw `cd` operand.
+pub(super) mod cd_tracking;
 use cd_tracking::CwdTracker;
 
 /// Deny a whole-tree-destructive git command aimed at a main checkout.

@@ -77,20 +77,20 @@ fn a_wired_machine_with_rows_is_ok() {
     assert!(check.message.contains("12 row(s)"), "{}", check.message);
 }
 
-/// Why (#7617): no tier wired means Claude Code draws no status bar at all, so
-/// the segment's absence is not the segment's fault — and the operator needs to
-/// be told which thing to fix.
+/// Why (#12077): every tm launch carries `statusLine` on its `--settings`
+/// body, so a settings tier without one is no fault and the check must not ask
+/// for one there (nor point `--fix` at seeding it).
 /// Test: itself.
 #[test]
-fn no_tier_wired_fails() {
+fn no_tier_wired_is_not_a_failure_12077() {
     let check = build_statusline_check(
         &[tier(TierState::Missing), tier(TierState::Missing)],
         Ok(12),
         true,
     );
 
-    assert_eq!(check.status, CheckStatus::Fail);
-    assert!(check.message.contains("--fix"), "{}", check.message);
+    assert_eq!(check.status, CheckStatus::Ok, "{}", check.message);
+    assert!(check.message.contains("--settings"), "{}", check.message);
 }
 
 /// Why: Claude Code merges tiers, so one stale entry beside a live one decides

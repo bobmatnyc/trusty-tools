@@ -240,17 +240,24 @@ pub(super) async fn restore_indexes(
         );
     }
 
-    let colocated_inaccessible = {
+    let (colocated_inaccessible, tracked_roots) = {
         use crate::service::roots_registry::load_roots;
         match load_roots() {
             Ok(roots) => {
                 let root_paths: Vec<std::path::PathBuf> =
                     roots.into_iter().map(|r| r.path).collect();
-                probe_warmboot_volumes_from_paths(&root_paths)
+                (probe_warmboot_volumes_from_paths(&root_paths), root_paths)
             }
-            Err(_) => std::collections::HashSet::new(),
+            Err(_) => (std::collections::HashSet::new(), Vec::new()),
         }
     };
+    // #12365: tracked roots the stall keeps out of the discovery scan, held for
+    // a rescan. A root a legacy entry owns is that entry's skip, not a second.
+    let skipped_roots: Vec<std::path::PathBuf> = tracked_roots
+        .into_iter()
+        .filter(|r| !no_auto_discover && !seen_root_paths.contains(r))
+        .filter(|r| is_on_inaccessible_volume(r, &colocated_inaccessible))
+        .collect();
     let colocated_entries = collect_colocated_for_warmboot(
         no_auto_discover,
         &seen_ids,
@@ -344,6 +351,8 @@ pub(super) async fn restore_indexes(
     // parked — tallied separately so the timeout counter stops absorbing them.
     let mut total_panicked: usize = 0;
     let mut total_ok: usize = 0;
+    // #12365: entries a stalled volume probe skipped, parked cold below.
+    let mut probe_skipped: Vec<PersistedIndex> = Vec::new();
 
     // Split eager entries by source so we can probe volumes per-batch.
     let legacy_eager: Vec<_> = eager_entries
@@ -420,6 +429,7 @@ pub(super) async fn restore_indexes(
                     entry.root_path.display(),
                 );
                 legacy_skipped_tcc += 1;
+                probe_skipped.push(entry);
                 continue;
             }
             // #4846: `Unavailable` is correct here, not a limitation — this
@@ -455,6 +465,7 @@ pub(super) async fn restore_indexes(
         for entry in colocated_eager {
             if is_on_inaccessible_volume(&entry.root_path, &colocated_inaccessible) {
                 colocated_skipped_tcc += 1;
+                probe_skipped.push(entry);
                 continue;
             }
             // #4846: see the legacy loop — a present root never consults the
@@ -475,6 +486,12 @@ pub(super) async fn restore_indexes(
              panicked={colo_panicked})"
         );
     }
+
+    // #12365: park probe-skipped entries so the lazy path can load them once
+    // their volume answers, instead of dropping them until a restart.
+    state.cold_store.park_probe_skipped(probe_skipped);
+    total_skipped_tcc += skipped_roots.len();
+    state.cold_store.park_skipped_roots(skipped_roots);
 
     // ── Salvage: entries whose root_path was missing at triage (#4846) ───────
     // Runs strictly AFTER both live phases and under its own global ceiling, so

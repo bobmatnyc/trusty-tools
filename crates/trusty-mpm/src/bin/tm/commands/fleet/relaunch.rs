@@ -201,6 +201,17 @@ pub(crate) fn relaunch(
     };
     let record = match binding {
         Ok(record) => record,
+        // #12308: the shim stopped its unrecorded `claude`; say so once the
+        // pane proves empty, else stop what runs there as below.
+        Err(launch::Unbound::ShimStopped { pid, why })
+            if (ops.pane_claude)(session) == PaneClaude::Absent =>
+        {
+            return Err(anyhow!(
+                "the new `claude` in tmux session {session} is NOT bound ({why}); the launch \
+                 shim stopped claude pid {pid}, so no Architect runs unbound"
+            ))
+            .with_context(stopped);
+        }
         // #10448: never leave an unrecorded Architect running.
         Err(err) => return Err(stop_unbound(session, &err.to_string(), ops)).with_context(stopped),
     };

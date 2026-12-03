@@ -45,6 +45,7 @@ pub use types::{PruneAction, PruneFilter, PruneOutcome, PrunedSession};
 #[path = "prune_orphan_scan.rs"]
 mod orphan_scan;
 use super::prune_progress::{PruneCancel, log_cancelled};
+use super::worktree_open_pr_gate::{log_open_pr_summary, open_pr_skip_blocking};
 use super::worktree_scope::WorktreeScope;
 pub use orphan_scan::OrphanSweepOutcome;
 use orphan_scan::SweepClassification;
@@ -631,7 +632,15 @@ impl SessionManager {
     /// reports and what keeps a preview honest. Two extra git invocations per
     /// candidate is nothing against a `remove_dir_all` of gigabytes.
     ///
-    /// Test: `prune_orphaned_worktrees_removes_orphan`,
+    /// #12339 OPEN-PR GATE (after the dirt gate, under `dry_run` too, and again
+    /// at action time): a candidate whose branch has an open PR, whose PR state
+    /// cannot be read, or whose HEAD is detached is kept and reported in
+    /// [`OrphanSweepOutcome::skipped_open_pr`]. The lookup is the manager's
+    /// [`Self::pr_state_probe`].
+    ///
+    /// Test: `orphan_sweep_keeps_a_worktree_whose_branch_has_an_open_pr_12339`,
+    /// `orphan_preview_names_the_open_pr_skip_12339`,
+    /// `prune_orphaned_worktrees_removes_orphan`,
     /// `prune_orphaned_worktrees_spares_active`,
     /// `prune_orphaned_worktrees_store_snapshot_blocks_deletion` (item 1),
     /// `prune_orphaned_worktrees_skips_owner_unknown`,
@@ -762,6 +771,9 @@ impl SessionManager {
         // #8782: dirty trees `ForceDiscard` removes anyway, for the preview.
         let mut discarded_dirty: Vec<DirtyWorktree> = Vec::new();
         let mut reclaimable = Vec::new();
+        // #12339: kept for their PR state; the manager's lookup answers.
+        let mut skipped_open_pr = Vec::new();
+        let pr_probe = self.pr_state_probe();
         // #4323: counted, not logged per path — see `SweepClassification`.
         let mut skipped_live = 0usize;
         let total_candidates = candidates.len();
@@ -840,14 +852,21 @@ impl SessionManager {
                     let verdict = with_git_ceiling(ceiling, || {
                         allowed_dirt_verdict(&candidate, policy, "scan", scope)
                     });
-                    match verdict {
+                    let discard = match verdict {
                         DirtVerdict::Blocks(dirt) => {
                             skipped_dirty.push(dirt);
                             continue;
                         }
-                        DirtVerdict::Discards(dirt) => discarded_dirty.push(dirt),
-                        DirtVerdict::Clean => {}
+                        DirtVerdict::Discards(dirt) => Some(dirt),
+                        DirtVerdict::Clean => None,
+                    };
+                    // #12339: an open PR, an unreadable PR state or a detached
+                    // HEAD keeps the tree — asked under dry-run too (Q3).
+                    if let Some(skip) = open_pr_skip_blocking(&candidate, pr_probe, ceiling).await {
+                        skipped_open_pr.push(skip);
+                        continue;
                     }
+                    discarded_dirty.extend(discard);
                     reclaimable.push(candidate);
                 }
             }
@@ -874,6 +893,7 @@ impl SessionManager {
                 info!(path = %p.display(), "prune-worktrees (dry-run): would remove orphaned worktree");
             }
             log_cancelled("orphan sweep (dry-run)", cancelled_unstarted.len());
+            log_open_pr_summary("prune-worktrees (dry-run)", &skipped_open_pr);
             return Ok(OrphanSweepOutcome {
                 removed: reclaimable,
                 owner_unknown,
@@ -883,6 +903,7 @@ impl SessionManager {
                 discarded_dirty,
                 partially_removed: Vec::new(),
                 cancelled_unstarted,
+                skipped_open_pr,
             });
         }
 
@@ -907,7 +928,9 @@ impl SessionManager {
                 let path = candidate.display();
                 format!("orphan sweep: removing {}/{to_remove} {path}", n + 1)
             });
-            match remove_candidate(&candidate, &fresh_in_use, policy, scope, ceiling).await {
+            let removal =
+                remove_candidate(&candidate, &fresh_in_use, policy, scope, ceiling, pr_probe);
+            match removal.await {
                 CandidateRemoval::Removed(discard) => {
                     removed.push(candidate);
                     discarded_dirty.extend(discard);
@@ -917,10 +940,13 @@ impl SessionManager {
                 CandidateRemoval::PartiallyRemoved(report) => {
                     partially_removed.push(format!("{}: {report}", candidate.display()));
                 }
+                // #12339: a PR opened, or became unreadable, since the scan.
+                CandidateRemoval::KeptOpenPr(skip) => skipped_open_pr.push(skip),
             }
         }
         cancelled_unstarted.extend(queue);
         log_cancelled("orphan sweep", cancelled_unstarted.len());
+        log_open_pr_summary("prune-worktrees", &skipped_open_pr);
         Ok(OrphanSweepOutcome {
             removed,
             owner_unknown,
@@ -930,6 +956,7 @@ impl SessionManager {
             discarded_dirty,
             partially_removed,
             cancelled_unstarted,
+            skipped_open_pr,
         })
     }
 

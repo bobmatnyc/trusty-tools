@@ -212,6 +212,7 @@ pub fn router(state: Arc<DaemonState>) -> Router {
         .route("/sessions/{id}/output", get(get_output))
         .route("/sessions/{id}/pane", get(get_output))
         .route("/sessions/{id}/pid", axum::routing::patch(set_session_pid))
+        .route("/sessions/{id}/name", axum::routing::patch(rename_session)) // #11090
         .route("/projects", get(list_projects).post(register_project))
         .route("/projects/current", get(current_project))
         .route("/projects/discover", get(discover_projects))
@@ -793,7 +794,7 @@ pub async fn remove_session(
 )]
 pub async fn reap_sessions(State(state): State<Arc<DaemonState>>) -> Json<ReapResponse> {
     // #6288: the body is shared with `mpm.sessions.reap` over the Unix socket.
-    Json(sessions_ops::reap_sessions(&state))
+    Json(sessions_ops::reap_sessions(&state).await)
 }
 
 /// JSON body for `PATCH /sessions/{id}/pid`.
@@ -835,6 +836,34 @@ pub async fn set_session_pid(
 ) -> Result<Json<SetPidResponse>, DaemonError> {
     // #6288: the body is shared with `mpm.sessions.set_pid` over the socket.
     Ok(Json(sessions_ops::set_session_pid(&state, &id, body.pid)?))
+}
+
+/// `PATCH /sessions/{id}/name` — rename a legacy session and its tmux
+/// session (#11090).
+///
+/// Why: `tm sessions rename` of a `tm launch` session had no route.
+/// What: the shared body `sessions_ops::rename_session`.
+/// Test: `parity_sessions_rename_unknown_agrees_across_transports`.
+#[utoipa::path(
+    patch,
+    path = "/sessions/{id}/name",
+    tag = "sessions",
+    params(("id" = String, Path, description = "Session UUID or tmux name")),
+    request_body = RenameSessionRequest,
+    responses(
+        (status = 200, description = "Session renamed; the body names the applied name"),
+        (status = 400, description = "Invalid name, or ownership of the tmux session unproved"),
+        (status = 404, description = "No session with that id or name"),
+    )
+)]
+pub async fn rename_session(
+    State(state): State<Arc<DaemonState>>,
+    Path(id): Path<String>,
+    Json(body): Json<RenameSessionRequest>,
+) -> Result<Json<RenameSessionResponse>, DaemonError> {
+    Ok(Json(
+        sessions_ops::rename_session(&state, &id, &body.name).await?,
+    ))
 }
 
 /// `POST /sessions/discover` — auto-discover Claude Code sessions.
@@ -1271,18 +1300,22 @@ pub struct RegisterProject {
 /// resolved directory here.
 /// What: delegates to `register_project_op`; `200` with the info, plus a
 /// `kept_existing` record (absent after a write). #10586: `400` for no origin,
-/// `500` with the store's error text when the registry write fails.
+/// `500` with the store's error text when the registry write fails. #11998:
+/// a kept decommissioned or archived record stays so, nothing unparks, and the
+/// `200` carries `inactive_reason` naming a session start as the way back.
 /// Test: `register_and_list_projects`,
 /// `project_init_without_origin_is_refused_and_persists_nothing_10586`,
 /// `project_init_registry_write_failure_names_the_cause_10586`,
-/// `project_init_reports_the_kept_record_for_a_different_origin_10586`.
+/// `project_init_reports_the_kept_record_for_a_different_origin_10586`,
+/// `post_projects_keeps_a_decommissioned_project_and_names_the_way_back_11998`,
+/// `post_projects_names_the_reason_only_while_the_project_is_inactive_11998`.
 #[utoipa::path(
     post,
     path = "/projects",
     tag = "projects",
     request_body = RegisterProject,
     responses(
-        (status = 200, description = "Registered; `kept_existing` (absent after a write) names a record kept instead", body = crate::core::project::RegisterProjectResponse),
+        (status = 200, description = "Registered; `kept_existing` (absent after a write) names a record kept instead; `inactive_reason` (absent for an active project) names how to reactivate a decommissioned or archived one", body = crate::core::project::RegisterProjectResponse),
         (status = 400, description = "The directory has no readable `origin` remote"),
         (status = 500, description = "The project registry write failed"),
     )

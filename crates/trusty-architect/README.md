@@ -1,12 +1,17 @@
 # trusty-architect
 
+The Architect's scheduler and helper binaries (the `trusty-architect-*` set that `tctl` installs), plus the library trusty-mpm uses for the Architect: tmux access behind a trait and the guarded send path that never overwrites a typed draft.
+
+Setup of these tools goes through the Architect: run the installer, then `tm architect`. The notes below are for contributors.
+
 Leaf library for the trusty-mpm Architect, the one fleet session per user that
 watches the other Claude Code sessions in tmux.
 
 Phases A1 and A2 of [#9171](https://github.com/bobmatnyc/trusty-tools/issues/9171)
 are here: the crate skeleton with its leaf contracts, and Rust ports of the
 poller's pure logic. The poller loop itself is ported in A3 and reached through
-`tm architect <verb>`; this crate ships no binary.
+`tm architect <verb>`. The crate's 35 `trusty-architect-*` binaries ship in
+the release archives and `tctl install` places them in `$CARGO_HOME/bin` (#12265).
 
 ## Parity baseline
 
@@ -95,6 +100,506 @@ the dashboard store and steering log stay in Python. `hook`, `check-dispatch`
 and `stamp` are not ported. `tests/il_golden.rs` replays a scripted session
 against the Python's output; `tests/il_parity.rs` (ignored) does the same on
 copies of the live ledgers.
+
+## Secondary guard (`secondary`, `trusty-architect-secondary-guard`)
+
+The port of `secondary-guard.sh`, `secondary-guard.py`, `secondary_users.py`
+and `secondary_audit.py`: the hook that limits what the Architect does for a
+secondary user (a per-user session whitelist and interaction classes; ops
+never) and denies the channel tools in PM sessions.
+
+```text
+trusty-architect-secondary-guard pre-tool --role architect   # PreToolUse hook
+SECONDARY_USERS_DIR=<checkout>/local/users trusty-architect-secondary-guard pre-tool --role pm
+trusty-architect-secondary-guard prompt                      # UserPromptSubmit hook
+echo "$REPLY" | trusty-architect-secondary-guard reply-check --user NAME
+```
+
+`pre-tool` allows at once when `current.json` is absent, and otherwise denies
+on any fault, nonzero exit or timeout (`SECONDARY_GUARD_TIMEOUT`, 4 s). Run it
+from the checkout, or set `SECONDARY_USERS_DIR`; without either it denies.
+`tests/secondary_parity.rs` replays the Python goldens;
+`tests/secondary_fail_closed.rs` covers each write failing.
+
+## Project lifecycle (`lifecycle`, `trusty-architect-project-lifecycle`)
+
+The port of `project_lifecycle.py`, `project_lifecycle_ports.py` and
+`dashboard_lifecycle.py`: archive, decommission and restore a tm-registered
+project.
+
+```text
+trusty-architect-project-lifecycle plan o/proj                 # dry run of archive
+trusty-architect-project-lifecycle archive o/proj --live --confirm TOKEN
+trusty-architect-project-lifecycle decommission o/proj --live --confirm TOKEN --name o/proj
+trusty-architect-project-lifecycle restore o/proj --live --json
+```
+
+A dry run is the default and changes nothing but remote-tracking refs. A live
+run stops at any refusal, a stale token or a wrong typed name before any
+change, then syncs to GitHub (never forced), verifies the remote
+(decommission), copies the memory palaces with a sha256 manifest, removes
+the search indexes, moves or deletes the checkout, marks
+`local/project-lifecycle.json` and appends `local/project-lifecycle.jsonl`.
+Run it from the Architect checkout; the owner-to-gh-config-dir table is the
+rig file's `gh_config_dirs`. `lifecycle::dashboard` holds the
+`/api/projects/<verb>` routes; the request guard comes from the dashboard
+server. `tests/lifecycle_parity.rs` replays the Python goldens;
+`tests/lifecycle_fail_closed.rs` covers each failure branch.
+
+Departures from the Python, each removing a silent failure:
+
+- A tmux error other than "no server" or a missing tmux refuses
+  (`sessions-unreadable`); the script read it as "no panes".
+- A nonzero `for-each-ref`, `worktree list`, `status` or `stash list` refuses
+  (`git-unreadable`); the script read the empty output as clean.
+- An unreadable pin file or palaces directory refuses (`memory-unreadable`).
+- A detached HEAD at a commit no branch holds refuses (`detached-head`); the
+  script's check counted git's own `(HEAD detached ...)` line as a branch.
+- A state file whose `projects` is not an object is an error; the script read
+  it as empty and the next save overwrote it.
+- A `tm sessions` reply that is not a list of objects refuses instead of
+  crashing; a dashboard `confirm` that is not text counts as no typed name;
+  a run that panics is a failed job.
+
+## Session control (`session`, `trusty-architect-session`)
+
+The port of `effort-governor.py`, `effort-send.sh`, `turn-active.py` and
+`architect-idle.py`: lower a PM session's `/effort` past 90% of the weekly
+limit and restore it after the reset, and tell whether a turn is running.
+
+```text
+trusty-architect-session effort-governor [--sessions a,b]       # one change per line
+trusty-architect-session effort-governor --commit SESSION LEVEL  # record a sent change
+trusty-architect-session effort-send SESSION LEVEL               # dry run: prints the keys
+trusty-architect-session turn-active < capture                   # 0 running, 10 idle, 3 unknown
+trusty-architect-session architect-idle [transcript]             # 0 idle, 1 busy, 2 unknown
+```
+
+The state file is `EFFORT_STATE`, else `<checkout>/inbox/effort-state.json`;
+the ledger is `usage.py`'s (`USAGE_LEDGER`). `tests/session_parity.rs`
+replays the Python goldens; `tests/session_dry_run.rs` holds the dry-run
+rule.
+
+Departures from the Python:
+
+- `effort-send` sends no keys (#12289 AC1): after both gates pass it prints
+  the two `send-keys` calls it would make, `<session> SKIP dry run`, exit 1,
+  and commits nothing, until the Architect clears a live sender.
+- `turn-active` computes the turn state its docstring describes; the frozen
+  script exited 3 (`KeyError: 'turn_active'`) on every capture.
+- A corrupt state file still reads as empty and a failed `list-sessions`
+  still lists no sessions, each with one stderr warning.
+- tmux comes from a fixed directory list, never `PATH`; a tmux call that
+  cannot run or times out skips the send.
+- A Python traceback is one `<program> <verb>: <error>` line, exit 1.
+- A state, ledger or transcript path with neither its variable
+  (`EFFORT_STATE`, `USAGE_LEDGER`) nor a checkout, and no transcript
+  argument, refuses the run with exit 1; the scripts had no such refusal.
+- `turn-active` reads stdin as raw bytes, without Python's universal-newline
+  translation, so a `\r` stays in the capture.
+- A corrupt state file read as empty is overwritten by `--commit` with the
+  one committed entry.
+
+## Clear cycle (`session::ctx_cycle`, `trusty-architect-session ctx-cycle`)
+
+The port of `ctx-cycle.py` (#12289, W3a-3): the gated `/clear` plus IL
+resume for one session. It checks eight gates, writes the `datg digest`
+checkpoint, and with `--live` re-gates, types `/clear`, verifies the reset,
+types the resume line and verifies the resume. No poller or schedule runs it.
+
+```text
+trusty-architect-session ctx-cycle SESSION --signal S1..S5 [--live] [--dry-run]
+    [--project DIR] [--self] [--pilot] [--pause-snapshot PATH]
+trusty-architect-session ctx-cycle SESSION --resume-cost
+```
+
+The script's variables (`IL_SCHEDULE`, `SESSIONS_DIR`, `TRANSCRIPT_BASE`,
+`CTX_CYCLE_JSONL`, `CTX_CYCLE_LOG`, `CTX_CHECKPOINT_DIR`,
+`SUPERVISOR_INBOX_DIR`, `TMUX_SOCKET`) override the defaults. The rows of
+`ctx-cycle.jsonl`, the lines of `ctx-cycle.log` and `ctx-cycle-alerts.jsonl`,
+and the checkpoint files keep the script's bytes. `tests/ctxcycle_parity.rs`
+replays the frozen script's goldens (`tests/fixtures/ctxcycle/gen.py`).
+
+Departures from the Python:
+
+- The binary wires the dry-run sender (#12289 AC1): `--live` runs every
+  gate, the checkpoint and the re-gate, then stops before the first key
+  with exit 8, the two `send-keys` calls it would make on stderr, and the
+  row logged at step `clear`.
+- `datg.py` runs in process (the `trusty-architect-il` port); `DATG_CMD` is
+  not read.
+- The owner's name in the resume line is the schedule's `owner_name`, else
+  the Architect config's; a live run with neither, or with no checkout for
+  the resume line's `python/trusty-architect/scripts/datg.py`, exits 1 before any key. The script
+  falls back to a literal name. The Q5 refusal names no owner.
+- The checkpoint's own `datg digest` record no longer verifies the resume:
+  only a digest record logged after the clear counts. The script compares
+  the minute-resolution log stamp with the clear's second-resolution stamp
+  as strings, so the checkpoint's record in the same minute passed.
+- Each silent fallback warns once (`ctx-cycle: warning: ...`): an
+  unreadable `ctx-cycle.jsonl`, IL log or transcript, and lines that are
+  not JSON objects. The ctx-watch readers warn as in ctx-watch.
+- A crash (a schedule entry with no project, a write that fails) is one
+  `ctx-cycle: <Class>: <text>` line, exit 1, with no row; the script prints
+  a traceback.
+- A tmux read that exits non-zero names its exit code, not tmux's stderr;
+  a capture that is not UTF-8 is read lossily (the script crashes).
+- With no variable and no checkout, a default path refuses the run (exit 1);
+  the session registry and transcripts default under the install's config
+  dir (#11821), not `~`.
+
+## Clear signals (`ctxwatch`, `trusty-architect-il-jobs ctx-watch`)
+
+The port of `ctx-watch.py` (#12294): the clear signals S1-S5 per session of
+`local/il-schedule.json`, from the session's live registry entry, its
+transcript, its IL `state.json` and `ctx-cycle.jsonl`. It writes only the
+debounce state (`<inbox>/ctx-watch-state.json`, `.tmp` and rename, the bytes
+`json.dump` writes, so the Python poller can share it) and appends
+`ctx-proxy.jsonl`. It sends no keys and no poller or schedule runs it yet.
+
+```text
+trusty-architect-il-jobs ctx-watch [--json] [--now ISO] [--no-state] [--session NAME]
+```
+
+The script's variables (`IL_SCHEDULE`, `SESSIONS_DIR`, `TRANSCRIPT_BASE`,
+`SUPERVISOR_INBOX_DIR`, `CTX_PROXY_LOG`, `CTX_CYCLE_JSONL`) override the
+defaults. `tests/ctxwatch_parity.rs` replays the frozen script's goldens.
+`ctx-cycle` (W3a-3) uses the library readers: `iso`, `parse_iso`,
+`state_path_for`, `entry_dir`, `datg_env`, `read_il`, `registry_entry`,
+`transcript_for`, `last_turn`, `ctx_of`, `load_schedule`, `thresholds_for`.
+
+Departures from the Python:
+
+- The session registry and transcripts default under the install's config
+  dir (#11821), not `~`; a default under the checkout with no checkout
+  refuses the run (exit 1).
+- The debounce state fails closed (#12294 ruling, Architect 12:14Z): when
+  `ctx-watch-state.json` exists but does not load (unreadable, bad JSON, not
+  an object), the port does not write it, withholds the S2 and S4
+  candidates (and drops them from the proxy row's `fired`), prints one
+  `ctx-watch: error: debounce state ...` line and exits 1. The script reads
+  it as `{}`, re-fires every S2/S4 alert and overwrites it. A missing file
+  still starts as `{}`.
+- Each silent fallback keeps its value and warns once on stderr
+  (`ctx-watch: warning: ...`): a missing or broken schedule, an IL
+  `state.json` that does not load, an unreadable
+  registry directory, a registry file that does not load or has no integer
+  pid, an unreadable `ctx-cycle.jsonl` and its malformed lines.
+- Input the script crashes on is skipped with a warning: a registry file or
+  `ctx-cycle.jsonl` line that is not an object, a transcript `message`,
+  `usage` or `content` of the wrong type, a usage count that is not an
+  integer, a pid outside the pid range.
+- An error the script does not catch (a bad threshold type, a debounce
+  state whose `s2_last` or `s4` is the wrong shape, a schedule of the wrong shape) is one
+  `ctx-watch: <Class>: <text>` line, exit 1, with nothing written; the
+  script prints a traceback.
+- The `pane_idle` argument of `evaluate` is not ported: no caller passes it.
+
+## Archive to memory (`ilarchive`, `trusty-architect-il-jobs il-archive`)
+
+The port of `il-archive.py` (#12294 W3e-2): Intent Ledger items go to
+trusty-memory first, and leave the dashboard store or the per-PM
+`archive.jsonl` only after their note was written.
+
+```text
+trusty-architect-il-jobs il-archive [--root ROOT] [--projects-dir DIR] dashboard retire --prefix P [--keep-free N] [--dry-run]
+trusty-architect-il-jobs il-archive [--root ROOT] [--projects-dir DIR] dashboard prune [--days N] [--dry-run]
+trusty-architect-il-jobs il-archive [--projects-dir DIR] pm-ledger prune --project DIR [--days N] [--dry-run]
+```
+
+The script's variables (`DASHBOARD_ROOT`, `IL_ARCHIVE_MEMORY_CMD`,
+`ARCHITECT_CONFIG`, `ARCHITECT_MEMORY_PALACE`, `ARCHITECT_SESSION`,
+`DATG_STATE_DIR`) apply. `tests/ilarchive_parity.rs` replays the frozen
+script's goldens; `tests/ilarchive_fail_closed.rs` holds the departures.
+
+Departures from the Python:
+
+- A palace file (`local/projects/<name>.md`) or an `archive.jsonl` that
+  exists but cannot be read stops the run with exit 1 before any write. The
+  script reads it as absent: items go to the Architect's palace and are
+  deleted, or an empty archive reports success.
+- An archive item whose `id` or `kind` is not a string stops the run before
+  any write (the script crashes at the same point).
+- A default path (store root, projects dir, Architect config) with no
+  Architect checkout and no variable or option refuses, exit 1.
+- The ledger lock waits at most 10 s (the script blocks forever), and the
+  `log.jsonl` line uses the il port's one-write append.
+- An error the script lets escape as a traceback is one `error: ...` line,
+  exit 1.
+- A dashboard note's items are counted by item. The script re-splits the
+  note body, so a line break in `created` lets one note delete the next
+  note's first item before that note is written.
+
+## Cadence jobs (`ilcron`, `trusty-architect-il-jobs il-cron`)
+
+The port of `il-cron.py` (#12294 W3e-2): the deterministic scheduler for
+the Intent Ledger cadence jobs (SPEC-IL-01 section 4). It runs each due job
+of the schedule's `jobs` at most once per cycle (3500 s, unless `--force`),
+retries a failed job every cycle and raises it once after three failures.
+Builtins act on every project of `sessions`: `prune` (datg prune, il-archive
+`dashboard prune` and `pm-ledger prune`), `rotate`, `size-check` and
+`pilot-rescore` (writes `<briefs>/<date>-t08-pilot-rescore.md`). The state
+is `il-cron-state.json`, in the bytes `json.dump` writes. No poller or
+schedule runs it yet.
+
+```text
+trusty-architect-il-jobs il-cron [--dry-run] [--force] [--now ISO] [--list]
+```
+
+The script's variables (`IL_SCHEDULE`, `IL_CRON_STATE`,
+`SUPERVISOR_INBOX_DIR`, `DATG_CMD`, `IL_ARCHIVE_CMD`, `IL_BRIEFS_DIR`)
+override the defaults. `tests/ilcron_parity.rs` replays the frozen script's
+goldens; `tests/ilcron_fail_closed.rs` holds the departures.
+
+Departures from the Python:
+
+- A cron state or schedule that exists but does not load is one
+  `il-cron|error|StateUnreadable` or `ScheduleUnreadable` alert: nothing runs
+  and nothing is written. The script reads `{}`, so every job runs again (or
+  none does) and the cycle stamp moves on.
+- A job whose `due` or `every` is set but does not parse is not run; it
+  raises `il-cron|<name>|config|<hour>` each cycle. The script runs it at
+  once, or treats a bad period as a one-shot.
+- `size-check` fails for a `state.json` whose size cannot be read, and
+  `pilot-rescore` fails for a `log.jsonl` that cannot be read (a missing
+  file is still skipped or empty). The script skips the first and counts
+  zero events for the second.
+- A missing schedule is one `il-cron|error|ScheduleMissing` alert: nothing
+  runs, the state is not stamped, exit 1. The script runs nothing silently
+  and stamps `last_cycle`.
+- `DATG_CMD` and `IL_ARCHIVE_CMD` default to the Rust ports
+  (`trusty-architect-il` beside the binary, and its own `il-archive` verb);
+  the script runs its sibling Python scripts. A bad `DATG_CMD` or
+  `IL_ARCHIVE_CMD` exits 1 before the cycle. A default path with no checkout
+  and no variable refuses, exit 1.
+- The command line exits 1 when a cycle raised an error or config alert, and
+  `--list` of a state that does not load exits 1; the script exits 0.
+
+## Fleet report (`bootstrap::hydrate`, `trusty-architect-il-jobs hydrate`)
+
+The port of `hydrate.py` (#12290 W3b-1): one compact report of what changed
+in the fleet since the owner's last chat turn. Read-only. It reads the
+Architect IL (`local/il`), every live `tm-*` tmux session's IL (grouped by
+state directory), the dashboard's open D and B items and the unread MCP
+messages, and prints about 80 lines of markdown, or the whole structure with
+`--json`. `--since auto` starts at the owner's newest transcript turn, else
+the newest Architect act with `owner_words`, else one hour back.
+
+```text
+trusty-architect-il-jobs hydrate [--since auto|30m|2h|1d|ISO|EPOCH] [--json] [--max-lines N]
+```
+
+`DATG_CMD`, `DASHBOARD_DB_CMD` and `ARCHITECT_MCP_CMD` name the readers;
+`INSTRUCTIONS_TRANSCRIPTS` the transcript root. `tests/hydrate_parity.rs`
+replays the frozen script's goldens, the error and empty-input cases
+included; `tests/hydrate_fail_closed.rs` holds the departures.
+
+Departures from the Python:
+
+- A report whose `datg acts` read failed, whose `datg fresh` check gave no
+  answer, or whose `log.jsonl` exists but cannot be read gets a `!!` line
+  (the Architect's: `- Architect IL: ...`). The script keeps the first in
+  `--json` only and drops the other two; the unreadable log is also a
+  `note` in `--json`.
+- `dashboard-db list items` that exits non-zero is `dashboard read failed
+  (exit N)`; the script reads its stdout anyway.
+- A `tmux list-sessions` that cannot run is named in the PM header and as
+  `pms_error`; the script reports 0 live sessions.
+- `DATG_CMD` and `DASHBOARD_DB_CMD` default to the Rust ports beside the
+  binary (`trusty-architect-il`, `trusty-architect-dashboard-db`);
+  `ARCHITECT_MCP_CMD` defaults to `python3 <checkout>/scripts/architect-mcp.py`
+  (no Rust port yet). The script runs its sibling Python scripts.
+- No checkout refuses, exit 1; `--since auto` with neither
+  `INSTRUCTIONS_TRANSCRIPTS` nor `HOME` refuses, exit 2. The script uses its
+  own directory and the password database.
+- An exception the script does not catch is one `hydrate: error: <Class>:
+  <text>` line, exit 1; the script prints a traceback.
+
+## Per-turn hooks (`hooks`, `trusty-architect-hooks`)
+
+The ports of `dash-footer-stop.py`, `ilio-start.py`, `ilio-stop.py` and
+`pending_hook_dedupe.py` (#12291), one verb each. The binary reads the hook
+JSON on stdin, prints the hook's stdout, writes warnings to stderr and
+always exits 0, as the `|| exit 0` wrappers do. No hook config names it
+yet; the `.sh` wrappers still run the Python.
+
+```text
+trusty-architect-hooks {dash-footer-stop|ilio-start|ilio-stop|pending-hook-dedupe} < hook.json
+```
+
+`tests/hooks_parity.rs` and `tests/hooks_w3c2_parity.rs` replay the goldens
+recorded at the W3c baseline; `tests/hooks_bin.rs` replays one per hook
+through the binary.
+
+Departures from the Python:
+
+- The checkout is the one at or above the working directory (an
+  `ARCHITECT.md`), not the script's location; none prints nothing.
+- Every write goes to `<checkout>/local/shadow/hooks/` (ilio-stop's
+  metrics, reject counter and pass log; the dedupe state). The ledger apply
+  is a no-op, and every source `pending-hook-dedupe` reads is empty, so it
+  prints only the user-state and technical-level lines its own throttles
+  make.
+- The owner name comes from the Architect config (`owner_name`,
+  `ARCHITECT_OWNER_NAME`); a config that does not load is a warning and an
+  unset name, which exempts the turn.
+- A hook error the script swallows silently is one stderr line.
+
+## Checkout setup (`bootstrap`, `trusty-architect-session init | doctor | architect-start`)
+
+The ports of `init.sh`, `doctor.sh` and `architect-start.sh` (#12290 W3b-1),
+run against the checkout at or above the working directory. `architect-start`
+and `architect-config` follow the bundled `python/trusty-architect/scripts`
+copy (#12433).
+
+```text
+trusty-architect-session init [--start]          # create local/, owner/, ledgers; merge two settings keys; doctor
+trusty-architect-session doctor [--no-host]      # OK/FAIL per check; exit 1 on any FAIL
+trusty-architect-session architect-start [--rc]  # start the poller at poll_interval_s; RC restore with --rc
+trusty-architect-session architect-config poll-interval|owner-name  # one local/architect.json value
+```
+
+`architect-start` reads `local/architect.json` first: a file that does not
+load prints `architect_config: <error>` and `not started: ...`, exit 1,
+before anything starts. It runs `start-fleet-poll.sh` with no `--interval`
+(the poller reads `poll_interval_s`, default 60), stops with exit 1 when that
+fails, then prints `poll interval: <n>s (poll_interval_s)`. The Architect
+session is `ARCHITECT_SESSION` (default `tm-architect`), probed through
+`-S $TMUX_SOCKET` when set. `architect-config` prints one value, or exits 2
+with a usage line or the `architect_config:` error.
+
+`init` copies the templates without overwriting, links `inbox/briefs` to
+`local/briefs`, sets `env.TRUSTY_MPM_PM_UNRESTRICTED=1` and the status line
+in `.claude/settings.json` only when absent, installs the notify hook
+(the architect repo's install-notify-hook.sh) in each watch-set project tmux can show,
+prints the tm supervisor grant, then runs the doctor (whose failure does not
+stop it). The poller and RC steps run the checkout's
+`python/trusty-architect/scripts/start-fleet-poll.sh` and `python/trusty-architect/scripts/rc-restore.sh`; the doctor's IL
+check runs `DATG_CMD`. `tests/bootstrap_parity.rs` replays the frozen
+scripts' goldens; `tests/bootstrap_fail_closed.rs` holds the departures.
+
+Departures from the scripts:
+
+- `architect-start` exits 1 when `rc-restore.sh` fails or cannot run, after
+  the rest of its output; the bundled script exits 0. A `start-fleet-poll.sh`
+  that cannot run is one `architect-start: <path>: <error>` line where bash
+  prints its own. `init --start` stops with exit 1 before the Next block
+  when the start step fails, as `init.sh` does under `set -e`.
+- `architect-start` with a `tmux` that cannot run prints
+  `architect-start: tmux cannot run` on stderr and exits 1 before the poller
+  and RC steps; the script starts the poller, prints "not running" and exits 0.
+- A `.claude/settings.json` that does not parse or has the wrong shape is
+  one `init: .claude/settings.json: <reason>` line, exit 1; the script
+  prints a Python traceback. Both leave the file as it was.
+- The doctor's IL check runs `DATG_CMD`, by default `trusty-architect-il`
+  beside the binary; the script runs `python3 python/trusty-architect/scripts/datg.py`.
+- The checkout is the one at or above the working directory; none refuses,
+  exit 1. The scripts use their own location.
+
+## Task tracking (`tasks::track`, `trusty-architect-tasks`)
+
+The ports of `task_progress.py`, `task_tokens.py`, `track_gh.py` and
+`task_ingest.py` (#12292), one verb each, with the scripts' arguments:
+
+```
+trusty-architect-tasks task-progress [--since ISO|today] [--dry-run] [--no-sync]
+trusty-architect-tasks task-tokens {scan | report [--days N] [--top N]}
+trusty-architect-tasks track-gh [--repo owner/name ...] [--db PATH] [--dry-run]
+trusty-architect-tasks task-ingest [--hook | --path P [P ..] | --sweep [--days N] | --backfill [DAYS] | --backfill-usage [DAYS]] [--reattribute DAYS] [--stats] [--db PATH] [--projects DIR]
+```
+
+Until the poller flip every verb writes only under
+`<checkout>/local/cache/shadow/`: the trial `tasks.db`, `task-progress.json`,
+`task-tokens-state.json`, `track-gh.json` and the trial IL ledger `il/`
+(seeded once from the live `state.json`). A `--db` naming any other file is
+refused with exit 2. Live files are read only. `task-progress` never starts
+`il_dashboard_sync`. Watched repos and gh config directories come from the rig
+table; the checkouts root from `local/architect.json` `projects_root`.
+
+## Read-only database queries (`secrets_client::dbro`, `trusty-architect-cli-profile db-ro`)
+
+The port of `db-ro.py` (#12295 W3f-1): one read-only Postgres statement,
+`whereis`, or one command run under a read-only URL, without the caller ever
+reading the credential.
+
+```text
+trusty-architect-cli-profile db-ro whereis|query SQL|exec --env-var NAME --cwd DIR [--timeout S] -- CMD [ARGS...]
+    --source secrets|vercel|neon [--project-path DIR] [--key NAME] [--env production] [--git-branch B]
+    [--neon-project ID --branch NAME --role R --database D --neon-profile P] [--limit N] [--json]
+```
+
+The credential reaches `psql` only in `PG*` variables. A statement runs
+read-only three ways: the guard refuses any write keyword before a source
+is read, `PGOPTIONS` sets `default_transaction_read_only=on`, and the
+statement runs inside `BEGIN READ ONLY ... ROLLBACK`. `exec` proves the
+option holds with `SHOW default_transaction_read_only` before the child
+starts. Every captured byte is scrubbed of the URL, its credentials and the
+password. `tests/dbro_parity.rs` replays the frozen script's goldens;
+`tests/dbro_fail_closed.rs` holds the departures and the no-leak checks.
+
+Departures from the Python:
+
+- SECURITY (HOLD D78): the `secrets` source never reads the Keychain. The
+  script ran `tm secrets list` and `security find-generic-password`; the
+  port runs the command named by `ARCHITECT_SECRET_CMD` as
+  `<cmd> <project path> <key>` and reads the value from its stdout. Unset,
+  the source refuses with exit 2. The command's stderr is never forwarded.
+  The Project-then-Owner scope pick is now that command's job.
+- A client that cannot start for a reason other than "not found", and a
+  `neonctl ... list` of an unexpected JSON shape, refuse with exit 2 and a
+  fixed text; the script raised a traceback (exit 1).
+
+## Secrets in a child's environment (`secrets_client::secret_run`, `trusty-architect-cli-profile secret-run`)
+
+The port of `secret-run.py` (#12295 W3f-1): one command runs with secrets
+only in its environment, and its output is scrubbed before it is printed.
+
+```text
+trusty-architect-cli-profile secret-run --project DIR --env NAME[=KEY] [--env ...] [--unset VAR ...]
+    [--private-section MARKER] [--timeout SECONDS] -- CMD [ARGS...]
+```
+
+Each KEY resolves through `ARCHITECT_SECRET_CMD` (as for db-ro); `CI` and
+`GITHUB_ACTIONS` are always unset. The child runs in its own process group
+with stdin closed; on timeout the group is killed (exit 124) and the output
+so far is kept. Every value, every 8-character window of one, and any
+`scheme://user:pass@` credential become `[REDACTED]`. The exit code is the
+child's (a signal reads as `sys.exit` gives it, e.g. 247 for SIGKILL).
+`tests/secret_run_parity.rs` replays the frozen script's goldens;
+`tests/secret_run_fail_closed.rs` holds the departures and the no-leak checks.
+
+Departures from the Python:
+
+- SECURITY (HOLD D78): the resolver is `ARCHITECT_SECRET_CMD`, never the
+  Keychain; unset, every `--env` refuses with exit 2.
+- SECURITY: a URL-shaped value (`scheme://user:password@...`) also has its
+  password and `user:password` scrubbed whole. The script scrubbed only
+  8-character windows, so a password shorter than 8 characters printed apart
+  from its URL reached the caller.
+- A `--timeout` of `nan` or `inf`, and an OS error other than not-found or
+  not-executable, refuse with exit 2; the script raised a traceback.
+
+## Doc sync and the share route (`share::doc_sync`, `share::dashboard`)
+
+The ports of `doc_sync.py` and `dashboard_share.py` (#12296 W3g).
+
+```text
+trusty-architect-share-requests doc-sync register ID --master M --gdoc G --account A --title T
+trusty-architect-share-requests doc-sync status ID [--export FILE]
+trusty-architect-share-requests doc-sync prepare-publish ID [--export FILE] [--force] [--run]
+trusty-architect-share-requests doc-sync record-publish ID --drive-version V --export FILE [--at ISO]
+trusty-architect-share-requests doc-sync pull ID --export FILE [--comments FILE] [--apply]
+```
+
+The verb takes the script's arguments and prints its JSON. Until the flip it
+writes only under `<checkout>/local/cache/shadow/doc-sync/`: the registry
+(copied once from the live `DOC_SYNC_DIR`, else `local/doc-sync`), snapshots,
+`out/` and `pulls/`. `pull --apply` writes the merged master to
+`shadow/doc-sync/applied/<id>.md` and leaves the real master alone. The
+3-way merge uses a port of `difflib.SequenceMatcher` (`autojunk` included).
+`share::dashboard::handle` is the `/api/share` route; the dashboard server
+port supplies the request guard, the path check and the inbox. It is not
+wired into a live server.
 
 ## Dependency rule
 

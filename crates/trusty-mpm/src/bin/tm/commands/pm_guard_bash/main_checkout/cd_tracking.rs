@@ -63,7 +63,7 @@ struct Frame {
 }
 
 /// The candidate working directories across a walk of [`Step`]s (#9146).
-pub(super) struct CwdTracker<'a> {
+pub(in crate::commands::pm_guard_bash) struct CwdTracker<'a> {
     env: &'a PathEnv,
     cwds: Vec<PathBuf>,
     /// Where a later command may stand if the `&&` chain after an uncertain
@@ -81,7 +81,7 @@ pub(super) struct CwdTracker<'a> {
 
 impl<'a> CwdTracker<'a> {
     /// A tracker standing in `cwd`.
-    pub(super) fn new(cwd: &Path, env: &'a PathEnv) -> Self {
+    pub(in crate::commands::pm_guard_bash) fn new(cwd: &Path, env: &'a PathEnv) -> Self {
         Self {
             env,
             cwds: vec![cwd.to_path_buf()],
@@ -95,13 +95,13 @@ impl<'a> CwdTracker<'a> {
     }
 
     /// Every directory the next command may run in; never empty.
-    pub(super) fn cwds(&self) -> &[PathBuf] {
+    pub(in crate::commands::pm_guard_bash) fn cwds(&self) -> &[PathBuf] {
         &self.cwds
     }
 
     /// Read one step. A command other than `cd` comes back for the caller to
     /// judge against [`Self::cwds`]; everything else is absorbed.
-    pub(super) fn step(&mut self, step: Step) -> Option<String> {
+    pub(in crate::commands::pm_guard_bash) fn step(&mut self, step: Step) -> Option<String> {
         match step {
             Step::Enter => {
                 self.settle(None);
@@ -142,6 +142,9 @@ impl<'a> CwdTracker<'a> {
                 self.groups.pop();
                 None
             }
+            // #12231: read by the variable tracker; the `cd` residual on
+            // `then`/`do` in the module doc is unchanged.
+            Step::Branch(_) => None,
             Step::Command(text) => {
                 self.settle(None);
                 let trimmed = text.trim();
@@ -223,7 +226,7 @@ impl<'a> CwdTracker<'a> {
 
 /// The directory operand of a `cd` segment, past its options; `None` for a
 /// bare `cd` or a segment `shlex` cannot split.
-fn cd_destination(segment: &str) -> Option<String> {
+pub(in crate::commands::pm_guard_bash) fn cd_destination(segment: &str) -> Option<String> {
     let argv = shlex::split(segment)?;
     let mut args = argv.into_iter().skip(1);
     while let Some(arg) = args.next() {

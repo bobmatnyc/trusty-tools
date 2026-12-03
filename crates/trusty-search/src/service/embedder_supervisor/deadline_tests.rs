@@ -226,8 +226,11 @@ async fn a_spawn_that_never_becomes_ready_is_reaped_and_does_not_wedge_queries()
         started.elapsed()
     );
 
-    wait_for("the child to start", || !pids(dir.path()).is_empty()).await;
-    let first = pids(dir.path())[0];
+    // #12379: the child records its pid from its first line, and the 1 s
+    // startup timeout kills it. On a loaded host a spawn can be killed before
+    // that line runs, and then no pid ever appears. Keep querying until one
+    // spawn records its pid; each query after a failed spawn starts a new one.
+    let first = spawn_until_a_pid_is_recorded(&idx, dir.path(), 0, "the child to start").await;
     wait_for("the never-ready child to be killed and reaped", || {
         !running(first)
     })
@@ -235,14 +238,32 @@ async fn a_spawn_that_never_becomes_ready_is_reaped_and_does_not_wedge_queries()
     assert_eq!(lazy.app_pid_slot().load(Ordering::Acquire), 0);
 
     // The failed spawn released the gate: a later query tries again.
+    let seen = pids(dir.path()).len();
+    let second =
+        spawn_until_a_pid_is_recorded(&idx, dir.path(), seen, "a query to retry the spawn").await;
+    wait_for("the second child to be reaped", || !running(second)).await;
+}
+
+/// Issue queries until a spawn past the first `seen` records its pid; return
+/// that pid. Panics after [`CEILING`] with "timed out waiting for {what}".
+///
+/// #12379: every query runs under the real `DEADLINE` and startup timeout;
+/// only the harness wait for the child's pid line is retried.
+async fn spawn_until_a_pid_is_recorded(
+    idx: &CodeIndexer,
+    dir: &Path,
+    seen: usize,
+    what: &str,
+) -> u32 {
     let until = Instant::now() + CEILING;
-    while pids(dir.path()).len() < 2 {
-        assert!(Instant::now() < until, "no query ever retried the spawn");
+    loop {
+        if let Some(&pid) = pids(dir).get(seen) {
+            return pid;
+        }
+        assert!(Instant::now() < until, "timed out waiting for {what}");
         let _ = idx.embed_query_within("retry", Some(DEADLINE)).await;
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    let second = pids(dir.path())[1];
-    wait_for("the second child to be reaped", || !running(second)).await;
 }
 
 /// A spawn that fails outright is reported with its cause inside the

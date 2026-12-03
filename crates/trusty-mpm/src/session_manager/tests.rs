@@ -173,6 +173,9 @@ pub struct FakeTmuxDriver {
     /// #11798: captures `capture_pane` answers in order before it falls back
     /// to `capture_responses`, so a test can change the pane between reads.
     pub capture_script: Mutex<std::collections::VecDeque<String>>,
+    /// #12236: `capture_pane_escaped` answers in order before it falls back
+    /// to `escaped_capture_responses`, so the box can change after a clear.
+    pub escaped_capture_script: Mutex<std::collections::VecDeque<String>>,
 }
 
 impl FakeTmuxDriver {
@@ -208,6 +211,7 @@ impl FakeTmuxDriver {
             watched_store: Mutex::new(None),
             probed_under_guard: Mutex::new(false),
             capture_script: Mutex::new(std::collections::VecDeque::new()),
+            escaped_capture_script: Mutex::new(std::collections::VecDeque::new()),
         })
     }
 }
@@ -532,6 +536,9 @@ impl ManagedTmuxDriver for FakeTmuxDriver {
         pane_id: &str,
         _lines: usize,
     ) -> Result<String, ManagedError> {
+        if let Some(next) = self.escaped_capture_script.lock().unwrap().pop_front() {
+            return Ok(next);
+        }
         self.escaped_capture_responses
             .lock()
             .unwrap()
@@ -1383,6 +1390,7 @@ pub(crate) fn make_active_test_record(tmux_name: &str, task: &str, ws_path: &str
         terminal_at: None,
         stop_cause: None,
         kind: Default::default(),
+        claude_sandbox: false,
     }
 }
 
@@ -1522,6 +1530,7 @@ async fn manager_reconcile_skips_decommissioned() {
         terminal_at: None,
         stop_cause: None,
         kind: Default::default(),
+        claude_sandbox: false,
     };
     {
         let mut store = mgr.store.write().await;
@@ -1593,6 +1602,7 @@ async fn manager_reconcile_skips_deleted() {
         terminal_at: None,
         stop_cause: None,
         kind: Default::default(),
+        claude_sandbox: false,
     };
     {
         let mut store = mgr.store.write().await;
@@ -1674,6 +1684,7 @@ async fn manager_reconcile_backfills_stale_pending_decision_on_terminal_record()
         terminal_at: None,
         stop_cause: None,
         kind: Default::default(),
+        claude_sandbox: false,
     };
     {
         let mut store = mgr.store.write().await;
@@ -2266,6 +2277,7 @@ pub(super) async fn seed_record(
         terminal_at: None,
         stop_cause: None,
         kind: Default::default(),
+        claude_sandbox: false,
     };
     if seeds_live_tmux {
         mgr.tmux
@@ -2798,6 +2810,7 @@ async fn reap_aged_ephemeral_picks_old_ephemeral_only() {
             terminal_at: None,
             stop_cause: None,
             kind: Default::default(),
+            claude_sandbox: false,
         };
         mgr.store.write().await.upsert(record).await.expect("seed");
     }
@@ -2898,6 +2911,7 @@ async fn manager_decommission_unowned_skips_deletion() {
         terminal_at: None,
         stop_cause: None,
         kind: Default::default(),
+        claude_sandbox: false,
     };
     mgr.store.write().await.upsert(record).await.unwrap();
 

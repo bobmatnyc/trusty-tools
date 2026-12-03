@@ -15,6 +15,8 @@
 //! - `okg_search` — [`OkgSearchTool`].
 //! - `turn_log` — [`TurnLog`], the per-instance jsonl log replayed into each
 //!   new transcript and appended only after an answer exists.
+//! - `recall` — [`recall_block`], the turns older than the replay window that
+//!   match the question, appended to the system message (#12453).
 //! - `error` — [`AskError`].
 //! - `daemon` — the per-instance daemon and the `ta ask` client (#11650).
 //!
@@ -25,6 +27,7 @@ pub mod config;
 pub mod daemon;
 pub mod error;
 pub mod okg_search;
+pub mod recall;
 pub mod tools;
 pub mod turn_log;
 
@@ -50,6 +53,7 @@ pub use config::{
 };
 pub use error::AskError;
 pub use okg_search::{OKG_SEARCH_TOOL_NAME, OkgSearchTool};
+pub use recall::recall_block;
 pub use tools::{
     AskTools, Exclusion, READ_ONLY_MCP_TOOLS, build_registry, classify, serves_read_only_tools,
 };
@@ -135,8 +139,10 @@ impl AskEngine {
     /// What, in order: refuse an empty question; read `instructions.md`
     /// ([`AskError::Instructions`]); read `config.toml` and resolve `[ask]`;
     /// load the turn log ([`TurnLog::load`]); load MCP and build the read-only registry; replay
-    /// the log into a transcript under the system prompt; run the loop with
-    /// `cancel`. Only a non-empty final answer is returned and
+    /// the newest turns ([`replay_window`]) into a transcript under the system
+    /// prompt, with [`recall_block`] over the older turns appended to the
+    /// system prompt when any of them matches the question (#12453); run the
+    /// loop with `cancel`. Only a non-empty final answer is returned and
     /// appended to the log. Every other outcome is an [`AskError`] and leaves
     /// the log unchanged.
     /// Test: `tests::engine_tests::a_second_ask_sees_the_first_turn`,
@@ -145,7 +151,12 @@ impl AskEngine {
     /// `tests::engine_tests::a_timeout_is_typed_and_leaves_the_log_alone`,
     /// `tests::engine_tests::an_instructions_error_stops_the_ask`,
     /// `tests::engine_tests::a_failed_ask_never_advances_the_log`,
-    /// `tests::engine_tests::an_empty_model_is_sent_as_the_default`.
+    /// `tests::engine_tests::an_empty_model_is_sent_as_the_default`,
+    /// `tests::engine_tests::a_fact_older_than_the_window_reaches_the_request_by_retrieval`,
+    /// `tests::engine_tests::a_correction_is_recalled_after_the_original`,
+    /// `tests::engine_tests::recall_never_crosses_into_another_home`,
+    /// `tests::engine_tests::an_open_task_is_recalled_by_its_subject`,
+    /// `tests::engine_tests::no_match_leaves_the_system_prompt_unchanged`.
     pub async fn ask_with_cancel(
         &self,
         question: &str,
@@ -183,9 +194,16 @@ impl AskEngine {
                 "ask: MCP tools off the read-only allowlist were not registered",
             );
         }
-        let system = system_prompt(&self.home, &instructions);
+        let mut system = system_prompt(&self.home, &instructions);
         // #11650: replay only the newest turns that fit the limits.
         let window = replay_window(&turns, limits.max_replay_turns, limits.max_replay_chars);
+        // #12453: recall matching turns from before the window into the system
+        // message, which compaction never shrinks; none match, nothing changes.
+        if let Some(block) = recall_block(&turns[..turns.len() - window.len()], question) {
+            system.push('\n');
+            system.push_str(&block);
+            system.push('\n');
+        }
         if window.len() < turns.len() {
             tracing::debug!(
                 instance = %self.home.id(),

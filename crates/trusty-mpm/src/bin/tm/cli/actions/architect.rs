@@ -6,8 +6,10 @@
 //! What: [`ArchitectAction`] — `poll`, `serve` (#9779), `classify`, `input-state`, `quiet`,
 //! `self-ctx`. The work is `trusty_architect::verbs`. #10063 adds
 //! `dashboard`, the dashboard store's verbs ([`DashboardArgs`]). #11773 adds
-//! `drift`, the read-only managed-file report, and `up --strict`.
-//! Test: `cli_parses_architect_verbs`, `cli_parses_architect_dashboard_verbs`.
+//! `drift`, the read-only managed-file report, and `up --strict`. #9171 adds
+//! `sched`, which runs the installed `trusty-architect-sched`.
+//! Test: `cli_parses_architect_verbs`, `cli_parses_architect_dashboard_verbs`,
+//! `cli_parses_architect_sched_passthrough`.
 
 use std::path::PathBuf;
 
@@ -114,9 +116,22 @@ pub(crate) enum ArchitectAction {
     /// Idempotent and locked: starts what is missing, never stops or
     /// restarts a live `claude`. Inside Claude Code it only ensures a bound
     /// Architect. Before any launch it deploys this binary's Architect bundle
-    /// (#11368), keeps each replaced file for `tm architect restore`, and
-    /// restarts a running poller or dashboard once when one of its scripts
-    /// changed (never inside Claude Code). A failed deploy launches nothing.
+    /// (#11368) and restarts a running poller or dashboard once when one of
+    /// its scripts changed (never inside Claude Code). A failed deploy
+    /// launches nothing.
+    ///
+    /// Refreshing seeded scripts (#12406): a missing seeded file is written
+    /// (scripts at mode 0755). A seeded file whose sha256 differs from this
+    /// binary's bundle but matches an earlier shipped version is stale: it is
+    /// replaced, and its old bytes are kept first under
+    /// `.trusty-mpm/architect-bundle/<tm version>/` for `tm architect
+    /// restore`. A file no shipped version matches is edited: it is left as
+    /// is, the shipped copy goes beside it as `<file>.shipped`, and the report
+    /// names it. `--replace-edited` replaces an edited `scripts/` file too,
+    /// after keeping its bytes the same way. A failed backup writes nothing.
+    /// An up-to-date Architect changes nothing. `tm architect drift` lists
+    /// each file's state without writing. `tm architect restart` deploys the
+    /// same way, without `--replace-edited`.
     /// Exit codes: 0 up, 1 a step failed, 2 refused.
     Up(UpArgs),
     /// Attach to the Architect's tmux session (switch-client inside tmux).
@@ -182,6 +197,18 @@ pub(crate) enum ArchitectAction {
         #[arg(long)]
         no_checkpoint: bool,
     },
+    /// Run the installed `trusty-architect-sched` with these arguments (#9171).
+    ///
+    /// Resolves the scheduler from `PATH`, then the cargo bin directory, and
+    /// passes every argument through verbatim, a leading `--help` included
+    /// (`plist` gains `--exe <resolved path>`).
+    /// Exits with the scheduler's code. A missing scheduler exits 1 and names
+    /// the install command; nothing is installed.
+    Sched {
+        /// The scheduler's arguments, passed through unchanged.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
 }
 
 /// `tm architect up` flags (#11364).
@@ -203,4 +230,10 @@ pub(crate) struct UpArgs {
     /// edited; see `tm architect drift` (#11773).
     #[arg(long)]
     pub(crate) strict: bool,
+    /// Also replace each edited `scripts/` file with this binary's copy,
+    /// after keeping its bytes for `tm architect restore` (#12406). Files
+    /// under `local/`, docs and skills keep every edit.
+    // #12406: `--strict` refuses an edited script, so the two exclude.
+    #[arg(long, conflicts_with = "strict")]
+    pub(crate) replace_edited: bool,
 }

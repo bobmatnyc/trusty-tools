@@ -31,8 +31,10 @@
 //! presence grant (`pm_guard_presence::presence_gate`); without one it is
 //! denied with the `tm presence local` remedy, never asked.
 //! FAIL-CLOSED (Q4/Q5): an unknown home, a config location that does not
-//! resolve, a target that does not resolve, a target built from an expansion,
-//! glob or `cd` whose file name could name an anchor, an unplaceable write
+//! resolve, a target that does not resolve, a target after a `cd` whose file
+//! name could name an anchor, a glob or expansion target whose literal
+//! directory is an anchor's or cannot be placed and whose spelling could name
+//! one (#12419, `pm_guard_trust_anchor_pattern.rs`), an unplaceable write
 //! (including a Q2 verb run by `xargs`), and an identity that cannot be
 //! established are each a deny. An arming directory that does not resolve
 //! fences the `twin/` tree only, not every write. The caller reads stdin before
@@ -198,6 +200,9 @@ pub(crate) fn evaluate(
     let tool_name = payload.get("tool_name").and_then(Value::as_str)?;
     let writes = call_writes(tool_name, payload.get("tool_input"))?;
     let cwd = payload.get("cwd").and_then(Value::as_str).map(Path::new);
+    let command = payload
+        .pointer("/tool_input/command")
+        .and_then(Value::as_str);
     // #8454 D2: the project-settings content rule binds the Architect too.
     if let Some(reason) = egress::project_settings_verdict(
         tool_name,
@@ -216,14 +221,14 @@ pub(crate) fn evaluate(
     // #8878 PR-I: the deny names the identity check that failed.
     let Err(why) = architect_main_thread(payload, env, config) else {
         // #8878 PR2a: the Architect's anchor write needs a live presence grant.
-        let anchor = decide(writes.clone(), cwd, env.home.as_deref());
+        let anchor = decide(writes.clone(), cwd, env.home.as_deref(), command);
         if let Some(reason) = anchor.and_then(|anchor| presence_gate(anchor, payload, env)) {
             return Some(reason);
         }
         // #9815: the question table binds the Architect too, taint or none.
         return questions::questions_verdict(&writes, cwd, env.home.as_deref());
     };
-    decide(writes, cwd, env.home.as_deref()).map(|reason| with_identity(reason, why))
+    decide(writes, cwd, env.home.as_deref(), command).map(|reason| with_identity(reason, why))
 }
 
 /// Whether the call comes from the Architect session's main thread.
@@ -274,7 +279,13 @@ fn call_writes(
     }
     let command = tool_input?.get("command")?.as_str()?;
     match anchor_writes(command) {
-        Ok(writes) if writes.iter().all(|w| *w == AnchorWrite::DirChange) => None,
+        Ok(writes)
+            if writes
+                .iter()
+                .all(|w| matches!(w, AnchorWrite::DirChange(_))) =>
+        {
+            None
+        }
         other => Some(other),
     }
 }
@@ -291,6 +302,7 @@ fn decide(
     writes: Result<Vec<AnchorWrite>, UnplaceableWrite>,
     cwd: Option<&Path>,
     home: Option<&Path>,
+    command: Option<&str>,
 ) -> Option<String> {
     // #8878 Q4 (i): no home, no anchor location — every write is refused.
     let Some(home) = home else {
@@ -300,10 +312,14 @@ fn decide(
         Ok(writes) => writes,
         Err(what) => return Some(unplaceable_reason(what)),
     };
-    let anchors = match Anchors::locate(home) {
+    let mut anchors = match Anchors::locate(home) {
         Ok(anchors) => anchors,
         Err(path) => return Some(unlocatable_anchor_reason(&path, home)),
     };
+    // #12322: the deny text quotes the command as written.
+    anchors.command = command.map(str::to_owned);
+    // #12419 fix round: a spelled working directory that is an anchor directory.
+    anchors.anchored_work_dir = anchors.work_dir_is_anchor(&writes, cwd, home);
     judge_writes(&anchors, &writes, cwd, home)
 }
 
@@ -315,7 +331,10 @@ fn judge_writes(
     cwd: Option<&Path>,
     home: &Path,
 ) -> Option<String> {
-    let base = if writes.contains(&AnchorWrite::DirChange) {
+    let base = if writes
+        .iter()
+        .any(|w| matches!(w, AnchorWrite::DirChange(_)))
+    {
         None
     } else {
         cwd
@@ -362,6 +381,13 @@ struct Anchors {
     /// #9815 (ruling (b)): when set, [`Self::could_be`] compares only these
     /// question-table names, by [`names::could_name_table`].
     table_names: Option<Vec<String>>,
+    /// #12322: the raw Bash command, so a deny can show a `$(…)` body the
+    /// segment splitter emptied. Display only; no verdict reads it.
+    command: Option<String>,
+    /// #12419 fix round: the hook cwd or a spelled `cd`/`pushd` target is an
+    /// anchor directory ([`Self::work_dir_is_anchor`]), so a bare variable or
+    /// glob written there is refused.
+    anchored_work_dir: bool,
 }
 
 /// The live arming records.
@@ -384,6 +410,8 @@ impl Anchors {
             records_live,
             names: Vec::new(),
             table_names: None,
+            command: None,
+            anchored_work_dir: false,
         }
     }
 
@@ -408,7 +436,8 @@ impl Anchors {
         // #8454: `config.yaml` and the managed settings, same rules.
         let extra = egress::EgressAnchors::locate(home)?;
         let (mut guarded, mut paths, mut ids) = (extra.guarded, extra.paths, extra.ids);
-        let (mut armed, mut fence, mut records_live) = (Vec::new(), Vec::new(), false);
+        // #12077 part 4c: the carrier body directory is fenced (egress module).
+        let (mut armed, mut fence, mut records_live) = (Vec::new(), extra.fence, false);
         for part in parts {
             guarded.extend(part.guarded);
             paths.extend(part.paths);
@@ -436,6 +465,8 @@ impl Anchors {
             fence,
             names,
             table_names: None,
+            command: None,
+            anchored_work_dir: false,
         })
     }
 
@@ -462,12 +493,10 @@ impl Anchors {
     /// The deny for one write, or `None` when it misses every anchor.
     fn judge(&self, write: &AnchorWrite, base: Option<&Path>, home: &Path) -> Option<String> {
         match write {
-            AnchorWrite::File(spelling) => {
-                let word = dequote(spelling);
-                self.judge_placed(&word, place(&word, base, home, true))
-            }
+            // #12419: a glob or expansion is judged by its literal directory.
+            AnchorWrite::File(spelling) => self.judge_word(&dequote(spelling), base, home),
             AnchorWrite::Literal(path) => self.judge_placed(path, place(path, base, home, false)),
-            AnchorWrite::Source(word) => self.judge_placed(word, place(word, base, home, true)),
+            AnchorWrite::Source(word) => self.judge_word(word, base, home),
             AnchorWrite::Into {
                 dest,
                 names,
@@ -475,7 +504,7 @@ impl Anchors {
             } => self.judge_into(dest, names, *dest_too, base, home),
             AnchorWrite::IntoUnnamed(dir) => self.judge_unnamed(dir, base, home),
             AnchorWrite::Delete(word) => self.judge_delete(word, base, home),
-            AnchorWrite::DirChange => None,
+            AnchorWrite::DirChange(_) => None,
         }
     }
 
@@ -489,7 +518,9 @@ impl Anchors {
                 // #8878 Q4 (ii): an unresolvable target could be an anchor.
                 Resolved::Unresolvable => Some(unresolvable_reason(spelling)),
             },
-            Placed::Unknown => self.could_be(spelling).then(|| unknown_reason(spelling)),
+            Placed::Unknown => self
+                .could_be(spelling)
+                .then(|| self.unknown_reason(spelling)),
         }
     }
 
@@ -506,12 +537,20 @@ impl Anchors {
         let entry = |name: &str| format!("{}/{name}", dest.trim_end_matches('/'));
         let path = match place(dest, base, home, true) {
             Placed::At(path) => path,
+            // #12419: a pattern destination, and each entry under it.
+            Placed::Unknown if self.table_names.is_none() && has_shell_pattern(dest) => {
+                return self.judge_word(dest, base, home).or_else(|| {
+                    names
+                        .iter()
+                        .find_map(|name| self.judge_word(&entry(name), base, home))
+                });
+            }
             Placed::Unknown => {
                 if self.could_be_dest(dest, dest_too) {
-                    return Some(unknown_reason(dest));
+                    return Some(self.unknown_reason(dest));
                 }
-                let name = names.iter().find(|name| self.could_be(name))?;
-                return Some(unknown_reason(&entry(name)));
+                let name = names.iter().find(|name| self.could_be_unplaced(name))?;
+                return Some(self.unknown_reason(&entry(name)));
             }
         };
         let resolved = match resolve(&path) {
@@ -527,8 +566,15 @@ impl Anchors {
             }
         }
         names.iter().find_map(|name| {
+            // #12419: a pattern entry is judged as `dest/name`, never the bare
+            // name, so `cp $f ~/.trusty-mpm/` stays refused.
+            if self.table_names.is_none() && has_shell_pattern(name) && !name.starts_with('~') {
+                return self.judge_word(&entry(name), base, home);
+            }
             if has_shell_pattern(name) || name.starts_with('~') {
-                return self.could_be(name).then(|| unknown_reason(&entry(name)));
+                return self
+                    .could_be(name)
+                    .then(|| self.unknown_reason(&entry(name)));
             }
             self.judge_placed(&entry(name), Placed::At(resolved.join(name)))
         })
@@ -544,7 +590,7 @@ impl Anchors {
     /// Test: `a_q2_verb_through_xargs_is_denied`.
     fn judge_unnamed(&self, dir: &str, base: Option<&Path>, home: &Path) -> Option<String> {
         let Placed::At(path) = place(dir, base, home, true) else {
-            return Some(unknown_reason(dir));
+            return Some(self.unknown_reason(dir));
         };
         let Resolved::Path(resolved) = resolve(&path) else {
             return Some(unresolvable_reason(dir));
@@ -635,33 +681,6 @@ fn unresolvable_reason(target: &str) -> String {
     )
 }
 
-/// The deny for a target whose directory the guard cannot place.
-///
-/// #8454 (Bob ruling Ded): when the file name is literal, the deny is only the
-/// unknown directory, so the text says the name is protected and asks for the
-/// absolute path.
-/// Test: `egress_anchor_protected_name_in_an_unknown_directory_names_the_retry`.
-fn unknown_reason(target: &str) -> String {
-    let name = target
-        .trim_end_matches('/')
-        .rsplit('/')
-        .next()
-        .unwrap_or(target);
-    let literal = !matches!(name, "" | "." | "..") && !has_shell_pattern(name);
-    if literal && !name.starts_with('~') {
-        return format!(
-            "Trust-anchor write denied (#8878, #8454): `{target}` matches a protected name in a \
-             directory the guard cannot place (after a `cd`, or behind an expansion). Retry with \
-             the absolute path. {REMEDY}"
-        );
-    }
-    format!(
-        "Trust-anchor write denied (#8878): `{target}` depends on a shell expansion, glob, `~user` \
-         or `cd` the guard does not evaluate, and its file name could name a trust anchor. Spell \
-         the path out literally. {REMEDY}"
-    )
-}
-
 /// The deny when the home directory is unknown (Q4 i).
 fn unknown_home_reason() -> String {
     format!(
@@ -720,6 +739,14 @@ mod roots;
 #[path = "pm_guard_trust_anchor_names.rs"]
 mod names;
 
+// #12419: a glob or expansion target is judged by its literal directory.
+#[path = "pm_guard_trust_anchor_pattern.rs"]
+mod pattern;
+
+// #12322: the deny text for an unplaceable target names the token it skipped.
+#[path = "pm_guard_trust_anchor_unknown.rs"]
+mod unknown;
+
 #[cfg(test)]
 #[path = "pm_guard_trust_anchor_tests.rs"]
 pub(crate) mod tests;
@@ -735,3 +762,11 @@ mod heredoc_tests;
 #[cfg(test)]
 #[path = "pm_guard_trust_anchor_remote_gate_tests.rs"]
 mod remote_gate_tests;
+
+#[cfg(test)]
+#[path = "pm_guard_trust_anchor_pattern_tests.rs"]
+mod pattern_tests;
+
+#[cfg(test)]
+#[path = "pm_guard_trust_anchor_lift_tests.rs"]
+mod lift_tests;

@@ -1,5 +1,9 @@
 # trusty-review
 
+`trusty-review` is an LLM-backed code review service that reviews GitHub PRs and unified diffs through AWS Bedrock or OpenRouter.
+
+Set it up and configure it through the Architect: run the installer, then `tm architect`. The commands below are the manual route, kept for reference.
+
 Fast local PR-review service — LLM-backed code review with search and analysis context.
 
 `trusty-review` fetches GitHub PR diffs, retrieves code context from
@@ -630,8 +634,10 @@ mere credential presence) because it issues a GitHub ticket fetch and is opt-in.
 Turn it on explicitly:
 
 ```bash
-# Env (one-shot)
-TRUSTY_REVIEW_CONTEXT_CONFORMANCE_ENABLED=true trusty-review serve
+# Env (one-shot): applies to every review the MCP stdio process runs.
+# `mcp` is a foreground stdio JSON-RPC process, not a daemon; it exits when
+# its client closes stdin.
+TRUSTY_REVIEW_CONTEXT_CONFORMANCE_ENABLED=true trusty-review mcp
 
 # …or in $XDG_CONFIG_HOME/trusty-review/config.toml
 [context.sources.conformance]
@@ -851,7 +857,7 @@ Rules:
   `loaded` (`name`, `sha256` of the exact file bytes, `bytes`) and `skipped`
   (`name`, `kind`, `reason`). It is absent when no skill is configured.
 
-The hosted webhook path does not load repo skills yet.
+The hosted webhook path loads repo skills too: it reads `.trusty-review.toml` and `.claude/skills/<name>/SKILL.md` through the GitHub Contents API at the PR base SHA (test `hosted_review_options_read_through_the_contents_api`). A fork PR gets no skill text.
 
 ## Report generation
 

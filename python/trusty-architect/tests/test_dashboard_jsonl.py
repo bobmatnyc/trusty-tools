@@ -187,7 +187,7 @@ def test_format_mismatch_fails_loudly_both_ways(tmp_path):
         ds.Store(str(root), fmt="dir").list_docs("items")
     legacy = tmp_path / "old"
     ds.Store(str(legacy), fmt="dir").set("items", "D01", ITEM)
-    with pytest.raises(ds.StoreError, match="dashboard-migrate"):
+    with pytest.raises(ds.StoreError, match="migrate it first"):
         ds.Store(str(legacy), fmt="jsonl").list_docs("items")
     with pytest.raises(ds.StoreError, match="reserved"):
         store(tmp_path).set("changes", "x", {})

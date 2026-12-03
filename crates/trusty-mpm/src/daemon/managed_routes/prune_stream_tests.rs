@@ -49,6 +49,12 @@ fn orphans(fx: &GitWorktreeFixture, stem: &str, n: usize) -> Vec<PathBuf> {
 async fn state() -> (Arc<DaemonState>, tempfile::TempDir) {
     let root = crate::test_support::hermetic_temp_dir();
     let state = DaemonState::with_root_isolated_managed(root.path().to_path_buf()).await;
+    // #12339: a fixture `origin` is no GitHub repository; inject "no PR".
+    assert!(
+        state.session_manager().await.install_pr_state_probe(
+            crate::session_manager::worktree_open_pr_gate::tests::no_open_pr
+        )
+    );
     (Arc::new(state), root)
 }
 

@@ -603,3 +603,681 @@ async fn a_refused_frame_action_is_audited_with_the_frame_origin() {
     assert_eq!(line.get("frames"), hosts.as_ref());
     broker.close().await;
 }
+
+/// #12255: an `OutcomeUnknown` click reaches the agent with the worker's
+/// `reason`, `site` and `landed` (in `UNFINISHED_FIELDS` order, then `frame`);
+/// an unlisted field, or a value that is not a short token, is dropped. An
+/// `OutcomeUnknown` drops the lease (`KEEP_LEASE` omits it), so each case runs
+/// on its own broker and lease.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unknown_click_outcome_names_its_site_and_where_it_landed() {
+    let frame = r#"{"id":7,"origin":"https://b.test:8443"}"#;
+    let cases = [
+        (
+            format!(
+                r#","frame":{frame},"landed":"top","stray":1,"site":"act.witness","reason":"click_not_witnessed""#
+            ),
+            format!(
+                r#"{{"ok":false,"error":"OutcomeUnknown","reason":"click_not_witnessed","site":"act.witness","landed":"top","frame":{frame}}}"#
+            ),
+        ),
+        (
+            r#","reason":"https://a.test/secret","site":7,"landed":"top""#.to_owned(),
+            r#"{"ok":false,"error":"OutcomeUnknown","landed":"top"}"#.to_owned(),
+        ),
+    ];
+    for (fields, want) in cases {
+        let dir = state_dir();
+        let state = dir.path();
+        let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+        let mut conns = replay(state, Some("select-reply")).await;
+        let mut a = conns.remove("a").expect("a");
+        let mut worker = conns.remove("worker").expect("worker");
+        let click = format!(
+            r#"{{"op":"page_click","lease":"{A_LEASE}","request_id":"u1","ref":"7:22.1"}}"#
+        );
+        send_json(&mut a, &click).await;
+        refuse_next(&mut worker, "OutcomeUnknown", &fields).await;
+        assert_eq!(wire(&recv_json(&mut a).await), want, "{fields}");
+        broker.close().await;
+    }
+}
+
+/// #12244: a `DebuggerBusy` refusal reaches the agent with the worker's
+/// `holder`, `cause` and `next` (in `REFUSAL_FIELDS` order, an unlisted field
+/// dropped), and keeps the lease, so the next click still reaches the worker.
+/// #12438: the `operation` audit line records a known `holder` token, never a
+/// free-text one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_debugger_busy_click_names_the_holder_and_keeps_the_lease() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("select-reply")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    let click = |id: &str| {
+        format!(r#"{{"op":"page_click","lease":"{A_LEASE}","request_id":"{id}","ref":"e1"}}"#)
+    };
+    send_json(&mut a, &click("b1")).await;
+    let worker_fields = r#","next":"close it, then retry","stray":1,"cause":"Cannot access a chrome-extension:// URL of different extension","holder":"extension-frame","tab":7"#;
+    refuse_next(&mut worker, "DebuggerBusy", worker_fields).await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":false,"error":"DebuggerBusy","tab":7,"holder":"extension-frame","cause":"Cannot access a chrome-extension:// URL of different extension","next":"close it, then retry"}"#
+    );
+    let line = last_audit(state);
+    assert_eq!(line.get("outcome"), Some(&Json::from("DebuggerBusy")));
+    assert_eq!(line.get("holder"), Some(&Json::from("extension-frame")));
+    send_json(&mut a, &click("b2")).await;
+    refuse_next(
+        &mut worker,
+        "DebuggerBusy",
+        r#","holder":"1Password menu","tab":7"#,
+    )
+    .await;
+    recv_json(&mut a).await;
+    let line = last_audit(state);
+    assert_eq!(line.get("outcome"), Some(&Json::from("DebuggerBusy")));
+    assert_eq!(
+        line.get("holder"),
+        None,
+        "a free-text holder stays out of the log"
+    );
+    broker.close().await;
+}
+
+/// #12446: a click reply names the path that ran. A script click reaches the
+/// agent with `path` and the refused attach's `holder`, and its `operation`
+/// audit line records both; a trusted click records `path` alone; a holder on a
+/// trusted click is refused. A refusal's `fallback` (why the script click did
+/// not run) reaches the agent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_script_click_is_audited_with_its_path_and_holder() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("select-reply")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    let click = |id: &str| {
+        format!(r#"{{"op":"page_click","lease":"{A_LEASE}","request_id":"{id}","ref":"e1"}}"#)
+    };
+    send_json(&mut a, &click("p1")).await;
+    answer(
+        &mut worker,
+        r#"{"document":"d","path":"script","holder":"extension-frame"}"#,
+    )
+    .await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":true,"tab":7,"document":"d","path":"script","holder":"extension-frame"}"#
+    );
+    let line = last_audit(state);
+    assert_eq!(line.get("outcome"), Some(&Json::from("ok")));
+    assert_eq!(line.get("path"), Some(&Json::from("script")));
+    assert_eq!(line.get("holder"), Some(&Json::from("extension-frame")));
+    send_json(&mut a, &click("p2")).await;
+    answer(&mut worker, r#"{"document":"d","path":"trusted"}"#).await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":true,"tab":7,"document":"d","path":"trusted"}"#
+    );
+    let line = last_audit(state);
+    assert_eq!(line.get("path"), Some(&Json::from("trusted")));
+    assert_eq!(line.get("holder"), None);
+    send_json(&mut a, &click("p3")).await;
+    answer(
+        &mut worker,
+        r#"{"document":"d","path":"trusted","holder":"unknown"}"#,
+    )
+    .await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":false,"error":"BrowserRefused"}"#
+    );
+    send_json(&mut a, &click("p4")).await;
+    refuse_next(
+        &mut worker,
+        "DebuggerBusy",
+        r#","tab":7,"holder":"extension-frame","stage":"attach","fallback":"obscured""#,
+    )
+    .await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":false,"error":"DebuggerBusy","tab":7,"holder":"extension-frame","stage":"attach","fallback":"obscured"}"#
+    );
+    broker.close().await;
+}
+
+/// #12438: a stalled click's `stage` reaches the agent and the `operation`
+/// audit line, on an `OutcomeUnknown` and on a refusal; a stage that is not
+/// a known token stays out of the log. An `OutcomeUnknown` drops the lease, so
+/// each case runs on its own broker.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stalled_click_is_audited_with_its_stage() {
+    let cases = [
+        (
+            "OutcomeUnknown",
+            r#","reason":"timed_out","site":"act.bound","stage":"page_enable""#,
+            r#"{"ok":false,"error":"OutcomeUnknown","reason":"timed_out","site":"act.bound","stage":"page_enable"}"#,
+            Some("page_enable"),
+        ),
+        (
+            "DebuggerBusy",
+            r#","tab":7,"holder":"unknown","stage":"attach""#,
+            r#"{"ok":false,"error":"DebuggerBusy","tab":7,"holder":"unknown","stage":"attach"}"#,
+            Some("attach"),
+        ),
+        (
+            "Obscured",
+            r#","tab":7,"stage":"somewhere_else""#,
+            r#"{"ok":false,"error":"Obscured","tab":7,"stage":"somewhere_else"}"#,
+            None,
+        ),
+    ];
+    for (error, fields, want, stage) in cases {
+        let dir = state_dir();
+        let state = dir.path();
+        let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+        let mut conns = replay(state, Some("select-reply")).await;
+        let mut a = conns.remove("a").expect("a");
+        let mut worker = conns.remove("worker").expect("worker");
+        let click = format!(
+            r#"{{"op":"page_click","lease":"{A_LEASE}","request_id":"s1","ref":"7:22.1"}}"#
+        );
+        send_json(&mut a, &click).await;
+        refuse_next(&mut worker, error, fields).await;
+        assert_eq!(wire(&recv_json(&mut a).await), want, "{fields}");
+        let line = last_audit(state);
+        assert_eq!(line.get("outcome"), Some(&Json::from(error)));
+        assert_eq!(
+            line.get("stage"),
+            stage.map(Json::from).as_ref(),
+            "{fields}"
+        );
+        broker.close().await;
+    }
+}
+
+/// #11211 AC2: `page_screenshot` on a tab this session does not lease (another
+/// session's live lease, or no lease) is refused `StaleLease` by `leased` and
+/// sends the worker no capture; the holder's own lease does reach the worker.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn page_screenshot_refuses_a_tab_this_session_does_not_lease() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("attach-b-ack")).await;
+    let mut b = conns.remove("b").expect("b");
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    let shoot = |lease: &str| format!(r#"{{"op":"page_screenshot","lease":"{lease}"}}"#);
+    for lease in [A_EARLY_LEASE, "not-a-lease-of-this-session"] {
+        send_json(&mut b, &shoot(lease)).await;
+        assert_eq!(
+            wire(&recv_json(&mut b).await),
+            r#"{"ok":false,"error":"StaleLease"}"#,
+            "{lease}"
+        );
+    }
+    let quiet = tokio::time::timeout(Duration::from_millis(300), recv_json(&mut worker)).await;
+    assert!(quiet.is_err(), "a refused screenshot reached the worker");
+    send_json(&mut a, &shoot(A_EARLY_LEASE)).await;
+    let cmd = recv_json(&mut worker).await;
+    assert_eq!(cmd.get("op"), Some(&Json::from("page_screenshot")));
+    assert_eq!(cmd.get("tab"), Some(&Json::Int(7)));
+    broker.close().await;
+}
+
+/// #11208: `close_tab` on a tab this session does not lease answers
+/// `TabNotLeased` and reaches no worker.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn close_tab_refuses_a_tab_this_session_does_not_lease() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("attach-b-ack")).await;
+    let mut b = conns.remove("b").expect("b");
+    let mut worker = conns.remove("worker").expect("worker");
+    for tab in [7, 99] {
+        let close = format!(r#"{{"op":"close_tab","request_id":"c{tab}","tab":{tab}}}"#);
+        send_json(&mut b, &close).await;
+        assert_eq!(
+            wire(&recv_json(&mut b).await),
+            format!(r#"{{"ok":false,"error":"TabNotLeased","tab":{tab}}}"#)
+        );
+    }
+    let quiet = tokio::time::timeout(Duration::from_millis(300), recv_json(&mut worker)).await;
+    assert!(quiet.is_err(), "a refused close reached the worker");
+    broker.close().await;
+}
+
+/// #11208 AC3: a user tab this session leased with `browser_select` but did not
+/// open is refused `TabNotOpened`, stays open and keeps its lease; a tab the
+/// session opened with `open_tab` closes, and its lease ends.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn close_tab_refuses_a_selected_user_tab_and_closes_an_opened_one() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("attach-b-ack")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    send_json(&mut a, r#"{"op":"close_tab","request_id":"c7","tab":7}"#).await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":false,"error":"TabNotOpened","tab":7}"#
+    );
+    let quiet = tokio::time::timeout(Duration::from_millis(300), recv_json(&mut worker)).await;
+    assert!(quiet.is_err(), "the user tab's close reached the worker");
+    let read = format!(r#"{{"op":"page_read","lease":"{A_EARLY_LEASE}"}}"#);
+    send_json(&mut a, &read).await;
+    let cmd = recv_json(&mut worker).await;
+    assert_eq!(cmd.get("op"), Some(&Json::from("page_read")), "lease kept");
+    refuse_next_cmd(&mut worker, &cmd, "OutcomeUnknown").await;
+    recv_json(&mut a).await;
+    let open = r#"{"op":"open_tab","request_id":"o1","url":"https://example.test/"}"#;
+    send_json(&mut a, open).await;
+    let opened = r#"{"tab":12,"window":1,"access":true,"document":"d12","origin":"https://example.test","title":"New"}"#;
+    answer(&mut worker, opened).await;
+    let reply = recv_json(&mut a).await;
+    assert_eq!(reply.get("tab"), Some(&Json::Int(12)), "{}", wire(&reply));
+    let lease = reply.get("lease").and_then(Json::as_str).expect("lease");
+    let lease = lease.to_owned();
+    send_json(&mut a, r#"{"op":"close_tab","request_id":"c12","tab":12}"#).await;
+    let cmd = answer(&mut worker, r#"{"closed":true}"#).await;
+    assert_eq!(cmd.get("op"), Some(&Json::from("page_close_tab")));
+    assert_eq!(cmd.get("tab"), Some(&Json::Int(12)));
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":true,"tab":12,"closed":true}"#
+    );
+    send_json(
+        &mut a,
+        &format!(r#"{{"op":"page_read","lease":"{lease}"}}"#),
+    )
+    .await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":false,"error":"StaleLease"}"#
+    );
+    broker.close().await;
+}
+
+/// Refuse the already-received worker command `cmd` with `error`.
+async fn refuse_next_cmd(worker: &mut UnixStream, cmd: &Json, error: &str) {
+    let id = cmd.get("id").and_then(Json::as_str).expect("id");
+    let reply = format!(r#"{{"id":"{id}","ok":false,"error":"{error}"}}"#);
+    send_json(worker, &reply).await;
+}
+
+/// #11211: a screenshot hands out a `capture_id`; a coordinate action maps its
+/// image pixels to CSS pixels and is refused `StaleCapture` after 5 s.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_capture_maps_clicks_and_goes_stale() {
+    use base64::Engine as _;
+    let dir = state_dir();
+    let state = dir.path();
+    let clock = Arc::new(Settable::default());
+    clock.set(5000.0);
+    let broker =
+        Broker::start(options(state, Arc::clone(&clock) as Arc<dyn Monotonic>)).expect("start");
+    let mut conns = replay(state, Some("attach-b-ack")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    let lease = "YtbbXmIbar4-E6OcqOQZedqh522fyHj2";
+    let read = format!(r#"{{"op":"page_read","lease":"{lease}"}}"#);
+    send_json(&mut a, &read).await;
+    answer(
+        &mut worker,
+        r#"{"document":"d1","origin":"https://example.test","url":"https://example.test/","title":"t","text":"","elements":[],"truncated":false}"#,
+    )
+    .await;
+    recv_json(&mut a).await;
+    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+    png.extend(1600u32.to_be_bytes());
+    png.extend(1200u32.to_be_bytes());
+    let data = base64::engine::general_purpose::STANDARD.encode(&png);
+    let metrics = r#"{"css_width":800,"css_height":600,"device_pixel_ratio":2,"zoom":1,"scroll_x":0,"scroll_y":0}"#;
+    let shoot = format!(r#"{{"op":"page_screenshot","lease":"{lease}"}}"#);
+    send_json(&mut a, &shoot).await;
+    let shot = format!(
+        r#"{{"document":"d1","data":"{data}","region":{{"x":0,"y":0,"width":800,"height":600}},"metrics":{metrics}}}"#
+    );
+    let cmd = answer(&mut worker, &shot).await;
+    assert_eq!(cmd.get("op"), Some(&Json::from("page_screenshot")));
+    let reply = recv_json(&mut a).await;
+    assert_eq!(
+        reply.get("width"),
+        Some(&Json::Int(1600)),
+        "{}",
+        wire(&reply)
+    );
+    assert_eq!(reply.get("height"), Some(&Json::Int(1200)));
+    let id = reply
+        .get("capture_id")
+        .and_then(Json::as_str)
+        .expect("capture_id")
+        .to_owned();
+    let click = |rid: &str, capture: &str, x: i64| {
+        format!(
+            r#"{{"op":"page_click_at","lease":"{lease}","request_id":"{rid}","capture_id":"{capture}","x":{x},"y":100}}"#
+        )
+    };
+    send_json(&mut a, &click("k1", &id, 1600)).await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":false,"error":"OutOfViewport","tab":7}"#
+    );
+    send_json(&mut a, &click("k2", &id, 200)).await;
+    let cmd = answer(&mut worker, r#"{"document":"d1"}"#).await;
+    assert_eq!(cmd.get("op"), Some(&Json::from("page_click_at")));
+    assert_eq!(cmd.get("x"), Some(&Json::Float(100.25)));
+    assert_eq!(cmd.get("y"), Some(&Json::Float(50.25)));
+    assert_eq!(cmd.get("document"), Some(&Json::from("d1")));
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":true,"tab":7,"document":"d1"}"#
+    );
+    clock.set(5000.0 + 5.5);
+    for (rid, capture) in [("k3", id.as_str()), ("k4", "unknown")] {
+        send_json(&mut a, &click(rid, capture, 200)).await;
+        assert_eq!(
+            wire(&recv_json(&mut a).await),
+            r#"{"ok":false,"error":"StaleCapture","tab":7}"#,
+            "{capture}"
+        );
+    }
+    broker.close().await;
+}
+
+/// #11211 review: a PNG whose aspect ratio is not its region's (the viewport
+/// resized between the metrics read and the shot) is refused `StaleCapture`
+/// and hands out no `capture_id`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_capture_whose_aspect_disagrees_with_its_region_is_stale() {
+    use base64::Engine as _;
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("attach-b-ack")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    let lease = "YtbbXmIbar4-E6OcqOQZedqh522fyHj2";
+    send_json(
+        &mut a,
+        &format!(r#"{{"op":"page_read","lease":"{lease}"}}"#),
+    )
+    .await;
+    answer(
+        &mut worker,
+        r#"{"document":"d1","origin":"https://example.test","url":"https://example.test/","title":"t","text":"","elements":[],"truncated":false}"#,
+    )
+    .await;
+    recv_json(&mut a).await;
+    // An 800x600 region at 2x, but the picture is 1600x1000: 100 CSS px shorter.
+    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+    png.extend(1600u32.to_be_bytes());
+    png.extend(1000u32.to_be_bytes());
+    let data = base64::engine::general_purpose::STANDARD.encode(&png);
+    let metrics = r#"{"css_width":800,"css_height":600,"device_pixel_ratio":2,"zoom":1,"scroll_x":0,"scroll_y":0}"#;
+    send_json(
+        &mut a,
+        &format!(r#"{{"op":"page_screenshot","lease":"{lease}"}}"#),
+    )
+    .await;
+    let shot = format!(
+        r#"{{"document":"d1","data":"{data}","region":{{"x":0,"y":0,"width":800,"height":600}},"metrics":{metrics}}}"#
+    );
+    answer(&mut worker, &shot).await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":false,"error":"StaleCapture","tab":7}"#
+    );
+    broker.close().await;
+}
+
+/// #11211 review: an `open_tab` whose outcome is unknown is journaled, so a
+/// retry with the same `request_id` answers the same refusal and sends the
+/// worker no second `page_open_tab`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unknown_open_tab_is_journaled_and_never_opens_a_second_tab() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("attach-b-ack")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    let open = r#"{"op":"open_tab","request_id":"o1","url":"https://example.test/"}"#;
+    send_json(&mut a, open).await;
+    let cmd = recv_json(&mut worker).await;
+    assert_eq!(cmd.get("op"), Some(&Json::from("page_open_tab")));
+    let id = cmd.get("id").and_then(Json::as_str).expect("id");
+    let email = cmd.get("email").and_then(Json::as_str).expect("email");
+    let failed =
+        format!(r#"{{"id":"{id}","ok":false,"email":"{email}","error":"OutcomeUnknown"}}"#);
+    send_json(&mut worker, &failed).await;
+    let unknown = r#"{"ok":false,"error":"OutcomeUnknown"}"#;
+    assert_eq!(wire(&recv_json(&mut a).await), unknown);
+    send_json(&mut a, open).await;
+    let second = tokio::time::timeout(Duration::from_millis(300), recv_json(&mut worker)).await;
+    assert!(
+        second.is_err(),
+        "a second page_open_tab reached the worker: {}",
+        second.map(|c| wire(&c)).unwrap_or_default()
+    );
+    assert_eq!(wire(&recv_json(&mut a).await), unknown);
+    broker.close().await;
+}
+
+/// Assert the worker hears no `page_open_tab` before it goes quiet for 300 ms.
+async fn no_tab_opened(worker: &mut UnixStream) {
+    while let Ok(cmd) = tokio::time::timeout(Duration::from_millis(300), recv_json(worker)).await {
+        let op = cmd.get("op").and_then(Json::as_str);
+        assert_ne!(op, Some("page_open_tab"), "a tab opened: {}", wire(&cmd));
+    }
+}
+
+/// #11208 AC2: `open_tab` opens no tab without a live grant held by an
+/// attached session. A connection that never attached, a request that carries
+/// any tab lease (its own or another session's), and a session whose grant was
+/// revoked are each refused, and the worker hears no `page_open_tab`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn open_tab_opens_no_tab_without_a_held_grant() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("attach-b-ack")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut b = conns.remove("b").expect("b");
+    let mut worker = conns.remove("worker").expect("worker");
+    let open = r#"{"op":"open_tab","request_id":"o1","url":"https://example.test/"}"#;
+    let mut bare = UnixStream::connect(state.join("agent.sock"))
+        .await
+        .expect("connect");
+    send_json(&mut bare, open).await;
+    assert_eq!(
+        wire(&recv_json(&mut bare).await),
+        r#"{"ok":false,"error":"InvalidRequest"}"#
+    );
+    for (own, lease) in [
+        (true, A_EARLY_LEASE),
+        (false, A_EARLY_LEASE),
+        (false, "stale"),
+    ] {
+        let sock = if own { &mut a } else { &mut b };
+        let leased = format!(
+            r#"{{"op":"open_tab","request_id":"o2","url":"https://example.test/","lease":"{lease}"}}"#
+        );
+        send_json(sock, &leased).await;
+        assert_eq!(
+            wire(&recv_json(sock).await),
+            r#"{"ok":false,"error":"InvalidRequest"}"#,
+            "{lease}"
+        );
+    }
+    no_tab_opened(&mut worker).await;
+    let mut operator = UnixStream::connect(state.join("operator.sock"))
+        .await
+        .expect("connect");
+    send_json(
+        &mut operator,
+        r#"{"op":"revoke_grant","grant":"g-27f66c0d132f"}"#,
+    )
+    .await;
+    let revoked = recv_json(&mut operator).await;
+    assert_eq!(
+        revoked.get("ok"),
+        Some(&Json::Bool(true)),
+        "{}",
+        wire(&revoked)
+    );
+    send_json(&mut b, open).await;
+    assert_eq!(
+        wire(&recv_json(&mut b).await),
+        r#"{"ok":false,"error":"GrantEnded","reason":"revoked"}"#
+    );
+    no_tab_opened(&mut worker).await;
+    broker.close().await;
+}
+
+// #12246, #12437: typing into secret fields. Python has no counterpart, so
+// these frames are hand-authored against the Rust broker.
+const TYPED: &str = "typed-secret-12437";
+const SITE: &str = "https://example.test";
+/// #12437: the verbs of the removed per-site typing grant.
+const TYPING_GRANT_OPS: [&str; 4] = [
+    "typing_grant",
+    "typing_grants",
+    "revoke_typing_grant",
+    "revoke_typing_grants",
+];
+
+/// The credential the replay enrolled: the captured `pair` frame without `op`.
+/// The broker matches profile, email and key exactly, so it is read from the
+/// capture rather than retyped (see #12246).
+fn credential() -> String {
+    let frame = fs::read(fixtures().join("frames_pages/001-enroll-pair.bin")).expect("pair frame");
+    let text = std::str::from_utf8(&frame[4..]).expect("utf8 pair frame");
+    text.strip_prefix(r#"{"op":"pair","#)
+        .and_then(|rest| rest.strip_suffix('}'))
+        .expect("pair frame shape")
+        .to_owned()
+}
+
+/// One popup frame on `enrollment.sock`: `body` plus the enrolled credential.
+async fn popup(state: &Path, body: &str) -> Json {
+    let mut sock = UnixStream::connect(state.join("enrollment.sock"))
+        .await
+        .expect("enrollment");
+    send_json(&mut sock, &format!("{{{body},{}}}", credential())).await;
+    recv_json(&mut sock).await
+}
+
+fn page_type(id: &str) -> String {
+    format!(
+        r#"{{"op":"page_type","lease":"{A_LEASE}","request_id":"{id}","ref":"e1","text":"{TYPED}"}}"#
+    )
+}
+
+/// #12437: a typing op reaches the worker with no `secret_origins` and no
+/// grant, and its answer is relayed; a `NotTypable` focus refusal relays `tab`
+/// only, keeps the lease and writes no `site` to the audit line; the typed
+/// text is in no audit line.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_secret_field_types_with_no_typing_grant() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("select-reply")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    send_json(&mut a, &page_type("s1")).await;
+    let cmd = answer(&mut worker, r#"{"document":"doc-1"}"#).await;
+    assert_eq!(cmd.get("secret_origins"), None, "{}", wire(&cmd));
+    assert_eq!(cmd.get("text"), Some(&Json::from(TYPED)));
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":true,"tab":7,"document":"doc-1"}"#
+    );
+    let press = format!(
+        r#"{{"op":"page_press","lease":"{A_LEASE}","request_id":"s2","ref":null,"key":"x","modifiers":[]}}"#
+    );
+    send_json(&mut a, &press).await;
+    let cmd = recv_json(&mut worker).await;
+    assert_eq!(cmd.get("secret_origins"), None, "{}", wire(&cmd));
+    let id = cmd.get("id").and_then(Json::as_str).expect("id");
+    send_json(
+        &mut worker,
+        &format!(r#"{{"id":"{id}","ok":false,"error":"NotTypable","tab":7}}"#),
+    )
+    .await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":false,"error":"NotTypable","tab":7}"#
+    );
+    let line = last_audit(state);
+    assert_eq!(line.get("outcome"), Some(&Json::from("NotTypable")));
+    assert_eq!(line.get("site"), None, "{}", wire(&line));
+    // The lease survived the refusal.
+    send_json(&mut a, &page_type("s3")).await;
+    answer(&mut worker, r#"{"document":"doc-1"}"#).await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":true,"tab":7,"document":"doc-1"}"#
+    );
+    broker.close().await;
+    let audit = fs::read_to_string(state.join("audit.jsonl")).expect("audit");
+    assert!(!audit.contains(TYPED), "typed text in the audit log");
+    assert!(!audit.contains("typing_grant"), "{audit}");
+}
+
+/// #12437: no socket answers a typing-grant verb: the enrolled popup frame,
+/// a bare `enrollment.sock` frame, `agent.sock` and `operator.sock` all
+/// refuse, and an agent's `secret_origins` key is an invalid request that
+/// reaches no worker.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_socket_answers_a_typing_grant_verb() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("select-reply")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    let invalid = r#"{"ok":false,"error":"InvalidRequest"}"#;
+    for op in TYPING_GRANT_OPS {
+        let body = format!(r#""op":"{op}","site":"{SITE}""#);
+        assert_eq!(wire(&popup(state, &body).await), invalid, "{op}");
+        let frame = format!("{{{body}}}");
+        let mut bare = UnixStream::connect(state.join("enrollment.sock"))
+            .await
+            .expect("enrollment");
+        send_json(&mut bare, &frame).await;
+        assert_eq!(wire(&recv_json(&mut bare).await), invalid, "{op}");
+        send_json(&mut a, &frame).await;
+        assert_eq!(wire(&recv_json(&mut a).await), invalid, "{op}");
+        let mut operator = UnixStream::connect(state.join("operator.sock"))
+            .await
+            .expect("operator");
+        send_json(&mut operator, &frame).await;
+        assert_eq!(
+            wire(&recv_json(&mut operator).await),
+            r#"{"ok":false,"error":"RevokeFailed"}"#,
+            "{op}"
+        );
+    }
+    let widened = format!(
+        r#"{{"op":"page_type","lease":"{A_LEASE}","request_id":"w1","ref":"e1","text":"x","secret_origins":["{SITE}"]}}"#
+    );
+    send_json(&mut a, &widened).await;
+    assert_eq!(wire(&recv_json(&mut a).await), invalid);
+    // Nothing reached the worker: its next command is this click.
+    let click =
+        format!(r#"{{"op":"page_click","lease":"{A_LEASE}","request_id":"w2","ref":"e1"}}"#);
+    send_json(&mut a, &click).await;
+    let cmd = answer(&mut worker, r#"{"document":"doc-1"}"#).await;
+    assert_eq!(cmd.get("op"), Some(&Json::from("page_click")));
+    recv_json(&mut a).await;
+    broker.close().await;
+}

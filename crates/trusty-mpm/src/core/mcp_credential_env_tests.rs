@@ -173,6 +173,17 @@ fn ordinary_env_pairs_are_left_alone() {
 fn store_reading_commands_match_by_basename() {
     assert!(reads_credential_store("slack-mcp"));
     assert!(reads_credential_store("/home/u/.cargo/bin/telegram-mcp"));
+    // #11669: `ta` / `trusty-assistants` replaced `tagent` and read the store too.
+    assert!(reads_credential_store("ta"), "`ta` must read the store");
+    assert!(
+        reads_credential_store("trusty-assistants"),
+        "`trusty-assistants` must read the store"
+    );
+    assert!(
+        reads_credential_store("/home/user/.cargo/bin/ta"),
+        "a path ending in `/ta` must read the store"
+    );
+    assert!(reads_credential_store("tagent"));
     assert!(!reads_credential_store("npx"));
     assert!(!reads_credential_store("/usr/local/bin/slack-mcp-wrapper"));
 }
@@ -265,4 +276,41 @@ fn an_equal_stored_value_is_a_no_op_success() {
 
     assert_eq!(moved, vec!["SLACK_BOT_TOKEN".to_string()]);
     assert!(!env.contains_key("SLACK_BOT_TOKEN"));
+}
+
+/// An obviously fake trusty-assistants API token.
+const FAKE_TA_TOKEN: &str = "fake-test-token-11669";
+
+/// Why: `tm mcp add ta -e TAGENT_API_TOKEN=…` refused the credential because
+/// the renamed binary was missing from `STORE_READING_COMMANDS` (#11669).
+/// What: for `ta` and `trusty-assistants`, the token lands in the `tagent`
+/// slot and leaves the env block, as it does for `tagent`.
+/// Test: this test.
+// #11669: the renamed assistants binary must move its credential to the store.
+#[test]
+fn an_assistants_credential_moves_to_the_store_for_ta_and_trusty_assistants() {
+    for command in ["ta", "trusty-assistants"] {
+        let store = MemoryKeyStore::new();
+        let mut env = env_of(&[("TAGENT_API_TOKEN", FAKE_TA_TOKEN), ("RUST_LOG", "info")]);
+        let target = CredentialTarget {
+            server: "ta",
+            command,
+            replace: false,
+        };
+
+        let moved = store_credential_env(&mut env, &store, target)
+            .unwrap_or_else(|e| panic!("`{command}` must store its credential: {e:#}"));
+
+        assert_eq!(moved, vec!["TAGENT_API_TOKEN".to_string()], "{command}");
+        assert!(
+            !env.contains_key("TAGENT_API_TOKEN"),
+            "`{command}`: the value stayed in env"
+        );
+        assert_eq!(env.get("RUST_LOG"), Some(&json!("info")), "{command}");
+        assert_eq!(
+            store.get("tagent").as_deref(),
+            Some(FAKE_TA_TOKEN),
+            "{command}"
+        );
+    }
 }

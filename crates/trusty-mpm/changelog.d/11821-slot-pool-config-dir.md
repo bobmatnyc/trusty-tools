@@ -1,0 +1,2 @@
+Fixed
+- With `builders.slot_pool_root` unset, the builder slot pool now sits at `<config dir>/.trusty-tools/cargo-target-pool`, following `install.toml`'s `config_dir` like the shared `cargo-target` directory beside it. It used to sit under `$HOME` whatever the configured config dir. The public constant `core::builders::DEFAULT_SLOT_POOL_ROOT` is replaced by `SLOT_POOL_SUBDIR` (`"cargo-target-pool"`) (Refs [#11821](https://github.com/bobmatnyc/trusty-tools/issues/11821))

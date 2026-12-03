@@ -8,15 +8,20 @@
 //! `index_files_batch[_no_rebuild]`, `parse_and_embed_files`, the parallel
 //! parse + batched embed helpers, and `rebuild_symbol_graph[_now]`.
 //! `commit_parsed_batch` and every `commit_*` helper live in the sibling
-//! `ingest::commit` sub-module (`ingest/commit.rs`).
+//! `ingest::commit` sub-module (`ingest/commit.rs`); the batch writer's
+//! body lives in `ingest/batch_write.rs` (#12315).
 //! Test: covered by `test_index_files_batch_*`,
 //! `test_virtual_terms_populated_from_entities`, and every ingest-flavoured
 //! test in `indexer::tests`.
 
+// #12315: the batch writer replaces each file's prior chunks before commit.
+pub(crate) mod batch_write;
 pub(crate) mod commit;
 // #9230: an incremental commit stamps the corpus's reindex stamp.
 pub(crate) mod commit_stamp;
 pub(crate) mod deferred;
+// #12064: owed ids and absent rows come from the durable corpus.
+pub(crate) mod deferred_corpus;
 pub(crate) mod deferred_stream;
 pub(crate) mod embed;
 // #8976: what one `index_file` write did, so zero chunks never read as success.
@@ -702,30 +707,6 @@ impl CodeIndexer {
     /// ignore it.
     pub async fn rebuild_symbol_graph_now(&self) -> ContribMergeOutcome {
         self.rebuild_symbol_graph().await
-    }
-
-    async fn index_files_batch_inner(
-        &self,
-        files: &[(String, String)],
-        defer_graph_rebuild: bool,
-    ) -> Result<usize> {
-        if files.is_empty() {
-            return Ok(0);
-        }
-        // #10738: the watcher rescan commits here; in a staged swap's detach
-        // window the batch would land in memory only and answer `Ok`, so the
-        // rescan recorded fingerprints for content live never got. The
-        // reindex's own batches call `commit_parsed_batch` on staging directly.
-        self.refuse_if_corpus_detached()?;
-        let parsed = self.parse_and_embed_files(files.to_vec()).await?;
-        let timings = self
-            .commit_parsed_batch(parsed, defer_graph_rebuild)
-            .await?;
-        // #9230: the watcher rescan commits here; stamp what reached redb.
-        if timings.chunks > 0 && !timings.corpus_write_failed {
-            self.record_incremental_commit("index_files_batch").await;
-        }
-        Ok(timings.chunks)
     }
 
     /// Phase 1+2 of the bulk pipeline: parse files into chunks and embed them.

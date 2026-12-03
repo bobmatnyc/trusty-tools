@@ -1,0 +1,6 @@
+{"collection": "items", "id": "A02", "version": 1, "data": {"title": "Pick a lane", "options": [{"label": "Yes", "recommended": true}, {"label": "No"}], "answer": " No ", "answered_at": "2026-11-21T10:00:00Z"}}
+{"collection": "items", "id": "A09", "version": 2, "data": {"title": "Pruned", "options": [{"label": "Yes", "recommended": true}, {"label": "No"}], "answer": "Maybe", "answered_at": "2026-11-21T08:00:00Z"}}
+{"collection": "goals", "id": "G01", "data": {"answer": "Yes", "answered_at": "2026-11-21T08:00:00Z"}}
+not json
+{"collection": "items", "data": {"title": "No id", "options": [{"label": "Yes", "recommended": true}, {"label": "No"}], "answer": "Yes", "answered_at": "2026-11-25T08:00:00Z"}}
+{"collection": "items", "id": "A11", "data": "not a dict"}

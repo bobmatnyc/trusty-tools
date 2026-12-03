@@ -576,6 +576,17 @@ fn parse_sign() {
         }
         other => panic!("expected Sign, got {other:?}"),
     }
+
+    // #12265: `trusty-architect` is a valid `tctl sign` target.
+    let architect = Cli::try_parse_from(["trusty-installer", "sign", "trusty-architect"])
+        .expect("sign trusty-architect parses");
+    match architect.command {
+        Commands::Sign { target, .. } => {
+            assert_eq!(target, SignTargetArg::Architect);
+            assert_eq!(target.as_set_name(), "trusty-architect");
+        }
+        other => panic!("expected Sign, got {other:?}"),
+    }
 }
 
 /// `trusty-installer sign trusty-search --verbose` parses via the existing

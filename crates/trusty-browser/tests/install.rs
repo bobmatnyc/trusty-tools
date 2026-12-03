@@ -19,9 +19,22 @@ use trusty_browser::launchd;
 #[cfg(target_os = "macos")]
 use trusty_browser::launchd::{Launchctl, Layout, Outcome};
 
-// #11529, #11284, #11371, #11808: re-pinned for the changed worker.js and pages*.js (and the manifest stamp
-// they feed); #11808 adds pages_frames.js.
+// #11529, #11284, #11371, #11808: the tree published before #11211, as an upgraded install still carries it.
 const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97ba3fbdb3cf69";
+/// #11211: pins the embedded Rust tree (tabs, screenshots and coordinate input in pages.js);
+/// update it with every extension change (#11570: the worker lost its quiet-period table wipe;
+/// #11359: pages_read.js lists clickables and reports hidden and covered state;
+/// #12244: pages.js and emulation.js name the debugger holder on a refused attach;
+/// #12255: pages_frames.js settles the child before a click, and each OutcomeUnknown names its site;
+/// #12246: page_type_at checks that the focus holds the click point, last before the text;
+/// #12436: setup.js names the cause and remedy of a host_parent_not_chrome refusal;
+/// #12437: the popup, codes.js, worker.js and pages.js lose the per-site typing grant;
+/// #12438: emulation.js bounds the debugger attach and frees the tab's turn when it hangs, and
+/// pages.js names the click stage on a refusal or OutcomeUnknown;
+/// #12440: pages.js forces one frame on a hidden tab before page_read reads it;
+/// #12446: pages.js falls back to a script click after a refused attach, and emulation.js marks a hung one;
+/// #12437: codes.js and worker.js revoke per-site host permissions and clear `pending` at every start).
+const EMBEDDED_SIGNATURE: &str = "a376a2c8b5cc7a62c63569afd4170e46feb99c5c5d42c48f8463c1277d240940";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";
@@ -93,10 +106,10 @@ fn tree(root: &Path) -> String {
 }
 
 #[test]
-fn embedded_stamp_matches_python() {
+fn embedded_stamp_is_the_pinned_rust_tree() {
     let files = assets::embedded();
-    assert_eq!(assets::signature(&files), PY_SIGNATURE);
-    assert_eq!(assets::stamp(&files), &PY_SIGNATURE[..16]);
+    assert_eq!(assets::signature(&files), EMBEDDED_SIGNATURE);
+    assert_eq!(assets::stamp(&files), &EMBEDDED_SIGNATURE[..16]);
 }
 
 #[test]
@@ -134,7 +147,7 @@ fn fresh_publish_matches_python_tree() {
     assert_eq!(tree(&state), fixture("assets_fresh.tsv"));
     assert_eq!(
         assets::published(&state).as_deref(),
-        Some(&PY_SIGNATURE[..16])
+        Some(&EMBEDDED_SIGNATURE[..16])
     );
 }
 
@@ -151,10 +164,25 @@ fn republish_migrates_the_symlinked_layout_like_python() {
     fs::write(state.join("assets").join(&a).join("stale.js"), "old\n").expect("w");
     fs::write(state.join("assets").join(&a).join("worker.js"), "old\n").expect("w");
     fs::write(state.join("assets").join(&b).join("manifest.json"), "x\n").expect("w");
+    // The live tree Python 0.7.0 published carries its own stamp.
+    let py_manifest = format!(r#"{{"version_name":"0.7.0+{}"}}"#, &PY_SIGNATURE[..16]);
+    fs::write(
+        state.join("assets").join(&a).join("manifest.json"),
+        py_manifest,
+    )
+    .expect("w");
     std::os::unix::fs::symlink(Path::new("assets").join(&a), state.join("extension"))
         .expect("link");
+    assert_eq!(
+        assets::published(&state).as_deref(),
+        Some(&PY_SIGNATURE[..16])
+    );
     assets::extension_path(&state).expect("publish");
     assert_eq!(tree(&state), fixture("assets_migrated.tsv"));
+    assert_eq!(
+        assets::published(&state).as_deref(),
+        Some(&EMBEDDED_SIGNATURE[..16])
+    );
 }
 
 #[test]
@@ -578,7 +606,7 @@ fn install_service_writes_files_and_bootstraps() {
     assert_eq!(fs::metadata(&plist).expect("m").mode() & 0o777, 0o600);
     assert_eq!(
         assets::published(&l.state).as_deref(),
-        Some(&PY_SIGNATURE[..16])
+        Some(&EMBEDDED_SIGNATURE[..16])
     );
     let hosts = install_host::default_directory(dir.path()).expect("dir");
     assert!(hosts.join("com.trusty.browser.enroll.json").is_file());

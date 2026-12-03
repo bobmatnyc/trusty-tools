@@ -1,5 +1,9 @@
 # trusty-search
 
+`trusty-search` is a machine-wide hybrid code search service (BM25, vector and knowledge graph) with an MCP server.
+
+Set it up and configure it through the Architect: run the installer, then `tm architect`. The commands below are the manual route, kept for reference.
+
 [![CI](https://github.com/bobmatnyc/trusty-tools/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/bobmatnyc/trusty-tools/actions/workflows/ci.yml)
 [![crates.io](https://img.shields.io/crates/v/trusty-search.svg)](https://crates.io/crates/trusty-search)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
@@ -90,7 +94,6 @@ Homebrew provides:
 #### Optional: GPU Acceleration
 
 - **macOS with Apple Silicon (M1/M2/M3/M4)**: CoreML GPU acceleration is enabled automatically. No configuration needed. The startup log will confirm: `provider=CoreML (Metal GPU / ANE)`.
-- **NVIDIA GPU (CUDA)**: Install with `cargo install --git https://github.com/bobmatnyc/trusty-tools trusty-search --features cuda --locked`. Requires CUDA toolkit installed on the host. See `CLAUDE.md` in the repository for `ORT_DYLIB_PATH` setup on Amazon Linux 2023.
 
 #### AL2023 / glibc < 2.38 hosts (issue #2222)
 
@@ -217,7 +220,7 @@ trusty-search doctor   # 6-check diagnostic; add --fix to auto-repair
 
 ## Using with Claude Code
 
-Add trusty-search as an MCP server in your Claude Code config (`~/.claude/claude_desktop_config.json` or via `claude mcp add`):
+Add trusty-search as an MCP server with `claude mcp add`, or in the Claude Desktop config (macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`):
 
 ### stdio (recommended)
 

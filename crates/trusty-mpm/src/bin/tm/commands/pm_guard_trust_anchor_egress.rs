@@ -13,7 +13,9 @@
 //! and, for #11463, `~/.ssh/authorized_keys` and
 //! `~/.trusty-tools/trusty-common/config.yaml` under the same rules —
 //! so the directories above them are protected too, and `rm -rf` or `mv` of
-//! `~/.trusty-tools/trusty-mpm` is denied. [`Anchors::judge_delete`] judges an
+//! `~/.trusty-tools/trusty-mpm` is denied. #12077 part 4c: the carrier body
+//! directory `~/.trusty-tools/trusty-mpm/session-settings/`, which holds every
+//! launch's hooks, is fenced: no write reaches a file under it. [`Anchors::judge_delete`] judges an
 //! `rm`/`rmdir`/`unlink` operand, a glob or expansion by its literal parent.
 //! [`project_settings_verdict`] is the D2 content rule for a project's
 //! `.claude/settings.json` and `settings.local.json`, and binds every session,
@@ -52,7 +54,7 @@ use super::{
 const PATTERN_CHARS: [char; 6] = ['$', '`', '*', '?', '[', '{'];
 
 /// The project settings file names the content rule guards.
-const SETTINGS_NAMES: [&str; 2] = ["settings.json", "settings.local.json"];
+pub(super) const SETTINGS_NAMES: [&str; 2] = ["settings.json", "settings.local.json"];
 
 /// #11463: the sshd key list, relative to the home directory.
 const AUTHORIZED_KEYS: &str = ".ssh/authorized_keys";
@@ -61,7 +63,7 @@ const AUTHORIZED_KEYS: &str = ".ssh/authorized_keys";
 const TRUSTY_COMMON: &str = "trusty-common";
 
 /// The directory a project settings file lives in.
-const CLAUDE_DIR: &str = ".claude";
+pub(super) const CLAUDE_DIR: &str = ".claude";
 
 /// The #8454 anchors under one home, resolved.
 pub(super) struct EgressAnchors {
@@ -72,6 +74,9 @@ pub(super) struct EgressAnchors {
     pub(super) paths: Vec<PathBuf>,
     /// The identities of the anchors that exist, for hard links.
     pub(super) ids: Vec<FileId>,
+    /// #12077 part 4c: trees every path under which is refused — the carrier
+    /// body directory, lexical and resolved.
+    pub(super) fence: Vec<PathBuf>,
 }
 
 impl EgressAnchors {
@@ -80,7 +85,11 @@ impl EgressAnchors {
     ///
     /// Test: `egress_anchor_config_yaml_writes_are_denied`,
     /// `egress_anchor_unresolvable_location_denies_every_write`,
-    /// `the_install_file_is_an_anchor`.
+    /// `the_install_file_is_an_anchor`,
+    /// `the_carrier_body_directory_is_an_anchor_12077`,
+    /// `an_unresolvable_carrier_body_directory_denies_every_write_12077`,
+    /// `a_home_config_yaml_write_is_denied_when_config_dir_moves_12439`,
+    /// `a_home_trusty_common_config_write_is_denied_when_config_dir_moves_12439`.
     pub(super) fn locate(home: &Path) -> Result<Self, PathBuf> {
         // #11821 P3: under the configured config dir of `home`.
         let base = trusty_mpm::core::config_base::config_base_under(home);
@@ -97,12 +106,23 @@ impl EgressAnchors {
             // #11821: install.toml decides where every other anchor lives.
             trusty_common::install_paths::install_file_path(home),
         ];
+        // #12439: the Slack-read lift (`read_host_ceiling`) and the
+        // trusty-secrets remote-host allowlist read `$HOME`'s config.yaml
+        // whatever `config_dir` says, so guard those copies too.
+        let home_config = (base.as_path() != home)
+            .then(|| {
+                [CRATE_NAME, TRUSTY_COMMON]
+                    .map(|name| trusty_common::crate_config::crate_config_path_at(home, name))
+            })
+            .into_iter()
+            .flatten();
         let mut out = Self {
             guarded: Vec::new(),
             paths: Vec::new(),
             ids: Vec::new(),
+            fence: Vec::new(),
         };
-        for path in lexical {
+        for path in lexical.into_iter().chain(home_config) {
             let Resolved::Path(resolved) = resolve(&path) else {
                 return Err(path);
             };
@@ -110,6 +130,16 @@ impl EgressAnchors {
             out.guarded.push(resolved.clone());
             out.paths.extend([path, resolved]);
         }
+        // #12077 part 4c (Q1): the carrier body directory holds tm's hooks for
+        // every launch, so it is fenced beside `config.yaml` and `claude-config/`.
+        let bodies = trusty_common::crate_config::crate_config_dir_at(&base, CRATE_NAME)
+            .join(trusty_mpm::core::launch_policy::carrier::SESSION_SETTINGS_DIR);
+        let Resolved::Path(resolved) = resolve(&bodies) else {
+            return Err(bodies);
+        };
+        out.guarded.push(resolved.clone());
+        out.fence.extend([bodies.clone(), resolved.clone()]);
+        out.paths.extend([bodies, resolved]);
         Ok(out)
     }
 }
@@ -148,7 +178,7 @@ impl Anchors {
             None => {
                 let last = word.trim_end_matches('/').rsplit('/').next().unwrap_or("");
                 let judged = word.contains('/') && !last.contains(PATTERN_CHARS);
-                return (judged && self.could_be(last)).then(|| super::unknown_reason(&word));
+                return (judged && self.could_be(last)).then(|| self.unknown_reason(&word));
             }
         };
         let Placed::At(path) = place(parent, base, home, true) else {
@@ -167,7 +197,7 @@ impl Anchors {
 
 /// Where a shell word's first glob or expansion starts, a leading `$HOME`
 /// (which `place` resolves) skipped.
-fn pattern_at(word: &str) -> Option<usize> {
+pub(super) fn pattern_at(word: &str) -> Option<usize> {
     let skip = ["${HOME}", "$HOME"]
         .iter()
         .find(|p| {
@@ -180,7 +210,7 @@ fn pattern_at(word: &str) -> Option<usize> {
 
 /// The literal directory before the segment holding byte `at`; `None` when
 /// the pattern is in the first segment.
-fn literal_parent(word: &str, at: usize) -> Option<&str> {
+pub(super) fn literal_parent(word: &str, at: usize) -> Option<&str> {
     match word[..at].rfind('/') {
         Some(0) => Some("/"),
         Some(slash) => Some(&word[..slash]),
@@ -211,7 +241,10 @@ pub(super) fn project_settings_verdict(
         return None;
     };
     let edit = EDIT_TOOLS.contains(&tool_name).then_some(input).flatten();
-    let base = if writes.contains(&AnchorWrite::DirChange) {
+    let base = if writes
+        .iter()
+        .any(|w| matches!(w, AnchorWrite::DirChange(_)))
+    {
         None
     } else {
         cwd
@@ -261,7 +294,7 @@ pub(super) fn project_settings_verdict(
                 let dir = dir.trim_end_matches('/');
                 targets.extend(SETTINGS_NAMES.iter().map(|n| (format!("{dir}/{n}"), true)));
             }
-            AnchorWrite::DirChange => {}
+            AnchorWrite::DirChange(_) => {}
         }
     }
     let dir_reason = dirs.iter().find_map(|(spelling, incoming)| {

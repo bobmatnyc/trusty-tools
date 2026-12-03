@@ -69,6 +69,9 @@ impl Cmd {
 pub(crate) struct Redirect {
     pub target: Word,
     pub cwd: PathBuf,
+    /// #12419: the bytes the redirect writes, when the command text fixes
+    /// them ([`redirect_content`]); `None` when they are not knowable.
+    pub content: Option<String>,
 }
 
 /// Everything [`parse_bash`] learned from one command string.
@@ -184,10 +187,71 @@ fn visit_redirect(node: Node, ctx: &mut Ctx, depth: usize) {
         ctx.out.redirects.push(Redirect {
             target,
             cwd: ctx.cwd.clone(),
+            content: redirect_content(node, ctx),
         });
     }
     // A substitution in the target still runs.
     visit_words(dest, ctx, depth);
+}
+
+/// The bytes the output redirect `node` writes, when the text fixes them.
+///
+/// Why (#12419): rule 1 judges a project settings write by what it writes,
+/// and a Bash write named no content, so every one was refused.
+/// What: the redirected statement's one quoted (expansion-free) heredoc body
+/// when its command is a bare `cat`; or the arguments of an `echo` (no `-e`)
+/// or `printf` (no `%`) when every one is literal and none holds `\`.
+/// Anything else is `None`: not knowable, so the caller refuses.
+/// Test: `a_bash_write_of_known_plain_content_to_project_settings_is_allowed_12419`,
+/// `a_bash_write_to_project_settings_still_refuses_12419`.
+fn redirect_content(node: Node, ctx: &Ctx) -> Option<String> {
+    let mut stmt = node.parent()?;
+    if stmt.kind() == "heredoc_redirect" {
+        stmt = stmt.parent()?;
+    }
+    if stmt.kind() != "redirected_statement" {
+        return None;
+    }
+    let cmd = stmt.child_by_field_name("body")?;
+    if cmd.kind() != "command" {
+        return None;
+    }
+    let mut argv = Vec::new();
+    for child in named_children(cmd) {
+        match eval_word(child, ctx) {
+            (Word::Lit(word), false) if !word.contains('\\') => argv.push(word),
+            _ => return None,
+        }
+    }
+    let heredocs: Vec<Node> = named_children(stmt)
+        .into_iter()
+        .filter(|c| c.kind() == "heredoc_redirect")
+        .collect();
+    match (heredocs.as_slice(), argv.as_slice()) {
+        ([], [name, args @ ..]) if name == "echo" && args.iter().all(|a| a != "-e") => {
+            let args = args.iter().skip_while(|a| *a == "-n");
+            Some(args.cloned().collect::<Vec<_>>().join(" "))
+        }
+        ([], [name, args @ ..]) if name == "printf" && args.iter().all(|a| !a.contains('%')) => {
+            Some(args.concat())
+        }
+        ([doc], [name]) if name == "cat" => {
+            let mut body = None;
+            for part in named_children(*doc) {
+                match part.kind() {
+                    "heredoc_body" => body = Some(part),
+                    "heredoc_start" | "heredoc_end" | "file_redirect" => {}
+                    _ => return None,
+                }
+            }
+            let body = body?;
+            let plain = named_children(body)
+                .iter()
+                .all(|c| c.kind() == "heredoc_content");
+            plain.then(|| text(body, ctx.src).to_owned())
+        }
+        _ => None,
+    }
 }
 
 /// Visit the commands nested in a word (`$(..)`, `<(..)`).

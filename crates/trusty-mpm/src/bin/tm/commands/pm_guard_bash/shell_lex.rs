@@ -458,6 +458,8 @@ pub(super) struct QuoteScan {
     states: Vec<Quote>,
     /// `true` when the command's quotes are all closed.
     pub(super) balanced: bool,
+    /// #12429: the quote state after the last byte.
+    pub(super) end: Quote,
 }
 
 impl QuoteScan {
@@ -474,9 +476,18 @@ impl QuoteScan {
     /// Test: `quote_scan_marks_single_and_double`, `quote_scan_backslash_escape`,
     /// `quote_scan_reports_unbalanced`.
     pub(super) fn new(command: &str) -> Self {
+        Self::starting_in(command, Quote::None)
+    }
+
+    /// [`QuoteScan::new`] for text that starts inside quote state `start`.
+    ///
+    /// Why (#12429): a here-document scan that reads one line at a time must
+    /// carry a multi-line `"…"` from the line that opens it to the lines after.
+    /// Test: `heredoc_bodies_carry_a_multi_line_quote_12429`.
+    pub(super) fn starting_in(command: &str, start: Quote) -> Self {
         let bytes = command.as_bytes();
         let mut states = Vec::with_capacity(bytes.len());
-        let mut cur = Quote::None;
+        let mut cur = start;
         let mut i = 0;
         while i < bytes.len() {
             let c = bytes[i];
@@ -524,6 +535,7 @@ impl QuoteScan {
         QuoteScan {
             states,
             balanced: cur == Quote::None,
+            end: cur,
         }
     }
 

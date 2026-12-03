@@ -50,6 +50,17 @@
 #                 refuses (exit 1) before the console runs, with teardown; a
 #                 relative path refuses; a live events pid refuses a second
 #                 run, and `--stop DIR` stops it
+#     stop-grandchild, stop-orphan  (#12423) `--stop DIR` stops a child the
+#                 console stub spawned, and a helper detached to pid 1 with
+#                 its own child (the embedder under trusty-search)
+#     stop-foreign (#12423) a process holding <dir> that is neither is named,
+#                 left running, and `--stop` exits 1
+#     stop-broad   (#12423) `--stop` on /, the real home, its parent or an
+#                 unmarked dir exits 1 and signals nothing (a fake lsof names
+#                 a sacrificial orphan, which must survive)
+#     dir-broad    (#12423) --dir / or the real home's parent refuses
+#     stop-probe-failed (#12423) a failing SANDBOX_LSOF probe makes `--stop`
+#                 exit 1 before any signal; the recorded stubs keep running
 #
 # Usage: ./scripts/sandbox_secrets_console_selftest.sh
 # Exit:  0 when every case behaves; 1 naming each case that does not.
@@ -515,6 +526,142 @@ else
   LAUNCHER_PID=""
 fi
 RUN_WAIT_SECS=0
+
+# 14. #12423: --stop stops what the console spawned: a child still under it
+# (stop-grandchild) and a detached helper reparented to pid 1 (stop-orphan),
+# both with cwd <dir>/home, as the real console's search, memory and embedder
+# helpers. A process of this user that holds <dir> but is neither belongs to
+# someone else: --stop names it, leaves it running and exits 1 (stop-foreign).
+GCB="$TMP_ROOT/bin/stub-console-helpers"
+# shellcheck disable=SC2016  # expands in the stub, not here
+printf '%s\n' '#!/bin/sh' \
+  'sleep 3601 > /dev/null 2>&1 &' 'echo $! > "$HOME/helper-child.pid"' \
+  '( sh -c '"'"'sleep 3602 & echo $! > "$HOME/helper-embedder.pid"; wait'"'"' > /dev/null 2>&1 & echo $! > "$HOME/helper-orphan.pid" )' \
+  'trap "exit 0" TERM INT' 'while :; do sleep 0.1; done' > "$GCB"
+chmod +x "$GCB"
+D14="$TMP_ROOT/case14"
+mkdir -p "$D14"
+spawn_launcher --secrets-bin "$SB" --console-bin "$GCB" --dir "$D14" \
+  --bind "127.0.0.1:$PORT" --projects 1 > "$TMP_ROOT/out14" 2>&1
+# The stub's HOME, where it records its helper pids.
+H14="$D14/home"
+if wait_for "$H14/helper-child.pid" && wait_for "$H14/helper-orphan.pid" \
+  && wait_for "$H14/helper-embedder.pid" && wait_for "$D14/console.pid"; then
+  GC14="$(cat "$H14/helper-child.pid")"
+  OR14="$(cat "$H14/helper-orphan.pid")"
+  EM14="$(cat "$H14/helper-embedder.pid")"
+  set +e
+  OUT14="$(run_launcher --stop "$D14" 2>&1)"
+  ST14=$?
+  set -e
+  if [ "$ST14" -eq 0 ] && ! alive "$GC14"; then pass stop-grandchild; else
+    fail stop-grandchild "exit $ST14, helper child $GC14 alive: $(alive "$GC14" && echo yes || echo no)"
+    printf '%s\n' "$OUT14" | sed 's/^/    /'
+  fi
+  if ! alive "$OR14" && ! alive "$EM14"; then pass stop-orphan; else
+    fail stop-orphan "detached helper $OR14 or its child $EM14 outlived --stop"
+  fi
+  kill -KILL "$GC14" "$OR14" "$EM14" 2>/dev/null || true
+else
+  fail stop-grandchild "the console stub never started its helpers"
+  sed 's/^/    /' "$TMP_ROOT/out14"
+fi
+wait "$LAUNCHER_PID" 2>/dev/null || true
+LAUNCHER_PID=""
+# stop-foreign: a sleep this selftest started with cwd <dir>/home, in a dir
+# that carries the launcher's marker and a pidfile naming a dead pid.
+D15="$TMP_ROOT/case15"
+mkdir -p "$D15/home"
+echo sandbox_secrets_console > "$D15/.trusty-sandbox"
+sh -c 'exit 0' &
+DEAD15=$!
+wait "$DEAD15" 2>/dev/null || true
+echo "$DEAD15" > "$D15/secrets.pid"
+(cd "$D15/home" && exec sleep 3603) &
+FP15=$!
+set +e
+OUT15="$(run_launcher --stop "$D15" 2>&1)"
+ST15=$?
+set -e
+if [ "$ST15" -eq 1 ] && alive "$FP15" && printf '%s' "$OUT15" | grep -q "not signalled.*$FP15\|$FP15.*not signalled"; then
+  pass stop-foreign
+else
+  fail stop-foreign "exit $ST15 (want 1), foreign $FP15 alive: $(alive "$FP15" && echo yes || echo no)"
+  printf '%s\n' "$OUT15" | sed 's/^/    /'
+fi
+kill -KILL "$FP15" 2>/dev/null || true
+wait "$FP15" 2>/dev/null || true
+
+# 15. stop-broad (#12423): --stop on /, the real home, its parent, or a plain
+# dir with no marker refuses with exit 1 and signals nothing. The probe is a
+# fake lsof (SANDBOX_LSOF) that names only a sacrificial orphan sleep as the
+# holder of each dir, so no real sweep can run here even on a launcher that
+# lacks the guard; that orphan must survive.
+REALH="$(real_home)"
+REALH="$(cd "$REALH" 2>/dev/null && pwd -P || true)"
+PLAIN16="$TMP_ROOT/case16"
+mkdir -p "$PLAIN16/home"
+FAKE_LSOF="$TMP_ROOT/bin/fake-lsof"
+printf '%s\n' '#!/bin/sh' "printf 'p%s\\nn/\\nn%s/home/x\\nn%s/x\\nn%s/home/x\\n' \"\$(cat '$TMP_ROOT/sac.pid')\" '$REALH' '${REALH%/*}' '$PLAIN16'" > "$FAKE_LSOF"
+chmod +x "$FAKE_LSOF"
+for target in / "$REALH" "${REALH%/*}" "$PLAIN16"; do
+  [ -n "$target" ] || continue
+  # A fresh orphan per target, so each case proves its own refusal.
+  ( sleep 3605 > /dev/null 2>&1 & echo $! > "$TMP_ROOT/sac.pid" )
+  SAC="$(cat "$TMP_ROOT/sac.pid")"
+  set +e
+  OUT16="$(env -i PATH="$PATH" SANDBOX_LSOF="$FAKE_LSOF" bash "$LAUNCHER" --stop "$target" 2>&1)"
+  ST16=$?
+  set -e
+  if [ "$ST16" -eq 1 ] && alive "$SAC" && printf '%s' "$OUT16" | grep -q "nothing signalled"; then
+    pass "stop-broad $target"
+  else
+    fail "stop-broad $target" "exit $ST16 (want 1), orphan $SAC alive: $(alive "$SAC" && echo yes || echo no)"
+    printf '%s\n' "$OUT16" | sed 's/^/    /'
+  fi
+  kill -KILL "$SAC" 2>/dev/null || true
+done
+
+# 16. dir-broad (#12423): --dir / or the real home's parent refuses (dry run).
+for target in / "${REALH%/*}"; do
+  set +e
+  OUT17="$(run_launcher --secrets-bin "$SB" --console-bin "$CB" --dir "$target" --dry-run 2>&1)"
+  ST17=$?
+  set -e
+  if [ "$ST17" -eq 1 ] && printf '%s' "$OUT17" | grep -q "refused: --dir:"; then pass "dir-broad $target"; else
+    fail "dir-broad $target" "exit $ST17 (want 1)"
+    printf '%s\n' "$OUT17" | sed 's/^/    /'
+  fi
+done
+
+# 17. stop-probe-failed (#12423): a survivor probe that fails refuses before
+# any signal: exit 1, both recorded stubs still running.
+D18="$TMP_ROOT/case18"
+mkdir -p "$D18"
+printf '%s\n' '#!/bin/sh' 'exit 3' > "$TMP_ROOT/bin/failing-lsof"
+chmod +x "$TMP_ROOT/bin/failing-lsof"
+spawn_launcher --secrets-bin "$SB" --console-bin "$CB" --dir "$D18" \
+  --bind "127.0.0.1:$PORT" --projects 1 > "$TMP_ROOT/out18" 2>&1
+H18="$D18/home"
+if wait_for "$H18/stub-console.pwd" && wait_for "$D18/console.pid"; then
+  SP18="$(cat "$D18/secrets.pid")"
+  CP18="$(cat "$D18/console.pid")"
+  set +e
+  OUT18="$(env -i PATH="$PATH" SANDBOX_LSOF="$TMP_ROOT/bin/failing-lsof" bash "$LAUNCHER" --stop "$D18" 2>&1)"
+  ST18=$?
+  set -e
+  if [ "$ST18" -eq 1 ] && alive "$SP18" && alive "$CP18" && printf '%s' "$OUT18" | grep -q "survivor check failed"; then
+    pass stop-probe-failed
+  else
+    fail stop-probe-failed "exit $ST18 (want 1), stubs alive: $(alive "$SP18" && alive "$CP18" && echo yes || echo no)"
+    printf '%s\n' "$OUT18" | sed 's/^/    /'
+  fi
+else
+  fail stop-probe-failed "the stubs never ran"
+fi
+bash "$LAUNCHER" --stop "$D18" > /dev/null 2>&1 || true
+wait "$LAUNCHER_PID" 2>/dev/null || true
+LAUNCHER_PID=""
 
 echo "sandbox_secrets_console_selftest: $PASSED passed, $FAILED failed"
 [ "$FAILED" -eq 0 ]

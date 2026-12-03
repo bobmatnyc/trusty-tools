@@ -1,0 +1,62 @@
+[
+ {
+  "name": "bad-repo",
+  "status": 400,
+  "body": "{\"error\": \"repo (owner/name) and a numeric run id are required\", \"code\": \"bad_request\"}",
+  "audit": []
+ },
+ {
+  "name": "bad-id",
+  "status": 400,
+  "body": "{\"error\": \"repo (owner/name) and a numeric run id are required\", \"code\": \"bad_request\"}",
+  "audit": []
+ },
+ {
+  "name": "cancelled",
+  "status": 200,
+  "body": "{\"ok\": true, \"repo\": \"org-a/alpha\", \"id\": \"11\", \"detail\": \"Request to cancel workflow submitted.\"}",
+  "audit": [
+   "{\"ts\": \"<TS>\", \"who\": \"local:http://127.0.0.1:1\", \"repo\": \"org-a/alpha\", \"id\": \"11\", \"result\": \"cancelled\", \"detail\": \"Request to cancel workflow submitted.\"}"
+  ]
+ },
+ {
+  "name": "unknown",
+  "status": 404,
+  "body": "{\"error\": \"no such run in the Build view\", \"code\": \"not_found\"}",
+  "audit": [
+   "{\"ts\": \"<TS>\", \"who\": \"local:http://127.0.0.1:1\", \"repo\": \"org-a/alpha\", \"id\": \"99\", \"result\": \"refused\", \"detail\": \"no such run in the Build view\"}"
+  ]
+ },
+ {
+  "name": "finished",
+  "status": 409,
+  "body": "{\"error\": \"run is completed; only queued or running runs can be cancelled\", \"code\": \"conflict\"}",
+  "audit": [
+   "{\"ts\": \"<TS>\", \"who\": \"local:http://127.0.0.1:1\", \"repo\": \"org-a/alpha\", \"id\": \"12\", \"result\": \"refused\", \"detail\": \"status completed\"}"
+  ]
+ },
+ {
+  "name": "not-ci",
+  "status": 404,
+  "body": "{\"error\": \"no such run in the Build view\", \"code\": \"not_found\"}",
+  "audit": [
+   "{\"ts\": \"<TS>\", \"who\": \"local:http://127.0.0.1:1\", \"repo\": \"org-a/alpha\", \"id\": \"13\", \"result\": \"refused\", \"detail\": \"no such run in the Build view\"}"
+  ]
+ },
+ {
+  "name": "no-status",
+  "status": 409,
+  "body": "{\"error\": \"run is None; only queued or running runs can be cancelled\", \"code\": \"conflict\"}",
+  "audit": [
+   "{\"ts\": \"<TS>\", \"who\": \"local:http://127.0.0.1:1\", \"repo\": \"org-a/alpha\", \"id\": \"14\", \"result\": \"refused\", \"detail\": \"status None\"}"
+  ]
+ },
+ {
+  "name": "gh-fails",
+  "status": 502,
+  "body": "{\"error\": \"gh run cancel failed: gh exit 1\", \"code\": \"cancel_failed\"}",
+  "audit": [
+   "{\"ts\": \"<TS>\", \"who\": \"local:http://127.0.0.1:1\", \"repo\": \"org-a/alpha\", \"id\": \"11\", \"result\": \"failed\", \"detail\": \"gh exit 1\"}"
+  ]
+ }
+]

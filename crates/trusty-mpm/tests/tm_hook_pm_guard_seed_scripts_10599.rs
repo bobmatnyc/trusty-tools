@@ -155,8 +155,15 @@ macro_rules! refusal {
     };
 }
 
-/// The body names a secret-bearing file.
-const FILE: &str = refusal!("its body, or a script it runs, names a secret-bearing file (#7266)");
+/// The body names a secret-bearing file; #12361 names the word that matched.
+const FILE_GLOB: &str = refusal!(
+    "its body, or a script it runs, names a secret-bearing file (#7266) by the word `*.env*`"
+);
+
+/// As [`FILE_GLOB`], matched on the plain dotenv name.
+const FILE_DOTENV: &str = refusal!(
+    "its body, or a script it runs, names a secret-bearing file (#7266) by the word `.env`"
+);
 
 /// Owner of the dashboard and Intent Ledger seed files, which this fix may not edit;
 /// each row still refuses on #10571's P1 squash (7bad523a3c).
@@ -232,9 +239,9 @@ const fn residual(script: &'static str, reason: &'static str, issue: &'static st
 // dashboard_viz.py and datg_store.py pass after their behaviour-neutral edits.
 // #11800: datg_ops.py, il_remind.py and token_watch.py pass after their prose rewords.
 const RESIDUALS: &[Residual] = &[
-    residual("dashboard_docs.py", FILE, OWNED_BY_10571),
-    residual("dashboard_harness.py", FILE, OWNED_BY_10571),
-    residual("dashboard_projects.py", FILE, OWNED_BY_10571),
+    residual("dashboard_docs.py", FILE_GLOB, OWNED_BY_10571),
+    residual("dashboard_harness.py", FILE_GLOB, OWNED_BY_10571),
+    residual("dashboard_projects.py", FILE_DOTENV, OWNED_BY_10571),
 ];
 
 /// 🔴 RATCHET (#10599): every seeded script, run relative from the Architect

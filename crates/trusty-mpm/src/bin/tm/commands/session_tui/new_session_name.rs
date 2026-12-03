@@ -56,6 +56,7 @@ pub(crate) fn open(slot: &mut Option<NameStep>, target: Option<&Target>) -> Step
             name,
             repo,
             checkout,
+            ..
         }) => (name, repo, checkout),
         // #11822: the cwd row names its session like any other project.
         Some(Target::Cwd(id)) => {

@@ -57,6 +57,13 @@ pub trait Gh {
     fn run(&self, args: &[String]) -> anyhow::Result<CmdOut>;
 }
 
+// #12409: a borrowed `gh` is a `gh`, so `sweep::SameGh` can lend one.
+impl<G: Gh + ?Sized> Gh for &G {
+    fn run(&self, args: &[String]) -> anyhow::Result<CmdOut> {
+        (**self).run(args)
+    }
+}
+
 /// The `git` seam every cleanup call goes through, scoped to one checkout.
 ///
 /// Test: `FakeGit` in `super::tests`.

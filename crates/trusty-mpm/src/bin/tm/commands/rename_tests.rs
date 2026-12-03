@@ -356,3 +356,69 @@ async fn tui_rename_hook_returns_the_refusal_and_writes_no_stderr() {
         "the hook wrote to stderr: {stderr}"
     );
 }
+
+/// A one-shot mock daemon answering `status`/`body` that hands back the
+/// request's first line (#11090).
+async fn spawn_recording_daemon(
+    status: &str,
+    body: &str,
+) -> (String, tokio::sync::oneshot::Receiver<String>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let resp = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        let (mut sock, _) = listener.accept().await.expect("accept");
+        let mut buf = [0u8; 4096];
+        let n = sock.read(&mut buf).await.unwrap_or(0);
+        let request = String::from_utf8_lossy(&buf[..n]).to_string();
+        let _ = tx.send(request);
+        let _ = sock.write_all(resp.as_bytes()).await;
+        let _ = sock.shutdown().await;
+    });
+    (format!("http://{addr}"), rx)
+}
+
+/// #11090: a launch session renames through `PATCH /sessions/{id}/name`,
+/// and the message names the name the daemon applied.
+/// Test: this function IS the test.
+#[tokio::test]
+async fn legacy_rename_request_reports_the_applied_name_11090() {
+    let (url, request) =
+        spawn_recording_daemon("200 OK", r#"{"id":"u-1","name":"tm-new-02"}"#).await;
+    let daemon = trusty_mpm::client::DaemonClient::with_client(reqwest::Client::new(), url);
+    let msg = legacy_rename_request(&daemon, "tm-repoa", "tm-new".to_string())
+        .await
+        .expect("rename succeeds");
+    assert_eq!(
+        msg,
+        "renamed tm-repoa -> tm-new-02 (requested name 'tm-new' was taken; auto-suffixed)"
+    );
+    let request = request.await.expect("request seen");
+    assert!(
+        request.starts_with("PATCH /sessions/tm-repoa/name "),
+        "{request}"
+    );
+    assert!(request.contains(r#""name":"tm-new""#), "{request}");
+}
+
+/// #11090: an unknown target is named, not reported as a managed miss only.
+/// Test: this function IS the test.
+#[tokio::test]
+async fn legacy_rename_request_404_names_the_session_11090() {
+    let (url, _request) = spawn_recording_daemon("404 Not Found", "{}").await;
+    let daemon = trusty_mpm::client::DaemonClient::with_client(reqwest::Client::new(), url);
+    let err = legacy_rename_request(&daemon, "tm-nope", "tm-x".to_string())
+        .await
+        .expect_err("404 fails");
+    assert!(
+        err.to_string().contains("session 'tm-nope' not found"),
+        "{err}"
+    );
+}

@@ -4,6 +4,10 @@
 //! real user domain is never touched.
 
 use super::*;
+use std::path::Path;
+
+/// A socket path for messages only; no test dials it.
+const SOCK: &str = "/nonexistent/trusty-memory-12227.sock";
 
 /// A launchd unit stand-in (#8750): reports its state and answers `terminate`
 /// by `outcome`. Never touches the real user domain.
@@ -78,6 +82,8 @@ fn stop_terminates_a_launchd_daemon_the_process_table_misses() {
     launchd::stop_with_unit(
         &[],
         std::process::id(),
+        Path::new(SOCK),
+        pid,
         Duration::from_millis(10),
         &unit,
         Duration::from_secs(5),
@@ -103,6 +109,8 @@ fn stop_propagates_a_failed_launchd_kill() {
     let err = launchd::stop_with_unit(
         &[],
         std::process::id(),
+        Path::new(SOCK),
+        pid,
         Duration::from_millis(10),
         &unit,
         Duration::from_secs(1),
@@ -129,6 +137,8 @@ fn stop_fails_when_the_launchd_daemon_outlives_the_grace() {
     let err = launchd::stop_with_unit(
         &[],
         std::process::id(),
+        Path::new(SOCK),
+        pid,
         Duration::from_millis(10),
         &unit,
         Duration::from_millis(300),
@@ -139,8 +149,9 @@ fn stop_fails_when_the_launchd_daemon_outlives_the_grace() {
 }
 
 /// Fail-Open Check (#8750): launchd that cannot be asked is not "nothing is
-/// running". With an empty table the launchd error is the result; a loaded
-/// unit between spawns, with an empty table, is still "No daemon running".
+/// running". With an owner the table does not show, the launchd error is the
+/// result; a loaded unit between spawns refuses that owner and signals
+/// nothing (#12227).
 #[test]
 fn stop_does_not_report_no_daemon_when_launchd_cannot_be_queried() {
     let unreadable = FakeUnit {
@@ -151,6 +162,8 @@ fn stop_does_not_report_no_daemon_when_launchd_cannot_be_queried() {
     let err = launchd::stop_with_unit(
         &[],
         std::process::id(),
+        Path::new(SOCK),
+        4242,
         Duration::from_millis(10),
         &unreadable,
         Duration::from_millis(10),
@@ -168,12 +181,55 @@ fn stop_does_not_report_no_daemon_when_launchd_cannot_be_queried() {
     let err = launchd::stop_with_unit(
         &[],
         std::process::id(),
+        Path::new(SOCK),
+        4242,
         Duration::from_millis(10),
         &idle,
         Duration::from_millis(10),
     )
     .expect_err("an idle unit and an empty table hold nothing to stop");
-    assert_eq!(err.to_string(), "No daemon running");
+    assert!(
+        err.to_string().contains("not a trusty-memory daemon"),
+        "{err}"
+    );
+}
+
+/// Why (#12227): `stop` stopped the launchd unit's daemon and then every other
+/// daemon in the table, whatever socket each served. Here the socket owner is
+/// one stand-in and the unit runs another: only the owner is stopped, and the
+/// unit is never asked to terminate.
+#[test]
+fn stop_spares_a_launchd_daemon_that_does_not_own_the_socket() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (owner, mut owner_guard, _owner_stdin, owner_reaper) = launchd_stand_in(dir.path());
+    let (unit_pid, _unit_guard, _unit_stdin, _unit_reaper) = launchd_stand_in(dir.path());
+    let rows = live_rows_for(&[owner, unit_pid]);
+    assert_eq!(rows.len(), 2, "stand-ins visible with argv: {rows:?}");
+    let unit = FakeUnit {
+        state: Ok(launchd::UnitState::Loaded {
+            pid: Some(unit_pid),
+        }),
+        pid: unit_pid,
+        outcome: Terminate::Fail,
+    };
+
+    launchd::stop_with_unit(
+        &rows,
+        std::process::id(),
+        Path::new(SOCK),
+        owner,
+        Duration::from_secs(5),
+        &unit,
+        Duration::from_secs(5),
+    )
+    .expect("the socket owner stops; the unit is never terminated");
+    let status = owner_reaper.join().expect("reaper").expect("wait");
+    owner_guard.0 = None;
+    assert!(!status.success(), "owner ended by a signal: {status:?}");
+    assert!(
+        pid_alive(unit_pid),
+        "the unit's daemon serves another socket and must survive"
+    );
 }
 
 /// A loaded unit for `service start` (#8750): `before` until a kickstart,

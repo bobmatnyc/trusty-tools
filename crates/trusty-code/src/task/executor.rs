@@ -723,6 +723,8 @@ async fn run_and_record(
         &session_id,
         result_capture::build_task_result(terminal_status, &before_snapshot, &work_root),
     );
+    // #12518: the terminal record is durable before `SessionDone`.
+    registry.durable_end_run(&session_id, terminal_status).await;
     let _ = registry.finish(&session_id, terminal_status);
     registry.finish_execution(&session_id);
 }
@@ -1080,6 +1082,9 @@ async fn finish_with_failure(registry: &SessionRegistry, session_id: &str, messa
         session_id,
         TaskResult::new(TaskResultStatus::Failed).with_summary(Some(message.to_string())),
     );
+    registry
+        .durable_end_run(session_id, SessionStatus::Failed)
+        .await; // #12518
     let _ = registry.finish(session_id, SessionStatus::Failed);
     registry.finish_execution(session_id);
 }

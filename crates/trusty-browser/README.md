@@ -1,5 +1,9 @@
 # trusty-browser
 
+`trusty-browser` is a broker and MCP server that lets local AI agents drive your own Chrome profile through paired, per-workflow grants.
+
+Set it up and configure it through the Architect: run the installer, then `tm architect`. The commands below are the manual route, kept for reference.
+
 `trusty-browser` is a local broker that lets AI agents drive your own
 signed-in Google Chrome profiles. A Chrome extension that you pair with each
 profile connects to the broker through a native messaging host. The broker
@@ -74,8 +78,9 @@ reply with a `reason` code and a line in the audit log.
 **Grants.** A **Connect** click in the popup creates a standing grant for that
 one profile. Any local agent running as you can then attach to it. The grant
 ends when you disconnect, when you revoke it with `trusty-browser revoke-grant`
-or `revoke-grants`, or when the browser stays away longer than a 45 s
-reconnect grace. Grants live in memory only; a broker restart ends them.
+or `revoke-grants`, or when the browser restarts. Chrome stopping the idle
+extension worker does not end a grant: it waits, with no deadline, for the
+worker to return from the same browser session. A broker restart keeps grants.
 `trusty-browser grants` lists them.
 
 **Site reach.** The grant covers a profile, not a site. Which sites the agent
@@ -97,9 +102,22 @@ guesses.
 
 **Refusals.** Replies are `{"ok":false,"error":<name>,...}`. Page-op names
 include `OutOfScope`, `TabNotFound`, `PermissionNeeded`, `DocumentChanged`,
-`NavigationPending`, `StaleElement`, `NotEditable`, `NotSelectable`,
+`NavigationPending`, `StaleElement`, `NotEditable`, `NotTypable`, `NotSelectable`,
 `NoSuchOption`, `Obscured`, `DebuggerBusy`, `NoHistory`, `NotDraggable`,
 `InvalidUrl`, `InvalidRequest`, `BrowserDisconnected` and `OutcomeUnknown`.
+`DebuggerBusy` names its `holder` (`trusty-browser`, `extension-frame` for a
+page that carries another extension's frame, or `unknown`), Chrome's `cause`
+with any URL removed, and a `next` step (#12244). A leftover attachment of
+Trusty Browser's own is detached and the action retried once before that.
+An `OutcomeUnknown` from the extension names a `reason` and the `site` that
+raised it, and a frame action's names the `frame`. A click a cross-origin
+child frame did not see adds `landed`: `owner` or `top` when the top document
+received it instead, `none` when it did not, `unknown` when that could not be
+read (#12255). A click's refusal or `OutcomeUnknown` also names the `stage` it
+reached: `attach`, `page_enable`, `target`, `frame_locate`, `frame_watch` or
+`input_check` before any input was sent; `dispatch`, `settle` or `witness`
+after. A refused click's audit line records a known `holder` and `stage`
+(#12438).
 
 **Audit log.** `~/.trusty/browser/audit.jsonl` is an append-only, owner-only
 (0600) JSON-lines file. It rotates at 5 MiB and keeps two older files. A line
@@ -139,9 +157,9 @@ The mode you use with a profile connected in the popup. No code is needed.
 | `browser_tabs` | Lists the tabs this grant may address, with page access, origin and title. |
 | `browser_select` | Leases a tab by id for this session without focusing it. |
 | `browser_switch` | Brings the leased tab to the front and focuses its window. |
-| `page_read` | Reads the page as elements with refs. Options: `scope_ref`, `viewport_only`, `include_text`, `max_chars` (1000 to 250000). |
+| `page_read` | Reads the page as elements with refs. Options: `scope_ref`, `viewport_only`, `include_text`, `max_chars` (1000 to 250000). Lists `[onclick]`, `tabindex>=0` and `cursor:pointer` elements with `hint:"clickable"`, and marks entries `hidden` (`aria-hidden`, `inert`, `opacity`, `clipped`) or `covered:true`. |
 | `page_find` | Finds elements by `role`, `name` or `text`; each match names its nearest list, row, dialog, form, navigation or main. |
-| `page_click` | Clicks an element ref with a trusted mouse click. `dialog` answers a confirm, prompt or beforeunload dialog. |
+| `page_click` | Clicks an element ref with a trusted mouse click. `dialog` answers a confirm, prompt or beforeunload dialog. When Chrome refuses the debugger with `DebuggerBusy` holder `extension-frame` or `unknown`, it falls back to a page-script click (`isTrusted` false, #12446); the reply's `path` says `trusted` or `script`. |
 | `page_hover` | Moves the pointer onto an element so menus and tooltips open. |
 | `page_drag` | Drags one element ref onto another. |
 | `page_type` | Replaces the text of an editable element, one keystroke per character. |
@@ -155,6 +173,11 @@ The mode you use with a profile connected in the popup. No code is needed.
 | `page_upload` | Sets local files under `--upload-root` on an `<input type=file>`. |
 | `page_downloads` | Lists the newest downloads started from the tab's origin, with path and state. |
 | `page_emulate` | Sets the tab's emulation state: `javascript` (false turns it off), `color_scheme` (`light`, `dark`, or null for none), and `width` x `height` (`0` and `0` reset the viewport). Resets when the lease ends. |
+| `browser_open_tab` | Opens a background tab at an `https` URL and returns it already leased to this session. |
+| `browser_close_tab` | Closes a tab this session opened with `browser_open_tab`. A user tab leased with `browser_select` answers `TabNotOpened`; a tab this session does not lease answers `TabNotLeased`. |
+| `page_screenshot` | Captures the viewport as a PNG image with a `capture_id` and the viewport metrics. Viewport only. |
+| `page_click_at` | Clicks with a trusted mouse click at an image pixel of a `capture_id`. No hit-test: it can land inside a cross-origin iframe of the leased tab. Dismisses confirm and prompt dialogs. Falls back to a script click at the point as `page_click` does; a script click cannot reach into a cross-origin iframe. |
+| `page_type_at` | Clicks at an image pixel of a `capture_id`, then inserts up to 8192 characters into the focused element as trusted input. No hit-test, as `page_click_at`. |
 | `browser_release` | Releases a lease taken with `browser_select`. |
 
 ### Workflow mode (`--workflow NAME` or `--credential FILE`)
@@ -168,7 +191,18 @@ A narrower mode for a QA workflow tied to one enrolled page and identity.
 | `browser_click` | Submits the marker to the enrolled page. |
 | `browser_release` | Releases the workflow's claim. |
 
-The tool set has no screenshot, console or network tool. See the comparison
+**Screenshots and coordinates.** `page_screenshot` uses CDP
+`Page.captureScreenshot` over the existing `debugger` permission and adds no
+permission. A coordinate action takes pixels of that image and its
+`capture_id`. The broker maps them to CSS pixels by the image-to-viewport
+ratio, which is `devicePixelRatio` (page zoom included). A capture too large
+for the 1 MiB frame answers `CaptureTooLarge`; it is never downscaled or
+truncated. A capture older than 5 s, or one whose viewport
+size, ratio, zoom, scroll or document changed, answers `StaleCapture`, and a
+point outside the viewport answers `OutOfViewport`. The agent still never
+writes a selector.
+
+The tool set has no console or network tool. See the comparison
 below.
 
 ## Cut over from the Python package
@@ -244,7 +278,7 @@ test the products. Where a source did not answer, the cell says so.
 | Runs where | Local only | Browser local; control goes through Anthropic's bridge | Local | Hosted (Browserbase) or local (Stagehand) | Hosted or local | Local |
 | Consent model | One Connect per profile, in-popup; peer checks; audit log | Per-site permissions in the extension; admin allowlists on Team and Enterprise | Extension mode reuses your logged-in tabs; its consent step is not stated in the docs read | Not a user-session model; an account API key | Local debug port has no authentication | Dialog on `--autoConnect`; open port gives any local app control |
 | Isolation | Per-profile grant, per-tab lease, 60 s TTL | Tab group per session | Isolated mode uses an in-memory profile | Fresh profile per session; Contexts persist state | Temporary profile option | `--isolated` temporary profile |
-| Tool surface | 22 page and session tools | Console, DOM, GIF, screenshots, uploads | Snapshots plus opt-in caps (vision, network, storage, pdf) | `act`, `observe`, `extract` | Agent writes CDP code | Performance, network, console, screenshots, automation |
+| Tool surface | 27 page and session tools, screenshots | Console, DOM, GIF, screenshots, uploads | Snapshots plus opt-in caps (vision, network, storage, pdf) | `act`, `observe`, `extract` | Agent writes CDP code | Performance, network, console, screenshots, automation |
 | Browsers | Chrome on macOS | Chrome; Edge and Chromium forks detected | Chrome, Firefox, WebKit, Edge | Not stated in the pages read | Chrome, Chromium | Chrome (others unsupported) |
 | Cost and license | MIT, free | Needs Pro, Max, Ultra, Team or Enterprise plan | Apache-2.0, free | MIT SDK; Browserbase from $0 to $99 a month | MIT; cloud $0.06 per browser-hour | Apache-2.0, free |
 
@@ -253,7 +287,7 @@ test the products. Where a source did not answer, the cell says so.
 It controls only the Chrome profiles you pair, on your machine, with no hosted
 component. It adds a local audit log, per-profile consent that the owner can
 revoke, and a peer-verified native host. It is weaker on breadth: macOS and
-Chrome only, no screenshot, console or network tools, and no model of its own.
+Chrome only, no console or network tools, and no model of its own.
 The grant covers a profile, so a connected agent can address any tab on which
 Chrome has given the extension site access.
 

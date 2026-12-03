@@ -9,6 +9,29 @@ Sections are rolled up from `content/changelog.d/` by
 
 ---
 
+## [2.7.2] — 2026-12-01
+
+### Added
+
+- `tm-capabilities` lists the new `search_index_orphan_parked` doctor row; 84 checks in total (#10535).
+- `tm-capabilities` lists the new `summarizer` doctor row; 84 checks in total ([#12263](https://github.com/bobmatnyc/trusty-tools/issues/12263)).
+- BASE-AGENT and the research agent tell an agent to read a long document directly and carry on when the shell cannot find `trusty-summarizer`, instead of stopping or retrying (#12264).
+- The `tm-capabilities` catalog lists the `architect_sched` doctor row; 84 checks in total (#12266).
+- `tm-capabilities` lists the new `launchd_addr_flag` doctor row; 84 checks in total (#12267).
+
+### Fixed
+
+- `web-qa` grants `mcp__trusty-browser-mcp`, the server name `tm install` registers, instead of `mcp__trusty-browser`, which matched no registered server, so a dispatched web-qa reaches the browser tools. Its registration line, its enrolled-workflow paragraph, the trusty-code `web-qa`, `tm-circuit-breaker` and `tm-tool-usage-guide` now use the same name (#11933).
+
+### Changed
+
+- P8, the `tm-tool-usage-guide` browser rows and the `tm-circuit-breaker` CB#6 action now route browser work to `web-qa` on trusty-browser only; claude-in-chrome is used only on an explicit owner request (#11573).
+- The PM prompt's workflow section moves the layout-ADR, source-citation and merge-queue rules, verbatim, into the `tm-workflow` skill's `references/phases.md` and `references/concurrent-sessions-and-merge-queue.md`, and keeps a pointer to each. The composed prompt drops from 23,140 to 22,402 bytes, under its 23,200-byte cap, which stays unchanged (#11624).
+- The skills and agents name the native `trusty-search semantic|lexical|kg|similar|call-chain|grep|typeahead` verbs and `trusty-search list --details` in place of the MCP names `search_semantic`, `search_lexical`, `search_kg`, `search_similar`, `get_call_chain`, `grep`, `typeahead` and `list_indexes`. Release 1.1.1 of `trusty-search` ships them (#11625).
+- The `tm-capabilities` doctor reference describes the tm-owned repair targets: `hooks_missing_tm_group` names the `tm launch <project>` that restores the guard, `auto_memory` reads and repairs `autoMemoryEnabled` on the launch-settings record, and `ancestor_claude_md` keeps its exclude for the project, so every checkout's launch carries it (#12077, #12127).
+- The `tm-capabilities` doctor reference drops the retired `hooks_missing_tm_group` row, describes `hooks_contamination` as the stale-hooks finding for any tm entry in a project settings file, and has `egress_guard` judge the `--settings` payload a tm launch carries and the managed tier (#12077, #12127).
+- The `tm-capabilities` doctor reference describes the `statusline` row as reading tm's managed tier only, since every launch carries `statusLine` on its `--settings` body, and the `session_scope` row as comparing the launch-settings record rather than the project's `.claude/settings.json` (#12077).
+
 ## [2.7.1] — 2026-11-27
 
 ### Added
@@ -32,7 +55,7 @@ Sections are rolled up from `content/changelog.d/` by
 
 - BASE-AGENT moves its changelog-fragment and doc-comment gate detail into the git-workflow skill and keeps a one-line pointer, which frees resident bytes for the long-document rule.
 - The generated `tm-capabilities` skill lists `tm whats-new` (#11003).
-- The skills, agents and instructions no longer carve out an MCP exception for the verbs with a released native command. `tm memory recall-deep|recall-all|list|prompt-context|task|kg` and `trusty-search health|index-status|list` replace the `mcp__trusty-memory__*` and `mcp__trusty-search__*` names, and `memory-manager` drops its stale `memory_forget`/`memory_list` examples. The search verbs no `trusty-search` release ships yet (`search_semantic`, `search_lexical`, `search_kg`, `search_similar`, `get_call_chain`, `grep`, `typeahead`, `list_indexes`) keep their MCP names (#11625).
+- The skills, agents and instructions no longer carve out an MCP exception for the verbs with a released native command. `tm memory recall-deep|recall-all|list|prompt-context|task|kg` and `trusty-search health|index-status|list` replace the `mcp__trusty-memory__*` and `mcp__trusty-search__*` names, and `memory-manager` drops its stale `memory_forget`/`memory_list` examples (#11625).
 - The generated `tm-capabilities` CLI reference lists the ten new `tm memory` verbs (#11625).
 - The generated `tm-capabilities` CLI reference lists the new PR watch verbs (#11673).
 - The `tm-capabilities` MCP reference lists every `session_send` `submit_state` that answers `sent: false`, `input_not_empty` and `not_echoed` included (#11796).

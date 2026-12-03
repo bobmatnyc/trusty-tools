@@ -87,10 +87,30 @@ pub(crate) fn list_server_panes(
     socket_dir: &Path,
     server: &str,
 ) -> Option<Vec<orphan_gc::PaneInfo>> {
-    use crate::core::tmux_server::{PROBE_BUDGET, bounded_probe, server_socket_path};
+    use crate::core::tmux_server::PROBE_BUDGET;
+    // #12427: production listings keep the fixed probe budget.
+    list_server_panes_within(driver, socket_dir, server, PROBE_BUDGET)
+}
+
+/// [`list_server_panes`] bounded by `budget` instead of the probe budget.
+///
+/// Why (#12427): a test that proves which server a caller lists must not
+/// fail because a loaded host ran the listing past the 2 s budget.
+/// What: production passes [`crate::core::tmux_server::PROBE_BUDGET`]
+/// through [`list_server_panes`] or `session_end_defers`; a test may pass a
+/// generous budget.
+/// Test: `the_session_end_gate_reads_the_workspace_server_11175`,
+/// `a_hung_workspace_server_lets_the_stop_proceed_in_time_11175`.
+pub(crate) fn list_server_panes_within(
+    driver: &TmuxDriver,
+    socket_dir: &Path,
+    server: &str,
+    budget: std::time::Duration,
+) -> Option<Vec<orphan_gc::PaneInfo>> {
+    use crate::core::tmux_server::{bounded_probe, server_socket_path};
     let named = driver.on_server(server);
     let key = server_socket_path(socket_dir, server);
-    match bounded_probe(&key, PROBE_BUDGET, move || named.list_managed_panes()) {
+    match bounded_probe(&key, budget, move || named.list_managed_panes()) {
         Some(Ok(panes)) => Some(panes),
         Some(Err(e)) => {
             tracing::warn!("tmux server '{server}' could not list its panes: {e}");

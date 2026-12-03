@@ -253,9 +253,9 @@ pub(crate) fn parse_worker_json(stdout: &str) -> Result<WorkerReply, String> {
 /// What: spawns [`WORKER_BINARY`] with [`worker_argv`], writes `payload` to its
 /// stdin, and waits at most `timeout`. Kills the child on timeout so a hung
 /// worker leaves nothing behind. The parent's session bindings are removed from
-/// the child's environment ([`NESTED_SESSION_ENV`]) and `TRUSTY_MPM_DISABLE_HOOKS`
+/// the child's environment ([`NESTED_SESSION_ENV`]) and `TRUSTY_MPM_DIVERT_WORKER`
 /// is set so this crate's own hooks — the diversion hook included — never fire
-/// inside the worker.
+/// inside the worker, bar pm-guard's project-rules carrier (#11536).
 /// Test: `spawn_worker_at_reports_an_unstartable_binary`, `spawn_worker_at_times_out`.
 pub(crate) async fn spawn_worker(
     model: &str,
@@ -272,6 +272,8 @@ pub(crate) async fn spawn_worker(
         workspace: &workspace,
         home: home.as_deref(),
         config_dir: config_dir.as_deref(),
+        // #12077: the parent session's switch, which its launch spec set.
+        opted_in: trusty_mpm::core::claude_sandbox::sandbox_opted_in(),
     };
     spawn_sandboxed_worker_at(&program, model, payload, timeout, &sandbox).await
 }
@@ -284,19 +286,29 @@ pub(crate) struct WorkerSandbox<'a> {
     pub(crate) home: Option<&'a Path>,
     /// The parent session's `CLAUDE_CONFIG_DIR`, the worker's user tier.
     pub(crate) config_dir: Option<&'a Path>,
+    /// #12077: whether the worker runs under the opted-in agent sandbox.
+    pub(crate) opted_in: bool,
 }
 
-/// Write and verify the agent sandbox, then run the worker.
+/// Run the agent sandbox step, then the worker.
 ///
-/// Why: #8928 step 6 — the divert worker is a `claude` launch too, so it
-/// starts only inside the agent role's verified sandbox.
+/// Why: #8928 step 6 — the divert worker is a `claude` launch too, so it goes
+/// through the same sandbox step as every other launch path.
 /// What: [`trusty_mpm::core::session_launch::apply_launch_sandbox`] for
 /// [`trusty_mpm::core::session_launch::SandboxRole::Agent`]; on success
-/// [`spawn_worker_at`]. FAIL-CLOSED: no home, no config dir or a refused
-/// read-back returns `Err` before the worker starts, which the caller turns
-/// into a fall-through.
-/// Test: `a_sandboxed_worker_refuses_before_it_starts`,
-/// `a_sandboxed_worker_runs_after_the_sandbox_verifies`.
+/// [`spawn_worker_at`]. #12077: enforcement is off, so that step writes and
+/// refuses nothing; with no home resolved it is skipped. When `opted_in`, the
+/// agent policy rides inline on the worker's argv as `--settings '<json>'`,
+/// and an opt-in with no home is refused before the worker starts. #12127:
+/// the launch keys recorded for the workspace join that one payload, and a
+/// record that cannot be read refuses the worker.
+/// Test: `a_worker_carries_the_recorded_launch_keys_12127`,
+/// `a_worker_with_a_malformed_record_is_refused_12127`,
+/// `a_worker_starts_without_a_config_dir_or_over_a_local_override_12077`,
+/// `a_worker_runs_with_no_sandbox_written_12077`,
+/// `a_worker_runs_with_no_home_12077`,
+/// `an_opted_in_worker_carries_the_agent_sandbox_inline_12077`,
+/// `an_opted_in_worker_with_no_home_is_refused_12077`.
 pub(crate) async fn spawn_sandboxed_worker_at(
     program: &Path,
     model: &str,
@@ -305,13 +317,45 @@ pub(crate) async fn spawn_sandboxed_worker_at(
     sandbox: &WorkerSandbox<'_>,
 ) -> Result<WorkerReply, String> {
     use trusty_mpm::core::session_launch as sl;
-    let home = sandbox.home.ok_or_else(|| {
-        "no home directory resolved; the worker sandbox cannot be applied".to_owned()
-    })?;
-    let inputs = sl::launch_sandbox_inputs(sandbox.workspace, home);
-    sl::apply_launch_sandbox(sl::SandboxRole::Agent, &inputs, sandbox.config_dir)
+    // #12077: Fail-Open Check — an opt-in with no home refuses the worker.
+    if sandbox.opted_in && sandbox.home.is_none() {
+        let workspace = sandbox.workspace.to_path_buf();
+        return Err(trusty_mpm::core::claude_sandbox::NoHomeForSandbox { workspace }.to_string());
+    }
+    // #12077: a default worker with no home skips the step.
+    let mut settings = None;
+    if let Some(home) = sandbox.home {
+        let inputs = sl::launch_sandbox_inputs(sandbox.workspace, home);
+        // #12077: the worker's own opt-in decides the record delete.
+        sl::apply_launch_sandbox(
+            sl::SandboxRole::Agent,
+            &inputs,
+            sandbox.config_dir,
+            sandbox.opted_in,
+        )
         .map_err(|e| e.to_string())?;
-    spawn_worker_at(program, model, payload, timeout).await
+        // #12077: the agent policy, inline on argv; never a settings file.
+        settings = sandbox.opted_in.then(|| {
+            trusty_mpm::core::claude_sandbox::inline_sandbox_settings(
+                sl::SandboxRole::Agent,
+                &inputs,
+            )
+        });
+    }
+    // #12127: the launch keys the session's preparation recorded, on the same
+    // one `--settings`; a record that cannot be read refuses the worker.
+    if let Some(keys) = sl::read_launch_keys(sandbox.workspace)
+        .map_err(|e| e.to_string())?
+        .filter(|keys| !keys.is_empty())
+    {
+        let body = settings.get_or_insert_with(|| serde_json::json!({}));
+        trusty_mpm::core::claude_sandbox::merge_settings_payload(
+            body,
+            &serde_json::Value::Object(keys),
+        );
+    }
+    let settings = settings.map(|body| body.to_string());
+    spawn_worker_at(program, model, payload, timeout, settings.as_deref()).await
 }
 
 /// Run a specific worker binary and return its reply.
@@ -322,16 +366,20 @@ pub(crate) async fn spawn_sandboxed_worker_at(
 /// (#5544) forbids a process-global `set_var`, and a `PATH` rewrite in one test
 /// corrupts every other test in the binary regardless.
 /// What: see [`spawn_worker`], which resolves the path and delegates here.
-/// Test: `spawn_worker_at_reports_an_unstartable_binary`, `spawn_worker_at_times_out`.
+/// #12077: `settings`, when set, is appended as `--settings <json>`.
+/// Test: `spawn_worker_at_reports_an_unstartable_binary`, `spawn_worker_at_times_out`,
+/// `a_worker_carries_the_divert_worker_variable_11536`.
 pub(crate) async fn spawn_worker_at(
     program: &Path,
     model: &str,
     payload: &str,
     timeout: Duration,
+    settings: Option<&str>,
 ) -> Result<WorkerReply, String> {
     let mut command = tokio::process::Command::new(program);
     command
         .args(worker_argv(model))
+        .args(settings.into_iter().flat_map(|json| ["--settings", json]))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -339,7 +387,8 @@ pub(crate) async fn spawn_worker_at(
     for name in NESTED_SESSION_ENV {
         command.env_remove(name);
     }
-    command.env(crate::commands::misc::DISABLE_HOOKS_ENV, "1");
+    // #11536: the narrower variable, so pm-guard still carries the project rules.
+    command.env(crate::commands::misc::DIVERT_WORKER_ENV, "1");
 
     let mut child = command
         .spawn()

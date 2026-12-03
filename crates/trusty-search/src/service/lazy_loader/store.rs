@@ -6,6 +6,7 @@
 //! What: two `DashMap`s — one for persisted metadata, one for loading gates.
 //! Test: `cold_store_*` tests in the parent module's `tests` block.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use dashmap::DashMap;
@@ -129,6 +130,10 @@ pub enum ColdReason {
     /// was slow, not wrong, and nothing else will come along to name this id —
     /// so it must be retried rather than left waiting for a query (#4250).
     TimedOut,
+    /// Skipped at warm boot because its volume probe stalled (#12365). A lazy
+    /// load re-probes the root first, so a still-stalled volume answers 503
+    /// rather than hanging a request or failing the entry for good.
+    ProbeSkipped,
 }
 
 /// A cold entry paired with an opaque identity token (issue #3995 round 5).
@@ -199,6 +204,10 @@ pub struct ColdIndexStore {
     /// colocated index reported `removed: true` and then resurrected on the
     /// next warm boot's rescan.
     failed_entries: Arc<DashMap<IndexId, PersistedIndex>>,
+    /// Tracked `roots.toml` roots the warm-boot discovery scan skipped because
+    /// their volume probe stalled (#12365). Their index ids are unknown until
+    /// the root is scanned, so they are held by root, not by id.
+    skipped_roots: Arc<DashMap<PathBuf, ()>>,
 }
 
 impl ColdIndexStore {
@@ -349,6 +358,82 @@ impl ColdIndexStore {
              recorded as a TIMEOUT so the recovery pass retries it on a backoff rather \
              than waiting for a query that may never name it (issue #4250)."
         );
+    }
+
+    /// Park entries whose warm-boot volume probe stalled (#12365).
+    ///
+    /// Why: the boot used to drop these entries outright, so they reached
+    /// neither the registry nor this store and answered index-not-found until
+    /// a restart — on Linux, where every path shares one volume key, that was
+    /// every index after one stall.
+    /// What: inserts each entry as [`ColdReason::ProbeSkipped`] and logs one
+    /// WARN per entry. `resolve_or_load_index` re-probes the root before it
+    /// loads one of these.
+    /// Test: `probe_stalled_entry_is_parked_cold_not_dropped`,
+    /// `probe_skipped_index_waits_for_its_volume_then_loads`.
+    pub fn park_probe_skipped(&self, entries: Vec<PersistedIndex>) {
+        for entry in &entries {
+            tracing::warn!(
+                index_id = %entry.id,
+                "warm-boot: index '{}' skipped because its volume probe stalled — PARKED \
+                 cold; the first request after the volume answers loads it (#12365)",
+                entry.id,
+            );
+        }
+        self.register_with_reason(entries, ColdReason::ProbeSkipped);
+    }
+
+    /// True when `id` is parked because its warm-boot volume probe stalled.
+    ///
+    /// Test: `probe_skipped_index_waits_for_its_volume_then_loads`.
+    pub fn is_probe_skipped(&self, id: &IndexId) -> bool {
+        self.entries
+            .get(id)
+            .is_some_and(|e| e.value().reason == ColdReason::ProbeSkipped)
+    }
+
+    /// How many indexes and roots a warm-boot probe stall still holds back.
+    ///
+    /// Why (#12365): `/health` reports `indexes_skipped_tcc` from this live
+    /// count, so an index that came back stops being reported as skipped.
+    /// What: `ProbeSkipped` entries plus skipped `roots.toml` roots not yet
+    /// rescanned; a loaded, failed or rescanned one has left.
+    /// Test: `health_clears_the_probe_skip_once_the_index_loads`,
+    /// `stalled_colocated_root_is_counted_then_rescanned`.
+    pub fn probe_skipped_len(&self) -> usize {
+        let entries = self
+            .entries
+            .iter()
+            .filter(|kv| kv.value().reason == ColdReason::ProbeSkipped)
+            .count();
+        entries + self.skipped_roots.len()
+    }
+
+    /// Hold tracked roots whose boot discovery scan a probe stall skipped.
+    ///
+    /// Test: `stalled_colocated_root_is_counted_then_rescanned`.
+    pub fn park_skipped_roots(&self, roots: Vec<PathBuf>) {
+        for root in roots {
+            tracing::warn!(
+                root = %root.display(),
+                "warm-boot: colocated root skipped because its volume probe stalled — \
+                 held for a rescan once the volume answers (#12365)"
+            );
+            self.skipped_roots.insert(root, ());
+        }
+    }
+
+    /// Snapshot the skipped roots still awaiting a rescan (#12365).
+    pub fn skipped_roots(&self) -> Vec<PathBuf> {
+        self.skipped_roots
+            .iter()
+            .map(|kv| kv.key().clone())
+            .collect()
+    }
+
+    /// Forget a skipped root once it has been rescanned (#12365).
+    pub fn clear_skipped_root(&self, root: &Path) {
+        self.skipped_roots.remove(root);
     }
 
     /// True when `id` is in the cold store (registered but not yet loaded).

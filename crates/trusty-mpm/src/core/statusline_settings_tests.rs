@@ -204,7 +204,7 @@ fn a_divergent_entry_is_still_repaired_against_the_resolution() {
 
 /// Why (critic CRITICAL): this writes `~/.claude/settings.json`, the file class
 /// `write_json_atomic` exists for — a half-written one bricks Claude Code, and
-/// `ensure_status_line` runs on every launch AND every resume, so two sessions
+/// `tm doctor --fix` and a live session can write it at once, so two writers
 /// race. A bare `std::fs::write` leaves no recovery artifact when the publish
 /// goes wrong; the backup is the observable half of routing through the atomic
 /// writer.

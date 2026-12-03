@@ -265,6 +265,8 @@ pub fn spawn_timeout_recovery_ticker(state: Arc<SearchAppState>) {
             let Some(state) = weak.upgrade() else {
                 break;
             };
+            // #12365: also rescan probe-skipped roots.toml roots that now answer.
+            crate::service::skipped_root_recovery::recover_skipped_roots(&state).await;
             let tally = recover_timed_out_indexes(&state, &attempts).await;
             if tally != RecoveryTally::default() {
                 tracing::info!(

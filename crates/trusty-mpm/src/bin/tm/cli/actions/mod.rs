@@ -22,6 +22,11 @@ mod architect;
 mod architect_dashboard;
 mod auth;
 mod catalog;
+// #10119: `tm channels routes`.
+mod channels;
+#[cfg(test)]
+#[path = "channels_tests.rs"]
+mod channels_tests;
 // #8378 PR-C: `tm content install|update|status` (ADR-0064).
 mod content;
 mod coordinator;
@@ -74,6 +79,7 @@ pub(crate) use architect::{ArchitectAction, UpArgs};
 pub(crate) use architect_dashboard::{DashboardArgs, DashboardVerb};
 pub(crate) use auth::AuthAction;
 pub(crate) use catalog::CatalogAction;
+pub(crate) use channels::{ChannelsAction, RoutesAction};
 pub(crate) use content::ContentAction;
 pub(crate) use coordinator::CoordinatorAction;
 pub(crate) use dbatg::{DbatgArgs, DbatgVerb};

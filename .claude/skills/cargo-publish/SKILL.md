@@ -28,6 +28,9 @@ Every publish follows this exact sequence:
     version — this is what trusty-common 0.46.1 and 0.46.3 both burned this
     week.
 3. git tag <crate-name>-v<version>
+   Other PRs merged after the release PR? Do not hold main. Check out the
+   release PR's merge SHA, pass `--release-sha <sha>` to both preflight runs,
+   and tag that SHA (#11706).
 4. git push origin <crate-name>-v<version>
 5. scripts/preflight-publish.sh <crate>     — MANDATORY, MUST PASS (run again, immediately before step 6; this run also binds the tag to the commit via CHECK 6, which step 2b cannot do — no tag exists yet at that point)
 6. cargo publish
@@ -158,7 +161,16 @@ Reads the crate's name/version straight from `crates/trusty-mpm/Cargo.toml`
 version instead). Runs six checks and fails loud on any of them:
 
 1. **merged-main**: current HEAD's commit SHA is EXACTLY `origin/main`'s HEAD
-   SHA (stricter than `check-publish-ready.sh`'s ancestor check).
+   SHA (stricter than `check-publish-ready.sh`'s ancestor check). When PRs
+   merged after the release PR, pass `--release-sha <merge-sha>` with HEAD
+   checked out at that SHA: the check then passes when HEAD equals it and it is
+   an ancestor of `origin/main`, and the tag names it (#11706):
+
+   ```bash
+   git checkout --detach <merge-sha>
+   scripts/preflight-publish.sh --check-only --release-sha <merge-sha> trusty-mpm
+   git tag trusty-mpm-v<version> <merge-sha>
+   ```
 2. **identity**: `gh api user` answers that the credential gh is using
    authenticates as `bobmatnyc` (#10587). Any other login, a rejected credential
    or no credential fails with the remedy `gh auth switch --user bobmatnyc`.

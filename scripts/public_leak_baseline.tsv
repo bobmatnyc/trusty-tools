@@ -9,7 +9,6 @@
 .github/workflows/release.yml	RULING_DATED	2
 .github/workflows/semver-checks.yml	RULING_DATED	1
 .gitignore	BRIEF_PATH	2
-.gitignore	HOSTNAME	1
 .gitignore	RULING_DATED	1
 .trusty-mpm.toml	RULING_DATED	1
 CLAUDE.md	BRIEF_PATH	1
@@ -64,7 +63,6 @@ content/skills/root-cause-tracing/references/tracing-techniques.md	OPERATOR_PATH
 content/skills/rust-delivery-workflow.md	RULING_DATED	1
 content/skills/self-improvement-loop.md	RULING_DATED	2
 content/skills/tm-adr/scripts/adr_init.sh	EMAIL	1
-content/skills/tm-capabilities/references/cli.md	HOSTNAME	1
 content/skills/tm-capabilities/references/doctor.md	RULING_DATED	1
 content/skills/tm-capabilities/references/framework.md	BRIEF_PATH	1
 content/skills/tm-capabilities/references/mcp-tools.md	BRIEF_PATH	1
@@ -89,9 +87,7 @@ content/skills/tm-workflow/references/worktree-discipline.md	RULING_DATED	1
 crates/trusty-agents-common/CHANGELOG.md	RULING_DATED	6
 crates/trusty-agents-common/Cargo.toml	RULING_DATED	2
 crates/trusty-agents-common/src/agent_content_tests.rs	RULING_DATED	4
-crates/trusty-assistants/.gitignore	HOSTNAME	1
 crates/trusty-assistants/.trusty-agents/skills/frameworks/pytest.md	EMAIL	2
-crates/trusty-assistants/.trusty-agents/skills/workflow/docker.md	HOSTNAME	1
 crates/trusty-assistants/changelog.d/10120-slack-token-store.md	HOSTNAME	1
 crates/trusty-assistants/changelog.d/4054-4520-agent-tool-authz.md	RULING_DATED	1
 crates/trusty-assistants/changelog.d/4476-migrated-added.md	HOSTNAME	1
@@ -146,15 +142,16 @@ crates/trusty-analyze/tests/on_demand.rs	EMAIL	1
 crates/trusty-analyze/tests/scoped_p95_bench.rs	OPERATOR_PATH	2
 crates/trusty-architect/src/classify/alerts.rs	ARCH_ID	1
 crates/trusty-architect/src/classify/matchers.rs	ARCH_ID	1
+crates/trusty-architect/src/dashboard/pyupdates/tests.rs	ARCH_ID	5
 crates/trusty-architect/src/dashboard/schema_check/pattern.rs	BRIEF_PATH	3
 crates/trusty-architect/src/dashboard/schema_check/tests.rs	BRIEF_PATH	5
 crates/trusty-architect/src/dashboard/tally.rs	HOSTNAME	1
 crates/trusty-architect/src/ledger/model.rs	RULING_DATED	1
+crates/trusty-architect/src/lifecycle/ghurl.rs	EMAIL	1
 crates/trusty-architect/src/poller/config.rs	ARCH_ID	1
 crates/trusty-architect/src/poller/config.rs	OPERATOR_PATH	3
 crates/trusty-architect/src/poller/digest.rs	BRIEF_PATH	2
 crates/trusty-architect/src/poller/inbox_alerts.rs	ARCH_ID	1
-crates/trusty-architect/src/poller/mod.rs	ARCH_ID	1
 crates/trusty-architect/src/poller/routines.rs	RULING_DATED	1
 crates/trusty-architect/src/poller/steps/ledger_shim.rs	RULING_DATED	1
 crates/trusty-architect/src/poller/wake.rs	ARCH_ID	2
@@ -162,16 +159,26 @@ crates/trusty-architect/tests/classify_ported.rs	EMAIL	3
 crates/trusty-architect/tests/dashboard_golden.rs	HOSTNAME	1
 crates/trusty-architect/tests/fixtures/a3/corpus_a3.json	BRIEF_PATH	1
 crates/trusty-architect/tests/fixtures/a3/regen_a3.py	BRIEF_PATH	1
+# #12029 P2g: frozen schema pattern, verbatim (the frozen dashboard schemas the dashboard-db replay seeds, one shared copy).
+crates/trusty-architect/tests/fixtures/dashboard-db/frozen-schemas.json	BRIEF_PATH	6
 crates/trusty-architect/tests/fixtures/dashboard/corpus.json	BRIEF_PATH	4
 crates/trusty-architect/tests/fixtures/dashboard/corpus.json	HOSTNAME	3
 crates/trusty-architect/tests/fixtures/dashboard/pending/cases.json	BRIEF_PATH	2
 crates/trusty-architect/tests/fixtures/dashboard/pending/isotime.json	SLACK_ID	22
 crates/trusty-architect/tests/fixtures/dashboard/regen_dashboard.py	HOSTNAME	1
+crates/trusty-architect/tests/fixtures/lifecycle/gen.py	EMAIL	2
+crates/trusty-architect/tests/fixtures/lifecycle/golden.json	EMAIL	2
 crates/trusty-architect/tests/fixtures/parity/corpus.json	EMAIL	3
 crates/trusty-architect/tests/fixtures/parity/parse_pane.jsonl	EMAIL	2
 crates/trusty-architect/tests/fixtures/parity/regen.py	EMAIL	3
+crates/trusty-architect/tests/fixtures/replay/dashboard_updates/cases-dir.json	ARCH_ID	5
+crates/trusty-architect/tests/fixtures/replay/dashboard_updates/cases-jsonl.json	ARCH_ID	9
+crates/trusty-architect/tests/fixtures/replay/dashboard_updates/cli-ingest-jsonl.json	ARCH_ID	4
+crates/trusty-architect/tests/fixtures/replay/dashboard_updates/cli-list-docs-failed-jsonl.json	ARCH_ID	2
+crates/trusty-architect/tests/fixtures/replay/dashboard_updates/cli-note-dir.json	ARCH_ID	1
+crates/trusty-architect/tests/fixtures/replay/dashboard_updates/cli-note-jsonl.json	ARCH_ID	5
+crates/trusty-architect/tests/fixtures/replay/dashboard_updates/cli-note-noinbox-jsonl.json	ARCH_ID	4
 crates/trusty-architect/tests/self_ctx_ported.rs	OPERATOR_PATH	1
-crates/trusty-architect/tests/verbs_poll.rs	OPERATOR_PATH	2
 crates/trusty-browser/README.md	HOSTNAME	1
 crates/trusty-browser/extension/worker.js	HOSTNAME	2
 crates/trusty-browser/src/grants.rs	EMAIL	1
@@ -333,11 +340,9 @@ crates/trusty-common/tests/git_maintenance_burst.rs	EMAIL	2
 crates/trusty-common/tests/linux_lifecycle.rs	HOSTNAME	3
 crates/trusty-common/tests/sandbox_env_local_9178.rs	HOSTNAME	5
 crates/trusty-console/CHANGELOG.md	EMAIL	2
-crates/trusty-console/CHANGELOG.md	HOSTNAME	1
 crates/trusty-console/CHANGELOG.md	RULING_DATED	1
 crates/trusty-console/macos/saver/README.md	EMAIL	1
 crates/trusty-console/src/bind.rs	TAILNET_IP	1
-crates/trusty-console/src/linux_lifecycle/env.rs	HOSTNAME	1
 crates/trusty-console/src/proxy/routes.rs	EMAIL	4
 crates/trusty-console/src/routes/architect_tests.rs	EMAIL	1
 crates/trusty-console/src/secrets_uds/picker_tests.rs	OPERATOR_PATH	3
@@ -400,7 +405,6 @@ crates/trusty-installer/src/commands/update_engine.rs	HOSTNAME	2
 crates/trusty-installer/src/download/cargo_record_tests.rs	OPERATOR_PATH	2
 crates/trusty-installer/src/download/external.rs	RULING_DATED	1
 crates/trusty-installer/src/download/mod.rs	RULING_DATED	1
-crates/trusty-mcp/src/daemon_bridge_json_rpc.rs	HOSTNAME	3
 crates/trusty-memory/CHANGELOG.md	EVO_HOST	2
 crates/trusty-memory/CHANGELOG.md	RULING_DATED	8
 crates/trusty-memory/src/bm25_repair.rs	RULING_DATED	1
@@ -559,7 +563,6 @@ crates/trusty-mpm/src/bin/tm/commands/egress_guard_pm_dm.rs	SLACK_ID	1
 crates/trusty-mpm/src/bin/tm/commands/egress_guard_pm_dm_tests.rs	SLACK_ID	8
 crates/trusty-mpm/src/bin/tm/commands/egress_guard_policy_tests.rs	SLACK_ID	1
 crates/trusty-mpm/src/bin/tm/commands/egress_verdict_client_tests.rs	OPERATOR_PATH	3
-crates/trusty-mpm/src/bin/tm/commands/env_file_tests.rs	HOSTNAME	19
 crates/trusty-mpm/src/bin/tm/commands/env_file_tests.rs	RULING_DATED	1
 crates/trusty-mpm/src/bin/tm/commands/fleet/il_init.rs	ARCH_ID	1
 crates/trusty-mpm/src/bin/tm/commands/fleet/inside_claude_tests.rs	OPERATOR_PATH	1
@@ -635,7 +638,6 @@ crates/trusty-mpm/src/bin/tm/commands/pm_guard_min/replay_tests.rs	EMAIL	1
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_min/rules_tests.rs	EMAIL	4
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_min/shadow_tests.rs	EMAIL	2
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_secret_brackets_tests.rs	HOSTNAME	1
-crates/trusty-mpm/src/bin/tm/commands/pm_guard_secret_file_list_tests.rs	HOSTNAME	2
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_secret_fp_10548_tests.rs	HOSTNAME	2
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_secret_handling_tests.rs	HOSTNAME	1
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_secret_printed_text.rs	BRIEF_PATH	1
@@ -796,8 +798,9 @@ crates/trusty-mpm/src/core/scaffold_gitignore_tests.rs	BRIEF_PATH	1
 crates/trusty-mpm/src/core/session_launch/asset_notices.rs	RULING_DATED	1
 crates/trusty-mpm/src/core/session_launch/entry.rs	BRIEF_PATH	1
 crates/trusty-mpm/src/core/session_launch/entry.rs	RULING_DATED	1
-crates/trusty-mpm/src/core/session_launch/mod.rs	RULING_DATED	3
+crates/trusty-mpm/src/core/session_launch/mod.rs	RULING_DATED	2
 crates/trusty-mpm/src/core/session_launch/palace_alias.rs	EMAIL	1
+crates/trusty-mpm/src/core/session_launch/prep_error.rs	RULING_DATED	1
 crates/trusty-mpm/src/core/session_launch/skills.rs	RULING_DATED	1
 crates/trusty-mpm/src/core/session_launch/tests.rs	BRIEF_PATH	2
 crates/trusty-mpm/src/core/session_launch/tests.rs	EMAIL	3
@@ -835,7 +838,6 @@ crates/trusty-mpm/src/core/testdata/supervisor-prompt.md	RULING_DATED	1
 crates/trusty-mpm/src/core/trusty_tools_config/log_drain.rs	RULING_DATED	2
 crates/trusty-mpm/src/core/trusty_tools_config/log_drain/tests.rs	EMAIL	2
 crates/trusty-mpm/src/core/trusty_tools_config/untracked_sync.rs	HOSTNAME	4
-crates/trusty-mpm/src/core/trusty_tools_config/untracked_sync/tests.rs	HOSTNAME	1
 crates/trusty-mpm/src/core/trusty_tools_config_tests.rs	GH_CONFIG_DIR	2
 crates/trusty-mpm/src/core/turn_task_stamp_tests.rs	ARCH_ID	25
 crates/trusty-mpm/src/core/worktree_carried_by_pr.rs	RULING_DATED	1
@@ -897,7 +899,6 @@ crates/trusty-mpm/src/daemon/managed_routes/mcp_spawn_gate.rs	EMAIL	4
 crates/trusty-mpm/src/daemon/managed_routes/mcp_spawn_gate.rs	OPERATOR_PATH	3
 crates/trusty-mpm/src/daemon/managed_routes/mod.rs	RULING_DATED	1
 crates/trusty-mpm/src/daemon/manager/inference.rs	HOSTNAME	1
-crates/trusty-mpm/src/daemon/mcp_console/tests.rs	HOSTNAME	2
 crates/trusty-mpm/src/daemon/mcp_context.rs	BRIEF_PATH	2
 crates/trusty-mpm/src/daemon/mcp_context.rs	EMAIL	5
 crates/trusty-mpm/src/daemon/mcp_context_session_refs.rs	BRIEF_PATH	1
@@ -924,7 +925,6 @@ crates/trusty-mpm/src/daemon/tmux_tests.rs	OPERATOR_PATH	3
 crates/trusty-mpm/src/lib.rs	HOSTNAME	1
 crates/trusty-mpm/src/mcp/mod.rs	BRIEF_PATH	1
 crates/trusty-mpm/src/mcp/tests.rs	BRIEF_PATH	1
-crates/trusty-mpm/src/mcp/tools/console.rs	HOSTNAME	1
 crates/trusty-mpm/src/mcp/tools/session_context.rs	BRIEF_PATH	1
 crates/trusty-mpm/src/project/project_key_tests.rs	EMAIL	1
 crates/trusty-mpm/src/project/project_key_tests.rs	RULING_DATED	1
@@ -1073,7 +1073,6 @@ crates/trusty-review/src/llm/mod.rs	RULING_DATED	2
 crates/trusty-review/src/mcp/context_args_tests.rs	RULING_DATED	1
 crates/trusty-review/src/mcp/tools.rs	RULING_DATED	1
 crates/trusty-review/src/pipeline/optional_context/mod.rs	RULING_DATED	2
-crates/trusty-review/src/pipeline/optional_context/symbols_render_tests.rs	HOSTNAME	1
 crates/trusty-review/src/pipeline/runner_citation_gate_tests.rs	RULING_DATED	2
 crates/trusty-review/src/pipeline/runner_unverified_floor_tests.rs	RULING_DATED	1
 crates/trusty-review/src/pipeline/verdict_status.rs	RULING_DATED	2
@@ -1096,7 +1095,6 @@ crates/trusty-review/src/runtime_content_support.rs	EVO_HOST	1
 crates/trusty-review/tests/support/content.rs	EVO_HOST	2
 crates/trusty-review/tests/support/oracle.rs	RULING_DATED	1
 crates/trusty-review/tests/support/prompts.rs	EVO_HOST	1
-crates/trusty-search/.gitignore	HOSTNAME	1
 crates/trusty-search/CHANGELOG.md	EVO_HOST	1
 crates/trusty-search/CHANGELOG.md	RIG_SPEC	1
 crates/trusty-search/CHANGELOG.md	RULING_DATED	1
@@ -1190,6 +1188,8 @@ crates/trusty-secrets/tests/remote_gate_bin.rs	EMAIL	1
 crates/trusty-secrets/tests/remote_gate_bin.rs	EVO_HOST	3
 crates/trusty-summarizer/config.example.toml	HOSTNAME	1
 crates/trusty-summarizer/src/config.rs	HOSTNAME	1
+# #12413: synthetic CGNAT test address for the public-address guard.
+crates/trusty-websearch/src/guard.rs	TAILNET_IP	1
 docker/cloudtest/Dockerfile	EVO_HOST	1
 docker/cloudtest/README.md	EVO_HOST	3
 docker/sled/check_tailscale.sh	TAILNET_IP	1
@@ -1629,7 +1629,7 @@ scripts/sandbox_code_daemon.sh	HOSTNAME	7
 scripts/sandbox_code_daemon_selftest.sh	HOSTNAME	4
 scripts/sandbox_daemon.sh	HOSTNAME	9
 scripts/sandbox_daemon_selftest.sh	HOSTNAME	17
-scripts/sandbox_daemon_selftest.sh	OPERATOR_PATH	23
+scripts/sandbox_daemon_selftest.sh	OPERATOR_PATH	26
 scripts/sandbox_daemon_selftest.sh	SLACK_ID	3
 scripts/sandbox_memory_daemon.sh	HOSTNAME	8
 scripts/sandbox_memory_daemon_selftest.sh	HOSTNAME	11

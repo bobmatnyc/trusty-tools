@@ -69,6 +69,8 @@ mod embed_missing;
 #[cfg(test)]
 mod embed_missing_tests;
 mod quantize_handlers;
+// #10534: the shared `last_queried_unix` stamp every read path records.
+mod query_stamp;
 mod reindex_handlers;
 // #10110: `search.index.files.remove`, the batch removal by prefix or list.
 #[cfg(test)]
@@ -83,7 +85,14 @@ mod remove_files;
 mod remove_files_tests;
 // #9236: maps a remove-file path onto the stored index-relative key.
 mod remove_path;
+// #10533: tm's active-project set drives residency (pins + pull ticker).
+mod residency_pins;
+mod residency_pull;
 mod residency_sweep;
+// #10534: 30-day evict of idle duplicate and unregistered indexes.
+mod retention;
+#[cfg(test)]
+mod retention_10534_tests;
 // #4289: the create-index-time containment guard over registered index roots.
 mod root_overlap;
 mod router;
@@ -213,6 +222,9 @@ mod tests_5349;
 // #4250: timeout-parked index recovery and the /health un-latch.
 #[cfg(test)]
 mod tests_4250;
+// #12365: a probe-skipped index loads once its volume answers.
+#[cfg(test)]
+mod tests_12365;
 // #4289: the create-index-time root-containment guard.
 #[cfg(test)]
 mod tests_4289;
@@ -399,6 +411,8 @@ pub fn spawn_daemon_tickers(state_arc: &Arc<SearchAppState>) {
     spawn_watcher_idle_suspend_ticker(Arc::clone(state_arc));
     spawn_orphan_reaper_ticker(Arc::clone(state_arc));
     spawn_residency_sweep_ticker(Arc::clone(state_arc));
+    // #10533: pull tm's active-project set; pin, pre-wake, and feed the sweep.
+    residency_pull::spawn_residency_pull_ticker(Arc::clone(state_arc));
     spawn_memory_pressure_ticker(Arc::clone(state_arc));
     graph_refresh_ticker::spawn_graph_refresh_ticker(Arc::clone(state_arc));
     // #4250: drive indexes parked by a warm-boot restore timeout back into the

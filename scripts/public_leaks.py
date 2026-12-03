@@ -8,7 +8,24 @@ What: scans `git ls-files` (or the paths given, for the pre-commit hook) with
   scripts/public_leak_patterns.txt plus the PRIVATE_NAME class: names read
   from the out-of-tree file named by PUBLIC_LEAK_PRIVATE_NAMES_FILE. In CI that
   file is written from the PUBLIC_LEAK_PRIVATE_NAMES Actions secret, and an
-  absent or empty file fails the run; locally it is skipped with a notice.
+  absent or empty file fails the run. Locally an unset variable runs without
+  that lane and says NOT RUN on the result line; a set variable naming a
+  missing, unreadable or empty file fails (#12444). Given paths may be
+  root-relative or cwd-relative; given paths of which none is scanned fail.
+  Strict mode, PUBLIC_LEAK_REQUIRE_PRIVATE_NAMES=1 or --require-private-names,
+  fails an unset names variable too (for a pre-push scan, #12444). The
+  variable takes only 1 (on), or 0, empty or unset (off); any other value
+  fails with USAGE.
+  Result line (#12444): every run, OK or FAIL, prints exactly one line on
+  stdout matching
+    ^public-leaks: scanned=(N|-) given=N excluded=(N|-) baselined=(N|-) private_names=(RUN|NOT_RUN) result=(OK|FAIL)$
+  where N is a decimal count. scanned: text files read. given: paths passed
+  (0 for the whole tree). excluded: given paths skipped by design (own files,
+  symlinks, binaries; 0 for the whole tree). baselined: hits counted against
+  the baseline and allowlist. `-` means the run stopped before that count.
+  private_names=RUN means the names file loaded and the lane ran. Human detail
+  goes on other stdout lines and on stderr.
+  Run it through check_content.py; run directly, this file refuses with exit 2.
   Hits of the pattern classes are counted per (path, pattern id) and compared
   with scripts/public_leak_baseline.tsv, which can only shrink: a count above
   the baseline fails, a count below it passes with a note, and an entry whose
@@ -25,6 +42,7 @@ import hashlib
 import os
 import re
 import subprocess
+import sys
 from collections import Counter
 from pathlib import Path
 
@@ -35,6 +53,7 @@ ALLOW_REL = "scripts/public_leak_private_allowlist.tsv"
 SELF_FILES = {PATTERNS_REL, BASELINE_REL, ALLOW_REL}
 PRIVATE = "PRIVATE_NAME"
 NAMES_ENV = "PUBLIC_LEAK_PRIVATE_NAMES_FILE"
+STRICT_ENV = "PUBLIC_LEAK_REQUIRE_PRIVATE_NAMES"
 # #11720: a PUB_* class binds only the paths the project publishes.
 PUB = "PUB_"
 PUBLISHED_PREFIXES = ("docs/", "website/src/content/")
@@ -85,40 +104,100 @@ class PrivateNames:
         return next(self.finditer(line), None)
 
 
-def _private_names(fail):
-    """Names from the out-of-tree file; fail closed in CI, skip with a notice locally."""
+def _private_names(fail, strict=False):
+    """Names from the out-of-tree file, or None only when the variable is unset outside CI.
+
+    Why: a lane that cannot run must not read as clean (#12444).
+    What: unset outside CI returns None, and run() marks the result line NOT
+      RUN. Unset or empty in CI fails. Set to a missing, unreadable or empty
+      file fails everywhere, naming the cause and never the file's text.
+    Test: selftest cases private-unset-local, private-strict-unset,
+      private-strict-flag-unset, private-strict-good, private-absent-local,
+      private-dir-local, private-unreadable-local, private-empty-local,
+      private-absent-ci, private-empty-ci.
+    """
     path = os.environ.get(NAMES_ENV, "")
     in_ci = os.environ.get("CI") == "true" or os.environ.get("GITHUB_ACTIONS") == "true"
+    ci_msg = (f"PATTERNS: {NAMES_ENV} is absent or empty in CI; set the "
+              "PUBLIC_LEAK_PRIVATE_NAMES Actions secret (see scripts/public_leaks.py)")
+    if not path:
+        if in_ci:
+            raise fail(ci_msg)
+        if strict:  # #12444: opt-in for pre-push scans
+            raise fail(f"PATTERNS: {NAMES_ENV} is unset and strict mode requires the {PRIVATE} lane "
+                       f"({STRICT_ENV}=1 or --require-private-names)")
+        return None
+    # #12444: a set variable that names no usable file is an error, not a skip.
+    if not Path(path).is_file():
+        raise fail(f"PATTERNS: {NAMES_ENV} names no readable file; the {PRIVATE} lane cannot run")
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as err:
+        raise fail(f"PATTERNS: {NAMES_ENV} could not be read ({type(err).__name__}); "
+                   f"the {PRIVATE} lane cannot run")
     names = []
-    if path and Path(path).is_file():
-        for line in Path(path).read_text(encoding="utf-8").splitlines():
-            name = re.sub(r"[^a-z0-9]", "", line.strip().lower())
-            if line.strip().startswith("#") or not name:
-                continue
-            if len(name) < 4:
-                raise fail(f"PATTERNS: {NAMES_ENV}: a name needs 4+ letters or digits")
-            names.append(name)
+    for line in text.splitlines():
+        name = re.sub(r"[^a-z0-9]", "", line.strip().lower())
+        if line.strip().startswith("#") or not name:
+            continue
+        if len(name) < 4:
+            raise fail(f"PATTERNS: {NAMES_ENV}: a name needs 4+ letters or digits")
+        names.append(name)
     if names:
         return PrivateNames(sorted(set(names)))
     if in_ci:
-        raise fail(f"PATTERNS: {NAMES_ENV} is absent or empty in CI; set the "
-                   "PUBLIC_LEAK_PRIVATE_NAMES Actions secret (see scripts/public_leaks.py)")
-    print(f"check_content public-leaks: {NAMES_ENV} absent or empty, private names skipped")
-    return None
+        raise fail(ci_msg)
+    raise fail(f"PATTERNS: {NAMES_ENV} holds no name; the {PRIVATE} lane cannot run")
 
 
-def _rules(load_leak_rules, root, fail):
+def _rules(load_leak_rules, root, fail, strict=False):
     """In-tree pattern rules plus the out-of-tree PRIVATE_NAME rule, when present."""
     patterns = Path(os.environ.get("PUBLIC_LEAK_PATTERNS") or root / PATTERNS_REL)
     rules = load_leak_rules(patterns, deny="")
-    private = _private_names(fail)
+    private = _private_names(fail, strict)
     return rules + [(PRIVATE, private, None)] if private else rules
 
 
-def _tracked(root, paths):
-    if paths:
-        rels = [Path(p).resolve().relative_to(root.resolve()).as_posix() for p in paths]
-    else:
+def _given(root, paths, fail):
+    """`(rels, missing)`: the given paths made root-relative, and those found nowhere.
+
+    Why: a root-relative path given from a subdirectory resolved against the
+      cwd, named no file, and the gate passed with 0 files scanned (#12444).
+    What: a relative path is tried against the cwd and against the root, and
+      every existing candidate inside the root is kept, so when both exist both
+      are scanned. An absolute path is taken as is. A path whose candidates
+      exist only outside the root, or point outside it, fails.
+    Test: selftest cases rel-paths-subdir-hit, rel-paths-subdir-count,
+      rel-paths-cwd-relative, rel-paths-shadow, paths-some-missing,
+      paths-outside-root.
+    """
+    top = root.resolve()
+    rels, missing = [], []
+    for given in paths:
+        p = Path(given)
+        tries = [p] if p.is_absolute() else [Path.cwd() / p, top / p]
+        found = [t.resolve() for t in tries if t.exists()]
+        inside = [f for f in found if f.is_relative_to(top)]
+        # #12444: keep every in-root candidate; cwd-first dropped a leaking root file.
+        if inside:
+            rels.extend(dict.fromkeys(f.relative_to(top).as_posix() for f in inside))
+        elif found or not tries[-1].resolve().is_relative_to(top):
+            raise fail(f"SCAN_PATHS: outside the scan root {top}: {given}")
+        else:
+            missing.append(given)
+    return rels, missing
+
+
+def _by_design(root, rel):
+    """True for a given path the gate skips on purpose: its own files, a symlink, a binary (#12444)."""
+    p = root / rel
+    if rel in SELF_FILES or p.is_symlink():
+        return True
+    return p.is_file() and b"\0" in p.read_bytes()[:8192]
+
+
+def _tracked(root, rels=None):
+    if rels is None:
         out = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], check=True, capture_output=True).stdout
         rels = [r for r in out.decode("utf-8", "surrogateescape").split("\0") if r]
     for rel in sorted(set(rels) - SELF_FILES):
@@ -211,13 +290,65 @@ def _excused(allow, cls, rel, token):
     return False
 
 
-def run(root, load_leak_rules, leak_findings, fail, paths=(), update=False):
-    """Scan, then compare with (or rewrite) the shrink-only baseline."""
-    rules = _rules(load_leak_rules, root, fail)
+def run(root, load_leak_rules, leak_findings, fail, paths=(), update=False, require_private=False):
+    """Scan, then compare with (or rewrite) the shrink-only baseline; print the result line.
+
+    Why: a pre-push step must be able to parse whether the scan ran in full (#12444).
+    What: runs the scan and prints the one result line the module docstring
+      defines, with result=OK or, on any exception, result=FAIL before re-raising.
+    Test: selftest cases result-line-ok, result-line-fail, result-line-paths-fail,
+      result-line-early-fail, result-line-strict-run, private-strict-env-true,
+      result-line-strict-env-true.
+    """
+    st = {"scanned": "-", "given": len(paths), "excluded": "-", "baselined": "-", "private_names": "NOT_RUN"}
+    try:
+        # #12444: only 1 or 0; a value like `true` must not silently mean off.
+        env = os.environ.get(STRICT_ENV, "")
+        if env not in ("", "0", "1"):
+            raise fail(f"USAGE: {STRICT_ENV} must be 1 or 0")
+        strict = require_private or env == "1"
+        _run(root, load_leak_rules, leak_findings, fail, paths, update, strict, st)
+    except BaseException:
+        _result(st, "FAIL")
+        raise
+    _result(st, "OK")
+
+
+def _result(st, verdict):
+    print(f"public-leaks: scanned={st['scanned']} given={st['given']} excluded={st['excluded']} "
+          f"baselined={st['baselined']} private_names={st['private_names']} result={verdict}", flush=True)
+
+
+def _run(root, load_leak_rules, leak_findings, fail, paths, update, strict, st):
+    rules = _rules(load_leak_rules, root, fail, strict)
     have_private = any(cls == PRIVATE for cls, _, _ in rules)
-    files = list(_tracked(root, paths))
-    if not files and not paths:
-        raise fail("SCAN_ROOT: git ls-files returned no text files")
+    st["private_names"] = "RUN" if have_private else "NOT_RUN"
+    if paths:
+        rels, missing = _given(root, paths, fail)
+        files = list(_tracked(root, rels))
+        excluded = sum(1 for rel in set(rels) if _by_design(root, rel))
+        st["scanned"], st["excluded"] = len(files), excluded
+        # #12444: fail only when a given path could not be looked at; by-design skips count as seen.
+        if not files and (missing or excluded < len(set(rels))):
+            raise fail(f"SCAN_PATHS: 0 of {len(paths)} given path(s) scanned: {len(missing)} not found, "
+                       f"{len(set(rels)) - excluded} not a regular file, {excluded} excluded by design")
+        if missing:
+            print(f"check_content public-leaks: {len(missing)} given path(s) not found, not scanned: "
+                  + ", ".join(missing), file=sys.stderr)
+        seen = {rel for rel, _ in files}
+        odd = sorted(r for r in set(rels) if r not in seen and not _by_design(root, r))
+        if odd:  # #12444: a directory or other non-file given beside scanned files is named
+            print(f"check_content public-leaks: {len(odd)} given path(s) not a regular file, not scanned: "
+                  + ", ".join(odd), file=sys.stderr)
+    else:
+        files = list(_tracked(root))
+        st["scanned"], st["excluded"] = len(files), 0
+        if not files:
+            raise fail("SCAN_ROOT: git ls-files returned no text files")
+    # #12444: name the lane that did not run, on stderr and on the result line.
+    lane = "" if have_private else f"; {PRIVATE} lane NOT RUN ({NAMES_ENV} unset)"
+    if lane:
+        print(f"WARNING check_content public-leaks: {lane[2:]}; private names were not checked", file=sys.stderr)
     allow = read_allowlist(root / ALLOW_REL, fail)
     hits, lines = Counter(), {}
     pub_rules = [r for r in rules if r[0].startswith(PUB)]
@@ -234,6 +365,7 @@ def run(root, load_leak_rules, leak_findings, fail, paths=(), update=False):
             if any(not _excused(allow, cls, rel, tok) for tok in bad):
                 hits[(rel, cls)] += 1
                 lines.setdefault((rel, cls), 0)
+    st["baselined"] = sum(hits.values())
     errors, notes = [], 0
     if have_private:
         scanned_keys = {k for r, _ in files for k in _allow_keys(r)}
@@ -267,5 +399,18 @@ def run(root, load_leak_rules, leak_findings, fail, paths=(), update=False):
         errors.append("Remove the private content, or move it out of tree; see the header of " + PATTERNS_REL)
         raise fail("\n".join(errors))
     shrink = f"; {notes} baseline count(s) can shrink (run --update-baseline, or lower the allowlist count)" if notes else ""
-    print(f"check_content public-leaks: {len(files)} file(s) scanned, {sum(hits.values())} baselined hit(s) — OK{shrink}")
+    given = f" of {len(paths)} path(s) given" if paths else ""  # #12444: the count is checkable
+    if paths and excluded:
+        given += f"; {excluded} excluded by design"
+    print(f"check_content public-leaks: {len(files)} file(s) scanned{given}, "
+          f"{sum(hits.values())} baselined hit(s) — OK{shrink}{lane}")
+
+
+if __name__ == "__main__":
+    # #12444: a library run directly scanned nothing and exited 0; refuse instead.
+    print("public_leaks.py is a library; run: python3 scripts/check_content.py public-leaks [PATH ...]",
+          file=sys.stderr)
+    _result({"scanned": "-", "given": len(sys.argv) - 1, "excluded": "-", "baselined": "-",
+             "private_names": "NOT_RUN"}, "FAIL")
+    sys.exit(2)
 

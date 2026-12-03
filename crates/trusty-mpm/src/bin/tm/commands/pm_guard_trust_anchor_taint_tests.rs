@@ -178,3 +178,19 @@ fn anchor_denies_rm_of_the_reapply_failures_record() {
         "the Architect"
     );
 }
+
+/// 🔴 #12419 fix round: while a taint is live, a bare variable or glob
+/// written after a `cd` into the taint directory lands in it, so the
+/// Architect is denied.
+#[test]
+fn the_architect_cannot_write_a_variable_after_cd_into_a_live_taint_12419() {
+    let fx = tainted();
+    let env = architect_env(&fx);
+    for command in [
+        "cd ~/.trusty-tools/trusty-mpm/channels/taint && echo x > $f", // path-literal: allow (guard input)
+        "cd ~/.trusty-tools/trusty-mpm/channels/taint && cp /dev/null *.json", // path-literal: allow (guard input)
+    ] {
+        let reason = bash(&fx, &env, command).expect(command);
+        assert!(reason.contains("#8433"), "{command}: {reason}");
+    }
+}

@@ -23,8 +23,8 @@
 //! `evaluate_bash_command_allows_readonly_heredoc_script` in the parent's.
 
 use super::credential_print::{OperatorCtx, heredoc_operators};
-use super::heredoc_line::line_runs_a_shell;
-use super::shell_lex::QuoteScan;
+use super::heredoc_line::{comment_imbalance_is_data, line_runs_a_shell};
+use super::shell_lex::{Quote, QuoteScan};
 
 #[path = "heredoc_delimiter.rs"]
 mod heredoc_delimiter;
@@ -49,6 +49,13 @@ pub(crate) struct DataBody {
     pub(crate) span: (usize, usize),
     pub(crate) operator_line: (usize, usize),
     pub(crate) expands: bool,
+}
+
+/// The operators of `ops` (in byte order) inside `[start, end)` (#12429).
+fn ops_in(ops: &[(usize, OperatorCtx)], (start, end): (usize, usize)) -> &[(usize, OperatorCtx)] {
+    let from = ops.partition_point(|&(at, _)| at < start);
+    let to = from + ops[from..].partition_point(|&(at, _)| at < end);
+    &ops[from..to]
 }
 
 /// Byte ranges of a command's here-document bodies.
@@ -179,8 +186,13 @@ impl HeredocBodies {
         // the bodies it found leaves the rest of the command balanced.
         match Self::collect(command, None, ops) {
             Ok(found)
-                if !found.spans.is_empty()
-                    && QuoteScan::new(&blank_spans(command, &found.spans)).balanced =>
+                if !found.spans.is_empty() && {
+                    let blanked = blank_spans(command, &found.spans);
+                    // #10687: a comment apostrophe (`./x.sh # don't`) is no live
+                    // quote; kept only for data readers and comment-safe text.
+                    QuoteScan::new(&blanked).balanced
+                        || comment_imbalance_is_data(command, &blanked, &found.bodies)
+                } =>
             {
                 found
             }
@@ -264,6 +276,8 @@ impl HeredocBodies {
         let mut bodies = Vec::new();
         let mut later: Option<LineIndex> = None;
         let mut bodiless = false;
+        // #12429: the quote state a multi-line `"…"` carries into a line.
+        let mut carried = Quote::None;
         let mut line = 0;
         while line < lines.len() {
             let (start, mut end) = lines[line];
@@ -282,7 +296,7 @@ impl HeredocBodies {
             let delimiters = match quotes {
                 Some(quotes) => delimiters_on(operator_line, (start, start), quotes, ops),
                 None => {
-                    let own = QuoteScan::new(operator_line);
+                    let own = QuoteScan::starting_in(operator_line, carried);
                     // #9150: an unclosed quote in a delimiter word is a
                     // delimiter the shell reads past this line.
                     let read = delimiters_on(operator_line, (start, 0), &own, ops);
@@ -290,13 +304,20 @@ impl HeredocBodies {
                     // multi-line `"…"` opens none, and abandoning there left a
                     // quoted body's `(` live (Architect `cat >> … <<'EOF'`).
                     // #8878 critic: it passes only when every operator so far
-                    // opened a body and none sits at or after it, where its
-                    // own quotes could mask a real `<<`.
-                    let masks = bodiless || ops.last().is_some_and(|(at, _)| *at >= start);
-                    let opens = read.as_ref().is_some_and(|d| masks || !d.is_empty());
+                    // opened a body and none sits on this line.
+                    // #12429: later lines are read in the quote state this
+                    // line carries, so a multi-line `"…"` before a later `<<`
+                    // no longer abandons the scan. A code `<<` that state
+                    // marks quoted opens no body, so the line is bodiless and
+                    // the next unbalanced line abandons.
+                    let here = ops_in(ops, (start, end));
+                    let opens = read
+                        .as_ref()
+                        .is_some_and(|d| bodiless || !here.is_empty() || !d.is_empty());
                     if !own.balanced && opens {
                         return Err(Abandon::NoConfidence(Partial { expanding, bodies }));
                     }
+                    carried = own.end;
                     read
                 }
             };

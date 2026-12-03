@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 // #7685: `CheckStatus`/`DoctorCheck` moved out with the sidecar probes — this
 // file registers checks other modules construct, and no longer builds one.
 use crate::core::doctor::DoctorReport;
+use crate::core::doctor_bounded::{blocking_within, bounded};
 use crate::core::paths::FrameworkPaths;
 // #7259: doctor's claim set now carries liveness, produced in one place by
 // `SessionManager::workspace_claims`.
@@ -33,7 +34,7 @@ use crate::session_manager::worktree_reclaim::{ClaimLiveness, LiveClaims, Worksp
 #[path = "doctor_worktrees.rs"]
 mod doctor_worktrees;
 use doctor_worktrees::check_worktrees;
-pub(crate) use doctor_worktrees::gather_worktree_counts;
+pub(crate) use doctor_worktrees::{InventoryOutcome, gather_worktree_counts};
 pub use doctor_worktrees::{WORKTREE_REMEDIATION_COMMAND, WorktreeOrphanCounts};
 
 // #3605: `check_worktrees` above counts orphaned worktree DIRECTORIES. This is
@@ -177,6 +178,15 @@ use doctor_gh_account::check_gh_account;
 mod doctor_rtk;
 use doctor_rtk::check_rtk;
 
+// #12263: whether `trusty-summarizer` is on PATH.
+#[path = "doctor_summarizer.rs"]
+mod doctor_summarizer;
+use doctor_summarizer::check_summarizer;
+
+// #12266: the installed trusty-architect-sched and its release.
+#[path = "doctor_architect_sched.rs"]
+mod doctor_architect_sched;
+
 // #7097: the `issue_audit_recent` sweep — the unprompted half of the ticketing
 // standard's mechanical read-back. Its own file for the same 500-SLOC reason.
 #[path = "doctor_issue_audit.rs"]
@@ -244,7 +254,7 @@ use doctor_pty_headroom::check_pty_headroom;
 // the prefix line a PM pastes into a brief.
 #[path = "doctor_rust_build_env.rs"]
 mod doctor_rust_build_env;
-use doctor_rust_build_env::check_rust_build_env;
+use doctor_rust_build_env::check_rust_build_env_async;
 // #8928 step 3: the sccache unix-socket server sandboxed builds reach.
 #[path = "doctor_sccache_socket.rs"]
 mod doctor_sccache_socket;
@@ -322,6 +332,11 @@ use doctor_search_pin::check_search_index_pin;
 #[path = "doctor_search_project.rs"]
 mod doctor_search_project;
 use doctor_search_project::check_search_project;
+
+// #10535: daemon-wide index hygiene counts from `search.project.health`.
+#[path = "doctor_search_index_health.rs"]
+mod doctor_search_index_health;
+use doctor_search_index_health::check_search_index_health;
 
 // #9664: `tm doctor --fix` parks what `search_project_duplicate_index` flags.
 #[path = "doctor_search_park.rs"]
@@ -411,8 +426,10 @@ use doctor_sidecars::{check_memory, check_search};
 /// (#gh-account-awareness — surfaces the active github.com identity and warns
 /// on the multi-account ambiguity), the `rtk` probe (issue #7311 — warns when
 /// the binary `tm compress` shells out to is absent and the slower native
-/// fallback is running silently), and the `oauth_token` probe (issue #2246 —
-/// warns when a managed session risks the `CLAUDE_CONFIG_DIR`-keyed Keychain
+/// fallback is running silently), the `summarizer` probe (issue #12263 —
+/// warns with the install command when `trusty-summarizer` is not on PATH or,
+/// #12470, its converter does not answer `trusty-summarizer worker`),
+/// and the `oauth_token` probe (issue #2246 — warns when a managed session risks the `CLAUDE_CONFIG_DIR`-keyed Keychain
 /// login loop), the `skill_staleness` and `legacy_sources` probes (issue #2876
 /// — warn when deployed skills differ from the bundled assets, or when legacy
 /// global instruction sources linger), and the `agent_skills` /
@@ -486,7 +503,7 @@ use doctor_sidecars::{check_memory, check_search};
 /// the one tm-managed `CLAUDE_CONFIG_DIR` tier and nowhere else, so
 /// `check_agents`/`check_agent_skills` probe `paths.agent_deploy_dir()`, which
 /// is the same directory whether or not a `project_dir` was supplied.
-/// Test: `run_doctor_produces_eighty_checks`,
+/// Test: `run_doctor_produces_eighty_four_checks`,
 /// `agents_check_probes_the_managed_config_tier_not_the_workspace`.
 pub async fn run_doctor(
     project_dir: Option<&Path>,
@@ -519,7 +536,8 @@ pub async fn run_doctor(
 /// What: the whole check battery. `active` reaches `check_worktree_disk`
 /// unchanged; the four probes that only ask "which workspaces are live" read
 /// [`live_workspace_paths`], which drops the claims a tmux probe answered for
-/// and found gone.
+/// and found gone. #12403: the slow rows run in one join, each under
+/// [`crate::core::doctor_bounded::ROW_BUDGET`], and are pushed in their historical order.
 /// Test: `a_dead_sessions_org_level_claim_no_longer_hides_orphaned_disk`,
 /// `live_workspace_paths_drops_only_claims_a_probe_found_gone`.
 pub(crate) async fn run_doctor_with_claims(
@@ -635,29 +653,79 @@ pub(crate) async fn run_doctor_with_claims(
         // per-session record store are readable, and whether the render rule
         // produces a figure. `tool_output_compression` above answers whether
         // there is anything to show; this answers whether it could be shown.
-        check_statusline(project_dir, &paths.root),
+        check_statusline(&paths.root),
         agent_skills,
         agent_skills_prose_hints,
     ];
-    checks.push(check_memory(&home).await);
-    checks.push(check_search(&home, project_dir).await);
+    // #12403: the slow rows run concurrently and each is bounded; awaited one
+    // after another they cost about 35 s. Each result is pushed below in the
+    // order it always printed.
+    let (project, paths, egress_home) = (
+        project_dir.map(Path::to_path_buf),
+        active_workspace_paths.to_vec(),
+        home.clone(),
+    );
+    let startup_project = project.clone();
+    let egress = move || check_egress_guard(project.as_deref(), &paths, &egress_home);
+    let startup = move || check_startup_context(startup_project.as_deref());
+    let (
+        memory,
+        search,
+        search_pin,
+        search_project,
+        search_index_health,
+        events,
+        worktrees,
+        worktree_disk,
+        disk_usage,
+        rust_build_env,
+        gh_account,
+        architect_sched,
+        issue_audit,
+        credential_reach,
+        egress_guard,
+        startup_context,
+        auto_memory,
+    ) = tokio::join!(
+        check_memory(&home),
+        check_search(&home, project_dir),
+        check_search_index_pin(&home, project_dir),
+        check_search_project(project_dir),
+        check_search_index_health(),
+        super::doctor_events::check_events(&home),
+        check_worktrees(repos_root, worktree_counts),
+        bounded("worktree_disk", check_worktree_disk(repos_root, active)),
+        check_disk_usage(repos_root, &home),
+        check_rust_build_env_async(project_dir, &home),
+        bounded("gh_account", check_gh_account()),
+        doctor_architect_sched::check_architect_sched_async(),
+        bounded("issue_audit_recent", check_issue_audit_recent(project_dir)),
+        crate::daemon::doctor_credential_reach::check_credential_reach_async(),
+        blocking_within("egress_guard", egress),
+        blocking_within("startup_context", startup),
+        auto_memory_row(project_dir, &home),
+    );
+    checks.push(memory);
+    checks.push(search);
     // #5045: `check_search` above reports the daemon and the DERIVED id; this
     // resolves the id `.mcp.json` actually pins, which is what every `search`
     // call in the session sends.
-    checks.push(check_search_index_pin(&home, project_dir).await);
+    checks.push(search_pin);
     // #9169: the project map — this project's index, live duplicates, second
     // checkouts, and whether the daemon can read the map at all.
-    checks.extend(check_search_project(project_dir).await);
+    checks.extend(search_project);
+    // #10535: beside the `search_project_*` rows, never replacing them.
+    checks.extend(search_index_health);
     // #10042: the trusty-events bus socket — one UDS connect, never TCP.
-    checks.push(super::doctor_events::check_events(&home).await);
-    checks.push(check_worktrees(repos_root, worktree_counts).await);
+    checks.push(events);
+    checks.push(worktrees);
     // #2919: `check_worktrees` above counts ORPHANS and has never reported a
     // byte, so it read identically whether the worktree store held 4 GiB or the
     // 1.1 TiB measured on 2026-07-21. This is the disk half.
-    checks.push(check_worktree_disk(repos_root, active).await);
+    checks.push(worktree_disk);
     // #7497: and this is the mount the store sits ON — the number the
     // `disk.max_usage_pct` gate reads before creating the next worktree.
-    checks.push(check_disk_usage(repos_root, &home).await);
+    checks.push(disk_usage);
     // #8994: what the worktree ledger records — no git, no filesystem walk.
     checks.push(doctor_worktree_registry::check_worktree_registry(&home));
     // See #6868: the rows above measure what disk has ALREADY gone; this one
@@ -666,13 +734,14 @@ pub(crate) async fn run_doctor_with_claims(
     // into an engineer brief. Skips silently on a non-Rust project. Read-only:
     // `tm doctor --fix` creates the directory and seeds the `build:` section,
     // and neither ever touches `~/.cargo/config.toml`.
-    checks.push(check_rust_build_env(project_dir, &home));
+    // #12218: off the runtime thread, so the walk cannot stall other rows' timers.
+    checks.push(rust_build_env);
     checks.push(doctor_sccache_socket::check_sccache_socket(&home));
     // #3605: and this is the identity half — a live worktree keeps its files
     // when the base clone behind it loses its git internals, so every git
     // command there fails while both probes above stay green.
     checks.push(check_base_clones(active_workspace_paths));
-    checks.push(check_gh_account().await);
+    checks.push(gh_account);
     // #7311: whether `rtk` is on PATH. `tm compress` falls back to a slower
     // native compressor without it and says nothing, so an install that never
     // pulled rtk in is otherwise indistinguishable from one that did. Advisory:
@@ -680,11 +749,19 @@ pub(crate) async fn run_doctor_with_claims(
     // BINARY dependency — `rtk init` installs a competing PreToolUse hook and
     // is never run.
     checks.push(check_rtk());
+    // #12263: whether `trusty-summarizer`, which agents use to outline large
+    // files, is on PATH with its converter (#12470). Advisory: Warn with the
+    // install command when either is absent.
+    checks.push(check_summarizer());
+    // #12266: whether the scheduler the Architect's cutover runs is installed,
+    // and from this release. Advisory: Warn when absent, with the install
+    // command; the version probe runs off the async worker.
+    checks.push(architect_sched);
     // #7097: whether the issues opened this week actually carry the milestone,
     // project and component label the ticketing standard requires. Advisory —
     // Warn at worst, and UNDETERMINED (never Ok) when `gh` could not answer,
     // since an audit that did not run has not found the tickets clean.
-    checks.push(check_issue_audit_recent(project_dir).await);
+    checks.push(issue_audit);
     checks.push(check_oauth_token_config());
     // #8236: the row above asks whether a credential is CONFIGURED; this asks
     // whether one is sitting in plaintext in a user-readable LaunchAgent plist.
@@ -696,6 +773,8 @@ pub(crate) async fn run_doctor_with_claims(
     checks.push(
         crate::daemon::doctor_claude_json_secrets::check_claude_json_secrets(
             crate::core::trusty_tools_config::managed_claude_config_dir().as_deref(),
+            // #11195: and the legacy `~/.trusty-mpm/claude-config` root's mode.
+            crate::daemon::doctor_claude_json_secrets::legacy_claude_config_dir().as_deref(),
         ),
     );
     // #8236 item 8: and now the other half — once the value is OUT of the
@@ -703,26 +782,16 @@ pub(crate) async fn run_doctor_with_claims(
     // cannot hang on a Keychain approval dialog either.
     // #8236: `spawn_blocking`, because each provider can park on the store's
     // 3 s bound and this runs on a tokio worker serving `GET /api/v1/doctor`.
-    checks.push(crate::daemon::doctor_credential_reach::check_credential_reach_async().await);
+    checks.push(credential_reach);
     // #7262: the third check names each hook/statusLine command whose binary
     // lives in a Cargo build tree, which the file-counting check above cannot.
-    // #7490: the fourth is the inverse of the first — a lifecycle event a
-    // tm-provisioned file has NO tm hook group for, which no file-counting
-    // check can see because the evidence is what is absent.
-    let (contamination, foreign_conflict, build_tree_binary, missing_tm_group) =
+    // #12077 part 4c: the #7490 `hooks_missing_tm_group` row is retired — a
+    // project file owes tm no hook group.
+    let (contamination, foreign_conflict, build_tree_binary) =
         check_hooks_hygiene(project_dir, active_workspace_paths);
-    checks.extend([
-        contamination,
-        foreign_conflict,
-        build_tree_binary,
-        missing_tm_group,
-    ]);
+    checks.extend([contamination, foreign_conflict, build_tree_binary]);
     // #8454: and whether those files still register the egress guard.
-    checks.push(check_egress_guard(
-        project_dir,
-        active_workspace_paths,
-        &home,
-    ));
+    checks.push(egress_guard);
     // Issue #2997: surface whether managed panes disclaim TCC responsibility so
     // the "trusty-mpm/tmux would like to access data…" prompt class is
     // diagnosable rather than silent. Synchronous + instantaneous (no log scan).
@@ -814,6 +883,10 @@ pub(crate) async fn run_doctor_with_claims(
             &super::doctor_launchd_process_type::launch_agents_dir(&home),
         ),
     );
+    // #12267: a daemon plist still passing `--addr`. Read-only; `--fix` writes.
+    checks.push(super::doctor_launchd_addr_flag::check_launchd_addr_flag_in(
+        &super::doctor_launchd_process_type::launch_agents_dir(&home),
+    ));
     checks.push(super::doctor_tmux_priority::check_tmux_priority());
     // #8926: only trusty-console may listen on TCP (ADR-0032). Read-only.
     checks.push(super::doctor_tcp_listeners::check_tcp_listeners());
@@ -828,10 +901,10 @@ pub(crate) async fn run_doctor_with_claims(
     // ceiling. Warn-only, and it opens no transcript — every reading was taken
     // by the session that owned it, so the row cannot reach another project's
     // session data. Declared in `daemon/mod.rs`; this file is AT the SLOC cap.
-    checks.push(check_startup_context(project_dir));
+    checks.push(startup_context);
     // #7685: whether Claude Code's own auto memory is off for this project.
     // trusty-memory is the memory here; read-only, `tm doctor --fix` writes.
-    checks.push(auto_memory_row(project_dir, &home).await);
+    checks.push(auto_memory);
     // #7673: every `CLAUDE.md` ABOVE the project root, which Claude Code
     // prepends to every session beneath it. No other row looks above the
     // project. Read-only; `tm doctor --fix --yes` is the repair.
@@ -892,18 +965,27 @@ pub async fn run_doctor_for_manager(
     // #7357: the entry point resolves the adopted anchors; every scan beneath
     // it takes them as a parameter.
     let adopted = crate::project::default_adopted_anchors();
-    let inventory = gather_worktree_counts(mgr, &repos_root, &adopted);
-    let mut checks = battery_with_inventory(
-        project_dir,
-        &repos_root,
-        &active,
-        inventory,
-        WORKTREE_INVENTORY_TIMEOUT,
-    )
-    .await;
+    // #12218: the deadline the scan's own thread obeys, equal to the outer bound.
+    let deadline = std::time::Instant::now() + WORKTREE_INVENTORY_TIMEOUT;
+    let inventory = gather_worktree_counts(mgr, &repos_root, &adopted, deadline);
+    // #12403: the two manager rows run beside the battery, not after it.
+    let (mut checks, session_names, channel_taint) = tokio::join!(
+        battery_with_inventory(
+            project_dir,
+            &repos_root,
+            &active,
+            inventory,
+            WORKTREE_INVENTORY_TIMEOUT,
+        ),
+        bounded(
+            "session_names",
+            doctor_session_names::check_session_names(mgr)
+        ),
+        doctor_channel_taint::check_channel_taint(mgr),
+    );
     // #9238: needs the manager's records and tmux driver, so it is added here.
-    checks.push(doctor_session_names::check_session_names(mgr).await);
-    checks.push(doctor_channel_taint::check_channel_taint(mgr).await);
+    checks.push(session_names);
+    checks.push(channel_taint);
     DoctorReport::from_checks(checks)
 }
 
@@ -912,35 +994,46 @@ pub async fn run_doctor_for_manager(
 /// Why: the inventory runs git per worktree and took 70 s+ on a busy host
 /// before `tm doctor` printed a line. Taking the inventory as a future lets a
 /// test hand in one that never finishes.
-/// What: awaits `inventory` for at most `limit`, runs
-/// [`run_doctor_with_claims`] over its counts, and on expiry puts the
-/// `worktrees` timeout row in place of the row that read the count as missing.
-/// Test: `a_never_finishing_inventory_yields_the_worktrees_timeout_row`.
+/// What: runs `inventory` (bounded by `limit`) CONCURRENTLY with
+/// [`run_doctor_with_claims`], then puts the `worktrees` row the inventory
+/// earned in place of the battery's own: its counts, "unavailable", or the
+/// timeout row when the scan hit its deadline or the bound expired.
+/// Test: `a_never_finishing_inventory_yields_the_worktrees_timeout_row`,
+/// `a_deadline_reached_inventory_yields_the_timeout_row_and_the_rest_still_run`,
+/// `a_finished_inventory_puts_its_counts_in_the_worktrees_row`.
 async fn battery_with_inventory(
     project_dir: Option<&Path>,
     repos_root: &Path,
     active: &LiveClaims,
-    inventory: impl std::future::Future<Output = Option<WorktreeOrphanCounts>>,
+    inventory: impl std::future::Future<Output = InventoryOutcome>,
     limit: std::time::Duration,
 ) -> Vec<crate::core::doctor::DoctorCheck> {
+    use crate::core::doctor_bounded::{timeout_row, within};
+    // #12218: the inventory used to run first and alone, so its bound was added
+    // to the battery's time; concurrent, doctor costs the longer of the two.
+    let (outcome, report) = tokio::join!(
+        within("worktrees", limit, inventory),
+        run_doctor_with_claims(project_dir, Some(repos_root), active, None),
+    );
+    let mut checks = report.checks;
     // #11885: past the bound the inventory is a timeout row, never a hang.
-    let (counts, timeout) =
-        match crate::core::doctor_bounded::within("worktrees", limit, inventory).await {
-            Ok(counts) => (counts, None),
-            Err(row) => (None, Some(row)),
-        };
-    let mut checks = run_doctor_with_claims(project_dir, Some(repos_root), active, counts)
-        .await
-        .checks;
-    if let Some(row) = timeout {
-        replace_row(&mut checks, row);
-    }
+    let row = match outcome {
+        Ok(InventoryOutcome::Counts(counts)) => {
+            check_worktrees(Some(repos_root), Some(counts)).await
+        }
+        Ok(InventoryOutcome::Unavailable) => check_worktrees(Some(repos_root), None).await,
+        Ok(InventoryOutcome::DeadlineReached) | Err(_) => timeout_row("worktrees", limit),
+    };
+    replace_row(&mut checks, row);
     checks
 }
 
 /// How long the doctor waits for the reconciled worktree inventory (#11885).
+///
+/// #12218: 20 s alone exceeded the 15 s budget `tm doctor` is held to; the scan
+/// now runs beside the battery and its thread stops itself at this bound.
 pub(crate) const WORKTREE_INVENTORY_TIMEOUT: std::time::Duration =
-    std::time::Duration::from_secs(20);
+    std::time::Duration::from_secs(8);
 
 /// Put `row` in place of the check of the same name, or append it.
 ///
@@ -980,7 +1073,7 @@ fn replace_row(
 /// managed Claude config dir, then calls
 /// [`doctor_auto_memory::check_auto_memory`].
 /// Test: the three verdicts are covered directly in `doctor_auto_memory_tests`;
-/// this wiring is covered by `run_doctor_produces_eighty_checks`.
+/// this wiring is covered by `run_doctor_produces_eighty_four_checks`.
 async fn auto_memory_row(
     project_dir: Option<&Path>,
     home: &Path,

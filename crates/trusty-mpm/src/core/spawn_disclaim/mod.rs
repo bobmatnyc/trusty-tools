@@ -163,6 +163,33 @@ pub fn disclaimed_status(
     cmd.status()
 }
 
+/// [`disclaimed_status`] that calls `on_spawn` with the child's pid after the
+/// spawn and before the wait.
+///
+/// Why: #12308 — the launch shim must write the Architect's launch record for
+/// the `claude` it starts, and only the spawn knows that pid; a record left to
+/// the typing caller is never written when that caller dies first.
+/// What: on macOS (unless [`DISABLE_ENV`] is set) the same disclaimed
+/// `posix_spawnp` as [`disclaimed_status`], then `on_spawn(pid)`, then the
+/// reap. Elsewhere `cmd.spawn()`, `on_spawn(child.id())`, `child.wait()`. A
+/// spawn error returns before `on_spawn` runs, so it never sees a pid of a
+/// process that did not start.
+/// Test: `disclaimed_status_with_pid_hands_over_the_childs_own_pid_12308`.
+pub fn disclaimed_status_with_pid(
+    cmd: &mut std::process::Command,
+    on_spawn: impl FnOnce(u32),
+) -> std::io::Result<std::process::ExitStatus> {
+    #[cfg(target_os = "macos")]
+    {
+        if std::env::var_os(DISABLE_ENV).is_none() {
+            return macos::spawn_status_inherit_disclaimed_with_pid(cmd, on_spawn);
+        }
+    }
+    let mut child = cmd.spawn()?;
+    on_spawn(child.id());
+    child.wait()
+}
+
 /// Spawn `program` with `args` detached from the current process — a
 /// fire-and-forget spawn, matching `Command::spawn()`'s semantics of
 /// returning immediately without waiting for the child — and, on macOS,
@@ -618,6 +645,41 @@ mod tests {
         let status = disclaimed_status(&mut cmd).unwrap();
         unsafe { std::env::remove_var(DISABLE_ENV) };
         assert_eq!(status.code(), Some(3));
+    }
+
+    /// #12308: `on_spawn` gets the spawned child's own pid (the `$$` the
+    /// child writes), before the wait, on the disclaimed and the plain path;
+    /// a spawn error never calls it.
+    #[test]
+    #[serial_test::serial]
+    fn disclaimed_status_with_pid_hands_over_the_childs_own_pid_12308() {
+        for plain in [false, true] {
+            let tmp = tempfile::TempDir::new().unwrap();
+            let out = tmp.path().join("pid");
+            let mut cmd = std::process::Command::new("/bin/sh");
+            cmd.args(["-c", &format!("echo $$ > '{}'", out.display())]);
+            if plain {
+                // SAFETY: single-threaded test setup around the env toggle.
+                unsafe { std::env::set_var(DISABLE_ENV, "1") };
+            }
+            let mut seen = None;
+            let status = disclaimed_status_with_pid(&mut cmd, |pid| seen = Some(pid));
+            if plain {
+                unsafe { std::env::remove_var(DISABLE_ENV) };
+            }
+            assert!(status.unwrap().success());
+            let child: u32 = std::fs::read_to_string(&out)
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap();
+            assert_eq!(seen, Some(child), "plain={plain}");
+        }
+
+        let mut cmd = std::process::Command::new("/nonexistent/not-a-binary-12308");
+        let mut called = false;
+        assert!(disclaimed_status_with_pid(&mut cmd, |_| called = true).is_err());
+        assert!(!called, "on_spawn ran for a process that never started");
     }
 
     // --- ChildHandle::start_kill double-kill-after-reap regression (issue: PR #3037 review) ---

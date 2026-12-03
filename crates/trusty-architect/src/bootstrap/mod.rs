@@ -1,0 +1,244 @@
+//! The port of the Architect bootstrap scripts (#12290 W3b-1): `hydrate.py`,
+//! `init.sh`, `doctor.sh` and `architect-start.sh`.
+//!
+//! Why: the Architect's first-use setup and its "what changed" report move
+//! to Rust before the Python cutover; the scripts stay until then.
+//! What: [`hydrate`] is the fleet report (`trusty-architect-il-jobs hydrate`);
+//! [`init`], [`doctor`] and [`start`] are the checkout setup, the
+//! post-install check and the poller start (`trusty-architect-session init |
+//! doctor | architect-start`). [`run_child`] runs one child the way the
+//! scripts' `subprocess.run` and shell calls do.
+//!
+//! Departures from the scripts, each marked `// #12290:` at its site:
+//! - hydrate: a report whose `datg acts` read failed, whose `datg fresh`
+//!   check gave no answer, or whose `log.jsonl` exists but cannot be read
+//!   shows a `!!` line in the markdown (the script keeps the first in
+//!   `--json` only and drops the other two), and the log case is a `note`;
+//! - hydrate: `dashboard-db list items` that exits non-zero is
+//!   `dashboard read failed (exit N)` (the script reads its stdout anyway);
+//! - hydrate: a `tmux list-sessions` that cannot run is named in the PM
+//!   header and as `pms_error` (the script reports 0 live sessions);
+//! - hydrate: `DATG_CMD`, `DASHBOARD_DB_CMD` and `ARCHITECT_MCP_CMD` replace
+//!   the sibling scripts; the first two default to the Rust ports, the third
+//!   to `python3 <checkout>/scripts/architect-mcp.py`; with no checkout, or
+//!   with neither `INSTRUCTIONS_TRANSCRIPTS` nor `HOME` for `--since auto`,
+//!   it refuses (the script runs from its own directory and reads the
+//!   password database);
+//! - hydrate: an exception the script does not catch is one `hydrate:
+//!   error:` line, exit 1 (the script prints a traceback);
+//! - doctor: `DATG_CMD` replaces `python3 scripts/datg.py` and defaults to the
+//!   Rust port;
+//! - architect-start (#12433: ported to the bundled copy, which stops on a
+//!   failed poller start too): an `rc-restore.sh` that fails or cannot run
+//!   makes the command exit 1 after the rest of its output (the script exits
+//!   0); a `start-fleet-poll.sh` that cannot run is one `architect-start:`
+//!   line where bash prints its own error;
+//! - init: the settings merge error is one `init:` line naming the file (the
+//!   script prints a Python traceback); both exit 1 and leave the settings
+//!   file as it was;
+//! - init, doctor, architect-start: the checkout is the one at or above the
+//!   working directory (the scripts use their own location); none refuses;
+//! - init, doctor: the supervisor grant is read from `<config dir>/.trusty-mpm/
+//!   config.toml` ([`grant_config`]), so `TRUSTY_MPM_CONFIG_DIR` and
+//!   `install.toml` move it as they move tm's (the scripts read under `$HOME`).
+//!
+//! Test: `tests/hydrate_parity.rs`, `tests/bootstrap_parity.rs` (the frozen
+//! scripts' goldens; architect-start's from the bundled copy, #12433), `tests/hydrate_fail_closed.rs` and `tests/bootstrap_fail_closed.rs`.
+
+pub mod doctor;
+pub mod hydrate;
+pub mod init;
+pub mod start;
+
+use std::os::unix::process::ExitStatusExt;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+/// A finished child: Python's `returncode` and its decoded streams.
+#[derive(Debug, Clone)]
+pub(crate) struct Ran {
+    /// The exit code, or minus the signal number.
+    pub(crate) code: i32,
+    /// Standard output, invalid UTF-8 replaced.
+    pub(crate) stdout: String,
+    /// Standard error, invalid UTF-8 replaced.
+    pub(crate) stderr: String,
+}
+
+/// Why a child gave no [`Ran`]: the Python exception class and its text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ChildError {
+    /// `FileNotFoundError`, `PermissionError`, `OSError` or `TimeoutExpired`.
+    pub(crate) class: &'static str,
+    /// `str(e)`.
+    pub(crate) text: String,
+}
+
+/// Why: every child of the four scripts runs with a known environment,
+/// working directory and (for hydrate) deadline.
+/// What: runs `argv` with exactly `environ`, in `cwd` when given; `timeout`
+/// bounds it as `subprocess.run(timeout=...)` does, `None` waits as a shell
+/// does. A child that cannot start or overruns is a [`ChildError`].
+/// Test: `hydrate_goldens_replay_against_the_port`, `start_fails_when_the_poller_does_not_start`.
+pub(crate) fn run_child(
+    argv: &[String],
+    cwd: Option<&Path>,
+    environ: &[(String, String)],
+    timeout: Option<Duration>,
+) -> Result<Ran, ChildError> {
+    let Some(prog) = argv.first() else {
+        return Err(ChildError {
+            class: "IndexError",
+            text: "list index out of range".into(),
+        });
+    };
+    let mut c = Command::new(prog);
+    c.args(&argv[1..]).env_clear().envs(environ.iter().cloned());
+    if let Some(d) = cwd {
+        c.current_dir(d);
+    }
+    let os = |e: std::io::Error| ChildError {
+        class: crate::writers::os_class(&e),
+        text: crate::writers::errno_text(&e, prog),
+    };
+    let (status, out, err) = match timeout {
+        Some(t) => match crate::process::run_bounded(c, t) {
+            Ok(f) => (f.status, f.stdout, f.stderr),
+            Err(crate::process::RunFailure::Timeout) => {
+                return Err(ChildError {
+                    class: "TimeoutExpired",
+                    text: format!("timed out after {} seconds", t.as_secs()),
+                });
+            }
+            Err(crate::process::RunFailure::Spawn(e) | crate::process::RunFailure::Wait(e)) => {
+                return Err(os(e));
+            }
+        },
+        None => {
+            let o = c.stdin(Stdio::null()).output().map_err(os)?;
+            (o.status, o.stdout, o.stderr)
+        }
+    };
+    Ok(Ran {
+        code: status
+            .code()
+            .unwrap_or_else(|| -status.signal().unwrap_or(0)),
+        stdout: String::from_utf8_lossy(&out).into_owned(),
+        stderr: String::from_utf8_lossy(&err).into_owned(),
+    })
+}
+
+/// A command variable `shlex`-split, else `default`; an unsplittable value is an error line.
+pub(crate) fn command_var(
+    env: &dyn Fn(&str) -> Option<String>,
+    prog: &str,
+    name: &str,
+    default: &[String],
+) -> Result<Vec<String>, String> {
+    match env(name).filter(|v| !v.is_empty()) {
+        Some(v) => crate::secondary::shell::split(&v).map_err(|e| format!("{prog}: {name}: {e}\n")),
+        None => Ok(default.to_vec()),
+    }
+}
+
+/// Builds an [`crate::spec_drift::Outcome`].
+pub(crate) fn done(stdout: String, stderr: String, code: i32) -> crate::spec_drift::Outcome {
+    crate::spec_drift::Outcome {
+        stdout,
+        stderr,
+        code,
+    }
+}
+
+/// What the three checkout scripts read.
+pub struct Deps<'a> {
+    /// The environment (`HOME`, `DATG_CMD`).
+    pub env: &'a dyn Fn(&str) -> Option<String>,
+    /// The whole environment, passed to every child.
+    pub environ: &'a [(String, String)],
+    /// The Architect checkout (the scripts' `ROOT`).
+    pub checkout: Option<&'a Path>,
+    /// The datg command when `DATG_CMD` is unset (the il port).
+    pub datg: Vec<String>,
+}
+
+/// The checkout, or the refusal to print.
+/// #12290: no checkout at or above the working directory refuses (the scripts use their own location).
+pub(crate) fn root<'a>(d: &Deps<'a>, prog: &str) -> Result<&'a Path, crate::spec_drift::Outcome> {
+    d.checkout
+        .ok_or_else(|| crate::writers::no_checkout(prog, ""))
+}
+
+/// `grep -qs PATTERN FILE`: a line matches the basic regex `pattern`, read as
+/// literal text with `.` matching any character (a checkout path has no other
+/// regex character); a file that cannot be read never matches.
+pub(crate) fn grep_qs(file: &Path, pattern: &str) -> bool {
+    let Ok(bytes) = std::fs::read(file) else {
+        return false;
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    let pat: Vec<char> = pattern.chars().collect();
+    text.split('\n').any(|line| {
+        let c: Vec<char> = line.chars().collect();
+        pat.is_empty()
+            || c.windows(pat.len())
+                .any(|w| w.iter().zip(&pat).all(|(x, p)| *p == '.' || x == p))
+    })
+}
+
+/// The tm config file holding the supervisor grant: `<config dir>/.trusty-mpm/
+/// config.toml`, the config dir from [`crate::install_paths::config_dir`].
+///
+/// Why: tm reads the grant under its resolved config dir, so `init` and
+/// `doctor` must look in the same file (path-literal gate, #11821).
+/// What: `None` without `HOME` or when the config dir does not resolve (a
+/// relative env value, a broken `install.toml`; traced at debug level), which
+/// the callers read as "no grant". With neither override the path is
+/// `$HOME/.trusty-mpm/config.toml`, the scripts' path.
+/// Test: `grant_config_is_the_scripts_path_and_follows_the_config_dir`.
+pub(crate) fn grant_config(env: &dyn Fn(&str) -> Option<String>) -> Option<std::path::PathBuf> {
+    let base = env("HOME")?;
+    match crate::install_paths::config_dir(Path::new(&base), env) {
+        Ok(dir) => Some(dir.path.join(".trusty-mpm").join("config.toml")),
+        Err(e) => {
+            tracing::debug!(error = %e, "tm config dir did not resolve");
+            None
+        }
+    }
+}
+
+/// `tmux ARGS` with the scripts' environment; `None` when tmux cannot run.
+pub(crate) fn tmux(environ: &[(String, String)], args: &[&str]) -> Option<Ran> {
+    let mut argv = vec!["tmux".to_owned()];
+    argv.extend(args.iter().map(|a| (*a).to_owned()));
+    run_child(&argv, None, environ, None).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::grant_config;
+
+    #[test]
+    fn grant_config_is_the_scripts_path_and_follows_the_config_dir() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let base = tmp.path().to_string_lossy().into_owned();
+        let plain = |k: &str| (k == "HOME").then(|| base.clone());
+        assert_eq!(
+            grant_config(&plain),
+            Some(tmp.path().join(".trusty-mpm/config.toml"))
+        );
+        let moved = |k: &str| match k {
+            "HOME" => Some(base.clone()),
+            "TRUSTY_MPM_CONFIG_DIR" => Some("/elsewhere".to_owned()),
+            _ => None,
+        };
+        assert_eq!(
+            grant_config(&moved),
+            Some(std::path::PathBuf::from(
+                "/elsewhere/.trusty-mpm/config.toml"
+            ))
+        );
+        assert_eq!(grant_config(&|_: &str| None), None);
+    }
+}

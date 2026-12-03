@@ -55,16 +55,26 @@
 #                   whose pane and its child ignore HUP and TERM; after
 #                   teardown the server is gone, both processes are dead and
 #                   the exit is 0; skips without tmux
-#     teardown-survivor  (#10922) a stub daemon leaves a process outside tmux
-#                   with its cwd under <dir>; the launcher names its pid and
-#                   exits 1
+#     teardown-survivor  (#12423) a stub daemon leaves a process outside tmux
+#                   with its cwd under <dir>; teardown stops it, exit 0
+#     teardown-foreign  (#10922, #12423) a holder of <dir> the daemon did not
+#                   spawn is named, left running, exit 1
+#     stop-after-launcher-kill  (#12519) the launcher is SIGKILLed while a
+#                   stub daemon runs beside a setsid-style orphan holding
+#                   <dir>/data; `--stop --dir` stops both, exit 0
+#     stop-unmarked (#12519) `--stop` on a dir with no marker refuses, exit 1
+#     stop-live-launcher  (#12519) while the launcher runs, `--stop` refuses
+#                   (exit 1, naming the launcher pid) with daemon.pid present
+#                   and with it removed; launcher and daemon stay alive
+#     dir-broad     (#12423) --dir / or the real home's parent refuses (dry
+#                   run), so teardown never sweeps a broad dir
 #     teardown-symlink-entry  (#10922) a socket entry symlinked to a scratch
 #                   decoy socket is skipped: no tmux call names it or its target
 #     teardown-symlink-dir  (#10922) tmux-<uid> symlinked to a scratch decoy
 #                   dir refuses the tmux step: no tmux call, exit 1
 #     teardown-dead-pane  (#10922) a pane tmux reports dead is never signalled
-#     teardown-socket-survivor  (#10922) a process with cwd / holding a bound
-#                   unix socket under <dir> is named; exit 1
+#     teardown-socket-survivor  (#10922, #12423) an orphaned helper with cwd /
+#                   holding a bound unix socket under <dir> is stopped; exit 0
 #     teardown-find-probe-failed  (#10922) the Linux probe on a find that
 #                   cannot print links (fake find, fake SANDBOX_PROC) exits 1
 #                   naming the check; runs on macOS and Linux.
@@ -303,6 +313,10 @@ else
   ln -s "$REAL" "$TMP_ROOT/home-link"
   expect_refusal symlink-home 1 "resolves to the real home" \
     --bin "$STUB" --dir "$TMP_ROOT/home-link" --dry-run
+  # #12423: teardown sweeps <dir>; a broad one refuses before anything runs.
+  REALP="$(cd "$REAL" && pwd -P)"
+  expect_refusal "dir-broad /" 1 "refused: --dir: / is a system directory" --bin "$STUB" --dir / --dry-run
+  expect_refusal "dir-broad ${REALP%/*}" 1 "refused: --dir: ${REALP%/*} is" --bin "$STUB" --dir "${REALP%/*}" --dry-run
 fi
 
 expect_refusal missing-dir 1 "not an existing directory" \
@@ -489,8 +503,8 @@ else
   echo "skip teardown-ws: no tmux"
 fi
 
-# 10c. teardown-survivor (#10922): a process outside tmux with its cwd under
-# <dir> is not the launcher's to kill; teardown names it and exits 1.
+# 10c. teardown-survivor (#12423): a helper the daemon spawned outside tmux,
+# orphaned with its cwd under <dir>, is stopped; teardown exits 0.
 DIRSV="$TMP_ROOT/casesv"
 mkdir -p "$DIRSV"
 SV_STUB="$TMP_ROOT/stub-sv-tm"
@@ -504,13 +518,132 @@ set -e
 SVPID="$(cat "$DIRSV/home/sv-pid" 2>/dev/null || true)"
 if [ -z "$SVPID" ]; then
   fail teardown-survivor "the stub never started its process"
-elif [ "$STATUSSV" -ne 1 ] || ! printf '%s' "$OUTSV" | grep -q "teardown left processes under $DIRSV:.* $SVPID"; then
-  fail teardown-survivor "exit $STATUSSV (want 1), survivor $SVPID not named"
+elif [ "$STATUSSV" -ne 0 ] || kill -0 "$SVPID" 2>/dev/null; then
+  fail teardown-survivor "exit $STATUSSV (want 0), helper $SVPID alive: $(kill -0 "$SVPID" 2>/dev/null && echo yes || echo no)"
   printf '%s\n' "$OUTSV" | sed 's/^/    /'
 else
   pass teardown-survivor
 fi
 [ -z "$SVPID" ] || kill -KILL "$SVPID" 2>/dev/null || true
+
+# 10c'. teardown-foreign (#10922, #12423): a holder of <dir> the daemon did not
+# spawn (here a sleep this selftest owns) is not the launcher's to kill;
+# teardown names it, leaves it running and exits 1.
+DIRFO="$TMP_ROOT/casefo"
+mkdir -p "$DIRFO/home"
+(cd "$DIRFO/home" && exec sleep 617) &
+FOPID=$!
+set +e
+OUTFO="$(env -i PATH="$PATH" bash "$LAUNCHER" --bin "$STUB" --dir "$DIRFO" 2>&1)"
+STATUSFO=$?
+set -e
+if [ "$STATUSFO" -ne 1 ] || ! kill -0 "$FOPID" 2>/dev/null \
+  || ! printf '%s' "$OUTFO" | grep -q "teardown left processes under $DIRFO:.* $FOPID"; then
+  fail teardown-foreign "exit $STATUSFO (want 1), holder $FOPID not named or not alive"
+  printf '%s\n' "$OUTFO" | sed 's/^/    /'
+else
+  pass teardown-foreign
+fi
+kill -KILL "$FOPID" 2>/dev/null || true
+wait "$FOPID" 2>/dev/null || true
+
+# 10c''. stop-after-launcher-kill (#12519): a SIGKILLed launcher runs no
+# teardown; its daemon and the daemon's orphaned helper holding <dir>/data
+# (as trusty-memory's setsid daemon does) survive until `--stop --dir`.
+DIRST="$TMP_ROOT/casest"
+mkdir -p "$DIRST"
+ST_STUB="$TMP_ROOT/stub-st-tm"
+# shellcheck disable=SC2016  # expands in the stub, not here
+printf '%s\n' '#!/bin/sh' \
+  '( (cd "$TRUSTY_DATA_DIR_OVERRIDE" && exec sleep 619) > /dev/null 2>&1 & echo $! > "$HOME/mem-pid" )' \
+  'echo $$ > "$HOME/tm-pid"' 'exec sleep 621 > /dev/null 2>&1' > "$ST_STUB"
+chmod +x "$ST_STUB"
+env -i PATH="$PATH" bash "$LAUNCHER" --bin "$ST_STUB" --dir "$DIRST" > "$TMP_ROOT/st-launch.log" 2>&1 &
+STLAUNCH=$!
+STTM=""; STMEM=""
+# 60 s: a loaded host took 18 s to run the stub once.
+for _ in $(seq 1 600); do
+  STTM="$(cat "$DIRST/home/tm-pid" 2>/dev/null || true)"
+  STMEM="$(cat "$DIRST/home/mem-pid" 2>/dev/null || true)"
+  [ -z "$STTM" ] || [ -z "$STMEM" ] || break
+  sleep 0.1
+done
+kill -KILL "$STLAUNCH" 2>/dev/null || true
+wait "$STLAUNCH" 2>/dev/null || true
+if [ -z "$STTM" ] || [ -z "$STMEM" ] || ! kill -0 "$STTM" 2>/dev/null || ! kill -0 "$STMEM" 2>/dev/null; then
+  fail stop-after-launcher-kill "the stub daemon or its helper was not running after the launcher died"
+else
+  set +e
+  OUTST="$(env -i PATH="$PATH" bash "$LAUNCHER" --stop --dir "$DIRST" 2>&1)"
+  STATUSST=$?
+  set -e
+  sleep 0.5
+  if [ "$STATUSST" -ne 0 ] || kill -0 "$STTM" 2>/dev/null || kill -0 "$STMEM" 2>/dev/null; then
+    fail stop-after-launcher-kill "exit $STATUSST (want 0), daemon $STTM or helper $STMEM still alive"
+    printf '%s\n' "$OUTST" | sed 's/^/    /'
+  else
+    pass stop-after-launcher-kill
+  fi
+fi
+[ -z "$STTM" ] || kill -KILL "$STTM" 2>/dev/null || true
+[ -z "$STMEM" ] || kill -KILL "$STMEM" 2>/dev/null || true
+
+# stop-unmarked (#12519): no marker, no teardown.
+DIRSU="$TMP_ROOT/casesu"
+mkdir -p "$DIRSU"
+set +e
+OUTSU="$(env -i PATH="$PATH" bash "$LAUNCHER" --stop --dir "$DIRSU" 2>&1)"
+STATUSSU=$?
+set -e
+if [ "$STATUSSU" -eq 1 ] && printf '%s' "$OUTSU" | grep -q "has no sandbox marker"; then
+  pass stop-unmarked
+else
+  fail stop-unmarked "exit $STATUSSU (want 1): $OUTSU"
+fi
+
+# stop-live-launcher (#12519): --stop keys on the launcher's own pid@start,
+# so it refuses with daemon.pid present and with daemon.pid gone.
+DIRLL="$TMP_ROOT/casell"
+mkdir -p "$DIRLL"
+LL_STUB="$TMP_ROOT/stub-ll-tm"
+# shellcheck disable=SC2016  # expands in the stub, not here
+printf '%s\n' '#!/bin/sh' 'echo $$ > "$HOME/ll-pid"' 'exec sleep 623 > /dev/null 2>&1' > "$LL_STUB"
+chmod +x "$LL_STUB"
+env -i PATH="$PATH" bash "$LAUNCHER" --bin "$LL_STUB" --dir "$DIRLL" > "$TMP_ROOT/ll-launch.log" 2>&1 &
+LLLAUNCH=$!
+LLTM=""
+# 60 s: a loaded host took 18 s to run a stub once.
+for _ in $(seq 1 600); do
+  LLTM="$(cat "$DIRLL/home/ll-pid" 2>/dev/null || true)"
+  [ -z "$LLTM" ] || [ ! -s "$DIRLL/daemon.pid" ] || break
+  sleep 0.1
+done
+ll_refuses() {
+  local out status
+  set +e
+  out="$(env -i PATH="$PATH" bash "$LAUNCHER" --stop --dir "$DIRLL" 2>&1)"
+  status=$?
+  set -e
+  if [ "$status" -eq 1 ] && printf '%s' "$out" | grep -q "launcher pid $LLLAUNCH still runs" \
+    && kill -0 "$LLLAUNCH" 2>/dev/null && kill -0 "$LLTM" 2>/dev/null; then
+    return 0
+  fi
+  printf '%s\n' "exit $status: $out" | sed 's/^/    /'
+  return 1
+}
+if [ -z "$LLTM" ] || ! kill -0 "$LLTM" 2>/dev/null; then
+  fail stop-live-launcher "the stub daemon never started"
+elif ! ll_refuses; then
+  fail stop-live-launcher "--stop did not refuse with daemon.pid present"
+elif ! rm -f "$DIRLL/daemon.pid" || ! ll_refuses; then
+  fail stop-live-launcher "--stop did not refuse with daemon.pid absent"
+else
+  pass stop-live-launcher
+fi
+# The launcher's own TERM path stops its daemon and tears down.
+kill -TERM "$LLLAUNCH" 2>/dev/null || true
+wait "$LLLAUNCH" 2>/dev/null || true
+[ -z "$LLTM" ] || kill -KILL "$LLTM" 2>/dev/null || true
 
 # 10d-10f use a fake tmux that logs every call and answers no list-sessions;
 # $TMP_ROOT/fake-panes, when present, answers list-panes. The paths are baked
@@ -602,8 +735,9 @@ if command -v python3 >/dev/null 2>&1; then
   fi
   kill -KILL "$SRVDP" "$DEADDP" 2>/dev/null || true
 
-  # 10g. teardown-socket-survivor (#10922): a process with its cwd at / that
-  # holds a bound unix socket under <dir> is a survivor; exit 1 names it.
+  # 10g. teardown-socket-survivor (#10922, #12423): an orphaned helper with
+  # its cwd at / that holds a bound unix socket under <dir> is found by the
+  # socket alone and stopped; exit 0.
   DIRSS="$TMP_ROOT/casess"
   mkdir -p "$DIRSS"
   SS_STUB="$TMP_ROOT/stub-ss-tm"
@@ -620,8 +754,9 @@ if command -v python3 >/dev/null 2>&1; then
   SSPID="$(cat "$DIRSS/home/ss-pid" 2>/dev/null || true)"
   if [ -z "$SSPID" ] || [ ! -S "$DIRSS/home/held.sock" ]; then
     fail teardown-socket-survivor "the stub never bound its socket"
-  elif [ "$STATUSSS" -ne 1 ] || ! printf '%s' "$OUTSS" | grep -q "teardown left processes under $DIRSS:.* $SSPID"; then
-    fail teardown-socket-survivor "exit $STATUSSS (want 1), socket holder $SSPID not named"
+  elif [ "$STATUSSS" -ne 0 ] || kill -0 "$SSPID" 2>/dev/null \
+    || ! printf '%s' "$OUTSS" | grep -q "stopping orphan pid $SSPID holding "; then
+    fail teardown-socket-survivor "exit $STATUSSS (want 0), socket holder $SSPID not named or still alive"
     printf '%s\n' "$OUTSS" | sed 's/^/    /'
   else
     pass teardown-socket-survivor

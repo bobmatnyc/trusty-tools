@@ -145,6 +145,10 @@ pub(crate) async fn run_daemon(
     let lock_path = trusty_mpm::core::discovery::lock_file_path();
     let rpc = bind_socket_then_publish(&socket_path, &lock_path).await?;
 
+    // #12107: bring every existing gh shim to the current template before the
+    // first spawn can run one; only the daemon that won the socket does it.
+    refresh_gh_shims_at_start();
+
     // Auto-start the Telegram bot alongside the daemon when a bot token is
     // configured. `resolve_token` honours `.env.local` → `.env` → the process
     // environment, so a single dotenv file configures both the daemon and the
@@ -159,7 +163,7 @@ pub(crate) async fn run_daemon(
     });
 
     // Clean up the lock file on shutdown for BOTH Ctrl-C (SIGINT) and SIGTERM.
-    // `tm restart` stops the old daemon with `pkill`, which sends SIGTERM — if we
+    // `tm restart` and `tm stop` send the old daemon SIGTERM (#12226) — if we
     // only trapped SIGINT the lock file would leak with a dead PID, and the next
     // client's `resolve_daemon_url` would fall back to the default port (often
     // occupied by an unrelated process) and report "daemon unreachable".
@@ -194,12 +198,43 @@ pub(crate) async fn run_daemon(
     unpublish_if_failed(served, &lock_path)
 }
 
+/// Re-render tm's gh shims at daemon start and log the outcome (#12107).
+///
+/// What: [`trusty_mpm::core::gh_shim_refresh::refresh_gh_shims`] over tm's
+/// state root, which logs each shim it keeps. A summary line follows: warn
+/// when any shim was kept or the state root is unresolved, info otherwise.
+/// Never fails the start.
+/// Test: the decisions are `refresh_gh_shims`'s; this only resolves the root.
+fn refresh_gh_shims_at_start() {
+    let root = match trusty_mpm::core::paths::FrameworkPaths::try_default() {
+        Ok(paths) => paths.root,
+        Err(e) => {
+            tracing::warn!("gh shim refresh skipped: tm's config dir is unresolved: {e}");
+            return;
+        }
+    };
+    let report = trusty_mpm::core::gh_shim_refresh::refresh_gh_shims(&root);
+    let (refreshed, current, failed) = (
+        report.refreshed.len(),
+        report.current.len(),
+        report.failed.len(),
+    );
+    if failed > 0 {
+        tracing::warn!(
+            "gh shim refresh: {refreshed} rewritten, {current} current, {failed} kept unchanged after an error"
+        );
+    } else {
+        tracing::info!("gh shim refresh: {refreshed} rewritten, {current} current");
+    }
+}
+
 /// The deprecation line for `--addr` / `TRUSTY_MPM_ADDR`, when either was set.
 ///
 /// Why (#6288 S3a): the daemon binds no TCP port, but the host
 /// launchd plist still passes `--addr 127.0.0.1:7880` and restarts a failed
 /// daemon every 10 s. A hard error would crash-loop it, so the value is
-/// accepted, ignored and named once in the log. Removal is due in 2.0.0.
+/// accepted, ignored and named once in the log. #12267: kept through 2.0.x;
+/// removal waits for 3.0.0, after the `launchd_addr_flag` plist fix ships.
 /// What: `Some(line)` naming the ignored value when `addr` is set, else `None`.
 /// Test: `addr_deprecation_notice_names_the_ignored_value`;
 /// `a_busy_addr_flag_is_ignored_and_logged_once` proves it is logged once.
@@ -208,7 +243,8 @@ fn addr_deprecation_notice(addr: Option<&str>) -> Option<String> {
         format!(
             "--addr / TRUSTY_MPM_ADDR is deprecated and ignored (got {value:?}): the \
              daemon serves its Unix socket only (#6288, ADR-0032); the flag is \
-             removed in 2.0.0"
+             removed in 3.0.0 — run `tm doctor --fix --yes` to drop it from the \
+             launchd plist"
         )
     })
 }
@@ -591,7 +627,13 @@ mod tests {
             "the line says the value is ignored: {line}"
         );
         assert!(line.contains("127.0.0.1:7880"), "names the value: {line}");
-        assert!(line.contains("2.0.0"), "names the removal release: {line}");
+        // #12267: the flag survives every 2.0.x release.
+        assert!(line.contains("3.0.0"), "names the removal release: {line}");
+        assert!(!line.contains("2.0.0"), "2.0.x keeps the flag: {line}");
+        assert!(
+            line.contains("tm doctor --fix"),
+            "names the migration: {line}"
+        );
     }
 
     /// `run_daemon` must refuse `--tailscale` before doing anything else —

@@ -82,6 +82,7 @@ pub(crate) const ROUTES: &[(&str, &str, &str)] = &[
     ("GET", "/sessions/{id}/output", "mpm.sessions.output"),
     ("GET", "/sessions/{id}/pane", "mpm.sessions.pane"),
     ("PATCH", "/sessions/{id}/pid", "mpm.sessions.set_pid"),
+    ("PATCH", "/sessions/{id}/name", "mpm.sessions.rename"),
     (
         "GET",
         "/sessions/{id}/events/poll",

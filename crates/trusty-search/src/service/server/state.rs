@@ -589,6 +589,10 @@ pub struct SearchAppState {
     /// `POST /warm`, `GET /warm/status`, their socket twins, and the
     /// idle-eviction and residency tickers that honour the pins.
     pub warm: Arc<super::warm_all::WarmTracker>,
+    /// #10533: tm's last pulled active-project set. Written by the residency
+    /// pull ticker, read by the residency sweep to pin members and park
+    /// non-members after the grace period.
+    pub residency_pins: Arc<super::residency_pins::ResidencyPins>,
 }
 
 /// Per-boot summary of warm-boot index loading, surfaced on `GET /health`.
@@ -614,6 +618,12 @@ pub struct WarmBootSummary {
     pub indexes_loaded: usize,
     /// Number of indexes skipped because their volume was TCC-denied
     /// (PermissionDenied error or probe timeout on an external volume).
+    /// #12365: `/health` reports the LIVE count of entries, and `roots.toml`
+    /// roots, still held back by a probe stall. One that loads leaves the
+    /// count. One whose root answers its re-probe but then fails to restore
+    /// (a TCC denial) is marked failed: its signal moves from this field and
+    /// `warm_boot_degraded` to `indexes_failed`, which does not set
+    /// `warm_boot_degraded`.
     pub indexes_skipped_tcc: usize,
     /// Number of indexes skipped due to scan timeout (not TCC — slow or
     /// network-backed filesystem). Issue #1091: these are counted in

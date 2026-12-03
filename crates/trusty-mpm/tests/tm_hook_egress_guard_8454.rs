@@ -314,12 +314,32 @@ fn egress_denies_malformed_payloads() {
     }
 }
 
+/// The guard's stdin read deadline, mirrored from `hook_stdin::PM_GUARD_STDIN_TIMEOUT`
+/// (a private item of the `tm` binary, unreachable from this test crate).
+const GUARD_READ_DEADLINE: Duration = Duration::from_secs(5);
+
+/// How long the test holds stdin open waiting for the guard's deny.
+///
+/// Why (#12414): a 9 s wall clock from spawn left 4 s for a cold debug-binary
+/// start and scheduling, and a host at load average 12 used it up. The 10 s
+/// hook-timeout budget is pinned by
+/// `guard_read_budget_leaves_the_audit_post_inside_the_hook_timeout` on the
+/// constants, so this ceiling only has to tell "exits on its deadline" from
+/// "never exits while stdin is open". A guard that does not enforce its
+/// deadline waits for EOF forever, so any finite ceiling catches it; six hook
+/// timeouts matches the #8078 megabyte ceiling.
+const STDIN_HELD_OPEN_CEILING: Duration = Duration::from_secs(60);
+
 /// 🔴 #8454 S1 (§4): a stdin still open at the read deadline denies, and the
 /// guard exits with that deny while stdin stays open — Claude Code discards
 /// the output of a hook it cancels.
+/// #12414: the deny must name the read timeout and arrive no earlier than the
+/// deadline; neither check depends on how loaded the host is.
 #[test]
 fn egress_denies_a_stdin_left_open_past_the_deadline() {
     let data = tempfile::tempdir().expect("data dir");
+    // #12414: the deadline starts after spawn, so the exit cannot precede this.
+    let spawned = std::time::Instant::now();
     let mut child = guard_command(data.path(), &[])
         .stdin(Stdio::piped())
         .spawn()
@@ -336,8 +356,10 @@ fn egress_denies_a_stdin_left_open_past_the_deadline() {
         let _ = child_stdout.read_to_end(&mut out);
         let _ = tx.send(out);
     });
-    // Past the 5 s read deadline, short of the 10 s hook timeout.
-    let stdout = rx.recv_timeout(std::time::Duration::from_secs(9));
+    // #12414: a load-tolerant ceiling replaces the 9 s wall clock; stdin
+    // stays open for all of it, so a guard waiting for EOF never answers.
+    let stdout = rx.recv_timeout(STDIN_HELD_OPEN_CEILING);
+    let answered = spawned.elapsed();
     drop(stdin);
     let status = child.wait().expect("wait for the guard");
     let stdout = stdout.expect("the guard must exit while stdin is still open");
@@ -347,6 +369,16 @@ fn egress_denies_a_stdin_left_open_past_the_deadline() {
         stderr: Vec::new(),
     };
     assert_denied(&out, "stdin held open");
+    // #12414: the deny is the read deadline's, not some earlier fault's.
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("stdin was not closed within"),
+        "the deny must name the read timeout: {text}"
+    );
+    assert!(
+        answered >= GUARD_READ_DEADLINE,
+        "the guard answered after {answered:?}, before its {GUARD_READ_DEADLINE:?} read deadline"
+    );
 }
 
 /// A `PreToolUse` payload for `tool` with `input` as its `tool_input`.
@@ -590,7 +622,8 @@ pub(crate) const REPRO_HANG_GUARD_9720: Duration = Duration::from_secs(300);
 ///
 /// #11031: linear scans give 2 at most, and the fixed start-up cost pulls it
 /// lower: 1.6 on EVO (90 ms to 142 ms), on main and on the #9720 fix alike.
-/// The quadratic scans #9720 removed give about 4.
+/// The quadratic scans #9720 removed give about 4. #12356: measured as the
+/// least CPU time per size over five interleaved half-then-full rounds.
 const LINE_DOUBLING_RATIO_9720: f64 = 3.0;
 
 /// A hook's output and the CPU time it used, user plus system.
@@ -706,16 +739,19 @@ fn bash_egress_judges_the_dense_heredoc_repro_in_bounded_time_9720() {
 // #11031: a scaling check, which no host speed or load can move much.
 #[test]
 fn bash_egress_heredoc_line_cpu_grows_linearly_9720() {
-    // The least CPU time of three runs, so one run slowed by a busy core
-    // cannot fake growth.
-    let least = |budget| {
-        (0..3)
-            .map(|_| judge_egress_9720(heredoc_line_9720(budget)).cpu)
-            .min()
-            .expect("three runs")
-    };
-    let (half, full) = (least(32_768), least(65_536));
+    // Five rounds, each one half-size run then one full-size run; each size
+    // keeps its least CPU time, so one run slowed by a busy core cannot fake
+    // growth.
+    // #12356: interleaved, so a burst of load slows runs of both sizes; three
+    // half-size runs then three full-size ones let one burst inflate a whole
+    // size (3.47x on a loaded CI runner).
+    let (mut half, mut full) = (Duration::MAX, Duration::MAX);
+    for _ in 0..5 {
+        half = half.min(judge_egress_9720(heredoc_line_9720(32_768)).cpu);
+        full = full.min(judge_egress_9720(heredoc_line_9720(65_536)).cpu);
+    }
     let ratio = full.as_secs_f64() / half.as_secs_f64().max(1e-3);
+    eprintln!("#12356: doubling ratio {ratio:.2} ({half:?} -> {full:?})");
     assert!(
         ratio <= LINE_DOUBLING_RATIO_9720,
         "doubling a `<<` line grew CPU time {ratio:.2}x ({half:?} -> {full:?}), over \

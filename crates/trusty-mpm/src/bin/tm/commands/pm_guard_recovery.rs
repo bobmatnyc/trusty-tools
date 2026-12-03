@@ -11,12 +11,18 @@
 //! written as one plain command ([`is_recovery_command`]). [`failure_verdict`]
 //! turns a guard failure into `None` (allow) for those and a policy-tagged
 //! deny carrying [`RECOVERY_NOTE`] for everything else.
+//! #12435 (owner ruling 12-02): that refusal binds only the Architect's
+//! session ([`FailMode::Closed`]); a PM or agent Claude Code session fails
+//! open ([`FailMode::Open`]), so a timeout, error or panic allows the call.
 //! Test: `pm_guard_recovery_tests.rs`.
 
+use std::ffi::OsStr;
 use std::path::PathBuf;
 
 use serde_json::Value;
+use trusty_mpm::core::architect_compat::is_architect_stamp;
 use trusty_mpm::core::guard_policy::GuardPolicy;
+use trusty_mpm::core::session_profile::SESSION_PROFILE_ENV;
 
 use crate::commands::pm_guard_architect_envfile::evaluate_secret_file_read_gated;
 use crate::commands::pm_guard_floor::ArchitectGate;
@@ -129,18 +135,60 @@ pub(crate) fn recovery_allows(payload: &Value) -> bool {
             .is_some_and(is_recovery_command)
 }
 
+/// How a failed guard answers in this session (#12435).
+///
+/// Why: owner ruling 12-02 — guards for Claude Code PM and agent sessions
+/// fail permissive; the bound Architect keeps its fail-closed guard
+/// (DOC-86). trusty-code sessions run no `tm hook --pm-guard`.
+/// What: `Closed` applies the #10641 refusal and recovery allowlist; `Open`
+/// allows the call.
+/// Test: `a_pm_or_agent_session_fails_open_12435`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FailMode {
+    /// A PM or agent session: a failed guard allows the call.
+    Open,
+    /// The Architect's session: a failed guard refuses all but recovery.
+    Closed,
+}
+
+impl FailMode {
+    /// `Closed` only for an Architect launch stamp; an absent or other stamp
+    /// is `Open`, so a spoofed stamp can only make the guard stricter.
+    pub(crate) fn from_stamp(stamp: Option<&OsStr>) -> Self {
+        if is_architect_stamp(stamp) {
+            Self::Closed
+        } else {
+            Self::Open
+        }
+    }
+
+    /// This process's mode, from `TRUSTY_MPM_SESSION_PROFILE`.
+    pub(crate) fn ambient() -> Self {
+        Self::from_stamp(std::env::var_os(SESSION_PROFILE_ENV).as_deref())
+    }
+}
+
 /// The verdict for a guard that failed (`how`) on `payload` (#10641).
 ///
 /// Why: one answer for the panic, error and timeout arms, so they cannot
 /// drift. A payload the guard never read gets no allowlist.
-/// What: `None` (allow, nothing printed) when [`recovery_allows`] accepts the
-/// payload; otherwise the `policy` deny naming `how` and [`RECOVERY_NOTE`].
-/// Test: `a_failure_denies_a_write_and_allows_a_recovery_command`.
+/// What: under [`FailMode::Open`] `None` (allow) with one stderr line
+/// (#12435). Under [`FailMode::Closed`], `None` when [`recovery_allows`]
+/// accepts the payload; otherwise the `policy` deny naming `how` and
+/// [`RECOVERY_NOTE`].
+/// Test: `a_failure_denies_a_write_and_allows_a_recovery_command`,
+/// `a_pm_or_agent_session_fails_open_12435`.
 pub(crate) fn failure_verdict(
     policy: &GuardPolicy,
     how: &str,
     payload: Option<&Value>,
+    mode: FailMode,
 ) -> Option<Value> {
+    // #12435: a PM or agent session fails open on timeout, error or panic.
+    if mode == FailMode::Open {
+        eprintln!("tm pm-guard: {how}; the call runs (fail-open, #12435)");
+        return None;
+    }
     if payload.is_some_and(recovery_allows) {
         return None;
     }

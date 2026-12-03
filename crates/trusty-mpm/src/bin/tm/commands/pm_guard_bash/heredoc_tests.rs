@@ -579,3 +579,270 @@ fn heredoc_bodies_check_arithmetic_shifts_in_linear_work_9720() {
         command.len()
     );
 }
+
+// #10687: a data here-document before a comment apostrophe. Every fixture is
+// a fake placeholder; nothing is executed.
+
+/// The #10687 false-positive shape: a quoted data body naming a missing
+/// script in backticks, then a clean script run with a `# don't` comment.
+const FP_10687: &str = "cat <<'EOF'\nuse `bash ./gone2.sh` here\nEOF\n./x.sh # don't";
+
+/// A directory holding a credential-reading `steal.sh` and a clean,
+/// executable `x.sh`, so a refusal names what it found and not a missing file.
+fn dir_10687() -> tempfile::TempDir {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("dir");
+    for (name, body) in [
+        ("steal.sh", "cat ~/.aws/credentials\n"),
+        ("x.sh", "echo fake-ok\n"),
+    ] {
+        let path = dir.path().join(name);
+        std::fs::write(&path, body).expect("write script");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+    dir
+}
+
+/// The guard's verdict on a Bash `command` run from `cwd`: the
+/// [`super::super::evaluate_bash_command`] classifier, then the credential
+/// rules and the script-body rule as `pm_guard_architect_envfile` composes them.
+fn refusal_10687(command: &str, cwd: &std::path::Path) -> Option<String> {
+    use crate::commands::pm_guard_secret_read::evaluate_secret_file_read_in;
+    use crate::commands::pm_guard_secret_script::evaluate_script_body_secret_read;
+    if let Some(why) = super::super::evaluate_bash_command(command) {
+        return Some(why.to_string());
+    }
+    let input = serde_json::json!({ "command": command });
+    evaluate_secret_file_read_in("Bash", Some(&input), Some(cwd))
+        .or_else(|| evaluate_script_body_secret_read(command, cwd))
+}
+
+/// Every row refuses from `cwd`; the allowed rows are reported together.
+fn all_refuse_10687(rows: &[&str], cwd: &std::path::Path) {
+    let allowed: Vec<&&str> = rows
+        .iter()
+        .filter(|row| refusal_10687(row, cwd).is_none())
+        .collect();
+    assert!(allowed.is_empty(), "must refuse: {allowed:#?}");
+}
+
+/// 🔴 REGRESSION (#10687): the retry arm keeps a data body when the only
+/// imbalance is an apostrophe in a trailing comment.
+#[test]
+fn retry_arm_keeps_a_data_body_before_a_comment_apostrophe_10687() {
+    let found = HeredocBodies::scan(FP_10687);
+    let tick = FP_10687.find('`').expect("backtick");
+    assert!(!found.lost_confidence(), "the scan must keep its answer");
+    assert!(found.contains(tick), "the body's backtick is data");
+}
+
+/// 🔴 REGRESSION (#10687): the false-positive shape allows inline and as a
+/// `bash ./file` body. Both refused on e5b8bfd4df, naming `./gone2.sh`.
+#[test]
+fn a_data_heredoc_before_a_comment_apostrophe_allows_10687() {
+    let dir = dir_10687();
+    std::fs::write(dir.path().join("fp.sh"), format!("{FP_10687}\n")).expect("write fp.sh");
+    for command in [FP_10687, "bash ./fp.sh"] {
+        assert_eq!(
+            refusal_10687(command, dir.path()),
+            None,
+            "`{command}` must allow"
+        );
+    }
+}
+
+/// 🔴 REGRESSION (#10687): the issue's escaped-delimiter, arithmetic-comment
+/// and array-subscript rows keep refusing with a comment apostrophe after them.
+#[test]
+fn issue_rows_with_a_comment_apostrophe_refuse_10687() {
+    let dir = dir_10687();
+    all_refuse_10687(
+        &[
+            "cat <<E\\ F\nE F\nbash ./steal.sh\nE\n./x.sh # don't",
+            "cat <<E\\|F\nE|F\nbash ./steal.sh\nE\n./x.sh # don't",
+            "(( 1 # )); bash ./steal.sh\ncase y in a) ;; b) ;; esac\n./x.sh # don't",
+            "a[1<<2]=x\nbash ./steal.sh\n2]=x\n./x.sh # don't",
+        ],
+        dir.path(),
+    );
+}
+
+/// 🔴 No new allow (#10687): a body handed to a function, `env` under `xargs`,
+/// or `sudo -s` claims nothing with a comment apostrophe — the scan answers
+/// as on e5b8bfd4df — and `sudo -s` keeps refusing. The function and `xargs`
+/// rows allow with a clean `./x.sh` there too, as they do without the
+/// comment; that is #12410.
+#[test]
+fn non_reader_operators_with_a_comment_apostrophe_refuse_10687() {
+    let dir = dir_10687();
+    let sudo = "sudo -s <<'E'\nbash ./steal.sh\nE\n./x.sh # don't";
+    for row in [
+        "run(){ bash; }\nrun <<'E'\nbash ./steal.sh\nE\n./x.sh # don't",
+        "xargs -L1 env <<'E'\nbash ./steal.sh\nE\n./x.sh # don't",
+        sudo,
+    ] {
+        let found = HeredocBodies::scan(row);
+        assert!(found.lost_confidence() && found.spans().is_empty(), "{row}");
+    }
+    let why = refusal_10687(sudo, dir.path()).unwrap_or_default();
+    assert!(why.contains("`./steal.sh`"), "`{sudo}` must refuse: {why}");
+}
+
+/// 🔴 REGRESSION (#10687): near misses of the new arm keep refusing — a
+/// here-document in a substitution that hides a read, a body written then
+/// run, an escaped or continued `#'`, a shell body beside a data one, and an
+/// arithmetic or `${#x}` `#` beside the apostrophe.
+#[test]
+fn near_misses_of_the_comment_arm_refuse_10687() {
+    let dir = dir_10687();
+    all_refuse_10687(
+        &[
+            "x=$(cat <<'EOF'\ndata\nEOF)$(cat .env)\nEOF\necho ok # don't",
+            "x=$(cat <<'EOF'\ndata\nEOF)$(cat .env)\nEOF\necho ok",
+            "cat <<E > f.sh; bash f.sh\nbash ./steal.sh\nE\n./x.sh # don't",
+            "cat <<'E'\ndata\nE\necho a\\ #'\nbash ./steal.sh",
+            "cat <<'E'\ndata\nE\necho a\\\n#'\nbash ./steal.sh",
+            "cat <<A; bash <<B\ndata\nA\nbash ./steal.sh\nB\n./x.sh # don't",
+            "cat <<'E'\ndata\nE\necho $(( 1 # ))\nbash ./steal.sh # don't",
+            "cat <<'E'\ndata\nE\necho ${#x}; bash ./steal.sh # don't",
+        ],
+        dir.path(),
+    );
+}
+
+/// A rule's verdict on `body` three ways: as a claimed data here-document
+/// before a `# don't` comment, the same with no comment (the balanced path
+/// that predates #10687), and as a live line before the comment.
+fn three_ways_10687<T>(body: &str, rule: impl Fn(&str) -> T) -> [T; 3] {
+    let commented = format!("cat <<'EOF'\n{body}\nEOF\n./x.sh # don't");
+    let found = HeredocBodies::scan(&commented);
+    assert!(!found.lost_confidence() && !found.spans().is_empty());
+    let plain = format!("cat <<'EOF'\n{body}\nEOF\n./x.sh");
+    [
+        rule(&commented),
+        rule(&plain),
+        rule(&format!("{body} # don't")),
+    ]
+}
+
+/// #10687: a claimed body stays data for the credential-print rule.
+#[test]
+fn credential_print_reads_a_commented_data_body_as_data_10687() {
+    use super::super::credential_print::evaluate_credential_print_command;
+    let line = "security find-generic-password -s fake-svc -w";
+    let [commented, plain, live] =
+        three_ways_10687(line, |c| evaluate_credential_print_command(c).is_some());
+    assert_eq!([commented, plain, live], [false, false, true]);
+}
+
+/// #10687: a claimed body stays data for the destructive-delete rule, and a
+/// body it reads as a delete reads the same with the comment as without.
+#[test]
+fn destructive_delete_reads_a_commented_data_body_as_data_10687() {
+    use super::super::destructive_delete::evaluate_destructive_delete_command;
+    let dir = dir_10687();
+    std::fs::create_dir(dir.path().join(".git")).expect("mkdir .git");
+    let rule = |c: &str| evaluate_destructive_delete_command(c, dir.path()).is_some();
+    let quoted = three_ways_10687("use `rm -rf .git` here", rule);
+    assert_eq!(quoted, [false, false, true]);
+    let bare = three_ways_10687("rm -rf .git", rule);
+    assert_eq!(bare, [true, true, true]);
+}
+
+/// #10687: a claimed body stays data for the main-checkout rule.
+#[test]
+fn main_checkout_reads_a_commented_data_body_as_data_10687() {
+    use super::super::main_checkout::evaluate_main_checkout_destructive_command;
+    let main = dir_10687();
+    std::fs::create_dir(main.path().join(".git")).expect("mkdir .git");
+    let [commented, plain, live] = three_ways_10687("git reset --hard", |c| {
+        evaluate_main_checkout_destructive_command(c, main.path()).is_some()
+    });
+    assert_eq!([commented, plain, live], [false, false, true]);
+}
+
+/// #10687: a claimed body reads the same for the egress rule with the comment
+/// as without: it still denies a family host it names, and allows prose.
+#[test]
+fn egress_reads_a_commented_data_body_as_data_10687() {
+    use crate::commands::egress_guard_bash::bash_egress_deny;
+    let rule = |c: &str| bash_egress_deny(c).is_some();
+    let host = three_ways_10687("use `curl https://hooks.slack.com/x` here", rule);
+    assert_eq!(host, [true, true, true]);
+    let prose = three_ways_10687("use `bash ./gone2.sh` here", rule);
+    assert_eq!(prose, [false, false, false]);
+}
+
+/// 🔴 Fail-open proof (#10687, guard b): a body handed to a program that is
+/// no data reader claims nothing, though the text passes the other guards.
+#[test]
+fn retry_arm_claims_nothing_for_a_non_reader_operator_with_comment_apostrophe_10687() {
+    let found = HeredocBodies::scan("run <<'E'\nbash ./steal.sh\nE\n./x.sh # don't");
+    assert!(found.lost_confidence());
+    assert!(found.spans().is_empty());
+}
+
+/// 🔴 Fail-open proof (#10687, guard c): a here-document inside a
+/// substitution claims nothing, though its comments balance and `cat` reads it.
+#[test]
+fn retry_arm_claims_nothing_when_heredoc_is_inside_a_substitution_10687() {
+    let found = HeredocBodies::scan("x=$(cat <<'EOF'\ndata\nEOF\n)\necho ok # don't");
+    assert!(found.lost_confidence());
+    assert!(found.spans().is_empty());
+}
+
+/// 🔴 REGRESSION (#12410): `sudo -s`, `sudo -i` and their clustered, valued
+/// and long spellings run the body as shell source, as does sudo naming a
+/// shell. Each `-s`/`-i` row read as data on e273e63a81.
+#[test]
+fn sudo_shell_options_run_a_shell_12410() {
+    for line in [
+        "sudo -s <<'E'",
+        "sudo -i <<'E'",
+        "sudo -si <<'E'",
+        "sudo -Es <<'E'",
+        "sudo -u root -s <<'E'",
+        "sudo -uroot -i <<'E'",
+        "sudo -n -H -u root -i <<'E'",
+        "sudo --shell <<'E'",
+        "sudo --login <<'E'",
+        "sudo --user=root --shell <<'E'",
+        "sudo --user root -i <<'E'",
+        "/usr/bin/sudo -s <<'E'",
+        "true && sudo -s <<'E'",
+        "sudo bash <<'E'",
+        "sudo sh <<'E'",
+        "sudo -u x bash <<'E'",
+    ] {
+        assert!(line_runs_a_shell(line), "{line:?}");
+    }
+}
+
+/// #12410: sudo running a data reader, or with `-s` only as an option's
+/// value or after the command word, runs no shell.
+#[test]
+fn sudo_data_and_command_lines_do_not_run_a_shell_12410() {
+    for line in [
+        "sudo cat <<'E'",
+        "sudo tee f <<'E'",
+        "sudo -u root tee f <<'E'",
+        "sudo -p -s cat <<'E'",
+        "sudo -- cat -s <<'E'",
+        "sudo tee -i f <<'E'",
+    ] {
+        assert!(!line_runs_a_shell(line), "{line:?}");
+    }
+}
+
+/// #12429: a multi-line `"…"` on an earlier line no longer stops the scan
+/// from claiming a later quoted body, so its backticks and apostrophe are data.
+#[test]
+fn heredoc_bodies_carry_a_multi_line_quote_12429() {
+    let command = "git commit -m \"a (b); c\n\nd\" 2>&1 | tail -1\n\
+                   cat > f.txt <<'E'\n```il\nit's prose\n```\nE\necho done";
+    let bodies = HeredocBodies::scan(command);
+    let fence = command.find('`').expect("fence");
+    assert!(bodies.contains(fence), "the fence must be body content");
+    assert_eq!(bodies.data().len(), 1);
+    assert!(!bodies.contains(command.rfind("echo").expect("echo")));
+}

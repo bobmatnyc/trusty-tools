@@ -66,6 +66,20 @@ pub(super) enum Step {
     OpenGroup,
     /// The brace group [`Step::OpenGroup`] opened ends.
     CloseGroup,
+    /// A `then`, `else`, `elif` or `do` was peeled off the next command
+    /// (#12231): the commands after it run only when that branch is taken.
+    Branch(Branch),
+}
+
+/// The reserved word a [`Step::Branch`] was peeled from (#12231).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Branch {
+    /// `then` or `do`: a branch or loop body opens.
+    Opens,
+    /// `else`: the other arm of the same `if`.
+    Else,
+    /// `elif`: a condition whose own `then` follows.
+    Elif,
 }
 
 /// A composition operator between two segments (#9146).
@@ -314,6 +328,13 @@ fn peel_segment(
         } else if KEYWORDS.contains(&word) {
             let after = t[word.len()..].trim_start();
             negated |= word == "!";
+            // #12231: a binding behind a branch word may not have happened.
+            match word {
+                "then" | "do" => out.push(Step::Branch(Branch::Opens)),
+                "else" => out.push(Step::Branch(Branch::Else)),
+                "elif" => out.push(Step::Branch(Branch::Elif)),
+                _ => {}
+            }
             if word == "coproc" {
                 coproc = true;
                 *opaque = true;

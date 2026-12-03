@@ -4,8 +4,8 @@
 use serde_json::{Value, json};
 
 use super::{
-    PlannedPaths, check_allowlist_echo, check_scope_echo, planned_paths, preview_lines,
-    project_root_from, removed_lines,
+    PlannedPaths, check_allowlist_echo, check_scope_echo, open_pr_skip_lines, planned_paths,
+    preview_lines, project_root_from, removed_lines,
 };
 use crate::cli::{Cli, Command, SessionAction};
 use crate::commands::managed_merged_prs::{prune_worktrees_from, session_prune_worktrees};
@@ -516,4 +516,30 @@ fn cli_prune_worktrees_merged_prs_is_opt_in() {
         }
         other => panic!("expected session prune-worktrees, got {other:?}"),
     }
+}
+
+/// 🔴 #12339 Q3: the preview names every tree the open-PR gate kept, with the
+/// reason; a reply with no skips prints nothing.
+#[test]
+fn open_pr_skip_lines_name_each_kept_tree_and_why_12339() {
+    let body = json!({
+        "skipped_open_pr": [
+            { "path": "/r/a/.worktrees/x", "branch": "fix/x", "pr": 4242,
+              "reason": "branch fix/x has open pull request #4242 — kept" },
+            { "path": "/r/a/.worktrees/y", "branch": null, "pr": null,
+              "reason": "HEAD is detached — kept" }
+        ]
+    });
+
+    let lines = open_pr_skip_lines(&body);
+
+    assert_eq!(lines.len(), 3, "{lines:#?}");
+    assert!(lines[0].contains("kept 2"), "{}", lines[0]);
+    assert!(
+        lines[1].contains("/r/a/.worktrees/x") && lines[1].contains("#4242"),
+        "{}",
+        lines[1]
+    );
+    assert!(lines[2].contains("detached"), "{}", lines[2]);
+    assert!(open_pr_skip_lines(&json!({})).is_empty());
 }

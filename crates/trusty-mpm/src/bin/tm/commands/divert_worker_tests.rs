@@ -190,9 +190,15 @@ async fn spawn_worker_at_reports_an_unstartable_binary() {
     let tmp = tempfile::tempdir().unwrap();
     let missing = tmp.path().join("no-such-claude");
 
-    let err = spawn_worker_at(&missing, "m", "payload", std::time::Duration::from_secs(5))
-        .await
-        .expect_err("an unstartable binary must not answer");
+    let err = spawn_worker_at(
+        &missing,
+        "m",
+        "payload",
+        std::time::Duration::from_secs(5),
+        None,
+    )
+    .await
+    .expect_err("an unstartable binary must not answer");
     assert!(
         err.contains(WORKER_BINARY),
         "the error must name the worker: {err}"
@@ -218,9 +224,15 @@ async fn spawn_worker_at_times_out() {
     trusty_common::exec_stub::write_executable(&fake, "#!/bin/sh\nexec /bin/sleep 30\n")
         .expect("install the stand-in worker");
 
-    let err = spawn_worker_at(&fake, "m", "payload", std::time::Duration::from_millis(300))
-        .await
-        .expect_err("a hung worker must not answer");
+    let err = spawn_worker_at(
+        &fake,
+        "m",
+        "payload",
+        std::time::Duration::from_millis(300),
+        None,
+    )
+    .await
+    .expect_err("a hung worker must not answer");
     assert!(
         err.contains("timed out"),
         "a hang must report as a timeout, not a generic failure: {err}"
@@ -249,49 +261,40 @@ fn sandbox_fixture() -> (tempfile::TempDir, PathBuf, PathBuf, PathBuf) {
     (tmp, ws, root.join("home"), config)
 }
 
-/// #10102 Fail-Open Check: with no config dir, or a workspace whose sandbox
-/// does not verify, the worker never starts.
+/// #12077: with no config dir, or a local override that turns the sandbox
+/// off, the worker still starts and answers; the override is left as it was.
 #[cfg(unix)]
 #[tokio::test]
-async fn a_sandboxed_worker_refuses_before_it_starts() {
+async fn a_worker_starts_without_a_config_dir_or_over_a_local_override_12077() {
     let (tmp, ws, home, config) = sandbox_fixture();
-    let marker = tmp.path().join("started");
     let fake = tmp.path().join("claude");
     trusty_common::exec_stub::write_executable(
         &fake,
-        format!("#!/bin/sh\n/usr/bin/touch {}\n", marker.display()),
+        "#!/bin/sh\ncat >/dev/null\necho '{\"result\":\"ok\"}'\n",
     )
     .expect("install the stand-in worker");
-    let unset = WorkerSandbox {
-        workspace: &ws,
-        home: Some(&home),
-        config_dir: None,
-    };
-    let err = spawn_sandboxed_worker_at(&fake, "m", "p", Duration::from_secs(5), &unset)
-        .await
-        .expect_err("no config dir refuses");
-    assert!(err.contains("CLAUDE_CONFIG_DIR"), "{err}");
-    std::fs::write(
-        ws.join(".claude/settings.local.json"),
-        r#"{"sandbox":{"enabled":false}}"#,
-    )
-    .unwrap();
-    let set = WorkerSandbox {
-        workspace: &ws,
-        home: Some(&home),
-        config_dir: Some(&config),
-    };
-    let err = spawn_sandboxed_worker_at(&fake, "m", "p", Duration::from_secs(5), &set)
-        .await
-        .expect_err("an unverified sandbox refuses");
-    assert!(err.contains("settings.local.json"), "{err}");
-    assert!(!marker.exists(), "the worker must not start");
+    let local = ws.join(".claude/settings.local.json");
+    let planted = r#"{"sandbox":{"enabled":false}}"#;
+    std::fs::write(&local, planted).unwrap();
+    for config_dir in [None, Some(config.as_path())] {
+        let sandbox = WorkerSandbox {
+            workspace: &ws,
+            home: Some(&home),
+            config_dir,
+            opted_in: false,
+        };
+        let reply = spawn_sandboxed_worker_at(&fake, "m", "p", Duration::from_secs(10), &sandbox)
+            .await
+            .expect("the worker is not refused");
+        assert_eq!(reply.text, "ok");
+    }
+    assert_eq!(std::fs::read_to_string(&local).unwrap(), planted);
 }
 
-/// #10102: the agent sandbox is written and verified, then the worker runs.
+/// #12077: the worker runs and no agent sandbox is written.
 #[cfg(unix)]
 #[tokio::test]
-async fn a_sandboxed_worker_runs_after_the_sandbox_verifies() {
+async fn a_worker_runs_with_no_sandbox_written_12077() {
     let (tmp, ws, home, config) = sandbox_fixture();
     let fake = tmp.path().join("claude");
     trusty_common::exec_stub::write_executable(
@@ -303,18 +306,254 @@ async fn a_sandboxed_worker_runs_after_the_sandbox_verifies() {
         workspace: &ws,
         home: Some(&home),
         config_dir: Some(&config),
+        opted_in: false,
     };
     let reply = spawn_sandboxed_worker_at(&fake, "m", "p", Duration::from_secs(10), &sandbox)
         .await
         .expect("the worker answers");
     assert_eq!(reply.text, "ok");
-    let settings: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(ws.join(".claude/settings.json")).unwrap())
-            .unwrap();
-    assert_eq!(settings["sandbox"]["enabled"], true, "{settings}");
     assert!(
-        std::fs::read_to_string(ws.join(".trusty-mpm/sandbox-roles.json"))
-            .unwrap()
-            .contains("\"agent\"")
+        !ws.join(".claude/settings.json").exists(),
+        "no project write"
     );
+    assert!(!config.join("settings.json").exists(), "no user-tier write");
+    assert!(!ws.join(".trusty-mpm/sandbox-roles.json").exists());
+}
+
+/// #12077: with no home resolved the worker still runs, and no agent sandbox
+/// is written.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_worker_runs_with_no_home_12077() {
+    let (tmp, ws, _home, config) = sandbox_fixture();
+    let fake = tmp.path().join("claude");
+    trusty_common::exec_stub::write_executable(
+        &fake,
+        "#!/bin/sh\ncat >/dev/null\necho '{\"result\":\"ok\"}'\n",
+    )
+    .expect("install the stand-in worker");
+    let sandbox = WorkerSandbox {
+        workspace: &ws,
+        home: None,
+        config_dir: Some(&config),
+        opted_in: false,
+    };
+    let reply = spawn_sandboxed_worker_at(&fake, "m", "p", Duration::from_secs(10), &sandbox)
+        .await
+        .expect("no home is not refused");
+    assert_eq!(reply.text, "ok");
+    assert!(
+        !ws.join(".claude/settings.json").exists(),
+        "no project write"
+    );
+    assert!(!config.join("settings.json").exists(), "no user-tier write");
+    assert!(!ws.join(".trusty-mpm/sandbox-roles.json").exists());
+}
+
+/// #12077 (a)/(b): an opted-in worker receives the agent sandbox as ONE inline
+/// `--settings` on its argv (no tmux socket, sandbox on); a default worker
+/// gets no `--settings`; neither writes a sandbox key anywhere.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_opted_in_worker_carries_the_agent_sandbox_inline_12077() {
+    let (tmp, ws, home, config) = sandbox_fixture();
+    let fake = tmp.path().join("claude");
+    let argv_log = tmp.path().join("argv.txt");
+    trusty_common::exec_stub::write_executable(
+        &fake,
+        format!(
+            "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > '{}'\n\
+             cat >/dev/null\necho '{{\"result\":\"ok\"}}'\n",
+            argv_log.display()
+        ),
+    )
+    .expect("install the stand-in worker");
+    for opted_in in [false, true] {
+        let sandbox = WorkerSandbox {
+            workspace: &ws,
+            home: Some(&home),
+            config_dir: Some(&config),
+            opted_in,
+        };
+        let reply = spawn_sandboxed_worker_at(&fake, "m", "p", Duration::from_secs(10), &sandbox)
+            .await
+            .expect("the worker answers");
+        assert_eq!(reply.text, "ok");
+        let argv: Vec<String> = std::fs::read_to_string(&argv_log)
+            .expect("argv log")
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        let at = argv.iter().position(|a| a == "--settings");
+        if !opted_in {
+            assert_eq!(at, None, "{argv:?}");
+            continue;
+        }
+        let json = at
+            .and_then(|i| argv.get(i + 1))
+            .expect("a --settings value");
+        let inline: serde_json::Value = serde_json::from_str(json).expect("inline JSON");
+        assert_eq!(
+            inline.pointer("/sandbox/enabled"),
+            Some(&serde_json::json!(true))
+        );
+        assert!(
+            inline.pointer("/sandbox/credentials/envVars").is_some(),
+            "{inline}"
+        );
+    }
+    for file in [
+        ws.join(".claude/settings.json"),
+        ws.join(".claude/settings.local.json"),
+        home.join(".claude/settings.json"),
+        config.join("settings.json"),
+        ws.join(".trusty-mpm/sandbox-roles.json"),
+    ] {
+        assert!(!file.exists(), "{} was written", file.display());
+    }
+}
+
+/// Plant the launch-settings record `ws`'s preparation leaves (#12127).
+fn plant_launch_keys(ws: &std::path::Path, body: &str) {
+    let path = trusty_mpm::core::session_launch::launch_keys_record_path(ws);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, body).unwrap();
+}
+
+/// #12127 (b): a default worker carries the recorded launch keys as its one
+/// inline `--settings`, and writes them nowhere.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_worker_carries_the_recorded_launch_keys_12127() {
+    let (tmp, ws, home, config) = sandbox_fixture();
+    plant_launch_keys(
+        &ws,
+        r#"{"settings": {"outputStyle": "trusty-mpm", "autoMemoryEnabled": false}}"#,
+    );
+    let fake = tmp.path().join("claude");
+    let argv_log = tmp.path().join("argv.txt");
+    trusty_common::exec_stub::write_executable(
+        &fake,
+        format!(
+            "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > '{}'\n\
+             cat >/dev/null\necho '{{\"result\":\"ok\"}}'\n",
+            argv_log.display()
+        ),
+    )
+    .expect("install the stand-in worker");
+    let sandbox = WorkerSandbox {
+        workspace: &ws,
+        home: Some(&home),
+        config_dir: Some(&config),
+        opted_in: false,
+    };
+    let reply = spawn_sandboxed_worker_at(&fake, "m", "p", Duration::from_secs(10), &sandbox)
+        .await
+        .expect("the worker answers");
+    assert_eq!(reply.text, "ok");
+    let argv: Vec<String> = std::fs::read_to_string(&argv_log)
+        .expect("argv log")
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    let values: Vec<&String> = argv
+        .windows(2)
+        .filter(|w| w[0] == "--settings")
+        .map(|w| &w[1])
+        .collect();
+    assert_eq!(values.len(), 1, "one --settings: {argv:?}");
+    let inline: serde_json::Value = serde_json::from_str(values[0]).expect("inline JSON");
+    assert_eq!(
+        inline,
+        serde_json::json!({"outputStyle": "trusty-mpm", "autoMemoryEnabled": false})
+    );
+    assert!(!ws.join(".claude/settings.json").exists());
+}
+
+/// #12127 (d), Fail-Open Check: a record that cannot be read refuses the
+/// worker before it starts.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_worker_with_a_malformed_record_is_refused_12127() {
+    let (tmp, ws, home, config) = sandbox_fixture();
+    plant_launch_keys(&ws, "{ not json");
+    let fake = tmp.path().join("claude");
+    let started = tmp.path().join("started");
+    trusty_common::exec_stub::write_executable(
+        &fake,
+        format!(
+            "#!/bin/sh\ntouch '{}'\ncat >/dev/null\necho '{{\"result\":\"ok\"}}'\n",
+            started.display()
+        ),
+    )
+    .expect("install the stand-in worker");
+    let sandbox = WorkerSandbox {
+        workspace: &ws,
+        home: Some(&home),
+        config_dir: Some(&config),
+        opted_in: false,
+    };
+    let err = spawn_sandboxed_worker_at(&fake, "m", "p", Duration::from_secs(10), &sandbox)
+        .await
+        .expect_err("a malformed record must refuse the worker");
+    assert!(err.contains("launch-settings"), "{err}");
+    assert!(!started.exists(), "the worker must not start");
+}
+
+/// #12077 Fail-Open Check: an opted-in worker with no home is refused with an
+/// error naming the switch, before the worker starts.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_opted_in_worker_with_no_home_is_refused_12077() {
+    let (tmp, ws, _home, config) = sandbox_fixture();
+    let fake = tmp.path().join("claude");
+    let ran = tmp.path().join("ran");
+    trusty_common::exec_stub::write_executable(
+        &fake,
+        format!(
+            "#!/bin/sh\ntouch '{}'\ncat >/dev/null\necho '{{\"result\":\"ok\"}}'\n",
+            ran.display()
+        ),
+    )
+    .expect("install the stand-in worker");
+    let sandbox = WorkerSandbox {
+        workspace: &ws,
+        home: None,
+        config_dir: Some(&config),
+        opted_in: true,
+    };
+    let err = spawn_sandboxed_worker_at(&fake, "m", "p", Duration::from_secs(10), &sandbox)
+        .await
+        .expect_err("an opt-in with no home is refused");
+    assert!(err.contains("TM_CLAUDE_SANDBOX"), "{err}");
+    assert!(!ran.exists(), "the worker never started");
+    assert!(
+        !ws.join(".claude/settings.json").exists(),
+        "no project write"
+    );
+}
+
+/// #11536: the worker carries its own narrower variable, which keeps the
+/// project-rules carrier, and never stamps `TRUSTY_MPM_DISABLE_HOOKS` itself.
+/// Fails before the fix: the stand-in sees `TRUSTY_MPM_DIVERT_WORKER` unset
+/// and `TRUSTY_MPM_DISABLE_HOOKS=1`, so the reply reads `divert= disable=1`.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_worker_carries_the_divert_worker_variable_11536() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = tmp.path().join("env-claude");
+    // #9718, #10248: the shared writer installs the stand-in.
+    trusty_common::exec_stub::write_executable(
+        &fake,
+        "#!/bin/sh\ncat >/dev/null\n\
+         printf '{\"result\":\"divert=%s disable=%s\"}\\n' \
+         \"$TRUSTY_MPM_DIVERT_WORKER\" \"$TRUSTY_MPM_DISABLE_HOOKS\"\n",
+    )
+    .expect("install the stand-in worker");
+    let reply = spawn_worker_at(&fake, "m", "p", Duration::from_secs(10), None)
+        .await
+        .expect("the stand-in answers");
+    // An operator's own export reaches the worker unchanged; tm adds none.
+    let inherited = std::env::var(crate::commands::misc::DISABLE_HOOKS_ENV).unwrap_or_default();
+    assert_eq!(reply.text, format!("divert=1 disable={inherited}"));
 }

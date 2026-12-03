@@ -425,6 +425,7 @@ pub fn restart_member(binary: &str, manage: ManageStrategy) -> anyhow::Result<St
         required: true,
         soft: false,
         internal: false,
+        no_contract_verbs: false,
     };
     apply_to_member(&RealServiceEnv, Verb::Restart, &m)
 }

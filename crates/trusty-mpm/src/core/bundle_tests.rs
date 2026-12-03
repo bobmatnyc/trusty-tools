@@ -3312,6 +3312,40 @@ fn research_report_carries_findings_not_just_a_memory_pointer_8015() {
     );
 }
 
+/// #12264: the long-document rule told an agent to run `trusty-summarizer`
+/// with no step for a machine that lacks it, so the agent failed the read.
+#[test]
+fn summarizer_rule_falls_back_to_a_direct_read_when_missing_12264() {
+    for (file, id) in [
+        ("BASE-AGENT.md", "base-agent/summarizer-missing-fallback"),
+        ("research.md", "research/summarizer-missing-fallback"),
+    ] {
+        let rule = rule_sentence(agent(file), id)
+            .unwrap_or_else(|| panic!("{file} is missing the #12264 `{id}` rule"));
+        for part in ["trusty-summarizer", "read the file directly", "do not stop"] {
+            assert!(rule.contains(part), "{file} `{id}` lacks `{part}`: {rule}");
+        }
+    }
+}
+
+/// #12199: a subagent's `pkill -x make` ended another session's gate; the
+/// base rule names the recorded-pid kill and forbids a by-name kill.
+#[test]
+fn base_agent_kills_by_recorded_pid_never_by_name_12199() {
+    let id = "base-agent/kill-by-recorded-pid";
+    let rule = rule_sentence(agent("BASE-AGENT.md"), id)
+        .unwrap_or_else(|| panic!("BASE-AGENT.md is missing the #12199 `{id}` rule"));
+    assert!(rule.contains("pid you recorded"), "{rule}");
+    let flat = agent("BASE-AGENT.md").replace('\n', " ");
+    for part in [
+        "Never kill by name",
+        "`killall`",
+        "pm-guard refuses it (#12199)",
+    ] {
+        assert!(flat.contains(part), "BASE-AGENT.md lacks `{part}`");
+    }
+}
+
 /// #8566: the rule named a `docs/research/` block that does not exist; the real
 /// Claude Code check refuses a subagent `Write` by file name, so a research
 /// agent asked for `findings.md` gave up and the PM saved the file itself.
@@ -3557,7 +3591,7 @@ fn bug_fix_chain_sweeps_related_paths_10577() {
     ));
     let sweep = plain(chains);
     for needle in [
-        "get_call_chain",
+        "call-chain", // #11625: native verb replaces the MCP name
         "Data states",
         "Shared-behaviour paths:",
         "Low-risk text edit",

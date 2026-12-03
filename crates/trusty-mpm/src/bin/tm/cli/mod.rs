@@ -496,6 +496,12 @@ pub(crate) enum Command {
         #[command(subcommand)]
         cmd: SlackCmd,
     },
+    /// Show or change the channel routing table (`tm channels routes`, #10119).
+    Channels {
+        /// Channels action to perform.
+        #[command(subcommand)]
+        action: ChannelsAction,
+    },
     /// Install the bundled framework artifacts to `~/.trusty-mpm/framework/`.
     ///
     /// `--reset-agents` (issue #2504) is the explicit reconciliation path for
@@ -660,6 +666,14 @@ pub(crate) enum Command {
     /// per-agent-type counts with `--summary`.
     /// Test: `cli_parses_prompt_feedback`, `cli_parses_prompt_feedback_summary`.
     PromptFeedback(crate::commands::prompt_feedback_cli::PromptFeedbackArgs),
+    /// Run one prompt through the PM headlessly and print the result (#9879).
+    ///
+    /// Like `claude -p`: deploys what `tm launch` deploys into the project's
+    /// checkout, runs `claude -p` with the PM instructions, prints the final
+    /// result on stdout and exits. Non-zero on any failure (124 on timeout).
+    /// No tmux, no TTY, no session left behind.
+    // #9879. Test: `cli_parses_prompt_with_text`, `cli_parses_prompt_defaults`.
+    Prompt(crate::commands::prompt::PromptArgs),
     /// Bulk-read diversion worker (issue #6887).
     ///
     /// Why: a session that reads a 2000-line file pays for every line on its
@@ -791,7 +805,9 @@ pub(crate) enum Command {
         /// DEPRECATED, ignored (#6288 S3a): the daemon serves its Unix socket
         /// only and binds no TCP port. Accepted, with one deprecation log line,
         /// so a launchd plist that still passes `--addr` keeps starting the
-        /// daemon rather than crash-looping it; removed in 2.0.0.
+        /// daemon rather than crash-looping it. #12267: kept through every
+        /// 2.0.x release; removal waits for 3.0.0, after the `tm doctor --fix`
+        /// plist migration (`launchd_addr_flag`) has shipped.
         #[arg(long, env = "TRUSTY_MPM_ADDR")]
         addr: Option<String>,
         /// DEPRECATED (issue #3330, ADR-0011 loopback-only doctrine): the

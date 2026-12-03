@@ -1,19 +1,51 @@
 # trusty-installer
 
-Install, upgrade, health, lifecycle, configuration, and signing control plane
-for the Trusty tool stack. The package installs two equivalent binaries:
-`trusty-installer` is the canonical name and `tctl` is the transitional alias.
+The installer is the first step of a trusty setup. It sets up the harness
+(`trusty-mpm` and the services it needs) and the Architect's files. It then
+hands off to the Architect, which configures everything else. Run it once:
+
+```bash
+curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh
+```
+
+After it places the binaries and the content update, `tctl install` runs
+`tm install`, then `tm fleet init --no-launch`. It prints one line for each
+command and never starts a session. A re-run reports that `tm fleet init`
+changed nothing. When it finishes, it prints the next step: run `tm architect`.
+The Architect configures the rest.
+
+Under `--no-service` or `TCTL_NO_SERVICE_BOOTSTRAP`, as in CI, the installer
+skips this setup. It prints the command to run later:
+
+```bash
+tm install && tm fleet init --no-launch
+```
+
+A fresh install runs `tm content update`, which reaches GitHub. Until it has run, the content checks in `tm doctor` fail. Offline, run `gh release download <content-vX.Y.Z tag> --repo bobmatnyc/trusty-tools` (the `.sha256` sidecar must sit beside the bundle), then `tm content install --from <dir>/<content-vX.Y.Z tag>.tar.gz`.
+
+Beyond the first install, this crate is the install, upgrade, health,
+lifecycle, configuration, and signing control plane for the Trusty tool stack.
+The package installs two equivalent binaries: `trusty-installer` is the
+canonical name and `tctl` is the transitional alias. The commands below are
+the direct route, for reference. Ask the Architect to run them for you.
 
 The current implementation manages the application set declared in
 [`src/commands/stable_set.rs`](src/commands/stable_set.rs): trusty-search,
-trusty-memory, trusty-analyze, trusty-review, tga, trusty-console, and
-trusty-mpm. It also installs and updates itself. Required/optional status,
-daemon strategy, binary bundles, and dependency expansion are code-owned
-rather than copied into this README.
+trusty-memory, trusty-analyze, trusty-review, tga, trusty-console,
+trusty-architect, trusty-summarizer, and trusty-mpm. It also installs and
+updates itself. Required/optional status, daemon strategy, binary bundles, and
+dependency expansion are code-owned rather than copied into this README.
+
+## Prerequisites and network
+
+- `claude`, `git` and `tmux`, which the installer checks; and `rtk`, which `tm compress` uses (`brew install rtk` on macOS; on Linux see https://github.com/rtk-ai/rtk, and do not run `rtk init`).
+- `cargo` and, for `trusty-mpm`, `uv` on `PATH`: `tctl install --help` states that the install requires them.
+- Network access. The install downloads from GitHub Releases and falls back to `cargo install`. When a build is already installed and the crates.io version lookup fails, `tctl install` refuses to replace it and changes nothing.
 
 ## Installation
 
-The repository bootstrap installs the latest supported release:
+The bootstrap script installs the latest supported release to `~/.cargo/bin`
+(or `$CARGO_HOME/bin`) and then runs `trusty-installer install`:
 
 ```bash
 curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh
@@ -39,6 +71,7 @@ tctl up
 tctl install
 tctl install trusty-search --dry-run
 tctl status
+tctl doctor --self-check trusty-search
 tctl stack health
 tctl stack doctor
 tctl updates
@@ -46,6 +79,8 @@ tctl upgrade --check
 tctl ensure --wait
 tctl restart trusty-search
 ```
+
+`install` takes `--dry-run`, `--no-service` and `--no-verify` (plus `--force`); `tctl` has no `--no-launch`, which belongs to `tm fleet init`. `tctl status` prints one row per stable-set member (11 today), and is authoritative for the rows. `doctor --self-check <member>` runs the DOC-1 conformance check on one member.
 
 `up` boots the core stack in dependency order and can include trusty-mpm.
 `install` and `upgrade` select named members or the full stable set, expand

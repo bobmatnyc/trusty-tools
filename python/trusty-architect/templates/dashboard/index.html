@@ -1373,7 +1373,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
         </table>
         </div>
         <details class="viz-det" id="sx-pending-box" hidden><summary>Waiting for a PM proposal (<span id="sx-pending-n">0</span>)</summary>
-          <p class="sx-note">The rules found no confident label for these descriptions. A PM or the Architect answers with <code>python3 scripts/secrets_bridge.py propose --id &lt;id&gt; --label KEY [--group G]</code>; the form picks the proposal up.</p>
+          <p class="sx-note">The rules found no confident label for these descriptions. A PM or the Architect proposes a label for each one; the form picks the proposal up.</p>
           <ul id="sx-pending"></ul>
         </details>
         <p class="sx-note" id="sx-footer">Write-only. Viewing a value needs desktop biometric auth on the Mac; the dashboard never shows one.</p>
@@ -1394,7 +1394,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
         <div class="sx-scroll"><table class="cp-tbl" id="cp-owners" aria-label="Profile per GitHub owner"></table></div>
         <h3 class="cp-tool">Projects</h3>
         <div class="sx-scroll"><table class="cp-tbl" id="cp-projects" aria-label="Profile per project"></table></div>
-        <p class="sx-note">Most specific wins: project, then owner, then the tool default. A grey profile name is inherited from the owner or default. Manage with <code>python3 scripts/cli-profile.py</code> (map, map-owner, add, rm).</p>
+        <p class="sx-note">Most specific wins: project, then owner, then the tool default. A grey profile name is inherited from the owner or default.</p>
       </div>
     </div>
   </details>
@@ -7424,9 +7424,9 @@ html.lib-strip.rd-open body { padding-right: 0; }
 /* BEGIN secretsNav */
 /* Secrets nav (the owner 2026-10-24 09:2xZ): "the form and list of entered secrets (hidden)", architect and session modes.
    the owner sets scope and description. Project and owner come from the tm registry (the owner 09:3xZ), never typed. The key label is proposed
-   (rules in scripts/secrets_bridge.py, else a pending entry a PM answers). Storage is the backend trusty-secrets is configured to use,
+   (by rules, else a pending entry a PM answers). Storage is the backend trusty-secrets is configured to use,
    shown read-only (the owner 09:3xZ). All calls are POST /api/secrets/<verb> with the per-launch CSRF token from /api/secrets/session
-   (scripts/dashboard_secrets.py). The value input has no id (the reload stash keeps only id'd fields), is cleared on every submit and
+   (dashboard_secrets, an optional module this bundle does not ship). The value input has no id (the reload stash keeps only id'd fields), is cleared on every submit and
    on pagehide, and no response carries a value. */
 (function () {
   "use strict";
@@ -7959,7 +7959,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
 </script>
 <script>
 /* BEGIN cliProfilesNav */
-/* CLI Profiles nav (the owner 2026-10-28): GET /api/cli-profiles (scripts/cli_profiles.py), read-only; the server caches the auth checks for 60 s and "Re-check" asks for a
+/* CLI Profiles nav (the owner 2026-10-28): GET /api/cli-profiles, read-only; the server caches the auth checks for 60 s and "Re-check" asks for a
    fresh run (?refresh=1). No login runs from the page: the button copies the login command text for the user to run. Every string is set with textContent. */
 (function () {
   "use strict";
@@ -8196,15 +8196,16 @@ html.lib-strip.rd-open body { padding-right: 0; }
     watchBusy.delete(p.id); unwatchAsk = ""; at = 0; load();
   }
   const name = (p) => p.label || p.id;   /* owner/project from the registered GitHub URL, else the alias */
-  const NONE = "~none", ownerKey = (p) => (p.owner && !p.no_github_url ? p.owner : NONE), ownerName = (k) => (k === NONE ? "No owner" : k);
-  function ownerGroups(ps) {   /* [{key, name, list}] by GitHub owner (case-insensitive order), "No owner" last, projects by label */
+  // #11966: GitHub owners are case-insensitive, so the group key is the lowercased owner and the name is the first spelling seen
+  const NONE = "~none", ownerKey = (p) => (p.owner && !p.no_github_url ? p.owner.toLowerCase() : NONE), ownerName = (k) => (k === NONE ? "No owner" : k);
+  function ownerGroups(ps) {   /* [{key, name, list}] by GitHub owner (case-insensitive), "No owner" last, projects by label */
     const m = new Map();
-    ps.forEach((p) => { const k = ownerKey(p); if (!m.has(k)) m.set(k, { key: k, name: ownerName(k), list: [] }); m.get(k).list.push(p); });
+    ps.forEach((p) => { const k = ownerKey(p); if (!m.has(k)) m.set(k, { key: k, name: k === NONE ? ownerName(k) : p.owner, list: [] }); m.get(k).list.push(p); });
     m.forEach((g) => g.list.sort((a, b) => name(a).toLowerCase().localeCompare(name(b).toLowerCase())));
     return Array.from(m.values()).sort((a, b) => (a.key === NONE) - (b.key === NONE) || a.key.toLowerCase().localeCompare(b.key.toLowerCase()));
   }
   function hashSub() { const m = /^#view\/projects\/(.+)$/.exec(location.hash || ""); if (!m) return ""; try { return decodeURIComponent(m[1]); } catch (_) { return ""; } }
-  const curOwner = () => { const s = hashSub(); return s.indexOf("owner:") === 0 ? s.slice(6) : ""; };   /* "" = all owners */
+  const curOwner = () => { const s = hashSub(); return s.indexOf("owner:") === 0 ? s.slice(6).toLowerCase() : ""; };   /* "" = all owners; #11966: lowercased like ownerKey, so an older mixed-case link still matches */
   const ownerHref = (k) => "#view/projects/" + encodeURIComponent("owner:" + k);
   const rowHref = (id) => "#view/projects/" + encodeURIComponent("project:" + id);
   function chips(p, host) {
@@ -8250,7 +8251,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     if (hashSub() === "archived") status = "archived";   /* the deep link sets the filter */
     $("pj-status").value = status;
     const groups = ownerGroups(data.projects), all = data.projects, err = data.registry_error, bar = $("pj-ownerbar"), arch = Array.isArray(data.archived) ? data.archived : [];
-    const known = !own || groups.some((g) => g.key === own);
+    const og = own ? groups.find((g) => g.key === own) : null, known = !own || !!og;   /* #11966: og names the owner as the group spells it */
     let shown = 0, inScope = 0;
     const idle = [];   /* the owner 2026-10-27 21:49Z: only projects with a live session sit in the owner groups; the rest go under one collapsed "Inactive" group, rows labelled owner/project */
     groups.forEach((g) => {
@@ -8273,7 +8274,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
       list.appendChild(d);
     }
     if (status !== "active") {   /* archived and decommissioned projects: one expandable row each, Restore inside */
-      const mine = arch.filter((a) => (!own || (a.owner || NONE) === own) && (!q || [a.id, a.label, a.state, a.archived_root, a.original_root].join(" ").toLowerCase().indexOf(q) >= 0));
+      const mine = arch.filter((a) => (!own || (a.owner || NONE).toLowerCase() === own) && (!q || [a.id, a.label, a.state, a.archived_root, a.original_root].join(" ").toLowerCase().indexOf(q) >= 0));
       if (mine.length) list.appendChild(el("p", "pj-sub pj-archhead", "Archived (" + mine.length + ")"));
       mine.forEach((a) => {
         const d = el("details", "pj-arch"), sm = el("summary");
@@ -8284,10 +8285,10 @@ html.lib-strip.rd-open body { padding-right: 0; }
         const ac = a.state === "archived" && window.projectsLc && window.projectsLc.restoreActs(a); if (ac) d.appendChild(ac);
         list.appendChild(d); shown++;
       });
-      inScope += arch.filter((a) => !own || (a.owner || NONE) === own).length;
+      inScope += arch.filter((a) => !own || (a.owner || NONE).toLowerCase() === own).length;   /* #11966: same case-insensitive owner as the groups */
     }
     bar.hidden = !own;
-    if (own) $("pj-ownertxt").textContent = known ? "Showing " + ownerName(own) + ": " + inScope + " of " + all.length + " projects." : "No registered project has owner " + ownerName(own) + ".";
+    if (own) $("pj-ownertxt").textContent = known ? "Showing " + og.name + ": " + inScope + " of " + all.length + " projects." : "No registered project has owner " + ownerName(own) + ".";
     const live = all.filter((p) => p.sessions.length).length;
     $("projects-sum").textContent = all.length + " projects, " + groups.length + (groups.length === 1 ? " owner, " : " owners, ") + live + " with live sessions" + (arch.length ? ", " + arch.length + " archived" : "");
     $("pj-note").classList.toggle("pj-err", !!err || !all.length);
@@ -8338,7 +8339,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     if (!data) return;
     let shown = 0;
     data.owners.forEach((g) => {
-      if (own && g.key !== own) return;
+      if (own && g.key.toLowerCase() !== own.toLowerCase()) return;   /* #11966: the Projects view now links owner:<lowercased owner> */
       const h = el("a", "pj-owner", g.owner || "No owner"); h.href = ownerHref(g.key);
       h.appendChild(el("span", "pj-sub", "(" + g.projects.length + ")"));
       list.appendChild(h);
@@ -8374,7 +8375,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
 /* BEGIN projectsLifecycle */
 /* Archive / Decommission / Restore (ar-Tb3, the owner 2026-10-27 14:4xZ). Buttons sit only in an expanded project (the detail view) or an expanded archived
    row, and use the session-row vocabulary: `row cmd` with `rm` buttons, a `line` confirm sentence, `rm` yes/Cancel (the Park confirm), `err` text.
-   POST /api/projects/{session,plan,run,status} (scripts/dashboard_lifecycle.py over scripts/project_lifecycle.py). A click shows the dry-run plan and
+   POST /api/projects/{session,plan,run,status} (dashboard_lifecycle over project_lifecycle, optional modules this bundle does not ship, #10571). A click shows the dry-run plan and
    every refusal; the verb button then runs it live with the plan's token; decommission also needs the name typed. A project with no GitHub URL gets
    Archive only. Strings from the server are set with textContent only. */
 (function () {
