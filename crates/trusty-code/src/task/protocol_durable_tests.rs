@@ -208,3 +208,70 @@ async fn task_run_fails_closed_when_memory_is_down_on_adopt() {
         "the durable record must be untouched"
     );
 }
+
+/// #12518 S2b: `task.run` with a plain `session_id` (the strict arm ta, the
+/// GUI and the TUI use) restores a durable session after a restart and runs
+/// on it. Fails before S2b: `session_not_found`.
+/// Test: this test.
+#[tokio::test]
+async fn task_run_with_a_plain_session_id_restores_after_a_restart() {
+    let state: FakeState = Arc::new(std::sync::Mutex::new(FakeMemory::default()));
+    let memory = spawn_fake_memory(Arc::clone(&state)).await;
+    let project = tempfile::tempdir().expect("project");
+    let before = durable_registry(memory.socket());
+    first_run(&before, &state, project.path()).await;
+    drop(before);
+
+    let after = durable_registry(memory.socket());
+    let value = run(
+        Arc::clone(&after),
+        json!({
+            "task_description": "second run",
+            "session_id": MANAGED_ID,
+            "project": project.path().to_string_lossy(),
+        }),
+    )
+    .await
+    .expect("a plain session_id must restore the durable session");
+    assert_eq!(value["session_id"], MANAGED_ID, "{value}");
+    await_terminal(&after, MANAGED_ID).await;
+    assert_eq!(after.list().len(), 1, "restored, not minted twice");
+
+    // An id memory holds no record of stays `session_not_found`.
+    let err = run(
+        Arc::clone(&after),
+        json!({
+            "task_description": "third run",
+            "session_id": "7b6a5c4d-3e2f-4a1b-9c8d-7e6f5a4b3c2d",
+            "project": project.path().to_string_lossy(),
+        }),
+    )
+    .await
+    .expect_err("unknown id");
+    assert_eq!(err.code, -32007, "{err}");
+    assert_eq!(after.list().len(), 1, "nothing minted for an unknown id");
+}
+
+/// #12518 S2b: a plain `session_id` with memory unreachable is the retryable
+/// `-32011` and registers nothing. Fails before S2b: `-32007`.
+/// Test: this test.
+#[tokio::test]
+async fn task_run_with_a_plain_session_id_fails_closed_when_memory_is_down() {
+    let project = tempfile::tempdir().expect("project");
+    let dead = tempfile::tempdir().expect("dead socket dir");
+    let after = durable_registry(&dead.path().join("memory.sock"));
+    let err = run(
+        Arc::clone(&after),
+        json!({
+            "task_description": "second run",
+            "session_id": MANAGED_ID,
+            "project": project.path().to_string_lossy(),
+        }),
+    )
+    .await
+    .expect_err("memory down must fail closed");
+    assert_eq!(err.code, -32011, "{err}");
+    let data = err.data.clone().unwrap_or_default();
+    assert_eq!(data["retryable"], true, "{err}");
+    assert!(after.list().is_empty(), "no session may be registered");
+}

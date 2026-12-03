@@ -184,6 +184,12 @@ impl DurableStore {
         Self::new(crate::session::memory_sink::resolve_recorder_socket())
     }
 
+    /// TEST-COMMIT STUB (#12518 S2b): the binding a plain `session_id` is
+    /// restored from. Does nothing yet; the implementation commit wires it.
+    pub fn with_boot_binding(self, _binding: crate::binding::ProjectBinding) -> Self {
+        self
+    }
+
     /// The trusty-memory socket this store dials.
     pub fn socket(&self) -> &Path {
         &self.socket
@@ -447,7 +453,7 @@ impl DurableStore {
                 }
                 store.flush_all().await;
                 // #12518: retry on a bounded backoff while anything is pending.
-                retry = store.has_pending().then(|| next_retry_delay(retry));
+                retry = next_drain_delay(retry, false, store.has_pending());
             }
         });
     }
@@ -473,6 +479,16 @@ impl DurableStore {
 /// The next retry delay: `RETRY_BASE` first, then doubled up to `RETRY_CAP`.
 fn next_retry_delay(previous: Option<Duration>) -> Duration {
     previous.map_or(RETRY_BASE, |d| d.saturating_mul(2).min(RETRY_CAP))
+}
+
+/// TEST-COMMIT STUB (#12518 S2b): the drain's next delay, extracted from
+/// the loop unchanged — it grows whenever anything is pending.
+pub(crate) fn next_drain_delay(
+    previous: Option<Duration>,
+    _pass_failed: bool,
+    pending: bool,
+) -> Option<Duration> {
+    pending.then(|| next_retry_delay(previous))
 }
 
 fn job_json(job: &JobState, state: &str, ended_at: Option<DateTime<Utc>>) -> Value {

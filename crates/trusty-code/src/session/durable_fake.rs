@@ -9,7 +9,8 @@
 //! `palace_info`/`palace_create`, `memory_remember` with ADR-0028 slot
 //! retirement, `memory_list` by tag (with the real byte-cap fold),
 //! `chat_turn_append`, `chat_session_get`, plus knobs for a truncated listing,
-//! a failing `palace_info`, a held slot write and failing slot writes.
+//! a failing `palace_info`, a held slot write, failing slot writes, a held
+//! `memory_list` and an oversize `memory_list` reply.
 //! Test-only (`#[cfg(test)]` in `session/mod.rs`).
 //! Test: `session::durable_tests::*`, `task::protocol::durable_tests::*`.
 
@@ -51,6 +52,12 @@ pub(crate) struct FakeMemory {
     /// #12518: fail this many upcoming slot writes with a JSON-RPC error,
     /// storing nothing, then answer normally again (memory recovers).
     pub fail_slot_writes: usize,
+    /// #12518 (S2b): when set, every `memory_list` reply waits for one
+    /// permit, so a test can act while a lookup is in flight.
+    pub list_gate: Option<Arc<tokio::sync::Semaphore>>,
+    /// #12518 (S2b): pad every `memory_list` reply past the memory client's
+    /// frame cap (deferred finding 6: an oversize boot listing).
+    pub oversize_list: bool,
 }
 
 impl FakeMemory {
@@ -77,9 +84,11 @@ pub(crate) async fn spawn_fake_memory(state: FakeState) -> MockMemoryDaemon {
             let tool = params["name"].as_str().unwrap_or_default().to_string();
             let args = params["arguments"].clone();
             let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
-            let gate = (tool == "memory_remember")
-                .then(|| guard.write_gate.clone())
-                .flatten();
+            let gate = match tool.as_str() {
+                "memory_remember" => guard.write_gate.clone(),
+                "memory_list" => guard.list_gate.clone(),
+                _ => None,
+            };
             let answer =
                 handle(&mut guard, &tool, &args).map(|inner| uds_mock::tools_call_envelope(&inner));
             (answer, gate)
@@ -176,6 +185,10 @@ fn handle(mem: &mut FakeMemory, tool: &str, args: &Value) -> Result<Value, RpcEr
                     drawers.pop();
                     truncated = true;
                 }
+            }
+            if mem.oversize_list {
+                let pad = trusty_common::memory_rpc::MAX_FRAME_BYTES as usize + 1;
+                drawers.push(json!({"content": "x".repeat(pad), "tags": [], "fact_key": null}));
             }
             let mut reply = json!({"palace": args["palace"], "drawers": drawers});
             if truncated {

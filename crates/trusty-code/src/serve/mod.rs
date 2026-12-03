@@ -30,6 +30,9 @@
 //! [`uds::run_daemon`]: crate::serve::uds::run_daemon
 //! [`transport::run_stdio_loop`]: crate::serve::transport::run_stdio_loop
 
+// #12518 (S2b): the boot pass's durable lookup and prune.
+#[allow(dead_code)] // TEST-COMMIT STUB: wired by the implementation commit.
+mod boot_prune;
 pub mod methods;
 pub mod transport;
 // #6637: the daemon's only persistent transport.
