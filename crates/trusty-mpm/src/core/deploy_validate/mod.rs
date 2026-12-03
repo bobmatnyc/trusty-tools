@@ -488,9 +488,8 @@ fn effective_output_style(
 /// not just the final state but whether a repair was attempted and whether it
 /// actually closed the gaps found before it ran.
 /// What: the pre-repair and post-repair [`ValidationReport`]s, whether the
-/// repair succeeded, and the repair error (if any). Whether a repair was
-/// ATTEMPTED is `!before.is_complete()` — an attempt runs exactly when the
-/// pre-repair report had gaps.
+/// repair succeeded, and the repair error (if any). `attempted` says whether
+/// the pipeline ran: on gaps, or (#12488) on a note at the launch gate.
 /// Test: `repair_closes_gaps_on_incomplete_workspace`,
 /// `repair_is_a_noop_on_already_complete_workspace`,
 /// `repair_is_not_reported_when_the_pipeline_fails_fatally`.
@@ -501,6 +500,9 @@ pub struct RepairOutcome {
     /// Validation result after the repair attempt (equals `before` when no
     /// repair ran).
     pub after: ValidationReport,
+    /// Whether the pipeline ran: `before` had gaps, or (#12488) the launch gate
+    /// saw a note — a complete `before` then still ran a repair.
+    pub attempted: bool,
     /// Whether the repair SUCCEEDED — it ran, the pipeline returned no error,
     /// and it left the workspace complete.
     ///
@@ -562,11 +564,16 @@ pub fn validate_and_repair(
 /// a home (#12077: and no `statusLine`); a daemon pinned to a test home must not reach `$HOME`.
 /// #9999: the daemon's `RepairHost` also names the config dir, so the tier
 /// follows `CLAUDE_CONFIG_DIR` as `tm validate --repair` does (#9846).
+/// #12488: this is the launch gate (spawn, resume, boot reconcile). It also
+/// repairs a report whose only finding is a note: resume never prepares the
+/// session, so a lost launch record would otherwise stay lost and the session
+/// would launch without `outputStyle`. `tm validate --repair` does not.
 /// What: the same repair, with `home` and `claude_config_dir` handed to
 /// [`crate::core::session_launch::prepare_session_for_repair_in`].
 /// Test: `the_claim_is_still_held_when_the_route_types_into_the_pane`,
 /// `repair_writes_auto_memory_off`,
-/// `the_daemon_repair_writes_the_user_tier_under_the_config_dir_9999`.
+/// `the_daemon_repair_writes_the_user_tier_under_the_config_dir_9999`,
+/// `the_gate_rewrites_a_missing_launch_record_before_resume_12488`.
 pub fn validate_and_repair_under(
     fw: &FrameworkPaths,
     workspace: &Path,
@@ -574,7 +581,7 @@ pub fn validate_and_repair_under(
     home: Option<&Path>,
     claude_config_dir: Option<&Path>,
 ) -> RepairOutcome {
-    repair_with(fw, workspace, repo_url, None, home, claude_config_dir)
+    repair_with(fw, workspace, repo_url, None, home, claude_config_dir, true)
 }
 
 /// [`validate_and_repair`] with the hook binary pinned by the caller.
@@ -601,6 +608,7 @@ pub fn validate_and_repair_with_exe(
         hook_exe,
         dirs::home_dir().as_deref(),
         config_dir.as_deref(),
+        false,
     )
 }
 
@@ -612,11 +620,13 @@ pub fn validate_and_repair_with_exe(
 /// What: validate; return early when complete; otherwise re-run the
 /// preparation pipeline through
 /// [`crate::core::session_launch::prepare_session_for_repair_in`] and
-/// re-validate.
+/// re-validate. #12488: `repair_notes` also runs it for a complete report
+/// that carries a note; the pipeline runs once, never in a loop.
 /// Test: `repair_closes_gaps_on_incomplete_workspace`,
 /// `repair_writes_auto_memory_off`,
 /// `repair_is_not_reported_when_the_pipeline_fails_fatally`,
-/// `repair_writes_the_user_tier_under_claude_config_dir`.
+/// `repair_writes_the_user_tier_under_claude_config_dir`,
+/// `the_gate_rewrites_a_missing_launch_record_before_resume_12488`.
 fn repair_with(
     fw: &FrameworkPaths,
     workspace: &Path,
@@ -624,14 +634,17 @@ fn repair_with(
     hook_exe: Option<&Path>,
     home: Option<&Path>,
     claude_config_dir: Option<&Path>,
+    repair_notes: bool,
 ) -> RepairOutcome {
     let before = validate_workspace(fw);
     // #10425: the same decision `tm validate --repair --dry-run` previews.
-    let plan = before.repair_plan();
-    if plan == RepairPlan::Nothing {
+    // #12488: the launch gate also repairs a note (a lost launch record).
+    let on_note = repair_notes && !before.notes.is_empty();
+    if before.repair_plan() == RepairPlan::Nothing && !on_note {
         return RepairOutcome {
             after: before.clone(),
             before,
+            attempted: false,
             repaired: false,
             repair_error: None,
         };
@@ -658,6 +671,7 @@ fn repair_with(
     RepairOutcome {
         before,
         after,
+        attempted: true,
         repaired,
         repair_error,
     }
