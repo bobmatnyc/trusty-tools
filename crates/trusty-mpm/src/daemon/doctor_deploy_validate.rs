@@ -235,6 +235,59 @@ mod tests {
         );
     }
 
+    /// Why: #12488 — on a fresh HOME no doctor row may warn or fail because
+    /// no session has launched to set the output style yet.
+    /// What: a never-launched HOME (deployed manifests, no settings file, no
+    /// launch record), checked from that HOME as `tm doctor` is: the
+    /// `deployment`, `output_style`, `output_style_staleness` and
+    /// `output_style_legacy_ids` rows are neither `Warn` nor `Fail`, and the
+    /// two rows that read the style carry the first-launch note.
+    /// Test: This is the test.
+    #[serial_test::serial]
+    #[test]
+    fn no_doctor_row_warns_on_a_never_launched_home_12488() {
+        use super::super::doctor_output_style::{
+            check_output_style, check_output_style_legacy_ids, check_output_style_staleness,
+        };
+        let _env = EnvVarGuard::unset("CLAUDE_CONFIG_DIR");
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let mut paths = FrameworkPaths::under(home);
+        paths.trusty_mpm_root = None;
+        seed_manifests(&paths);
+        assert!(
+            !crate::core::session_launch::launch_keys_record_path(home).exists(),
+            "the fixture has no launch record"
+        );
+
+        let note = crate::core::deploy_validate::OUTPUT_STYLE_AT_FIRST_LAUNCH;
+        let deployment = check_deployment_completeness(&paths);
+        let output_style = check_output_style(Some(home), home);
+        for check in [&deployment, &output_style] {
+            assert!(
+                check.message.contains(note),
+                "{}: {}",
+                check.name,
+                check.message
+            );
+        }
+        let rows = [
+            deployment,
+            output_style,
+            check_output_style_staleness(Some(home), home, &paths),
+            check_output_style_legacy_ids(Some(home), home),
+        ];
+        for check in &rows {
+            assert!(
+                !matches!(check.status, CheckStatus::Warn | CheckStatus::Fail),
+                "{} is {:?}: {}",
+                check.name,
+                check.status,
+                check.message
+            );
+        }
+    }
+
     /// Why: #12488 Fail-Open Check — a launched project missing its style
     /// still fails and names the repair.
     /// What: a launch record with no `outputStyle` fails the row.
