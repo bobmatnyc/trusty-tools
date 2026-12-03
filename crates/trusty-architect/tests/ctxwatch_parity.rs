@@ -457,8 +457,7 @@ fn ctx_watch_schedule_thresholds_win_over_the_defaults() {
     let th = thresholds_for(&sched, &entry).expect("thresholds");
     assert_eq!(th.num("bar_ctx").expect("bar"), 350_000.0);
     assert_eq!(th.num("approach_ctx").expect("approach"), 315_000.0);
-    let own = Json::parse(r#"{"name": "tm-x", "thresholds": {"bar_ctx": 300000}}"#)
-        .expect("own");
+    let own = Json::parse(r#"{"name": "tm-x", "thresholds": {"bar_ctx": 300000}}"#).expect("own");
     let th = thresholds_for(&sched, &own).expect("thresholds");
     assert_eq!(th.num("bar_ctx").expect("bar"), 300_000.0);
     assert_eq!(th.num("approach_ctx").expect("approach"), 315_000.0);
