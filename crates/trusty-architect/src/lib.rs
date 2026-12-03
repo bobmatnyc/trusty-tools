@@ -86,6 +86,7 @@ pub mod instructions; // See #12283
 pub mod ledger;
 pub mod level_lint;
 pub mod lifecycle; // See #12287
+pub mod mcp; // See #12300
 mod pointer;
 pub mod poller;
 mod process;

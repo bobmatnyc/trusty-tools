@@ -1,0 +1,18 @@
+{
+  "version": 3,
+  "argv": [
+    "show",
+    "0123456789ab"
+  ],
+  "stdin": "",
+  "env": {
+    "TZ": "UTC"
+  },
+  "files": {},
+  "reads": [],
+  "stdout": "",
+  "stderr": "architect-mcp: unknown message id 0123456789ab\n",
+  "exit": 1,
+  "writes": {},
+  "clock": 1795784400
+}

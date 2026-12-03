@@ -10,7 +10,7 @@ watches the other Claude Code sessions in tmux.
 Phases A1 and A2 of [#9171](https://github.com/bobmatnyc/trusty-tools/issues/9171)
 are here: the crate skeleton with its leaf contracts, and Rust ports of the
 poller's pure logic. The poller loop itself is ported in A3 and reached through
-`tm architect <verb>`. The crate's 35 `trusty-architect-*` binaries ship in
+`tm architect <verb>`. The crate's 37 `trusty-architect-*` binaries ship in
 the release archives and `tctl install` places them in `$CARGO_HOME/bin` (#12265).
 
 ## Parity baseline
@@ -470,12 +470,51 @@ Departures from the Python:
 - `DATG_CMD` and `DASHBOARD_DB_CMD` default to the Rust ports beside the
   binary (`trusty-architect-il`, `trusty-architect-dashboard-db`);
   `ARCHITECT_MCP_CMD` defaults to `python3 <checkout>/scripts/architect-mcp.py`
-  (no Rust port yet). The script runs its sibling Python scripts.
+  (the Rust port, `trusty-architect-mcp`, becomes the default at the cutover). The script runs its sibling Python scripts.
 - No checkout refuses, exit 1; `--since auto` with neither
   `INSTRUCTIONS_TRANSCRIPTS` nor `HOME` refuses, exit 2. The script uses its
   own directory and the password database.
 - An exception the script does not catch is one `hydrate: error: <Class>:
   <text>` line, exit 1; the script prints a traceback.
+
+## MCP bridge (`mcp`, `trusty-architect-mcp`)
+
+The port of `architect-mcp.py` (#12300 W4c): the local stdio MCP server an
+outside agent uses to message the Architect, and the Architect-side verbs.
+No network listener (ADR-0032).
+
+```text
+trusty-architect-mcp serve                      # JSON-RPC 2.0, one object per line, on stdio
+trusty-architect-mcp reply <id> <text> [--force]
+trusty-architect-mcp show <id>
+trusty-architect-mcp list [--unread] [--kind KIND] [--older-than MIN]
+trusty-architect-mcp ack <id> [<id> ...] --note NOTE
+```
+
+- Tools: `architect_send` (one line in `inbox/pm-messages.jsonl`, the full
+  body in `inbox/mcp-messages.jsonl`), `architect_status` (the IL digest and
+  the dashboard summary, capped at 8 KB) and `architect_get_reply` (rows of
+  `inbox/mcp-replies.jsonl`, polled every 2 s up to `wait_seconds`, max 120).
+- The checkout is `ARCHITECT_PROJECT_DIR`, else the nearest `ARCHITECT.md` at
+  or above the working directory; the inbox is `ARCHITECT_INBOX_DIR`, else
+  `SUPERVISOR_INBOX_DIR`, else `<checkout>/inbox`. `DATG_CMD` and
+  `DASHBOARD_DB_CMD` replace the status commands and default to the sibling
+  `trusty-architect-il` and `trusty-architect-dashboard-db`.
+- `stubs/architect-mcp.py` is the stub that replaces the script at the
+  cutover (AC3): it sets `ARCHITECT_PROJECT_DIR` to its own checkout and
+  execs this binary (`ARCHITECT_MCP_BIN`, else `PATH`) with its argv, so
+  stdio and the exit code are the binary's. With no binary it exits 127 and
+  writes nothing to stdout. Running server processes keep the old code until
+  their sessions restart.
+- Parity: `tests/replay_architect_mcp.rs` replays 52 recordings of the frozen
+  script (`tests/fixtures/replay/architect_mcp`), JSON-RPC sessions included.
+- Departures: a run that ends in a Python traceback (an unhashable tool name
+  or kind, a non-object `params` on `tools/call`, a `wait_seconds` past the
+  float range, stdin that is not UTF-8, a broken stdout) prints the
+  traceback's last line only, exit 1. A lone surrogate escape decodes to
+  U+FFFD, so a send the script answers with `parse error` is queued. The
+  reply wait reads the wall clock, not `time.monotonic`. A status command
+  gets a closed stdin.
 
 ## Per-turn hooks (`hooks`, `trusty-architect-hooks`)
 
