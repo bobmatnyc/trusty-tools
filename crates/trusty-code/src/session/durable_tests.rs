@@ -456,3 +456,83 @@ async fn adopt_restores_a_live_record_from_a_limit_filled_listing() {
     );
     assert_eq!(after.list().len(), 1);
 }
+
+// #12518 S2a last fix round: retry with backoff, and the shutdown flush.
+
+fn slot_content(state: &FakeState) -> Option<String> {
+    state
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .slot(&record_key())
+        .map(|d| d.content.clone())
+}
+
+/// #12518 S2a: a run-end write that fails, and whose coalesced retry fails
+/// too, reaches memory once memory recovers, with no further `stage()`.
+/// Fails on fd93170876: the requeued slot waits for a stage that never comes.
+/// Test: this test.
+#[tokio::test]
+async fn a_failed_write_is_retried_with_backoff_after_the_session_goes_idle() {
+    let state = fake();
+    let memory = spawn_fake_memory(Arc::clone(&state)).await;
+    let store = Arc::new(DurableStore::new(memory.socket().to_path_buf()));
+    store.track_for_test(ID);
+    // The explicit run-end flush and the drain's coalesced pass both fail.
+    set(&state, |m| m.fail_slot_writes = 2);
+    let done = json!({"status": "completed"});
+    store.stage(ID, super::durable::SlotAspect::Record, &done);
+    assert!(
+        store.flush(ID).await.is_err(),
+        "the run-end write must fail"
+    );
+
+    let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(15);
+    while slot_content(&state).is_none() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the failed write was never retried: {:?}",
+            state.lock().unwrap_or_else(|e| e.into_inner()).calls
+        );
+        tokio::time::sleep(tokio::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(slot_content(&state), Some(done.to_string()));
+    assert_eq!(store.pending_slots(ID), 0, "nothing left pending");
+}
+
+/// #12518 S2a: graceful shutdown writes a pending slot before the coalesce
+/// window would, and a hanging memory cannot hold shutdown past its bound.
+/// Fails on fd93170876: shutdown writes nothing, the change is lost.
+/// Test: this test.
+#[tokio::test]
+async fn shutdown_flushes_pending_slots_within_a_bound() {
+    let state = fake();
+    let memory = spawn_fake_memory(Arc::clone(&state)).await;
+    let project = tempfile::tempdir().expect("project");
+    let registry = durable_registry(memory.socket());
+    let resp = session_create(&registry, create_params(project.path())).await;
+    assert!(resp.error.is_none(), "create: {:?}", resp.error);
+
+    registry
+        .set_mode(ID, crate::mode::HarnessMode::Parity)
+        .expect("mode");
+    let bound = std::time::Duration::from_millis(300);
+    registry.shutdown_durable(bound).await;
+    let content = slot_content(&state).expect("record slot");
+    assert!(content.contains("parity"), "pending change lost: {content}");
+
+    // Memory now hangs on every write: shutdown still returns near its bound.
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    set(&state, |m| m.write_gate = Some(Arc::clone(&gate)));
+    registry
+        .set_mode(ID, crate::mode::HarnessMode::DailyDriver)
+        .expect("mode");
+    let started = std::time::Instant::now();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        registry.shutdown_durable(bound),
+    )
+    .await
+    .expect("shutdown must not hang on a stuck memory daemon");
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    gate.add_permits(100);
+}

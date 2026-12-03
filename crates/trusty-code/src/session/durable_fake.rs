@@ -9,7 +9,7 @@
 //! `palace_info`/`palace_create`, `memory_remember` with ADR-0028 slot
 //! retirement, `memory_list` by tag (with the real byte-cap fold),
 //! `chat_turn_append`, `chat_session_get`, plus knobs for a truncated listing,
-//! a failing `palace_info` and a held slot write.
+//! a failing `palace_info`, a held slot write and failing slot writes.
 //! Test-only (`#[cfg(test)]` in `session/mod.rs`).
 //! Test: `session::durable_tests::*`, `task::protocol::durable_tests::*`.
 
@@ -48,6 +48,9 @@ pub(crate) struct FakeMemory {
     /// When set, every slot write's reply waits for one permit, so a test can
     /// hold a write in flight. The drawer is stored before the wait.
     pub write_gate: Option<Arc<tokio::sync::Semaphore>>,
+    /// #12518: fail this many upcoming slot writes with a JSON-RPC error,
+    /// storing nothing, then answer normally again (memory recovers).
+    pub fail_slot_writes: usize,
 }
 
 impl FakeMemory {
@@ -109,6 +112,11 @@ fn handle(mem: &mut FakeMemory, tool: &str, args: &Value) -> Result<Value, RpcEr
         }
         "memory_remember" => {
             let fact_key = str_arg("fact_key");
+            if fact_key.is_some() && mem.fail_slot_writes > 0 {
+                mem.fail_slot_writes -= 1;
+                mem.calls.push("slot_write_failed".to_string());
+                return Err(RpcError::new(-32603, "fake: memory is down"));
+            }
             mem.calls.push(if fact_key.is_some() {
                 "slot_write".to_string()
             } else {

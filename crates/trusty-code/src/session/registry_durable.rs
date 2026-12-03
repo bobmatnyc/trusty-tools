@@ -197,6 +197,9 @@ impl SessionRegistry {
         }
     }
 
+    /// Stub for the shutdown flush (#12518); implemented by the next commit.
+    pub async fn shutdown_durable(&self, _bound: std::time::Duration) {}
+
     /// Seed a PM transcript, from the restored text history when there is one.
     pub(super) fn seed_pm_transcript(&self, id: &str, system: &str, task: &str) -> Transcript {
         match self.durable.as_ref().and_then(|d| d.take_history(id)) {
