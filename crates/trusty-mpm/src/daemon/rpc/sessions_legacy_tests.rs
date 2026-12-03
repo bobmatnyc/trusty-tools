@@ -255,8 +255,9 @@ async fn rpc_router_registers_every_documented_method() {
     );
     assert_eq!(
         METHODS.len(),
-        17, // #11090: `mpm.sessions.rename`
-        "slice 3 owns seventeen names; a new one needs a row in sessions_legacy.rs's table too"
+        // #11090: `mpm.sessions.rename`; #12049: `mpm.events.daemon_poll`.
+        18,
+        "slice 3 owns eighteen names; a new one needs a row in sessions_legacy.rs's table too"
     );
 }
 
