@@ -96,10 +96,10 @@ reads null, `memory_ops.rs:396`).
 | Session record | `create_with_id`/`create_with_delegation` (`registry.rs:366`), `bind_workstream`, `transition` (`:1040`) | slot `/record`: `{id, task, agent, project_root, workstream_id, no_delegate, created_at, mode, status, runs_completed}` | slot replace; the id is the key | 0.5 KB |
 | Job start/end | executor start (`task/executor.rs:445-493`, where the sink is fetched) and just before `SessionDone` | slot `/job`: `{run_id, state: running\|finished\|failed\|cancelled, task, started_at, ended_at, max_turns}` | slot replace; `run_id` (new uuid per `task.run`) is the reconcile key. The end write is awaited, not queued | 0.3 KB |
 | Goals | `registry_goals.rs:60,78` and the model tools `tools/goals` | slot `/goals`: the 5 `GoalSlotRecord`s (`transcript.rs:92`) | slot replace | up to 2 KB |
-| Todos | `registry_todos.rs:53` (`set_agent_todos`) | slot `/todos`: `{agent_id: {name, items[]}}` | slot replace | 1-3 KB |
+| Todos | `registry_todos.rs:53` (`set_agent_todos`) | slot `/todos`: `[{agent_id, name, items[]}]`, roster order, rows with a checklist only | slot replace | 1-3 KB |
 | Approvals | `registry_permission_events.rs:27,55` | slot `/approvals`: pending list `{request_id, tool, subject, rule, at}` plus resolved decisions as an audit tail (last 20). Pending entries are not authority | slot replace | 1-2 KB |
-| Result | `registry_task_result.rs:34` | slot `/result`: `TaskResult` (`task_result.rs:151`) | slot replace | 0.5 KB |
-| Context budget | `record_context_budget` | folded into `/record` as `context_budget` (display only; recomputed next turn, `events.rs:764`) | with the record | 0.3 KB |
+| Result | `registry_task_result.rs:34` | no slot of its own: the `TaskResult` (`task_result.rs:151`) is part of the `Session` in `/record` (S2a shipped `/record` and `/job` only) | with the record | 0.5 KB |
+| Context budget | `record_context_budget` | slot `/budget`: the last snapshot with its low-water mark and sample count (display only; recomputed next turn, `events.rs:764`) | slot replace | 0.3 KB |
 | Turn text | existing `memory_sink.enqueue` (`task/executor.rs:665-667`) | `chat_turn_append {session_id=<tc id>, prompt, response}` plus the existing `memory_remember` drawer (`memory_sink.rs:571-585`). Add a `run:<n>` tag | append, at-most-once today (no retry; failures drop, `:605-613`). Gaps detected by `runs_completed` vs chat count | 1-20 KB per run |
 | Transcript tool calls | not persisted | none | n/a | MBs; would be a new store |
 
@@ -134,7 +134,7 @@ wanted, record only mutating tool calls as `{tool, subject, outcome}` (about 150
    with the existing mismatch guard.
 3. `chat_session_get(session_id=<id>)`: turns, in order.
 4. Apply `/goals` into the transcript's goal slots, `/todos` into the agent roster rows
-   (`running: false`, `registry_todos.rs:53`), `/result`, `/approvals` (pending entries become
+   (`running: false`, `registry_todos.rs:53`), `/budget`, `/approvals` (pending entries become
    `expired` audit rows), then `/job`.
 5. Insert into the registry map with `seq = 0` and an empty ring. Emit one `Event::Log` "session restored from
    memory, N turns, M slots" so a client sees it.
@@ -226,7 +226,7 @@ engineer agent plus a code-critic round on rung 5.
 | Slice | Content | Rung | Eng-hours | Agent wall-clock |
 |---|---|---|---|---|
 | S1 | `managed_session_id` on `task.run` and `session.create`, `create_with_id`, client reads env and checks the echo | 4 | 6-8 | 1.5-2 h |
-| S2a | Persister, slots `/record` `/job` `/result`, text-turn rebuild, tri-state restore, fail closed, workstream prune fix | 5 | 14-18 | 3-4 h |
+| S2a | Persister, slots `/record` `/job` (the task result rides in `/record`), text-turn rebuild, tri-state restore, fail closed, workstream prune fix | 5 | 14-18 | 3-4 h |
 | S2b | Slots `/goals` `/todos` `/approvals` (expired) `/budget`; durable lookup in the strict `session_id` arm | 5 | 10-14 | 2-3 h |
 | S3 | Interrupted marking, mutating-tool journal, resume preamble, tm relaunch with the same id | 5 | 12-16 (tm side unsized beyond this; I did not read tm's Intent Ledger) | 3-4 h |
 | Total | | | 42-56 | 10-14 h |
