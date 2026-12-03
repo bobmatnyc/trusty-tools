@@ -173,6 +173,8 @@ mod tests {
         paths.trusty_mpm_root = None;
         seed_manifests(&paths);
         seed_settings(&config_dir);
+        // #12488: a launched project, so its missing style is a real gap.
+        seed_record_without_style(&paths);
         let _env = EnvVarGuard::set("CLAUDE_CONFIG_DIR", &config_dir);
 
         let check = check_deployment_completeness(&paths);
@@ -186,6 +188,61 @@ mod tests {
         // would carry is.
         assert!(
             check.message.contains("no outputStyle"),
+            "{}",
+            check.message
+        );
+    }
+
+    /// A launch record for `paths`' project with no `outputStyle` (#12488).
+    fn seed_record_without_style(paths: &FrameworkPaths) {
+        crate::core::session_launch::set_launch_key(
+            &paths.claude_home_dir(),
+            "autoMemoryEnabled",
+            serde_json::json!(false),
+        )
+        .unwrap();
+    }
+
+    /// Why: #12488 — after a fresh `tctl install` the row failed on `no
+    /// outputStyle` though no session had launched to set one.
+    /// What: deployed manifests, no settings file and no launch record pass.
+    /// Test: This is the test.
+    #[serial_test::serial]
+    #[test]
+    fn deployment_check_passes_a_fresh_home_with_no_launch_record_12488() {
+        let _env = EnvVarGuard::unset("CLAUDE_CONFIG_DIR");
+        let tmp = tempfile::tempdir().unwrap();
+        let mut paths = FrameworkPaths::under(tmp.path());
+        paths.trusty_mpm_root = None;
+        seed_manifests(&paths);
+
+        let check = check_deployment_completeness(&paths);
+        assert_eq!(check.status, CheckStatus::Ok, "message: {}", check.message);
+    }
+
+    /// Why: #12488 Fail-Open Check — a launched project missing its style
+    /// still fails and names the repair.
+    /// What: a launch record with no `outputStyle` fails the row.
+    /// Test: This is the test.
+    #[serial_test::serial]
+    #[test]
+    fn deployment_check_fails_a_launch_record_without_output_style_12488() {
+        let _env = EnvVarGuard::unset("CLAUDE_CONFIG_DIR");
+        let tmp = tempfile::tempdir().unwrap();
+        let mut paths = FrameworkPaths::under(tmp.path());
+        paths.trusty_mpm_root = None;
+        seed_manifests(&paths);
+        seed_record_without_style(&paths);
+
+        let check = check_deployment_completeness(&paths);
+        assert_eq!(check.status, CheckStatus::Fail, "{}", check.message);
+        assert!(
+            check.message.contains("no outputStyle"),
+            "{}",
+            check.message
+        );
+        assert!(
+            check.message.contains("tm validate --repair"),
             "{}",
             check.message
         );

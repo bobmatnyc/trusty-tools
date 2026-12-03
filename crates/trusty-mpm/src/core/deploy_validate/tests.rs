@@ -394,11 +394,13 @@ fn validate_missing_skill_is_a_gap() {
 
 /// #12077: a launch writes no key into the project file, so an absent file is
 /// no gap of its own; only the `outputStyle` it would have carried is.
+/// #12488: with a launch record present, so the missing style is a real gap.
 #[test]
 fn an_absent_settings_file_is_not_a_gap_12077() {
     let tmp = TempDir::new().unwrap();
     let fw = fully_provisioned(tmp.path());
     std::fs::remove_file(fw.claude_home_dir().join(".claude").join("settings.json")).unwrap();
+    seed_record_without_style(&fw);
     let report = validate_workspace(&fw);
     assert_eq!(report.gaps, vec![DeploymentGap::OutputStyleKeyMissing]);
 }
@@ -408,6 +410,8 @@ fn validate_missing_output_style_key_is_a_gap() {
     let tmp = TempDir::new().unwrap();
     let fw = fully_provisioned(tmp.path());
     write_settings(&fw, r#"{"hooks": {"SessionStart": []}}"#);
+    // #12488: a launched project, so the missing key is a real gap.
+    seed_record_without_style(&fw);
     let report = validate_workspace(&fw);
     assert!(report.gaps.contains(&DeploymentGap::OutputStyleKeyMissing));
 }
@@ -936,4 +940,48 @@ fn an_unreadable_launch_record_is_a_gap_never_a_pass_12077() {
             report.gaps
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// #12488 — a fresh HOME has no launch record yet.
+// ---------------------------------------------------------------------------
+
+/// A launch record for `fw`'s project that carries no `outputStyle` (#12488).
+fn seed_record_without_style(fw: &FrameworkPaths) {
+    crate::core::session_launch::set_launch_key(
+        &fw.claude_home_dir(),
+        "autoMemoryEnabled",
+        serde_json::json!(false),
+    )
+    .unwrap();
+}
+
+/// Why: #12488 — after a fresh `tctl install`, `tm doctor` and `tm validate`
+/// failed on `no outputStyle` although no session had launched to set one.
+/// What: a provisioned workspace with no style in its settings file and no
+/// launch record is complete.
+/// Test: This is the test.
+#[test]
+fn a_fresh_home_with_no_launch_record_is_not_a_gap_12488() {
+    let tmp = TempDir::new().unwrap();
+    let fw = fully_provisioned(tmp.path());
+    write_settings(&fw, "{}");
+    let record = crate::core::session_launch::launch_keys_record_path(&fw.claude_home_dir());
+    assert!(!record.exists(), "the fixture has no launch record");
+    let report = validate_workspace(&fw);
+    assert!(report.is_complete(), "{:?}", report.gaps);
+}
+
+/// Why: #12488 Fail-Open Check — only the no-launch-record state is downgraded.
+/// What: a launch record that exists and carries no `outputStyle` is still the
+/// key gap, and nothing else.
+/// Test: This is the test.
+#[test]
+fn a_launch_record_without_an_output_style_is_still_a_gap_12488() {
+    let tmp = TempDir::new().unwrap();
+    let fw = fully_provisioned(tmp.path());
+    write_settings(&fw, "{}");
+    seed_record_without_style(&fw);
+    let report = validate_workspace(&fw);
+    assert_eq!(report.gaps, vec![DeploymentGap::OutputStyleKeyMissing]);
 }
