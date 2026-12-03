@@ -33,6 +33,27 @@ Goldens for `tests/hooks_w3c2_parity.rs`.
 
 Regenerate: `python3 -I gen_w3c2.py <architect checkout> 703709e56f > golden_w3c2.json`.
 
+## #12502: baseline `57cb71a473` (400-character IL lines)
+
+`golden.json` and `golden_w3c2.json` are re-recorded at the Architect checkout
+commit `57cb71a473` (in `FREEZES`), after its IL line change: a line of 241-400
+characters is accepted with an `IL-WARN LONG` line and a `warn` metrics row, and
+refused only above 400. `gen_w3c2.py` adds the `long-*` cases (240, 241, 300,
+400 and 401 characters, two long lines, warn mode) and `prose-poll-footer` (a
+reply with the dashboard footer is owner-facing). `golden_w3c5.json` stays at
+`703709e56f`.
+
+Regenerate:
+`python3 -I gen.py <architect checkout> 57cb71a473 > golden.json` and
+`python3 -I gen_w3c2.py <architect checkout> 57cb71a473 > golden_w3c2.json`.
+
+Two `tests/fixtures/il` records follow the same change: `check_cases.json`
+re-recorded with `generate_checks.py` on `scripts/` at `57cb71a473`, and step
+67 of `il/golden/steps.jsonl` (a 306-character `done:` line), replaced by the
+output of `ilio.py check` at `57cb71a473` (`OK`, `IL-WARN LONG done: 306 > 240`).
+`generate.py` no longer runs at that commit (its base ledger step is refused),
+so only that step was re-recorded.
+
 ## W3c-4 (#12291): hook latency, AC3 of #12034
 
 AC3: "Hook latency stays under today's shell start time, measured and recorded;

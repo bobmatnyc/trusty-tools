@@ -24,8 +24,8 @@ use trusty_architect::hooks::pending_output::{self, Sources};
 use trusty_architect::hooks::py::PyErr;
 use trusty_architect::hooks::{ilio_stop, pending_dedupe};
 
-/// The Architect checkout commit the goldens were recorded from.
-const CHECKOUT_SHA: &str = "703709e56fae6f8aa4459d49559e410c2548d83f";
+/// The Architect checkout commit the goldens were recorded from (#12502: the 400-character IL baseline).
+const CHECKOUT_SHA: &str = "57cb71a473231f47a03d972ca6591353691d12b3";
 /// The synthetic owner the port runs as.
 const OWNER: &str = "Ann";
 

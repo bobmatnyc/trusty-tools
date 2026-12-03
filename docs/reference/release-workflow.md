@@ -101,6 +101,13 @@ Owner ruling: item 47, 2026-09-30.
 >
 > The `--suggest` auto-bump-from-commit-types enhancement noted in #1322/#1345
 > is intentionally deferred and not yet implemented.
+>
+> **Stack release (the stable set as one release, such as 2.0.0):** in the same
+> bump, edit `STACK_VERSION` in
+> [`crates/trusty-installer/src/commands/stable_set.rs`](../../crates/trusty-installer/src/commands/stable_set.rs)
+> by hand to the new stack version. `tctl version` reports it as
+> `stack_version`. No manifest exists to carry the value, so no script bumps
+> it (#12477).
 3. Run `cargo test -p <name>` and `cargo clippy --workspace -- -D warnings`.
 4. Commit the version bump.
 4b. Run `scripts/preflight-publish.sh --check-only <crate-name>` — MANDATORY,

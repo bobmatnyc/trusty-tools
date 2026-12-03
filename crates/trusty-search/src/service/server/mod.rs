@@ -378,6 +378,8 @@ pub(crate) use project_park::{detach_parked, reindex_after_unpark, with_map_park
 pub(crate) use reindex_handlers::reindex_report;
 #[cfg(test)]
 pub(crate) use reindex_handlers::start_release_catch_up;
+#[cfg(test)]
+pub(crate) use search::DELETE_QUIESCE_TIMEOUT;
 pub(crate) use search::{delete_index_report, DeleteIndexParams};
 
 // #6285 slice 5.5: the four routes with a named consumer that no earlier slice

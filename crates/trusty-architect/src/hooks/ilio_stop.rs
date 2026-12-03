@@ -5,7 +5,8 @@
 //! block, or the turn retries; every text turn records one metrics row.
 //! What: [`run`] reads the hook JSON and the last assistant text. It loads the
 //! ledger, checks the block ([`crate::il::ilio::check::check`]), records one
-//! row in `metrics.jsonl`, hands a passing block (or one failing only on
+//! row in `metrics.jsonl` (#12502: plus one `warn` row per 241-400 character
+//! line of an accepted block), hands a passing block (or one failing only on
 //! ORDER) to [`Context::apply`], and in enforce mode (`ILIO_MODE`, default
 //! `enforce`) blocks with the reject line, at most `ILIO_MAX_REJECTS` (2)
 //! times per turn; the next Stop passes and logs to `stop-pass.log`.
@@ -31,6 +32,7 @@ use crate::hooks::py::{non_owner, py_int_text};
 use crate::hooks::transcript::{join_text, lines, record_err};
 use crate::hooks::{HookError, Outcome, hook_object, ilio_start, stdin_text};
 use crate::il::ilio::check::check;
+use crate::il::ilio::warn::{log_warnings, warn_all};
 use crate::il::ilio::{Lib, parse_block};
 use crate::il::store::{Where, load_state, resolve_with};
 use crate::il::time::fmt_sec;
@@ -42,6 +44,8 @@ use crate::pyval::{dumps, get, has, is_str, py_str, truthy, type_name};
 pub const MAX_REJECTS: i64 = 2;
 /// `FIX["NO-BLOCK"]`: the fix appended to a NO-BLOCK reject.
 pub const FIX_NO_BLOCK: &str = "end the turn with one ```il block (task, done, pct, next)";
+/// #12502: `OWNER_FOOTER`, the marker `dash-footer-stop.py` requires on an owner-facing reply.
+pub const OWNER_FOOTER: &str = "Dashboard: [local](";
 
 /// What [`run`] reads besides the hook payload.
 pub struct Context<'a> {
@@ -332,7 +336,10 @@ fn decide(
     // `record` checks every text turn; `decide` keeps the reject for a block or a machine prompt.
     let full = check(&text, &st, &lib);
     let (pidx, prompt) = last_prompt_raw(&path)?;
-    let err = if rows.is_some() || non_owner(&prompt) {
+    // #12502 (baseline 57cb71a473): a reply ending in the dashboard footer is owner-facing,
+    // even when a poll line landed mid-turn as the last prompt.
+    let machine = non_owner(&prompt) && !text.contains(OWNER_FOOTER);
+    let err = if rows.is_some() || machine {
         full.clone()
     } else {
         None
@@ -348,6 +355,16 @@ fn decide(
         rows.as_ref().map(Vec::len),
         free,
     )?;
+    if rows.is_some() && full.is_none() {
+        // #12502: a `warn` row per 241-400 character line of an accepted block; prints nothing.
+        let session = ctx
+            .var("ILIO_SESSION")
+            .unwrap_or_else(|| "tm-architect".into());
+        let lines = warn_all(&text);
+        if let Err(e) = log_warnings(ctx.shadow, "stop", &session, &lines, &text, ctx.now) {
+            *warning = Some(format!("ilio: warning not logged: {e}"));
+        }
+    }
     let applies = err
         .as_deref()
         .is_none_or(|e| e.starts_with("IL-REJECT ORDER"));

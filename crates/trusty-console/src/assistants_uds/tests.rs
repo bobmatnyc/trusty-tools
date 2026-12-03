@@ -366,3 +366,56 @@ fn the_window_drops_its_first_partial_line() {
     let whole = read_tail_window(&log, 10, 9 * width).expect("read");
     assert_eq!((whole.total, whole.skipped, whole.truncated), (9, 0, false));
 }
+
+const LEDGER: &str = "trusty-assistants/src/handoff/ledger.rs";
+const HANDOFF: &str = "trusty-assistants/src/handoff/mod.rs";
+
+/// #12453: the ledger file, version, record tags and fields the console folds
+/// are `ta`'s own; a change there fails here.
+#[test]
+fn the_ledger_mirror_matches_the_source() {
+    declares(
+        LEDGER,
+        &format!(
+            "pub const LEDGER_FILE: &str = \"{}\";",
+            handoffs::LEDGER_FILE
+        ),
+    );
+    declares(
+        LEDGER,
+        &format!(
+            "pub const LEDGER_RECORD_VERSION: u32 = {};",
+            handoffs::LEDGER_RECORD_VERSION
+        ),
+    );
+    declares(LEDGER, "home.stores_dir().join(LEDGER_FILE)");
+    for needle in [
+        "#[serde(tag = \"kind\", rename_all = \"snake_case\")]\npub enum LedgerRecord {",
+        "    Intent {\n        v: u32,\n        key: String,\n        at: String,\n        target: Target,\n        task: String,\n    },",
+        "    Done {\n        v: u32,\n        key: String,\n        at: String,\n        result: Outcome,\n    },",
+        "#[serde(tag = \"outcome\", rename_all = \"snake_case\")]\npub enum Outcome {",
+        "    Dispatched {",
+        "    Failed { error: String },",
+        "    OutcomeUnknown { error: String },",
+        // The fold: the first intent keeps target and task; a later one reopens.
+        ".and_modify(|e| e.outcome = open.clone())",
+        // #12453 (critic): an open intent reads `OutcomeUnknown` in `ta`.
+        "let open = Outcome::OutcomeUnknown {",
+        "A completion with no intent before it is\n    /// ignored.",
+    ] {
+        declares(LEDGER, needle);
+    }
+    declares(
+        HANDOFF,
+        "#[serde(rename_all = \"snake_case\")]\npub enum Target {\n    /// trusty-mpm, through its durable managed session.\n    Tm,\n    /// trusty-code, through `task.run`.\n    Tc,\n}",
+    );
+}
+
+/// #12453 (D6 open): the title is at most 60 characters, cut between chars.
+#[test]
+fn a_task_title_is_cut_on_a_char_boundary() {
+    assert_eq!(handoffs::TITLE_MAX_CHARS, 60);
+    assert_eq!(handoffs::task_title("short"), "short");
+    assert_eq!(handoffs::task_title(&"é".repeat(70)), "é".repeat(60));
+    assert_eq!(handoffs::task_title(&"x".repeat(60)), "x".repeat(60));
+}

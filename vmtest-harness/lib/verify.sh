@@ -887,10 +887,10 @@ verify_stack_doctor() {
 #     `tctl`. Asserting `tool == "tctl"` would fail always, so `tool` is logged
 #     and not asserted.
 #   - `tool_version` is `env!("CARGO_PKG_VERSION")` and is real.
-#   - `stack_version` is a PHASE-0 PLACEHOLDER CONSTANT (`PHASE0_STACK_VERSION =
-#     "0.0.0-scaffold"`, commands/version.rs:28). The FIELD is stable; ITS VALUE
-#     IS A STUB. Assert present and non-empty ONLY; do not compare it against a
-#     release label until the real stack_version lands.
+#   - `stack_version` is the stack release, `STACK_VERSION` in
+#     commands/stable_set.rs (#12477; it was the placeholder "0.0.0-scaffold"
+#     before). Assert present and non-empty ONLY; the binary's own tests pin
+#     the value.
 #
 # §F-2 WAS RESOLVED AT SOURCE: the last clause no longer names `tsv_version(...)`
 # — expected-binaries.tsv has NO version column and is not gaining one. The
@@ -919,7 +919,7 @@ verify_versions() {
     [ -n "$tool_version" ]  || bad="${bad}
     tool_version is empty or absent"
     [ -n "$stack_version" ] || bad="${bad}
-    stack_version is empty or absent (the FIELD is asserted; its VALUE is a known stub, §1.2)"
+    stack_version is empty or absent (the FIELD is asserted, §1.2)"
 
     printf '%s' "$json" | jq -e '(.contract_floor|type) == "number" and (.contract_floor|floor) == .contract_floor' >/dev/null 2>&1 \
         || bad="${bad}
@@ -957,7 +957,7 @@ verify_versions() {
     esac
 
     [ -z "$bad" ] || die 60 "verify_versions FAILED under pattern ${pattern}:${bad}"
-    log "verify_versions PASS: tool_version='${tool_version}', stack_version='${stack_version}' (stub value, field asserted only), contract_floor <= contract_target"
+    log "verify_versions PASS: tool_version='${tool_version}', stack_version='${stack_version}' (field asserted only), contract_floor <= contract_target"
 }
 
 # verify_daemon_liveness <vm_name> <pattern>
