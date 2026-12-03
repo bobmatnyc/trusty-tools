@@ -9,20 +9,27 @@
 //! [`projects`] (`dashboard_projects.py`: the Projects nav); slice 2 adds
 //! [`viz`] and [`tasks`]; slice 3 adds [`pane`] (`dashboard_pane.py`:
 //! `/api/pane`), [`pane_tail`] (`dashboard_pane_tail.py` over
-//! `dashboard_mask.py`) and [`activity`] (`dashboard_tasks.activity`). Every clock,
+//! `dashboard_mask.py`) and [`activity`] (`dashboard_tasks.activity`); slice 4
+//! adds [`briefs`] (`brief_views.py`), [`media`] and [`media_ids`]
+//! (`dashboard_media.py`) and [`swr`] (its `SwrCache`). Every clock,
 //! command runner, registry, home and root is a parameter; nothing here reads
 //! the environment or picks a default path. [`ViewsError`] is an exception the
 //! Python lets escape (the server answers 500), never one of its fallbacks.
 //! Test: `tests/views_parity.rs` (`il_matches_python_goldens`,
 //! `archctx_matches_python_goldens`, `alerts_matches_python_goldens`,
 //! `projects_matches_python_goldens`, `pane_matches_python_goldens`,
-//! `activity_matches_python_goldens`).
+//! `activity_matches_python_goldens`, `briefs_matches_python_goldens`,
+//! `media_matches_python_goldens`, `media_ids_matches_python_goldens`).
 
 pub mod activity;
 pub mod alerts;
 pub mod archctx;
+mod brief_scan;
+pub mod briefs;
 pub mod il;
 mod il_cards;
+pub mod media;
+pub mod media_ids;
 pub mod pane;
 mod pane_mask;
 pub mod pane_tail;
@@ -31,6 +38,7 @@ mod pane_tail_rules;
 pub mod projects;
 mod projects_scan;
 mod pyre;
+pub mod swr;
 pub mod tasks;
 mod tasks_db;
 mod tasks_rows;
