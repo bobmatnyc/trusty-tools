@@ -19,12 +19,16 @@
 //! Test: `pm_guard_assigned_dest_tests.rs`
 //! (`a_variable_destination_resolving_to_an_anchor_is_refused_t8m`,
 //! `a_variable_destination_resolving_to_a_secret_name_is_refused_t8m`,
+//! `a_variable_destination_inside_a_shell_string_is_refused_t8m`,
 //! `an_ordinary_variable_destination_stays_allowed_t8m`).
 
 use std::collections::BTreeMap;
 
 use super::AnchorWrite;
-use crate::commands::pm_guard_bash::{UnplaceableWrite, split_heredoc_bodies, tokenize};
+use crate::commands::pm_guard_bash::shell_lex::{WrappedCommand, wrapped_command};
+use crate::commands::pm_guard_bash::{
+    UnplaceableWrite, split_heredoc_bodies, split_shell_segments_raw, tokenize,
+};
 use crate::commands::pm_guard_trust_anchor_paths::dequote;
 
 /// The most readings one word may take before the guard stops resolving it.
@@ -52,16 +56,32 @@ impl Assigned {
     /// lexer reads still yields its words. A word counts when it is
     /// `NAME=value` or `NAME+=value` after any leading `(` or `{`; `export`,
     /// `local` and `declare` leave the assignment its own word. `+=` adds the
-    /// value appended to each value already seen.
+    /// value appended to each value already seen. The string a `sh -c`,
+    /// `bash -c`, `eval` or `xargs` wrapper runs is read the same way, up to
+    /// [`MAX_DEPTH`] wrappers deep, as the write readers reach its writes.
     pub(crate) fn of(command: &str) -> Self {
         let mut assigned = Self::default();
+        assigned.scan(command, 0);
+        assigned
+    }
+
+    /// Add the assignments of `command`, then of each wrapped string in it.
+    fn scan(&mut self, command: &str, depth: usize) {
         let (text, _) = split_heredoc_bodies(command);
         for line in text.lines() {
             for word in line_words(line) {
-                assigned.add(&word);
+                self.add(&word);
             }
         }
-        assigned
+        if depth >= MAX_DEPTH {
+            return;
+        }
+        // T8m: `bash -c 'S=<path>; echo x > "$S"'` assigns inside the string.
+        for segment in split_shell_segments_raw(&text) {
+            if let WrappedCommand::Inner(inner) = wrapped_command(segment.trim()) {
+                self.scan(&inner, depth + 1);
+            }
+        }
     }
 
     /// Record `word` when it is a literal assignment.
@@ -243,12 +263,18 @@ pub(super) fn with_assigned_readings(
 /// The spellings a write destination of `command` takes through the
 /// variables it assigns, for the secret-name rule: each redirect, `sed -i`
 /// or `truncate` target and each copy destination or received name, read.
-/// The words as written are not included, and a command whose writes cannot
-/// be placed yields none (the trust-anchor rule refuses it); `Err` past
-/// [`MAX_READINGS`].
+/// The words as written are not included. `Err` past [`MAX_READINGS`], and
+/// `Err` when the command assigns a literal value and its writes cannot be
+/// placed, as no reading can then be ruled out; the caller refuses either.
+/// Test: `an_unplaceable_write_through_an_assigned_variable_is_refused_t8m`,
+/// `the_architect_may_not_write_a_secret_name_through_an_unplaceable_variable_write_t8m`.
 pub(crate) fn assigned_write_readings(command: &str) -> Result<Vec<String>, UnplaceableWrite> {
-    let Ok(writes) = super::written_writes(command) else {
-        return Ok(Vec::new());
+    // T8m: the Architect's secret-read path runs without the trust-anchor
+    // rule, so an unplaceable write is refused here, not left to that rule.
+    let writes = match super::written_writes(command) {
+        Ok(writes) => writes,
+        Err(what) if !Assigned::of(command).is_empty() => return Err(what),
+        Err(_) => return Ok(Vec::new()),
     };
     if !writes.iter().any(carries_a_variable) {
         return Ok(Vec::new());

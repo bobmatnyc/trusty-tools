@@ -19,15 +19,19 @@ use crate::commands::pm_guard_secret_read::{Scan, denies_as_a_read_target, deny_
 /// The deny for a write destination an assigned variable resolves to a
 /// secret-bearing name; `None` when every reading is ordinary.
 ///
-/// What: a destination with more readings than the guard resolves is refused.
-/// Test: `a_variable_destination_resolving_to_a_secret_name_is_refused_t8m`.
+/// What: a destination with more readings than the guard resolves is refused,
+/// and so is a command that assigns a variable and writes where the guard
+/// cannot place the write.
+/// Test: `a_variable_destination_resolving_to_a_secret_name_is_refused_t8m`,
+/// `an_unplaceable_write_through_an_assigned_variable_is_refused_t8m`.
 pub(crate) fn assigned_dest_secret_write(command: &str) -> Option<String> {
     let readings = match assigned_write_readings(command) {
         Ok(readings) => readings,
         Err(what) => {
             return Some(format!(
-                "`tm hook --pm-guard` refused this command (#7266): it writes through {what}, \
-                 so the guard cannot rule out a secret-bearing destination."
+                "`tm hook --pm-guard` refused this command (#7266): it assigns a variable and \
+                 writes where the guard cannot follow ({what}), so the guard cannot rule out \
+                 a secret-bearing destination."
             ));
         }
     };
