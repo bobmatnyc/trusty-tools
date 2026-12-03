@@ -1,0 +1,6 @@
+{"ts": "2099-01-01T00:00:30Z", "session": "tm-beta", "kind": "blocker", "text": "Blocked on   fixture review, api_key: abc123def"}
+{"ts": "2098-12-31T22:00:00Z", "session": "tm-alpha", "text": "too old for the window"}
+{"ts": "2099-01-01T00:00:10Z", "session": "", "text": "no session"}
+{"ts": "2099-01-01T00:00:20Z", "session": "tm-alpha", "text": "Status: parser landed"}
+not json
+[1, 2]

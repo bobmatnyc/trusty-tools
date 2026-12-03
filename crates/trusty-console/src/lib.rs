@@ -79,6 +79,11 @@ pub mod routes;
 // `search_uds`. Each maps one dashboard's REST-shaped paths onto that daemon's
 // own `<domain>.*` methods.
 pub mod analyze_uds;
+// #12302: the Architect dashboard's routes over the in-process port. Shadow
+// only: compiled under the non-default `architect-dashboard` feature and not
+// mounted by `build_router`.
+#[cfg(feature = "architect-dashboard")]
+pub mod architect_dashboard;
 // #11747: the Trusty Assistants list and turn-history routes, and the ask wire.
 pub mod assistants_uds;
 pub mod memory_uds;

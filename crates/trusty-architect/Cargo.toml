@@ -210,6 +210,8 @@ unicode-normalization = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+# #12302: a reference inflater for the server port's hand-written gzip (tests only).
+flate2 = { workspace = true }
 # #12146: the cross-process lock around the replay tests' example build.
 fd-lock = { workspace = true }
 # Temporary transcript and quiet-list directories in the ported tests.
