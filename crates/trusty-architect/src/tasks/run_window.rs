@@ -2,11 +2,12 @@
 //! [`run_state`] and [`window_pct`].
 //!
 //! Why: the Tasks view draws a factory column's bar from `window_pct`, and
-//! the shadow guard forbids live code from naming `tasks::track::factory`,
-//! which holds the store writers. These readers compute from a JSON value
-//! and the clock only, so they live outside `tasks::track`, where the guard
-//! scans them like any other live code (#12299).
-//! What: `track::factory` re-exports all three; its callers are unchanged.
+//! the shadow guard forbids live code from naming the `factory` module of
+//! `tasks::track`, which holds the store writers. These readers compute from
+//! a JSON value and the clock only, so they live outside `tasks::track`,
+//! where the guard scans them like any other live code (#12299). This file
+//! must not name that module either.
+//! What: the `factory` module re-exports all three; its callers are unchanged.
 //! Test: `window_pct_matches_python` (tests/views_parity.rs),
 //! `factory_check_matches_python` (tests/tasks_w3d2_factory.rs).
 
