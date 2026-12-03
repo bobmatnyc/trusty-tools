@@ -5,11 +5,14 @@
 //! without it is refused, in warn mode it is logged and sent.
 //! What: [`mode`], [`log_miss`] (one line to `<shadow>/task-compliance.jsonl`,
 //! #12293: the trial store only), [`relay_check`] and [`main`]. The voice
-//! relay marker is `[<name> via Codex` for any name, as in the bundled copy.
+//! relay marker is `[<owner> via Codex`, the owner being the config's
+//! `owner_name` (#12471: the frozen script names one person; an unset name
+//! marks no relay as voice).
 //! Departure: a compliance line that cannot be written is reported in
 //! [`Check::log_error`] (the script dropped it); the relay verdict is the
 //! same either way.
-//! Test: `tag_relay_matches_python`, `tag_relay_log_failure_is_reported`.
+//! Test: `tag_relay_matches_python`, `tag_relay_log_failure_is_reported`,
+//! `cli_task_tag_voice_marker_is_the_configured_owner`.
 // #12293: W3d2, the task_tag remainder.
 
 use std::path::Path;
@@ -56,20 +59,9 @@ pub fn log_miss(
     append_lines(&shadow.task_compliance(), &[rec.dump_spaced()])
 }
 
-/// `\[[A-Za-z][A-Za-z .-]{0,39} via Codex` anywhere in `text`.
-pub fn is_voice(text: &str) -> bool {
-    let t: Vec<char> = text.chars().collect();
-    let tail: Vec<char> = " via Codex".chars().collect();
-    let class = |c: char| c.is_ascii_alphabetic() || matches!(c, ' ' | '.' | '-');
-    (0..t.len()).any(|i| {
-        t[i] == '['
-            && t.get(i + 1).is_some_and(char::is_ascii_alphabetic)
-            && (0..=39).any(|m| {
-                t.len() >= i + 2 + m
-                    && t[i + 2..i + 2 + m].iter().all(|c| class(*c))
-                    && t[i + 2 + m..].starts_with(&tail)
-            })
-    })
+/// `VOICE_RE`: `[<owner> via Codex` anywhere in `text`; never with no owner.
+pub fn is_voice(text: &str, owner: &str) -> bool {
+    !owner.is_empty() && text.contains(&format!("[{owner} via Codex"))
 }
 
 /// One relay's inputs.
@@ -85,6 +77,8 @@ pub struct Relay<'a> {
     pub no_task: bool,
     /// `--session`.
     pub session: &'a str,
+    /// The owner's name in the voice-relay marker (`owner_name`).
+    pub owner: &'a str,
 }
 
 /// [`relay_check`]'s verdict.
@@ -109,7 +103,7 @@ pub fn relay_check(r: &Relay<'_>, mode: &str, shadow: &ShadowRoot, now: f64) -> 
         log_error: None,
     };
     if r.urgent
-        || is_voice(r.text)
+        || is_voice(r.text, r.owner)
         || lstrip(r.text).starts_with("URGENT")
         || r.kind != "task-assign"
     {
@@ -145,11 +139,14 @@ const USAGE: &str = "usage: task_tag.py [-h] {relay-check,has-tag} ...";
 /// Why: `task_tag.py relay-check|has-tag`, as `trusty-architect-tasks task-tag`.
 /// What: `has-tag TEXT` exits 0 or 1; `relay-check [--kind K] [--urgent]
 /// [--no-task] [--session S] TEXT` prints its message to stderr and exits
-/// [`REFUSE_EXIT`] on a refusal, else 0. Returns `(stderr, exit)`.
-/// Test: `tag_relay_matches_python`.
+/// [`REFUSE_EXIT`] on a refusal, else 0. Returns `(stderr, exit)`. The mode
+/// reads `TASK_TAG_MODE` from `env`; the voice marker's owner is the config's
+/// `owner_name`, and a config that does not load exits 1 (a relay sends on
+/// any exit but 3).
+/// Test: `tag_relay_matches_python`, `cli_task_tag_voice_marker_is_the_configured_owner`.
 pub fn main(
     args: &[String],
-    env_mode: Option<&str>,
+    env: crate::architect_config::Env<'_>,
     checkout: &Path,
     shadow: &ShadowRoot,
     now: f64,
@@ -189,7 +186,14 @@ pub fn main(
                 return usage("the following arguments are required: text");
             };
             r.text = t;
-            let c = relay_check(&r, mode(None, env_mode, checkout), shadow, now);
+            // #12471: the owner's name comes from the config, never a constant.
+            let owner = match crate::architect_config::load(checkout, env) {
+                Ok(c) => c.owner_name,
+                Err(e) => return (format!("task_tag: architect_config: {e}\n"), 1),
+            };
+            r.owner = &owner;
+            let env_mode = env("TASK_TAG_MODE");
+            let c = relay_check(&r, mode(None, env_mode.as_deref(), checkout), shadow, now);
             let mut err = String::new();
             if let Some(e) = &c.log_error {
                 err.push_str(&format!("task_tag: compliance log not written: {e}\n"));

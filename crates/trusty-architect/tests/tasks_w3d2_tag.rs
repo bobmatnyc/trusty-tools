@@ -72,6 +72,8 @@ fn tag_relay_matches_python() {
             urgent: r[2] == Json::Bool(true),
             no_task: r[3] == Json::Bool(true),
             session: r[4].as_str().expect("session"),
+            // The generator's synthetic owner name.
+            owner: "Owner",
         };
         let got = relay_check(
             &relay,
@@ -104,9 +106,10 @@ fn tag_relay_matches_python() {
     assert_eq!(mode(None, Some("warn"), checkout), "warn");
     assert_eq!(mode(Some("bogus"), Some("nope"), checkout), "refuse");
     let args = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    let no_env = |_: &str| -> Option<String> { None };
     let (err, code) = main(
         &args(&["relay-check", "--kind", "task-assign", "go"]),
-        None,
+        &no_env,
         checkout,
         &shadow,
         0.0,
@@ -119,7 +122,7 @@ fn tag_relay_matches_python() {
     assert_eq!(
         main(
             &args(&["has-tag", "Task: T93"]),
-            None,
+            &no_env,
             checkout,
             &shadow,
             0.0
@@ -128,10 +131,13 @@ fn tag_relay_matches_python() {
         0
     );
     assert_eq!(
-        main(&args(&["has-tag", "none"]), None, checkout, &shadow, 0.0).1,
+        main(&args(&["has-tag", "none"]), &no_env, checkout, &shadow, 0.0).1,
         1
     );
-    assert_eq!(main(&args(&["bogus"]), None, checkout, &shadow, 0.0).1, 2);
+    assert_eq!(
+        main(&args(&["bogus"]), &no_env, checkout, &shadow, 0.0).1,
+        2
+    );
     let names: Vec<String> = std::fs::read_dir(tmp.path())
         .expect("read")
         .flatten()
@@ -162,4 +168,25 @@ fn tag_relay_log_failure_is_reported() {
         got.log_error.is_some(),
         "the script dropped the line silently"
     );
+}
+
+#[test]
+fn tag_voice_marker_needs_the_owner_name() {
+    // #12471: the marker is `[<owner_name> via Codex`; no name marks nothing.
+    use trusty_architect::tasks::track::tag_relay::is_voice;
+    assert!(is_voice("x [Owner via Codex 09:00] go", "Owner"));
+    assert!(!is_voice("[Other via Codex] go", "Owner"));
+    assert!(!is_voice("[Owner Name via Codex] go", "Owner"));
+    assert!(!is_voice("[ via Codex] go", ""));
+    // A config that does not load exits 1, which still lets the relay send.
+    let tmp = tempfile::tempdir().expect("tmp");
+    let shadow = ShadowRoot::new(tmp.path());
+    std::fs::create_dir_all(tmp.path().join("local")).expect("mkdir");
+    std::fs::write(tmp.path().join("local/architect.json"), "{not json").expect("cfg");
+    let args: Vec<String> = ["relay-check", "--kind", "task-assign", "go"]
+        .map(str::to_owned)
+        .to_vec();
+    let (err, code) = main(&args, &|_| None, tmp.path(), &shadow, 0.0);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.starts_with("task_tag: architect_config: "), "{err}");
 }
