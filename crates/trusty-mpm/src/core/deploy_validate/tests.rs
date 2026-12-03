@@ -860,7 +860,10 @@ fn the_repair_preview_names_no_project_settings_write_12077() {
 /// takes; #12077 part 4c retired the hook-group resync.
 #[test]
 fn repair_plan_matches_the_branch_repair_takes() {
-    let report = |gaps| ValidationReport { gaps };
+    let report = |gaps| ValidationReport {
+        gaps,
+        ..Default::default()
+    };
     assert_eq!(report(vec![]).repair_plan(), RepairPlan::Nothing);
     assert_eq!(
         report(vec![DeploymentGap::SettingsMissing]).repair_plan(),
@@ -970,6 +973,7 @@ fn a_fresh_home_with_no_launch_record_is_not_a_gap_12488() {
     assert!(!record.exists(), "the fixture has no launch record");
     let report = validate_workspace(&fw);
     assert!(report.is_complete(), "{:?}", report.gaps);
+    assert_eq!(report.notes, vec![OUTPUT_STYLE_AT_FIRST_LAUNCH.to_owned()]);
 }
 
 /// Why: #12488 Fail-Open Check — only the no-launch-record state is downgraded.
@@ -984,4 +988,5 @@ fn a_launch_record_without_an_output_style_is_still_a_gap_12488() {
     seed_record_without_style(&fw);
     let report = validate_workspace(&fw);
     assert_eq!(report.gaps, vec![DeploymentGap::OutputStyleKeyMissing]);
+    assert!(report.notes.is_empty(), "{:?}", report.notes);
 }

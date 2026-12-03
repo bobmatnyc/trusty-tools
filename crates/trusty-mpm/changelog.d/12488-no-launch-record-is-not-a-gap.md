@@ -1,0 +1,2 @@
+Fixed
+- `tm doctor`'s `deployment` row and `tm validate` no longer fail a project no session has launched in yet. With no launch-settings record and no `outputStyle` in any settings file, they print `output style is set at first launch` as an info line, and `tm validate` exits 0. A project with a launch record that lacks `outputStyle`, and every other gap, still fails and names `tm validate --repair` (#12488).
