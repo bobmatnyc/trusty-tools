@@ -5,7 +5,7 @@
 //! What: [`discover`] lists the ledgers (the Architect, then the
 //! `il-schedule.json` sessions, then the project roots; one row per real
 //! state path); [`load_one`] reads one `state.json` and never fails;
-//! [`aggregate`] is `GET /api/il`; [`session_views`] (in `il_cards`) is the
+//! [`aggregate`] is `GET /api/il`; `il_cards::session_views` is the
 //! fleet cards of `GET /api/fleet`. [`il`] and [`fleet_il`] return the JSON
 //! text. Files are only opened for reading.
 //! Test: `il_matches_python_goldens` (`tests/views_parity.rs`).
