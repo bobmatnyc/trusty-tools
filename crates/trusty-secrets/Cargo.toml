@@ -124,3 +124,6 @@ serde_json = { workspace = true }
 # already in the graph through trusty-common, with the same features.
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
+# #12479: `test-util` gives the migrate long-prompt test a paused clock, so
+# it holds a call past the old 17 s bound without a real wait. Tests only.
+tokio = { workspace = true, features = ["test-util"] }

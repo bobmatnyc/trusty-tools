@@ -8,7 +8,10 @@
 //! write that stores other text than it was given (a read-back mismatch),
 //! a delete budget after which every delete fails, a delay inside each
 //! write to widen races, a one-shot hook run inside a read, and a log of
-//! every call.
+//! every call. #12479: it models the Keychain ACL too — an item created by
+//! a write trusts the fake caller's requirement, an update keeps the
+//! item's old requirement, and a delete drops it — plus a write fault that
+//! fires once per armed item.
 //! Test: used by `vault_blob_tests.rs`, `blob_migrate_tests.rs` and the
 //! server's unlock tests.
 
@@ -19,6 +22,7 @@ use std::time::Duration;
 
 use zeroize::Zeroizing;
 
+use super::caller_signing::{AD_HOC_REASON, CallerSigning};
 use super::vault_blob::{Blob, ItemId, ItemStore, item_error};
 use crate::api::SecretsError;
 
@@ -37,6 +41,37 @@ pub(crate) struct MemItems {
     pub(crate) calls: Mutex<Vec<(&'static str, ItemId)>>,
     /// Run once inside the next read of its item, after the text is read.
     pub(crate) read_hook: Mutex<Option<ReadHook>>,
+    /// The process the calls come from (#12479).
+    pub(crate) caller: Mutex<FakeCaller>,
+    /// The requirement each item's ACL trusts (#12479).
+    pub(crate) trusts: Mutex<BTreeMap<ItemId, String>>,
+    /// Items whose next write fails, once each (#12479).
+    pub(crate) fail_write_once: Mutex<BTreeSet<ItemId>>,
+}
+
+/// The calling binary, as a Keychain ACL sees it (#12479).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum FakeCaller {
+    /// Ad-hoc: its requirement is `cdhash <hash>`.
+    AdHoc(String),
+    /// Developer ID: its requirement is this designated requirement.
+    Signed(String),
+}
+
+impl Default for FakeCaller {
+    fn default() -> Self {
+        Self::AdHoc("0000".to_owned())
+    }
+}
+
+impl FakeCaller {
+    /// The requirement an item this caller creates trusts.
+    pub(crate) fn requirement(&self) -> String {
+        match self {
+            Self::AdHoc(hash) => format!("cdhash {hash}"),
+            Self::Signed(requirement) => requirement.clone(),
+        }
+    }
 }
 
 /// A one-shot hook inside a read of item `.0`: the write window of a
@@ -59,8 +94,29 @@ impl MemItems {
         store
     }
 
+    /// Act as `caller` from now on.
+    pub(crate) fn act_as(&self, caller: FakeCaller) {
+        *self.caller.lock().unwrap() = caller;
+    }
+
+    /// The requirement item `id`'s ACL trusts, if it exists.
+    pub(crate) fn trusted_by(&self, id: &ItemId) -> Option<String> {
+        self.trusts.lock().unwrap().get(id).cloned()
+    }
+
+    /// Record that the current caller created `id`, unless it already exists.
+    fn pin_if_new(&self, id: &ItemId) {
+        let requirement = self.caller.lock().unwrap().requirement();
+        self.trusts
+            .lock()
+            .unwrap()
+            .entry(id.clone())
+            .or_insert(requirement);
+    }
+
     /// Store `text` at `id` with no fault and no count.
     pub(crate) fn put_raw(&self, id: &ItemId, text: &str) {
+        self.pin_if_new(id);
         self.items
             .lock()
             .unwrap()
@@ -121,7 +177,9 @@ impl ItemStore for MemItems {
 
     fn write(&self, id: &ItemId, text: &str) -> Result<(), SecretsError> {
         self.log("write", id);
-        if self.fail_write.lock().unwrap().contains(id) {
+        if self.fail_write.lock().unwrap().contains(id)
+            || self.fail_write_once.lock().unwrap().remove(id)
+        {
             return Err(item_error(id, "injected write failure"));
         }
         let delay = *self.write_delay.lock().unwrap();
@@ -133,6 +191,7 @@ impl ItemStore for MemItems {
         } else {
             text.to_owned()
         };
+        self.pin_if_new(id);
         self.items.lock().unwrap().insert(id.clone(), stored);
         Ok(())
     }
@@ -146,6 +205,14 @@ impl ItemStore for MemItems {
             }
             *left -= 1;
         }
+        self.trusts.lock().unwrap().remove(id);
         Ok(self.items.lock().unwrap().remove(id).is_some())
+    }
+
+    fn signing(&self) -> CallerSigning {
+        match *self.caller.lock().unwrap() {
+            FakeCaller::Signed(_) => CallerSigning::Designated,
+            FakeCaller::AdHoc(_) => CallerSigning::AdHoc(AD_HOC_REASON),
+        }
     }
 }

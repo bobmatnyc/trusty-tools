@@ -11,8 +11,14 @@
 //! the step in `store::blob_migrate`. A step that changed the layout ends a
 //! live unlock grant (`revoked`), so no grant keeps a snapshot of the old
 //! layout. One audit record per call with the step, counts and key names; a
-//! failure adds its fixed reason. Never a value.
+//! failure adds its fixed reason. Never a value. #12479: the step gets
+//! [`super::deadline::MIGRATE_DEADLINE`], room for a person to answer each
+//! Keychain prompt, and the server does not idle-exit while one runs
+//! ([`keeps_serving`]), so a body still waiting on a prompt is never
+//! abandoned between a re-pin's delete and its add.
 //! Test: `blob_unlock_tests.rs` (a child of `session_cache_tests.rs`).
+
+use std::sync::atomic::Ordering;
 
 use serde_json::Value;
 
@@ -25,6 +31,33 @@ use super::unlock::{end_for_layout_change, person_only};
 use crate::api::methods::{MigrateRequest, MigrateResponse, MigrateStep};
 use crate::api::{BackendId, SecretKey, SecretsError, VaultName};
 use crate::store::blob_migrate::{self, StepReport};
+
+/// One running migrate, counted in [`State::migrating`] until dropped.
+struct InProgress<'a>(&'a State);
+
+impl<'a> InProgress<'a> {
+    fn enter(state: &'a State) -> Self {
+        state.migrating.fetch_add(1, Ordering::SeqCst);
+        Self(state)
+    }
+}
+
+impl Drop for InProgress<'_> {
+    fn drop(&mut self) {
+        self.0.migrating.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Whether a migrate body is running, so an idle window must not end the
+/// server (#12479).
+///
+/// Why: a body past its request's deadline keeps running on its thread; an
+/// idle exit then abandons it, possibly between a re-pin's delete and add.
+/// What: true while any `secrets.migrate` body holds its counter.
+/// Test: `migrate_held_past_the_old_bound_still_saves_and_defers_idle_exit`.
+pub(crate) fn keeps_serving(state: &State) -> bool {
+    state.migrating.load(Ordering::SeqCst) > 0
+}
 
 /// Every indexed vault with its key names.
 fn indexed(state: &State) -> Result<Vec<(VaultName, Vec<SecretKey>)>, SecretsError> {
@@ -90,6 +123,8 @@ pub(crate) fn migrate(state: &State, caller: Caller, params: Value) -> Result<Va
                 keys: Vec::new(),
                 failure: None,
             };
+            // #12479: the server outlives the request while a migrate runs.
+            let _running = InProgress::enter(state);
             let report = match run(state, &request) {
                 Ok(report) => report,
                 Err(err) => {
@@ -113,6 +148,8 @@ pub(crate) fn migrate(state: &State, caller: Caller, params: Value) -> Result<Va
                 items: report.items,
                 keys: report.keys,
                 source: report.source.map(str::to_owned),
+                repinned: report.repinned,
+                repin_skipped: report.repin_skipped.map(str::to_owned),
             })
         },
     )
