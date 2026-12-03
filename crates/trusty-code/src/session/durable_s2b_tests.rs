@@ -17,11 +17,17 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use super::durable::{DurableStore, RETRY_BASE, SlotAspect, next_drain_delay};
-use super::durable_fake::{FakeMemory, FakeState, spawn_fake_memory};
+use super::durable_fake::{FakeDrawer, FakeMemory, FakeState, spawn_fake_memory};
 use super::registry::SessionRegistry;
+use crate::agents::config::{AgentConfig, AgentInfo};
 use crate::binding::ProjectBinding;
 use crate::events::{Event, TodoItem, TodoStatus};
 use crate::jsonrpc::{ConnectionContext, Router};
+use crate::permissions::gate::REMEMBERED_SOURCE;
+use crate::permissions::{
+    DenySource, Outcome, PermissionBroker, PermissionContext, PermissionDecision, PermissionEvents,
+    PermissionGate, PermissionMode,
+};
 
 const ID: &str = "2e3d4c5b-6a7f-4b8c-9d0e-1f2a3b4c5d6e";
 const UNKNOWN: &str = "9f8e7d6c-5b4a-4c3d-8e2f-1a0b9c8d7e6f";
@@ -126,8 +132,10 @@ async fn mint_with_goal(registry: &Arc<SessionRegistry>, project: &std::path::Pa
 /// approval and the context budget are set; the registry dies (no shutdown
 /// flush, as on `kill -9`); a new registry adopts the managed id. The goals
 /// and todo rows (`idle`, i.e. `running: false`) come back, the pending
-/// approval reads `expired`, the budget is restored, and a remembered grant
-/// is absent. Fails before S2b: `get_goals` returns `[]`.
+/// approval reads `expired`, the budget is restored, and a grant remembered
+/// through the daemon's permission wiring is gone: the same `bash` call on the
+/// restored session raises a fresh `PermissionRequested`, although the decoded
+/// `/approvals` slot records the grant. Fails before S2b: `get_goals` returns `[]`.
 /// Test: this test.
 #[tokio::test]
 async fn goals_todos_approvals_and_budget_survive_a_restart() {
@@ -146,10 +154,25 @@ async fn goals_todos_approvals_and_budget_survive_a_restart() {
     before
         .record_context_budget(ID, &measurement(42))
         .expect("budget");
-    let broker = crate::permissions::PermissionBroker::new();
-    let subjects = vec!["ls -la".to_string()];
-    broker.session(ID).remember("bash", &subjects, None);
-    assert!(broker.session(ID).is_remembered("bash", &subjects));
+    // #12518 (S2b): remember a grant through the daemon's wiring (this
+    // session's broker slot, the registry as event sink), so the restart
+    // below must drop a grant that really was held.
+    let watch = before.claim_prompter(ID).expect("watch the session");
+    let broker = Arc::new(PermissionBroker::new());
+    let gate = daemon_gate(&broker, &before);
+    let answering = answer_next_bash_request(
+        &broker,
+        &before,
+        PermissionDecision::AllowForSession { pattern: None },
+    );
+    assert_eq!(gate.resolve("bash", &ls_la()).await, Outcome::Allow);
+    answering.await.expect("answering task");
+    assert_eq!(gate.resolve("bash", &ls_la()).await, Outcome::Allow);
+    assert_eq!(
+        remembered_allows(&before),
+        1,
+        "the grant was held and reused before the restart"
+    );
     // The coalescing drain writes the staged slots; then the process dies.
     await_slots(
         &state,
@@ -157,6 +180,13 @@ async fn goals_todos_approvals_and_budget_survive_a_restart() {
         Duration::from_secs(5),
     )
     .await;
+    // The `/approvals` slot the restart decodes records the grant decision.
+    assert!(
+        await_slot_text(&state, "approvals", "allow_for_session").await,
+        "the approvals slot holds the grant decision"
+    );
+    drop(gate);
+    drop(watch);
     drop(before);
     drop(broker);
 
@@ -191,12 +221,138 @@ async fn goals_todos_approvals_and_budget_survive_a_restart() {
     assert_eq!(budget["working_context_pct_low_water_mark"], 42, "{budget}");
     assert_eq!(budget["working_context_pct_sample_count"], 1, "{budget}");
 
-    // A restarted daemon builds a fresh broker: the grant is not restored.
-    let broker = crate::permissions::PermissionBroker::new();
-    assert!(
-        !broker.session(ID).is_remembered("bash", &subjects),
-        "a remembered grant must not survive a restart"
+    // #12518 (S2b): a restarted daemon mints one broker for its life
+    // (`serve::build_router_at`). The same tool call on the restored session
+    // asks again: a fresh `PermissionRequested`, no `remembered` auto-allow,
+    // although the decoded `/approvals` slot holds the earlier grant.
+    let _watch = after
+        .claim_prompter(ID)
+        .expect("watch the restored session");
+    let broker = Arc::new(PermissionBroker::new());
+    let gate = daemon_gate(&broker, &after);
+    let answering = answer_next_bash_request(&broker, &after, PermissionDecision::Deny);
+    let outcome = gate.resolve("bash", &ls_la()).await;
+    answering.await.expect("answering task");
+    assert_eq!(remembered_allows(&after), 0, "no grant may be reused");
+    assert_eq!(
+        bash_requests(&after).len(),
+        1,
+        "the tool call must ask again after a restart"
     );
+    assert!(
+        matches!(
+            outcome,
+            Outcome::Denied {
+                source: DenySource::Client,
+                ..
+            }
+        ),
+        "the client's answer decides, not a restored grant: {outcome:?}"
+    );
+}
+
+/// `ls -la` as `bash` arguments.
+fn ls_la() -> Value {
+    json!({"command": "ls -la"})
+}
+
+/// An agent whose `bash` calls hit an `ask` rule.
+fn ask_bash_agent() -> Arc<AgentConfig> {
+    let doc = "---\nname: t\nrole: engineer\npermissions:\n  bash: ask\n---\n\nBody.\n";
+    let permissions = crate::permissions::parse_permissions("t", doc).expect("permissions block");
+    Arc::new(AgentConfig {
+        agent: AgentInfo {
+            name: "t".into(),
+            ..Default::default()
+        },
+        permissions,
+        ..Default::default()
+    })
+}
+
+/// One agent's gate wired as `task::executor` wires a daemon run: this
+/// session's slot in `broker`, with `registry` as the event sink.
+fn daemon_gate(broker: &PermissionBroker, registry: &Arc<SessionRegistry>) -> PermissionGate {
+    PermissionContext {
+        mode: PermissionMode::Default,
+        timeout: Duration::from_secs(5),
+        session_id: ID.to_string(),
+        ask: Some(broker.session(ID)),
+        events: Some(Arc::clone(registry) as Arc<dyn PermissionEvents>),
+        root: None,
+        delegator: None,
+    }
+    .gate_for(ask_bash_agent(), "pm-1")
+}
+
+/// Request ids of the `bash` `PermissionRequested` events the gate made on
+/// `ID` (the directly recorded `req-1` excluded).
+fn bash_requests(registry: &SessionRegistry) -> Vec<String> {
+    registry
+        .replay(ID)
+        .expect("replay")
+        .into_iter()
+        .filter_map(|e| match e.event {
+            Event::PermissionRequested {
+                request_id, tool, ..
+            } if tool == "bash" && request_id != "req-1" => Some(request_id),
+            _ => None,
+        })
+        .collect()
+}
+
+/// How many calls on `ID` a remembered grant allowed without asking.
+fn remembered_allows(registry: &SessionRegistry) -> usize {
+    registry
+        .replay(ID)
+        .expect("replay")
+        .into_iter()
+        .filter(|e| {
+            matches!(&e.event, Event::PermissionResolved { source, .. }
+                if source == REMEMBERED_SOURCE)
+        })
+        .count()
+}
+
+/// Answer the next new `bash` request on `ID` through `broker`, as
+/// `session.permission.respond` does (5 s bound).
+fn answer_next_bash_request(
+    broker: &Arc<PermissionBroker>,
+    registry: &Arc<SessionRegistry>,
+    decision: PermissionDecision,
+) -> tokio::task::JoinHandle<()> {
+    let seen = bash_requests(registry).len();
+    let (broker, registry) = (Arc::clone(broker), Arc::clone(registry));
+    tokio::spawn(async move {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        let request_id = loop {
+            if let Some(id) = bash_requests(&registry).get(seen) {
+                break id.clone();
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "no permission request"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        };
+        broker.respond(ID, &request_id, decision).expect("respond");
+    })
+}
+
+/// Wait (bounded) until the `aspect` slot's live drawer contains `needle`.
+async fn await_slot_text(state: &FakeState, aspect: &str, needle: &str) -> bool {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let found = {
+            let mem = state.lock().unwrap_or_else(|e| e.into_inner());
+            mem.slot(&slot_key(aspect))
+                .is_some_and(|d| d.content.contains(needle))
+        };
+        if found || tokio::time::Instant::now() >= deadline {
+            return found;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
 
 /// #12518 S2b: `session.get_goals` with a plain `session_id` (what ta, the GUI
@@ -345,4 +501,94 @@ async fn restored_goals_seed_the_next_runs_transcript() {
     after.store_pm_transcript(ID, transcript);
     let goals = after.get_goals(ID).expect("goals");
     assert_eq!(goals.len(), 1, "{goals:?}");
+}
+
+/// The restore listing's drawer limit (`durable_restore::RESTORE_LIST_LIMIT`).
+const RESTORE_LIST_LIMIT: usize = 2000;
+
+/// #12518 S2b (critic HIGH): a live `/goals` slot that an incomplete restore
+/// listing does not return is unknown, not empty. Displaced `/budget` rows
+/// fill the session listing past its limit, so `/goals` is the oldest live
+/// row and falls off it. After the restore and one run, the `/goals` slot
+/// still holds the original goal. Fails before the fix: the restore decodes
+/// `goals: []` and the run's end writes `[]` over the real slot.
+/// Test: this test.
+#[tokio::test]
+async fn a_goals_slot_past_an_incomplete_listing_is_never_overwritten() {
+    let state = fake();
+    let memory = spawn_fake_memory(Arc::clone(&state)).await;
+    let project = tempfile::tempdir().expect("project");
+    let before = durable_registry(memory.socket(), project.path());
+    mint_with_goal(&before, project.path()).await;
+    before
+        .record_context_budget(ID, &measurement(42))
+        .expect("budget");
+    await_slots(&state, &["record", "budget"], Duration::from_secs(5)).await;
+    assert!(
+        await_slot_text(&state, "goals", "ship S2b").await,
+        "the goal reached its slot"
+    );
+    drop(before);
+
+    // Many budget writes later: displaced `/budget` rows, then the live
+    // budget and record rewritten newest, as each PM turn and run end does.
+    {
+        let mut mem = state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut live = Vec::new();
+        for aspect in ["budget", "record"] {
+            let key = slot_key(aspect);
+            let at = mem
+                .drawers
+                .iter()
+                .position(|d| d.fact_key.as_deref() == Some(key.as_str()))
+                .expect("live slot");
+            live.push(mem.drawers.remove(at));
+        }
+        let displaced = FakeDrawer {
+            content: json!({"working_context_pct": 41}).to_string(),
+            tags: vec![
+                format!("tcsess:{ID}"),
+                "tcstate:budget".to_string(),
+                format!("tcslot:{ID}/budget"),
+            ],
+            fact_key: None,
+            expires_at: None,
+        };
+        for _ in 0..RESTORE_LIST_LIMIT {
+            mem.drawers.push(displaced.clone());
+        }
+        mem.drawers.extend(live);
+    }
+    let goals_writes = |state: &FakeState| {
+        let mem = state.lock().unwrap_or_else(|e| e.into_inner());
+        mem.drawers
+            .iter()
+            .filter(|d| d.tags.iter().any(|t| t == "tcstate:goals"))
+            .count()
+    };
+    let writes_before_run = goals_writes(&state);
+
+    let after = durable_registry(memory.socket(), project.path());
+    let resp = call(&after, "session.create", create_params(project.path())).await;
+    assert!(resp.error.is_none(), "adopt: {:?}", resp.error);
+    // One run: its transcript is seeded, then stored back at its end.
+    let transcript = after
+        .begin_pm_transcript(ID, "system", "next task")
+        .expect("seed");
+    after.store_pm_transcript(ID, transcript);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while goals_writes(&state) == writes_before_run && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let mem = state.lock().unwrap_or_else(|e| e.into_inner());
+    let goals = mem.slot(&slot_key("goals")).expect("goals slot");
+    assert!(
+        goals.content.contains("ship S2b"),
+        "the run overwrote the real goals: {}",
+        goals.content
+    );
+    drop(mem);
+    let restored = after.get_goals(ID).expect("goals");
+    assert_eq!(restored.len(), 1, "goals restored: {restored:?}");
 }
