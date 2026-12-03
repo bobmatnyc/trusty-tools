@@ -191,6 +191,23 @@ pub struct ValidationReport {
 pub const OUTPUT_STYLE_AT_FIRST_LAUNCH: &str =
     "output style is set at first launch (no launch-settings record yet)";
 
+/// Whether a project awaits its first launch (#12488): no `outputStyle` set in
+/// any scope and no launch-settings record.
+///
+/// Why: `tm validate`, the doctor `deployment` row and the doctor
+/// `output_style` row must agree on the one state that is a note, not a gap
+/// or a warning; one predicate keeps them from drifting.
+/// What: `true` only when `style` is `None` and `record_exists` is `false`.
+/// The caller reads the record first: an unreadable record is the caller's
+/// error, never `false` here.
+/// Test: `a_fresh_home_with_no_launch_record_is_not_a_gap_12488`,
+/// `a_launch_record_without_an_output_style_is_still_a_gap_12488`,
+/// `output_style_is_informational_before_the_first_launch_12488`,
+/// `output_style_warns_when_a_launch_record_carries_no_style_12488`.
+pub(crate) fn awaits_first_launch(style: Option<&str>, record_exists: bool) -> bool {
+    style.is_none() && !record_exists
+}
+
 impl ValidationReport {
     /// Whether the deployment is complete (no gaps found).
     ///
@@ -396,9 +413,9 @@ fn validate_settings(
     match effective_output_style(fw, &value) {
         Err(detail) => gaps.push(DeploymentGap::LaunchSettingsRecordUnreadable(detail)),
         // #12488: only the exact "never launched" state is downgraded.
-        Ok((None, false)) => notes.push(OUTPUT_STYLE_AT_FIRST_LAUNCH.to_owned()),
-        Ok((None, true)) => gaps.push(DeploymentGap::OutputStyleKeyMissing),
-        Ok((Some(id), _)) => match OUTPUT_STYLES.iter().find(|s| s.id == id) {
+        Ok((_, true)) => notes.push(OUTPUT_STYLE_AT_FIRST_LAUNCH.to_owned()),
+        Ok((None, false)) => gaps.push(DeploymentGap::OutputStyleKeyMissing),
+        Ok((Some(id), false)) => match OUTPUT_STYLES.iter().find(|s| s.id == id) {
             None => gaps.push(DeploymentGap::OutputStyleUnknownId(id)),
             Some(style) => {
                 let style_path = settings_dir.join("output-styles").join(style.file_name);
@@ -426,7 +443,7 @@ fn validate_settings(
 /// else `settings` (the parsed `settings.json`), else the project's
 /// `settings.local.json`, which the launch leaves to win
 /// (`launch_keys_for`). The style is `None` when none sets it. #12488: the
-/// second value is whether the launch-settings record exists.
+/// second value is [`awaits_first_launch`] over that style and the record.
 ///
 /// # Errors
 ///
@@ -461,7 +478,8 @@ fn effective_output_style(
         .and_then(style)
         .or_else(|| style(settings))
         .or_else(|| local().as_ref().and_then(style));
-    Ok((id, record.is_some()))
+    let first_launch = awaits_first_launch(id.as_deref(), record.is_some());
+    Ok((id, first_launch))
 }
 
 /// The outcome of [`validate_and_repair`].
