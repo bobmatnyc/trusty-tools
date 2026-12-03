@@ -315,3 +315,34 @@ async fn shutdown_flush_reports_slots_still_pending_after_its_pass() {
     assert_eq!(store.pending_slots(ID), 1, "A was requeued");
     assert!(!finished, "slots still pending must be reported");
 }
+
+/// #12518 S2b: the first run after a restore starts with the restored goals in
+/// its transcript, keeping their source and timestamp, and `get_goals` keeps
+/// reporting them once that transcript is stored back.
+/// Test: this test.
+#[tokio::test]
+async fn restored_goals_seed_the_next_runs_transcript() {
+    let state = fake();
+    let memory = spawn_fake_memory(Arc::clone(&state)).await;
+    let project = tempfile::tempdir().expect("project");
+    let before = durable_registry(memory.socket(), project.path());
+    mint_with_goal(&before, project.path()).await;
+    let original = before.get_goals(ID).expect("goals");
+    await_slots(&state, &["goals"], Duration::from_secs(5)).await;
+    drop(before);
+
+    let after = durable_registry(memory.socket(), project.path());
+    let resp = call(&after, "session.create", create_params(project.path())).await;
+    assert!(resp.error.is_none(), "adopt: {:?}", resp.error);
+    let transcript = after
+        .begin_pm_transcript(ID, "system", "next task")
+        .expect("seed");
+    let seeded = transcript.goals_handle().lock().expect("goals").occupied();
+    assert_eq!(seeded.len(), 1, "{seeded:?}");
+    assert_eq!(seeded[0].0, 1);
+    assert_eq!(seeded[0].1.text, "ship S2b");
+    assert_eq!(seeded[0].1.updated_at, original[0].updated_at);
+    after.store_pm_transcript(ID, transcript);
+    let goals = after.get_goals(ID).expect("goals");
+    assert_eq!(goals.len(), 1, "{goals:?}");
+}

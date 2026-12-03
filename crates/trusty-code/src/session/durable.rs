@@ -1,4 +1,4 @@
-//! Durable session state in trusty-memory slot drawers (#12518, S2a).
+//! Durable session state in trusty-memory slot drawers (#12518, S2a, S2b).
 //!
 //! Why: a tm-managed tcode session must survive a daemon restart, and
 //! trusty-memory is the only durable store tcode may use. Design:
@@ -12,10 +12,11 @@
 //! (`tc-session:<id>/<aspect>`), so it replaces the slot's previous drawer,
 //! and a [`RETENTION_DAYS`]-day `expires_at` refreshed on every write (owner
 //! decision Dyd). A failed write is logged, counted
-//! ([`DurableStore::failed_writes`]) and kept pending; the drain retries it
-//! on its own after `RETRY_BASE`, doubling to `RETRY_CAP`, until nothing
-//! is pending. `DurableStore::shutdown_flush` makes one time-boxed attempt
-//! at graceful shutdown.
+//! ([`DurableStore::failed_writes`]) and kept pending; the drain
+//! (`durable_drain.rs`) retries it on its own after `RETRY_BASE`, doubling to
+//! `RETRY_CAP`, until nothing is pending. `DurableStore::shutdown_flush`
+//! makes one time-boxed attempt at graceful shutdown. The S2b slots' shapes
+//! and the approval log live in `durable_slots.rs`.
 //! Only sessions minted or restored under a managed id are tracked; other
 //! sessions write nothing. The read side is `session::durable_restore`.
 //! Test: `session::durable_tests::*`, `task::protocol::durable_tests::*`.
@@ -31,9 +32,21 @@ use serde_json::{Value, json};
 use tokio::sync::Notify;
 use tracing::warn;
 
+use crate::binding::ProjectBinding;
 use crate::memory_envelope::call_tool_wrapped;
 use crate::session::memory_sink::PalaceCreation;
 use crate::session::model::SessionStatus;
+use crate::session::transcript::GoalSlotRecord;
+
+// #12518 (S2b): the drain loop and shutdown flush, split for the SLOC cap.
+#[path = "durable_drain.rs"]
+mod drain;
+// #12518 (S2b): the goals/todos/approvals/budget slot shapes.
+#[path = "durable_slots.rs"]
+mod slots;
+#[cfg(test)]
+pub(crate) use drain::next_drain_delay;
+pub(crate) use slots::{ApprovalLog, EXPIRED_DECISION, PendingApproval, RestoredSlots, TodoRow};
 
 /// Rolling retention of every state slot, refreshed per write (Dyd).
 pub const RETENTION_DAYS: i64 = 30;
@@ -53,7 +66,7 @@ const SLOT_DOMAIN: &str = "tc-session";
 /// One (prompt, reply) text turn of a restored session.
 pub(crate) type HistoryPair = (String, String);
 
-/// The aspects S2a persists, one slot each.
+/// The aspects a managed session persists, one slot each.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SlotAspect {
     /// The `Session` (task, binding, status, result, mode, workstream) plus
@@ -61,6 +74,14 @@ pub enum SlotAspect {
     Record,
     /// The current or last run: `run_id`, state, task, timestamps.
     Job,
+    /// #12518 (S2b): the occupied goal slots.
+    Goals,
+    /// #12518 (S2b): each agent's checklist, in roster order.
+    Todos,
+    /// #12518 (S2b): pending approvals plus a resolved audit tail.
+    Approvals,
+    /// #12518 (S2b): the last context-budget snapshot with its floor.
+    Budget,
 }
 
 impl SlotAspect {
@@ -69,6 +90,10 @@ impl SlotAspect {
         match self {
             Self::Record => "record",
             Self::Job => "job",
+            Self::Goals => "goals",
+            Self::Todos => "todos",
+            Self::Approvals => "approvals",
+            Self::Budget => "budget",
         }
     }
 }
@@ -143,6 +168,10 @@ struct Tracked {
     written: HashMap<SlotAspect, String>,
     history: Option<Vec<HistoryPair>>,
     job: Option<JobState>,
+    /// #12518 (S2b): pending approvals and the decision audit tail.
+    approvals: ApprovalLog,
+    /// #12518 (S2b): restored goals waiting for the session's transcript.
+    restored_goals: Option<Vec<GoalSlotRecord>>,
 }
 
 /// The durable slot writer a daemon's `SessionRegistry` holds.
@@ -162,6 +191,8 @@ pub struct DurableStore {
     /// #12518: set by `shutdown_flush`; the drain stops retrying.
     closed: AtomicBool,
     failed_writes: AtomicU64,
+    /// #12518 (S2b): where a plain `session_id` is restored from.
+    boot_binding: Option<ProjectBinding>,
 }
 
 impl DurableStore {
@@ -175,6 +206,7 @@ impl DurableStore {
             drain_spawned: AtomicBool::new(false),
             closed: AtomicBool::new(false),
             failed_writes: AtomicU64::new(0),
+            boot_binding: None,
         }
     }
 
@@ -184,10 +216,20 @@ impl DurableStore {
         Self::new(crate::session::memory_sink::resolve_recorder_socket())
     }
 
-    /// TEST-COMMIT STUB (#12518 S2b): the binding a plain `session_id` is
-    /// restored from. Does nothing yet; the implementation commit wires it.
-    pub fn with_boot_binding(self, _binding: crate::binding::ProjectBinding) -> Self {
+    /// Restore a plain `session_id` from `binding`'s palace (#12518, S2b).
+    ///
+    /// Why: `session.*` calls carry no project, so the strict `session_id`
+    /// arm needs the daemon's own binding to find a durable record.
+    /// What: builder; `tcode serve` passes its boot binding.
+    /// Test: `session::durable_s2b_tests::strict_session_id_restores_a_durable_session_on_get_goals`.
+    pub fn with_boot_binding(mut self, binding: ProjectBinding) -> Self {
+        self.boot_binding = Some(binding);
         self
+    }
+
+    /// The binding a plain `session_id` is restored from, when set.
+    pub fn boot_binding(&self) -> Option<&ProjectBinding> {
+        self.boot_binding.as_ref()
     }
 
     /// The trusty-memory socket this store dials.
@@ -222,6 +264,8 @@ impl DurableStore {
                 written: HashMap::new(),
                 history,
                 job: None,
+                approvals: ApprovalLog::default(),
+                restored_goals: None,
             },
         );
     }
@@ -375,89 +419,6 @@ impl DurableStore {
         }
     }
 
-    /// Flush every tracked session with pending slots (the drain's pass).
-    async fn flush_all(&self) {
-        let ids: Vec<String> = self
-            .lock()
-            .iter()
-            .filter(|(_, t)| !t.pending.is_empty())
-            .map(|(id, _)| id.clone())
-            .collect();
-        for id in ids {
-            // Failures are already counted and logged by `settle`.
-            let _ = self.flush(&id).await;
-        }
-    }
-
-    /// Whether any tracked session has a slot waiting to be written.
-    fn has_pending(&self) -> bool {
-        self.lock().values().any(|t| !t.pending.is_empty())
-    }
-
-    /// Write every pending slot once, within `bound`, at graceful shutdown.
-    ///
-    /// Why: a change staged inside the coalesce window, or a write still
-    /// waiting on its retry, is lost when the daemon exits (#12518).
-    /// What: stops the drain's retries, then runs one pass over every session
-    /// with pending slots; gives up after `bound` so a hung trusty-memory
-    /// never holds shutdown. Returns whether the pass finished in time.
-    /// Test: `session::durable_tests::shutdown_flushes_pending_slots_within_a_bound`.
-    pub async fn shutdown_flush(&self, bound: Duration) -> bool {
-        self.closed.store(true, Ordering::Release);
-        let finished = tokio::time::timeout(bound, self.flush_all()).await.is_ok();
-        if !finished {
-            warn!(
-                bound_ms = bound.as_millis() as u64,
-                "durable session: shutdown flush timed out; pending slots not written (#12518)"
-            );
-        }
-        finished
-    }
-
-    /// Spawn the coalescing drain once, when a tokio runtime is present.
-    ///
-    /// Why: a failed write must reach memory once it recovers, even when the
-    /// session never stages again (#12518).
-    /// What: one task per store. Idle, it waits for a wake and the coalesce
-    /// window; while slots stay pending after a pass it sleeps
-    /// `next_retry_delay` instead (no wake can shorten it). It holds only a
-    /// weak reference and ends when the store is dropped or shut down.
-    /// Test: `session::durable_tests::a_failed_write_is_retried_with_backoff_after_the_session_goes_idle`.
-    fn ensure_drain(self: &Arc<Self>) {
-        if self.drain_spawned.load(Ordering::Acquire) {
-            return;
-        }
-        let Ok(handle) = tokio::runtime::Handle::try_current() else {
-            return;
-        };
-        if self.drain_spawned.swap(true, Ordering::AcqRel) {
-            return;
-        }
-        let weak = Arc::downgrade(self);
-        let wake = Arc::clone(&self.wake);
-        handle.spawn(async move {
-            let mut retry: Option<Duration> = None;
-            loop {
-                match retry {
-                    Some(delay) => tokio::time::sleep(delay).await,
-                    None => {
-                        wake.notified().await;
-                        tokio::time::sleep(COALESCE_WINDOW).await;
-                    }
-                }
-                let Some(store) = weak.upgrade() else {
-                    break;
-                };
-                if store.closed.load(Ordering::Acquire) {
-                    break;
-                }
-                store.flush_all().await;
-                // #12518: retry on a bounded backoff while anything is pending.
-                retry = next_drain_delay(retry, false, store.has_pending());
-            }
-        });
-    }
-
     /// Track `id` against a ready test palace.
     #[cfg(test)]
     pub(crate) fn track_for_test(&self, id: &str) {
@@ -474,21 +435,6 @@ impl DurableStore {
     pub(crate) fn pending_slots(&self, id: &str) -> usize {
         self.lock().get(id).map_or(0, |t| t.pending.len())
     }
-}
-
-/// The next retry delay: `RETRY_BASE` first, then doubled up to `RETRY_CAP`.
-fn next_retry_delay(previous: Option<Duration>) -> Duration {
-    previous.map_or(RETRY_BASE, |d| d.saturating_mul(2).min(RETRY_CAP))
-}
-
-/// TEST-COMMIT STUB (#12518 S2b): the drain's next delay, extracted from
-/// the loop unchanged — it grows whenever anything is pending.
-pub(crate) fn next_drain_delay(
-    previous: Option<Duration>,
-    _pass_failed: bool,
-    pending: bool,
-) -> Option<Duration> {
-    pending.then(|| next_retry_delay(previous))
 }
 
 fn job_json(job: &JobState, state: &str, ended_at: Option<DateTime<Utc>>) -> Value {

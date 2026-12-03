@@ -59,10 +59,15 @@ impl SessionRegistry {
     /// `registry_tests::set_goal_unknown_session_errors`.
     pub fn set_goal(&self, id: &str, slot: usize, text: &str) -> Result<(), RpcError> {
         let handle = self.goals_handle(id)?;
-        let mut guard = handle.lock().unwrap_or_else(|p| p.into_inner());
-        guard
+        // The goals guard is a temporary, released before the slot is staged.
+        handle
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
             .set(slot, text, GoalSource::Operator)
-            .map_err(|e| RpcError::invalid_argument(e.to_string()))
+            .map_err(|e| RpcError::invalid_argument(e.to_string()))?;
+        // #12518 (S2b): the goals slot of a managed session.
+        self.stage_durable_goals(id);
+        Ok(())
     }
 
     /// `session.clear_goal`: clear an operator-named 1-based slot (#2350).
@@ -77,10 +82,14 @@ impl SessionRegistry {
     /// `registry_tests::clear_goal_out_of_range_slot_errors`.
     pub fn clear_goal(&self, id: &str, slot: usize) -> Result<(), RpcError> {
         let handle = self.goals_handle(id)?;
-        let mut guard = handle.lock().unwrap_or_else(|p| p.into_inner());
-        guard
+        handle
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
             .clear(slot)
-            .map_err(|e| RpcError::invalid_argument(e.to_string()))
+            .map_err(|e| RpcError::invalid_argument(e.to_string()))?;
+        // #12518 (S2b): the goals slot of a managed session.
+        self.stage_durable_goals(id);
+        Ok(())
     }
 
     /// `session.get_goals`: snapshot every currently-occupied goal slot
@@ -92,8 +101,10 @@ impl SessionRegistry {
     /// What: `Err(session_not_found)` if `id` is unknown; otherwise
     /// [`goal_records`] — `[]` for a session with no `pm_transcript` yet,
     /// matching `session.get_transcript`'s never-run convention rather than
-    /// `set_goal`/`clear_goal`'s stricter error.
+    /// `set_goal`/`clear_goal`'s stricter error. (#12518 S2b) A restored
+    /// session with no transcript yet reports its restored goals.
     /// Test: `registry_tests::get_goals_returns_operator_and_model_sources`,
+    /// `session::durable_s2b_tests::goals_todos_approvals_and_budget_survive_a_restart`,
     /// `registry_tests::get_goals_on_never_run_session_is_empty`,
     /// `registry_tests::get_goals_unknown_session_errors`.
     pub fn get_goals(&self, id: &str) -> Result<Vec<GoalSlotRecord>, RpcError> {
@@ -101,6 +112,13 @@ impl SessionRegistry {
         let entry = sessions
             .get(id)
             .ok_or_else(|| RpcError::session_not_found(id))?;
+        // #12518 (S2b): a restored session's goals, until a run seeds its
+        // transcript with them.
+        if entry.pm_transcript.is_none()
+            && let Some(goals) = self.restored_goals(id)
+        {
+            return Ok(goals);
+        }
         Ok(goal_records(entry))
     }
 

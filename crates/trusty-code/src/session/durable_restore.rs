@@ -1,4 +1,4 @@
-//! Rebuild a managed session from trusty-memory (#12518, S2a).
+//! Rebuild a managed session from trusty-memory (#12518, S2a, S2b).
 //!
 //! Why: adopting a managed id after a restart must find the session's
 //! durable record, or prove there is none, before the call proceeds. Minting
@@ -7,7 +7,8 @@
 //! What: `DurableStore::lookup` answers a tri-state: `Ok(Found)`,
 //! `Ok(NotFound)` (memory answered and holds no live `/record`), or
 //! `Err` (unavailable: fail closed). [`DurableStore::durable_session_ids`]
-//! lists every live record id for the workstream boot pass.
+//! lists every live record id for the workstream boot pass. (S2b) A found
+//! session also carries its goals, todos, approvals and budget slots.
 //! `restored_transcript` rebuilds a PM transcript from text turns.
 //! Test: `task::protocol::durable_tests::*`, `session::durable_tests::*`.
 
@@ -21,8 +22,8 @@ use crate::agent_loop::Transcript;
 use crate::binding::ProjectBinding;
 use crate::memory_envelope::call_tool_wrapped;
 use crate::session::durable::{
-    DurableError, DurableStore, DurableTarget, HistoryPair, SlotAspect, aspect_tag, session_tag,
-    slot_key,
+    DurableError, DurableStore, DurableTarget, HistoryPair, RestoredSlots, SlotAspect, aspect_tag,
+    session_tag, slot_key,
 };
 use crate::session::memory_sink::{PalaceCreation, derive_palace_id_for_project};
 use crate::session::model::Session;
@@ -38,6 +39,9 @@ pub(crate) const RECORD_VERSION: u64 = 1;
 const RESTORE_LIST_LIMIT: u64 = 2000;
 
 /// Upper bound on records read by the boot pass; reaching it is incomplete.
+/// A listing past the memory client's 32 MiB frame is a transport error, so
+/// it is not an answer either: the boot pass prunes nothing (#12518 S2b,
+/// deferred finding 6).
 const BOOT_LIST_LIMIT: u64 = 20_000;
 
 /// A session rebuilt from its slots.
@@ -51,6 +55,8 @@ pub(crate) struct Restored {
     /// How many live slots were read.
     pub slots: usize,
     pub target: DurableTarget,
+    /// #12518 (S2b): goals, todos, approvals and budget.
+    pub state: RestoredSlots,
 }
 
 /// What a lookup found when memory answered.
@@ -245,7 +251,9 @@ impl DurableStore {
                 Err(e) => return Err(unavailable(&e)),
             }
         };
-        let partial = (history.len() as u64) < runs_completed;
+        // #12518 (S2b): an undecodable state slot is skipped, never fatal.
+        let state = RestoredSlots::decode(id, &slots);
+        let partial = (history.len() as u64) < runs_completed || state.undecodable;
         Ok(Lookup::Found(Box::new(Restored {
             session,
             runs_completed,
@@ -253,6 +261,7 @@ impl DurableStore {
             partial,
             slots: slots.len(),
             target,
+            state,
         })))
     }
 

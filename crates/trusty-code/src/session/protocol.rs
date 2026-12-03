@@ -104,6 +104,10 @@ const CANCEL_ANSWER_HEADROOM: Duration = Duration::from_secs(5);
 /// adapter closure that forwards to the corresponding free function below.
 /// Test: `protocol::tests::register_wires_every_session_method`.
 ///
+/// (#12518 S2b) Every method keyed by a `session_id` first restores a durable
+/// session the registry does not hold
+/// (`SessionRegistry::restore_for_session_call`).
+///
 /// (Issue #3298) `workstreams` is the daemon's shared workstream store —
 /// `session.create` resolves and persists the session's binding (explicit
 /// `workstream_id` param, or DOC-48 §4.2's ambient active-workstream
@@ -138,7 +142,10 @@ pub fn register(
         "session.status",
         move |params: Value, ctx: ConnectionContext| {
             let r = r.clone();
-            async move { status(&r, params, ctx).await }
+            async move {
+                r.restore_for_session_call(&params).await?;
+                status(&r, params, ctx).await
+            }
         },
     );
 
@@ -147,7 +154,10 @@ pub fn register(
         "session.send",
         move |params: Value, ctx: ConnectionContext| {
             let r = r.clone();
-            async move { send(&r, params, ctx).await }
+            async move {
+                r.restore_for_session_call(&params).await?;
+                send(&r, params, ctx).await
+            }
         },
     );
 
@@ -156,7 +166,10 @@ pub fn register(
         "session.attach",
         move |params: Value, ctx: ConnectionContext| {
             let r = r.clone();
-            async move { attach(&r, params, ctx).await }
+            async move {
+                r.restore_for_session_call(&params).await?;
+                attach(&r, params, ctx).await
+            }
         },
     );
 
@@ -165,7 +178,10 @@ pub fn register(
         "session.detach",
         move |params: Value, ctx: ConnectionContext| {
             let r = r.clone();
-            async move { detach(&r, params, ctx).await }
+            async move {
+                r.restore_for_session_call(&params).await?;
+                detach(&r, params, ctx).await
+            }
         },
     );
 
@@ -174,7 +190,10 @@ pub fn register(
         "session.cancel",
         move |params: Value, ctx: ConnectionContext| {
             let r = r.clone();
-            async move { cancel(&r, params, ctx).await }
+            async move {
+                r.restore_for_session_call(&params).await?;
+                cancel(&r, params, ctx).await
+            }
         },
     );
 
@@ -183,7 +202,10 @@ pub fn register(
         "session.get_transcript",
         move |params: Value, ctx: ConnectionContext| {
             let r = r.clone();
-            async move { get_transcript(&r, params, ctx).await }
+            async move {
+                r.restore_for_session_call(&params).await?;
+                get_transcript(&r, params, ctx).await
+            }
         },
     );
 
@@ -192,7 +214,10 @@ pub fn register(
         "session.set_goal",
         move |params: Value, ctx: ConnectionContext| {
             let r = r.clone();
-            async move { protocol_goals::set_goal(&r, params, ctx).await }
+            async move {
+                r.restore_for_session_call(&params).await?;
+                protocol_goals::set_goal(&r, params, ctx).await
+            }
         },
     );
 
@@ -201,7 +226,10 @@ pub fn register(
         "session.clear_goal",
         move |params: Value, ctx: ConnectionContext| {
             let r = r.clone();
-            async move { protocol_goals::clear_goal(&r, params, ctx).await }
+            async move {
+                r.restore_for_session_call(&params).await?;
+                protocol_goals::clear_goal(&r, params, ctx).await
+            }
         },
     );
 
@@ -210,7 +238,10 @@ pub fn register(
         "session.get_goals",
         move |params: Value, ctx: ConnectionContext| {
             let r = r.clone();
-            async move { protocol_goals::get_goals(&r, params, ctx).await }
+            async move {
+                r.restore_for_session_call(&params).await?;
+                protocol_goals::get_goals(&r, params, ctx).await
+            }
         },
     );
 
@@ -219,7 +250,10 @@ pub fn register(
         "session.get_readiness",
         move |params: Value, ctx: ConnectionContext| {
             let r = r.clone();
-            async move { protocol_readiness::get_readiness(&r, params, ctx).await }
+            async move {
+                r.restore_for_session_call(&params).await?;
+                protocol_readiness::get_readiness(&r, params, ctx).await
+            }
         },
     );
 
@@ -228,7 +262,10 @@ pub fn register(
         "session.get_agents",
         move |params: Value, ctx: ConnectionContext| {
             let r = r.clone();
-            async move { protocol_agents::get_agents(&r, params, ctx).await }
+            async move {
+                r.restore_for_session_call(&params).await?;
+                protocol_agents::get_agents(&r, params, ctx).await
+            }
         },
     );
 
@@ -237,7 +274,10 @@ pub fn register(
         "session.get_context_budget",
         move |params: Value, ctx: ConnectionContext| {
             let r = r.clone();
-            async move { protocol_budget::get_context_budget(&r, params, ctx).await }
+            async move {
+                r.restore_for_session_call(&params).await?;
+                protocol_budget::get_context_budget(&r, params, ctx).await
+            }
         },
     );
 
@@ -246,7 +286,10 @@ pub fn register(
         "session.get_search_audit",
         move |params: Value, ctx: ConnectionContext| {
             let r = r.clone();
-            async move { protocol_search_audit::get_search_audit(&r, params, ctx).await }
+            async move {
+                r.restore_for_session_call(&params).await?;
+                protocol_search_audit::get_search_audit(&r, params, ctx).await
+            }
         },
     );
 }
