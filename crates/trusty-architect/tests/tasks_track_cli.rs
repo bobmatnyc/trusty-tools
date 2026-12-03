@@ -444,6 +444,58 @@ fn cli_sweep_reports_a_failing_file_and_ingests_the_rest() {
 }
 
 #[test]
+fn cli_sweep_prints_progress_on_stderr_only() {
+    // #12497: a sweep printed nothing until it ended, minutes later on a
+    // cold store; it now prints the file count and progress on stderr.
+    let tmp = tempfile::tempdir().expect("tmp");
+    let root = std::fs::canonicalize(tmp.path()).expect("realpath");
+    let co = world(&root);
+    let projects = root.join("sweep");
+    let n = 60;
+    for i in 0..n {
+        let id = format!("m{i:02}");
+        w(
+            &projects.join(format!("p1/{id}.jsonl")),
+            &message(&id, "claude-x"),
+        );
+    }
+    let projects_arg = projects.to_str().expect("utf8");
+    let out = tasks(
+        &root,
+        &co,
+        &["task-ingest", "--sweep", "--projects", projects_arg],
+    );
+    let err = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{err}");
+    assert_eq!(text(&out.stdout), "", "stdout is the script's: empty");
+    let lines: Vec<&str> = err.lines().collect();
+    assert_eq!(
+        lines.first().copied(),
+        Some("task_ingest: sweep start, 60 fresh files"),
+        "{err}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("task_ingest: sweep 50/60 files, 50 rows, ")),
+        "{err}"
+    );
+    let last = lines.last().copied().unwrap_or_default();
+    assert!(
+        last.starts_with("task_ingest: sweep 60/60 files, 60 rows, ") && last.ends_with('s'),
+        "{err}"
+    );
+    assert_eq!(
+        rows(
+            &co.join("local/cache/shadow/tasks.db"),
+            "SELECT msg_id FROM msgs"
+        )
+        .len(),
+        n
+    );
+}
+
+#[test]
 fn cli_defaults_follow_the_config_dir() {
     // #12292: with no TRANSCRIPT_BASE, task-tokens reads the claude-config
     // projects dir under the resolved config dir (#11821), and an

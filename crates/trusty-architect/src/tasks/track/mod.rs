@@ -67,6 +67,7 @@ pub mod resolve;
 pub mod shadow;
 pub mod spend;
 pub mod steer; // #12293: W3d2
+mod sweep_progress; // #12497: stderr progress of a sweep
 pub mod tag;
 pub mod tag_block; // #12471: W3d3 b
 pub mod tag_pulse; // #12293: W3d2
