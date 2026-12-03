@@ -1,0 +1,65 @@
+{
+  "version": 3,
+  "argv": [
+    "serve"
+  ],
+  "stdin": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"architect_status\"}}\n{\"jsonrpc\": \"2.0\", \"id\": 2, \"method\": \"tools/call\", \"params\": {\"name\": \"architect_status\", \"arguments\": {\"ignored\": 1}}}\n",
+  "env": {
+    "TZ": "UTC"
+  },
+  "files": {},
+  "reads": [],
+  "stdout": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"result\": {\"content\": [{\"type\": \"text\", \"text\": \"## IL digest\\nIL digest: 3 open, 1 owed\\n- il-1 ship the bridge\\n\\n## Dashboard summary\\nfailed (exit 3): dashboard read failed: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\"}], \"isError\": false}}\n{\"jsonrpc\": \"2.0\", \"id\": 2, \"result\": {\"content\": [{\"type\": \"text\", \"text\": \"## IL digest\\nIL digest: 3 open, 1 owed\\n- il-1 ship the bridge\\n\\n## Dashboard summary\\nfailed (exit 3): dashboard read failed: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\"}], \"isError\": false}}\n",
+  "stderr": "",
+  "exit": 0,
+  "writes": {},
+  "fakes": {
+    "stubs": {
+      "dashboard-db": [
+        {
+          "argv": [
+            "summary"
+          ],
+          "stdout": "partial out\n",
+          "stderr": "  dashboard read failed: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\n",
+          "exit": 3
+        }
+      ],
+      "datg": [
+        {
+          "argv": [
+            "--project",
+            "local/il",
+            "digest"
+          ],
+          "stdout": "  IL digest: 3 open, 1 owed\n- il-1 ship the bridge\r\n\n",
+          "stderr": "",
+          "exit": 0
+        }
+      ]
+    },
+    "calls": [
+      [
+        "datg",
+        "--project",
+        "local/il",
+        "digest"
+      ],
+      [
+        "dashboard-db",
+        "summary"
+      ],
+      [
+        "datg",
+        "--project",
+        "local/il",
+        "digest"
+      ],
+      [
+        "dashboard-db",
+        "summary"
+      ]
+    ]
+  },
+  "clock": 1795784400
+}

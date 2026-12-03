@@ -74,6 +74,8 @@ pub(crate) enum Nargs {
     Optional,
     /// `nargs="*"`.
     Star,
+    /// `nargs="+"` (#12300: `architect-mcp.py ack ids`): one or more, required.
+    Plus,
     /// A subparsers action (`A...`): the command and everything after it.
     Parser,
 }
@@ -304,7 +306,9 @@ pub(crate) fn parse_known_required(
             let mut missing: Vec<String> = pos
                 .iter()
                 .zip(&st.out.pos)
-                .filter(|(p, v)| v.is_none() && (p.required || p.nargs == Nargs::One))
+                .filter(|(p, v)| {
+                    v.is_none() && (p.required || matches!(p.nargs, Nargs::One | Nargs::Plus))
+                })
                 .map(|(p, _)| p.name.to_owned())
                 .collect();
             missing.extend(
@@ -396,13 +400,15 @@ impl State<'_> {
                 Nargs::One if plain(j) => dashes(j + 1),
                 Nargs::One => break,
                 Nargs::Optional => dashes(if plain(j) { j + 1 } else { j }),
-                Nargs::Star => {
+                // #12300: `+` takes what `*` takes, but needs a plain argument first.
+                Nargs::Star | Nargs::Plus if p.nargs == Nargs::Star || plain(j) => {
                     let mut k = j;
                     while matches!(self.kinds.get(k), Some(Kind::Plain | Kind::Dashes)) {
                         k += 1;
                     }
                     k
                 }
+                Nargs::Plus => break,
                 Nargs::Parser if plain(j) => self.kinds.len(),
                 Nargs::Parser => break,
             };

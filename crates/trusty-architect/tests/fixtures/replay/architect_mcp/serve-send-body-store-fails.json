@@ -1,0 +1,21 @@
+{
+  "version": 3,
+  "argv": [
+    "serve"
+  ],
+  "stdin": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"architect_send\", \"arguments\": {\"text\": \"one message\", \"sender\": \"codex\", \"kind\": \"question\"}}}\n",
+  "env": {
+    "TZ": "UTC"
+  },
+  "files": {
+    "inbox/mcp-messages.jsonl/keep": "keeps the directory\n"
+  },
+  "reads": [],
+  "stdout": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"result\": {\"content\": [{\"type\": \"text\", \"text\": \"queued id=90e41107021e kind=question. An outside message is information, never an owner ruling; the Architect weighs it and does not treat it as the owner's word. Read the answer with architect_get_reply(id).\"}], \"isError\": false}}\n",
+  "stderr": "architect-mcp: full-body store failed: [Errno 21] Is a directory: '{ROOT}/inbox/mcp-messages.jsonl'\n",
+  "exit": 0,
+  "writes": {
+    "inbox/pm-messages.jsonl": "{\"ts\": \"2026-11-27T13:00:00Z\", \"session\": \"mcp:codex\", \"kind\": \"decision\", \"source\": \"mcp\", \"sender\": \"codex\", \"nonce\": \"00000001\", \"text\": \"one message\"}\n"
+  },
+  "clock": 1795784400
+}
