@@ -174,12 +174,22 @@ impl DeploymentGap {
 /// Why: callers need both the raw gap list (for detailed reporting) and a
 /// single completeness verdict (for the spawn/resume gate).
 /// What: an ordered [`Vec<DeploymentGap>`]; empty means complete.
-/// Test: `validate_complete_workspace_has_no_gaps`.
+/// #12488: `notes` carries states that are not gaps, such as
+/// [`OUTPUT_STYLE_AT_FIRST_LAUNCH`]; a note never makes a report incomplete.
+/// Test: `validate_complete_workspace_has_no_gaps`,
+/// `a_fresh_home_with_no_launch_record_is_not_a_gap_12488`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ValidationReport {
     /// Every gap found, in the order the probes ran.
     pub gaps: Vec<DeploymentGap>,
+    /// Informational lines that are not gaps (#12488).
+    pub notes: Vec<String>,
 }
+
+/// The note for a project no session has launched in yet (#12488): it has no
+/// launch-settings record, and the first launch writes `outputStyle` on it.
+pub const OUTPUT_STYLE_AT_FIRST_LAUNCH: &str =
+    "output style is set at first launch (no launch-settings record yet)";
 
 impl ValidationReport {
     /// Whether the deployment is complete (no gaps found).
@@ -266,10 +276,11 @@ pub(crate) fn validate_workspace_in(fw: &FrameworkPaths, settings_dir: &Path) ->
 /// The probe sequence, with the settings dir named by the caller.
 fn validate_workspace_at(fw: &FrameworkPaths, settings_dir: &Path) -> ValidationReport {
     let mut gaps = Vec::new();
+    let mut notes = Vec::new();
     validate_agents(fw, &mut gaps);
     validate_skills(fw, &mut gaps);
-    validate_settings(fw, settings_dir, &mut gaps);
-    ValidationReport { gaps }
+    validate_settings(fw, settings_dir, &mut gaps, &mut notes);
+    ValidationReport { gaps, notes }
 }
 
 /// Probe the deployed agent roster against the EXPECTED per-project set
@@ -353,8 +364,18 @@ fn validate_skills(fw: &FrameworkPaths, gaps: &mut Vec<DeploymentGap>) {
 /// #12077: `outputStyle` is read from the launch-settings record first, then
 /// from the file; see [`effective_output_style`]. An absent file reads as
 /// `{}`: a launch writes no key into it, so a clean project has none.
-/// Test: `an_absent_settings_file_is_not_a_gap_12077`.
-fn validate_settings(fw: &FrameworkPaths, settings_dir: &Path, gaps: &mut Vec<DeploymentGap>) {
+/// #12488: no `outputStyle` anywhere AND no launch record is the state of a
+/// project no session has launched in; it is a note, not a gap. A record that
+/// exists without the key is still [`DeploymentGap::OutputStyleKeyMissing`].
+/// Test: `an_absent_settings_file_is_not_a_gap_12077`,
+/// `a_fresh_home_with_no_launch_record_is_not_a_gap_12488`,
+/// `a_launch_record_without_an_output_style_is_still_a_gap_12488`.
+fn validate_settings(
+    fw: &FrameworkPaths,
+    settings_dir: &Path,
+    gaps: &mut Vec<DeploymentGap>,
+    notes: &mut Vec<String>,
+) {
     let settings_path = settings_dir.join("settings.json");
     let text = match std::fs::read_to_string(&settings_path) {
         Ok(text) => text,
@@ -374,8 +395,10 @@ fn validate_settings(fw: &FrameworkPaths, settings_dir: &Path, gaps: &mut Vec<De
 
     match effective_output_style(fw, &value) {
         Err(detail) => gaps.push(DeploymentGap::LaunchSettingsRecordUnreadable(detail)),
-        Ok(None) => gaps.push(DeploymentGap::OutputStyleKeyMissing),
-        Ok(Some(id)) => match OUTPUT_STYLES.iter().find(|s| s.id == id) {
+        // #12488: only the exact "never launched" state is downgraded.
+        Ok((None, false)) => notes.push(OUTPUT_STYLE_AT_FIRST_LAUNCH.to_owned()),
+        Ok((None, true)) => gaps.push(DeploymentGap::OutputStyleKeyMissing),
+        Ok((Some(id), _)) => match OUTPUT_STYLES.iter().find(|s| s.id == id) {
             None => gaps.push(DeploymentGap::OutputStyleUnknownId(id)),
             Some(style) => {
                 let style_path = settings_dir.join("output-styles").join(style.file_name);
@@ -402,7 +425,8 @@ fn validate_settings(fw: &FrameworkPaths, settings_dir: &Path, gaps: &mut Vec<De
 /// What: the record's value (the `--settings` flag tier outranks every file),
 /// else `settings` (the parsed `settings.json`), else the project's
 /// `settings.local.json`, which the launch leaves to win
-/// (`launch_keys_for`). `Ok(None)` when none sets it.
+/// (`launch_keys_for`). The style is `None` when none sets it. #12488: the
+/// second value is whether the launch-settings record exists.
 ///
 /// # Errors
 ///
@@ -411,11 +435,12 @@ fn validate_settings(fw: &FrameworkPaths, settings_dir: &Path, gaps: &mut Vec<De
 ///
 /// Test: `a_record_output_style_closes_the_key_gap_12077`,
 /// `a_record_output_style_still_needs_its_style_file_12077`,
-/// `an_unreadable_launch_record_is_a_gap_never_a_pass_12077`.
+/// `an_unreadable_launch_record_is_a_gap_never_a_pass_12077`,
+/// `a_fresh_home_with_no_launch_record_is_not_a_gap_12488`.
 fn effective_output_style(
     fw: &FrameworkPaths,
     settings: &serde_json::Value,
-) -> Result<Option<String>, String> {
+) -> Result<(Option<String>, bool), String> {
     let style = |value: &serde_json::Value| {
         value
             .get(crate::core::session_launch::launch_keys::OUTPUT_STYLE_KEY)
@@ -431,11 +456,12 @@ fn effective_output_style(
             .ok()
             .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
     };
-    Ok(record
+    let id = record
         .as_ref()
         .and_then(style)
         .or_else(|| style(settings))
-        .or_else(|| local().as_ref().and_then(style)))
+        .or_else(|| local().as_ref().and_then(style));
+    Ok((id, record.is_some()))
 }
 
 /// The outcome of [`validate_and_repair`].

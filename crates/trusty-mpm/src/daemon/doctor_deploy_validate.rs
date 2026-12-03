@@ -36,7 +36,11 @@ use crate::core::session_record::claude_config_dir_override;
 /// --repair` otherwise.
 /// #9156: a home-scoped run reads `settings.json` from `CLAUDE_CONFIG_DIR`
 /// when that is set; see [`user_tier_settings_dir`].
+/// #12488: a project with no launch record yet passes, its report's note
+/// appended; a launched project missing its style still fails.
 /// Test: `deployment_check_ok_when_complete`, `deployment_check_fail_lists_gaps`,
+/// `deployment_check_passes_a_fresh_home_with_no_launch_record_12488`,
+/// `deployment_check_fails_a_launch_record_without_output_style_12488`,
 /// `deployment_check_reads_settings_from_claude_config_dir`,
 /// `deployment_check_keeps_the_project_tier_under_claude_config_dir`.
 pub(super) fn check_deployment_completeness(paths: &FrameworkPaths) -> DoctorCheck {
@@ -45,11 +49,15 @@ pub(super) fn check_deployment_completeness(paths: &FrameworkPaths) -> DoctorChe
         None => validate_workspace(paths),
     };
     if report.is_complete() {
-        return DoctorCheck::new(
-            "deployment",
-            CheckStatus::Ok,
-            "deployed .claude/{agents,skills} and settings.json match the canonical roster",
-        );
+        // #12488: a note (no launch record yet) rides an `Ok` row, never a fail.
+        let mut message =
+            "deployed .claude/{agents,skills} and settings.json match the canonical roster"
+                .to_owned();
+        for note in &report.notes {
+            message.push_str("; ");
+            message.push_str(note);
+        }
+        return DoctorCheck::new("deployment", CheckStatus::Ok, message);
     }
     let detail: Vec<String> = report.gaps.iter().map(|g| g.describe()).collect();
     DoctorCheck::new(
@@ -218,6 +226,13 @@ mod tests {
 
         let check = check_deployment_completeness(&paths);
         assert_eq!(check.status, CheckStatus::Ok, "message: {}", check.message);
+        assert!(
+            check
+                .message
+                .contains(crate::core::deploy_validate::OUTPUT_STYLE_AT_FIRST_LAUNCH),
+            "{}",
+            check.message
+        );
     }
 
     /// Why: #12488 Fail-Open Check — a launched project missing its style
