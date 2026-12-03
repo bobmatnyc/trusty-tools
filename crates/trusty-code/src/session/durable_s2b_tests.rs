@@ -582,14 +582,17 @@ async fn a_goals_slot_past_an_incomplete_listing_is_never_overwritten() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 
-    let mem = state.lock().unwrap_or_else(|e| e.into_inner());
-    let goals = mem.slot(&slot_key("goals")).expect("goals slot");
+    let goals = {
+        let mem = state.lock().unwrap_or_else(|e| e.into_inner());
+        mem.slot(&slot_key("goals"))
+            .expect("goals slot")
+            .content
+            .clone()
+    };
     assert!(
-        goals.content.contains("ship S2b"),
-        "the run overwrote the real goals: {}",
-        goals.content
+        goals.contains("ship S2b"),
+        "the run overwrote the real goals: {goals}"
     );
-    drop(mem);
     let restored = after.get_goals(ID).expect("goals");
     assert_eq!(restored.len(), 1, "goals restored: {restored:?}");
 
