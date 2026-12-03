@@ -10,6 +10,8 @@
 //! dir. [`audit`] compares the record with the disk, the running daemons and the
 //! installed content, and returns a [`DeploymentAudit`]. `stack health`,
 //! `stack doctor`, `install` and `upgrade` fold that audit into their verdicts.
+//! #12488: `install` also folds in tm's own deployment check (`tm validate`),
+//! so its tail and `tm doctor`'s `deployment` row read the same check.
 //! A check that cannot run yields an undetermined finding, never a clean state.
 //!
 //! Test: `deployment_record_tests.rs`, `tests/deployment_drift_e2e.rs`.
@@ -156,6 +158,10 @@ pub enum DriftKind {
     NoRecord,
     /// The record could not be written.
     RecordWriteFailed,
+    /// tm's own deployment check (`tm validate`) found a gap (#12488).
+    TmDeploymentIncomplete,
+    /// tm's own deployment check did not run or could not answer (#12488).
+    TmDeploymentUnverified,
 }
 
 impl DriftKind {
@@ -171,6 +177,7 @@ impl DriftKind {
                 | Self::ContentUncheckable
                 | Self::NoRecord
                 | Self::RecordWriteFailed
+                | Self::TmDeploymentUnverified
         )
     }
 
@@ -219,6 +226,17 @@ impl DeploymentAudit {
             "undetermined"
         };
         Self { state, findings }
+    }
+
+    /// Adds `finding` and re-derives the state (#12488).
+    ///
+    /// Why: `tctl install` folds tm's own deployment check into its audit, so
+    /// the tail reads `clean` only when that check passed too.
+    /// Test: `a_fresh_home_deployment_gap_is_never_reported_clean_12488`.
+    pub fn with_finding(self, finding: DriftFinding) -> Self {
+        let mut findings = self.findings;
+        findings.push(finding);
+        Self::from_findings(findings)
     }
 
     /// Keeps the findings about `members` and the record itself.

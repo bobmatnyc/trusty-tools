@@ -1,0 +1,2 @@
+Fixed
+- `tctl install` no longer prints `deployment: clean` while `tm doctor`'s `deployment` row fails. After `tm install` it runs the just-placed `tm validate`, the check behind that doctor row, and folds the result into the install's deployment verdict. A gap (for example `no outputStyle` in a fresh HOME) reads `deployment: drifted`, names `tm validate --repair` in the tail, and exits 2. A check that did not run or could not answer is never read as clean (#12488).

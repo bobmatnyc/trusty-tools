@@ -1815,11 +1815,11 @@ fn install_passes_when_content_serves_every_placed_binary() {
     ];
     let placed = placed_with_mpm_and_review(dir.path());
     let report = report_with_content(outcomes, &placed, &runner, true);
-    // #12488: then `tm install`.
+    // #12488: then `tm install`, then `tm validate`.
     assert_eq!(
         runner.calls().len(),
-        3,
-        "update, the check, then the deploy"
+        4,
+        "update, the check, the deploy, then tm's deployment check"
     );
     let content = report.content.as_ref().expect("the content step ran");
     assert!(content.ok, "{content:?}");
@@ -1877,9 +1877,11 @@ fn install_deploys_agents_and_skills_after_tm_lands_12488() {
         runner.calls(),
         vec![
             (tm.clone(), vec!["content".to_owned(), "update".to_owned()]),
-            (tm, vec!["install".to_owned()]),
+            (tm.clone(), vec!["install".to_owned()]),
+            // #12488: then tm's own deployment check.
+            (tm, vec!["validate".to_owned()]),
         ],
-        "content first, then the deploy that reads it"
+        "content first, then the deploy that reads it, then its check"
     );
     let json = serde_json::to_value(&report).expect("json");
     assert_eq!(json["agents_skills"]["ok"], true, "{json}");
