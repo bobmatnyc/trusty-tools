@@ -23,6 +23,9 @@ use trusty_architect::tasks::track::shadow::{EventRow, ShadowRoot, record};
 use trusty_architect::tasks::track::token_ledger::TokenLedger;
 use trusty_architect::tasks::track::{gh_run, git_tx};
 
+// See #10248: stubs go through the crate's one ETXTBSY-safe writer.
+mod exec_stub;
+
 type Clock = Arc<Mutex<f64>>;
 
 fn clock_fn(c: &Clock) -> Box<dyn Fn() -> f64 + Send + Sync> {
@@ -895,14 +898,14 @@ fn commit_tasks_matches_python() {
 
 #[test]
 fn gh_json_reads_a_list_and_words_a_failure() {
-    use std::os::unix::fs::PermissionsExt as _;
     let tmp = tempfile::tempdir().expect("tmp");
     let gh = tmp.path().join("gh.sh");
-    w(
+    // See #10248
+    exec_stub::write_executable(
         &gh,
         "#!/bin/sh\ncase \"$1\" in\n ok) echo '[{\"n\":1}]';;\n empty) ;;\n boom) echo \"  boom  \" >&2; exit 1;;\n quiet) exit 3;;\n dict) echo '{\"a\":1}';;\nesac\n",
-    );
-    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    )
+    .expect("write stub");
     let dirs = BTreeMap::new();
     let run = |a: &str| gh_run::gh_json(gh.as_os_str(), "acme/app", &[a.to_owned()], &dirs);
     assert_eq!(run("ok"), Ok(vec![json!({"n": 1})]));

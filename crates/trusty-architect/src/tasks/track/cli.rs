@@ -49,7 +49,7 @@ pub struct Deps<'a> {
     pub stdin: &'a mut dyn std::io::Read,
 }
 
-const USAGE: &str = "usage: trusty-architect-tasks {task-progress,task-tokens,track-gh,task-ingest,factory-tasks,task-tag,task-pulse,task-steer,task-reconcile,goal-reconcile,work-driver} ...\n";
+const USAGE: &str = "usage: trusty-architect-tasks {task-progress,task-tokens,track-gh,task-ingest,factory-tasks,task-tag,task-pulse,task-steer,task-reconcile,goal-reconcile,work-driver,dashboard-feed,board-feed} ...\n";
 
 /// tm's claude-config dir, relative to the config dir.
 pub(crate) const CLAUDE_CONFIG_REL: &str = ".trusty-tools/trusty-mpm/claude-config";
@@ -122,6 +122,9 @@ pub fn run(argv: &[String], deps: &mut Deps<'_>) -> Outcome {
         "task-reconcile" => "task_reconcile.py",
         "goal-reconcile" => "goal_reconcile.py",
         "work-driver" => "work_driver.py",
+        // #12299: W4b slice 5, the dashboard feeds.
+        "dashboard-feed" => "dashboard_feed.py",
+        "board-feed" => "board_feed.py",
         _ => return outcome(String::new(), USAGE.to_owned(), 2),
     };
     let Some(checkout) = deps.checkout else {
@@ -138,6 +141,9 @@ pub fn run(argv: &[String], deps: &mut Deps<'_>) -> Outcome {
         }
         "task-steer" | "task-reconcile" | "goal-reconcile" | "work-driver" => {
             super::cli_w3d3::run(verb, args, checkout, &shadow, deps)
+        }
+        "dashboard-feed" | "board-feed" => {
+            super::cli_feeds::run(verb, args, checkout, &shadow, deps)
         }
         _ => super::cli_ingest::run(args, checkout, &shadow, deps),
     }

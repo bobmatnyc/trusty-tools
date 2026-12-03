@@ -142,3 +142,64 @@ fn rig_gh_config_dir_for_folds_case() {
     );
     assert_eq!(Rig::default().gh_config_dir_for("org-a", home), None);
 }
+
+#[test]
+fn rig_reads_boards() {
+    // #12299: board_feed.py's BOARDS table, read from the rig.
+    let root = root_with(Some(
+        r#"{"boards": [
+        {"key": "owner-a/45", "owner": "owner-a", "kind": "user", "number": 45, "gh_config": "gh-a",
+         "min_interval_s": 3600, "url": "https://host.example.com/u/45", "sessions": ["pm-a", "pm-b"]},
+        {"key": "org-b/2", "owner": "org-b", "number": 2, "gh_config": "gh-b",
+         "url": "https://host.example.com/o/2", "sessions": []}
+    ]}"#,
+    ));
+    let rig = load_rig(root.path(), &no_env).expect("loads");
+    assert_eq!(rig.boards.len(), 2);
+    assert_eq!(rig.boards[0].kind, "user");
+    assert_eq!(rig.boards[0].min_interval_s, 3600);
+    assert_eq!(rig.boards[0].sessions, ["pm-a", "pm-b"]);
+    assert_eq!(
+        rig.boards[1].kind, "organization",
+        "the script's default kind"
+    );
+    assert_eq!(rig.boards[1].min_interval_s, 0);
+    assert_eq!(rig.boards[1].number, 2);
+}
+
+#[test]
+fn rig_refuses_a_bad_board() {
+    let ok =
+        r#""key": "k", "owner": "o", "number": 1, "gh_config": "g", "url": "u", "sessions": []"#;
+    for (text, want) in [
+        (
+            r#"{"boards": {"k": 1}}"#.to_owned(),
+            "boards: must be a list of objects",
+        ),
+        (
+            r#"{"boards": ["secret-value"]}"#.to_owned(),
+            "boards[0]: must be an object",
+        ),
+        (
+            format!(r#"{{"boards": [{{{ok}, "number": "secret-value"}}]}}"#),
+            "boards[0].number: must be an integer",
+        ),
+        (
+            format!(r#"{{"boards": [{{{ok}, "sessions": [7]}}]}}"#),
+            "boards[0].sessions: must be a list of strings",
+        ),
+        (
+            format!(r#"{{"boards": [{{{ok}, "colour": "x"}}]}}"#),
+            "boards[0].colour: is not a board key",
+        ),
+        (
+            r#"{"boards": [{"key": "k"}]}"#.to_owned(),
+            "boards[0].owner: is required",
+        ),
+    ] {
+        let root = root_with(Some(&text));
+        let e = load_rig(root.path(), &no_env).expect_err("refused");
+        assert!(e.0.ends_with(want), "{text}: {e}");
+        assert!(!e.0.contains("secret-value"), "the value never shows: {e}");
+    }
+}

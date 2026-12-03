@@ -19,6 +19,7 @@
 //! [`Lock`]: super::ingest_db::Lock
 // #12292: W3d1, the task_ingest writer side.
 
+use std::io::Write;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
@@ -27,6 +28,7 @@ use serde_json::{Map, Value};
 use super::ingest_db::{Db, opt_lit};
 use super::ingest_scan::{Sticky, agent_head, bound_stamp, last_return, scan_bytes, tool_use_id};
 use super::resolve::{MISMATCH, MISSING, Message, Resolver, UNVERIFIED};
+use super::sweep_progress::Progress;
 use crate::commit_hooks::tasks_db::{lit, real};
 
 /// `HORIZON_DAYS`: the default window.
@@ -370,38 +372,39 @@ impl Ingest {
     /// only under the mains that moved. Files are taken in path order.
     /// What: a file that fails is reported in [`Swept::failed`] with its
     /// cursor unmoved, and the sweep goes on to the rest, so one bad file
-    /// never starves every file after it (#12292).
-    /// Test: `cli_sweep_reports_a_failing_file_and_ingests_the_rest`.
-    pub fn sweep(&mut self, root: &Path, days: i64, deep: bool) -> Swept {
+    /// never starves every file after it (#12292). The fresh files are
+    /// listed first, so `progress` gets their count, then a line as they
+    /// are read (`sweep_progress`, #12497).
+    /// Test: `cli_sweep_reports_a_failing_file_and_ingests_the_rest`,
+    /// `cli_sweep_prints_progress_on_stderr_only`.
+    pub fn sweep(&mut self, root: &Path, days: i64, deep: bool, progress: &mut dyn Write) -> Swept {
         let since = self.now - (days * 86400) as f64;
         let fresh = |p: &Path| std::fs::metadata(p).is_ok_and(|m| mtime(&m) >= since);
-        let mut mains = Vec::new();
+        let mut files = Vec::new();
         let mut subs = Vec::new();
         for pd in visible(root) {
             for e in visible(&pd) {
-                if e.to_string_lossy().ends_with(".jsonl") {
-                    mains.push(e.clone());
+                if e.to_string_lossy().ends_with(".jsonl") && fresh(&e) {
+                    files.push(e.clone());
+                    if !deep {
+                        subs.extend(agent_files(&stem(&e)));
+                    }
                 }
                 if deep {
                     subs.extend(agent_files(&e));
                 }
             }
         }
+        // #12497: mains in path order, then their subagent files, as before.
+        files.extend(subs.into_iter().filter(|p| fresh(p)));
+        let mut p = Progress::start(progress, files.len());
         let mut out = Swept::default();
-        for path in mains {
-            if !fresh(&path) {
-                continue;
-            }
-            out.take(&path, self.file(&path));
-            if !deep {
-                subs.extend(agent_files(&stem(&path)));
-            }
+        for path in files {
+            let r = self.file(&path);
+            p.step(*r.as_ref().unwrap_or(&0));
+            out.take(&path, r);
         }
-        for path in subs {
-            if fresh(&path) {
-                out.take(&path, self.file(&path));
-            }
-        }
+        p.finish();
         out
     }
 
