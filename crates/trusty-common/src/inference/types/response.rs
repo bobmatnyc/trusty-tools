@@ -63,7 +63,8 @@ impl StopReason {
 /// keeps request and response paths cleanly separated and lets the full response
 /// — including tool-call arguments — be dumped verbatim for debug capture.
 /// What: `content` is the text (or `None` for tool-only turns); `tool_calls`
-/// carries any function invocations.
+/// carries any function invocations; `reasoning` (#12453) the provider's
+/// reasoning blocks, empty for a provider that sends none.
 /// Test: `deserialises_tool_call`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AssistantMessage {

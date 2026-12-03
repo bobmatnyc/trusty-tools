@@ -160,7 +160,7 @@ impl StreamAssembly {
             Some(self.text)
         };
 
-        let (finish_reason, usage) = match self.completion {
+        let (finish_reason, usage, reasoning) = match self.completion {
             Some(done) => {
                 let u = done.usage;
                 // The wire `UsageBlock` is built directly (rather than via a
@@ -179,9 +179,14 @@ impl StreamAssembly {
                     prompt_tokens_details: None,
                     cost: u.cost_usd,
                 };
-                (done.finish_reason.map(stop_reason_to_wire), block)
+                // #12453: reasoning rides the terminal event; keep it for replay.
+                (
+                    done.finish_reason.map(stop_reason_to_wire),
+                    block,
+                    done.reasoning,
+                )
             }
-            None => (None, UsageBlock::default()),
+            None => (None, UsageBlock::default(), Vec::new()),
         };
 
         ChatResponse {
@@ -191,7 +196,7 @@ impl StreamAssembly {
                 message: AssistantMessage {
                     content,
                     tool_calls,
-                    reasoning: Vec::new(),
+                    reasoning,
                 },
                 finish_reason,
             }],

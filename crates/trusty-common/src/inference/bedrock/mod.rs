@@ -37,6 +37,7 @@
 pub mod arn;
 pub(crate) mod cache;
 pub(crate) mod convert;
+mod reasoning;
 mod send_error;
 pub(crate) mod stream;
 

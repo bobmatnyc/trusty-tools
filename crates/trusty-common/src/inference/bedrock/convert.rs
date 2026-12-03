@@ -283,7 +283,8 @@ fn placeholder_tool_result(tool_use_id: &str) -> Result<ContentBlock, InferenceE
 /// different `ChatMessage` shape (plain text; a tool result keyed by
 /// `tool_call_id`; text plus zero or more tool calls) that must become the
 /// matching Converse content-block variant.
-/// What: `assistant` -> a `Text` block for non-empty `content`, plus one
+/// What: `assistant` -> its reasoning blocks first (#12453), then a `Text`
+/// block for non-empty `content`, plus one
 /// `ToolUse` block per `tool_calls` entry (arguments parsed from the OpenAI
 /// JSON-string shape into a `Document`). `tool` -> one `ToolResult` block keyed
 /// by `tool_call_id`. Anything else (`user`) -> a `Text` block for `content`
@@ -295,6 +296,10 @@ fn append_content_blocks(
 ) -> Result<(), InferenceError> {
     match msg.role.as_str() {
         "assistant" => {
+            // #12453: Converse wants the turn's reasoning back first, unchanged.
+            for block in &msg.reasoning {
+                blocks.push(super::reasoning::to_converse(block)?);
+            }
             if let Some(text) = &msg.content
                 && !text.is_empty()
             {
@@ -541,7 +546,8 @@ pub(super) fn build_tool_config(
 /// Why: every downstream consumer speaks [`ChatResponse`]; this is the single
 /// place a Converse response becomes indistinguishable from an OpenRouter one.
 /// What: joins `Text` content blocks (newline-separated) into
-/// `AssistantMessage.content`; maps each `ToolUse` block into a `ToolCall`
+/// `AssistantMessage.content`; keeps `ReasoningContent` blocks in
+/// `AssistantMessage.reasoning` (#12453); maps each `ToolUse` block into a `ToolCall`
 /// (arguments re-serialised to the OpenAI JSON-string shape via
 /// [`document_to_json_string`]); `finish_reason` is the raw, lowercased Converse
 /// `stopReason` string; `usage` maps `TokenUsage`'s input/output/cache fields
@@ -556,6 +562,7 @@ pub(super) fn converse_output_to_chat_response(
 ) -> ChatResponse {
     let mut text = String::new();
     let mut tool_calls = Vec::new();
+    let mut reasoning = Vec::new();
 
     if let Some(msg) = output.output().and_then(|o| o.as_message().ok()) {
         for block in msg.content() {
@@ -577,6 +584,10 @@ pub(super) fn converse_output_to_chat_response(
                             arguments,
                         },
                     });
+                }
+                // #12453: keep reasoning (redacted included) for replay.
+                ContentBlock::ReasoningContent(block) => {
+                    reasoning.extend(super::reasoning::from_converse(block));
                 }
                 _ => {}
             }
@@ -606,7 +617,7 @@ pub(super) fn converse_output_to_chat_response(
             message: AssistantMessage {
                 content,
                 tool_calls,
-                reasoning: Vec::new(),
+                reasoning,
             },
             finish_reason,
         }],

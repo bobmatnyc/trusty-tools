@@ -554,7 +554,8 @@ impl Transcript {
     /// destructuring `first_text`/`first_tool_calls` at the call site.
     /// What: Extracts the first choice's text and tool calls and delegates to
     /// `push_assistant` — EXCEPT for a turn that carries neither, which is
-    /// dropped (#8238).
+    /// dropped (#8238). The recorded message also keeps the choice's reasoning
+    /// blocks (#12453).
     ///
     /// A response with no text and no tool calls has nothing to re-send, and
     /// recording it makes the next request invalid on providers that build the
@@ -568,7 +569,8 @@ impl Transcript {
     /// reason; dropping it here fixes every provider at once.
     /// Test: `transcript_tests::push_response_appends_a_turn_that_says_something`,
     /// `transcript_tests::push_response_drops_a_turn_with_no_text_and_no_calls`,
-    /// `agent_loop::tests::sink_events::the_nudge_request_carries_no_empty_assistant_turn`.
+    /// `agent_loop::tests::sink_events::the_nudge_request_carries_no_empty_assistant_turn`,
+    /// `transcript_tests::push_response_keeps_reasoning_for_the_next_request`.
     pub fn push_response(&mut self, resp: &ChatResponse) {
         let text = resp.first_text();
         let calls = resp.first_tool_calls().to_vec();
@@ -576,6 +578,10 @@ impl Transcript {
             return;
         }
         self.push_assistant(text, &calls);
+        // #12453: keep the turn's reasoning so Bedrock gets it back next turn.
+        if let (Some(choice), Some(entry)) = (resp.choices.first(), self.entries.last_mut()) {
+            entry.message.reasoning = choice.message.reasoning.clone();
+        }
     }
 
     /// Append a plain `user`-role turn WITHOUT re-seeding a system message
