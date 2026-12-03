@@ -310,8 +310,9 @@ fn managed_session_id_from_env_value(raw: Option<&str>) -> Result<Option<String>
 /// What: `error: <text>` from the run's `TaskResult.error`; `None` when the
 /// result carries no error.
 /// Test: `cli::run_task::tests::failure_line_shows_the_provider_error`.
-fn failure_line(_result: Option<&trusty_code::session::TaskResult>) -> Option<String> {
-    None
+fn failure_line(result: Option<&trusty_code::session::TaskResult>) -> Option<String> {
+    let error = result?.error.as_deref()?;
+    Some(format!("error: {error}"))
 }
 
 /// Fail when the daemon ran under a different id than the managed one sent

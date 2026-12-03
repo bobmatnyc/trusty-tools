@@ -37,35 +37,55 @@ use crate::session::{SessionStatus, TaskResult, TaskResultStatus};
 /// root has no such ref, so it reports `None` while still saying in `summary`
 /// that something changed. `pr_ref` is always `None`: nothing in this daemon
 /// opens a pull request, and inventing one would be worse than admitting it.
+/// `error` (#12453) is the run's failure text; masked, it becomes the
+/// result's `error` and is appended to `summary`.
 /// Every probe is fail-open — a git error degrades a field to `None`, it never
 /// fails the run, which has already completed by the time this is called.
 /// Test: `tests::a_run_that_changed_a_file_reports_a_diff_ref_and_branch`,
 /// `tests::a_run_that_changed_nothing_reports_none_refs`,
 /// `tests::a_non_git_root_reports_no_diff_ref`,
-/// `tests::pr_ref_is_never_invented`.
+/// `tests::pr_ref_is_never_invented`,
+/// `tests::a_failed_run_reports_the_provider_error`.
 pub(super) fn build_task_result(
     status: SessionStatus,
     before: &Snapshot,
     root: &Path,
-    _error: Option<&str>,
+    error: Option<&str>,
 ) -> TaskResult {
     let after = capture_snapshot(root);
     let changed = !diff_snapshots(before, &after).trim().is_empty();
     let diff_ref = if changed { tree_ref(&after) } else { None };
     let branch = trusty_common::catchup::git::capture_git_status(root).branch;
     let result_status = TaskResultStatus::from_session_status(status);
-    let summary = summarise(
+    // #12453: the caller sees why a run failed, with credentials masked.
+    let error = error.map(redact_error);
+    let mut summary = summarise(
         result_status,
         changed,
         diff_ref.as_deref(),
         branch.as_deref(),
     );
+    if let Some(error) = &error {
+        summary = format!("{summary}; error: {error}");
+    }
 
     TaskResult::new(result_status)
         .with_diff_ref(diff_ref)
         .with_branch(branch)
         .with_pr_ref(None)
         .with_summary(Some(summary))
+        .with_error(error)
+}
+
+/// A run's error text with credentials and AWS account ids masked.
+///
+/// Why (#12453): the text reaches a user and a JSON report, and an AWS SDK
+/// error can quote an access key id (`Credential=AKIA…`) or an ARN account id.
+/// What: masks ARN account ids, then every secret-shaped word.
+/// Test: `tests::a_reported_error_masks_key_ids_and_account_ids`.
+fn redact_error(error: &str) -> String {
+    let masked = trusty_common::inference::bedrock::arn::mask_account_ids(error);
+    trusty_common::catchup::secret_scrub::scrub_secret_like(&masked).into_owned()
 }
 
 /// The git tree object SHA of a snapshot, when it has one.
