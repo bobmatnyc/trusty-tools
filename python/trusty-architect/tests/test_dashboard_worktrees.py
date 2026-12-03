@@ -172,10 +172,32 @@ class TestHarnessAndPage(unittest.TestCase):
         self.assertEqual(self.snap(None)["tm-a"]["worktrees"], [])
         json.dumps(s)   # serialisable as /api/harness serves it
 
-    def test_the_page_lists_worktrees_in_the_session_drawer(self):
+    def test_the_drawer_shows_only_the_sessions_own_worktree(self):
         src = open(LIVE, encoding="utf-8").read()
-        for needle in ("function worktreesView(h)", "wt: s.worktrees || []", "worktreesView(h) + \"</div>\"", "this session"):
+        for needle in ("function worktreesView(h)", "wt: s.worktrees || []", "worktreesView(h) + \"</div>\"", "w.current"):
             self.assertIn(needle, src)
+        # owner ruling: no repo-wide count, no other worktrees, no flags
+        for gone in ("Worktrees (", ">this session<", "prunable", 'class="wf"'):
+            self.assertNotIn(gone, src)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_drawer_renders_current_row_path_and_branch_or_detached_sha(self):
+        src = open(LIVE, encoding="utf-8").read()
+        a = src.index("function worktreesView(h)")
+        b = src.index("function harnessView(h)")
+        rows = [
+            {"path": "/w/app", "branch": "main", "short": "1111111", "detached": False, "bare": False, "current": False},
+            {"path": "/w/app-x", "branch": None, "short": "2222222", "detached": True, "bare": False, "current": True},
+        ]
+        script = ("const esc = (v) => String(v);\n" + src[a:b] + "\nconst h = {wt: %s};\n" % json.dumps(rows) +
+                  "console.log(JSON.stringify([worktreesView(h), worktreesView({wt: [%s]}), worktreesView({})]));" % json.dumps(rows[0]))
+        r = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=20)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        cur, none1, none2 = json.loads(r.stdout)
+        self.assertIn("/w/app-x", cur)
+        self.assertIn("detached 2222222", cur)
+        self.assertNotIn("/w/app<", cur)
+        self.assertEqual((none1, none2), ("", ""))
 
 
 @unittest.skipUnless(shutil.which("git"), "git not installed")
@@ -217,38 +239,44 @@ console.log(JSON.stringify(out));
 
 
 class TestRootPage(unittest.TestCase):
-    """ar-T4f: the root page (index.html) shows each session's worktrees in its Sessions rows, from GET /api/harness."""
+    """ar-T4f: the root page (index.html) shows each session row only its own worktree, from GET /api/harness."""
 
     @classmethod
     def setUpClass(cls):
         cls.src = open(INDEX, encoding="utf-8").read()
 
-    def test_wiring_reads_the_harness_worktrees_once_per_poll(self):
+    def test_wiring_keeps_only_the_current_row_per_poll(self):
         self.assertIn('fetch("/api/harness"', self.src)
-        self.assertIn("x.worktrees", self.src)
-        self.assertIn("worktreesEl(s)", self.src)
-        self.assertEqual(self.src.count("function worktreesEl"), 1)
+        self.assertIn("w.current", self.src)
+        self.assertIn("worktreeEl(s)", self.src)
+        self.assertEqual(self.src.count("function worktreeEl"), 1)
         self.assertEqual(self.src.count("setInterval(pollWt, 15000)"), 1)
+        # owner ruling: no repo-wide count chip and no list of the other worktrees
+        self.assertNotIn("worktreesEl", self.src)
+        self.assertNotIn('"wt "', self.src)
+        self.assertNotIn("Worktrees (", self.src)
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
-    def test_row_shows_path_branch_detached_sha_and_this_session_mark(self):
-        a = self.src.index("function worktreesEl")
+    def test_row_shows_path_and_branch_or_detached_sha_and_nothing_else(self):
+        a = self.src.index("function worktreeEl")
         b = self.src.index("function renderSession(")
         fn = self.src[a:b]
-        rows = [
-            {"path": "/w/app", "branch": "main", "short": "1111111", "detached": False, "bare": False, "current": True, "locked": False, "prunable": False},
-            {"path": "/w/app-x", "branch": None, "short": "2222222", "detached": True, "bare": False, "current": False, "locked": False, "prunable": True},
-        ]
-        script = NODE_HARNESS % (json.dumps({"tm-a": rows}), fn,
-                                 'out.a = flat(worktreesEl({name: "tm-a", id: "a"})); out.none = worktreesEl({name: "tm-none", id: "n"});')
+        wt = {
+            "tm-a": {"path": "/w/app", "branch": "main", "short": "1111111", "detached": False, "bare": False, "current": True},
+            "tm-d": {"path": "/w/app-x", "branch": None, "short": "2222222", "detached": True, "bare": False, "current": True},
+        }
+        script = NODE_HARNESS % (json.dumps(wt), fn,
+                                 'out.a = flat(worktreeEl({name: "tm-a", id: "a"})); out.d = flat(worktreeEl({name: "tm-d", id: "d"})); '
+                                 'out.none = worktreeEl({name: "tm-none", id: "n"});')
         r = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=20)
         self.assertEqual(r.returncode, 0, r.stderr)
         got = json.loads(r.stdout)
-        self.assertIn("Worktrees (2)", got["a"])
-        for want in ("/w/app", "main", "this session", "/w/app-x", "detached 2222222", "prunable"):
-            self.assertIn(want, got["a"])
-        self.assertEqual(got["a"].count("this session"), 1)
-        self.assertIsNone(got["none"])   # no git repo: nothing shown
+        self.assertIn("/w/app", got["a"])
+        self.assertIn("main", got["a"])
+        self.assertIn("/w/app-x", got["d"])
+        self.assertIn("detached 2222222", got["d"])
+        self.assertNotIn("this session", got["a"])
+        self.assertIsNone(got["none"])   # no current row (no git repo): nothing shown
 
 
 if __name__ == "__main__":

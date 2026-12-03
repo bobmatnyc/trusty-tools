@@ -349,13 +349,8 @@ footer#key .key-text { flex: 1 1 16rem; min-width: 0; }
 .pbar { flex: none; width: 0; height: 0; overflow: hidden; }   /* no visible text: the row fill is the bar; this carries the accessible label */
 .sess-sum { flex: 2 1 0; min-width: 0; font-size: var(--fs-sm); color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .item[open] > summary .sess-sum { white-space: normal; overflow: visible; }
-/* ar-T4f: a session's git worktrees, a collapsed list in the row body (same data as the Live drawer) */
-.swt > summary { cursor: pointer; font-family: var(--font-mono); font-size: var(--fs-xs); font-weight: 600; color: var(--ink-2); }
-.swt-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 2px 0; }
-.swt-row.cur { font-weight: 700; }
-.swt-p { flex: 1 1 100%; min-width: 0; font-family: var(--font-mono); font-size: var(--fs-xs); overflow-wrap: anywhere; user-select: text; }
-.swt-b { font-family: var(--font-mono); font-size: var(--fs-xs); font-weight: 600; }
-.swt-f { font-size: var(--fs-xs); color: var(--ink-2); }
+/* ar-T4f: the session's own worktree (path and branch), one line under its row */
+.item.sess > summary .swt-cur { flex: 1 1 100%; min-width: 0; padding-left: 1.5rem; font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--ink-2); overflow-wrap: anywhere; user-select: text; }
 .item.sess > summary .title { flex: 0 1 auto; }
 @media (max-width: 440px) { .item.sess > summary .sess-sum { flex: 1 1 100%; order: 9; padding-left: 1.5rem; } }
 /* Owner cancel of an open Architect task */
@@ -5845,19 +5840,14 @@ html.lib-strip.rd-open body { padding-right: 0; }
     const n = txt(site.notes).trim();
     if (n) addKV(kv, "Site notes", n);
   }
-  /* ar-T4f: worktree rows for one session from GET /api/harness (collect_worktrees); null when it has none (not a git repo, or git failed). */
-  function worktreesEl(s) {
-    const w = Array.isArray(wtMap[s.name]) ? wtMap[s.name] : [];
-    if (!w.length) return null;
-    const d = el("details", "swt"); bindOpen(d, "sesswt:" + s.id, false);
-    d.appendChild(el("summary", null, "Worktrees (" + w.length + ")"));
-    w.forEach((x) => {
-      const r = el("div", "swt-row" + (x.current ? " cur" : ""));
-      r.append(el("span", "swt-p", txt(x.path)), el("span", "swt-b", x.bare ? "bare" : x.detached ? "detached " + txt(x.short) : txt(x.branch || x.short)));
-      [[x.current, "this session"], [x.locked, "locked"], [x.prunable, "prunable"]].forEach((f) => { if (f[0]) r.appendChild(el("span", "swt-f", f[1])); });
-      d.appendChild(r);
-    });
-    return d;
+  /* ar-T4f: the session's own worktree (the row GET /api/harness flags `current`): path and branch or detached short sha; null when it has none (not a git repo, or git failed). */
+  function worktreeEl(s) {
+    const x = wtMap[s.name];
+    if (!x || !x.path) return null;
+    const ref = x.bare ? "bare" : x.detached ? "detached " + txt(x.short) : txt(x.branch || x.short);
+    const n = el("span", "swt-cur", txt(x.path) + (ref ? "  \u00b7  " + ref : ""));
+    n.title = "This session's git worktree";
+    return n;
   }
   function renderSession(s) {
     const state = txt(s.status);
@@ -5887,9 +5877,8 @@ html.lib-strip.rd-open body { padding-right: 0; }
     }
     if (commandSent(s)) sum.appendChild(el("span", "chip cmd-chip", cmdChipText(s.command)));
     if (s.goal) { const gid = /^G[0-9a-f]{2}\b/i.exec(txt(s.goal)); const gc = rich("span", "chip goal-chip", gid ? gid[0] : "goal"); gc.title = "Current goal: " + txt(s.goal); sum.appendChild(gc); }   /* free text stays in the body Goal row */
-    const wn = Array.isArray(wtMap[s.name]) ? wtMap[s.name].length : 0;
-    if (wn) { const c = el("span", "chip proj", "wt " + wn); c.title = wn + " git worktrees (expand the row)"; sum.appendChild(c); }
     sum.appendChild(el("span", "state st-" + sc, stateLabel(state)));
+    const wtl = worktreeEl(s); if (wtl) sum.appendChild(wtl);
     d.appendChild(sum);
 
     const det = s.details && typeof s.details === "object" && !Array.isArray(s.details) ? s.details : {};
@@ -5979,7 +5968,6 @@ html.lib-strip.rd-open body { padding-right: 0; }
     addKV(kv, "Updated", utc(s.updated));
     if (kv.childNodes.length) body.appendChild(kv);
     else if (!s.status) body.appendChild(el("p", "line", "No details recorded yet."));
-    const wtd = worktreesEl(s); if (wtd) body.appendChild(wtd);
     sessionCommandControl(body, s, goalsOf("directed").concat(goalsOf("factory"), goalsOf("standing")));
     d.appendChild(body);
     return d;
@@ -6462,9 +6450,9 @@ html.lib-strip.rd-open body { padding-right: 0; }
       const pollFleet = () => fetch("/api/fleet", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((d) => {
         if (d && JSON.stringify(d) !== JSON.stringify(fleet)) { fleet = d; paneCtl.sync(d); render(); }
       }).catch(() => {});
-      /* ar-T4f: worktrees ride GET /api/harness (the Live data, swr-cached 4 s, one bounded `git worktree list` per distinct cwd); a failure keeps the last map. */
+      /* ar-T4f: each session's own worktree (the `current` row) rides GET /api/harness (the Live data, swr-cached 4 s); a failure keeps the last map. */
       const pollWt = () => fetch("/api/harness", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((d) => {
-        const m = {}; ((d && d.sessions) || []).forEach((x) => { if (x && x.name && Array.isArray(x.worktrees) && x.worktrees.length) m[x.name] = x.worktrees; });
+        const m = {}; ((d && d.sessions) || []).forEach((x) => { const c = x && x.name && Array.isArray(x.worktrees) ? x.worktrees.filter((w) => w && w.current)[0] : null; if (c) m[x.name] = c; });
         if (d && JSON.stringify(m) !== JSON.stringify(wtMap)) { wtMap = m; render(); }
       }).catch(() => {});
       const paneCtl = paneControl(); $("list-q").before(paneCtl);   // #11065: page "Show session" control
