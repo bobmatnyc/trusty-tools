@@ -88,6 +88,7 @@ fn scripted_reply(text: &str) -> ChatResponse {
             message: AssistantMessage {
                 content: Some(text.into()),
                 tool_calls: Vec::new(),
+                reasoning: Vec::new(),
             },
             finish_reason: Some("stop".into()),
         }],

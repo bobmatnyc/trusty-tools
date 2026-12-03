@@ -52,6 +52,7 @@ fn decode_yields_deltas_then_done() {
             ChatStreamEvent::Done(StreamCompletion {
                 finish_reason: Some(StopReason::Stop),
                 usage: Usage::default(),
+                reasoning: Vec::new(),
             }),
         ]
     );
@@ -120,6 +121,7 @@ data: [DONE]\n\n";
             ChatStreamEvent::Done(StreamCompletion {
                 finish_reason: None,
                 usage: Usage::default(),
+                reasoning: Vec::new(),
             }),
         ]
     );
@@ -243,6 +245,7 @@ data: [DONE]\r\n\r\n";
             ChatStreamEvent::Done(StreamCompletion {
                 finish_reason: Some(StopReason::Stop),
                 usage: Usage::default(),
+                reasoning: Vec::new(),
             }),
         ]
     );
@@ -265,6 +268,7 @@ data: [DONE]\n\n";
             ChatStreamEvent::Done(StreamCompletion {
                 finish_reason: None,
                 usage: Usage::default(),
+                reasoning: Vec::new(),
             }),
         ]
     );
@@ -357,6 +361,7 @@ async fn decode_event_stream_end_to_end() {
             ChatStreamEvent::Done(StreamCompletion {
                 finish_reason: Some(StopReason::Stop),
                 usage: Usage::default(),
+                reasoning: Vec::new(),
             }),
         ]
     );
@@ -404,6 +409,7 @@ async fn buffered_stream_replays_response() {
             ChatStreamEvent::Done(StreamCompletion {
                 finish_reason: Some(StopReason::Stop),
                 usage: Usage::new(5, 2, 0, 0),
+                reasoning: Vec::new(),
             }),
         ]
     );

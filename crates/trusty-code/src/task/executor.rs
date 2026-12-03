@@ -696,11 +696,14 @@ async fn run_and_record(
     // cooperative pause like the turn cap. Whoever wires a DIFFERENT signal
     // into this loop must revisit this arm on its own merits rather than
     // inherit this default.
+    // #12453: the failure text also goes into the TaskResult run-task reads.
+    let mut run_error = None;
     let terminal_status = match result {
         Ok(_output) => SessionStatus::Finished,
         Err(crate::agent_loop::AgentLoopError::Cancelled { .. }) => SessionStatus::Cancelled,
         Err(e @ crate::agent_loop::AgentLoopError::Timeout { .. }) => {
             let _ = registry.record_log(&session_id, "error", &format!("run failed: {e}"));
+            run_error = Some(e.to_string());
             SessionStatus::DeadlineExceeded
         }
         Err(e @ crate::agent_loop::AgentLoopError::TurnCapExceeded { .. }) => {
@@ -713,6 +716,7 @@ async fn run_and_record(
             | crate::agent_loop::AgentLoopError::StoppedBySignal { .. }),
         ) => {
             let _ = registry.record_log(&session_id, "error", &format!("run failed: {e}"));
+            run_error = Some(e.to_string());
             SessionStatus::Failed
         }
     };
@@ -721,7 +725,12 @@ async fn run_and_record(
     // `session.status` snapshot rather than in two observable steps.
     registry.set_task_result(
         &session_id,
-        result_capture::build_task_result(terminal_status, &before_snapshot, &work_root),
+        result_capture::build_task_result(
+            terminal_status,
+            &before_snapshot,
+            &work_root,
+            run_error.as_deref(),
+        ),
     );
     // #12518: the terminal record is durable before `SessionDone`.
     registry.durable_end_run(&session_id, terminal_status).await;
