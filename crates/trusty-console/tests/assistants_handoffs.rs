@@ -167,9 +167,11 @@ async fn handoffs_intent_and_done_reads_the_outcome() {
 async fn handoffs_lists_two_keys_newest_first() {
     let dir = tempfile::tempdir().expect("tempdir");
     instance(dir.path(), "izzie");
+    // `ta` runs one handoff at a time under its lock, so `old`'s completion
+    // precedes `new`'s intent.
     let ledger = intent("old", "2026-12-01T09:00:00+00:00", "tm", "first")
-        + &intent("new", "2026-12-01T11:00:00+00:00", "tc", "second")
-        + &done("old", json!({"outcome":"dispatched","handle":"h"}));
+        + &done("old", json!({"outcome":"dispatched","handle":"h"}))
+        + &intent("new", "2026-12-01T11:00:00+00:00", "tc", "second");
     write_ledger(dir.path(), "izzie", &ledger);
     let (_, body) = get(dir.path(), &handoffs("izzie")).await;
     let tasks = body["tasks"].as_array().expect("tasks");
@@ -179,6 +181,40 @@ async fn handoffs_lists_two_keys_newest_first() {
     assert_eq!(tasks[1]["key"], "old");
     assert_eq!(tasks[1]["outcome"], "dispatched");
     assert_eq!(tasks[1]["at"], "2026-12-01T09:00:00+00:00");
+}
+
+/// Critic HIGH: only the file's last record can be an in-flight intent; an
+/// earlier open intent was abandoned and reads `outcome_unknown`, as in `ta`.
+#[tokio::test]
+async fn handoffs_an_open_intent_before_the_last_record_is_outcome_unknown() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    instance(dir.path(), "izzie");
+    let ledger = intent("a", "2026-12-01T10:00:00+00:00", "tm", "abandoned")
+        + &intent("b", "2026-12-01T10:01:00+00:00", "tc", "in flight");
+    write_ledger(dir.path(), "izzie", &ledger);
+    let (_, body) = get(dir.path(), &handoffs("izzie")).await;
+    let tasks = body["tasks"].as_array().expect("tasks");
+    assert_eq!(tasks.len(), 2, "{body}");
+    assert_eq!(tasks[0]["key"], "b");
+    assert_eq!(tasks[0]["outcome"], "pending", "{body}");
+    assert_eq!(tasks[1]["key"], "a");
+    assert_eq!(tasks[1]["outcome"], "outcome_unknown", "{body}");
+}
+
+/// Critic MEDIUM: an unreadable completion for a known key never leaves the
+/// task reading as progress; it reads `outcome_unknown` and is counted.
+#[tokio::test]
+async fn handoffs_an_unreadable_done_for_a_known_key_is_outcome_unknown() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    instance(dir.path(), "izzie");
+    let ledger = intent("a", "2026-12-01T10:00:00+00:00", "tm", "t")
+        + &done("a", json!({"outcome":"exploded"}));
+    write_ledger(dir.path(), "izzie", &ledger);
+    let (_, body) = get(dir.path(), &handoffs("izzie")).await;
+    assert_eq!(body["state"], "ok", "{body}");
+    assert_eq!(body["skipped"], 1, "{body}");
+    assert_eq!(body["tasks"][0]["key"], "a");
+    assert_eq!(body["tasks"][0]["outcome"], "outcome_unknown", "{body}");
 }
 
 /// Architect 09:52Z: bad lines and no task is `incomplete`, never an empty `ok`.
@@ -224,8 +260,9 @@ async fn handoffs_outcomes_are_dispatch_states_only() {
             "{outcome} is not a dispatch state: {body}"
         );
     }
-    assert_eq!(tasks[2]["outcome"], "pending", "c's `finished` is skipped");
-    assert_eq!(tasks[3]["outcome"], "pending", "b's `running` is skipped");
+    // A skipped completion for a known key reads `outcome_unknown`, never progress.
+    assert_eq!(tasks[2]["outcome"], "outcome_unknown", "c's `finished`");
+    assert_eq!(tasks[3]["outcome"], "outcome_unknown", "b's `running`");
 }
 
 /// Mixed: one task and some bad lines stays `ok` with the skip count.
@@ -248,7 +285,8 @@ async fn handoffs_skips_and_counts_a_malformed_line() {
     let tasks = body["tasks"].as_array().expect("tasks");
     assert_eq!(tasks.len(), 1, "{body}");
     assert_eq!(tasks[0]["key"], "k1");
-    assert_eq!(tasks[0]["outcome"], "pending");
+    // The skipped `exploded` completion is k1's, so k1 is not left pending.
+    assert_eq!(tasks[0]["outcome"], "outcome_unknown");
 }
 
 /// D6 is open: the title is the task cut to 60 characters, never mid-character.
