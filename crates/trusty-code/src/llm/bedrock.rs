@@ -9,9 +9,8 @@
 //! module is what remains in tcode: a thin wrapper that delegates every method
 //! to the shared adapter. Its local rules: a request whose `temperature`
 //! (#12517) or `cachePoint` blocks (#12453) the model rejects is sent again
-//! without them, once per field; and an Ergo request ending in parallel tool
-//! results is sent without cache points after them (#12453,
-//! `bedrock_tool_results.rs`).
+//! without them, once per field; and an Ergo request is sent with no cache
+//! points and no temperature in the first place (#12453, `bedrock_ergo.rs`).
 //! What: [`BedrockChatClient`] wraps a
 //! [`trusty_common::inference::BedrockAdapter`] and implements
 //! [`InferenceAdapter`] by delegation. Since #4425 unified trusty-code's wire
@@ -43,9 +42,9 @@ use trusty_common::inference::{
     InferenceError, ProviderCapabilities, ToolChoice,
 };
 
-// #12453: cache-point placement after parallel tool results for Ergo.
-#[path = "bedrock_tool_results.rs"]
-mod tool_results;
+// #12453: Ergo is sent no cache points and no temperature.
+#[path = "bedrock_ergo.rs"]
+mod ergo;
 
 /// AWS Bedrock Converse transport, backed by the shared inference adapter.
 ///
@@ -166,7 +165,7 @@ const MAX_FIELD_RETRIES: usize = 2;
 /// points.
 /// What: only a Bedrock 400 `ValidationException` counts, and only its reason
 /// (the text after `ValidationException:`) is read. A reason naming
-/// `cachePoint` drops every cache marker (system prompt, history, tools) when
+/// `cachePoint` or "cache point" drops every cache marker (system prompt, history, tools) when
 /// the request carries one; a message naming `temperature` drops the
 /// temperature when it is set. Each field can be dropped once, which bounds
 /// the retries.
@@ -174,7 +173,8 @@ const MAX_FIELD_RETRIES: usize = 2;
 /// `bedrock::tests::accepted_temperature_and_other_validation_errors_are_untouched`,
 /// `bedrock::tests::rejected_cache_point_is_retried_without_cache_markers`,
 /// `bedrock::tests::a_caching_model_keeps_its_cache_markers`,
-/// `bedrock::tests::cache_point_and_temperature_rejections_retry_once_each`.
+/// `bedrock::tests::cache_point_and_temperature_rejections_retry_once_each`,
+/// `bedrock::ergo_tests::cache_point_placement_rejection_retries_without_cache_points`.
 fn without_rejected_field(request: &ChatRequest, err: &InferenceError) -> Option<ChatRequest> {
     let InferenceError::Bedrock(BedrockError::Api {
         status: 400,
@@ -193,8 +193,10 @@ fn without_rejected_field(request: &ChatRequest, err: &InferenceError) -> Option
         .rsplit_once("ValidationException:")
         .map_or(message.as_str(), |(_, reason)| reason)
         .to_ascii_lowercase();
-    // #12453: a model that does not cache rejects every cachePoint block.
-    if reason.contains("cachepoint") && carries_cache_markers(request) {
+    // #12453: a model that does not cache rejects every cachePoint block;
+    // Ergo rejects a misplaced one as "Cache point cannot be inserted ...".
+    let names_cache_point = reason.contains("cachepoint") || reason.contains("cache point");
+    if names_cache_point && carries_cache_markers(request) {
         return Some(without_cache_markers(request));
     }
     if reason.contains("temperature") && request.temperature.is_some() {
@@ -233,19 +235,19 @@ fn without_cache_markers(request: &ChatRequest) -> ChatRequest {
 /// One unary Converse turn through `inner`, retried without each field the
 /// model rejects.
 ///
-/// What: the request is first shaped by `tool_results::placed_for_model`
+/// What: the request is first shaped by `ergo::placed_for_model`
 /// (#12453), then retried as [`without_rejected_field`] says; at most
 /// [`MAX_FIELD_RETRIES`] retries, and any other outcome is returned unchanged.
 /// Test: `bedrock::tests::rejected_temperature_is_retried_without_it`,
 /// `bedrock::tests::cache_point_and_temperature_rejections_retry_once_each`,
-/// `bedrock::tool_results_tests::ergo_sends_no_cache_point_after_parallel_tool_results`.
+/// `bedrock::ergo_tests::ergo_slot20_tool_then_user_turn_is_one_accepted_request`.
 async fn chat_omitting_rejected_fields<A: InferenceAdapter + ?Sized>(
     inner: &A,
     request: &ChatRequest,
 ) -> Result<ChatResponse, InferenceError> {
-    // #12453: no cache point after Ergo's parallel tool results; then retry
+    // #12453: Ergo gets no cache point and no temperature; then retry
     // without each field the model rejected, at most once each.
-    let mut current = tool_results::placed_for_model(request);
+    let mut current = ergo::placed_for_model(request);
     for _ in 0..MAX_FIELD_RETRIES {
         match inner.chat(&current).await {
             Err(err) => match without_rejected_field(&current, &err) {
@@ -264,14 +266,14 @@ async fn chat_omitting_rejected_fields<A: InferenceAdapter + ?Sized>(
 /// What: as [`chat_omitting_rejected_fields`]. AWS validates the request at
 /// the handshake, before any event, so nothing has streamed when it retries.
 /// Test: `bedrock::tests::rejected_cache_point_is_retried_without_cache_markers`,
-/// `bedrock::tool_results_tests::ergo_sends_no_cache_point_after_parallel_tool_results`.
+/// `bedrock::ergo_tests::ergo_slot20_tool_then_user_turn_is_one_accepted_request`.
 async fn chat_stream_omitting_rejected_fields<A: InferenceAdapter + ?Sized>(
     inner: &A,
     request: &ChatRequest,
 ) -> Result<ChatStream, InferenceError> {
-    // #12453: no cache point after Ergo's parallel tool results; then retry
+    // #12453: Ergo gets no cache point and no temperature; then retry
     // without each field the model rejected, at most once each.
-    let mut current = tool_results::placed_for_model(request);
+    let mut current = ergo::placed_for_model(request);
     for _ in 0..MAX_FIELD_RETRIES {
         match inner.chat_stream(&current).await {
             Err(err) => match without_rejected_field(&current, &err) {
@@ -286,10 +288,10 @@ async fn chat_stream_omitting_rejected_fields<A: InferenceAdapter + ?Sized>(
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
-// #12453: cache-point placement after parallel tool results.
+// #12453: what the wrapper sends Ergo.
 #[cfg(test)]
-#[path = "bedrock_tool_results_tests.rs"]
-mod tool_results_tests;
+#[path = "bedrock_ergo_tests.rs"]
+mod ergo_tests;
 
 #[cfg(test)]
 mod tests {
@@ -546,7 +548,8 @@ mod tests {
     /// Test: this test.
     #[tokio::test]
     async fn rejected_cache_point_is_retried_without_cache_markers() {
-        let request = cached_turn_request("bedrock/us.amazon.ergo-1.0");
+        // #12453: not Ergo, which `ergo::placed_for_model` strips up front.
+        let request = cached_turn_request(UNLISTED_MODEL);
 
         let unary = StubConverse::rejecting_cache(None);
         let reply = chat_omitting_rejected_fields(&unary, &request).await;

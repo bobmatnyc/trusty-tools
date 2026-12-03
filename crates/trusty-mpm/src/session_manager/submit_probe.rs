@@ -23,6 +23,7 @@
 //! `send_input_gate_tests.rs`; `session_send_reports_an_unsubmitted_paste` in
 //! `daemon::mcp_session`.
 
+use super::box_residual::{BoxResidual, box_residual};
 use super::manager::{ManagedError, ManagedTmuxDriver, SessionManager};
 use super::record::ManagedSessionId;
 use crate::core::sm::control::Submit;
@@ -57,13 +58,13 @@ const ECHO_DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
 const ECHO_PROBE_LINES: usize = 40;
 
 /// Interval between box reads while clearing an unechoed send (#12236).
-const CLEAR_POLL: std::time::Duration = std::time::Duration::from_millis(100);
+pub(super) const CLEAR_POLL: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// Longest wait for the box to read empty after an unechoed send (#12236).
 ///
 /// Why: a paste that renders late lands after the first `C-u`; one second
 /// covers a busy pane's render and bounds the send when the box never clears.
-const CLEAR_DEADLINE: std::time::Duration = std::time::Duration::from_secs(1);
+pub(super) const CLEAR_DEADLINE: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Interval between post-Enter reads while a paste still shows (#11798).
 const SUBMIT_POLL: std::time::Duration = std::time::Duration::from_millis(250);
@@ -78,7 +79,7 @@ const SUBMIT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(3);
 /// Pane copy meaning the receiver is mid-turn, so it may still commit a
 /// queued paste (#11798). Mirrors `trusty_architect`'s `is_active` and
 /// `has_waiting` status matchers.
-const BUSY_MARKERS: &[&str] = &["esc to interrupt", "background agent"];
+pub(super) const BUSY_MARKERS: &[&str] = &["esc to interrupt", "background agent"];
 
 /// What a post-send pane read could establish about the message's submission.
 ///
@@ -172,6 +173,29 @@ impl SubmitState {
     }
 }
 
+/// A send's [`SubmitState`] plus, for a failed clear, what the box still held.
+///
+/// Why: #12236: `not_echoed_uncleared` alone left the caller to read the pane
+/// to learn what was stranded in the box.
+/// What: `residual` is `Some` only for [`SubmitState::NotEchoedUncleared`].
+/// Test: `send_input_observed_reports_a_truncated_prefix_left_in_the_box`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubmitOutcome {
+    /// The verdict, as [`SessionManager::send_input_observed`] returns it.
+    pub state: SubmitState,
+    /// What the last read after the failed clear saw in the box.
+    pub residual: Option<BoxResidual>,
+}
+
+impl From<SubmitState> for SubmitOutcome {
+    fn from(state: SubmitState) -> Self {
+        Self {
+            state,
+            residual: None,
+        }
+    }
+}
+
 /// Pure classifier: what does this post-send pane capture prove? (#5699)
 ///
 /// Why: split from the manager wrapper so the marker match is unit-testable
@@ -234,13 +258,31 @@ impl SessionManager {
         id: &ManagedSessionId,
         text: &str,
     ) -> Result<SubmitState, ManagedError> {
+        Ok(self.send_input_observed_outcome(id, text).await?.state)
+    }
+
+    /// [`Self::send_input_observed`], with the box text a failed clear left.
+    ///
+    /// Why: #12236: the `session_send` answer reports the stranded text so
+    /// the caller need not read the pane to learn it.
+    /// What: the same send; a [`SubmitState::NotEchoedUncleared`] verdict
+    /// carries the [`BoxResidual`] of the last read after the clear.
+    /// Test: `send_input_observed_reports_a_paste_that_lands_after_the_clear_deadline`,
+    /// `send_input_observed_reports_a_truncated_prefix_left_in_the_box`,
+    /// `send_input_observed_reports_unknown_text_when_the_box_read_fails`,
+    /// `send_input_observed_never_presses_enter_on_a_busy_unechoed_pane`.
+    pub async fn send_input_observed_outcome(
+        &self,
+        id: &ManagedSessionId,
+        text: &str,
+    ) -> Result<SubmitOutcome, ManagedError> {
         self.check_send_input_ready(id).await?;
         let record = self.get(id).await?;
         // #10747: the echo check reads Claude Code's `❯` box; other runtimes
         // have none, so they keep the type-plus-Enter send.
         if record.runtime != crate::runtime::RuntimeKind::ClaudeCode {
             let (name, pane) = self.inject_into_owned(id, text, Submit::Enter).await?;
-            return Ok(self.probe_after_enter(&name, &pane).await);
+            return Ok(self.probe_after_enter(&name, &pane).await.into());
         }
         let (record, pane) = self.live_owned_pane(id, record).await?;
         let tmux = super::tmux_route::route(self.tmux.as_ref(), &record)?;
@@ -251,7 +293,7 @@ impl SessionManager {
             .unwrap_or_default();
         if !trusty_architect::input_state_for_send(&before).accepts_input() {
             tracing::warn!(session = %id, "session_send: input box not empty; not typed (#10747)");
-            return Ok(SubmitState::InputNotEmpty);
+            return Ok(SubmitState::InputNotEmpty.into());
         }
         // #10747: type without Enter; Enter waits for the echo check below.
         let (name, pane) = self.inject_into_owned(id, text, Submit::NoSubmit).await?;
@@ -268,16 +310,20 @@ impl SessionManager {
             if tokio::time::Instant::now() >= deadline {
                 // #10747: an unverified box is never submitted; clear it.
                 // #12236: and report the clear only once a read confirms it.
-                if clear_unechoed_box(&*tmux, &name, &pane).await? {
+                let Some(residual) = clear_unechoed_box(&*tmux, &name, &pane).await? else {
                     tracing::warn!(session = %id, "session_send: text did not echo; not submitted (#10747)");
-                    return Ok(SubmitState::NotEchoed);
-                }
+                    return Ok(SubmitState::NotEchoed.into());
+                };
                 tracing::warn!(session = %id, "session_send: text did not echo and the box did not clear (#12236)");
-                return Ok(SubmitState::NotEchoedUncleared);
+                // #12236: report what the last read saw in the box.
+                return Ok(SubmitOutcome {
+                    state: SubmitState::NotEchoedUncleared,
+                    residual: Some(residual),
+                });
             }
         }
         key("Enter")?;
-        Ok(self.probe_after_enter(&name, &pane).await)
+        Ok(self.probe_after_enter(&name, &pane).await.into())
     }
 
     /// The #5699 read after Enter, re-read while a paste lingers (#11798).
@@ -312,41 +358,57 @@ impl SessionManager {
     }
 }
 
-/// Clears the box after a send that did not echo; `true` once a read shows
-/// it empty (#12236).
+/// Clears the box after a send that did not echo; `None` once a read shows
+/// it empty, else what the last read saw (#12236).
 ///
 /// Why: one unchecked `C-u` left the text in the box while the answer said
 /// it was cleared, and a later Enter in that session would submit it
 /// (#12236). A paste that renders after the key survives a single clear.
 /// What: presses `C-u`, waits [`CLEAR_POLL`], and reads the box with
 /// escapes; [`trusty_architect::input_state_for_send`] accepting input
-/// answers `true`. Otherwise it clears and reads again until
-/// [`CLEAR_DEADLINE`], then answers `false`. A failed read is never an empty
-/// box. A failed key press is `Err`.
+/// answers `None`. Otherwise it clears and reads again until
+/// [`CLEAR_DEADLINE`], then reads once more without a key and answers that
+/// read's [`box_residual`] (`None` if it shows the box empty). A failed read
+/// is never an empty box: it answers [`BoxResidual::Unknown`].
+/// A failed key press is `Err`.
 /// Test: `send_input_observed_reports_a_box_the_clear_did_not_empty`,
 /// `send_input_observed_reports_an_unreadable_box_after_the_clear`,
-/// `send_input_observed_clears_again_when_the_first_clear_misses` in
+/// `send_input_observed_clears_again_when_the_first_clear_misses`,
+/// `send_input_observed_reports_a_paste_that_lands_after_the_clear_deadline`,
+/// `send_input_observed_reports_a_truncated_prefix_left_in_the_box`,
+/// `send_input_observed_reports_unknown_text_when_the_box_read_fails` in
 /// `send_input_gate_tests.rs`.
 async fn clear_unechoed_box(
     tmux: &dyn ManagedTmuxDriver,
     name: &str,
     pane: &str,
-) -> Result<bool, ManagedError> {
+) -> Result<Option<BoxResidual>, ManagedError> {
     let deadline = tokio::time::Instant::now() + CLEAR_DEADLINE;
+    // #12236: a failed read never counts as an empty box.
+    let read = async || {
+        tokio::time::sleep(CLEAR_POLL).await;
+        let cap = tmux.capture_pane_escaped(name, pane, ECHO_PROBE_LINES);
+        let empty = cap
+            .as_ref()
+            .is_ok_and(|c| trusty_architect::input_state_for_send(c).accepts_input());
+        (empty, cap)
+    };
     loop {
         tmux.send_key_to_pane(name, pane, "C-u")?;
-        tokio::time::sleep(CLEAR_POLL).await;
-        // #12236: a failed read never counts as an empty box.
-        let cleared = tmux
-            .capture_pane_escaped(name, pane, ECHO_PROBE_LINES)
-            .is_ok_and(|cap| trusty_architect::input_state_for_send(&cap).accepts_input());
-        if cleared {
-            return Ok(true);
+        if read().await.0 {
+            return Ok(None);
         }
         if tokio::time::Instant::now() >= deadline {
-            return Ok(false);
+            break;
         }
     }
+    // #12236: one read after the deadline, no key, so a paste that lands
+    // after the last clear is reported; unknown when that read failed.
+    let (empty, cap) = read().await;
+    if empty {
+        return Ok(None);
+    }
+    Ok(Some(cap.map_or(BoxResidual::Unknown, |c| box_residual(&c))))
 }
 
 /// The verdict for a paste still showing when [`SUBMIT_DEADLINE`] passes (#11798).

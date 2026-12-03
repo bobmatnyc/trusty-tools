@@ -284,7 +284,8 @@ pub(super) fn session_tools() -> Vec<Value> {
             // #5699: `sent` alone could not fail, so the description now names
             // the observed verdict a caller must read instead.
             // #11796: list every `sent: false` state, input_not_empty included.
-            // #12236: not_echoed_uncleared names a clear no read confirmed.
+            // #12236: not_echoed_uncleared names a clear no read confirmed,
+            // and its `box_residual` reports what the box still held.
             "Send a line of text into a managed session's tmux pane (followed by \
              Enter), e.g. to answer a prompt or drive the harness. Returns the \
              target tmux session name plus `submit_state` and, when `sent` is \
@@ -295,7 +296,11 @@ pub(super) fn session_tools() -> Vec<Value> {
              cleared and read back empty); `not_echoed_uncleared` (as \
              `not_echoed`, but the box could not be shown empty after \
              clearing and may still hold the text — read the pane before \
-             sending again); `unsubmitted_paste` (the harness collapsed a long \
+             sending again; `box_residual` reports the last read: `{known: \
+             true, text, truncated}` with the box text, control sequences \
+             stripped and cut at 200 characters, or `{known: false, text: \
+             null}` when the read failed and the text is unknown); \
+             `unsubmitted_paste` (the harness collapsed a long \
              message into a bracketed paste and the Enter did not commit it — \
              resend in smaller parts); or `unverified` (the pane could not be \
              read, or a busy receiver still showed the paste after a few \
