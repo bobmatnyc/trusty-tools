@@ -1,0 +1,2 @@
+Fixed
+- `trusty-architect-replay record` no longer refuses a Python run whose script dir or sandbox sits under a symlinked path (macOS `/tmp` is `/private/tmp`) when the script looks up a missing file there, such as a `__pycache__` entry: the probe resolves the nearest existing ancestor of a missing path before the out-of-sandbox check ([#12471](https://github.com/bobmatnyc/trusty-tools/issues/12471)).

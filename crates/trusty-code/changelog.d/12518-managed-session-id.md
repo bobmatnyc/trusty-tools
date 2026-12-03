@@ -1,0 +1,2 @@
+Added
+- `task.run` and `session.create` accept an optional `managed_session_id` (a UUID). An unknown id mints the session under exactly that id; a known id is adopted under the existing project, workstream and agent-shape guards; a malformed id is `invalid_argument`. Omitting the field keeps the old behaviour. `tcode run-task` reads `TM_MANAGED_SESSION_ID` and sends it, and fails when the daemon answers with a different session id, so a tm pane keeps one session id across a daemon restart (#12518). Session state is not yet restored after a restart.

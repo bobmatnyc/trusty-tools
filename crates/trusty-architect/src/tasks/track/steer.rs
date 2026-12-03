@@ -15,14 +15,14 @@
 //! Test: `steer_matches_python`, `steer_writes_only_the_shadow_log`.
 // #12293: W3d2 tasks part 2.
 
-use super::drive_io::{append_lines, ascii};
+use super::drive_io::{append_dash_lines, ascii};
 use super::shadow::ShadowRoot;
 use crate::il::json::{Json, obj};
 
 /// Dashboard task statuses that take a steering entry.
 pub const OPEN: [&str; 5] = ["open", "running", "parked", "answered", "brief_pending"];
-/// The longest steering text kept.
-pub const TEXT_MAX: usize = 300;
+/// The longest steering text kept (#12471: the script's 1300).
+pub const TEXT_MAX: usize = 1300;
 const ANSWER_KINDS: [&str; 4] = ["decision", "question", "action", "blocker"];
 
 /// One dashboard item as `dashboard-db.py list items` prints it.
@@ -61,7 +61,7 @@ pub fn find_task<'a>(items: &'a [Item], r: &str) -> Option<&'a Item> {
     })
 }
 
-/// `entry(text, by)` at `now` (`%Y-%m-%dT%H:%M:%SZ`): whitespace collapsed, 300 characters.
+/// `entry(text, by)` at `now` (`%Y-%m-%dT%H:%M:%SZ`): whitespace collapsed, [`TEXT_MAX`] characters.
 pub fn entry(text: &str, by: &str, now: &str) -> Json {
     let flat: String = text
         .split(crate::pystr::is_space)
@@ -231,5 +231,5 @@ pub fn write_line(w: &Write) -> String {
 /// The append failure.
 pub fn record_writes(shadow: &ShadowRoot, writes: &[Write]) -> Result<(), String> {
     let lines: Vec<String> = writes.iter().map(write_line).collect();
-    append_lines(&shadow.dashboard_writes(), &lines)
+    append_dash_lines(shadow, &lines)
 }

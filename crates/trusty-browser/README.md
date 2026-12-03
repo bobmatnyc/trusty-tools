@@ -159,7 +159,7 @@ The mode you use with a profile connected in the popup. No code is needed.
 | `browser_switch` | Brings the leased tab to the front and focuses its window. |
 | `page_read` | Reads the page as elements with refs. Options: `scope_ref`, `viewport_only`, `include_text`, `max_chars` (1000 to 250000). Lists `[onclick]`, `tabindex>=0` and `cursor:pointer` elements with `hint:"clickable"`, and marks entries `hidden` (`aria-hidden`, `inert`, `opacity`, `clipped`) or `covered:true`. |
 | `page_find` | Finds elements by `role`, `name` or `text`; each match names its nearest list, row, dialog, form, navigation or main. |
-| `page_click` | Clicks an element ref with a trusted mouse click. `dialog` answers a confirm, prompt or beforeunload dialog. |
+| `page_click` | Clicks an element ref with a trusted mouse click. `dialog` answers a confirm, prompt or beforeunload dialog. When Chrome refuses the debugger with `DebuggerBusy` holder `extension-frame` or `unknown`, it falls back to a page-script click (`isTrusted` false, #12446); the reply's `path` says `trusted` or `script`. |
 | `page_hover` | Moves the pointer onto an element so menus and tooltips open. |
 | `page_drag` | Drags one element ref onto another. |
 | `page_type` | Replaces the text of an editable element, one keystroke per character. |
@@ -176,7 +176,7 @@ The mode you use with a profile connected in the popup. No code is needed.
 | `browser_open_tab` | Opens a background tab at an `https` URL and returns it already leased to this session. |
 | `browser_close_tab` | Closes a tab this session opened with `browser_open_tab`. A user tab leased with `browser_select` answers `TabNotOpened`; a tab this session does not lease answers `TabNotLeased`. |
 | `page_screenshot` | Captures the viewport as a PNG image with a `capture_id` and the viewport metrics. Viewport only. |
-| `page_click_at` | Clicks with a trusted mouse click at an image pixel of a `capture_id`. No hit-test: it can land inside a cross-origin iframe of the leased tab. Dismisses confirm and prompt dialogs. |
+| `page_click_at` | Clicks with a trusted mouse click at an image pixel of a `capture_id`. No hit-test: it can land inside a cross-origin iframe of the leased tab. Dismisses confirm and prompt dialogs. Falls back to a script click at the point as `page_click` does; a script click cannot reach into a cross-origin iframe. |
 | `page_type_at` | Clicks at an image pixel of a `capture_id`, then inserts up to 8192 characters into the focused element as trusted input. No hit-test, as `page_click_at`. |
 | `browser_release` | Releases a lease taken with `browser_select`. |
 

@@ -35,6 +35,7 @@ APPENDS = [
     ["zyx-T0b", "go\tright\n now", "relay"],
     ["T01", "   ", "x"],
     ["zyx-T1c", "a" * 400, "tm-architect"],
+    ["zyx-T1c", "b" * 1400, "tm-architect"],
     ["T02", "first", "relay"],
     ["zyx-T2d", "closed", "x"],
     ["T99", "none", "x"],

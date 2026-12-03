@@ -1,6 +1,6 @@
 {
   "export_manifest": "scripts/architect_export_manifest.txt",
-  "export_manifest_sha256": "72951f654e50dd7843eabb65149ad055f69155a6189307672193d70bf0a490ba",
+  "export_manifest_sha256": "eae2ad62fecffa15bc22793d6fcce62ac9fb0ae08a14822d48502c5048fc03fc",
   "files": {
     "agents/drift-guard.md": "a1dc95370f2ba7c5a0dd22e505556b701c6f331a51c4e2e95fe0ee45cf40b9a6",
     "agents/event-extractor.md": "474a1373fa089e151d239f4f43c6aeb32cbdab362b985ca4db16ef59998ced2a",
@@ -103,7 +103,6 @@
     "scripts/pm-notify.sh": "5e387052fad3098d8c7278d043ea7a850da9cfbd6783466f4fb2250d7ef81467",
     "scripts/pm_cursor.py": "c65b05f295447916b1db52b8d761ca11ecc189f16c4fb39fbbd67cf2d4ee495e",
     "scripts/pm_intake.py": "7eca094f36470db50452e87ab491e9211e42a3d912e9fd38f8d9cd32d70cad48",
-    "scripts/poll-reset-wake.py": "966b64a284a0a6d26cdbbe9328c889814a7ce6a769d9a7ef6a1a30f3ef9cd413",
     "scripts/poll-supervise.sh": "909bd3acb5cb412a8c85670e3a935e9862cf31ae333c9ee79f5b7dc57d087724",
     "scripts/posted.sh": "9b0d351baf5dc8e049ac6e69bf7131398860590e0fb6fd0c071308cb6f18a721",
     "scripts/quiet-sessions.py": "d7bb4e96dd47cde2c42a3311c9c71c921925448b1a2544ae34af6cfb57ad9094",

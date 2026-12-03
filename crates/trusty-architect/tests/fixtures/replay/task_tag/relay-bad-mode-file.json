@@ -1,0 +1,30 @@
+{
+  "version": 3,
+  "argv": [
+    "relay-check",
+    "--kind",
+    "task-assign",
+    "--session",
+    "pm-alpha",
+    "build the parser"
+  ],
+  "stdin": "",
+  "env": {
+    "TZ": "UTC"
+  },
+  "files": {
+    "local/architect.json": "{\"owner_name\": \"Owner\"}\n",
+    "local/task-mode": "strict\n"
+  },
+  "reads": [
+    "local/architect.json",
+    "local/task-mode"
+  ],
+  "stdout": "",
+  "stderr": "WARN: relay has no 'Task: <id>' token (task-assign relays carry one; --no-task to override)\n",
+  "exit": 0,
+  "writes": {
+    "local/cache/shadow/task-compliance.jsonl": "{\"ts\": \"2026-11-27T13:00:00Z\", \"kind\": \"relay\", \"who\": \"pm-alpha\", \"reason\": \"task-assign relay without a Task token\"}\n"
+  },
+  "clock": 1795784400
+}

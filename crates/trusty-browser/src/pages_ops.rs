@@ -386,6 +386,8 @@ async fn query(
     } else {
         pages::FOUND
     };
+    // #12440: a read of a hidden tab may say why it forced no frame first.
+    let (raw, unpainted) = crate::pages_frames::unpainted(&raw, op == "page_read")?;
     // #11301: the optional `frames` and `denied_frames` of a cross-origin child-frame read.
     let result = crate::pages_frames::framed(&raw, shape)?;
     let document = opt_str(result.get("document"));
@@ -399,6 +401,9 @@ async fn query(
     });
     let mut reply = reply_with(ok_tab(claim.tab), result);
     reply.insert("document_changed", Json::Bool(changed));
+    if let Some(note) = unpainted {
+        reply.insert("unpainted", note);
+    }
     Ok((reply, Some(claim.tab), hosted(origin.as_deref())?))
 }
 

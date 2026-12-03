@@ -23,7 +23,7 @@ mod memory;
 mod model;
 mod plan;
 mod ports;
-pub(crate) mod pyos;
+pub(crate) mod pyos; // #12299: the dashboard views share these os.path helpers
 pub mod registry;
 mod state;
 mod steps;

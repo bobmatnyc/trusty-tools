@@ -97,3 +97,26 @@ during the first run (an IL line-length change). The earlier run, on the
 scripts before that change, had Python warm p50 of 52.6 (dash-footer-stop),
 38.6 (ilio-start), 48.2 (ilio-stop) and 42.4 ms (pending-hook-dedupe),
 shell-start p50 24.1 ms, and also passed.
+
+## W3c-5 (#12291): live sources for `pending-hook-dedupe`
+
+Goldens for `tests/hooks_live_sources.rs`, the parity test of
+`ARCHITECT_HOOKS_SOURCES=live`.
+
+- `gen_w3c5.py` exports `scripts/` at `703709e56f` (the W3c baseline; the read
+  paths of the sibling modules are unchanged since), uses the export's parent
+  as a synthetic checkout (`<W>`), and runs `build_output` in process with the
+  real sibling modules, one step per hook call, on a fixed clock. Only two
+  fakes: `model_cases` (stays Python; its tick spawns a job) and
+  `pm_cursor._dashboard_sync` (a subprocess; the fake answers `None`, as the
+  Rust no-op does). The scripts' writes land in the temp world.
+- Per case: the environment, every file of the world before the run, and per
+  step the hook input, the clock, stdout, stderr and the exception type when
+  `build_output` raised.
+  stdout is kept with non-ASCII text unescaped; the test applies `ensure_ascii`.
+- Placeholders: `<W>` the checkout; `<PROJ>` its transcript folder name (the
+  path with `/` and `.` as `-`); `<OWNER>` the owner in the reminders line.
+- Ids are synthetic `aq-` ids. Error arms are the `e-*` cases.
+
+Regenerate (a clean environment, a temp home):
+`env -i HOME=<tmp> TZ=UTC PATH=<path with git and python3> TMPDIR=/tmp python3 -I gen_w3c5.py <architect checkout> 703709e56f > golden_w3c5.json`.

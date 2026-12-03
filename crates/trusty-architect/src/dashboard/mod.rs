@@ -53,6 +53,7 @@ pub mod serve; // See #12302 W5b
 pub mod store;
 pub mod tally;
 pub mod verbs;
+pub mod views; // See #12299
 
 pub use derive::{GoalSessions, RunProgress, goal_sessions, ordered, run_progress};
 pub use error::DashError;

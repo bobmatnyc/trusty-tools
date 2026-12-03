@@ -13,7 +13,9 @@
 #   run is in progress and started before / after the push; FAKE_POLLS how many
 #   status polls an in-progress run takes to complete (it refuses a re-run until
 #   then); FAKE_REFUSE a run id whose re-run fails; FAKE_LIST_FAIL=1 fails the
-#   PR listing. Run ids are "9<n>" for head "sha<n>". Asserts exit status and
+#   PR listing. FAKE_GHOST a head SHA whose run started before the push and
+#   stays queued; FAKE_GHOST_JOBS its job count (default 0, never started);
+#   FAKE_JOBS_FAIL=1 fails the jobs listing. Run ids are "9<n>" for head "sha<n>". Asserts exit status and
 #   output.
 # Test: this IS the test. Run: bash scripts/rerun_bundle_pr_current_selftest.sh
 
@@ -39,6 +41,7 @@ case "$*" in
     now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     if [ "${sha}" = "${FAKE_BEFORE:-}" ]; then row="9${sha#sha} in_progress 2026-01-01T00:00:00Z ${now}"
     elif [ "${sha}" = "${FAKE_AFTER:-}" ]; then row="9${sha#sha} in_progress 2026-12-01T00:00:00Z ${now}"
+    elif [ "${sha}" = "${FAKE_GHOST:-}" ]; then row="9${sha#sha} queued 2026-01-01T00:00:00Z ${now}"
     elif [ "${sha}" = "${FAKE_NULLSTART:-}" ]; then row="9${sha#sha} queued null ${now}"
     elif [ "${sha}" = "${FAKE_OLD:-}" ]; then row="9${sha#sha} completed 2020-01-01T00:00:00Z 2020-01-01T00:00:00Z"
     else row="9${sha#sha} completed 2026-01-01T00:00:00Z ${now}"; fi
@@ -49,8 +52,13 @@ case "$*" in
     if [ "${id}" = "${FAKE_REFUSE:-}" ] || running "${id}"; then
       echo "HTTP 403: This workflow is already running" >&2; exit 1
     fi ;;
+  *"/jobs?"*)
+    [ "${FAKE_JOBS_FAIL:-0}" = 1 ] && { echo "HTTP 502" >&2; exit 1; }
+    url="$2"; id="${url##*runs/}"; id="${id%%/*}"
+    if [ "${id}" = "9${FAKE_GHOST#sha}" ]; then echo "${FAKE_GHOST_JOBS:-0}"; else echo 1; fi ;;
   *"/actions/runs/"*)
     url="$2"; id="${url##*runs/}"
+    [ -n "${FAKE_GHOST:-}" ] && [ "${id}" = "9${FAKE_GHOST#sha}" ] && { echo queued; exit 0; }
     n=$(( $(polls "${id}") + 1 )); echo "${n}" > "${FAKE_DIR}/polls_${id}"
     if running "${id}"; then echo in_progress; else echo completed; fi ;;
   *) echo "fake gh: unexpected $*" >&2; exit 1 ;;
@@ -81,7 +89,7 @@ expect() {
 TWO="$(printf '1 sha1\n2 sha2\n')"
 export FAKE_PRS="" FAKE_NORUN="" FAKE_BEFORE="" FAKE_AFTER="" FAKE_RUNNING="" FAKE_POLLS=1
 export FAKE_OLD="" FAKE_NULLSTART=""
-export FAKE_REFUSE="" FAKE_LIST_FAIL=0
+export FAKE_REFUSE="" FAKE_LIST_FAIL=0 FAKE_GHOST="" FAKE_GHOST_JOBS=0 FAKE_JOBS_FAIL=0
 expect "no open PR -> pass"                       0 "0 of 0"
 FAKE_PRS="${TWO}"
 expect "two PRs re-run -> pass"                   0 "2 of 2"
@@ -104,6 +112,17 @@ expect "queued, null start time -> waits, re-runs" 0 "PR #1: re-ran bundle-pr-cu
 FAKE_NULLSTART="" FAKE_RUNNING="" FAKE_PRS="${TWO}" FAKE_OLD=sha2 FAKE_REFUSE=92
 expect "run too old to re-run -> warned, not counted" 0 "too old for GitHub to re-run"
 FAKE_OLD="" FAKE_REFUSE=""
+# #12543: a run GitHub left queued with no jobs never started; warn, skip it.
+FAKE_GHOST=sha2
+WAIT_MAX=0 expect "queued with no jobs past the bound -> warned, not counted" 0 "1 of 1"
+FAKE_PRS="2 sha2"
+WAIT_MAX=0 expect "the only PR's run never started -> pass" 0 "it never started"
+# Fail-open check: a queued run that has a job, or a failed jobs listing, still fails.
+FAKE_GHOST_JOBS=1
+WAIT_MAX=0 expect "queued with a job past the bound -> fail" 1 "still not completed after 0s"
+FAKE_GHOST_JOBS=0 FAKE_JOBS_FAIL=1
+WAIT_MAX=0 expect "queued, jobs list fails -> fail" 1 "still not completed after 0s"
+FAKE_GHOST="" FAKE_JOBS_FAIL=0 FAKE_PRS="${TWO}"
 FAKE_AFTER="" FAKE_RUNNING="" FAKE_LIST_FAIL=1
 expect "PR list fails -> error"                   2 "cannot list open PRs"
 FAKE_LIST_FAIL=0

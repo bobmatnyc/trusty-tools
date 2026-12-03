@@ -535,6 +535,21 @@ impl WorkstreamStore {
         &mut self,
         live_session_ids: &HashSet<String>,
     ) -> Result<ReconcileOutcome, StoreError> {
+        self.reconcile_on_boot_keeping(Some(live_session_ids)).await
+    }
+
+    /// [`Self::reconcile_on_boot`] with an optional keep set (#12518).
+    ///
+    /// Why: a durable session is absent from the fresh registry yet will be
+    /// restored on adopt, so its workstream link must survive the boot pass.
+    /// What: `Some(keep)` prunes every `session_id` not in `keep`; `None`
+    /// (durable ids unknown) prunes none. The active-pointer repair is the same.
+    /// Test: `store_tests::reconcile_keeps_durable_session_ids`,
+    /// `store_tests::reconcile_without_a_durable_answer_prunes_no_session_id`.
+    pub async fn reconcile_on_boot_keeping(
+        &mut self,
+        keep: Option<&HashSet<String>>,
+    ) -> Result<ReconcileOutcome, StoreError> {
         self.reload_if_changed().await?;
         let mut outcome = ReconcileOutcome {
             workstream_count: self.data.workstreams.len(),
@@ -554,9 +569,10 @@ impl WorkstreamStore {
         }
         // #4579: prune session_ids whose session is gone from the in-memory
         // registry, keeping every live one.
-        for ws in &mut self.data.workstreams {
+        for ws in self.data.workstreams.iter_mut().filter(|_| keep.is_some()) {
             let before = ws.session_ids.len();
-            ws.session_ids.retain(|sid| live_session_ids.contains(sid));
+            ws.session_ids
+                .retain(|sid| keep.is_some_and(|k| k.contains(sid)));
             outcome.sessions_pruned += before - ws.session_ids.len();
         }
         if outcome.sessions_pruned > 0 {

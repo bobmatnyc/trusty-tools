@@ -1,0 +1,584 @@
+//! Parity of the ported dashboard views against the frozen Python (#12299).
+//!
+//! Why: the views replace `dashboard_il.py`, `dashboard_archctx.py`,
+//! `dashboard_alerts.py`, `dashboard_projects.py` (slice 1),
+//! `dashboard_viz.py`, `dashboard_tasks.py` and `factory_tasks.window_pct`
+//! (slice 2); the server sends their JSON text as is, so the text must match
+//! byte for byte.
+//! What: each case of `tests/fixtures/views/golden_<view>.json` (recorded by
+//! `gen.py` from the freeze) is written into a fresh temp root, the Rust view
+//! runs with the same fakes (clock, tmux, registry, lifecycle, home, store,
+//! cache; `tasks.db` is built from the case's SQL), and its
+//! answer (with the root written `$ROOT`) must equal the recorded `expect`;
+//! a recorded `raised` must be the same `ViewsError`. Each case also proves
+//! the view wrote nothing: the tree's paths, sizes, modes and mtimes are
+//! unchanged.
+//! Test: this file.
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::io::Write as _;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use trusty_architect::dashboard::views::ViewsError;
+use trusty_architect::dashboard::views::{alerts, archctx, il, projects, tasks, viz};
+use trusty_architect::il::Json;
+use trusty_architect::lifecycle::Row;
+
+const NOW: f64 = 1_764_700_000.25;
+const ROOT_LEN: usize = 80;
+
+fn golden(view: &str) -> Json {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("tests/fixtures/views/golden_{view}.json"));
+    let text = std::fs::read_to_string(&p).expect("golden readable");
+    Json::parse(&text).expect("golden is JSON")
+}
+
+fn enc(root: &str) -> String {
+    root.replace(['/', '.'], "-")
+}
+
+fn expand(s: &str, root: &str) -> String {
+    s.replace("$ENCROOT", &enc(root))
+        .replace("$ROOT", root)
+        .replace("{AR}", "ar")
+}
+
+fn shrink(s: &str, root: &str) -> String {
+    s.replace(root, "$ROOT")
+        .replace(&enc(root), "$ENCROOT")
+        .replace("ar-T", "{AR}-T")
+}
+
+fn materialize(root: &str, files: &Json) {
+    for (rel, spec) in files.entries() {
+        let p = PathBuf::from(root).join(expand(rel, root));
+        if spec.get("dir").is_some() {
+            std::fs::create_dir_all(&p).expect("mkdir");
+            continue;
+        }
+        std::fs::create_dir_all(p.parent().expect("parent")).expect("mkdir");
+        if let Some(sql) = spec.get("sql").and_then(Json::as_str) {
+            build_db(&p, &expand(sql, root));
+            continue;
+        }
+        if let Some(t) = spec.get("symlink").and_then(Json::as_str) {
+            std::os::unix::fs::symlink(expand(t, root), &p).expect("symlink");
+            continue;
+        }
+        let count = |s: &Json| {
+            s.i("count")
+                .and_then(|n| usize::try_from(n).ok())
+                .unwrap_or(0)
+        };
+        let data: Vec<u8> = match spec {
+            Json::Str(s) => expand(s, root).into_bytes(),
+            s if s.get("seq").is_some() => (0..count(s))
+                .map(|i| s.s("seq").replace("{i}", &format!("{i:05}")))
+                .collect::<String>()
+                .into_bytes(),
+            s if s.get("hex").is_some() => (0..s.s("hex").len() / 2)
+                .map(|i| u8::from_str_radix(&s.s("hex")[2 * i..2 * i + 2], 16).expect("hex"))
+                .collect(),
+            s => s.s("repeat").repeat(count(s)).into_bytes(),
+        };
+        std::fs::write(&p, data).expect("write");
+        if let Some(mode) = spec.i("mode") {
+            let mode = u32::try_from(mode).expect("mode");
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(mode)).expect("chmod");
+        }
+    }
+}
+
+/// Every path under `root` with its size, mode and mtime (symlinks not followed).
+fn snapshot(root: &Path) -> BTreeMap<PathBuf, (u64, u32, std::time::SystemTime)> {
+    let mut out = BTreeMap::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let m = std::fs::symlink_metadata(&d).expect("stat");
+        out.insert(
+            d.clone(),
+            (
+                m.len(),
+                m.permissions().mode(),
+                m.modified().expect("mtime"),
+            ),
+        );
+        if m.is_dir() {
+            for e in std::fs::read_dir(&d).expect("readdir") {
+                stack.push(e.expect("entry").path());
+            }
+        }
+    }
+    out
+}
+
+fn opt(j: Option<&Json>) -> Option<String> {
+    j.and_then(Json::as_str).map(str::to_owned)
+}
+
+fn pairs(j: Option<&Json>) -> Vec<(String, String)> {
+    j.map(Json::entries)
+        .unwrap_or_default()
+        .iter()
+        .map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_owned()))
+        .collect()
+}
+
+fn run_il(c: &Json) -> Result<String, ViewsError> {
+    let env = opt(c.get("architect_session_env"));
+    let inp = il::IlInputs {
+        projects: pairs(c.get("projects")).into_iter().collect(),
+        schedule: c.s("schedule").to_owned(),
+        architect_il: opt(c.get("architect_il")),
+        architect_session: il::architect_session(&|k| {
+            (k == "ARCHITECT_SESSION").then(|| env.clone()).flatten()
+        }),
+    };
+    match c.get("names") {
+        Some(names) => il::fleet_il(&inp, NOW, &names.dump()),
+        None => Ok(il::il(&inp, NOW)),
+    }
+}
+
+fn run_projects(c: &Json) -> Result<String, ViewsError> {
+    let reg = c.get("registry").cloned().unwrap_or(Json::Null);
+    let rows: Vec<Row> = reg
+        .arr("rows")
+        .iter()
+        .map(|r| Row {
+            name: r.s("name").to_owned(),
+            path: opt(r.get("path")),
+            owner: opt(r.get("owner")),
+            repo: opt(r.get("repo")),
+        })
+        .collect();
+    let error = reg.get("error").map(|e| ViewsError {
+        class: e.as_arr().unwrap_or_default()[0]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        message: e.as_arr().unwrap_or_default()[1]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+    });
+    let tmux = c.get("tmux").cloned().unwrap_or(Json::Null);
+    let lifecycle: Vec<(String, serde_json::Value)> = c
+        .get("lifecycle")
+        .map(Json::entries)
+        .unwrap_or_default()
+        .iter()
+        .map(|(k, v)| {
+            (
+                k.clone(),
+                serde_json::from_str(&v.dump()).expect("lifecycle entry"),
+            )
+        })
+        .collect();
+    let allow = pairs(c.get("allow"));
+    let view = projects::ProjectsView::new(projects::ProjectsSources {
+        registry: Box::new(move || error.clone().map_or_else(|| Ok(rows.clone()), Err)),
+        allow: Box::new(move || allow.clone()),
+        tmux: Box::new(move |args| {
+            assert_eq!(args, ["list-panes", "-a", "-F", projects::TMUX_FMT]);
+            match tmux.as_str() {
+                Some(_) => projects::TmuxOutcome::Failed,
+                None => projects::TmuxOutcome::Ran {
+                    code: i32::try_from(tmux.i("code").unwrap_or(0)).unwrap_or(0),
+                    stdout: tmux.s("stdout").as_bytes().to_vec(),
+                },
+            }
+        }),
+        lifecycle: Box::new(move || Ok(lifecycle.clone())),
+        clock: Box::new(|| NOW),
+        home: c.s("home").to_owned(),
+    });
+    view.get(
+        &c.get("sess_ids")
+            .map_or_else(|| "{}".to_owned(), Json::dump),
+    )
+}
+
+fn run(view: &str, c: &Json) -> Result<String, ViewsError> {
+    match view {
+        "il" => run_il(c),
+        "archctx" => {
+            archctx::architect_ctx(c.s("projects_dir"), c.get("root").and_then(Json::as_str))
+        }
+        "alerts" => {
+            let state = format!("{}/.trusty-mpm/datg/state.json", c.s("il_project"));
+            let now = match c.get("now") {
+                Some(Json::Float(f)) => *f,
+                other => other.and_then(Json::as_i64).unwrap_or(0) as f64,
+            };
+            alerts::build(Ok(&state), c.s("inbox"), c.s("since"), now)
+        }
+        "projects" => run_projects(c),
+        "viz" => run_viz(c),
+        "tasks" => run_tasks(c),
+        other => panic!("unknown view {other}"),
+    }
+}
+
+/// Expands `$ROOT`/`$ENCROOT`/`{AR}` in every string of a case's call.
+fn expand_json(j: &Json, root: &str) -> Json {
+    match j {
+        Json::Str(s) => Json::Str(expand(s, root)),
+        Json::Arr(a) => Json::Arr(a.iter().map(|x| expand_json(x, root)).collect()),
+        Json::Obj(o) => Json::Obj(
+            o.iter()
+                .map(|(k, v)| (expand(k, root), expand_json(v, root)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+fn check(view: &str) {
+    check_kind(view, None);
+}
+
+/// Runs the cases of `view` whose `call.kind` is `kind` (every case for `None`).
+fn check_kind(view: &str, kind: Option<&str>) {
+    let g = golden(view);
+    assert_eq!(g.s("view"), view);
+    let cases: Vec<&Json> = g
+        .arr("cases")
+        .iter()
+        .filter(|c| kind.is_none_or(|k| c.get("call").is_some_and(|x| x.s("kind") == k)))
+        .collect();
+    assert!(!cases.is_empty(), "{view}: no cases");
+    let mut failed = Vec::new();
+    for case in cases {
+        let name = case.s("name");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let base = std::fs::canonicalize(dir.path()).expect("canonical root");
+        let base_len = base.to_string_lossy().chars().count();
+        assert!(base_len + 2 <= ROOT_LEN, "temp root too long to pad");
+        // gen.py pads its root to ROOT_LEN too, so a message cut at 120 cuts at one place.
+        let root = base.join("r".repeat(ROOT_LEN - base_len - 1));
+        std::fs::create_dir(&root).expect("padded root");
+        let root_s = root.to_string_lossy().into_owned();
+        materialize(&root_s, case.get("files").expect("files"));
+        let before = snapshot(&root);
+        let got = run(view, &expand_json(case.get("call").expect("call"), &root_s));
+        assert_eq!(
+            before,
+            snapshot(&root),
+            "{view}/{name}: the view changed the tree"
+        );
+        let want = case.get("expect").expect("expect");
+        let ok = match (&got, want.get("raised")) {
+            (Err(e), Some(r)) => shrink(&e.to_string(), &root_s) == r.as_str().unwrap_or_default(),
+            (Ok(text), None) => Some(shrink(text, &root_s).as_str()) == want.as_str(),
+            _ => false,
+        };
+        if !ok {
+            failed.push(format!(
+                "{view}/{name}:\n  got  {got:?}\n  want {}",
+                want.dump()
+            ));
+        }
+    }
+    assert!(
+        failed.is_empty(),
+        "{} case(s) differ:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
+}
+
+#[test]
+fn il_matches_python_goldens() {
+    check("il");
+}
+
+#[test]
+fn archctx_matches_python_goldens() {
+    check("archctx");
+}
+
+#[test]
+fn alerts_matches_python_goldens() {
+    check("alerts");
+}
+
+#[test]
+fn projects_matches_python_goldens() {
+    check("projects");
+}
+
+#[test]
+fn viz_matches_python_goldens() {
+    check_kind("viz", Some("build"));
+}
+
+#[test]
+fn viz_token_state_matches_python_goldens() {
+    check_kind("viz", Some("tokens"));
+}
+
+#[test]
+fn viz_cached_matches_python_goldens() {
+    check_kind("viz", Some("cached"));
+}
+
+#[test]
+fn viz_with_projects_matches_python_goldens() {
+    check_kind("viz", Some("items"));
+}
+
+#[test]
+fn tasks_matches_python_goldens() {
+    check_kind("tasks", Some("build"));
+}
+
+#[test]
+fn tasks_stream_matches_python_goldens() {
+    check_kind("tasks", Some("stream"));
+}
+
+/// #12299: Python's `connect` raises "unable to open database file" outside
+/// the stream's `except`; only a missing column or table, or a lock, streams
+/// nothing.
+#[test]
+fn tasks_stream_unopenable_database_is_an_error() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db = dir.path().join("tasks.db");
+    std::fs::create_dir(&db).expect("a directory where tasks.db should be");
+    let inp = tasks::TasksInputs {
+        store: Arc::new(FakeStore(Json::Null)),
+        il_dir: dir.path().join("il"),
+        inbox: dir.path().join("inbox"),
+        db,
+        repos_root: dir.path().join("repos"),
+        architect_root: dir.path().join("arch").display().to_string(),
+    };
+    let got = tasks::stream(
+        &inp,
+        &mut tasks::TitleCache::default(),
+        Some(NOW - 60.0),
+        NOW,
+    );
+    let err = got.expect_err("an unopenable tasks.db is an error, not an empty stream");
+    assert_eq!(err.class, "OperationalError", "{err}");
+}
+
+/// #12299: the lock swallow reads the sqlite message, never the db path,
+/// so an unopenable tasks.db under a `blocked/` directory is still an error.
+#[test]
+fn tasks_stream_unopenable_database_under_blocked_dir_is_an_error() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let parent = dir.path().join("blocked");
+    std::fs::create_dir(&parent).expect("blocked dir");
+    let db = parent.join("tasks.db");
+    std::fs::create_dir(&db).expect("a directory where tasks.db should be");
+    let inp = tasks::TasksInputs {
+        store: Arc::new(FakeStore(Json::Null)),
+        il_dir: dir.path().join("il"),
+        inbox: dir.path().join("inbox"),
+        db,
+        repos_root: dir.path().join("repos"),
+        architect_root: dir.path().join("arch").display().to_string(),
+    };
+    let got = tasks::stream(
+        &inp,
+        &mut tasks::TitleCache::default(),
+        Some(NOW - 60.0),
+        NOW,
+    );
+    let err = got.expect_err("a path containing 'locked' is not a lock");
+    assert_eq!(err.class, "OperationalError", "{err}");
+}
+
+#[test]
+fn window_pct_matches_python() {
+    check_kind("tasks", Some("window_pct"));
+}
+
+#[test]
+fn slice2_goldens_record_the_frozen_source() {
+    for (view, script) in [
+        ("viz", "dashboard_viz.py"),
+        ("tasks", "dashboard_tasks.py"),
+        ("tasks", "factory_tasks.py"),
+    ] {
+        let g = golden(view);
+        let src = g.get("source").expect("source");
+        assert_eq!(src.s("repo"), "architect");
+        assert_eq!(src.s("commit").len(), 40, "{view}: full freeze sha");
+        assert!(
+            src.get("scripts").and_then(|x| x.get(script)).is_some(),
+            "{view}: {script} recorded"
+        );
+    }
+}
+
+#[test]
+fn goldens_record_the_frozen_source() {
+    for view in ["il", "archctx", "alerts", "projects"] {
+        let g = golden(view);
+        let src = g.get("source").expect("source");
+        assert_eq!(src.s("repo"), "architect");
+        assert_eq!(src.s("commit").len(), 40, "{view}: full freeze sha");
+        let scripts = src.get("scripts").expect("scripts");
+        let want = format!("dashboard_{view}.py");
+        assert!(scripts.get(&want).is_some(), "{view}: {want} recorded");
+    }
+}
+
+// ---------------------------------------------------------------- slice 2
+
+/// Builds an SQLite database at `p` from `script` with the host `sqlite3`.
+fn build_db(p: &Path, script: &str) {
+    let mut child = std::process::Command::new("sqlite3")
+        .arg(p)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .expect("sqlite3 runs");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(script.as_bytes())
+        .expect("script written");
+    assert!(
+        child.wait().expect("sqlite3 exits").success(),
+        "fixture SQL"
+    );
+}
+
+/// `FakeStore`: the case's documents per collection; `"error"` fails.
+struct FakeStore(Json);
+
+impl viz::DocStore for FakeStore {
+    fn list_docs(&self, coll: &str) -> Result<Vec<serde_json::Value>, String> {
+        match self.0.get(coll) {
+            Some(Json::Str(_)) => Err("collection unreadable".into()),
+            Some(v) => serde_json::from_str(&v.dump()).map_err(|e| e.to_string()),
+            None => Ok(Vec::new()),
+        }
+    }
+}
+
+/// `PassCache`: computes on every get, keeping the cursor.
+#[derive(Default)]
+struct PassCache {
+    cursor: RefCell<Option<String>>,
+}
+
+impl viz::VizCache for PassCache {
+    fn get(
+        &self,
+        name: &str,
+        schema: i64,
+        compute: viz::VizCompute,
+        _wait: bool,
+    ) -> Result<String, ViewsError> {
+        let (payload, cursor) = compute(self.cursor.take())?;
+        self.cursor.replace(Some(cursor));
+        Ok(format!(
+            "{{\"name\": \"{name}\", \"schema\": {schema}, \"payload\": {payload}}}"
+        ))
+    }
+}
+
+fn num(j: Option<&Json>) -> f64 {
+    match j {
+        Some(Json::Float(f)) => *f,
+        other => other.and_then(Json::as_i64).unwrap_or(0) as f64,
+    }
+}
+
+fn viz_inputs(c: &Json) -> viz::VizInputs {
+    let env = opt(c.get("architect_session_env"));
+    let reg = c.get("registry").cloned().unwrap_or(Json::Null);
+    let rows: Vec<Row> = reg
+        .arr("rows")
+        .iter()
+        .map(|r| Row {
+            name: r.s("name").to_owned(),
+            path: opt(r.get("path")),
+            owner: opt(r.get("owner")),
+            repo: opt(r.get("repo")),
+        })
+        .collect();
+    let error = reg
+        .get("error")
+        .map(|e| e.as_str().unwrap_or_default().to_owned());
+    viz::VizInputs {
+        store: Arc::new(FakeStore(c.get("store").cloned().unwrap_or(Json::Null))),
+        token_file: PathBuf::from(c.s("token_file")),
+        projects: pairs(c.get("projects")),
+        il_schedule: c.s("schedule").to_owned(),
+        architect_il: opt(c.get("architect_il")),
+        architect_session: il::architect_session(&|k| {
+            (k == "ARCHITECT_SESSION").then(|| env.clone()).flatten()
+        }),
+        registry: Arc::new(move || error.clone().map_or_else(|| Ok(rows.clone()), Err)),
+        projects_root: c.s("projects_root").to_owned(),
+        clock: Arc::new(|| NOW),
+    }
+}
+
+fn run_viz(c: &Json) -> Result<String, ViewsError> {
+    match c.s("kind") {
+        "tokens" => {
+            let prev = match (c.get("prev_file"), c.get("prev")) {
+                (Some(f), _) => Some(viz::read_token_state(
+                    Path::new(f.as_str().unwrap_or_default()),
+                    None,
+                )?),
+                (None, Some(p)) => viz::TokenState::from_json(&p.dump()),
+                (None, None) => None,
+            };
+            Ok(viz::read_token_state(Path::new(c.s("file")), prev.as_ref())?.to_json())
+        }
+        "items" => {
+            let docs = c.get("docs").map_or_else(|| "[]".to_owned(), Json::dump);
+            viz::with_projects(&docs, &viz::tm_session_projects(Path::new(c.s("mpm_root"))))
+        }
+        "cached" => {
+            let (cache, inp) = (PassCache::default(), Arc::new(viz_inputs(c)));
+            let days = c.i("days").unwrap_or(7);
+            let first = viz::cached(&cache, Arc::clone(&inp), days, false)?;
+            let second = viz::cached(&cache, inp, days, false)?;
+            assert_eq!(first, second, "the incremental refresh changed the payload");
+            Ok(second)
+        }
+        _ => viz::build(&viz_inputs(c), NOW, c.i("days").unwrap_or(7), None),
+    }
+}
+
+fn run_tasks(c: &Json) -> Result<String, ViewsError> {
+    if c.s("kind") == "window_pct" {
+        let got: Vec<String> = c
+            .arr("pairs")
+            .iter()
+            .map(|p| {
+                let p = p.as_arr().expect("pair");
+                trusty_architect::tasks::track::factory::window_pct(&p[0], num(p.get(1)))
+                    .to_string()
+            })
+            .collect();
+        return Ok(format!("[{}]", got.join(", ")));
+    }
+    let inp = tasks::TasksInputs {
+        store: Arc::new(FakeStore(c.get("store").cloned().unwrap_or(Json::Null))),
+        il_dir: PathBuf::from(c.s("il_dir")),
+        inbox: PathBuf::from(c.s("inbox")),
+        db: PathBuf::from(c.s("db")),
+        repos_root: PathBuf::from(c.s("repos_root")),
+        architect_root: c.s("architect_root").to_owned(),
+    };
+    if c.s("kind") == "stream" {
+        let since = c.get("since").filter(|s| !matches!(s, Json::Null));
+        let since = since.map(|s| num(Some(s)));
+        return tasks::stream(&inp, &mut tasks::TitleCache::default(), since, NOW);
+    }
+    tasks::build(&inp, NOW, c.i("days").unwrap_or(7))
+}
