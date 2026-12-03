@@ -6,13 +6,14 @@
 //! delete and a fresh add pins the ACL to the current binary's designated
 //! requirement.
 //! What: [`replace`] deletes an item and adds it again with new text, reads
-//! it back, and on any failure after the delete writes the old text back, so
-//! the item is never left missing; the failure is still returned. [`owned`]
-//! re-pins the items a migration owns (the backup, then the blob) with their
-//! own text. Callers hold the blob's write lock.
+//! it back, and on any failure after the delete writes the old text back;
+//! the failure is still returned. A failed restore would lose the item, so
+//! it refuses a migration backup outright: a backup is never re-pinned. [`owned`]
+//! re-pins the vault blob with its own text. Callers hold the blob's write
+//! lock.
 //! Test: `blob_repin_tests.rs` beside this file.
 
-use super::vault_blob::{ItemId, ItemStore, item_error};
+use super::vault_blob::{BACKUP_SERVICE, ItemId, ItemStore, item_error};
 use crate::api::SecretsError;
 
 /// The fixed reason inside `err`, without the item names around it.
@@ -39,18 +40,27 @@ fn add_verified(items: &dyn ItemStore, id: &ItemId, text: &str) -> Result<(), Se
 /// Replace item `id`, currently `old`, with `text` by delete + add.
 ///
 /// Why: see the module docs.
-/// What: with no `old` this is an add. A failed delete changes nothing. A
-/// failed add or read-back writes `old` back and returns an error naming
-/// the failure and whether the restore landed; a restore that also fails
-/// says the item is missing. Never a value in any text.
+/// What: a migration backup is refused untouched. With no `old` this is an
+/// add. A failed delete changes nothing. A failed add or read-back writes
+/// `old` back and returns an error naming the failure and whether the
+/// restore landed; a restore that also fails says the item is missing.
+/// Never a value in any text.
 /// Test: `repin_add_failure_restores_the_value_and_reports_it`,
-/// `repin_by_a_signed_binary_pins_the_blob_to_the_designated_requirement`.
+/// `repin_by_a_signed_binary_pins_the_blob_to_the_designated_requirement`,
+/// `repin_refuses_a_backup_and_leaves_it_unchanged`.
 pub(crate) fn replace(
     items: &dyn ItemStore,
     id: &ItemId,
     old: Option<&str>,
     text: &str,
 ) -> Result<(), SecretsError> {
+    // #12479: a restore that fails after the delete would lose the backup.
+    if id.service == BACKUP_SERVICE {
+        return Err(item_error(
+            id,
+            "a migration backup is never re-pinned; nothing was changed",
+        ));
+    }
     if old.is_some() {
         items.delete(id)?;
     }
@@ -71,40 +81,26 @@ pub(crate) fn replace(
             id,
             format!(
                 "the re-pin failed and the item could not be restored, so it is missing; \
-                 {}: {reason}",
-                recovery_of(id)
+                 `tm secrets migrate --rollback` writes back every item the newest \
+                 migration backup holds that the Keychain lacks; the backup has the \
+                 values from when migrate wrote it, not later changes: {reason}"
             ),
         ),
     })
 }
 
-/// What still holds the values once `id` is missing, and the recovery.
-// #12479: `owned` re-pins the backup before the blob, and a fresh migrate
-// keeps the per-item items, so each claim holds when `id` is the one lost.
-fn recovery_of(id: &ItemId) -> &'static str {
-    if *id == ItemId::backup() {
-        "the vault blob, or before migration the per-item items, still holds every value"
-    } else {
-        "`tm secrets migrate --rollback` writes back every item the migration backup \
-         holds that the Keychain lacks; the backup has the values from when migrate \
-         wrote it, not later changes"
-    }
-}
-
-/// Re-pin the backup, then the blob, each with its own text; how many
-/// existed. Stops at the first failure.
+/// Re-pin the vault blob with its own text; 1 when it existed, else 0.
+/// Backups are never re-pinned (#12479).
 ///
 /// Test: `repin_by_a_signed_binary_pins_the_blob_to_the_designated_requirement`,
 /// `repin_add_failure_restores_the_value_and_reports_it`.
 pub(crate) fn owned(items: &dyn ItemStore) -> Result<usize, SecretsError> {
-    let mut pinned = 0;
-    for id in [ItemId::backup(), ItemId::blob()] {
-        if let Some(text) = items.read(&id)? {
-            replace(items, &id, Some(&text), &text)?;
-            pinned += 1;
-        }
-    }
-    Ok(pinned)
+    let id = ItemId::blob();
+    let Some(text) = items.read(&id)? else {
+        return Ok(0);
+    };
+    replace(items, &id, Some(&text), &text)?;
+    Ok(1)
 }
 
 #[cfg(test)]

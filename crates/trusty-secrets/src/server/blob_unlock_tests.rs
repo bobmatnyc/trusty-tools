@@ -598,7 +598,8 @@ async fn migrate_held_past_the_old_bound_still_saves_and_defers_idle_exit() {
 
     answer_prompt.send(()).unwrap();
     let answer = call.await.unwrap().unwrap();
-    assert_eq!(answer["repinned"], 2, "{answer}");
+    // #12479: the blob only; a backup is never re-pinned.
+    assert_eq!(answer["repinned"], 1, "{answer}");
     assert_eq!(items.trusted_by(&ItemId::blob()).as_deref(), Some(DR));
     assert!(!migrate::keeps_serving(&state));
 }
@@ -634,6 +635,7 @@ fn unlock_during_a_repin_window_holds_the_blob() {
         let answer = unlock::unlock(&state, caller(), json!({"project": "ignored"})).unwrap();
         assert_eq!(answer["blob_held"], true, "{answer}");
         let repinned = repin.join().unwrap().unwrap();
-        assert_eq!(repinned["repinned"], 2, "{repinned}");
+        // #12479: the blob only; a backup is never re-pinned.
+        assert_eq!(repinned["repinned"], 1, "{repinned}");
     });
 }
