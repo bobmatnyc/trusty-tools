@@ -9,6 +9,7 @@ use super::super::{
 };
 use super::{FakeTc, FakeTm, Seen, home};
 use crate::assistants::AssistantHome;
+use crate::handoff::resolve;
 
 fn args(target: Target, key: Option<&str>, task: &str) -> HandoffArgs {
     HandoffArgs {
@@ -408,7 +409,6 @@ async fn keys_are_validated() {
 /// Test: itself.
 #[tokio::test]
 async fn resolve_records_once_and_refuses_unknown_keys() {
-    use super::super::resolve;
     let (_root, home) = home();
     let (tm, tc) = (FakeTm::default(), FakeTc::default());
     assert!(matches!(
@@ -437,7 +437,6 @@ async fn resolve_records_once_and_refuses_unknown_keys() {
 /// Test: itself.
 #[tokio::test]
 async fn a_stopped_instance_refuses_handoff_and_resolve() {
-    use super::super::resolve;
     let (_root, home) = home();
     let (tm, tc) = (FakeTm::default(), FakeTc::default());
     run(&home, &tm, &tc, &args(Target::Tc, Some("k1"), "do it"))
