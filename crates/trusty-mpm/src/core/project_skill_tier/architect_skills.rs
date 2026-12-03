@@ -278,6 +278,9 @@ const TRUSTY_TOOLS: ShippedSkill = ShippedSkill {
     previous: &[
         "c9eea9a0d301ad44dd542f9224b7c39d79f033654047bb5834aa8fa6f610e441",
         "928d3e1d281704467c841b5be3a419a804edb5ff5acd04f363d47a78fad44add",
+        // #12441: the text that called the trusty-search memory-limit default
+        // "scaled to the machine"; the compiled-in default is 8192 MB.
+        "453b8b783de48c4108e8d2b580a93c375e7a611ba3f10ae64e010b3e23004f9f",
     ],
 };
 
