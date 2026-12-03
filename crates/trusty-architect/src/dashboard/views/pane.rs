@@ -19,6 +19,7 @@ use super::pane_mask::mask;
 use super::{ViewsError, dict, dumps, text};
 use crate::pyjson_load::PyValue;
 use crate::pystr::{digit_value, is_space, rstrip, splitlines, strip};
+use crate::questions::ExactTarget;
 
 /// Lines when the query gives none or no integer.
 pub const DEFAULT_LINES: usize = 40;
@@ -247,7 +248,7 @@ pub(crate) fn utc_seconds(t: f64) -> Result<String, ViewsError> {
 /// =<session>: -S -<n>` runs, a failure or non-zero exit is
 /// `Unavailable("capture failed")`, and the masked tail is cached (expired
 /// entries dropped) and returned.
-/// Test: `pane_matches_python_goldens`.
+/// Test: `pane_matches_python_goldens`, `capture_passes_exact_session_target_to_capture_pane`.
 ///
 /// # Errors
 /// tmux output that is not UTF-8 (`UnicodeDecodeError`), or a clock
@@ -278,13 +279,22 @@ pub fn capture(
     {
         return Ok(Capture::Ok(payload.clone()));
     }
-    let target = format!("={session}:");
+    // #12299: exact `=<session>:` via the crate's own helper (#8443; leaf crate).
+    let target = ExactTarget::active_window(session);
     let start = format!("-{n}");
     let TmuxRun::Ran {
         code,
         stdout,
         stderr,
-    } = run(&["capture-pane", "-p", "-J", "-t", &target, "-S", &start])
+    } = run(&[
+        "capture-pane",
+        "-p",
+        "-J",
+        "-t",
+        target.as_target(),
+        "-S",
+        &start,
+    ])
     else {
         return Ok(Capture::Unavailable("capture failed"));
     };
@@ -331,6 +341,45 @@ mod tests {
         assert_eq!(clamp_lines(Some(" +1_5 ")), 15);
         assert_eq!(clamp_lines(Some(&"9".repeat(4301))), DEFAULT_LINES);
         assert_eq!(clamp_lines(Some(&"9".repeat(40))), MAX_LINES);
+    }
+
+    // #12299: the argv the injected runner sees carries the exact target.
+    #[test]
+    fn capture_passes_exact_session_target_to_capture_pane() {
+        let calls = std::cell::RefCell::new(Vec::<Vec<String>>::new());
+        let run = |args: &[&str]| {
+            calls
+                .borrow_mut()
+                .push(args.iter().map(|a| (*a).to_owned()).collect());
+            let stdout = if args.first() == Some(&"list-sessions") {
+                b"tm-alpha\ntm-alpha-two\n".to_vec()
+            } else {
+                b"one\ntwo\n".to_vec()
+            };
+            TmuxRun::Ran {
+                code: 0,
+                stdout,
+                stderr: Vec::new(),
+            }
+        };
+        let got = capture(
+            "tm-alpha",
+            Some("25"),
+            &run,
+            &|| 1_764_700_000.0,
+            &PaneCache::default(),
+            false,
+        );
+        assert!(matches!(got, Ok(Capture::Ok(_))), "{got:?}");
+        let calls = calls.borrow();
+        assert_eq!(
+            calls.last().map(Vec::as_slice),
+            Some(
+                ["capture-pane", "-p", "-J", "-t", "=tm-alpha:", "-S", "-25"]
+                    .map(String::from)
+                    .as_slice()
+            )
+        );
     }
 
     #[test]
