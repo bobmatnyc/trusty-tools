@@ -16,6 +16,9 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CallerSigning {
     /// Developer ID: a new item trusts the designated requirement.
+    // #12479: only macOS `current()` and the test fake build this; off macOS
+    // a non-test build never does, and the migrate match still names it.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Designated,
     /// Ad-hoc or unsigned: a new item trusts this build's cdhash. Carries
     /// the fixed reason a migrate reports.
