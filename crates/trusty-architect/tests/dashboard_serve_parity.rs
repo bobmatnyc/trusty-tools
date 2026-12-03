@@ -1,27 +1,32 @@
 //! Parity of the dashboard server port (#12302 W5b) against goldens the
 //! frozen `dashboard-serve.py` wrote (`tests/fixtures/serve/record.py`).
 //!
-//! Each case is sent as raw HTTP/1.0 to a server bound on 127.0.0.1 port 0
+//! Each case goes in-process to [`Dashboard::handle`] (no socket is bound)
 //! over a temp copy of `fixtures/serve/tree`, with [`FakeViews`] returning
-//! the same fixed or echoed bodies the recorder's Python fakes returned.
-//! Status line, header names, order and values, and the body must match;
+//! the same fixed or echoed bodies the recorder's Python fakes returned. The
+//! response's HTTP/1.0 bytes are compared: status line, header names, order
+//! and values, and the body must match;
 //! `Date`, `Server`, the temp path, a store add's random id and a gzip
 //! body's length are normalised as the recorder normalised them; the length
 //! of a body that carries the temp path is too (it varies with the path).
+//!
+//! [`MOVED`] lists the cases whose Python answer belongs to a part this
+//! handler does not serve (#12302): the `Host` guard (the console's listener
+//! checks it) and the SSE stream (not served). Each is held to the golden of
+//! the request it now answers as.
 
 mod golden_source;
 
 use std::collections::HashMap;
-use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::Value;
 use trusty_architect::dashboard::serve::{
-    Attachment, DashServer, DiskSwr, Exchange, OwnRoute, PaneOutcome, ServeOptions, ViewError,
-    Views, session_config,
+    Attachment, DashRequest, Dashboard, DiskSwr, Exchange, OwnRoute, PaneOutcome, ServeOptions,
+    ViewError, Views, session_config,
 };
 use trusty_architect::{FakeClock, SystemClock};
 
@@ -29,6 +34,20 @@ const MTIME: u64 = 4_070_908_800;
 /// The recorder's harness clock (`NOW`).
 const HARNESS_NOW: f64 = 4_070_908_860.0;
 const TAILNET: &str = "tail.example.com";
+/// The origin port the handler is told it is served on (`{port}` in the cases).
+const PORT: u16 = 7890;
+
+/// Case -> the golden case whose expectation it now carries (#12302), with
+/// why. A `HEAD` keeps the headers and drops the body.
+const MOVED: [(&str, &str); 5] = [
+    // The Host guard moved to the console's listener: these are now served.
+    ("guard-host-foreign", "page-root"),
+    ("guard-host-missing", "page-root"),
+    ("guard-host-port-mismatch", "config-json"),
+    // The SSE stream is not served: the route table's unknown-path 404.
+    ("api-events", "unknown-path"),
+    ("api-events-head-405", "unknown-path"),
+];
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -266,7 +285,7 @@ fn copy_tree(src: &Path, dst: &Path) {
 }
 
 struct Running {
-    server: DashServer,
+    server: Dashboard,
     tree: PathBuf,
     _dir: tempfile::TempDir,
 }
@@ -305,7 +324,7 @@ fn start_with(kind: &str, bodies: &HashMap<String, String>, fail_lookup: bool) -
         vec![("architect".to_owned(), tree.clone())]
     };
     let opts = ServeOptions {
-        bind: "127.0.0.1:0".parse().expect("addr"),
+        port: PORT,
         store_root: tree.join("store"),
         store_format: "dir".into(),
         schema_dir: tree.join("schemas/dashboard"),
@@ -338,7 +357,7 @@ fn start_with(kind: &str, bodies: &HashMap<String, String>, fail_lookup: bool) -
         root: tree.clone(),
         fail_lookup,
     });
-    let server = DashServer::start(opts, views).expect("server starts");
+    let server = Dashboard::new(opts, views).expect("handler builds");
     Running {
         server,
         tree,
@@ -346,24 +365,23 @@ fn start_with(kind: &str, bodies: &HashMap<String, String>, fail_lookup: bool) -
     }
 }
 
-fn send(port: u16, raw: &[u8], sse: bool) -> Vec<u8> {
-    let mut s = TcpStream::connect(("127.0.0.1", port)).expect("connect");
-    s.set_read_timeout(Some(Duration::from_secs(20)))
-        .expect("timeout");
-    s.write_all(raw).expect("send");
-    let mut data = Vec::new();
-    let mut buf = [0u8; 65536];
-    loop {
-        let n = s.read(&mut buf).expect("read");
-        if n == 0 {
-            break;
-        }
-        data.extend_from_slice(&buf[..n]);
-        if sse && data.windows(8).any(|w| w == b": open\n\n") {
-            break;
-        }
-    }
-    data
+/// One request through the handler; the response's HTTP/1.0 bytes.
+fn send(
+    dash: &Dashboard,
+    method: &str,
+    target: &str,
+    headers: &[(&str, String)],
+    body: &str,
+) -> Vec<u8> {
+    let req = DashRequest {
+        method: method.to_owned(),
+        target: target.to_owned(),
+        headers: headers
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), v.clone()))
+            .collect(),
+    };
+    dash.handle(req, body.as_bytes().to_vec()).raw().to_vec()
 }
 
 fn gunzip(data: &[u8]) -> Vec<u8> {
@@ -495,9 +513,10 @@ fn fill(s: &str, port: u16, plan_sha: &str, etags: &HashMap<String, String>) -> 
     s
 }
 
-fn request(case: &Value, port: u16, etags: &HashMap<String, String>) -> Vec<u8> {
+fn request(case: &Value, dash: &Dashboard, etags: &HashMap<String, String>) -> Vec<u8> {
+    let port = PORT;
     let sha = if case["name"] == "doc-put-ok" {
-        plan_sha(port)
+        plan_sha(dash)
     } else {
         String::new()
     };
@@ -524,24 +543,23 @@ fn request(case: &Value, port: u16, etags: &HashMap<String, String>) -> Vec<u8> 
         (None, Some(r)) => r.to_owned(),
         _ => String::new(),
     };
-    let mut raw = format!(
-        "{} {} HTTP/1.0\r\n",
+    let headers: Vec<(&str, String)> = headers
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.clone()))
+        .collect();
+    send(
+        dash,
         case["method"].as_str().expect("method"),
-        f(case["path"].as_str().expect("path"))
-    );
-    for (k, v) in &headers {
-        raw.push_str(&format!("{k}: {v}\r\n"));
-    }
-    raw.push_str("\r\n");
-    raw.push_str(&body);
-    send(port, raw.as_bytes(), case["sse"].as_bool() == Some(true))
+        &f(case["path"].as_str().expect("path")),
+        &headers,
+        &body,
+    )
 }
 
 /// The doc's sha256 as the server reports it (`X-Doc-Sha256`).
-fn plan_sha(port: u16) -> String {
-    let raw =
-        format!("GET /doc/architect/notes/plan.md HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n\r\n");
-    let data = send(port, raw.as_bytes(), false);
+fn plan_sha(dash: &Dashboard) -> String {
+    let host = [("Host", format!("127.0.0.1:{PORT}"))];
+    let data = send(dash, "GET", "/doc/architect/notes/plan.md", &host, "");
     let head = String::from_utf8_lossy(&data).into_owned();
     head.lines()
         .find_map(|l| l.strip_prefix("X-Doc-Sha256: "))
@@ -571,16 +589,31 @@ fn dashboard_serve_matches_python_goldens() {
         .map(|k| (k, start(k, &bodies)))
         .collect();
     let want = golden["cases"].as_array().expect("cases");
+    let by_name: HashMap<&str, &Value> = want
+        .iter()
+        .map(|c| (c["name"].as_str().unwrap_or(""), c))
+        .collect();
     let mut etags = HashMap::new();
     let mut failures = Vec::new();
     for (case, exp) in cases.as_array().expect("cases").iter().zip(want) {
         let name = case["name"].as_str().expect("name");
         assert_eq!(exp["name"].as_str(), Some(name), "case order");
         let r = &servers[case["server"].as_str().unwrap_or("architect")];
-        let got = parse(&request(case, r.server.addr().port(), &etags), &r.tree);
+        let got = parse(&request(case, &r.server, &etags), &r.tree);
         if let Some((_, tag)) = got.headers.iter().find(|(k, _)| k == "ETag") {
             etags.insert(name.to_owned(), tag.clone());
         }
+        let moved = MOVED
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, to)| by_name[to]);
+        let head_only = case["method"] == "HEAD";
+        let exp = moved.unwrap_or(exp);
+        let exp_body = if moved.is_some() && head_only {
+            ""
+        } else {
+            exp["body"].as_str().unwrap_or("")
+        };
         let exp_headers: Vec<(String, String)> = exp["headers"]
             .as_array()
             .expect("headers")
@@ -594,7 +627,7 @@ fn dashboard_serve_matches_python_goldens() {
             .collect();
         let exp_headers = root_len(
             exp_headers,
-            exp["body"].as_str().unwrap_or(""),
+            exp_body,
             exp["gzip"].as_bool().unwrap_or(false),
             None,
         );
@@ -614,7 +647,7 @@ fn dashboard_serve_matches_python_goldens() {
         if got.gzip != exp["gzip"].as_bool().unwrap_or(false) {
             diff.push(format!("gzip {} != {}", got.gzip, exp["gzip"]));
         }
-        if got.body != exp["body"].as_str().unwrap_or("") {
+        if got.body != exp_body {
             diff.push(format!(
                 "body\n  got  {:?}\n  want {:?}",
                 got.body, exp["body"]
@@ -633,57 +666,15 @@ fn dashboard_serve_matches_python_goldens() {
     );
 }
 
-/// The server refuses a non-loopback bind before it binds anything.
-#[test]
-fn dashboard_serve_refuses_a_non_loopback_bind() {
-    let bodies = HashMap::new();
-    let views = Arc::new(FakeViews {
-        bodies,
-        root: PathBuf::new(),
-        fail_lookup: false,
-    });
-    let dir = tempfile::tempdir().expect("tempdir");
-    let opts = ServeOptions {
-        bind: "0.0.0.0:0".parse().expect("addr"),
-        store_root: dir.path().join("store"),
-        store_format: "dir".into(),
-        schema_dir: dir.path().join("schemas"),
-        page: dir.path().join("index.html"),
-        live_page: dir.path().join("live.html"),
-        static_dir: dir.path().to_owned(),
-        vendor_dir: dir.path().to_owned(),
-        vendor_fallback: None,
-        briefs: dir.path().to_owned(),
-        ledger: dir.path().join("ledger.jsonl"),
-        nav_file: dir.path().join("nav.json"),
-        inbox: dir.path().join("inbox"),
-        config: Vec::new(),
-        projects: Arc::new(Vec::new),
-        tailnet_names: Vec::new(),
-        owner_fallback: "the owner".into(),
-        viz_cache_dir: None,
-        media_ttl: Duration::from_secs(30),
-        clock: Arc::new(SystemClock),
-        claude_projects: dir.path().join("claude"),
-        tmux: Arc::new(|| None),
-        harness_clock: Arc::new(SystemClock),
-    };
-    let err = DashServer::start(opts, views).err().expect("refused");
-    assert!(err.to_string().contains("loopback"), "{err}");
-}
-
 /// The hand-written gzip decodes with a reference inflater to the same bytes.
 #[test]
 fn gzip_round_trips_through_flate2() {
     let r = start("architect", &golden_bodies());
-    let port = r.server.addr().port();
+    let host = ("Host", format!("127.0.0.1:{PORT}"));
     for path in ["/", "/api/harness", "/api/sessions"] {
-        let raw = format!(
-            "GET {path} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nAccept-Encoding: gzip\r\n\r\n"
-        );
-        let zipped = parse(&send(port, raw.as_bytes(), false), &r.tree);
-        let raw = format!("GET {path} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n\r\n");
-        let plain = parse(&send(port, raw.as_bytes(), false), &r.tree);
+        let gz = [host.clone(), ("Accept-Encoding", "gzip".to_owned())];
+        let zipped = parse(&send(&r.server, "GET", path, &gz, ""), &r.tree);
+        let plain = parse(&send(&r.server, "GET", path, &[host.clone()], ""), &r.tree);
         assert!(zipped.gzip || plain.body.len() <= 1400, "{path} gzipped");
         assert_eq!(zipped.body, plain.body, "{path}");
     }
@@ -698,14 +689,16 @@ fn golden_bodies() -> HashMap<String, String> {
         .collect()
 }
 
-fn cancel_post(port: u16, run_id: &str) -> Got {
+fn cancel_post(dash: &Dashboard, run_id: &str) -> Got {
     let body = format!("{{\"repo\": \"org-a/alpha\", \"id\": \"{run_id}\"}}");
-    let raw = format!(
-        "POST /api/build/cancel HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
-        body.len()
-    );
+    let headers = [
+        ("Host", format!("127.0.0.1:{PORT}")),
+        ("Origin", format!("http://127.0.0.1:{PORT}")),
+        ("Content-Type", "application/json".to_owned()),
+        ("Content-Length", body.len().to_string()),
+    ];
     parse(
-        &send(port, raw.as_bytes(), false),
+        &send(dash, "POST", "/api/build/cancel", &headers, &body),
         Path::new("/nonexistent"),
     )
 }
@@ -717,7 +710,7 @@ fn cancel_post(port: u16, run_id: &str) -> Got {
 fn cancel_answers_500_when_the_lookup_or_audit_fails() {
     let bodies = golden_bodies();
     let r = start_with("architect", &bodies, true);
-    let got = cancel_post(r.server.addr().port(), "11");
+    let got = cancel_post(&r.server, "11");
     assert_eq!(got.status_line, "HTTP/1.0 500 Internal Server Error");
     assert!(got.body.contains("build_lookup_failed"), "{}", got.body);
     assert!(
@@ -728,31 +721,8 @@ fn cancel_answers_500_when_the_lookup_or_audit_fails() {
     let r = start("architect", &bodies);
     std::fs::remove_dir_all(r.tree.join("inbox")).expect("clear inbox");
     std::fs::write(r.tree.join("inbox"), "a file where the inbox goes").expect("block inbox");
-    let got = cancel_post(r.server.addr().port(), "11");
+    let got = cancel_post(&r.server, "11");
     assert_eq!(got.status_line, "HTTP/1.0 500 Internal Server Error");
     assert!(got.body.contains("cancel_audit_failed"), "{}", got.body);
     assert!(!got.body.contains("\"ok\": true"), "{}", got.body);
-}
-
-/// The SSE stream unsubscribes when its client leaves.
-#[test]
-fn events_stream_unsubscribes_a_closed_client() {
-    let r = start("architect", &golden_bodies());
-    let port = r.server.addr().port();
-    let raw = format!("GET /api/events HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n\r\n");
-    let head = send(port, raw.as_bytes(), true);
-    assert!(String::from_utf8_lossy(&head).ends_with("retry: 3000\n: open\n\n"));
-    // The first heartbeat or event write after the close fails; poke the
-    // store so an event is written at once.
-    let write = format!(
-        "PUT /api/items/D09 HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nContent-Length: 18\r\n\r\n{{\"data\": {{\"t\": 1}}}}"
-    );
-    for _ in 0..400 {
-        if r.server.broker().count() == 0 {
-            return;
-        }
-        send(port, write.as_bytes(), false);
-        std::thread::sleep(Duration::from_millis(25));
-    }
-    panic!("the broker still counts the closed client");
 }
