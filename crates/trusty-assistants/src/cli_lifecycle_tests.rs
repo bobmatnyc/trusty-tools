@@ -80,3 +80,50 @@ async fn an_already_stopped_instance_is_signalled_again() {
         );
     }
 }
+
+/// #12453 R11: issuing a stop and rejecting a confirmation must leave
+/// the worker serving. Only a valid confirmation may signal the daemon.
+#[tokio::test]
+async fn only_a_confirmed_stop_signals_the_running_worker() {
+    let (_root, home) = home();
+    let calls = Cell::new(0);
+    let signal = |_: &AssistantHome| {
+        calls.set(calls.get() + 1);
+        async { Ok(Some(42)) }
+    };
+    let read_request = || {
+        let bytes = std::fs::read(crate::lifecycle::request_path(&home)).expect("pending stop");
+        serde_json::from_slice::<crate::lifecycle::StopRequest>(&bytes).expect("read stop")
+    };
+
+    stop_instance(&home, None, now(), signal).await.unwrap();
+    let first = read_request();
+    assert_eq!(calls.get(), 0);
+    assert!(stop_state(&home).reason().is_none());
+
+    stop_instance(&home, Some("wrong"), now(), signal)
+        .await
+        .expect_err("wrong nonce");
+    let late = now() + chrono::Duration::seconds(STOP_NONCE_TTL_SECS + 1);
+    stop_instance(&home, Some(&first.nonce), late, signal)
+        .await
+        .expect_err("expired nonce");
+    assert_eq!(read_request().nonce, first.nonce);
+    assert_eq!(calls.get(), 0);
+    assert!(stop_state(&home).reason().is_none());
+
+    stop_instance(&home, None, late, signal).await.unwrap();
+    let fresh = read_request();
+    assert_ne!(fresh.nonce, first.nonce);
+    stop_instance(&home, Some(&first.nonce), late, signal)
+        .await
+        .expect_err("replaced nonce");
+    assert_eq!(calls.get(), 0);
+    assert!(stop_state(&home).reason().is_none());
+
+    stop_instance(&home, Some(&fresh.nonce), late, signal)
+        .await
+        .expect("valid confirmation");
+    assert_eq!(calls.get(), 1);
+    assert!(stop_state(&home).reason().is_some());
+}
