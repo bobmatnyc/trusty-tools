@@ -468,6 +468,8 @@ async fn ungated_listener_cannot_reach_assistants() {
     for (method, path) in [
         ("GET", "/api/console/assistants"),
         ("GET", "/api/console/assistants/izzie/turns"),
+        // #12453: the handoffs route sits behind the same gate.
+        ("GET", "/api/console/assistants/izzie/handoffs"),
         ("POST", "/api/console/assistants/izzie/ask"),
     ] {
         let req = client
