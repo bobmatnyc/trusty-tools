@@ -108,7 +108,8 @@ enum Started {
 /// Ask instance `raw_id` a question, starting its daemon if none is running.
 ///
 /// Why: requirement 1, the `ta ask` path.
-/// What: refuses an unknown id before anything starts. Then, up to
+/// What: refuses an unknown id, then a stopped instance
+/// ([`AskDaemonError::Stopped`], #12453), before anything connects or starts. Then, up to
 /// [`MAX_STARTS`] times: connect (socket checked for owner, 0600 and a 0700
 /// directory); on "nobody serving" start a daemon and wait for its readiness
 /// line; on `ready` connect and release the daemon; on `busy` connect to the
@@ -117,7 +118,8 @@ enum Started {
 /// Test: `ask_starts_the_daemon_on_demand_and_it_exits_idle`,
 /// `a_second_ask_reuses_the_running_daemon`,
 /// `racing_asks_all_answer_through_one_daemon_at_a_time`
-/// (`tests/ask_daemon.rs`); `super::tests::an_unknown_instance_is_named_with_its_path`.
+/// (`tests/ask_daemon.rs`); `super::tests::an_unknown_instance_is_named_with_its_path`,
+/// `stopped_stays_stopped` (`tests/ask_daemon.rs`).
 pub async fn ask_instance(
     root: Option<&Path>,
     raw_id: &str,
@@ -125,6 +127,9 @@ pub async fn ask_instance(
     launcher: &DaemonLauncher,
 ) -> Result<String, AskDaemonError> {
     let home = resolve_home(root, raw_id)?;
+    if let Some(reason) = crate::lifecycle::refusal(&home) {
+        return Err(AskDaemonError::Stopped(reason));
+    }
     ask_home_in(&home, &data_dir()?, question, launcher).await
 }
 
@@ -177,6 +182,43 @@ pub async fn ask_at(socket: &Path, question: &str) -> Result<String, AskDaemonEr
         Some(stream) => exchange(stream, question).await,
         None => Err(AskDaemonError::Disconnected),
     }
+}
+
+/// Send SIGTERM to the daemon serving `home`'s socket, if one does.
+///
+/// Why: #12453 — a confirmed stop must also stop a daemon that is already
+/// running, including one built before the stop marker existed (an older
+/// `ta` never checks it). Event driven: one dial, no polling.
+/// What: dials the socket with the same hardened connect as an ask. Nobody
+/// serving is `Ok(None)`. Otherwise the peer must have this process's uid;
+/// its pid (`peer_pid`) gets SIGTERM while the connection is held, and that
+/// pid is returned. The connection sends nothing, so it starts no ask.
+/// Test: `stopped_stays_stopped` (`tests/ask_daemon.rs`).
+pub async fn stop_running_daemon(home: &AssistantHome) -> Result<Option<u32>, AskDaemonError> {
+    let socket = instance_socket_in(&data_dir()?, home.id());
+    let Some(stream) = connect(&socket).await? else {
+        return Ok(None);
+    };
+    trusty_common::uds::ensure_peer_is_self(&stream).map_err(AskDaemonError::Connect)?;
+    let Some(pid) = trusty_common::uds::peer_pid(&stream) else {
+        return Err(AskDaemonError::Io {
+            what: "identify the running ask daemon",
+            source: std::io::Error::other("the peer's pid is unavailable"),
+        });
+    };
+    let raw = libc::pid_t::try_from(pid).map_err(|e| AskDaemonError::Io {
+        what: "identify the running ask daemon",
+        source: std::io::Error::other(e),
+    })?;
+    // SAFETY: `kill` takes plain integers; `raw` is the pid the kernel
+    // reported for the peer of a connection this process still holds.
+    if unsafe { libc::kill(raw, libc::SIGTERM) } != 0 {
+        return Err(AskDaemonError::io("signal the running ask daemon")(
+            std::io::Error::last_os_error(),
+        ));
+    }
+    drop(stream);
+    Ok(Some(pid))
 }
 
 /// Connect to `socket`; `None` when nobody serves it (absent or refused).

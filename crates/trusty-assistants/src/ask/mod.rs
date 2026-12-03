@@ -19,6 +19,8 @@
 //!   match the question, appended to the system message (#12453).
 //! - `recall_concepts` — the concept groups that let recall match a
 //!   paraphrase (#12453 M2).
+//! - `state_block` — the saved goals, commitments and open delegations,
+//!   appended to the system prompt when any are open (#12453).
 //! - `error` — [`AskError`].
 //! - `daemon` — the per-instance daemon and the `ta ask` client (#11650).
 //!
@@ -32,6 +34,8 @@ pub mod okg_search;
 pub mod recall;
 // #12453: concept groups for paraphrase recall.
 pub mod recall_concepts;
+// #12453: goals, commitments and open delegations on every ask.
+pub mod state_block;
 pub mod tools;
 pub mod turn_log;
 
@@ -140,13 +144,16 @@ impl AskEngine {
     /// Why: #11650 — the flag belongs to one ask. An engine-wide flag was never
     /// reset, so one cancel failed every later ask on a long-lived engine.
     ///
-    /// What, in order: refuse an empty question; read `instructions.md`
+    /// What, in order: refuse a stopped instance ([`AskError::Stopped`],
+    /// #12453) before anything else; refuse an empty question; read `instructions.md`
     /// ([`AskError::Instructions`]); read `config.toml` and resolve `[ask]`;
-    /// load the turn log ([`TurnLog::load`]); load MCP and build the read-only registry; replay
-    /// the newest turns ([`replay_window`]) into a transcript under the system
-    /// prompt, with [`recall_block`] over the older turns appended to the
-    /// system prompt when any of them matches the question (#12453); run the
-    /// loop with `cancel`. Only a non-empty final answer is returned and
+    /// load the turn log ([`TurnLog::load`]); read the saved state
+    /// ([`state_block::for_home`], [`AskError::State`]); load MCP and build the
+    /// read-only registry; replay the newest turns ([`replay_window`]) into a
+    /// transcript under the system prompt, with the state block appended when
+    /// one is open and [`recall_block`] over the older turns appended when any
+    /// of them matches the question (#12453); run the loop with `cancel`. Only
+    /// a non-empty final answer is returned and
     /// appended to the log. Every other outcome is an [`AskError`] and leaves
     /// the log unchanged.
     /// Test: `tests::engine_tests::a_second_ask_sees_the_first_turn`,
@@ -165,12 +172,18 @@ impl AskEngine {
     /// `tests::engine_tests::a_paraphrased_correction_is_recalled_after_the_original`,
     /// `tests::engine_tests::a_newer_correction_in_the_replay_window_leaves_no_stale_current`,
     /// `tests::engine_tests::paraphrase_recall_never_crosses_into_another_home`,
-    /// `tests::engine_tests::an_open_task_from_thirty_turns_back_is_recalled`.
+    /// `tests::engine_tests::an_open_task_from_thirty_turns_back_is_recalled`,
+    /// `tests::state_tests::a_stopped_engine_refuses_before_the_model`.
     pub async fn ask_with_cancel(
         &self,
         question: &str,
         cancel: Arc<AtomicBool>,
     ) -> Result<String, AskError> {
+        // #12453: checked on every ask, so a daemon already running when the
+        // instance was stopped refuses its next ask.
+        if let Some(reason) = crate::lifecycle::refusal(&self.home) {
+            return Err(AskError::Stopped(reason));
+        }
         let question = question.trim();
         if question.is_empty() {
             return Err(AskError::EmptyQuestion);
@@ -192,6 +205,7 @@ impl AskEngine {
         // #11650: `load` moves a corrupt last line aside (and warns) instead of
         // refusing every later ask; mid-file corruption is still an error.
         let turns = log.load()?.turns;
+        let state = state_block::for_home(&self.home)?;
 
         let tools = build_registry(&self.home.okg_dir(), &self.load_mcp(&project_root).await);
         // #11650: a dead or broken MCP server must not be silent.
@@ -204,6 +218,10 @@ impl AskEngine {
             );
         }
         let mut system = system_prompt(&self.home, &instructions);
+        if let Some(state) = state {
+            system.push_str("\n---\n");
+            system.push_str(&state);
+        }
         // #11650: replay only the newest turns that fit the limits.
         let window = replay_window(&turns, limits.max_replay_turns, limits.max_replay_chars);
         // #12453: recall matching turns from before the window into the system

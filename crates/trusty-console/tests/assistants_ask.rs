@@ -235,6 +235,44 @@ async fn ask_with_a_daemon_error_is_502_with_its_kind() {
     );
 }
 
+/// #12453: a stopped instance is `409` with the reason, refused before its
+/// socket is dialed even though a daemon serves it; another instance answers.
+#[tokio::test]
+async fn ask_to_a_stopped_instance_is_409_and_never_dials() {
+    let fx = Fixture::new(&["izzie", "other"]);
+    std::fs::write(fx.root.join("izzie").join("stopped.json"), b"{}").expect("marker");
+    let stopped = fake_daemon(
+        &fx.socket("izzie"),
+        Duration::ZERO,
+        answer("must not answer"),
+    );
+    let (status, body) = post_ask(fx.state(), "izzie", &question("q"), Some(ORIGIN)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["kind"], "stopped");
+    assert_eq!(body["instance"], "izzie");
+    assert!(
+        body["reason"]
+            .as_str()
+            .is_some_and(|r| r.contains("ta stop")),
+        "{body}"
+    );
+    assert!(
+        !body.to_string().contains(&fx.root.display().to_string()),
+        "a path leaked: {body}"
+    );
+    assert!(
+        !stopped.is_finished(),
+        "the stopped instance's socket was dialed"
+    );
+    stopped.abort();
+
+    let running = fake_daemon(&fx.socket("other"), Duration::ZERO, answer("still here"));
+    let (status, body) = post_ask(fx.state(), "other", &question("q"), Some(ORIGIN)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["answer"], "still here");
+    running.await.expect("daemon task");
+}
+
 /// AC2: no socket → 503 with the `ta ask-daemon` hint; nothing is started.
 #[tokio::test]
 async fn ask_with_no_socket_is_503_with_the_hint() {

@@ -677,3 +677,88 @@ async fn a_daemon_that_never_gets_ready_is_stopped() {
     assert!(matches!(err, AskDaemonError::StartTimeout { .. }), "{err}");
     assert!(err.to_string().contains("its log is"), "{err}");
 }
+
+/// Why: #12453 criterion 1 — a goal reaches the model on the next daemon's
+/// first ask after an idle exit; nothing about it lived only in memory.
+/// Test: itself.
+#[tokio::test]
+async fn agenda_reaches_the_model_after_an_idle_exit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let now = chrono::Utc::now();
+    crate::lifecycle::agenda::add_goal(&home, "GOAL-AFTER-IDLE-9021", now).unwrap();
+    let dir = short_dir();
+    let socket = instance_socket_in(&dir.path().join("d"), home.id());
+    for round in 0..2 {
+        let llm = Arc::new(Scripted::new(vec![text("ok")]));
+        let running = serve(
+            &socket,
+            factory(&home, &llm, empty_servers(&tmp)),
+            own_uid(),
+            None,
+        )
+        .await;
+        ask_at(&socket, "what am I working on?")
+            .await
+            .expect("answer");
+        let summary = running.finish().await;
+        assert_eq!(summary.exit, ServeExit::Idle, "round {round}");
+        assert!(
+            !socket.exists(),
+            "round {round}: idle exit removed the socket"
+        );
+        let system = llm.requests()[0].messages[0]
+            .content
+            .clone()
+            .unwrap_or_default();
+        assert!(
+            system.contains("\"GOAL-AFTER-IDLE-9021\""),
+            "round {round}: {system}"
+        );
+    }
+}
+
+/// Why: #12453 criterion 3 — a daemon already serving when the instance is
+/// stopped refuses its next ask with the reason, and writes no turn.
+/// Test: itself.
+#[tokio::test]
+async fn a_running_daemon_refuses_the_next_ask_once_stopped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let dir = short_dir();
+    let socket = instance_socket_in(&dir.path().join("d"), home.id());
+    let llm = Arc::new(Scripted::new(vec![text("first"), text("never")]));
+    let running = serve(
+        &socket,
+        factory(&home, &llm, empty_servers(&tmp)),
+        own_uid(),
+        None,
+    )
+    .await;
+    assert_eq!(ask_at(&socket, "before").await.expect("answer"), "first");
+    std::fs::write(crate::lifecycle::marker_path(&home), b"{}").unwrap();
+    let err = ask_at(&socket, "after").await.unwrap_err();
+    assert!(matches!(err, AskDaemonError::Ask(_)), "{err}");
+    assert!(err.to_string().contains("is stopped"), "{err}");
+    let summary = running.finish().await;
+    assert_eq!((summary.answered, summary.failed), (1, 1), "{summary:?}");
+    assert_eq!(llm.requests().len(), 1, "the model was not called again");
+    assert_eq!(TurnLog::for_home(&home).read().unwrap().len(), 1);
+}
+
+/// Why: #12453 criterion 3 — the client refuses a stopped instance before it
+/// connects or starts anything, naming the reason.
+/// Test: itself.
+#[tokio::test]
+async fn the_client_refuses_a_stopped_instance_before_any_start() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    std::fs::write(crate::lifecycle::marker_path(&home), b"{}").unwrap();
+    let launcher = DaemonLauncher::program("/nonexistent/ta-should-not-run");
+    let root = home.path().parent().unwrap().to_path_buf();
+    let err = ask_instance(Some(&root), "izzie", "hi", &launcher)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AskDaemonError::Stopped(_)), "{err}");
+    assert!(err.to_string().contains("is stopped"), "{err}");
+}

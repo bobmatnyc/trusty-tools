@@ -483,3 +483,310 @@ fn mcp_chat_rejects_bad_arguments_without_a_turn() {
         env.log()
     );
 }
+
+// ─── #12453 item 2: persistent identity and the user-confirmed stop ─────────
+
+impl Env {
+    /// The home directory of instance `id`.
+    fn home_of(&self, id: &str) -> PathBuf {
+        self.home.path().join("trusty-agents").join(id)
+    }
+
+    /// Run `ta <args>` to completion.
+    fn run(&self, args: &[&str]) -> Output {
+        self.ta()
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .expect("run ta")
+    }
+
+    /// `ta stop <id>`: the nonce it printed.
+    fn stop_nonce(&self, id: &str) -> String {
+        let out = self.run(&["stop", id]);
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(out.status.success(), "ta stop {id}: {out:?}");
+        stdout
+            .split("--confirm ")
+            .nth(1)
+            .and_then(|rest| rest.split_whitespace().next())
+            .unwrap_or_else(|| panic!("no nonce in: {stdout}"))
+            .to_owned()
+    }
+
+    /// Start `ta ask-daemon <id>` holding its stdin; returns once it is ready.
+    fn held_daemon(&self, id: &str) -> std::process::Child {
+        let log =
+            std::fs::File::create(self.data.path().join(format!("{id}-held.log"))).expect("log");
+        let mut daemon = self
+            .ta()
+            .args(["ask-daemon", id])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(log)
+            .spawn()
+            .expect("spawn daemon");
+        let mut ready = String::new();
+        BufReader::new(daemon.stdout.take().expect("stdout"))
+            .read_line(&mut ready)
+            .expect("ready line");
+        assert_eq!(ready.trim(), "ready");
+        daemon
+    }
+}
+
+/// Every path under `root` with its bytes (`None` for a directory).
+fn tree(root: &std::path::Path) -> std::collections::BTreeMap<PathBuf, Option<Vec<u8>>> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).expect("read_dir") {
+            let path = entry.expect("entry").path();
+            let rel = path.strip_prefix(root).expect("under root").to_path_buf();
+            if path.is_dir() {
+                out.insert(rel, None);
+                stack.push(path);
+            } else {
+                out.insert(rel, Some(std::fs::read(&path).expect("read")));
+            }
+        }
+    }
+    out
+}
+
+fn refused_as_stopped(out: &Output, what: &str) {
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{what} must fail; stderr: {stderr}");
+    assert!(stderr.contains("is stopped"), "{what}: {stderr}");
+}
+
+/// Why: criterion 1 — goals and commitments survive a daemon's idle exit and
+/// a fresh daemon; the agenda file is never rewritten by an ask. (The model
+/// request is checked in process by `agenda_reaches_the_model_after_an_idle_exit`.)
+#[test]
+fn agenda_survives_idle_exit() {
+    let env = Env::new();
+    let add = env.run(&["agenda", "e2e", "add", "goal", "GOAL-SURVIVES-1"]);
+    assert!(add.status.success(), "{add:?}");
+    let add = env.run(&[
+        "agenda",
+        "e2e",
+        "add",
+        "commitment",
+        "COMMIT-2",
+        "--due",
+        "2026-12-24",
+    ]);
+    assert!(add.status.success(), "{add:?}");
+    let agenda = env.home_of("e2e").join("stores/agenda.json");
+    let before = std::fs::read(&agenda).expect("agenda written");
+    for question in ["first", "second"] {
+        assert_answered(&env.ask(question));
+        env.wait_idle();
+    }
+    let (served, _) = served_and_exited(&env.log());
+    assert_eq!(served.len(), 2, "two daemon lifetimes");
+    assert_eq!(
+        std::fs::read(&agenda).unwrap(),
+        before,
+        "an ask never rewrites it"
+    );
+    let list = env.run(&["agenda", "e2e", "list"]);
+    let stdout = String::from_utf8_lossy(&list.stdout);
+    assert!(stdout.contains("1. goal: GOAL-SURVIVES-1"), "{stdout}");
+    assert!(
+        stdout.contains("2. commitment: COMMIT-2 (due 2026-12-24)"),
+        "{stdout}"
+    );
+}
+
+/// Why: criterion 1 — a daemon SIGKILLed mid-ask loses nothing and appends
+/// no turn. `config.toml` is a FIFO, so the ask blocks inside the engine
+/// (after the request, before any state is read or written) until killed.
+#[test]
+fn sigkill_mid_ask_keeps_state() {
+    use std::os::unix::fs::OpenOptionsExt;
+    let env = Env::new();
+    assert_answered(&env.ask("before the crash"));
+    env.wait_idle();
+    let home = env.home_of("e2e");
+    let add = env.run(&["agenda", "e2e", "add", "goal", "GOAL-KEPT"]);
+    assert!(add.status.success(), "{add:?}");
+    let ledger = home.join("stores/handoffs.jsonl");
+    std::fs::write(
+        &ledger,
+        "{\"kind\":\"intent\",\"v\":1,\"key\":\"k1\",\"at\":\"2026-12-01T00:00:00Z\",\
+         \"target\":\"tc\",\"task\":\"PENDING-TASK\"}\n",
+    )
+    .expect("ledger");
+    let files = [
+        "stores/agenda.json",
+        "stores/handoffs.jsonl",
+        "stores/ask-turns.jsonl",
+    ];
+    let before: Vec<Vec<u8>> = files
+        .iter()
+        .map(|f| std::fs::read(home.join(f)).unwrap())
+        .collect();
+
+    let fifo = home.join("config.toml");
+    let c_path = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+    // SAFETY: a valid NUL-terminated path and a plain mode.
+    assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0, "mkfifo");
+    let client = env
+        .ta()
+        .args(["ask", "e2e", "mid ask"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn ta ask");
+    // The daemon is mid-ask once it holds the FIFO open for reading.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let writer = loop {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&fifo)
+        {
+            Ok(writer) => break writer,
+            Err(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+            Err(e) => panic!("the daemon never reached the ask: {e}; log:\n{}", env.log()),
+        }
+    };
+    let (served, _) = served_and_exited(&env.log());
+    let pid = *served.last().expect("a serving daemon");
+    // SAFETY: plain integers; `pid` is the daemon this test's ask started.
+    assert_eq!(unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) }, 0);
+    let out = client.wait_with_output().expect("client exit");
+    assert!(!out.status.success(), "the killed ask has no answer");
+    drop(writer);
+    std::fs::remove_file(&fifo).expect("remove fifo");
+
+    for (file, bytes) in files.iter().zip(&before) {
+        assert_eq!(
+            &std::fs::read(home.join(file)).unwrap(),
+            bytes,
+            "{file} intact"
+        );
+    }
+    // The instance still works: a new daemon takes over the stale socket.
+    assert_answered(&env.ask("after the crash"));
+    assert_eq!(asked(&env), ["before the crash", "after the crash"]);
+    // The killed daemon never logs an exit, so `wait_idle` cannot apply;
+    // wait for the new daemon's idle exit by its socket.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while env.socket().exists() {
+        assert!(
+            Instant::now() < deadline,
+            "daemon did not exit; log:\n{}",
+            env.log()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Why: criterion 2 and 3 — the two-step stop, the SIGTERM to a daemon
+/// already running, then a refusal with the reason from every entry point
+/// (CLI ask, MCP chat, `ask-daemon`, handoff and resolve), `list` marking
+/// it, and nothing written to the turn log.
+#[test]
+fn stopped_stays_stopped() {
+    let env = Env::new();
+    assert_answered(&env.ask("before the stop"));
+    env.wait_idle();
+    let home = env.home_of("e2e");
+    let mut daemon = env.held_daemon("e2e");
+    let nonce = env.stop_nonce("e2e");
+    assert!(
+        !home.join("stopped.json").exists(),
+        "step one stops nothing"
+    );
+    assert_answered(&env.ask("between the steps"));
+    let confirm = env.run(&["stop", "e2e", "--confirm", &nonce]);
+    let stdout = String::from_utf8_lossy(&confirm.stdout);
+    assert!(confirm.status.success(), "{confirm:?}");
+    assert!(
+        stdout.contains(&format!(
+            "sent SIGTERM to its ask daemon (pid {})",
+            daemon.id()
+        )),
+        "{stdout}"
+    );
+    wait_exit(&mut daemon);
+    assert!(home.join("stopped.json").exists());
+    let turns = env.turn_log_of("e2e");
+
+    refused_as_stopped(&env.ask("after the stop"), "ta ask");
+    let reply = env.mcp_chat("e2e", "after the stop");
+    assert_eq!(reply["result"]["isError"], true, "{reply}");
+    let text = reply["result"]["content"][0]["text"].as_str().unwrap_or("");
+    assert!(text.contains("is stopped"), "{reply}");
+    let start = env.run(&["ask-daemon", "e2e"]);
+    refused_as_stopped(&start, "ta ask-daemon");
+    assert!(start.stdout.is_empty(), "no readiness line");
+    assert!(!env.socket().exists(), "no daemon bound");
+    refused_as_stopped(
+        &env.run(&["handoff", "e2e", "--to", "tc", "work"]),
+        "ta handoff",
+    );
+    refused_as_stopped(
+        &env.run(&["handoff", "e2e", "--resolve", "k1"]),
+        "ta handoff --resolve",
+    );
+    refused_as_stopped(
+        &env.run(&["agenda", "e2e", "add", "goal", "x"]),
+        "ta agenda add",
+    );
+    let list = env.run(&["list"]);
+    assert_eq!(String::from_utf8_lossy(&list.stdout), "e2e (stopped)\n");
+    let again = env.run(&["stop", "e2e"]);
+    assert!(String::from_utf8_lossy(&again.stdout).contains("already stopped"));
+    assert_eq!(env.turn_log_of("e2e"), turns, "no turn after the stop");
+    assert!(
+        !env.home
+            .path()
+            .join("trusty-agents/e2e/stores/handoffs.jsonl")
+            .exists()
+    );
+}
+
+/// Why: criterion 3 — stopping one instance leaves another answering, and one
+/// instance's nonce cannot stop another.
+#[test]
+fn isolation_two_assistants() {
+    let env = Env::with_instances(&["e2e", "other"]);
+    assert!(
+        env.run(&["agenda", "e2e", "add", "goal", "ALPHA-GOAL"])
+            .status
+            .success()
+    );
+    let alpha = env.stop_nonce("e2e");
+    env.stop_nonce("other");
+    let other_home = env.home_of("other");
+    let before = tree(&other_home);
+    let cross = env.run(&["stop", "other", "--confirm", &alpha]);
+    assert!(!cross.status.success(), "{cross:?}");
+    assert_eq!(tree(&other_home), before, "B's home is byte-identical");
+    assert!(
+        env.run(&["stop", "e2e", "--confirm", &alpha])
+            .status
+            .success()
+    );
+
+    let out = env
+        .ta()
+        .args(["ask", "other", "still here?"])
+        .output()
+        .expect("ask");
+    assert_answered(&out);
+    env.wait_idle_of("other");
+    refused_as_stopped(&env.ask("and you?"), "ta ask e2e");
+    let list = env.run(&["list"]);
+    assert_eq!(
+        String::from_utf8_lossy(&list.stdout),
+        "e2e (stopped)\nother\n"
+    );
+    let agenda = env.run(&["agenda", "other", "list"]);
+    let stdout = String::from_utf8_lossy(&agenda.stdout);
+    assert!(!stdout.contains("ALPHA-GOAL"), "{stdout}");
+}

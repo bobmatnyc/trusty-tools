@@ -9,6 +9,7 @@ use super::super::{
 };
 use super::{FakeTc, FakeTm, Seen, home};
 use crate::assistants::AssistantHome;
+use crate::handoff::resolve;
 
 fn args(target: Target, key: Option<&str>, task: &str) -> HandoffArgs {
     HandoffArgs {
@@ -401,4 +402,58 @@ async fn keys_are_validated() {
     assert!(matches!(err, HandoffError::EmptyTask), "{err:?}");
     assert!(!Ledger::path_for(&home).exists());
     assert!(tc.seen().is_empty());
+}
+
+/// Why: #12453 — resolving records once, writes nothing for a key already
+/// resolved, and refuses a key the ledger never saw without creating a ledger.
+/// Test: itself.
+#[tokio::test]
+async fn resolve_records_once_and_refuses_unknown_keys() {
+    let (_root, home) = home();
+    let (tm, tc) = (FakeTm::default(), FakeTc::default());
+    assert!(matches!(
+        resolve(&home, "nope", None).await.unwrap_err(),
+        HandoffError::UnknownKey { .. }
+    ));
+    assert!(!Ledger::path_for(&home).exists(), "no ledger was created");
+    run(&home, &tm, &tc, &args(Target::Tc, Some("k1"), "do it"))
+        .await
+        .expect("dispatch");
+    let first = resolve(&home, "k1", Some("done by hand")).await.unwrap();
+    assert!(!first.already_resolved);
+    let bytes = std::fs::read(Ledger::path_for(&home)).unwrap();
+    let again = resolve(&home, "k1", None).await.unwrap();
+    assert!(again.already_resolved);
+    assert_eq!(std::fs::read(Ledger::path_for(&home)).unwrap(), bytes);
+    assert!(matches!(
+        resolve(&home, "other", None).await.unwrap_err(),
+        HandoffError::UnknownKey { .. }
+    ));
+    assert_eq!(tc.seen().len(), 1, "resolving dispatched nothing");
+}
+
+/// Why: #12453 (criterion 3) — a stopped instance hands nothing off and
+/// resolves nothing; neither the ledger nor a client is touched.
+/// Test: itself.
+#[tokio::test]
+async fn a_stopped_instance_refuses_handoff_and_resolve() {
+    let (_root, home) = home();
+    let (tm, tc) = (FakeTm::default(), FakeTc::default());
+    run(&home, &tm, &tc, &args(Target::Tc, Some("k1"), "do it"))
+        .await
+        .expect("dispatch");
+    let bytes = std::fs::read(Ledger::path_for(&home)).unwrap();
+    std::fs::write(crate::lifecycle::marker_path(&home), b"{}").unwrap();
+    let err = run(&home, &tm, &tc, &args(Target::Tc, Some("k2"), "more"))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, HandoffError::Stopped(_)), "{err}");
+    assert!(err.to_string().contains("is stopped"), "{err}");
+    assert!(matches!(
+        resolve(&home, "k1", None).await.unwrap_err(),
+        HandoffError::Stopped(_)
+    ));
+    assert_eq!(std::fs::read(Ledger::path_for(&home)).unwrap(), bytes);
+    assert_eq!(tc.seen().len(), 1);
+    assert!(tm.seen().is_empty());
 }

@@ -51,12 +51,21 @@ pub enum LedgerRecord {
         at: String,
         result: Outcome,
     },
+    /// #12453: the user marked the key's delegation as dealt with. It no
+    /// longer counts as open; nothing is dispatched or undone.
+    Resolved {
+        v: u32,
+        key: String,
+        at: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
 }
 
 impl LedgerRecord {
     fn version(&self) -> u32 {
         match self {
-            Self::Intent { v, .. } | Self::Done { v, .. } => *v,
+            Self::Intent { v, .. } | Self::Done { v, .. } | Self::Resolved { v, .. } => *v,
         }
     }
 }
@@ -99,6 +108,8 @@ pub struct LedgerEntry {
     pub task: String,
     /// The latest state; an open intent is [`Outcome::OutcomeUnknown`].
     pub outcome: Outcome,
+    /// #12453: when the key was last marked resolved; a later intent clears it.
+    pub resolved: Option<String>,
 }
 
 /// One instance's ledger, locked for as long as this value lives.
@@ -176,20 +187,7 @@ impl Ledger {
             let Some(len) = raw[offset..].iter().position(|b| *b == b'\n') else {
                 return self.quarantine_tail(&raw, offset, line);
             };
-            let record = std::str::from_utf8(&raw[offset..offset + len])
-                .map_err(|e| e.to_string())
-                .and_then(|text| {
-                    serde_json::from_str::<LedgerRecord>(text).map_err(|e| e.to_string())
-                })
-                .and_then(|r| match r.version() {
-                    LEDGER_RECORD_VERSION => Ok(r),
-                    v => Err(format!("unknown record version {v}")),
-                })
-                .map_err(|reason| HandoffError::CorruptLedger {
-                    path: self.path.clone(),
-                    line,
-                    reason,
-                })?;
+            let record = parse_line(&self.path, line, &raw[offset..offset + len])?;
             self.records.push(record);
             offset += len + 1;
         }
@@ -256,31 +254,33 @@ impl Ledger {
     /// ignored.
     /// Test: `super::tests::ledger_tests::an_intent_without_completion_reads_outcome_unknown`.
     pub fn entries(&self) -> HashMap<String, LedgerEntry> {
-        let mut out: HashMap<String, LedgerEntry> = HashMap::new();
-        for record in &self.records {
-            match record {
-                LedgerRecord::Intent {
-                    key, target, task, ..
-                } => {
-                    let open = Outcome::OutcomeUnknown {
-                        error: NO_COMPLETION.to_string(),
-                    };
-                    out.entry(key.clone())
-                        .and_modify(|e| e.outcome = open.clone())
-                        .or_insert_with(|| LedgerEntry {
-                            target: *target,
-                            task: task.clone(),
-                            outcome: open,
-                        });
-                }
-                LedgerRecord::Done { key, result, .. } => {
-                    if let Some(entry) = out.get_mut(key) {
-                        entry.outcome = result.clone();
-                    }
-                }
-            }
+        fold(&self.records)
+    }
+
+    /// Read the ledger at `path` without locking or changing it.
+    ///
+    /// Why: #12453 — every ask lists the instance's open delegations, and a
+    /// read must never block on, or race with, a handoff holding the lock.
+    /// What: an absent file is empty. Every newline-terminated line must
+    /// parse, as in [`Ledger::open`]; an unterminated last line is ignored
+    /// (a writer may be mid-append, or crashed) and the file is never
+    /// truncated or quarantined.
+    /// Test: `super::tests::ledger_tests::a_snapshot_ignores_a_torn_tail_and_never_truncates`.
+    pub fn snapshot(path: &Path) -> Result<LedgerSnapshot, HandoffError> {
+        let raw = match std::fs::read(path) {
+            Ok(raw) => raw,
+            Err(e) if e.kind() == ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(ledger_io(path, e)),
+        };
+        let mut records = Vec::new();
+        let mut offset = 0;
+        let mut line = 0;
+        while let Some(len) = raw[offset..].iter().position(|b| *b == b'\n') {
+            line += 1;
+            records.push(parse_line(path, line, &raw[offset..offset + len])?);
+            offset += len + 1;
         }
-        out
+        Ok(LedgerSnapshot { records })
     }
 
     /// The instance's durable tm session: the handle of the latest
@@ -304,11 +304,142 @@ impl Ledger {
                 } if targets.get(key.as_str()) == Some(&Target::Tm) => {
                     current = Some(handle.clone());
                 }
-                LedgerRecord::Done { .. } => {}
+                LedgerRecord::Done { .. } | LedgerRecord::Resolved { .. } => {}
             }
         }
         current
     }
+}
+
+/// A read-only copy of a ledger's records ([`Ledger::snapshot`]).
+#[derive(Debug, Clone, Default)]
+pub struct LedgerSnapshot {
+    records: Vec<LedgerRecord>,
+}
+
+impl LedgerSnapshot {
+    /// Every key's folded history, as [`Ledger::entries`].
+    pub fn entries(&self) -> HashMap<String, LedgerEntry> {
+        fold(&self.records)
+    }
+
+    /// The delegations still open, oldest first: each key once.
+    ///
+    /// What: a key is open when it is not resolved and its outcome is
+    /// dispatched (the target holds the work) or unknown (an intent with no
+    /// completion, or an unknown result). A failed key is not open: nothing
+    /// was sent. Order is each key's first intent.
+    /// Test: `pending_delegations_recovered_once` (`ask/tests/state_tests.rs`).
+    pub fn open_delegations(&self) -> Vec<OpenDelegation> {
+        let entries = self.entries();
+        let mut seen = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        for record in &self.records {
+            let LedgerRecord::Intent { key, .. } = record else {
+                continue;
+            };
+            if !seen.insert(key.as_str()) {
+                continue;
+            }
+            let Some(entry) = entries.get(key) else {
+                continue;
+            };
+            let status = match (&entry.resolved, &entry.outcome) {
+                (Some(_), _) | (None, Outcome::Failed { .. }) => continue,
+                (None, Outcome::Dispatched { handle, .. }) => DelegationStatus::Dispatched {
+                    handle: handle.clone(),
+                },
+                (None, Outcome::OutcomeUnknown { .. }) => DelegationStatus::OutcomeUnknown,
+            };
+            out.push(OpenDelegation {
+                key: key.clone(),
+                target: entry.target,
+                task: entry.task.clone(),
+                status,
+            });
+        }
+        out
+    }
+}
+
+/// One delegation still open ([`LedgerSnapshot::open_delegations`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenDelegation {
+    pub key: String,
+    pub target: Target,
+    pub task: String,
+    pub status: DelegationStatus,
+}
+
+/// Where an open delegation stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DelegationStatus {
+    /// The target accepted it as `handle`.
+    Dispatched { handle: String },
+    /// An intent with no completion, or a result nobody could confirm.
+    OutcomeUnknown,
+}
+
+/// Parse ledger line number `line` (1-based) of `path`.
+fn parse_line(path: &Path, line: usize, bytes: &[u8]) -> Result<LedgerRecord, HandoffError> {
+    std::str::from_utf8(bytes)
+        .map_err(|e| e.to_string())
+        .and_then(|text| serde_json::from_str::<LedgerRecord>(text).map_err(|e| e.to_string()))
+        .and_then(|r| match r.version() {
+            LEDGER_RECORD_VERSION => Ok(r),
+            v => Err(format!("unknown record version {v}")),
+        })
+        .map_err(|reason| HandoffError::CorruptLedger {
+            path: path.to_path_buf(),
+            line,
+            reason,
+        })
+}
+
+/// Fold `records` per key.
+///
+/// What: a key's target and task come from its first intent; its outcome is
+/// its latest completion, or [`Outcome::OutcomeUnknown`] with
+/// [`NO_COMPLETION`] when an intent is the last completion-bearing record
+/// for it. A `Resolved` record sets `resolved`; a later intent clears it. A
+/// completion or resolution with no intent before it is ignored.
+/// Test: `super::tests::ledger_tests::an_intent_without_completion_reads_outcome_unknown`,
+/// `super::tests::ledger_tests::a_resolution_folds_into_the_entry`.
+fn fold(records: &[LedgerRecord]) -> HashMap<String, LedgerEntry> {
+    let mut out: HashMap<String, LedgerEntry> = HashMap::new();
+    for record in records {
+        match record {
+            LedgerRecord::Intent {
+                key, target, task, ..
+            } => {
+                let open = Outcome::OutcomeUnknown {
+                    error: NO_COMPLETION.to_string(),
+                };
+                out.entry(key.clone())
+                    .and_modify(|e| {
+                        e.outcome = open.clone();
+                        e.resolved = None;
+                    })
+                    .or_insert_with(|| LedgerEntry {
+                        target: *target,
+                        task: task.clone(),
+                        outcome: open,
+                        resolved: None,
+                    });
+            }
+            LedgerRecord::Done { key, result, .. } => {
+                if let Some(entry) = out.get_mut(key) {
+                    entry.outcome = result.clone();
+                }
+            }
+            LedgerRecord::Resolved { key, at, .. } => {
+                if let Some(entry) = out.get_mut(key) {
+                    entry.resolved = Some(at.clone());
+                }
+            }
+        }
+    }
+    out
 }
 
 fn ledger_io(path: &Path, source: std::io::Error) -> HandoffError {

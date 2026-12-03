@@ -41,7 +41,7 @@ use trusty_common::uds::UdsSecurityError;
 
 use crate::assistants::{AssistantError, AssistantHome, AssistantInstanceId};
 
-pub use client::{DaemonLauncher, START_BUDGET, ask_at, ask_instance};
+pub use client::{DaemonLauncher, START_BUDGET, ask_at, ask_instance, stop_running_daemon};
 pub use run::run_daemon;
 pub use server::{Bound, BoundDaemon, EngineFactory, ServeExit, ServeOptions, ServeSummary, bind};
 
@@ -132,6 +132,10 @@ pub enum AskDaemonError {
         /// The instance homes beside `home` ([`crate::assistants::list_instances`]).
         available: Vec<AssistantInstanceId>,
     },
+
+    /// #12453: the instance is stopped; no daemon is started or asked.
+    #[error("{0}")]
+    Stopped(String),
 
     /// The trusty-agents data directory could not be resolved.
     #[error("cannot resolve the trusty-agents data directory: {0}")]

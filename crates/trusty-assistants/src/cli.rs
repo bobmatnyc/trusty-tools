@@ -6,8 +6,8 @@
 //! stdio MCP server and the daemon-less `config` verbs, which were already
 //! dispatched ahead of the old startup path.
 //! What: [`run`] routes argv to `--version`, `--help`, `config …`,
-//! `config profile …`, `mcp-serve`, `ask`, `ask-daemon`, `handoff` (#11650) or
-//! `list` (#11742); anything else is a usage error. `<verb> --help` prints that
+//! `config profile …`, `mcp-serve`, `ask`, `ask-daemon`, `handoff` (#11650),
+//! `list` (#11742), `stop` or `agenda` (#12453); anything else is a usage error. `<verb> --help` prints that
 //! verb's usage (#11742). No path here opens a network listener.
 //! Test: `tests/version_provenance.rs`, `tests/help_exit_code.rs`,
 //! `tests/config_mount.rs`, `tests/no_network_listener.rs`.
@@ -54,7 +54,13 @@ const USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " ask-daemon <instance> Run an instance's ask daemon (started by `ask`)\n  ",
     env!("TA_BIN_NAME"),
-    " handoff <instance> --to tm|tc [--key <key>] [--] <task…>\n                        Hand a task to trusty-mpm or trusty-code; prints the handle\n\n\
+    " handoff <instance> --to tm|tc [--key <key>] [--] <task…>\n                        Hand a task to trusty-mpm or trusty-code; prints the handle\n  ",
+    env!("TA_BIN_NAME"),
+    " handoff <instance> --resolve <key> [--note <text…>]\n                        Mark a handoff dealt with; it is no longer listed as open\n  ",
+    env!("TA_BIN_NAME"),
+    " stop <instance> [--confirm <nonce>]\n                        Stop an instance for good (two steps; no resume verb)\n  ",
+    env!("TA_BIN_NAME"),
+    " agenda <instance> list|add|done …\n                        Keep an instance's goals and commitments\n\n\
 `<verb> --help` prints that verb's usage. Instances live in ~/trusty-agents/<instance>/.\n",
 );
 
@@ -99,6 +105,10 @@ enum Command {
     Handoff,
     /// #11742: `list`, the instance homes.
     List,
+    /// #12453: `stop <instance> [--confirm <nonce>]`.
+    Stop,
+    /// #12453: `agenda <instance> list|add|done …`.
+    Agenda,
     Unknown(String),
 }
 
@@ -125,6 +135,8 @@ fn classify(args: &[String]) -> Command {
         Some(crate::ask::daemon::DAEMON_VERB) => Command::AskDaemon,
         Some("handoff") => Command::Handoff,
         Some("list") => Command::List,
+        Some("stop") => Command::Stop,
+        Some("agenda") => Command::Agenda,
         Some(other) => Command::Unknown(other.to_string()),
     }
 }
@@ -169,6 +181,8 @@ pub async fn run() -> Result<()> {
         }
         Command::Handoff => run_handoff(&args[2..]).await,
         Command::List => run_list(),
+        Command::Stop => crate::cli_lifecycle::run_stop(&args[2..]).await,
+        Command::Agenda => crate::cli_lifecycle::run_agenda(&args[2..]),
         Command::Unknown(arg) => {
             eprint!("{USAGE}");
             anyhow::bail!(
@@ -187,6 +201,8 @@ fn hand_parsed_verb(command: &Command) -> Option<Verb> {
         Command::Handoff => Some(Verb::Handoff),
         Command::List => Some(Verb::List),
         Command::McpServe => Some(Verb::McpServe),
+        Command::Stop => Some(Verb::Stop),
+        Command::Agenda => Some(Verb::Agenda),
         _ => None,
     }
 }
@@ -235,6 +251,12 @@ async fn run_ask(rest: &[String]) -> Result<()> {
 /// `handoff_without_a_target_is_refused` (`tests/handoff_cli.rs`).
 async fn run_handoff(rest: &[String]) -> Result<()> {
     use crate::handoff::{Clients, StdioTm, UdsTc, handoff, parse_args};
+    // #12453: `handoff <instance> --resolve <key> …` records, never dispatches.
+    if let [id, flag, tail @ ..] = rest
+        && flag == "--resolve"
+    {
+        return crate::cli_lifecycle::run_resolve(id, tail).await;
+    }
     let args = parse_args(rest)?;
     let home = crate::ask::daemon::resolve_home(None, &args.instance)?;
     let tm = StdioTm::new("tm");
@@ -425,6 +447,11 @@ mod tests {
             Command::Handoff
         );
         assert_eq!(classify(&argv(&["list"])), Command::List);
+        assert_eq!(classify(&argv(&["stop", "izzie"])), Command::Stop);
+        assert_eq!(
+            classify(&argv(&["agenda", "izzie", "list"])),
+            Command::Agenda
+        );
     }
 
     /// Why (#11742): one help rule for every hand-parsed verb; `--` ends it.

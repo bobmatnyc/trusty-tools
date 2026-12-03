@@ -102,6 +102,11 @@ fn the_mirrored_constants_match_the_source() {
         INSTANCE,
         "c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_' | '.')",
     );
+    // #12453: the stop marker the ask route refuses on.
+    declares(
+        "trusty-assistants/src/lifecycle/mod.rs",
+        &format!("pub const STOPPED_FILE: &str = \"{STOPPED_FILE}\";"),
+    );
     // #11748: the reply cap is the daemon's own line cap, 1 MiB.
     assert_eq!(ask::MAX_REPLY_BYTES, 1024 * 1024);
     declares(DAEMON, "pub const MAX_LINE_BYTES: u64 = 1024 * 1024;");

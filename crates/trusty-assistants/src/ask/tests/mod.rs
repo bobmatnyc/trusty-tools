@@ -9,6 +9,7 @@
 mod config_tests;
 mod engine_tests;
 mod recall_tests;
+mod state_tests;
 mod tools_tests;
 mod turn_log_tests;
 
