@@ -15,13 +15,16 @@
 //!   add, and with a blob present re-pins the backup and the blob the same
 //!   way (`blob_repin`), so their ACLs trust the designated requirement and
 //!   survive `tctl upgrade`. An ad-hoc binary re-pins nothing and says why.
+//!   With no blob and a backup holding items the new blob would lack (a
+//!   blob lost mid re-pin), it refuses and changes nothing.
 //! - [`finish`]: with a blob and a backup present, delete the old per-item
 //!   items. A failure stops it, names how many went, and leaves the rest;
 //!   running it again continues.
 //! - [`rollback`]: with a backup present, write every item of the current
 //!   blob (or of the backup, when the blob is corrupt) back to its own item,
 //!   verify each by read-back, and only then delete the blob. Without a
-//!   backup it changes nothing.
+//!   backup it changes nothing. With a backup and no blob it writes back
+//!   only the backup items missing per-item (#12479).
 //!
 //! Every step has a dry run that writes nothing. Reports carry counts and
 //! key names, never a value.
@@ -104,6 +107,65 @@ fn verify(store: &BlobStore, id: &ItemId, expected: &Blob) -> Result<(), Secrets
     }
 }
 
+/// How many items a decodable migration backup holds that `blob` lacks; 0
+/// with no backup or an undecodable one (#12479).
+fn backup_lacking(store: &BlobStore, blob: &Blob) -> Result<usize, SecretsError> {
+    let Some(text) = store.items().read(&ItemId::backup())? else {
+        return Ok(0);
+    };
+    let Ok(backup) = Blob::decode(&ItemId::backup(), &text) else {
+        return Ok(0);
+    };
+    Ok(backup
+        .items()
+        .filter(|(id, _)| blob.get(id).is_none())
+        .count())
+}
+
+/// Write back every backup item missing from the per-item layout, each
+/// verified by read-back; `already` when none is missing (#12479).
+///
+/// Why: a blob lost after `finish` leaves the backup as the last copy.
+/// What: never overwrites an item that exists, so a value changed since the
+/// migration stays; a failed write or read-back stops it with an error.
+/// Test: `rollback_with_a_lost_blob_restores_from_the_backup`.
+fn restore_missing(
+    store: &BlobStore,
+    backup: &Blob,
+    dry_run: bool,
+) -> Result<StepReport, SecretsError> {
+    let mut missing = Blob::default();
+    for (id, value) in backup.items() {
+        if store.items().read(id)?.is_none() {
+            missing.insert(id.clone(), value);
+        }
+    }
+    if missing.len() == 0 {
+        return Ok(StepReport {
+            already: true,
+            ..StepReport::default()
+        });
+    }
+    let report = StepReport {
+        source: Some("backup"),
+        ..report_of(&missing)
+    };
+    if dry_run {
+        return Ok(report);
+    }
+    for (id, value) in missing.items() {
+        store.items().write(id, value)?;
+        let back = store.items().read(id)?;
+        if back.as_deref().map(String::as_str) != Some(value) {
+            return Err(item_error(
+                id,
+                "the read-back does not match what was written",
+            ));
+        }
+    }
+    Ok(report)
+}
+
 /// Move every present item in `legacy` into the blob, behind a verified
 /// backup; on a dry run, only report what would move.
 ///
@@ -113,7 +175,8 @@ fn verify(store: &BlobStore, id: &ItemId, expected: &Blob) -> Result<(), Secrets
 /// and is returned as an error.
 /// Test: `repin_by_a_signed_binary_pins_the_blob_to_the_designated_requirement`,
 /// `repin_by_an_ad_hoc_binary_rewrites_nothing_and_says_why`,
-/// `fresh_migrate_by_a_signed_binary_re_adds_a_stale_backup`.
+/// `fresh_migrate_by_a_signed_binary_re_adds_a_stale_backup`,
+/// `migrate_with_a_lost_blob_refuses_and_keeps_the_backup`.
 pub(crate) fn migrate(
     store: &BlobStore,
     legacy: &[ItemId],
@@ -143,6 +206,19 @@ pub(crate) fn migrate(
         if let Some(value) = store.items().read(id)? {
             blob.insert(id.clone(), &value);
         }
+    }
+    // #12479: no blob beside a backup holding more means the blob was lost
+    // (a re-pin cut short); overwriting the backup would drop the last copy.
+    let lacking = backup_lacking(store, &blob)?;
+    if lacking > 0 {
+        return Err(item_error(
+            &ItemId::backup(),
+            format!(
+                "no vault blob, and the migration backup holds {lacking} items the \
+                 Keychain no longer has; nothing was changed. Run `tm secrets migrate \
+                 --rollback` to write them back from the backup, then migrate again"
+            ),
+        ));
     }
     let mut report = StepReport {
         repin_skipped,
@@ -230,7 +306,10 @@ pub(crate) fn finish(
 ///
 /// What: see the module docs. A corrupt backup, a failed write or a
 /// read-back mismatch stops it with the blob still in place, so reads are
-/// unchanged.
+/// unchanged. With no blob it writes back only the backup items missing
+/// per-item ([`restore_missing`]).
+/// Test: `rollback_restores_the_per_item_layout_with_later_writes`,
+/// `rollback_with_a_lost_blob_restores_from_the_backup`.
 pub(crate) fn rollback(store: &BlobStore, dry_run: bool) -> Result<StepReport, SecretsError> {
     let _writes = store.write_lock();
     let Some(backup) = store.read_blob_at(&ItemId::backup())? else {
@@ -240,10 +319,8 @@ pub(crate) fn rollback(store: &BlobStore, dry_run: bool) -> Result<StepReport, S
         ));
     };
     let Some(raw) = store.items().read(&ItemId::blob())? else {
-        return Ok(StepReport {
-            already: true,
-            ..StepReport::default()
-        });
+        // #12479: a lost blob is recovered from the backup, gaps only.
+        return restore_missing(store, &backup, dry_run);
     };
     let (source, name) = match Blob::decode(&ItemId::blob(), &raw) {
         Ok(blob) => (blob, "blob"),

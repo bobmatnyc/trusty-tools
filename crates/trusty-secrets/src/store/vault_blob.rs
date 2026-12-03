@@ -302,6 +302,31 @@ impl BlobStore {
         self.read_blob_at(&ItemId::blob())
     }
 
+    /// The blob item's text, waiting out a re-pin in flight.
+    ///
+    /// Why: #12479 — a re-pin deletes the blob and adds it back under the
+    /// write lock, so a lock-free read in between sees no blob.
+    /// What: reads the blob item; when it is absent, takes the write lock and
+    /// reads it again, so `None` never means "mid re-pin".
+    /// Test: `get_during_a_repin_window_returns_the_blob_value`,
+    /// `unlock_during_a_repin_window_holds_the_blob`.
+    fn blob_text_settled(&self) -> Result<Option<Zeroizing<String>>, SecretsError> {
+        if let Some(text) = self.items.read(&ItemId::blob())? {
+            return Ok(Some(text));
+        }
+        let _writes = self.write_lock();
+        self.items.read(&ItemId::blob())
+    }
+
+    /// The decoded vault blob, or `None` in the per-item layout, never
+    /// `None` because a re-pin is between its delete and its add (#12479).
+    pub(crate) fn read_blob_settled(&self) -> Result<Option<Blob>, SecretsError> {
+        match self.blob_text_settled()? {
+            Some(text) => Blob::decode(&ItemId::blob(), &text).map(Some),
+            None => Ok(None),
+        }
+    }
+
     /// Item `id`'s value under the current layout.
     ///
     /// Why: #11786 — a corrupt blob must fail closed. The migration backup
@@ -311,12 +336,15 @@ impl BlobStore {
     /// mismatch), the read is a fixed error naming `id` and the
     /// `tm secrets migrate --rollback` recovery and that it needs a
     /// migration backup, with no value bytes. The
-    /// blob item is left untouched.
+    /// blob item is left untouched. An absent blob is re-read under the
+    /// write lock before the per-item fallback (#12479).
     /// Test: `blob_store_corrupt_blob_with_backup_fails_closed`,
     /// `blob_store_corrupt_blob_without_backup_fails_closed`,
-    /// `blob_store_tampered_blob_fails_closed`.
+    /// `blob_store_tampered_blob_fails_closed`,
+    /// `get_during_a_repin_window_returns_the_blob_value`.
     pub(crate) fn get(&self, id: &ItemId) -> Result<Option<Zeroizing<String>>, SecretsError> {
-        let Some(text) = self.items.read(&ItemId::blob())? else {
+        // #12479: a re-pin's delete -> add window is not the per-item layout.
+        let Some(text) = self.blob_text_settled()? else {
             return self.items.read(id);
         };
         // #11786: no backup or per-item fallback; a corrupt blob fails closed.
