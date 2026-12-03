@@ -6,7 +6,8 @@ cohesive block.
 What: collect_messages, resolve_target, dir_mtime, architect_state, map_state, the four STATUSES with
 session_status and fleet_status (POLLER, the Architect's own poller session, is never a managed session),
 tmux_sessions, the factory task helpers, and the session worktree list (pane_cwds, parse_worktrees,
-collect_worktrees: read-only `git worktree list --porcelain`, one row per worktree of a session's repository).
+collect_worktrees: read-only `git worktree list --porcelain`, one row per worktree of a session's repository; session_agent_ids and
+agent_worktrees: the rows that are agent-<id> worktrees of the session's own subagents, read from events.jsonl ids and the subagents dirs).
 dashboard_harness.py re-exports every name.
 Test: tests/test_dashboard_harness.py, tests/test_dashboard_routes.py, tests/test_dashboard_worktrees.py
 """
@@ -18,7 +19,7 @@ import sys
 import time
 from datetime import datetime, timezone
 
-from dashboard_harness_base import ACTIVITY_S, IDLE_PARK_MIN, SLOW_TOKENS_1H, WINDOW_S, _iso, one_line, tail_json
+from dashboard_harness_base import ACTIVITY_S, IDLE_PARK_MIN, SLOW_TOKENS_1H, WINDOW_S, _iso, encode_cwd, fold_worktree, one_line, tail_json
 
 
 def collect_messages(inbox, now):
@@ -262,3 +263,49 @@ def collect_worktrees(names, pane, recorded, run=subprocess.run):
             max(hits, key=lambda r: len(os.path.realpath(r["path"])))["current"] = True
         out[n] = rows
     return out
+
+
+# ---- ar-T4f: the worktrees a session's own subagents created ----
+# Claude Code puts a subagent's worktree at <repo>/.claude/worktrees/agent-<agentId> and records the subagent at
+# <claude config>/projects/<encoded cwd>/<claude session id>/subagents/agent-<agentId>.jsonl; the agent id joins the two.
+# Gap: only ids in the events tail the caller passes are known, and a session with no event there shows no agent worktrees.
+_AGENT_FILE = re.compile(r"^agent-([A-Za-z0-9]+)\.jsonl$")
+_AGENT_CWD = re.compile(r"/\.claude/worktrees/agent-([A-Za-z0-9]+)(?:/|$)")
+
+
+def _safe(part):
+    return isinstance(part, str) and bool(part) and part not in (".", "..") and "/" not in part and "\x00" not in part
+
+
+def session_agent_ids(projects_dir, rows, names):
+    """{tmux session: {agent id}} for the sessions in `names`. Pre: rows are events.jsonl dicts; an id is the text after `agent-`."""
+    seen, out = {}, {n: set() for n in names}
+    for r in rows or []:
+        s, sid, cwd = (r.get("tmux_session"), r.get("session_id"), r.get("cwd")) if isinstance(r, dict) else (None, None, None)
+        if not isinstance(s, str) or s not in out or not isinstance(cwd, str):
+            continue
+        m = _AGENT_CWD.search(cwd)
+        if m:
+            out[s].add(m.group(1))   # the subagent's own hook event: its cwd is the worktree it created
+        if _safe(sid):
+            seen.setdefault(s, set()).add((sid, fold_worktree(encode_cwd(cwd))))
+    for s, pairs in seen.items():
+        for sid, d in pairs:
+            try:
+                for e in os.scandir(os.path.join(projects_dir, d, sid, "subagents")):
+                    m = _AGENT_FILE.match(e.name)
+                    if m:
+                        out[s].add(m.group(1))
+            except OSError:
+                continue   # no subagents dir: the session spawned none
+    return out
+
+
+def agent_worktrees(rows, ids):
+    """The rows (current one excluded: it is the session's own line) whose directory is agent-<id> for an id in `ids`, sorted by path."""
+    hit = []
+    for r in rows or []:
+        m = re.match(r"^agent-([A-Za-z0-9]+)$", os.path.basename((r.get("path") or "").rstrip(os.sep)))
+        if m and m.group(1) in ids and not r.get("current") and not r.get("bare"):
+            hit.append(r)
+    return sorted(hit, key=lambda r: r["path"])

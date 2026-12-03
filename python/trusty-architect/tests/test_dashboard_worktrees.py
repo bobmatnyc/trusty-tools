@@ -172,9 +172,10 @@ class TestHarnessAndPage(unittest.TestCase):
         self.assertEqual(self.snap(None)["tm-a"]["worktrees"], [])
         json.dumps(s)   # serialisable as /api/harness serves it
 
-    def test_the_drawer_shows_only_the_sessions_own_worktree(self):
+    def test_the_drawer_shows_the_own_checkout_and_the_agent_worktrees(self):
         src = open(LIVE, encoding="utf-8").read()
-        for needle in ("function worktreesView(h)", "wt: s.worktrees || []", "worktreesView(h) + \"</div>\"", "w.current"):
+        for needle in ("function worktreesView(h)", "wt: s.worktrees || []", "awt: s.agent_worktrees || []", "worktreesView(h) + \"</div>\"", "w.current",
+                       "Agent worktrees ("):
             self.assertIn(needle, src)
         # owner ruling: no repo-wide count, no other worktrees, no flags
         for gone in ("Worktrees (", ">this session<", "prunable", 'class="wf"'):
@@ -183,21 +184,103 @@ class TestHarnessAndPage(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_drawer_renders_current_row_path_and_branch_or_detached_sha(self):
         src = open(LIVE, encoding="utf-8").read()
-        a = src.index("function worktreesView(h)")
+        a = src.index("function wtRow(")
         b = src.index("function harnessView(h)")
         rows = [
             {"path": "/w/app", "branch": "main", "short": "1111111", "detached": False, "bare": False, "current": False},
             {"path": "/w/app-x", "branch": None, "short": "2222222", "detached": True, "bare": False, "current": True},
         ]
-        script = ("const esc = (v) => String(v);\n" + src[a:b] + "\nconst h = {wt: %s};\n" % json.dumps(rows) +
-                  "console.log(JSON.stringify([worktreesView(h), worktreesView({wt: [%s]}), worktreesView({})]));" % json.dumps(rows[0]))
+        script = ("const esc = (v) => String(v);\n" + src[a:b] + "\nconst h = {wt: %s};\nconst rows0 = %s;\n" % (json.dumps(rows), json.dumps([dict(rows[1])])) +
+                  "const ag = [{path: '/w/app/.claude/worktrees/agent-a1', branch: 'DE-1-x', short: '3333333', detached: false}, {path: '/w/app/.claude/worktrees/agent-b2', branch: null, short: '4444444', detached: true}];\n"
+                  "console.log(JSON.stringify([worktreesView(h), worktreesView({wt: [%s]}), worktreesView({}), worktreesView({wt: rows0, awt: ag}), worktreesView({awt: ag}), worktreesView({wt: rows0, awt: []})]));" % json.dumps(rows[0]))
         r = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=20)
         self.assertEqual(r.returncode, 0, r.stderr)
-        cur, none1, none2 = json.loads(r.stdout)
+        cur, none1, none2, both, only_agents, no_agents = json.loads(r.stdout)
         self.assertIn("/w/app-x", cur)
         self.assertIn("detached 2222222", cur)
         self.assertNotIn("/w/app<", cur)
         self.assertEqual((none1, none2), ("", ""))
+        self.assertNotIn("Agent worktrees", cur)   # N = 0: just the own line
+        self.assertNotIn("Agent worktrees", no_agents)
+        self.assertIn("Agent worktrees (2)", both)
+        self.assertIn("/w/app/.claude/worktrees/agent-a1", both)
+        self.assertIn("DE-1-x", both)
+        self.assertIn("detached 4444444", both)
+        self.assertLess(both.index("/w/app-x"), both.index("Agent worktrees (2)"))   # own line first
+        self.assertIn("Agent worktrees (2)", only_agents)
+
+
+def write_agent(proj, cwd, sid, agent):
+    d = os.path.join(proj, dh.encode_cwd(cwd), sid, "subagents")
+    os.makedirs(d, exist_ok=True)
+    open(os.path.join(d, "agent-%s.jsonl" % agent), "w").write("{}\n")
+
+
+def wt_rows(*names):
+    return [{"path": "/r/app" if n == "main" else "/r/app/.claude/worktrees/" + n, "branch": "b-" + n, "short": "1234567", "detached": False,
+             "bare": False, "current": n == "main"} for n in names]
+
+
+def leaf(rows):
+    return [r["path"].rsplit("/", 1)[1] for r in rows]
+
+
+class TestAgentAttribution(unittest.TestCase):
+    """ar-T4f: a worktree .../agent-<id> belongs to the tm session whose Claude session(s) hold subagents/agent-<id>.jsonl."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.proj = os.path.join(self.tmp, "projects")
+        self.cwd = "/r/app"
+        write_agent(self.proj, self.cwd, "sid-a1", "aaa111")     # tm-a, first Claude session
+        write_agent(self.proj, self.cwd, "sid-a2", "aaa222")     # tm-a after /clear
+        write_agent(self.proj, self.cwd, "sid-b1", "bbb111")     # tm-b, same repo
+        self.rows = [{"tmux_session": "tm-a", "session_id": "sid-a1", "cwd": self.cwd}, {"tmux_session": "tm-a", "session_id": "sid-a2", "cwd": self.cwd},
+                     {"tmux_session": "tm-b", "session_id": "sid-b1", "cwd": self.cwd}, {"tmux_session": "tm-c", "session_id": "sid-c1", "cwd": self.cwd}]
+
+    def test_ids_come_from_every_session_id_of_the_tm_session(self):
+        ids = fl.session_agent_ids(self.proj, self.rows, ["tm-a", "tm-b", "tm-c", "tm-none"])
+        self.assertEqual(ids, {"tm-a": {"aaa111", "aaa222"}, "tm-b": {"bbb111"}, "tm-c": set(), "tm-none": set()})
+
+    def test_an_event_cwd_in_an_agent_worktree_names_its_agent_and_folds_to_the_repo_dir(self):
+        rows = self.rows + [{"tmux_session": "tm-c", "session_id": "sid-c1", "cwd": self.cwd + "/.claude/worktrees/agent-ccc111"}]
+        write_agent(self.proj, self.cwd, "sid-c1", "ccc222")   # the transcript dir is the repo's, not the worktree's
+        self.assertEqual(fl.session_agent_ids(self.proj, rows, ["tm-c"]), {"tm-c": {"ccc111", "ccc222"}})
+
+    def test_bad_rows_and_unsafe_ids_are_ignored(self):
+        bad = [None, "x", {"tmux_session": ["tm-a"], "session_id": "sid-a1", "cwd": self.cwd}, {"tmux_session": "tm-a", "session_id": "../sid-a1", "cwd": self.cwd},
+               {"tmux_session": "tm-a", "session_id": "sid-a1", "cwd": 5}]
+        self.assertEqual(fl.session_agent_ids(self.proj, bad, ["tm-a"]), {"tm-a": set()})
+        self.assertEqual(fl.session_agent_ids(os.path.join(self.tmp, "none"), self.rows, ["tm-a"]), {"tm-a": set()})
+
+    def test_only_a_sessions_own_agent_worktrees_are_attributed(self):
+        rows = wt_rows("main", "agent-aaa111", "agent-aaa222", "agent-bbb111", "agent-zzz999", "feature-x", "agent-aaa111-old")
+        ids = fl.session_agent_ids(self.proj, self.rows, ["tm-a", "tm-b", "tm-c"])
+        got = {n: leaf(fl.agent_worktrees(rows, ids[n])) for n in ids}
+        self.assertEqual(got, {"tm-a": ["agent-aaa111", "agent-aaa222"], "tm-b": ["agent-bbb111"], "tm-c": []})   # zzz999, feature-x, -old: nobody's
+        self.assertEqual(fl.agent_worktrees(rows, {"main"}), [])   # a non-agent dir name never matches
+
+    def test_the_current_and_bare_rows_are_not_agent_rows(self):
+        rows = wt_rows("agent-aaa111")
+        rows[0]["current"] = True
+        self.assertEqual(fl.agent_worktrees(rows, {"aaa111"}), [])
+        self.assertEqual(fl.agent_worktrees([dict(rows[0], current=False, bare=True)], {"aaa111"}), [])
+
+    def test_build_serves_agent_worktrees_and_keeps_worktrees(self):
+        inbox = os.path.join(self.tmp, "inbox")
+        os.makedirs(inbox)
+        json.dump({n: {"state": "idle", "idle_min": 1} for n in ("tm-a", "tm-b", "tm-c")}, open(os.path.join(inbox, "dashboard-live.json"), "w"))
+        with open(os.path.join(inbox, "events.jsonl"), "w") as f:
+            for r in self.rows:
+                f.write(json.dumps(r) + "\n")
+        rows = wt_rows("main", "agent-aaa111", "agent-bbb111", "agent-zzz999")
+        snap = {s["name"]: s for s in dh.build(inbox, self.proj, [], [], now=1792576800, worktrees={n: rows for n in ("tm-a", "tm-b", "tm-c")})["sessions"]}
+        self.assertEqual(leaf(snap["tm-a"]["agent_worktrees"]), ["agent-aaa111"])
+        self.assertEqual(leaf(snap["tm-b"]["agent_worktrees"]), ["agent-bbb111"])
+        self.assertEqual(snap["tm-c"]["agent_worktrees"], [])
+        self.assertEqual(len(snap["tm-a"]["worktrees"]), 4)   # backwards compatible: the full list is still served
+        json.dumps(snap)
 
 
 @unittest.skipUnless(shutil.which("git"), "git not installed")
@@ -249,6 +332,8 @@ class TestRootPage(unittest.TestCase):
         self.assertIn('fetch("/api/harness"', self.src)
         self.assertIn("w.current", self.src)
         self.assertIn("worktreeEl(s)", self.src)
+        self.assertIn("agentWorktreesEl(s)", self.src)
+        self.assertIn("x.agent_worktrees", self.src)
         self.assertEqual(self.src.count("function worktreeEl"), 1)
         self.assertEqual(self.src.count("setInterval(pollWt, 15000)"), 1)
         # owner ruling: no repo-wide count chip and no list of the other worktrees
@@ -258,16 +343,20 @@ class TestRootPage(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_row_shows_path_and_branch_or_detached_sha_and_nothing_else(self):
-        a = self.src.index("function worktreeEl")
+        a = self.src.index("const wtRef = ")
         b = self.src.index("function renderSession(")
         fn = self.src[a:b]
         wt = {
-            "tm-a": {"path": "/w/app", "branch": "main", "short": "1111111", "detached": False, "bare": False, "current": True},
-            "tm-d": {"path": "/w/app-x", "branch": None, "short": "2222222", "detached": True, "bare": False, "current": True},
+            "tm-a": {"cur": {"path": "/w/app", "branch": "main", "short": "1111111", "detached": False, "bare": False, "current": True}, "agents": []},
+            "tm-d": {"cur": {"path": "/w/app-x", "branch": None, "short": "2222222", "detached": True, "bare": False, "current": True}, "agents": [
+                {"path": "/w/app/.claude/worktrees/agent-a1", "branch": "DE-1-x", "short": "3333333", "detached": False},
+                {"path": "/w/app/.claude/worktrees/agent-b2", "branch": None, "short": "4444444", "detached": True}]},
+            "tm-g": {"cur": None, "agents": [{"path": "/w/app/.claude/worktrees/agent-c3", "branch": "x", "short": "5555555", "detached": False}]},
         }
         script = NODE_HARNESS % (json.dumps(wt), fn,
                                  'out.a = flat(worktreeEl({name: "tm-a", id: "a"})); out.d = flat(worktreeEl({name: "tm-d", id: "d"})); '
-                                 'out.none = worktreeEl({name: "tm-none", id: "n"});')
+                                 'out.none = worktreeEl({name: "tm-none", id: "n"}); out.noneAg = agentWorktreesEl({name: "tm-a"}); '
+                                 'out.ag = flat(agentWorktreesEl({name: "tm-d"})); out.g = flat(worktreeEl({name: "tm-g"}));')
         r = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=20)
         self.assertEqual(r.returncode, 0, r.stderr)
         got = json.loads(r.stdout)
@@ -277,6 +366,13 @@ class TestRootPage(unittest.TestCase):
         self.assertIn("detached 2222222", got["d"])
         self.assertNotIn("this session", got["a"])
         self.assertIsNone(got["none"])   # no current row (no git repo): nothing shown
+        self.assertNotIn("agent worktree", got["a"])   # N = 0: just the own line, no list element
+        self.assertIsNone(got["noneAg"])
+        self.assertIn("2 agent worktrees", got["d"])
+        self.assertIn("Agent worktrees (2)", got["ag"])
+        self.assertIn("/w/app/.claude/worktrees/agent-a1  \u00b7  DE-1-x", got["ag"])
+        self.assertIn("detached 4444444", got["ag"])
+        self.assertEqual(got["g"].strip("|"), "1 agent worktree")
 
 
 if __name__ == "__main__":

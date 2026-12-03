@@ -66,7 +66,7 @@ h3{font:600 var(--fs-xs) var(--font-mono);text-transform:uppercase;letter-spacin
 .arow svg{width:24px;height:24px;flex:none}.arow .ty{font:700 var(--fs-xs) var(--font-mono)}.arow .tk{flex:1;min-width:0;font-size:var(--fs-xs);overflow-wrap:anywhere}.arow .st{font:var(--fs-xs) var(--font-mono);color:var(--ink-2)}
 .empty{color:var(--ink-2);font-size:var(--fs-xs)}
 .wt{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;background:var(--surface-1);border:1px solid var(--line);border-radius:var(--r-md);padding:4px 8px}.wt.cur{border-color:var(--ink-2)}
-.wt .wp{flex:1 1 100%;min-width:0;font:var(--fs-xs) var(--font-mono);overflow-wrap:anywhere;user-select:text}.wt .wb{font:700 var(--fs-xs) var(--font-mono)}/* side panel (ar-Tea): Events and Docs tabs; right column overlay */
+.wt .wp{flex:1 1 100%;min-width:0;font:var(--fs-xs) var(--font-mono);overflow-wrap:anywhere;user-select:text}.wt .wb{font:700 var(--fs-xs) var(--font-mono)}.wtag{display:flex;flex-direction:column;gap:4px}.wtag>summary{font:700 var(--fs-xs) var(--font-mono);color:var(--ink-2);cursor:pointer;margin:2px 0}/* side panel (ar-Tea): Events and Docs tabs; right column overlay */
 #side{position:fixed;z-index:10;top:var(--hh,48px);right:0;bottom:0;width:min(340px,92%);background:var(--surface-0);border-left:1px solid var(--line);display:flex;flex-direction:column;box-shadow:var(--shadow-lg)}
 #side[hidden]{display:none}
 .tabs{display:flex;border-bottom:1px solid var(--line);background:var(--surface-1)}
@@ -336,11 +336,13 @@ function agentView(h, a) {
     '<div class="dbody"><div class="status">' + esc(a.task || "(no description)") + '</div><div class="chips"><span>' + PSL[a.ps] + "</span><span>" + mmss(elapsed(a)) + "</span><span>&darr; " + kt(a.tok) + " tokens</span><span>" + esc(a.act || "") + "</span></div>" +
     '<div class="empty">' + (a.branch ? "worktree branch " + esc(a.branch) : "runs in the harness checkout") + " &middot; id " + esc(a.id) + "</div></div>";
 }
-/* the session's own git worktree (the row the server flags current): path and branch or detached short sha; no section without one */
+/* the session's own checkout (the row the server flags current), then "Agent worktrees (N)": the worktrees its own subagents created (ar-T4f); path and branch or detached short sha */
+function wtRow(w, cur) { return '<div class="wt' + (cur ? " cur" : "") + '"><span class="wp">' + esc(w.path) + '</span><span class="wb">' + (w.bare ? "bare" : w.detached ? "detached " + esc(w.short) : esc(w.branch || w.short)) + "</span></div>"; }
 function worktreesView(h) {
-  const x = (h.wt || []).filter((w) => w && w.current)[0];
-  if (!x) return "";
-  return '<div><h3>Worktrees</h3><div class="alist"><div class="wt cur"><span class="wp">' + esc(x.path) + '</span><span class="wb">' + (x.bare ? "bare" : x.detached ? "detached " + esc(x.short) : esc(x.branch || x.short)) + "</span></div></div></div>";
+  const x = (h.wt || []).filter((w) => w && w.current)[0], ag = (h.awt || []).filter((w) => w && w.path);
+  if (!x && !ag.length) return "";
+  return '<div><h3>Worktrees</h3><div class="alist">' + (x ? wtRow(x, true) : "") +
+    (ag.length ? '<details class="wtag" open><summary>Agent worktrees (' + ag.length + ")</summary>" + ag.map((w) => wtRow(w, false)).join("") + "</details>" : "") + "</div></div>";
 }
 function harnessView(h) {
   const t = GOALS[h.goal];
@@ -763,7 +765,7 @@ function ingest(snap) {
     if (s.goal && s.goal_title) GOALS[s.goal] = s.goal_title;
     const st4 = ST4[s.status] ? s.status : PSL[s.state];
     if (h.ps !== undefined && h.st4 !== st4) logTo(h, nowS(), pmLabel(h) + " -> " + st4);
-    Object.assign(h, { st4: st4, goal: s.goal, ps: s.state, idle: s.idle_min, ctx: s.ctx_k == null ? null : Math.round(s.ctx_k), tasks: s.tasks || [], wt: s.worktrees || [], now: s.summary, tok1h: s.tokens_1h || 0 });
+    Object.assign(h, { st4: st4, goal: s.goal, ps: s.state, idle: s.idle_min, ctx: s.ctx_k == null ? null : Math.round(s.ctx_k), tasks: s.tasks || [], wt: s.worktrees || [], awt: s.agent_worktrees || [], now: s.summary, tok1h: s.tokens_1h || 0 });
     const ids = new Set();
     s.agents.forEach((x) => {
       ids.add(x.id);

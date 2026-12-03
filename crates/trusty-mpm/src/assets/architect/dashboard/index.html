@@ -351,6 +351,9 @@ footer#key .key-text { flex: 1 1 16rem; min-width: 0; }
 .item[open] > summary .sess-sum { white-space: normal; overflow: visible; }
 /* ar-T4f: the session's own worktree (path and branch), one line under its row */
 .item.sess > summary .swt-cur { flex: 1 1 100%; min-width: 0; padding-left: 1.5rem; font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--ink-2); overflow-wrap: anywhere; user-select: text; }
+.swt-agents { margin: 0 0 .5rem; font-family: var(--font-mono); font-size: var(--fs-xs); }
+.swt-agents > summary { cursor: pointer; color: var(--ink-2); font-weight: 700; }
+.swt-agents .swt-row { padding-left: 1rem; overflow-wrap: anywhere; user-select: text; }
 .item.sess > summary .title { flex: 0 1 auto; }
 @media (max-width: 440px) { .item.sess > summary .sess-sum { flex: 1 1 100%; order: 9; padding-left: 1.5rem; } }
 /* Owner cancel of an open Architect task */
@@ -5841,13 +5844,23 @@ html.lib-strip.rd-open body { padding-right: 0; }
     if (n) addKV(kv, "Site notes", n);
   }
   /* ar-T4f: the session's own worktree (the row GET /api/harness flags `current`): path and branch or detached short sha; null when it has none (not a git repo, or git failed). */
+  const wtRef = (w) => (w.bare ? "bare" : w.detached ? "detached " + txt(w.short) : txt(w.branch || w.short));
   function worktreeEl(s) {
-    const x = wtMap[s.name];
-    if (!x || !x.path) return null;
-    const ref = x.bare ? "bare" : x.detached ? "detached " + txt(x.short) : txt(x.branch || x.short);
-    const n = el("span", "swt-cur", txt(x.path) + (ref ? "  \u00b7  " + ref : ""));
-    n.title = "This session's git worktree";
-    return n;
+    const m = wtMap[s.name] || {}, x = m.cur && m.cur.path ? m.cur : null, n = (m.agents || []).length;
+    if (!x && !n) return null;
+    const ref = x ? wtRef(x) : "";
+    const e = el("span", "swt-cur", (x ? txt(x.path) + (ref ? "  \u00b7  " + ref : "") : "") + (n ? (x ? "  \u00b7  " : "") + n + " agent worktree" + (n === 1 ? "" : "s") : ""));
+    e.title = "This session's own checkout, and how many worktrees its subagents created (listed when the row is open)";
+    return e;
+  }
+  /* ar-T4f: "Agent worktrees (N)", collapsed: the worktrees this session's own subagents created (agent-<id> dirs matched to its subagent transcripts); null for none */
+  function agentWorktreesEl(s) {
+    const ag = ((wtMap[s.name] || {}).agents || []).filter((w) => w && w.path);
+    if (!ag.length) return null;
+    const d = el("details", "swt-agents");
+    d.appendChild(el("summary", null, "Agent worktrees (" + ag.length + ")"));
+    ag.forEach((w) => { const ref = wtRef(w); d.appendChild(el("div", "swt-row", txt(w.path) + (ref ? "  \u00b7  " + ref : ""))); });
+    return d;
   }
   function renderSession(s) {
     const state = txt(s.status);
@@ -5884,6 +5897,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     const det = s.details && typeof s.details === "object" && !Array.isArray(s.details) ? s.details : {};
     const pick = (k) => (det[k] != null && det[k] !== "" ? det[k] : s[k]);
     const body = el("div", "body");
+    const awl = agentWorktreesEl(s); if (awl) body.appendChild(awl);
     const sdoc = s.doc, stitle = txt(s.name) || s.id;
     if (s.status) body.appendChild(longField(el("p", "line"), txt(s.status), { title: stitle, doc: sdoc }));
     const lf = (v, label) => (isLong(v) ? longField(el("span", "long-field"), txt(v), { title: stitle + ": " + label, doc: sdoc }) : txt(v));
@@ -6452,7 +6466,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
       }).catch(() => {});
       /* ar-T4f: each session's own worktree (the `current` row) rides GET /api/harness (the Live data, swr-cached 4 s); a failure keeps the last map. */
       const pollWt = () => fetch("/api/harness", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((d) => {
-        const m = {}; ((d && d.sessions) || []).forEach((x) => { const c = x && x.name && Array.isArray(x.worktrees) ? x.worktrees.filter((w) => w && w.current)[0] : null; if (c) m[x.name] = c; });
+        const m = {}; ((d && d.sessions) || []).forEach((x) => { if (!x || !x.name) return; const c = Array.isArray(x.worktrees) ? x.worktrees.filter((w) => w && w.current)[0] : null, ag = Array.isArray(x.agent_worktrees) ? x.agent_worktrees : []; if (c || ag.length) m[x.name] = { cur: c || null, agents: ag }; });
         if (d && JSON.stringify(m) !== JSON.stringify(wtMap)) { wtMap = m; render(); }
       }).catch(() => {});
       const paneCtl = paneControl(); $("list-q").before(paneCtl);   // #11065: page "Show session" control
