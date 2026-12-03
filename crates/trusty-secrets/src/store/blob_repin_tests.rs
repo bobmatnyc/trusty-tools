@@ -291,3 +291,38 @@ fn rollback_with_a_lost_blob_restores_from_the_backup() {
     assert_eq!(blob.get(&id), Some(VALUE));
     assert!(rollback(&store, true).unwrap().source == Some("blob"));
 }
+
+/// Why: #12479 — a lost-blob rollback whose write reads back wrong left the
+/// bad item in place: a re-run skipped it as present, migrate saw nothing
+/// lacking and overwrote the backup (the last good copy) with the bad
+/// value. The mismatched item must be removed, the error must name the
+/// count restored, migrate must refuse with the backup byte-for-byte
+/// unchanged, and a clean re-run of rollback must restore the item.
+/// Test: itself.
+#[test]
+fn rollback_with_a_garbled_restore_removes_it_and_keeps_the_backup() {
+    let (items, store, backup) = lost_blob();
+    let id = value_item(&vault(), &key());
+    items.garble_write.lock().unwrap().insert(id.clone());
+
+    let err = rollback(&store, false).unwrap_err().to_string();
+    assert!(err.contains("after restoring 0 items"), "{err}");
+    assert!(!err.contains(VALUE), "{err}");
+    assert!(
+        items.raw(&id).is_none(),
+        "the garbled item was left in place"
+    );
+
+    items.act_as(signed());
+    let err = migrate(&store, &legacy(), false).unwrap_err().to_string();
+    assert!(err.contains("--rollback"), "{err}");
+    assert_eq!(
+        items.raw(&ItemId::backup()).as_deref(),
+        Some(backup.as_str())
+    );
+
+    items.garble_write.lock().unwrap().clear();
+    let report = rollback(&store, false).unwrap();
+    assert_eq!((report.already, report.source), (false, Some("backup")));
+    assert_eq!(store.get(&id).unwrap().unwrap().as_str(), VALUE);
+}
