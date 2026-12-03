@@ -29,7 +29,13 @@ const QUERY_TIMEOUT: Duration = Duration::from_secs(60);
 /// module would raise them: `SQLITE_CORRUPT` (11) and `SQLITE_NOTADB` (26)
 /// are `DatabaseError`, the rest `OperationalError`.
 fn sql_error(stderr: &str) -> ViewsError {
-    let last = stderr.trim().lines().last().unwrap_or_default();
+    // #12299: a parse error is followed by the SQL and a caret line, both
+    // indented; the message is the last unindented line.
+    let last = stderr
+        .lines()
+        .rfind(|l| !l.trim().is_empty() && !l.starts_with(char::is_whitespace))
+        .unwrap_or_default()
+        .trim();
     let mut msg = last.strip_prefix("Error: ").unwrap_or(last);
     for pre in ["Parse error", "Runtime error", "near line"] {
         if let Some(rest) = msg.strip_prefix(pre)
