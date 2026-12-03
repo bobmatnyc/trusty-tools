@@ -384,7 +384,7 @@ test("a trusted click in a child frame lands at the top-frame point", async () =
   const cmds = commands(b);
   const top = await lease(cmds);
   const reply = plain(await act(cmds, "page_click", {ref:"7:22.1", dialog:"dismiss"}, top));
-  assert.deepEqual(reply.result, {document:"D0", frame:{id:7, origin:CHILD}});
+  assert.deepEqual(reply.result, {document:"D0", frame:{id:7, origin:CHILD}, path:"trusted"}); // #12446
   assert.deepEqual(ran(b, "pageTarget").map(c => [c.target.documentIds, c.args]), [[["D7"], ["22.1"]]]);
   const mouse = b.input.filter(([m]) => m === "Input.dispatchMouseEvent").map(([, p]) => [p.type, p.x, p.y]);
   assert.deepEqual(mouse, [["mouseMoved", 110, 220], ["mousePressed", 110, 220], ["mouseReleased", 110, 220]]);
@@ -408,7 +408,7 @@ test("a click waits for a scrolling owner to hold still", async () => {
   const b = browser({frames:form(), allowed:[TOP + "/*", CHILD + "/*"], cdp:{moving:[moved]}});
   const cmds = commands(b);
   const reply = plain(await act(cmds, "page_click", {ref:"7:22.1", dialog:"dismiss"}, await lease(cmds)));
-  assert.deepEqual(reply.result, {document:"D0", frame:{id:7, origin:CHILD}});
+  assert.deepEqual(reply.result, {document:"D0", frame:{id:7, origin:CHILD}, path:"trusted"}); // #12446
   const press = b.input.find(([m, p]) => m === "Input.dispatchMouseEvent" && p.type === "mousePressed")[1];
   assert.deepEqual([press.x, press.y], [110, 220]);
   // An owner that never holds still is not clicked.
@@ -485,7 +485,7 @@ test("a click the child missed names where it landed", async () => {
   const ok = browser({frames:form(), allowed:[TOP + "/*", CHILD + "/*"], cdp:{landed:"owner"}});
   const oc = commands(ok);
   const reply = plain(await act(oc, "page_click", {ref:"7:22.1", dialog:"dismiss"}, await lease(oc)));
-  assert.deepEqual(reply.result, {document:"D0", frame:{id:7, origin:CHILD}});
+  assert.deepEqual(reply.result, {document:"D0", frame:{id:7, origin:CHILD}, path:"trusted"}); // #12446
 });
 
 // #12255: the child and top witnesses are read back, and so removed, exactly once on every way out of a click,

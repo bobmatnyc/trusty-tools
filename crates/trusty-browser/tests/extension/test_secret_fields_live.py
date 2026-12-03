@@ -26,6 +26,9 @@ from pathlib import Path
 
 import pytest
 
+# #12446: every launch carries the keychain flags.
+from chromium_args import with_keychain
+
 sync_api = pytest.importorskip("playwright.sync_api")
 
 EXTENSION = Path(__file__).resolve().parents[2] / "extension"
@@ -158,8 +161,8 @@ def session(profile, extension_copy, port, body, path="/"):
         context = driver.chromium.launch_persistent_context(
             str(profile), channel="chromium", headless=True, ignore_https_errors=True,
             viewport={"width": 800, "height": 600},
-            args=[f"--disable-extensions-except={extension_copy}", f"--load-extension={extension_copy}",
-                  "--host-resolver-rules=MAP a.test 127.0.0.1, MAP b.test 127.0.0.1"])
+            args=with_keychain(f"--disable-extensions-except={extension_copy}", f"--load-extension={extension_copy}",
+                               "--host-resolver-rules=MAP a.test 127.0.0.1, MAP b.test 127.0.0.1"))
         try:
             worker = context.service_workers[0] if context.service_workers else context.wait_for_event("serviceworker")
             page = context.pages[0] if context.pages else context.new_page()

@@ -119,6 +119,7 @@ skills/architect-macos.md|content/instructions/architect/skills/architect-macos.
 skills/architect-improvements.md|content/instructions/architect/skills/architect-improvements.md
 skills/architect-host-admin.md|content/instructions/architect/skills/architect-host-admin.md
 skills/architect-dashboard.md|content/instructions/architect/skills/architect-dashboard.md
+skills/trusty-tools.md|content/instructions/architect/skills/trusty-tools.md
 agents/runner.md|content/instructions/architect/agents/runner.md
 agents/event-extractor.md|content/instructions/architect/agents/event-extractor.md
 agents/improver.md|content/instructions/architect/agents/improver.md
@@ -265,7 +266,6 @@ templates/local/architect.json|crates/trusty-mpm/src/assets/architect/templates/
 templates/local/il-schedule.json|crates/trusty-mpm/src/assets/architect/templates/local/il-schedule.json
 scripts/architect-start.sh|crates/trusty-mpm/src/assets/architect/scripts/architect-start.sh
 scripts/poll-supervise.sh|crates/trusty-mpm/src/assets/architect/scripts/poll-supervise.sh
-scripts/poll-reset-wake.py|crates/trusty-mpm/src/assets/architect/scripts/poll-reset-wake.py
 scripts/rc-restore.sh|crates/trusty-mpm/src/assets/architect/scripts/rc-restore.sh
 scripts/rc-disconnect.sh|crates/trusty-mpm/src/assets/architect/scripts/rc-disconnect.sh
 scripts/session-relaunch.sh|crates/trusty-mpm/src/assets/architect/scripts/session-relaunch.sh

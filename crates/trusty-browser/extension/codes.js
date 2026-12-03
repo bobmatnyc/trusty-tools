@@ -240,6 +240,34 @@ globalThis.TrustyCodes = deps => {
     await changeTable(() => ({}), true);
     return {ok:true, revoked};
   }
-  return {setup, credential, stored, readTable, ended, acknowledged, watchMints,
+
+  // #12437: an upgraded profile kept the per-site host permission and the removed site enrollment's state.
+  // Why: Connect grants the whole profile, so nothing site-scoped from an earlier build may outlive an upgrade.
+  // What: removes every host permission the manifest does not declare (its host_permissions and
+  //   optional_host_permissions, so https://*/* stays), every `site-*` registered script (#11239) and the
+  //   dead workflow `pending` record. Each step runs alone; a failure goes to console.error, never a throw,
+  //   so the worker always starts. A clean profile changes nothing, so it runs at every worker start.
+  // Test: tests/js/grants.test.mjs `an upgrade revokes the old per-site grants and clears their state`,
+  //   `a refused revoke is reported and the worker still connects`.
+  async function retireSiteAccess() {
+    const report = (step, error) => globalThis.console?.error?.("trusty-browser: per-site cleanup (#12437): " + step +
+      ": " + (error?.message ?? error));
+    try {
+      const {host_permissions:hosts = [], optional_host_permissions:optional = []} = chrome.runtime.getManifest();
+      const keep = new Set([...hosts, ...optional]);
+      const {origins = []} = await chrome.permissions.getAll();
+      for (const pattern of origins.filter(o => !keep.has(o))) {
+        try {
+          if (await chrome.permissions.remove({origins:[pattern]}) !== true) report("revoke " + pattern, "not removed");
+        } catch (error) { report("revoke " + pattern, error); }
+      }
+    } catch (error) { report("host permissions", error); }
+    try {
+      const ids = (await chrome.scripting.getRegisteredContentScripts()).map(s => s.id).filter(i => i.startsWith("site-"));
+      if (ids.length) await chrome.scripting.unregisterContentScripts({ids});
+    } catch (error) { report("site scripts", error); }
+    try { await chrome.storage.local.remove("pending"); } catch (error) { report("storage pending", error); }
+  }
+  return {setup, credential, stored, readTable, ended, acknowledged, watchMints, retireSiteAccess,
     unwatch:fresh => watchers.delete(fresh)};
 };

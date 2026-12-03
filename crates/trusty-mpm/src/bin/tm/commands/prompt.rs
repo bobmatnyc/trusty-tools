@@ -7,9 +7,13 @@
 //! composes the same deployment and `claude` launch spec `tm launch` builds
 //! for the project's own checkout ([`compose`]), appends
 //! `-p --output-format stream-json --verbose`, and hands the command to
-//! [`super::prompt_run::run_child`]. Nothing is registered with the daemon and
-//! no tmux session is made, so the run never appears in `tm sessions`.
-//! Claude Code records its own transcript as for any session.
+//! [`super::prompt_run::run_child`]. No tmux session is made and `tm prompt`
+//! registers nothing itself: the run's own hooks record it with the daemon,
+//! and its `SessionEnd` leaves that record Stopped, never live (#9879 AC4).
+//! A run tm kills on a timeout or a signal runs no `SessionEnd` hook, so
+//! [`end_killed_record`] posts that run's `SessionEnd` itself. With no daemon
+//! to reach, [`warn_if_unrecorded`] says so and the run goes on. Claude Code
+//! records its own transcript as for any session.
 //! Test: `prompt_tests.rs` (args, prompt source, argv) and
 //! `tests/tm_prompt_9879.rs` (the built `tm` against a fake `claude`).
 
@@ -76,14 +80,77 @@ pub(crate) async fn run(args: PromptArgs) -> i32 {
         Ok(s) => s,
         Err(e) => return fail(EXIT_FAILED, &e),
     };
+    warn_if_unrecorded().await; // #9879: degrade, never fail closed.
     let cmd = headless_command(&composed.spec);
     let timeout = Duration::from_secs(args.timeout_secs);
     let end = run_child(cmd, &prompt, timeout, shutdown).await;
     drop(composed); // removes the prompt file before any output
+    // #9879: a killed run ran no SessionEnd hook; end its record here.
+    if let Some(id) = end.as_ref().ok().and_then(|e| e.killed_session_id()) {
+        end_killed_record(id, &dir).await;
+    }
     match end {
         Ok(end) => emit(&report(&end, args.json)),
         Err(e) => fail(EXIT_FAILED, &e),
     }
+}
+
+/// How long [`warn_if_unrecorded`] waits for the daemon's health answer.
+const RECORD_PROBE: Duration = Duration::from_secs(2);
+
+/// Warn on stderr when the daemon that records the run cannot be reached.
+///
+/// Why: the run is recorded by its own hooks, which drop their events when no
+/// daemon answers (#9879 AC4). `tm prompt` must still run, but must not leave
+/// the caller believing the run was recorded.
+/// What: resolves the daemon locator as a hook does and probes `GET /health`
+/// within [`RECORD_PROBE`]; any failure prints one warning naming the cause.
+/// It never fails the run.
+/// Test: `an_unreachable_daemon_warns_and_the_run_still_succeeds`,
+/// `a_run_is_recorded_and_ends_stopped`.
+async fn warn_if_unrecorded() {
+    let url = trusty_mpm::core::resolve_daemon_url(None);
+    let daemon = trusty_mpm::client::DaemonClient::new(url);
+    let probe = async {
+        let answer = daemon.get("/health").timeout(RECORD_PROBE).send().await?;
+        answer.error_for_status().map(drop)
+    };
+    if let Err(e) = probe.await {
+        eprintln!(
+            "tm prompt: warning: the tm daemon cannot be reached ({e}); this run will not \
+             be recorded in `tm sessions`"
+        );
+    }
+}
+
+/// End the record of a run tm killed (#9879 AC4).
+///
+/// Why: SIGKILL of the run's group runs no `SessionEnd` hook, so the record
+/// its `SessionStart` registered would read Active until the reaper removes
+/// it.
+/// What: posts one headless-marked `SessionEnd` for `session_id` through the
+/// hook transport (`hook_notify::post_lifecycle_via_socket`), so the daemon's
+/// headless `SessionEnd` branch marks the record Stopped. Best-effort and
+/// bounded at 2 s; it prints nothing, because [`warn_if_unrecorded`] already
+/// named an unreachable daemon, and it never changes the exit code.
+/// Test: `a_timed_out_run_leaves_its_record_stopped`.
+async fn end_killed_record(session_id: &str, dir: &Path) {
+    use trusty_mpm::core::headless_prompt::{HEADLESS_PROMPT_VALUE, mark_payload};
+    let mut payload = serde_json::json!({
+        "hook_event_name": "SessionEnd",
+        "session_id": session_id,
+        "cwd": dir.to_string_lossy(),
+        "reason": "other",
+    });
+    mark_payload(&mut payload, Some(HEADLESS_PROMPT_VALUE));
+    let body = serde_json::json!({
+        "session_id": session_id,
+        "event": "SessionEnd",
+        "payload": payload,
+    });
+    let url = trusty_mpm::core::resolve_daemon_url(None);
+    let client = trusty_mpm::client::http_client::default_client();
+    super::hook_notify::post_lifecycle_via_socket(&client, &url, &body).await;
 }
 
 fn fail(code: i32, err: &anyhow::Error) -> i32 {
@@ -142,7 +209,7 @@ impl Drop for Composed {
 /// Why: acceptance needs the same PM instructions, agents, skills, MCP and
 /// hooks as `tm launch`; reusing its steps keeps the two from drifting.
 /// What: the steps of `tm launch` for a checkout run in place (no
-/// `--worktree`), minus the daemon registration and tmux: the Claude Code
+/// `--worktree`), minus the launch registration and tmux: the Claude Code
 /// version floor, `prepare_isolated_session_under` (agents, skills, output
 /// style), the config-dir relocation, the PM prompt for the resolved profile,
 /// the sandbox, the MCP and `--settings` carrier files, and

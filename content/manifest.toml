@@ -351,6 +351,10 @@ path = "instructions/architect/skills/tm-fleet-check.md"
 version = "0.1.0"
 
 [[member]]
+path = "instructions/architect/skills/trusty-tools.md"
+version = "0.1.0"
+
+[[member]]
 path = "instructions/output-styles/owner-plain.md"
 version = "1.0.1"
 
@@ -684,7 +688,7 @@ version = "1.0.0"
 
 [[member]]
 path = "skills/tm-ticketing.md"
-version = "2.3.1"
+version = "2.4.0"
 
 [[member]]
 path = "skills/tm-tool-usage-guide.md"

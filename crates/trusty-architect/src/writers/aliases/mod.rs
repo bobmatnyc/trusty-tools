@@ -14,7 +14,7 @@
 //! Test: the `aliases` recordings in `tests/replay_writers.rs`.
 
 mod check;
-mod cli;
+pub(crate) mod cli; // #12291 W3c-5: the hook loads the alias table
 
 use std::collections::{HashMap, HashSet};
 

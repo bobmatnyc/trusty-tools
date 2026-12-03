@@ -184,6 +184,11 @@ path = "src/bin/trusty-architect-il-jobs.rs"
 name = "trusty-architect-tasks"
 path = "src/bin/trusty-architect-tasks.rs"
 
+# #12291 W3c-3: the ported per-turn hooks, one verb each.
+[[bin]]
+name = "trusty-architect-hooks"
+path = "src/bin/trusty-architect-hooks.rs"
+
 [dependencies]
 # #9171 A1: dependencies are limited to std, serde, thiserror, tracing and
 # libc. A2 adds serde/serde_json for the parity JSON; regex and hashing are
@@ -205,6 +210,8 @@ unicode-normalization = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+# #12302: a reference inflater for the server port's hand-written gzip (tests only).
+flate2 = { workspace = true }
 # #12146: the cross-process lock around the replay tests' example build.
 fd-lock = { workspace = true }
 # Temporary transcript and quiet-list directories in the ported tests.

@@ -178,6 +178,12 @@ crates/trusty-architect/tests/fixtures/replay/dashboard_updates/cli-list-docs-fa
 crates/trusty-architect/tests/fixtures/replay/dashboard_updates/cli-note-dir.json	ARCH_ID	1
 crates/trusty-architect/tests/fixtures/replay/dashboard_updates/cli-note-jsonl.json	ARCH_ID	5
 crates/trusty-architect/tests/fixtures/replay/dashboard_updates/cli-note-noinbox-jsonl.json	ARCH_ID	4
+crates/trusty-architect/tests/fixtures/serve/cases.json	BRIEF_PATH	5
+crates/trusty-architect/tests/fixtures/serve/expected.json	BRIEF_PATH	5
+crates/trusty-architect/tests/fixtures/serve/tree/archive/architect/local/briefs/2025-01-01-old.md	BRIEF_PATH	1
+crates/trusty-architect/tests/fixtures/serve/tree/docs/briefs/2026-01-01-b.md	BRIEF_PATH	1
+crates/trusty-architect/tests/fixtures/serve/tree/docs/briefs/secret-review.md	BRIEF_PATH	1
+crates/trusty-architect/tests/fixtures/serve/views.json	BRIEF_PATH	1
 crates/trusty-architect/tests/self_ctx_ported.rs	OPERATOR_PATH	1
 crates/trusty-browser/README.md	HOSTNAME	1
 crates/trusty-browser/extension/worker.js	HOSTNAME	2
@@ -1629,7 +1635,7 @@ scripts/sandbox_code_daemon.sh	HOSTNAME	7
 scripts/sandbox_code_daemon_selftest.sh	HOSTNAME	4
 scripts/sandbox_daemon.sh	HOSTNAME	9
 scripts/sandbox_daemon_selftest.sh	HOSTNAME	17
-scripts/sandbox_daemon_selftest.sh	OPERATOR_PATH	23
+scripts/sandbox_daemon_selftest.sh	OPERATOR_PATH	26
 scripts/sandbox_daemon_selftest.sh	SLACK_ID	3
 scripts/sandbox_memory_daemon.sh	HOSTNAME	8
 scripts/sandbox_memory_daemon_selftest.sh	HOSTNAME	11

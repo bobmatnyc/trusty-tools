@@ -105,6 +105,7 @@ pub(super) fn text(body: &str) -> ChatResponse {
         AssistantMessage {
             content: Some(body.into()),
             tool_calls: vec![],
+            reasoning: Vec::new(),
         },
         "stop",
     )
@@ -123,6 +124,7 @@ pub(super) fn tool_call(name: &str, args: serde_json::Value) -> ChatResponse {
                     arguments: args.to_string(),
                 },
             }],
+            reasoning: Vec::new(),
         },
         "tool_calls",
     )

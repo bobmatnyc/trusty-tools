@@ -576,6 +576,37 @@ pub fn finish(placements: &[Placement], verify: bool) -> Option<DeploymentAudit>
     )
 }
 
+/// The finisher for a run, by its `--no-service` decision (#12485).
+///
+/// Why: the audit's running-version probe starts trusty-analyze (#6350), so an
+/// opted-out install must not take it; digests and `--version` still run.
+/// What: [`finish`] when services are enabled, else [`finish`] with
+/// [`no_daemon_probe`] in place of the daemon probe.
+/// Test: `no_service_audit_probes_no_daemon_12485`.
+pub fn finisher_for(service_enabled: bool) -> &'static Finisher<'static> {
+    if service_enabled {
+        &finish
+    } else {
+        &finish_without_daemons
+    }
+}
+
+/// [`finish`] with [`no_daemon_probe`] in place of the daemon probe (#12485).
+fn finish_without_daemons(placements: &[Placement], verify: bool) -> Option<DeploymentAudit> {
+    finish_at(
+        default_record_path(),
+        placements,
+        verify,
+        &ProcessRunner::probe(),
+        &no_daemon_probe,
+    )
+}
+
+/// The running-version answer under `--no-service`: no daemon is asked (#12485).
+pub fn no_daemon_probe(_crate_name: &str) -> RunningVersion {
+    RunningVersion::NotApplicable
+}
+
 /// [`finish`] with its dependencies named.
 ///
 /// What: writes the record when anything was placed; a write failure returns a

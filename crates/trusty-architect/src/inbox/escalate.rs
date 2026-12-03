@@ -98,13 +98,12 @@ fn py_eq(a: &PyValue, b: &PyValue) -> bool {
 /// # Errors
 /// An I/O error while saving the state file.
 pub(crate) fn escalate(
-    inbox: &Inbox,
     wake: &[Message],
     now: f64,
     sync: &dyn SummarySync,
+    state: &EscalationState,
 ) -> std::io::Result<PyValue> {
-    let path = inbox.path("pm-escalation.json");
-    let st = load_dict(&path);
+    let st = load_dict(&state.read);
     let since = get(&st, "since")
         .filter(|v| truthy(v))
         .and_then(py_float)
@@ -174,9 +173,30 @@ pub(crate) fn escalate(
             .collect(),
     );
     if !py_eq(&new, &old) {
-        save(&path, &new)?;
+        save(&state.write, &new)?;
     }
     Ok(new)
+}
+
+/// Where [`escalate`] reads and writes `pm-escalation.json`.
+// #12291 W3c-5: the hook's live sources read the live file and write a shadow.
+#[derive(Debug, Clone)]
+pub struct EscalationState {
+    /// The file the state is read from.
+    pub read: std::path::PathBuf,
+    /// The file the new state is saved to.
+    pub write: std::path::PathBuf,
+}
+
+impl EscalationState {
+    /// The script's own file, read and written in place.
+    pub fn live(inbox: &Inbox) -> Self {
+        let path = inbox.path("pm-escalation.json");
+        Self {
+            read: path.clone(),
+            write: path,
+        }
+    }
 }
 
 /// Why: `inject_block()`; the prompt hook shows unread wake messages on every call (no dedupe).
@@ -190,8 +210,21 @@ pub fn inject_block(
     now: f64,
     sync: &dyn SummarySync,
 ) -> std::io::Result<Option<String>> {
+    inject_block_at(inbox, now, sync, &EscalationState::live(inbox))
+}
+
+/// [`inject_block`] with the escalation state at `state` (#12291 W3c-5).
+///
+/// # Errors
+/// An I/O error from [`escalate`].
+pub fn inject_block_at(
+    inbox: &Inbox,
+    now: f64,
+    sync: &dyn SummarySync,
+    state: &EscalationState,
+) -> std::io::Result<Option<String>> {
     let wake = inbox.unread(true);
-    let esc = escalate(inbox, &wake, now, sync)?;
+    let esc = escalate(&wake, now, sync, state)?;
     if wake.is_empty() {
         return Ok(None);
     }
@@ -213,7 +246,8 @@ pub fn inject_block(
     let shown_mcp: Vec<&&Message> = shown.iter().filter(|m| needs(m)).collect();
     let shown_pm: Vec<&&Message> = shown.iter().filter(|m| !needs(m)).collect();
     if !shown_mcp.is_empty() {
-        lines.push("MCP MESSAGES UNREAD (outside agent waits on a reply; answer with: python3 scripts/architect-mcp.py reply <id> \"<text>\", which also acks; pm_intake.py ack is refused)".to_owned());
+        // #12320 (bundled #12249): name only seeded commands; none writes a reply yet.
+        lines.push("MCP MESSAGES UNREAD (outside agent waits on a reply; no seeded command writes one yet; pm_intake.py ack is refused, so ack without a reply with: python3 scripts/pm_intake.py ack <id> --outcome ... --no-reply-needed)".to_owned());
         lines.extend(shown_mcp.iter().map(|m| format!("[MCP] {}", line(m))));
     }
     if !shown_pm.is_empty() {

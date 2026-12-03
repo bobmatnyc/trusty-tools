@@ -49,8 +49,7 @@ pub struct Deps<'a> {
     pub stdin: &'a mut dyn std::io::Read,
 }
 
-const USAGE: &str =
-    "usage: trusty-architect-tasks {task-progress,task-tokens,track-gh,task-ingest} ...\n";
+const USAGE: &str = "usage: trusty-architect-tasks {task-progress,task-tokens,track-gh,task-ingest,factory-tasks,task-tag,task-pulse,task-steer,task-reconcile,goal-reconcile,work-driver} ...\n";
 
 /// tm's claude-config dir, relative to the config dir.
 pub(crate) const CLAUDE_CONFIG_REL: &str = ".trusty-tools/trusty-mpm/claude-config";
@@ -114,6 +113,15 @@ pub fn run(argv: &[String], deps: &mut Deps<'_>) -> Outcome {
         "task-tokens" => "task_tokens.py",
         "track-gh" => "track_gh.py",
         "task-ingest" => "task_ingest.py",
+        // #12293: the W3d2 verbs.
+        "factory-tasks" => "factory_tasks.py",
+        "task-tag" => "task_tag.py",
+        "task-pulse" => "task_pulse.py",
+        // #12471: the W3d3 verbs.
+        "task-steer" => "task_steer.py",
+        "task-reconcile" => "task_reconcile.py",
+        "goal-reconcile" => "goal_reconcile.py",
+        "work-driver" => "work_driver.py",
         _ => return outcome(String::new(), USAGE.to_owned(), 2),
     };
     let Some(checkout) = deps.checkout else {
@@ -125,6 +133,12 @@ pub fn run(argv: &[String], deps: &mut Deps<'_>) -> Outcome {
         "task-progress" => task_progress(args, checkout, &shadow, deps),
         "task-tokens" => task_tokens(args, &shadow, deps),
         "track-gh" => track_gh(args, checkout, &shadow, deps),
+        "factory-tasks" | "task-tag" | "task-pulse" => {
+            super::cli_w3d2::run(verb, args, checkout, &shadow, deps)
+        }
+        "task-steer" | "task-reconcile" | "goal-reconcile" | "work-driver" => {
+            super::cli_w3d3::run(verb, args, checkout, &shadow, deps)
+        }
         _ => super::cli_ingest::run(args, checkout, &shadow, deps),
     }
 }
@@ -227,7 +241,7 @@ fn task_progress(
 /// removes the temp file and leaves the previous trial ledger as it was.
 /// An absent live ledger copies nothing.
 /// Test: `cli_task_progress_recopies_the_live_ledger_every_run`.
-fn seed_ledger(shadow: &ShadowRoot, live_state: &Path) -> Result<(), String> {
+pub(crate) fn seed_ledger(shadow: &ShadowRoot, live_state: &Path) -> Result<(), String> {
     // #12292: re-copied on every run, atomically (temp file, then rename).
     if !live_state.exists() {
         return Ok(());

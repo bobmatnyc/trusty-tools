@@ -1,0 +1,9 @@
+{
+  "feedback": {
+    "status": "new",
+    "to": "task"
+  },
+  "status": "open",
+  "title": "Feedback to task",
+  "version": 1
+}

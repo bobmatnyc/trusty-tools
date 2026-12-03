@@ -51,7 +51,7 @@ A document over about 2,000 tokens: do not read it whole. Run `trusty-summarizer
 When the outline did not lead to the content you needed, log it: `trusty-summarizer miss <file> --question "<what you sought>" [--category wrong-lines|not-in-lines|find-empty|conversion-lost]`.
 
 <!-- rule:research/summarizer-missing-fallback -->
-If the shell cannot find `trusty-summarizer`, read the file directly and carry on; do not stop or retry.
+If `trusty-summarizer` is absent or says `worker_missing`, read the file directly; do not stop or retry.
 
 ## Memory Management
 

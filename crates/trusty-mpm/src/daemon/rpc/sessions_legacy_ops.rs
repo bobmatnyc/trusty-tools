@@ -458,6 +458,18 @@ pub fn recent_events(state: &Arc<DaemonState>) -> EventsResponse {
     }
 }
 
+/// The daemon's own recent events (`GET /events/daemon/poll`,
+/// `mpm.events.daemon_poll`), e.g. `ci_transition` (#12049).
+///
+/// Test: `a_watch_transition_is_readable_where_tm_events_reads_12049`.
+pub fn recent_daemon_events(
+    state: &Arc<DaemonState>,
+) -> crate::daemon::api::types::DaemonEventsResponse {
+    crate::daemon::api::types::DaemonEventsResponse {
+        events: state.action_events().recent_daemon_events(),
+    }
+}
+
 /// One session's slice of the ring buffer (`GET /sessions/{id}/events/poll`,
 /// `mpm.sessions.events_poll`).
 ///
@@ -687,7 +699,8 @@ where
 /// Test: `parity_hooks_ingest_leaves_the_same_event_log_on_both_transports`,
 /// `parity_hooks_ingest_malformed_id_agrees_across_transports`,
 /// `a_forged_session_start_after_another_event_binds_nothing_8984`,
-/// `an_in_flight_session_start_still_binds_8984`.
+/// `an_in_flight_session_start_still_binds_8984`,
+/// `a_headless_run_is_recorded_and_ends_stopped_9879`.
 pub async fn ingest_hook(
     state: &Arc<DaemonState>,
     post: HookPost,
@@ -739,9 +752,10 @@ pub async fn ingest_hook(
     // using the incoming UUID, so discovery and `POST /sessions` are not the
     // only ways a session enters state. The workdir is left empty here and
     // enriched later by a snapshot or subsequent events.
-    // #9879: a `tm prompt` run leaves no session behind.
+    // #9879 AC4: a `tm prompt` run is registered like any session; only the
+    // cwd correlation and the managed SessionEnd below skip it.
     let headless = crate::core::headless_prompt::payload_is_headless(&post.payload);
-    if post.event == HookEvent::SessionStart && !headless && state.session(session).is_none() {
+    if post.event == HookEvent::SessionStart && state.session(session).is_none() {
         let mut new_session = Session::new(session, String::new(), ControlModel::Tmux, None);
         new_session.status = SessionStatus::Active;
         state.register_session(new_session);
@@ -757,6 +771,11 @@ pub async fn ingest_hook(
     }
     if post.event == HookEvent::SessionEnd && !headless {
         handle_session_end(state, &post.session_id).await;
+    }
+    // #9879 AC4: a print-mode run has ended for good, so its record reads
+    // Stopped now rather than Active until the reaper removes it.
+    if post.event == HookEvent::SessionEnd && headless {
+        state.update_session(&session, |s| s.status = SessionStatus::Stopped);
     }
 
     // #2621 (code-critic MEDIUM): the idle-park surface+auto-nudge dispatch

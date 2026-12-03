@@ -1,6 +1,6 @@
 {
   "export_manifest": "scripts/architect_export_manifest.txt",
-  "export_manifest_sha256": "72951f654e50dd7843eabb65149ad055f69155a6189307672193d70bf0a490ba",
+  "export_manifest_sha256": "eae2ad62fecffa15bc22793d6fcce62ac9fb0ae08a14822d48502c5048fc03fc",
   "files": {
     "agents/drift-guard.md": "a1dc95370f2ba7c5a0dd22e505556b701c6f331a51c4e2e95fe0ee45cf40b9a6",
     "agents/event-extractor.md": "474a1373fa089e151d239f4f43c6aeb32cbdab362b985ca4db16ef59998ced2a",
@@ -87,7 +87,7 @@
     "scripts/fleet_poll_wake.py": "ac1def97f4e12d3bf5876aea07507a631328343731378136175f6ca4a55d9476",
     "scripts/fleet_poll_watchdog.py": "b5527411bf6b32c4d6e7e52e78588672d7c35deb3b15c4e4badf2f8e4dcd173f",
     "scripts/ids36.py": "965a1634bf90927d041f939727d7e558f8b397ae51605cc076c5d701e6d4256e",
-    "scripts/il-archive.py": "8ed22d8c6fdfae7153a3a8bebc71adbd339dbb1faad795617c3b2cede3a73745",
+    "scripts/il-archive.py": "e1b7ea46cb130c57549eb888666b791554e0ee8d12058a6f798ca7a42315a247",
     "scripts/il-cron.py": "2eb11a753d8700bbbfbe5f60022803dec333071a5fda6a141036c72a30a80f8c",
     "scripts/il_remind.py": "f74d248d8cd96b1ff70d2039b5a18cec68db722b962ec81cbe51c90da15ea788",
     "scripts/il_timeline.py": "51b2b4cc2a3749a6ca4b955adc2c0b2000d40c6a4cb36c9dd6bb1e8b70b6bd6f",
@@ -103,7 +103,6 @@
     "scripts/pm-notify.sh": "5e387052fad3098d8c7278d043ea7a850da9cfbd6783466f4fb2250d7ef81467",
     "scripts/pm_cursor.py": "c65b05f295447916b1db52b8d761ca11ecc189f16c4fb39fbbd67cf2d4ee495e",
     "scripts/pm_intake.py": "7eca094f36470db50452e87ab491e9211e42a3d912e9fd38f8d9cd32d70cad48",
-    "scripts/poll-reset-wake.py": "966b64a284a0a6d26cdbbe9328c889814a7ce6a769d9a7ef6a1a30f3ef9cd413",
     "scripts/poll-supervise.sh": "909bd3acb5cb412a8c85670e3a935e9862cf31ae333c9ee79f5b7dc57d087724",
     "scripts/posted.sh": "9b0d351baf5dc8e049ac6e69bf7131398860590e0fb6fd0c071308cb6f18a721",
     "scripts/quiet-sessions.py": "d7bb4e96dd47cde2c42a3311c9c71c921925448b1a2544ae34af6cfb57ad9094",
@@ -154,6 +153,7 @@
     "skills/tm-architect-setup.md": "2ef85ab70b51c65fd067d302963c1b127e864e2b6cfb70fafb69b791ee5af190",
     "skills/tm-context-refresh.md": "2a92a066c73c6ebce7b3f07cbf1030936e0aebabf5d4f27d3d3685dc71abce54",
     "skills/tm-fleet-check.md": "8e41b332fcb147ddf9d81d95936315986e5768c4efcd9d91a4149f2e3e7b55fd",
+    "skills/trusty-tools.md": "453b8b783de48c4108e8d2b580a93c375e7a611ba3f10ae64e010b3e23004f9f",
     "templates/CLAUDE.md": "8cbd43884a0083503240583cae8536414f82205c867aeabdddfc9537ad6c004b",
     "templates/dashboard/index.html": "e37b67b4ca02b12d201496f0332ae853ace546ec4ccc1e25c16e3d2317eecf78",
     "templates/dashboard/live.html": "5e51bb7de3b355b25c6c68ab8fa28d788512c76f7bad2fc175bf27b6cd5db976",

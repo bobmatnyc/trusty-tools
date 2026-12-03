@@ -162,6 +162,8 @@ pub(super) struct ConverseStreamDecoder {
     slots: HashMap<i32, usize>,
     /// Next dense slot to hand out.
     next_slot: usize,
+    /// #12453: reasoning blocks rebuilt from their deltas.
+    reasoning: super::reasoning::StreamedReasoning,
 }
 
 impl ConverseStreamDecoder {
@@ -188,14 +190,17 @@ impl ConverseStreamDecoder {
     /// stop reason (lowercased and parsed exactly as the non-streaming path
     /// does, so `chat` and `chat_stream` report the SAME `finish_reason`
     /// string); `Metadata` records usage when present (and fabricates nothing
-    /// when absent — Bedrock omits it on some guardrail paths). Every other
-    /// variant (`MessageStart`, `ContentBlockStop`, image/citation/reasoning
-    /// deltas, and any SDK `Unknown` future variant) is a structural marker
+    /// when absent — Bedrock omits it on some guardrail paths); a
+    /// `ContentBlockDelta::ReasoningContent` is folded into its block and
+    /// yields `None` until the terminal event (#12453). Every other
+    /// variant (`MessageStart`, `ContentBlockStop`, image/citation deltas, and
+    /// any SDK `Unknown` future variant) is a structural marker
     /// with nothing to forward and yields `None`.
     /// Test: `super::tests::stream_forwards_text_deltas_in_order`,
     /// `super::tests::stream_ignores_structural_events`,
     /// `super::tests::stream_maps_tool_use_fragments`,
-    /// `super::tests::stream_carries_usage_and_stop_reason_in_terminal`.
+    /// `super::tests::stream_carries_usage_and_stop_reason_in_terminal`,
+    /// `super::reasoning_tests::streamed_reasoning_reaches_the_assembled_response`.
     pub(super) fn push(&mut self, event: ConverseEvent) -> Option<ChatStreamEvent> {
         match event {
             ConverseEvent::ContentBlockStart(ev) => match ev.start() {
@@ -213,6 +218,11 @@ impl ConverseStreamDecoder {
             ConverseEvent::ContentBlockDelta(ev) => match ev.delta() {
                 Some(ContentBlockDelta::Text(text)) if !text.is_empty() => {
                     Some(ChatStreamEvent::Delta(text.clone()))
+                }
+                // #12453: reasoning is held whole for the terminal event.
+                Some(ContentBlockDelta::ReasoningContent(delta)) => {
+                    self.reasoning.push(ev.content_block_index(), delta);
+                    None
                 }
                 Some(ContentBlockDelta::ToolUse(delta)) => {
                     let index = self.slot_for(ev.content_block_index());
@@ -257,12 +267,15 @@ impl ConverseStreamDecoder {
     /// stream, so the terminal summary can only be built once the receiver is
     /// exhausted.
     /// What: a `Done` carrying the recorded finish reason (`None` if Bedrock
-    /// never sent `MessageStop`) and usage (zeroed if no `Metadata` arrived).
-    /// Test: `super::tests::stream_carries_usage_and_stop_reason_in_terminal`.
+    /// never sent `MessageStop`), usage (zeroed if no `Metadata` arrived) and
+    /// the whole reasoning blocks (#12453).
+    /// Test: `super::tests::stream_carries_usage_and_stop_reason_in_terminal`,
+    /// `super::reasoning_tests::streamed_reasoning_reaches_the_assembled_response`.
     pub(super) fn finish(&self) -> ChatStreamEvent {
         ChatStreamEvent::Done(StreamCompletion {
             finish_reason: self.finish_reason.clone(),
             usage: self.usage,
+            reasoning: self.reasoning.finish(),
         })
     }
 
