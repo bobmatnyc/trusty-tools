@@ -27,6 +27,8 @@ cache tokens, null when unknown) and `events` (its last tool calls: epoch, tool 
 user_state is "sleeping", else slow. SendMessage sends count as relays: the `relays` source is ok when any send is in the window.
 Subagent-to-session join: the transcript session directory name is matched to the tmux session whose newest event carries that session_id; else
 the directory's cwd owner (events cwd); a session with no event at all is matched to a transcript dir by name (tm-<stem>[-NN] -> dir ending -<stem>).
+Each session also carries `worktrees`: the rows collect_worktrees read from `git worktree list --porcelain` in its pane cwd (else its project path),
+[] when that is not a git repo; the caller computes them, build() makes no git call. Read-only.
 Never serves transcript content for agents: only agentType, description, tool NAMEs and file basenames, token counts and times.
 Docs tab (ar-Tea): `docs` lists files written or edited (Write/Edit/MultiEdit tool_use) in the last DOC_WINDOW_S by fleet sessions and
 the Architect, read incrementally from the session and subagent transcripts of the joined cwds plus the Architect's own; newest first, one row per
@@ -51,7 +53,7 @@ from datetime import datetime, timezone
 
 import dashboard_archctx
 from dashboard_fleet import (  # noqa: F401  (#10571: split out, re-exported for callers and tests)
-    FACTORY_DONE, FACTORY_TASK, GONE_KEEP_S, PAUSED_DOC, POLLER, STATUSES, _iso_epoch, architect_state, collect_messages, dir_mtime, factory_sessions, fleet_status, map_state, resolve_target, session_status, session_tasks, tmux_sessions)
+    FACTORY_DONE, FACTORY_TASK, GONE_KEEP_S, PAUSED_DOC, POLLER, STATUSES, _iso_epoch, architect_state, collect_messages, dir_mtime, factory_sessions, fleet_status, map_state, collect_worktrees, pane_cwds, parse_worktrees, resolve_target, session_status, session_tasks, tmux_sessions)
 from dashboard_harness_base import (  # noqa: F401  (#10571: split out, re-exported)
     ACTIVITY_S, IDLE_PARK_MIN, SLOW_TOKENS_1H, TAIL_BYTES, TEXT_MAX, WINDOW_S, _SECRET, _iso, one_line, read_json, tail_json,
     tail_lines, CACHE_TTL_S, HarnessCache)
@@ -438,8 +440,8 @@ def doc_diff(doc_id_, now=None):
 # ---- session status: the four labels every surface shows (the owner 2026-10-25 12:02Z) ----
 
 
-def build(inbox, projects_dir, session_docs, item_docs, now=None, project_cwds=None, roots=None, goal_docs=None, user_state=None, tmux=None):
-    """Snapshot dict. session_docs/item_docs/goal_docs are the store docs' `data` dicts; project_cwds = {session: cwd} fallback."""
+def build(inbox, projects_dir, session_docs, item_docs, now=None, project_cwds=None, roots=None, goal_docs=None, user_state=None, tmux=None, worktrees=None):
+    """Snapshot dict. session_docs/item_docs/goal_docs are the store docs' `data` dicts; project_cwds = {session: cwd} fallback; worktrees = {session: rows} from collect_worktrees."""
     now = time.time() if now is None else now
     live = read_json(os.path.join(inbox, "dashboard-live.json"))
     feed = read_json(os.path.join(inbox, "dashboard-feed.json"))
@@ -505,7 +507,8 @@ def build(inbox, projects_dir, session_docs, item_docs, now=None, project_cwds=N
         sessions.append({"name": n, "goal": gid, "goal_title": gtitle, "state": map_state(raw, idle, fd.get("out_tokens_1h"), blocked, ags, messaged=msg_at.get(n, 0) >= now - ACTIVITY_S),
                          "status": session_status(doc.get("state"), (n in tmux) if tmux is not None else n in (live or {}), raw, any(a["state"] in ("ok", "slow") for a in ags)),
                          "raw_state": raw, "idle_min": idle, "ctx_k": fd.get("ctx_k"), "tokens_1h": fd.get("out_tokens_1h"),
-                         "summary": one_line(doc.get("summary"), 200), "agents": ags, "tasks": session_tasks(n, item_docs, fac)})
+                         "summary": one_line(doc.get("summary"), 200), "agents": ags, "tasks": session_tasks(n, item_docs, fac),
+                         "worktrees": (worktrees or {}).get(n, [])})
     arch = dashboard_archctx.architect_ctx(projects_dir, (roots or {}).get("architect"))
     arch["state"] = architect_state(dir_mtime(projects_dir, arch_dir) if arch_dir else 0, max(m["epoch"] for m in msgs) if msgs else 0, user_state, now)
     return {"generated": datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "epoch": int(now),

@@ -65,6 +65,8 @@ h3{font:600 var(--fs-xs) var(--font-mono);text-transform:uppercase;letter-spacin
 .arow{display:flex;align-items:center;gap:8px;width:100%;text-align:left;background:var(--surface-1);border:1px solid var(--line);border-radius:var(--r-md);padding:4px 8px;cursor:pointer}
 .arow svg{width:24px;height:24px;flex:none}.arow .ty{font:700 var(--fs-xs) var(--font-mono)}.arow .tk{flex:1;min-width:0;font-size:var(--fs-xs);overflow-wrap:anywhere}.arow .st{font:var(--fs-xs) var(--font-mono);color:var(--ink-2)}
 .empty{color:var(--ink-2);font-size:var(--fs-xs)}
+.wt{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;background:var(--surface-1);border:1px solid var(--line);border-radius:var(--r-md);padding:4px 8px}.wt.cur{border-color:var(--ink-2)}
+.wt .wp{flex:1 1 100%;min-width:0;font:var(--fs-xs) var(--font-mono);overflow-wrap:anywhere;user-select:text}.wt .wb{font:700 var(--fs-xs) var(--font-mono)}.wt .wf{font-size:var(--fs-xs);color:var(--ink-2)}
 /* side panel (ar-Tea): Events and Docs tabs; right column overlay */
 #side{position:fixed;z-index:10;top:var(--hh,48px);right:0;bottom:0;width:min(340px,92%);background:var(--surface-0);border-left:1px solid var(--line);display:flex;flex-direction:column;box-shadow:var(--shadow-lg)}
 #side[hidden]{display:none}
@@ -335,6 +337,12 @@ function agentView(h, a) {
     '<div class="dbody"><div class="status">' + esc(a.task || "(no description)") + '</div><div class="chips"><span>' + PSL[a.ps] + "</span><span>" + mmss(elapsed(a)) + "</span><span>&darr; " + kt(a.tok) + " tokens</span><span>" + esc(a.act || "") + "</span></div>" +
     '<div class="empty">' + (a.branch ? "worktree branch " + esc(a.branch) : "runs in the harness checkout") + " &middot; id " + esc(a.id) + "</div></div>";
 }
+/* the git worktrees of the session's repository (read-only list from the server); no section when there are none */
+function worktreesView(h) {
+  const w = h.wt || [];
+  if (!w.length) return "";
+  return "<div><h3>Worktrees (" + w.length + ')</h3><div class="alist">' + w.map((x) => '<div class="wt' + (x.current ? " cur" : "") + '"><span class="wp">' + esc(x.path) + '</span><span class="wb">' + (x.bare ? "bare" : x.detached ? "detached " + esc(x.short) : esc(x.branch || x.short)) + "</span>" + (x.current ? '<span class="wf">this session</span>' : "") + (x.locked ? '<span class="wf">locked</span>' : "") + (x.prunable ? '<span class="wf">prunable</span>' : "") + "</div>").join("") + "</div></div>";
+}
 function harnessView(h) {
   const t = GOALS[h.goal];
   const ageTxt = h.idle != null && h.idle > 0 ? " " + h.idle + " min idle" : "";
@@ -342,7 +350,7 @@ function harnessView(h) {
     '<div class="dbody"><div class="status"><b>' + pmLabel(h) + ageTxt + "</b> &middot; " + esc(h.now || "(no summary)") + "</div>" +
     '<div class="chips"><span>' + esc(h.goal ? h.goal + " " + (t || "") : "no goal recorded") + "</span><span>" + (h.ctx != null ? "ctx " + h.ctx + "k" : "ctx n/a") + "</span><span>" + kt(h.tok1h) + " out tokens / h</span></div>" +
     "<div><h3>Asked of it (out)</h3>" + msgs(h.asked, "in") + "</div><div><h3>Reported back (in)</h3>" + msgs(h.reported, "out") + "</div>" +
-    "<div><h3>Subagents (" + h.agents.filter((a) => !a.leaving).length + ')</h3><div class="alist">' + (h.agents.length ? h.agents.filter((a) => !a.leaving).map((a) => '<button class="arow" data-a="' + esc(a.id) + '" data-h="' + esc(h.name) + '" data-key="r:' + esc(a.id) + '"><svg viewBox="0 0 36 36" aria-hidden="true">' + agentShape(a, Math.min(13, agentR(a)), 18) + '</svg><span class="ty">' + esc(a.type) + '</span><span class="tk">' + esc(a.task) + '</span><span class="st">' + mmss(elapsed(a)) + " &middot; " + kt(a.tok) + "</span></button>").join("") : '<div class="empty">No agents running.</div>') + "</div></div></div>";
+    "<div><h3>Subagents (" + h.agents.filter((a) => !a.leaving).length + ')</h3><div class="alist">' + (h.agents.length ? h.agents.filter((a) => !a.leaving).map((a) => '<button class="arow" data-a="' + esc(a.id) + '" data-h="' + esc(h.name) + '" data-key="r:' + esc(a.id) + '"><svg viewBox="0 0 36 36" aria-hidden="true">' + agentShape(a, Math.min(13, agentR(a)), 18) + '</svg><span class="ty">' + esc(a.type) + '</span><span class="tk">' + esc(a.task) + '</span><span class="st">' + mmss(elapsed(a)) + " &middot; " + kt(a.tok) + "</span></button>").join("") : '<div class="empty">No agents running.</div>') + "</div></div>" + worktreesView(h) + "</div>";
 }
 function renderDrawer() {
   const d = $("drawer"), h = ui.h && findH(ui.h);
@@ -756,7 +764,7 @@ function ingest(snap) {
     if (s.goal && s.goal_title) GOALS[s.goal] = s.goal_title;
     const st4 = ST4[s.status] ? s.status : PSL[s.state];
     if (h.ps !== undefined && h.st4 !== st4) logTo(h, nowS(), pmLabel(h) + " -> " + st4);
-    Object.assign(h, { st4: st4, goal: s.goal, ps: s.state, idle: s.idle_min, ctx: s.ctx_k == null ? null : Math.round(s.ctx_k), tasks: s.tasks || [], now: s.summary, tok1h: s.tokens_1h || 0 });
+    Object.assign(h, { st4: st4, goal: s.goal, ps: s.state, idle: s.idle_min, ctx: s.ctx_k == null ? null : Math.round(s.ctx_k), tasks: s.tasks || [], wt: s.worktrees || [], now: s.summary, tok1h: s.tokens_1h || 0 });
     const ids = new Set();
     s.agents.forEach((x) => {
       ids.add(x.id);

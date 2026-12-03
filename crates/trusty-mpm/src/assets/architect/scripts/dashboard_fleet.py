@@ -5,13 +5,16 @@ Why: dashboard_harness.py passed the 500-SLOC cap; the status mapping, the tmux 
 cohesive block.
 What: collect_messages, resolve_target, dir_mtime, architect_state, map_state, the four STATUSES with
 session_status and fleet_status (POLLER, the Architect's own poller session, is never a managed session),
-tmux_sessions, and the factory task helpers. dashboard_harness.py re-exports every name.
-Test: tests/test_dashboard_harness.py, tests/test_dashboard_routes.py
+tmux_sessions, the factory task helpers, and the session worktree list (pane_cwds, parse_worktrees,
+collect_worktrees: read-only `git worktree list --porcelain`, one row per worktree of a session's repository).
+dashboard_harness.py re-exports every name.
+Test: tests/test_dashboard_harness.py, tests/test_dashboard_routes.py, tests/test_dashboard_worktrees.py
 """
 import glob
 import os
 import re
 import subprocess
+import sys
 import time
 from datetime import datetime, timezone
 
@@ -163,3 +166,99 @@ def session_tasks(name, item_docs, factory):
     return out
 
 
+
+
+def pane_cwds(run=subprocess.run):
+    """{tmux session: pane_current_path} from one `list-panes -a`; the active pane of the active window wins, else the first pane.
+    {} when tmux cannot be asked. Read-only: list-panes changes nothing."""
+    fmt = "#{session_name}\t#{window_active}#{pane_active}\t#{pane_current_path}"
+    try:
+        r = run(["tmux", "list-panes", "-a", "-F", fmt], capture_output=True, text=True, timeout=3)
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    if r.returncode != 0:
+        return {}
+    out, active = {}, set()
+    for line in r.stdout.splitlines():
+        name, _, rest = line.partition("\t")
+        flags, _, path = rest.partition("\t")
+        if not name or not path:
+            continue
+        if name not in out or (flags == "11" and name not in active):
+            out[name] = path
+            if flags == "11":
+                active.add(name)
+    return out
+
+
+def parse_worktrees(text):
+    """Rows from `git worktree list --porcelain`: {path, head, branch, detached, bare, locked, prunable}.
+    Blocks are separated by a blank line; `branch refs/heads/x` gives branch "x" (None when detached or bare); `locked` and
+    `prunable` may carry a reason, which is dropped. A block without a `worktree <path>` line is skipped."""
+    rows = []
+    for block in re.split(r"\n\s*\n", text or ""):
+        row = {"path": "", "head": "", "branch": None, "detached": False, "bare": False, "locked": False, "prunable": False}
+        for line in block.splitlines():
+            key, _, val = line.partition(" ")
+            if key == "worktree":
+                row["path"] = val
+            elif key == "HEAD":
+                row["head"] = val.strip()
+            elif key == "branch":
+                row["branch"] = val[len("refs/heads/"):] if val.startswith("refs/heads/") else val
+            elif key in ("detached", "bare", "locked", "prunable"):
+                row[key] = True
+        if row["path"]:
+            rows.append(row)
+    return rows
+
+
+_WT_LOGGED = set()   # (session, reason) already on stderr: the 4 s cache would repeat a standing failure forever
+
+
+def _wt_log(name, reason):
+    if (name, reason) not in _WT_LOGGED:
+        _WT_LOGGED.add((name, reason))
+        sys.stderr.write(f"dashboard: worktrees for {name}: {reason}\n")
+
+
+def _list_worktrees(name, cwd, run):
+    """Parsed worktrees of the repository holding `cwd`; [] for a cwd that is no directory or no git repo, and when git fails (logged once)."""
+    if not cwd or not os.path.isdir(cwd):
+        return []
+    try:
+        r = run(["git", "-C", cwd, "worktree", "list", "--porcelain"], capture_output=True, text=True, timeout=3,
+                stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError) as e:
+        _wt_log(name, f"git failed ({type(e).__name__})")
+        return []
+    if r.returncode != 0:
+        if "not a git repository" not in (r.stderr or ""):
+            _wt_log(name, f"git exited {r.returncode}: {(r.stderr or '').strip()[:200]}")
+        return []
+    return parse_worktrees(r.stdout)
+
+
+def _inside(cwd, path):
+    return cwd == path or cwd.startswith(path.rstrip(os.sep) + os.sep)
+
+
+def collect_worktrees(names, pane, recorded, run=subprocess.run):
+    """{session: [row + short + current]} for `names`: the repository of its pane cwd (`pane`), else of its recorded project path (`recorded`).
+    `short` is the 7-character HEAD; `current` marks the one worktree holding the session's cwd (the deepest, as worktrees nest).
+    A session whose cwd is not a git repo, or where git fails, gets [] and never raises. Read-only: only `git worktree list` runs."""
+    memo, out = {}, {}
+    for n in names:
+        cwd = pane.get(n) or (recorded or {}).get(n)
+        if not cwd:
+            out[n] = []
+            continue
+        if cwd not in memo:
+            memo[cwd] = _list_worktrees(n, cwd, run)
+        real = os.path.realpath(cwd)
+        rows = [dict(r, short=r["head"][:7], current=False) for r in memo[cwd]]
+        hits = [r for r in rows if not r["bare"] and _inside(real, os.path.realpath(r["path"]))]
+        if hits:
+            max(hits, key=lambda r: len(os.path.realpath(r["path"])))["current"] = True
+        out[n] = rows
+    return out
