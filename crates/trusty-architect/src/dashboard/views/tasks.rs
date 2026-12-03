@@ -354,11 +354,13 @@ fn titles<'a>(
 /// (input plus cache tokens) and an `out` event, zero-token ones skipped,
 /// at most [`STREAM_LIMIT`] rows; every unassigned bucket and every
 /// unattributed message share the id `unassigned`. A database without the
-/// `ing` column (or without `msgs`) streams nothing.
-/// Test: `tasks_stream_matches_python_goldens`.
+/// `ing` column (or without `msgs`), or a locked one, streams nothing.
+/// Test: `tasks_stream_matches_python_goldens`,
+/// `tasks_stream_unopenable_database_is_an_error`.
 ///
 /// # Errors
-/// A corrupt `tasks.db` (`DatabaseError`), as Python raises it.
+/// A corrupt `tasks.db` (`DatabaseError`), as Python raises it; any other
+/// `sqlite3` failure (an unopenable file, a failed or timed-out run).
 pub fn stream(
     inp: &TasksInputs,
     cache: &mut TitleCache,
@@ -386,7 +388,17 @@ pub fn stream(
     );
     let rows = match query(&inp.db, &sql) {
         Ok(r) => r,
-        Err(e) if e.class == "OperationalError" => Vec::new(),
+        // #12299: swallow only what the script's `execute` can raise (a
+        // missing column or table, a lock); an unopenable file raised from
+        // its `connect`, and a failed or timed-out sqlite3 is not an answer.
+        Err(e)
+            if e.class == "OperationalError"
+                && ["no such column", "no such table", "locked"]
+                    .iter()
+                    .any(|m| e.message.contains(m)) =>
+        {
+            Vec::new()
+        }
         Err(e) => return Err(e),
     };
     let (mut events, mut cursor) = (Vec::new(), since);
