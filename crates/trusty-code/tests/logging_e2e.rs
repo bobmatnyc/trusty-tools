@@ -130,5 +130,8 @@ fn file_log_dir_and_current_file_are_owner_only() {
         assert!(!contents.contains(PROFILE_INFO));
         checked_a_file |= contents.contains(PROFILE_WARNING);
     }
-    assert!(checked_a_file, "expected a rolled log containing the SDK warning");
+    assert!(
+        checked_a_file,
+        "expected a rolled log containing the SDK warning"
+    );
 }

@@ -71,7 +71,9 @@ fn env_filter() -> EnvFilter {
 /// Test: `tests/logging_e2e.rs` exercises stderr and the rolling file.
 fn allow_log_record(meta: &tracing::Metadata<'_>) -> bool {
     *meta.level() <= tracing::Level::WARN
-        || !meta.target().starts_with("aws_config::profile::credentials")
+        || !meta
+            .target()
+            .starts_with("aws_config::profile::credentials")
 }
 
 /// Initialise the global tracing subscriber.
