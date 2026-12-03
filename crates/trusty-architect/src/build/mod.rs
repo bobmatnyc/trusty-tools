@@ -24,6 +24,7 @@ mod context;
 mod dash; // #12293: dashboard_build
 mod dash_text;
 mod pipeline;
+pub mod refresh; // #12471: item a, the gh refresh pool
 mod stages;
 mod text;
 mod waits;
