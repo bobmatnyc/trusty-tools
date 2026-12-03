@@ -106,10 +106,18 @@ pub(super) enum Verb {
 ///
 /// Why/What: see the module doc. `Ok(empty)` when nothing is written; `Err`
 /// when a write-bearing construct cannot be parsed, which the caller denies.
+/// Each write is followed by the same write at every spelling a variable the
+/// command assigns gives its words ([`assigned::with_assigned_readings`]).
 /// Test: `bash_write_shapes_onto_the_anchor_are_denied`,
-/// `an_unplaceable_write_is_denied`.
+/// `an_unplaceable_write_is_denied`,
+/// `a_variable_destination_resolving_to_an_anchor_is_refused_t8m`.
 pub(crate) fn anchor_writes(command: &str) -> Result<Vec<AnchorWrite>, UnplaceableWrite> {
     // #12419: read with quoted here-document prose blanked.
+    assigned::with_assigned_readings(command, written_writes(command)?)
+}
+
+/// [`anchor_writes`] with no assigned-variable readings: the words as written.
+fn written_writes(command: &str) -> Result<Vec<AnchorWrite>, UnplaceableWrite> {
     write_segments_map(command, &segment_anchor_writes)
 }
 
@@ -550,3 +558,8 @@ pub(super) fn sed_edits(args: &[String]) -> Option<Vec<String>> {
     files.extend(suffixes);
     Some(files)
 }
+
+// A destination spelled through a variable the command assigns.
+#[path = "assigned_dest.rs"]
+mod assigned;
+pub(crate) use assigned::assigned_write_readings;
