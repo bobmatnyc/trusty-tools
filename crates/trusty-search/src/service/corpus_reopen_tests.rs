@@ -342,7 +342,10 @@ async fn a_delete_during_a_reopen_leaves_no_corpus_behind() {
 /// HIGH-1: the same race with `delete_data=false` leaves the file in place but
 /// closed, so a new opener gets it. On pre-fix code the re-open wired the
 /// corpus onto the deregistered handle and held the file open.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+// #10938: a paused current-thread clock moves only when no task can run and
+// no `spawn_blocking` call is out, so the DELETE's 1.5 s quiesce timeout
+// cannot expire while the re-open still has work; host load cannot reach it.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
 #[serial_test::serial]
 async fn a_keep_data_delete_during_a_reopen_closes_the_corpus() {
     let (outcome, redb, _isolated) = reopen_racing_a_delete("del-keep-8085", false).await;
