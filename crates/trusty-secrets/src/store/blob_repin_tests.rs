@@ -6,16 +6,19 @@
 //! Test: itself.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use super::*;
 use crate::api::{SecretKey, VaultName};
 use crate::store::blob_keychain::value_item;
-use crate::store::blob_migrate::{legacy_items, migrate};
+use crate::store::blob_migrate::{finish, legacy_items, migrate, rollback};
 use crate::store::caller_signing::AD_HOC_REASON;
 use crate::store::mem_items::{FakeCaller, MemItems};
 use crate::store::vault_blob::BlobStore;
 
 const VALUE: &str = "sk-fake-repin-a1";
+/// A value set through the blob after the migration.
+const ROTATED: &str = "sk-fake-repin-rotated-b2";
 /// A Developer ID designated requirement, as `codesign -d -r-` prints one.
 const DR: &str = "identifier \"com.trusty.trusty-secrets\" and anchor apple generic and \
      certificate leaf[subject.OU] = ABCDE12345";
@@ -155,6 +158,17 @@ fn repin_restore_failure_says_the_item_is_missing() {
         .to_string();
     assert!(err.contains("it is missing"), "{err}");
     assert!(!err.contains("restored unchanged"), "{err}");
+    // #12479: the recovery the text names is one that works for the blob.
+    assert!(err.contains("--rollback"), "{err}");
+
+    let backup = ItemId::backup();
+    items.put_raw(&backup, "text");
+    items.fail_write.lock().unwrap().insert(backup.clone());
+    let err = replace(&items, &backup, Some("text"), "text")
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("vault blob"), "{err}");
+    assert!(!err.contains("migration backup holds"), "{err}");
 }
 
 /// Why: #12479 — a backup left by an earlier migrate and rollback still
@@ -177,4 +191,103 @@ fn fresh_migrate_by_a_signed_binary_re_adds_a_stale_backup() {
     assert_eq!(items.trusted_by(&ItemId::backup()).as_deref(), Some(DR));
     assert_eq!(items.trusted_by(&ItemId::blob()).as_deref(), Some(DR));
     assert_ne!(items.raw(&ItemId::backup()).as_deref(), Some("stale"));
+}
+
+/// Block until a re-pin has deleted the blob and not yet added it back.
+fn wait_for_blob_gone(items: &MemItems) {
+    let start = Instant::now();
+    while items.raw(&ItemId::blob()).is_some() {
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "no re-pin window"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Why: #12479 HIGH 1 — `get` took no lock, so between a re-pin's delete
+/// and its add it saw no blob and served the per-item item, which still
+/// holds the value from before a later rotation (#11786). The add is slowed
+/// (`write_delay`) and `get` runs inside the window: it must return the
+/// blob's value. The pre-fix `get` returned the stale per-item value.
+/// Test: itself.
+#[test]
+fn get_during_a_repin_window_returns_the_blob_value() {
+    let (items, store) = migrated_by_ad_hoc("aaaa");
+    let id = value_item(&vault(), &key());
+    store.put(&id, Some(ROTATED)).unwrap();
+    assert_eq!(items.raw(&id).as_deref(), Some(VALUE), "per-item is stale");
+    items.act_as(signed());
+    *items.write_delay.lock().unwrap() = Some(Duration::from_millis(400));
+
+    std::thread::scope(|s| {
+        let repin = s.spawn(|| migrate(&store, &legacy(), false));
+        wait_for_blob_gone(&items);
+        let read = store.get(&id).unwrap();
+        assert_eq!(read.as_deref().map(String::as_str), Some(ROTATED));
+        assert_eq!(repin.join().unwrap().unwrap().repinned, 2);
+    });
+}
+
+/// The state a re-pin cut short after `finish` leaves: per-item items gone,
+/// blob gone, backup present. Returns the backup text.
+fn lost_blob() -> (Arc<MemItems>, BlobStore, String) {
+    let (items, store) = migrated_by_ad_hoc("aaaa");
+    finish(&store, &legacy(), false).unwrap();
+    items.delete(&ItemId::blob()).unwrap();
+    let backup = items.raw(&ItemId::backup()).unwrap();
+    (items, store, backup)
+}
+
+/// Why: #12479 HIGH 2 — with the blob lost, a re-run of migrate built an
+/// empty blob from the deleted per-item items and replaced the backup with
+/// it, deleting the last copy of every secret. Migrate (dry run or not)
+/// must refuse, name the recovery, and leave the backup byte-for-byte and
+/// its ACL unchanged. The pre-fix migrate succeeded and overwrote it.
+/// Test: itself.
+#[test]
+fn migrate_with_a_lost_blob_refuses_and_keeps_the_backup() {
+    let (items, store, backup) = lost_blob();
+    items.act_as(signed());
+    for dry_run in [true, false] {
+        let err = migrate(&store, &legacy(), dry_run).unwrap_err().to_string();
+        assert!(err.contains("--rollback"), "{err}");
+        assert!(err.contains("nothing was changed"), "{err}");
+        assert!(!err.contains(VALUE), "{err}");
+    }
+    assert_eq!(
+        items.raw(&ItemId::backup()).as_deref(),
+        Some(backup.as_str())
+    );
+    assert_eq!(
+        items.trusted_by(&ItemId::backup()).as_deref(),
+        Some("cdhash aaaa")
+    );
+    assert!(items.raw(&ItemId::blob()).is_none());
+}
+
+/// Why: #12479 HIGH 2 — a lost blob must be recoverable from the backup.
+/// Rollback writes back the backup's items the Keychain lacks (a dry run
+/// writes nothing), then migrate rebuilds the blob holding the backup's
+/// values. The pre-fix rollback answered `already` and restored nothing.
+/// Test: itself.
+#[test]
+fn rollback_with_a_lost_blob_restores_from_the_backup() {
+    let (items, store, _) = lost_blob();
+    let id = value_item(&vault(), &key());
+
+    let dry = rollback(&store, true).unwrap();
+    assert_eq!((dry.already, dry.source), (false, Some("backup")));
+    assert!(items.raw(&id).is_none(), "a dry run wrote");
+
+    let report = rollback(&store, false).unwrap();
+    assert_eq!((report.already, report.source), (false, Some("backup")));
+    assert_eq!(report.keys, [format!("{}/{}", vault(), key())]);
+    assert_eq!(store.get(&id).unwrap().unwrap().as_str(), VALUE);
+
+    items.act_as(signed());
+    migrate(&store, &legacy(), false).unwrap();
+    let blob = store.read_blob().unwrap().unwrap();
+    assert_eq!(blob.get(&id), Some(VALUE));
+    assert!(rollback(&store, true).unwrap().source == Some("blob"));
 }

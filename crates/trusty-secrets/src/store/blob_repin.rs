@@ -71,10 +71,24 @@ pub(crate) fn replace(
             id,
             format!(
                 "the re-pin failed and the item could not be restored, so it is missing; \
-                 the migration backup holds the values of the last migrate: {reason}"
+                 {}: {reason}",
+                recovery_of(id)
             ),
         ),
     })
+}
+
+/// What still holds the values once `id` is missing, and the recovery.
+// #12479: `owned` re-pins the backup before the blob, and a fresh migrate
+// keeps the per-item items, so each claim holds when `id` is the one lost.
+fn recovery_of(id: &ItemId) -> &'static str {
+    if *id == ItemId::backup() {
+        "the vault blob, or before migration the per-item items, still holds every value"
+    } else {
+        "`tm secrets migrate --rollback` writes back every item the migration backup \
+         holds that the Keychain lacks; the backup has the values from when migrate \
+         wrote it, not later changes"
+    }
 }
 
 /// Re-pin the backup, then the blob, each with its own text; how many

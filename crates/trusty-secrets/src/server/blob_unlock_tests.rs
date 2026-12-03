@@ -602,3 +602,38 @@ async fn migrate_held_past_the_old_bound_still_saves_and_defers_idle_exit() {
     assert_eq!(items.trusted_by(&ItemId::blob()).as_deref(), Some(DR));
     assert!(!migrate::keeps_serving(&state));
 }
+
+/// Why: #12479 HIGH 1 — the unlock read took no lock, so between a
+/// re-pin's delete and its add it found no blob and answered `Ok(false)`,
+/// opening a grant with no blob held. The add is slowed (`write_delay`) and
+/// unlock runs inside the window: it must wait and hold the blob. The
+/// pre-fix unlock answered `blob_held: false`.
+/// Test: itself.
+#[test]
+fn unlock_during_a_repin_window_holds_the_blob() {
+    use crate::store::mem_items::FakeCaller;
+    use std::time::{Duration, Instant};
+    const DR: &str = "identifier \"com.trusty.trusty-secrets\" and anchor apple generic";
+
+    let fx = fixture();
+    let (items, state, _) = blob_state(&fx);
+    step(&state, "migrate", false).unwrap();
+    items.act_as(FakeCaller::Signed(DR.to_owned()));
+    *items.write_delay.lock().unwrap() = Some(Duration::from_millis(400));
+
+    std::thread::scope(|s| {
+        let repin = s.spawn(|| step(&state, "migrate", false));
+        let start = Instant::now();
+        while items.raw(&ItemId::blob()).is_some() {
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "no re-pin window"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let answer = unlock::unlock(&state, caller(), json!({"project": "ignored"})).unwrap();
+        assert_eq!(answer["blob_held"], true, "{answer}");
+        let repinned = repin.join().unwrap().unwrap();
+        assert_eq!(repinned["repinned"], 2, "{repinned}");
+    });
+}
