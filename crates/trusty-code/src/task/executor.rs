@@ -721,7 +721,7 @@ async fn run_and_record(
     // `session.status` snapshot rather than in two observable steps.
     registry.set_task_result(
         &session_id,
-        result_capture::build_task_result(terminal_status, &before_snapshot, &work_root),
+        result_capture::build_task_result(terminal_status, &before_snapshot, &work_root, None),
     );
     // #12518: the terminal record is durable before `SessionDone`.
     registry.durable_end_run(&session_id, terminal_status).await;

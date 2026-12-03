@@ -28,7 +28,7 @@ use futures_util::stream::{self, Stream, StreamExt};
 use serde::Deserialize;
 
 use crate::inference::error::InferenceError;
-use crate::inference::types::{ChatResponse, StopReason, Usage, UsageBlock};
+use crate::inference::types::{ChatResponse, ReasoningBlock, StopReason, Usage, UsageBlock};
 
 /// The boxed, `Send` stream of streaming events an adapter yields.
 ///
@@ -103,6 +103,8 @@ pub struct StreamCompletion {
     pub finish_reason: Option<StopReason>,
     /// Normalized token + cost accounting for the streamed call.
     pub usage: Usage,
+    /// #12453: whole reasoning blocks the turn carried, in block order.
+    pub reasoning: Vec<ReasoningBlock>,
 }
 
 // ── Wire chunk shapes ─────────────────────────────────────────────────────────
@@ -413,6 +415,7 @@ impl SseDecoder {
         ChatStreamEvent::Done(StreamCompletion {
             finish_reason: self.finish_reason.clone(),
             usage: self.usage,
+            reasoning: Vec::new(),
         })
     }
 
@@ -539,6 +542,7 @@ pub fn buffered_stream(response: ChatResponse) -> ChatStream {
     events.push(Ok(ChatStreamEvent::Done(StreamCompletion {
         finish_reason: response.stop_reason(),
         usage: response.usage(),
+        reasoning: Vec::new(),
     })));
     Box::pin(stream::iter(events))
 }

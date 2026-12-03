@@ -263,7 +263,8 @@ mod tests {
 
     use std::sync::Mutex;
     use trusty_common::inference::{
-        BedrockError, ChatMessage, ChatStreamEvent, ProviderId, capabilities,
+        BedrockError, CacheControl, ChatMessage, ChatStreamEvent, FunctionDefinition, ProviderId,
+        ToolDefinition, capabilities,
     };
 
     /// A Converse-shaped model id `accepts_temperature` does not classify, so
@@ -275,16 +276,35 @@ mod tests {
     /// What: records each request's `temperature`; when `reject` is set and the
     /// request carries a temperature, fails with a 400 `ValidationException`
     /// whose message ends in `reject`, else succeeds. No AWS, no network.
+    /// #12453: what AWS answers a model that does not cache.
+    const CACHE_POINT_REJECTION: &str =
+        "This model doesn't support the cachePoint field. Remove cachePoint and try again.";
+
     struct StubConverse {
         reject: Option<&'static str>,
+        /// #12453: reject a request that carries any cache marker.
+        reject_cache: bool,
+        /// #12453: answer every request with the cachePoint rejection.
+        always_reject_cache: bool,
         seen: Mutex<Vec<Option<f32>>>,
+        seen_cache: Mutex<Vec<bool>>,
     }
 
     impl StubConverse {
         fn new(reject: Option<&'static str>) -> Self {
             Self {
                 reject,
+                reject_cache: false,
+                always_reject_cache: false,
                 seen: Mutex::new(Vec::new()),
+                seen_cache: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn rejecting_cache(reject: Option<&'static str>) -> Self {
+            Self {
+                reject_cache: true,
+                ..Self::new(reject)
             }
         }
 
@@ -292,24 +312,47 @@ mod tests {
             self.seen.lock().expect("stub mutex").clone()
         }
 
+        fn seen_cache(&self) -> Vec<bool> {
+            self.seen_cache.lock().expect("stub mutex").clone()
+        }
+
+        fn rejection(request: &ChatRequest, reason: &str) -> InferenceError {
+            InferenceError::Bedrock(BedrockError::Api {
+                status: 400,
+                code: Some("ValidationException".into()),
+                message: format!(
+                    "Converse call failed (model={}, region=us-east-1): service error: \
+                     ValidationException: {reason}",
+                    request.model
+                ),
+            })
+        }
+
         fn answer(&self, request: &ChatRequest) -> Result<(), InferenceError> {
             self.seen
                 .lock()
                 .expect("stub mutex")
                 .push(request.temperature);
+            let cached = has_cache_markers(request);
+            self.seen_cache.lock().expect("stub mutex").push(cached);
+            if self.always_reject_cache || (self.reject_cache && cached) {
+                return Err(Self::rejection(request, CACHE_POINT_REJECTION));
+            }
             match (self.reject, request.temperature) {
-                (Some(reason), Some(_)) => Err(InferenceError::Bedrock(BedrockError::Api {
-                    status: 400,
-                    code: Some("ValidationException".into()),
-                    message: format!(
-                        "Converse call failed (model={}, region=us-east-1): service error: \
-                         ValidationException: {reason}",
-                        request.model
-                    ),
-                })),
+                (Some(reason), Some(_)) => Err(Self::rejection(request, reason)),
                 _ => Ok(()),
             }
         }
+    }
+
+    /// Whether any of the three Converse cachePoint sources is marked.
+    fn has_cache_markers(request: &ChatRequest) -> bool {
+        request.messages.iter().any(|m| m.cache_control.is_some())
+            || request
+                .tools
+                .iter()
+                .flatten()
+                .any(|t| t.function.cache_control.is_some())
     }
 
     #[async_trait]
@@ -408,5 +451,120 @@ mod tests {
         let reply = chat_omitting_rejected_temperature(&other, &request).await;
         assert!(reply.is_err(), "an unrelated 400 must surface");
         assert_eq!(other.seen(), vec![Some(0.0)]);
+    }
+
+    // ── #12453: models that reject `cachePoint` ─────────────────────────────
+
+    /// The agent loop's request with all three cache markers set: the system
+    /// prompt, the last history message, and the last tool.
+    fn cached_turn_request(model: &str) -> ChatRequest {
+        let mut system = ChatMessage::system("You are the PM.");
+        system.cache_control = Some(CacheControl::ephemeral());
+        let mut task = ChatMessage::user("hello");
+        task.cache_control = Some(CacheControl::ephemeral());
+        ChatRequest {
+            messages: vec![system, task],
+            tools: Some(vec![ToolDefinition::function(FunctionDefinition {
+                name: "bash".into(),
+                description: None,
+                parameters: None,
+                cache_control: Some(CacheControl::ephemeral()),
+            })]),
+            ..turn_request(model)
+        }
+    }
+
+    /// Why (#12453): Bedrock rejected every request to a model that does not
+    /// cache, before turn 1, because the request always carries cache markers.
+    /// What: against a stub that rejects any cache marker with AWS's message,
+    /// both the unary and the stream path succeed, and the second request of
+    /// each carries no cache marker.
+    /// Test: this test.
+    #[tokio::test]
+    async fn rejected_cache_point_is_retried_without_cache_markers() {
+        let request = cached_turn_request("bedrock/us.amazon.ergo-1.0");
+
+        let unary = StubConverse::rejecting_cache(None);
+        let reply = chat_omitting_rejected_temperature(&unary, &request).await;
+        assert!(reply.is_ok(), "unary turn must reach the model: {reply:?}");
+        assert_eq!(unary.seen_cache(), vec![true, false]);
+
+        let stream = StubConverse::rejecting_cache(None);
+        let opened = chat_stream_omitting_rejected_temperature(&stream, &request).await;
+        assert!(
+            opened.is_ok(),
+            "stream turn must reach the model: {:?}",
+            opened.err()
+        );
+        assert_eq!(stream.seen_cache(), vec![true, false]);
+    }
+
+    /// Why (#12453): a model that caches (Opus, Sonnet) must keep its cache
+    /// points; only a rejection may drop them.
+    /// What: an accepting stub sees one request per path, with markers; a
+    /// stub that rejects only `temperature` gets the retry with markers kept.
+    /// Test: this test.
+    #[tokio::test]
+    async fn a_caching_model_keeps_its_cache_markers() {
+        let request = cached_turn_request("bedrock/us.anthropic.claude-sonnet-4-6");
+
+        let accepting = StubConverse::new(None);
+        assert!(
+            chat_omitting_rejected_temperature(&accepting, &request)
+                .await
+                .is_ok()
+        );
+        assert!(
+            chat_stream_omitting_rejected_temperature(&accepting, &request)
+                .await
+                .is_ok()
+        );
+        assert_eq!(accepting.seen_cache(), vec![true, true]);
+
+        let temperature_only =
+            StubConverse::new(Some("This model doesn't support the temperature field."));
+        assert!(
+            chat_omitting_rejected_temperature(&temperature_only, &request)
+                .await
+                .is_ok()
+        );
+        assert_eq!(temperature_only.seen(), vec![Some(0.0), None]);
+        assert_eq!(temperature_only.seen_cache(), vec![true, true]);
+    }
+
+    /// Why (#12453): a model may reject both `cachePoint` and `temperature`;
+    /// AWS names one per answer, so each needs its own retry, and the two
+    /// together must not loop.
+    /// What: a stub rejecting both gets exactly three requests (both fields,
+    /// then without cache markers, then without either) and the turn
+    /// succeeds; a stub that rejects `cachePoint` no matter what gets two
+    /// requests and the error comes back.
+    /// Test: this test.
+    #[tokio::test]
+    async fn cache_point_and_temperature_rejections_retry_once_each() {
+        let request = cached_turn_request(UNLISTED_MODEL);
+        let reason = "This model doesn't support the temperature field.";
+
+        let both = StubConverse::rejecting_cache(Some(reason));
+        let reply = chat_omitting_rejected_temperature(&both, &request).await;
+        assert!(reply.is_ok(), "the turn must reach the model: {reply:?}");
+        assert_eq!(both.seen(), vec![Some(0.0), Some(0.0), None]);
+        assert_eq!(both.seen_cache(), vec![true, false, false]);
+
+        let both_stream = StubConverse::rejecting_cache(Some(reason));
+        let opened = chat_stream_omitting_rejected_temperature(&both_stream, &request).await;
+        assert!(opened.is_ok(), "stream: {:?}", opened.err());
+        assert_eq!(both_stream.seen_cache(), vec![true, false, false]);
+
+        let stubborn = StubConverse {
+            always_reject_cache: true,
+            ..StubConverse::new(None)
+        };
+        let reply = chat_omitting_rejected_temperature(&stubborn, &request).await;
+        assert!(
+            reply.is_err(),
+            "a rejection that survives the retry surfaces"
+        );
+        assert_eq!(stubborn.seen_cache(), vec![true, false]);
     }
 }

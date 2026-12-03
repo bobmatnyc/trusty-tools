@@ -201,6 +201,7 @@ impl Transcript {
             tool_call_id: None,
             name: None,
             cache_control: None,
+            reasoning: Vec::new(),
         }));
     }
 

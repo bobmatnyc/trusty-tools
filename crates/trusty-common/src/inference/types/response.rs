@@ -14,6 +14,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::reasoning::ReasoningBlock;
 use super::tool::ToolCall;
 use super::usage::{Usage, UsageBlock};
 
@@ -71,6 +72,9 @@ pub struct AssistantMessage {
     /// Tool calls emitted this turn.
     #[serde(default)]
     pub tool_calls: Vec<ToolCall>,
+    /// #12453: reasoning blocks the provider returned, kept for replay.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reasoning: Vec<ReasoningBlock>,
 }
 
 /// One choice in the model response.

@@ -606,6 +606,7 @@ pub(super) fn converse_output_to_chat_response(
             message: AssistantMessage {
                 content,
                 tool_calls,
+                reasoning: Vec::new(),
             },
             finish_reason,
         }],

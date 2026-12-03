@@ -263,6 +263,7 @@ impl ConverseStreamDecoder {
         ChatStreamEvent::Done(StreamCompletion {
             finish_reason: self.finish_reason.clone(),
             usage: self.usage,
+            reasoning: Vec::new(),
         })
     }
 

@@ -194,6 +194,10 @@ pub async fn run(
             session.status.as_str(),
             session.mode.map(|m| m.as_str()).unwrap_or("unknown")
         );
+        // #12453: a failed run says why, not only that it failed.
+        if let Some(line) = failure_line(session.result.as_ref()) {
+            println!("{line}");
+        }
         if let Some(usage) = status_result.get("usage") {
             println!(
                 "usage: {} turns, {} prompt / {} completion tokens, cost {}",
@@ -299,6 +303,17 @@ fn managed_session_id_from_env_value(raw: Option<&str>) -> Result<Option<String>
         .map_err(|e| anyhow::anyhow!("tcode run-task: {e}"))
 }
 
+/// The human-output line naming why a run failed, when it did.
+///
+/// Why (#12453): the human output said only `did not finish cleanly`; the
+/// provider message that explains it never reached the terminal.
+/// What: `error: <text>` from the run's `TaskResult.error`; `None` when the
+/// result carries no error.
+/// Test: `cli::run_task::tests::failure_line_shows_the_provider_error`.
+fn failure_line(_result: Option<&trusty_code::session::TaskResult>) -> Option<String> {
+    None
+}
+
 /// Fail when the daemon ran under a different id than the managed one sent
 /// (#12518 rolling-deploy guard: an old daemon ignores the field).
 /// Test: `cli::run_task::tests::run_task_fails_when_the_daemon_echoes_a_different_session_id`.
@@ -310,6 +325,28 @@ fn check_managed_echo(sent: Option<&str>, returned: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::build_run_params;
+
+    /// Why (#12453): a failed run must show the provider message in the
+    /// human output, not only `did not finish cleanly`.
+    /// What: a result carrying an error renders it; one without renders
+    /// nothing.
+    /// Test: this test.
+    #[test]
+    fn failure_line_shows_the_provider_error() {
+        use trusty_code::session::{TaskResult, TaskResultStatus};
+        let failed = TaskResult::new(TaskResultStatus::Failed).with_error(Some(
+            "ValidationException: This model doesn't support the cachePoint field.".into(),
+        ));
+        assert_eq!(
+            super::failure_line(Some(&failed)).as_deref(),
+            Some("error: ValidationException: This model doesn't support the cachePoint field.")
+        );
+        assert_eq!(
+            super::failure_line(Some(&TaskResult::new(TaskResultStatus::Success))),
+            None
+        );
+        assert_eq!(super::failure_line(None), None);
+    }
 
     /// `--no-delegate` reaches the `task.run` body, and its absence sends
     /// `false` rather than omitting the key (#8031).

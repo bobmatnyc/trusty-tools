@@ -191,6 +191,7 @@ impl StreamAssembly {
                 message: AssistantMessage {
                     content,
                     tool_calls,
+                    reasoning: Vec::new(),
                 },
                 finish_reason,
             }],
@@ -330,6 +331,7 @@ mod tests {
         a.push(ChatStreamEvent::Done(StreamCompletion {
             finish_reason: Some(StopReason::ToolCalls),
             usage,
+            reasoning: Vec::new(),
         }));
         let resp = a.into_response("gen-3", "m");
         assert_eq!(resp.stop_reason(), Some(StopReason::ToolCalls));
@@ -364,6 +366,7 @@ mod tests {
             a.push(ChatStreamEvent::Done(StreamCompletion {
                 finish_reason: Some(reason.clone()),
                 usage: Usage::default(),
+                reasoning: Vec::new(),
             }));
             let resp = a.into_response("id", "m");
             assert_eq!(resp.stop_reason(), Some(reason));
@@ -412,6 +415,7 @@ mod tests {
                             arguments: "{\"q\":\"rust\"}".into(),
                         },
                     }],
+                    reasoning: Vec::new(),
                 },
                 finish_reason: Some("tool_calls".into()),
             }],

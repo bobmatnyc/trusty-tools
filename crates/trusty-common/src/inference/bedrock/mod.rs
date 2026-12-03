@@ -519,3 +519,8 @@ mod tests;
 #[cfg(test)]
 #[path = "send_error_tests.rs"]
 mod send_error_tests;
+
+// #12453: reasoningContent parse and replay.
+#[cfg(test)]
+#[path = "reasoning_tests.rs"]
+mod reasoning_tests;

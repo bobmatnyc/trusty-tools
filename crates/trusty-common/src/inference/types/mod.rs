@@ -5,14 +5,15 @@
 //! set of wire+in-memory types every [`super::adapter::InferenceAdapter`]
 //! speaks, shaped to absorb what tcode's OpenRouter + Bedrock clients already
 //! emit so #2406 migrates without a wire-format change.
-//! What: re-exports the message, tool, request, response, usage, and secret
-//! types from their focused submodules (one concept per file to stay well under
+//! What: re-exports the message, reasoning, tool, request, response, usage, and
+//! secret types from their focused submodules (one concept per file to stay well under
 //! the 500-SLOC cap).
 //! Test: each submodule's inline `tests`; cross-type round-trips in
 //! `crates/trusty-common/tests/inference_foundation.rs`.
 
 mod message;
 mod message_decode;
+mod reasoning;
 mod request;
 mod response;
 mod secret;
@@ -22,6 +23,7 @@ mod tool;
 mod usage;
 
 pub use message::ChatMessage;
+pub use reasoning::ReasoningBlock;
 pub use request::ChatRequest;
 pub use response::{AssistantMessage, ChatChoice, ChatResponse, StopReason};
 pub use secret::SecretString;
