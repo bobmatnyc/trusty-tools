@@ -12,7 +12,7 @@
 //! `dashboard_attach`, `dashboard_updates`, `dashboard_archctx`, the
 //! `dashboard_secrets` write guard and `gh run cancel`). A view returns the
 //! JSON text Python's `json.dumps` would give for its result. The handlers
-//! that write to the socket themselves (`dashboard_secrets`, `_lifecycle`,
+//! that write their own response (`dashboard_secrets`, `_lifecycle`,
 //! `_add`, `_remind`, `_share`, `_alerts`) get an [`Exchange`], the request
 //! and response handle. [`ChatMount`] is the optional `--chat` mount.
 //! Test: the fake views in `tests/dashboard_serve_parity.rs`.
@@ -89,24 +89,24 @@ pub trait Exchange {
     fn header(&self, name: &str) -> Option<&str>;
     /// `parse_qs(url.query)`.
     fn query(&self) -> &[(String, Vec<String>)];
-    /// The server's bound port.
+    /// The port of the page's own origin ([`super::ServeOptions::port`]).
     fn port(&self) -> u16;
     /// The tailnet guard names.
     fn tailnet_names(&self) -> &[String];
     /// Reads up to `n` body bytes.
     ///
     /// # Errors
-    /// The socket read failed.
+    /// The body read failed.
     fn read_body(&mut self, n: usize) -> io::Result<Vec<u8>>;
     /// `_send(status, payload)` with `json` already dumped.
     ///
     /// # Errors
-    /// The socket write failed.
+    /// The response write failed.
     fn send_json(&mut self, status: u16, json: &str) -> io::Result<()>;
     /// `_err(status, code, message)`.
     ///
     /// # Errors
-    /// The socket write failed.
+    /// The response write failed.
     fn err(&mut self, status: u16, code: &str, message: &str) -> io::Result<()>;
 }
 
@@ -115,7 +115,7 @@ pub trait ChatMount: Send + Sync {
     /// `chat.handle(handler)`: true when it answered the request.
     ///
     /// # Errors
-    /// The socket write failed.
+    /// The response write failed.
     fn handle(&self, ex: &mut dyn Exchange, path: &str) -> io::Result<bool>;
     /// `chat.inject(html)`.
     fn inject(&self, html: String) -> String;
@@ -262,7 +262,7 @@ pub trait Views: Send + Sync {
     /// A handler that writes its own response.
     ///
     /// # Errors
-    /// The socket write failed.
+    /// The response write failed.
     fn handle(&self, route: OwnRoute, parts: &[String], ex: &mut dyn Exchange) -> io::Result<()>;
     /// The `--chat` mount, when on.
     fn chat(&self) -> Option<&dyn ChatMount> {

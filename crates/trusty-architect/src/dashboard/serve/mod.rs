@@ -1,22 +1,25 @@
-//! The dashboard server: the port of `dashboard-serve.py` (#12302 W5b).
+//! The dashboard request handler: the port of `dashboard-serve.py` (#12302 W5b).
 //!
 //! Why: the Architect dashboard is served by a Python stdlib server; the port
 //! moves its routing, guards, caches and framing into this crate while the
-//! Python keeps serving until the cutover (soak and launchd are later slices).
-//! What: [`DashServer::start`] binds a loopback address only (port 0 in
-//! tests; never a non-loopback IP) and serves HTTP/1.0, one request per
-//! connection and one thread per connection, as `ThreadingHTTPServer` does.
-//! The server owns its shared state explicitly ([`State`]): the store, the
-//! `X-Page-Rev` cache, the gzip memo, the media [`SwrCache`], the viz
-//! [`DiskSwr`], the three [`HarnessCache`]s, the harness read state, the SSE
-//! [`Broker`] and the doc edit lock. Every view call goes through the [`Views`] seam.
+//! Python keeps serving until the cutover. The port opens no socket: ADR-0032
+//! makes trusty-console the only TCP surface, so the console mounts it.
+//! What: [`Dashboard::new`] builds the shared state from [`ServeOptions`];
+//! [`Dashboard::handle`] answers one parsed request with its body and returns
+//! the response the Python server would have written, HTTP/1.0 framing
+//! included. The handler owns its shared state explicitly ([`State`]): the
+//! store, the `X-Page-Rev` cache, the gzip memo, the media [`SwrCache`], the
+//! viz [`DiskSwr`], the three [`HarnessCache`]s, the harness read state and
+//! the doc edit lock. Every view call goes through the [`Views`] seam.
 //! Module map: `http` (framing), `ctx` (`_send`/`_err`), `route` (the
 //! dispatch table), `api` (the store API), `docs` (files, doc reader, media
 //! files), `live` (the harness and fleet routes over `dashboard::harness`),
 //! `page` (shim, rev, nav), `guard`, `gzip`, `url`, the caches and `events`.
-//! Known gaps: the brief listing (`list_briefs`), the
-//! project allowlist reader (`load_projects`), tailscale lookup, the
-//! discovery file and the command line are not ported in this slice.
+//! Known gaps: the SSE stream `GET /api/events` is not served (it answers
+//! 404 `no such path`; the [`Broker`] stays for the slice that serves it),
+//! and the brief listing (`list_briefs`), the project allowlist reader
+//! (`load_projects`), tailscale lookup, the discovery file and the command
+//! line are not ported in this slice.
 //! Test: `tests/dashboard_serve_parity.rs` (goldens from the frozen Python),
 //! `src/dashboard/serve/tests.rs`.
 
@@ -43,21 +46,19 @@ mod tests;
 mod url;
 mod views;
 
-use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 #[allow(unused_imports)] // #12302: used by the W4b viz view and the tests.
 pub(crate) use diskswr::Compute;
 pub use diskswr::DiskSwr;
-pub use events::{Broker, Event, VersionSource};
+pub use events::{Broker, Event, HEARTBEAT, INTERVAL, VersionSource};
 pub use guard::{
-    DEFAULT_PORT, LOCAL_NAMES, allowed_names, console_origin, host_allowed, origin_allowed,
-    tailnet_origin,
+    DEFAULT_PORT, LOCAL_NAMES, allowed_names, console_origin, origin_allowed, tailnet_origin,
 };
 pub use harness_cache::HarnessCache;
+pub use http::{DashRequest, DashResponse};
 pub use page::session_config;
 pub use seam::{Attachment, ChatMount, Exchange, OwnRoute, PaneOutcome, ViewError, Views};
 pub use swr::SwrCache;
@@ -78,8 +79,10 @@ pub type TmuxProbe = Arc<dyn Fn() -> Option<std::collections::BTreeSet<String>> 
 /// Everything the server is given; no field has a live default.
 #[derive(Clone)]
 pub struct ServeOptions {
-    /// Address to bind; must be a loopback IP (port 0 picks one).
-    pub bind: SocketAddr,
+    /// The port of the page's own origin: a write's `Origin` and the
+    /// key-names refresh are checked against it (the console's port when
+    /// mounted). Nothing binds it.
+    pub port: u16,
     /// Document store root (`--root`).
     pub store_root: PathBuf,
     /// Store format, `dir` or `jsonl`.
@@ -142,20 +145,9 @@ impl ServeOptions {
     }
 }
 
-/// Why the server could not start.
+/// Why the handler could not be built.
 #[derive(Debug, thiserror::Error)]
 pub enum ServeError {
-    /// The bind address is not a loopback IP.
-    #[error("refusing to bind {0}: the dashboard binds loopback only")]
-    NotLoopback(SocketAddr),
-    /// The bind failed.
-    #[error("cannot bind {addr}: {source}")]
-    Bind {
-        /// The address.
-        addr: SocketAddr,
-        /// The error.
-        source: std::io::Error,
-    },
     /// The store could not be opened.
     #[error("store: {0}")]
     Store(String),
@@ -169,7 +161,6 @@ pub(crate) struct State {
     pub(crate) opts: ServeOptions,
     pub(crate) views: Arc<dyn Views>,
     pub(crate) store: Arc<PyStore>,
-    pub(crate) port: u16,
     pub(crate) revs: page::RevCache,
     pub(crate) gzip: gzip::GzipMemo,
     pub(crate) media: SwrCache<(String, Vec<String>), (Vec<u8>, String)>,
@@ -179,7 +170,6 @@ pub(crate) struct State {
     pub(crate) fleet: HarnessCache,
     pub(crate) harness_state: Arc<crate::dashboard::harness::HarnessState>,
     pub(crate) hbody: Mutex<Option<HarnessBody>>,
-    pub(crate) broker: Broker,
     pub(crate) doc_put: Mutex<()>,
 }
 
@@ -199,97 +189,54 @@ impl State {
     }
 }
 
-/// A running server; [`DashServer::shutdown`] (or drop) stops accepting.
-pub struct DashServer {
-    addr: SocketAddr,
-    stop: Arc<AtomicBool>,
-    state: Arc<State>,
+/// The dashboard: shared state plus the one request entry point.
+///
+/// Why: trusty-console serves the dashboard's routes (ADR-0032); this crate
+/// stays framework-free, so the console adapts its requests to [`DashRequest`].
+/// What: [`Dashboard::handle`] runs `handle_one_request` from the method
+/// check on: an unsupported method is `send_error(501)`, anything else goes
+/// through the route table. It blocks on file and view I/O, so an async
+/// caller runs it on a blocking thread. `Send + Sync`: one value serves
+/// concurrent requests, as `ThreadingHTTPServer` does.
+/// Test: `dashboard_serve_matches_python_goldens`,
+/// `cancel_answers_500_when_the_lookup_or_audit_fails`.
+pub struct Dashboard {
+    state: State,
 }
 
-impl DashServer {
-    /// Binds `opts.bind` (loopback only) and serves on a background thread.
+impl Dashboard {
+    /// Opens the store and builds the caches for `opts`.
     ///
     /// # Errors
-    /// A non-loopback address, a failed bind, or a store that cannot open.
-    pub fn start(opts: ServeOptions, views: Arc<dyn Views>) -> Result<Self, ServeError> {
-        if !opts.bind.ip().is_loopback() {
-            return Err(ServeError::NotLoopback(opts.bind));
+    /// The store cannot open.
+    pub fn new(opts: ServeOptions, views: Arc<dyn Views>) -> Result<Self, ServeError> {
+        Ok(Self {
+            state: api::new_state(opts, views)?,
+        })
+    }
+
+    /// Answers one request whose body is `body`.
+    pub fn handle(&self, req: DashRequest, body: Vec<u8>) -> DashResponse {
+        if !matches!(
+            req.method.as_str(),
+            "GET" | "HEAD" | "PUT" | "PATCH" | "POST" | "DELETE"
+        ) {
+            let msg = format!(
+                "Unsupported method ({})",
+                crate::pystr::py_repr(&req.method)
+            );
+            let mut out = Vec::new();
+            // An in-memory write cannot fail.
+            let _ = http::send_error(&mut out, 501, &msg, false);
+            return DashResponse::parse(out);
         }
-        let listener = TcpListener::bind(opts.bind).map_err(|source| ServeError::Bind {
-            addr: opts.bind,
-            source,
-        })?;
-        let addr = listener.local_addr().map_err(|source| ServeError::Bind {
-            addr: opts.bind,
-            source,
-        })?;
-        let state = Arc::new(api::new_state(opts, views, addr.port())?);
-        let stop = Arc::new(AtomicBool::new(false));
-        let (st, flag) = (Arc::clone(&state), Arc::clone(&stop));
-        std::thread::spawn(move || accept_loop(&listener, &st, &flag));
-        Ok(Self { addr, stop, state })
+        let conn = route::dispatch(&self.state, http::Conn::new(req, body));
+        DashResponse::parse(conn.into_output())
     }
 
-    /// The bound address.
-    pub fn addr(&self) -> SocketAddr {
-        self.addr
+    /// The largest body any route reads: `MAX_BODY`, or the attachment cap
+    /// when that is larger. A caller may refuse a longer body unread.
+    pub fn max_body(&self) -> u64 {
+        (MAX_BODY as u64).max(self.state.views.attach_max_bytes())
     }
-
-    /// The SSE broker (tests read its client count).
-    pub fn broker(&self) -> &Broker {
-        &self.state.broker
-    }
-
-    /// Stops accepting connections; requests in flight finish.
-    pub fn shutdown(&self) {
-        if !self.stop.swap(true, Ordering::SeqCst) {
-            // Wake the blocking accept.
-            let _ = TcpStream::connect_timeout(&self.addr, Duration::from_secs(1));
-        }
-    }
-}
-
-impl Drop for DashServer {
-    fn drop(&mut self) {
-        self.shutdown();
-    }
-}
-
-fn accept_loop(listener: &TcpListener, st: &Arc<State>, stop: &AtomicBool) {
-    for conn in listener.incoming() {
-        if stop.load(Ordering::SeqCst) {
-            break;
-        }
-        let Ok(stream) = conn else { continue };
-        let st = Arc::clone(st);
-        std::thread::spawn(move || serve_one(stream, &st));
-    }
-}
-
-/// `handle_one_request` for one connection.
-fn serve_one(stream: TcpStream, st: &State) {
-    let Ok((mut reader, mut writer)) = http::Conn::accept(stream) else {
-        return;
-    };
-    let req = match http::read_request(&mut reader) {
-        Ok(Some(Ok(req))) => req,
-        Ok(Some(Err((code, msg)))) => {
-            let _ = http::send_error(&mut writer, code, &msg, false);
-            return;
-        }
-        Ok(None) | Err(_) => return,
-    };
-    if !matches!(
-        req.method.as_str(),
-        "GET" | "HEAD" | "PUT" | "PATCH" | "POST" | "DELETE"
-    ) {
-        let msg = format!(
-            "Unsupported method ({})",
-            crate::pystr::py_repr(&req.method)
-        );
-        let _ = http::send_error(&mut writer, 501, &msg, false);
-        return;
-    }
-    let conn = http::Conn::new(req, reader, writer);
-    route::dispatch(st, conn);
 }

@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use super::ctx::{Ctx, Res, RouteError, store_error};
-use super::events::{Broker, INTERVAL, VersionSource};
+use super::events::VersionSource;
 use super::items::{ITEM_VIEWS, in_item_view, is_open_item, rev_of};
 use super::url::{first, unquote};
 use super::{DiskSwr, HarnessCache, ServeError, ServeOptions, State, SwrCache, Views};
@@ -47,21 +47,15 @@ fn open_store(opts: &ServeOptions) -> Result<PyStore, ServeError> {
     .map_err(|e| ServeError::Store(e.to_string()))
 }
 
-/// The server state for `opts` on `port`.
+/// The handler state for `opts`.
 ///
 /// # Errors
 /// The store could not be opened.
-pub(crate) fn new_state(
-    opts: ServeOptions,
-    views: Arc<dyn Views>,
-    port: u16,
-) -> Result<State, ServeError> {
+pub(crate) fn new_state(opts: ServeOptions, views: Arc<dyn Views>) -> Result<State, ServeError> {
     let store = open_store(&opts)?;
-    let source: Arc<dyn VersionSource> = Arc::new(open_store(&opts)?);
     let hp = |n: &str| opts.viz_cache_dir.as_ref().map(|d| d.join(n));
     Ok(State {
         store: Arc::new(store),
-        port,
         revs: super::page::RevCache::default(),
         gzip: super::gzip::GzipMemo::default(),
         media: SwrCache::new(opts.media_ttl),
@@ -75,7 +69,6 @@ pub(crate) fn new_state(
         fleet: HarnessCache::new(super::harness_cache::CACHE_TTL, false, None),
         harness_state: Arc::default(),
         hbody: Mutex::new(None),
-        broker: Broker::new(source, INTERVAL),
         doc_put: Mutex::new(()),
         views,
         opts,

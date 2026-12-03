@@ -1,25 +1,19 @@
-//! HTTP/1.0 framing as `BaseHTTPRequestHandler` does it: the request line,
-//! the headers, and the response with Python's status phrases.
+//! HTTP/1.0 framing as `BaseHTTPRequestHandler` writes it, into memory: the
+//! status line, the headers, and the body with Python's status phrases.
 //!
-//! Why: the browser, the console and the tests talk to the Python server's
-//! exact framing (one request per connection, `HTTP/1.0` status line, the
-//! `send_error` HTML page for a request it cannot route).
-//! What: [`read_request`] parses one request from a buffered stream;
-//! [`Conn`] holds it and writes the response: [`Conn::start`] (status line,
-//! `Server`, `Date`), header lines, the body. [`Conn::send_error`] is
-//! `send_error`. Every read has the 30 s socket timeout (`REQUEST_TIMEOUT_S`).
+//! Why: the page, the console and the tests read the Python server's exact
+//! response framing (`HTTP/1.0` status line, `Server` and `Date` first, the
+//! `send_error` HTML page for a method it does not serve). The port opens no
+//! socket (#12302): trusty-console hands it a parsed request and the body.
+//! What: [`DashRequest`] is the parsed request. [`Conn`] holds it with the
+//! body as an in-memory reader and writes the response into a buffer:
+//! [`Conn::start`] (status line, `Server`, `Date`), header lines, the body.
+//! [`send_error`] is `send_error`. [`DashResponse::parse`] splits the
+//! written bytes back into status, headers and body for the caller.
 //! Test: `unsupported-method` and every case in `tests/dashboard_serve_parity.rs`.
 
-use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
-use std::time::Duration;
+use std::io::{self, Cursor, Read, Write};
 
-/// `REQUEST_TIMEOUT_S`: a stalled client releases its thread after this.
-pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
-/// `http.server`'s line limit.
-const MAX_LINE: u64 = 65536;
-/// `http.client`'s header count limit.
-const MAX_HEADERS: usize = 100;
 /// `server_version`.
 const SERVER: &str = "dashboard-serve";
 
@@ -35,9 +29,7 @@ pub(crate) fn phrase(code: u16) -> &'static str {
         405 => "Method Not Allowed",
         409 => "Conflict",
         413 => "Content Too Large",
-        414 => "URI Too Long",
         415 => "Unsupported Media Type",
-        431 => "Request Header Fields Too Large",
         500 => "Internal Server Error",
         501 => "Not Implemented",
         502 => "Bad Gateway",
@@ -49,28 +41,26 @@ pub(crate) fn phrase(code: u16) -> &'static str {
 /// `HTTPStatus.description`, the `send_error` page's explanation line.
 fn explain(code: u16) -> &'static str {
     match code {
-        400 => "Bad request syntax or unsupported method",
-        414 => "URI is too long",
-        431 => "The server refused this request because the request header fields are too large",
         501 => "Server does not support this operation",
         _ => "",
     }
 }
 
-/// One parsed request.
+/// One parsed request: what `BaseHTTPRequestHandler` has read before it
+/// dispatches on the method.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Request {
-    /// `command`.
-    pub(crate) method: String,
-    /// `path`: the raw request target.
-    pub(crate) target: String,
+pub struct DashRequest {
+    /// `command`: the method.
+    pub method: String,
+    /// `path`: the raw request target, path and query.
+    pub target: String,
     /// Headers in arrival order.
-    pub(crate) headers: Vec<(String, String)>,
+    pub headers: Vec<(String, String)>,
 }
 
-impl Request {
+impl DashRequest {
     /// `headers.get(name)`: the first value, name matched without case.
-    pub(crate) fn header(&self, name: &str) -> Option<&str> {
+    pub fn header(&self, name: &str) -> Option<&str> {
         self.headers
             .iter()
             .find(|(k, _)| k.eq_ignore_ascii_case(name))
@@ -78,83 +68,62 @@ impl Request {
     }
 }
 
-/// Why a request could not be parsed: the `send_error` status and message.
-pub(crate) type BadRequest = (u16, String);
-
-fn read_line(r: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
-    let mut buf = Vec::new();
-    let n = r.take(MAX_LINE + 1).read_until(b'\n', &mut buf)?;
-    if n == 0 {
-        return Ok(None);
-    }
-    Ok(Some(buf))
+/// One response as the server framed it.
+///
+/// Why: the console needs the status, the headers and the body as parts; the
+/// parity test needs the exact bytes the Python server would have written.
+/// What: `raw` is the full HTTP/1.0 response; the other fields are parsed
+/// from it. A `HEAD` response carries its headers and an empty body.
+/// Test: `dashboard_serve_matches_python_goldens`.
+#[derive(Debug, Clone, Default)]
+pub struct DashResponse {
+    /// The status code.
+    pub status: u16,
+    /// The reason phrase (`send_error` puts its message here).
+    pub reason: String,
+    /// Header lines after the status line, in order (`Server` and `Date` first).
+    pub headers: Vec<(String, String)>,
+    /// The body.
+    pub body: Vec<u8>,
+    raw: Vec<u8>,
 }
 
-/// `handle_one_request` up to the method dispatch. `Ok(None)`: the client
-/// sent nothing. `Ok(Some(Err(..)))`: a malformed request to answer with
-/// `send_error`.
-pub(crate) fn read_request(
-    r: &mut impl BufRead,
-) -> io::Result<Option<Result<Request, BadRequest>>> {
-    let Some(line) = read_line(r)? else {
-        return Ok(None);
-    };
-    if line.len() as u64 > MAX_LINE {
-        return Ok(Some(Err((414, String::new()))));
-    }
-    let text = String::from_utf8_lossy(&line);
-    let reqline = text.trim_end_matches(['\r', '\n']);
-    let words: Vec<&str> = reqline.split_whitespace().collect();
-    if words.is_empty() {
-        return Ok(None);
-    }
-    let bad = || {
-        Ok(Some(Err((
-            400,
-            format!("Bad request syntax ({})", crate::pystr::py_repr(reqline)),
-        ))))
-    };
-    if words.len() != 3 {
-        return bad();
-    }
-    let version = words[2];
-    let Some(num) = version.strip_prefix("HTTP/") else {
-        return Ok(Some(Err((
-            400,
-            format!("Bad request version ({})", crate::pystr::py_repr(version)),
-        ))));
-    };
-    if !num
-        .split_once('.')
-        .is_some_and(|(a, b)| a == "1" && !b.is_empty() && b.bytes().all(|c| c.is_ascii_digit()))
-    {
-        return Ok(Some(Err((
-            400,
-            format!("Bad request version ({})", crate::pystr::py_repr(version)),
-        ))));
-    }
-    let mut headers = Vec::new();
-    while let Some(h) = read_line(r)? {
-        if h.len() as u64 > MAX_LINE {
-            return Ok(Some(Err((431, "Line too long".into()))));
-        }
-        let h = String::from_utf8_lossy(&h).into_owned();
-        let h = h.trim_end_matches(['\r', '\n']);
-        if h.is_empty() {
-            break;
-        }
-        if headers.len() >= MAX_HEADERS {
-            return Ok(Some(Err((431, "Too many headers".into()))));
-        }
-        if let Some((k, v)) = h.split_once(':') {
-            headers.push((k.to_owned(), v.trim().to_owned()));
+impl DashResponse {
+    /// Splits written bytes into status, reason, headers and body. Bytes with
+    /// no status line give status 500 and keep `raw` as written.
+    pub(crate) fn parse(raw: Vec<u8>) -> Self {
+        let split = raw.windows(4).position(|w| w == b"\r\n\r\n");
+        let (head, body) = match split {
+            Some(i) => (&raw[..i], raw[i + 4..].to_vec()),
+            None => (&raw[..], Vec::new()),
+        };
+        let head = String::from_utf8_lossy(head).into_owned();
+        let mut lines = head.split("\r\n");
+        let status_line = lines.next().unwrap_or("");
+        let mut words = status_line.splitn(3, ' ');
+        let _version = words.next();
+        let status = words.next().and_then(|c| c.parse().ok()).unwrap_or(500);
+        let reason = words.next().unwrap_or("").to_owned();
+        let headers = lines
+            .filter(|l| !l.is_empty())
+            .map(|l| {
+                let (k, v) = l.split_once(": ").unwrap_or((l, ""));
+                (k.to_owned(), v.to_owned())
+            })
+            .collect();
+        Self {
+            status,
+            reason,
+            headers,
+            body,
+            raw,
         }
     }
-    Ok(Some(Ok(Request {
-        method: words[0].to_owned(),
-        target: words[1].to_owned(),
-        headers,
-    })))
+
+    /// The response exactly as the server framed it.
+    pub fn raw(&self) -> &[u8] {
+        &self.raw
+    }
 }
 
 /// `email.utils.formatdate(usegmt=True)` for now.
@@ -164,56 +133,45 @@ fn http_date() -> String {
         .to_string()
 }
 
-/// One connection: the parsed request, the body reader and the response writer.
+/// One request in flight: the parsed request, the body reader and the
+/// response buffer.
 pub(crate) struct Conn {
-    pub(crate) req: Request,
-    reader: BufReader<TcpStream>,
-    writer: TcpStream,
+    pub(crate) req: DashRequest,
+    reader: Cursor<Vec<u8>>,
+    writer: Vec<u8>,
 }
 
 impl Conn {
-    /// Wraps a connected stream with the request timeout set.
-    ///
-    /// # Errors
-    /// The stream could not be cloned or configured.
-    pub(crate) fn accept(stream: TcpStream) -> io::Result<(BufReader<TcpStream>, TcpStream)> {
-        stream.set_read_timeout(Some(REQUEST_TIMEOUT))?;
-        stream.set_write_timeout(Some(REQUEST_TIMEOUT))?;
-        let writer = stream.try_clone()?;
-        Ok((BufReader::new(stream), writer))
-    }
-
-    /// A connection that has read `req`.
-    pub(crate) fn new(req: Request, reader: BufReader<TcpStream>, writer: TcpStream) -> Self {
+    /// A request whose body is `body`.
+    pub(crate) fn new(req: DashRequest, body: Vec<u8>) -> Self {
         Self {
             req,
-            reader,
-            writer,
+            reader: Cursor::new(body),
+            writer: Vec::new(),
         }
+    }
+
+    /// The bytes written so far.
+    pub(crate) fn into_output(self) -> Vec<u8> {
+        self.writer
     }
 
     /// Reads up to `n` body bytes (`rfile.read(n)`).
     ///
     /// # Errors
-    /// The socket read failed or timed out.
+    /// The read failed (an in-memory read does not).
     pub(crate) fn read_body(&mut self, n: usize) -> io::Result<Vec<u8>> {
         let mut out = Vec::with_capacity(n.min(1 << 20));
         (&mut self.reader).take(n as u64).read_to_end(&mut out)?;
         Ok(out)
     }
 
-    /// The write half (the SSE stream writes to it directly).
-    pub(crate) fn writer(&mut self) -> &mut TcpStream {
-        &mut self.writer
-    }
-
-    /// Writes raw bytes and flushes.
+    /// Appends raw bytes to the response.
     ///
     /// # Errors
-    /// The socket write failed.
+    /// The write failed (an in-memory write does not).
     pub(crate) fn write_raw(&mut self, data: &[u8]) -> io::Result<()> {
-        self.writer.write_all(data)?;
-        self.writer.flush()
+        self.writer.write_all(data)
     }
 
     /// `send_response(code)`: the status line plus `Server` and `Date`.
@@ -227,7 +185,7 @@ impl Conn {
     /// Writes a head (status line and headers) and, unless HEAD, the body.
     ///
     /// # Errors
-    /// The socket write failed.
+    /// The write failed.
     pub(crate) fn respond(
         &mut self,
         code: u16,
@@ -253,7 +211,7 @@ impl Conn {
 /// `send_error(code, message)` on a raw writer (the request may be unparsed).
 ///
 /// # Errors
-/// The socket write failed.
+/// The write failed.
 pub(crate) fn send_error(
     w: &mut impl Write,
     code: u16,

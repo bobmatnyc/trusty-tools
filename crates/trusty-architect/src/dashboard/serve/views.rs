@@ -127,7 +127,7 @@ pub(crate) fn key_names(cx: &mut Ctx) -> Res {
         .header("Sec-Fetch-Site")
         .is_some_and(|v| v.to_lowercase() == "same-origin")
         || cx.header("Origin").is_some_and(|o| {
-            !o.is_empty() && origin_allowed(o, cx.st.port, &cx.st.opts.tailnet_names)
+            !o.is_empty() && origin_allowed(o, cx.st.opts.port, &cx.st.opts.tailnet_names)
         });
     let refresh = first(&cx.query, "refresh") == Some("1") && same;
     let body = cx.st.views.key_names(refresh)?;
@@ -206,14 +206,6 @@ pub(crate) fn viz(cx: &mut Ctx) -> Res {
     };
     let body = cx.st.views.viz(&cx.st.viz, days)?;
     cx.send_json(200, &body)
-}
-
-/// `GET /api/events`: the SSE stream on the server's broker.
-pub(crate) fn events(cx: &mut Ctx) -> Res {
-    let head = super::http::Conn::start(200, "OK");
-    let broker = cx.st.broker.clone();
-    super::events::stream(cx.conn.writer(), head, &broker, super::events::HEARTBEAT);
-    Ok(())
 }
 
 /// `POST /api/build/cancel`: `dashboard_cancel.handle`.

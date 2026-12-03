@@ -4,21 +4,23 @@
 //! Why: the first matching branch wins, so the order of the checks decides
 //! which status a path gets (`/api/build/cancel` is a store read on GET and
 //! the cancel on POST; `/api/projects/key-names` beats the lifecycle verbs).
-//! What: the Host/Origin guard, the chat mount, then one branch per path
-//! family; architect-only paths answer 404 in session mode and a write to a
-//! read-only path 405. A write invalidates the media cache before and after
-//! it runs. [`super::ctx::RouteError`] maps to the Python except-clauses.
+//! What: the Origin guard on writes, the chat mount, then one branch per
+//! path family; architect-only paths answer 404 in session mode and a write
+//! to a read-only path 405. A write invalidates the media cache before and
+//! after it runs. [`super::ctx::RouteError`] maps to the Python
+//! except-clauses. The Python Host check is not here: no socket is bound, and
+//! the console's listener guard checks `Host` before a request arrives (#12302).
 //! Test: every case in `tests/dashboard_serve_parity.rs`.
 
 use super::State;
 use super::ctx::{Ctx, Res, RouteError};
-use super::guard::{host_allowed, origin_allowed};
+use super::guard::origin_allowed;
 use super::http::Conn;
 use super::seam::OwnRoute;
 use super::{api, docs, reader, url, views};
 
-/// Serves one parsed request.
-pub(crate) fn dispatch(st: &State, conn: Conn) {
+/// Serves one parsed request; the returned connection holds the response.
+pub(crate) fn dispatch(st: &State, conn: Conn) -> Conn {
     let write = !matches!(conn.req.method.as_str(), "GET" | "HEAD");
     if write {
         st.media.invalidate();
@@ -56,14 +58,11 @@ pub(crate) fn dispatch(st: &State, conn: Conn) {
     if write {
         st.media.invalidate();
     }
+    cx.conn
 }
 
 fn guard(cx: &mut Ctx) -> Result<bool, RouteError> {
-    let (port, names) = (cx.st.port, &cx.st.opts.tailnet_names);
-    if !host_allowed(cx.header("Host").unwrap_or(""), port, names) {
-        cx.err(403, "permission_denied", "host not allowed")?;
-        return Ok(false);
-    }
+    let (port, names) = (cx.st.opts.port, &cx.st.opts.tailnet_names);
     let write = !matches!(cx.method(), "GET" | "HEAD");
     if write
         && let Some(o) = cx.header("Origin")
@@ -190,11 +189,10 @@ fn inner(cx: &mut Ctx) -> Res {
         (Some("api"), Some("share")) => return own(cx, OwnRoute::Share, &rest),
         _ => {}
     }
+    // #12302: the SSE stream is not served in-process; it answers the route
+    // table's own unknown-path 404 rather than falling into the store API.
     if p == ["api", "events"] {
-        if m != "GET" {
-            return cx.err(405, "method_not_allowed", "GET only");
-        }
-        return views::events(cx);
+        return cx.err(404, "not_found", "no such path");
     }
     if head != "api" {
         return cx.err(404, "not_found", "no such path");

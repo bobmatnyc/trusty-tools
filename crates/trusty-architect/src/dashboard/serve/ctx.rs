@@ -245,7 +245,7 @@ impl Exchange for Ctx<'_> {
         &self.query
     }
     fn port(&self) -> u16 {
-        self.st.port
+        self.st.opts.port
     }
     fn tailnet_names(&self) -> &[String] {
         &self.st.opts.tailnet_names

@@ -1,5 +1,4 @@
-//! `dashboard_events`: the SSE `Broker` the server owns and the
-//! `GET /api/events` stream.
+//! `dashboard_events`: the SSE `Broker` behind `GET /api/events`.
 //!
 //! Why: a write by any process must reach open pages within a second
 //! without the 2 s poll.
@@ -8,15 +7,14 @@
 //! blocks the others. While any client is connected one watcher thread
 //! stats each collection every [`INTERVAL`] through a [`VersionSource`] and
 //! publishes `{coll, id, version}` per changed document (version 0 =
-//! deleted); the first pass is the baseline. [`stream`] writes the headers,
-//! `retry: 3000` and `: open`, then one `data:` frame per event or a `: hb`
-//! comment every [`HEARTBEAT`], until the client goes away.
-//! Test: `api-events` (tests/dashboard_serve_parity.rs),
-//! `broker_resyncs_a_full_queue` and `broker_scan_reports_changes`
+//! deleted); the first pass is the baseline. The stream itself (`retry: 3000`,
+//! `: open`, one `data:` frame per event or a `: hb` comment every
+//! [`HEARTBEAT`]) is not served in this slice: a request/response handler
+//! cannot hold a connection open, so `GET /api/events` answers 404 (#12302).
+//! Test: `broker_resyncs_a_full_queue` and `broker_scan_reports_changes`
 //! (src/dashboard/serve/tests.rs).
 
 use std::collections::{BTreeMap, VecDeque};
-use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -211,28 +209,4 @@ impl Broker {
         }
         items.pop_front()
     }
-}
-
-/// `stream(handler, broker)`: serves one client until it disconnects;
-/// always unsubscribes. `head` is the status line with `Server` and `Date`.
-pub(crate) fn stream(w: &mut impl Write, head: String, broker: &Broker, heartbeat: Duration) {
-    let sub = broker.subscribe();
-    let res = (|| -> io::Result<()> {
-        let mut h = head;
-        h.push_str("Content-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-store\r\nX-Accel-Buffering: no\r\nConnection: close\r\n\r\n");
-        w.write_all(h.as_bytes())?;
-        w.write_all(b"retry: 3000\n: open\n\n")?;
-        w.flush()?;
-        loop {
-            let data = broker
-                .next(&sub, heartbeat)
-                .map_or_else(|| b": hb\n\n".to_vec(), |ev| ev.frame());
-            w.write_all(&data)?;
-            w.flush()?;
-        }
-    })();
-    if let Err(e) = res {
-        tracing::debug!("events client left: {e}");
-    }
-    broker.unsubscribe(&sub);
 }
