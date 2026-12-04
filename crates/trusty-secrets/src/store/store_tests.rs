@@ -909,8 +909,9 @@ fn store_default_backend_holds_no_agent_controls() {
     assert!(store.list(&vault).unwrap()[0].agents_may_use);
 }
 
-/// A [`MemoryBackend`] whose deny removal fails, standing in for a Keychain
-/// that cannot delete a deny item (#9070, #10386).
+/// A [`MemoryBackend`] whose deny removal and vault-marker removal fail,
+/// standing in for a Keychain that cannot delete a control item (#9070,
+/// #10386, #12577).
 #[derive(Debug, Default)]
 struct FlagClearFaultBackend(MemoryBackend);
 
@@ -950,6 +951,9 @@ impl SecretBackend for FlagClearFaultBackend {
     ) -> Result<(), SecretsError> {
         match (item, key, present) {
             (ControlItem::AgentDeny, Some(key), false) => Err(FailingBackend::failure(vault, key)),
+            (ControlItem::DenyMigrated, None, false) => {
+                Err(FailingBackend::failure(vault, &SecretKey::new("MARKER")?))
+            }
             _ => self.0.set_control_item(item, vault, key, present),
         }
     }
@@ -985,6 +989,57 @@ fn store_delete_keeps_the_row_when_the_flag_removal_fails() {
         backend
             .0
             .control_item(ControlItem::AgentDeny, &vault, Some(&name))
+            .unwrap()
+    );
+}
+
+/// Why: #12577 — every `set` migrates its vault first, which writes the
+/// vault's deny-migration marker; deleting the vault's keys left that
+/// marker behind for ever. Red when `delete_across` keeps the marker.
+/// Test: itself.
+#[test]
+fn store_delete_of_the_last_key_removes_the_vault_marker() {
+    let (_tmp, backend, store) = fixture();
+    let value = SecretValue::new(FAKE_VALUE);
+    let marker = || {
+        backend
+            .control_item(ControlItem::DenyMigrated, &project(), None)
+            .unwrap()
+    };
+    store.set(&project(), &key("FIRST"), &value).unwrap();
+    store.set(&project(), &key("SECOND"), &value).unwrap();
+    assert!(marker(), "set migrates the vault and writes its marker");
+
+    store.delete(&project(), &key("FIRST")).unwrap();
+    assert!(marker(), "a vault that still holds a key keeps its marker");
+
+    assert!(store.delete(&project(), &key("SECOND")).unwrap().removed);
+    assert!(!marker(), "the emptied vault keeps no marker");
+
+    store.set(&project(), &key("AGAIN"), &value).unwrap();
+    assert!(marker(), "reusing the vault migrates it again");
+}
+
+/// Why: #12577 Fail-Open Check — a marker that could not be removed must not
+/// read as a clean delete. The error is returned and the row kept, so a
+/// retry removes the marker. Red when the removal's error is dropped.
+/// Test: itself.
+#[test]
+fn store_delete_keeps_the_row_when_the_marker_removal_fails() {
+    let backend = Arc::new(FlagClearFaultBackend::default());
+    let (_tmp, store) = fixture_with(Arc::clone(&backend) as Arc<dyn SecretBackend>);
+    let (vault, name) = (project(), key("API_KEY"));
+    store
+        .set(&vault, &name, &SecretValue::new(FAKE_VALUE))
+        .unwrap();
+
+    let err = store.delete(&vault, &name).unwrap_err();
+    assert!(matches!(err, SecretsError::Backend { .. }), "{err:?}");
+    assert!(store.index().get(&vault, &name).unwrap().is_some());
+    assert!(
+        backend
+            .0
+            .control_item(ControlItem::DenyMigrated, &vault, None)
             .unwrap()
     );
 }

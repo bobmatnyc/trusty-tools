@@ -1,0 +1,2 @@
+Fixed
+- Deleting a vault's last key now also removes the vault's `trusty-secrets.agents-deny-migrated` marker from each backend that holds agent controls. Before, the marker every first `set` writes stayed in the login Keychain after the vault was emptied. A marker that cannot be removed fails the delete and keeps the index row, so a retry removes it; reusing the vault writes the marker again. The real-Keychain round-trip test now removes its marker and asserts none remains (#12577).
