@@ -171,3 +171,32 @@ Goldens for `tests/hooks_datg_parity.rs`, the parity test of
 
 Regenerate:
 `env -i HOME=<tmp> TZ=UTC PATH=/usr/bin:/bin /opt/homebrew/bin/python3 -I gen_datg.py <architect checkout> 46b4c60a96 > golden_datg.json`.
+
+## #12599 PR 4 (AC4): every settings entry against the router (baseline `46b4c60a96`)
+
+Goldens for `tests/hooks_route_parity.rs`: AC4, "Every current hook keeps its
+output, proved by a before-and-after comparison on recorded inputs."
+
+- `gen_route.py` exports `scripts/` at `46b4c60a96` into a synthetic checkout
+  `<W>` padded to `w_len` characters and, per case, runs every entry the
+  Architect's `.claude/settings.json` runs for the case's event, each as the
+  settings run it (`/bin/sh <W>/scripts/<x>.sh ...`, wrapper gates included),
+  on a freshly rebuilt world. Each entry is keyed by the embedded rule id that
+  replaces it.
+- `pending-answers-hook.sh` and `dash-footer-stop.sh` name the live checkout by
+  absolute path; the export points them at `<W>` (`repointed` counts the
+  edits). The owner's name the scripts hard-code is read from the frozen
+  `datg.py` and replaced by the synthetic `QQQ`, which `local/architect.json`
+  also names; it is never written here.
+- A fake `tmux` answers the pane's session (no `$TMUX`/`$TMUX_PANE` when the
+  case's `tmux` is `null`); a `sitecustomize` fixes the clock and stubs
+  `model_cases` (its tick spawns a detached job; the Rust port leaves it in
+  Python). Per case: the world's files (`<PROJ>` is the transcript folder name
+  of a session whose cwd is `<W>`), stdin, and per entry stdout, the exit code
+  and, for the datg entry, the spill file.
+- The Rust test runs each entry's rule alone (byte for byte) and the whole
+  embedded set (one document, merged in rule order), with
+  `ARCHITECT_HOOKS_SOURCES=live`, the knob the cutover sets.
+
+Regenerate:
+`env -i HOME=<tmp> TZ=UTC PATH=/usr/bin:/bin /opt/homebrew/bin/python3 -I gen_route.py <architect checkout> 46b4c60a96 > golden_route.json`.
