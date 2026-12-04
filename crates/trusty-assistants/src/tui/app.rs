@@ -9,7 +9,8 @@
 //! with no project question; Enter opens), the open thread (Enter sends;
 //! Tab moves to the transcript, where Enter opens a fold and `o` opens an
 //! image; Ctrl-P or `p` re-selects the project; Ctrl-T or Esc returns to the
-//! threads view), and the project picker. A streamed turn is built as the
+//! threads view), and the project picker. Ctrl-C cancels a running turn and
+//! quits when none runs, so a second Ctrl-C after a cancel quits (#12453 I7). A streamed turn is built as the
 //! page builds it (text before a tool step moves into the fold), and on
 //! `done` the thread is read again, so what stays on screen is the saved turn.
 //! Test: `app::tests` (`app_tests.rs`).
@@ -54,6 +55,10 @@ pub enum Msg {
     Failed(String),
     /// A line for the status bar only.
     Note(String),
+    /// #12453 I7: the server answered a cancel; `Some` holds why it failed.
+    Cancelled(Option<String>),
+    /// #12453: the server answered a cancel with `cancelling`: the turn still runs.
+    Cancelling,
 }
 
 /// A request the terminal layer makes for the app.
@@ -83,6 +88,12 @@ pub enum Effect {
     },
     /// Open a server path in the system viewer.
     View(String),
+    /// #12453 I7: stop this turn: close its stream and ask the chat server
+    /// to stop it (`POST <prefix>/chat/cancel/<turn id>`).
+    Cancel {
+        assistant: String,
+        turn_id: String,
+    },
 }
 
 /// Which screen is up.
@@ -154,6 +165,9 @@ pub struct App {
     pub projects: Vec<String>,
     pub project_sel: usize,
     pub status: String,
+    /// #12453: the status of a cancel the server has not confirmed; it outlives
+    /// a thread re-read, and Ctrl-C warns once before it quits.
+    pub unstopped: Option<String>,
     pub quit: bool,
 }
 
@@ -176,6 +190,7 @@ impl Default for App {
             projects: Vec::new(),
             project_sel: 0,
             status: String::from("loading threads…"),
+            unstopped: None,
             quit: false,
         }
     }
@@ -252,8 +267,7 @@ impl App {
     /// One key; the requests it makes.
     pub fn key(&mut self, key: Key) -> Vec<Effect> {
         if key == Key::Ctrl('c') {
-            self.quit = true;
-            return Vec::new();
+            return self.ctrl_c(); // #12453 I7: cancel a running turn, else quit
         }
         match self.screen {
             Screen::Threads => self.threads_key(key),
@@ -403,6 +417,7 @@ impl App {
         };
         self.input.clear();
         self.scroll_up = 0;
+        self.unstopped = None; // #12453: a new turn replaces the old cancel's status
         self.live = Some(LiveTurn {
             text: text.clone(),
             ..LiveTurn::default()
@@ -433,7 +448,8 @@ impl App {
                 self.thread = Some(thread);
                 self.screen = Screen::Thread;
                 self.focus = Focus::Input;
-                self.status = "opened thread".into();
+                // #12453: a cancel the server has not confirmed stays on the status line.
+                self.status = self.unstopped.clone().unwrap_or("opened thread".into());
             }
             Msg::Created(summary) => {
                 return vec![Effect::Open {
@@ -442,6 +458,8 @@ impl App {
                 }];
             }
             Msg::Started { started, text } => return self.started(started, text),
+            Msg::Cancelled(failed) => return self.cancelled(failed),
+            Msg::Cancelling => return self.cancelling(),
             Msg::Stream(ev) => return self.stream(ev),
             Msg::Projects(list) => {
                 let current = self.thread.as_ref().map(|t| t.project.clone());
@@ -467,29 +485,7 @@ impl App {
         Vec::new()
     }
 
-    fn started(&mut self, started: TurnStarted, text: String) -> Vec<Effect> {
-        let s = &started.thread;
-        let same = self.thread.as_ref().is_some_and(|t| t.id == s.id);
-        if !same {
-            self.thread = Some(Thread {
-                id: s.id.clone(),
-                assistant: s.assistant.clone(),
-                ..Thread::default()
-            });
-            self.open_folds.clear();
-        }
-        self.rename(&s.id, &s.name, &s.project, &s.project_source);
-        let live = self.live.get_or_insert_with(LiveTurn::default);
-        live.turn_id = started.turn_id.clone();
-        live.text = text;
-        self.status = "waiting for the reply…".into();
-        vec![Effect::Stream {
-            assistant: s.assistant.clone(),
-            turn_id: started.turn_id,
-        }]
-    }
-
-    fn rename(&mut self, id: &str, name: &str, project: &str, source: &str) {
+    pub(super) fn rename(&mut self, id: &str, name: &str, project: &str, source: &str) {
         if let Some(t) = self.thread.as_mut().filter(|t| t.id == id) {
             t.rename(name, project, source);
         }
@@ -505,7 +501,8 @@ impl App {
             self.rename(&t.id, &t.name, &t.project, &t.project_source);
             return Vec::new();
         }
-        let Some(live) = self.live.as_mut() else {
+        // #12453 I7: a cancelled stream's late events reach no turn.
+        let Some(live) = self.live.as_mut().filter(|l| !l.turn_id.is_empty()) else {
             return Vec::new();
         };
         match ev {
@@ -549,6 +546,10 @@ impl App {
         Vec::new()
     }
 }
+
+// #12453 I7: a turn's start and its Ctrl-C cancel.
+#[path = "app_turn.rs"]
+mod turn;
 
 #[cfg(test)]
 #[path = "app_tests.rs"]

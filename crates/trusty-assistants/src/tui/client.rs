@@ -156,6 +156,19 @@ impl Client {
             .await
     }
 
+    /// `POST <prefix>/chat/cancel/<turn id>`: stop the turn on the chat server (#12453 I7).
+    ///
+    /// Why: the answer says whether the turn stopped; `cancelling` means it
+    /// was still open when the server stopped waiting.
+    /// What: the answer's `state` (`interrupted`, `cancelling`, ...).
+    /// Test: `app::tests::a_cancel_still_stopping_says_so_after_the_reread`.
+    pub async fn cancel_turn(&self, assistant: &str, turn_id: &str) -> Result<String, TuiError> {
+        let url = self.url(Some(assistant), &["chat", "cancel", turn_id]);
+        let answer: Value = self.post(url, json!({})).await?;
+        // #12453: read the state, so `cancelling` reaches the user.
+        Ok(answer["state"].as_str().unwrap_or_default().to_string())
+    }
+
     /// `GET <prefix>/chat/stream/<turn id>`: send each event to `tx` until `done`.
     ///
     /// A stream that ends before `done` sends one [`StreamEvent::Failure`]

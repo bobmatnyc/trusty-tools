@@ -565,3 +565,65 @@ async fn concurrent_asks_past_the_cap_are_429() {
     let (status, body) = post_ask(state, "izzie", &question("q"), Some(ORIGIN)).await;
     assert_eq!(status, StatusCode::GATEWAY_TIMEOUT, "{body}");
 }
+
+/// #12453 I7: an HTTP client that hangs up mid-ask drops the console's ask,
+/// and with it the daemon stream, so the daemon reads EOF, its cancel signal.
+///
+/// The route is served on a real socket, as in production (`axum::serve`),
+/// so the hang-up is a closed TCP connection, not a dropped future in the
+/// test. The ask timeout stays at its 180 s default; EOF within 5 s can only
+/// come from the dropped request.
+#[tokio::test]
+async fn a_client_hangup_mid_ask_closes_the_daemon_stream() {
+    let fx = Fixture::new(&["izzie"]);
+    let path = fx.socket("izzie");
+    let uds = UnixListener::bind(&path).expect("bind fake daemon");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+    let (asked_tx, asked_rx) = tokio::sync::oneshot::channel();
+    let daemon = tokio::spawn(async move {
+        let (stream, _) = uds.accept().await.expect("accept");
+        let (read, _write) = stream.into_split();
+        let mut read = BufReader::new(read);
+        let mut line = String::new();
+        read.read_line(&mut line).await.expect("read request");
+        let _ = asked_tx.send(());
+        let mut probe = [0u8; 1];
+        // Never replies: only the console closing the stream ends this read.
+        tokio::time::timeout(Duration::from_secs(5), read.read(&mut probe)).await
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let app = guard_loopback_listener(build_router(fx.state()), &listener).expect("guard");
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await;
+    });
+    let mut client = tokio::net::TcpStream::connect(addr).await.expect("connect");
+    let body = question("a long one");
+    let request = format!(
+        "POST /api/console/assistants/izzie/ask HTTP/1.1\r\nHost: {addr}\r\n\
+         Origin: http://{addr}\r\nContent-Type: application/json\r\n\
+         Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    client
+        .write_all(request.as_bytes())
+        .await
+        .expect("send request");
+    tokio::time::timeout(Duration::from_secs(5), asked_rx)
+        .await
+        .expect("the daemon got no ask within 5 s")
+        .expect("daemon task ended early");
+    drop(client); // the HTTP client hangs up mid-ask
+    let read = daemon.await.expect("daemon task");
+    assert!(
+        matches!(read, Ok(Ok(0))),
+        "the daemon stream stayed open after the client hung up: {read:?}"
+    );
+    server.abort();
+}

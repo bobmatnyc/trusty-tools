@@ -4,7 +4,9 @@
 //! its own, so everything it shows comes from [`App`] and the view model.
 //! What: [`run`] enters the alternate screen (`ratatui::try_init`, restored
 //! on every exit), reads keys on a thread, runs each [`Effect`] on a task
-//! with the [`Client`], and draws after every key or answer. A link row is
+//! with the [`Client`], and draws after every key or answer. `Effect::Cancel`
+//! aborts the running turn's stream task and calls the chat server's cancel
+//! route (#12453 I7). A link row is
 //! drawn as one OSC-8 hyperlink cell span (`CellDiffOption::ForcedWidth`);
 //! an image opens through the system viewer (`open` on macOS, `xdg-open`
 //! elsewhere) on its server URL, so nothing is written to disk.
@@ -24,6 +26,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+use tokio::task::{AbortHandle, JoinHandle};
 
 use super::TuiError;
 use super::app::{App, Effect, Focus, Key, Msg, Screen};
@@ -51,10 +54,13 @@ impl Drop for Restore {
 /// Run the chat until the app quits.
 pub async fn run(client: Client, mut app: App) -> Result<(), TuiError> {
     let (tx, mut rx) = unbounded_channel();
+    // #12453 I7: armed before init, so a half-done init is undone too.
+    let restore = Restore;
+    let mut terminal = ratatui::try_init()?;
     let stop = Arc::new(AtomicBool::new(false));
     let keys = spawn_keys(tx.clone(), stop.clone());
-    let mut terminal = ratatui::try_init()?;
-    let restore = Restore;
+    // #12453 I7: the running turn's stream task, closed by `Effect::Cancel`.
+    let mut stream: Option<(String, AbortHandle)> = None;
     for effect in app.start() {
         spawn_effect(&client, effect, &tx);
     }
@@ -71,7 +77,21 @@ pub async fn run(client: Client, mut app: App) -> Result<(), TuiError> {
             Input::Redraw => Vec::new(),
         };
         for effect in effects {
-            spawn_effect(&client, effect, &tx);
+            match effect {
+                Effect::Cancel { ref turn_id, .. } => {
+                    if let Some((_, h)) = stream.take_if(|(sid, _)| sid == turn_id) {
+                        h.abort(); // dropping the response closes the stream
+                    }
+                    spawn_effect(&client, effect, &tx);
+                }
+                Effect::Stream { ref turn_id, .. } => {
+                    let id = turn_id.clone();
+                    stream = Some((id, spawn_effect(&client, effect, &tx).abort_handle()));
+                }
+                other => {
+                    spawn_effect(&client, other, &tx);
+                }
+            }
         }
         if app.quit {
             break Ok(());
@@ -131,7 +151,7 @@ fn spawn_keys(tx: UnboundedSender<Input>, stop: Arc<AtomicBool>) -> std::thread:
     })
 }
 
-fn spawn_effect(client: &Client, effect: Effect, tx: &UnboundedSender<Input>) {
+fn spawn_effect(client: &Client, effect: Effect, tx: &UnboundedSender<Input>) -> JoinHandle<()> {
     let (client, tx) = (client.clone(), tx.clone());
     tokio::spawn(async move {
         let send = |m: Msg| {
@@ -199,8 +219,15 @@ fn spawn_effect(client: &Client, effect: Effect, tx: &UnboundedSender<Input>) {
                 send(r.map_or_else(failed, Msg::ProjectSet));
             }
             Effect::View(path) => send(view_file(&client, &path).await),
+            Effect::Cancel { assistant, turn_id } => {
+                // #12453: a `cancelling` answer is its own message, never dropped.
+                send(match client.cancel_turn(&assistant, &turn_id).await {
+                    Ok(state) if state == "cancelling" => Msg::Cancelling,
+                    r => Msg::Cancelled(r.err().map(|e| e.to_string())),
+                });
+            }
         }
-    });
+    })
 }
 
 /// Open a server path in the system viewer; the status line it leaves.
@@ -430,6 +457,9 @@ fn draw_thread(f: &mut Frame, app: &App, client: &Client) {
         f.set_cursor_position((input.x + 1 + width_of(&shown_input) as u16, input.y + 1));
     }
     let keys = match app.focus {
+        Focus::Input if app.live.is_some() => {
+            "Enter send · Tab transcript · Ctrl-P project · Ctrl-T threads · Ctrl-C cancel"
+        }
         Focus::Input => {
             "Enter send · Tab transcript · Ctrl-P project · Ctrl-T threads · Ctrl-C quit"
         }

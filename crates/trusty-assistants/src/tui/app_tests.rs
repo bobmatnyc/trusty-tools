@@ -259,3 +259,181 @@ fn a_failed_send_clears_the_pending_turn() {
     assert!(app.live.is_none());
     assert!(app.status.contains("400"));
 }
+
+/// An open thread with `hello` sent; with `turn`, the server started it.
+fn sent(turn: Option<&str>) -> App {
+    let mut app = app_with_threads();
+    open(&mut app, "t1", "a");
+    for c in "hello".chars() {
+        app.key(Key::Char(c));
+    }
+    app.key(Key::Enter);
+    if let Some(id) = turn {
+        let started = TurnStarted {
+            turn_id: id.into(),
+            thread: summary("t1", "a", "Unsorted", None, 4.0),
+        };
+        app.apply(Msg::Started {
+            started,
+            text: "hello".into(),
+        });
+    }
+    app
+}
+
+// #12453 I7: Ctrl-C cancels a running turn and the UI stays open.
+#[test]
+fn ctrl_c_cancels_a_running_turn_and_keeps_the_ui_open() {
+    let mut app = sent(Some("turn_1"));
+    app.apply(Msg::Stream(StreamEvent::Chunk("partial".into())));
+    assert_eq!(app.key(Key::Ctrl('c')), [cancel("turn_1")]);
+    assert!(!app.quit, "a cancel is not a quit");
+    assert!(app.live.is_none(), "no turn runs after the cancel");
+    assert_eq!(app.screen, Screen::Thread);
+    let shown: Vec<String> = app.transcript().into_iter().map(|l| l.text).collect();
+    assert!(shown.iter().any(|l| l == "partial"), "{shown:#?}");
+    // The daemon stops at its next turn boundary, so the model step running
+    // at Ctrl-C still finishes; the note claims no more than that.
+    let note = "cancelled — stops after the current model step";
+    assert!(shown.iter().any(|l| l == note), "{shown:#?}");
+    assert!(app.status.starts_with(note), "{}", app.status);
+    // a stream event already in flight changes nothing
+    assert!(app.apply(Msg::Stream(StreamEvent::Done)).is_empty());
+    assert_eq!(
+        app.transcript()
+            .into_iter()
+            .map(|l| l.text)
+            .collect::<Vec<_>>(),
+        shown
+    );
+}
+
+// #12453 I7: a second Ctrl-C right after the cancel quits; with no turn it quits at once.
+#[test]
+fn a_second_ctrl_c_after_a_cancel_quits() {
+    let mut app = sent(Some("turn_1"));
+    app.key(Key::Ctrl('c'));
+    assert!(!app.quit);
+    assert!(app.key(Key::Ctrl('c')).is_empty());
+    assert!(app.quit, "the second Ctrl-C quits");
+    let mut idle = app_with_threads();
+    idle.key(Key::Ctrl('c'));
+    assert!(idle.quit, "with no turn running, Ctrl-C quits");
+}
+
+fn cancel(turn_id: &str) -> Effect {
+    Effect::Cancel {
+        assistant: "a".into(),
+        turn_id: turn_id.into(),
+    }
+}
+
+// #12453 I7: once the server answers the cancel, the thread is read again,
+// so the screen shows the turn as the server saved it, not the local guess.
+#[test]
+fn after_a_cancel_the_thread_is_read_again() {
+    let mut app = sent(Some("turn_1"));
+    assert_eq!(app.key(Key::Ctrl('c')), [cancel("turn_1")]);
+    let reread = Effect::Open {
+        assistant: "a".into(),
+        id: "t1".into(),
+    };
+    assert_eq!(
+        app.apply(Msg::Cancelled(None)),
+        std::slice::from_ref(&reread)
+    );
+    // a failed cancel is reported and the thread is still read again
+    assert_eq!(app.apply(Msg::Cancelled(Some("no route".into()))), [reread]);
+    assert!(app.status.contains("no route"), "{}", app.status);
+}
+
+/// The thread `t1` as the server reads it back, its `turn_1` still `open`.
+fn reread_open() -> Msg {
+    Msg::Opened(Thread {
+        id: "t1".into(),
+        assistant: "a".into(),
+        turns: vec![Turn {
+            turn_id: "turn_1".into(),
+            text: "hello".into(),
+            state: "open".into(),
+            ..Turn::default()
+        }],
+        ..Thread::default()
+    })
+}
+
+fn turn_1_state(app: &App) -> Option<String> {
+    let t = app.thread.as_ref()?;
+    t.turns
+        .iter()
+        .find(|t| t.turn_id == "turn_1")
+        .map(|t| t.state.clone())
+}
+
+// #12453 I7: a failed cancel leaves the ask running, so the turn is not shown
+// cancelled, the failure outlives the re-read, and Ctrl-C warns before it quits.
+#[test]
+fn a_failed_cancel_keeps_the_turn_open_and_its_status_after_the_reread() {
+    let mut app = sent(Some("turn_1"));
+    app.key(Key::Ctrl('c'));
+    app.apply(Msg::Cancelled(Some("no route".into())));
+    assert_ne!(turn_1_state(&app).as_deref(), Some("cancelled"));
+    app.apply(reread_open());
+    assert!(
+        app.status.contains("cancel failed: no route"),
+        "{}",
+        app.status
+    );
+    assert_ne!(turn_1_state(&app).as_deref(), Some("cancelled"));
+    app.key(Key::Ctrl('c'));
+    assert!(!app.quit, "the ask still runs: warn first");
+    assert!(app.status.contains("still runs"), "{}", app.status);
+    app.key(Key::Ctrl('c'));
+    assert!(app.quit, "a Ctrl-C after the warning quits");
+}
+
+// #12453: a `cancelling` answer is shown over the re-read, and a new turn clears it.
+#[test]
+fn a_cancel_still_stopping_says_so_after_the_reread() {
+    let mut app = sent(Some("turn_1"));
+    app.key(Key::Ctrl('c'));
+    assert_eq!(
+        app.apply(Msg::Cancelling),
+        [Effect::Open {
+            assistant: "a".into(),
+            id: "t1".into(),
+        }]
+    );
+    app.apply(reread_open());
+    assert!(app.status.starts_with("still stopping"), "{}", app.status);
+    app.key(Key::Char('x'));
+    app.key(Key::Enter);
+    app.apply(reread_open());
+    assert_eq!(app.status, "opened thread");
+}
+
+// #12453 I7: a turn cancelled before the server started it is never streamed,
+// and the server is told, so its thread keeps no `open` turn.
+#[test]
+fn ctrl_c_before_the_turn_starts_cancels_it_on_the_server_and_never_streams() {
+    let mut app = sent(None);
+    assert!(app.live.is_some());
+    assert!(app.key(Key::Ctrl('c')).is_empty(), "no stream to stop yet");
+    assert!(!app.quit);
+    assert!(app.live.is_none());
+    let started = TurnStarted {
+        turn_id: "turn_1".into(),
+        thread: summary("t1", "a", "Unsorted", None, 4.0),
+    };
+    let effects = app.apply(Msg::Started {
+        started,
+        text: "hello".into(),
+    });
+    assert_eq!(
+        effects,
+        [cancel("turn_1")],
+        "cancelled on the server, never streamed"
+    );
+    assert!(app.live.is_none());
+    assert!(app.status.contains("cancelled"), "{}", app.status);
+}

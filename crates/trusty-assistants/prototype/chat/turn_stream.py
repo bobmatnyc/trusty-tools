@@ -19,7 +19,10 @@ before ``done``, so the page never takes a lost reply for a saved one.
 (the text after the last tool step), ``files`` (what its steps produced, each
 also sent as one ``file`` event ``{"name", "size", "kind", "url",
 "preview"?}`` after its tool step) and ``worked_ms``.
-Test: ``test_threads.StreamNameTests``, ``test_threads.LiveNameTests``, ``test_transcript.WorkRecordTests``,
+#12453 I7: a live ask stopped by the turn's cancel route is saved
+``interrupted`` and ends with ``done`` only, or with one ``failure`` event
+before ``done`` when that save fails.
+Test: ``test_cancel.LiveCancelTests``, ``test_threads.StreamNameTests``, ``test_threads.LiveNameTests``, ``test_transcript.WorkRecordTests``,
 ``test_threads.SaveFailureTests.test_a_reply_that_cannot_be_saved_ends_in_a_failure_event``.
 
 All custom prototype code will be ported to Tauri and Rust.
@@ -35,7 +38,7 @@ import mock_stream
 import thread_names
 import turn_files
 import viz
-from console_backend import BackendError, ConsoleBackend
+from console_backend import BackendError, Cancelled, ConsoleBackend
 from threads import ThreadError
 
 
@@ -95,7 +98,10 @@ def emit_live(handler: Any, assistant: Any, turn_id: str, backend: ConsoleBacken
     work = Work()
     try:
         # #12617: the naming request rides on the question; no second model call.
-        reply = backend.ask(thread_names.ask_text(assistant.text_of(turn_id)), instance=assistant.id)
+        reply = backend.ask(thread_names.ask_text(assistant.text_of(turn_id)), instance=assistant.id, key=turn_id)
+    except Cancelled:  # #12453 I7: the console connection was closed by the turn's cancel
+        # #12453 I7: a failed `interrupted` save is sent as a failure event, never dropped.
+        _settle(handler, *_try_store(assistant, turn_id, "", None, state="interrupted", **work.record()))
     except BackendError as e:
         _try_store(assistant, turn_id, "", None, state="failed", error=str(e), **work.record())
         handler._send_event("failure", {"error": str(e)})
