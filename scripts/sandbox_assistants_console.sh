@@ -15,15 +15,17 @@
 #     env -i HOME=<dir>/home PATH=/usr/bin:/bin TRUSTY_SANDBOX=1 \
 #            TRUSTY_DATA_DIR_OVERRIDE=<dir>/data \
 #            TRUSTY_MEMORY_SOCKET=<dir>/no-memory-daemon.sock \
-#            TCODE_MOCK_LLM=echo \
+#            TCODE_MOCK_LLM=<mode> \
 #            <ta-bin> ask-daemon <instance>   < <dir>/daemon.stdin (a FIFO)
 #     env -i HOME=<dir>/home PATH=/usr/bin:/bin TRUSTY_SANDBOX=1 \
 #            TRUSTY_DATA_DIR_OVERRIDE=<dir>/data TRUSTY_MPM_ROOT=<dir>/mpm \
 #            TRUSTY_SECRETS_EXTERNAL=1 \
 #            <console-bin> serve --http <bind>
 #   Both run with cwd <dir>/home. No other variable reaches either child.
-#   `TCODE_MOCK_LLM=echo` answers offline with no provider key; its answer is
-#   `engineer: echoed hello-from-mock-engineer`. The daemon's stdin is a FIFO
+#   `TCODE_MOCK_LLM=echo` (the default <mode>) answers offline with no
+#   provider key; its answer is `engineer: echoed hello-from-mock-engineer`.
+#   #12453: `--mock-llm echo-wait` gives the same answer after about 10 s in
+#   2 s slices, so a live check can cancel an ask mid-turn. The daemon's stdin is a FIFO
 #   this script holds open: that is the lease its idle exit waits for, so it
 #   serves until teardown or `--stop-daemon`.
 #   Seed: the assistants root is trusty-agents/ under <dir>/home (what `ta`
@@ -37,8 +39,8 @@
 #   Refusals: a relative or non-executable binary; a binary older than its
 #   sources (scripts/lib/bin_fresh.sh, #10755; `--allow-stale` warns); a bind
 #   that is not 127.0.0.1:<port> or [::1]:<port>; an invalid instance id; a
-#   --dir that is, or resolves to, the real home (password database, never
-#   $HOME); a dot-env-local file in <dir>/home or any physical ancestor
+#   --mock-llm MODE off that list; a --dir that is, or resolves to, the real
+#   home (password database, never $HOME); a dot-env-local file in <dir>/home or any physical ancestor
 #   (#9161); a
 #   <dir> path holding a quote, backslash or control character; a socket path
 #   over 103 bytes; a live child already recorded for <dir>.
@@ -53,8 +55,8 @@
 #   value it inherited.
 #
 # Usage: scripts/sandbox_assistants_console.sh --console-bin PATH --ta-bin PATH
-#            [--dir DIR] [--bind HOST:PORT] [--instance ID] [--allow-stale]
-#            [--dry-run]
+#            [--dir DIR] [--bind HOST:PORT] [--instance ID] [--mock-llm MODE]
+#            [--allow-stale] [--dry-run]
 #        scripts/sandbox_assistants_console.sh --stop DIR
 #        scripts/sandbox_assistants_console.sh --stop-daemon DIR
 #   --console-bin PATH  absolute path of the trusty-console binary
@@ -62,6 +64,9 @@
 #   --dir DIR           an existing sandbox directory (default: a new mktemp -d)
 #   --bind HOST:PORT    console listener, loopback only (default 127.0.0.1:17891)
 #   --instance ID       the seeded instance (default sandbox)
+#   --mock-llm MODE     the daemon's TCODE_MOCK_LLM (default echo); one of
+#                       echo echo-wait echo-slow echo-fanout echo-recall
+#                       echo-search echo-soak echo-soak-load
 #   --allow-stale       run a build artifact older than its sources, warning
 #   --dry-run           validate and print what would run; create nothing
 #   SANDBOX_SOCKET_WAIT_SECS (default 20) bounds the wait for the ask socket.
@@ -95,7 +100,8 @@ die() {
 usage() {
   echo "  install paths (#11821): [--projects-root PATH] [--config-dir PATH], inside --dir" >&2
   echo "usage: scripts/sandbox_assistants_console.sh --console-bin PATH --ta-bin PATH" >&2
-  echo "           [--dir DIR] [--bind HOST:PORT] [--instance ID] [--allow-stale] [--dry-run]" >&2
+  echo "           [--dir DIR] [--bind HOST:PORT] [--instance ID] [--mock-llm MODE]" >&2
+  echo "           [--allow-stale] [--dry-run]" >&2
   echo "       scripts/sandbox_assistants_console.sh --stop DIR" >&2
   echo "       scripts/sandbox_assistants_console.sh --stop-daemon DIR" >&2
   exit 2
@@ -209,6 +215,7 @@ TA_BIN=""
 DIR=""
 BIND="127.0.0.1:17891"
 INSTANCE="sandbox"
+MOCK_LLM="echo"
 STOP_DIR=""
 STOP_DAEMON_DIR=""
 DRY_RUN=0
@@ -220,6 +227,7 @@ while [ "$#" -gt 0 ]; do
     --dir) [ "$#" -ge 2 ] || usage; DIR="$2"; shift 2 ;;
     --bind) [ "$#" -ge 2 ] || usage; BIND="$2"; shift 2 ;;
     --instance) [ "$#" -ge 2 ] || usage; INSTANCE="$2"; shift 2 ;;
+    --mock-llm) [ "$#" -ge 2 ] || usage; MOCK_LLM="$2"; shift 2 ;;
     --stop) [ "$#" -ge 2 ] || usage; STOP_DIR="$2"; shift 2 ;;
     --stop-daemon) [ "$#" -ge 2 ] || usage; STOP_DAEMON_DIR="$2"; shift 2 ;;
     --allow-stale) ALLOW_STALE=1; shift ;;
@@ -252,6 +260,11 @@ case "$INSTANCE" in
 esac
 case "$INSTANCE" in *[a-z0-9]*) ;; *) die "--instance needs a letter or digit: $INSTANCE" ;; esac
 [ "${#INSTANCE}" -le 64 ] || die "--instance is over 64 characters"
+# #12453: only the trusty-code mock names; never a real-model setting.
+case "$MOCK_LLM" in
+  echo|echo-wait|echo-slow|echo-fanout|echo-recall|echo-search|echo-soak|echo-soak-load) ;;
+  *) die "--mock-llm is not a known mock mode: $MOCK_LLM" ;;
+esac
 
 for bin in "$CONSOLE_BIN" "$TA_BIN"; do
   [ -n "$bin" ] || { echo "$ME: --console-bin and --ta-bin are required" >&2; usage; }
@@ -327,7 +340,7 @@ if [ "${SANDBOX#<}" = "$SANDBOX" ] && [ "${#SOCKET}" -gt 103 ]; then
   die "the socket path $SOCKET is ${#SOCKET} bytes, over sun_path's 103; pick a shorter --dir"
 fi
 COMMON=("HOME=$SANDBOX/home" "PATH=$SANDBOX_PATH" "TRUSTY_SANDBOX=1" "TRUSTY_DATA_DIR_OVERRIDE=$SANDBOX/data")
-DAEMON_ENV=("${COMMON[@]}" "TRUSTY_MEMORY_SOCKET=$SANDBOX/no-memory-daemon.sock" "TCODE_MOCK_LLM=echo")
+DAEMON_ENV=("${COMMON[@]}" "TRUSTY_MEMORY_SOCKET=$SANDBOX/no-memory-daemon.sock" "TCODE_MOCK_LLM=$MOCK_LLM")
 CONSOLE_ENV=("${COMMON[@]}" "TRUSTY_MPM_ROOT=$SANDBOX/mpm" "TRUSTY_SECRETS_EXTERNAL=1")
 DAEMON_ARGV=("$TA_BIN" ask-daemon "$INSTANCE")
 CONSOLE_ARGV=("$CONSOLE_BIN" serve --http "$BIND")
@@ -336,6 +349,7 @@ echo "$ME: sandbox dir: $SANDBOX"
 echo "$ME: instance home: $INSTANCE_HOME"
 echo "$ME: ask socket: $SOCKET"
 echo "$ME: daemon env -i (names): HOME PATH TRUSTY_SANDBOX TRUSTY_DATA_DIR_OVERRIDE TRUSTY_MEMORY_SOCKET TCODE_MOCK_LLM"
+echo "$ME: mock llm: $MOCK_LLM"
 echo "$ME: console env -i (names): HOME PATH TRUSTY_SANDBOX TRUSTY_DATA_DIR_OVERRIDE TRUSTY_MPM_ROOT TRUSTY_SECRETS_EXTERNAL"
 echo "$ME: daemon argv: ${DAEMON_ARGV[*]}"
 echo "$ME: console argv: ${CONSOLE_ARGV[*]}"

@@ -20,6 +20,8 @@ use super::client::{ask_home_in, parse_reply};
 use super::*;
 use crate::ask::tests::{Scripted, empty_servers, instance, text, tool_call};
 use crate::ask::{AskEngine, AskKind, OKG_SEARCH_TOOL_NAME, TurnLog};
+use trusty_code::llm::{ChatRequest, ChatResponse, InferenceAdapter, InferenceError};
+use trusty_code::task::mock_llm::{WAIT_ECHO_ANSWER, WAIT_SLICE, WAIT_SLICES, WaitEchoLlmClient};
 
 /// A short directory under `/tmp`, so socket paths fit `sun_path` on macOS.
 fn short_dir() -> tempfile::TempDir {
@@ -382,6 +384,92 @@ async fn a_client_disconnect_cancels_its_ask() {
         !TurnLog::for_home(&home).path().exists(),
         "the log is unchanged"
     );
+}
+
+/// #12453: wakes `started` on every `chat`, then forwards to `inner`.
+struct Started {
+    inner: WaitEchoLlmClient,
+    started: Arc<tokio::sync::Notify>,
+}
+
+#[async_trait::async_trait]
+impl InferenceAdapter for Started {
+    fn name(&self) -> &str {
+        self.inner.name()
+    }
+
+    fn capabilities(&self) -> &trusty_common::inference::ProviderCapabilities {
+        self.inner.capabilities()
+    }
+
+    async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, InferenceError> {
+        self.started.notify_one();
+        self.inner.chat(req).await
+    }
+}
+
+/// #12453: a hang-up during `echo-wait` ends the ask at the next slice
+/// boundary, long before the full wait, and records no answer.
+#[tokio::test]
+async fn a_hang_up_during_echo_wait_ends_the_ask_within_a_slice() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let dir = short_dir();
+    let socket = instance_socket_in(&dir.path().join("d"), home.id());
+    let started = Arc::new(tokio::sync::Notify::new());
+    let llm: Arc<dyn InferenceAdapter> = Arc::new(Started {
+        inner: WaitEchoLlmClient::new(),
+        started: Arc::clone(&started),
+    });
+    let servers = empty_servers(&tmp);
+    let engine_home = home.clone();
+    let factory: EngineFactory = Arc::new(move || {
+        Ok(AskEngine::new(engine_home.clone(), Arc::clone(&llm)).with_mcp_config(servers.clone()))
+    });
+    let running = serve(&socket, factory, own_uid(), None).await;
+
+    let mut stream = trusty_common::uds::connect_hardened(&socket)
+        .await
+        .expect("connect");
+    let request = json!({ "protocol": PROTOCOL_VERSION, "question": "Wait for me" });
+    stream
+        .write_all(format!("{request}\n").as_bytes())
+        .await
+        .expect("send");
+    tokio::time::timeout(Duration::from_secs(10), started.notified())
+        .await
+        .expect("the first wait slice started");
+    let hung_up = std::time::Instant::now();
+    drop(stream);
+
+    let summary = running.finish().await;
+    let took = hung_up.elapsed();
+    let full = WAIT_SLICE * u32::try_from(WAIT_SLICES).expect("small");
+    assert!(
+        took < WAIT_SLICE * 2,
+        "the ask ran {took:?} after the hang-up; one slice is {WAIT_SLICE:?}, the full wait {full:?}"
+    );
+    assert_eq!((summary.abandoned, summary.answered), (1, 0), "{summary:?}");
+    assert!(
+        !TurnLog::for_home(&home).path().exists(),
+        "no echo answer reached the turn log"
+    );
+}
+
+/// #12453: with no cancel, `echo-wait` answers the echo text inside the
+/// default `max_turns`, and the answer is logged.
+#[tokio::test]
+async fn echo_wait_answers_within_the_default_turn_cap() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let llm: Arc<dyn InferenceAdapter> =
+        Arc::new(WaitEchoLlmClient::with_slice(Duration::from_millis(5)));
+    let engine = AskEngine::new(home.clone(), llm).with_mcp_config(empty_servers(&tmp));
+    let answer = engine.ask("Wait for me").await.expect("answered");
+    assert_eq!(answer, WAIT_ECHO_ANSWER);
+    let turns = TurnLog::for_home(&home).load().expect("log").turns;
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0].answer, WAIT_ECHO_ANSWER);
 }
 
 #[tokio::test]
