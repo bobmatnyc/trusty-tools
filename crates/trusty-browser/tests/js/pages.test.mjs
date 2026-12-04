@@ -133,6 +133,40 @@ test("coordinate input refuses a changed viewport or an outside point and types 
   assert.equal(bad.error, "InvalidRequest");
 });
 
+// #12660: a hidden tab acks CDP input only at a frame; real Chromium in tests/extension/test_background_click.mjs.
+test("a click in a hidden tab turns focus emulation on first and off on a shared attachment", async () => {
+  const f = await codeFixture();
+  const {grant} = await connectGrant(f);
+  withView(f);
+  f.tabs.get(7).visibility = "hidden";
+  const metrics = {...M, zoom:1}, click = () => f.command("page_click_at", {grant, tab:7, document:"doc-7", x:5, y:5,
+    metrics, dialog:"dismiss"});
+  const own = await click();
+  assert.equal(own.ok, true, JSON.stringify(own));
+  // Our own attachment: the detach drops the override, so nothing turns it off.
+  assert.deepEqual(cdpSteps(f), ["attach", "Page.enable", "Emulation.setFocusEmulationEnabled",
+    "Input.dispatchMouseEvent:mouseMoved", "Input.dispatchMouseEvent:mousePressed",
+    "Input.dispatchMouseEvent:mouseReleased", "Runtime.evaluate", "detach"]);
+  assert.deepEqual({...f.cdp[2].params}, {enabled:true});
+  const held = await f.command("page_emulate", {grant, tab:7, javascript:true, color_scheme:"dark", width:0, height:0});
+  assert.equal(held.ok, true, JSON.stringify(held));
+  f.cdp.length = 0;
+  const shared = await click();
+  assert.equal(shared.ok, true, JSON.stringify(shared));
+  // The emulation attachment stays, so the click turns focus emulation off again and does not detach.
+  const focus = f.cdp.filter(c => c.method === "Emulation.setFocusEmulationEnabled").map(c => c.params.enabled);
+  assert.deepEqual(focus, [true, false]);
+  assert.equal(f.cdp.at(-1).method, "Emulation.setFocusEmulationEnabled");
+  assert.ok(!f.cdp.some(c => c.method === "detach"));
+  // A visible tab is clicked as before, with no focus emulation.
+  f.tabs.get(7).visibility = "visible";
+  f.cdp.length = 0;
+  await click();
+  assert.ok(!f.cdp.some(c => c.method === "Emulation.setFocusEmulationEnabled"));
+  // The tab is never activated and its window never focused.
+  assert.deepEqual([f.switches, f.focused], [[], []]);
+});
+
 test("an opened tab is a background tab and a closed tab is gone", async () => {
   const f = await codeFixture();
   const {grant} = await connectGrant(f);
