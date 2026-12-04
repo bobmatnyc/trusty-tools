@@ -52,6 +52,9 @@ pub(super) struct Unit {
     pub(super) depth: usize,
     /// Its statement, sliced from [`Unit::context`].
     pub(super) text: String,
+    /// The words before it on its line (`f() {`, `then`), as the lexer walk
+    /// read them in front of its argv; empty at a line or substitution start.
+    pub(super) prefix: String,
     /// The text it was parsed from, comments and here-document bodies blanked.
     pub(super) context: std::rc::Rc<str>,
 }
@@ -123,6 +126,7 @@ fn parse_into(
         nesting,
         functions: Vec::new(),
         aliased: false,
+        bound: 0,
         out,
     };
     names(root, &mut ctx, 0)?;
@@ -137,6 +141,8 @@ struct Ctx<'a, 'o> {
     functions: Vec<String>,
     /// Whether the text runs `alias`: any reader may be redefined.
     aliased: bool,
+    /// Where the innermost substitution's body starts: a [`Unit::prefix`] stops there.
+    bound: usize,
     out: &'o mut Vec<Unit>,
 }
 
@@ -205,9 +211,14 @@ fn visit(node: Node, ctx: &mut Ctx, depth: usize, level: usize) -> Result<(), Pa
     }
     match node.kind() {
         "command_substitution" | "process_substitution" => {
+            let outer = ctx.bound;
+            ctx.bound = named(node)
+                .first()
+                .map_or(node.end_byte(), |c| c.start_byte());
             for child in named(node) {
                 visit(child, ctx, depth + 1, level + 1)?;
             }
+            ctx.bound = outer;
         }
         "command" => {
             // Substitutions inside the command first, then the command itself.
@@ -254,12 +265,29 @@ fn command_unit(command: Node, ctx: &mut Ctx, depth: usize) -> Result<(), ParseF
         }
     }
     let span = statement.unwrap_or(command).byte_range();
-    let unit_text = ctx.context.get(span).unwrap_or("").trim().to_string();
+    let unit_text = ctx
+        .context
+        .get(span.clone())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    // #10567: the words the lexer walk read before this command on its line.
+    let head = ctx
+        .context
+        .get(ctx.bound.min(span.start)..span.start)
+        .unwrap_or("");
+    let prefix = head
+        .rsplit(['\n', ';', '|', '&'])
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_string();
     let argv: Vec<String> = words.iter().map(|(w, _)| w.clone()).collect();
     ctx.out.push(Unit {
         argv,
         depth,
         text: unit_text,
+        prefix,
         context: ctx.context.clone(),
     });
     if let Some(script) = inline_scripts(&words) {

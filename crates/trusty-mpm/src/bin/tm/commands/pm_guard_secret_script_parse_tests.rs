@@ -165,3 +165,24 @@ fn a_heredoc_fed_to_a_runner_is_walked_10567() {
         );
     }
 }
+
+/// 🔴 Kept allow (#10567, #10570): a computed script behind a one-line
+/// function header is not refused, as the lexer walk read it; the same run
+/// on a line of its own, or inside a substitution, still refuses.
+#[test]
+fn a_one_line_function_keeps_the_lexer_exactness_10567() {
+    let dir = dir();
+    let allowed = "f() { python3 \"$X\" | cut -c1; }";
+    assert_eq!(evaluate_script_body_secret_read(allowed, dir.path()), None);
+    for command in [
+        "f() {\n  python3 \"$X\"\n}",
+        "python3 \"$X\"",
+        "diff <(bash \"$X\") x.sh",
+        "f() { bash ./steal.sh; }",
+    ] {
+        assert!(
+            evaluate_script_body_secret_read(command, dir.path()).is_some(),
+            "`{command}` must refuse"
+        );
+    }
+}

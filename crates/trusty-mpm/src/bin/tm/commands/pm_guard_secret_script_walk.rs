@@ -112,6 +112,7 @@ fn judge_unit<T>(
     if candidates.is_empty() {
         return None;
     }
+    let exact = exact && lexer_saw_the_program(unit);
     let (context, text) = (&*unit.context, unit.text.as_str());
     let seg_bases = segment_bases(context, text, bases);
     // #11276: an assignment the script word reads that cannot be placed.
@@ -137,6 +138,30 @@ fn judge_unit<T>(
         return judge(&word, Err(why), None, &seg_bases);
     }
     None
+}
+
+/// Whether the lexer walk, reading [`Unit::prefix`] in front of the argv as
+/// one segment, found this command's scripts exactly (#10567).
+///
+/// Why: the lexer read `f() { python3 "$X" …` as a program `f()`, so a
+/// computed script behind a one-line function header never refused; the
+/// seeded Architect scripts rely on that (#10570). What: `true` when the
+/// prefix is empty, or when the joined words still yield candidates read
+/// exactly. Otherwise an unresolved script is not refused, as before; a
+/// script that exists is still judged, and an fd pipe still refuses.
+/// Test: `a_one_line_function_keeps_the_lexer_exactness_10567`.
+fn lexer_saw_the_program(unit: &Unit) -> bool {
+    if unit.prefix.is_empty() {
+        return true;
+    }
+    let joined: Vec<String> = unit
+        .prefix
+        .split_whitespace()
+        .map(str::to_string)
+        .chain(unit.argv.iter().cloned())
+        .collect();
+    let (found, exact) = candidates(&joined);
+    exact && !found.is_empty()
 }
 
 /// The lenient pass's unresolved script (#10566, residual 10): an
