@@ -255,16 +255,14 @@ fn command_unit(command: Node, ctx: &mut Ctx, depth: usize) -> Result<(), ParseF
         push_word(child, ctx.src, &mut words);
     }
     // The statement's trailing redirects belong to the command it wraps.
-    let statement = command
-        .parent()
-        .filter(|p| p.kind() == "redirected_statement")
-        .filter(|p| p.child_by_field_name("body") == Some(command));
+    let statement = redirect_owner(command);
     if let Some(statement) = statement {
         for redirect in named(statement).into_iter().filter(|n| *n != command) {
             push_word(redirect, ctx.src, &mut words);
         }
     }
-    let span = statement.unwrap_or(command).byte_range();
+    let own = statement.filter(|s| s.child_by_field_name("body") == Some(command));
+    let span = own.unwrap_or(command).byte_range();
     let unit_text = ctx
         .context
         .get(span.clone())
@@ -339,7 +337,7 @@ fn shell_heredocs(statement: Node, ctx: &mut Ctx, depth: usize) -> Result<(), Pa
     {
         return Ok(());
     }
-    let mut line = vec![statement.child_by_field_name("body")];
+    let mut line = vec![statement.child_by_field_name("body").map(last_stage)];
     for redirect in named(statement)
         .into_iter()
         .filter(|n| n.kind() == "heredoc_redirect")
@@ -423,6 +421,34 @@ fn reader_keeps_trust(command: Node, ctx: &Ctx) -> bool {
     }
 }
 
+/// The command a statement's trailing redirect binds to: bash attaches it to
+/// the last stage of a list or pipeline (`a && b <<E` feeds `b`).
+fn last_stage(mut node: Node) -> Node {
+    while matches!(node.kind(), "list" | "pipeline") {
+        match named(node).last() {
+            Some(last) => node = *last,
+            None => break,
+        }
+    }
+    node
+}
+
+/// The redirected statement whose redirects bind to `command`, if any.
+/// Test: `a_heredoc_fed_to_a_runner_is_walked_10567`.
+fn redirect_owner(command: Node) -> Option<Node> {
+    let mut node = command;
+    while let Some(parent) = node.parent() {
+        match parent.kind() {
+            "list" | "pipeline" if named(parent).last() == Some(&node) => node = parent,
+            "redirected_statement" if parent.child_by_field_name("body") == Some(node) => {
+                return Some(parent);
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
 /// Every statement under `node` that is not inside a here-document body or a
 /// substitution: each `command`, and any compound statement as itself.
 fn commands_in<'t>(node: Node<'t>, out: &mut Vec<Option<Node<'t>>>, level: usize) {
@@ -464,6 +490,13 @@ fn push_word(node: Node, src: &str, out: &mut Vec<(String, Option<String>)>) {
             out.push((op.to_string(), None));
             if let Some(target) = target {
                 out.push(render(target, src));
+                // #10567: `cmd < in a b` — words after the target are arguments.
+                for extra in named(node)
+                    .into_iter()
+                    .filter(|c| c.start_byte() > target.start_byte())
+                {
+                    out.push(render(extra, src));
+                }
             }
         }
         "heredoc_redirect" => {

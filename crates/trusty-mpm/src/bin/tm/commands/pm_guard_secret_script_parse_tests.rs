@@ -141,6 +141,7 @@ fn a_heredoc_fed_to_a_runner_is_walked_10567() {
         "GIT_CONFIG_COUNT=1 git commit -F -",
         "gh x",
         "cat() { bash; }; cat",
+        "true && bash",
     ] {
         let command = match line.split_once(" | ") {
             Some((left, right)) => format!("{left} <<'E' | {right}\nbash ./steal.sh\nE"),
@@ -151,11 +152,19 @@ fn a_heredoc_fed_to_a_runner_is_walked_10567() {
             "`{command}` must refuse"
         );
     }
+    // #10567: a list's trailing redirect binds to its last command.
+    for command in ["true && bash < steal.sh", "true | bash < ./steal.sh"] {
+        assert!(
+            evaluate_script_body_secret_read(command, dir.path()).is_some(),
+            "`{command}` must refuse"
+        );
+    }
     for line in [
         "cat",
         "git commit -F -",
         "gh issue comment 1 --body-file -",
         "python3 -",
+        "S=/tmp/x && cat > \"$S/x.py\"",
     ] {
         let command = format!("{line} <<'E'\nit's prose: bash ./steal.sh\nE");
         assert_eq!(
