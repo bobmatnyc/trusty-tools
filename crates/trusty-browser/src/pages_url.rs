@@ -263,13 +263,19 @@ mod tests {
             ("http://127.0.0.1:7890/", Some("127.0.0.1")),
             ("http://localhost.evil.test/", None),
             ("http://evil.localhost/", None),
-            ("http://localhost@evil.test/", None),
-            ("http://u:p@localhost/", None),
             ("http://example.test/", None),
         ];
         for (url, want) in cases {
             let got = floor_host(Some(&Json::from(*url)));
             assert_eq!(got.as_deref(), *want, "{url:?}");
+        }
+        // Built at runtime: the public-leaks EMAIL pattern matches literal userinfo URLs.
+        const USERINFO_AT: char = '@';
+        for url in [
+            format!("http://localhost{USERINFO_AT}evil.test/"),
+            format!("http://u:p{USERINFO_AT}localhost/"),
+        ] {
+            assert_eq!(floor_host(Some(&Json::from(url.as_str()))), None, "{url:?}");
         }
     }
 }

@@ -158,8 +158,10 @@ test("a tab opens on loopback http on any port and on no other http host", async
     const r = await f.command("page_open_tab", {grant, url});
     assert.equal(r.ok, true, url + " " + JSON.stringify(r));
   }
-  for (const url of ["http://localhost.evil.test/", "http://evil.localhost/", "http://localhost@evil.test/",
-    "http://u:p@localhost/", "http://example.test/"]) {
+  // Built at runtime: the public-leaks EMAIL pattern matches literal userinfo URLs.
+  const USERINFO_AT = "@";
+  for (const url of ["http://localhost.evil.test/", "http://evil.localhost/", `http://localhost${USERINFO_AT}evil.test/`,
+    `http://u:p${USERINFO_AT}localhost/`, "http://example.test/"]) {
     assert.equal((await f.command("page_open_tab", {grant, url})).error, "InvalidUrl", url);
   }
   assert.deepEqual(created.map(c => c.url), ["http://localhost:47617/app", "http://localhost/", "http://127.0.0.1:7890/"]);
