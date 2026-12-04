@@ -249,6 +249,16 @@ console. A run dir that overlaps a `--doc-root` is refused at start.
   project above the message box. A manual choice is kept: no automatic
   choice replaces it. The thread records how its project was chosen
   (`root`, `assistant-default`, `unsorted`, `manual`).
+- Threads view (#12616): the menu button at the top left covers the whole
+  screen with every assistant's threads (a filter narrows it to one), in two
+  views of one newest-first list: Projects (each project, then its threads)
+  and Threads (each parent, its children nested). Back returns to the open
+  thread. Selecting a thread opens its transcript from its file, not from the
+  console. "New thread" starts an empty thread with no project question;
+  "branch from here" on a reply starts a child thread that records its
+  parent and the turn (`origin: "branch"`); a thread an assistant starts for
+  a task is posted with `origin: "task"`. On first visit an assistant opens
+  its newest thread; with none, the console's history shows as before.
 
 ## Directories
 
@@ -369,6 +379,10 @@ keeps it, the project order and the kept manual choice, and that threads
 survive a restart of the chat server and of a fake console;
 `test_threads_client.py` runs the page under Node for the header, the
 project above the message box and its re-select dialog.
+`test_threads_view.py` checks child threads, the cross-assistant list, a
+transcript reopened after a restart of the server and of a fake console,
+and, under Node, the menu, both views, the filter, opening a thread, "New
+thread" and "branch from here".
 
 `test_longform.py` checks the block split rules, that a write and a splice
 leave every other byte alone (CRLF, mixed endings, no final newline), the
@@ -456,6 +470,8 @@ and roots attached through the shared attach path, and the 5 MB refusal.
 | `GET /api/threads?assistant=<id>` | `{"threads": [summary], "assistants"}`, every registered assistant's threads (or one's), newest first, no turns |
 | `GET /api/projects` | `{"projects": [...]}`: the document roots, the assistant's default, `Unsorted` and the projects in use |
 | `POST /api/threads/<id>/project` `{"project"}` | the thread's summary, project chosen `manual`; 400 for a project not in the list |
+| `POST /api/threads` `{"parent"?, "from_turn"?, "origin"?}` | a new empty thread's summary; a parent makes it a child (`branch` by default, or `task`); 404 for another assistant's parent |
+| `GET /api/threads/<id>` | the whole thread with its turns, from its file; 404 for an unknown or another assistant's thread |
 | `GET /api/clips` | `{"clips": [{"id", "turn_id", "excerpt"}]}` |
 | `POST /api/clips` `{"turn_id", "excerpt"}` | the clip; 400 if the excerpt is not text from that reply |
 | `POST /api/briefs` `{"from": "chat"}` or `{"clip_ids": [...]}` | `{"id", "title", "body", "source", "refs"}` |
@@ -543,6 +559,6 @@ the files are written only. No route serves it.
 - `doc_roots.py`: the document-root guard (`DocRoots.resolve`, `listdir`, `read`, the fd walk `walk_dirs` with `open_folder` and `open_parent`, `DocRootError`).
 - `doc_routes.py`: the read-only `/api/docs/` routes and the `--doc-root` flag.
 - `origin_guard.py`: the same-origin rule (`origin_allowed`) and the `Host` rule for every GET (`host_allowed`).
-- `test_app_dirs.py`, `test_server.py`, `test_workspace.py`, `test_live.py`, `test_assistants.py`, `test_status_switch.py`, `test_viz.py`, `test_viz_client.py`, `test_drawer.py`, `test_drawer_client.py`, `test_composer_client.py`, `test_doc_roots.py`, `test_docs_client.py`, `test_get_host.py`, `test_ledger.py`, `test_longform.py`, `test_longform_failures.py`, `test_threads.py`, `test_threads_client.py`: the browser-free tests.
+- `test_app_dirs.py`, `test_server.py`, `test_workspace.py`, `test_live.py`, `test_assistants.py`, `test_status_switch.py`, `test_viz.py`, `test_viz_client.py`, `test_drawer.py`, `test_drawer_client.py`, `test_composer_client.py`, `test_doc_roots.py`, `test_docs_client.py`, `test_get_host.py`, `test_ledger.py`, `test_longform.py`, `test_longform_failures.py`, `test_threads.py`, `test_threads_client.py`, `test_threads_view.py`: the browser-free tests.
 - `test_layout.py`: composer, drawer and document-picker layout in headless Chrome (skipped without Chrome).
 - `.run/`: with `--run-dir .run`, the pid file, ledger file and attachments at run time; git-ignored.

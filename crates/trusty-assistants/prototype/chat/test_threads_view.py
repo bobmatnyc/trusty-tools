@@ -1,0 +1,206 @@
+"""The full-screen threads view: projects, parents and children, transcripts (#12616).
+
+Why: any conversation must be found again by recency, by project or by the
+thread it branched from, across assistants, and open with its whole
+transcript after a restart of the chat server or of the console.
+What: ``ThreadRouteTests`` drives the thread routes of an in-process server
+over a temp run dir (mock stream, and live against a fake console).
+``ThreadsViewClientTests`` runs the page script under Node (the
+``test_threads_client.py`` stand-in DOM) for the menu, the two views, the
+assistant filter, opening a thread, "New thread" and "Branch from here".
+Run: ``python3 -m unittest -v test_threads_view`` from this directory.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+import console_backend
+import mock_stream
+from test_live import FakeConsole
+from test_threads import ChatCase
+from test_threads_client import HARNESS as BASE_HARNESS
+from test_threads_client import PAGE
+
+
+class ThreadRouteTests(ChatCase):
+    def test_a_child_thread_records_its_parent(self) -> None:
+        d = self.turn("mock-a", "hello")
+        parent = d["thread"]["id"]
+        status, child = self.call("/api/assistants/mock-a/threads", {"parent": parent, "from_turn": d["turn_id"]})
+        self.assertEqual(status, 200, child)
+        self.assertEqual((child["parent"], child["from_turn"], child["origin"]), (parent, d["turn_id"], "branch"))
+        self.assertEqual(child["project"], "Unsorted")  # never asks for a project
+        status, task = self.call("/api/assistants/mock-a/threads", {"parent": parent, "origin": "task"})
+        self.assertEqual((status, task["origin"], task["parent"]), (200, "task", parent))
+        status, _ = self.call("/api/assistants/mock-b/threads", {"parent": parent})  # another assistant's thread
+        self.assertEqual(status, 404)
+        status, _ = self.call("/api/assistants/mock-a/threads", {"origin": "branch"})  # a branch needs a parent
+        self.assertEqual(status, 400)
+
+    def test_new_thread_is_empty_and_listed_newest_first_across_assistants(self) -> None:
+        a = self.turn("mock-a", "first")["thread"]["id"]
+        status, new = self.call("/api/assistants/mock-b/threads", {})
+        self.assertEqual((status, new["turn_count"], new["name"]), (200, 0, "New thread"))
+        status, d = self.call("/api/threads")
+        self.assertEqual([t["id"] for t in d["threads"]], [new["id"], a])
+        self.assertEqual(sorted(d["assistants"]), ["mock-a", "mock-b"])
+        self.assertEqual([t["id"] for t in self.call("/api/threads?assistant=mock-a")[1]["threads"]], [a])
+
+    def test_a_thread_opens_with_its_transcript_after_a_restart(self) -> None:
+        d = self.turn("mock-a", "hello")
+        self.stream("mock-a", d["turn_id"])
+        tid = d["thread"]["id"]
+        self.restart()
+        status, t = self.call(f"/api/assistants/mock-a/threads/{tid}")
+        self.assertEqual(status, 200, t)
+        self.assertEqual([x["text"] for x in t["turns"]], ["hello"])
+        self.assertEqual(t["turns"][0]["reply"], "".join(mock_stream.text_chunks()))
+        self.assertEqual(t["name"], mock_stream.SCRIPT_NAME)
+        # a clip from a reopened turn still works: the turn is known again
+        status, clip = self.call("/api/assistants/mock-a/clips", {"turn_id": d["turn_id"], "excerpt": "Sure."})
+        self.assertEqual(status, 200, clip)
+        for bad in ("thr_" + "0" * 16, "thr_..%2F..%2Fx", "nothing"):
+            self.assertEqual(self.call(f"/api/assistants/mock-a/threads/{bad}")[0], 404, bad)
+        self.assertEqual(self.call(f"/api/assistants/mock-b/threads/{tid}")[0], 404)
+
+
+class LiveTranscriptTests(ChatCase):
+    def setUp(self) -> None:
+        self.fake = FakeConsole()
+        threading.Thread(target=self.fake.serve_forever, daemon=True).start()
+        self.backend = console_backend.ConsoleBackend(port=self.fake.server_address[1])
+        super().setUp()
+
+    def test_the_transcript_survives_a_console_restart(self) -> None:
+        d = self.turn("uat", "plan the fixture")
+        self.stream("uat", d["turn_id"])
+        tid = d["thread"]["id"]
+        self.fake.shutdown()
+        self.fake.server_close()
+        self.restart()
+        status, t = self.call(f"/api/assistants/uat/threads/{tid}")
+        self.assertEqual(status, 200, t)
+        self.assertEqual(t["turns"][0]["text"], "plan the fixture")
+        self.assertTrue(t["turns"][0]["reply"])
+
+
+VIEW_STEPS = r"""
+  // #12616: the full-screen threads view.
+  const LIST = [
+    { id: "thr_c", assistant: "uat", name: "Child", project: "notes", parent: "thr_p", updated: 5, turn_count: 0 },
+    { id: "thr_o", assistant: "other", name: "Other one", project: "Unsorted", parent: null, updated: 4, turn_count: 1 },
+    { id: "thr_p", assistant: "uat", name: "Parent", project: "notes", parent: null, updated: 3, turn_count: 2 },
+  ];
+  listBody = { threads: LIST, assistants: ["uat", "other"] };
+  threadBody = { id: "thr_p", assistant: "uat", name: "Parent", project: "notes", project_source: "root", parent: null,
+    turns: [{ turn_id: "turn_p1", text: "old question", attachments: [], reply: "old answer", viz: null, state: "done" }] };
+  const label = (n) => n.textContent;
+  const flat = (n, depth, acc) => { if (n.dataset && n.dataset.threadId) acc.push("  ".repeat(depth) + n.dataset.threadId);
+    (n.children || []).forEach((c) => flat(c, depth + (n.tagName === "ul" ? 1 : 0), acc)); return acc; };
+  byId["menu-btn"].onclick(); await tick();
+  out.screen_open = byId["threads-screen"].hidden === false;
+  out.projects_view = byId["threads-list"].children.map((sec) => label(sec.children[0]) + ": " + flat(sec, 0, []).map((s) => s.trim()).join(","));
+  byId["tab-threads"].onclick(); await tick();
+  out.threads_view = flat(byId["threads-list"], 0, []);
+  out.filter_options = byId["threads-assistant"].children.map((o) => o.value);
+  byId["threads-assistant"].value = "other"; byId["threads-assistant"].onchange(); await tick();
+  out.filter_url = calls.filter((c) => c.url.startsWith("/api/threads")).pop().url;
+  byId["threads-back"].onclick(); await tick();
+  out.back_hidden = byId["threads-screen"].hidden;
+  byId["menu-btn"].onclick(); await tick();
+  byId["threads-assistant"].value = ""; byId["threads-assistant"].onchange(); await tick();
+  byId["tab-threads"].onclick(); await tick();
+  const rowFor = (id) => { let hit = null; const w = (n) => { if (n.dataset && n.dataset.threadId === id) hit = n; (n.children || []).forEach(w); }; w(byId["threads-list"]); return hit; };
+  rowFor("thr_p").onclick(); await tick();
+  out.opened = { hidden: byId["threads-screen"].hidden, title: byId["thread-title"].textContent,
+    url: calls.filter((c) => /\/threads\/thr_p$/.test(c.url)).map((c) => c.url)[0], text: byId.events.textContent };
+  byId.text.value = "next"; byId.compose.onsubmit({ preventDefault() {} }); await tick();
+  out.next_turn_thread = calls.filter((c) => /chat\/turn$/.test(c.url)).pop().body.thread_id;
+  fire(sources[sources.length - 1], "done", {}); await tick();
+  // Branch from here on the reopened reply.
+  let branch = null; const wb = (n) => { if (n.dataset && n.dataset.branch === "turn_p1") branch = n; (n.children || []).forEach(wb); }; wb(byId.events);
+  branch.onclick(); await tick();
+  const bpost = calls.filter((c) => /\/threads$/.test(c.url) && c.method === "POST").pop();
+  out.branch_post = { url: bpost.url, body: bpost.body };
+  out.after_branch = { title: byId["thread-title"].textContent, text: byId.events.textContent };
+  // New thread from the view: no project question, an empty transcript.
+  byId["menu-btn"].onclick(); await tick();
+  byId["threads-new"].onclick(); await tick();
+  const npost = calls.filter((c) => /\/threads$/.test(c.url) && c.method === "POST").pop();
+  out.new_post = { url: npost.url, body: npost.body };
+  out.after_new = { hidden: byId["threads-screen"].hidden, title: byId["thread-title"].textContent, text: byId.events.textContent,
+    dialogs: byId["project-dialog"].open };
+"""
+
+
+def view_harness() -> str:
+    """The #12617 harness with a view-specific fetch table and the view steps appended."""
+    h = BASE_HARNESS.replace("const calls = [];", "const calls = []; let listBody = null, threadBody = null, newN = 0;")
+    h = h.replace("""  if (url.startsWith("/api/threads")) body = { threads: [], assistants: ["uat"] };""",
+                  """  if (url.startsWith("/api/threads")) body = listBody || { threads: [], assistants: ["uat"] };
+  if (/\\/threads\\/thr_p$/.test(url)) body = threadBody;
+  if (/\\/threads$/.test(url) && opts && opts.method === "POST") { newN += 1; const p = JSON.parse(opts.body);
+    body = { id: "thr_n" + newN, assistant: "uat", name: "New thread", project: "Unsorted", project_source: "unsorted",
+      parent: p.parent || null, origin: p.parent ? "branch" : "owner", turn_count: 0, updated: 9 }; }""")
+    h = h.replace('assistants: [{ id: "uat", name: "uat", instructions: "", answering: 0 }] };',
+                  'assistants: [{ id: "uat", name: "uat", instructions: "", answering: 0 }, { id: "other", name: "other", instructions: "", answering: 0 }] };', 1)
+    return h.replace("  console.log(JSON.stringify(out));", VIEW_STEPS + "  console.log(JSON.stringify(out));")
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class ThreadsViewClientTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            script = Path(d) / "harness.js"
+            script.write_text(view_harness(), encoding="utf-8")
+            run = subprocess.run(["node", str(script), str(PAGE)], capture_output=True, text=True, timeout=60)
+        if run.returncode != 0:
+            raise AssertionError(run.stderr)
+        cls.got = json.loads(run.stdout.strip().splitlines()[-1])
+
+    def test_the_menu_opens_a_full_screen_view_and_back_closes_it(self) -> None:
+        self.assertTrue(self.got["screen_open"])
+        self.assertTrue(self.got["back_hidden"])
+
+    def test_projects_view_groups_threads_newest_first(self) -> None:
+        self.assertEqual(self.got["projects_view"], ["notes: thr_c,thr_p", "Unsorted: thr_o"])
+
+    def test_threads_view_nests_children_under_their_parent(self) -> None:
+        self.assertEqual(self.got["threads_view"], ["thr_o", "thr_p", "  thr_c"])
+
+    def test_the_view_spans_assistants_with_a_filter(self) -> None:
+        self.assertEqual(self.got["filter_options"], ["", "uat", "other"])
+        self.assertEqual(self.got["filter_url"], "/api/threads?assistant=other")
+
+    def test_selecting_a_thread_opens_its_transcript(self) -> None:
+        o = self.got["opened"]
+        self.assertTrue(o["hidden"])
+        self.assertEqual(o["title"], "Parent")
+        self.assertEqual(o["url"], "/api/assistants/uat/threads/thr_p")
+        self.assertIn("old question", o["text"])
+        self.assertIn("old answer", o["text"])
+        self.assertEqual(self.got["next_turn_thread"], "thr_p")
+
+    def test_branch_from_here_starts_a_child_thread(self) -> None:
+        self.assertEqual(self.got["branch_post"], {"url": "/api/assistants/uat/threads",
+                                                   "body": {"parent": "thr_p", "from_turn": "turn_p1", "origin": "branch"}})
+        self.assertEqual(self.got["after_branch"]["title"], "New thread")
+        self.assertNotIn("old answer", self.got["after_branch"]["text"])
+
+    def test_new_thread_asks_for_no_project(self) -> None:
+        self.assertEqual(self.got["new_post"], {"url": "/api/assistants/uat/threads", "body": {}})
+        self.assertEqual(self.got["after_new"]["text"], "")
+        self.assertTrue(self.got["after_new"]["hidden"])
+        self.assertFalse(self.got["after_new"]["dialogs"])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

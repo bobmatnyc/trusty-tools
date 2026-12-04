@@ -1,0 +1,2 @@
+Added
+- The chat prototype's menu button opens a full-screen threads view across assistants, with an assistant filter: Projects (each project, then its threads) and Threads (each parent, its child threads nested), newest first. Selecting a thread opens its saved transcript, also after a restart of the chat server or the console; "New thread" starts an empty thread without asking for a project, and "branch from here" on a reply starts a child thread that records its parent.

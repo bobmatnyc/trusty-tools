@@ -17,6 +17,12 @@ What:
   project the assistant's threads already use.
 - ``POST <prefix>/threads/<id>/project`` ``{"project"}`` is the owner's
   choice, one of those projects; it is recorded as ``manual``.
+- ``POST <prefix>/threads`` ``{"parent"?, "from_turn"?, "origin"?}`` makes an
+  empty thread with no project question; with a parent it is a child
+  (``origin`` ``branch`` by default, or ``task``) (#12616).
+- ``GET <prefix>/threads/<id>`` answers the whole thread, turns included,
+  from its file, so it opens after a restart of the server or the console;
+  its finished turns are known to the assistant again, so clips work (#12616).
 
 Test: ``test_threads.RouteTests``.
 
@@ -35,6 +41,7 @@ from app_dirs import check_assistant_id
 from threads import UNSORTED, ThreadError, check_project
 
 PROJECT_RE = re.compile(r"^/api/threads/([A-Za-z0-9_]{1,64})/project$")
+THREAD_PATH_RE = re.compile(r"^/api/threads/([^/]{1,80})$")
 
 
 def add_args(parser: argparse.ArgumentParser) -> None:
@@ -118,11 +125,39 @@ def serve_get(handler: Any, assistant: Any, path: str) -> bool:
     if path == "/api/projects":
         handler._json(HTTPStatus.OK, {"projects": projects(handler.server, assistant)})
         return True
-    return False
+    m = THREAD_PATH_RE.match(path)
+    if m is None:
+        return False
+    try:
+        handler._json(HTTPStatus.OK, open_thread(assistant, m.group(1)))
+    except ThreadError as e:
+        handler._json(e.status, {"error": str(e)})
+    return True
+
+
+def open_thread(assistant: Any, tid: str) -> dict[str, Any]:
+    """The whole thread; its finished turns re-enter the assistant's turn table (#12616).
+
+    Why: after a restart the in-memory turn table is empty, so a clip from a
+    reopened reply would find no turn.
+    Test: ``test_threads_view.ThreadRouteTests.test_a_thread_opens_with_its_transcript_after_a_restart``.
+    """
+    item = assistant.threads.get(tid)
+    for t in item["turns"]:
+        if t.get("reply"):
+            assistant.new_turn(t["text"], t["attachments"], t["turn_id"], t["reply"], t.get("viz"), thread_id=item["id"])
+    return item
 
 
 def serve_post(handler: Any, assistant: Any, path: str) -> bool:
     """A per-assistant thread POST; False when ``path`` is not one. Raises ``ThreadError``."""
+    if path == "/api/threads":  # #12616: New thread, Branch from here, or a task's child thread
+        body = handler._read_json()
+        parent = body.get("parent") or None
+        origin = body.get("origin") or ("branch" if parent else "owner")
+        default = _defaults(handler.server).get(assistant.id)
+        handler._json(HTTPStatus.OK, assistant.threads.create(default, parent, origin, body.get("from_turn")))
+        return True
     m = PROJECT_RE.match(path)
     if m is None:
         return False

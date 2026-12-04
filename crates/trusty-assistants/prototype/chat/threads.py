@@ -125,6 +125,8 @@ class ThreadStore:
         """
         if origin not in ("owner", "branch", "task"):
             raise ThreadError(400, "origin is owner, branch or task")
+        if origin == "branch" and parent is None:  # #12616: "Branch from here" always names its parent
+            raise ThreadError(400, "a branch needs its parent thread")
         now = time.time()
         item = {
             "id": "thr_" + secrets.token_hex(8), "assistant": self.assistant, "name": "New thread",
