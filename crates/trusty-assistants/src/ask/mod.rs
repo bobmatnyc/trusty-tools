@@ -20,6 +20,7 @@
 //! - `recall_concepts` — the concept groups that let recall match a
 //!   paraphrase (#12453 M2).
 //! - `error` — [`AskError`].
+//! - `request_usage` — the per-request usage log, `TA_ASK_USAGE_LOG` (#12518).
 //! - `daemon` — the per-instance daemon and the `ta ask` client (#11650).
 //!
 //! Test: `tests` — the submodules under `ask/tests/`.
@@ -32,6 +33,8 @@ pub mod okg_search;
 pub mod recall;
 // #12453: concept groups for paraphrase recall.
 pub mod recall_concepts;
+// #12518: per-request provider usage as JSON Lines.
+pub mod request_usage;
 pub mod tools;
 pub mod turn_log;
 
@@ -124,6 +127,16 @@ impl AskEngine {
     /// Test: `tests::tools_tests::the_registry_holds_no_coding_write_or_send_tool`.
     pub fn with_mcp_config(mut self, servers_toml: impl Into<PathBuf>) -> Self {
         self.mcp = McpSource::At(servers_toml.into());
+        self
+    }
+
+    /// Log each LLM request's usage to `path` (`None`: no wrapper, unchanged).
+    ///
+    /// Why: #12518 — a study needs per-request cache-read tokens.
+    /// Test: `tests::request_usage_tests::an_ask_with_a_usage_log_writes_one_line_per_request`.
+    #[must_use]
+    pub fn with_request_usage_log(mut self, path: Option<PathBuf>) -> Self {
+        self.llm = request_usage::wrap(self.llm, path);
         self
     }
 

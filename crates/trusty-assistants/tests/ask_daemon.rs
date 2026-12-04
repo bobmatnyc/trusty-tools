@@ -483,3 +483,73 @@ fn mcp_chat_rejects_bad_arguments_without_a_turn() {
         env.log()
     );
 }
+
+/// The `request_index` of every line in the usage log at `path`.
+fn usage_indexes(path: &std::path::Path) -> Vec<u64> {
+    std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .map(|l| {
+            let v: serde_json::Value = serde_json::from_str(l).expect("usage line");
+            assert!(v["cache_read_tokens"].is_u64(), "{l}");
+            v["request_index"].as_u64().expect("request_index")
+        })
+        .collect()
+}
+
+/// #12518: on a cold start, `TA_ASK_USAGE_LOG` (relative to the client's
+/// working directory) reaches the daemon it spawns; stdout is still only the
+/// answer.
+#[test]
+fn a_cold_ask_writes_its_usage_where_the_client_says() {
+    let env = Env::new();
+    let out = env
+        .ta()
+        .env("TA_ASK_USAGE_LOG", "usage.jsonl")
+        .args(["ask", "e2e", "hello there"])
+        .output()
+        .expect("run ta ask");
+    assert_answered(&out);
+    env.wait_idle();
+    let indexes = usage_indexes(&env.home.path().join("usage.jsonl"));
+    assert!(!indexes.is_empty(), "no usage line written");
+    assert_eq!(indexes, (0..indexes.len() as u64).collect::<Vec<_>>());
+}
+
+/// #12518: a daemon started without the variable still logs an ask whose
+/// client sets it, and an ask without it adds no line.
+#[test]
+fn a_running_daemon_logs_usage_only_for_asks_that_ask_for_it() {
+    let env = Env::new();
+    let mut daemon = env
+        .ta()
+        .args(["ask-daemon", "e2e"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn daemon");
+    let mut ready = String::new();
+    BufReader::new(daemon.stdout.take().expect("stdout"))
+        .read_line(&mut ready)
+        .expect("ready line");
+    assert_eq!(ready.trim(), "ready");
+    let hold = UnixStream::connect(env.socket()).expect("hold");
+    drop(daemon.stdin.take());
+
+    let usage = env.data.path().join("usage.jsonl");
+    let out = env
+        .ta()
+        .env("TA_ASK_USAGE_LOG", &usage)
+        .args(["ask", "e2e", "first"])
+        .output()
+        .expect("run ta ask");
+    assert_answered(&out);
+    let after_first = usage_indexes(&usage).len();
+    assert!(after_first > 0, "the warm daemon wrote no usage line");
+    assert_answered(&env.ask("second"));
+    assert_eq!(usage_indexes(&usage).len(), after_first);
+
+    drop(hold);
+    assert!(wait_exit(&mut daemon).success());
+}
