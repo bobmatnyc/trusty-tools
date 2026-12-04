@@ -22,10 +22,12 @@
 #     env -i HOME=<dir>/home PATH=/usr/bin:/bin TRUSTY_SANDBOX=1 \
 #            <python> -B -E -s <server.py> --backend <backend> --port <port> \
 #            [--assistants <instance> --console-port <console port>] \
-#            --assistants-dir <dir>/home/trusty-agents
+#            --assistants-dir <agents dir>
 #   No other variable reaches it. -B writes no bytecode into the checkout; -E
-#   and -s ignore PYTHON* and the user site dir. Its threads go to the
-#   platform app dir under <dir>/home. It binds 127.0.0.1 only; --port 0
+#   and -s ignore PYTHON* and the user site dir. <agents dir> is the
+#   trusty-agents dir inside <dir>/home, where the console launcher seeds
+#   the instance. Its threads go to the platform app dir under <dir>/home.
+#   It binds 127.0.0.1 only; --port 0
 #   (default) lets it pick a free port, and this script prints the URL from
 #   the server's own start line.
 #   Refusals: a relative or non-executable binary or python; a --port that is
@@ -36,7 +38,7 @@
 #   <dir>. The console launcher adds its own (binary freshness, socket length).
 #   Teardown is kill-by-pid only, on EXIT, INT, TERM and HUP, and when the
 #   server or the console launcher exits: TERM to <dir>/chat.pid while its
-#   argv ends in `--assistants-dir <dir>/home/trusty-agents`, then TERM to
+#   argv ends in `--assistants-dir <agents dir>`, then TERM to
 #   <dir>/console-launcher.pid while its argv ends in `--dir <dir>` (its own
 #   trap stops the console and the daemon), then
 #   `sandbox_assistants_console.sh --stop <dir>` for any child it left. 10 s,
@@ -239,8 +241,11 @@ if [ "${SANDBOX#<}" = "$SANDBOX" ]; then
   done
 fi
 
-TOKEN="--assistants-dir $SANDBOX/home/trusty-agents"
-SERVER_ENV=("HOME=$SANDBOX/home" "PATH=$SANDBOX_PATH" "TRUSTY_SANDBOX=1")
+# The sandbox HOME is <dir>/home: the console launcher fixes that name.
+SB_HOME="$SANDBOX/home"
+AGENTS_DIR="$SB_HOME/trusty-agents"
+TOKEN="--assistants-dir $AGENTS_DIR"
+SERVER_ENV=("HOME=$SB_HOME" "PATH=$SANDBOX_PATH" "TRUSTY_SANDBOX=1")
 SERVER_ARGV=("$PYTHON" -B -E -s "$SERVER_PY" --backend "$BACKEND" --port "$PORT")
 echo "$ME: sandbox dir: $SANDBOX"
 echo "$ME: backend: $BACKEND"
@@ -261,7 +266,7 @@ fi
 
 prev="$(read_word "$SANDBOX/chat.pid")"
 ! is_alive "$prev" || die "pid $prev (chat server) is recorded live for this dir"
-mkdir -p "$SANDBOX/home/trusty-agents"
+mkdir -p "$AGENTS_DIR"
 sip_write "$ME" "$SANDBOX" || exit 1
 
 CHAT_PID=""
@@ -323,9 +328,9 @@ if [ "$BACKEND" = console ]; then
   echo "$ME: console launcher pid $LAUNCHER_PID; console on http://127.0.0.1:$CPORT/"
   SERVER_ARGV+=(--assistants "$INSTANCE" --console-port "$CPORT")
 fi
-SERVER_ARGV+=(--assistants-dir "$SANDBOX/home/trusty-agents")
+SERVER_ARGV+=(--assistants-dir "$AGENTS_DIR")
 
-cd "$SANDBOX/home"
+cd "$SB_HOME"
 env -i "${SERVER_ENV[@]}" "${SERVER_ARGV[@]}" > "$SANDBOX/chat.out" 2> "$SANDBOX/chat.log" &
 CHAT_PID=$!
 echo "$CHAT_PID" > "$SANDBOX/chat.pid"
