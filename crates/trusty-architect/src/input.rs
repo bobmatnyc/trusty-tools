@@ -346,11 +346,13 @@ const PASTE_PLACEHOLDER: &str = "[Pasted text #";
 /// Why: a burst typed into a busy Claude Code pane can lose its head, and an
 /// Enter then submits only the tail (#10747). Every typed-then-Enter path
 /// checks the box with this one predicate before pressing Enter.
-/// What: the box text ([`classify_input`]) starts with the first
-/// [`ECHO_PREFIX_CHARS`] characters of `text`'s first line, or starts with
-/// Claude Code's `[Pasted text #N ...]` placeholder for a collapsed paste.
-/// An empty `text` never matches.
-/// Test: `box_holds_text_accepts_echo_and_placeholder_and_rejects_a_tail`.
+/// What: the box text ([`box_text`]: the `❯` row plus its wrapped rows),
+/// whitespace removed, starts with the first [`ECHO_PREFIX_CHARS`] characters
+/// of `text`'s first line, whitespace removed; or the box starts with Claude
+/// Code's `[Pasted text #N ...]` placeholder for a collapsed paste. An empty
+/// `text` never matches.
+/// Test: `box_holds_text_accepts_echo_and_placeholder_and_rejects_a_tail`,
+/// `box_holds_text_accepts_a_word_wrapped_echo`.
 pub fn box_holds_text(capture: &str, text: &str) -> bool {
     let want: String = text
         .trim_start()
@@ -437,6 +439,27 @@ mod tests {
         let empty = format!("out\n{rule}\n❯ \n{rule}\n");
         assert!(!box_holds_text(&empty, sent));
         assert!(!box_holds_text(&full, "   "), "empty text never matches");
+    }
+
+    /// #12646: the incident text in an 80-column pane. Claude Code moved the
+    /// 40-character SHA to an indented second row, so the `❯` row held only
+    /// 38 of the 60 compared characters; pre-fix this read as not echoed.
+    #[test]
+    fn box_holds_text_accepts_a_word_wrapped_echo() {
+        let sent = "[tm-trusty-tui] #12453 I1 merged: main \
+                    8b18c9ba49b79eb0b8f45fc894d5f66824eee9a1 (PR #12628).";
+        let rule = "────────────";
+        let wrapped = format!(
+            "out\n{rule}\n❯ [tm-trusty-tui] #12453 I1 merged: main\n  \
+             8b18c9ba49b79eb0b8f45fc894d5f66824eee9a1 (PR #12628).\n{rule}\n"
+        );
+        assert!(box_holds_text(&wrapped, sent));
+        let head_lost =
+            format!("out\n{rule}\n❯ 8b18c9ba49b79eb0b8f45fc894d5f66824eee9a1\n{rule}\n");
+        assert!(
+            !box_holds_text(&head_lost, sent),
+            "a dropped head must not pass"
+        );
     }
 
     #[test]
