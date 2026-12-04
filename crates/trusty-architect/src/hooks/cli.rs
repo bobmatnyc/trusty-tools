@@ -260,14 +260,26 @@ pub fn run(argv: &[String], stdin: &[u8], deps: &Deps) -> Printed {
         [h] if HOOKS.contains(&h.as_str()) => h.as_str(),
         _ => "",
     };
-    let out = match (name, deps.checkout) {
+    print(name, outcome(name, stdin, deps))
+}
+
+/// The [`Outcome`] of the hook `name` (one of [`HOOKS`]; `""` is the usage
+/// error), before it is printed.
+// #12599: the routed hooks (`hooks::route`) run a built-in through here and
+// read `error` for a fail-closed rule.
+pub(crate) fn outcome(name: &str, stdin: &[u8], deps: &Deps) -> Outcome {
+    match (name, deps.checkout) {
         ("", _) => refused(HookError::Usage(USAGE.to_owned())),
         (_, None) => refused(HookError::NoCheckout(deps.cwd.to_path_buf())),
         ("ilio-start", Some(c)) => ilio_start::run(stdin, deps.env, c),
         ("dash-footer-stop", Some(c)) => footer(stdin, c, deps),
         ("ilio-stop", Some(c)) => stop(stdin, c, deps),
         (_, Some(c)) => pending(stdin, c, deps),
-    };
+    }
+}
+
+/// What [`run`] prints for `out`: its stdout, its warning, then the error.
+pub(crate) fn print(name: &str, out: Outcome) -> Printed {
     let mut stderr = out.warning.map(|w| format!("{w}\n")).unwrap_or_default();
     if let Some(e) = out.error {
         let label = if name.is_empty() { "" } else { ": " };

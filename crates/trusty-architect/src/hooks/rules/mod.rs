@@ -1,0 +1,383 @@
+//! The Architect's hook rules, held as data (#12599, epic #12025 rung 5).
+//!
+//! Why: owner ruling Dpp (2026-12-04): no new Architect hook scripts; every
+//! Architect hook folds into one Rust process whose rules are data, so a
+//! new deny is a JSON edit, not a code change.
+//! What: the rule file schema (`schema_version: 1`, `rules[]`), its loader
+//! and validator. [`DEFAULT_RULES`] is embedded in the binary; an Architect
+//! checkout may replace it with [`OVERRIDE_PATH`]. [`load`] never fails:
+//! an unreadable or invalid override keeps only the embedded `run` rules
+//! (data rules fail open) and names the error for stderr. Matching lives in
+//! [`eval`].
+//! Test: `src/hooks/rules/tests.rs`, `tests/hooks_rules.rs`.
+
+pub mod eval;
+#[cfg(test)]
+mod tests;
+
+use std::path::Path;
+
+use serde::Deserialize;
+
+use crate::dashboard::schema_check::pattern::Pattern;
+
+/// The rule set compiled into the binary.
+pub const DEFAULT_RULES: &str = include_str!("default.json");
+/// The override, relative to the Architect checkout.
+pub const OVERRIDE_PATH: &str = "config/hook-rules.json";
+/// The only schema version this build reads.
+pub const SCHEMA_VERSION: u32 = 1;
+
+/// A Claude Code hook event the router takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub enum Event {
+    /// Before a tool call; may deny it.
+    PreToolUse,
+    /// After a tool call.
+    PostToolUse,
+    /// On a submitted prompt.
+    UserPromptSubmit,
+    /// On session start; cannot block.
+    SessionStart,
+    /// At the end of a turn.
+    Stop,
+}
+
+impl Event {
+    /// The event `hook_event_name` names, if the router takes it.
+    pub fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "PreToolUse" => Self::PreToolUse,
+            "PostToolUse" => Self::PostToolUse,
+            "UserPromptSubmit" => Self::UserPromptSubmit,
+            "SessionStart" => Self::SessionStart,
+            "Stop" => Self::Stop,
+            _ => return None,
+        })
+    }
+
+    /// The `hook_event_name` spelling.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::PreToolUse => "PreToolUse",
+            Self::PostToolUse => "PostToolUse",
+            Self::UserPromptSubmit => "UserPromptSubmit",
+            Self::SessionStart => "SessionStart",
+            Self::Stop => "Stop",
+        }
+    }
+
+    fn has_tool(self) -> bool {
+        matches!(self, Self::PreToolUse | Self::PostToolUse)
+    }
+
+    fn can_block(self) -> bool {
+        self != Self::SessionStart
+    }
+}
+
+/// Who made the call: `subagent` when the payload has `agent_id`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Caller {
+    /// The session's own model.
+    Main,
+    /// A subagent.
+    Subagent,
+    /// Either.
+    Any,
+}
+
+/// What a matching rule does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    /// Refuse (PreToolUse) or block (the other blocking events).
+    Deny,
+    /// Approve a PreToolUse call, unless a deny matches.
+    Allow,
+    /// Add `message` to the model's context.
+    Context,
+    /// Run a built-in hook.
+    Run,
+}
+
+/// A built-in hook a `run` rule names; each is a `trusty-architect-hooks` verb.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Builtin {
+    /// `pending-hook-dedupe`.
+    PendingDedupe,
+    /// `ilio-start`.
+    IlioStart,
+    /// `ilio-stop`.
+    IlioStop,
+    /// `dash-footer-stop`.
+    DashFooter,
+}
+
+impl Builtin {
+    /// The `trusty-architect-hooks` verb (`hooks::cli::HOOKS`).
+    pub fn hook(self) -> &'static str {
+        match self {
+            Self::PendingDedupe => "pending-hook-dedupe",
+            Self::IlioStart => "ilio-start",
+            Self::IlioStop => "ilio-stop",
+            Self::DashFooter => "dash-footer-stop",
+        }
+    }
+}
+
+/// What a rule does when it cannot be evaluated or its built-in fails.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OnError {
+    /// The rule does not match; a built-in's error goes to stderr only.
+    FailOpen,
+    /// The rule matches; a built-in's error denies.
+    FailClosed,
+}
+
+/// A rule's predicates; every present one must hold.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Match {
+    /// `tool_name`, exactly.
+    #[serde(default)]
+    pub tool: Option<String>,
+    /// A pattern searched in the compact JSON of `tool_input`.
+    #[serde(default)]
+    pub tool_input_regex: Option<String>,
+    /// The tmux session name, exactly.
+    #[serde(default)]
+    pub session_name: Option<String>,
+    /// Who made the call.
+    pub caller: Caller,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawRule {
+    id: String,
+    event: Event,
+    #[serde(rename = "match")]
+    when: Match,
+    action: Action,
+    #[serde(default)]
+    run: Option<Builtin>,
+    message: String,
+    on_error: OnError,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSet {
+    schema_version: u32,
+    rules: Vec<RawRule>,
+}
+
+/// One validated rule.
+#[derive(Debug, Clone)]
+pub struct Rule {
+    /// Unique within the set; named in every stderr note.
+    pub id: String,
+    /// The event it applies to.
+    pub event: Event,
+    /// Its predicates.
+    pub when: Match,
+    /// `when.tool_input_regex`, compiled.
+    pub(crate) regex: Option<Pattern>,
+    /// What it does.
+    pub action: Action,
+    /// The built-in, for `action: run` only.
+    pub run: Option<Builtin>,
+    /// The deny reason or context text.
+    pub message: String,
+    /// Its error policy.
+    pub on_error: OnError,
+}
+
+/// A validated rule file, rules in file order.
+#[derive(Debug, Clone, Default)]
+pub struct RuleSet {
+    /// The rules, first first.
+    pub rules: Vec<Rule>,
+}
+
+/// Why a rule file was not used.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RuleError {
+    /// The file exists but cannot be read.
+    #[error("{origin}: cannot read: {msg}")]
+    Read {
+        /// The file.
+        origin: String,
+        /// The I/O error text.
+        msg: String,
+    },
+    /// Not JSON, or not the schema (an unknown field included).
+    #[error("{origin}: not a hook rule file: {msg}")]
+    Parse {
+        /// The file.
+        origin: String,
+        /// The parse error text.
+        msg: String,
+    },
+    /// The schema version is not [`SCHEMA_VERSION`].
+    #[error("{origin}: schema_version {found} is not {SCHEMA_VERSION}")]
+    Version {
+        /// The file.
+        origin: String,
+        /// The version it declares.
+        found: u32,
+    },
+    /// One rule breaks a rule the schema cannot express.
+    #[error("{origin}: rule {id:?}: {msg}")]
+    Invalid {
+        /// The file.
+        origin: String,
+        /// The rule id.
+        id: String,
+        /// What is wrong.
+        msg: String,
+    },
+}
+
+/// Why `r` cannot be used, if it cannot.
+fn check(r: &RawRule) -> Result<(), String> {
+    let refuse = |why: &str| Err(why.to_owned());
+    if r.id.trim().is_empty() {
+        return refuse("id is empty");
+    }
+    match (r.action, r.run) {
+        (Action::Run, None) => return refuse("action run needs run"),
+        (Action::Run, Some(_)) | (_, None) => {}
+        (_, Some(_)) => return refuse("run is only for action run"),
+    }
+    let blocks = r.event.can_block();
+    if r.action == Action::Deny && !blocks {
+        return refuse("deny cannot apply to SessionStart");
+    }
+    if r.on_error == OnError::FailClosed && !blocks {
+        return refuse("fail_closed cannot apply to SessionStart");
+    }
+    if r.action == Action::Allow && r.event != Event::PreToolUse {
+        return refuse("allow applies to PreToolUse only");
+    }
+    if r.action == Action::Context && r.event == Event::Stop {
+        return refuse("context cannot apply to Stop");
+    }
+    let tool_pred = r.when.tool.is_some() || r.when.tool_input_regex.is_some();
+    if tool_pred && !r.event.has_tool() {
+        return refuse("tool predicates apply to PreToolUse and PostToolUse only");
+    }
+    Ok(())
+}
+
+impl RuleSet {
+    /// Why: the one parser for the embedded set and the override.
+    /// What: parses `text` (named `origin` in errors) as a schema 1 rule
+    /// file: unknown fields, a duplicate id, a pattern outside the
+    /// supported subset and the per-action limits in `check` refuse the
+    /// whole file.
+    /// Test: `a_valid_file_loads_in_order`, `malformed_and_unknown_fields_refuse_the_file`,
+    /// `invalid_rules_refuse_the_file`.
+    ///
+    /// # Errors
+    /// [`RuleError::Parse`], [`RuleError::Version`] or [`RuleError::Invalid`].
+    pub fn parse(text: &str, origin: &str) -> Result<Self, RuleError> {
+        let raw: RawSet = serde_json::from_str(text).map_err(|e| RuleError::Parse {
+            origin: origin.to_owned(),
+            msg: e.to_string(),
+        })?;
+        if raw.schema_version != SCHEMA_VERSION {
+            return Err(RuleError::Version {
+                origin: origin.to_owned(),
+                found: raw.schema_version,
+            });
+        }
+        let mut rules: Vec<Rule> = Vec::with_capacity(raw.rules.len());
+        for r in raw.rules {
+            let invalid = |msg: String| RuleError::Invalid {
+                origin: origin.to_owned(),
+                id: r.id.clone(),
+                msg,
+            };
+            check(&r).map_err(invalid)?;
+            if rules.iter().any(|x| x.id == r.id) {
+                return Err(invalid("duplicate id".to_owned()));
+            }
+            let regex = match r.when.tool_input_regex.as_deref() {
+                Some(src) => Some(Pattern::compile_python(src).map_err(invalid)?),
+                None => None,
+            };
+            rules.push(Rule {
+                id: r.id,
+                event: r.event,
+                when: r.when,
+                regex,
+                action: r.action,
+                run: r.run,
+                message: r.message,
+                on_error: r.on_error,
+            });
+        }
+        Ok(Self { rules })
+    }
+
+    /// The set compiled into the binary.
+    ///
+    /// # Errors
+    /// As [`RuleSet::parse`]; `the_embedded_set_loads` keeps it unreachable.
+    pub fn embedded() -> Result<Self, RuleError> {
+        Self::parse(DEFAULT_RULES, "embedded hook rules")
+    }
+
+    /// The `run` rules only: what survives a bad override (data rules fail open).
+    pub fn runs_only(&self) -> Self {
+        Self {
+            rules: self
+                .rules
+                .iter()
+                .filter(|r| r.action == Action::Run)
+                .cloned()
+                .collect(),
+        }
+    }
+}
+
+/// Why: the router needs a rule set on every call and must never block a
+/// turn on a bad rule file.
+/// What: `<checkout>/config/hook-rules.json` when it exists and is valid,
+/// else the embedded set. An unreadable or invalid override yields the
+/// embedded set's `run` rules and one stderr line; no checkout, or no
+/// override file, is the embedded set and no line.
+/// Test: `a_bad_override_keeps_runs_and_fails_data_rules_open`,
+/// `an_override_deny_rule_denies_with_no_code_change`.
+pub fn load(checkout: Option<&Path>) -> (RuleSet, Option<String>) {
+    let embedded = match RuleSet::embedded() {
+        Ok(s) => s,
+        Err(e) => return (RuleSet::default(), Some(format!("hook-rules: {e}"))),
+    };
+    let Some(path) = checkout.map(|c| c.join(OVERRIDE_PATH)) else {
+        return (embedded, None);
+    };
+    let origin = path.display().to_string();
+    let parsed = match std::fs::read_to_string(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (embedded, None),
+        Err(e) => Err(RuleError::Read {
+            origin,
+            msg: e.to_string(),
+        }),
+        Ok(text) => RuleSet::parse(&text, &origin),
+    };
+    match parsed {
+        Ok(set) => (set, None),
+        Err(e) => (
+            embedded.runs_only(),
+            Some(format!(
+                "hook-rules: {e}; data rules skipped (fail open), embedded run rules kept"
+            )),
+        ),
+    }
+}

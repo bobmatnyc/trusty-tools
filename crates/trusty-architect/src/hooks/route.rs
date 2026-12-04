@@ -1,0 +1,188 @@
+//! `trusty-architect-hooks < hook.json`: the one entry for every Architect
+//! hook event, routed on `hook_event_name` by data rules (#12599).
+//!
+//! Why: owner ruling Dpp (2026-12-04): every Architect hook folds into one
+//! Rust process with its rules as data. PR 1 of 5 adds the router beside the
+//! named verbs; the hook config still names the verbs and the scripts (the
+//! Architect makes that flip). The secondary guard and the datg SessionStart
+//! hook stay separate entries until PRs 2 and 3.
+//! What: [`run`] loads the rules ([`rules::load`]), reads the payload's event
+//! (PreToolUse, PostToolUse, UserPromptSubmit, SessionStart or Stop) and
+//! evaluates it ([`rules::eval::evaluate`]). A deny prints the event's deny
+//! document and nothing else runs. Otherwise the allow, the context rules
+//! and each `run` built-in (through [`cli::outcome`], the verbs' own code
+//! path) print, merged into one JSON document when more than one does. Exit
+//! is always 0; every error is a stderr line. A built-in error under a
+//! `fail_closed` rule denies.
+//! Test: `tests/hooks_rules.rs`.
+
+use serde_json::{Map, Value};
+
+use super::cli::{self, Printed};
+use super::rules::eval::{Call, evaluate};
+use super::rules::{self, Event, OnError, RuleSet};
+use crate::secondary::cli::{hook_json, pre_tool_decision};
+use crate::tmux::Tmux;
+
+/// What [`run`] reads besides stdin.
+pub struct Deps<'a> {
+    /// What the named verbs read; `run` rules use it unchanged.
+    pub hooks: &'a cli::Deps<'a>,
+    /// The tmux session name, asked for only by a `session_name` predicate.
+    pub session: &'a dyn Fn() -> Option<String>,
+}
+
+/// Why: the binary's no-verb mode (module doc).
+/// What: [`run_with`] over the loaded rules; a rule-file error is the first
+/// stderr line.
+/// Test: `no_subcommand_stdin_routing_denies_ask_user_question`,
+/// `a_bad_override_keeps_runs_and_fails_data_rules_open`.
+pub fn run(stdin: &[u8], deps: &Deps) -> Printed {
+    let (set, warn) = rules::load(deps.hooks.checkout);
+    let mut out = run_with(stdin, &set, deps);
+    if let Some(w) = warn {
+        out.stderr.insert_str(0, &format!("{w}\n"));
+    }
+    out
+}
+
+fn failed(why: String) -> Printed {
+    Printed {
+        stdout: String::new(),
+        stderr: format!("trusty-architect-hooks: {why}\n"),
+    }
+}
+
+/// The deny document for `event`: PreToolUse's `permissionDecision`, else
+/// `{"decision": "block", "reason": ...}`.
+fn deny_doc(event: Event, reason: &str) -> String {
+    if event == Event::PreToolUse {
+        return pre_tool_decision("deny", reason);
+    }
+    let mut m = Map::new();
+    m.insert("decision".into(), Value::from("block"));
+    m.insert("reason".into(), Value::from(reason));
+    format!("{}\n", Value::Object(m))
+}
+
+/// Why: the router once the rules are known; the test seam.
+/// What: see the module doc.
+/// Test: `tests/hooks_rules.rs`, `merge_folds_documents_into_one`.
+pub fn run_with(stdin: &[u8], set: &RuleSet, deps: &Deps) -> Printed {
+    let payload: Value = match serde_json::from_slice(stdin) {
+        Ok(v @ Value::Object(_)) => v,
+        Ok(_) => return failed("hook input is not a JSON object".to_owned()),
+        Err(e) => return failed(format!("hook input is not JSON: {e}")),
+    };
+    let name = payload.get("hook_event_name").and_then(Value::as_str);
+    let Some(event) = name.and_then(Event::parse) else {
+        return failed(format!("no routed hook_event_name: {name:?}"));
+    };
+    let call = Call::new(&payload, event);
+    let v = evaluate(set, &call, deps.session);
+    let mut stderr: String = v.notes.iter().map(|n| format!("{n}\n")).collect();
+    if let Some(r) = v.deny {
+        return Printed {
+            stdout: deny_doc(event, &r.message),
+            stderr,
+        };
+    }
+    let mut docs = Vec::new();
+    if let Some(r) = v.allow {
+        docs.push(pre_tool_decision("allow", &r.message));
+    }
+    for r in &v.context {
+        docs.push(hook_json(event.name(), "additionalContext", &r.message));
+    }
+    for r in &v.run {
+        let Some(hook) = r.run.map(|b| b.hook()) else {
+            continue;
+        };
+        let out = cli::outcome(hook, stdin, deps.hooks);
+        let error = out.error.as_ref().map(ToString::to_string);
+        let printed = cli::print(hook, out);
+        stderr.push_str(&printed.stderr);
+        if let (Some(e), OnError::FailClosed) = (error, r.on_error) {
+            let reason = format!("{}: {e}", r.message);
+            return Printed {
+                stdout: deny_doc(event, &reason),
+                stderr,
+            };
+        }
+        if !printed.stdout.is_empty() {
+            docs.push(printed.stdout);
+        }
+    }
+    let (stdout, notes) = merge(docs);
+    stderr.extend(notes.iter().map(|n| format!("{n}\n")));
+    Printed { stdout, stderr }
+}
+
+/// Why: Claude Code reads one JSON document per hook command, and one
+/// event can now run several hooks (Stop runs two).
+/// What: none is `""`; one is its bytes unchanged; more are folded into one
+/// object: `reason`s and `additionalContext`s joined by newlines, every
+/// other key first-wins. A document that is not a JSON object is dropped
+/// with a note.
+/// Test: `merge_folds_documents_into_one`.
+pub(crate) fn merge(docs: Vec<String>) -> (String, Vec<String>) {
+    if docs.len() < 2 {
+        return (docs.into_iter().next().unwrap_or_default(), Vec::new());
+    }
+    let (mut top, mut inner) = (Map::new(), Map::new());
+    let (mut reasons, mut context, mut notes) = (Vec::new(), Vec::new(), Vec::new());
+    for doc in docs {
+        let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(&doc) else {
+            notes.push(format!(
+                "hooks: dropped an output that is not a JSON object: {doc:?}"
+            ));
+            continue;
+        };
+        for (k, v) in obj {
+            match (k.as_str(), v) {
+                ("reason", Value::String(s)) => reasons.push(s),
+                ("hookSpecificOutput", Value::Object(h)) => {
+                    for (hk, hv) in h {
+                        match (hk.as_str(), hv) {
+                            ("additionalContext", Value::String(s)) => context.push(s),
+                            (_, hv) => {
+                                inner.entry(hk).or_insert(hv);
+                            }
+                        }
+                    }
+                }
+                (_, v) => {
+                    top.entry(k).or_insert(v);
+                }
+            }
+        }
+    }
+    if !reasons.is_empty() {
+        top.insert("reason".into(), Value::from(reasons.join("\n")));
+    }
+    if !context.is_empty() {
+        inner.insert("additionalContext".into(), Value::from(context.join("\n")));
+    }
+    if !inner.is_empty() {
+        top.insert("hookSpecificOutput".into(), Value::Object(inner));
+    }
+    (format!("{}\n", Value::Object(top)), notes)
+}
+
+/// Why: a `session_name` predicate needs the session when the payload has
+/// none; Claude Code runs the hook inside the session's pane.
+/// What: `None` unless `$TMUX` is set; then the session of `$TMUX_PANE`
+/// (`display-message -p -t <pane> '#S'`), or of the current client when no
+/// pane is set. An empty answer or a tmux error is `None`.
+/// Test: `the_tmux_session_is_read_only_inside_tmux`.
+pub fn tmux_session(env: &dyn Fn(&str) -> Option<String>, tmux: &dyn Tmux) -> Option<String> {
+    env("TMUX").filter(|t| !t.is_empty())?;
+    let pane = env("TMUX_PANE").filter(|p| !p.is_empty());
+    let mut args = vec!["display-message", "-p"];
+    if let Some(p) = pane.as_deref() {
+        args.extend(["-t", p]);
+    }
+    args.push("#S");
+    let name = tmux.run(&args).ok()?.trim().to_owned();
+    (!name.is_empty()).then_some(name)
+}
