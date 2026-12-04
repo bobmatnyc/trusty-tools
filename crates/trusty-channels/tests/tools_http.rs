@@ -1561,6 +1561,35 @@ async fn canvas_create_refuses_too_many_editors_before_network() {
     assert!(matches!(err, ToolCallError::InvalidArgs(_)));
 }
 
+// #12627: a present but malformed `editor_user_ids` (not an array, or an
+// array holding a non-string) is refused before the create, never silently
+// treated as absent or partly dropped.
+#[tokio::test]
+async fn canvas_create_refuses_malformed_editor_user_ids_before_network() {
+    for editors in [json!("U1"), json!(["U1", 7])] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/canvases.create"))
+            .respond_with(ResponseTemplate::new(500))
+            .expect(0)
+            .mount(&server)
+            .await;
+
+        let client = client_for(&server);
+        let err = dispatch(
+            &client,
+            "slack_canvas_create",
+            json!({ "markdown": "# Runbook", "editor_user_ids": editors }),
+        )
+        .await
+        .expect_err("malformed editor_user_ids should be refused");
+        assert!(
+            matches!(err, ToolCallError::InvalidArgs(_)),
+            "editor_user_ids {editors} gave {err:?}"
+        );
+    }
+}
+
 // #5155: the MCP caller must not be able to tell which endpoint ran. Both
 // endpoints return `canvas_id` at the top level, and one shaping function reads
 // it — this pins that the returned structure is byte-identical either way.
