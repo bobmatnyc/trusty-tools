@@ -346,7 +346,7 @@ const PASTE_PLACEHOLDER: &str = "[Pasted text #";
 /// Why: a burst typed into a busy Claude Code pane can lose its head, and an
 /// Enter then submits only the tail (#10747). Every typed-then-Enter path
 /// checks the box with this one predicate before pressing Enter.
-/// What: the box text ([`box_text`]: the `❯` row plus its wrapped rows),
+/// What: the box text (`box_text`: the `❯` row plus its wrapped rows),
 /// whitespace removed, starts with the first [`ECHO_PREFIX_CHARS`] characters
 /// of `text`'s first line, whitespace removed; or the box starts with Claude
 /// Code's `[Pasted text #N ...]` placeholder for a collapsed paste. An empty
@@ -361,13 +361,17 @@ pub fn box_holds_text(capture: &str, text: &str) -> bool {
         .unwrap_or("")
         .chars()
         .take(ECHO_PREFIX_CHARS)
+        .filter(|c| !c.is_whitespace())
         .collect();
-    let want = want.trim_end();
     if want.is_empty() {
         return false;
     }
-    let (_, typed) = classify_input(capture);
-    typed.starts_with(want) || typed.starts_with(PASTE_PLACEHOLDER)
+    // #12646: Claude Code word-wraps the box and indents each wrapped row, so
+    // a long word near the row's end moves the head of `text` off the `❯`
+    // row; compare the whole box with whitespace removed, not that row alone.
+    let boxed = box_text(capture);
+    let typed: String = boxed.chars().filter(|c| !c.is_whitespace()).collect();
+    typed.starts_with(&want) || boxed.trim_start().starts_with(PASTE_PLACEHOLDER)
 }
 
 /// Types `text` into `pane` and submits it, each step guarded (#11365).
