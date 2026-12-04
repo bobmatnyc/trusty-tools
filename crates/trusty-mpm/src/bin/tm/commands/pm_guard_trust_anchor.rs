@@ -67,7 +67,7 @@ use crate::commands::env_file_grant::GRANT_DIR;
 use crate::commands::misc::SUB_AGENT_ENV;
 use crate::commands::pm_guard::{EDIT_TOOLS, edit_tool_target_path};
 use crate::commands::pm_guard_architect_reason::{architect_main_thread, with_identity};
-use crate::commands::pm_guard_bash::{AnchorWrite, UnplaceableWrite, anchor_writes};
+use crate::commands::pm_guard_bash::{AnchorWrite, UnplaceableWrite, anchor_writes, opaque_dest};
 use crate::commands::pm_guard_deny_log::DenyContext;
 use crate::commands::pm_guard_presence::{BRIDGE_ENV, KeyLookup, presence_gate};
 use crate::commands::pm_guard_refusal::refuse;
@@ -228,7 +228,10 @@ pub(crate) fn evaluate(
         // #9815: the question table binds the Architect too, taint or none.
         return questions::questions_verdict(&writes, cwd, env.home.as_deref());
     };
-    decide(writes, cwd, env.home.as_deref(), command).map(|reason| with_identity(reason, why))
+    decide(writes, cwd, env.home.as_deref(), command)
+        // #12322 (ruling A): a destination the guard cannot resolve is refused.
+        .or_else(|| command.and_then(opaque_dest))
+        .map(|reason| with_identity(reason, why))
 }
 
 /// Whether the call comes from the Architect session's main thread.
@@ -539,11 +542,7 @@ impl Anchors {
             Placed::At(path) => path,
             // #12419: a pattern destination, and each entry under it.
             Placed::Unknown if self.table_names.is_none() && has_shell_pattern(dest) => {
-                return self.judge_word(dest, base, home).or_else(|| {
-                    names
-                        .iter()
-                        .find_map(|name| self.judge_word(&entry(name), base, home))
-                });
+                return self.judge_pattern_into(dest, names, base, home);
             }
             Placed::Unknown => {
                 if self.could_be_dest(dest, dest_too) {

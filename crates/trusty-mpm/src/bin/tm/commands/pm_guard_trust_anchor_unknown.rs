@@ -18,6 +18,7 @@
 
 use super::names::close;
 use super::{Anchors, REMEDY, has_shell_pattern};
+use crate::commands::pm_guard_bash::opaque_dest;
 
 /// The literal name the passing form puts in place of the tokens.
 const PASSING_NAME: &str = "file1";
@@ -93,7 +94,7 @@ impl Anchors {
         ]
         .into_iter()
         // #12419: judged as the deny judged the target.
-        .find(|form| !self.could_be_unplaced(form));
+        .find(|form| !self.could_be_unplaced(form) && !self.unresolved_form(target, form));
         let example = match passing {
             Some(form) => format!(", such as `{form}`"),
             None => " that is not a trust-anchor name".to_owned(),
@@ -105,6 +106,28 @@ impl Anchors {
              absolute path per write. {REMEDY}",
             tokens.join(", ")
         ))
+    }
+}
+
+impl Anchors {
+    /// Whether the retry with `form` in place of `target` is refused because
+    /// its destination cannot be resolved (#12322, ruling A).
+    ///
+    /// What: [`opaque_dest`] on the command with `target` replaced; with no
+    /// command holding `target`, a form starting with an expansion other than
+    /// `$HOME` counts as refused.
+    /// Test: `a_variable_file_name_deny_names_the_token_and_a_passing_form`,
+    /// `an_unassigned_directory_deny_shows_no_variable_form_12322`.
+    fn unresolved_form(&self, target: &str, form: &str) -> bool {
+        match self.command.as_deref() {
+            Some(command) if command.contains(target) => {
+                opaque_dest(&command.replace(target, form)).is_some()
+            }
+            _ => {
+                form.starts_with(['$', '`'])
+                    && !["$HOME/", "${HOME}/"].iter().any(|h| form.starts_with(h))
+            }
+        }
     }
 }
 

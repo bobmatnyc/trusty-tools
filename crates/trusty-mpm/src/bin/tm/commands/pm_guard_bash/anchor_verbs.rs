@@ -562,4 +562,4 @@ pub(super) fn sed_edits(args: &[String]) -> Option<Vec<String>> {
 // A destination spelled through a variable the command assigns.
 #[path = "assigned_dest.rs"]
 mod assigned;
-pub(crate) use assigned::assigned_write_readings;
+pub(crate) use assigned::{assigned_write_readings, opaque_dest};
