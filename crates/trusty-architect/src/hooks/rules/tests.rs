@@ -66,8 +66,9 @@ fn the_embedded_set_loads() {
             (Event::UserPromptSubmit, Builtin::SecondaryGuard),
             (Event::SessionStart, Builtin::IlioStart),
             (Event::SessionStart, Builtin::DatgStart),
-            (Event::Stop, Builtin::DashFooter),
+            // #12599 PR 5: ilio-stop first, so its IL-REJECT leads the merged reason.
             (Event::Stop, Builtin::IlioStop),
+            (Event::Stop, Builtin::DashFooter),
         ]
     );
 }
