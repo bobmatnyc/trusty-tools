@@ -659,6 +659,21 @@ fn first_legacy() -> ItemId {
     crate::store::blob_migrate::legacy_items(&[(vault(PROJECT_VAULT), keys)])[0].clone()
 }
 
+/// How many calls other than reads the fake has logged.
+fn non_reads(items: &MemItems) -> usize {
+    let calls = items.calls.lock().unwrap();
+    calls.iter().filter(|(op, _)| *op != "read").count()
+}
+
+/// How many reads of `id` the fake has logged.
+fn reads_of(items: &MemItems, id: &ItemId) -> usize {
+    let calls = items.calls.lock().unwrap();
+    calls
+        .iter()
+        .filter(|(op, item)| *op == "read" && item == id)
+        .count()
+}
+
 /// Wait until no migrate body runs, at most 30 s.
 async fn body_ended(state: &State) {
     let start = std::time::Instant::now();
@@ -684,6 +699,8 @@ async fn timed_out_migrate_writes_one_record_naming_the_step() {
     for dry_run in [true, false] {
         let fx = fixture();
         let (items, state, _) = blob_state(&fx);
+        // The seeding wrote; only the migrate's own calls count.
+        let seeded = non_reads(&items);
         let released = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let done = Arc::clone(&released);
         *items.read_hook.lock().unwrap() = Some(ReadHook(
@@ -739,14 +756,11 @@ async fn timed_out_migrate_writes_one_record_naming_the_step() {
         body_ended(&state).await;
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         assert_eq!(migrate_records(&fx).len(), 1, "a late body added a record");
-        let writes = items
-            .calls
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(op, _)| *op != "read")
-            .count();
-        assert_eq!(writes, 0, "dry_run={dry_run}: a timed-out migrate wrote");
+        assert_eq!(
+            non_reads(&items),
+            seeded,
+            "dry_run={dry_run}: a timed-out migrate wrote"
+        );
     }
 }
 
@@ -763,6 +777,8 @@ fn second_migrate_while_the_write_lock_is_held_fails_with_one_record() {
 
     let fx = fixture();
     let (items, state, _) = blob_state(&fx);
+    // The seeding read the marker too; wait for the migrate's own read.
+    let before = reads_of(&items, &first_legacy());
     *items.read_hook.lock().unwrap() = Some(ReadHook(
         first_legacy(),
         Box::new(|| std::thread::sleep(Duration::from_millis(1500))),
@@ -774,13 +790,7 @@ fn second_migrate_while_the_write_lock_is_held_fails_with_one_record() {
             })
         });
         let start = Instant::now();
-        while !items
-            .calls
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|(_, id)| *id == first_legacy())
-        {
+        while reads_of(&items, &first_legacy()) == before {
             assert!(start.elapsed() < Duration::from_secs(10), "no first read");
             std::thread::sleep(Duration::from_millis(1));
         }
@@ -789,7 +799,8 @@ fn second_migrate_while_the_write_lock_is_held_fails_with_one_record() {
         let took = started.elapsed();
         assert_eq!(second, Err(ErrorKind::KeychainAccessPrompt));
         assert!(took < SHORT + Duration::from_millis(700), "took {took:?}");
-        assert!(first.join().unwrap().is_ok());
+        let first = first.join().unwrap();
+        assert!(first.is_ok(), "{first:?}: {:?}", migrate_records(&fx));
     });
     let all = migrate_records(&fx);
     assert_eq!(all.len(), 2, "{all:?}");

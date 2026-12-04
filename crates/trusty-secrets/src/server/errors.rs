@@ -475,12 +475,18 @@ impl ErrorKind {
     /// earlier call on the item still hangs, and named no way out.
     /// What: for `BackendTimeout` with a note, the message names the backend,
     /// either the seconds this call waited or the at-once refusal, and the
-    /// recovery step; `data` adds `waited_ms` and `abandoned_item`. The text
+    /// recovery step; `data` adds `waited_ms` and `abandoned_item`. #12590:
+    /// a note carrying a migrate `stop` is that text for any kind. The text
     /// is built from the backend id, a duration and a flag alone, never a
     /// vault, key or value. Every other case is [`ErrorKind::to_rpc`].
     /// Test: `server_keychain_timeout_reply_and_audit_name_the_wait_then_the_refusal`,
     /// `timeout_reply_text_names_wait_or_refusal_and_the_recovery`.
     pub(crate) fn to_rpc_noted(self, method: &'static str, note: Option<&TimeoutNote>) -> RpcError {
+        // #12590: a stopped migrate step's reply names the step, any kind.
+        if let Some(stop) = note.and_then(|note| note.stop.as_deref()) {
+            return RpcError::new(self.code(), format!("{method}: {stop}"))
+                .with_data(serde_json::json!({ "kind": self.as_str() }));
+        }
         let Some(note) =
             note.filter(|_| matches!(self, Self::BackendTimeout | Self::KeychainAccessPrompt))
         else {

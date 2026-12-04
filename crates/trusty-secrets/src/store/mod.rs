@@ -16,6 +16,9 @@ mod blob_keychain;
 // #10524: `secrets.migrate` — per-item Keychain items into the blob and back.
 #[cfg_attr(not(feature = "server"), allow(dead_code))]
 pub(crate) mod blob_migrate;
+// #12590: bounded migrate reads and write lock, and the step that stopped.
+#[cfg_attr(not(feature = "server"), allow(dead_code))]
+pub(crate) mod migrate_bounds;
 // #12479: re-pin an owned item's ACL by delete + add, restoring on failure.
 #[cfg_attr(not(feature = "server"), allow(dead_code))]
 pub(crate) mod blob_repin;

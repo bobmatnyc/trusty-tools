@@ -35,6 +35,9 @@ pub(crate) struct TimeoutNote {
     /// #11786: `true` when that item may live inside the vault blob
     /// (`tm secrets migrate`), so the prompt can name the blob instead.
     pub(crate) in_blob: bool,
+    /// #12590: a stopped `secrets.migrate` step's full reason, naming the
+    /// step; the reply carries it as is. `None` for every other time-out.
+    pub(crate) stop: Option<String>,
 }
 
 thread_local! {
@@ -55,6 +58,21 @@ pub(crate) fn note(
         abandoned_item,
         service,
         in_blob,
+        stop: None,
+    }));
+}
+
+/// Record a stopped `secrets.migrate` step on this thread (#12590): the
+/// Keychain wait it ended with, and `stop`, the reason naming the step.
+#[cfg_attr(not(feature = "server"), allow(dead_code))]
+pub(crate) fn note_stop(waited: Duration, stop: String) {
+    LAST.set(Some(TimeoutNote {
+        backend: crate::api::BackendId::KEYCHAIN.to_owned(),
+        waited,
+        abandoned_item: false,
+        service: None,
+        in_blob: false,
+        stop: Some(stop),
     }));
 }
 
