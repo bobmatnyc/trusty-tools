@@ -61,6 +61,7 @@
 #                       both modes; a file:// one prints `source: <url>`
 #     slack-new-rev     another rev installs again
 #     slack-no-identity no Developer ID identity exits 1, `NOT signed`
+#     slack-bad-team    a Team ID with a quote exits 1, nothing signed
 #     slack-refusals    no --git-rev, --from-source, --root, a short rev and
 #                       the cargo home as root exit 2 before cargo runs
 #     slack-dry-run     prints the cargo and codesign commands, creates nothing
@@ -234,7 +235,7 @@ STUB
 cat > "$STUBS/security" <<'STUB'
 #!/usr/bin/env bash
 if [ "${STUB_SECURITY_NONE:-0}" = "1" ]; then echo "     0 valid identities found"; exit 0; fi
-echo '  1) ABCDEF0123 "Developer ID Application: Stub Signer (TEAMSTUBX)"'
+printf '  1) ABCDEF0123 "Developer ID Application: Stub Signer (%s)"\n' "${STUB_SECURITY_TEAM:-TEAMSTUBX}"
 echo "     1 valid identities found"
 STUB
 chmod +x "$STUBS/cargo" "$STUBS/tctl" "$STUBS/codesign" "$STUBS/security"
@@ -558,6 +559,13 @@ nroot="$WORK/slack-noid/root"
 STUB_SECURITY_NONE=1 run slack-no-identity --slack-mcp-root "$nroot" --git-rev 0123abcd
 [ "$RC" -eq 1 ] || fail "slack-no-identity: exit $RC, want 1"
 grep -q 'is NOT signed' "$WORK/slack-no-identity.out" || fail "slack-no-identity: no error"
+
+# slack-bad-team: a team id with a quote never reaches the -R requirement.
+STUB_SECURITY_TEAM='TEAM"X' run slack-bad-team --slack-mcp-root "$WORK/slack-bad-team/root" --git-rev 0123abcd
+[ "$RC" -eq 1 ] || fail "slack-bad-team: exit $RC, want 1"
+! grep -q '^UNCHANGED' "$WORK/slack-bad-team.out" || fail "slack-bad-team: passed as UNCHANGED"
+no_sign slack-bad-team || fail "slack-bad-team: signed"
+grep -q 'not alphanumeric' "$WORK/slack-bad-team.out" || fail "slack-bad-team: no error"
 
 # slack-refusals: exit 2 before cargo runs.
 mkdir -p "$WORK/cargo-home"

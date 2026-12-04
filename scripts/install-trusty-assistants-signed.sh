@@ -486,6 +486,8 @@ slack_team() {
         error "set TRUSTY_SIGN_IDENTITY to 'Developer ID Application: <name> (<TEAMID>)'"
         exit 1
     fi
+    # #12453: the team is interpolated into the codesign -R requirement.
+    case "$team" in *[!A-Za-z0-9]*) error "signing identity Team ID is not alphanumeric"; exit 1 ;; esac
     echo "$team"
 }
 
