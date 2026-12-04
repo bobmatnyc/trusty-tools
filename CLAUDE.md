@@ -180,9 +180,6 @@ Dispatch mechanics: `Skill(skill="tm-workflow")`.
   never `--path` from a worktree, which loses provenance once that worktree
   is reclaimed ([ADR-0043](docs/adr/0043-cargo-bin-policy.md)); run from
   outside the workspace directory so no local `[patch]` resolution applies.
-  A git or registry install there needs no private `CARGO_TARGET_DIR` grant:
-  `tm build-lease` builds it in a private directory it makes and removes
-  (#12656); steps in [install-checkpoint.md](docs/reference/install-checkpoint.md#4-install).
 <!-- tm:agent-rules -->
 - **Stage by name, never `-A`:** `git add <file>` or `git add -p` — `-A`
   stages untracked build directories like `target-worktree/`.
