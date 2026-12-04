@@ -38,6 +38,11 @@ test("a parent-not-chrome refusal tells the owner to relaunch Chrome", () => {
   assert.match(text, /\(host_parent_not_chrome\)$/);
 });
 
+test("a pending Chrome update says relaunch, then the reason code", () => {
+  assert.equal(popup().errorMessage(refusal("host_chrome_update_pending")),
+    "Chrome has an update waiting. Relaunch Chrome, then Connect (host_chrome_update_pending)");
+});
+
 test("other refusal reasons keep the reason code text", () => {
   const ctx = popup();
   assert.equal(ctx.errorMessage(refusal("host_codesign")), "Unauthorized (host_codesign)");

@@ -35,8 +35,9 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// #12446: pages.js falls back to a script click after a refused attach, and emulation.js marks a hung one;
 /// #12437: codes.js and worker.js revoke per-site host permissions and clear `pending` at every start;
 /// #12619: the manifest declares loopback http, and setup.js and codes.js request and drop it with https;
-/// pages.js navigates to http://localhost as to http://127.0.0.1).
-const EMBEDDED_SIGNATURE: &str = "fe2a2af7e923e661cd68227ca96163c8a9fb2ba2d2bbbcc7687bd792636b398e";
+/// pages.js navigates to http://localhost as to http://127.0.0.1;
+/// #12436: setup.js tells the owner to relaunch Chrome on a host_chrome_update_pending refusal).
+const EMBEDDED_SIGNATURE: &str = "46b62347538cb142df2a831bffa211c4df8131557c0aac3e77b09483b4578c7c";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";
