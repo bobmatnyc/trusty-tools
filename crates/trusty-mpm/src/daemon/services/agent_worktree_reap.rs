@@ -525,9 +525,10 @@ async fn reap_and_record(
     id: DelegationId,
 ) -> ReapOutcome {
     let in_use = paths_in_use(state, agent_id).await;
-    // #12339: the manager's lookup — `pr_state_for_branch` unless a test
+    // #12339, #12640: the manager's lookup — the budgeted one unless a test
     // installed a fake.
-    let pr_probe = state.session_manager().await.pr_state_probe();
+    // #12640 r2: a fresh listing, never the sweep's reused one.
+    let pr_probe = state.session_manager().await.reap_pr_state_probe();
     let removal_path = path.clone();
     let reap_agent_id = agent_id.to_string();
     let outcome = tokio::task::spawn_blocking(move || {
@@ -708,6 +709,10 @@ pub fn spawn_on_session_end(
             }
         }
         log_open_pr_summary("agent-worktree reap", &open_pr_skips);
+        // #12640: the pass's lookup counts, in one line.
+        crate::session_manager::worktree_open_pr_budget::log_pr_lookup_counts(
+            "agent-worktree reap",
+        );
         let SweepSummary {
             removed,
             already_gone,

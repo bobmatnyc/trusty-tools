@@ -7,8 +7,8 @@
 //! breaks a project's "no removal while a PR is open" hold. Only the dirt and
 //! unpushed guards kept that from losing data.
 //! What: [`open_pr_skip`] reads the worktree's branch and asks the PR lookup
-//! about it, reusing `worktree_reclaim::pr_state_for_branch` rather than a
-//! second GitHub client. It fails closed: only an answer that positively finds
+//! about it through `worktree_open_pr_budget` (#12640), which answers from one
+//! open-PR listing per repository rather than one `gh` call per branch. It fails closed: only an answer that positively finds
 //! no open PR clears the tree. [`log_open_pr_summary`] is the one info line per
 //! pass. The lookup is a [`PrStateProbe`] held on the `SessionManager`, so tests
 //! answer it without `gh`.
@@ -21,11 +21,12 @@ use serde::Serialize;
 
 use super::git_ceiling::with_git_ceiling;
 use super::manager::SessionManager;
-use super::worktree_reclaim::{BranchPrState, pr_state_for_branch};
+use super::worktree_open_pr_budget::budgeted_pr_state;
+use super::worktree_reclaim::BranchPrState;
 use super::worktree_safety::git_stdout;
 
 /// The pull-request lookup the gate asks: worktree path and branch in, state
-/// out. Production is `pr_state_for_branch`.
+/// out. Production is `worktree_open_pr_budget::budgeted_pr_state` (#12640).
 pub(crate) type PrStateProbe = fn(&Path, &str) -> BranchPrState;
 
 /// A worktree the open-PR gate kept, and why (#12339).
@@ -163,12 +164,25 @@ pub(crate) fn log_open_pr_summary(pass: &str, skips: &[OpenPrSkip]) {
 
 impl SessionManager {
     /// The pull-request lookup the open-PR gate asks (#12339): an installed
-    /// probe, else `pr_state_for_branch`.
+    /// probe, else the budgeted lookup.
     pub(crate) fn pr_state_probe(&self) -> PrStateProbe {
+        // #12640: one listing per repository and a stop on a refusal, never
+        // one `gh pr list --head` per branch.
         self.pr_state_probe
             .get()
             .copied()
-            .unwrap_or(pr_state_for_branch)
+            .unwrap_or(budgeted_pr_state)
+    }
+
+    /// The lookup the agent-worktree reap asks: an installed probe, else one
+    /// that reads only a listing taken after the ask began.
+    pub(crate) fn reap_pr_state_probe(&self) -> PrStateProbe {
+        // #12640 r2: the sweep's 60 s listing reuse must not clear a tree for
+        // the reap; an agent can open a PR just before its session ends.
+        self.pr_state_probe
+            .get()
+            .copied()
+            .unwrap_or(super::worktree_open_pr_budget::fresh_pr_state)
     }
 
     /// Install a fake lookup; `false` when one is already installed.
