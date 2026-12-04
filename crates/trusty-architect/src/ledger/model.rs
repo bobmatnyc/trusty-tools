@@ -22,8 +22,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::ids::{Code, LedgerId, Prefix, hex2};
+use super::ids::{Code, LedgerId, Prefix};
 use crate::error::LedgerError;
+use crate::ids36;
 
 /// Unknown keys of a record, kept for the round trip.
 pub type Extra = BTreeMap<String, Value>;
@@ -47,7 +48,7 @@ pub struct State {
     pub items: Vec<Item>,
     /// T records.
     pub tasks: Vec<Task>,
-    /// Next id per prefix, two hex digits.
+    /// Next id per prefix, two base-34 digits (a hex-era value reads as base 34).
     pub next: Next,
     /// The session record; absent in a legacy store.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -480,8 +481,16 @@ impl State {
     /// lowest such number. Ids are ephemeral, so an archived id is free again
     /// and is reissued (#10235, Bob ruling 2026-10-24).
     ///
+    /// Why: `datg_ops.py` `_next_id` reads and writes `next` in base 34
+    /// (#11135), so a store it advanced must allocate the same here (#12622).
+    /// What: `next` is two base-34 digits (`00` reads as `01`); the scan runs
+    /// `next..zz`, then `01..next`; `next` becomes the digits after the issued
+    /// id, `zz` wrapping to `01`.
+    /// Test: `allocate_continues_a_base34_counter_python_wrote`,
+    /// `allocate_reads_and_writes_the_counter_in_base34`.
+    ///
     /// # Errors
-    /// [`LedgerError::Invalid`] when `next` is not `01`..`ff`;
+    /// [`LedgerError::Invalid`] when `next` is not two base-34 digits;
     /// [`LedgerError::NoFreeId`] when every number is live. `next` is
     /// unchanged on error.
     pub fn allocate(&mut self, prefix: Prefix) -> Result<LedgerId, LedgerError> {
@@ -497,16 +506,27 @@ impl State {
             .collect();
         let slot = self.next.slot(prefix);
         // #9757 critic round 1: a malformed counter is refused, never read as 01.
-        let start = hex2(slot).filter(|n| *n >= 1).ok_or_else(|| {
-            LedgerError::Invalid(format!("next.{} is {slot:?}; want 01..ff", prefix.letter()))
-        })?;
-        let free = (start..=255)
+        // #12622: the counter is base 34, as `datg_ops.py` writes it.
+        let bad = |e: ids36::Ids36Error| {
+            LedgerError::Invalid(format!(
+                "next.{} is {slot:?}; want two base-34 digits ({e})",
+                prefix.letter()
+            ))
+        };
+        let start = ids36::dec(slot).map_err(bad)?.max(1);
+        let digits = (start..ids36::SPACE)
             .chain(1..start)
-            .find(|n| !used.contains(&format!("{n:02x}")))
+            .filter_map(|n| ids36::enc(n as i64).ok())
+            .find(|d| !used.contains(d))
             .ok_or(LedgerError::NoFreeId(prefix.letter()))?;
-        // As the prototype: after `ff` the counter stays at `ff`.
-        *slot = format!("{:02x}", free.saturating_add(1));
-        Ok(LedgerId::new(self.code.clone(), prefix, free))
+        let next = ids36::next_digits(&digits).map_err(bad)?;
+        let id = LedgerId::parse(&format!(
+            "{}-{}{digits}",
+            self.code.as_str(),
+            prefix.letter()
+        ))?;
+        *slot = next;
+        Ok(id)
     }
 }
 
