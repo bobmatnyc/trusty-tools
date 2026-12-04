@@ -12,18 +12,24 @@
 //! matches the body. Covers both `Converse` and `ConverseStream`.
 //! Test: `converse_body_is_byte_identical_across_builds`,
 //! `converse_stream_body_is_byte_identical_across_builds`,
-//! `canonical_json_sorts_nested_keys_and_keeps_scalars_verbatim`.
+//! `canonical_json_sorts_nested_keys_and_keeps_scalars_verbatim`,
+//! `non_json_body_passes_through_untouched_with_a_warning`,
+//! `streaming_body_passes_through_untouched_with_a_warning`.
 
 use std::sync::{Arc, Mutex};
 
+use std::io::Write;
+
+use aws_sdk_bedrockruntime::config::http::HttpRequest;
 use aws_sdk_bedrockruntime::config::interceptors::BeforeTransmitInterceptorContextRef;
 use aws_sdk_bedrockruntime::config::{
     BehaviorVersion, ConfigBag, Credentials, Intercept, Region, RuntimeComponents,
 };
+use aws_smithy_types::body::SdkBody;
 use serde_json::{Value, json};
 
 use super::BedrockAdapter;
-use super::canonical_body::canonical_json;
+use super::canonical_body::{canonical_json, canonicalize_request};
 use crate::inference::types::{
     ChatMessage, ChatRequest, FunctionCall, FunctionDefinition, ToolCall, ToolDefinition,
 };
@@ -292,4 +298,82 @@ fn canonical_json_sorts_nested_keys_and_keeps_scalars_verbatim() {
         r#"{"a":{"c":"\/\n","d":1.50},"b":[{"y":2,"z":1},3],"c":1e300,"e":-0.0}"#
     );
     assert!(canonical_json(b"{not json").is_err());
+}
+
+/// Collects log output written by a thread-local subscriber.
+#[derive(Clone, Default)]
+struct Sink(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Sink {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().expect("sink lock").extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Sink {
+    type Writer = Sink;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+
+/// Run `f` under a thread-local WARN subscriber; return its result and the log text.
+fn capture_logs<R>(f: impl FnOnce() -> R) -> (R, String) {
+    let sink = Sink::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(sink.clone())
+        .with_ansi(false)
+        .with_max_level(tracing::Level::WARN)
+        .finish();
+    let out = tracing::subscriber::with_default(subscriber, f);
+    let text = String::from_utf8_lossy(&sink.0.lock().expect("sink lock")).into_owned();
+    (out, text)
+}
+
+/// A request carrying `body` and a sentinel `Content-Length` of 8.
+fn request_with(body: SdkBody) -> HttpRequest {
+    let mut request = HttpRequest::new(body);
+    request.headers_mut().insert("content-length", "8");
+    request
+}
+
+/// #12661: a body that is not JSON is sent as is (same bytes, same
+/// `Content-Length`) and the skip is logged, never an error.
+#[test]
+fn non_json_body_passes_through_untouched_with_a_warning() {
+    let mut request = request_with(SdkBody::from("not json"));
+    let (result, logs) = capture_logs(|| canonicalize_request(&mut request));
+    assert!(result.is_ok(), "pass-through is not an error: {result:?}");
+    assert_eq!(request.body().bytes(), Some(&b"not json"[..]));
+    assert_eq!(request.headers().get("content-length"), Some("8"));
+    assert_eq!(request.headers().len(), 1, "no header added");
+    assert!(
+        logs.contains("WARN") && logs.contains("is not JSON"),
+        "{logs}"
+    );
+}
+
+/// #12661: a body with no in-memory bytes (a stream) is sent as is and the
+/// skip is logged, never an error.
+#[test]
+fn streaming_body_passes_through_untouched_with_a_warning() {
+    let mut request = request_with(SdkBody::taken());
+    let (result, logs) = capture_logs(|| canonicalize_request(&mut request));
+    assert!(result.is_ok(), "pass-through is not an error: {result:?}");
+    assert!(
+        request.body().bytes().is_none(),
+        "body still has no in-memory bytes"
+    );
+    assert_eq!(request.headers().get("content-length"), Some("8"));
+    assert_eq!(request.headers().len(), 1, "no header added");
+    assert!(
+        logs.contains("WARN") && logs.contains("not in memory"),
+        "{logs}"
+    );
 }

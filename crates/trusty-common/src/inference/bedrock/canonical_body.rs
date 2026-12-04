@@ -16,10 +16,13 @@
 //! in-memory JSON passes through unchanged, with a warning.
 //! Test: `super::canonical_body_tests::converse_body_is_byte_identical_across_builds`,
 //! `super::canonical_body_tests::converse_stream_body_is_byte_identical_across_builds`,
-//! `super::canonical_body_tests::canonical_json_sorts_nested_keys_and_keeps_scalars_verbatim`.
+//! `super::canonical_body_tests::canonical_json_sorts_nested_keys_and_keeps_scalars_verbatim`,
+//! `super::canonical_body_tests::non_json_body_passes_through_untouched_with_a_warning`,
+//! `super::canonical_body_tests::streaming_body_passes_through_untouched_with_a_warning`.
 
 use std::collections::BTreeMap;
 
+use aws_sdk_bedrockruntime::config::http::HttpRequest;
 use aws_sdk_bedrockruntime::config::interceptors::BeforeTransmitInterceptorContextMut;
 use aws_sdk_bedrockruntime::config::{ConfigBag, Intercept, RuntimeComponents};
 use aws_smithy_types::body::SdkBody;
@@ -45,26 +48,38 @@ impl Intercept for CanonicalJsonBody {
         _runtime_components: &RuntimeComponents,
         _cfg: &mut ConfigBag,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        let request = context.request_mut();
-        let Some(bytes) = request.body().bytes() else {
-            tracing::warn!("bedrock request body is not in memory; key order left as sent");
-            return Ok(());
-        };
-        let canonical = match canonical_json(bytes) {
-            Ok(canonical) => canonical,
-            Err(e) => {
-                tracing::warn!(error = %e, "bedrock request body is not JSON; key order left as sent");
-                return Ok(());
-            }
-        };
-        // #12661: the body length can change (key re-escaping), and both the
-        // header and the SigV4 payload hash must describe the bytes sent.
-        request
-            .headers_mut()
-            .try_insert("content-length", canonical.len().to_string())?;
-        *request.body_mut() = SdkBody::from(canonical);
-        Ok(())
+        canonicalize_request(context.request_mut())
     }
+}
+
+/// Rewrite `request`'s body with sorted keys and reset `Content-Length`.
+///
+/// A body with no in-memory bytes, or one that is not JSON, is left as is
+/// (headers too) and a warning is logged: the request still goes out, only
+/// unsorted.
+/// Test: `super::canonical_body_tests::non_json_body_passes_through_untouched_with_a_warning`,
+/// `super::canonical_body_tests::streaming_body_passes_through_untouched_with_a_warning`.
+pub(crate) fn canonicalize_request(
+    request: &mut HttpRequest,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let Some(bytes) = request.body().bytes() else {
+        tracing::warn!("bedrock request body is not in memory; key order left as sent");
+        return Ok(());
+    };
+    let canonical = match canonical_json(bytes) {
+        Ok(canonical) => canonical,
+        Err(e) => {
+            tracing::warn!(error = %e, "bedrock request body is not JSON; key order left as sent");
+            return Ok(());
+        }
+    };
+    // #12661: the body length can change (key re-escaping), and both the
+    // header and the SigV4 payload hash must describe the bytes sent.
+    request
+        .headers_mut()
+        .try_insert("content-length", canonical.len().to_string())?;
+    *request.body_mut() = SdkBody::from(canonical);
+    Ok(())
 }
 
 /// Re-emit `bytes` as compact JSON with every object's keys sorted by byte
