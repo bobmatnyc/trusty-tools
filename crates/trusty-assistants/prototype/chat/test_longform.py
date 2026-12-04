@@ -346,6 +346,20 @@ class RouteTests(RouteCase):
         self.assertEqual((status, body["recent"][0]), (200, {"root": "0", "path": "notes/chapter.md"}))
         self.assertEqual(self.blocks("notes/chapter.md")["blocks"][0]["text"], "# chapter")
 
+    def test_create_at_a_root_top_level_with_an_empty_or_dot_folder(self) -> None:
+        # #12602: the page sends folder "" at a root's top level
+        for folder, name in (("", "top.md"), (".", "dot.md"), ("notes", "nested.md")):
+            status, body = self.req("POST", "/api/docs/create", {"root": "0", "folder": folder, "name": name})
+            self.assertEqual(status, 200, (folder, body))
+        root = self.tree["root"]
+        self.assertEqual(((root / "top.md").read_bytes(), (root / "dot.md").read_bytes()), (b"# top\n", b"# dot\n"))
+        self.assertTrue((root / "notes" / "nested.md").is_file())
+        outside = snapshot(self.tree["out"])
+        for folder in (str(self.tree["out"]), "/", "..", "notes/../.."):
+            status, _ = self.req("POST", "/api/docs/create", {"root": "0", "folder": folder, "name": "esc.md"})
+            self.assertEqual(status, 400, folder)
+        self.assertEqual(snapshot(self.tree["out"]), outside)
+
     def test_ac2_a_direct_edit_changes_only_that_block_on_disk(self) -> None:
         loaded = self.blocks()
         target = md_blocks.split(DOC)[3]

@@ -272,7 +272,8 @@ class DocStore:
         check_name(name)
         if not isinstance(folder, str):
             raise DocRootError(400, "folder must be a relative path")
-        norm = _norm(f"{folder}/{name}")
+        # #12602: check the folder on its own, so "" (a root's top level) is not joined into "/name"
+        norm = "/".join([*segments(folder), name])
         with _LOCK, self.roots.open_parent(root, norm) as (parent, leaf):
             try:
                 fd = os.open(leaf, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=parent)
