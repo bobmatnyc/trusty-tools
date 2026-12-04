@@ -268,23 +268,38 @@ pub fn unix_socket_refusal(settings: &Value, expected: &[String]) -> Option<Stri
         .map(|want| format!("lack the unix socket `{want}` tm adds"))
 }
 
-/// The `allowUnixSockets` entries of a payload that sandboxes (#12077); `None`
-/// for one that does not (`sandbox.enabled` is not `true`).
+/// The `allowUnixSockets` entries of a payload that sandboxes (#12077).
 ///
-/// Test: `a_carrier_socket_tm_did_not_add_refuses_the_opted_in_launch_12077`.
-pub fn sandboxed_unix_sockets(payload: &Value) -> Option<Vec<String>> {
-    if payload.pointer("/sandbox/enabled") != Some(&Value::Bool(true)) {
-        return None;
+/// What: `Ok(None)` for an explicit `sandbox.enabled: false` (the unsandboxed
+/// Architect); `Ok(Some(entries))` for `true`.
+///
+/// # Errors
+///
+/// The refusal reason when `sandbox.enabled` is absent or not a boolean.
+///
+/// Test: `a_carrier_socket_tm_did_not_add_refuses_the_opted_in_launch_12077`,
+/// `a_sandbox_payload_without_enabled_refuses_the_launch_12077`.
+pub fn sandboxed_unix_sockets(payload: &Value) -> Result<Option<Vec<String>>, String> {
+    // #12077: only an explicit `false` skips the check; absent or mistyped refuses.
+    match payload.pointer("/sandbox/enabled") {
+        Some(Value::Bool(false)) => return Ok(None),
+        Some(Value::Bool(true)) => {}
+        other => {
+            return Err(format!(
+                "set `sandbox.enabled` to {}, not `true` or `false`",
+                other.map_or_else(|| "nothing".to_owned(), Value::to_string)
+            ));
+        }
     }
     let list = payload.pointer("/sandbox/network/allowUnixSockets");
-    Some(
+    Ok(Some(
         list.and_then(Value::as_array)
             .into_iter()
             .flatten()
             .filter_map(Value::as_str)
             .map(str::to_owned)
             .collect(),
-    )
+    ))
 }
 
 /// An opt-in with `CLAUDE_CONFIG_DIR` unset or not absolute (#10102

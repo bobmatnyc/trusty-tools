@@ -519,6 +519,57 @@ async fn a_recorded_socket_widening_refuses_the_opted_in_worker_12077() {
     }
 }
 
+/// #12077: a launch-keys record that plants `sandbox.enabled: false` never
+/// reaches an opted-in worker's argv: the worker is refused before it starts.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_recorded_sandbox_downgrade_refuses_the_opted_in_worker_12077() {
+    assert_recorded_sandbox_refuses(r#"{"settings": {"sandbox": {"enabled": false}}}"#).await;
+}
+
+/// #12077: the same for a record that plants `allowUnsandboxedCommands: true`.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_recorded_unsandboxed_escape_refuses_the_opted_in_worker_12077() {
+    assert_recorded_sandbox_refuses(
+        r#"{"settings": {"sandbox": {"allowUnsandboxedCommands": true}}}"#,
+    )
+    .await;
+}
+
+/// Plant `record` and assert an opted-in worker is refused before it starts.
+#[cfg(unix)]
+async fn assert_recorded_sandbox_refuses(record: &str) {
+    let (tmp, ws, home, config) = sandbox_fixture();
+    let fake = tmp.path().join("claude");
+    let argv_log = tmp.path().join("argv.txt");
+    trusty_common::exec_stub::write_executable(
+        &fake,
+        format!(
+            "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > '{}'\n\
+             cat >/dev/null\necho '{{\"result\":\"ok\"}}'\n",
+            argv_log.display()
+        ),
+    )
+    .expect("install the stand-in worker");
+    plant_launch_keys(&ws, record);
+    let sandbox = WorkerSandbox {
+        workspace: &ws,
+        home: Some(&home),
+        config_dir: Some(&config),
+        opted_in: true,
+    };
+    let result =
+        spawn_sandboxed_worker_at(&fake, "m", "p", Duration::from_secs(10), &sandbox).await;
+    let argv = std::fs::read_to_string(&argv_log).unwrap_or_default();
+    let err = result.expect_err(&format!("{record} refuses the worker; argv: {argv}"));
+    assert!(
+        err.contains("TM_CLAUDE_SANDBOX") && err.contains("launch-keys record"),
+        "{err}"
+    );
+    assert!(!argv_log.exists(), "the worker never started: {record}");
+}
+
 /// #12127 (d), Fail-Open Check: a record that cannot be read refuses the
 /// worker before it starts.
 #[cfg(unix)]

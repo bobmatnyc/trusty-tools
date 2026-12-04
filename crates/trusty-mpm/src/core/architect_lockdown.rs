@@ -302,6 +302,7 @@ impl<'a> Lockdown<'a> {
     /// ([`LockdownError::SandboxSockets`]).
     /// Test: `architect_launch_carries_every_glob_and_its_capitalised_variant`,
     /// `a_carrier_socket_tm_did_not_add_refuses_the_opted_in_launch_12077`,
+    /// `a_sandbox_payload_without_enabled_refuses_the_launch_12077`,
     /// `architect_lockdown_merges_into_the_owner_carrier_file`,
     /// `a_carrier_file_that_cannot_be_read_refuses_the_architect_launch`,
     /// `an_empty_deny_list_leaves_the_architect_argv_unchanged`.
@@ -349,10 +350,15 @@ impl<'a> Lockdown<'a> {
             crate::core::claude_sandbox::merge_settings_payload(&mut body, sandbox);
             // #12077 AC5: the carrier's lists union in, so the merged body must
             // still reach exactly the sockets of tm's verified payload.
-            if let Some(expected) = crate::core::claude_sandbox::sandboxed_unix_sockets(sandbox)
-                && let Some(why) =
+            // #12077: a payload with no explicit `sandbox.enabled` refuses too.
+            let refusal = match crate::core::claude_sandbox::sandboxed_unix_sockets(sandbox) {
+                Err(why) => Some(why),
+                Ok(Some(expected)) => {
                     crate::core::claude_sandbox::unix_socket_refusal(&body, &expected)
-            {
+                }
+                Ok(None) => None,
+            };
+            if let Some(why) = refusal {
                 return Err(LockdownError::SandboxSockets {
                     carrier: carrier.map_or_else(|| "none".to_owned(), |p| p.display().to_string()),
                     why,

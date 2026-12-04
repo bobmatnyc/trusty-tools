@@ -265,6 +265,14 @@ fn verify_accepts_exactly_the_sockets_tm_writes_12077() {
                 "{role:?}: `{key}: {value}` refuses"
             );
         }
+        // #12077: an absent `allowAllUnixSockets` refuses like a wrong one.
+        let why = network(&|n| {
+            n.as_object_mut()
+                .expect("network object")
+                .remove("allowAllUnixSockets");
+        })
+        .expect_err("a missing `allowAllUnixSockets` refuses");
+        assert!(why.contains("allowAllUnixSockets"), "{role:?}: {why}");
         let why = network(&|n| {
             n["allowUnixSockets"].as_array_mut().expect("list").pop();
         })
@@ -329,6 +337,31 @@ fn a_carrier_socket_tm_did_not_add_refuses_the_opted_in_launch_12077() {
         why.contains("trusty-code.sock") && why.contains("refusing the launch"),
         "{why}"
     );
+}
+
+/// #12077: only an explicit `sandbox.enabled: false` skips the socket check;
+/// a payload with `enabled` absent or mistyped refuses the launch.
+#[test]
+fn a_sandbox_payload_without_enabled_refuses_the_launch_12077() {
+    use crate::core::architect_lockdown::Lockdown;
+    let argv = |payload: Value| {
+        Lockdown::PRODUCTION
+            .with_sandbox(Some(&payload))
+            .settings_argv(SessionProfile::Pm, None)
+            .map_err(|e| e.to_string())
+    };
+    let network = json!({ "allowAllUnixSockets": false, "allowUnixSockets": [] });
+    for sandbox in [
+        json!({ "network": network.clone() }),
+        json!({ "enabled": null, "network": network.clone() }),
+        json!({ "enabled": "true", "network": network.clone() }),
+    ] {
+        let why = argv(json!({ "sandbox": sandbox })).expect_err("no explicit `enabled` refuses");
+        assert!(why.contains("sandbox.enabled"), "{why}");
+    }
+    argv(json!({ "sandbox": { "enabled": false } })).expect("an explicit `false` is not checked");
+    argv(json!({ "sandbox": { "enabled": true, "network": network.clone() } }))
+        .expect("a sandboxing payload with tm's reach passes");
 }
 
 /// #12077 AC4: a daemon socket that does not resolve is left out of the
