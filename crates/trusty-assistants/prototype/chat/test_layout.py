@@ -13,6 +13,12 @@ headless Chrome (a fresh temporary profile, mock keychain), and reads
 content box, at one line, three lines and twenty lines of text; it fires a
 file drag and a file or text paste at the composer; in the 820 px frame it
 then opens and closes the drawer over a scrolled chat with a typed draft.
+Issue 12453 adds ``reading``: at each width it measures the one-line,
+borderless top bar, the More popover (open, inside the viewport, closed by
+Esc with focus back on its button), the unframed 17 px answer at the column
+width, the owner's grey pill, the 40 px turn gap, the action row, the
+lifted pill composer and the side padding. A pending attachment chip stays by
+the composer, outside More, and is on screen with More closed.
 At 390 px and 1440 px it opens the document picker dialog (#12595) and
 checks that it fits the viewport, and that its composer button takes no
 space while no root is listed.
@@ -99,16 +105,53 @@ async function drawer(id) {
   const filler = d.createElement("div"); filler.style.height = "3000px"; ev.append(filler);
   ev.scrollTop = 700; text.value = "half-written draft";
   const snap = () => ({ scroll: ev.scrollTop, draft: text.value, events: box(ev), drawer: box(d.getElementById("drawer")),
-    status: box(d.getElementById("status")), expanded: d.getElementById("drawer-toggle").getAttribute("aria-expanded") });
+    compose: box(d.getElementById("compose")), expanded: d.getElementById("drawer-toggle").getAttribute("aria-expanded") });
   const out = { before: snap() };
   d.getElementById("drawer-toggle").click(); await sleep(700); out.open = snap();
   d.getElementById("drawer-toggle").click(); await sleep(700); out.closed = snap();
+  return out;
+}
+// issue 12453: the reading layout. The API is out of reach (opaque origin), so the thread holds the
+// script's own "assistant list failed" reply and an owner pill built the way addEvent builds one.
+const MORE_IDS = ["assistant", "state", "mode", "conn", "build", "docs-link", "instr", "brief-chat", "brief-clips",
+  "drawer-toggle", "activity", "project-btn", "status"];
+function reading(id) {
+  const d = doc(id), w = d.defaultView, cs = (el) => w.getComputedStyle(el), $ = (x) => d.getElementById(x);
+  $("thread-title").textContent = "A thread title"; $("hdr-host").textContent = "host.example";
+  const th = d.querySelector(".thread"), reply = th.querySelector(".ev.assistant"), ans = reply.querySelector(".bubble");
+  const own = d.createElement("div"), ob = d.createElement("div");
+  own.className = "ev owner"; ob.className = "bubble"; ob.textContent = "a question"; own.append(ob); th.prepend(own);
+  const font = (el) => cs(el).fontFamily, hdr = d.querySelector("header");
+  const out = { inner_h: w.innerHeight, header: box(hdr), header_border: cs(hdr).borderBottomWidth,
+    header_parts: ["menu-btn", "back-btn", "thread-title", "new-btn", "more-btn"].map((x) => box($(x))),
+    title: { size: cs($("thread-title")).fontSize, weight: cs($("thread-title")).fontWeight },
+    fonts: [$("thread-title"), $("thread-sub"), ans, ob, $("text")].map(font),
+    side: parseFloat(cs($("events")).paddingLeft), thread: box(th),
+    answer: { box: box(ans), border: [cs(ans).borderTopWidth, cs(ans).borderLeftWidth], bg: cs(ans).backgroundColor, size: cs(ans).fontSize, lh: cs(ans).lineHeight },
+    turn_gap: parseFloat(cs(reply).marginBottom),
+    owner: { box: box(ob), radius: cs(ob).borderRadius, pad: [cs(ob).paddingTop, cs(ob).paddingLeft], border: cs(ob).borderTopWidth, size: cs(ob).fontSize },
+    actions: { gap: cs(reply.querySelector(".actions")).columnGap, top: cs(reply.querySelector(".actions")).marginTop },
+    compose: { box: box($("compose-box")), radius: cs($("compose-box")).borderRadius, border_top: cs($("compose")).borderTopWidth, bg: cs($("compose")).backgroundColor },
+    in_more: MORE_IDS.filter((x) => $(x) && $(x).closest("#more")), more_hidden: $("more").hidden };
+  // #12453: a chip built the way chip() builds one (attach cannot reach the API from this frame).
+  const pend = $("pending"), c = d.createElement("span"); c.className = "chip"; c.textContent = "file: a.txt (3 B)"; pend.append(c);
+  out.pending = { in_more: !!pend.closest("#more"), in_compose: !!pend.closest("#compose"), more_hidden: $("more").hidden,
+    chip: box(c), display: cs(pend).display, pill: box($("compose-box")) };
+  c.remove(); out.pending.empty_display = cs(pend).display;
+  $("more-btn").click();
+  out.more_open = { hidden: $("more").hidden, expanded: $("more-btn").getAttribute("aria-expanded"), box: box($("more")), inner: w.innerWidth };
+  $("assistant").focus();
+  $("assistant").dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  out.more_esc = { hidden: $("more").hidden, expanded: $("more-btn").getAttribute("aria-expanded"), focus: d.activeElement && d.activeElement.id };
+  own.remove(); $("thread-title").textContent = "";
   return out;
 }
 addEventListener("load", async () => {
   await sleep(500);
   const out = {};
   for (const id of WIDTH_IDS) out[id] = controls(id);
+  out.reading = {};
+  for (const id of WIDTH_IDS) { try { out.reading[id] = reading(id); } catch (e) { out.reading[id] = { error: String(e) }; } }
   try { out.transfer = transfer("tablet"); } catch (e) { out.transfer_error = String(e); }
   try { out.docs = { phone: docs("phone"), laptop: docs("laptop") }; } catch (e) { out.docs_error = String(e); }
   try { out.drawer = await drawer("tablet"); } catch (e) { out.drawer_error = String(e); }
@@ -139,6 +182,22 @@ class RuleTests(unittest.TestCase):
         for decl in ("flex: 1", "max-height: calc(8 * var(--compose-line) + 12px)", "overflow-y: auto", "resize: none"):
             self.assertIn(decl, field)
         self.assertIn(".drop {", page)
+
+    def test_ipad_breakpoint_more_popover_and_no_dead_voice_controls(self) -> None:
+        # issue 12453: iPad portrait gets its own spacing; the composer carries no mic or voice button.
+        page = PAGE.read_text(encoding="utf-8")
+        self.assertIn("@media (max-width: 820px)", page)
+        self.assertIn("@media (max-width: 640px)", page)
+        boxed = re.search(r'<div id="compose-box">(.*?)</div>', page, re.S).group(1)
+        self.assertNotRegex(boxed.lower(), r"mic|voice|dictat")
+        more = re.search(r'<button[^>]*id="more-btn"[^>]*>', page).group(0)
+        self.assertIn('aria-expanded="false"', more)
+        self.assertIn('aria-controls="more"', more)
+        self.assertRegex(page, r'<div id="more"[^>]*\bhidden\b')
+        # #12453: pending chips belong to the composer form, never the More popover.
+        more_block = re.search(r'<div id="more".*?</header>', page, re.S).group(0)
+        self.assertNotIn('id="pending"', more_block)
+        self.assertIn('id="pending"', re.search(r'<form id="compose">.*?</form>', page, re.S).group(0))
 
 
 @unittest.skipUnless(chrome(), "Chrome is not installed")
@@ -239,8 +298,74 @@ class BrowserTests(MockCase):
         self.assertGreater(opened["drawer"]["h"], 40, "drawer did not open")
         self.assertGreater(opened["events"]["h"], 100, "the history is still on screen: not modal")
         self.assertGreaterEqual(opened["drawer"]["top"], opened["events"]["bottom"] - 1)
-        self.assertLessEqual(opened["drawer"]["bottom"], opened["status"]["top"] + 1)
+        self.assertLessEqual(opened["drawer"]["bottom"], opened["compose"]["top"] + 1)  # issue 12453: no strip between
         self.assertEqual(g["closed"]["drawer"]["h"], 0)
+
+    # issue 12453: the reading layout, at all three widths.
+    def reading(self) -> dict:
+        r = self.got["reading"]
+        for name in WIDTHS:
+            self.assertNotIn("error", r[name], f"{name}: {r[name].get('error')}")
+        return r
+
+    def test_top_bar_is_one_borderless_line_with_a_bold_17px_title(self) -> None:
+        for name, g in self.reading().items():
+            self.assertEqual(g["header_border"], "0px", f"{name}: the top bar has a border")
+            self.assertLess(g["header"]["h"], 72, f"{name}: the top bar wraps")
+            tops = [p["top"] for p in g["header_parts"]]
+            self.assertLess(max(tops) - min(tops), 12, f"{name}: menu, back, title, new and more are not on one line")
+            self.assertEqual(g["title"], {"size": "17px", "weight": "700"}, name)
+            for f in g["fonts"]:
+                self.assertNotRegex(f, "Mono|Chakra", f"{name}: mono or display font in the chat chrome")
+
+    def test_more_popover_holds_the_tools_and_escape_closes_it_returning_focus(self) -> None:
+        for name, g in self.reading().items():
+            self.assertTrue(g["more_hidden"], f"{name}: More is open on load")
+            self.assertEqual(len(g["in_more"]), 13, f"{name}: ids outside More: {g['in_more']}")
+            o = g["more_open"]
+            self.assertEqual((o["hidden"], o["expanded"]), (False, "true"), name)
+            self.assertGreaterEqual(o["box"]["left"], 0, f"{name}: More leaves the viewport")
+            self.assertLessEqual(o["box"]["right"], o["inner"], f"{name}: More leaves the viewport")
+            self.assertEqual(g["more_esc"], {"hidden": True, "expanded": "false", "focus": "more-btn"}, name)
+
+    def test_a_pending_attachment_sits_by_the_composer_and_shows_with_more_closed(self) -> None:
+        # #12453: a user who attaches a file must see it.
+        for name, g in self.reading().items():
+            p = g["pending"]
+            self.assertEqual((p["in_more"], p["in_compose"], p["more_hidden"]), (False, True, True), name)
+            self.assertNotEqual(p["display"], "none", name)
+            self.assertGreater(p["chip"]["h"], 0, f"{name}: the chip is not on screen")
+            self.assertLessEqual(p["chip"]["bottom"], p["pill"]["top"] + 1, f"{name}: the chip is not above the pill")
+            self.assertGreaterEqual(p["chip"]["left"], p["pill"]["left"] - 1, f"{name}: the chip is outside the column")
+            self.assertEqual(p["empty_display"], "none", f"{name}: an empty chip row takes space")
+
+    def test_answer_is_full_column_unframed_17px_and_the_owner_is_a_grey_pill(self) -> None:
+        for name, g in self.reading().items():
+            a, t = g["answer"], g["thread"]
+            self.assertEqual(a["border"], ["0px", "0px"], f"{name}: the answer has a border or left bar")
+            self.assertEqual(a["bg"], "rgba(0, 0, 0, 0)", f"{name}: the answer has a background")
+            self.assertEqual((a["size"], a["lh"]), ("17px", "27.2px"), name)
+            self.assertLessEqual(abs(a["box"]["w"] - t["w"]), 1, f"{name}: the answer is not the column width")
+            o = g["owner"]
+            self.assertEqual((o["radius"], o["pad"], o["border"], o["size"]), ("22px", ["14px", "22px"], "0px", "17px"), name)
+            self.assertLessEqual(abs(o["box"]["right"] - t["right"]), 1, f"{name}: the owner pill is not right-aligned")
+            self.assertGreaterEqual(g["turn_gap"], 40, f"{name}: turns closer than 40 px")
+            self.assertEqual((g["actions"]["top"], g["actions"]["gap"]), ("8px", "12px"), name)
+
+    def test_composer_is_a_lifted_pill_the_width_of_the_text_column(self) -> None:
+        for name, g in self.reading().items():
+            c = g["compose"]
+            self.assertEqual(c["radius"], "28px", name)
+            self.assertTrue(44 <= c["box"]["h"] <= 52, f"{name}: one-line pill is {c['box']['h']} px tall")
+            self.assertGreaterEqual(g["inner_h"] - c["box"]["bottom"], 20, f"{name}: the pill sits on the bottom edge")
+            self.assertEqual((c["border_top"], c["bg"]), ("0px", "rgba(0, 0, 0, 0)"), f"{name}: the composer is a raised strip")
+            self.assertLessEqual(abs(c["box"]["w"] - g["thread"]["w"]), 1, f"{name}: the pill is not the column width")
+
+    def test_side_padding_is_32_to_64_px_on_tablet_and_laptop(self) -> None:
+        r = self.reading()
+        for name in ("laptop", "tablet"):
+            self.assertTrue(32 <= r[name]["side"] <= 64, f"{name}: side padding {r[name]['side']}")
+        self.assertLess(r["phone"]["side"], 32, "phones keep the narrow padding")
 
 
 if __name__ == "__main__":

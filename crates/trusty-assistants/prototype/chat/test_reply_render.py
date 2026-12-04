@@ -1,0 +1,200 @@
+"""Page-side checks for the reply renderer and the action row under each answer.
+
+Why: issue 12453 renders an assistant answer as paragraphs with **bold** and
+bare http(s) links, and puts copy, branch and clip under it. The renderer must
+build DOM only, so text that looks like markup stays text.
+What: runs the page's own script under Node against a stand-in DOM (the
+``test_viz_client.py`` approach) that counts ``innerHTML`` writes. A history
+turn and a live streamed turn carry bold runs, blank-line paragraphs, a URL
+and script-like text; the test reads back the built nodes, clicks the copy
+icon against a stubbed clipboard, and checks the action order. A static check
+reads the script for any HTML-string API. Three failed asks follow: a 503 on
+send, a stream that closes early and a ``failure`` event; each must leave its
+error text in the transcript, under the owner's message (#12453).
+Limits: the stand-in DOM does no layout; ``test_layout.py`` measures the page
+in Chrome. Skipped when ``node`` is not installed.
+Run: ``python3 -m unittest -v test_reply_render`` from this directory.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+PAGE = Path(__file__).resolve().parent / "static" / "index.html"
+ANSWER = ("Intro with **a bold run** here.\n\nSee https://example.com/a?b=1. Then stop.\n \n"
+          "<script>alert(1)</script> and <b>not bold</b> and **https://example.org/x**")
+
+HARNESS = r"""
+const fs = require("fs");
+const html = fs.readFileSync(process.argv[2], "utf8");
+const ANSWER = process.argv[3];
+const code = html.slice(html.lastIndexOf("<script>") + 8, html.lastIndexOf("</script>"));
+let innerHTMLWrites = 0;
+function node(tag) {
+  const t = { tagName: String(tag).toLowerCase(), children: [], attrs: {}, dataset: {}, style: {},
+    hidden: false, value: "", disabled: false, className: "", _text: "" };
+  const p = new Proxy(t, {
+    get(o, k) { if (k in o) return o[k]; if (typeof k === "symbol") return undefined; return () => node("x"); },
+    set(o, k, v) { if (k === "innerHTML" || k === "outerHTML") innerHTMLWrites++; o[k] = v; return true; },
+  });
+  t.append = (...xs) => xs.forEach((x) => t.children.push(typeof x === "string" ? text(x) : x));
+  t.replaceChildren = (...xs) => { t.children = []; t.append(...xs); };
+  t.setAttribute = (k, v) => { t.attrs[k] = String(v); };
+  t.getAttribute = (k) => t.attrs[k];
+  t.classList = { add(c) { t.className += " " + c; }, remove(c) { t.className = t.className.split(" ").filter((x) => x !== c).join(" "); } };
+  Object.defineProperty(t, "textContent", {
+    get() { return t._text + t.children.map((c) => c.textContent).join(""); },
+    set(v) { t.children = []; t._text = String(v); } });
+  return p;
+}
+const text = (s) => ({ tagName: "#text", children: [], textContent: String(s) });
+const byId = {};
+global.document = { getElementById: (id) => (byId[id] = byId[id] || node("div")),
+  createElement: (tag) => node(tag), createElementNS: (ns, tag) => node(tag), createTextNode: text };
+global.window = global;
+const copied = [];
+Object.defineProperty(globalThis, "navigator", { value: { clipboard: { writeText: async (s) => { copied.push(s); } } }, configurable: true });
+global.isSecureContext = true;
+const sources = [];
+global.EventSource = function (url) { this.l = {}; sources.push(this); };
+EventSource.prototype.addEventListener = function (k, f) { this.l[k] = f; };
+EventSource.prototype.close = function () {};
+let turnFail = null; // #12453: set to answer chat/turn with an HTTP error
+global.fetch = async (url) => {
+  if (turnFail && /chat\/turn$/.test(url)) return { ok: false, status: turnFail.status, json: async () => ({ error: turnFail.error }) };
+  let body = { mode: "console", backend: "console", default: "uat", assistants: [{ id: "uat", name: "Uat", instructions: "", answering: 0 }] };
+  if (/chat\/history/.test(url)) body = { backend: "fixture", turns: [{ turn_id: "h1", at: "09:00", question: "q", answer: ANSWER }] };
+  if (/\/api\/threads/.test(url)) body = { threads: [] };
+  if (/chat\/turn$/.test(url)) body = { turn_id: "T1", attachments: [], thread: { id: "thr_1", name: "n", project: "p" } };
+  return { ok: true, status: 200, json: async () => body };
+};
+const tick = () => new Promise((r) => setTimeout(r, 20));
+const walk = (n, f) => { f(n); (n.children || []).forEach((c) => walk(c, f)); };
+const shape = (n) => n.tagName === "#text" ? n.textContent
+  : { tag: n.tagName, cls: n.className, href: n.href, target: n.target, rel: n.rel, svg: n.children.some((c) => c.tagName === "svg"),
+      kids: n.children.filter((c) => c.tagName !== "svg").map(shape) };
+const replies = () => { const out = []; walk(byId.events, (n) => { if (/\bassistant\b/.test(n.className)) out.push(n); }); return out; };
+const bubbleOf = (ev) => ev.children.find((c) => c.className === "bubble");
+const actionsOf = (ev) => ev.children.find((c) => c.className === "actions");
+const out = {};
+(async () => {
+  new Function(code)();
+  await tick();
+  const hist = replies()[0];
+  out.history = bubbleOf(hist).children.map(shape);
+  out.history_actions = actionsOf(hist).children.map((c) => c.attrs["aria-label"] || c.className + ":" + c.textContent);
+  await actionsOf(hist).children[0].onclick(); await tick();
+  out.copied = copied.slice();
+  // A live turn: raw while streaming, rendered once the stream ends.
+  byId.text.value = "go"; byId.compose.onsubmit({ preventDefault() {} }); await tick();
+  const es = sources[sources.length - 1];
+  es.l.chunk({ data: JSON.stringify({ text: "One **two**.\n\nThree" }) });
+  const live = replies()[replies().length - 1];
+  out.live_streaming = bubbleOf(live).children.map((c) => c.tagName);
+  es.l.done({ data: "{}" }); await tick();
+  out.live = bubbleOf(live).children.map(shape);
+  out.live_actions = actionsOf(live).children.map((c) => c.attrs["aria-label"] || c.className);
+  // #12453: failed asks. Each owner message is followed by a transcript line that holds the error.
+  const thread = () => byId.events.children[byId.events.children.length - 1];
+  const after = (q) => { const k = thread().children; const i = k.findIndex((n) => /\bowner\b/.test(n.className) && n.textContent === q);
+    return k.slice(i + 1).map((n) => ({ cls: n.className, text: n.textContent, own_text: n._text, role: n.attrs.role })); };
+  const ask = async (q) => { byId.text.value = q; byId.compose.onsubmit({ preventDefault() {} }); await tick(); };
+  turnFail = { status: 503, error: "assistant not running" };
+  await ask("q503"); out.fail_send = after("q503");
+  turnFail = null;
+  await ask("qdrop"); sources[sources.length - 1].onerror(); await tick(); out.fail_stream = after("qdrop");
+  await ask("qfail"); const fs2 = sources[sources.length - 1];
+  fs2.l.failure({ data: JSON.stringify({ error: "protocol mismatch" }) }); fs2.l.done({ data: "{}" }); await tick();
+  out.fail_event = after("qfail");
+  let scripts = 0; walk(byId.events, (n) => { if (n.tagName === "script" || n.tagName === "b") scripts++; });
+  out.markup_elements = scripts;
+  out.inner_html_writes = innerHTMLWrites;
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class ReplyRenderTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            script = Path(d) / "harness.js"
+            script.write_text(HARNESS, encoding="utf-8")
+            run = subprocess.run(["node", str(script), str(PAGE), ANSWER], capture_output=True, text=True, timeout=30, check=False)
+        assert run.returncode == 0, run.stderr
+        cls.got = json.loads(run.stdout.strip().splitlines()[-1])
+
+    def test_blank_lines_split_paragraphs(self) -> None:
+        self.assertEqual([p["tag"] for p in self.got["history"]], ["p", "p", "p"])
+
+    def test_double_asterisks_become_bold(self) -> None:
+        first = self.got["history"][0]["kids"]
+        self.assertEqual(first[0], "Intro with ")
+        self.assertEqual((first[1]["tag"], first[1]["kids"]), ("strong", ["a bold run"]))
+        self.assertEqual(first[2], " here.")
+
+    def test_a_bare_url_is_a_new_tab_link_with_a_globe_and_its_punctuation_stays_text(self) -> None:
+        kids = self.got["history"][1]["kids"]
+        self.assertEqual(kids[0], "See ")
+        link = kids[1]
+        self.assertEqual((link["tag"], link["cls"], link["href"], link["kids"]), ("a", "ref", "https://example.com/a?b=1", ["https://example.com/a?b=1"]))
+        self.assertEqual((link["target"], link["rel"]), ("_blank", "noopener noreferrer"))
+        self.assertTrue(link["svg"], "no globe icon")
+        self.assertEqual(kids[2], ". Then stop.")
+        bold_link = self.got["history"][2]["kids"][-1]
+        self.assertEqual((bold_link["tag"], bold_link["kids"][0]["href"]), ("strong", "https://example.org/x"))
+
+    def test_script_like_text_stays_text(self) -> None:
+        third = self.got["history"][2]["kids"]
+        self.assertEqual(third[0], "<script>alert(1)</script> and <b>not bold</b> and ")
+        self.assertEqual(self.got["markup_elements"], 0)
+        self.assertEqual(self.got["inner_html_writes"], 0)
+
+    def test_the_script_uses_no_html_string_api(self) -> None:
+        page = PAGE.read_text(encoding="utf-8")
+        code = page[page.rindex("<script>"):page.rindex("</script>")]
+        self.assertIsNone(re.search(r"\.(innerHTML|outerHTML|insertAdjacentHTML)\b", code))
+        self.assertIn("function renderReply(", code)
+
+    def test_copy_branch_clip_then_time_under_the_answer_and_copy_takes_the_raw_text(self) -> None:
+        self.assertEqual(self.got["history_actions"], ["Copy reply", "Clip selection", "act-time:09:00"])
+        self.assertEqual(self.got["copied"], [ANSWER])
+        self.assertEqual(self.got["live_actions"], ["Copy reply", "Branch from here", "Clip selection", "act-time"])
+
+    def test_a_live_reply_is_raw_while_streaming_and_rendered_when_done(self) -> None:
+        self.assertEqual(self.got["live_streaming"], ["#text"])
+        self.assertEqual([p["tag"] for p in self.got["live"]], ["p", "p"])
+        self.assertEqual(self.got["live"][0]["kids"][1]["tag"], "strong")
+
+
+    # #12453: a failed ask shows where the user is looking, not only in the More popover.
+    def test_an_http_error_on_send_is_a_transcript_line_under_the_owner_message(self) -> None:
+        self.assertEqual(self.got["fail_send"], [{"cls": "ev fail", "text": "send failed: 503 assistant not running",
+                                                  "own_text": "send failed: 503 assistant not running", "role": "alert"}])
+
+    def test_a_stream_that_closes_early_adds_a_transcript_line(self) -> None:
+        fails = [e for e in self.got["fail_stream"] if e["cls"] == "ev fail"]
+        self.assertEqual([(e["own_text"], e["role"]) for e in fails], [("failed: stream closed early", "alert")])
+
+    def test_a_failure_event_shows_its_error_text_in_the_turn(self) -> None:
+        self.assertIn("failed: protocol mismatch", " ".join(e["text"] for e in self.got["fail_event"]))
+        self.assertEqual(self.got["inner_html_writes"], 0)
+
+    def test_the_failure_line_and_inline_links_use_design_tokens(self) -> None:
+        page = PAGE.read_text(encoding="utf-8")
+        fail = re.search(r"\.ev\.fail \{([^}]*)\}", page).group(1)
+        self.assertIn("color: var(--trusty-danger)", fail)
+        self.assertNotRegex(fail, r"mono|display|#[0-9a-fA-F]{3}")
+        link = re.search(r"\.bubble a\.ref \{([^}]*)\}", page).group(1)
+        self.assertIn("color: var(--trusty-info)", link)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -125,7 +125,7 @@ class ThreadClientTests(unittest.TestCase):
         self.assertEqual(self.got["before"], {"title": "", "row_hidden": True})
 
     def test_the_header_and_message_box_show_the_thread_project(self) -> None:
-        self.assertEqual(self.got["first"], {"title": "plan the fixture", "project": "project: Unsorted",
+        self.assertEqual(self.got["first"], {"title": "plan the fixture", "project": "Unsorted",
                                              "chip": "Unsorted", "row_hidden": False})
 
     def test_the_name_comes_from_its_event_never_from_reply_text(self) -> None:
@@ -137,7 +137,7 @@ class ThreadClientTests(unittest.TestCase):
         self.assertEqual(self.got["items"], ["notes", "Unsorted*"])
         self.assertEqual(self.got["post"], {"url": "/api/assistants/uat/threads/thr_" + "1" * 16 + "/project",
                                             "method": "POST", "body": {"project": "notes"}})
-        self.assertEqual(self.got["after"], {"project": "project: notes", "chip": "notes", "dialog_open": False})
+        self.assertEqual(self.got["after"], {"project": "notes", "chip": "notes", "dialog_open": False})
 
     def test_turns_go_to_the_open_thread(self) -> None:
         self.assertNotIn("thread_id", self.got["sent"])
