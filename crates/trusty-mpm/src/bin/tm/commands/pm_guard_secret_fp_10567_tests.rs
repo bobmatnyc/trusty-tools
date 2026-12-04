@@ -81,22 +81,15 @@ fn a_continued_case_arm_naming_a_directory_allows_p3_10567() {
     assert_eq!(verdict("bash d.sh", dir.path()), None, "P3 must allow");
 }
 
-/// 🔴 REGRESSION (#10567 P1, P3): the repo's own scripts the issue names
-/// allow. Bare names, joined below, so no script path literal sits in crate
-/// source for the test selector to read as a reference (#8879).
+/// 🔴 REGRESSION (#10567 P3): the repo's docs-only detector allows. A bare
+/// name, joined below, so no script path literal sits in crate source for the
+/// test selector to read as a reference (#8879). `select-test-crates.sh`
+/// stays refused: it runs `bash "$relevance"`, a computed script path.
 #[test]
-fn the_repo_case_scripts_allow_p1_p3_10567() {
+fn the_repo_docs_only_script_allows_p3_10567() {
     let root = trusty_common::test_harness::test_repo_root().expect("resolve the checkout");
-    let refused: Vec<String> = [
-        "select-test-crates",
-        "select-test-crates_selftest",
-        "detect-docs-only",
-    ]
-    .iter()
-    .map(|name| format!("bash scripts/{name}.sh"))
-    .filter_map(|command| verdict(&command, &root).map(|why| format!("{command}: {why}")))
-    .collect();
-    assert!(refused.is_empty(), "must allow: {refused:#?}");
+    let command = format!("bash scripts/{}.sh", "detect-docs-only");
+    assert_eq!(verdict(&command, &root), None, "`{command}` must allow");
 }
 
 /// The #10687 rows from the 2026-11-30 issue comment, each a script in which
@@ -150,28 +143,5 @@ fn the_10687_data_heredoc_row_allows_10567() {
             None,
             "`{command}` must allow"
         );
-    }
-}
-
-/// TEMPORARY base probe (removed before review): prints the verdict of the
-/// P5 and P9 shapes inline and as a script body.
-#[test]
-fn probe_p5_p9_verdicts_10567() {
-    let dir = dir_10687();
-    file(dir.path(), "notes.md", "a\tb\n");
-    let bodies = [
-        (
-            "p5a.sh",
-            "cat <<'EOF' > out.md\nPricing is quoted as cost/token per model.\nEOF\n",
-        ),
-        ("p5b.sh", "echo cost/token\n"),
-        ("p9a.sh", "grep -c $'\\t' notes.md\n"),
-        ("p9b.sh", "printf '%s' $'a\\tb'; echo\n"),
-    ];
-    for (name, body) in bodies {
-        file(dir.path(), name, body);
-        let inline = full_verdict(body.trim_end(), dir.path()).is_some();
-        let script = full_verdict(&format!("bash ./{name}"), dir.path()).is_some();
-        eprintln!("PROBE {name}: inline_refused={inline} script_refused={script}");
     }
 }

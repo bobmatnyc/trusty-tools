@@ -40,6 +40,9 @@ pub(crate) enum Unread {
     /// #11276: a segment, or an assignment its script word reads, whose shell
     /// operators the tokenizer cannot place, so which script runs is unknown.
     Unplaceable,
+    /// #10567: a text the bash parser cannot read in full — no tree, a
+    /// syntax error, a tree past its depth bound, or scripts nested too deep.
+    Unparsed,
 }
 
 /// What [`read_script`] found at a path.
@@ -177,6 +180,11 @@ pub(crate) fn deny_reason(word: &str, inner: Option<&str>, rule: Rule) -> String
             }
             Unread::Unplaceable => {
                 "the guard cannot place the shell operators of the command that runs it, so it \
+                 cannot tell which script runs and fails closed"
+            }
+            // #10567: every parse failure kind refuses.
+            Unread::Unparsed => {
+                "the guard's bash parser cannot read the command that runs it in full, so it \
                  cannot tell which script runs and fails closed"
             }
         },

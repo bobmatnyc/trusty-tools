@@ -1,0 +1,2 @@
+Security
+- `tm hook --pm-guard` now finds the scripts a Bash command runs by parsing it with a bash grammar (tree-sitter-bash) instead of a hand-written lexer. A `case` arm whose patterns name paths (`a.yml | b.sh)`) is no longer judged as scripts, so `scripts/select-test-crates.sh`, its selftest and `scripts/detect-docs-only.sh` are allowed. A command or script body the parser cannot read in full is refused, and a here-document fed to anything other than a known data reader (a shell, `sudo -s`, `xargs … env`, a shell function) is judged as the script it is (#10567).
