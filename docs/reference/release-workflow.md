@@ -830,10 +830,18 @@ sign` uses for `ta` (`--force --options runtime --timestamp`), then `--verify
 `TRUSTY_SIGN_IDENTITY`, else the first Developer ID Application identity
 `security find-identity` lists.
 
+- After each sign the script writes the binary's SHA-256 to
+  `<dir>/.slack-mcp.sha256`.
 - A re-run is a no-op when `<dir>/.crates.toml` records `slack-mcp` at that
-  rev and the binary verifies Developer-ID signed as `com.trusty.slack-mcp`.
-  It builds and signs nothing and prints `UNCHANGED <path> <sha>`. Recorded
-  at the rev but not signed: it signs only.
+  rev, the binary matches the sidecar, and it verifies Developer-ID signed as
+  `com.trusty.slack-mcp` with the identity's Team ID. It builds and signs
+  nothing and prints `UNCHANGED <path> <sha>`. A sidecar match with another
+  signature: it signs only. No sidecar, or a binary that does not match it:
+  exit 1 and nothing is signed; remove `<dir>/bin/slack-mcp` and re-run to
+  reinstall.
+- `TRUSTY_INSTALL_GIT_URL` overrides the source repo in both modes. Only a
+  `file://` URL is accepted (any other exits 2), and the run prints
+  `source: <url>` before it builds.
 - Only `--git-rev` is accepted, and the root may not be the cargo home:
   `slack-mcp` has no route check (#8454), so it stays off `PATH`.
 - No identity, or a failed sign or readback, exits 1. There is no

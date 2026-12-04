@@ -64,10 +64,13 @@
 #   `--verify --deep --strict` and a Developer ID / Team ID readback. The
 #   identity is TRUSTY_SIGN_IDENTITY, else the first "Developer ID
 #   Application" line of `security find-identity -v -p codesigning`.
-#     - Repeatable: when DIR/.crates.toml records slack-mcp at that rev and
-#       the binary verifies Developer-ID signed as com.trusty.slack-mcp, the
-#       run builds and signs nothing and prints `UNCHANGED`. Recorded at the
-#       rev but not signed: it only signs.
+#     - After each sign it writes the binary's sha256 to DIR/.slack-mcp.sha256.
+#     - Repeatable: when DIR/.crates.toml records slack-mcp at that rev, the
+#       binary matches that sidecar, and it verifies Developer-ID signed as
+#       com.trusty.slack-mcp by the identity's Team ID, the run builds and
+#       signs nothing and prints `UNCHANGED`. Sidecar match but a different
+#       signature: it only signs. No sidecar, or a binary that does not match
+#       it: exit 1 with nothing signed; remove the binary to reinstall.
 #     - DIR is required and may not be the cargo home: slack-mcp has no route
 #       check (#8454), so it stays off PATH. Only `--git-rev` is accepted.
 #     - No identity, or a failed sign or readback, exits 1 (no soft-pass).
@@ -99,8 +102,10 @@
 #   TRUSTY_SIGN_IDENTITY=...   override the identity `tctl sign` selects
 #   TRUSTY_CODESIGN_DRY_RUN=1  same as --dry-run
 #   TRUSTY_INSTALL_GIT_URL=... repo `--git-rev` installs from (default the
-#                              GitHub repo; a file:// URL proves an unmerged
-#                              commit in a scratch root)
+#                              GitHub repo). Only a file:// URL is accepted
+#                              (any other exits 2); the run prints
+#                              `source: <url>`. Proves an unmerged commit in a
+#                              scratch root.
 #
 # Exit: 0 installed (signed or not) or unchanged; 1 install failed, signer
 # could not be built, slack-mcp not signed, or `tagent` changed;
@@ -122,6 +127,7 @@ readonly SLACK_CRATE="trusty-channels"
 readonly SLACK_BIN="slack-mcp"
 readonly SLACK_FEATURE="unrouted-slack-mcp"
 readonly SLACK_IDENTIFIER="com.trusty.slack-mcp"
+readonly SLACK_SIDECAR_NAME=".slack-mcp.sha256"
 
 TRUSTY_SIGN_IDENTITY="${TRUSTY_SIGN_IDENTITY:-}"
 export TRUSTY_SIGN_IDENTITY
@@ -138,6 +144,15 @@ usage_error() {
     error "usage: $0 [--root DIR] [--git-rev SHA | --from-source | --version V] [--dry-run]"
     error "       $0 --slack-mcp-root DIR --git-rev SHA [--dry-run]"
     exit 2
+}
+
+# #12453 M1: what gets signed may come only from a local (file://) override.
+check_git_url() {
+    [ -n "${TRUSTY_INSTALL_GIT_URL:-}" ] || return 0
+    case "$TRUSTY_INSTALL_GIT_URL" in
+        file://*) printf 'source: %s\n' "$TRUSTY_INSTALL_GIT_URL" >&2 ;;
+        *) usage_error "TRUSTY_INSTALL_GIT_URL accepts only a file:// URL: $TRUSTY_INSTALL_GIT_URL" ;;
+    esac
 }
 
 refuse_tagent() {
@@ -216,6 +231,7 @@ GIT_REV=""
 VERSION=""
 MODE="ta"
 SLACK_ROOT=""
+SLACK_SIDECAR=""
 ROOT_SET=0
 
 parse_args() {
@@ -399,6 +415,7 @@ run_sign_ta() {
 
 main() {
     parse_args "$@"
+    check_git_url
     if [ "$MODE" = "slack-mcp" ]; then main_slack_mcp; return; fi
     printf '=== trusty-assistants signed install: %s only (#4277, #11650) ===\n' "$BIN_NAME" >&2
     if [ "$DRY_RUN" = "1" ]; then warn "DRY RUN: nothing is installed, moved or signed."; fi
@@ -516,7 +533,57 @@ run_sign_slack_mcp() {
         error "$path does not read back Developer-ID signed as $SLACK_IDENTIFIER; check codesign -dvv $path"
         exit 1
     fi
-    info "$SLACK_BIN signed (identifier=$SLACK_IDENTIFIER)"
+    # #12453 M2: record what was signed; the rev-match checks compare to it.
+    local sum
+    sum="$(slack_sha256 "$path")" || { error "cannot hash $path; $SLACK_SIDECAR not written"; exit 1; }
+    printf '%s\n' "$sum" > "$SLACK_SIDECAR.tmp"
+    mv -f "$SLACK_SIDECAR.tmp" "$SLACK_SIDECAR"
+    info "$SLACK_BIN signed (identifier=$SLACK_IDENTIFIER, sha256 $sum)"
+}
+
+# sha256 hex of a file; fails when shasum fails or prints nothing.
+slack_sha256() {
+    local sum
+    sum="$(shasum -a 256 "$1")" || return 1
+    sum="${sum%% *}"
+    [ -n "$sum" ] || return 1
+    echo "$sum"
+}
+
+# `match`, `missing` or `mismatch`: PATH against the sidecar's sha256.
+slack_sidecar_state() {
+    local want have
+    [ -f "$SLACK_SIDECAR" ] || { echo missing; return 0; }
+    want="$(cat "$SLACK_SIDECAR")"
+    have="$(slack_sha256 "$1")" || have=""
+    if [ -n "$want" ] && [ "$want" = "$have" ]; then echo match; else echo mismatch; fi
+}
+
+# #12453 M2: DIR/.crates.toml records slack-mcp at the wanted rev and PATH
+# exists. UNCHANGED, or sign-only, only for the binary the sidecar records,
+# and only against the identity's Team ID.
+slack_rev_match() {
+    local path="$1" recorded="$2" team state
+    team="$(identity_team "$(slack_identity)")"
+    if [ -z "$team" ]; then
+        error "the signing identity names no Team ID, so $path cannot be checked;"
+        error "set TRUSTY_SIGN_IDENTITY to 'Developer ID Application: <name> (<TEAMID>)'"
+        exit 1
+    fi
+    state="$(slack_sidecar_state "$path")"
+    if [ "$state" != "match" ]; then
+        error "$path is not the binary this script signed ($SLACK_SIDECAR: $state); nothing signed"
+        error "to reinstall, remove $path and re-run this command"
+        exit 1
+    fi
+    if slack_signed "$path" "$team"; then
+        info "$path is $SLACK_CRATE at $recorded, signed as $SLACK_IDENTIFIER by $team"
+        printf 'UNCHANGED %s %s\n' "$path" "$recorded"
+        return 0
+    fi
+    info "$path is at $recorded but not signed by $team; signing only"
+    run_sign_slack_mcp
+    printf 'SIGNED %s %s\n' "$path" "$recorded"
 }
 
 main_slack_mcp() {
@@ -535,23 +602,16 @@ main_slack_mcp() {
         exit 2
     fi
 
+    SLACK_SIDECAR="$ROOT/$SLACK_SIDECAR_NAME"
     local path="$BIN_DIR/$SLACK_BIN" recorded
     recorded="$(slack_recorded_rev)"
     case "$recorded" in
         "$GIT_REV"*)
-            if [ -f "$path" ] && slack_signed "$path"; then
-                info "$path is $SLACK_CRATE at $recorded, signed as $SLACK_IDENTIFIER"
-                printf 'UNCHANGED %s %s\n' "$path" "$recorded"
-                return 0
-            fi
-            if [ -f "$path" ]; then
-                info "$path is at $recorded but not signed; signing only"
-                run_sign_slack_mcp
-                printf 'SIGNED %s %s\n' "$path" "$recorded"
-                return 0
-            fi ;;
+            if [ -f "$path" ]; then slack_rev_match "$path" "$recorded"; return 0; fi ;;
     esac
     info "installed rev: ${recorded:-none}; wanted: $GIT_REV"
+    # A reinstall that fails before its sign leaves no sidecar to trust.
+    if [ "$DRY_RUN" != "1" ]; then rm -f "$SLACK_SIDECAR"; fi
 
     trap cleanup_all EXIT
     trap 'exit 130' INT

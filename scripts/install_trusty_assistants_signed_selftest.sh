@@ -50,7 +50,16 @@
 #     slack-unchanged   a re-run at that rev (short or full sha) runs neither
 #                       cargo nor a signing codesign, leaves the binary
 #                       byte-identical and prints `UNCHANGED`
-#     slack-sign-only   recorded at the rev but ad-hoc: signs, no cargo
+#     slack-sidecar     the install writes DIR/.slack-mcp.sha256 of the binary
+#     slack-sign-only   recorded at the rev, ad-hoc, not the sidecar's binary:
+#                       exit 1, no cargo, no signing
+#     slack-swapped     a swapped binary signed by the right team with a stale
+#                       sidecar: exit 1, not UNCHANGED, no signing
+#     slack-wrong-team  the sidecar's binary signed by another team: not
+#                       UNCHANGED; re-signed, sidecar rewritten
+#     slack-no-sidecar  recorded at the rev, no sidecar: exit 1, no signing
+#     url-ta/-slack/-file  a non-file:// TRUSTY_INSTALL_GIT_URL exits 2 in
+#                       both modes; a file:// one prints `source: <url>`
 #     slack-new-rev     another rev installs again
 #     slack-no-identity no Developer ID identity exits 1, `NOT signed`
 #     slack-refusals    no --git-rev, --from-source, --root, a short rev and
@@ -76,6 +85,8 @@ SUT="$SCRIPT_DIR/install-trusty-assistants-signed.sh"
 WORK="$(mktemp -d /tmp/tasig.XXXXXX)"
 WORK="$(cd "$WORK" && pwd -P)"
 trap 'rm -rf "$WORK"' EXIT
+# The cases expect the default repo URL; an ambient override would change it.
+unset TRUSTY_INSTALL_GIT_URL
 
 FAILED=""
 fail() {
@@ -465,13 +476,79 @@ for rev in 0123abcd 0123abcd00000000000000000000000000000000; do
   grep -q "^UNCHANGED $sroot/bin/slack-mcp 0123abcd0" "$out.out" || fail "slack-unchanged [$rev]: no UNCHANGED line"
 done
 
-# slack-sign-only: recorded at the rev, binary ad-hoc.
+sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
+# no_sign CASE: the case ran no signing codesign.
+no_sign() { ! grep -q -- '^--force' "$WORK/$1/codesign.argv" 2>/dev/null; }
+
+# slack-sidecar: the install records the signed binary's sha256.
+[ "$(cat "$sroot/.slack-mcp.sha256" 2>/dev/null)" = "$(sha "$sroot/bin/slack-mcp")" ] \
+  || fail "slack-sidecar: $sroot/.slack-mcp.sha256 does not match the installed binary"
+
+# slack-sign-only: recorded at the rev, an ad-hoc binary that is not the one
+# the sidecar records: refused, never signed (#12453 M2).
 printf 'slack-mcp-binary\n' > "$sroot/bin/slack-mcp"
+bin_before="$(fp "$sroot/bin/slack-mcp")"
 run slack-sign-only --slack-mcp-root "$sroot" --git-rev 0123abcd
-[ "$RC" -eq 0 ] || fail "slack-sign-only: exit $RC: $(cat "$WORK/slack-sign-only.out")"
+[ "$RC" -eq 1 ] || fail "slack-sign-only: exit $RC, want 1: $(cat "$WORK/slack-sign-only.out")"
 [ ! -e "$WORK/slack-sign-only/cargo.argv" ] || fail "slack-sign-only: cargo ran"
-grep -q '^codesigned com.trusty.slack-mcp TEAMID1234$' "$sroot/bin/slack-mcp" || fail "slack-sign-only: not signed"
-grep -q '^SIGNED ' "$WORK/slack-sign-only.out" || fail "slack-sign-only: no SIGNED line"
+no_sign slack-sign-only || fail "slack-sign-only: signed a binary the sidecar does not record"
+[ "$(fp "$sroot/bin/slack-mcp")" = "$bin_before" ] || fail "slack-sign-only: binary changed"
+grep -q 'reinstall' "$WORK/slack-sign-only.out" || fail "slack-sign-only: no reinstall advice"
+
+# slack_fresh CASE: SROOT is a new root with slack-mcp installed at 0123abcd.
+slack_fresh() {
+  SROOT="$WORK/$1/root"
+  run "$1-setup" --slack-mcp-root "$SROOT" --git-rev 0123abcd
+  [ "$RC" -eq 0 ] || fail "$1: setup install exit $RC: $(cat "$WORK/$1-setup.out")"
+}
+
+# slack-swapped: a different binary, signed com.trusty.slack-mcp by the right
+# team, with the install's (now stale) sidecar: not UNCHANGED, not signed.
+slack_fresh slack-swapped
+printf 'other-binary\ncodesigned com.trusty.slack-mcp TEAMID1234\n' > "$SROOT/bin/slack-mcp"
+bin_before="$(fp "$SROOT/bin/slack-mcp")"
+run slack-swapped --slack-mcp-root "$SROOT" --git-rev 0123abcd
+[ "$RC" -eq 1 ] || fail "slack-swapped: exit $RC, want 1: $(cat "$WORK/slack-swapped.out")"
+! grep -q '^UNCHANGED' "$WORK/slack-swapped.out" || fail "slack-swapped: swapped binary passed as UNCHANGED"
+no_sign slack-swapped || fail "slack-swapped: signed the swapped binary"
+[ "$(fp "$SROOT/bin/slack-mcp")" = "$bin_before" ] || fail "slack-swapped: binary changed"
+
+# slack-wrong-team: the sidecar's binary, signed by another team: not
+# UNCHANGED; re-signed by the identity's team and the sidecar rewritten.
+slack_fresh slack-wrong-team
+printf 'slack-mcp-binary\ncodesigned com.trusty.slack-mcp OTHERTEAM9\n' > "$SROOT/bin/slack-mcp"
+sha "$SROOT/bin/slack-mcp" > "$SROOT/.slack-mcp.sha256"
+run slack-wrong-team --slack-mcp-root "$SROOT" --git-rev 0123abcd
+! grep -q '^UNCHANGED' "$WORK/slack-wrong-team.out" || fail "slack-wrong-team: wrong-team signature passed as UNCHANGED"
+[ "$RC" -eq 0 ] || fail "slack-wrong-team: exit $RC: $(cat "$WORK/slack-wrong-team.out")"
+[ "$(grep '^codesigned ' "$SROOT/bin/slack-mcp" | tail -n 1)" = "codesigned com.trusty.slack-mcp TEAMID1234" ] \
+  || fail "slack-wrong-team: not re-signed by TEAMID1234"
+[ "$(cat "$SROOT/.slack-mcp.sha256" 2>/dev/null)" = "$(sha "$SROOT/bin/slack-mcp")" ] \
+  || fail "slack-wrong-team: sidecar not rewritten after the sign"
+
+# slack-no-sidecar: recorded at the rev, unsigned, no sidecar: refused.
+slack_fresh slack-no-sidecar
+rm -f "$SROOT/.slack-mcp.sha256"
+printf 'slack-mcp-binary\n' > "$SROOT/bin/slack-mcp"
+run slack-no-sidecar --slack-mcp-root "$SROOT" --git-rev 0123abcd
+[ "$RC" -eq 1 ] || fail "slack-no-sidecar: exit $RC, want 1: $(cat "$WORK/slack-no-sidecar.out")"
+no_sign slack-no-sidecar || fail "slack-no-sidecar: signed with no sidecar"
+grep -q 'reinstall' "$WORK/slack-no-sidecar.out" || fail "slack-no-sidecar: no reinstall advice"
+
+# --- git-url override (#12453 M1) -----------------------------------------
+# Only a file:// TRUSTY_INSTALL_GIT_URL is accepted, in both modes.
+root="$WORK/url-ta/root"
+mkdir -p "$root"
+TRUSTY_INSTALL_GIT_URL=https://example.invalid/fork run url-ta --git-rev 0123abcd --root "$root"
+[ "$RC" -eq 2 ] || fail "url-ta: https override exit $RC, want 2"
+[ ! -e "$WORK/url-ta/cargo.argv" ] || fail "url-ta: cargo ran"
+TRUSTY_INSTALL_GIT_URL=https://example.invalid/fork run url-slack --slack-mcp-root "$WORK/url-slack/root" --git-rev 0123abcd
+[ "$RC" -eq 2 ] || fail "url-slack: https override exit $RC, want 2"
+[ ! -e "$WORK/url-slack/cargo.argv" ] || fail "url-slack: cargo ran"
+TRUSTY_INSTALL_GIT_URL="file://$WORK/repo" run url-file --slack-mcp-root "$WORK/url-file/root" --git-rev 0123abcd
+[ "$RC" -eq 0 ] || fail "url-file: exit $RC: $(cat "$WORK/url-file.out")"
+grep -qx "source: file://$WORK/repo" "$WORK/url-file.out" || fail "url-file: no 'source:' line"
+grep -q -- "--git file://$WORK/repo --rev 0123abcd" "$WORK/url-file/cargo.argv" 2>/dev/null || fail "url-file: cargo not given the override"
 
 # slack-new-rev: another rev builds again.
 run slack-new-rev --slack-mcp-root "$sroot" --git-rev 4567cdef
