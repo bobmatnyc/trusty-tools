@@ -282,3 +282,34 @@ fn guard_against_stale_builds(slot_dir: &Path, cwd: &Path) -> Result<(), String>
     report_cleared(slot_dir, &result?);
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// #12656 (fail-open check): an install directory under a read-only
+    /// parent cannot be removed; discarding it returns (a warning, never a
+    /// panic or an error the build status could take), and the directory
+    /// stays. Another plan's directory is never touched. The WARNING line and
+    /// the kept status are asserted end to end by
+    /// `an_unremovable_install_dir_warns_and_keeps_the_build_status_12656`.
+    #[test]
+    fn an_unremovable_install_dir_is_only_warned_about_12656() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let dir = tmp.path().join("install");
+        let locked = dir.join("locked");
+        std::fs::create_dir_all(&locked).expect("dir");
+        std::fs::write(locked.join("artifact"), "x").expect("file");
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).expect("chmod");
+        let dir_str = dir.display().to_string();
+        discard_install_dir(&TargetPlan::Install, Some(&dir_str));
+        let survived = locked.join("artifact").exists();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).expect("restore");
+        assert!(survived, "the read-only parent kept the artifact");
+        discard_install_dir(&TargetPlan::Unset, Some(&dir_str));
+        assert!(dir.exists(), "only the install lane's directory is removed");
+        discard_install_dir(&TargetPlan::Install, Some(&dir_str));
+        assert!(!dir.exists(), "a removable install directory is removed");
+    }
+}

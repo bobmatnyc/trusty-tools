@@ -922,17 +922,25 @@ fn home_with_ceiling_and_cargo(ceiling: u32) -> tempfile::TempDir {
 /// named by `FAKE_CARGO_TARGET_OUT` and `FAKE_CARGO_ARGV_OUT` (#8261 round 7,
 /// supervisor acceptance criterion 2).
 fn fake_cargo_bin(dir: &Path) {
+    fake_cargo_bin_then(dir, "");
+}
+
+/// [`fake_cargo_bin`], with `then` appended as the script's last lines, for
+/// a fake build that exits non-zero or leaves files behind (#12656).
+fn fake_cargo_bin_then(dir: &Path, then: &str) {
     use std::os::unix::fs::PermissionsExt;
     std::fs::create_dir_all(dir).expect("fake bin dir");
     let script = dir.join("cargo");
     std::fs::write(
         &script,
-        "#!/bin/sh\n\
-         printf '%s' \"$CARGO_TARGET_DIR\" > \"$FAKE_CARGO_TARGET_OUT\"\n\
-         : > \"$FAKE_CARGO_ARGV_OUT\"\n\
-         for a in \"$@\"; do\n\
-         printf '%s\\n' \"$a\" >> \"$FAKE_CARGO_ARGV_OUT\"\n\
-         done\n",
+        format!(
+            "#!/bin/sh\n\
+             printf '%s' \"$CARGO_TARGET_DIR\" > \"$FAKE_CARGO_TARGET_OUT\"\n\
+             : > \"$FAKE_CARGO_ARGV_OUT\"\n\
+             for a in \"$@\"; do\n\
+             printf '%s\\n' \"$a\" >> \"$FAKE_CARGO_ARGV_OUT\"\n\
+             done\n{then}"
+        ),
     )
     .expect("write fake cargo");
     let mut perms = std::fs::metadata(&script).expect("meta").permissions();
@@ -1008,6 +1016,91 @@ fn a_target_dir_after_the_double_dash_is_never_read_as_cargos_own_flag() {
     );
 }
 
+/// The ADR-0043 install command the #12656 cases run.
+const GIT_INSTALL: [&str; 8] = [
+    "cargo",
+    "install",
+    "--git",
+    "https://github.com/acme/widget",
+    "--rev",
+    "0123456789abcdef",
+    "widget",
+    "--locked",
+];
+
+/// What one outside-workspace install run under the lease left behind.
+struct InstallRun {
+    out: Output,
+    err: String,
+    /// The `CARGO_TARGET_DIR` the fake cargo was given.
+    target: String,
+    /// The fake cargo's argv, one argument per line.
+    argv: Vec<String>,
+    /// The machine's shared target root under the scratch home.
+    shared_root: PathBuf,
+}
+
+/// Run [`GIT_INSTALL`] under `tm build-lease --expect-cwd <dir>` from a
+/// directory with no git origin and no `Cargo.toml`, the shared
+/// `CARGO_TARGET_DIR` inherited, and a fake cargo whose script ends `then`
+/// (#12656).
+fn install_outside_a_workspace(home: &Path, then: &str) -> InstallRun {
+    let outside = home.join("outside");
+    std::fs::create_dir_all(&outside).expect("outside dir");
+    let shared_root = home.join(TOOLS_DIR_NAME).join("cargo-target");
+    let fakebin = home.join("fakebin");
+    fake_cargo_bin_then(&fakebin, then);
+    let target_out = home.join("target-out");
+    let argv_out = home.join("argv-out");
+    let path = format!(
+        "{}:{}",
+        fakebin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let out = build_lease(home)
+        .current_dir(&outside)
+        .env("PATH", path)
+        .env("CARGO_TARGET_DIR", shared_root.join("acme/widget"))
+        .env("FAKE_CARGO_TARGET_OUT", &target_out)
+        .env("FAKE_CARGO_ARGV_OUT", &argv_out)
+        .args(["--wait-secs", "3", "--expect-cwd"])
+        .arg(&outside)
+        .arg("--")
+        .args(GIT_INSTALL)
+        .output()
+        .expect("run");
+    let err = stderr(&out);
+    let target = std::fs::read_to_string(&target_out)
+        .unwrap_or_else(|e| panic!("the build recorded its CARGO_TARGET_DIR ({e}): {err}"));
+    let argv = std::fs::read_to_string(&argv_out)
+        .expect("the build recorded its argv")
+        .lines()
+        .map(str::to_string)
+        .collect();
+    InstallRun {
+        out,
+        err,
+        target,
+        argv,
+        shared_root,
+    }
+}
+
+/// The install ran in a private directory, never the shared one, and the
+/// lease removed that directory afterwards (#12656).
+fn assert_private_and_removed(run: &InstallRun) {
+    let (target, err) = (&run.target, &run.err);
+    assert!(!target.is_empty(), "the install gets a directory: {err}");
+    assert!(
+        !Path::new(target).starts_with(&run.shared_root),
+        "never the shared directory: {target:?} {err}"
+    );
+    assert!(
+        !Path::new(target).exists(),
+        "the lease removes its install directory: {target:?} {err}"
+    );
+}
+
 /// #12656: `tm build-lease --expect-cwd <dir> -- cargo install --git <url>
 /// --rev <sha> <crate> --locked`, run outside any workspace (no git origin, no
 /// `Cargo.toml`) with the shared `CARGO_TARGET_DIR` inherited, was refused
@@ -1016,61 +1109,76 @@ fn a_target_dir_after_the_double_dash_is_never_read_as_cargos_own_flag() {
 #[test]
 fn a_cargo_install_git_outside_a_workspace_takes_the_install_lane_12656() {
     let home = home_with_ceiling_and_cargo(2);
-    let outside = home.path().join("outside");
-    std::fs::create_dir_all(&outside).expect("outside dir");
-    let shared_root = home.path().join(TOOLS_DIR_NAME).join("cargo-target");
-    let shared = shared_root.join("acme/widget");
-    let fakebin = home.path().join("fakebin");
-    fake_cargo_bin(&fakebin);
-    let target_out = home.path().join("target-out");
-    let argv_out = home.path().join("argv-out");
-    let path = format!(
-        "{}:{}",
-        fakebin.display(),
-        std::env::var("PATH").unwrap_or_default()
+    let run = install_outside_a_workspace(home.path(), "");
+    let err = &run.err;
+    assert_eq!(
+        run.out.status.code(),
+        Some(0),
+        "the install is admitted: {err}"
     );
-    let install = [
-        "cargo",
-        "install",
-        "--git",
-        "https://github.com/acme/widget",
-        "--rev",
-        "0123456789abcdef",
-        "widget",
-        "--locked",
-    ];
-    let out = build_lease(home.path())
-        .current_dir(&outside)
-        .env("PATH", path)
-        .env("CARGO_TARGET_DIR", &shared)
-        .env("FAKE_CARGO_TARGET_OUT", &target_out)
-        .env("FAKE_CARGO_ARGV_OUT", &argv_out)
-        .args(["--wait-secs", "3", "--expect-cwd"])
-        .arg(&outside)
-        .arg("--")
-        .args(install)
-        .output()
-        .expect("run");
-    let err = stderr(&out);
-    assert_eq!(out.status.code(), Some(0), "the install is admitted: {err}");
-    let target =
-        std::fs::read_to_string(&target_out).expect("the build recorded its CARGO_TARGET_DIR");
-    assert!(!target.is_empty(), "the install gets a directory: {err}");
-    assert!(
-        !Path::new(&target).starts_with(&shared_root),
-        "never the shared directory: {target:?} {err}"
-    );
-    assert!(
-        !Path::new(&target).exists(),
-        "the lease removes its install directory: {target:?}"
-    );
+    assert_private_and_removed(&run);
     assert!(err.contains("#12656"), "the lane is named: {err}");
-    let got_argv: Vec<String> = std::fs::read_to_string(&argv_out)
-        .expect("the build recorded its argv")
-        .lines()
-        .map(str::to_string)
-        .collect();
-    assert_eq!(got_argv, install[1..], "argv is untouched: {err}");
+    assert_eq!(run.argv, GIT_INSTALL[1..], "argv is untouched: {err}");
+}
+
+/// #12656 (fail-open check): a failed install still has its private
+/// directory removed, and the build's own non-zero status is the lease's.
+#[test]
+fn a_failed_install_still_removes_its_install_dir_12656() {
+    let home = home_with_ceiling_and_cargo(2);
+    let run = install_outside_a_workspace(home.path(), "exit 3\n");
+    assert_eq!(run.out.status.code(), Some(3), "{}", run.err);
+    assert_private_and_removed(&run);
+}
+
+/// #12656 (fail-open check): an install directory the lease cannot remove
+/// costs a WARNING line, never the build's own status.
+#[test]
+fn an_unremovable_install_dir_warns_and_keeps_the_build_status_12656() {
+    let home = home_with_ceiling_and_cargo(2);
+    let run = install_outside_a_workspace(
+        home.path(),
+        "mkdir \"$CARGO_TARGET_DIR/locked\"\n\
+         : > \"$CARGO_TARGET_DIR/locked/artifact\"\n\
+         chmod 500 \"$CARGO_TARGET_DIR/locked\"\n\
+         exit 4\n",
+    );
+    let locked = Path::new(&run.target).join("locked");
+    let survived = locked.join("artifact").exists();
+    // Restore write access so the directory can be cleaned up.
+    if locked.exists() {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).expect("restore");
+        std::fs::remove_dir_all(&run.target).expect("clean up");
+    }
+    let err = &run.err;
+    assert_eq!(
+        run.out.status.code(),
+        Some(4),
+        "the build's status stands: {err}"
+    );
+    assert!(survived, "the removal failed, as staged: {err}");
+    assert!(
+        err.contains("WARNING could not remove the install directory"),
+        "the failed removal is named: {err}"
+    );
+}
+
+/// #12656: unleased (the lease store is unusable), the install lane still
+/// builds in its own private directory, removes it, and keeps the status.
+#[test]
+// #8692: the unleased census counts every live `tm build-lease` thread on
+// Linux, so these never overlap the long-lived 8692 leases.
+#[serial_test::serial(lease_processes)]
+fn an_unleased_install_still_takes_the_install_lane_12656() {
+    let home = home_with_ceiling_and_cargo(64);
+    let store = home.path().join(MPM_DIR_NAME).join("build-slots");
+    std::fs::create_dir_all(store.join("admission.lock")).expect("mkdir");
+    let run = install_outside_a_workspace(home.path(), "exit 5\n");
+    let err = &run.err;
+    assert!(err.contains("running UNLEASED"), "unleased: {err}");
+    assert_eq!(run.out.status.code(), Some(5), "{err}");
+    assert_private_and_removed(&run);
 }
 
 /// The socket a test daemon under `home` serves: its data-dir override is
