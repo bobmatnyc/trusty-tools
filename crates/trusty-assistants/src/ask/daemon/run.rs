@@ -138,11 +138,44 @@ fn stdin_closed() -> impl std::future::Future<Output = ()> {
 /// Log to stderr at `info`, or at `RUST_LOG`, without colour codes: stderr
 /// is the instance log file when the daemon was spawned.
 fn init_tracing() {
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
     let _ = tracing_subscriber::fmt()
-        .with_env_filter(filter)
+        // #12654: AWS targets held at warn, see `log_filter`.
+        .with_env_filter(log_filter(std::env::var("RUST_LOG").ok().as_deref()))
         .with_writer(std::io::stderr)
         .with_ansi(false)
         .try_init();
+}
+
+/// Target prefix held at `warn` unless `RUST_LOG` names exactly it. A
+/// directive target matches by string prefix, so `aws` covers `aws_config`,
+/// `aws_credential_types`, `aws_sdk_*`, `aws_smithy_*` and `aws_sigv4`.
+const AWS_LOG_GUARD: &str = "aws";
+
+/// The ask daemon's log filter: `RUST_LOG` over `info`, AWS held at `warn`.
+///
+/// Why: #12654 — `aws_config::profile::credentials` logs the access key ID
+/// at INFO when the Bedrock adapter builds its credential chain, and the
+/// `info` default wrote it to the instance log. Same class as #8948.
+/// What: `rust_log` when it parses, else `info`; then `aws=warn` unless a
+/// static directive's target is exactly `aws`. The most specific target
+/// wins, so an operator's `aws_config=info` opens only that target.
+/// Test: `aws_credential_info_stays_out_of_the_ask_daemon_log`,
+/// `an_explicit_aws_directive_is_honoured_and_a_bad_rust_log_keeps_the_guard`.
+pub(super) fn log_filter(rust_log: Option<&str>) -> tracing_subscriber::EnvFilter {
+    use tracing_subscriber::EnvFilter;
+    let base = rust_log
+        .filter(|s| EnvFilter::try_new(s).is_ok())
+        .unwrap_or("info");
+    // #12654: a span-scoped `aws[..]` directive does not replace the guard.
+    let named = base
+        .split(',')
+        .filter(|d| !d.contains('['))
+        .filter_map(|d| d.split('=').next())
+        .any(|target| target == AWS_LOG_GUARD);
+    if named {
+        return EnvFilter::new(base);
+    }
+    // `base` was validated above and the guard is a literal, so
+    // `EnvFilter::new` drops no directive.
+    EnvFilter::new(format!("{base},{AWS_LOG_GUARD}=warn"))
 }
