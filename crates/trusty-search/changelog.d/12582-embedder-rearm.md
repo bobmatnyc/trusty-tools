@@ -1,0 +1,2 @@
+Fixed
+- After the python embedder's supervisor gives up and the daemon falls back to ort, the daemon now retries python on a bounded backoff (2, 5, 10, then every 30 minutes) while ort serves, and switches back when python answers; before, the fallback lasted until a restart. `/health`'s `python_bootstrap` object gains `active` and `intended`, shows the last error and `next_retry_at` during the re-arm, and `trusty-search health` prints an `Embedder:` line and an `embedder` key in `--json` (#12582).

@@ -26,6 +26,9 @@
 //! fires does it build a Rust ort embedder via `build_ort_stdio_sidecar` and
 //! LATCH to it for the remainder of the process lifetime — a one-way switch,
 //! never thrashing back to the (already-proven-unreliable) Python sidecar.
+//! This latch belongs to the explicit `TRUSTY_EMBEDDER=python` path only; the
+//! graceful Apple-Silicon default re-arms python after its fallback (#12582,
+//! `start::python_rearm`).
 //!
 //! Why observe the supervisor's own signal rather than count failures here
 //! (review finding, PR #3560 HIGH fix): an earlier version of this adapter

@@ -22,12 +22,13 @@
 //! (`embedder::build_eager_python_embedder`).
 //!
 //! PR-3 implemented SWAP-IN ONLY. PR-4 (epic #3524 slice 6) adds the other
-//! half: once [`drive_bootstrap`] hot-swaps to python, [`run_graceful_python_bootstrap`]
-//! spawns `start::swap_back_watchdog::run_swap_back_watchdog` — a sibling
-//! detached task that watches the same `switchable` handle and the pid-slot /
-//! stall-tracker machinery this module already wires up on success, and
-//! swaps back to ort if the python sidecar is ever confirmed dead beyond
-//! recovery. See that module's docs for the swap-back predicate.
+//! half: once [`drive_bootstrap`] hot-swaps to python, the swap-back
+//! watchdog (`start::swap_back_watchdog`) watches the same `switchable`
+//! handle and swaps back to ort if the python sidecar is ever confirmed dead
+//! beyond recovery. See that module's docs for the swap-back predicate.
+//! #12582: the watchdog and the re-arm after it now run in the same task,
+//! `start::python_rearm::drive_python_lifecycle`; a fallback to ort retries
+//! python on [`retry_in_background`]'s backoff instead of ending there.
 //!
 //! #9949: a probe that fails every startup attempt no longer pins the daemon
 //! to ort. [`drive_bootstrap`] keeps retrying in the background with capped
@@ -403,39 +404,29 @@ pub(super) fn resolve_bootstrap_retries() -> u32 {
 /// Why: the daemon's init task is the only place that has both the
 /// `Arc<SwitchableEmbedder>` handle and the `SearchAppState` (needed to
 /// install the python pid slot on success) at the same time.
-/// What: constructs the production [`RealPythonBootstrap`] and delegates to
-/// [`drive_bootstrap`]. Never panics — every failure path is caught and
-/// logged; the daemon and the ort backend it is already serving on are
-/// completely unaffected regardless of outcome. On a successful hot-swap
-/// (epic #3524 slice 6, PR 4/5), spawns the swap-back watchdog as a detached
-/// sibling task so a later confirmed death of the python sidecar falls back
-/// to ort without anyone needing to restart the daemon.
-/// Test: `drive_bootstrap` (this function's callee) is what carries the
-/// actual test coverage for the bootstrap state machine itself; the
-/// watchdog hand-off has no independent branches worth a dedicated test here
-/// (it is one `if let Some`) — `start::swap_back_watchdog`'s own tests cover
-/// the watchdog's behavior.
+/// What: constructs the production [`RealPythonBootstrap`] and swap-back ops
+/// and runs `python_rearm::drive_python_lifecycle` with them: bootstrap,
+/// watch, fall back to ort on a confirmed death, re-arm python (#12582).
+/// Never panics; ort serves throughout. Runs until a permanent failure or
+/// daemon shutdown, inside the task the daemon attaches to the switchable's
+/// `BootstrapControl`, so shutdown stops the watchdog and any re-arm too.
+/// Test: `drive_python_lifecycle` (this function's callee) carries the
+/// coverage: `rearm_returns_to_python_after_confirmed_death` in
+/// `start/tests_12582.rs`.
 pub(super) async fn run_graceful_python_bootstrap(
     switchable: Arc<SwitchableEmbedder>,
     state: SearchAppState,
 ) {
     let ops: Arc<dyn PythonBootstrap> = Arc::new(RealPythonBootstrap);
-    if let Some(python_teardown) = drive_bootstrap(
-        Arc::clone(&switchable),
-        state.clone(),
+    super::python_rearm::drive_python_lifecycle(
+        switchable,
+        state,
         ops,
+        super::swap_back_watchdog::real_swap_back_ops(),
         resolve_bootstrap_retries(),
+        super::swap_back_watchdog::POLL_INTERVAL,
     )
-    .await
-    {
-        let swap_back_ops = super::swap_back_watchdog::real_swap_back_ops();
-        tokio::spawn(super::swap_back_watchdog::run_swap_back_watchdog(
-            switchable,
-            state,
-            python_teardown,
-            swap_back_ops,
-        ));
-    }
+    .await;
 }
 
 /// Drive the ort→python hot-swap state machine: locate the launcher,
@@ -518,9 +509,43 @@ pub(super) async fn drive_bootstrap(
     // #9949: every startup attempt failed transiently (the probe, or #9971 a
     // venv-build network failure) — keep retrying while ort serves.
     let mut round = 0usize;
+    retry_in_background(
+        &switchable,
+        &state,
+        &ops,
+        BootstrapState::Retrying,
+        &mut round,
+    )
+    .await
+}
+
+/// Retry the python bootstrap in the background until it swaps to python.
+///
+/// Why: #9949 needs it after the startup attempts fail; #12582 needs the same
+/// loop after the swap-back watchdog falls back to ort, so the fallback is
+/// never permanent.
+/// What: each round records `next_retry_at`, sets `waiting` as the bootstrap
+/// state (`Retrying` for #9949, `FellBackToOrt` for a #12582 re-arm), sleeps
+/// [`background_retry_delay`]`(*round)` and makes one attempt numbered after
+/// the report's `attempts`. `round` is the caller's, so a re-arm after a
+/// later death resumes the backoff where the last one stopped instead of
+/// restarting it. Returns the python teardown handle on a swap, `None` on a
+/// permanent failure (state `Failed`) or a shutdown. ort serves throughout.
+/// Test: `graceful_bootstrap_transient_failure_keeps_retrying` in
+/// `start/tests_9949.rs`; `rearm_failure_stays_on_ort_with_the_error_and_backs_off`
+/// in `start/tests_12582.rs`.
+pub(super) async fn retry_in_background(
+    switchable: &SwitchableEmbedder,
+    state: &SearchAppState,
+    ops: &Arc<dyn PythonBootstrap>,
+    waiting: BootstrapState,
+    round: &mut usize,
+) -> Option<Arc<dyn PythonAdapterTeardown>> {
+    let cancel = switchable.bootstrap_control().cancel_token();
+    let mut attempt = switchable.bootstrap_control().report().attempts;
     loop {
-        let delay = background_retry_delay(round);
-        round = round.saturating_add(1);
+        let delay = background_retry_delay(*round);
+        *round = round.saturating_add(1);
         let next_retry_at = std::time::SystemTime::now() + delay;
         switchable
             .bootstrap_control()
@@ -528,21 +553,21 @@ pub(super) async fn drive_bootstrap(
                 next_retry_at: Some(next_retry_at),
                 ..r.clone()
             });
-        switchable.set_bootstrap_state(BootstrapState::Retrying);
+        switchable.set_bootstrap_state(waiting);
         tracing::warn!(
-            "graceful python bootstrap: {attempt} attempt(s) failed — still serving on \
-             the ort sidecar; retrying in {}s",
+            "graceful python bootstrap: {attempt} attempt(s) so far — still serving on \
+             the ort sidecar; next python attempt in {}s",
             delay.as_secs()
         );
         if !sleep_unless_cancelled(delay, &cancel).await {
             return None;
         }
-        attempt += 1;
-        match run_attempt(&switchable, &state, &ops, attempt, &cancel).await {
+        attempt = attempt.saturating_add(1);
+        match run_attempt(switchable, state, ops, attempt, &cancel).await {
             Ok(python_teardown) => return Some(python_teardown),
             Err(AttemptError::Cancelled) => return None,
             Err(AttemptError::Permanent(e)) => {
-                give_up(&switchable, attempt, &e);
+                give_up(switchable, attempt, &e);
                 return None;
             }
             Err(AttemptError::Transient(e)) => tracing::warn!(

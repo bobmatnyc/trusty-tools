@@ -1534,6 +1534,13 @@ network failure or timeout (low disk, `TRUSTY_UV_FETCH=0` with no uv, a
 failed local step; #9971) — is terminal: the
 first one ends the bootstrap, the daemon stays on ort for its lifetime and
 `embedder_bootstrap` reports `"failed"`, with `last_error` naming the cause.
+After python serves, a sidecar whose supervisor gives up
+(`TRUSTY_EMBEDDERD_MAX_RESTARTS`) is swapped back to ort with
+`embedder_bootstrap: "fell_back_to_ort"`, and python is re-armed on the same
+backoff (#12582): `python_bootstrap.next_retry_at` says when, `last_error`
+why, and `active` / `intended` which backend serves and which is wanted. The
+backoff continues across deaths rather than restarting, so a python that
+keeps dying is retried at most every 30 minutes.
 Each attempt looks up the launcher before any venv work, so a missing
 launcher creates no venv and downloads nothing (#9468). Each attempt's budget (N x `TRUSTY_EMBEDDERD_STARTUP_TIMEOUT_SECS`,
 capped at 3x) is also the supervisor's spawn timeout, and only the first
