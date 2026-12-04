@@ -424,12 +424,17 @@ impl SecretStore {
     /// be cleared is. #10386: only when every value delete succeeded are the
     /// key's control items removed from each backend that holds them (a deny
     /// through the audit hook first), so a failed delete leaves the deny in
-    /// place. If any backend failed, the first error is returned and
+    /// place. #12577: when the vault indexes no other key, the vault's
+    /// deny-migration marker is removed from those backends too; a later
+    /// `set` or `list` migrates the empty vault again and writes it anew.
+    /// If any backend failed, the first error is returned and
     /// the index row is kept, so `list` still shows a key a backend may hold.
     /// Otherwise the row is dropped in the same locked update, so no `set`
     /// can land between the sweep and the removal. `removed` is true when
     /// any backend or the index held the key.
-    /// Test: `store_delete_across_removes_the_key_from_every_backend`,
+    /// Test: `store_delete_of_the_last_key_removes_the_vault_marker`,
+    /// `store_delete_keeps_the_row_when_the_marker_removal_fails`,
+    /// `store_delete_across_removes_the_key_from_every_backend`,
     /// `store_delete_across_keeps_the_row_when_any_backend_fails`,
     /// `store_delete_across_holds_the_index_lock_through_the_sweep`,
     /// `store_delete_keeps_the_row_when_the_flag_removal_fails`,
@@ -443,7 +448,7 @@ impl SecretStore {
     ) -> Result<DeleteResponse, SecretsError> {
         self.require(Capabilities::WRITE, "delete")?;
         // #7519: the sweep and the row removal are one locked index update.
-        let (existed, had_row) = self.index.remove_with(vault, key, || {
+        let (existed, had_row) = self.index.remove_with(vault, key, |emptied| {
             let mut existed = false;
             let mut failure: Option<SecretsError> = None;
             let backends = || std::iter::once(&self.backend).chain(others);
@@ -461,6 +466,11 @@ impl SecretStore {
             // #10386: the deny goes only once every value is gone.
             for backend in backends().filter(|b| b.holds_agent_controls()) {
                 self.clear_controls(backend.as_ref(), vault, key)?;
+                // #12577: an emptied vault keeps no migration marker; an
+                // error keeps the row, so a retry removes it.
+                if emptied {
+                    backend.set_control_item(ControlItem::DenyMigrated, vault, None, false)?;
+                }
             }
             Ok(existed)
         })?;
