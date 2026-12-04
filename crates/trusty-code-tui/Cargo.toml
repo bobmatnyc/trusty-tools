@@ -41,6 +41,8 @@ tokio = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 anyhow = { workspace = true }
+# #12453 (I1): `turn_view::TurnViewError` — library errors use thiserror.
+thiserror = { workspace = true }
 tracing = { workspace = true }
 # Slice 2 (#3414, DOC-50 §5 Slice 2 / Q2): the terminal layer.
 # #2872 closed the migration window these lines used to describe. This crate
