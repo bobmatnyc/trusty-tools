@@ -20,7 +20,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::worktree_reclaim::{BranchPrState, PrIndex};
@@ -91,13 +91,17 @@ struct BudgetState {
 /// Why: see the module doc. A struct over injected function pointers, so the
 /// tests drive it with fake listings and their own clock, and never reach `gh`.
 /// What: a mutex over the listings, the open answers, the refusal pause and
-/// the pass counts. The mutex is held across a listing call, so concurrent
-/// asks for one repository wait for that one call rather than send their own.
+/// the pass counts. #12640 r2: that mutex is never held across a listing
+/// call; a per-repository fetch lock is, so concurrent asks for one repository
+/// wait for that one call rather than send their own, and the count line never
+/// waits on `gh`.
 /// Test: `worktree_open_pr_budget_tests`.
 pub(crate) struct PrLookupBudget {
     lister: OpenPrLister,
     repo_key: RepoKey,
     state: Mutex<BudgetState>,
+    /// One lock per repository, held across that repository's listing call.
+    fetching: Mutex<HashMap<String, Arc<Mutex<()>>>>,
 }
 
 impl PrLookupBudget {
@@ -106,6 +110,7 @@ impl PrLookupBudget {
             lister,
             repo_key,
             state: Mutex::new(BudgetState::default()),
+            fetching: Mutex::new(HashMap::new()),
         }
     }
 
@@ -118,6 +123,26 @@ impl PrLookupBudget {
     /// [`state_for_at`](Self::state_for_at) at the current instant.
     pub(crate) fn state_for(&self, worktree: &Path, branch: &str) -> BranchPrState {
         self.state_for_at(worktree, branch, Instant::now())
+    }
+
+    /// The reap's lookup (#12640 r2): as [`state_for_at`](Self::state_for_at),
+    /// but a listing only answers if it was taken at or after `since`.
+    ///
+    /// Why: an agent can open a PR and then end its session within the
+    /// sweep's 60 s reuse window; a reap reading that older listing removed a
+    /// tree with an open PR, the #12339 incident.
+    /// What: an older listing is never read; a new one is fetched, and a
+    /// refusal pause or a failed fetch answers `LookupFailed`, which keeps the
+    /// tree. A cached open answer still answers, since it only keeps.
+    /// Test: `a_reap_never_clears_from_a_listing_older_than_its_start_12640`.
+    pub(crate) fn fresh_state_for_at(
+        &self,
+        worktree: &Path,
+        branch: &str,
+        since: Instant,
+        now: Instant,
+    ) -> BranchPrState {
+        self.answer(worktree, branch, now, Some(since))
     }
 
     /// The pull-request state of `branch`, as the open-PR gate needs it
@@ -145,6 +170,23 @@ impl PrLookupBudget {
         branch: &str,
         now: Instant,
     ) -> BranchPrState {
+        self.answer(worktree, branch, now, None)
+    }
+
+    /// The shared body: `since` is `None` for the sweep's [`INDEX_MAX_AGE`]
+    /// reuse, `Some` for the reap's fresh-listing rule.
+    ///
+    /// #12640 r2: the state lock is taken three times, briefly, and never
+    /// across `gh`. The repository's fetch lock is held across the call, and
+    /// the listing is re-checked under it, so asks that queued behind one call
+    /// read its listing rather than send their own.
+    fn answer(
+        &self,
+        worktree: &Path,
+        branch: &str,
+        now: Instant,
+        since: Option<Instant>,
+    ) -> BranchPrState {
         let repo = match (self.repo_key)(worktree) {
             Ok(repo) => repo,
             Err(reason) => {
@@ -152,49 +194,43 @@ impl PrLookupBudget {
                 return BranchPrState::LookupFailed { reason };
             }
         };
-        let mut st = self.lock();
         let key = (repo.clone(), branch.to_string());
-        if let Some(&(until, pr)) = st.open.get(&key)
-            && now < until
+        if let Some(early) = self.lock().early_answer(&key, now) {
+            return early;
+        }
+        let fetch_lock = Arc::clone(
+            self.fetching
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry(repo.clone())
+                .or_default(),
+        );
+        let _fetching = fetch_lock.lock().unwrap_or_else(PoisonError::into_inner);
         {
-            st.counts.cached += 1;
-            return BranchPrState::Open { pr };
-        }
-        if let Some(refusal) = &st.refusal {
-            if now < refusal.until {
-                let reason = format!(
-                    "GitHub refused the pull-request lookup ({}); no lookups until {}, so \
-                     this was not asked (#12640)",
-                    refusal.reason,
-                    format_local(refusal.until_wall)
-                );
-                st.counts.skipped += 1;
-                return BranchPrState::LookupFailed { reason };
+            let mut st = self.lock();
+            // A call this ask queued behind may have armed a refusal pause.
+            if let Some(skipped) = st.refusal_answer(now) {
+                return skipped;
             }
-            st.refusal = None;
-        }
-        let fresh = st
-            .indexes
-            .get(&repo)
-            .is_some_and(|(at, _)| now.saturating_duration_since(*at) < INDEX_MAX_AGE);
-        if fresh {
-            st.counts.cached += 1;
-        } else {
-            st.counts.made += 1;
-            let index = (self.lister)(worktree);
-            st.note_listing(&repo, &index, now);
-            st.indexes.insert(repo.clone(), (now, index));
-        }
-        let answer = st
-            .indexes
-            .get(&repo)
-            .map_or(BranchPrState::Unknown, |(_, index)| {
-                index.state_for(Some(branch))
+            let usable = st.indexes.get(&repo).filter(|(at, _)| match since {
+                Some(since) => *at >= since,
+                None => now.saturating_duration_since(*at) < INDEX_MAX_AGE,
             });
-        if let BranchPrState::Open { pr } = answer {
-            st.open.retain(|_, (until, _)| now < *until);
-            st.open.insert(key, (now + OPEN_TTL, pr));
+            if let Some((_, index)) = usable {
+                let answer = index.state_for(Some(branch));
+                st.counts.cached += 1;
+                st.remember_open(key, &answer, now);
+                return answer;
+            }
+            st.counts.made += 1;
         }
+        // #12640 r2: no state lock held across the `gh` subprocess.
+        let index = (self.lister)(worktree);
+        let answer = index.state_for(Some(branch));
+        let mut st = self.lock();
+        st.note_listing(&repo, &index, now);
+        st.indexes.insert(repo, (now, index));
+        st.remember_open(key, &answer, now);
         answer
     }
 
@@ -224,6 +260,43 @@ impl PrLookupBudget {
 }
 
 impl BudgetState {
+    /// A cached open answer (cached), or the refusal pause's refusal (skipped).
+    fn early_answer(&mut self, key: &(String, String), now: Instant) -> Option<BranchPrState> {
+        if let Some(&(until, pr)) = self.open.get(key)
+            && now < until
+        {
+            self.counts.cached += 1;
+            return Some(BranchPrState::Open { pr });
+        }
+        self.refusal_answer(now)
+    }
+
+    /// `LookupFailed` while a refusal pause is in force (skipped); clears an
+    /// expired one.
+    fn refusal_answer(&mut self, now: Instant) -> Option<BranchPrState> {
+        let refusal = self.refusal.as_ref()?;
+        if now >= refusal.until {
+            self.refusal = None;
+            return None;
+        }
+        let reason = format!(
+            "GitHub refused the pull-request lookup ({}); no lookups until {}, so \
+             this was not asked (#12640)",
+            refusal.reason,
+            format_local(refusal.until_wall)
+        );
+        self.counts.skipped += 1;
+        Some(BranchPrState::LookupFailed { reason })
+    }
+
+    /// Cache an open answer for [`OPEN_TTL`]; any other answer is not cached.
+    fn remember_open(&mut self, key: (String, String), answer: &BranchPrState, now: Instant) {
+        if let BranchPrState::Open { pr } = *answer {
+            self.open.retain(|_, (until, _)| now < *until);
+            self.open.insert(key, (now + OPEN_TTL, pr));
+        }
+    }
+
     /// Fold one new listing into the refusal record.
     ///
     /// Why: GitHub counts refused calls too, and continued calls while limited
@@ -317,6 +390,14 @@ fn shared() -> &'static PrLookupBudget {
 /// Test: `the_gate_keeps_a_tree_when_the_listing_is_refused_or_skipped_12640`.
 pub(crate) fn budgeted_pr_state(worktree: &Path, branch: &str) -> BranchPrState {
     shared().state_for(worktree, branch)
+}
+
+/// The reap's production lookup (#12640 r2): the shared budget, reading only
+/// a listing taken after this call began.
+/// Test: `a_reap_never_clears_from_a_listing_older_than_its_start_12640`.
+pub(crate) fn fresh_pr_state(worktree: &Path, branch: &str) -> BranchPrState {
+    let now = Instant::now();
+    shared().fresh_state_for_at(worktree, branch, now, now)
 }
 
 /// Write the shared budget's count line for `pass` (#12640).

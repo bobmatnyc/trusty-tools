@@ -174,6 +174,17 @@ impl SessionManager {
             .unwrap_or(budgeted_pr_state)
     }
 
+    /// The lookup the agent-worktree reap asks: an installed probe, else one
+    /// that reads only a listing taken after the ask began.
+    pub(crate) fn reap_pr_state_probe(&self) -> PrStateProbe {
+        // #12640 r2: the sweep's 60 s listing reuse must not clear a tree for
+        // the reap; an agent can open a PR just before its session ends.
+        self.pr_state_probe
+            .get()
+            .copied()
+            .unwrap_or(super::worktree_open_pr_budget::fresh_pr_state)
+    }
+
     /// Install a fake lookup; `false` when one is already installed.
     #[cfg(test)]
     pub(crate) fn install_pr_state_probe(&self, probe: PrStateProbe) -> bool {

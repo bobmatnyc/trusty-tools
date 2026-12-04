@@ -527,7 +527,8 @@ async fn reap_and_record(
     let in_use = paths_in_use(state, agent_id).await;
     // #12339, #12640: the manager's lookup — the budgeted one unless a test
     // installed a fake.
-    let pr_probe = state.session_manager().await.pr_state_probe();
+    // #12640 r2: a fresh listing, never the sweep's reused one.
+    let pr_probe = state.session_manager().await.reap_pr_state_probe();
     let removal_path = path.clone();
     let reap_agent_id = agent_id.to_string();
     let outcome = tokio::task::spawn_blocking(move || {

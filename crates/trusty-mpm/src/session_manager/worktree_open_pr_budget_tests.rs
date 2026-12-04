@@ -263,3 +263,92 @@ fn the_gate_keeps_a_tree_when_the_listing_is_refused_or_skipped_12640() {
         "a branch absent from a truncated listing keeps the tree"
     );
 }
+
+thread_local! {
+    /// When set, the fake listing shows PR 21 open on `feat-late`.
+    static LATE_OPEN: Cell<bool> = const { Cell::new(false) };
+}
+
+/// A listing that shows `feat-late`'s PR only once the test opens it.
+fn late_listing(_: &Path) -> PrIndex {
+    LISTINGS.with(|n| n.set(n.get() + 1));
+    if LATE_OPEN.with(Cell::get) {
+        PrIndex::from_json(
+            r#"[{"number":21,"headRefName":"feat-late","state":"OPEN","isCrossRepository":false}]"#,
+            1000,
+        )
+    } else {
+        PrIndex::from_json("[]", 1000)
+    }
+}
+
+/// 🔴 #12640 r2 fail-open check: an agent opens a PR after the sweep's listing
+/// was taken, then its session ends. The sweep may still read the reused
+/// listing, but the reap never clears a tree from a listing older than its own
+/// start: it fetches a fresh one, and under a refusal it keeps the tree.
+#[test]
+fn a_reap_never_clears_from_a_listing_older_than_its_start_12640() {
+    let budget = PrLookupBudget::new(late_listing, repo_of);
+    let t0 = Instant::now();
+    assert_eq!(
+        ask(&budget, "/r/a/wt", "feat-late", t0),
+        BranchPrState::NoPr
+    );
+    LATE_OPEN.with(|o| o.set(true));
+    let reap_start = t0 + Duration::from_secs(10);
+    // The sweep's 60 s reuse is allowed to miss it...
+    assert_eq!(
+        ask(&budget, "/r/a/wt", "feat-late", reap_start),
+        BranchPrState::NoPr
+    );
+    assert_eq!(listings(), 1);
+    // ...the reap is not.
+    assert_eq!(
+        budget.fresh_state_for_at(Path::new("/r/a/wt"), "feat-late", reap_start, reap_start),
+        BranchPrState::Open { pr: 21 },
+        "the reap read the listing taken before it began"
+    );
+    assert_eq!(listings(), 2, "the reap fetched its own listing");
+
+    // Under a refusal pause the reap keeps the tree without asking.
+    let refused = PrLookupBudget::new(refused_listing, repo_of);
+    let r0 = Instant::now();
+    let first = refused.fresh_state_for_at(Path::new("/r/a/wt"), "b", r0, r0);
+    assert!(
+        matches!(first, BranchPrState::LookupFailed { .. }),
+        "{first:?}"
+    );
+    let r1 = r0 + Duration::from_secs(1);
+    let second = refused.fresh_state_for_at(Path::new("/r/a/wt"), "b", r1, r1);
+    assert!(
+        matches!(second, BranchPrState::LookupFailed { .. }),
+        "{second:?}"
+    );
+    assert_eq!(listings(), 3, "no call during the refusal pause");
+}
+
+thread_local! {
+    static LOCK_BUDGET: PrLookupBudget = PrLookupBudget::new(lock_probing_listing, repo_of);
+    /// Whether the budget's state lock was free while the listing ran.
+    static STATE_FREE_DURING_LISTING: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+/// A listing that records whether the state lock (which the count line takes
+/// from async code) is free while `gh` would run.
+fn lock_probing_listing(_: &Path) -> PrIndex {
+    let free = LOCK_BUDGET.with(|b| b.state.try_lock().is_ok());
+    STATE_FREE_DURING_LISTING.with(|c| c.set(Some(free)));
+    PrIndex::from_json("[]", 1000)
+}
+
+/// #12640 r2: no lock the count line takes is held across the listing call.
+#[test]
+fn the_state_lock_is_free_while_a_listing_runs_12640() {
+    let answer = LOCK_BUDGET.with(|b| b.state_for(Path::new("/r/a/wt"), "feat"));
+    assert_eq!(answer, BranchPrState::NoPr);
+    assert_eq!(
+        STATE_FREE_DURING_LISTING.with(Cell::get),
+        Some(true),
+        "the state lock was held across the listing call"
+    );
+}
