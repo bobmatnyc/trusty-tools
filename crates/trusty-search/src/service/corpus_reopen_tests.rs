@@ -225,32 +225,44 @@ async fn assert_still_quarantined(h: &IndexHandle, kind: CorpusOpenFailure) {
     assert_eq!(indexer.corpus_open_failure, Some(kind));
 }
 
-/// Run one re-open while a DELETE lands mid-attempt, and return its outcome.
+/// A re-open parked on the indexer write lock with its corpus open, still
+/// inside its teardown read guard. `pin` keeps it there; dropping `pin` lets it
+/// run its registry check. `isolated` keeps the sandbox, and
+/// `TRUSTY_DATA_DIR`, alive.
+struct ParkedReopen {
+    state: Arc<SearchAppState>,
+    redb: PathBuf,
+    reopen: tokio::task::JoinHandle<ReopenOutcome>,
+    pin: tokio::sync::OwnedRwLockReadGuard<crate::core::indexer::CodeIndexer>,
+    lock: Arc<RwLock<()>>,
+    deadline: tokio::time::Instant,
+    isolated: crate::service::server::tests_components::IsolatedDataDir,
+}
+
+/// Start one re-open against a held lock and park it past its open.
 ///
 /// The re-open starts against a held lock, so it sits in its retry loop
-/// holding the teardown read guard; the DELETE then queues behind it; the
-/// holder is released, so the re-open succeeds before the DELETE tears down.
-/// The returned guard keeps the sandbox, and `TRUSTY_DATA_DIR`, alive.
-async fn reopen_racing_a_delete(
-    id: &str,
-    delete_data: bool,
-) -> (
-    ReopenOutcome,
-    PathBuf,
-    crate::service::server::tests_components::IsolatedDataDir,
-) {
+/// holding the teardown read guard. The test holds an indexer read guard and
+/// releases the holder, so the re-open opens the corpus and parks on the
+/// indexer write lock, still inside its teardown guard.
+async fn park_a_reopen(id: &str) -> ParkedReopen {
     let isolated = crate::service::server::tests_components::IsolatedDataDir::new();
     let root = isolated.path().join("root");
     let (state, redb, holder) = contended_index(id, &root).await;
     let h = handle(&state, id);
+    // #10938: the open-retry budget and every wait below share one generous
+    // bound. A 3 s budget let the retry give up (`elapsed + delay > budget`,
+    // ~1.55 s of backoff) before a loaded test task dropped the holder; the
+    // re-open then returned `StillUnavailable` without touching the write
+    // lock and the wait below timed out. No DELETE exists yet while the open
+    // retries, so the budget does not touch the race. Each wait exits at once.
+    const BOUND: Duration = Duration::from_secs(60);
     let reopen = {
         let (state, h) = (Arc::clone(&state), Arc::clone(&h));
-        tokio::spawn(
-            async move { reopen_guarded(&state.registry, &h, Duration::from_secs(3)).await },
-        )
+        tokio::spawn(async move { reopen_guarded(&state.registry, &h, BOUND).await })
     };
     let lock = crate::service::reindex::index_teardown_lock(&IndexId::new(id));
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let deadline = tokio::time::Instant::now() + BOUND;
     while lock.try_write().is_ok() {
         assert!(
             tokio::time::Instant::now() < deadline,
@@ -258,8 +270,47 @@ async fn reopen_racing_a_delete(
         );
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
+    // #10938: finish the re-open's open-and-backoff phase BEFORE the DELETE
+    // exists, so none of it runs on the DELETE's quiesce clock (1.5 s in test
+    // builds, after which a keep-data delete deregisters and the re-open
+    // answers `Superseded`). An indexer read guard parks the re-open on its
+    // write lock, after the open and before the registry check; a queued
+    // writer takes the free permits, so `try_read` fails once it is there.
+    let pin = Arc::clone(&h.indexer).read_owned().await;
+    drop(holder);
+    while h.indexer.try_read().is_ok() {
+        // #10938: a re-open that gave up fails here at once, not at the bound.
+        assert!(
+            !reopen.is_finished(),
+            "#10938: the re-open ended before it opened the corpus"
+        );
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "#10938: the re-open never opened the corpus"
+        );
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    ParkedReopen {
+        state,
+        redb,
+        reopen,
+        pin,
+        lock,
+        deadline,
+        isolated,
+    }
+}
+
+/// Spawn a DELETE of `id` and return once it is queued on the teardown lock's
+/// write side, behind the parked re-open's read guard.
+async fn queue_a_delete(
+    p: &ParkedReopen,
+    id: &str,
+    delete_data: bool,
+) -> tokio::task::JoinHandle<Result<serde_json::Value, (axum::http::StatusCode, serde_json::Value)>>
+{
     let delete = {
-        let state = Arc::clone(&state);
+        let state = Arc::clone(&p.state);
         let id = id.to_string();
         tokio::spawn(async move {
             let params = crate::service::server::DeleteIndexParams {
@@ -269,18 +320,43 @@ async fn reopen_racing_a_delete(
             crate::service::server::delete_index_report(&state, &id, params).await
         })
     };
-    // #10938: release the holder once the DELETE is queued on the teardown
-    // lock's write side, not after a fixed sleep. A queued writer takes the
-    // free permits, so `try_read` fails from then on. Releasing at once keeps
-    // the re-open's retry well inside the DELETE's quiesce timeout.
-    while lock.try_read().is_ok() {
+    while p.lock.try_read().is_ok() {
         assert!(
-            tokio::time::Instant::now() < deadline,
+            tokio::time::Instant::now() < p.deadline,
             "#10938: the DELETE never queued on the teardown lock"
         );
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
-    drop(holder);
+    delete
+}
+
+/// Run one re-open while a DELETE lands mid-attempt, and return its outcome.
+///
+/// [`park_a_reopen`] parks the re-open past its open; only then is the DELETE
+/// queued behind it, and dropping the indexer guard lets the re-open finish
+/// before the DELETE tears down.
+/// The returned guard keeps the sandbox, and `TRUSTY_DATA_DIR`, alive.
+async fn reopen_racing_a_delete(
+    id: &str,
+    delete_data: bool,
+) -> (
+    ReopenOutcome,
+    PathBuf,
+    crate::service::server::tests_components::IsolatedDataDir,
+) {
+    let p = park_a_reopen(id).await;
+    // #10938: release the re-open only once the DELETE is queued on the
+    // teardown lock's write side. What remains of the re-open is in-memory.
+    let delete = queue_a_delete(&p, id, delete_data).await;
+    let ParkedReopen {
+        state,
+        redb,
+        reopen,
+        pin,
+        isolated,
+        ..
+    } = p;
+    drop(pin);
     let outcome = reopen.await.expect("re-open task");
     let body = delete
         .await
@@ -316,7 +392,11 @@ async fn a_delete_during_a_reopen_leaves_no_corpus_behind() {
 /// HIGH-1: the same race with `delete_data=false` leaves the file in place but
 /// closed, so a new opener gets it. On pre-fix code the re-open wired the
 /// corpus onto the deregistered handle and held the file open.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+// #10938: a paused current-thread clock moves only when no task can run and
+// no `spawn_blocking` call is out (tokio 1.52 BlockingSchedule), so the
+// DELETE's 1.5 s quiesce timeout cannot expire while the re-open still has
+// work; host load cannot reach it.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
 #[serial_test::serial]
 async fn a_keep_data_delete_during_a_reopen_closes_the_corpus() {
     let (outcome, redb, _isolated) = reopen_racing_a_delete("del-keep-8085", false).await;
@@ -326,6 +406,53 @@ async fn a_keep_data_delete_during_a_reopen_closes_the_corpus() {
     );
     assert!(redb.is_file(), "delete_data=false keeps index.redb");
     CorpusStore::open(&redb).expect("index.redb must be closed after the delete");
+}
+
+/// Why: #10938 criterion (b). Under a paused clock the keep-data test above
+/// never reaches the DELETE's quiesce timeout, so this test drives that arm on
+/// purpose and pins its outcome.
+/// What: parks a re-open past its open, queues a `delete_data=false` DELETE
+/// behind its teardown guard, and advances the paused clock past
+/// `DELETE_QUIESCE_TIMEOUT` while the indexer guard still holds the re-open.
+/// The DELETE times out (`quiesced: false`) and deregisters; the released
+/// re-open then answers `Superseded` and closes the corpus it opened.
+/// Test: `a_timed_out_keep_data_delete_supersedes_the_reopen`.
+// #10938: a quiesce timeout during a re-open yields `Superseded`, asserted.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+#[serial_test::serial]
+async fn a_timed_out_keep_data_delete_supersedes_the_reopen() {
+    let id = "del-keep-timeout-10938";
+    let p = park_a_reopen(id).await;
+    let delete = queue_a_delete(&p, id, false).await;
+    tokio::time::advance(
+        crate::service::server::DELETE_QUIESCE_TIMEOUT + Duration::from_millis(100),
+    )
+    .await;
+    // The re-open is parked behind `pin`, so the DELETE can only finish
+    // through its expired quiesce timer.
+    let body = delete
+        .await
+        .expect("delete task")
+        .map_err(|(s, b)| format!("{s}: {b}"))
+        .expect("the delete succeeds");
+    assert_eq!(body["quiesced"], false, "{body}");
+    assert_eq!(body["removed"], true, "{body}");
+    assert!(
+        p.state.registry.get(&IndexId::new(id)).is_none(),
+        "the index is deregistered"
+    );
+    let ParkedReopen {
+        redb,
+        reopen,
+        pin,
+        isolated: _isolated,
+        ..
+    } = p;
+    drop(pin);
+    let outcome = reopen.await.expect("re-open task");
+    assert_eq!(outcome, ReopenOutcome::Superseded);
+    assert!(redb.is_file(), "delete_data=false keeps index.redb");
+    CorpusStore::open(&redb).expect("the superseded re-open must close index.redb");
 }
 
 /// HIGH-1: a handle that is no longer the registered one is not re-attached,

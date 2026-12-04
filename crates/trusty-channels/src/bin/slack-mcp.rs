@@ -11,7 +11,9 @@
 //! #3612-#3618) all make real Slack Web API calls through `BaseClient`. See
 //! `crates/trusty-channels/docs/slack-mcp.md` for the full tool table and
 //! required OAuth scopes. #8454: no route check, so this binary needs the
-//! `unrouted-slack-mcp` feature.
+//! `unrouted-slack-mcp` feature. #12453: `serve --permalinks` adds a
+//! `permalink` to every message `slack_read_channel`/`slack_read_thread`
+//! return; without it the output is unchanged.
 //! Test: Manual via `claude mcp add` / direct stdin piping; the tool bodies
 //! themselves are covered by `cargo test -p trusty-channels`
 //! (`tests/tools_http.rs`).
@@ -30,9 +32,30 @@ use trusty_channels::slack::server::{run_stdio, AppState};
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> anyhow::Result<()> {
     trusty_common::init_tracing(0);
-    let client = BaseClient::new()?;
+    let permalinks = permalinks_flag(std::env::args().skip(1));
+    let client = BaseClient::new()?.with_permalinks(permalinks);
     let state = AppState {
         client: Arc::new(client),
     };
     run_stdio(state).await
+}
+
+/// Whether the arguments after the program name ask for `--permalinks`.
+/// Test: `tests::serve_permalinks_flag_is_parsed`.
+fn permalinks_flag(args: impl IntoIterator<Item = String>) -> bool {
+    // #12453: `--permalinks` adds a permalink to every read message.
+    args.into_iter().any(|arg| arg == "--permalinks")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::permalinks_flag;
+
+    #[test]
+    fn serve_permalinks_flag_is_parsed() {
+        let args = |list: &[&str]| list.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        assert!(permalinks_flag(args(&["serve", "--permalinks"])));
+        assert!(!permalinks_flag(args(&["serve"])));
+        assert!(!permalinks_flag(args(&[])));
+    }
 }

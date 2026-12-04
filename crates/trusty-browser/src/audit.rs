@@ -32,6 +32,12 @@ pub const FIELDS: &[&str] = &[
     "replaced",
     // #11301: the URL hosts of the cross-origin child frames a read returned.
     "frames",
+    // #12438: who held the debugger on a refused click (`trusty-browser`, `extension-frame`, `unknown`).
+    "holder",
+    // #12438: the click step a refused or unknown click reached (`broker_agent::STAGES`).
+    "stage",
+    // #12446: the click that ran, `trusted` or `script`.
+    "path",
 ];
 
 /// Refusal reason codes (`docs/activation-codes.md`, "Refusal log").
@@ -42,6 +48,8 @@ pub const REASONS: &[&str] = &[
     "host_unsafe_flag",
     "host_codesign",
     "host_timeout",
+    // #12436: codesign failed while a Chrome update waits on disk; relaunch Chrome.
+    "host_chrome_update_pending",
     "route_unknown",
     "ticket_mismatch",
     "proof_mismatch",

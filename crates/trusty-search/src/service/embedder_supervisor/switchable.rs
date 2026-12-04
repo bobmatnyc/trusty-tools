@@ -100,6 +100,8 @@ pub enum BootstrapState {
     /// `BootstrapControl::report` carries the last error and next retry time.
     Retrying,
     /// The bootstrap failed and the orchestrator fell back to the ort backend.
+    /// #12582: on the graceful path python is re-armed from here on a
+    /// backoff; `BootstrapControl::report` carries the cause and next retry.
     FellBackToOrt,
 }
 
@@ -329,6 +331,16 @@ impl Embedder for SwitchableEmbedder {
         trusty_common::embedder::ChunkError,
     > {
         self.current().split_window()
+    }
+
+    // #10664: the live backend's model and precision, stamped and compared per index.
+    fn identity(&self) -> Option<crate::core::embedder_identity::EmbedderIdentity> {
+        let active = self.active.load();
+        Some(crate::core::embedder_identity::EmbedderIdentity::new(
+            active.model.clone(),
+            self.dimension(),
+            active.quantized,
+        ))
     }
 }
 

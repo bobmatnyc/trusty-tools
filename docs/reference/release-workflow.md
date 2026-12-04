@@ -101,6 +101,13 @@ Owner ruling: item 47, 2026-09-30.
 >
 > The `--suggest` auto-bump-from-commit-types enhancement noted in #1322/#1345
 > is intentionally deferred and not yet implemented.
+>
+> **Stack release (the stable set as one release, such as 2.0.0):** in the same
+> bump, edit `STACK_VERSION` in
+> [`crates/trusty-installer/src/commands/stable_set.rs`](../../crates/trusty-installer/src/commands/stable_set.rs)
+> by hand to the new stack version. `tctl version` reports it as
+> `stack_version`. No manifest exists to carry the value, so no script bumps
+> it (#12477).
 3. Run `cargo test -p <name>` and `cargo clippy --workspace -- -D warnings`.
 4. Commit the version bump.
 4b. Run `scripts/preflight-publish.sh --check-only <crate-name>` — MANDATORY,
@@ -634,6 +641,7 @@ context rather than always-on, to preserve BOTH pre-PR behaviors exactly:
 | `trusty-agents` (`tagent`) | N/A — not a `tctl install` member (#4277) | **on** |
 | `trusty-memory` + `trusty-memory-mcp-bridge` | **off** (same ONNX exposure as trusty-search) | **on** |
 | `trusty-analyze` | **off** (same ONNX exposure as trusty-search) | **on** |
+| `trusty-architect` (37 `trusty-architect-*` binaries, #12265) | **off** (untested under Hardened Runtime) | **on** |
 
 trusty-search/embedderd load an ONNX runtime dylib, and Hardened Runtime's
 library-validation restriction has not yet been empirically verified safe for
@@ -1153,7 +1161,7 @@ same verification steps apply regardless of which daemon you restarted.
 ### launchd domain and restart sequence (verified 2026-10-05, AQ-9c release)
 
 **Domain.** Use the user's GUI domain, `gui/$(id -u)`, as the user who owns the
-LaunchAgents. On this machine that is `gui/502` (masa is uid 502), not
+LaunchAgents. On this machine that is `gui/502` (the owner's account is uid 502), not
 `gui/501`. Against the wrong domain, `launchctl bootout` can return 0 and do
 nothing, and `launchctl bootstrap` fails with `5: Input/output error` or
 `125: Domain does not support specified action`.

@@ -241,6 +241,14 @@ pub struct EventsResponse {
     pub events: Vec<HookEventRecord>,
 }
 
+/// Response of `GET /events/daemon/poll`: events the daemon itself emitted,
+/// such as the PR watch's `ci_transition` (#12049).
+#[derive(Debug, Serialize, Deserialize)]
+pub struct DaemonEventsResponse {
+    /// Oldest first.
+    pub events: Vec<trusty_common::control_bus::HarnessEvent>,
+}
+
 /// Response of `POST /sessions`.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct RegisterSessionResponse {
@@ -275,6 +283,24 @@ pub struct SetPidResponse {
     pub session_id: String,
     /// The OS-level `claude` process PID now tracked for the session.
     pub pid: u32,
+}
+
+/// Body of `PATCH /sessions/{id}/name` (#11090).
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct RenameSessionRequest {
+    /// The requested tmux session name; validated and auto-suffixed as the
+    /// managed rename does.
+    pub name: String,
+}
+
+/// Response of `PATCH /sessions/{id}/name` (#11090).
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct RenameSessionResponse {
+    /// The renamed session's id.
+    pub id: String,
+    /// The name the daemon applied; may be an auto-suffixed form of the one
+    /// requested.
+    pub name: String,
 }
 
 /// Response of `POST /sessions/discover`.

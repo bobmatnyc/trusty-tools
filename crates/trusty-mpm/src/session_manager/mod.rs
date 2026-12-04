@@ -37,6 +37,8 @@ pub mod index_shutdown;
 // #10989: a new session unparks its project's decommission park.
 pub mod index_restore;
 pub mod injection_status;
+// #12224: which directories a live session or tmux pane stands in.
+pub mod live_roots;
 // #9167 AC5: the inject path's `message` record.
 pub mod inject_record;
 /// The cross-process JSON-file mechanism `sessions.json` and its siblings share.
@@ -110,6 +112,8 @@ pub mod store_integrity;
 // #5699: the post-send submit probe — what a pane read can actually establish
 // about a `session_send` that tmux accepted.
 pub mod submit_probe;
+// #12236: the box text a failed clear left, reported by `session_send`.
+pub mod box_residual;
 pub mod task_inject;
 pub mod workspace_guard;
 // #6497: the explicit ownership transfer for a tree whose owner is provably
@@ -129,6 +133,12 @@ pub(crate) mod worktree_liveness;
 // `worktree_reclaim::classify`'s first gate.
 pub(crate) mod worktree_keep_list;
 pub(crate) mod worktree_nested;
+// #12339: the reap and the orphan sweep keep a worktree whose branch has an
+// open PR, or whose PR state cannot be read.
+pub(crate) mod worktree_open_pr_gate;
+// #12640: the gate's GitHub budget — one listing per repository, a cache, and
+// a stop on a rate-limit refusal.
+pub(crate) mod worktree_open_pr_budget;
 // #7771, #8301: the session-safe ownership rule prune and `tm pr cleanup` share.
 pub(crate) mod worktree_owner_gate;
 pub(crate) mod worktree_ownership;
@@ -285,7 +295,7 @@ mod rename_tests;
 mod rename_race_tests;
 
 #[cfg(test)]
-mod rename_follow_tests;
+pub(crate) mod rename_follow_tests; // #11090: `PaneTmux` serves the legacy follow tests
 
 #[cfg(test)]
 mod doctor_server_probe_tests;
@@ -383,6 +393,7 @@ pub use architect_register::{
     ArchitectRegistration, BindingVerifier, RegisterError, RegisteredSession, RegistrationReport,
 };
 pub use blocked_prompt::BlockedPrompt;
+pub use box_residual::BoxResidual;
 pub use decision::{AnswerClaim, AnswerOutcome, Claim, DecisionAnswer, DecisionId};
 pub use injection_status::InjectionStatus;
 pub use manager::{ManagedError, ManagedTmuxDriver, ReconcileReport, SessionManager};
@@ -398,7 +409,7 @@ pub use session_kind::SessionKind;
 pub use slots::{NumberedSlot, SlotRegistry};
 pub use stop::StopReport;
 pub use store::{SessionStore, StoreDegradation, StoreError};
-pub use submit_probe::{SubmitState, classify_submit};
+pub use submit_probe::{SubmitOutcome, SubmitState, classify_submit};
 pub use task_inject::should_inject_task;
 pub use worktree_claude_registry::host_claude_config_roots;
 pub use worktree_safety::{DirtyWorktree, DirtyWorktreePolicy};
@@ -411,3 +422,6 @@ pub use real_tmux::RealTmuxDriver;
 // `DaemonState::with_root_isolated_managed`. It is never called in production.
 #[cfg(feature = "daemon")]
 pub use real_tmux::FakeNoopTmuxDriver;
+// #12224: the live-root census that keeps a live session's root on disk.
+#[cfg(test)]
+mod live_roots_tests;

@@ -59,6 +59,8 @@ mod doctor_startup_context;
 // #8415: the launchd `ProcessType` of the tm jobs that start tmux servers.
 // Declared here for the same cap reason as the rows above.
 pub mod doctor_launchd_process_type;
+// #12267: a daemon plist still passing the deprecated `--addr`.
+pub mod doctor_launchd_addr_flag;
 // #8415: the observed priority of the RUNNING tmux server, which a plist fix
 // does not lift until the server restarts.
 mod doctor_tmux_priority;
@@ -593,10 +595,13 @@ async fn reap_loop(state: Arc<DaemonState>, cancel: tokio_util::sync::Cancellati
                 // sweep so the operator sees the reason and the hatch.
                 // #6348: root-aware, not $HOME-only — this loop holds the
                 // daemon's framework root, so it asks about the root it has.
-                if let Some(reason) = host_state_refusal(&state) {
+                // #12209: the tmux verdict, so a sandbox sweeps its own server;
+                // outside a sandbox it is the host-state verdict, unchanged.
+                let access = crate::core::tmux_access::tmux_access_for_root(state.framework_root());
+                if let Some(reason) = access.skip_reason() {
                     tracing::warn!("reap_loop: skipped — {reason}");
                 } else if let Ok(driver) = tmux::TmuxDriver::discover() {
-                    let result = state.reap_dead_sessions(&driver);
+                    let result = state.reap_dead_sessions(&driver).await;
                     if result.reaped > 0 {
                         info!("reaped {} dead session(s)", result.reaped);
                     }
@@ -1136,6 +1141,96 @@ mod shutdown_reaper_tests {
         assert!(
             host_state_refusal(&state).is_some(),
             "the fixture must actually be in the refused quadrant"
+        );
+    }
+
+    /// Restores the named environment variables on drop. Callers MUST be
+    /// `#[serial_test::serial]`, as for [`HomeGuard`].
+    struct EnvGuard(Vec<(&'static str, Option<std::ffi::OsString>)>);
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            for (key, prior) in self.0.drain(..) {
+                // SAFETY: serialized via `#[serial_test::serial]`.
+                match prior {
+                    Some(v) => unsafe { std::env::set_var(key, v) },
+                    None => unsafe { std::env::remove_var(key) },
+                }
+            }
+        }
+    }
+
+    /// A sandbox daemon's `reap_loop` removes a dead `Starting` row (#12209).
+    ///
+    /// Why: the sweep was gated on the host-state verdict, which refuses the
+    /// sandbox's scratch `$HOME`, so a dead `Starting` row from
+    /// `tm launch --detach` blocked every relaunch under its name.
+    /// What: sets the sandbox environment the launcher sets (`TRUSTY_SANDBOX=1`,
+    /// the data-dir override, a private `TMUX_TMPDIR` inside it, a scratch
+    /// `$HOME`), resolves tmux to a fake whose server holds no session, runs
+    /// one tick, and asserts the row is gone and the fake was asked.
+    /// Test: this is the test.
+    #[serial_test::serial]
+    #[tokio::test]
+    async fn reap_loop_reaps_a_dead_starting_row_in_a_sandbox_12209() {
+        use std::os::unix::fs::DirBuilderExt as _;
+        let (state, dir) = scratch_root_state();
+        let tmux_dir = dir.path().join("tmux");
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&tmux_dir)
+            .expect("tmux dir");
+        let home = dir.path().join("home");
+        std::fs::create_dir_all(&home).expect("home");
+        let log = dir.path().join("tmux-calls.log");
+        let bin = dir.path().join("fake-tmux");
+        let script = format!(
+            "#!/bin/sh\necho \"$*\" >> '{}'\necho 'no server running on /x' >&2\nexit 1\n",
+            log.display()
+        );
+        trusty_common::exec_stub::write_executable(&bin, script).expect("write fake tmux");
+
+        let keys = [
+            "TRUSTY_SANDBOX",
+            "TRUSTY_DATA_DIR_OVERRIDE",
+            "TMUX_TMPDIR",
+            "TMUX",
+        ];
+        let _env = EnvGuard(keys.iter().map(|k| (*k, std::env::var_os(k))).collect());
+        let _home = set_home(&home);
+        // SAFETY: serialized via `#[serial_test::serial]`; restored by `_env`.
+        unsafe {
+            std::env::set_var("TRUSTY_SANDBOX", "1");
+            std::env::set_var("TRUSTY_DATA_DIR_OVERRIDE", dir.path());
+            std::env::set_var("TMUX_TMPDIR", &tmux_dir);
+            std::env::remove_var("TMUX");
+        }
+
+        let mut session = dead_session();
+        session.status = crate::core::session::SessionStatus::Starting;
+        let id = session.id;
+        state.register_session(session);
+
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let stop = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            stop.cancel();
+        });
+        // Same task, so the task-local tmux override reaches every resolution.
+        crate::core::tmux::with_tmux_binary(
+            bin,
+            reap_loop(Arc::clone(&state), cancel.child_token()),
+        )
+        .await;
+
+        let calls = std::fs::read_to_string(&log).unwrap_or_default();
+        assert!(
+            calls.contains("list-sessions"),
+            "the sweep never asked the sandbox's tmux server; calls: {calls:?}"
+        );
+        assert!(
+            state.session(id).is_none(),
+            "a Starting row whose tmux session is absent must be reaped in a sandbox"
         );
     }
 

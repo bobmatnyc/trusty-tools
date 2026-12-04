@@ -217,7 +217,9 @@ impl OpenAiCompatClient {
     /// `openai/gpt-5.6-sol`, is the AtlasCloud-native wire id); strips a leading
     /// `local/` or `ollama/` for [`ProviderId::Local`] (#4490 — Ollama serves
     /// bare `qwen3:30b`-style ids, so the routing marker must not reach it);
-    /// returns the slug unchanged otherwise.
+    /// for OpenRouter strips only a forced `openrouter/` marker (#12518,
+    /// `crate::provider::pair::strip_forced_openrouter`); returns the slug
+    /// unchanged otherwise.
     /// Test: `client::tests::fireworks_wire_model_strips_prefix`,
     /// `client::tests::together_wire_model_strips_prefix`,
     /// `client::tests::atlascloud_wire_model_strips_prefix`,
@@ -235,7 +237,9 @@ impl OpenAiCompatClient {
                 .strip_prefix("atlascloud/")
                 .unwrap_or(model)
                 .to_string(),
-            _ => model.to_string(),
+            // #12518: drop a forced `openrouter/` marker, never a real
+            // `openrouter/auto`.
+            _ => crate::provider::pair::strip_forced_openrouter(model).to_string(),
         }
     }
 
@@ -453,13 +457,15 @@ impl InferenceAdapter for OpenAiCompatClient {
 
     /// Route + issue one blocking chat call through the shared adapter.
     ///
-    /// What: on failure, runs the response through [`Self::actionable_model_error`]
+    /// What: a 400/422 naming a field the request carries is retried without
+    /// it, and logged (#12518, `super::rejected_field`). On failure, runs the
+    /// response through [`Self::actionable_model_error`]
     /// (#7955) before returning it, so a model-not-found 404 names the model
     /// and the remedy instead of a bare HTTP status.
     async fn chat(&self, req: &ChatRequest) -> Result<ChatResponse, InferenceError> {
         let (adapter, routed) = self.route(req).await?;
-        adapter
-            .chat(&routed)
+        // #12518: retried without a field the provider rejects, logged.
+        super::rejected_field::chat_retrying(adapter.as_ref(), &routed)
             .await
             .map_err(|err| Self::actionable_model_error(adapter.name(), &req.model, err))
     }
@@ -478,8 +484,8 @@ impl InferenceAdapter for OpenAiCompatClient {
     /// Test: `tests/inference_shared_adapter_e2e.rs` streaming round-trip.
     async fn chat_stream(&self, req: &ChatRequest) -> Result<ChatStream, InferenceError> {
         let (adapter, routed) = self.route(req).await?;
-        adapter
-            .chat_stream(&routed)
+        // #12518: the same rejected-field retry at the stream handshake.
+        super::rejected_field::chat_stream_retrying(adapter.as_ref(), &routed)
             .await
             .map_err(|err| Self::actionable_model_error(adapter.name(), &req.model, err))
     }
@@ -523,6 +529,11 @@ impl OpenAiCompatClient {
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
+
+// #12518: the OpenAI-compatible rejected-field retry.
+#[cfg(test)]
+#[path = "client_retry_tests.rs"]
+mod retry_tests;
 
 #[cfg(test)]
 mod tests {

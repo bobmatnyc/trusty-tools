@@ -7,6 +7,8 @@
 //! submodules.
 //! Test: this module IS the test surface.
 
+// #12453: approval-gated handoffs.
+mod approval_tests;
 mod args_tests;
 mod client_tests;
 mod flow_tests;

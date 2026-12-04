@@ -9,8 +9,8 @@
 //! own request shapes.
 //! What: each `clean_*` function maps a raw Slack response fragment into a
 //! compact `{..}` shape with untrusted fields passed through
-//! [`mrkdwn_escape`]; platform-controlled fields (ids, `permalink`) are
-//! forwarded verbatim.
+//! [`mrkdwn_escape`]; platform-controlled fields (ids, `permalink`, and the
+//! `is_im`/`is_mpim` flags when Slack sends them) are forwarded verbatim.
 //! Test: unit-tested inline below.
 
 use serde_json::{json, Value};
@@ -45,22 +45,41 @@ fn clean_message(m: &Value) -> Value {
     })
 }
 
-/// Clean a Slack `channels` array into `{id, name, is_private}` with escaped names.
+/// Clean a Slack `channels` array into `{id, name, is_private}` with escaped
+/// names, plus `is_im`/`is_mpim` when Slack sends them.
+/// Test: `clean_and_filter_channels_carry_dm_flags`.
 pub(super) fn clean_channels(resp: &Value) -> Vec<Value> {
     resp.get("channels")
         .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .map(|c| {
-                    json!({
-                        "id": field_str(c, "id"),
-                        "name": mrkdwn_escape(c.get("name").and_then(Value::as_str).unwrap_or("")),
-                        "is_private": c.get("is_private").and_then(Value::as_bool).unwrap_or(false),
-                    })
-                })
-                .collect()
-        })
+        .map(|arr| arr.iter().map(clean_channel).collect())
         .unwrap_or_default()
+}
+
+/// Shape one Slack channel object for [`clean_channels`] and [`filter_channels`].
+fn clean_channel(c: &Value) -> Value {
+    let mut out = json!({
+        "id": field_str(c, "id"),
+        "name": mrkdwn_escape(c.get("name").and_then(Value::as_str).unwrap_or("")),
+        "is_private": c.get("is_private").and_then(Value::as_bool).unwrap_or(false),
+    });
+    copy_dm_flags(Some(c), &mut out);
+    out
+}
+
+/// Copy Slack's `is_im` / `is_mpim` booleans from `src` onto `out`, each only
+/// when `src` carries it.
+///
+/// Why: a group DM can carry a name without the `mpdm-` prefix, so a consumer
+/// that must exclude DMs needs Slack's own flags (#12453). Absent flags stay
+/// absent, so output for a Slack answer without them is unchanged.
+/// Test: `clean_and_filter_channels_carry_dm_flags`,
+/// `clean_search_match_carries_dm_flags_from_the_channel`.
+fn copy_dm_flags(src: Option<&Value>, out: &mut Value) {
+    for key in ["is_im", "is_mpim"] {
+        if let Some(flag) = src.and_then(|s| s.get(key)).and_then(Value::as_bool) {
+            out[key] = json!(flag);
+        }
+    }
 }
 
 /// Clean a `search.messages` response into escaped match entries.
@@ -88,7 +107,8 @@ pub(super) fn clean_search_matches(resp: &Value) -> Vec<Value> {
 /// on the match's `channel` object) rather than defaulting to `false` on
 /// absence, so [`super::search::search_messages`]'s public-scope filter can
 /// tell "known public" apart from "unknown" and treat the latter
-/// conservatively (issue #3617).
+/// conservatively (issue #3617). The channel's `is_im` / `is_mpim` are copied
+/// when present (#12453).
 fn clean_search_match(m: &Value) -> Value {
     let channel = m.get("channel");
     let channel_id = channel
@@ -102,7 +122,7 @@ fn clean_search_match(m: &Value) -> Value {
     let is_private = channel
         .and_then(|c| c.get("is_private"))
         .and_then(Value::as_bool);
-    json!({
+    let mut out = json!({
         "channel_id": channel_id,
         "channel_name": mrkdwn_escape(channel_name),
         "is_private": is_private,
@@ -110,7 +130,10 @@ fn clean_search_match(m: &Value) -> Value {
         "ts": field_str(m, "ts"),
         "text": mrkdwn_escape(m.get("text").and_then(Value::as_str).unwrap_or("")),
         "permalink": field_str(m, "permalink"),
-    })
+    });
+    // See #12453
+    copy_dm_flags(channel, &mut out);
+    out
 }
 
 /// Filter a `conversations.list` response to channels matching `query`.
@@ -119,8 +142,10 @@ fn clean_search_match(m: &Value) -> Value {
 /// `query` (case-insensitive) against each channel's name, topic, and purpose
 /// locally. Names are still escaped for defence in depth.
 /// What: keeps channels whose name / `topic.value` / `purpose.value` contains
-/// `query`; returns escaped `{id, name, is_private}` entries.
-/// Test: `filter_channels_matches_name_and_topic`.
+/// `query`; returns escaped `{id, name, is_private}` entries, plus
+/// `is_im`/`is_mpim` when Slack sends them.
+/// Test: `filter_channels_matches_name_and_topic`,
+/// `clean_and_filter_channels_carry_dm_flags`.
 pub(super) fn filter_channels(resp: &Value, query: &str) -> Vec<Value> {
     let needle = query.to_lowercase();
     resp.get("channels")
@@ -128,13 +153,7 @@ pub(super) fn filter_channels(resp: &Value, query: &str) -> Vec<Value> {
         .map(|arr| {
             arr.iter()
                 .filter(|c| channel_matches(c, &needle))
-                .map(|c| {
-                    json!({
-                        "id": field_str(c, "id"),
-                        "name": mrkdwn_escape(c.get("name").and_then(Value::as_str).unwrap_or("")),
-                        "is_private": c.get("is_private").and_then(Value::as_bool).unwrap_or(false),
-                    })
-                })
+                .map(clean_channel)
                 .collect()
         })
         .unwrap_or_default()
@@ -358,6 +377,34 @@ mod tests {
         let ids: Vec<&str> = out.iter().map(|c| c["id"].as_str().unwrap()).collect();
         assert!(ids.contains(&"C1"));
         assert!(ids.contains(&"C2"));
+    }
+
+    // See #12453
+    #[test]
+    fn clean_and_filter_channels_carry_dm_flags() {
+        let resp = json!({ "channels": [
+            { "id": "CEXAMPLEAAA", "name": "general", "is_private": false },
+            { "id": "CEXAMPLEABA", "name": "team-chat", "is_private": true, "is_mpim": true, "is_im": false },
+        ]});
+        for out in [clean_channels(&resp), filter_channels(&resp, "")] {
+            assert!(out[0].get("is_im").is_none(), "absent flags stay absent");
+            assert!(out[0].get("is_mpim").is_none());
+            assert_eq!(out[1]["is_mpim"], true);
+            assert_eq!(out[1]["is_im"], false);
+        }
+    }
+
+    // See #12453
+    #[test]
+    fn clean_search_match_carries_dm_flags_from_the_channel() {
+        let resp = json!({ "messages": { "matches": [
+            { "channel": { "id": "CEXAMPLEAAA", "name": "general" }, "ts": "1.1" },
+            { "channel": { "id": "CEXAMPLEABA", "name": "team-chat", "is_mpim": true }, "ts": "2.2" },
+        ]}});
+        let out = clean_search_matches(&resp);
+        assert!(out[0].get("is_mpim").is_none());
+        assert_eq!(out[1]["is_mpim"], true);
+        assert!(out[1].get("is_im").is_none());
     }
 
     #[test]

@@ -163,6 +163,10 @@ pub struct TaskResult {
     /// One-line user-facing description of what happened.
     #[serde(default)]
     pub summary: Option<String>,
+    /// #12453: why a failed run failed — the provider or loop error text,
+    /// with credentials and AWS account ids masked. Absent on success.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 impl TaskResult {
@@ -181,6 +185,7 @@ impl TaskResult {
             branch: None,
             pr_ref: None,
             summary: None,
+            error: None,
         }
     }
 
@@ -231,6 +236,13 @@ impl TaskResult {
     /// Test: `tests::builders_set_each_field`.
     pub fn with_summary(mut self, summary: Option<String>) -> Self {
         self.summary = summary;
+        self
+    }
+
+    /// Set `error`. `None` leaves it absent.
+    /// Test: `task::result_capture::tests::a_failed_run_reports_the_provider_error`.
+    pub fn with_error(mut self, error: Option<String>) -> Self {
+        self.error = error;
         self
     }
 }

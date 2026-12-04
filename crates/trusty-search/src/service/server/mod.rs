@@ -69,6 +69,8 @@ mod embed_missing;
 #[cfg(test)]
 mod embed_missing_tests;
 mod quantize_handlers;
+// #10534: the shared `last_queried_unix` stamp every read path records.
+mod query_stamp;
 mod reindex_handlers;
 // #10110: `search.index.files.remove`, the batch removal by prefix or list.
 #[cfg(test)]
@@ -87,6 +89,10 @@ mod remove_path;
 mod residency_pins;
 mod residency_pull;
 mod residency_sweep;
+// #10534: 30-day evict of idle duplicate and unregistered indexes.
+mod retention;
+#[cfg(test)]
+mod retention_10534_tests;
 // #4289: the create-index-time containment guard over registered index roots.
 mod root_overlap;
 mod router;
@@ -216,6 +222,9 @@ mod tests_5349;
 // #4250: timeout-parked index recovery and the /health un-latch.
 #[cfg(test)]
 mod tests_4250;
+// #12365: a probe-skipped index loads once its volume answers.
+#[cfg(test)]
+mod tests_12365;
 // #4289: the create-index-time root-containment guard.
 #[cfg(test)]
 mod tests_4289;
@@ -369,6 +378,8 @@ pub(crate) use project_park::{detach_parked, reindex_after_unpark, with_map_park
 pub(crate) use reindex_handlers::reindex_report;
 #[cfg(test)]
 pub(crate) use reindex_handlers::start_release_catch_up;
+#[cfg(test)]
+pub(crate) use search::DELETE_QUIESCE_TIMEOUT;
 pub(crate) use search::{delete_index_report, DeleteIndexParams};
 
 // #6285 slice 5.5: the four routes with a named consumer that no earlier slice

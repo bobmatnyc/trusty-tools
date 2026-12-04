@@ -49,7 +49,7 @@ use super::{start_session, start_session_in_place};
 // target's tests as threads in ONE process, so `$HOME` was repointed for every
 // sibling for the duration, and `#[serial]` excludes only other `#[serial]`
 // tests. `prepare_session_does_not_seed_the_workspace_on_the_managed_path` and
-// `global_hook_cleanup_reaches_the_real_home_under_an_overridden_root`
+// `global_hook_cleanup_never_writes_the_real_home_under_an_overridden_root_12077`
 // (`core::session_launch::tests`) are the regression tests for the escape.
 
 /// Run `git <args>` in `dir`, panicking with full context on failure.
@@ -198,9 +198,9 @@ async fn session_start_in_place_writes_the_user_tier_under_the_config_dir_9999()
     .await;
     result.expect("the fake tmux accepts the launch");
 
-    let user = std::fs::read_to_string(config_dir.path().join("settings.json"))
-        .expect("prep seeds the user tier in the config dir");
-    assert!(user.contains("statusLine"), "{user}");
+    // #12077: no `statusLine` in either tier; the `--settings` body carries it.
+    let user = std::fs::read_to_string(config_dir.path().join("settings.json")).unwrap_or_default();
+    assert!(!user.contains("statusLine"), "{user}");
     assert!(config_dir.path().join(".claude.json").exists());
     assert!(
         !tmp_home
@@ -935,6 +935,9 @@ async fn run_inplace(
 }
 
 /// [`run_inplace`] with the user tier relocated to `config_dir` (#9999).
+///
+/// Pins the stand-in hook binary first, so the launch resolves tm's hooks
+/// on a host with no installed `tm`.
 async fn run_inplace_in(
     url: &str,
     target: &std::path::Path,
@@ -942,6 +945,9 @@ async fn run_inplace_in(
     config_dir: Option<&std::path::Path>,
     tmux_bin: std::path::PathBuf,
 ) -> anyhow::Result<()> {
+    // #12077: these starts use `tempfile::TempDir`, not `hermetic_temp_dir`, so
+    // nothing pinned the hook binary; a CI runner with no installed tm refused.
+    crate::test_support::pin_test_hook_exe();
     let fw = trusty_mpm::core::paths::FrameworkPaths::under(home);
     let daemon = trusty_mpm::client::DaemonClient::with_client(reqwest::Client::new(), url);
     trusty_mpm::core::tmux::with_tmux_binary(
@@ -1283,7 +1289,8 @@ async fn a_failed_resume_reports_and_creates_nothing_10101() {
 }
 
 /// #10101 D3c: an in-place start under a name a live legacy-registry record
-/// holds is refused before any write, registration or tmux call. Red at
+/// holds is refused before any write, registration or tmux call other than
+/// the read-only `has-session` probe (#12210). Red at
 /// f2f17d25b6: a second record was registered under the name.
 #[serial_test::serial]
 #[tokio::test]
@@ -1303,7 +1310,12 @@ async fn a_live_legacy_record_refuses_session_start_10101() {
         .expect_err("a held name is refused");
     assert!(err.to_string().contains("legacy-id-10101"), "{err}");
     assert!(seen.lock().expect("seen").posts.is_empty(), "registered");
-    assert!(!log.exists(), "tmux ran");
+    // #12210: the read-only `has-session` liveness probe is the one tmux call.
+    let calls = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        calls.lines().all(|c| c.starts_with("has-session ")),
+        "tmux ran more than the probe: {calls:?}"
+    );
     assert!(!target.path().join(".trusty-mpm").exists(), "prep ran");
 }
 
@@ -1403,9 +1415,10 @@ async fn a_sandboxed_session_start_writes_nothing_to_the_real_config_dir_10025()
         !real_config.path().join(".claude.json").exists(),
         "no trust seed may reach the real config dir"
     );
-    let sandboxed = std::fs::read_to_string(home.join(".claude").join("settings.json"))
-        .expect("the user tier stays under the sandbox home");
-    assert!(sandboxed.contains("statusLine"), "{sandboxed}");
+    // #12077: and no `statusLine` reaches the sandbox home's user tier either.
+    let sandboxed =
+        std::fs::read_to_string(home.join(".claude").join("settings.json")).unwrap_or_default();
+    assert!(!sandboxed.contains("statusLine"), "{sandboxed}");
 }
 
 /// #12048: with `install.toml` moving `config_dir`, `tm session start` deploys
@@ -1552,7 +1565,11 @@ fn an_opted_in_session_start_spec_carries_the_sandbox_inline_12077() {
         trusty_mpm::core::claude_sandbox::SANDBOX_OPT_IN_ENV.to_owned(),
         "1".to_owned(),
     );
-    let payload = serde_json::json!({ "sandbox": { "enabled": true } });
+    // #12077 AC5: a sandboxing payload names its unix-socket reach.
+    let payload = serde_json::json!({ "sandbox": {
+        "enabled": true,
+        "network": { "allowAllUnixSockets": false, "allowUnixSockets": [] },
+    } });
     let cwd = std::path::Path::new("/w");
     let prompt = probe_prompt("/p.txt");
     let spec = super::inplace_session_spec(cwd, root.path(), &prompt, None, Some(&payload))
@@ -1578,10 +1595,12 @@ fn an_opted_in_session_start_spec_carries_the_sandbox_inline_12077() {
     assert!(!plain.env_set.contains(&switch));
 }
 
-/// #12077 (a)/(b): `tm launch`, `tm connect` and the Architect launch get a
-/// sandbox payload only when opted in, and neither choice writes a sandbox key
-/// into the workspace's settings files, `~/.claude/settings.json` or the
-/// tm-owned config dir.
+/// #12077 (a)/(b): `tm launch` and `tm connect` get a sandbox payload only
+/// when opted in, and neither choice writes a sandbox key into the workspace's
+/// settings files, `~/.claude/settings.json` or the tm-owned config dir.
+/// #12077 part 4c: the Architect arm probes `claude --version`, so it rewrites
+/// `PATH` and lives in `env_serial`:
+/// `an_architect_launch_carries_the_sandbox_only_when_opted_in_12077`.
 #[test]
 fn launch_files_carry_the_sandbox_only_when_opted_in_12077() {
     use crate::commands::launch_home::launch_files_with;
@@ -1589,32 +1608,32 @@ fn launch_files_carry_the_sandbox_only_when_opted_in_12077() {
     let home = crate::test_support::hermetic_temp_dir();
     let workspace = crate::test_support::hermetic_temp_dir();
     let config = home.path().join("cfg");
-    for profile in [SessionProfile::Pm, SessionProfile::Architect] {
-        let off = launch_files_with(
-            workspace.path(),
-            Some(&config),
-            Some(home.path()),
-            profile,
-            false,
-        )
-        .expect("default launch files");
-        assert_eq!(off.sandbox, None, "{profile:?}: default is off");
-        let on = launch_files_with(
-            workspace.path(),
-            Some(&config),
-            Some(home.path()),
-            profile,
-            true,
-        )
-        .expect("opted-in launch files");
-        let enabled = on
-            .sandbox
-            .as_ref()
-            .and_then(|v| v.pointer("/sandbox/enabled"))
-            .cloned();
-        let want = serde_json::json!(!profile.is_architect());
-        assert_eq!(enabled, Some(want), "{profile:?}");
-    }
+    let profile = SessionProfile::Pm;
+    let off = launch_files_with(
+        workspace.path(),
+        Some(&config),
+        Some(home.path()),
+        profile,
+        false,
+        None,
+    )
+    .expect("default launch files");
+    assert_eq!(off.sandbox, None, "{profile:?}: default is off");
+    let on = launch_files_with(
+        workspace.path(),
+        Some(&config),
+        Some(home.path()),
+        profile,
+        true,
+        Some("1"), // #12077 AC3: on the workspace tmux server.
+    )
+    .expect("opted-in launch files");
+    let enabled = on
+        .sandbox
+        .as_ref()
+        .and_then(|v| v.pointer("/sandbox/enabled"))
+        .cloned();
+    assert_eq!(enabled, Some(serde_json::json!(true)), "{profile:?}");
     for file in [
         workspace.path().join(".claude/settings.json"),
         workspace.path().join(".claude/settings.local.json"),
@@ -1667,12 +1686,45 @@ fn a_cli_launch_refuses_an_opt_in_with_no_home_12077() {
     use trusty_mpm::core::session_profile::SessionProfile;
     let workspace = crate::test_support::hermetic_temp_dir();
     for profile in [SessionProfile::Pm, SessionProfile::Architect] {
-        let err = launch_sandbox_with(workspace.path(), None, profile, true)
+        let err = launch_sandbox_with(workspace.path(), None, profile, true, Some("1"))
             .expect_err("an opt-in with no home is refused");
         assert!(err.to_string().contains("TM_CLAUDE_SANDBOX"), "{err}");
-        let off = launch_sandbox_with(workspace.path(), None, profile, false).expect("default");
+        let off =
+            launch_sandbox_with(workspace.path(), None, profile, false, None).expect("default");
         assert_eq!(off, None);
     }
+    assert!(
+        !workspace.path().join(".claude").exists(),
+        "nothing written"
+    );
+}
+
+/// #12077 AC3: `tm session start`, `tm launch` and `tm connect` refuse an
+/// opted-in PM without `TM_WORKSPACE_TMUX=1`, naming the workspace tmux
+/// server; the Architect, which is unsandboxed, is not refused for it.
+#[test]
+fn a_cli_launch_refuses_an_opt_in_off_the_workspace_server_12077() {
+    use crate::commands::launch_home::launch_sandbox_with;
+    use trusty_mpm::core::session_profile::SessionProfile;
+    let workspace = crate::test_support::hermetic_temp_dir();
+    let home = crate::test_support::hermetic_temp_dir();
+    let server = trusty_mpm::session_manager::launch_server::server_name_for(workspace.path());
+    for tmux in [None, Some("0")] {
+        let err = launch_sandbox_with(
+            workspace.path(),
+            Some(home.path()),
+            SessionProfile::Pm,
+            true,
+            tmux,
+        )
+        .expect_err("an opt-in off the workspace server is refused");
+        let text = err.to_string();
+        assert!(text.contains("TM_WORKSPACE_TMUX"), "{text}");
+        assert!(text.contains(&server), "{text}");
+    }
+    let architect = SessionProfile::Architect;
+    launch_sandbox_with(workspace.path(), Some(home.path()), architect, true, None)
+        .expect("the unsandboxed Architect is not refused for the tmux server");
     assert!(
         !workspace.path().join(".claude").exists(),
         "nothing written"

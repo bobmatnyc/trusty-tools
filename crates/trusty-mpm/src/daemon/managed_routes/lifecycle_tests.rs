@@ -33,7 +33,7 @@ use trusty_common::install_paths::TOOLS_DIR_NAME;
 /// `session_launch::prepare_session_with_repo_url`, which seeds
 /// `$HOME/.claude.json` via the REAL process `$HOME`, not via the `fw`
 /// parameter. Pairs with `#[serial_test::serial]`.
-/// Test: used by `prepare_inproject_session_writes_statusline` and
+/// Test: used by `prepare_inproject_session_runs_the_prep_12077` and
 /// `prepare_inproject_session_emits_stage_events_in_order`.
 struct HomeGuard(Option<String>);
 impl Drop for HomeGuard {
@@ -267,8 +267,9 @@ fn reconnect_candidate_reconnects_when_not_forced() {
 
 /// #1913 regression guard: [`prepare_inproject_session`] — the call this fix
 /// adds to [`spawn_managed_inproject`] BEFORE `adapter.spawn` — must actually
-/// run the preparation pipeline and land its most visible symptom (the
-/// reported bug): the `statusLine` key in `<worktree>/.claude/settings.json`.
+/// run the preparation pipeline. #12077: the proof is the launch-key record
+/// the prep writes; tm's `statusLine` rides on the `--settings` body, so
+/// `<worktree>/.claude/settings.json` stays absent.
 ///
 /// Why hermetic: `spawn_managed_inproject` itself needs a live `DaemonState`
 /// (tmux driver, session store) plus a real git worktree from
@@ -283,14 +284,12 @@ fn reconnect_candidate_reconnects_when_not_forced() {
 /// required, matching how `session_launch::tests` already exercises
 /// `prepare_session*` hermetically.
 /// What: calls `prepare_inproject_session` with a hermetic `fw` and a fresh
-/// temp "worktree" dir, then asserts `<worktree>/.claude/settings.json`
-/// exists and contains `"statusLine"` — proving the prep pipeline actually
-/// ran (before this fix, nothing in `spawn_managed_inproject` ever wrote
-/// this file).
+/// temp "worktree" dir, then asserts the launch-key record exists (the prep
+/// ran) and `<worktree>/.claude/settings.json` does not.
 /// Test: this function IS the test.
 #[test]
 #[serial_test::serial]
-fn prepare_inproject_session_writes_statusline() {
+fn prepare_inproject_session_runs_the_prep_12077() {
     let tmp_home = tempfile::TempDir::new().expect("tmp home");
     // #3965: `#[serial]` + `$HOME` override — see `HomeGuard` above.
     let _home = set_home(tmp_home.path());
@@ -308,17 +307,12 @@ fn prepare_inproject_session_writes_statusline() {
     )
     .expect("prep succeeds (#4752: only a compiled-prompt write failure is fatal)");
 
+    let record = crate::core::session_launch::launch_keys_record_path(worktree.path());
+    assert!(record.is_file(), "the prep ran: {}", record.display());
     let settings_path = worktree.path().join(".claude").join("settings.json");
-    let content = std::fs::read_to_string(&settings_path).unwrap_or_else(|e| {
-        panic!(
-            "prepare_inproject_session must write {}: {e}",
-            settings_path.display()
-        )
-    });
     assert!(
-        content.contains("statusLine"),
-        "prepared worktree settings.json must carry the statusLine key \
-         (the #1913 symptom); got: {content}"
+        !settings_path.exists(),
+        "#12077: the prep writes no project settings file"
     );
 }
 
@@ -354,9 +348,9 @@ fn prepare_inproject_session_writes_the_user_tier_under_the_config_dir_10025() {
     prepare_inproject_session(&fw, &id, worktree.path(), worktree.path(), None, &host)
         .expect("prep succeeds");
 
-    let user = std::fs::read_to_string(config_dir.path().join("settings.json"))
-        .expect("the user-tier settings.json lands in the config dir");
-    assert!(user.contains("statusLine"), "{user}");
+    // #12077: no `statusLine` in either tier; the `--settings` body carries it.
+    let user = std::fs::read_to_string(config_dir.path().join("settings.json")).unwrap_or_default();
+    assert!(!user.contains("statusLine"), "{user}");
     let claude_json = std::fs::read_to_string(config_dir.path().join(".claude.json"))
         .expect("the trust seed lands in <config_dir>/.claude.json");
     assert!(
@@ -382,7 +376,7 @@ fn prepare_inproject_session_writes_the_user_tier_under_the_config_dir_10025() {
 /// every in-project spawn — the dominant path since #1916.
 ///
 /// Why hermetic: same rationale as
-/// `prepare_inproject_session_writes_statusline` above —
+/// `prepare_inproject_session_runs_the_prep_12077` above —
 /// `spawn_managed_inproject` needs a live `DaemonState`/tmux/git worktree
 /// the crate's test suite deliberately avoids driving end-to-end, but
 /// `prepare_inproject_session` is the one new call #1913 added to that
@@ -693,12 +687,67 @@ fn ensure_deployment_complete_noops_for_unknown_workspace() {
 /// Test: itself.
 #[test]
 fn ensure_deployment_complete_ok_when_already_complete() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (fw, workspace) = manifested_workspace(
+        tmp.path(),
+        r#"{"outputStyle": "trusty-mpm", "hooks": {"SessionStart": []}}"#,
+    );
+    let id = ManagedSessionId::new();
+    let result = ensure_deployment_complete(&fw, &workspace, None, &id, RepairHost::default());
+    assert!(result.is_ok(), "expected Ok, got {result:?}");
+}
+
+/// Why: #12488 — the resume path never runs session preparation, so a
+/// workspace whose launch record was lost (moved dir, removed record dir)
+/// reports only the never-launched note; the gate must still rewrite the
+/// record, or the resumed session launches without `outputStyle`.
+/// What: a complete, manifested workspace with no `outputStyle` and no launch
+/// record goes through [`ensure_deployment_complete`]; afterwards the record
+/// exists and carries `outputStyle`.
+/// Test: This is the test.
+#[test]
+#[serial_test::serial]
+fn the_gate_rewrites_a_missing_launch_record_before_resume_12488() {
+    // #12488: the gate's repair names credential-shaped launch keys, so the
+    // #9123 scan counts this a credential test; the sandbox isolates it.
+    let _sandbox = trusty_common::credentials::test_sandbox::CredentialSandbox::enter();
+    let fake_home = tempfile::tempdir().unwrap();
+    let _home = set_home(fake_home.path());
+    let tmp = tempfile::tempdir().unwrap();
+    let (fw, workspace) = manifested_workspace(tmp.path(), "{}");
+    let report = crate::core::deploy_validate::validate_workspace(&fw);
+    assert!(report.is_complete(), "{:?}", report.gaps);
+    assert!(!report.notes.is_empty(), "the fixture is in the note state");
+
+    let host = RepairHost {
+        home: Some(fake_home.path().to_path_buf()),
+        claude_config_dir: None,
+    };
+    let result = ensure_deployment_complete(&fw, &workspace, None, &ManagedSessionId::new(), host);
+    assert!(result.is_ok(), "expected Ok, got {result:?}");
+
+    let keys = crate::core::session_launch::read_launch_keys(&workspace)
+        .expect("the record reads")
+        .expect("the gate rewrites the launch record");
+    assert!(
+        keys.get(crate::core::session_launch::launch_keys::OUTPUT_STYLE_KEY)
+            .and_then(serde_json::Value::as_str)
+            .is_some(),
+        "the record carries outputStyle: {keys:?}"
+    );
+}
+
+/// A managed workspace under `base` with empty agent/skill manifests, the
+/// default output-style file, and `settings` as its `settings.json`.
+fn manifested_workspace(
+    base: &std::path::Path,
+    settings: &str,
+) -> (crate::core::paths::FrameworkPaths, std::path::PathBuf) {
     use crate::core::agent_manifest::AgentManifest;
     use crate::core::paths::FrameworkPaths;
     use crate::core::skill_manifest::SkillManifest;
 
-    let tmp = tempfile::tempdir().unwrap();
-    let workspace = tmp.path().join("workspace");
+    let workspace = base.join("workspace");
     std::fs::create_dir_all(&workspace).unwrap();
 
     // Fully hermetic: `trusty_mpm_root = None` forces the canonical SOURCE
@@ -708,7 +757,7 @@ fn ensure_deployment_complete_ok_when_already_complete() {
     // machine running it. An empty canonical roster plus a fully
     // manifested + settings-configured target is "complete" by
     // definition (nothing to diff against).
-    let mut fw = FrameworkPaths::for_managed_project(tmp.path(), &workspace);
+    let mut fw = FrameworkPaths::for_managed_project(base, &workspace);
     fw.trusty_mpm_root = None;
     // #4409: the agent ownership manifest lives in the tm-managed config-dir
     // tier now, not the workspace.
@@ -725,11 +774,7 @@ fn ensure_deployment_complete_ok_when_already_complete() {
     // creating the workspace skill tier above. That tier moved, so create it.
     let claude_dir = workspace.join(".claude");
     std::fs::create_dir_all(&claude_dir).unwrap();
-    std::fs::write(
-        claude_dir.join("settings.json"),
-        r#"{"outputStyle": "trusty-mpm", "hooks": {"SessionStart": []}}"#,
-    )
-    .unwrap();
+    std::fs::write(claude_dir.join("settings.json"), settings).unwrap();
     let style_dir = claude_dir.join("output-styles");
     std::fs::create_dir_all(&style_dir).unwrap();
     let default_style = crate::core::bundle::OUTPUT_STYLES[0];
@@ -738,15 +783,13 @@ fn ensure_deployment_complete_ok_when_already_complete() {
         default_style.content(rc()),
     )
     .unwrap();
-
-    let id = ManagedSessionId::new();
-    let result = ensure_deployment_complete(&fw, &workspace, None, &id, RepairHost::default());
-    assert!(result.is_ok(), "expected Ok, got {result:?}");
+    (fw, workspace)
 }
 
 /// #9999: the daemon's deployment repair takes its user tier from the state —
-/// the config dir when one is set — so the statusLine and trust seed land
-/// there and nothing is written under `<home>/.claude`.
+/// the config dir when one is set — so the trust seed lands there and nothing
+/// is written under `<home>/.claude`. #12077: no `statusLine` is written into
+/// either; the launch's `--settings` body carries it.
 #[test]
 fn the_daemon_repair_writes_the_user_tier_under_the_config_dir_9999() {
     let root = tempfile::tempdir().unwrap();
@@ -763,9 +806,8 @@ fn the_daemon_repair_writes_the_user_tier_under_the_config_dir_9999() {
     let host = RepairHost::for_state(&state);
     let _ = ensure_deployment_complete(&fw, &workspace, None, &ManagedSessionId::new(), host);
 
-    let user = std::fs::read_to_string(config_dir.path().join("settings.json"))
-        .expect("the repair seeds the user tier in the config dir");
-    assert!(user.contains("statusLine"), "{user}");
+    let user = std::fs::read_to_string(config_dir.path().join("settings.json")).unwrap_or_default();
+    assert!(!user.contains("statusLine"), "{user}");
     assert!(config_dir.path().join(".claude.json").exists());
     for stray in [".claude", ".claude.json"] {
         assert!(
@@ -1115,8 +1157,8 @@ async fn spawn_managed_on_main_never_writes_task_md_into_the_checkout() {
 /// branch.
 /// What: points trusty-memory's socket at a path nothing listens on, drives the
 /// real `spawn_managed_on_main` (preparation, deployment gate and its repair),
-/// and reads the project-tier `autoMemoryEnabled` the launch left in the
-/// checkout.
+/// and reads the `autoMemoryEnabled` the launch recorded for its `--settings`
+/// flag tier (#12127).
 /// Test: itself.
 #[tokio::test]
 #[serial_test::serial]
@@ -1174,10 +1216,8 @@ async fn spawn_managed_on_main_writes_auto_memory_off_with_trusty_memory_down() 
     .await
     .expect("spawn_managed_on_main must succeed against a real git repo");
 
-    let settings = local_path.join(".claude").join("settings.json");
-    let value: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&settings).expect("settings written"))
-            .expect("settings parse");
+    // #12127: auto memory rides the launch's `--settings` flag tier.
+    let value = crate::core::session_launch::effective_settings(local_path);
     // #8436: auto-memory off for every session (Bob Db0 Q5a, 2026-10-14).
     assert_eq!(
         value["autoMemoryEnabled"],
@@ -1334,4 +1374,52 @@ async fn a_spawn_reports_a_failed_reactivation() {
         .await
         .expect_err("a failed reactivation must reach the caller");
     assert!(err.contains("still reads decommissioned"), "{err}");
+}
+
+/// #12077 AC3 Fail-Open Check: a spawn that opted in to the sandbox while the
+/// daemon's env lacks `TM_WORKSPACE_TMUX=1` is refused naming the workspace
+/// server, before any tmux session or record exists.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_spawn_opted_in_without_workspace_tmux_creates_no_session_12077() {
+    use crate::secret_source::test_env::EnvVarGuard;
+    let key = crate::session_manager::launch_server::WORKSPACE_TMUX_ENV;
+    let _env = EnvVarGuard::unset(key);
+    let fx = decommissioned_widget_on_main().await;
+    let mut params = on_main_params(&fx.checkout);
+    params.claude_sandbox = true;
+    let err = spawn_managed(&fx.state, ManagedSessionId::new(), params)
+        .await
+        .expect_err("an opt-in off the workspace server is refused");
+    let server = crate::session_manager::launch_server::server_name_for(&fx.checkout);
+    assert!(err.contains("TM_WORKSPACE_TMUX"), "{err}");
+    assert!(err.contains(&server), "{err}");
+    let sessions = fx.state.session_manager().await.list().await;
+    assert!(sessions.is_empty(), "a session was created: {sessions:?}");
+}
+
+/// #12077 AC3 Fail-Open Check: with `TM_WORKSPACE_TMUX=1` but a tmux driver
+/// that has no socket directory (so cannot reach the workspace server), an
+/// opted-in spawn is refused naming the workspace server and the reason,
+/// before any tmux session, worktree or record exists.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_spawn_opted_in_off_a_reachable_workspace_server_creates_nothing_12077() {
+    use crate::secret_source::test_env::EnvVarGuard;
+    let _creds = trusty_common::credentials::test_sandbox::CredentialSandbox::enter();
+    let key = crate::session_manager::launch_server::WORKSPACE_TMUX_ENV;
+    let _env = EnvVarGuard::set(key, "1");
+    let fx = decommissioned_widget_on_main().await;
+    let mut params = on_main_params(&fx.checkout);
+    params.claude_sandbox = true;
+    let err = spawn_managed(&fx.state, ManagedSessionId::new(), params)
+        .await
+        .expect_err("an opt-in that cannot reach its workspace server is refused");
+    let server = crate::session_manager::launch_server::server_name_for(&fx.checkout);
+    assert!(err.contains(&server), "{err}");
+    assert!(err.contains("no socket directory"), "{err}");
+    let sessions = fx.state.session_manager().await.list().await;
+    assert!(sessions.is_empty(), "a session was created: {sessions:?}");
+    let worktrees = fx.checkout.join(".claude").join("worktrees");
+    assert!(!worktrees.exists(), "a worktree was created");
 }

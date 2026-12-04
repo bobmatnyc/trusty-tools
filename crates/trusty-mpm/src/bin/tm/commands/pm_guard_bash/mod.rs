@@ -97,7 +97,8 @@ mod substitutions;
 // #9180: the forbidden-verb verdict on substitution and here-document bodies.
 mod substitution_verdicts;
 use substitution_verdicts::{Walk, classify_command_substitutions, judge_bodies};
-mod worktree_remove;
+// #12224: public so `pm_guard` reaches its `live_root_removal` child.
+pub(crate) mod worktree_remove;
 // #8849: the removal guard's ancestry route for a HEAD behind its merged head.
 mod worktree_remove_ancestry;
 mod worktree_remove_deadline;
@@ -132,7 +133,7 @@ mod floor_d4;
 mod floor_d4_rules;
 mod force_push;
 
-pub(crate) use anchor_verbs::{AnchorWrite, anchor_writes};
+pub(crate) use anchor_verbs::{AnchorWrite, anchor_writes, assigned_write_readings, opaque_dest};
 pub(crate) use credential_print::evaluate_credential_print_command;
 pub(crate) use destructive_delete::{
     DeleteTarget, evaluate_destructive_delete_command, lone_inert_heredoc,

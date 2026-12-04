@@ -1408,8 +1408,19 @@ fn manager_state_is_provisioned() {
 /// for `reconcile_on_boot` to adopt — each adopted record carrying a real
 /// project directory. The no-op driver installed instead reports tmux
 /// UNOBSERVABLE, which is what keeps reconciliation from touching any record.
+///
+/// Serial, with the sandbox flag and the host-state opt-in cleared (#12426):
+/// the verdict reads both from the process environment, and a sandbox with its
+/// own tmux server is allowed tmux by design (#9557). The serial sibling
+/// `reap_loop_reaps_a_dead_starting_row_in_a_sandbox_12209` sets that sandbox
+/// environment, so this test, run beside it unserialized, got a real driver.
 #[tokio::test]
+#[serial_test::serial]
 async fn session_manager_refuses_tmux_on_a_scratch_framework_root() {
+    use crate::secret_source::test_env::EnvVarGuard;
+    // #12426: pin the two variables that can lift the refusal; restored on drop.
+    let _sandbox = EnvVarGuard::unset(trusty_common::credentials::SANDBOX_ENV_VAR);
+    let _opt_in = EnvVarGuard::unset(crate::core::host_state_gate::ALLOW_HOST_STATE_ENV);
     let tmp = tempfile::tempdir().unwrap();
     let state = DaemonState::with_root(tmp.path().to_path_buf());
     let mgr = state.session_manager().await;

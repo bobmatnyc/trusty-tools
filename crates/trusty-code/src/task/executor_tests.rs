@@ -50,6 +50,7 @@ fn params(agents: &TempDir, project: &TempDir, session_id: &str) -> TaskRunParam
             .expect("tempdir must bind"),
         agents_dir: agents.path().to_path_buf(),
         model_override: None,
+        engineer_provider: None,
         mode: crate::mode::HarnessMode::default(),
         deadline_secs: None,
         no_delegate: false,
@@ -142,6 +143,7 @@ fn resolve_engineer_model_falls_back_to_embedded_when_disk_config_missing() {
             .expect("tempdir must bind"),
         agents_dir: empty_agents.path().to_path_buf(),
         model_override: None,
+        engineer_provider: None,
         mode: crate::mode::HarnessMode::default(),
         deadline_secs: None,
         no_delegate: false,
@@ -889,6 +891,60 @@ async fn spawn_task_run_records_a_task_result_on_the_session() {
     assert!(
         result.summary.is_some(),
         "a result must carry a user-facing summary"
+    );
+}
+
+/// A model that rejects every request the way Bedrock rejected `cachePoint`
+/// for a non-caching model (#12453).
+struct RejectingLlm;
+
+#[async_trait]
+impl InferenceAdapter for RejectingLlm {
+    crate::llm::mock_adapter_identity!("mock-rejecting");
+
+    async fn chat(&self, _req: &ChatRequest) -> Result<ChatResponse, InferenceError> {
+        Err(InferenceError::Bedrock(
+            trusty_common::inference::BedrockError::Api {
+                status: 400,
+                code: Some("ValidationException".into()),
+                message: "ConverseStream call failed (model=bedrock/us.amazon.ergo-1.0, \
+                          region=us-east-1): service error: ValidationException: This model \
+                          doesn't support the cachePoint field. Remove cachePoint and try again."
+                    .into(),
+            },
+        ))
+    }
+}
+
+/// Why (#12453): a run the provider rejected before turn 1 reported
+/// `failed: no changes` and nothing else; the error went only to the
+/// session log of the ephemeral daemon, which `run-task` never reads.
+/// What: drives the daemon path with a model that always answers a 400 and
+/// asserts the session's `TaskResult` carries the provider message.
+/// Test: this test.
+#[tokio::test]
+async fn a_failed_run_carries_the_provider_error_in_its_result() {
+    let registry = Arc::new(SessionRegistry::new());
+    let session = registry.create("t".to_string(), None, crate::binding::ProjectBinding::None);
+    let agents = agents_dir();
+    let project = tempfile::tempdir().expect("project tempdir");
+
+    let llm: Arc<dyn InferenceAdapter> = Arc::new(RejectingLlm);
+    spawn_task_run(
+        Arc::clone(&registry),
+        llm,
+        params(&agents, &project, &session.id),
+    )
+    .expect("run must start");
+    wait_for_terminal(&registry, &session.id).await;
+
+    let snapshot = registry.status(&session.id).expect("session must exist");
+    assert_eq!(snapshot.status, SessionStatus::Failed);
+    let result = snapshot.result.expect("a failed run carries a TaskResult");
+    let error = result.error.expect("the TaskResult names the error");
+    assert!(
+        error.contains("doesn't support the cachePoint field"),
+        "the provider message must reach the result: {error}"
     );
 }
 

@@ -160,7 +160,7 @@ impl StreamAssembly {
             Some(self.text)
         };
 
-        let (finish_reason, usage) = match self.completion {
+        let (finish_reason, usage, reasoning) = match self.completion {
             Some(done) => {
                 let u = done.usage;
                 // The wire `UsageBlock` is built directly (rather than via a
@@ -179,9 +179,14 @@ impl StreamAssembly {
                     prompt_tokens_details: None,
                     cost: u.cost_usd,
                 };
-                (done.finish_reason.map(stop_reason_to_wire), block)
+                // #12453: reasoning rides the terminal event; keep it for replay.
+                (
+                    done.finish_reason.map(stop_reason_to_wire),
+                    block,
+                    done.reasoning,
+                )
             }
-            None => (None, UsageBlock::default()),
+            None => (None, UsageBlock::default(), Vec::new()),
         };
 
         ChatResponse {
@@ -191,6 +196,7 @@ impl StreamAssembly {
                 message: AssistantMessage {
                     content,
                     tool_calls,
+                    reasoning,
                 },
                 finish_reason,
             }],
@@ -330,6 +336,7 @@ mod tests {
         a.push(ChatStreamEvent::Done(StreamCompletion {
             finish_reason: Some(StopReason::ToolCalls),
             usage,
+            reasoning: Vec::new(),
         }));
         let resp = a.into_response("gen-3", "m");
         assert_eq!(resp.stop_reason(), Some(StopReason::ToolCalls));
@@ -364,6 +371,7 @@ mod tests {
             a.push(ChatStreamEvent::Done(StreamCompletion {
                 finish_reason: Some(reason.clone()),
                 usage: Usage::default(),
+                reasoning: Vec::new(),
             }));
             let resp = a.into_response("id", "m");
             assert_eq!(resp.stop_reason(), Some(reason));
@@ -412,6 +420,7 @@ mod tests {
                             arguments: "{\"q\":\"rust\"}".into(),
                         },
                     }],
+                    reasoning: Vec::new(),
                 },
                 finish_reason: Some("tool_calls".into()),
             }],

@@ -77,6 +77,7 @@ async fn register_project(state: &Arc<DaemonState>, name: &str, repo_url: &str) 
             project_key: None,
             decommissioned_at: None,
             archived_at: None,
+            registered_via: None,
         })
         .await
         .expect("register project");
@@ -136,6 +137,7 @@ fn scripted_reply(text: &str) -> ChatResponse {
             message: AssistantMessage {
                 content: Some(text.into()),
                 tool_calls: Vec::new(),
+                reasoning: Vec::new(),
             },
             finish_reason: Some("stop".into()),
         }],

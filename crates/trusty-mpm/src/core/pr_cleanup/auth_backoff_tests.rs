@@ -115,3 +115,35 @@ fn backoff_grows_and_then_saturates() {
 fn shared_is_one_instance() {
     assert!(std::ptr::eq(shared(), shared()));
 }
+
+/// #12409: a repo with no identity is logged once per gate (one daemon start),
+/// again only when the reason changes or after an identity bound in between.
+#[test]
+fn an_unbound_repo_is_reported_once_per_reason() {
+    let gate = AuthBackoff::new();
+    assert!(gate.report_unbound("o/r", "no pin"), "first sighting logs");
+    for _ in 0..5 {
+        assert!(
+            !gate.report_unbound("o/r", "no pin"),
+            "a repeat tick is silent"
+        );
+    }
+    assert!(
+        gate.report_unbound("o/other", "no pin"),
+        "another repo logs"
+    );
+    assert!(
+        gate.report_unbound("o/r", "registry unreadable"),
+        "a new reason logs"
+    );
+    gate.clear_unbound("o/r");
+    assert!(
+        gate.report_unbound("o/r", "registry unreadable"),
+        "a loss after a bind logs"
+    );
+    assert_eq!(
+        gate.degraded_reason(),
+        None,
+        "no identity is not an auth suspension"
+    );
+}

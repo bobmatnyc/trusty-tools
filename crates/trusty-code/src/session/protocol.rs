@@ -104,6 +104,10 @@ const CANCEL_ANSWER_HEADROOM: Duration = Duration::from_secs(5);
 /// adapter closure that forwards to the corresponding free function below.
 /// Test: `protocol::tests::register_wires_every_session_method`.
 ///
+/// (#12518 S2b) Every method keyed by a `session_id` first restores a durable
+/// session the registry does not hold
+/// (`SessionRegistry::restore_for_session_call`).
+///
 /// (Issue #3298) `workstreams` is the daemon's shared workstream store —
 /// `session.create` resolves and persists the session's binding (explicit
 /// `workstream_id` param, or DOC-48 §4.2's ambient active-workstream
@@ -138,7 +142,10 @@ pub fn register(
         "session.status",
         move |params: Value, ctx: ConnectionContext| {
             let r = r.clone();
-            async move { status(&r, params, ctx).await }
+            async move {
+                r.restore_for_session_call(&params).await?;
+                status(&r, params, ctx).await
+            }
         },
     );
 
@@ -147,7 +154,10 @@ pub fn register(
         "session.send",
         move |params: Value, ctx: ConnectionContext| {
             let r = r.clone();
-            async move { send(&r, params, ctx).await }
+            async move {
+                r.restore_for_session_call(&params).await?;
+                send(&r, params, ctx).await
+            }
         },
     );
 
@@ -156,7 +166,10 @@ pub fn register(
         "session.attach",
         move |params: Value, ctx: ConnectionContext| {
             let r = r.clone();
-            async move { attach(&r, params, ctx).await }
+            async move {
+                r.restore_for_session_call(&params).await?;
+                attach(&r, params, ctx).await
+            }
         },
     );
 
@@ -165,7 +178,10 @@ pub fn register(
         "session.detach",
         move |params: Value, ctx: ConnectionContext| {
             let r = r.clone();
-            async move { detach(&r, params, ctx).await }
+            async move {
+                r.restore_for_session_call(&params).await?;
+                detach(&r, params, ctx).await
+            }
         },
     );
 
@@ -174,7 +190,10 @@ pub fn register(
         "session.cancel",
         move |params: Value, ctx: ConnectionContext| {
             let r = r.clone();
-            async move { cancel(&r, params, ctx).await }
+            async move {
+                r.restore_for_session_call(&params).await?;
+                cancel(&r, params, ctx).await
+            }
         },
     );
 
@@ -183,7 +202,10 @@ pub fn register(
         "session.get_transcript",
         move |params: Value, ctx: ConnectionContext| {
             let r = r.clone();
-            async move { get_transcript(&r, params, ctx).await }
+            async move {
+                r.restore_for_session_call(&params).await?;
+                get_transcript(&r, params, ctx).await
+            }
         },
     );
 
@@ -192,7 +214,10 @@ pub fn register(
         "session.set_goal",
         move |params: Value, ctx: ConnectionContext| {
             let r = r.clone();
-            async move { protocol_goals::set_goal(&r, params, ctx).await }
+            async move {
+                r.restore_for_session_call(&params).await?;
+                protocol_goals::set_goal(&r, params, ctx).await
+            }
         },
     );
 
@@ -201,7 +226,10 @@ pub fn register(
         "session.clear_goal",
         move |params: Value, ctx: ConnectionContext| {
             let r = r.clone();
-            async move { protocol_goals::clear_goal(&r, params, ctx).await }
+            async move {
+                r.restore_for_session_call(&params).await?;
+                protocol_goals::clear_goal(&r, params, ctx).await
+            }
         },
     );
 
@@ -210,7 +238,10 @@ pub fn register(
         "session.get_goals",
         move |params: Value, ctx: ConnectionContext| {
             let r = r.clone();
-            async move { protocol_goals::get_goals(&r, params, ctx).await }
+            async move {
+                r.restore_for_session_call(&params).await?;
+                protocol_goals::get_goals(&r, params, ctx).await
+            }
         },
     );
 
@@ -219,7 +250,10 @@ pub fn register(
         "session.get_readiness",
         move |params: Value, ctx: ConnectionContext| {
             let r = r.clone();
-            async move { protocol_readiness::get_readiness(&r, params, ctx).await }
+            async move {
+                r.restore_for_session_call(&params).await?;
+                protocol_readiness::get_readiness(&r, params, ctx).await
+            }
         },
     );
 
@@ -228,7 +262,10 @@ pub fn register(
         "session.get_agents",
         move |params: Value, ctx: ConnectionContext| {
             let r = r.clone();
-            async move { protocol_agents::get_agents(&r, params, ctx).await }
+            async move {
+                r.restore_for_session_call(&params).await?;
+                protocol_agents::get_agents(&r, params, ctx).await
+            }
         },
     );
 
@@ -237,7 +274,10 @@ pub fn register(
         "session.get_context_budget",
         move |params: Value, ctx: ConnectionContext| {
             let r = r.clone();
-            async move { protocol_budget::get_context_budget(&r, params, ctx).await }
+            async move {
+                r.restore_for_session_call(&params).await?;
+                protocol_budget::get_context_budget(&r, params, ctx).await
+            }
         },
     );
 
@@ -246,7 +286,10 @@ pub fn register(
         "session.get_search_audit",
         move |params: Value, ctx: ConnectionContext| {
             let r = r.clone();
-            async move { protocol_search_audit::get_search_audit(&r, params, ctx).await }
+            async move {
+                r.restore_for_session_call(&params).await?;
+                protocol_search_audit::get_search_audit(&r, params, ctx).await
+            }
         },
     );
 }
@@ -286,6 +329,22 @@ struct CreateParams {
     /// Test: `tests::create_with_delegate_true_keeps_the_delegating_pm`.
     #[serde(default)]
     delegate: bool,
+    /// (#12518) A tm-managed session id (a UUID): mint the session under it
+    /// when unknown, adopt it when known.
+    ///
+    /// Why: tm names the session before tcode runs, and the name must survive
+    /// a daemon restart; `session.create` otherwise always mints a fresh id.
+    /// What: `#[serde(default)]` — omitted keeps the pre-#12518 behaviour, and
+    /// an old daemon ignores the field. A non-UUID is `-32003
+    /// invalid_argument`. A known id returns that session after the project,
+    /// workstream and shape guards (`delegate: true` on a solo session is
+    /// refused); an unknown one mints under exactly that id. Same field and
+    /// rule as `task.run`'s.
+    /// Test: `tests::create_mints_under_an_unknown_managed_session_id`,
+    /// `tests::create_adopts_a_known_managed_session_id`,
+    /// `tests::create_rejects_a_malformed_managed_session_id`.
+    #[serde(default)]
+    managed_session_id: Option<String>,
 }
 
 /// `params` shape for `session.send`.
@@ -372,21 +431,64 @@ async fn create(
     if p.task.trim().is_empty() {
         return Err(RpcError::invalid_argument("task must not be empty"));
     }
+    let project_given = p.project.is_some();
     let binding = ProjectBinding::resolve(p.project)
         .map_err(|e| RpcError::invalid_argument(format!("session.create: {e}")))?;
-    protocol_workstream::mint_bound_session(
+    let managed =
+        super::managed_id::parse_param(p.managed_session_id.as_deref(), "session.create")?;
+    // #12518: a known managed id is adopted under the reuse guards; one with
+    // a durable record is restored first, and an unreadable memory fails closed.
+    let mut durable_target = None;
+    let known = match managed.as_deref() {
+        Some(id) => match registry.lookup_managed(id, &binding).await? {
+            super::registry::AdoptLookup::Known(session) => Some(*session),
+            super::registry::AdoptLookup::Mint(target) => {
+                durable_target = target;
+                None
+            }
+        },
+        None => None,
+    };
+    if let Some(existing) = known {
+        let shape = if p.delegate {
+            super::managed_id::ShapeRequest::Delegating
+        } else {
+            super::managed_id::ShapeRequest::Unstated
+        };
+        super::managed_id::check_adopt_guards(
+            "session.create",
+            &existing,
+            project_given.then_some(&binding),
+            p.workstream_id.as_deref(),
+            shape,
+        )?;
+        return Ok(json!(existing));
+    }
+    let managed_id = managed.clone();
+    let created = protocol_workstream::mint_bound_session(
         registry,
         workstreams,
         p.workstream_id.as_deref(),
         "session.create",
         // #8184: solo unless the caller explicitly asks for the PM.
-        || {
-            registry
+        || match managed {
+            // #12518: mint under exactly the managed id. A concurrent mint of
+            // the same id is `already_exists`, returned before any bind.
+            Some(id) => registry
+                .create_with_id(id, p.task, p.agent, binding, !p.delegate)
+                .map(|s| s.id),
+            None => Ok(registry
                 .create_with_delegation(p.task, p.agent, binding, !p.delegate)
-                .id
+                .id),
         },
     )
-    .await
+    .await?;
+    // #12518: a minted managed session's record is durable before the reply.
+    if let Some(id) = managed_id {
+        registry.track_durable(&id, durable_target);
+        registry.flush_durable(&id).await;
+    }
+    Ok(created)
 }
 
 /// `session.list() -> [Session]` (vision spec Axiom 4).
@@ -560,7 +662,10 @@ async fn get_transcript(
     _ctx: ConnectionContext,
 ) -> Result<Value, RpcError> {
     let p: SessionIdParams = parse(params, "session.get_transcript")?;
-    Ok(json!(registry.get_transcript(&p.session_id)?))
+    let mut record = json!(registry.get_transcript(&p.session_id)?);
+    // #12518: this process's overrides and dropped forced markers.
+    record["request_overrides"] = crate::provider::request_overrides::report_json();
+    Ok(record)
 }
 
 /// `session.set_goal`/`session.clear_goal`/`session.get_goals` (#2350),

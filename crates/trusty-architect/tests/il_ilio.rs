@@ -9,7 +9,7 @@
 //! against a `last-apply.json` newer than the session record, and a dry run.
 //! Test: `check_matches_python_on_more_blocks`, `apply_new_decision_and_action_need_the_dashboard_flag`,
 //! `collapse_refuses_a_stale_session_record`, `collapse_dry_run_writes_no_epoch`,
-//! `ilio_needs_a_project`.
+//! `ilio_needs_a_project`, `ilio_check_warns_on_a_long_line_and_refuses_over_400`.
 
 mod il_support;
 
@@ -187,5 +187,41 @@ fn ilio_needs_a_project() {
         missing.stderr.contains("state.json missing; run init"),
         "{}",
         missing.stderr
+    );
+}
+
+/// Why: #12502: a 241-400 character IL line is accepted with an `IL-WARN LONG`
+/// stderr line and a `warn` metrics row; only a line over 400 is refused.
+/// What: `ilio check` on a `next:` line of 300 and of 401 characters; the
+/// expected text is what `ilio.py` printed at the Architect baseline `57cb71a473`.
+/// Test: this test.
+#[test]
+fn ilio_check_warns_on_a_long_line_and_refuses_over_400() {
+    let r = rig();
+    let block = |n: usize| {
+        format!(
+            "```il\ntask: fx-T01\ndone: x\npct: 1\nnext: {}\n```\n",
+            "n".repeat(n - 6)
+        )
+    };
+    let warn = run_at(&["ilio", "check"], &block(300), &r.env, NOW);
+    assert_eq!(
+        (warn.stdout.as_str(), warn.stderr.as_str(), warn.code),
+        ("OK\n", "IL-WARN LONG next: 300 > 240\n", 0)
+    );
+    let rows = fs::read_to_string(r.ilio.join("metrics.jsonl")).unwrap();
+    assert_eq!(
+        rows,
+        "{\"ts\": \"2026-11-28T21:06:40Z\", \"event\": \"warn\", \"verb\": \"check\", \"session\": \"tm-architect\", \
+         \"valid\": true, \"code\": \"LONG\", \"field\": \"next\", \"chars\": 339, \"fields\": 4}\n"
+    );
+    let refused = run_at(&["ilio", "check"], &block(401), &r.env, NOW);
+    assert_eq!(
+        (
+            refused.stdout.as_str(),
+            refused.stderr.as_str(),
+            refused.code
+        ),
+        ("IL-REJECT LONG next: 401 > 400\n", "", 1)
     );
 }

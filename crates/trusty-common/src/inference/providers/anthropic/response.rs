@@ -172,6 +172,7 @@ impl AnthropicResponse {
                 message: AssistantMessage {
                     content,
                     tool_calls,
+                    reasoning: Vec::new(),
                 },
                 finish_reason,
             }],

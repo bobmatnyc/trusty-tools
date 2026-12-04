@@ -267,6 +267,34 @@ pub(super) fn check_rust_build_env(project_dir: Option<&Path>, home: &Path) -> D
     build_check(&gather(project_dir, home))
 }
 
+/// [`check_rust_build_env`], run on the blocking pool.
+///
+/// Why (#12218): the target-directory walk is filesystem work of up to
+/// [`SIZE_BUDGET`]. Run inline it held the doctor task's thread, so the
+/// `worktrees` row's timer, polled on that same task, could not fire.
+/// What: `spawn_blocking` the probe; a probe that panicked or was cancelled is
+/// `Unknown`, never a lost row.
+/// Test: `doctor_report_includes_rust_build_env_row`.
+pub(super) async fn check_rust_build_env_async(
+    project_dir: Option<&Path>,
+    home: &Path,
+) -> DoctorCheck {
+    let project_dir = project_dir.map(Path::to_path_buf);
+    let home = home.to_path_buf();
+    let probe = move || check_rust_build_env(project_dir.as_deref(), &home);
+    match tokio::task::spawn_blocking(probe).await {
+        Ok(check) => check,
+        Err(e) => DoctorCheck::new(
+            CHECK_NAME,
+            CheckStatus::Unknown,
+            format!(
+                "the Rust build-environment probe did not run ({e}), so this machine's \
+                 build settings are UNKNOWN (#6868)"
+            ),
+        ),
+    }
+}
+
 /// [`check_rust_build_env`]'s fact-gathering half.
 ///
 /// Why: named separately so the wrapper stays one line and the gathering can be

@@ -233,3 +233,59 @@ fn rollback_fails_closed_without_a_backup_or_on_a_failed_write() {
     assert_eq!(report.source, Some("backup"));
     assert_eq!(store.get(&b).unwrap().unwrap().as_str(), VALUE_B);
 }
+
+/// Backup slot `n` (n >= 1), spelled out so the test does not lean on the
+/// code under test.
+fn slot(n: usize) -> ItemId {
+    ItemId::new(crate::store::vault_blob::BACKUP_SERVICE, format!("v1.{n}"))
+}
+
+/// Why: #12479 — migrate must never replace a backup. After a migrate and a
+/// rollback, a second migrate adds a backup in slot 1 holding the current
+/// values and leaves slot 0 byte-for-byte. The pre-fix migrate overwrote
+/// the one backup item.
+/// Test: itself.
+#[test]
+fn migrate_with_an_existing_backup_adds_a_second_and_keeps_the_first() {
+    let (items, store) = seeded();
+    migrate(&store, &legacy(), false).unwrap();
+    rollback(&store, false).unwrap();
+    let first = items.raw(&ItemId::backup()).unwrap();
+    store.put(&a(), Some("after-rollback")).unwrap();
+
+    migrate(&store, &legacy(), false).unwrap();
+    assert_eq!(
+        items.raw(&ItemId::backup()).as_deref(),
+        Some(first.as_str())
+    );
+    let second = items.raw(&slot(1)).expect("no second backup");
+    let second = Blob::decode(&slot(1), &second).unwrap();
+    assert_eq!(second.get(&a()), Some("after-rollback"));
+    assert!(second.same_as(&store.read_blob().unwrap().unwrap()));
+    assert!(items.raw(&slot(2)).is_none());
+}
+
+/// Why: #12479 — rollback must restore from the newest backup that
+/// decodes and never trust one that does not. Slot 0 holds the first
+/// value, slot 1 a later one, slot 2 is corrupt; a lost-blob rollback must
+/// restore slot 1's value and leave every slot as it was. The pre-fix
+/// rollback read slot 0 only.
+/// Test: itself.
+#[test]
+fn rollback_picks_the_newest_backup_that_decodes() {
+    let (items, store) = seeded();
+    migrate(&store, &legacy(), false).unwrap();
+    finish(&store, &legacy(), false).unwrap();
+    items.delete(&ItemId::blob()).unwrap();
+    let mut newer = Blob::default();
+    newer.insert(a(), "newer-a");
+    let newer = newer.encode().unwrap();
+    items.put_raw(&slot(1), &newer);
+    items.put_raw(&slot(2), "corrupt");
+
+    let report = rollback(&store, false).unwrap();
+    assert_eq!(report.source, Some("backup"));
+    assert_eq!(items.raw(&a()).as_deref(), Some("newer-a"));
+    assert_eq!(items.raw(&slot(1)).as_deref(), Some(newer.as_str()));
+    assert_eq!(items.raw(&slot(2)).as_deref(), Some("corrupt"));
+}

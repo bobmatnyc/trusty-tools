@@ -14,6 +14,7 @@
 //! - `ask` and `ask_route`, the #11748 ask client and
 //!   `POST /api/console/assistants/{id}/ask`, with the guards on every route;
 //! - `turns`, the tolerant tail read of `<home>/stores/ask-turns.jsonl`;
+//! - `handoffs`, the tolerant fold of `<home>/stores/handoffs.jsonl` (#12453);
 //! - `routes`, the two `GET /api/console/assistants…` handlers.
 //!
 //! Test: `tests.rs` (rules and contract) and `tests/assistants_routes.rs`
@@ -21,6 +22,8 @@
 
 pub mod ask;
 pub mod ask_route;
+// #12453: `GET /api/console/assistants/{id}/handoffs`.
+pub mod handoffs;
 pub mod routes;
 pub mod turns;
 
@@ -102,6 +105,13 @@ pub struct AskRequest {
     pub protocol: u32,
     /// The question, as typed.
     pub question: String,
+    /// Where the daemon logs this ask's usage (trusty-assistants #12518).
+    /// The console never sets it; `None` is omitted from the wire, so an
+    /// older daemon gets the same request bytes.
+    /// Test: `tests::a_request_without_a_usage_log_keeps_the_old_wire_shape`.
+    // #12633: mirror `AskRequest.usage_log`, optional both ways.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage_log: Option<PathBuf>,
 }
 
 /// The daemon's one reply on a connection.

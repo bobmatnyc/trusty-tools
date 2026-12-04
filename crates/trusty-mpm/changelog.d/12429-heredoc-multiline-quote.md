@@ -1,0 +1,2 @@
+Fixed
+- `tm pm-guard` no longer refuses a Bash command as a write through a subshell that never closes when a multi-line `"…"` string (such as a `git commit -m` message) comes before a quoted here-document whose body holds an apostrophe or backticks. The here-document scan now carries the open quote from line to line, so the body is read as data; a real unclosed `(`, `$(` or backtick is still refused ([#12429](https://github.com/bobmatnyc/trusty-tools/issues/12429)).

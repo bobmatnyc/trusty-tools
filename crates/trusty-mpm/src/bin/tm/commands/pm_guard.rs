@@ -63,7 +63,7 @@
 //! automatic markers a spawn helper stamps on every nested/dispatched
 //! subagent process (no human decides per-invocation whether they're set),
 //! while `TRUSTY_MPM_PM_UNRESTRICTED` is never set programmatically (#8878:
-//! `TRUSTY_MPM_DISABLE_HOOKS` is — `divert_worker` stamps it on its worker, and
+//! #11536: `divert_worker` stamps the narrower `TRUSTY_MPM_DIVERT_WORKER`, and
 //! the trust-anchor floor runs ahead of both) — see [`pm_guard`]'s body for the exact reordering this
 //! required (Guard 1's check moved after the stdin payload read, specifically
 //! so this worktree check — which needs the payload — can run first). **This
@@ -213,16 +213,17 @@
 use std::path::{Path, PathBuf};
 
 use crate::commands::hook_stdin::read_stdin_payload_or_deny;
-use crate::commands::misc::{DISABLE_HOOKS_ENV, SUB_AGENT_ENV};
+use crate::commands::misc::{SUB_AGENT_ENV, hooks_disabled};
 use crate::commands::pm_guard_accounts;
+use crate::commands::pm_guard_bash::worktree_remove::live_root_removal::delete_refusal;
 use crate::commands::pm_guard_bash::{
-    CommitVerdict, DeleteTarget, DispatchIdentity, SHELL_EDIT_REASON, WorktreeRemoveVerdict,
+    CommitVerdict, DispatchIdentity, SHELL_EDIT_REASON, WorktreeRemoveVerdict,
     deny_linked_worktree_head_move, deny_main_checkout_head_move, docs_commit_deny_reason,
-    evaluate_bash_command, evaluate_destructive_delete_command,
-    evaluate_main_checkout_commit_command, evaluate_main_checkout_destructive_command,
-    evaluate_main_checkout_head_switch, evaluate_read_only_dispatch_command,
-    evaluate_secret_file_copy_command, evaluate_worktree_add, evaluate_worktree_remove_command,
-    extract_shell_edit_target, print_deny_then_audit, removal_recheck_deny, unclassifiable_reason,
+    evaluate_bash_command, evaluate_main_checkout_commit_command,
+    evaluate_main_checkout_destructive_command, evaluate_main_checkout_head_switch,
+    evaluate_read_only_dispatch_command, evaluate_secret_file_copy_command, evaluate_worktree_add,
+    evaluate_worktree_remove_command, extract_shell_edit_target, print_deny_then_audit,
+    removal_recheck_deny, unclassifiable_reason,
 };
 use crate::commands::pm_guard_budget::{self, BudgetDecision, DEFAULT_FILE_CHANGE_BUDGET};
 use crate::commands::pm_guard_build_lease;
@@ -320,8 +321,9 @@ const SOURCE_CODE_EXTENSIONS: &[&str] = &[
 /// and the explicit `TRUSTY_MPM_PM_UNRESTRICTED=1` operator bypass short-circuit
 /// to ALLOW right after the stdin payload is read and the #8878 trust-anchor
 /// floor has run — they lift EVERY other check below, including the absolute
-/// worktree-tmp guard. `TRUSTY_MPM_DISABLE_HOOKS` is also set programmatically,
-/// by `divert_worker::spawn_worker_at` on its `claude -p` worker. Nested MPM sub-agents (`CLAUDE_MPM_SUB_AGENT`) are
+/// worktree-tmp guard. `divert_worker::spawn_worker_at` sets the narrower
+/// `TRUSTY_MPM_DIVERT_WORKER` on its `claude -p` worker, which lifts the same
+/// checks but still carries the project rules (#11536). Nested MPM sub-agents (`CLAUDE_MPM_SUB_AGENT`) are
 /// different: that marker is stamped automatically by a spawn helper, not
 /// operator-decided per call, so it is checked LATER — after the worktree-tmp
 /// guard has already had a chance to fire (issue #3977; PR #3978 round 2) —
@@ -369,8 +371,8 @@ pub(crate) async fn pm_guard(url: &str, started: std::time::Instant) -> anyhow::
     // remainder runs here for every call; under a bypass so do the trust
     // anchors, `rm -rf` of a root and secret values, which the guarded path
     // reaches at their own sites below, in their original order.
-    let bypassed =
-        std::env::var_os(DISABLE_HOOKS_ENV).is_some() || pm_guard_floor::pm_unrestricted();
+    // #11536: a divert worker's `TRUSTY_MPM_DIVERT_WORKER` lifts enforcement too.
+    let bypassed = hooks_disabled() || pm_guard_floor::pm_unrestricted();
     let architect = ArchitectGate::ambient(&payload);
     if pm_guard_floor::deny_floors(url, &payload, &hook_cwd, &architect, bypassed).await {
         return Ok(());
@@ -378,10 +380,10 @@ pub(crate) async fn pm_guard(url: &str, started: std::time::Instant) -> anyhow::
     // Guard 2: universal opt-out for CI / build shells that can't edit
     // settings.json without a restart. Checked ahead of Guard 1 (a
     // reordering from this function's original shape — see the code-critic
-    // round 2 finding on PR #3978). #8878: `TRUSTY_MPM_DISABLE_HOOKS` IS set
-    // programmatically — `divert_worker::spawn_worker_at` stamps it on the
-    // `claude -p` worker it spawns — while `TRUSTY_MPM_PM_UNRESTRICTED` is
-    // not. Both keep lifting every rule below, including the ABSOLUTE
+    // round 2 finding on PR #3978). #8878, #11536: neither is set
+    // programmatically; `divert_worker::spawn_worker_at` stamps the narrower
+    // `TRUSTY_MPM_DIVERT_WORKER` on the `claude -p` worker it spawns, which
+    // lifts the same rules. Both keep lifting every rule below, including the ABSOLUTE
     // worktree-tmp guard: whoever sets either gets exactly that, bar the
     // trust-anchor floor above. That is a narrower claim than "operator-only",
     // though: Claude Code's `settings.json` `env` object can set either var
@@ -400,6 +402,8 @@ pub(crate) async fn pm_guard(url: &str, started: std::time::Instant) -> anyhow::
     // #7684: an operator escape hatch means hooks off, so the project-rules
     // carrier yields too and the hook prints nothing.
     if bypassed {
+        // #11536: a divert worker still carries the rules; an operator hatch does not.
+        pm_guard_accounts::emit_bypass_carrier(&payload, &hook_cwd);
         return Ok(());
     }
     // #7975 round 2: and a parsed payload that names no classifiable tool call
@@ -486,10 +490,12 @@ pub(crate) async fn pm_guard(url: &str, started: std::time::Instant) -> anyhow::
         // rule entirely — `git worktree remove` and `git branch -D`).
         // #8878: a root-class target already denied in the floor; D5 exempts
         // the Architect from the worktree class only.
-        if let Some(class) = evaluate_destructive_delete_command(command, &hook_cwd)
-            && !(class == DeleteTarget::Worktree && architect.is_architect())
+        // #12224: the live-root rule runs first, for every caller, so a refusal
+        // names the live session or pane holding the directory; `delete_refusal`
+        // then applies this rule.
+        if let Some((policy, reason)) = delete_refusal(command, &hook_cwd, architect.is_architect())
         {
-            refuse(&refused, &guard_policy::DESTRUCTIVE_DELETE, class.reason()).await;
+            refuse(&refused, policy, &reason).await;
             return Ok(());
         }
         // ABSOLUTE guard (issue #7122) — the same placement, and for the same

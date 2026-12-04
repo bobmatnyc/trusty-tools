@@ -154,6 +154,11 @@ pub struct OrphanSweepOutcome {
     /// Candidates a cancelled pass never started (#7619): tree and registry row
     /// untouched. Disjoint from `removed` and `partially_removed`.
     pub cancelled_unstarted: Vec<std::path::PathBuf>,
+    /// #12339: candidates kept for their pull-request state — an open PR, an
+    /// unreadable state, or a detached HEAD — each with its reason. Filled
+    /// under `dry_run` too, so the preview names the skip.
+    /// Test: `orphan_preview_names_the_open_pr_skip_12339`.
+    pub skipped_open_pr: Vec<super::super::worktree_open_pr_gate::OpenPrSkip>,
 }
 
 /// Per-sweep classification counts for the orphan sweep's one log line (#4323).

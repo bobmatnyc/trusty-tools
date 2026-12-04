@@ -1,0 +1,2909 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "57cb71a473231f47a03d972ca6591353691d12b3",
+  "scripts_tree": "b4c6b6833deb61759c9545ce11dfd82010183ec7",
+  "scripts": {
+   "dashboard_jsonl.py": "871099de2c1734a6a8e855578b3dedbb0dccfba2",
+   "dashboard_schema.py": "86d88516d389eaa4ed6c154b2e704f0f3fa22a22",
+   "dashboard_store.py": "88086b86edac333febeb2f4078bbf4769d6e41e3",
+   "datg_store.py": "47f9cd833c7eb21eb36ca3d54c22f95b845f1905",
+   "ids36.py": "c33da18526c2d101be65b915c9b4436b9880d36b",
+   "ilio-stop.py": "4e0a5abbf3fe00a4fee3456a69cc65187e3bd2ff",
+   "ilio.py": "74c28eb7a602f053f970545b552bd5ef109dd632",
+   "instructions_adr.py": "6ef418873e4ac414533b8046af715421d046da49",
+   "instructions_verify.py": "1ed63ba50a7fa175599745650a3f782e8357be9c",
+   "msg_limits.py": "823257c42e4325e9d89be9e3be103f1c21c6d78d",
+   "pending_hook_dedupe.py": "92e9d3380320c56e2ce235c03d7eefc5f1b135d6",
+   "task_tag.py": "cecf5a0671cf8eb9e88dca28a9a49063d9de4d9e",
+   "technical_level.py": "91732a1bc39c9c227edf251b5b4dd1bb6a32860d"
+  }
+ },
+ "now": 1790000000.5,
+ "state": {
+  "code": "aq",
+  "v": 3,
+  "next": {
+   "G": 2,
+   "D": 1,
+   "A": 1,
+   "T": 3
+  },
+  "config": {},
+  "goals": [
+   {
+    "id": "aq-G01",
+    "rank": 1,
+    "title": "Port the hooks",
+    "finish": "",
+    "status": "active",
+    "maps": ""
+   }
+  ],
+  "items": [],
+  "tasks": [
+   {
+    "id": "aq-T01",
+    "goal": "aq-G01",
+    "title": "Port the stop hook",
+    "status": "running",
+    "pct": 10,
+    "est": "",
+    "remaining": "",
+    "progress_note": "",
+    "created": "2026-11-30T10:00Z"
+   },
+   {
+    "id": "aq-T02",
+    "goal": "aq-G01",
+    "title": "Port the dedupe",
+    "status": "open",
+    "pct": 0,
+    "est": "",
+    "remaining": "",
+    "progress_note": "",
+    "created": "2026-11-30T10:00Z"
+   }
+  ],
+  "session": {}
+ },
+ "stop": [
+  {
+   "name": "valid-owner",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Ported.\\n```il\\ntask: aq-T01\\ndone: ported the reader\\npct: 20\\nnext: port the counter\\n```\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 1,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": true, \"valid\": true, \"reject\": \"\", \"chars\": 85, \"fields\": 4, \"free\": false}\n"
+   }
+  },
+  {
+   "name": "valid-poll",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 10:00Z] wake\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Ported.\\n```il\\ntask: aq-T01\\ndone: ported the reader\\npct: 20\\nnext: port the counter\\n```\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 1,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": true, \"valid\": true, \"reject\": \"\", \"chars\": 85, \"fields\": 4, \"free\": false}\n"
+   }
+  },
+  {
+   "name": "prose-owner",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"All done, here is the summary.\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": false, \"valid\": false, \"reject\": \"NO-BLOCK\", \"chars\": 30, \"fields\": 0, \"free\": false}\n"
+   }
+  },
+  {
+   "name": "prose-poll",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 10:00Z] wake\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"All done, here is the summary.\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "{\"decision\": \"block\", \"reason\": \"IL-REJECT NO-BLOCK il: end the turn with one ```il fenced block (end the turn with one ```il block (task, done, pct, next))\"}",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": false, \"valid\": false, \"reject\": \"NO-BLOCK\", \"chars\": 30, \"fields\": 0, \"free\": false}\n",
+    "stop-rejects.json": "{\"s1:0\": 1}"
+   }
+  },
+  {
+   "name": "prose-queued",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"a\"}]}}",
+    "{\"type\": \"attachment\", \"attachment\": {\"type\": \"queued_command\", \"prompt\": \"[relay from pm] hi\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"All done, here is the summary.\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "{\"decision\": \"block\", \"reason\": \"IL-REJECT NO-BLOCK il: end the turn with one ```il fenced block (end the turn with one ```il block (task, done, pct, next))\"}",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": false, \"valid\": false, \"reject\": \"NO-BLOCK\", \"chars\": 30, \"fields\": 0, \"free\": false}\n",
+    "stop-rejects.json": "{\"s1:2\": 1}"
+   }
+  },
+  {
+   "name": "prose-channel",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"<channel source=x>hi</channel>\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"All done, here is the summary.\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "{\"decision\": \"block\", \"reason\": \"IL-REJECT NO-BLOCK il: end the turn with one ```il fenced block (end the turn with one ```il block (task, done, pct, next))\"}",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": false, \"valid\": false, \"reject\": \"NO-BLOCK\", \"chars\": 30, \"fields\": 0, \"free\": false}\n",
+    "stop-rejects.json": "{\"s1:0\": 1}"
+   }
+  },
+  {
+   "name": "prose-channelx",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"<channelx>hi\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"All done, here is the summary.\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": false, \"valid\": false, \"reject\": \"NO-BLOCK\", \"chars\": 30, \"fields\": 0, \"free\": false}\n"
+   }
+  },
+  {
+   "name": "prose-tm",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"  [TM-relay] x\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"All done, here is the summary.\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "{\"decision\": \"block\", \"reason\": \"IL-REJECT NO-BLOCK il: end the turn with one ```il fenced block (end the turn with one ```il block (task, done, pct, next))\"}",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": false, \"valid\": false, \"reject\": \"NO-BLOCK\", \"chars\": 30, \"fields\": 0, \"free\": false}\n",
+    "stop-rejects.json": "{\"s1:0\": 1}"
+   }
+  },
+  {
+   "name": "prose-crosssession-ci",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[Cross-Session wake]\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"All done, here is the summary.\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "{\"decision\": \"block\", \"reason\": \"IL-REJECT NO-BLOCK il: end the turn with one ```il fenced block (end the turn with one ```il block (task, done, pct, next))\"}",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": false, \"valid\": false, \"reject\": \"NO-BLOCK\", \"chars\": 30, \"fields\": 0, \"free\": false}\n",
+    "stop-rejects.json": "{\"s1:0\": 1}"
+   }
+  },
+  {
+   "name": "order-owner",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"x\\n```il\\ntask: aq-T01\\npct: 20\\ndone: ported\\nnext: more\\n```\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "{\"decision\": \"block\", \"reason\": \"IL-REJECT ORDER task: fields in the order goal,task,done,pct,est,remaining,open,new,remind,close...\"}",
+   "stderr": "",
+   "exit": 0,
+   "applied": 1,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": true, \"valid\": false, \"reject\": \"ORDER\", \"chars\": 56, \"fields\": 4, \"free\": false}\n",
+    "stop-rejects.json": "{\"s1:0\": 1}"
+   }
+  },
+  {
+   "name": "missing-owner",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"x\\n```il\\ntask: aq-T01\\ndone: ported\\n```\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "{\"decision\": \"block\", \"reason\": \"IL-REJECT MISSING pct: required fields task,done,pct,next\"}",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": true, \"valid\": false, \"reject\": \"MISSING\", \"chars\": 37, \"fields\": 2, \"free\": false}\n",
+    "stop-rejects.json": "{\"s1:0\": 1}"
+   }
+  },
+  {
+   "name": "badfield-poll",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 10:00Z] wake\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"x\\n```il\\ntask: aq-T01\\ndone: ported\\npct: 20\\nnext: more\\nbogus: 1\\n```\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "{\"decision\": \"block\", \"reason\": \"IL-REJECT FIELD bogus: unknown field; allowed goal,task,done,pct,est,remaining,open,new,remind,close,next,delta,need,decided,act,evidence,refs,error,feedback,merge\"}",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": true, \"valid\": false, \"reject\": \"FIELD\", \"chars\": 65, \"fields\": 5, \"free\": false}\n",
+    "stop-rejects.json": "{\"s1:0\": 1}"
+   }
+  },
+  {
+   "name": "poll-warn-mode",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 10:00Z] wake\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"All done, here is the summary.\"}]}}"
+   ],
+   "env": {
+    "ILIO_MODE": "warn"
+   },
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": false, \"valid\": false, \"reject\": \"NO-BLOCK\", \"chars\": 30, \"fields\": 0, \"free\": false}\n"
+   }
+  },
+  {
+   "name": "poll-empty-mode",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 10:00Z] wake\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"All done, here is the summary.\"}]}}"
+   ],
+   "env": {
+    "ILIO_MODE": ""
+   },
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": false, \"valid\": false, \"reject\": \"NO-BLOCK\", \"chars\": 30, \"fields\": 0, \"free\": false}\n"
+   }
+  },
+  {
+   "name": "poll-second-reject",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 10:00Z] wake\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"All done, here is the summary.\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": "{\"s1:0\": 1}",
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "{\"decision\": \"block\", \"reason\": \"IL-REJECT NO-BLOCK il: end the turn with one ```il fenced block (end the turn with one ```il block (task, done, pct, next))\"}",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": false, \"valid\": false, \"reject\": \"NO-BLOCK\", \"chars\": 30, \"fields\": 0, \"free\": false}\n",
+    "stop-rejects.json": "{\"s1:0\": 2}"
+   }
+  },
+  {
+   "name": "poll-third-passes",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 10:00Z] wake\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"All done, here is the summary.\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": "{\"s1:0\": 2}",
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": false, \"valid\": false, \"reject\": \"NO-BLOCK\", \"chars\": 30, \"fields\": 0, \"free\": false}\n",
+    "stop-pass.log": "2026-09-21T14:13:20Z passed after 2 rejections: s1:0\n",
+    "stop-rejects.json": "{\"s1:0\": 2}"
+   }
+  },
+  {
+   "name": "poll-max-env",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 10:00Z] wake\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"All done, here is the summary.\"}]}}"
+   ],
+   "env": {
+    "ILIO_MAX_REJECTS": " 3 "
+   },
+   "apply": "ok",
+   "rejects": "{\"s1:0\": 2}",
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "{\"decision\": \"block\", \"reason\": \"IL-REJECT NO-BLOCK il: end the turn with one ```il fenced block (end the turn with one ```il block (task, done, pct, next))\"}",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": false, \"valid\": false, \"reject\": \"NO-BLOCK\", \"chars\": 30, \"fields\": 0, \"free\": false}\n",
+    "stop-rejects.json": "{\"s1:0\": 3}"
+   }
+  },
+  {
+   "name": "poll-max-zero",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 10:00Z] wake\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"All done, here is the summary.\"}]}}"
+   ],
+   "env": {
+    "ILIO_MAX_REJECTS": "0"
+   },
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": false, \"valid\": false, \"reject\": \"NO-BLOCK\", \"chars\": 30, \"fields\": 0, \"free\": false}\n",
+    "stop-pass.log": "2026-09-21T14:13:20Z passed after 0 rejections: s1:0\n"
+   }
+  },
+  {
+   "name": "poll-max-bad",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 10:00Z] wake\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"All done, here is the summary.\"}]}}"
+   ],
+   "env": {
+    "ILIO_MAX_REJECTS": "two"
+   },
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": false, \"valid\": false, \"reject\": \"NO-BLOCK\", \"chars\": 30, \"fields\": 0, \"free\": false}\n"
+   }
+  },
+  {
+   "name": "poll-rejects-trim",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 10:00Z] wake\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"All done, here is the summary.\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": "{\"k0\": 1, \"k1\": 1, \"k2\": 1, \"k3\": 1, \"k4\": 1, \"k5\": 1, \"k6\": 1, \"k7\": 1, \"k8\": 1, \"k9\": 1, \"k10\": 1, \"k11\": 1, \"k12\": 1, \"k13\": 1, \"k14\": 1, \"k15\": 1, \"k16\": 1, \"k17\": 1, \"k18\": 1, \"k19\": 1, \"k20\": 1, \"k21\": 1, \"k22\": 1, \"k23\": 1, \"k24\": 1, \"k25\": 1, \"k26\": 1, \"k27\": 1, \"k28\": 1, \"k29\": 1, \"k30\": 1, \"k31\": 1, \"k32\": 1, \"k33\": 1, \"k34\": 1, \"k35\": 1, \"k36\": 1, \"k37\": 1, \"k38\": 1, \"k39\": 1, \"k40\": 1, \"k41\": 1, \"k42\": 1, \"k43\": 1, \"k44\": 1, \"k45\": 1, \"k46\": 1, \"k47\": 1, \"k48\": 1, \"k49\": 1, \"k50\": 1, \"k51\": 1, \"k52\": 1, \"k53\": 1, \"k54\": 1}",
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "{\"decision\": \"block\", \"reason\": \"IL-REJECT NO-BLOCK il: end the turn with one ```il fenced block (end the turn with one ```il block (task, done, pct, next))\"}",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": false, \"valid\": false, \"reject\": \"NO-BLOCK\", \"chars\": 30, \"fields\": 0, \"free\": false}\n",
+    "stop-rejects.json": "{\"k5\": 1, \"k6\": 1, \"k7\": 1, \"k8\": 1, \"k9\": 1, \"k10\": 1, \"k11\": 1, \"k12\": 1, \"k13\": 1, \"k14\": 1, \"k15\": 1, \"k16\": 1, \"k17\": 1, \"k18\": 1, \"k19\": 1, \"k20\": 1, \"k21\": 1, \"k22\": 1, \"k23\": 1, \"k24\": 1, \"k25\": 1, \"k26\": 1, \"k27\": 1, \"k28\": 1, \"k29\": 1, \"k30\": 1, \"k31\": 1, \"k32\": 1, \"k33\": 1, \"k34\": 1, \"k35\": 1, \"k36\": 1, \"k37\": 1, \"k38\": 1, \"k39\": 1, \"k40\": 1, \"k41\": 1, \"k42\": 1, \"k43\": 1, \"k44\": 1, \"k45\": 1, \"k46\": 1, \"k47\": 1, \"k48\": 1, \"k49\": 1, \"k50\": 1, \"k51\": 1, \"k52\": 1, \"k53\": 1, \"k54\": 1, \"s1:0\": 1}"
+   }
+  },
+  {
+   "name": "poll-rejects-corrupt",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 10:00Z] wake\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"All done, here is the summary.\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": "{nope",
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "{\"decision\": \"block\", \"reason\": \"IL-REJECT NO-BLOCK il: end the turn with one ```il fenced block (end the turn with one ```il block (task, done, pct, next))\"}",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": false, \"valid\": false, \"reject\": \"NO-BLOCK\", \"chars\": 30, \"fields\": 0, \"free\": false}\n",
+    "stop-rejects.json": "{\"s1:0\": 1}"
+   }
+  },
+  {
+   "name": "poll-rejects-list",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 10:00Z] wake\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"All done, here is the summary.\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": "[1]",
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": false, \"valid\": false, \"reject\": \"NO-BLOCK\", \"chars\": 30, \"fields\": 0, \"free\": false}\n",
+    "stop-rejects.json": "[1]"
+   }
+  },
+  {
+   "name": "poll-rejects-str-count",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 10:00Z] wake\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"All done, here is the summary.\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": "{\"s1:0\": \"1\"}",
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": false, \"valid\": false, \"reject\": \"NO-BLOCK\", \"chars\": 30, \"fields\": 0, \"free\": false}\n",
+    "stop-rejects.json": "{\"s1:0\": \"1\"}"
+   }
+  },
+  {
+   "name": "poll-no-ilio-dir-pass",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 10:00Z] wake\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"All done, here is the summary.\"}]}}"
+   ],
+   "env": {
+    "ILIO_MAX_REJECTS": "0"
+   },
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": false,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": false, \"valid\": false, \"reject\": \"NO-BLOCK\", \"chars\": 30, \"fields\": 0, \"free\": false}\n",
+    "stop-pass.log": "2026-09-21T14:13:20Z passed after 0 rejections: s1:0\n"
+   }
+  },
+  {
+   "name": "apply-fails",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Ported.\\n```il\\ntask: aq-T01\\ndone: ported the reader\\npct: 20\\nnext: port the counter\\n```\"}]}}"
+   ],
+   "env": {},
+   "apply": "ledger locked",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "ilio-stop: apply failed: ledger locked\n",
+   "exit": 0,
+   "applied": 1,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": true, \"valid\": true, \"reject\": \"\", \"chars\": 85, \"fields\": 4, \"free\": false}\n"
+   }
+  },
+  {
+   "name": "order-apply-fails",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"x\\n```il\\ntask: aq-T01\\npct: 20\\ndone: ported\\nnext: more\\n```\"}]}}"
+   ],
+   "env": {},
+   "apply": "boom",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "{\"decision\": \"block\", \"reason\": \"IL-REJECT ORDER task: fields in the order goal,task,done,pct,est,remaining,open,new,remind,close...\"}",
+   "stderr": "ilio-stop: apply failed: boom\n",
+   "exit": 0,
+   "applied": 1,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": true, \"valid\": false, \"reject\": \"ORDER\", \"chars\": 56, \"fields\": 4, \"free\": false}\n",
+    "stop-rejects.json": "{\"s1:0\": 1}"
+   }
+  },
+  {
+   "name": "subagent",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"agent_id\": \"a1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 10:00Z] wake\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"All done, here is the summary.\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {}
+  },
+  {
+   "name": "headless",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 10:00Z] wake\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"All done, here is the summary.\"}]}}"
+   ],
+   "env": {
+    "CLAUDE_CODE_SESSION_ATTENDED": "0"
+   },
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {}
+  },
+  {
+   "name": "no-session-id",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 10:00Z] wake\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"All done, here is the summary.\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "{\"decision\": \"block\", \"reason\": \"IL-REJECT NO-BLOCK il: end the turn with one ```il fenced block (end the turn with one ```il block (task, done, pct, next))\"}",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": false, \"valid\": false, \"reject\": \"NO-BLOCK\", \"chars\": 30, \"fields\": 0, \"free\": false}\n",
+    "stop-rejects.json": "{\":0\": 1}"
+   }
+  },
+  {
+   "name": "int-session-id",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": 7}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 10:00Z] wake\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"All done, here is the summary.\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "{\"decision\": \"block\", \"reason\": \"IL-REJECT NO-BLOCK il: end the turn with one ```il fenced block (end the turn with one ```il block (task, done, pct, next))\"}",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": false, \"valid\": false, \"reject\": \"NO-BLOCK\", \"chars\": 30, \"fields\": 0, \"free\": false}\n",
+    "stop-rejects.json": "{\"7:0\": 1}"
+   }
+  },
+  {
+   "name": "tool-only",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 10:00Z] wake\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"tool_use\", \"id\": \"x\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {}
+  },
+  {
+   "name": "string-content",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 10:00Z] wake\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"content\": \"Ported.\\n```il\\ntask: aq-T01\\ndone: ported the reader\\npct: 20\\nnext: port the counter\\n```\"}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 1,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": true, \"valid\": true, \"reject\": \"\", \"chars\": 85, \"fields\": 4, \"free\": false}\n"
+   }
+  },
+  {
+   "name": "skips-bad-json",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 10:00Z] wake\"}}",
+    "not json",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"All done, here is the summary.\"}]}}",
+    ""
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "{\"decision\": \"block\", \"reason\": \"IL-REJECT NO-BLOCK il: end the turn with one ```il fenced block (end the turn with one ```il block (task, done, pct, next))\"}",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": false, \"valid\": false, \"reject\": \"NO-BLOCK\", \"chars\": 30, \"fields\": 0, \"free\": false}\n",
+    "stop-rejects.json": "{\"s1:0\": 1}"
+   }
+  },
+  {
+   "name": "list-line-raises",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 10:00Z] wake\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"All done, here is the summary.\"}]}}",
+    "[1]"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {}
+  },
+  {
+   "name": "content-int-raises",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 10:00Z] wake\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"content\": 5}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {}
+  },
+  {
+   "name": "content-zero",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 10:00Z] wake\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"content\": 0}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {}
+  },
+  {
+   "name": "text-int-raises",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 10:00Z] wake\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": 5}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {}
+  },
+  {
+   "name": "tool-result-skipped",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 10:00Z] wake\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"a\"}]}}",
+    "{\"type\": \"user\", \"message\": {\"content\": [{\"type\": \"tool_result\", \"content\": \"x\"}]}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"All done, here is the summary.\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "{\"decision\": \"block\", \"reason\": \"IL-REJECT NO-BLOCK il: end the turn with one ```il fenced block (end the turn with one ```il block (task, done, pct, next))\"}",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": false, \"valid\": false, \"reject\": \"NO-BLOCK\", \"chars\": 30, \"fields\": 0, \"free\": false}\n",
+    "stop-rejects.json": "{\"s1:0\": 1}"
+   }
+  },
+  {
+   "name": "meta-skipped",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"a\"}]}}",
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 10:00Z] wake\"}, \"isMeta\": true}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"All done, here is the summary.\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": false, \"valid\": false, \"reject\": \"NO-BLOCK\", \"chars\": 30, \"fields\": 0, \"free\": false}\n"
+   }
+  },
+  {
+   "name": "list-prompt",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": \"[poll\"}, {\"type\": \"text\", \"text\": \"x\"}]}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"All done, here is the summary.\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "{\"decision\": \"block\", \"reason\": \"IL-REJECT NO-BLOCK il: end the turn with one ```il fenced block (end the turn with one ```il block (task, done, pct, next))\"}",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": false, \"valid\": false, \"reject\": \"NO-BLOCK\", \"chars\": 30, \"fields\": 0, \"free\": false}\n",
+    "stop-rejects.json": "{\"s1:0\": 1}"
+   }
+  },
+  {
+   "name": "prompt-message-list-raises",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": [\"x\"]}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"All done, here is the summary.\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {}
+  },
+  {
+   "name": "prompt-text-int-raises",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"content\": [{\"type\": \"text\", \"text\": 1}]}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"All done, here is the summary.\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {}
+  },
+  {
+   "name": "blank-prompt-kept-last",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 10:00Z] wake\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"a\"}]}}",
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"   \"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"All done, here is the summary.\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "{\"decision\": \"block\", \"reason\": \"IL-REJECT NO-BLOCK il: end the turn with one ```il fenced block (end the turn with one ```il block (task, done, pct, next))\"}",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": false, \"valid\": false, \"reject\": \"NO-BLOCK\", \"chars\": 30, \"fields\": 0, \"free\": false}\n",
+    "stop-rejects.json": "{\"s1:0\": 1}"
+   }
+  },
+  {
+   "name": "ledger-missing",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 10:00Z] wake\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"All done, here is the summary.\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": null,
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {}
+  },
+  {
+   "name": "ledger-bad-shape",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 10:00Z] wake\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"All done, here is the summary.\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "{\"code\": \"aq\"}",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {}
+  },
+  {
+   "name": "stdin-not-json",
+   "stdin": "{nope",
+   "transcript": null,
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {}
+  },
+  {
+   "name": "stdin-list",
+   "stdin": "[1]",
+   "transcript": null,
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {}
+  },
+  {
+   "name": "no-transcript",
+   "stdin": "{\"transcript_path\": \"<W>/none.jsonl\"}",
+   "transcript": null,
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {}
+  },
+  {
+   "name": "ilio-session-env",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Ported.\\n```il\\ntask: aq-T01\\ndone: ported the reader\\npct: 20\\nnext: port the counter\\n```\"}]}}"
+   ],
+   "env": {
+    "ILIO_SESSION": "tm-other"
+   },
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 1,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-other\", \"has_block\": true, \"valid\": true, \"reject\": \"\", \"chars\": 85, \"fields\": 4, \"free\": false}\n"
+   }
+  },
+  {
+   "name": "unicode-len",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"caf\\u00e9 \\u2713 Ported.\\n```il\\ntask: aq-T01\\ndone: ported the reader\\npct: 20\\nnext: port the counter\\n```\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 1,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": true, \"valid\": true, \"reject\": \"\", \"chars\": 92, \"fields\": 4, \"free\": false}\n"
+   }
+  },
+  {
+   "name": "free-done",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Ported.\\n```il\\ntask: aq-T01\\ndone: free: idle\\npct: 20\\nnext: port the counter\\n```\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 1,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": true, \"valid\": true, \"reject\": \"\", \"chars\": 78, \"fields\": 4, \"free\": true}\n"
+   }
+  },
+  {
+   "name": "long-241-owner",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Ported.\\n```il\\ntask: aq-T01\\ndone: ported the reader\\npct: 20\\nnext: nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\\n```\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 1,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": true, \"valid\": true, \"reject\": \"\", \"chars\": 304, \"fields\": 4, \"free\": false}\n{\"ts\": \"2026-09-21T14:13:20Z\", \"event\": \"warn\", \"verb\": \"stop\", \"session\": \"tm-architect\", \"valid\": true, \"code\": \"LONG\", \"field\": \"next\", \"chars\": 304, \"fields\": 4}\n"
+   }
+  },
+  {
+   "name": "long-300-poll",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 10:00Z] wake\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Ported.\\n```il\\ntask: aq-T01\\ndone: ported the reader\\npct: 20\\nnext: nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\\n```\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 1,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": true, \"valid\": true, \"reject\": \"\", \"chars\": 363, \"fields\": 4, \"free\": false}\n{\"ts\": \"2026-09-21T14:13:20Z\", \"event\": \"warn\", \"verb\": \"stop\", \"session\": \"tm-architect\", \"valid\": true, \"code\": \"LONG\", \"field\": \"next\", \"chars\": 363, \"fields\": 4}\n"
+   }
+  },
+  {
+   "name": "long-400-owner",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Ported.\\n```il\\ntask: aq-T01\\ndone: ported the reader\\npct: 20\\nnext: nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\\n```\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 1,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": true, \"valid\": true, \"reject\": \"\", \"chars\": 463, \"fields\": 4, \"free\": false}\n{\"ts\": \"2026-09-21T14:13:20Z\", \"event\": \"warn\", \"verb\": \"stop\", \"session\": \"tm-architect\", \"valid\": true, \"code\": \"LONG\", \"field\": \"next\", \"chars\": 463, \"fields\": 4}\n"
+   }
+  },
+  {
+   "name": "long-240-owner",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Ported.\\n```il\\ntask: aq-T01\\ndone: ported the reader\\npct: 20\\nnext: nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\\n```\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 1,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": true, \"valid\": true, \"reject\": \"\", \"chars\": 303, \"fields\": 4, \"free\": false}\n"
+   }
+  },
+  {
+   "name": "long-401-owner",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Ported.\\n```il\\ntask: aq-T01\\ndone: ported the reader\\npct: 20\\nnext: nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\\n```\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "{\"decision\": \"block\", \"reason\": \"IL-REJECT LONG next: 401 > 400\"}",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": true, \"valid\": false, \"reject\": \"LONG\", \"chars\": 464, \"fields\": 4, \"free\": false}\n",
+    "stop-rejects.json": "{\"s1:0\": 1}"
+   }
+  },
+  {
+   "name": "long-401-poll",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 10:00Z] wake\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Ported.\\n```il\\ntask: aq-T01\\ndone: ported the reader\\npct: 20\\nnext: nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\\n```\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "{\"decision\": \"block\", \"reason\": \"IL-REJECT LONG next: 401 > 400\"}",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": true, \"valid\": false, \"reject\": \"LONG\", \"chars\": 464, \"fields\": 4, \"free\": false}\n",
+    "stop-rejects.json": "{\"s1:0\": 1}"
+   }
+  },
+  {
+   "name": "long-two-warns",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"hi\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Ported.\\n```il\\ntask: aq-T01\\ndone: dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\\npct: 20\\nnext: nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\\n```\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 1,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": true, \"valid\": true, \"reject\": \"\", \"chars\": 600, \"fields\": 4, \"free\": false}\n{\"ts\": \"2026-09-21T14:13:20Z\", \"event\": \"warn\", \"verb\": \"stop\", \"session\": \"tm-architect\", \"valid\": true, \"code\": \"LONG\", \"field\": \"done\", \"chars\": 600, \"fields\": 4}\n{\"ts\": \"2026-09-21T14:13:20Z\", \"event\": \"warn\", \"verb\": \"stop\", \"session\": \"tm-architect\", \"valid\": true, \"code\": \"LONG\", \"field\": \"next\", \"chars\": 600, \"fields\": 4}\n"
+   }
+  },
+  {
+   "name": "long-warn-mode",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 10:00Z] wake\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"Ported.\\n```il\\ntask: aq-T01\\ndone: ported the reader\\npct: 20\\nnext: nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\\n```\"}]}}"
+   ],
+   "env": {
+    "ILIO_MODE": "warn"
+   },
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": true, \"valid\": false, \"reject\": \"LONG\", \"chars\": 563, \"fields\": 4, \"free\": false}\n"
+   }
+  },
+  {
+   "name": "prose-poll-footer",
+   "stdin": "{\"transcript_path\": \"<W>/t.jsonl\", \"session_id\": \"s1\"}",
+   "transcript": [
+    "{\"type\": \"user\", \"message\": {\"role\": \"user\", \"content\": \"[poll 10:00Z] wake\"}}",
+    "{\"type\": \"assistant\", \"message\": {\"role\": \"assistant\", \"content\": [{\"type\": \"text\", \"text\": \"All done, here is the summary.\\nDashboard: [local](http://127.0.0.1:7890/) \\u2014 1 decisions, 0 blockers\"}]}}"
+   ],
+   "env": {},
+   "apply": "ok",
+   "rejects": null,
+   "ledger": "ok",
+   "ilio_dir": true,
+   "lib": null,
+   "stdout": "",
+   "stderr": "",
+   "exit": 0,
+   "applied": 0,
+   "files": {
+    "metrics.jsonl": "{\"ts\": \"2026-09-21T14:13:20Z\", \"session\": \"tm-architect\", \"has_block\": false, \"valid\": false, \"reject\": \"NO-BLOCK\", \"chars\": 99, \"fields\": 0, \"free\": false}\n"
+   }
+  }
+ ],
+ "dedupe": {
+  "decide": [
+   {
+    "ret": "USER STATE: active (owner signal)\nOWNER ANSWERS PENDING (relay now, r-183): dash:D2 (answer): pick fast; INTERACTIVE: D1 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx -> run scripts/start-architect-questions.sh D1; never a dialog in tm-architect; NUDGE N1: move it (relay to pm-a: check in and move it; then write nudge_cleared_at); NUDGE N2: move it too (relay to the owning PM: check in and move it; then write nudge_cleared_at); STATUS S1: how is it (write a status update, then status_at); S2 (status_request): plain; aq:T9 (architect_do): do the thing | task aq-T01 | session MISSING; T8 (architect_do): a titled do | task MISSING | session MISSING; ADDED #12 (issue, dashboard D9): add a page (added from the page, already filed; set il_steers K1 status filed); ADDED #13 (None, dashboard None): no type (added from the page, already filed; set il_steers K2 status filed)",
+    "name": "all-kinds",
+    "state": null,
+    "after": "{\"s1\": {\"fp\": \"[[\\\"D1\\\", \\\"interactive\\\", 3.0], [\\\"D2\\\", \\\"answer\\\", 5.0], [\\\"K1\\\", \\\"ask\\\", 6.0], [\\\"K2\\\", \\\"ask\\\", 6.0], [\\\"N1\\\", \\\"nudge\\\", 1.0], [\\\"N2\\\", \\\"nudge\\\", 1.0], [\\\"S1\\\", \\\"status_request\\\", 2.0], [\\\"S2\\\", \\\"status_request\\\", 2.0], [\\\"T8\\\", \\\"architect_do\\\", 4.0], [\\\"T9\\\", \\\"architect_do\\\", 4.0]]\", \"last\": 1790000000.5, \"us\": \"active\", \"us_last\": 1790000000.5}}",
+    "args": {
+     "items": [
+      {
+       "id": "D2",
+       "kind": "answer",
+       "at": 5.0,
+       "text": "pick fast",
+       "qid": "dash:D2"
+      },
+      {
+       "id": "D1",
+       "kind": "interactive",
+       "at": 3.0,
+       "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      },
+      {
+       "id": "N1",
+       "kind": "nudge",
+       "at": 1.0,
+       "text": "move it",
+       "session": "pm-a"
+      },
+      {
+       "id": "N2",
+       "kind": "nudge",
+       "at": 1.0,
+       "text": "move it too",
+       "session": ""
+      },
+      {
+       "id": "S1",
+       "kind": "status_request",
+       "at": 2.0,
+       "text": "how is it",
+       "via": "status_requested_at"
+      },
+      {
+       "id": "S2",
+       "kind": "status_request",
+       "at": 2.0,
+       "text": "plain",
+       "via": "other"
+      },
+      {
+       "id": "T9",
+       "kind": "architect_do",
+       "at": 4.0,
+       "text": "do the thing",
+       "qid": "aq:T9",
+       "task": "aq-T01"
+      },
+      {
+       "id": "T8",
+       "kind": "architect_do",
+       "at": 4.0,
+       "text": "t",
+       "title": "a titled do"
+      },
+      {
+       "id": "K1",
+       "kind": "ask",
+       "at": 6.0,
+       "text": "add a page",
+       "filed_as": "#12",
+       "type": "issue",
+       "dash": "D9"
+      },
+      {
+       "id": "K2",
+       "kind": "ask",
+       "at": 6.0,
+       "text": "no type",
+       "filed_as": "#13"
+      },
+      {
+       "id": "U1",
+       "kind": "owner_unpark_due",
+       "at": 7.0,
+       "text": "dropped"
+      }
+     ],
+     "session": "s1",
+     "us": "active",
+     "reason": "owner signal"
+    }
+   },
+   {
+    "ret": "USER STATE: away",
+    "name": "state-no-reason",
+    "state": null,
+    "after": "{\"s1\": {\"fp\": \"\", \"us\": \"away\", \"us_last\": 1790000000.5}}",
+    "args": {
+     "items": [],
+     "session": "s1",
+     "us": "away",
+     "reason": null
+    }
+   },
+   {
+    "ret": null,
+    "name": "nothing",
+    "state": null,
+    "after": "{\"s1\": {\"fp\": \"\"}}",
+    "args": {
+     "items": [],
+     "session": "s1",
+     "us": null,
+     "reason": null
+    }
+   },
+   {
+    "ret": null,
+    "name": "only-unpark",
+    "state": null,
+    "after": "{\"s1\": {\"fp\": \"\"}}",
+    "args": {
+     "items": [
+      {
+       "id": "U1",
+       "kind": "owner_unpark_due",
+       "at": 7.0,
+       "text": "dropped"
+      }
+     ],
+     "session": "s1",
+     "us": null,
+     "reason": null
+    }
+   },
+   {
+    "ret": null,
+    "name": "repeat-within",
+    "state": "{\"s1\": {\"fp\": \"[[\\\"D2\\\", \\\"answer\\\", 5.0]]\", \"last\": 1789999900.5}}",
+    "after": "{\"s1\": {\"fp\": \"[[\\\"D2\\\", \\\"answer\\\", 5.0]]\", \"last\": 1789999900.5}}",
+    "args": {
+     "items": [
+      {
+       "id": "D2",
+       "kind": "answer",
+       "at": 5.0,
+       "text": "pick fast",
+       "qid": "dash:D2"
+      }
+     ],
+     "session": "s1",
+     "us": null,
+     "reason": null
+    }
+   },
+   {
+    "ret": "OWNER ANSWERS PENDING (relay now, r-183): dash:D2 (answer): pick fast",
+    "name": "repeat-after",
+    "state": "{\"s1\": {\"fp\": \"[[\\\"D2\\\", \\\"answer\\\", 5.0]]\", \"last\": 1789999100.5}}",
+    "after": "{\"s1\": {\"fp\": \"[[\\\"D2\\\", \\\"answer\\\", 5.0]]\", \"last\": 1790000000.5}}",
+    "args": {
+     "items": [
+      {
+       "id": "D2",
+       "kind": "answer",
+       "at": 5.0,
+       "text": "pick fast",
+       "qid": "dash:D2"
+      }
+     ],
+     "session": "s1",
+     "us": null,
+     "reason": null
+    }
+   },
+   {
+    "ret": null,
+    "name": "repeat-str-last",
+    "state": "{\"s1\": {\"fp\": \"[[\\\"D2\\\", \\\"answer\\\", 5.0]]\", \"last\": \"1789999995.5\"}}",
+    "after": "{\"s1\": {\"fp\": \"[[\\\"D2\\\", \\\"answer\\\", 5.0]]\", \"last\": \"1789999995.5\"}}",
+    "args": {
+     "items": [
+      {
+       "id": "D2",
+       "kind": "answer",
+       "at": 5.0,
+       "text": "pick fast",
+       "qid": "dash:D2"
+      }
+     ],
+     "session": "s1",
+     "us": null,
+     "reason": null
+    }
+   },
+   {
+    "raises": "ValueError",
+    "name": "repeat-bad-last",
+    "state": "{\"s1\": {\"fp\": \"[[\\\"D2\\\", \\\"answer\\\", 5.0]]\", \"last\": \"soon\"}}",
+    "after": "{\"s1\": {\"fp\": \"[[\\\"D2\\\", \\\"answer\\\", 5.0]]\", \"last\": \"soon\"}}",
+    "args": {
+     "items": [
+      {
+       "id": "D2",
+       "kind": "answer",
+       "at": 5.0,
+       "text": "pick fast",
+       "qid": "dash:D2"
+      }
+     ],
+     "session": "s1",
+     "us": null,
+     "reason": null
+    }
+   },
+   {
+    "ret": null,
+    "name": "state-repeat",
+    "state": "{\"s1\": {\"us\": \"active\", \"us_last\": 1789999990.5}}",
+    "after": "{\"s1\": {\"us\": \"active\", \"us_last\": 1789999990.5, \"fp\": \"\"}}",
+    "args": {
+     "items": [],
+     "session": "s1",
+     "us": "active",
+     "reason": "r"
+    }
+   },
+   {
+    "ret": "USER STATE: active (r)",
+    "name": "state-change",
+    "state": "{\"s1\": {\"us\": \"away\", \"us_last\": 1789999990.5}}",
+    "after": "{\"s1\": {\"us\": \"active\", \"us_last\": 1790000000.5, \"fp\": \"\"}}",
+    "args": {
+     "items": [],
+     "session": "s1",
+     "us": "active",
+     "reason": "r"
+    }
+   },
+   {
+    "ret": null,
+    "name": "fp-cleared",
+    "state": "{\"s1\": {\"fp\": \"[[\\\"D2\\\", \\\"answer\\\", 5.0]]\", \"last\": 1.0}}",
+    "after": "{\"s1\": {\"fp\": \"\", \"last\": 1.0}}",
+    "args": {
+     "items": [],
+     "session": "s1",
+     "us": null,
+     "reason": null
+    }
+   },
+   {
+    "ret": null,
+    "name": "unchanged-no-write",
+    "state": "{\"s1\": {\"fp\": \"\", \"last\": 1.0}}",
+    "after": "{\"s1\": {\"fp\": \"\", \"last\": 1.0}}",
+    "args": {
+     "items": [],
+     "session": "s1",
+     "us": null,
+     "reason": null
+    }
+   },
+   {
+    "ret": "OWNER ANSWERS PENDING (relay now, r-183): dash:D2 (answer): pick fast",
+    "name": "evict",
+    "state": "{\"s0\": {\"fp\": \"x\", \"last\": 0.0}, \"s1\": {\"fp\": \"x\", \"last\": 1.0}, \"s2\": {\"fp\": \"x\", \"last\": 2.0}, \"s3\": {\"fp\": \"x\", \"last\": 3.0}, \"s4\": {\"fp\": \"x\", \"last\": 4.0}, \"s5\": {\"fp\": \"x\", \"last\": 5.0}, \"s6\": {\"fp\": \"x\", \"last\": 6.0}, \"s7\": {\"fp\": \"x\", \"last\": 7.0}, \"s8\": {\"fp\": \"x\", \"last\": 8.0}, \"s9\": {\"fp\": \"x\", \"last\": 9.0}, \"s10\": {\"fp\": \"x\", \"last\": 10.0}, \"s11\": {\"fp\": \"x\", \"last\": 11.0}, \"s12\": {\"fp\": \"x\", \"last\": 12.0}, \"s13\": {\"fp\": \"x\", \"last\": 13.0}, \"s14\": {\"fp\": \"x\", \"last\": 14.0}, \"s15\": {\"fp\": \"x\", \"last\": 15.0}, \"s16\": {\"fp\": \"x\", \"last\": 16.0}, \"s17\": {\"fp\": \"x\", \"last\": 17.0}, \"s18\": {\"fp\": \"x\", \"last\": 18.0}, \"s19\": {\"fp\": \"x\", \"last\": 19.0}}",
+    "after": "{\"s1\": {\"fp\": \"x\", \"last\": 1.0}, \"s2\": {\"fp\": \"x\", \"last\": 2.0}, \"s3\": {\"fp\": \"x\", \"last\": 3.0}, \"s4\": {\"fp\": \"x\", \"last\": 4.0}, \"s5\": {\"fp\": \"x\", \"last\": 5.0}, \"s6\": {\"fp\": \"x\", \"last\": 6.0}, \"s7\": {\"fp\": \"x\", \"last\": 7.0}, \"s8\": {\"fp\": \"x\", \"last\": 8.0}, \"s9\": {\"fp\": \"x\", \"last\": 9.0}, \"s10\": {\"fp\": \"x\", \"last\": 10.0}, \"s11\": {\"fp\": \"x\", \"last\": 11.0}, \"s12\": {\"fp\": \"x\", \"last\": 12.0}, \"s13\": {\"fp\": \"x\", \"last\": 13.0}, \"s14\": {\"fp\": \"x\", \"last\": 14.0}, \"s15\": {\"fp\": \"x\", \"last\": 15.0}, \"s16\": {\"fp\": \"x\", \"last\": 16.0}, \"s17\": {\"fp\": \"x\", \"last\": 17.0}, \"s18\": {\"fp\": \"x\", \"last\": 18.0}, \"s19\": {\"fp\": \"x\", \"last\": 19.0}, \"new\": {\"fp\": \"[[\\\"D2\\\", \\\"answer\\\", 5.0]]\", \"last\": 1790000000.5}}",
+    "args": {
+     "items": [
+      {
+       "id": "D2",
+       "kind": "answer",
+       "at": 5.0,
+       "text": "pick fast",
+       "qid": "dash:D2"
+      }
+     ],
+     "session": "new",
+     "us": null,
+     "reason": null
+    }
+   },
+   {
+    "ret": "OWNER ANSWERS PENDING (relay now, r-183): dash:D2 (answer): pick fast",
+    "name": "corrupt-state",
+    "state": "{nope",
+    "after": "{\"s1\": {\"fp\": \"[[\\\"D2\\\", \\\"answer\\\", 5.0]]\", \"last\": 1790000000.5}}",
+    "args": {
+     "items": [
+      {
+       "id": "D2",
+       "kind": "answer",
+       "at": 5.0,
+       "text": "pick fast",
+       "qid": "dash:D2"
+      }
+     ],
+     "session": "s1",
+     "us": null,
+     "reason": null
+    }
+   },
+   {
+    "ret": "OWNER ANSWERS PENDING (relay now, r-183): dash:D2 (answer): pick fast",
+    "name": "list-state",
+    "state": "[1, 2]",
+    "after": "{\"s1\": {\"fp\": \"[[\\\"D2\\\", \\\"answer\\\", 5.0]]\", \"last\": 1790000000.5}}",
+    "args": {
+     "items": [
+      {
+       "id": "D2",
+       "kind": "answer",
+       "at": 5.0,
+       "text": "pick fast",
+       "qid": "dash:D2"
+      }
+     ],
+     "session": "s1",
+     "us": null,
+     "reason": null
+    }
+   },
+   {
+    "raises": "AttributeError",
+    "name": "prev-list-raises",
+    "state": "{\"s1\": [1]}",
+    "after": "{\"s1\": [1]}",
+    "args": {
+     "items": [
+      {
+       "id": "D2",
+       "kind": "answer",
+       "at": 5.0,
+       "text": "pick fast",
+       "qid": "dash:D2"
+      }
+     ],
+     "session": "s1",
+     "us": null,
+     "reason": null
+    }
+   },
+   {
+    "raises": "KeyError",
+    "name": "missing-id-raises",
+    "state": null,
+    "after": null,
+    "args": {
+     "items": [
+      {
+       "kind": "x",
+       "at": 1
+      }
+     ],
+     "session": "s1",
+     "us": null,
+     "reason": null
+    }
+   },
+   {
+    "raises": "TypeError",
+    "name": "mixed-at-raises",
+    "state": null,
+    "after": null,
+    "args": {
+     "items": [
+      {
+       "id": "a",
+       "kind": "k",
+       "at": 1
+      },
+      {
+       "id": "a",
+       "kind": "k",
+       "at": "z"
+      }
+     ],
+     "session": "s1",
+     "us": null,
+     "reason": null
+    }
+   },
+   {
+    "ret": "OWNER ANSWERS PENDING (relay now, r-183): a (k): t; a (k): u",
+    "name": "int-at",
+    "state": null,
+    "after": "{\"s1\": {\"fp\": \"[[\\\"a\\\", \\\"k\\\", 1.5], [\\\"a\\\", \\\"k\\\", 2]]\", \"last\": 1790000000.5}}",
+    "args": {
+     "items": [
+      {
+       "id": "a",
+       "kind": "k",
+       "at": 2,
+       "text": "t"
+      },
+      {
+       "id": "a",
+       "kind": "k",
+       "at": 1.5,
+       "text": "u"
+      }
+     ],
+     "session": "s1",
+     "us": null,
+     "reason": null
+    }
+   },
+   {
+    "ret": "OWNER ANSWERS PENDING (relay now, r-183): a (k): ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé✓",
+    "name": "unicode-text",
+    "state": null,
+    "after": "{\"s1\": {\"fp\": \"[[\\\"a\\\", \\\"k\\\", 1]]\", \"last\": 1790000000.5}}",
+    "args": {
+     "items": [
+      {
+       "id": "a",
+       "kind": "k",
+       "at": 1,
+       "text": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé✓"
+      }
+     ],
+     "session": "s1",
+     "us": null,
+     "reason": null
+    }
+   }
+  ],
+  "level": [
+   {
+    "ret": "TECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)",
+    "name": "level-first",
+    "state": null,
+    "after": "{\"s1\": {\"tl\": \"engineer\", \"tl_last\": 1790000000.5}}",
+    "args": {
+     "level": "engineer"
+    }
+   },
+   {
+    "ret": "TECHNICAL LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)",
+    "name": "level-unknown",
+    "state": null,
+    "after": "{\"s1\": {\"tl\": \"pm\", \"tl_last\": 1790000000.5}}",
+    "args": {
+     "level": "wizard"
+    }
+   },
+   {
+    "ret": null,
+    "name": "level-repeat",
+    "state": "{\"s1\": {\"fp\": \"x\", \"tl\": \"cto\", \"tl_last\": 1789999995.5}}",
+    "after": "{\"s1\": {\"fp\": \"x\", \"tl\": \"cto\", \"tl_last\": 1789999995.5}}",
+    "args": {
+     "level": "cto"
+    }
+   },
+   {
+    "ret": "TECHNICAL LEVEL: cto (risk to production and customers, cost, reversibility, the contract at stake; line detail stays in the brief)",
+    "name": "level-after",
+    "state": "{\"s1\": {\"tl\": \"cto\", \"tl_last\": 1789999099.5, \"us\": \"a\"}}",
+    "after": "{\"s1\": {\"tl\": \"cto\", \"tl_last\": 1790000000.5, \"us\": \"a\"}}",
+    "args": {
+     "level": "cto"
+    }
+   },
+   {
+    "ret": "TECHNICAL LEVEL: cto (risk to production and customers, cost, reversibility, the contract at stake; line detail stays in the brief)",
+    "name": "level-change",
+    "state": "{\"s1\": {\"tl\": \"pm\", \"tl_last\": 1789999995.5}}",
+    "after": "{\"s1\": {\"tl\": \"cto\", \"tl_last\": 1790000000.5}}",
+    "args": {
+     "level": "cto"
+    }
+   }
+  ],
+  "unread": [
+   {
+    "ret": "MSG 1",
+    "name": "unread-first",
+    "state": null,
+    "after": "{\"unread:s1\": {\"fp\": \"MSG 1\", \"last\": 1790000000.5}}",
+    "args": {
+     "text": "MSG 1",
+     "force": false
+    }
+   },
+   {
+    "ret": null,
+    "name": "unread-same",
+    "state": "{\"unread:s1\": {\"fp\": \"MSG 1\", \"last\": 1789999995.5}}",
+    "after": "{\"unread:s1\": {\"fp\": \"MSG 1\", \"last\": 1789999995.5}}",
+    "args": {
+     "text": "MSG 1",
+     "force": false
+    }
+   },
+   {
+    "ret": "MSG 1",
+    "name": "unread-same-prompt",
+    "state": "{\"unread:s1\": {\"fp\": \"MSG 1\", \"last\": 1789999995.5}}",
+    "after": "{\"unread:s1\": {\"fp\": \"MSG 1\", \"last\": 1790000000.5}}",
+    "args": {
+     "text": "MSG 1",
+     "force": true
+    }
+   },
+   {
+    "ret": "MSG 1",
+    "name": "unread-same-prompt-list",
+    "state": "{\"unread:s1\": [1]}",
+    "after": "{\"unread:s1\": {\"fp\": \"MSG 1\", \"last\": 1790000000.5}}",
+    "args": {
+     "text": "MSG 1",
+     "force": true
+    }
+   },
+   {
+    "ret": "MSG 1",
+    "name": "unread-changed",
+    "state": "{\"unread:s1\": {\"fp\": \"MSG 0\", \"last\": 1789999995.5}}",
+    "after": "{\"unread:s1\": {\"fp\": \"MSG 1\", \"last\": 1790000000.5}}",
+    "args": {
+     "text": "MSG 1",
+     "force": false
+    }
+   },
+   {
+    "ret": null,
+    "name": "unread-empty-clears",
+    "state": "{\"unread:s1\": {\"fp\": \"MSG 0\", \"last\": 1.0}, \"s1\": {}}",
+    "after": "{\"s1\": {}}",
+    "args": {
+     "text": "",
+     "force": false
+    }
+   },
+   {
+    "ret": null,
+    "name": "unread-empty-none",
+    "state": null,
+    "after": null,
+    "args": {
+     "text": null,
+     "force": false
+    }
+   },
+   {
+    "raises": "ValueError",
+    "name": "unread-bad-last",
+    "state": "{\"unread:s1\": {\"fp\": \"MSG 1\", \"last\": \"x\"}}",
+    "after": "{\"unread:s1\": {\"fp\": \"MSG 1\", \"last\": \"x\"}}",
+    "args": {
+     "text": "MSG 1",
+     "force": false
+    }
+   }
+  ],
+  "intake": [
+   {
+    "ret": "UNFILED: 2",
+    "name": "intake-first",
+    "state": null,
+    "after": "{\"intake:s1\": {\"fp\": \"UNFILED: 2\", \"last\": 1790000000.5}}",
+    "args": {
+     "text": "UNFILED: 2",
+     "force": false
+    }
+   },
+   {
+    "ret": null,
+    "name": "intake-same",
+    "state": "{\"intake:s1\": {\"fp\": \"UNFILED: 2\", \"last\": 1789999995.5}}",
+    "after": "{\"intake:s1\": {\"fp\": \"UNFILED: 2\", \"last\": 1789999995.5}}",
+    "args": {
+     "text": "UNFILED: 2",
+     "force": false
+    }
+   },
+   {
+    "ret": "UNFILED: 2",
+    "name": "intake-old",
+    "state": "{\"intake:s1\": {\"fp\": \"UNFILED: 2\", \"last\": 1789999100.5}}",
+    "after": "{\"intake:s1\": {\"fp\": \"UNFILED: 2\", \"last\": 1790000000.5}}",
+    "args": {
+     "text": "UNFILED: 2",
+     "force": false
+    }
+   },
+   {
+    "ret": null,
+    "name": "intake-clear",
+    "state": "{\"intake:s1\": {\"fp\": \"UNFILED: 2\", \"last\": 1.0}}",
+    "after": "{}",
+    "args": {
+     "text": "",
+     "force": false
+    }
+   },
+   {
+    "ret": null,
+    "name": "intake-none",
+    "state": null,
+    "after": null,
+    "args": {
+     "text": null,
+     "force": false
+    }
+   }
+  ],
+  "owner": [
+   {
+    "d": {
+     "hook_event_name": "UserPromptSubmit",
+     "prompt": "hello"
+    },
+    "ret": true
+   },
+   {
+    "d": {
+     "hook_event_name": "UserPromptSubmit",
+     "prompt": "  hello"
+    },
+    "ret": true
+   },
+   {
+    "d": {
+     "hook_event_name": "UserPromptSubmit",
+     "prompt": ""
+    },
+    "ret": false
+   },
+   {
+    "d": {
+     "hook_event_name": "UserPromptSubmit",
+     "prompt": "   "
+    },
+    "ret": false
+   },
+   {
+    "d": {
+     "hook_event_name": "UserPromptSubmit",
+     "prompt": "[poll 1]"
+    },
+    "ret": false
+   },
+   {
+    "d": {
+     "hook_event_name": "UserPromptSubmit",
+     "prompt": "[Poll x"
+    },
+    "ret": false
+   },
+   {
+    "d": {
+     "hook_event_name": "UserPromptSubmit",
+     "prompt": " [heartbeat"
+    },
+    "ret": false
+   },
+   {
+    "d": {
+     "hook_event_name": "UserPromptSubmit",
+     "prompt": "[handback"
+    },
+    "ret": false
+   },
+   {
+    "d": {
+     "hook_event_name": "UserPromptSubmit",
+     "prompt": "[relay"
+    },
+    "ret": false
+   },
+   {
+    "d": {
+     "hook_event_name": "UserPromptSubmit",
+     "prompt": "[mcp"
+    },
+    "ret": false
+   },
+   {
+    "d": {
+     "hook_event_name": "UserPromptSubmit",
+     "prompt": "[cross-session"
+    },
+    "ret": false
+   },
+   {
+    "d": {
+     "hook_event_name": "UserPromptSubmit",
+     "prompt": "[tm-x"
+    },
+    "ret": false
+   },
+   {
+    "d": {
+     "hook_event_name": "UserPromptSubmit",
+     "prompt": "<channel a>"
+    },
+    "ret": false
+   },
+   {
+    "d": {
+     "hook_event_name": "UserPromptSubmit",
+     "prompt": "<channelx>"
+    },
+    "ret": false
+   },
+   {
+    "d": {
+     "hook_event_name": "UserPromptSubmit",
+     "prompt": "<cross-session x"
+    },
+    "ret": false
+   },
+   {
+    "d": {
+     "hook_event_name": "UserPromptSubmit",
+     "prompt": "<task>"
+    },
+    "ret": false
+   },
+   {
+    "d": {
+     "hook_event_name": "UserPromptSubmit",
+     "prompt": "/clear"
+    },
+    "ret": false
+   },
+   {
+    "d": {
+     "hook_event_name": "UserPromptSubmit",
+     "prompt": "Resume from the Architect IL: go"
+    },
+    "ret": false
+   },
+   {
+    "d": {
+     "hook_event_name": "UserPromptSubmit",
+     "prompt": "[daily goal reconcile] x"
+    },
+    "ret": false
+   },
+   {
+    "d": {
+     "hook_event_name": "UserPromptSubmit",
+     "prompt": "[Ann chat main 1] hi"
+    },
+    "ret": true
+   },
+   {
+    "d": {
+     "hook_event_name": "UserPromptSubmit",
+     "prompt": "ſx"
+    },
+    "ret": true
+   },
+   {
+    "d": {
+     "hook_event_name": "UserPromptSubmit",
+     "prompt": "[croſſ-session"
+    },
+    "ret": false
+   },
+   {
+    "d": {
+     "hook_event_name": "UserPromptSubmit",
+     "prompt": "[handbacK"
+    },
+    "ret": false
+   },
+   {
+    "d": {
+     "hook_event_name": "UserPromptSubmit",
+     "prompt": "[heartbeat"
+    },
+    "ret": false
+   },
+   {
+    "d": {
+     "hook_event_name": "PostToolUse",
+     "prompt": "hi"
+    },
+    "ret": false
+   },
+   {
+    "d": {
+     "prompt": "hi"
+    },
+    "ret": false
+   },
+   {
+    "d": {
+     "hook_event_name": "UserPromptSubmit",
+     "prompt": null
+    },
+    "ret": false
+   },
+   {
+    "d": {
+     "hook_event_name": "UserPromptSubmit",
+     "prompt": 5
+    },
+    "ret": true
+   },
+   {
+    "d": {
+     "hook_event_name": "UserPromptSubmit"
+    },
+    "ret": false
+   }
+  ],
+  "build": [
+   {
+    "name": "empty",
+    "d": {},
+    "src": {},
+    "state": null,
+    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"TECHNICAL LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\"}}",
+    "stderr": "",
+    "calls": [
+     [
+      "sync_signal"
+     ]
+    ],
+    "after": "{\"\": {\"fp\": \"\", \"tl\": \"pm\", \"tl_last\": 1790000000.5}}"
+   },
+   {
+    "name": "not-dict",
+    "d": [
+     1
+    ],
+    "src": {},
+    "state": null,
+    "stdout": "",
+    "stderr": "",
+    "calls": []
+   },
+   {
+    "name": "subagent",
+    "d": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "s1",
+     "agent_id": "a"
+    },
+    "src": {
+     "pending": [
+      {
+       "id": "D2",
+       "kind": "answer",
+       "at": 5.0,
+       "text": "pick fast",
+       "qid": "dash:D2"
+      },
+      {
+       "id": "N1",
+       "kind": "nudge",
+       "at": 1.0,
+       "text": "move it",
+       "session": "pm-a"
+      }
+     ]
+    },
+    "state": null,
+    "stdout": "",
+    "stderr": "",
+    "calls": []
+   },
+   {
+    "name": "ptu-everything",
+    "d": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "s1"
+    },
+    "src": {
+     "pending": [
+      {
+       "id": "D2",
+       "kind": "answer",
+       "at": 5.0,
+       "text": "pick fast",
+       "qid": "dash:D2"
+      },
+      {
+       "id": "N1",
+       "kind": "nudge",
+       "at": 1.0,
+       "text": "move it",
+       "session": "pm-a"
+      }
+     ],
+     "effective": {
+      "state": "active",
+      "reason": "owner turn"
+     },
+     "level": "engineer",
+     "inject": "PM MESSAGES: 1 unread",
+     "intake": "UNFILED: 1",
+     "remind": {
+      "exists": true,
+      "ack": [
+       [
+        "aq-T01#1"
+       ],
+       [
+        "aq-T02#9: no such reminder"
+       ]
+      ],
+      "footer": "REMINDERS: aq-T01#2 due 10:00Z",
+      "rows": [
+       1
+      ]
+     },
+     "stalled": "STALLED: x",
+     "unasked": "OWNER WAIT: y"
+    },
+    "state": null,
+    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"USER STATE: active (owner turn)\\nOWNER ANSWERS PENDING (relay now, r-183): dash:D2 (answer): pick fast; NUDGE N1: move it (relay to pm-a: check in and move it; then write nudge_cleared_at)\\nTECHNICAL LEVEL: engineer (full technical terms, module names, root cause and trade-offs, 6-10 sentences with a short evidence list)\\nPM MESSAGES: 1 unread\\nUNFILED: 1\\nREMINDERS DUE (fired, not acked; act on them this turn, the footer carries them until <OWNER> acks with `ack <id>`): aq-T01#2 due 10:00Z\"}}",
+    "stderr": "",
+    "calls": [
+     [
+      "sync_signal"
+     ]
+    ],
+    "after": "{\"s1\": {\"fp\": \"[[\\\"D2\\\", \\\"answer\\\", 5.0], [\\\"N1\\\", \\\"nudge\\\", 1.0]]\", \"last\": 1790000000.5, \"us\": \"active\", \"us_last\": 1790000000.5, \"tl\": \"engineer\", \"tl_last\": 1790000000.5}, \"unread:s1\": {\"fp\": \"PM MESSAGES: 1 unread\", \"last\": 1790000000.5}, \"intake:s1\": {\"fp\": \"UNFILED: 1\", \"last\": 1790000000.5}, \"remind:s1\": {\"fp\": \"aq-T01#2 due 10:00Z\", \"last\": 1790000000.5}}"
+   },
+   {
+    "name": "ups-owner-everything",
+    "d": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "s1",
+     "prompt": "ack aq-T01#1 "
+    },
+    "src": {
+     "pending": [
+      {
+       "id": "D2",
+       "kind": "answer",
+       "at": 5.0,
+       "text": "pick fast",
+       "qid": "dash:D2"
+      },
+      {
+       "id": "N1",
+       "kind": "nudge",
+       "at": 1.0,
+       "text": "move it",
+       "session": "pm-a"
+      }
+     ],
+     "effective": {
+      "state": "active",
+      "reason": "owner turn"
+     },
+     "level": "cto",
+     "inject": "PM MESSAGES: 1 unread",
+     "names": "NAMES: pm-a = alpha",
+     "intake": "UNFILED: 1",
+     "remind": {
+      "exists": true,
+      "ack": [
+       [
+        "aq-T01#1"
+       ],
+       [
+        "aq-T02#9: no such reminder"
+       ]
+      ],
+      "footer": "REMINDERS: aq-T01#2 due 10:00Z",
+      "rows": [
+       1
+      ]
+     },
+     "stalled": "STALLED: x",
+     "unasked": "OWNER WAIT: y"
+    },
+    "state": null,
+    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"USER STATE: active (owner turn)\\nOWNER ANSWERS PENDING (relay now, r-183): dash:D2 (answer): pick fast; NUDGE N1: move it (relay to pm-a: check in and move it; then write nudge_cleared_at)\\nTECHNICAL LEVEL: cto (risk to production and customers, cost, reversibility, the contract at stake; line detail stays in the brief)\\nPM MESSAGES: 1 unread\\nNAMES: pm-a = alpha\\nUNFILED: 1\\nREMINDERS ACKED by the owner: aq-T01#1\\nREMINDER ACK FAILED: aq-T02#9: no such reminder\\nREMINDERS DUE (fired, not acked; act on them this turn, the footer carries them until <OWNER> acks with `ack <id>`): aq-T01#2 due 10:00Z\\nSTALLED: x\\nOWNER WAIT: y\"}}",
+    "stderr": "",
+    "calls": [
+     [
+      "record_signal",
+      "turn in tm-architect"
+     ],
+     [
+      "sync_signal"
+     ],
+     [
+      "ack",
+      "ack aq-T01#1"
+     ]
+    ],
+    "after": "{\"s1\": {\"fp\": \"[[\\\"D2\\\", \\\"answer\\\", 5.0], [\\\"N1\\\", \\\"nudge\\\", 1.0]]\", \"last\": 1790000000.5, \"us\": \"active\", \"us_last\": 1790000000.5, \"tl\": \"cto\", \"tl_last\": 1790000000.5}, \"unread:s1\": {\"fp\": \"PM MESSAGES: 1 unread\", \"last\": 1790000000.5}, \"intake:s1\": {\"fp\": \"UNFILED: 1\", \"last\": 1790000000.5}, \"remind:s1\": {\"fp\": \"aq-T01#2 due 10:00Z\", \"last\": 1790000000.5}}"
+   },
+   {
+    "name": "ups-poll",
+    "d": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "s1",
+     "prompt": "[poll 1]"
+    },
+    "src": {
+     "names": "NAMES: never",
+     "remind": {
+      "exists": true,
+      "ack": [
+       [
+        "aq-T01#1"
+       ],
+       [
+        "aq-T02#9: no such reminder"
+       ]
+      ],
+      "footer": "REMINDERS: aq-T01#2 due 10:00Z",
+      "rows": [
+       1
+      ]
+     },
+     "stalled": "S"
+    },
+    "state": null,
+    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"TECHNICAL LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\\nREMINDERS DUE (fired, not acked; act on them this turn, the footer carries them until <OWNER> acks with `ack <id>`): aq-T01#2 due 10:00Z\\nS\"}}",
+    "stderr": "",
+    "calls": [
+     [
+      "sync_signal"
+     ]
+    ],
+    "after": "{\"s1\": {\"fp\": \"\", \"tl\": \"pm\", \"tl_last\": 1790000000.5}, \"remind:s1\": {\"fp\": \"aq-T01#2 due 10:00Z\", \"last\": 1790000000.5}}"
+   },
+   {
+    "name": "throttled-ptu",
+    "d": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "s1"
+    },
+    "src": {
+     "pending": [
+      {
+       "id": "D2",
+       "kind": "answer",
+       "at": 5.0,
+       "text": "pick fast",
+       "qid": "dash:D2"
+      },
+      {
+       "id": "N1",
+       "kind": "nudge",
+       "at": 1.0,
+       "text": "move it",
+       "session": "pm-a"
+      }
+     ],
+     "effective": {
+      "state": "active",
+      "reason": "owner turn"
+     },
+     "level": "pm",
+     "inject": "M",
+     "intake": "I",
+     "remind": {
+      "exists": true,
+      "ack": [
+       [
+        "aq-T01#1"
+       ],
+       [
+        "aq-T02#9: no such reminder"
+       ]
+      ],
+      "footer": "REMINDERS: same",
+      "rows": [
+       1
+      ]
+     }
+    },
+    "state": "{\"s1\": {\"fp\": \"[[\\\"D2\\\", \\\"answer\\\", 5.0], [\\\"N1\\\", \\\"nudge\\\", 1.0]]\", \"last\": 1789999995.5, \"us\": \"active\", \"us_last\": 1789999995.5, \"tl\": \"pm\", \"tl_last\": 1789999995.5}, \"unread:s1\": {\"fp\": \"M\", \"last\": 1789999995.5}, \"intake:s1\": {\"fp\": \"I\", \"last\": 1789999995.5}, \"remind:s1\": {\"fp\": \"same\", \"last\": 1789999995.5}}",
+    "stdout": "",
+    "stderr": "",
+    "calls": [
+     [
+      "sync_signal"
+     ]
+    ],
+    "after": "{\"s1\": {\"fp\": \"[[\\\"D2\\\", \\\"answer\\\", 5.0], [\\\"N1\\\", \\\"nudge\\\", 1.0]]\", \"last\": 1789999995.5, \"us\": \"active\", \"us_last\": 1789999995.5, \"tl\": \"pm\", \"tl_last\": 1789999995.5}, \"unread:s1\": {\"fp\": \"M\", \"last\": 1789999995.5}, \"intake:s1\": {\"fp\": \"I\", \"last\": 1789999995.5}, \"remind:s1\": {\"fp\": \"same\", \"last\": 1789999995.5}}"
+   },
+   {
+    "name": "signal-fails",
+    "d": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "s1",
+     "prompt": "hi"
+    },
+    "src": {
+     "record_signal": {
+      "raise": [
+       "ValueError",
+       "store refused"
+      ]
+     },
+     "effective": {
+      "state": "active",
+      "reason": "owner turn"
+     }
+    },
+    "state": null,
+    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"USER STATE: active (owner turn)\\nTECHNICAL LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\"}}",
+    "stderr": "owner signal not recorded: ValueError('store refused')\n",
+    "calls": [
+     [
+      "record_signal",
+      "turn in tm-architect"
+     ]
+    ],
+    "after": "{\"s1\": {\"fp\": \"\", \"us\": \"active\", \"us_last\": 1790000000.5, \"tl\": \"pm\", \"tl_last\": 1790000000.5}}"
+   },
+   {
+    "name": "sync-fails",
+    "d": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "s1"
+    },
+    "src": {
+     "sync_signal": {
+      "raise": [
+       "PermissionError",
+       "locked"
+      ]
+     },
+     "effective": {
+      "state": "active",
+      "reason": "owner turn"
+     }
+    },
+    "state": null,
+    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"USER STATE: active (owner turn)\\nTECHNICAL LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\"}}",
+    "stderr": "owner signal not recorded: PermissionError('locked')\n",
+    "calls": [
+     [
+      "sync_signal"
+     ]
+    ],
+    "after": "{\"s1\": {\"fp\": \"\", \"us\": \"active\", \"us_last\": 1790000000.5, \"tl\": \"pm\", \"tl_last\": 1790000000.5}}"
+   },
+   {
+    "name": "pending-oserror",
+    "d": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "s1"
+    },
+    "src": {
+     "pending": {
+      "raise": [
+       "FileNotFoundError",
+       "no queue"
+      ]
+     },
+     "level": "cto",
+     "inject": "M"
+    },
+    "state": null,
+    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"M\"}}",
+    "stderr": "",
+    "calls": [
+     [
+      "sync_signal"
+     ]
+    ],
+    "after": "{\"unread:s1\": {\"fp\": \"M\", \"last\": 1790000000.5}}"
+   },
+   {
+    "name": "pending-keyerror",
+    "d": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "s1"
+    },
+    "src": {
+     "pending": {
+      "raise": [
+       "KeyError",
+       "id"
+      ]
+     },
+     "inject": "M"
+    },
+    "state": null,
+    "raises": "KeyError",
+    "stdout": "",
+    "stderr": "",
+    "calls": [
+     [
+      "sync_signal"
+     ]
+    ]
+   },
+   {
+    "name": "decide-raises",
+    "d": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "s1"
+    },
+    "src": {
+     "pending": [
+      {
+       "kind": "x",
+       "at": 1
+      }
+     ],
+     "inject": "M"
+    },
+    "state": null,
+    "raises": "KeyError",
+    "stdout": "",
+    "stderr": "",
+    "calls": [
+     [
+      "sync_signal"
+     ]
+    ]
+   },
+   {
+    "name": "level-fails",
+    "d": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "s1"
+    },
+    "src": {
+     "effective": {
+      "state": "active",
+      "reason": "owner turn"
+     },
+     "level": {
+      "raise": [
+       "ValueError",
+       "bad level"
+      ]
+     }
+    },
+    "state": null,
+    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"USER STATE: active (owner turn)\"}}",
+    "stderr": "technical level line failed: ValueError('bad level')\n",
+    "calls": [
+     [
+      "sync_signal"
+     ]
+    ],
+    "after": "{\"s1\": {\"fp\": \"\", \"us\": \"active\", \"us_last\": 1790000000.5}}"
+   },
+   {
+    "name": "inject-fails",
+    "d": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "s1"
+    },
+    "src": {
+     "inject": {
+      "raise": [
+       "RuntimeError",
+       "queue gone"
+      ]
+     }
+    },
+    "state": null,
+    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"TECHNICAL LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\\nPM MESSAGES: unread check failed (RuntimeError: queue gone)\"}}",
+    "stderr": "",
+    "calls": [
+     [
+      "sync_signal"
+     ]
+    ],
+    "after": "{\"s1\": {\"fp\": \"\", \"tl\": \"pm\", \"tl_last\": 1790000000.5}}"
+   },
+   {
+    "name": "names-fails",
+    "d": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "s1",
+     "prompt": "hi"
+    },
+    "src": {
+     "names": {
+      "raise": [
+       "KeyError",
+       "x"
+      ]
+     }
+    },
+    "state": null,
+    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"TECHNICAL LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\"}}",
+    "stderr": "",
+    "calls": [
+     [
+      "record_signal",
+      "turn in tm-architect"
+     ],
+     [
+      "sync_signal"
+     ]
+    ],
+    "after": "{\"s1\": {\"fp\": \"\", \"tl\": \"pm\", \"tl_last\": 1790000000.5}}"
+   },
+   {
+    "name": "intake-fails",
+    "d": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "s1"
+    },
+    "src": {
+     "intake": {
+      "raise": [
+       "OSError",
+       "no transcripts"
+      ]
+     }
+    },
+    "state": null,
+    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"TECHNICAL LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\\nINSTRUCTIONS INTAKE: check failed (OSError: no transcripts)\"}}",
+    "stderr": "",
+    "calls": [
+     [
+      "sync_signal"
+     ]
+    ],
+    "after": "{\"s1\": {\"fp\": \"\", \"tl\": \"pm\", \"tl_last\": 1790000000.5}}"
+   },
+   {
+    "name": "remind-ack-fails",
+    "d": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "s1",
+     "prompt": "ack x"
+    },
+    "src": {
+     "remind": {
+      "exists": true,
+      "ack": {
+       "raise": [
+        "ValueError",
+        "locked"
+       ]
+      }
+     }
+    },
+    "state": null,
+    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"TECHNICAL LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\\nREMINDERS: check failed (ValueError: locked)\"}}",
+    "stderr": "",
+    "calls": [
+     [
+      "record_signal",
+      "turn in tm-architect"
+     ],
+     [
+      "sync_signal"
+     ],
+     [
+      "ack",
+      "ack x"
+     ]
+    ],
+    "after": "{\"s1\": {\"fp\": \"\", \"tl\": \"pm\", \"tl_last\": 1790000000.5}}"
+   },
+   {
+    "name": "remind-footer-nocolon",
+    "d": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "s1"
+    },
+    "src": {
+     "remind": {
+      "exists": true,
+      "rows": [
+       1
+      ],
+      "footer": "nocolon"
+     }
+    },
+    "state": null,
+    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"TECHNICAL LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\\nREMINDERS: check failed (IndexError: list index out of range)\"}}",
+    "stderr": "",
+    "calls": [
+     [
+      "sync_signal"
+     ]
+    ],
+    "after": "{\"s1\": {\"fp\": \"\", \"tl\": \"pm\", \"tl_last\": 1790000000.5}}"
+   },
+   {
+    "name": "remind-cleared",
+    "d": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "s1"
+    },
+    "src": {
+     "remind": {
+      "exists": true,
+      "rows": []
+     }
+    },
+    "state": "{\"remind:s1\": {\"fp\": \"old\", \"last\": 1.0}}",
+    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"TECHNICAL LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\"}}",
+    "stderr": "",
+    "calls": [
+     [
+      "sync_signal"
+     ]
+    ],
+    "after": "{\"s1\": {\"fp\": \"\", \"tl\": \"pm\", \"tl_last\": 1790000000.5}}"
+   },
+   {
+    "name": "remind-no-ledger",
+    "d": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "s1",
+     "prompt": "ack x"
+    },
+    "src": {
+     "remind": {
+      "exists": false
+     }
+    },
+    "state": null,
+    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"TECHNICAL LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\"}}",
+    "stderr": "",
+    "calls": [
+     [
+      "record_signal",
+      "turn in tm-architect"
+     ],
+     [
+      "sync_signal"
+     ]
+    ],
+    "after": "{\"s1\": {\"fp\": \"\", \"tl\": \"pm\", \"tl_last\": 1790000000.5}}"
+   },
+   {
+    "name": "stalled-fails",
+    "d": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "s1",
+     "prompt": "hi"
+    },
+    "src": {
+     "stalled_state": {
+      "raise": [
+       "OSError",
+       "no ledger"
+      ]
+     }
+    },
+    "state": null,
+    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"TECHNICAL LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\"}}",
+    "stderr": "stalled line failed: OSError('no ledger')\n",
+    "calls": [
+     [
+      "record_signal",
+      "turn in tm-architect"
+     ],
+     [
+      "sync_signal"
+     ]
+    ],
+    "after": "{\"s1\": {\"fp\": \"\", \"tl\": \"pm\", \"tl_last\": 1790000000.5}}"
+   },
+   {
+    "name": "unasked-fails",
+    "d": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "s1",
+     "prompt": "hi"
+    },
+    "src": {
+     "stalled": "STALLED: x",
+     "unasked": {
+      "raise": [
+       "TypeError",
+       "t"
+      ]
+     }
+    },
+    "state": null,
+    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"TECHNICAL LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\\nSTALLED: x\"}}",
+    "stderr": "stalled line failed: TypeError('t')\n",
+    "calls": [
+     [
+      "record_signal",
+      "turn in tm-architect"
+     ],
+     [
+      "sync_signal"
+     ]
+    ],
+    "after": "{\"s1\": {\"fp\": \"\", \"tl\": \"pm\", \"tl_last\": 1790000000.5}}"
+   },
+   {
+    "name": "tick-fails",
+    "d": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "s1"
+    },
+    "src": {
+     "tick": {
+      "raise": [
+       "OSError",
+       "spawn"
+      ]
+     },
+     "inject": "M"
+    },
+    "state": null,
+    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"TECHNICAL LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\\nM\"}}",
+    "stderr": "model_cases tick failed: OSError('spawn')\n",
+    "calls": [
+     [
+      "sync_signal"
+     ]
+    ],
+    "after": "{\"s1\": {\"fp\": \"\", \"tl\": \"pm\", \"tl_last\": 1790000000.5}, \"unread:s1\": {\"fp\": \"M\", \"last\": 1790000000.5}}"
+   },
+   {
+    "name": "event-missing",
+    "d": {
+     "session_id": "s1"
+    },
+    "src": {
+     "inject": "M"
+    },
+    "state": null,
+    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"TECHNICAL LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\\nM\"}}",
+    "stderr": "",
+    "calls": [
+     [
+      "sync_signal"
+     ]
+    ],
+    "after": "{\"s1\": {\"fp\": \"\", \"tl\": \"pm\", \"tl_last\": 1790000000.5}, \"unread:s1\": {\"fp\": \"M\", \"last\": 1790000000.5}}"
+   },
+   {
+    "name": "int-session",
+    "d": {
+     "hook_event_name": "PostToolUse",
+     "session_id": 7
+    },
+    "src": {
+     "inject": "M"
+    },
+    "state": null,
+    "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"TECHNICAL LEVEL: pm (outcome, cost, risk, reversibility, 4-6 sentences; issue and PR links ok, no file paths, SHAs, flags or job names)\\nM\"}}",
+    "stderr": "",
+    "calls": [
+     [
+      "sync_signal"
+     ]
+    ],
+    "after": "{\"7\": {\"fp\": \"\", \"tl\": \"pm\", \"tl_last\": 1790000000.5}, \"unread:7\": {\"fp\": \"M\", \"last\": 1790000000.5}}"
+   }
+  ]
+ }
+}

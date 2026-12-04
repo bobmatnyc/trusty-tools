@@ -258,7 +258,7 @@ fn other_bytes_with_no_record_stay_custom_even_with_a_history() {
 fn the_shipped_history_is_pinned_so_an_asset_edit_trips() {
     // Drift guard: editing an asset without moving its old hash into
     // `previous` would make a `tm fleet init` seed of the old text look custom.
-    const PINNED: [(&str, &str); 17] = [
+    const PINNED: [(&str, &str); 18] = [
         (
             "tm-fleet-check",
             "8e41b332fcb147ddf9d81d95936315986e5768c4efcd9d91a4149f2e3e7b55fd",
@@ -273,7 +273,7 @@ fn the_shipped_history_is_pinned_so_an_asset_edit_trips() {
         ),
         (
             "architect-operating-rules",
-            "cd4130f466da33d8b63baa6a5948d2474b2677862f4b1df4a89d62b5b91dd249",
+            "c81035dbe4fdf7e139300b901d34c3eeeb047ab016eb01bcc5ba246c92cb6e47",
         ),
         (
             "architect-workflow",
@@ -327,6 +327,11 @@ fn the_shipped_history_is_pinned_so_an_asset_edit_trips() {
             "architect-dashboard",
             // #9457: `fleet init` names when it starts the dashboard on macOS.
             "908deda6a43c699d7c2d355c3cb0fbfbb64d33d12b6117915aa49e14abc4b0c7",
+        ),
+        (
+            "trusty-tools",
+            // #12441: the memory-limit default states the compiled-in 8192 MB.
+            "fdaf584c7c3e036200cf777944af2cb0850ef30954ea05e23ee865435e803ad6",
         ),
     ];
     // #9997: a skill on its first release has no earlier text; its first

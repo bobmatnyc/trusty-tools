@@ -14,7 +14,11 @@ globalThis.TrustyPageRead = (() => {
   //   `max_chars` bounds the encoded result. With `include_text` the text keeps up to half the bound (#11284);
   //   elements fill the rest in order of distance from the viewport; any cut sets `truncated`. An entry outside the top light DOM carries
   //   `within`, its hop path ("iframe/shadow"); viewport distance is measured in top-document coordinates.
-  // Test: tests/test_pages_dom.py `test_read_reports_elements_and_bounds_size`,
+  //   #11359: an entry listed only for onclick, tabindex >= 0 or its own cursor:pointer carries
+  //   `hint:"clickable"`; `hidden` names why an entry shows nothing; `covered:true` when its centre hits another.
+  // Test: tests/extension/test_read_clickables.py `test_read_lists_non_semantic_clickables_with_a_hint`,
+  //   `test_read_reports_hidden_state`, `test_read_reports_covered_from_the_centre_hit_test` (#11359);
+  //   tests/test_pages_dom.py `test_read_reports_elements_and_bounds_size`,
   //   `test_refs_survive_reads_and_go_stale_when_the_element_changes`,
   //   `test_read_scopes_bounds_and_truncates_in_viewport_order`,
   //   `test_read_and_act_inside_iframes_and_shadow_roots`, `test_scope_ref_and_find_cross_shadow_roots`,
@@ -36,6 +40,34 @@ globalThis.TrustyPageRead = (() => {
       return text.slice(0, max);
     };
     const clean = value => String(value ?? "").replace(/\s+/g, " ").trim();
+    // #12246: the secret-field classifier; keep it identical to pages.js pageKeys's copy.
+    const SECRET = ["current-password","new-password","one-time-code"];
+    const secret = node => {
+      if (!node || node.nodeType !== 1) return false;
+      if (node.localName === "input" && node.type === "password") return true;
+      for (let n = node; n && n.nodeType === 1; n = n.parentElement) {
+        if ((n.getAttribute("autocomplete") || "").toLowerCase().split(/[\t\n\f\r ]+/).some(t => SECRET.includes(t))) return true;
+        if (!n.isContentEditable || n.parentElement?.isContentEditable !== true) break;
+      }
+      return false;
+    };
+    // #12246: an element's innerText with the content of every secret field inside it removed, so no read, name
+    //   or text match carries a secret contenteditable's or textarea's content. The secret list is built once.
+    let secretList = null;
+    const redacted = node => {
+      const text = node?.innerText ?? "";
+      if (!text) return "";
+      // #12246 review: an <input> value is never in innerText, so it is never a replacement part.
+      secretList ??= [...walk(document)].filter(el => el.localName !== "input" && secret(el));
+      let out = text;
+      for (const el of secretList) {
+        if (el !== node && !node.contains(el)) continue;
+        for (const part of [el.innerText, el.textContent, el.value]) {
+          if (typeof part === "string" && part.trim()) out = out.split(part).join("");
+        }
+      }
+      return out;
+    };
     const selector = "a[href],button,input:not([type=hidden]),select,textarea,summary," +
       "[contenteditable]:not([contenteditable=false])," +
       ["button","link","checkbox","radio","tab","menuitem","option","switch","textbox","combobox","searchbox"]
@@ -62,10 +94,11 @@ globalThis.TrustyPageRead = (() => {
     // `own` false skips the element's own text: a field's content is what an agent edits, not its identity.
     function accessibleName(el, own = true) {
       const labelled = (el.getAttribute("aria-labelledby") || "").split(/\s+/).filter(Boolean)
-        .map(id => el.getRootNode().getElementById?.(id)?.innerText || "").join(" ");
-      const labels = [...(el.labels || [])].map(label => label.innerText).join(" ");
+        .map(id => redacted(el.getRootNode().getElementById?.(id))).join(" ");
+      const labels = [...(el.labels || [])].map(redacted).join(" ");
+      // #12246: a secret field's own content is never its name.
       for (const value of [el.getAttribute("aria-label"), labelled, labels, el.getAttribute("placeholder"),
-        own ? el.innerText : "", el.getAttribute("title"), el.getAttribute("alt")]) {
+        own ? redacted(el) : "", el.getAttribute("title"), el.getAttribute("alt")]) {
         const name = clean(value);
         if (name) return name.slice(0, 200);
       }
@@ -108,12 +141,70 @@ globalThis.TrustyPageRead = (() => {
       const el = entry.el.deref();
       if (!el || hops(el) === null) state.refs.delete(ref);
     }
+    // #11359 (F7): a `clip` rect (on a positioned element) or an `inset(50%)` clip-path that leaves no area.
+    function collapsed(css) {
+      const clip = /^rect\((.*)\)$/.exec(css.clip)?.[1].split(/[\s,]+/).map(parseFloat);
+      if (["absolute","fixed"].includes(css.position) && clip?.length === 4 && !clip.some(Number.isNaN) &&
+          (clip[1] <= clip[3] || clip[2] <= clip[0])) return true;
+      return /^inset\(50%/.test(css.clipPath);
+    }
+    // True when `node`'s overflow:hidden or overflow:clip cuts all of `box` on either axis.
+    function outside(box, node, css) {
+      const cuts = value => value === "hidden" || value === "clip", at = node.getBoundingClientRect();
+      return cuts(css.overflowX) && (box.right <= at.left || box.left >= at.right) ||
+        cuts(css.overflowY) && (box.bottom <= at.top || box.top >= at.bottom);
+    }
+    // #11359 (F7): why `el` shows nothing, or null. "aria-hidden" or "inert" for the attribute on it or an
+    // ancestor, "opacity" for a zero opacity, "clipped" for a collapsed clip or an overflow ancestor its box
+    // lies outside. Ancestors cross shadow hosts and frame elements. Overflow counts only inside el's document
+    // below <body>, and only on ancestors that clip it: an absolute box escapes static ones, a fixed box all.
+    function hiddenBy(el) {
+      const box = el.getBoundingClientRect(), doc = el.ownerDocument;
+      let escape = "";
+      for (let node = el; node;) {
+        const css = node.ownerDocument.defaultView.getComputedStyle(node);
+        if (node.getAttribute("aria-hidden") === "true") return "aria-hidden";
+        if (node.hasAttribute("inert")) return "inert";
+        if (css.opacity === "0") return "opacity";
+        if (collapsed(css)) return "clipped";
+        if (node !== el && node.ownerDocument === doc && node !== doc.body && node !== doc.documentElement &&
+            escape !== "fixed" && !(escape === "absolute" && css.position === "static")) {
+          if (outside(box, node, css)) return "clipped";
+          escape = "";
+        }
+        if (css.position === "absolute" || css.position === "fixed") escape = css.position;
+        node = node.parentElement ?? node.getRootNode().host ?? node.ownerDocument.defaultView.frameElement;
+      }
+      return null;
+    }
+    // #11359 (F7): true when another element answers the hit test at el's centre, in its own root and each root
+    // above it (shadow root, then host; frame document, then frame element), as pages.js pageTarget does. A
+    // centre outside a viewport has no hit test, so it answers false.
+    function covered(el) {
+      const box = el.getBoundingClientRect();
+      let x = box.left + box.width / 2, y = box.top + box.height / 2;
+      for (let node = el; ;) {
+        const root = node.getRootNode(), view = node.ownerDocument.defaultView;
+        if (x < 0 || y < 0 || x >= view.innerWidth || y >= view.innerHeight) return false;
+        const hit = root.elementFromPoint?.(x, y);
+        if (!hit) return false;
+        if (hit !== node && !node.contains(hit)) return true;
+        if (root.host) { node = root.host; continue; }
+        const frame = view.frameElement;
+        if (!frame || root === document) return false;
+        const at = frame.getBoundingClientRect(), css = frame.ownerDocument.defaultView.getComputedStyle(frame);
+        x += at.left + frame.clientLeft + parseFloat(css.paddingLeft);
+        y += at.top + frame.clientTop + parseFloat(css.paddingTop);
+        node = frame;
+      }
+    }
     function describe(el) {
       const tag = el.localName;
       const entry = {ref:refOf(el), tag, role:roleOf(el), name:accessibleName(el)}, path = hops(el);
       if (path) entry.within = path;
       if (tag === "input") entry.type = (el.getAttribute("type") || "text").toLowerCase();
-      if (["input","textarea","select"].includes(tag) && entry.type !== "password" &&
+      // #12246: a secret field (pageKeys's rule) never reports its value, in any frame.
+      if (["input","textarea","select"].includes(tag) && !secret(el) &&
           !["checkbox","radio","file"].includes(entry.type)) entry.value = cut(el.value, 512);
       // #11289: a file input reports the names it holds, never Chrome's C:\fakepath value.
       if (entry.type === "file") {
@@ -131,6 +222,11 @@ globalThis.TrustyPageRead = (() => {
       }
       if (el.disabled === true || el.getAttribute("aria-disabled") === "true") entry.disabled = true;
       if (el.getAttribute("draggable") === "true") entry.draggable = true;
+      // #11359: a clickable listed for its handler, tabindex or cursor alone, and why it may not take a click.
+      if (!semantic(el)) entry.hint = "clickable";
+      const hidden = hiddenBy(el);
+      if (hidden) entry.hidden = hidden;
+      if (covered(el)) entry.covered = true;
       return entry;
     }
     const bytes = value => new TextEncoder().encode(JSON.stringify(value)).length;
@@ -142,9 +238,9 @@ globalThis.TrustyPageRead = (() => {
     // A container's name: its label, else a row's own text, else its first heading, legend or caption.
     function containerName(box, kind) {
       const labelled = (box.getAttribute("aria-labelledby") || "").split(/\s+/).filter(Boolean)
-        .map(id => box.getRootNode().getElementById?.(id)?.innerText || "").join(" ");
+        .map(id => redacted(box.getRootNode().getElementById?.(id))).join(" ");
       const heading = kind === "row" ? box : box.querySelector("h1,h2,h3,h4,h5,h6,legend,caption,[role=heading]");
-      for (const value of [box.getAttribute("aria-label"), labelled, heading?.innerText]) {
+      for (const value of [box.getAttribute("aria-label"), labelled, redacted(heading)]) {
         const name = clean(value);
         if (name) return name.slice(0, 200);
       }
@@ -171,7 +267,7 @@ globalThis.TrustyPageRead = (() => {
         if (options.role != null && roleOf(el) !== options.role) continue;
         if (options.name != null && !fold(accessibleName(el)).includes(fold(options.name))) continue;
         const box = el.parentElement?.closest(ANY_CONTAINER);
-        if (options.text != null && ![el, box].some(n => n && fold(n.innerText).includes(fold(options.text)))) continue;
+        if (options.text != null && ![el, box].some(n => n && fold(redacted(n)).includes(fold(options.text)))) continue;
         if (result.matches.length === options.limit) { result.truncated = true; break; }
         result.matches.push({...describe(el), in:container(el)});
       }
@@ -196,11 +292,17 @@ globalThis.TrustyPageRead = (() => {
     // #11288: drop-named elements count once any walked node, light DOM, open shadow root or same-origin
     // frame, is draggable; the check covers the whole document, so a scoped read sees the same set.
     let reported = null;
-    const reports = el => {
+    const semantic = el => {
       reported ??= [...walk(document)].some(node => node.matches("[draggable=true]")) ?
         selector + "," + DROP_NAMED : selector;
       return el.matches(reported);
     };
+    // #11359 (F6): an element with an onclick attribute or a tabindex >= 0 is clickable, and so is one that sets
+    // cursor:pointer itself (its parent's cursor differs), unless it sits inside a semantic control.
+    const pointer = el => !!el && el.ownerDocument.defaultView.getComputedStyle(el).cursor === "pointer";
+    const clickable = el => el.hasAttribute("onclick") || Number.parseInt(el.getAttribute("tabindex"), 10) >= 0 ||
+      pointer(el) && !pointer(el.parentElement ?? el.getRootNode().host) && !el.parentElement?.closest(selector);
+    const reports = el => semantic(el) || clickable(el);
     // Reported elements under `root` (itself included), in document order.
     const within = root => [...walk(root)].filter(el => reports(el) && shown(el));
     // CSS pixels from the element's box to the top viewport; 0 when they overlap. #11290: a box inside a
@@ -234,7 +336,7 @@ globalThis.TrustyPageRead = (() => {
     let text = "";
     if (options.include_text) {
       const source = scope ?? document.body;
-      text = cut(source ? source.innerText : "", 65536);
+      text = cut(source ? redacted(source) : "", 65536); // #12246
     }
     const share = Math.min(Math.floor(budget / 2), bytes(text) - 2);
     // Elements fill the budget nearest the viewport first, then return in document order.

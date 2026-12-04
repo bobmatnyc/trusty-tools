@@ -1,0 +1,18 @@
+{
+  "answer": " No ",
+  "answered_at": "2026-11-21T10:00:00Z",
+  "id": "A02",
+  "kind": "question",
+  "options": [
+    {
+      "label": "Yes",
+      "recommended": true
+    },
+    {
+      "label": "No"
+    }
+  ],
+  "status": "answered",
+  "title": "Pick a lane",
+  "version": 1
+}

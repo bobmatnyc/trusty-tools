@@ -1,0 +1,89 @@
+{
+  "schema_version": 1,
+  "rules": [
+    {
+      "id": "no-dialog-in-tm-architect",
+      "event": "PreToolUse",
+      "match": {
+        "tool": "AskUserQuestion",
+        "session_name": "tm-architect",
+        "caller": "main"
+      },
+      "action": "deny",
+      "message": "AskUserQuestion is refused in tm-architect: an open dialog blocks the loop (architect-strategy r-032). Record the question as a dashboard D item, then run scripts/start-architect-questions.sh <id>; the tm-architect-questions session asks the owner (architect-dashboard, \"Respond interactively\").",
+      "on_error": "fail_open"
+    },
+    {
+      "id": "secondary-guard-pre-tool",
+      "event": "PreToolUse",
+      "match": { "caller": "any" },
+      "action": "run",
+      "run": "secondary_guard",
+      "message": "secondary-guard: SU-20 guard (secondary-guard.sh pre-tool --role architect port)",
+      "on_error": "fail_closed"
+    },
+    {
+      "id": "pending-answers-post-tool",
+      "event": "PostToolUse",
+      "match": { "caller": "any" },
+      "action": "run",
+      "run": "pending_dedupe",
+      "message": "pending-answers hook (pending_hook_dedupe.py port)",
+      "on_error": "fail_open"
+    },
+    {
+      "id": "pending-answers-prompt",
+      "event": "UserPromptSubmit",
+      "match": { "caller": "any" },
+      "action": "run",
+      "run": "pending_dedupe",
+      "message": "pending-answers hook (pending_hook_dedupe.py port)",
+      "on_error": "fail_open"
+    },
+    {
+      "id": "secondary-guard-prompt",
+      "event": "UserPromptSubmit",
+      "match": { "caller": "any" },
+      "action": "run",
+      "run": "secondary_guard",
+      "message": "secondary-guard prompt hook (secondary-guard.sh prompt port)",
+      "on_error": "fail_open"
+    },
+    {
+      "id": "ilio-start",
+      "event": "SessionStart",
+      "match": { "session_name": "tm-architect", "caller": "any" },
+      "action": "run",
+      "run": "ilio_start",
+      "message": "Intent Ledger session rules (ilio-start.py port)",
+      "on_error": "fail_open"
+    },
+    {
+      "id": "datg-session-start",
+      "event": "SessionStart",
+      "match": { "session_name": "tm-architect", "caller": "any" },
+      "action": "run",
+      "run": "datg_start",
+      "message": "DATG rules, reminders and IL digest (datg-hook.sh SessionStart port)",
+      "on_error": "fail_open"
+    },
+    {
+      "id": "dash-footer-stop",
+      "event": "Stop",
+      "match": { "caller": "any" },
+      "action": "run",
+      "run": "dash_footer",
+      "message": "dashboard footer check (dash-footer-stop.py port)",
+      "on_error": "fail_open"
+    },
+    {
+      "id": "ilio-stop",
+      "event": "Stop",
+      "match": { "caller": "any" },
+      "action": "run",
+      "run": "ilio_stop",
+      "message": "Intent Ledger stop check (ilio-stop.py port)",
+      "on_error": "fail_open"
+    }
+  ]
+}

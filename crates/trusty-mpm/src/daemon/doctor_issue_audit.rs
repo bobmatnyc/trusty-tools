@@ -25,12 +25,13 @@
 //! Test: `doctor_issue_audit_tests.rs`.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::core::component_labels::ComponentLabels;
 use crate::core::doctor::{CheckStatus, DoctorCheck};
 use crate::core::gh_identity::GhEnv;
 use crate::core::issue_audit::{IssueAudit, PROJECT_ATTACH_HINT, audit_issue};
-use crate::core::issue_audit_gh::{AuditWindow, list_open_issues};
+use crate::core::issue_audit_gh::{AuditWindow, list_open_issues_within};
 use crate::core::trusty_tools_config::{TrustyToolsConfig, resolve_ticketing};
 
 /// The check's stable name.
@@ -51,19 +52,47 @@ pub const AUDIT_WINDOW_DAYS: i64 = 7;
 /// Test: `issue_audit_caps_the_named_failures`.
 const NAMED_LIMIT: usize = 8;
 
+/// How long the `gh issue list` behind the row may run before it is killed.
+///
+/// Why (#12445): the row's 8 s bound ([`crate::core::doctor_bounded::ROW_BUDGET`])
+/// drops the row's future, but the blocking thread and its `gh` child kept
+/// running, so repeated `GET /api/v1/doctor` calls stacked them. The `gh` call
+/// needs its own bound, short enough that the config and label reads before
+/// it still fit under the row's.
+/// What: 6 s.
+/// Test: `the_gh_budget_fits_inside_the_row_budget`.
+pub(super) const AUDIT_GH_BUDGET: Duration = Duration::from_secs(6);
+
 /// Audit the recently-opened issues and report the result.
 ///
 /// Why: see the module doc — the unprompted half of #7097.
-/// What: off-loads the blocking `gh issue list` to `spawn_blocking` (the
-/// pattern `check_gh_account` established, so the async executor is not
-/// stalled), then folds via [`build_issue_audit_check`]. `project_dir` is the
-/// directory `gh` runs in, which is what selects the repository.
-/// Test: `build_issue_audit_check` covers every branch of the fold.
+/// What: [`check_issue_audit_recent_with`] over the ambient `gh` identity and
+/// [`AUDIT_GH_BUDGET`]. `project_dir` is the directory `gh` runs in, which is
+/// what selects the repository.
+/// Test: `build_issue_audit_check` covers every branch of the fold;
+/// `a_hung_gh_is_killed_before_the_row_budget`.
 pub(super) async fn check_issue_audit_recent(project_dir: Option<&Path>) -> DoctorCheck {
+    check_issue_audit_recent_with(project_dir, GhEnv::default(), AUDIT_GH_BUDGET).await
+}
+
+/// [`check_issue_audit_recent`] over an explicit `gh` binding and budget.
+///
+/// Why (#12445): the seam a stub `gh` reaches through `gh_env`.
+/// What: off-loads [`audit_recent_window`] to `spawn_blocking` (the pattern
+/// `check_gh_account` established, so the async executor is not stalled), then
+/// folds via [`build_issue_audit_check`].
+/// Test: `a_hung_gh_is_killed_before_the_row_budget`.
+pub(super) async fn check_issue_audit_recent_with(
+    project_dir: Option<&Path>,
+    gh_env: GhEnv,
+    gh_budget: Duration,
+) -> DoctorCheck {
     let dir: Option<PathBuf> = project_dir.map(Path::to_path_buf);
-    let probe = tokio::task::spawn_blocking(move || audit_recent_window(dir.as_deref()))
-        .await
-        .unwrap_or_else(|e| Err(format!("issue-audit task failed: {e}")));
+    let probe = tokio::task::spawn_blocking(move || {
+        audit_recent_window(dir.as_deref(), &gh_env, gh_budget)
+    })
+    .await
+    .unwrap_or_else(|e| Err(format!("issue-audit task failed: {e}")));
     build_issue_audit_check(probe)
 }
 
@@ -73,12 +102,18 @@ pub(super) async fn check_issue_audit_recent(project_dir: Option<&Path>) -> Doct
 /// no logic of its own.
 /// What: resolves the operator's `agents.ticketing` standard, resolves the
 /// accepted component labels from the same directory `gh` runs in (#7123),
-/// computes the window's start date in UTC, lists the matching open issues with
-/// an ambient `gh` identity, and audits each. Every failure — a malformed
-/// config block, a missing `gh`, a parse error — becomes an `Err(String)`,
-/// which the fold turns into UNDETERMINED rather than a pass.
-/// Test: exercised live; the fold's branches are unit-tested.
-fn audit_recent_window(project_dir: Option<&Path>) -> Result<Vec<IssueAudit>, String> {
+/// computes the window's start date in UTC, lists the matching open issues
+/// under `gh_env` within `gh_budget`, and audits each. Every failure — a
+/// malformed config block, a missing `gh`, a parse error, a `gh` past its
+/// budget — becomes an `Err(String)`, which the fold turns into UNDETERMINED
+/// rather than a pass.
+/// Test: `a_hung_gh_is_killed_before_the_row_budget`; the fold's branches are
+/// unit-tested.
+fn audit_recent_window(
+    project_dir: Option<&Path>,
+    gh_env: &GhEnv,
+    gh_budget: Duration,
+) -> Result<Vec<IssueAudit>, String> {
     let ticketing = resolve_ticketing(&TrustyToolsConfig::load())
         .map_err(|e| format!("the agents.ticketing block did not resolve: {e}"))?;
     // #7123: the audited repository's own crate labels satisfy the
@@ -89,8 +124,10 @@ fn audit_recent_window(project_dir: Option<&Path>) -> Result<Vec<IssueAudit>, St
         .format("%Y-%m-%d")
         .to_string();
     let window = AuditWindow::Since(since);
-    let facts =
-        list_open_issues(&window, project_dir, &GhEnv::default()).map_err(|e| e.to_string())?;
+    // #12445: bounded below the row budget, so a hung `gh` is killed rather
+    // than left holding a blocking-pool thread after the row times out.
+    let facts = list_open_issues_within(&window, project_dir, gh_env, gh_budget)
+        .map_err(|e| format!("{e:#}"))?;
     Ok(facts
         .iter()
         .map(|f| audit_issue(f, &ticketing, &components))

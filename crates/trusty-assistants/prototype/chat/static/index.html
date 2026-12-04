@@ -1,0 +1,1278 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Trusty Assistants chat prototype (#12453, MB1796). All custom prototype code will be ported to Tauri and Rust. -->
+<title>Trusty Assistants chat (prototype)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" id="theme-color" content="">
+<!-- Foundry design system, served from the repo by design_assets.py: tokens, components, favicon, fonts. -->
+<link rel="icon" href="/design/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/design/tokens.css">
+<link rel="stylesheet" href="/design/foundry.css">
+<script>
+  // Night Shift (dark) follows the system setting, as tokens.css asks: data-theme on <html>.
+  (function () {
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const apply = () => {
+      document.documentElement.dataset.theme = mq.matches ? "dark" : "light";
+      const bg = getComputedStyle(document.documentElement).getPropertyValue("--trusty-sidebar-bg").trim();
+      if (bg) document.getElementById("theme-color").setAttribute("content", bg);
+    };
+    mq.addEventListener("change", apply);
+    document.addEventListener("DOMContentLoaded", apply);
+    document.documentElement.dataset.theme = mq.matches ? "dark" : "light";
+  })();
+</script>
+<style>
+/* Fonts: the self-hosted Foundry faces (no font CDN). Colours, type and radii come from tokens.css only. */
+@font-face { font-family: 'Chakra Petch'; font-weight: 500; font-display: swap; src: url('/design/fonts/chakra-petch-500.woff2') format('woff2'); }
+@font-face { font-family: 'Chakra Petch'; font-weight: 600; font-display: swap; src: url('/design/fonts/chakra-petch-600.woff2') format('woff2'); }
+@font-face { font-family: 'Chakra Petch'; font-weight: 700; font-display: swap; src: url('/design/fonts/chakra-petch-700.woff2') format('woff2'); }
+@font-face { font-family: 'IBM Plex Sans'; font-weight: 400 700; font-display: swap; src: url('/design/fonts/ibm-plex-sans-var.woff2') format('woff2'); }
+@font-face { font-family: 'IBM Plex Mono'; font-weight: 400; font-display: swap; src: url('/design/fonts/ibm-plex-mono-400.woff2') format('woff2'); }
+@font-face { font-family: 'IBM Plex Mono'; font-weight: 500; font-display: swap; src: url('/design/fonts/ibm-plex-mono-500.woff2') format('woff2'); }
+@font-face { font-family: 'IBM Plex Mono'; font-weight: 600; font-display: swap; src: url('/design/fonts/ibm-plex-mono-600.woff2') format('woff2'); }
+html, body { height: 100%; }
+/* issue 12453 reading layout: one background, no frames; --side is the page's side padding and --col the
+   text column that the answers, the user pills and the composer share. */
+:root { --side: 64px; --col: 720px; }
+body { background: var(--trusty-content-bg); color: var(--trusty-text-primary); font-family: var(--trusty-font); font-size: 15px; line-height: 1.45; display: flex; flex-direction: column; height: 100dvh; }
+header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty-space-2); align-items: center; padding: var(--trusty-space-2) var(--side); padding-top: max(8px, env(safe-area-inset-top)); }
+.icon-btn { all: unset; box-sizing: border-box; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 50%; color: var(--trusty-text-primary); background: var(--trusty-surface-raised); cursor: pointer; }
+.icon-btn svg { width: 20px; height: 20px; }
+.icon-btn:focus-visible, .act-btn:focus-visible { outline: 2px solid var(--trusty-accent); outline-offset: 2px; }
+.hdr-pill { flex: none; display: flex; border-radius: 999px; background: var(--trusty-surface-raised); }
+.hdr-pill .icon-btn { background: transparent; }
+#more { position: absolute; top: calc(100% - 4px); right: var(--side); z-index: 15; width: min(22rem, calc(100vw - 24px)); max-height: 70dvh; overflow-y: auto; display: flex; flex-direction: column; gap: var(--trusty-space-2); padding: var(--trusty-space-3); box-sizing: border-box; border: 1px solid var(--trusty-border); border-radius: var(--trusty-radius-lg); background: var(--trusty-card-bg); box-shadow: var(--trusty-shadow-lg); }
+#more[hidden] { display: none; }
+/* issue 12453: the popover reads in the page's sans, not the kit's mono capitals. */
+#more, #more :is(button, select, .badge) { font-family: var(--trusty-font); text-transform: none; letter-spacing: normal; }
+.more-row { display: flex; flex-wrap: wrap; gap: var(--trusty-space-2); align-items: center; }
+#assistant { width: auto; max-width: 14rem; padding: 5px 10px; }
+.mono { font-family: var(--trusty-mono); font-size: var(--trusty-fs-xs); color: var(--trusty-text-muted); }
+.muted { font-size: 13px; color: var(--trusty-text-muted); }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--trusty-text-muted); margin-right: var(--trusty-space-1); }
+.dot.on { background: var(--trusty-success); }
+#events { flex: 1; overflow-y: auto; padding: var(--trusty-space-4) var(--side); -webkit-overflow-scrolling: touch; }
+.thread { max-width: var(--col); margin: 0 auto; }
+.ev { margin: 0 0 40px; display: flex; flex-direction: column; }
+.ev .meta { font-size: 12px; color: var(--trusty-text-muted); margin-bottom: 2px; }
+.bubble { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ev.owner { margin: 0 0 24px auto; max-width: 85%; align-items: flex-end; }
+.ev.owner .bubble { padding: 14px 22px; border-radius: 22px; background: var(--trusty-surface-raised); font-size: 17px; line-height: 1.45; }
+.ev.assistant .bubble { font-size: 17px; line-height: 1.6; }
+.bubble p { margin: 0 0 0.9em; }
+.bubble p:last-child { margin-bottom: 0; }
+.bubble strong { font-weight: 700; color: var(--trusty-text-primary); }
+.bubble a.ref { color: var(--trusty-info); font-weight: 700; text-decoration: none; }
+.bubble a.ref:hover { text-decoration: underline; }
+.bubble a.ref svg { width: 0.9em; height: 0.9em; vertical-align: -0.1em; margin-right: 0.25em; }
+.ev.assistant.streaming .bubble::after { content: "\258D"; animation: blink 1s steps(1) infinite; color: var(--trusty-text-muted); }
+@keyframes blink { 50% { opacity: 0; } }
+/* issue 12453: copy, branch and clip as icons under each message, then the time. */
+.actions { display: flex; align-items: center; gap: 12px; margin-top: 8px; color: var(--trusty-text-muted); }
+.actions:empty { display: none; }
+.act-btn { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 6px; color: var(--trusty-text-muted); cursor: pointer; }
+.act-btn svg { width: 22px; height: 22px; }
+.act-btn:hover { color: var(--trusty-text-primary); }
+.act-btn[data-done] { color: var(--trusty-success); }
+.act-time { font-size: 14px; }
+#status { min-height: 1.4em; }
+/* issue 12453: pending attachment chips sit just above the pill, at the column width; nothing when empty. */
+#pending { margin: 0 0 var(--trusty-space-2); padding: 0 var(--trusty-space-2); }
+#pending:empty { display: none; }
+/* issue 12453: a failed ask is a line in the transcript under the owner's message, in the reading type. */
+.ev.fail { margin: 0 0 40px; color: var(--trusty-danger); font-size: 15px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Composer (issues 12594, 12453): a pill the width of the text column, lifted off the bottom edge.
+   The attach "+" and the round send button sit inside it; the field grows to 8 lines, then scrolls. */
+:root { --compose-line: 20px; --compose-icon: 36px; }
+#compose { width: 100%; max-width: calc(var(--col) + 2 * var(--side)); margin: 0 auto; box-sizing: border-box; padding: var(--trusty-space-2) var(--side) max(24px, calc(env(safe-area-inset-bottom) + 12px)); }
+#compose-box { display: flex; align-items: flex-end; gap: var(--trusty-space-1); width: 100%; box-sizing: border-box; min-height: 48px; padding: 5px; border: 1px solid var(--trusty-border); border-radius: 28px; background: var(--trusty-surface-raised); transition: border-color 0.15s ease, box-shadow 0.15s ease; }
+#compose-box:focus-within { border-color: var(--trusty-accent); box-shadow: 0 0 0 3px var(--trusty-accent-soft); }
+#compose-box.drop { border-style: dashed; border-color: var(--trusty-accent); background: var(--trusty-accent-soft); }
+#compose-box > .btn { flex: none; width: var(--compose-icon); height: var(--compose-icon); padding: 0; justify-content: center; margin: 0; border-radius: 50%; }
+#compose-box > .btn svg { width: 20px; height: 20px; }
+#text { flex: 1; min-width: 0; margin: 0; padding: 6px var(--trusty-space-1); border: 0; outline: none; background: transparent; color: var(--trusty-text-primary); font-family: var(--trusty-font); font-size: 16px; line-height: var(--compose-line); resize: none; overflow-y: auto; text-overflow: ellipsis;
+  height: calc(var(--compose-line) + 12px); min-height: calc(var(--compose-line) + 12px); max-height: calc(8 * var(--compose-line) + 12px); }
+/* Chrome draws the placeholder ellipsis only with text-overflow on the textarea too. */
+#text::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Drawer: in the page flow between the history and the composer, never an overlay or a modal. */
+#drawer { max-height: 0; overflow: hidden; transition: max-height .2s ease; background: var(--trusty-surface-raised); }
+#drawer.open { max-height: 40vh; overflow-y: auto; border-top: 1.5px solid var(--trusty-border); }
+#drawer .inner { padding: var(--trusty-space-2) var(--side); max-width: var(--col); margin: 0 auto; }
+#drawer h2 { font-size: 13px; margin: var(--trusty-space-1) 0; }
+#drawer ul { margin: 0 0 var(--trusty-space-2); padding-left: var(--trusty-space-4); font-size: 13px; }
+#drawer a { color: var(--trusty-accent); }
+#tasks { font-size: 13px; }
+#activity { flex-basis: 100%; font-size: 12px; color: var(--trusty-text-muted); }
+#activity[data-state="failed"] { color: var(--trusty-danger); }
+@media (prefers-reduced-motion: reduce) { #drawer { transition: none; } }
+.chips { display: flex; flex-wrap: wrap; gap: var(--trusty-space-1); margin-top: var(--trusty-space-1); }
+.chip { font-size: 12px; padding: 1px var(--trusty-space-2); border-radius: var(--trusty-radius-sm); border: 1px solid var(--trusty-border-strong); background: var(--trusty-card-bg); color: var(--trusty-text-secondary); }
+.chip button { all: unset; cursor: pointer; margin-left: 6px; color: var(--trusty-text-muted); }
+.act { all: unset; cursor: pointer; font-size: 12px; color: var(--trusty-text-secondary); text-decoration: underline; margin-left: var(--trusty-space-2); }
+.ev.clip, .ev.brief { max-width: 100%; }
+.ev.clip .bubble, .ev.brief .bubble { padding: var(--trusty-space-2) var(--trusty-space-3); border: 1px dashed var(--trusty-border-strong); border-radius: var(--trusty-radius); font-size: 14px; }
+.ev.clip label { display: flex; gap: var(--trusty-space-2); align-items: flex-start; }
+.ev.brief .bubble { border-style: solid; border-left: 3px solid var(--trusty-success); }
+.failure { display: block; color: var(--trusty-danger); font-size: 14px; white-space: pre-wrap; }
+.brief h3 { margin: 0 0 var(--trusty-space-1); font-size: 15px; }
+.targets { margin-top: 6px; display: flex; gap: 6px; flex-wrap: wrap; }
+.preview { margin-top: var(--trusty-space-2); padding: var(--trusty-space-2); border: 1.5px dashed var(--trusty-border-strong); border-radius: var(--trusty-radius-lg); background: var(--trusty-surface-raised); }
+.preview .label { font-family: var(--trusty-mono); font-size: 12px; font-weight: 700; color: var(--trusty-text-primary); }
+.preview pre { margin: var(--trusty-space-1) 0 0; white-space: pre-wrap; font-family: var(--trusty-mono); font-size: 12px; }
+#tools { display: flex; gap: var(--trusty-space-2); flex-wrap: wrap; }
+/* Inline visualization: scrolls inside its own box, so a phone page never overflows. */
+.viz { margin: var(--trusty-space-1) 0 0; padding: var(--trusty-space-2); min-width: 0; max-width: 100%; overflow-x: auto; border: 1.5px solid var(--trusty-border); border-radius: var(--trusty-radius); background: var(--trusty-card-bg); }
+.viz table { border-collapse: collapse; font-size: 13px; white-space: nowrap; }
+.viz th, .viz td { padding: 2px var(--trusty-space-2); border-bottom: 1px solid var(--trusty-border); text-align: left; }
+.viz svg { display: block; }
+.viz text { fill: var(--trusty-text-secondary); font-family: var(--trusty-mono); font-size: 11px; }
+.viz rect { fill: var(--trusty-accent); }
+.viz .vtitle, .viz figcaption { font-family: var(--trusty-mono); font-size: 11px; color: var(--trusty-text-muted); margin: var(--trusty-space-1) 0 0; }
+.viz.unavailable { font-family: var(--trusty-mono); font-size: 12px; color: var(--trusty-text-muted); }
+/* Document picker (issue 12595): a modal dialog over the page; it lists and reads, nothing else. */
+#docs-btn[hidden] { display: none; }
+#docs-link[hidden] { display: none; }
+#docs-dialog { width: min(36rem, calc(100vw - 24px)); max-height: min(36rem, calc(100dvh - 24px)); padding: 0; border: 1.5px solid var(--trusty-border-strong); border-radius: var(--trusty-radius); background: var(--trusty-card-bg); color: var(--trusty-text-primary); }
+#docs-dialog[open] { display: flex; flex-direction: column; }
+#docs-dialog::backdrop { background: color-mix(in srgb, var(--trusty-content-bg) 70%, transparent); }
+#docs-dialog h2 { font-family: var(--trusty-display); font-size: 14px; margin: 0; padding: var(--trusty-space-2) var(--trusty-space-3); border-bottom: 1px solid var(--trusty-border); }
+.docs-bar, .docs-foot { display: flex; gap: var(--trusty-space-2); align-items: center; padding: var(--trusty-space-2) var(--trusty-space-3); }
+.docs-bar #docs-root { width: auto; max-width: 12rem; padding: 4px 8px; }
+#docs-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#docs-list { flex: 1; min-height: 6rem; overflow-y: auto; margin: 0; padding: 0 var(--trusty-space-3); list-style: none; border-top: 1px solid var(--trusty-border); border-bottom: 1px solid var(--trusty-border); }
+#docs-list li { display: flex; gap: var(--trusty-space-2); align-items: center; padding: 4px 0; font-size: 13px; overflow-wrap: anywhere; }
+#docs-list li button { all: unset; cursor: pointer; color: var(--trusty-accent); }
+#docs-list .mono { margin-left: auto; white-space: nowrap; }
+.docs-foot #docs-count { margin-right: auto; }
+/* issue 12617: the open thread's project, in the header and above the message box; tap to re-select. */
+#hdr-project[hidden], #project-row[hidden] { display: none; }
+#project-row { display: flex; align-items: center; gap: var(--trusty-space-1); }
+#project-btn { all: unset; cursor: pointer; font-size: 13px; padding: 1px var(--trusty-space-2); border: 1px solid var(--trusty-border-strong); border-radius: var(--trusty-radius-sm); color: var(--trusty-text-secondary); background: var(--trusty-card-bg); }
+#thread-title { margin: 0; font-family: var(--trusty-font); font-size: 17px; font-weight: 700; line-height: 1.3; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* issue 12615: the header shows the thread title and, beneath it, the host and the thread's project. */
+#hdr-thread { flex: 1; display: flex; flex-direction: column; min-width: 0; margin-left: var(--trusty-space-1); }
+#thread-sub { font-size: 13px; color: var(--trusty-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#hdr-project:not([hidden])::before { content: " \2022  "; }
+/* issue 12615: an assistant turn folds its work into one line and leads its result with the files it made. */
+/* issue 12453: "Worked for Ns" in grey sans with a chevron (no disclosure triangle) and a divider under it. */
+.ev .work { margin: 0 0 var(--trusty-space-3); padding-bottom: var(--trusty-space-2); border-bottom: 1px solid var(--trusty-border); font-size: 17px; color: var(--trusty-text-muted); }
+.ev .work summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: var(--trusty-space-2); }
+.ev .work summary::-webkit-details-marker { display: none; }
+.ev .work summary::after { content: ""; width: 7px; height: 7px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(-45deg); transition: transform .15s ease; }
+.ev .work[open] summary::after { transform: rotate(45deg); }
+.ev .work ol { margin: var(--trusty-space-2) 0 0; padding-left: var(--trusty-space-4); font-size: 14px; }
+.ev .work li { white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 2px; }
+.ev .files { display: flex; flex-direction: column; gap: var(--trusty-space-1); margin-bottom: var(--trusty-space-1); }
+.ev .file { padding: var(--trusty-space-1) var(--trusty-space-2); border: 1.5px solid var(--trusty-border); border-radius: var(--trusty-radius-sm); background: var(--trusty-card-bg); }
+.ev .file a { color: var(--trusty-accent); font-size: 14px; }
+.ev .file img, .ev .thumbs img { display: block; max-width: 160px; max-height: 120px; margin-top: var(--trusty-space-1); border-radius: var(--trusty-radius-sm); border: 1px solid var(--trusty-border); }
+.fpreview { margin: var(--trusty-space-1) 0 0; font-family: var(--trusty-mono); font-size: 11px; white-space: pre-wrap; color: var(--trusty-text-secondary); max-height: 7.5em; overflow: hidden; }
+.ev .thumbs { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--trusty-space-1); margin-bottom: var(--trusty-space-1); }
+.ev .thumbs img { margin-top: 0; }
+#project-dialog { width: min(24rem, calc(100vw - 24px)); padding: 0; border: 1.5px solid var(--trusty-border-strong); border-radius: var(--trusty-radius); background: var(--trusty-card-bg); color: var(--trusty-text-primary); }
+#project-dialog h2 { font-family: var(--trusty-display); font-size: 14px; margin: 0; padding: var(--trusty-space-2) var(--trusty-space-3); border-bottom: 1px solid var(--trusty-border); }
+#project-list { list-style: none; margin: 0; padding: var(--trusty-space-1) var(--trusty-space-3); max-height: 50dvh; overflow-y: auto; }
+#project-list li button { all: unset; cursor: pointer; display: block; padding: 6px 0; color: var(--trusty-accent); }
+#project-list li button[aria-current="true"] { font-weight: 700; }
+/* issue 12616: thread selection covers the whole screen; back returns to the open thread. */
+#threads-screen { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; background: var(--trusty-content-bg); padding-top: env(safe-area-inset-top); }
+#threads-screen[hidden] { display: none; }
+.ts-bar { display: flex; flex-wrap: wrap; gap: var(--trusty-space-2); align-items: center; padding: var(--trusty-space-2) var(--trusty-space-4); border-bottom: 1.5px solid var(--trusty-border); background: var(--trusty-surface-raised); }
+.ts-bar h2 { font-family: var(--trusty-display); font-size: var(--trusty-fs-md); margin: 0 auto 0 0; }
+.ts-bar #threads-assistant { width: auto; max-width: 12rem; padding: 4px 8px; }
+.ts-tabs { display: flex; gap: var(--trusty-space-2); padding: var(--trusty-space-2) var(--trusty-space-4) 0; }
+.ts-tabs button[aria-selected="true"] { border-color: var(--trusty-accent); color: var(--trusty-accent); }
+#threads-list { flex: 1; overflow-y: auto; padding: var(--trusty-space-2) var(--trusty-space-4); max-width: 820px; width: 100%; margin: 0 auto; box-sizing: border-box; }
+#threads-list h3 { font-family: var(--trusty-display); font-size: 13px; margin: var(--trusty-space-3) 0 var(--trusty-space-1); }
+#threads-list ul { list-style: none; margin: 0; padding-left: 0; }
+#threads-list ul ul { padding-left: var(--trusty-space-4); border-left: 1.5px solid var(--trusty-border); }
+.trow { all: unset; cursor: pointer; display: block; padding: 6px 0; overflow-wrap: anywhere; }
+.trow .tname { color: var(--trusty-text-primary); }
+.trow .tsub { display: block; font-family: var(--trusty-mono); font-size: 11px; color: var(--trusty-text-muted); }
+/* issue 12453: iPad portrait (about 700-820 px) gets the reading spacing; phones keep the 640 px rule. */
+@media (max-width: 820px) {
+  :root { --side: 48px; }
+}
+@media (max-width: 640px) {
+  :root { --side: 16px; }
+  body { font-size: 16px; }
+  #mode { display: none; }
+  .ev.owner { max-width: 92%; }
+}
+</style>
+</head>
+<body>
+<header>
+  <button type="button" class="icon-btn" id="menu-btn" aria-label="Threads" title="All threads" aria-controls="threads-screen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+  <button type="button" class="icon-btn" id="back-btn" aria-label="Back to threads" title="Back to threads"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 18l-6-6 6-6"/></svg></button>
+  <div id="hdr-thread"><h1 id="thread-title"></h1><span id="thread-sub"><span id="hdr-host"></span><span id="hdr-project" hidden></span></span></div>
+  <div class="hdr-pill">
+    <button type="button" class="icon-btn" id="new-btn" aria-label="New chat" title="New chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
+    <button type="button" class="icon-btn" id="more-btn" aria-label="More" title="More" aria-haspopup="true" aria-expanded="false" aria-controls="more"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button>
+  </div>
+  <!-- #12453: the More popover. refreshHeader and the other painters write to these ids, so they stay in the DOM.
+       Pending attachments sit by the composer, not here: a user who attaches a file must see it. -->
+  <div id="more" role="group" aria-label="More" hidden>
+    <div class="more-row"><select id="assistant" class="select" aria-label="Assistant"></select><span id="state" class="badge badge-muted">idle</span><span id="build" class="badge badge-info" hidden></span></div>
+    <div class="more-row muted"><span id="conn"><span class="dot"></span>idle</span><span id="mode">(prototype · loading)</span><a id="docs-link" href="/docs" hidden>documents</a></div>
+    <div class="muted" id="instr"></div>
+    <div id="project-row" hidden><span class="muted">project</span><button type="button" id="project-btn" aria-haspopup="dialog" title="This thread's project. Tap to change it."></button></div>
+    <div id="tools">
+      <button type="button" class="btn btn-sm" id="brief-chat">brief from chat</button>
+      <button type="button" class="btn btn-sm" id="brief-clips">brief from checked clips</button>
+      <button type="button" class="btn btn-sm" id="drawer-toggle" aria-expanded="false" aria-controls="drawer">briefs &amp; tasks</button>
+      <span id="activity" role="status" aria-live="polite" data-state="idle"></span>
+    </div>
+    <div id="status" class="muted" role="status" aria-live="polite"></div>
+  </div>
+</header>
+<div id="events"></div>
+<section id="drawer" aria-label="Briefs and delegated tasks" inert>
+  <div class="inner">
+    <h2>Briefs</h2>
+    <ul id="brief-links"></ul>
+    <div id="tasks" data-state=""></div>
+  </div>
+</section>
+<form id="compose">
+  <input type="file" id="file" hidden>
+  <div id="pending" class="chips" aria-label="Attachments to send"></div>
+  <div id="compose-box">
+    <button type="button" class="btn btn-ghost" id="attach-btn" aria-label="Attach file" title="Attach a file, or drop or paste one (kept on this machine, 5 MB max)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg></button>
+    <button type="button" class="btn btn-ghost" id="docs-btn" aria-label="Attach from documents" title="Attach from your document folders (read-only, 5 MB max)" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></button>
+    <textarea id="text" rows="1" aria-label="Message" placeholder="Message the assistant…" title="Enter sends, Shift+Enter inserts a newline"></textarea>
+    <button type="submit" class="btn btn-primary" id="send" aria-label="Send" title="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+  </div>
+</form>
+<section id="threads-screen" aria-label="Threads" hidden>
+  <div class="ts-bar">
+    <button type="button" class="btn btn-sm" id="threads-back">Back</button>
+    <h2>Threads</h2>
+    <select id="threads-assistant" class="select" aria-label="Filter by assistant"></select>
+    <button type="button" class="btn btn-sm btn-primary" id="threads-new">New thread</button>
+  </div>
+  <div class="ts-tabs" role="tablist">
+    <button type="button" class="btn btn-sm" id="tab-projects" role="tab" aria-selected="true">Projects</button>
+    <button type="button" class="btn btn-sm" id="tab-threads" role="tab" aria-selected="false">Threads</button>
+  </div>
+  <div id="threads-list"></div>
+</section>
+<dialog id="project-dialog" aria-labelledby="project-title">
+  <h2 id="project-title">Move this thread to a project</h2>
+  <ul id="project-list" aria-label="Projects"></ul>
+  <div class="docs-foot"><button type="button" class="btn btn-sm" id="project-cancel">Cancel</button></div>
+</dialog>
+<dialog id="docs-dialog" aria-labelledby="docs-title">
+  <h2 id="docs-title">Attach from documents</h2>
+  <div class="docs-bar">
+    <select id="docs-root" class="select" aria-label="Document folder"></select>
+    <button type="button" class="btn btn-sm" id="docs-up" aria-label="Up one folder" title="Up one folder">..</button>
+    <span id="docs-path" class="mono"></span>
+  </div>
+  <ul id="docs-list" aria-label="Files and folders"></ul>
+  <div class="docs-foot">
+    <span id="docs-count" class="mono"></span>
+    <button type="button" class="btn btn-sm" id="docs-cancel">Cancel</button>
+    <button type="button" class="btn btn-sm btn-primary" id="docs-attach" disabled>Attach</button>
+  </div>
+</dialog>
+<script>
+(function () {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const hhmm = () => new Date().toTimeString().slice(0, 5);
+  // Status line: kept per assistant (v.status) and painted from the selected one's own
+  // state, so a switch never leaves another assistant's id or counts on screen (#12453).
+  const say = (msg, aid = current) => {
+    if (aid && views.has(aid)) views.get(aid).status = msg;
+    if (aid === current) paintStatus();
+  };
+  const paintStatus = () => { const v = current && views.get(current); $("status").textContent = v ? v.status : ""; };
+  const size = (n) => n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(1) + " KB" : (n / 1048576).toFixed(1) + " MB";
+
+  // One view per assistant: its own thread element, pending files and in-flight count.
+  const views = new Map(); // assistant id -> { thread, pending, inflight, loaded, unread, info }
+  // Late-reply rule: a turn's stream writes only to the assistant that owns the turn,
+  // looked up here by turn id, never to whichever thread is on screen.
+  const turnOwner = new Map(); // turn id -> assistant id
+  let current = null;
+  let live = false;
+
+  // A route named by its unprefixed path ("/api/chat/turn") scoped to one assistant
+  // ("/api/assistants/<id>/chat/turn"), the same split the server's _target makes.
+  const route = (aid, path) => "/api/assistants/" + encodeURIComponent(aid) + path.slice(4);
+
+  function view(aid) {
+    let v = views.get(aid);
+    if (!v) {
+      const thread = document.createElement("div");
+      thread.className = "thread"; thread.dataset.assistant = aid; thread.hidden = aid !== current;
+      $("events").append(thread);
+      v = { thread, pending: [], inflight: 0, loaded: false, unread: false, info: null, status: "", activity: null,
+        threadId: null, threadInfo: null }; // #12617: the open thread and its summary (name, project, source)
+      views.set(aid, v);
+    }
+    return v;
+  }
+
+  function scrollEnd(thread) {
+    if (thread && thread.hidden) return;
+    const b = $("events"); b.scrollTop = b.scrollHeight;
+  }
+
+  // Builds one entry in the given thread; text is set with textContent, never innerHTML.
+  // #12453: an owner or assistant message has no meta line. Only a reply has a row under it: its
+  // actions (copy, branch, clip) and its time. Clips and briefs keep their source line on top.
+  // The time is ev.actTime: Chrome's EventTarget has a native when(), so ev.when would read it.
+  const el = (tag, cls) => { const n = document.createElement(tag); if (cls) n.className = cls; return n; };
+  const clock = (at) => typeof at === "number" ? new Date(at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+    : typeof at === "string" && at ? at : hhmm();
+  function addEvent(thread, kind, who, text, at) {
+    const ev = el("div", "ev " + kind), bubble = el("div", "bubble");
+    const reply = /\bassistant\b/.test(kind);
+    if (reply) {
+      ev.acts = {}; ev.actions = el("div", "actions"); ev.extra = el("div", "extra");
+      ev.actTime = el("span", "act-time"); ev.actTime.textContent = clock(at); paintActs(ev);
+      ev.append(bubble, ev.extra, ev.actions);
+    } else if (/\bowner\b/.test(kind)) {
+      ev.append(bubble);
+    } else {
+      const meta = el("div", "meta"); meta.textContent = hhmm() + " · " + who;
+      ev.append(meta, bubble);
+    }
+    if (text) { if (reply) renderReply(bubble, text); else bubble.textContent = text; }
+    thread.append(ev);
+    scrollEnd(thread);
+    return { ev, bubble };
+  }
+
+  // #12453: a reply as DOM, never as markup. Paragraphs split on blank lines, **bold** becomes
+  // <strong>, and a bare http(s) URL becomes a link; every other character stays literal text.
+  const URL_RE = /https?:\/\/[^\s<>"'`]+/g;
+  function linkify(parent, s) {
+    let at = 0;
+    for (const m of s.matchAll(URL_RE)) {
+      const url = m[0].replace(/[.,;:!?)\]]+$/, ""); // trailing punctuation belongs to the sentence
+      if (m.index > at) parent.append(document.createTextNode(s.slice(at, m.index)));
+      const a = el("a", "ref");
+      a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer";
+      a.append(icon("globe"), document.createTextNode(url));
+      parent.append(a);
+      at = m.index + url.length;
+    }
+    if (at < s.length) parent.append(document.createTextNode(s.slice(at)));
+  }
+  function renderReply(bubble, text) {
+    const raw = String(text);
+    bubble.rawText = raw;
+    bubble.replaceChildren(...raw.split(/\n[ \t]*\n/).filter((p) => p.trim()).map((para) => {
+      const p = el("p");
+      // split with one capture group: odd entries are the **bold** runs
+      para.split(/(\*\*[^*\n]+\*\*)/).forEach((part, i) => {
+        if (i % 2) { const b = el("strong"); linkify(b, part.slice(2, -2)); p.append(b); } else linkify(p, part);
+      });
+      return p;
+    }));
+  }
+
+  const ICONS = { copy: ["M9 9h11v11H9z", "M5 15H4V4h11v1"], branch: ["M6 3v12", "M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", "M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", "M18 9a9 9 0 0 1-9 9"],
+    clip: ["M6 3h12v18l-6-4-6 4z"], globe: ["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z", "M2 12h20", "M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20z"] };
+  function icon(name) {
+    const svg = svgEl("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true", focusable: "false" });
+    ICONS[name].forEach((d) => svg.append(svgEl("path", { d })));
+    return svg;
+  }
+  function addAction(ev, slot, label, onclick) {
+    const b = el("button", "act-btn");
+    b.type = "button"; b.title = label; b.setAttribute("aria-label", label);
+    b.append(icon(slot)); b.onclick = onclick;
+    ev.acts[slot] = b; paintActs(ev);
+    return b;
+  }
+  const paintActs = (ev) => ev.actions.replaceChildren(...["copy", "branch", "clip"].map((k) => ev.acts[k]).filter(Boolean), ev.actTime);
+
+  // #12453: a failed ask as its own transcript line under the owner's message; text only, never markup.
+  function failNote(thread, text) {
+    const f = el("div", "ev fail");
+    f.setAttribute("role", "alert"); f.textContent = text;
+    thread.append(f); scrollEnd(thread);
+    return f;
+  }
+  function failureIn(bubble, text) {
+    const f = document.createElement("span");
+    f.className = "failure"; f.textContent = text;
+    bubble.append(f);
+  }
+
+  // #12615: an assistant turn is the work fold ("Worked for <duration>", closed), the files it
+  // produced, then the result prose. The fold lists the steps in order: the text said before each
+  // tool step, and each tool step (content hidden: the stream carries none).
+  const took = (ms) => { const n = Math.max(1, Math.round(ms / 1000)); return n < 60 ? n + "s" : Math.floor(n / 60) + "m " + String(n % 60).padStart(2, "0") + "s"; };
+  function foldTurn({ ev, bubble }) {
+    const fold = document.createElement("details"); fold.className = "work";
+    const summary = document.createElement("summary"); summary.textContent = "Working\u2026";
+    const steps = document.createElement("ol");
+    fold.append(summary, steps);
+    const files = document.createElement("div"); files.className = "files";
+    ev.replaceChildren(fold, files, bubble, ev.extra, ev.actions);
+    return { ev, bubble, fold, summary, steps, files, tools: 0 };
+  }
+  function addStep(t, text) { const li = document.createElement("li"); li.textContent = text; t.steps.append(li); return li; }
+  function settleFold(t, ms) {
+    t.summary.textContent = typeof ms === "number" ? "Worked for " + took(ms) : "Worked";
+    if (!t.steps.children.length) addStep(t, "No tool steps reported");
+  }
+  function addFile(t, f) {
+    if (!f || typeof f.url !== "string" || !f.url.startsWith("/api/")) return; // same-origin links only
+    const box = document.createElement("div"); box.className = "file";
+    const a = document.createElement("a"); a.href = f.url; a.target = "_blank"; a.rel = "noopener"; a.textContent = String(f.name);
+    box.append(a);
+    if (f.kind === "image") { const img = document.createElement("img"); img.src = f.url; img.alt = String(f.name); img.loading = "lazy"; box.append(img); }
+    else if (typeof f.preview === "string" && f.preview) { const pre = document.createElement("pre"); pre.className = "fpreview"; pre.textContent = f.preview; box.append(pre); }
+    t.files.append(box);
+  }
+  const isImage = (name) => /\.(png|jpe?g|gif|webp)$/i.test(String(name));
+  // #12615: the owner's message is a right-aligned bubble with its attachments above it.
+  function addOwnerTurn(aid, thread, who, text, atts) {
+    const own = addEvent(thread, "owner", who, text);
+    if (atts && atts.length) {
+      const row = document.createElement("div"); row.className = "thumbs";
+      row.append(...atts.map((a) => {
+        if (!isImage(a.name)) return chip(a);
+        const img = document.createElement("img"); img.src = route(aid, "/api/chat/attachments/" + encodeURIComponent(a.id)); img.alt = String(a.name); img.title = a.name;
+        return img;
+      }));
+      own.ev.replaceChildren(row, own.bubble);
+    }
+    return own;
+  }
+
+  // #12615: tool steps are listed in the turn's work fold (addStep); no marker sits in the result.
+
+  // Inline visualization (#12453, fourth iteration): one table or bar chart under its own
+  // reply. DOM APIs and textContent only, never innerHTML; anything undrawable, or a draw
+  // that throws, leaves the text and shows "chart unavailable".
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  function svgEl(tag, attrs) {
+    const n = document.createElementNS(SVG_NS, tag);
+    Object.entries(attrs).forEach(([k, val]) => n.setAttribute(k, String(val)));
+    return n;
+  }
+  const clipText = (s) => { s = String(s); return s.length > 24 ? s.slice(0, 23) + "\u2026" : s; };
+  function vizTable(z) {
+    if (!Array.isArray(z.columns) || !Array.isArray(z.rows) || !z.rows.length || z.columns.length > 8 || z.rows.length > 20) throw new Error("table out of bounds");
+    const cells = (tag, list) => { const tr = document.createElement("tr"); list.forEach((c) => { const d = document.createElement(tag); d.textContent = String(c); tr.append(d); }); return tr; };
+    const thead = document.createElement("thead"); thead.append(cells("th", z.columns));
+    const tbody = document.createElement("tbody"); z.rows.forEach((r) => tbody.append(cells("td", r)));
+    const t = document.createElement("table"); t.append(thead, tbody);
+    return t;
+  }
+  function vizBars(z) {
+    const n = Array.isArray(z.labels) ? z.labels.length : 0;
+    const ok = (x) => typeof x === "number" && isFinite(x) && x >= 0;
+    if (!n || n > 24 || !Array.isArray(z.values) || z.values.length !== n || !z.values.every(ok)) throw new Error("bar data invalid");
+    const max = Math.max(...z.values) || 1, row = 22, lw = 120, bw = 180, w = lw + bw + 64, h = n * row + 4;
+    const svg = svgEl("svg", { width: w, height: h, viewBox: "0 0 " + w + " " + h, role: "img" });
+    svg.setAttribute("aria-label", String(z.title || "bar chart"));
+    z.labels.forEach((label, i) => {
+      const y = i * row + 2, len = Math.max(1, (z.values[i] / max) * bw);
+      const name = svgEl("text", { x: lw - 6, y: y + 14, "text-anchor": "end" }); name.textContent = clipText(label);
+      const val = svgEl("text", { x: lw + len + 4, y: y + 14 }); val.textContent = String(z.values[i]);
+      svg.append(name, svgEl("rect", { x: lw, y: y + 4, width: len, height: row - 8 }), val);
+    });
+    return svg;
+  }
+  // Returns true when the viz was drawn. A table drawn from the answer's own Markdown table
+  // carries z.text, the answer without that table; the caller then shows it so the table
+  // appears once. A failed draw returns false and the raw text, table included, stays.
+  function drawViz(ev, z) {
+    const box = document.createElement("figure");
+    box.className = "viz";
+    let drawn = true;
+    try {
+      if (!z || (z.kind !== "table" && z.kind !== "bar")) throw new Error("no drawable data");
+      const title = document.createElement("div"); title.className = "vtitle"; title.textContent = String(z.title || "");
+      const cap = document.createElement("figcaption"); cap.textContent = "Source: " + String(z.source || "values in this answer");
+      box.append(...(z.title ? [title] : []), z.kind === "table" ? vizTable(z) : vizBars(z), cap);
+    } catch (e) {
+      box.replaceChildren(); box.className = "viz unavailable"; box.textContent = "chart unavailable";
+      drawn = false;
+    }
+    (ev.extra || ev).append(box); // #12453: above the action row
+    return drawn;
+  }
+
+  // Header and composer reflect the assistant on screen only.
+  function refreshHeader() {
+    const v = current && views.get(current);
+    const busy = !v || v.inflight > 0;
+    $("send").disabled = busy; $("attach-btn").disabled = busy; $("docs-btn").disabled = busy;
+    const answering = !!v && (v.inflight > 0 || (v.info && v.info.answering > 0));
+    $("state").textContent = answering ? "answering" : "idle";
+    $("state").className = "badge " + (answering ? "badge-warning" : "badge-muted");
+    $("conn").replaceChildren();
+    const d = document.createElement("span");
+    d.className = "dot" + (v && v.inflight ? " on" : "");
+    $("conn").append(d, document.createTextNode(v && v.inflight ? "streaming" : "idle"));
+    $("instr").textContent = v && v.info ? v.info.instructions : "";
+    paintThread();
+    const host = $("hdr-host").textContent; // #12453: "Work on <host>"; no host, the assistant's name
+    $("text").placeholder = host ? "Work on " + host : "Message " + (v && v.info ? v.info.name : "the assistant") + "\u2026";
+  }
+
+  // #12617: the open thread's name and project. The name is the model's, else the start of the
+  // first message; the project shows in the header and above the message box, where a tap re-selects it.
+  const HOW = { root: "from a document folder", "assistant-default": "the assistant's default", manual: "chosen by you", unsorted: "no folder or default" };
+  function paintThread() {
+    const v = current && views.get(current);
+    const t = v && v.threadInfo;
+    $("thread-title").textContent = t ? t.name : "";
+    $("hdr-host").textContent = typeof location !== "undefined" && location.hostname ? location.hostname : ""; // #12615
+    $("hdr-project").hidden = !t; $("hdr-project").textContent = t ? t.project : ""; // #12453: "host \u2022 project"
+    $("project-row").hidden = !t; $("project-btn").textContent = t ? t.project : "";
+    $("project-btn").title = t ? "Project: " + t.project + " (" + (HOW[t.project_source] || t.project_source) + "). Tap to change it." : "";
+  }
+  function setThread(aid, t) {
+    if (!t || typeof t.id !== "string") return;
+    const v = view(aid);
+    const same = v.threadInfo && v.threadInfo.id === t.id;
+    v.threadId = t.id; v.threadInfo = Object.assign({}, same ? v.threadInfo : {}, t);
+    if (aid === current) paintThread();
+  }
+  // A rename or project change for a thread that is no longer open is left to the threads list.
+  function updateThread(aid, t) { const v = views.get(aid); if (v && t && v.threadId === t.id) setThread(aid, t); }
+  $("project-btn").onclick = async () => {
+    const aid = current, v = aid && views.get(aid);
+    if (!v || !v.threadId) return;
+    const tid = v.threadId;
+    let names = [];
+    try { names = (await getJson(route(aid, "/api/projects"))).projects || []; }
+    catch (e) { say("project list failed: " + e.message, aid); return; }
+    $("project-list").replaceChildren(...names.map((name) => {
+      const b = document.createElement("button");
+      b.type = "button"; b.textContent = name; b.dataset.project = name;
+      if (v.threadInfo && v.threadInfo.project === name) b.setAttribute("aria-current", "true");
+      b.onclick = async () => {
+        $("project-dialog").close();
+        try { updateThread(aid, await api(aid, "/api/threads/" + encodeURIComponent(tid) + "/project", { project: name })); say("thread moved to " + name, aid); }
+        catch (e) { say("project change failed: " + e.message, aid); }
+      };
+      const li = document.createElement("li"); li.append(b);
+      return li;
+    }));
+    $("project-dialog").showModal();
+  };
+  $("project-cancel").onclick = () => $("project-dialog").close();
+
+  // #12616: the full-screen threads view. One list from /api/threads (newest first), shown two
+  // ways: Projects (each project, then its threads) and Threads (each parent, its children nested).
+  const tv = { tab: "projects", items: [] };
+  const when = (t) => (typeof t === "number" ? new Date(t * 1000).toLocaleString() : "");
+  function threadRow(t) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "trow"; b.dataset.threadId = t.id;
+    const name = document.createElement("span"); name.className = "tname"; name.textContent = t.name;
+    const sub = document.createElement("span"); sub.className = "tsub";
+    sub.textContent = [t.assistant, t.project, when(t.updated)].filter(Boolean).join(" \u00b7 ");
+    b.append(name, sub);
+    b.onclick = () => openThread(t.assistant, t.id);
+    const li = document.createElement("li"); li.append(b);
+    return li;
+  }
+  function paintThreads() {
+    const list = $("threads-list"), items = tv.items;
+    $("tab-projects").setAttribute("aria-selected", String(tv.tab === "projects"));
+    $("tab-threads").setAttribute("aria-selected", String(tv.tab === "threads"));
+    if (!items.length) { list.replaceChildren(line("div", "No threads yet")); return; }
+    // #12616: both views nest a child under its parent (from the list's "parent" field). Rows go in
+    // a <ul> so a child's list is "#threads-list ul ul", the indented and bordered one.
+    const ids = new Set(items.map((t) => t.id)), kids = new Map();
+    items.forEach((t) => { if (t.parent && ids.has(t.parent)) { if (!kids.has(t.parent)) kids.set(t.parent, []); kids.get(t.parent).push(t); } });
+    const nest = (t, seen) => {
+      const row = threadRow(t), under = (kids.get(t.id) || []).filter((c) => !seen.has(c.id));
+      if (under.length) { const ul = document.createElement("ul"); ul.append(...under.map((c) => nest(c, new Set([...seen, c.id])))); row.append(ul); }
+      return row;
+    };
+    const tree = (ts) => { const ul = document.createElement("ul"); ul.append(...ts.map((t) => nest(t, new Set([t.id])))); return ul; };
+    const roots = items.filter((t) => !t.parent || !ids.has(t.parent));
+    if (tv.tab === "projects") {
+      // Each parent thread under its own project, its children with it (a branch may be in another project).
+      // A project's place is its newest thread, children included: the list is newest first.
+      const byTid = new Map(items.map((t) => [t.id, t])), groups = new Map();
+      const rootOf = (t, seen = new Set()) => (t.parent && byTid.has(t.parent) && !seen.has(t.id) ? rootOf(byTid.get(t.parent), seen.add(t.id)) : t);
+      items.forEach((t) => { const p = rootOf(t).project; if (!groups.has(p)) groups.set(p, []); });
+      roots.forEach((t) => groups.get(t.project).push(t));
+      list.replaceChildren(...[...groups.entries()].map(([project, ts]) => {
+        const sec = document.createElement("section"); sec.append(line("h3", project), tree(ts));
+        return sec;
+      }));
+      return;
+    }
+    list.replaceChildren(tree(roots));
+  }
+  async function loadThreads() {
+    const want = $("threads-assistant").value;
+    try {
+      const d = await getJson("/api/threads" + (want ? "?assistant=" + encodeURIComponent(want) : ""));
+      tv.items = Array.isArray(d.threads) ? d.threads : [];
+    } catch (e) { tv.items = []; say("thread list failed: " + e.message); }
+    paintThreads();
+  }
+  function fillThreadFilter() {
+    const sel = $("threads-assistant"), keep = sel.value;
+    const all = document.createElement("option"); all.value = ""; all.textContent = "All assistants";
+    sel.replaceChildren(all, ...[...views.entries()].filter(([, v]) => v.info).map(([aid, v]) => {
+      const o = document.createElement("option"); o.value = aid; o.textContent = v.info.name; return o;
+    }));
+    sel.value = keep || "";
+  }
+  const showThreads = (on) => { $("threads-screen").hidden = !on; $("menu-btn").setAttribute("aria-expanded", String(on)); };
+  $("menu-btn").onclick = () => { fillThreadFilter(); showThreads(true); loadThreads(); };
+  $("threads-back").onclick = () => showThreads(false); // the open thread is untouched underneath
+  $("threads-assistant").onchange = () => loadThreads();
+  $("tab-projects").onclick = () => { tv.tab = "projects"; paintThreads(); };
+  $("tab-threads").onclick = () => { tv.tab = "threads"; paintThreads(); };
+
+  // Show one thread in its assistant's view: the transcript from the server, never the console.
+  function showThread(aid, t) {
+    const v = view(aid);
+    v.thread.replaceChildren();
+    v.threadId = null; v.threadInfo = null;
+    setThread(aid, t);
+    (t.turns || []).forEach((turn) => renderTurn(aid, t.id, turn));
+    if (aid === current) { paintThread(); scrollEnd(v.thread); }
+  }
+  function renderTurn(aid, tid, turn) {
+    const v = view(aid);
+    addOwnerTurn(aid, v.thread, "you", turn.text, turn.attachments || []); // #12453: no row under it
+    if (turn.state === "unanswered") return; // #12616: a branch cut at the owner's message has no reply yet
+    // #12615: the saved work and files; a turn saved before them shows its whole reply as the result.
+    const a = foldTurn(addEvent(v.thread, "assistant", v.info ? v.info.name : aid, "", turn.at));
+    const work = Array.isArray(turn.work) ? turn.work : [];
+    let n = 0;
+    work.forEach((st) => { if (st.kind === "tool") { n += 1; addStep(a, "Tool step " + n + " \u00b7 done" + (typeof st.ms === "number" ? " \u00b7 " + took(st.ms) : "")); } else addStep(a, String(st.text || "")); });
+    (Array.isArray(turn.files) ? turn.files : []).forEach((f) => addFile(a, f));
+    renderReply(a.bubble, typeof turn.result === "string" ? turn.result : (turn.reply || ""));
+    settleFold(a, turn.worked_ms);
+    if (turn.state === "failed") failureIn(a.bubble, "failed: " + (turn.error || "backend failure"));
+    if (turn.viz && drawViz(a.ev, turn.viz) && typeof turn.viz.text === "string") renderReply(a.bubble, turn.viz.text);
+    if (turn.reply) { addCopyButton(aid, a.ev, a.bubble); addClipButton(aid, a.ev, a.bubble, turn.turn_id); }
+    addBranchButton(aid, tid, a.ev, turn.turn_id, "reply"); // #12616: every assistant turn, failed ones too
+  }
+  async function openThread(aid, tid) {
+    showThreads(false);
+    const v = view(aid);
+    v.loaded = true; // an opened thread replaces the console history view
+    if (aid !== current) select(aid);
+    try { showThread(aid, await getJson(route(aid, "/api/threads/" + encodeURIComponent(tid)))); say("opened thread", aid); }
+    catch (e) { say("thread open failed: " + e.message, aid); }
+  }
+  async function startThread(aid, body) {
+    try {
+      let t = await api(aid, "/api/threads", body);
+      // #12616: a branch holds the parent's transcript; read it back so its turns are known for clips.
+      if (t.turn_count) t = await getJson(route(aid, "/api/threads/" + encodeURIComponent(t.id)));
+      showThreads(false);
+      view(aid).loaded = true;
+      if (aid !== current) select(aid);
+      showThread(aid, t);
+      say(body.parent ? "branched into a new thread" : "new thread", aid);
+    } catch (e) { say("new thread failed: " + e.message, aid); }
+  }
+  $("threads-new").onclick = () => { const aid = $("threads-assistant").value || current; if (aid) startThread(aid, {}); };
+  // #12453: the top bar. New chat is the threads screen's "New thread" for the assistant on screen;
+  // back returns to the threads screen; More opens the popover that holds the status and tools.
+  $("new-btn").onclick = () => { if (current) startThread(current, {}); };
+  $("back-btn").onclick = () => $("menu-btn").onclick();
+  function setMore(open, refocus) {
+    $("more").hidden = !open; $("more-btn").setAttribute("aria-expanded", String(open));
+    if (!open && refocus) $("more-btn").focus();
+  }
+  $("more-btn").onclick = () => setMore($("more").hidden);
+  const escMore = (e) => { if (e.key === "Escape" && !$("more").hidden) { e.preventDefault(); setMore(false, true); } };
+  $("more").addEventListener("keydown", escMore); $("more-btn").addEventListener("keydown", escMore);
+  if (document.addEventListener) document.addEventListener("click", (e) => { // a click outside closes it
+    if (!$("more").hidden && !$("more").contains(e.target) && !$("more-btn").contains(e.target)) setMore(false);
+  });
+  // #12616: "Branch from here" on any message: a child thread that records this thread and turn as its
+  // parent and holds the transcript up to and including that message (part "message" or "reply").
+  function addBranchButton(aid, tid, ev, turnId, part) {
+    if (!tid || !turnId || ev.branchPart === part) return;
+    ev.branchPart = part;
+    const b = addAction(ev, "branch", "Branch from here", () => { if (!view(aid).inflight) startThread(aid, { parent: tid, from_turn: turnId, from_part: part, origin: "branch" }); });
+    b.dataset.branch = turnId; b.dataset.branchPart = part; // #12453: an icon in the action row
+  }
+  // First visit to an assistant: its newest thread, else the console's history as before.
+  async function openLatest(aid) {
+    view(aid).loaded = true;
+    let items = [];
+    try { const d = await getJson("/api/threads?assistant=" + encodeURIComponent(aid)); items = Array.isArray(d.threads) ? d.threads : []; }
+    catch (e) { items = []; }
+    const newest = items.find((t) => t.assistant === aid);
+    if (newest) openThread(aid, newest.id); else loadHistory(aid);
+  }
+
+  function renderSelector() {
+    const sel = $("assistant");
+    sel.replaceChildren(...[...views.entries()].filter(([, v]) => v.info).map(([aid, v]) => {
+      const o = document.createElement("option");
+      o.value = aid;
+      o.textContent = v.info.name + (v.inflight ? " · answering" : "") + (v.unread ? " · new reply" : "");
+      return o;
+    }));
+    if (current) sel.value = current;
+  }
+
+  async function api(aid, path, body, raw) {
+    const opts = { method: "POST" };
+    if (raw) { opts.body = raw; if (raw.docRoot !== undefined) opts.headers = { "X-Doc-Root": String(raw.docRoot) }; } // #12617: a picked file's root
+    else { opts.headers = { "Content-Type": "application/json" }; opts.body = JSON.stringify(body); }
+    const r = await fetch(route(aid, path), opts);
+    const d = await r.json();
+    if (!r.ok) throw new Error(r.status + " " + (d.error || ""));
+    return d;
+  }
+
+  function chip(att, onRemove) {
+    const c = document.createElement("span");
+    c.className = "chip";
+    c.textContent = "file: " + att.name + " (" + size(att.size) + ")";
+    if (onRemove) {
+      const x = document.createElement("button");
+      x.type = "button"; x.textContent = "x"; x.title = "remove"; x.onclick = onRemove;
+      c.append(x);
+    }
+    return c;
+  }
+
+  // Pending files belong to the assistant on screen; each assistant keeps its own.
+  function renderPending() {
+    const v = current && views.get(current);
+    const list = v ? v.pending : [];
+    $("pending").replaceChildren(...list.map((a, i) => chip(a, () => { list.splice(i, 1); renderPending(); })));
+  }
+
+  const MAX_ATTACH = 5 * 1024 * 1024; // the server's attach limit
+  // The file goes to the prototype's run directory on this machine only.
+  // #12594: the attach icon, a drop on the composer and a pasted file all end here.
+  async function attachFiles(files) {
+    const aid = current;
+    if (!files.length || !aid) return;
+    if ($("attach-btn").disabled) { say("attach unavailable while a turn runs", aid); return; }
+    for (const f of files) {
+      if (f.size > MAX_ATTACH) { say("attach refused: " + f.name + " is over 5 MB", aid); continue; }
+      try {
+        view(aid).pending.push(await api(aid, "/api/chat/attach?name=" + encodeURIComponent(f.name), null, f));
+        renderPending();
+        say("attached " + f.name + " to " + aid + " (kept on this machine)", aid);
+      } catch (e) { say("attach failed: " + e.message, aid); }
+    }
+  }
+  $("attach-btn").onclick = () => $("file").click();
+  $("file").onchange = () => {
+    const files = [...$("file").files];
+    $("file").value = "";
+    attachFiles(files);
+  };
+  // Drop target: only a drag that carries files lights the box; text drags keep the default.
+  const hasFiles = (e) => !!e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+  let dragDepth = 0;
+  const dropState = (on) => { if (on) $("compose-box").classList.add("drop"); else $("compose-box").classList.remove("drop"); };
+  $("compose").addEventListener("dragenter", (e) => { if (!hasFiles(e)) return; e.preventDefault(); dragDepth += 1; dropState(true); });
+  $("compose").addEventListener("dragover", (e) => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = "copy"; });
+  $("compose").addEventListener("dragleave", (e) => { if (!hasFiles(e)) return; dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) dropState(false); });
+  $("compose").addEventListener("drop", (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault(); dragDepth = 0; dropState(false);
+    attachFiles([...e.dataTransfer.files]);
+  });
+  // A paste that carries a file or image attaches it; a text-only paste inserts as usual.
+  $("text").addEventListener("paste", (e) => {
+    const files = e.clipboardData ? [...e.clipboardData.files] : [];
+    if (!files.length) return;
+    e.preventDefault();
+    attachFiles(files);
+  });
+  // #12595: the document picker. The server lists and reads files under its --doc-root
+  // folders only, addressed by root id and relative path; picks attach through attachFiles.
+  const docs = { roots: [], root: null, path: "", seq: 0, picked: new Map() }; // key "root:path" -> entry
+  const docUrl = (kind, root, path) => "/api/docs/" + kind + "?root=" + encodeURIComponent(root) + "&path=" + encodeURIComponent(path);
+  async function getOk(url) {
+    const r = await fetch(url);
+    if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(r.status + " " + (d.error || "")); }
+    return r;
+  }
+  function paintPicked() {
+    const n = docs.picked.size;
+    $("docs-count").textContent = n ? n + " picked" : "";
+    $("docs-attach").disabled = !n;
+  }
+  function docRow(e) {
+    const li = document.createElement("li");
+    li.dataset.name = e.name; li.dataset.kind = e.dir ? "dir" : "file";
+    const path = docs.path ? docs.path + "/" + e.name : e.name;
+    if (e.dir) {
+      const b = document.createElement("button");
+      b.type = "button"; b.textContent = e.name + "/"; b.onclick = () => openDocs(docs.root, path);
+      li.append(b);
+      return li;
+    }
+    const key = docs.root + ":" + path, cb = document.createElement("input"), lab = document.createElement("label");
+    cb.type = "checkbox"; cb.id = "doc-" + docs.seq + "-" + e.name; cb.checked = docs.picked.has(key);
+    cb.onchange = () => { if (cb.checked) docs.picked.set(key, { root: docs.root, path, name: e.name, size: e.size }); else docs.picked.delete(key); paintPicked(); };
+    lab.htmlFor = cb.id; lab.textContent = e.name;
+    const sz = document.createElement("span"); sz.className = "mono"; sz.textContent = size(e.size);
+    li.append(cb, lab, sz);
+    return li;
+  }
+  async function openDocs(root, path) {
+    const seq = ++docs.seq;
+    docs.root = root; docs.path = path;
+    $("docs-root").value = root;
+    const name = (docs.roots.find((r) => r.id === root) || {}).name || "";
+    $("docs-path").textContent = name + "/" + path;
+    $("docs-up").disabled = !path;
+    try {
+      const d = await (await getOk(docUrl("list", root, path))).json();
+      if (seq === docs.seq) $("docs-list").replaceChildren(...d.entries.map(docRow));
+    } catch (e) { if (seq === docs.seq) { $("docs-list").replaceChildren(); say("folder list failed: " + e.message); } }
+  }
+  async function loadDocRoots() {
+    try { docs.roots = (await (await getOk("/api/docs/roots")).json()).roots || []; } catch (e) { docs.roots = []; }
+    $("docs-root").replaceChildren(...docs.roots.map((r) => { const o = document.createElement("option"); o.value = r.id; o.textContent = r.name; return o; }));
+    $("docs-btn").hidden = !docs.roots.length;
+    $("docs-link").hidden = !docs.roots.length; // #12602: the document view needs a root
+  }
+  $("docs-btn").onclick = () => {
+    if (!docs.roots.length) return;
+    docs.picked.clear(); paintPicked();
+    $("docs-dialog").showModal();
+    openDocs(docs.root === null ? docs.roots[0].id : docs.root, docs.path);
+  };
+  $("docs-root").onchange = () => openDocs($("docs-root").value, "");
+  $("docs-up").onclick = () => openDocs(docs.root, docs.path.split("/").slice(0, -1).join("/"));
+  $("docs-cancel").onclick = () => $("docs-dialog").close();
+  $("docs-attach").onclick = async () => {
+    const picks = [...docs.picked.values()];
+    docs.picked.clear(); paintPicked();
+    $("docs-dialog").close();
+    const files = [];
+    for (const p of picks) {
+      // Over the limit: not read; attachFiles sees the listed size and refuses it like an upload.
+      if (p.size > MAX_ATTACH) { files.push({ name: p.name, size: p.size }); continue; }
+      try { const f = new File([await (await getOk(docUrl("read", p.root, p.path))).blob()], p.name); f.docRoot = p.root; files.push(f); } // #12617
+      catch (e) { say("attach failed: " + p.name + ": " + e.message); }
+    }
+    attachFiles(files);
+  };
+  // The field grows with its text; the CSS max-height (8 lines) caps it, then it scrolls.
+  const fitText = () => { const t = $("text"); t.style.height = "auto"; t.style.height = t.scrollHeight + "px"; };
+  $("text").addEventListener("input", fitText);
+
+  // Selected text inside one reply, with the tool markers left out.
+  function selectionIn(bubble) {
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return "";
+    const range = sel.getRangeAt(0);
+    if (!bubble.contains(range.commonAncestorContainer)) return "";
+    const frag = range.cloneContents();
+    frag.querySelectorAll(".tool").forEach((n) => n.remove());
+    return frag.textContent.trim();
+  }
+
+  function addClipEntry(aid, clip) {
+    const { bubble } = addEvent(view(aid).thread, "clip", "clip · from " + clip.turn_id, "");
+    const label = document.createElement("label");
+    const box = document.createElement("input");
+    box.type = "checkbox"; box.className = "clip-pick"; box.dataset.clipId = clip.id;
+    const t = document.createElement("span");
+    t.textContent = "“" + clip.excerpt + "”";
+    label.append(box, t);
+    bubble.append(label);
+  }
+
+  function addClipButton(aid, ev, bubble, turnId) {
+    const b = addAction(ev, "clip", "Clip selection", async () => {
+      const excerpt = selectionIn(bubble);
+      if (!excerpt) { say("select text in this reply first", aid); return; }
+      try { addClipEntry(aid, await api(aid, "/api/clips", { turn_id: turnId, excerpt })); say("clip saved", aid); }
+      catch (e) { say("clip failed: " + e.message, aid); }
+    });
+    b.onmousedown = (e) => e.preventDefault(); // keep the selection on click
+  }
+  // #12453: copies the reply's own text (as received, before rendering); client-side, no request.
+  function addCopyButton(aid, ev, bubble) {
+    const b = addAction(ev, "copy", "Copy reply", async () => {
+      const ok = await copyText(typeof bubble.rawText === "string" ? bubble.rawText : bubble.textContent);
+      say(ok ? "reply copied" : "copy failed", aid);
+      if (ok) { b.dataset.done = "1"; setTimeout(() => { delete b.dataset.done; }, 1500); }
+    });
+  }
+
+  // Client-side only: puts text on the clipboard; no request is made.
+  async function copyText(text) {
+    try {
+      if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); return true; }
+    } catch (e) { /* fall through to the textarea fallback */ }
+    const ta = document.createElement("textarea");
+    ta.value = text; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.append(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+    ta.remove();
+    return ok;
+  }
+
+  // Share shows what would be sent and stops; the server sends nothing.
+  function previewBox(p) {
+    const d = document.createElement("div");
+    d.className = "preview";
+    const label = document.createElement("div");
+    label.className = "label";
+    label.textContent = p.label + " · " + p.target_name;
+    const dest = document.createElement("div");
+    dest.className = "mono"; dest.textContent = "destination: " + p.destination;
+    const title = document.createElement("div");
+    title.className = "mono"; title.textContent = "title: " + p.title;
+    const pre = document.createElement("pre");
+    pre.textContent = p.body;
+    const copy = document.createElement("button");
+    copy.type = "button"; copy.className = "act"; copy.textContent = "copy";
+    const done = document.createElement("span");
+    done.className = "mono";
+    copy.onclick = async () => {
+      done.textContent = (await copyText(p.copy_text)) ? " Copied" : " copy failed";
+      setTimeout(() => { done.textContent = ""; }, 2000);
+    };
+    d.append(label, dest, title, pre, copy, done);
+    return d;
+  }
+
+  function addBriefEntry(aid, brief) {
+    const thread = view(aid).thread;
+    const { bubble } = addEvent(thread, "brief", "brief · from " + brief.source, "");
+    const box = document.createElement("div");
+    box.className = "brief";
+    const h = document.createElement("h3");
+    h.textContent = brief.title;
+    const body = document.createElement("div");
+    body.textContent = brief.body;
+    const share = document.createElement("button");
+    share.type = "button"; share.className = "act"; share.textContent = "share...";
+    const targets = document.createElement("div");
+    targets.className = "targets"; targets.hidden = true;
+    const out = document.createElement("div");
+    [["slack", "Slack"], ["gdocs", "Google Docs"], ["notion", "Notion"]].forEach(([id, name]) => {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "btn btn-sm"; b.textContent = name;
+      b.onclick = async () => {
+        try {
+          out.replaceChildren(previewBox(await api(aid, "/api/briefs/" + encodeURIComponent(brief.id) + "/share", { target: id })));
+          scrollEnd(thread);
+        } catch (e) { say("share preview failed: " + e.message); }
+      };
+      targets.append(b);
+    });
+    share.onclick = () => { targets.hidden = !targets.hidden; };
+    box.append(h, body, share, targets, out);
+    bubble.append(box);
+    scrollEnd(thread);
+    if (drawerOpen && aid === current) loadDrawer(aid);
+  }
+
+  // Turn activity (#12453, fifth iteration). Each state is set by one step of the turn's own
+  // request: the POST (waiting), the stream opening (working), the first text (replying), a
+  // tool marker (working, content hidden), done (finished) or a failure or early close (failed).
+  // No timer and no scripted text writes it. Kept per assistant; the one on screen is painted.
+  const ACTIVITY = { idle: "", waiting: "waiting · request sent, no reply bytes yet", working: "working · stream open, no reply text yet",
+    replying: "replying · text arriving", finished: "finished", failed: "failed" };
+  function setActivity(aid, state, detail) {
+    view(aid).activity = { state, detail: detail || ACTIVITY[state] };
+    if (aid === current) paintActivity();
+  }
+  function paintActivity() {
+    const v = current && views.get(current);
+    const a = (v && v.activity) || { state: "idle", detail: "" };
+    const el = $("activity");
+    if (el.dataset.state !== a.state) el.dataset.state = a.state;
+    el.textContent = a.detail;
+  }
+
+  // Brief links drawer: opened and closed by the owner, never modal. Toggling writes neither the
+  // draft nor anything but the saved chat scroll position (a stuck-to-the-end chat stays at the end).
+  let drawerOpen = false;
+  function keepScroll(fn) {
+    const b = $("events");
+    const top = b.scrollTop, atEnd = top > 0 && top + b.clientHeight >= b.scrollHeight - 2;
+    const restore = () => { b.scrollTop = atEnd ? b.scrollHeight : top; };
+    fn(); restore();
+    $("drawer").addEventListener("transitionend", restore, { once: true });
+  }
+  $("drawer-toggle").onclick = () => keepScroll(() => {
+    drawerOpen = !drawerOpen;
+    if (drawerOpen) $("drawer").classList.add("open"); else $("drawer").classList.remove("open");
+    $("drawer").inert = !drawerOpen;
+    $("drawer-toggle").setAttribute("aria-expanded", String(drawerOpen));
+    if (drawerOpen && current) loadDrawer(current);
+  });
+  async function getJson(url) {
+    const r = await fetch(url);
+    const d = await r.json();
+    if (!r.ok) throw new Error(r.status + " " + (d.error || ""));
+    return d;
+  }
+  const line = (tag, text) => { const n = document.createElement(tag); n.textContent = text; return n; };
+  // The links are built here from the assistant id and brief id, so a link can only be same-origin.
+  function renderBriefLinks(aid, d) {
+    const list = $("brief-links");
+    if (d.error) { list.replaceChildren(line("li", "briefs unavailable: " + d.error)); return; }
+    if (!d.briefs.length) { list.replaceChildren(line("li", "No briefs yet for this assistant")); return; }
+    list.replaceChildren(...d.briefs.map((b) => {
+      const a = document.createElement("a");
+      a.href = "/assistants/" + encodeURIComponent(aid) + "/briefs/" + encodeURIComponent(b.id);
+      a.target = "_blank"; a.rel = "noopener"; a.textContent = b.title;
+      const li = document.createElement("li"); li.append(a, document.createTextNode(" · from " + b.source));
+      return li;
+    }));
+  }
+  // States, never conflated: unavailable (its reason shown), incomplete (the ledger held only
+  // unreadable lines), verified empty (only for {"state": "ok", "tasks": []} with nothing skipped)
+  // and a list. Any other answer is shown as unavailable. A task shows its dispatch state only;
+  // an outcome outside OUTCOMES reads "status unavailable", never running or finished.
+  const OUTCOMES = ["pending", "dispatched", "failed", "outcome_unknown"];
+  const isCount = (n) => Number.isInteger(n) && n >= 0;
+  // The answer names its source: the console route, or the assistant's own ledger read without writing.
+  const SOURCES = { console: "source: console route", ledger: "source: handoff ledger (read only)" };
+  const sourceLine = (d) => (SOURCES[d.source] ? [line("div", SOURCES[d.source])] : []);
+  function renderTasks(d) {
+    const box = $("tasks");
+    if (d && d.state === "incomplete") {
+      box.dataset.state = "incomplete";
+      const n = isCount(d.skipped) ? d.skipped + " line" + (d.skipped === 1 ? "" : "s") + " unreadable" : "unreadable lines";
+      box.replaceChildren(line("div", "Delegated tasks: incomplete record (" + n + ")"), ...sourceLine(d));
+      return;
+    }
+    if (d && d.state === "ok" && Array.isArray(d.tasks)) {
+      const skipped = isCount(d.skipped) ? d.skipped : 0;
+      const note = [...(skipped ? [line("div", skipped + " unreadable")] : []), ...(d.truncated === true ? [line("div", "older tasks not shown")] : []), ...sourceLine(d)];
+      box.dataset.state = d.tasks.length ? "list" : skipped ? "incomplete" : "empty";
+      if (!d.tasks.length && !skipped) { box.replaceChildren(line("h2", "Delegated tasks"), line("div", "No delegated tasks"), ...sourceLine(d)); return; }
+      const ul = document.createElement("ul");
+      d.tasks.forEach((t) => {
+        const status = OUTCOMES.includes(t.outcome) ? t.outcome : "status unavailable";
+        ul.append(line("li", [String(t.title), String(t.harness), status].join(" · ")));
+      });
+      box.replaceChildren(line("h2", "Delegated tasks"), ul, ...note);
+      return;
+    }
+    box.dataset.state = "unavailable";
+    const reason = d && typeof d.reason === "string" ? d.reason : (d && d.error) || "no task source answered";
+    // The owner sees one plain line; the raw reason waits behind a collapsed toggle.
+    const more = document.createElement("details");
+    more.append(line("summary", "details"), line("div", reason));
+    box.replaceChildren(line("div", "Harness status unavailable on this test stack"), more);
+  }
+  async function loadDrawer(aid) {
+    const fail = (e) => ({ error: e.message });
+    const [briefs, tasks] = await Promise.all([getJson(route(aid, "/api/briefs")).catch(fail), getJson(route(aid, "/api/tasks")).catch(fail)]);
+    if (aid !== current || !drawerOpen) return; // a late answer for another assistant never paints
+    renderBriefLinks(aid, briefs); renderTasks(tasks);
+  }
+  function clearDrawer() {
+    $("brief-links").replaceChildren(line("li", "loading\u2026"));
+    $("tasks").dataset.state = ""; $("tasks").replaceChildren();
+  }
+
+  $("brief-chat").onclick = async () => {
+    const aid = current;
+    try { addBriefEntry(aid, await api(aid, "/api/briefs", { from: "chat" })); }
+    catch (e) { say("brief failed: " + e.message); }
+  };
+  $("brief-clips").onclick = async () => {
+    const aid = current;
+    const ids = [...view(aid).thread.querySelectorAll(".clip-pick:checked")].map((b) => b.dataset.clipId);
+    if (!ids.length) { say("check one or more clips first"); return; }
+    try { addBriefEntry(aid, await api(aid, "/api/briefs", { clip_ids: ids })); }
+    catch (e) { say("brief failed: " + e.message); }
+  };
+
+  // aid is fixed when the owner presses send; switching assistant later does not change it.
+  async function send(aid, text, atts) {
+    const v = view(aid);
+    v.inflight += 1; refreshHeader(); renderSelector();
+    setActivity(aid, "waiting");
+    const started = Date.now();
+    addOwnerTurn(aid, v.thread, "you", text, atts); // #12615; #12453: no row under it
+    if (atts.length && live) say("attachments stay on this machine; the assistant gets the question only", aid);
+    let turnId, turnThread = v.threadId;
+    try {
+      const body = { text, attachments: atts.map((a) => a.id) };
+      if (v.threadId) body.thread_id = v.threadId; // #12617: the turn lands in the open thread; none makes one
+      const d = await api(aid, "/api/chat/turn", body);
+      turnId = d.turn_id; setThread(aid, d.thread); turnThread = d.thread && d.thread.id;
+    } catch (e) {
+      say("send failed: " + e.message, aid); setActivity(aid, "failed", "failed · send: " + e.message);
+      failNote(v.thread, "send failed: " + e.message); // #12453: in the transcript, not only in More
+      v.inflight -= 1; refreshHeader(); renderSelector(); return;
+    }
+    turnOwner.set(turnId, aid);
+    // Every write below resolves the thread through turnOwner, so a reply that arrives
+    // after a switch lands in its own assistant's (hidden) thread, not the visible one.
+    const owner = () => views.get(turnOwner.get(turnId));
+    const turnView = foldTurn(addEvent(owner().thread, "assistant streaming", v.info ? v.info.name : aid, "")); // #12615: fold + files + result
+    const { ev, bubble } = turnView;
+    let marker = null, toolStart = 0;
+    let failed = false;
+    const es = new EventSource(route(turnOwner.get(turnId), "/api/chat/stream/" + encodeURIComponent(turnId)));
+    const act = (state, detail) => setActivity(turnOwner.get(turnId), state, detail);
+    const actState = () => owner().activity && owner().activity.state;
+    es.onopen = () => { if (actState() === "waiting") act("working"); };
+    const chunks = [], segment = []; // segment: this turn's text since its last tool step
+    es.addEventListener("chunk", (e) => {
+      if (actState() !== "replying") act("replying");
+      const node = document.createTextNode(JSON.parse(e.data).text);
+      chunks.push(node); segment.push(node); bubble.append(node); scrollEnd(owner().thread);
+    });
+    // The viz comes after the text as its own event. It is drawn on a later task into this
+    // turn's own entry (ev, in the turn owner's thread) and never holds Send or Attach.
+    es.addEventListener("viz", (e) => {
+      let z = null;
+      try { z = JSON.parse(e.data); } catch (err) { z = null; }
+      setTimeout(() => {
+        // The one reply chunk holds the raw answer; once the table is drawn, show the takeaway.
+        if (drawViz(ev, z) && typeof z.text === "string" && chunks.length === 1) chunks[0].textContent = z.text;
+        scrollEnd(owner().thread);
+      }, 0);
+    });
+    es.addEventListener("file", (e) => { try { addFile(turnView, JSON.parse(e.data)); } catch (err) { /* ignore */ } scrollEnd(owner().thread); });
+    // #12617: the model's name for the thread arrives as its own event; the name line is never in a chunk.
+    es.addEventListener("thread", (e) => { try { updateThread(turnOwner.get(turnId), JSON.parse(e.data)); } catch (err) { /* ignore */ } });
+    es.addEventListener("tool", (e) => {
+      const st = JSON.parse(e.data).state;
+      // #12615: the text so far was work, not the result; it moves into the fold with the step.
+      if (st === "running") {
+        const said = segment.map((n) => n.textContent).join("");
+        if (said.trim()) addStep(turnView, said);
+        segment.length = 0; bubble.replaceChildren();
+        turnView.tools += 1; toolStart = Date.now();
+        marker = addStep(turnView, "Tool step " + turnView.tools + " \u00b7 running (content hidden)");
+        act("working", "working · tool step (content hidden)");
+      } else if (marker) { marker.textContent = "Tool step " + turnView.tools + " \u00b7 done \u00b7 " + took(Date.now() - toolStart); marker = null; }
+      scrollEnd(owner().thread);
+    });
+    const finish = (msg) => {
+      es.close(); ev.classList.remove("streaming");
+      settleFold(turnView, Date.now() - started); // #12615
+      const o = owner();
+      o.inflight -= 1;
+      if (turnOwner.get(turnId) !== current) { o.unread = true; say("reply landed in this thread", turnOwner.get(turnId)); }
+      else { say(msg, turnOwner.get(turnId)); $("text").focus(); }
+      refreshHeader(); renderSelector();
+    };
+    // Live mode: a backend failure is shown as is; there is never a mock reply.
+    es.addEventListener("failure", (e) => {
+      failed = true;
+      act("failed", "failed · backend failure");
+      failureIn(bubble, "failed: " + JSON.parse(e.data).error);
+      scrollEnd(owner().thread);
+    });
+    es.addEventListener("done", () => {
+      addBranchButton(turnOwner.get(turnId), turnThread, ev, turnId, "reply"); // #12616: failed turns too
+      if (failed) { finish("turn " + turnId + " failed"); return; }
+      act("finished");
+      // #12453: the streamed text is rendered once the turn ends. The viz draw that replaces the text is
+      // queued before this, so the render reads the text that stays.
+      setTimeout(() => renderReply(bubble, bubble.textContent), 0);
+      addCopyButton(turnOwner.get(turnId), ev, bubble);
+      addClipButton(turnOwner.get(turnId), ev, bubble, turnId);
+      finish("turn " + turnId + " complete");
+    });
+    es.onerror = () => {
+      addBranchButton(turnOwner.get(turnId), turnThread, ev, turnId, "reply"); // #12616
+      act("failed", "failed · stream closed early");
+      if (!failed) failNote(owner().thread, "failed: stream closed early"); // #12453: a failure event already shows its own text
+      finish("stream closed early for " + turnId);
+    };
+  }
+
+  $("compose").onsubmit = (ev) => {
+    ev.preventDefault();
+    const v = current && views.get(current);
+    const text = $("text").value.trim();
+    if (!v || (!text && !v.pending.length) || v.inflight) return;
+    const atts = v.pending;
+    v.pending = [];
+    renderPending();
+    $("text").value = ""; fitText();
+    send(current, text, atts);
+  };
+  $("text").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("compose").requestSubmit(); }
+  });
+
+  // History: in live mode, the turns the console has logged for this assistant.
+  async function loadHistory(aid) {
+    const v = view(aid);
+    v.loaded = true;
+    try {
+      const r = await fetch(route(aid, "/api/chat/history"));
+      const d = await r.json();
+      if (!r.ok) throw new Error(r.status + " " + (d.error || ""));
+      d.turns.forEach((t) => {
+        addEvent(v.thread, "owner", "you", t.question);
+        const a = addEvent(v.thread, "assistant", aid, t.answer, t.at);
+        addCopyButton(aid, a.ev, a.bubble);
+        addClipButton(aid, a.ev, a.bubble, t.turn_id);
+        // re-derived by the server on every history load; same once-only rule as a live turn
+        if (t.viz && drawViz(a.ev, t.viz) && typeof t.viz.text === "string") renderReply(a.bubble, t.viz.text);
+      });
+      if (d.turns.length) say(d.turns.length + " earlier turns from " + d.backend, aid);
+    } catch (e) {
+      failureIn(addEvent(v.thread, "assistant", "history", "").bubble, "history failed: " + e.message);
+    }
+  }
+
+  function select(aid) {
+    current = aid;
+    views.forEach((v, id) => { v.thread.hidden = id !== aid; });
+    const v = view(aid);
+    v.unread = false;
+    if (!v.loaded) openLatest(aid); // #12616: the newest thread, else the console history
+    renderPending(); refreshHeader(); renderSelector(); paintStatus(); paintActivity();
+    clearDrawer(); if (drawerOpen) loadDrawer(aid);
+    scrollEnd(v.thread);
+  }
+  $("assistant").onchange = () => select($("assistant").value);
+
+  // The selector lists what the backend serves (live: the console's instance list).
+  async function loadAssistants() {
+    try {
+      const r = await fetch("/api/assistants");
+      const d = await r.json();
+      if (!r.ok) throw new Error(r.status + " " + (d.error || ""));
+      live = d.mode === "console";
+      if (d.label) { $("build").textContent = d.label; $("build").hidden = false; }
+      $("mode").textContent = "(prototype · " + (live ? "live: " : "") + d.backend + ")";
+      d.assistants.forEach((a) => { view(a.id).info = a; });
+      const ids = d.assistants.map((a) => a.id);
+      select(current && ids.includes(current) ? current : ids.includes(d.default) ? d.default : ids[0]);
+    } catch (e) {
+      $("mode").textContent = "(prototype · backend unavailable)";
+      const box = document.createElement("div");
+      box.className = "thread";
+      $("events").append(box);
+      failureIn(addEvent(box, "assistant", "assistants", "").bubble, "assistant list failed: " + e.message);
+    }
+  }
+  refreshHeader();
+  loadAssistants();
+  loadDocRoots();
+})();
+</script>
+</body>
+</html>

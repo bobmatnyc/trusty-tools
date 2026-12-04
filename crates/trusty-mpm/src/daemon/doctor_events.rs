@@ -300,7 +300,7 @@ pub(crate) fn grade(socket: &Path, state: &SocketState) -> DoctorCheck {
 /// #10975: the binary's search path is `PATH` plus `~/.cargo/bin`, since a
 /// launchd-started daemon's `PATH` may omit the cargo install directory.
 /// Test: `an_unresolvable_socket_path_fails`; the wiring is covered by
-/// `run_doctor_produces_eighty_checks`.
+/// `run_doctor_produces_eighty_five_checks`.
 pub(super) async fn check_events(home: &Path) -> DoctorCheck {
     let agents = super::doctor_launchd_process_type::launch_agents_dir(home).path;
     let mut bin_dirs: Vec<PathBuf> = std::env::var_os("PATH")

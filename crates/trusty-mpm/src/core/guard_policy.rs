@@ -163,13 +163,22 @@ pub fn render_markdown() -> String {
          `TM_UPDATE_GUARD_POLICY_DOC=1 cargo test -p trusty-mpm --lib policy_doc_matches_table`.\n\n\
          Every `tm hook --pm-guard` and `tm hook --egress-guard` refusal ends with \
          `[policy <id> <rule>; source: <source>]`.\n\n\
-         When the guard fails (it panics, errors, or, in a release build, has not decided 8 s \
-         after it starts) it still refuses writes; read-only tools and exactly `tm doctor`, \
-         `tm install ...` and `cargo install trusty-mpm --version <v> --locked` run. A debug \
-         build arms no watchdog, because an unoptimized `tm` can take longer than 8 s on a \
-         megabyte command; there a stall falls through to Claude Code's 10 s block. When the `tm` binary is \
-         missing or cannot start, no guard code runs and Claude Code's `onFailure: \"block\"` \
-         refuses every tool: from a terminal outside the session, reinstall with \
+         Which guards each session class runs (#12309): a PM session and the Architect each run \
+         `tm hook --pm-guard` (the Architect's in exec form), `tm hook --egress-guard` and \
+         `tm hook --pm-guard-shadow`. A subagent runs under its parent session's hooks. \
+         `[pm_guard] enabled = false` removes only `--pm-guard`; rule 1 of the shadow guard \
+         enforces GP-006 in every session.\n\n\
+         In a PM or agent Claude Code session a guard that fails (it panics, errors, or, in a \
+         release build, has not decided 8 s after it starts) lets the call run, and the hook \
+         entry sets no `onFailure`, so a hook timeout or a `tm` binary that is missing or cannot \
+         start lets it run too (#12435). In the Architect's session a failing guard still refuses \
+         writes; read-only tools and exactly `tm doctor`, `tm install ...` and \
+         `cargo install trusty-mpm --version <v> --locked` run. A debug build arms no watchdog, \
+         because an unoptimized `tm` can take longer than 8 s on a megabyte command; there a \
+         stall falls through to Claude Code's 10 s hook timeout. The Architect's entry keeps \
+         `onFailure: \"block\"`, so there a guard hook that times out, or a `tm` binary that \
+         is missing or cannot start, refuses every tool: from a terminal outside the session, \
+         reinstall with \
          `cargo install trusty-mpm --version <v> --locked`, or set `[pm_guard] enabled = false` \
          in `~/.trusty-mpm/config.toml` and relaunch the session.\n\n", // path-literal: allow
         "| Id | Rule | Binds | Absolute | Architect core limit | Source | Summary |\n\

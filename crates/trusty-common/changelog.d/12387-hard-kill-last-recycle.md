@@ -1,0 +1,2 @@
+Fixed
+- `EmbedderSupervisor` records a hard footprint kill as the last recycle: `RecycleSnapshot` (`/health` `embedder_recycle`) now reports `last_trigger: "hard_footprint"`, the killed pid, the respawned pid and the time, where it used to keep naming an older recycle. The new `last_footprint_mb` field carries the footprint (MB) the last trigger fired on, `None` when it was not read (#12387). A struct literal of `RecycleSnapshot` outside this crate must add the field.

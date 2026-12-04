@@ -24,6 +24,8 @@ mod broker_agent;
 mod broker_enroll;
 mod broker_service;
 pub mod casefold;
+// #12436: the parent Chrome's signature proof behind a probe seam.
+pub mod chrome_signature;
 // #11371: leased-tab emulation.
 pub mod cli;
 pub mod cli_operator;

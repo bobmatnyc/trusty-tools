@@ -377,6 +377,8 @@ pub(crate) async fn retrieve_l2_scoped(
     if top_k == 0 {
         return Ok(Vec::new());
     }
+    // #12271: a palace opened before the embedder was ready is checked here.
+    handle.ensure_embedder_identity(embedder);
     let embeddings = embedder.embed_batch(&[query.to_string()]).await?;
     let Some(query_vec) = embeddings.into_iter().next() else {
         return Ok(Vec::new());
@@ -474,6 +476,8 @@ pub(crate) async fn retrieve_l3_scoped(
     if top_k == 0 {
         return Ok(Vec::new());
     }
+    // #12271: a palace opened before the embedder was ready is checked here.
+    handle.ensure_embedder_identity(embedder);
     let embeddings = embedder.embed_batch(&[query.to_string()]).await?;
     let Some(query_vec) = embeddings.into_iter().next() else {
         return Ok(Vec::new());

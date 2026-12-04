@@ -9,6 +9,12 @@
 //! touchpoint sits in the private `platform` module.
 //! Test: the `*_tests.rs` files beside this module.
 
+// #12479: whether each stored item's ACL still names this binary (read-only).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub mod acl_check;
+// #12479: the macOS ACL reader behind `acl_check`; public Security calls only.
+#[cfg(target_os = "macos")]
+mod acl_os;
 pub mod agent_deny;
 mod backend;
 // #10524: the Keychain backend's calls over the one vault blob item.
@@ -16,6 +22,12 @@ mod blob_keychain;
 // #10524: `secrets.migrate` — per-item Keychain items into the blob and back.
 #[cfg_attr(not(feature = "server"), allow(dead_code))]
 pub(crate) mod blob_migrate;
+// #12479: re-pin an owned item's ACL by delete + add, restoring on failure.
+#[cfg_attr(not(feature = "server"), allow(dead_code))]
+pub(crate) mod blob_repin;
+// #12479: whether this binary's new Keychain items trust a stable requirement.
+#[cfg_attr(not(feature = "server"), allow(dead_code))]
+pub(crate) mod caller_signing;
 // #7520: the server's per-session cache of CLI-backed values; only the
 // server builds one, so without `server` it is never constructed.
 #[cfg_attr(
@@ -60,6 +72,8 @@ mod index;
 #[cfg(all(unix, feature = "cli-backends"))]
 pub mod keeper;
 mod keychain;
+// #11429: the index row a `set` abandoned at the time limit still owes.
+pub(crate) mod late_write;
 // #10998: a named copy's read of any Keychain item; only the server copies.
 #[cfg(feature = "server")]
 pub(crate) mod keychain_item;
@@ -113,6 +127,9 @@ pub use dotenv::parse_dotenv;
 pub use file::{FileBackend, VALUES_SUBDIR};
 pub use index::{DEFAULT_LOCK_TIMEOUT, INDEX_SUBDIR, NamesIndex};
 pub use keychain::{KEYCHAIN_CALL_TIMEOUT, KeychainBackend};
+// #11786: doctor reads an existing control item under the probe's bound.
+#[cfg(feature = "server")]
+pub(crate) use keychain::{DENY_MIGRATED_SERVICE, KEYCHAIN_PROBE_TIMEOUT};
 // #9066: `mask_secret` moved to `api` for the console bridge; same path here.
 pub use crate::api::{MASK_HEAD_CHARS, mask_length_only, mask_secret};
 #[cfg(any(test, feature = "test-support"))]

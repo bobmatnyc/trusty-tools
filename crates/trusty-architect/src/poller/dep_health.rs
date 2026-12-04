@@ -84,19 +84,41 @@ pub fn read_tm_health(path: &Path) -> Reading {
         }
         Err(e) => return Reading::Error("io", e.to_string()),
     };
-    let io = |e: std::io::Error| match e.kind() {
+    if let Err(e) = send_request(&mut stream) {
+        return io_reading(e);
+    }
+    read_reply(stream)
+}
+
+/// Sets the timeouts and writes the one `mpm.health` request frame.
+fn send_request(stream: &mut UnixStream) -> std::io::Result<()> {
+    let req = json!({"jsonrpc": "2.0", "id": 1, "method": "mpm.health", "params": {}});
+    stream.set_read_timeout(Some(TIMEOUT))?;
+    stream.set_write_timeout(Some(TIMEOUT))?;
+    stream.write_all(format!("{req}\n").as_bytes())
+}
+
+/// Maps an I/O failure on the exchange to a [`Reading::Error`].
+fn io_reading(e: std::io::Error) -> Reading {
+    match e.kind() {
         std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => Reading::Error(
             "timeout",
             format!("no answer within {}s", TIMEOUT.as_secs()),
         ),
         _ => Reading::Error("io", e.to_string()),
-    };
-    let req = json!({"jsonrpc": "2.0", "id": 1, "method": "mpm.health", "params": {}});
+    }
+}
+
+/// Half-closes a stream whose request is written, then reads and parses one line.
+///
+/// Why: split from [`read_tm_health`] at the write (#12417), so a test can
+/// let the peer reply and close before the half-close runs.
+/// What: [`half_close`], read up to the first newline, parse it as a JSON-RPC
+/// reply into [`Reading::Ok`] or a [`Reading::Error`].
+/// Test: `a_reply_from_a_peer_that_closed_before_the_half_close_is_read`.
+fn read_reply(mut stream: UnixStream) -> Reading {
     let sent = (|| {
-        stream.set_read_timeout(Some(TIMEOUT))?;
-        stream.set_write_timeout(Some(TIMEOUT))?;
-        stream.write_all(format!("{req}\n").as_bytes())?;
-        stream.shutdown(std::net::Shutdown::Write)?;
+        half_close(&stream)?;
         let mut buf = Vec::new();
         let mut chunk = [0u8; 65536];
         while !buf.contains(&b'\n') && buf.len() <= MAX_FRAME {
@@ -110,7 +132,7 @@ pub fn read_tm_health(path: &Path) -> Reading {
     })();
     let buf = match sent {
         Ok(b) => b,
-        Err(e) => return io(e),
+        Err(e) => return io_reading(e),
     };
     let line = buf.split(|b| *b == b'\n').next().unwrap_or_default();
     let reply: Value = match serde_json::from_slice(line) {
@@ -127,6 +149,26 @@ pub fn read_tm_health(path: &Path) -> Reading {
             let why = err.unwrap_or_else(|| "reply has no result".to_owned());
             Reading::Error("rpc_error", why.chars().take(200).collect())
         }
+    }
+}
+
+/// Shuts the write half once the request frame is written.
+///
+/// Why: the peer reads to EOF to know the request is complete.
+/// What: `shutdown(Write)`, with ENOTCONN as success: the peer has already
+/// replied and closed, and the read that follows decides the outcome (the
+/// buffered reply, or an empty read that parses as `unparseable`).
+/// Test: `a_reply_from_a_peer_that_closed_before_the_half_close_is_read`,
+/// `a_peer_that_closed_without_replying_is_an_error`.
+fn half_close(stream: &UnixStream) -> std::io::Result<()> {
+    match stream.shutdown(std::net::Shutdown::Write) {
+        // #12417: macOS answers ENOTCONN when the peer replied and closed
+        // between the write and this call. The issue guessed a listener
+        // readiness race, but `serve_once` binds before it spawns; it stays
+        // unchanged because a real tm peer can close this fast too.
+        // trusty-common handles the same case at uds/rpc.rs:592.
+        Err(e) if e.kind() == std::io::ErrorKind::NotConnected => Ok(()),
+        other => other,
     }
 }
 
@@ -278,4 +320,50 @@ pub fn tm_socket_path(home: &Path, get: &dyn Fn(&str) -> Option<String>) -> std:
         base.join("trusty-mpm")
     };
     dir.join("trusty-mpm.sock")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::net::UnixListener;
+
+    use super::*;
+
+    /// #12417: the interleaving behind the `wire_read_parses_a_real_socket_and_garbage`
+    /// flake, forced. The peer reads the request, replies and closes before the
+    /// half-close runs; the reply is buffered, so the reading must be `Ok`.
+    /// Without the ENOTCONN arm it is `Error("io", "... (os error 57)")` on macOS.
+    #[test]
+    fn a_reply_from_a_peer_that_closed_before_the_half_close_is_read() -> std::io::Result<()> {
+        let dir = tempfile::Builder::new().prefix("pd").tempdir_in("/tmp")?;
+        let path = dir.path().join("fast.sock");
+        let listener = UnixListener::bind(&path)?;
+        let server = std::thread::spawn(move || -> std::io::Result<()> {
+            let (conn, _) = listener.accept()?;
+            let mut reader = BufReader::new(conn);
+            reader.read_until(b'\n', &mut Vec::new())?;
+            let reply = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"degraded\":[]}}\n";
+            reader.into_inner().write_all(reply)
+            // the connection drops here, before the client's half-close
+        });
+        let mut stream = UnixStream::connect(&path)?;
+        send_request(&mut stream)?;
+        server.join().expect("server thread")?;
+        assert_eq!(read_reply(stream), Reading::Ok(json!({"degraded": []})));
+        Ok(())
+    }
+
+    /// #12417: the fail-open check on the swallowed ENOTCONN. A peer that
+    /// closes without replying is still an error, never a reading.
+    #[test]
+    fn a_peer_that_closed_without_replying_is_an_error() -> std::io::Result<()> {
+        let dir = tempfile::Builder::new().prefix("pd").tempdir_in("/tmp")?;
+        let path = dir.path().join("rude.sock");
+        let listener = UnixListener::bind(&path)?;
+        let server = std::thread::spawn(move || listener.accept().map(drop));
+        let got = read_tm_health(&path);
+        server.join().expect("server thread")?;
+        assert!(matches!(got, Reading::Error(..)), "{got:?}");
+        Ok(())
+    }
 }

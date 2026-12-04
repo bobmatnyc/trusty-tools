@@ -369,6 +369,8 @@ impl TuiEngine for CodeEngine {
             .session_id
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = Some(session_id.clone());
+        // #12453 (I2): a new session's `seq` restarts, so its feed does too.
+        *self.state.feed() = super::turn_feed::TurnFeed::new();
 
         // #8184: the daemon only prompts while someone is watching this
         // session; claim that BEFORE any run can issue a gated tool call.

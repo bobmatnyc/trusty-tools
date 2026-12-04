@@ -1,5 +1,9 @@
 # trusty-embedderd
 
+A library used by trusty-search: the unified ONNX embedding daemon with stdio and Unix-socket transports and a batch queue. The `trusty-embedderd` binary is built by trusty-search.
+
+Nothing to configure here. Setup of the tools that use it goes through the Architect: run the installer, then `tm architect`.
+
 Standalone ONNX embedding daemon for trusty-tools (issue #164 consolidation).
 
 ## Purpose

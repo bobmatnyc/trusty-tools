@@ -281,6 +281,14 @@ Socket-only, free lane. The map sits next to `indexes.toml` (with a
   index never wins, and the answer carries `pinned_by` (`null` when derived).
   Each duplicate carries `parked`.
 - `search.project.map` → `{path, schema, projects, parked}`.
+- `search.project.health` (#10535) → `{registered, resident, parked,
+  orphaned, never_queried}`: counts from `indexes.toml`, the resident handles
+  and the map. Loads no corpus and never migrates a missing map (nothing is
+  parked then). `parked` and `orphaned` count only registered ids;
+  `orphaned` is a park whose stored reason is `orphaned` (roots are not
+  re-checked). `never_queried` counts rows with no `last_queried_unix`, an
+  upper bound that includes pre-#993 rows. An unreadable registry or map is
+  `CODE_INTERNAL_ERROR` naming the file. Socket-only, free lane.
 - `search.project.park {index_id}` → `{index_id, parked, key, reason,
   canonical_index_id, unpinned, unloaded}`. A pin naming the parked index is
   dropped; `unpinned` lists the group keys it held. Only a worktree, an orphaned root, or an
@@ -670,6 +678,10 @@ Per-index stats.
     network-mounted; `degraded_reason` then carries the full actionable
     message (names the `index-file`/`remove-file` endpoints). Both are
     `false`/`null` for a normal local-disk index.
+    `budget_skipped_total` (#12159) counts watcher writes refused because a
+    new file would put the index over `TRUSTY_MAX_INDEX_FILES` /
+    `TRUSTY_MAX_INDEX_BYTES`; `budget_skip_reason` is `over_budget`,
+    `budget_check_failed` (the file set could not be read), or `null`.
   - `disk_bytes` (#4706): sum of all file sizes across BOTH storage layouts —
     the legacy global `<data_dir>/indexes/<id>/` and the colocated
     `<root_path>/.trusty-search/` of issue #403. `null` only when neither
@@ -871,7 +883,13 @@ Hybrid search (BM25 + vector + KG expansion + RRF fusion).
     `lexical_ms` and `ripgrep_ms`) and `total_ms`, equal to `latency_ms`, which now starts
     before the index is resolved. `rehydrate_ran` / `hnsw_promoted` say
     whether the query started a corpus rehydrate or ran while the vector index
-    promoted its mmap view. The `search` log line carries the same fields. A
+    promoted its mmap view. `vector_lock_ms`, `vector_traverse_ms` and
+    `vector_map_ms` split `vector_ms` into graph lock wait, HNSW traversal
+    (mmap page fault-in lands here) and key mapping; `hnsw_view` says the
+    traversal ran on the mmap view (#12108). `chunk_fetch_ms` (corpus chunk
+    fetches, blocking-pool queue wait included), `chunk_fetch_queue_ms` (that
+    wait alone), `kg_ms` (KG expansion) and `rerank_ms` (MMR) sit inside
+    `fusion_ms` (#11964). The `search` log line carries the same fields. A
     search the query deadline cancels logs one `query_timeout` line at WARN
     with `index_id`, `query`, `stage` and `elapsed_ms`; `search_all` logs one
     `info` line naming its target indexes.
@@ -1516,6 +1534,17 @@ network failure or timeout (low disk, `TRUSTY_UV_FETCH=0` with no uv, a
 failed local step; #9971) — is terminal: the
 first one ends the bootstrap, the daemon stays on ort for its lifetime and
 `embedder_bootstrap` reports `"failed"`, with `last_error` naming the cause.
+After python serves, a sidecar whose supervisor gives up
+(`TRUSTY_EMBEDDERD_MAX_RESTARTS`) is swapped back to ort with
+`embedder_bootstrap: "fell_back_to_ort"`, and python is re-armed on the same
+backoff (#12582): `python_bootstrap.next_retry_at` says when, `last_error`
+why, and `active` / `intended` which backend serves and which is wanted. The
+backoff continues across deaths rather than restarting, so a python that
+keeps dying is retried at most every 30 minutes; a python that served at
+least 30 minutes before dying starts again at the 2-minute step. A re-arm
+never ends on a permanent failure (a missing launcher, say): python has run
+in this daemon before, so the daemon stays on `fell_back_to_ort` with
+`last_error` set and tries again at the next step.
 Each attempt looks up the launcher before any venv work, so a missing
 launcher creates no venv and downloads nothing (#9468). Each attempt's budget (N x `TRUSTY_EMBEDDERD_STARTUP_TIMEOUT_SECS`,
 capped at 3x) is also the supervisor's spawn timeout, and only the first
@@ -1559,7 +1588,7 @@ Silicon hosts are completely unaffected (unchanged ort default).
 | `TRUSTY_EMBEDDERD_CALL_TIMEOUT_SECS` | `120` | **Per-call deadline (fix: reindex-stall).** Maximum seconds to wait for a single `embed_batch` response from the sidecar. Under memory pressure (Apple Silicon unified memory) the sidecar can stall mid-batch; this deadline converts an indefinite hang into a fast error so the reindex task can emit a terminal SSE event and the supervisor can notice a stalled child. Increase only on machines with very large batches or extremely slow model init. |
 | `TRUSTY_EMBEDDER_INIT_TIMEOUT_SECS` | `60` | Overall timeout for the initial embedder init (all modes). |
 | `TRUSTY_EMBEDDERD_RECYCLE_FOOTPRINT_MB` | `4096` | **Recycle by footprint (#9828).** When the sidecar's footprint (macOS physical footprint, Linux `VmRSS`) exceeds this many MB, the supervisor starts a replacement, swaps it in, drains the old sidecar's in-flight calls, then stops it. A recycle is never counted toward `TRUSTY_EMBEDDERD_MAX_RESTARTS`. Three consecutive failed footprint reads recycle once (`footprint_unreadable`); further failures recycle nothing until a read succeeds (max age still applies). `0` disables. |
-| `TRUSTY_EMBEDDERD_RECYCLE_HARD_FOOTPRINT_MB` | 2x `TRUSTY_EMBEDDERD_RECYCLE_FOOTPRINT_MB` | **Hard footprint limit (#10207).** Bounds the sidecar when a recycle cannot start its replacement. Checked on every recycle check, during a recycle back-off hold, and while a replacement is starting. Over it, the sidecar is killed like a crash and respawned at once; each kill counts toward `TRUSTY_EMBEDDERD_MAX_RESTARTS` (`/health` `embedder_recycle.hard_footprint_kills`). A value not above the recycle ceiling is ignored with a WARN. `0` disables. |
+| `TRUSTY_EMBEDDERD_RECYCLE_HARD_FOOTPRINT_MB` | 2x `TRUSTY_EMBEDDERD_RECYCLE_FOOTPRINT_MB` | **Hard footprint limit (#10207).** Bounds the sidecar when a recycle cannot start its replacement. Checked on every recycle check, during a recycle back-off hold, and while a replacement is starting. Over it, the sidecar is killed like a crash and respawned at once; each kill counts toward `TRUSTY_EMBEDDERD_MAX_RESTARTS` (`/health` `embedder_recycle.hard_footprint_kills`) and becomes the last-recycle record: `last_trigger` `hard_footprint`, `last_old_pid`, `last_new_pid` (null until the respawned sidecar serves) and `last_recycle_unix_secs`. `last_footprint_mb` is the footprint any trigger fired on, null when it was not read (#12387). A value not above the recycle ceiling is ignored with a WARN. `0` disables. |
 | `TRUSTY_EMBEDDERD_RECYCLE_MAX_AGE_SECS` | `21600` | **Recycle by age (#9828).** Same graceful recycle once the sidecar is this many seconds old (6 h). `0` disables. |
 | `TRUSTY_EMBEDDERD_RECYCLE_MAX_CALLS` | `100000` | **Recycle by call count (#9828).** Same graceful recycle once the sidecar has served this many embed calls (the startup probe is not counted). `0` disables. |
 | `TRUSTY_EMBEDDERD_RECYCLE_CHECK_SECS` | `30` | How often the three recycle triggers are evaluated (minimum 1). A sidecar is never judged before its second check. A recycle on a fresh sidecar's first judged check, or a replacement that fails to start, holds the next recycle for twice this interval, doubling per repeat up to 1 h; `/health` `embedder_recycle.backoff_*` shows the hold. |
@@ -1720,7 +1749,7 @@ Additional internal caps (not env-tunable):
 
 ```bash
 trusty-search start                                  # start the socket-only daemon (background)
-trusty-search stop                                   # stop daemon (SIGTERM via PID lockfile)
+trusty-search stop                                   # stop the daemon bound to this env's socket (#12227)
 trusty-search index [path] [--name <id>] [--force]  # register + index (primary command)
                                                      # auto-detects ./trusty-search.yaml for multi-index repos
                                                      # (see docs/trusty-search/examples/trusty-search.yaml)
@@ -1754,8 +1783,8 @@ The daemon serves every method on its Unix socket and binds no TCP port
   registers none. A stale file or entry it cannot remove is logged as a
   warning naming its path, and the daemon keeps serving;
 - reports `transport.http_addr: null` from `search.health`;
-- runs every background ticker, and `trusty-search stop` finds it through the
-  lockfile pid;
+- runs every background ticker, and `trusty-search stop` finds it as the
+  listener on its socket (#12227);
 - runs auto-discovery over the socket.
 
 #9536 removed `--port` and `--no-http` from `start`: clap rejects either as

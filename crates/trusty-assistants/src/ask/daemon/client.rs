@@ -15,6 +15,7 @@ use tokio::net::UnixStream;
 use tokio::process::{Child, ChildStdin, Command};
 use trusty_common::uds::{UdsSecurityError, connect_hardened};
 
+use crate::ask::request_usage::usage_log_from_env;
 use crate::assistants::AssistantHome;
 
 use super::{
@@ -213,13 +214,8 @@ async fn connect(socket: &Path) -> Result<Option<UnixStream>, AskDaemonError> {
 /// earlier would read as a hang-up and cancel the ask.
 async fn exchange(stream: UnixStream, question: &str) -> Result<String, AskDaemonError> {
     let (read, mut write) = stream.into_split();
-    let request = AskRequest {
-        protocol: PROTOCOL_VERSION,
-        question: question.to_string(),
-    };
-    let mut line =
-        serde_json::to_string(&request).map_err(|e| AskDaemonError::BadReply(e.to_string()))?;
-    line.push('\n');
+    // #12518: the usage log travels in the request; see `AskRequest::usage_log`.
+    let line = request_line(question, usage_log_from_env())?;
     write
         .write_all(line.as_bytes())
         .await
@@ -262,6 +258,23 @@ pub(super) fn parse_reply(line: &str) -> Result<String, AskDaemonError> {
             }
         }),
     }
+}
+
+/// The newline-terminated [`AskRequest`] for `question` and `usage_log`.
+/// Test: `super::tests::a_request_without_a_usage_log_is_unchanged_on_the_wire`.
+pub(super) fn request_line(
+    question: &str,
+    usage_log: Option<PathBuf>,
+) -> Result<String, AskDaemonError> {
+    let request = AskRequest {
+        protocol: PROTOCOL_VERSION,
+        question: question.to_string(),
+        usage_log,
+    };
+    let mut line =
+        serde_json::to_string(&request).map_err(|e| AskDaemonError::BadReply(e.to_string()))?;
+    line.push('\n');
+    Ok(line)
 }
 
 /// Spawn one daemon and wait for its readiness line.

@@ -1,0 +1,609 @@
+# Trusty Assistants chat prototype (Python)
+
+A throwaway front-end prototype of the Trusty Assistants chat screen, for
+issue #12453 (brief MB1796). It shows one thread, a composer, the assistant's
+replies, and (mock mode only) a marker while a tool call runs. The marker
+never shows the tool's name, arguments or result.
+
+An assistant selector in the header's More menu lists the assistants the backend
+serves. Each assistant keeps its own instructions label, state, history,
+clips, files and briefs: the server keys all of it by assistant id
+(`assistants.py`), and every per-assistant route sits under
+`/api/assistants/<id>/`. A reply that arrives after the owner switched
+assistant lands in its own assistant's thread (see "Late replies" below).
+
+The page uses the Foundry design system (`docs/design/UI/README.md`) and
+none of its own colours or type: see "Design system" below.
+
+Two backends:
+
+- **`--backend console` (live).** The selector lists the ids of the
+  `--assistants` allowlist that the console's `GET /api/console/assistants`
+  (`{"instances": [{"id"}]}`) also lists, read again each time the page
+  loads the list. The allowlist defaults to `uat` alone (the Architect's GO
+  is "instance uat ONLY"); the list is never taken from the console without
+  it. Any route for an id outside the allowlist answers `404` and sends no
+  request to the console. Each turn is one
+  `POST http://127.0.0.1:<console port>/api/console/assistants/<id>/ask` with
+  `{"question": <text>}` and `Origin: http://127.0.0.1:<console port>`. The console
+  returns one final answer; the page gets it as one `chunk` event, then
+  `done`. There are no simulated tokens and no tool markers. A failure
+  (connection refused, non-2xx, timeout, malformed body, a daemon error) is
+  one `failure` event whose text the page shows in red; there is never a mock
+  fallback. On selecting an assistant the page shows its history from
+  `GET /api/console/assistants/<id>/turns`. `uat` is the default, and
+  `console_backend.py` opens sockets to `127.0.0.1:<console port>` only: the
+  connection class refuses any other address. `--console-port N` (1-65535,
+  default 17954) picks the console, for example a second console on the same
+  Mac; the host is always `127.0.0.1` and has no option. Tests pass a fake
+  console's loopback port through `ConsoleBackend(port=...)`.
+- **`--backend mock` (default).** Two scripted assistants, `mock-a` and
+  `mock-b`, from `mock_stream.py`, for tests only. They are synthetic chat
+  and not real assistants.
+
+Four actions sit inside the same chat screen:
+
+- **Attach.** The composer's "+" icon takes one file at a time; a
+  drop on the composer or a pasted file or image goes through the same code
+  (5 MB cap per file, off while a turn runs). The turn shows a chip with the name and size. The file is written to
+  `<data dir>/<assistant>/attachments/<id>-<name>` on this machine (see "Directories"), with the name stripped to
+  a safe basename. Nothing is uploaded anywhere. In live mode the console's
+  ask route takes `{"question"}` only (`deny_unknown_fields`), so file
+  content is not sent to the assistant, and a turn needs question text.
+- **Attach from documents (#12595).** With one or more `--doc-root` folders,
+  a folder icon beside the paperclip ("Attach from documents") opens a dialog
+  that lists those folders only. Navigate folders, tick one or more files in
+  any of them, and press Attach: each file is read through
+  `GET /api/docs/read` and attached by the same code as the paperclip, so the
+  5 MB cap and the chip are the same. With no `--doc-root`, the icon stays
+  hidden and `GET /api/docs/roots` answers an empty list. See "Document roots".
+- **Clip.** Select text in a finished reply and press the clip icon under it. The
+  clip (excerpt and source turn id) appears inline in the thread with a
+  checkbox. The server refuses an excerpt that is not text from that reply,
+  so a clip cannot hold tool content.
+- **Brief.** `brief from chat` or `brief from checked clips` adds a brief to
+  the thread. A fixed template assembles it from the selected text; no model
+  writes it.
+- **Share.** A brief's `share...` button offers Slack, Google Docs and
+  Notion. Each shows a box labelled "Preview — not sent" with the title,
+  body and destination label that would be sent, and stops there. Nothing is
+  sent, posted or created, and no credential is read.
+- **Copy.** A preview's `copy` button puts the brief on the clipboard as
+  paste-ready text (title, then body, formatted for that target), so the owner
+  pastes it into Slack, Docs or Notion himself. Copy runs in the browser only
+  (`navigator.clipboard.writeText`, with a hidden-textarea
+  `execCommand("copy")` fallback) and makes no request. The text comes from
+  the preview's `copy_text` field. Copy has not been tested in a real browser.
+- **Composer.** A pill the width of the text column, about 24 px above the
+  bottom edge (#12453; #12594 before it). It holds the "+" attach icon, the
+  field (placeholder "Work on <host>") and a round Send button at its right
+  edge. There is no mic or voice button. The field grows with its text up
+  to 8 lines, then scrolls; Enter sends and Shift+Enter inserts a newline. A
+  file dragged over the composer shows a dashed drop-target box. The
+  placeholder stays on one line and ends in an ellipsis when it does not
+  fit.
+- **Briefs and tasks drawer.** `briefs & tasks` opens a panel that slides up
+  between the history and the composer, and closes it again. It is part of
+  the page flow, not a modal; the draft and the chat scroll position are kept.
+  It lists the selected assistant's briefs as links; a link opens
+  `/assistants/<id>/briefs/<brief id>`, a page with the stored brief. Briefs
+  are kept per assistant in `<data dir>/<id>/briefs.json`, so they outlive a reload
+  and a restart. Below them, delegated tasks: a list (title, harness, dispatch
+  state), "No delegated tasks" only for a verified empty answer, an
+  "incomplete record" label when the ledger held only unreadable lines, or
+  "Delegated tasks: unavailable — <reason>". The panel names its source:
+  the console's handoffs route (PR #12556) whenever it answers 200, else the
+  assistant's own `<assistants dir>/<id>/stores/handoffs.jsonl`, read without
+  a lock and never written (`handoff_ledger.py`, same rules as the route).
+  The assistants dir is `--assistants-dir`, default `$TA_ASSISTANTS_DIR`;
+  with neither there is no ledger fallback. A dir with no home for the
+  assistant is unavailable; a home with no ledger file is a verified empty
+  list.
+- **Turn activity.** While a turn is in flight the tools row shows its state,
+  each set by one step of the real request: `waiting` (turn posted, no reply
+  bytes), `working` (stream open, or a tool step whose content stays hidden),
+  `replying` (text arriving), then `finished` or `failed`. No timer sets it.
+
+**All custom prototype code will be ported to Tauri and Rust.** This Python
+is for testing the screen only. It is not a product listener, it is not part
+of the `trusty-assistants` crate, and `cargo` never builds or packages it
+(the crate's `Cargo.toml` `include` list names `src/**` and `assets/**` only).
+
+## Run
+
+Python 3.9 or later, standard library only. No `pip install`.
+
+```bash
+python3 crates/trusty-assistants/prototype/chat/server.py --backend console   # live, uat
+python3 crates/trusty-assistants/prototype/chat/server.py                     # mock, tests only
+```
+
+It serves `http://127.0.0.1:47615/`. Options: `--port N`, `--delay SECONDS`
+(pause per chunk, default 0.25), `--assistants ID,ID` (allowlist;
+console default `uat`, mock default `mock-a,mock-b`), `--allow-origin
+https://<host>.ts.net` (repeatable; an exact origin also accepted on POST
+routes), `--label TEXT` (a build label in the page header, for example
+"Test build"), `--console-port N` (the console's loopback port, default
+17954), `--ledger PATH` (one tool-record file for every assistant; default
+per assistant, see "Directories"), `--run-dir PATH` (the old single-directory
+layout, see "Directories"), `--doc-root PATH` (repeatable; a folder the
+document picker may list and read and the document view may create and
+edit `.md` files in; `~` is expanded; see "Document roots"),
+`--default-project ID=NAME` (repeatable; the project a new thread of that
+assistant gets, see "Threads").
+There is no host option: the server
+binds `127.0.0.1` only and `make_server` refuses any other host. Phone
+access goes through a tailnet-only HTTPS entry that proxies to this port.
+
+## Document roots
+
+Name each folder with its own flag, for example:
+
+```bash
+server.py --backend console --doc-root ~/notes --doc-root ~/work/drafts
+```
+
+Each root is addressed by its position as a string id (`"0"`, `"1"`); the
+page never sends a root path, and the roots route answers each folder's own
+name only. `doc_roots.py` checks every request before any file is opened:
+
+- the root id must be a configured one (else 400);
+- the relative path must have no NUL byte, must not be absolute and must have
+  no `..` segment (else 400);
+- no segment may start with `.`, in the request or in its realpath, so a
+  visible link to a hidden folder or file (`vis -> .hid`) is refused too;
+  dotfiles and links to hidden names are left out of listings (else 403);
+- the realpath of the path, and of every parent folder on the way to it,
+  must sit inside that root's realpath, so a symlink out of the root, on the
+  file or on any parent, is refused (403) and not listed. A symlink into
+  another configured root still leaves this one;
+- the file or folder is then opened by an fd walk (`walk_dirs`): from an fd
+  on the root, one segment of the resolved path at a time with
+  `O_NOFOLLOW`, so a folder swapped for a symlink after the check is
+  refused (403) rather than followed.
+
+Every `/api/docs/` request must also name this server in `Host`:
+`127.0.0.1:<port>` or `localhost:<port>` for the bound port, or exactly the
+host of an `--allow-origin` origin. A bare `*.ts.net` host is not enough, so
+tailnet access to the picker needs `--allow-origin`. A request that sends
+`Origin` must pass the same-origin rule below. Anything else is 403, which
+stops a DNS-rebinding page from reading files (`origin_guard.py`).
+
+A refusal names the relative path only. These three routes only list and
+read; the writing routes ("Long-form writing" below) create and edit `.md`
+files only, and no route deletes, renames or moves. Without `--doc-root` no
+route reads any folder: `~/Documents` and `~/Desktop` are read only when a root names them.
+A missing `--doc-root` folder stops the server at startup.
+
+## Long-form writing (#12602)
+
+`/docs` (the "documents" link in the chat header, shown when a root is
+configured) edits the owner's own Markdown files under the `--doc-root`
+folders. The `.md` file is the only copy: Obsidian and other apps see the
+same file, and TA keeps no copy of the document anywhere else.
+
+- **New document** picks a folder under a root (the #12595 roots and list
+  routes) and a file name ending in `.md`, and writes a one-heading stub.
+  An existing file is never overwritten (409). **Open** picks an existing
+  `.md` file. A recent list (root id and relative path only) is kept in
+  `<data dir>/<writer>/docs/recent.json`, so reopening TA shows the document
+  again.
+- **Blocks** (`md_blocks.py`). The file is split on blank lines into
+  top-level blocks. Front matter (`---` on line 1 to the next `---` or
+  `...`), a fenced code block, a list (items separated by blank lines, and
+  indented continuation lines) and a table each stay whole. A heading is its
+  own block, even next to other text. Each block is (start line, end line,
+  sha256 of its bytes); the line ending after a block is not part of it.
+- **Direct edit.** Click a block (or Enter on it) to open its Markdown in a
+  text box; Save writes it, Cancel or Esc drops it. A write replaces that
+  block's byte range only: every other byte, the line endings and the final
+  newline stay as they were. New text is written with the line ending that
+  follows the block.
+- **Ask.** Each block's Ask button opens a prompt box for that block. The
+  assistant (the header's Ask selector; default `writing-assistant` when the
+  `--assistants` allowlist has it, else the default assistant) gets the
+  block, the heading outline and the blocks either side, as one question
+  through the console ask route; mock mode answers with a synthetic rewrite.
+  The answer shows as a line diff against the block. Accept writes it,
+  Reject drops it, and Undo is offered after the write. A prompt for the
+  whole document proposes new blocks for the end of the file.
+- **Conflicts** (`doc_store.py`). Every write carries the file hash and the
+  block hash it was based on, and the server re-reads the file first. File
+  unchanged: the write goes ahead. File changed but the block unchanged
+  (found by its hash, wherever it moved): the block is replaced in the
+  current file. Block changed or gone: `409` with the file's current blocks
+  and the disk block; the page shows the disk text against the typed text,
+  and the owner keeps one.
+- **Reload.** The page reads the file again on open, when the window gets
+  focus (unless an edit or prompt box is open), and on a 409. There is no
+  file watcher.
+- **Save.** A hidden temp file is written in the same folder through the
+  parent folder's fd (the #12595 fd walk), fsynced, given the file's mode,
+  and renamed over the file with `os.replace(..., src_dir_fd=, dst_dir_fd=)`.
+  If anything fails before the rename, the temp file is removed and the
+  original is untouched.
+- **Undo.** Each write pushes (block hash before, text before, text after)
+  on a per-document stack in `<data dir>/<writer>/docs/undo/`, never beside
+  the document (50 entries). Undo puts the text before back only where the
+  text after still stands, else `409`.
+
+Only `.md` files are opened. There is no delete, rename or move route.
+Every docs write is a POST and must pass both the same-origin rule and the
+`Host` rule of the read routes.
+
+## Threads
+
+Every turn belongs to a thread (#12617). A turn posted without a
+`thread_id` starts a new one. Each thread is one JSON file,
+`<data dir>/<id>/threads/<thread id>.json` (or `PATH/<id>/threads/` with
+`--run-dir`), written atomically on every change and re-read at start, so
+threads, names and projects outlive a restart of the chat server and of the
+console. A run dir that overlaps a `--doc-root` is refused at start.
+
+- Name: the start of the first message, until a reply ends with a line
+  `thread-name: <name>`. The server asks for that line on every console
+  question and strips it before anything is shown, also mid-stream (a name
+  line split over chunks is held back). A reply without one keeps the name.
+- Project, chosen with no input: the document root of the first file
+  attached from the document picker; else the assistant's
+  `--default-project`; else `Unsorted`. The owner re-selects it from the
+  project above the message box. A manual choice is kept: no automatic
+  choice replaces it. The thread records how its project was chosen
+  (`root`, `assistant-default`, `unsorted`, `manual`).
+- Threads view (#12616): the menu button at the top left covers the whole
+  screen with every assistant's threads (a filter narrows it to one), in two
+  views of one newest-first list: Projects (each project, then its threads)
+  and Threads (each parent, its children nested). Back returns to the open
+  thread. Selecting a thread opens its transcript from its file, not from the
+  console. "New thread" starts an empty thread with no project question;
+  "Branch from here" on any message (the owner's message, or an assistant
+  turn, failed ones included) starts a child thread that records its parent,
+  the turn and the part (`origin: "branch"`, `from_part` `message` or
+  `reply`), holds the transcript up to and including that message, and
+  opens; a thread an assistant starts for
+  a task is posted with `origin: "task"`. On first visit an assistant opens
+  its newest thread; with none, the console's history shows as before.
+- Transcript (#12615): an assistant turn folds its work into one line,
+  "Worked for <duration>", closed by default; opened, it lists the steps in
+  order (the text said before each tool step, then the step, its content
+  hidden). Below the fold come the files the turn produced, each a link
+  with an image thumbnail or the first lines of a text file, then the result
+  prose (the text after the last tool step). A turn records `work`,
+  `result`, `files` and `worked_ms`; `reply` stays the whole text, which
+  clips quote. Produced files live in
+  `<data dir>/<id>/threads/files/<thread id>/`. The owner's message is a
+  right-aligned bubble with thumbnails of its image attachments above it.
+  The header shows the thread title and, beneath it, "host • project".
+- Reading layout (#12453): one line on top (menu, back to the threads
+  screen, title, then New chat and More). More holds the assistant
+  selector, state, mode, connection, build label, documents link,
+  instructions, project, the brief and drawer buttons, pending files and
+  the status line. An answer is unframed, full column width, 17 px: blank
+  lines split paragraphs, `**bold**` is bold, and a bare http(s) URL is a
+  new-tab link; anything else stays literal text (DOM only, no HTML
+  strings). Under each answer: copy (browser clipboard, no request),
+  branch, clip, then the time. The owner's message is a grey pill.
+  At 820 px and below the side padding is 48 px; at 640 px and below, 16 px. Live mode has no tool steps or produced files: its fold reads
+  "No tool steps reported".
+
+## Directories
+
+Derived files (attachments, briefs, the tool record, the pid file) never go
+in the repo, an assistant home (`--assistants-dir`) or a document root. With
+no `--run-dir` the server looks the location up from the platform
+(`app_dirs.py`, standard library only), and refuses a location inside
+`--assistants-dir`:
+
+| Platform | Attachments and briefs (data dir) | Tool record and shared state (state dir) |
+|---|---|---|
+| macOS | `~/Library/Application Support/trusty-assistants/` | the same directory |
+| Linux | `$XDG_DATA_HOME/trusty-assistants/` (default `~/.local/share`) | `$XDG_STATE_HOME/trusty-assistants/` (default `~/.local/state`) |
+| other | an error, unless `--run-dir` is given | |
+
+Each assistant has its own root in each dir: `<data dir>/<id>/attachments/`,
+`<data dir>/<id>/briefs.json` and `<state dir>/<id>/ledger.jsonl`. State not
+tied to one assistant sits beside those roots in `<state dir>/_shared/`: the
+server writes `server.pid` there while it runs, and a launcher should send the
+server log to `_shared/server.log`. `_shared` is reserved: an assistant id
+`_shared` is refused at start (`--assistants`) and anywhere else.
+
+`--run-dir PATH` overrides all of this and keeps the old layout, for tests and
+a remote host's `run.sh`: `PATH/<id>/attachments/`, `PATH/<id>/briefs.json`, and one
+tool-record file `.run/ledger.jsonl` next to `server.py` (or `--ledger`). The
+launcher writes its own pid file and log there, as before.
+
+A macOS deploy against a second console:
+
+```bash
+python3 crates/trusty-assistants/prototype/chat/server.py --backend console \
+  --console-port <second console port> --port <chat port> --assistants <id>,<id>
+```
+
+Host rule (`host_allowed` in `origin_guard.py`), checked first on every GET
+route, before routing (the page, `/design/`, the assistant list, history,
+clips, the stream, briefs, tasks, the brief page, the docs routes, and any
+route added later): `Host` must be `127.0.0.1:<port>` or `localhost:<port>`
+for the bound port, or exactly the host of an `--allow-origin` origin. A bare
+`*.ts.net` host is not enough, so tailnet access needs `--allow-origin`.
+Anything else, or no `Host`, is `403` with a short plain-text body and no data,
+which stops a DNS-rebinding page from reading the chat, clips or briefs.
+The docs routes keep their own Host and Origin check as well.
+
+Same-origin rule (`origin_allowed` in `origin_guard.py`), checked on every POST
+route (turn, attach, clip, brief, share, and the docs writes): a request with no `Origin` header
+passes (curl and tests; browsers send one on every POST). Otherwise the
+origin must be `http://127.0.0.1:<port>` or `http://localhost:<port>` for
+the bound port, or `https://<Host>` when the `Host` header names a `*.ts.net`
+tailnet host, or exactly an origin given with `--allow-origin` (which must
+be `https://<host>.ts.net[:port]` with no path). Anything else is `403`. `http://<Host>` for another host is
+refused, so a DNS-rebinding page never matches.
+
+## Design system
+
+`design_assets.py` serves the Foundry files **from the repo at request
+time**; nothing is copied. A change to the tokens shows on the next page
+load and there is no copy to drift. The URLs are a fixed allow-list, so no
+request path reaches the filesystem:
+
+| URL | Repo file |
+|---|---|
+| `/design/tokens.css` | `docs/design/UI/design-system/tokens.css` |
+| `/design/foundry.css` | `docs/design/UI/design-system/foundry.css` |
+| `/design/favicon.svg` | `docs/design/UI/design-system/icons/favicon.svg` |
+| `/design/fonts/<face>.woff2` | `crates/trusty-code-gui/ui/public/fonts/` (self-hosted, OFL) |
+
+The page CSS uses `--trusty-*` custom properties and Foundry classes
+(`.btn`, `.btn-primary`, `.select`, `.textarea`, `.badge`, `.display`) only;
+a test fails on any colour literal in it. Dark ("Night Shift") follows the
+system setting through `data-theme` on `<html>`. Fonts load from the repo,
+not a font CDN. The layout is the one of the earlier iterations.
+
+A copy of the source that runs the server (for example a deployed
+`src-root`) must hold the font folder above as well as
+`docs/design/UI/design-system/`: the fonts are not in the design-system
+folder. A font missing from the copy answers 404 and one stderr line naming
+its path, and the page falls back to the system font; a missing stylesheet
+or favicon answers 500 (#12615).
+
+## Late replies
+
+Server side, a turn lives in one assistant's turn table, and the stream
+writes the reply there before it sends it, so it cannot land elsewhere.
+Client side, the page keeps one thread element per assistant (hidden when
+not selected) and a `turnOwner` map from turn id to assistant id, set when
+the owner presses send. The stream URL, the reply bubble and every later
+write resolve through `turnOwner`, never through the assistant on screen. A
+reply for a hidden assistant goes into its hidden thread, the selector marks
+that assistant "new reply", and the status line says where it landed.
+
+## Inline visualization
+
+An answer may carry one table or bar chart, drawn from values in the answer
+(`viz.py`). The server looks for a fenced `viz` JSON block first, for example
+`{"kind": "bar", "title": "...", "labels": [...], "values": [...], "source": "..."}`
+or `{"kind": "table", "columns": [...], "rows": [[...]], "source": "..."}`;
+else the first Markdown table, with an optional `Source:` line. The block is
+parsed as JSON and bounded (24 bars, 20 rows, 8 columns, 80-character
+labels, finite non-negative values); nothing is executed. A valid block is
+cut from the text. An invalid block, or a table over the bounds, keeps the
+text whole and sends a viz `{"kind": "unavailable"}`, which the page shows as
+"chart unavailable".
+
+The stream sends the text `chunk` first, then one `viz` event, then `done`.
+The page draws the viz on a later task into that turn's own entry, found
+through `turnOwner`, so Send and Attach free up when the text turn ends. The
+viz is a DOM table or an inline SVG built with `textContent` only, scrolls
+inside its own box at phone width, and shows its source as a caption. The
+server stores it per turn per assistant and re-derives it from the answer on
+every history load. Mock mode: ask `Mock A` for a chart or table.
+
+## Test
+
+No browser needed:
+
+```bash
+cd crates/trusty-assistants/prototype/chat && python3 -m unittest -v $(ls test_*.py | sed 's/\.py$//')
+```
+
+That runs every `test_*.py`, the Chrome ones included (they skip without
+Chrome). `test_threads.py` checks the name filter on split chunks, that no
+chunk carries the name line (mock and live), that a reply without a name
+keeps it, the project order and the kept manual choice, and that threads
+survive a restart of the chat server and of a fake console;
+`test_threads_client.py` runs the page under Node for the header, the
+project above the message box and its re-select dialog.
+`test_threads_view.py` checks child threads, the cross-assistant list, a
+transcript reopened after a restart of the server and of a fake console,
+and, under Node, the menu, both views, the filter, opening a thread, "New
+thread" and "branch from here".
+`test_transcript.py` checks the recorded work steps and result, the produced
+text and image files and their routes (escapes, symlinks and other
+assistants refused), the attachment route after a restart, and, under Node,
+the closed fold, the file links and previews, the owner's thumbnails, the
+header, and a saved turn's fold.
+
+`test_longform.py` checks the block split rules, that a write and a splice
+leave every other byte alone (CRLF, mixed endings, no final newline), the
+409 for a changed block, the splice into a moved block, a path escape on
+write and create, the atomic save with `os.replace` or `fsync` failing
+(original intact, no temp file), create refusing to overwrite, undo and its
+409, the recent list holding ids and relative paths only, the Host and
+Origin refusals on every write route, one test per #12602 acceptance
+criterion, and the live question to a fake console.
+`test_longform_browser.py` drives `/docs` in headless Chrome: click to
+edit and save, Esc, a conflict settled with "Keep mine", a block prompt's
+diff, Accept and Undo, and a reload on window focus.
+
+`test_viz.py` checks the extraction order and bounds, the stream order
+`chunk`, `viz`, `done`, the unavailable marker with the text kept, the
+Markdown-table viz, that `other`'s turns and history never carry `uat`'s viz,
+and that history turns re-derive theirs. `test_viz_client.py` runs the page
+script under Node (skipped without `node`): the viz never holds the
+composer, lands in its owner's thread after a switch, falls back to "chart
+unavailable", and renders script-like labels as text.
+
+`test_assistants.py` checks the selector (two scripted assistants in mock
+mode; the console's list in live mode, `502` when the list fails), that
+files, clips, briefs and history are per assistant, and the late-reply rule:
+a turn on `uat` is held open at a fake console, the test completes a turn on
+`other`, releases `uat`, and asserts `uat`'s thread has the reply and
+`other`'s does not. It also checks that each `/design/` URL answers the repo
+file byte for byte and that the page CSS has no colour literal.
+
+`test_live.py` runs live mode against a fake console on a free loopback
+port that records requests. It checks one POST per turn with the question
+and the `Origin` header, a stream of one `chunk` with the fake's answer then
+`done`, the history from `/turns`, a visible `failure` with no mock text on
+a 500 or a refused connection, that no socket opens except to the fake's
+port, and that a foreign `Origin` gets `403` on every write route.
+
+`test_app_dirs.py` points `HOME` and the XDG variables at a temp dir,
+patches `sys.platform`, and checks the macOS and Linux layouts, the error on
+another platform, one root per assistant with the ledger split by assistant,
+the pid file in `_shared/`, the refusal of the id `_shared`, and that
+`--run-dir` keeps the old layout. `test_live.ConsolePortTests` checks that
+`--console-port` reaches the backend's origin and pinned address.
+
+`test_server.py` starts the server on a free loopback port, posts a turn,
+reads the stream, and checks that the scripted chunks arrive in order, that
+the tool markers carry only `{"state": ...}`, that no tool name, argument or
+result appears in the browser stream, and that the server-side record holds
+them under the turn id.
+
+`test_workspace.py` checks that an attachment round-trips its name and size
+and cannot escape the run directory, that a clip keeps its source turn id,
+that a brief from two clips contains both, and that each share target
+answers a preview while a patched `socket.create_connection` and
+`socket.socket.connect` see no non-loopback address. Each preview's
+`copy_text` leads with the title and ends with the body. No clip, brief,
+preview or `copy_text` holds tool content.
+
+`test_layout.py` measures the composer in headless Chrome at 1440 px,
+820 px and 390 px (one, three and twenty lines of text), fires file drags and
+pastes at it, opens and closes the drawer over a scrolled chat, and
+measures the reading layout (top bar, More menu and Esc, answer, owner
+pill, composer pill, spacing); `test_reply_render.py` runs the page under
+Node for the reply renderer (paragraphs, bold, links, script-like text kept
+as text) and the copy, branch and clip icons; `test_drawer.py`
+covers brief links per assistant, brief persistence and the tasks route
+against a stub console; `test_drawer_client.py` runs the page script under
+Node for the drawer, the tasks panel states and the turn activity, driven by
+a real mock-server stream; `test_composer_client.py` checks that the icon,
+a drop and a pasted file upload through one path. `test_doc_roots.py`
+builds a temp tree with escaping and in-root symlinks and checks every
+refusal (unknown root id, NUL, absolute, `..`, hidden, file and parent-folder
+symlinks out), two roots, no roots, a nested listing, the 5 MB cap, the
+read-only routes, and, with `HOME` at a temp dir, that the default config
+opens nothing under `Documents` or `Desktop`; `test_docs_client.py` runs the
+picker under Node: hidden with no roots, navigation, picks across folders
+and roots attached through the shared attach path, and the 5 MB refusal.
+
+## Routes
+
+| Route | Answer |
+|---|---|
+| `GET /` | the chat page (`static/index.html`) |
+| `GET /design/...` | Foundry tokens, styles, favicon and fonts from the repo |
+| `GET /api/assistants` | `{"mode", "backend", "default", "assistants": [{"id", "name", "instructions", "state", "answering"}]}`; `502` when the console list fails |
+| `POST /api/chat/turn` `{"text": "...", "thread_id"?}` | `{"turn_id": "turn_...", "attachments", "thread"}`; no `thread_id` starts a thread; an unknown one is 404 |
+| `GET /api/chat/stream/<turn_id>` | Server-Sent Events. Mock: `chunk` `{"text"}`, `tool` `{"state": "running"\|"done"}`, then `done`. Live: one `chunk` or one `failure` `{"error"}`, then `done`. Mock: one `file` `{"name", "size", "kind", "url", "preview"?}` after a tool step that produced a file. Either mode: at most one `viz` after the text, before `done`, and one `thread` `{"id", "name", "project", "project_source"}` when the reply named the thread. One read per turn; a second read answers 410. |
+| `GET /api/chat/history` | `{"mode": "mock"\|"console", "backend", "turns": [{"at", "question", "answer", "viz", "turn_id"}]}`; `502` with `{"error"}` when the console fails |
+| `POST /api/chat/attach?name=<file>` (raw body, 5 MB cap; header `X-Doc-Root: <root id>` for a picked file) | `{"id", "name", "size", "root"?}`; pass the ids as `"attachments"` on the next turn |
+| `GET /api/threads?assistant=<id>` | `{"threads": [summary], "assistants"}`, every registered assistant's threads (or one's), newest first, no turns |
+| `GET /api/projects` | `{"projects": [...]}`: the document roots, the assistant's default, `Unsorted` and the projects in use |
+| `POST /api/threads/<id>/project` `{"project"}` | the thread's summary, project chosen `manual`; 400 for a project not in the list |
+| `POST /api/threads` `{"parent"?, "from_turn"?, "from_part"?, "origin"?}` | a new thread's summary; a parent makes it a child (`branch` by default, or `task`); a branch with `from_turn` holds the parent's turns up to and including it (`from_part` `reply`, the default, or `message`: the owner's message only, state `unanswered`); 404 for another assistant's parent or a turn it lacks, 400 for another `from_part` |
+| `GET /api/threads/<id>` | the whole thread with its turns, from its file; 404 for an unknown or another assistant's thread |
+| `GET /api/threads/<id>/files/<name>` | a file the thread's turns produced; images as images, text as `text/plain`, else `application/octet-stream`, with `nosniff` and a sandbox CSP; 404 for a symlink, a hidden or unsafe name, or another thread's file |
+| `GET /api/chat/attachments/<id>` | an attachment's bytes for its thumbnail, found on disk after a restart; same types and headers |
+| `GET /api/clips` | `{"clips": [{"id", "turn_id", "excerpt"}]}` |
+| `POST /api/clips` `{"turn_id", "excerpt"}` | the clip; 400 if the excerpt is not text from that reply |
+| `POST /api/briefs` `{"from": "chat"}` or `{"clip_ids": [...]}` | `{"id", "title", "body", "source", "refs"}` |
+| `POST /api/briefs/<id>/share` `{"target": "slack"\|"gdocs"\|"notion"}` | `{"label": "Preview — not sent", "sent": false, "destination", "title", "body", "copy_text", ...}` |
+| `GET /api/briefs` | `{"briefs": [{"id", "title", "source", "url"}]}`, newest first |
+| `GET /api/briefs/<id>` | the stored brief; 404 for another assistant's brief |
+| `GET /api/tasks` | console mode: the console's `GET /api/console/assistants/<id>/handoffs` 200 answer passed through with `"source": "console"` (`ok` with `tasks` and optional `skipped`, `incomplete`, `unavailable`); a bad 200 body is `{"state": "unavailable", "reason"}`. A non-200 or refused connection reads the ledger when an assistants dir is set (`"source": "ledger"`, `ok` with `tasks`, `skipped`, `truncated`, or `incomplete`), else is unavailable. Mock mode: always unavailable |
+| `GET /assistants/<id>/briefs/<brief id>` | an HTML page showing that assistant's stored brief |
+| `GET /api/docs/roots` | `{"roots": [{"id", "name"}]}`; empty without `--doc-root`. Not per assistant |
+| `GET /api/docs/list?root=<id>&path=<rel>` | `{"root", "path", "entries": [{"name", "dir", "size"}]}`, folders first, no dotfiles; 400 or 403 on a refusal (see "Document roots") |
+| `GET /api/docs/read?root=<id>&path=<rel>` | the file's bytes; 413 over 5 MB; 400 or 403 on a refusal |
+| `GET /docs` | the document view (`static/docs.html`) |
+| `GET /api/docs/blocks?root=<id>&path=<rel>` | `{"root", "path", "name", "file_hash", "blocks": [{"index", "kind", "start_line", "end_line", "hash", "text"}]}`; `.md` only |
+| `GET /api/docs/recent` | `{"recent": [{"root", "path"}], "writer"}` |
+| `POST /api/docs/create` `{root, folder, name}` | `{"root", "path"}`; 409 when the file exists |
+| `POST /api/docs/block` `{root, path, file_hash, block_hash, index, text}` | the new blocks; 409 `{"conflict", "doc", "disk_block", "mine"}` |
+| `POST /api/docs/append` `{root, path, file_hash, text}` | the new blocks |
+| `POST /api/docs/undo` `{root, path}` | the new blocks; 409 when the text to undo changed |
+| `POST /api/docs/ask` `{root, path, file_hash, prompt, assistant?, scope?, block_hash, index}` | `{"assistant", "scope", "file_hash", "block_hash", "index", "before", "after"}`; writes nothing; 404 for an assistant outside the allowlist |
+
+Every route above except `GET /` and `/api/docs/...` also answers under
+`/api/assistants/<id>/...` (for example `/api/assistants/uat/chat/turn`)
+for that assistant; the unprefixed form answers for the default assistant.
+An unknown id is `404`.
+
+## Two streams
+
+The browser stream carries conversational text and an opaque tool marker.
+Tool events go to `ToolLedger` in `server.py`, a stand-in for the Intent
+Ledger: each entry holds `turn_id`, `seq`, `tool`, `phase` (`call` or
+`result`), and the `args` or `result`. It lives in memory and is mirrored to
+`<state dir>/<assistant>/ledger.jsonl`, one file per assistant (or to one
+file with `--run-dir` or `--ledger`). Only the in-memory list is ever read;
+the files are written only. No route serves it.
+
+## Real and fixture
+
+| Part | Status |
+|---|---|
+| Page layout (thread, composer, laptop and phone widths, light and dark) | real prototype UI |
+| SSE streaming into the page, the tool marker, turn id per reply | real prototype behaviour |
+| Route shapes `POST /api/chat/turn`, `GET /api/chat/stream/<id>` | proposed, not the console's routes yet |
+| Reply text, live mode | real: instance `uat` through the console ask route |
+| Thread history, live mode | real: the console's `/turns` for the selected instance |
+| Reply text and tool calls, mock mode (`mock_stream.py`) | fixture, synthetic content, tests only |
+| Tool markers and `ToolLedger` entries, live mode | absent: the console ask returns the final answer only |
+| `ToolLedger` | fixture standing in for the Intent Ledger |
+| Attach, clip, brief and share controls in the page | real prototype UI |
+| Attachment storage | real, local data dir only (`<data dir>/<id>/attachments/`); nothing uploaded |
+| Clips (excerpt checked against the reply, source turn id) | real prototype behaviour, in memory; live mode checks against the real reply |
+| Brief text | fixture: a fixed template over the selected text; no model |
+| Share previews (Slack, Google Docs, Notion) and destination labels | fixture: preview only, nothing sent, posted or created; no connector credential read |
+| Copy-to-clipboard of a preview | real, client-side only; `copy_text` tested headless, the clipboard step untested in a real browser |
+| Assistant | live mode: real (`uat`, local Ollama model, read-only tools); mock mode: absent |
+| Assistant list, live mode | real: the console's `GET /api/console/assistants`; a turn on an instance whose ask daemon is not running shows the console's failure; the live check asked `uat` only |
+| Instructions label | a label naming the instance's own `instructions.md`; the file is not read |
+| Design tokens, styles, fonts | real: the repo's Foundry files, read at request time |
+| Provider calls, credentials | none made or read by this server; uat's worker calls its own model |
+| Same-origin check on POST routes | real; the tailnet `Host` case is tested headless only |
+| Host check on GET routes | real; tested headless only |
+| Auth | absent (loopback bind plus the tailnet entry) |
+| Inline table or bar chart | real prototype behaviour, read from the answer text; whether the live model emits a valid block is best effort |
+| Brief links drawer, brief page, brief store | real prototype behaviour, per assistant, `<data dir>/<id>/briefs.json` |
+| Document view, block edits, conflicts, undo | real prototype behaviour on the owner's `.md` files; a block prompt's answer is real in live mode, synthetic in mock mode |
+| Turn activity states | real: set from the turn's POST, stream open, SSE events and stream end |
+| Delegated tasks | real source only: the console handoffs route, else the assistant's handoff ledger read-only; unavailable when neither is there; mock mode never lists a task |
+
+## Files
+
+- `server.py`: HTTP server, routes, flags.
+- `assistants.py`: per-assistant turns, workspace and state; the registry.
+- `design_assets.py`: the allow-listed Foundry files, read from the repo.
+- `console_backend.py`: the live backend (console ask and turns, pinned to `127.0.0.1:<console port>`).
+- `app_dirs.py`: the platform data and state dirs, the per-assistant roots and the reserved `_shared` name.
+- `tool_ledger.py`: `ToolLedger`, the server-side tool record.
+- `viz.py`: the one optional table or bar chart read from an answer.
+- `mock_stream.py`: the scripted reply and tool calls (mock mode, tests only).
+- `threads.py`: `ThreadStore`, the per-assistant thread files, names and projects.
+- `thread_names.py`: the `thread-name:` request and the filter that strips the line.
+- `thread_routes.py`: the thread and project routes, `--default-project`.
+- `turn_stream.py`: the mock and live turn streams and each turn's work record.
+- `turn_files.py`: produced files and the attachment and produced-file routes.
+- `static/index.html`: the page (HTML, CSS and JavaScript in one file).
+- `workspace.py`: attachments, clips, briefs (kept in `briefs.json`) and share previews.
+- `drawer_routes.py`: brief list and page, and the delegated-tasks route.
+- `doc_roots.py`: the document-root guard (`DocRoots.resolve`, `listdir`, `read`, the fd walk `walk_dirs` with `open_folder` and `open_parent`, `DocRootError`).
+- `doc_routes.py`: the read-only `/api/docs/` routes and the `--doc-root` flag.
+- `origin_guard.py`: the same-origin rule (`origin_allowed`) and the `Host` rule for every GET (`host_allowed`).
+- `test_app_dirs.py`, `test_server.py`, `test_workspace.py`, `test_live.py`, `test_assistants.py`, `test_status_switch.py`, `test_viz.py`, `test_viz_client.py`, `test_drawer.py`, `test_drawer_client.py`, `test_composer_client.py`, `test_doc_roots.py`, `test_docs_client.py`, `test_get_host.py`, `test_ledger.py`, `test_longform.py`, `test_longform_failures.py`, `test_threads.py`, `test_threads_client.py`, `test_threads_view.py`, `test_transcript.py`, `test_reply_render.py`: the browser-free tests.
+- `test_layout.py`: composer, drawer, document-picker and reading layout in headless Chrome (skipped without Chrome).
+- `.run/`: with `--run-dir .run`, the pid file, ledger file and attachments at run time; git-ignored.

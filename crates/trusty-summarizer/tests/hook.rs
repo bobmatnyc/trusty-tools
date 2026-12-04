@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use serde_json::{Value, json};
+use trusty_summarizer::worker::proto::Hello;
 
 /// `hooks/route-documents` in this crate's directory.
 fn script() -> PathBuf {
@@ -30,6 +31,19 @@ fn python3() -> PathBuf {
 
 struct Fixture {
     tmp: tempfile::TempDir,
+    /// A stand-in converter worker that answers the current hello (#12470).
+    worker: PathBuf,
+}
+
+/// A shell script that prints `hello` as its hello line, then waits for
+/// stdin to close: enough for the CLI's `worker` check.
+fn stand_in_worker(dir: &Path, name: &str, hello: &Hello) -> PathBuf {
+    let line = serde_json::to_string(hello).unwrap();
+    shell_script(
+        dir,
+        name,
+        &format!("printf '%s\\n' '{line}'\ncat >/dev/null\n"),
+    )
 }
 
 impl Fixture {
@@ -57,7 +71,10 @@ impl Fixture {
         std::fs::write(docs.join("at.md"), line.repeat(600)).unwrap();
         std::fs::write(docs.join("at.txt"), "z".repeat(60_000)).unwrap();
         std::fs::write(docs.join("big.rs"), "// x\n".repeat(40_000)).unwrap();
-        Fixture { tmp }
+        // The CLI the hook asks reads this config, never the developer's.
+        std::fs::write(tmp.path().join("config.toml"), "").unwrap();
+        let worker = stand_in_worker(tmp.path(), "worker-ok", &Hello::current());
+        Fixture { tmp, worker }
     }
 
     fn doc(&self, name: &str) -> String {
@@ -70,15 +87,34 @@ impl Fixture {
     }
 
     fn run(&self, input: &Value, cli_on_path: bool) -> Output {
+        self.run_with_worker(input, cli_on_path, &self.worker)
+    }
+
+    /// `run`, with `$TRUSTY_SUMMARIZER_CONVERT` naming `worker`.
+    fn run_with_worker(&self, input: &Value, cli_on_path: bool, worker: &Path) -> Output {
         let bin = if cli_on_path {
             "bin-with"
         } else {
             "bin-without"
         };
+        self.run_on_path(input, &self.tmp.path().join(bin), worker)
+    }
+
+    /// The hook with `PATH` set to `path` alone.
+    fn run_on_path(&self, input: &Value, path: &Path, worker: &Path) -> Output {
         let mut child = Command::new(python3())
             .arg("-I")
             .arg(script())
-            .env("PATH", self.tmp.path().join(bin))
+            .env("PATH", path)
+            .env("TRUSTY_SUMMARIZER_CONVERT", worker)
+            .env(
+                "TRUSTY_SUMMARIZER_CONFIG",
+                self.tmp.path().join("config.toml"),
+            )
+            .env(
+                "TRUSTY_SUMMARIZER_USAGE_LOG",
+                self.tmp.path().join("usage.jsonl"),
+            )
             .current_dir(self.tmp.path())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -261,4 +297,104 @@ fn partial_reads_are_denied_with_the_exact_range() {
     pdf["tool_input"]["pages"] = "1-3".into();
     let why = decision(&f.run(&pdf, true)).expect("pdf with pages allowed");
     assert!(why.contains("trusty-summarizer size"), "{why}");
+}
+
+/// Why (#12470): a release install without the converter worker answers
+/// `worker_missing` for every PDF; a hook that still denied Read left the
+/// agent no way to the documented fallback (read the file directly).
+/// What: with the worker absent, or of another build, a converted document's
+/// Read is allowed with a note naming the failure; a long text file, which
+/// needs no worker, is still routed.
+/// Test: This is the test.
+#[test]
+fn converted_read_is_allowed_when_the_worker_cannot_serve() {
+    let f = Fixture::new();
+    let other = stand_in_worker(
+        f.tmp.path(),
+        "worker-other",
+        &Hello {
+            converter: "xberg-9.9.9+w1".into(),
+            ..Hello::current()
+        },
+    );
+    for (worker, kind) in [
+        (
+            Path::new("/nonexistent/trusty-summarizer-convert"),
+            "worker_missing",
+        ),
+        (other.as_path(), "worker_protocol"),
+    ] {
+        for name in ["a.pdf", "b.DOCX", "c.pptx"] {
+            let out = f.run_with_worker(&read_input(&f.doc(name)), true, worker);
+            assert_eq!(decision(&out), None, "{name} denied with {kind}");
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(stderr.contains(kind), "{name}: {stderr}");
+        }
+        let at = f.run_with_worker(&read_input(&f.doc("at.md")), true, worker);
+        assert!(decision(&at).is_some(), "at.md allowed with {kind}");
+    }
+}
+
+/// Writes an executable `#!/bin/sh` script `body` at `dir/name`.
+fn shell_script(dir: &Path, name: &str, body: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join(name);
+    std::fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+/// Why (#12470, code-critic HIGH): a CLI older than the `worker` subcommand
+/// exits 2 with nothing on stdout; allowing on that bypasses a healthy
+/// worker and the routing ruling.
+/// What: such a CLI on PATH keeps the PDF and Office deny.
+/// Test: This is the test.
+#[test]
+fn converted_read_is_denied_when_the_cli_has_no_worker_subcommand() {
+    let f = Fixture::new();
+    let old = f.tmp.path().join("bin-old");
+    std::fs::create_dir(&old).unwrap();
+    shell_script(
+        &old,
+        "trusty-summarizer",
+        "echo \"error: unrecognized subcommand '$1'\" >&2\nexit 2\n",
+    );
+    for name in ["a.pdf", "b.DOCX", "c.pptx"] {
+        let out = f.run_on_path(&read_input(&f.doc(name)), &old, &f.worker);
+        assert!(
+            decision(&out).is_some(),
+            "{name} allowed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+/// Why (#12470, code-critic HIGH): a worker that is slow to say hello is
+/// not an absent one; allowing on a timeout bypasses the routing ruling.
+/// What: a worker that never sends its hello gives `worker_timeout`, and the
+/// PDF and Office deny stays.
+/// Test: This is the test.
+#[test]
+fn converted_read_is_denied_when_the_worker_never_says_hello() {
+    let f = Fixture::new();
+    std::fs::write(
+        f.tmp.path().join("config.toml"),
+        "[convert]\nstart_timeout_ms = 300\n",
+    )
+    .unwrap();
+    // Builtins only: the hook's PATH holds no `cat`, and a worker that exits
+    // is `worker_crashed`, not a missing hello.
+    let silent = shell_script(
+        f.tmp.path(),
+        "worker-silent",
+        "while read -r _; do :; done\n",
+    );
+    for name in ["a.pdf", "b.DOCX", "c.pptx"] {
+        let out = f.run_with_worker(&read_input(&f.doc(name)), true, &silent);
+        assert!(
+            decision(&out).is_some(),
+            "{name} allowed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
 }

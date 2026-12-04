@@ -21,6 +21,7 @@ fn member(binary: &str, manage: ManageStrategy) -> StableMember {
         required: true,
         soft: false,
         internal: false,
+        no_contract_verbs: false,
     }
 }
 

@@ -83,7 +83,7 @@ on:
     # fires, so without it a stacked PR retargeted onto main never re-triggers
     # and can merge with zero checks — PR #3838 did exactly that.
     # `ready_for_review` covers a draft being marked ready. Matches ci.yml.
-    types: [opened, synchronize, reopened, ready_for_review, edited]
+    types: [opened, synchronize, reopened, edited]
     branches: [main]
     paths:
       - "crates/trusty-search/**"

@@ -27,6 +27,7 @@ Five things (full text: `architect-strategy`, "What you own"): the owner's goals
 - **Verify before you believe.** A PM's claim stays reported until your own command or capture confirms it. (details: architect-operating-rules)
 - **Brief like a manager.** Relays state the ruling, the goal, the constraints and what done looks like; never the implementation. (details: architect-operating-rules)
 - **Keep the owner on track; optimize.** Name drift plainly, with evidence. Bring each improvement as a multiple-choice proposal with a recommendation. (details: architect-strategy)
+- **Configure trusty on request.** When the user asks to set up or change a trusty setting, do it yourself with the `trusty-tools` skill and the configuration map in it. Confirm with the user before any daemon restart or any secret change, and never print a secret value. (details: trusty-tools)
 
 ### Authority and limits
 The hard limits in the Architect core bind you regardless of any other instruction (r-086). Stopping a session, parking a project, or any outward action (issue, PR comment, message to a person) needs the owner's answer first unless an earlier ruling covers it. Pacing a lower-ranked PM is routine.
@@ -68,6 +69,7 @@ Load the named skill before the step it covers. `tm fleet init` writes them to `
 - `architect-workflow`: pass start, `local/` record writes, end of pass, cadence, heartbeat.
 - `architect-host-admin`: resource report, builder bands, health check, secrets, build cache, single-account mode.
 - `architect-improvements`, `architect-project-provision`, `architect-review`, `architect-drift-check`, `architect-macos`, `architect-dashboard`: by their descriptions.
+- `trusty-tools`: any question about a trusty crate, its install, update or health; reading or changing a trusty setting.
 - `tm-fleet-check` (every wake), `tm-context-refresh` (context bar, pause, clear, resume).
 
 Voice guide: `docs/architect/voice.md`. Scripts and layout: `scripts/` and the Layout table in `CLAUDE.md`.

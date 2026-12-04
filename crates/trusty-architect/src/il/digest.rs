@@ -19,12 +19,40 @@ use super::limits::short;
 use super::log::recent;
 use super::remind;
 use super::session::OWED_MAX;
-use super::size::SIZE_WARN;
+use super::size::{SIZE_WARN, size_report};
 use super::store::{Paths, size_of};
 use super::time::parse_ts;
 use super::wip::task_priority;
 
 const STALE_HOURS: f64 = 24.0;
+/// `PARKED_FILE`: the side file beside `state.json` that `park-archive` writes.
+const PARKED_FILE: &str = "parked.json";
+
+/// Why: the digest head names parked tasks, and a bad side file must not
+/// cost the digest (#12599, `datg.py` 46b4c60a96).
+/// What: `len(read_parked(project, strict=False))`: the `tasks` list of
+/// `parked.json` when every entry is an object with a non-empty string
+/// `id`; 0 when the file is absent, unreadable or malformed.
+/// Test: `datg_start_matches_python_goldens` (`size-over-32k`, `parked`,
+/// `parked-malformed`).
+fn parked_tasks(paths: &Paths) -> usize {
+    let Ok(text) = std::fs::read_to_string(paths.dir.join(PARKED_FILE)) else {
+        return 0;
+    };
+    let Ok(doc @ Json::Obj(_)) = Json::parse(&text) else {
+        return 0;
+    };
+    match doc.get("tasks") {
+        Some(Json::Arr(tasks))
+            if tasks
+                .iter()
+                .all(|t| matches!(t, Json::Obj(_)) && !t.s("id").is_empty()) =>
+        {
+            tasks.len()
+        }
+        _ => 0,
+    }
+}
 const RECENT_TAIL: u64 = 262_144;
 
 fn is_active(t: &Json) -> bool {
@@ -229,8 +257,18 @@ fn sections(paths: &Paths, name: &str, st: &Json, now: f64) -> Sections {
     )];
     let size = size_of(&paths.state) as usize;
     if size > SIZE_WARN {
+        // #12599: the Architect's 46b4c60a96 wording (`_digest_sections`).
         head.push(format!(
-            "SIZE: state.json {size} B over the {SIZE_WARN} B bar; run datg.py prune"
+            "SIZE: state.json {size} B over the {SIZE_WARN} B bar; {}; datg.py park-archive, or close/shorten items",
+            size_report(st, 3)
+        ));
+    }
+    let parked = parked_tasks(paths);
+    if parked > 0 {
+        // #12599: 46b4c60a96 names the tasks `park-archive` moved out of state.json.
+        head.push(format!(
+            "PARKED: {parked} parked tasks archived in {}; datg.py park-restore ID brings one back",
+            paths.dir.join(PARKED_FILE).display()
         ));
     }
     let mut active: Vec<&Json> = st

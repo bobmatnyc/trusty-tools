@@ -329,9 +329,9 @@ pub(super) struct HealthResponse {
     /// `current_switchable_embedder`'s ordering note).
     ///
     /// #4125: `"failed"` and `"fell_back_to_ort"` also force the top-level
-    /// `status` to `"degraded"` — both are permanent for this daemon's
-    /// lifetime, so search runs on a backend the operator did not configure
-    /// until someone restarts it.
+    /// `status` to `"degraded"` — search runs on a backend the operator did
+    /// not configure. `"failed"` lasts until a restart; #12582: on the
+    /// graceful path `"fell_back_to_ort"` re-arms python on a backoff.
     /// Test: `health_reports_embedder_bootstrap_state`,
     /// `health_is_degraded_when_the_embedder_backend_permanently_downgraded`.
     pub(super) embedder_bootstrap: &'static str,
@@ -342,8 +342,11 @@ pub(super) struct HealthResponse {
     /// Why: a bootstrap that failed its startup attempts now retries in the
     /// background, so `"retrying"` alone does not say why or until when.
     /// What: omitted when no switchable handle is installed or no bootstrap
-    /// applies (`"n/a"`). Additive — no existing key changes.
-    /// Test: `health_reports_the_python_bootstrap_retry_detail`.
+    /// applies (`"n/a"`). Additive — no existing key changes. #12582 adds
+    /// `active` and `intended`, and `next_retry_at` is also set while a
+    /// re-arm after `fell_back_to_ort` waits.
+    /// Test: `health_reports_the_python_bootstrap_retry_detail`,
+    /// `health_reports_a_fallback_rearm_with_active_intended_and_next_retry`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) python_bootstrap:
         Option<crate::service::embedder_supervisor::bootstrap_control::PythonBootstrapHealth>,
@@ -601,15 +604,13 @@ async fn health_response(state: Arc<SearchAppState>) -> HealthResponse {
         .filter(|sw| sw.active().bootstrap != BootstrapState::NotApplicable)
         .map(|sw| {
             // #9970: the same step and agent note search responses carry.
+            // #12582: plus the active and intended backends.
             let view = crate::service::embedder_supervisor::embedder_view::EmbedderView::of(sw);
-            crate::service::embedder_supervisor::bootstrap_control::PythonBootstrapHealth {
-                phase: view.bootstrap,
-                note: view.note,
-                ..crate::service::embedder_supervisor::bootstrap_control::PythonBootstrapHealth::new(
-                    embedder_bootstrap,
-                    &sw.bootstrap_control().report(),
-                )
-            }
+            crate::service::embedder_supervisor::bootstrap_control::PythonBootstrapHealth::new(
+                embedder_bootstrap,
+                &sw.bootstrap_control().report(),
+            )
+            .with_view(view)
         });
     // #4125: a permanent embedder capability downgrade must reach `status`.
     //
@@ -622,10 +623,12 @@ async fn health_response(state: Arc<SearchAppState>) -> HealthResponse {
     // was "we did not get the backend we asked for": search silently runs on
     // CPU/ort instead of MPS/python, a real and permanent performance
     // regression, on the one field monitors gate on.
-    // What: `Failed` and `FellBackToOrt` are terminal for this daemon (neither
-    // path ever re-attempts), so both are degraded. #9949: so is `Retrying` —
-    // not terminal, but every startup attempt failed and search runs on ort
-    // until a background retry succeeds. `Bootstrapping` is
+    // What: `Failed` is terminal for this daemon, so it is degraded. #9949:
+    // so is `Retrying` — not terminal, but every startup attempt failed and
+    // search runs on ort until a background retry succeeds. #12582: so is
+    // `FellBackToOrt`, which is no longer terminal on the graceful path (a
+    // re-arm is scheduled, `python_bootstrap.next_retry_at` says when) but
+    // still serves ort while python is intended. `Bootstrapping` is
     // transient and deliberately excluded — flagging it would make every
     // Apple-Silicon boot report degraded for its first few seconds.
     // `NotApplicable`/`Ready` are the healthy states.
@@ -699,6 +702,20 @@ async fn health_response(state: Arc<SearchAppState>) -> HealthResponse {
         recompute_warm_boot_degraded(&state);
         if let Ok(mut s) = state.warmboot_summary.lock() {
             s.indexes_skipped_timeout = 0;
+            warmboot_summary.warm_boot_degraded = s.warm_boot_degraded;
+        }
+    }
+    // #12365: the probe-skip count is live too, the same way as the timeout
+    // cohort above: a probe-skipped index that loaded, or failed, has left it.
+    let live_probe_skipped = state.cold_store.probe_skipped_len();
+    let stored_probe_skipped = warmboot_summary.indexes_skipped_tcc;
+    warmboot_summary.indexes_skipped_tcc = live_probe_skipped;
+    if live_probe_skipped > 0 {
+        warmboot_summary.warm_boot_degraded = true;
+    } else if stored_probe_skipped > 0 {
+        recompute_warm_boot_degraded(&state);
+        if let Ok(mut s) = state.warmboot_summary.lock() {
+            s.indexes_skipped_tcc = 0;
             warmboot_summary.warm_boot_degraded = s.warm_boot_degraded;
         }
     }
@@ -1083,9 +1100,10 @@ async fn health_response(state: Arc<SearchAppState>) -> HealthResponse {
 /// What: re-derives `warm_boot_degraded` as `degraded_by_tcc ||
 /// degraded_by_unapproved || degraded_by_timeout || degraded_by_count ||
 /// any_stage_failed`, where the
-/// first three reuse the ORIGINAL boot-time counters (`indexes_skipped_tcc`,
+/// `degraded_by_tcc` reads the live probe-skip cohort (#12365), and the
+/// next terms reuse the ORIGINAL boot-time counters (
 /// `indexes_skipped_unapproved` — #5926, a boot-time allowlist exclusion that
-/// nothing at runtime can heal, for the same reason the TCC counter cannot —
+/// nothing at runtime can heal —
 /// `indexes_skipped_timeout`, and a fresh `registry.list_handles().len()`
 /// vs. `prior_index_count` comparison — live rather than the frozen
 /// boot-time `total`, since new indexes can register between boot and
@@ -1104,7 +1122,7 @@ async fn health_response(state: Arc<SearchAppState>) -> HealthResponse {
 /// `recompute_does_not_flag_an_in_progress_tail_job_as_degraded`,
 /// `recompute_does_not_clear_degraded_when_a_stages_read_is_contended`,
 /// `recompute_reports_whether_its_scan_was_conclusive` in
-/// `tests_health_degraded.rs`.
+/// `tests_health_degraded.rs`; `health_clears_the_probe_skip_once_the_index_loads`.
 pub(super) fn recompute_warm_boot_degraded(state: &SearchAppState) -> bool {
     // #5926: `indexes_skipped_unapproved` is read alongside the TCC counter and
     // for the same reason — both are boot-time facts that a deferred-embed drain
@@ -1112,14 +1130,16 @@ pub(super) fn recompute_warm_boot_degraded(state: &SearchAppState) -> bool {
     // so nothing this recompute scans can observe it; without this term the
     // first drain after boot would clear a degraded signal while 103 registered
     // indexes stayed unserved.
-    let (degraded_by_tcc, degraded_by_unapproved, old) = match state.warmboot_summary.lock() {
+    let (degraded_by_unapproved, old) = match state.warmboot_summary.lock() {
         Ok(summary) => (
-            summary.indexes_skipped_tcc > 0,
             summary.indexes_skipped_unapproved > 0,
             summary.warm_boot_degraded,
         ),
         Err(_) => return false,
     };
+    // #12365: read the LIVE probe-skip cohort; a probe-skipped index that
+    // loaded once its volume answered is no longer skipped.
+    let degraded_by_tcc = state.cold_store.probe_skipped_len() > 0;
     // #4250: this used to read the FROZEN boot-time `indexes_skipped_timeout`,
     // on the stated premise that "a scan timeout genuinely CANNOT heal without
     // a daemon restart (the index in question never loaded at all)". That

@@ -145,9 +145,9 @@ on:
     # description edits (routine here, agents rewrite PR bodies) the checks
     # could be kept from ever settling. The `cancel-in-progress` expression
     # below excludes `edited` for exactly that reason, so an edit-triggered run
-    # leaves the in-flight one alone instead of killing it. `ready_for_review`
-    # (also non-default) covers a draft being marked ready.
-    types: [opened, synchronize, reopened, ready_for_review, edited]
+    # leaves the in-flight one alone instead of killing it.
+    # #10465: no `ready_for_review` — a draft's own run already reports every required context, so a ready flip only re-ran the full workflow on the same SHA.
+    types: [opened, synchronize, reopened, edited]
     branches: [main]
   # Merge queue (owner ruling Dpu). Every required context must also report,
   # under the same name, on the queue commit. On this event the diff base is
@@ -190,7 +190,9 @@ on:
 # unchanged SHA. The group stays keyed on `github.ref`, not on the head SHA, so
 # a later push (`synchronize`) still cancels the stale running or queued run.
 # Every pull_request workflow carries the same exclusion, asserted per file by
-# scripts/check-ci-helpers-selftest.sh.
+# scripts/check-ci-helpers-selftest.sh. #10465: ci.yml no longer triggers on
+# `ready_for_review`, so the clause is inert here; it stays because that
+# per-file assertion covers ci.yml too and it changes no other event.
 #
 # That extra run has to be a REAL one. Uncancelled, it shares every context
 # name with the run it coexists with, and GitHub surfaces only the
@@ -307,6 +309,11 @@ jobs:
           bash scripts/rustdoc-links-scope-selftest.sh
           bash scripts/check_rustdoc_links_selftest.sh
 
+      # #12452: the member gate runs the CI-only lints before a rollup. Stub
+      # lints only; no cargo.
+      - name: Member-gate lints selftest (#12452)
+        run: bash scripts/member-gate-lints_selftest.sh
+
       # #9539: pre-publish.yml Gates 5-6 resolve their crate through
       # scripts/resolve_contract_target.sh. Its selftest also pins that wiring,
       # and needs no toolchain.
@@ -354,6 +361,11 @@ jobs:
 
       - name: Sandbox install-paths selftest (#11821)
         run: bash scripts/sandbox_install_paths_selftest.sh
+
+      # #12219: run_or_cargo execs a PATH binary only at the source version.
+      # Stub publish-guard and cargo; no build.
+      - name: run_or_cargo PATH-version selftest (#12219)
+        run: bash scripts/run_or_cargo_selftest.sh
 
       - name: Hard-coded project-home / config-dir path gate (#11821)
         run: python3 scripts/check_path_literals.py
@@ -1826,17 +1838,28 @@ jobs:
           set -euo pipefail
           args=()
           for c in $LEG_CRATES; do
+            # `<crate>:features` is a feature-pass pseudo-entry (#10465), run
+            # by its own step below — never a `-p` argument.
+            case "$c" in *:*) continue ;; esac
             args+=(-p "$c")
           done
+          # A leg holding only pseudo-entries has no default pass; a bare
+          # `cargo test` here would test the whole workspace.
+          if [ ${#args[@]} -eq 0 ]; then
+            echo "no default-feature crates in this leg"
+            exit 0
+          fi
           echo "cargo test ${args[*]} --no-fail-fast"
           cargo test "${args[@]}" --no-fail-fast
 
       # Owner ruling 2026-09-27: a default `cargo test -p trusty-mpm` compiles
       # neither the trusty-memory engine nor ONNX, so the memory-palace tests
       # gated behind `sm-memory` / `manager-memory` run in this step, one build
-      # for both.
+      # for both. #10465: the plan places this pass on its own leg
+      # (`trusty-mpm:features`, scripts/ci-affected-test-plan.sh), so it runs
+      # beside the default pass instead of after it.
       - name: cargo test -p trusty-mpm --features sm-memory,manager-memory,memory-test-support
-        if: contains(format(' {0} ', matrix.crates), ' trusty-mpm ')
+        if: contains(format(' {0} ', matrix.crates), ' trusty-mpm:features ')
         run: cargo test -p trusty-mpm --features sm-memory,manager-memory,memory-test-support --no-fail-fast
 
       # #7519: a default `cargo test -p trusty-secrets` leaves `cli-backends`

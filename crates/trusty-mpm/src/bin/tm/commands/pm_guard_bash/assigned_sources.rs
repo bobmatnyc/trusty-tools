@@ -1,0 +1,465 @@
+//! Where each variable a write destination starts with gets its value, and
+//! the refusal for a destination the guard cannot resolve (#12322).
+//!
+//! Why: [`super::Assigned`] resolves a destination through the literal values
+//! a command assigns, and a value it cannot read added no reading, so the
+//! written word kept its own verdict: `S=$(cmd); echo x > "$S"` was allowed
+//! wherever `$S` pointed. Owner ruling A (2026-12-04): refuse a write whose
+//! destination the guard cannot resolve to a literal path, except a path taken
+//! from `mktemp`.
+//! What: [`Assigned::scan`](super::Assigned) records, per name, the kinds of
+//! source it saw ([`Kinds`]): a literal value, `mktemp`, a value the guard
+//! cannot read (a command substitution, a quote left after lexing), or input
+//! (`read`, `mapfile`, `printf -v`, `getopts`, `select`). A `for NAME in
+//! <words>` loop assigns each word. [`opaque_dest`] then judges
+//! each written destination that starts with an expansion: a command
+//! substitution, a `${…}` form other than `${NAME}`, a special parameter, a
+//! name never assigned, a name with an unreadable or input source, a `mktemp`
+//! name also assigned another value, and a chain past [`MAX_DEPTH`] are
+//! refused. `$HOME` is placed by the trust-anchor rule. A `mktemp` call with
+//! a template or directory adds that location as a value, so the
+//! trust-anchor rule judges where the file lands; a call the guard cannot
+//! parse is unreadable. A default-directory `mktemp` lands in `$TMPDIR`; when
+//! the command sets `TMPDIR`, its value is `$TMPDIR/<file>`, judged the same
+//! way. A `mktemp` the command defines as a function or alias is unreadable.
+//! A destination with a literal directory before the expansion keeps the
+//! #12419 judgment.
+//! Test: `pm_guard_assigned_dest_tests.rs`
+//! (`an_unreadable_command_substitution_destination_is_refused_12322`,
+//! `an_unreadable_parameter_expansion_destination_is_refused_12322`,
+//! `an_unreadable_read_destination_is_refused_12322`,
+//! `an_unreadable_unassigned_destination_is_refused_12322`,
+//! `an_unreadable_deeply_nested_destination_is_refused_12322`,
+//! `a_mktemp_destination_stays_allowed_12322`,
+//! `a_mktemp_destination_reassigned_or_in_an_anchor_dir_is_refused_12322`,
+//! `an_unparseable_mktemp_or_destination_is_refused_12322`,
+//! `a_mktemp_function_or_alias_destination_is_refused_12322`,
+//! `a_mktemp_in_a_command_set_tmpdir_is_judged_there_12322`,
+//! `a_wrapped_or_composite_mktemp_destination_records_its_verdict_12322`).
+
+use super::{AnchorWrite, Assigned, MAX_DEPTH, is_shell_name, literal_value};
+use crate::commands::pm_guard_trust_anchor_paths::dequote;
+
+/// The sources one variable is assigned from anywhere in a command.
+#[derive(Debug, Default, Clone, Copy)]
+pub(super) struct Kinds {
+    /// A literal value the guard reads.
+    literal: bool,
+    /// A `mktemp` call the guard parsed.
+    mktemp: bool,
+    /// A value the guard cannot read.
+    opaque: bool,
+    /// Input: `read`, `mapfile`, `printf -v`, `getopts`, `select`.
+    input: bool,
+}
+
+/// Why a destination cannot be resolved; the text completes "`<token>` …".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unresolved {
+    Substitution,
+    Expansion,
+    Unassigned,
+    Opaque,
+    Input,
+    MixedTemp,
+    TooDeep,
+    Shadowed,
+}
+
+impl Unresolved {
+    /// The clause naming the cause.
+    fn why(self) -> &'static str {
+        match self {
+            Self::Substitution => "is a command substitution",
+            Self::Expansion => "is a parameter expansion the guard does not evaluate",
+            Self::Unassigned => "is not assigned in this command",
+            Self::Opaque => "is assigned a value the guard cannot read (a command substitution)",
+            Self::Input => "is set from input (`read`, `mapfile`, `printf -v`, `getopts`)",
+            Self::MixedTemp => "is assigned from `mktemp` and also from another value",
+            Self::TooDeep => "resolves through more than 4 nested variables",
+            Self::Shadowed => {
+                "is assigned from `mktemp`, which the command redefines (a function, an alias \
+                 or a `PATH` change)"
+            }
+        }
+    }
+}
+
+/// Builtins whose name operands are assigned from input.
+const INPUT_BUILTINS: [&str; 4] = ["read", "mapfile", "readarray", "select"];
+
+impl Assigned {
+    /// The kinds slot for `name`.
+    pub(super) fn kind(&mut self, name: &str) -> &mut Kinds {
+        self.kinds.entry(name.to_owned()).or_default()
+    }
+
+    /// Record a literal source for `name`.
+    pub(super) fn mark_literal(&mut self, name: &str) {
+        self.kind(name).literal = true;
+    }
+
+    /// Record an unreadable value for `name`; a substitution value is left
+    /// to [`Self::add_substitutions`], which tells `mktemp` from the rest.
+    pub(super) fn mark_unreadable(&mut self, name: &str, value: &str) {
+        let value = value.trim_start_matches('"');
+        if !(value.starts_with("$(") || value.starts_with('`')) {
+            self.kind(name).opaque = true;
+        }
+    }
+
+    /// Record the names one line's words assign by input or by `for`.
+    pub(super) fn add_line_sources(&mut self, words: &[String]) {
+        let words: Vec<&str> = words
+            .iter()
+            .map(|w| w.trim_matches(|c| matches!(c, ';' | '(' | '{')))
+            .collect();
+        for (at, word) in words.iter().enumerate() {
+            let rest = &words[at + 1..];
+            if INPUT_BUILTINS.contains(word) {
+                let names = rest.iter().take_while(|w| !is_separator(w));
+                for name in names.filter(|w| is_shell_name(w)) {
+                    self.kind(name).input = true;
+                }
+            } else if (*word == "printf" && rest.first() == Some(&"-v")) || *word == "getopts" {
+                // `printf -v NAME …`; `getopts OPTSTRING NAME`.
+                if let Some(name) = rest.get(1).filter(|w| is_shell_name(w)) {
+                    self.kind(name).input = true;
+                }
+            } else if *word == "for" {
+                self.add_loop(rest);
+            }
+        }
+    }
+
+    /// `for NAME in <words>`: each word is a value; no `in` reads `"$@"`.
+    fn add_loop(&mut self, rest: &[&str]) {
+        let Some(name) = rest.first().filter(|w| is_shell_name(w)) else {
+            return;
+        };
+        if rest.get(1) != Some(&"in") {
+            self.kind(name).opaque = true;
+            return;
+        }
+        for word in rest[2..].iter().take_while(|w| !is_separator(w)) {
+            match literal_value(word) {
+                Some(value) => {
+                    self.mark_literal(name);
+                    self.push_value(name, value);
+                }
+                None => self.kind(name).opaque = true,
+            }
+        }
+    }
+
+    /// Record each `NAME=$(…)` or ``NAME=`…` `` in the raw `text`: `mktemp`
+    /// the guard parses, or an unreadable value.
+    pub(super) fn add_substitutions(&mut self, text: &str) {
+        let bytes = text.as_bytes();
+        for (at, _) in text.match_indices('=') {
+            let head = &text[..at];
+            let head = head.strip_suffix('+').unwrap_or(head);
+            let start = head
+                .char_indices()
+                .rev()
+                .find(|(_, c)| *c != '_' && !c.is_ascii_alphanumeric())
+                .map_or(0, |(i, c)| i + c.len_utf8());
+            let name = &head[start..];
+            let bounded = start == 0
+                || matches!(
+                    bytes[start - 1],
+                    b' ' | b'\t' | b';' | b'&' | b'|' | b'(' | b'{' | b'\'' | b'"'
+                );
+            if !bounded || !is_shell_name(name) {
+                continue;
+            }
+            let value = &text[at + 1..];
+            let quoted = value.starts_with('"');
+            let value = value.strip_prefix('"').unwrap_or(value);
+            let Some((body, after)) = substitution_body(value) else {
+                continue;
+            };
+            let after = if quoted {
+                after.strip_prefix('"').unwrap_or("x")
+            } else {
+                after
+            };
+            let ended = after
+                .chars()
+                .next()
+                .is_none_or(|c| c.is_whitespace() || matches!(c, ';' | '&' | '|' | ')'));
+            match mktemp_location(body).filter(|_| ended) {
+                Some(location) => {
+                    self.kind(name).mktemp = true;
+                    match location {
+                        Location::At(path) => self.push_value(name, path),
+                        Location::TmpDir(file) => self.in_tmpdir.push((name.to_owned(), file)),
+                    }
+                }
+                None => self.kind(name).opaque = true,
+            }
+        }
+        // #12322 fix round: a `mktemp` function or alias is not `mktemp`.
+        self.mktemp_shadowed |= defines_mktemp(text);
+    }
+
+    /// Settle the `mktemp` names once the command is read (#12322 fix rounds).
+    ///
+    /// What: any `PATH` assignment (plain, `export`, `declare`, `env`, `read`,
+    /// `printf -v`, or inside a wrapped string) may put another `mktemp`
+    /// first, so it ends the exception. Each `$TMPDIR` `mktemp` name gets the
+    /// value `$TMPDIR/<file>` when the command sets `TMPDIR`, so the variable
+    /// rule and the trust-anchor rule judge where the file lands.
+    /// Test: `a_path_change_ends_the_mktemp_exception_12322`,
+    /// `a_mktemp_in_a_command_set_tmpdir_is_judged_there_12322`.
+    pub(super) fn finish_mktemp(&mut self) {
+        // #12322: a changed `PATH` can run another `mktemp`.
+        self.mktemp_shadowed |= self.kinds.contains_key("PATH");
+        if !self.kinds.contains_key("TMPDIR") {
+            return;
+        }
+        for (name, file) in std::mem::take(&mut self.in_tmpdir) {
+            self.push_value(&name, format!("$TMPDIR/{file}"));
+        }
+    }
+
+    /// Why `word` cannot be resolved, with the token, or `None` when it can
+    /// (or does not start with an expansion).
+    fn unresolved_root(&self, word: &str, depth: usize) -> Option<(String, Unresolved)> {
+        let word = dequote(word);
+        if word.starts_with("$(") || word.starts_with('`') {
+            return Some((word, Unresolved::Substitution));
+        }
+        if let Some(braced) = word.strip_prefix("${") {
+            let Some(close) = braced.find('}') else {
+                return Some((word.clone(), Unresolved::Expansion));
+            };
+            let token = format!("${{{}}}", &braced[..close]);
+            if !is_shell_name(&braced[..close]) {
+                return Some((token, Unresolved::Expansion));
+            }
+            return self.unresolved_name(&braced[..close], &token, depth);
+        }
+        let after = word.strip_prefix('$')?;
+        let run = after
+            .find(|c: char| c != '_' && !c.is_ascii_alphanumeric())
+            .unwrap_or(after.len());
+        if run == 0 || after.starts_with(|c: char| c.is_ascii_digit()) {
+            let token = word.chars().take(2).collect();
+            return Some((token, Unresolved::Unassigned));
+        }
+        // T8m: the lexer may have dropped the quote that ends the name.
+        let known: Vec<&str> = (1..=run)
+            .map(|len| &after[..len])
+            .filter(|name| self.kinds.contains_key(*name))
+            .collect();
+        if known.is_empty() {
+            return self.unresolved_name(&after[..run], &format!("${}", &after[..run]), depth);
+        }
+        known
+            .iter()
+            .find_map(|name| self.unresolved_name(name, &format!("${name}"), depth))
+    }
+
+    /// Why the variable `name` cannot be resolved, or `None`.
+    fn unresolved_name(
+        &self,
+        name: &str,
+        token: &str,
+        depth: usize,
+    ) -> Option<(String, Unresolved)> {
+        let fail = |why| Some((token.to_owned(), why));
+        let Some(kinds) = self.kinds.get(name) else {
+            return (name != "HOME").then(|| (token.to_owned(), Unresolved::Unassigned));
+        };
+        if depth >= MAX_DEPTH {
+            return fail(Unresolved::TooDeep);
+        }
+        if kinds.input {
+            return fail(Unresolved::Input);
+        }
+        if kinds.opaque {
+            return fail(Unresolved::Opaque);
+        }
+        if kinds.mktemp && kinds.literal {
+            return fail(Unresolved::MixedTemp);
+        }
+        if kinds.mktemp && self.mktemp_shadowed {
+            return fail(Unresolved::Shadowed);
+        }
+        let values = self.values.get(name).map(Vec::as_slice).unwrap_or_default();
+        values
+            .iter()
+            .find_map(|value| self.unresolved_root(value, depth + 1))
+    }
+}
+
+/// Whether a word ends a builtin's operands or a loop's word list.
+fn is_separator(word: &str) -> bool {
+    matches!(
+        word,
+        "" | "do" | "&&" | "||" | "|" | "&" | "<" | ">" | "<<<"
+    )
+}
+
+/// The body of a `$(…)` or `` `…` `` opening `value`, and the text after it;
+/// `None` when it opens neither. An unclosed one runs to the end, with
+/// nothing after.
+fn substitution_body(value: &str) -> Option<(&str, &str)> {
+    if let Some(rest) = value.strip_prefix("$(") {
+        let mut depth = 1usize;
+        for (i, c) in rest.char_indices() {
+            depth = match c {
+                '(' => depth + 1,
+                ')' => depth - 1,
+                _ => depth,
+            };
+            if depth == 0 {
+                return Some((&rest[..i], &rest[i + 1..]));
+            }
+        }
+        return Some((rest, "x"));
+    }
+    let rest = value.strip_prefix('`')?;
+    Some(match rest.find('`') {
+        Some(end) => (&rest[..end], &rest[end + 1..]),
+        None => (rest, "x"),
+    })
+}
+
+/// Where a parsed `mktemp` call creates its file.
+enum Location {
+    /// A path, the template's random part as `*`.
+    At(String),
+    /// A file name, the random part as `*`, in `$TMPDIR` (the system temp
+    /// directory unless the command sets `TMPDIR`).
+    TmpDir(String),
+}
+
+/// Whether `text` defines a function or alias named `mktemp`: `mktemp()`,
+/// `mktemp ()`, `function mktemp`, or `alias … mktemp=` (#12322 fix round).
+fn defines_mktemp(text: &str) -> bool {
+    let ident = |c: char| c == '_' || c == '-' || c.is_ascii_alphanumeric();
+    text.match_indices("mktemp").any(|(at, _)| {
+        let before = &text[..at];
+        let after = &text[at + "mktemp".len()..];
+        if before.chars().next_back().is_some_and(ident)
+            || after.chars().next().is_some_and(|c| ident(c) && c != '-')
+        {
+            return false;
+        }
+        let line = before.rsplit('\n').next().unwrap_or(before);
+        after.trim_start().starts_with('(')
+            || before.trim_end().ends_with("function")
+            || (after.starts_with('=') && line.contains("alias"))
+    })
+}
+
+/// Where a `mktemp` call creates its file, or `None` when `body` is not a
+/// `mktemp` call the guard parses.
+///
+/// What: options `-d`, `-u`, `-q` (and combined), `--directory`, `--dry-run`,
+/// `--quiet`, `-t`, `--tmpdir[=DIR]`, `-p DIR`, `--suffix[=]S`, and one
+/// template. Any other option, a second template, a missing value, a `-t`
+/// template holding `/`, or a character outside a plain path word is not
+/// parsed. A template with no `-p`/`--tmpdir`/`-t` lands in the cwd.
+fn mktemp_location(body: &str) -> Option<Location> {
+    let plain = |w: &str| {
+        w.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_./~+=:%@,-".contains(c))
+    };
+    let mut words = body.split_whitespace();
+    if words.next()? != "mktemp" {
+        return None;
+    }
+    let (mut dir, mut template, mut suffix, mut in_tmp) = (None, None, String::new(), false);
+    while let Some(word) = words.next() {
+        if !plain(word) {
+            return None;
+        }
+        match word {
+            "--directory" | "--dry-run" | "--quiet" => {}
+            "-t" | "--tmpdir" => in_tmp = true,
+            "-p" => dir = Some(words.next().filter(|w| plain(w))?.to_owned()),
+            "--suffix" => suffix = words.next().filter(|w| plain(w))?.to_owned(),
+            _ if word.starts_with("--tmpdir=") => dir = Some(word["--tmpdir=".len()..].to_owned()),
+            _ if word.starts_with("--suffix=") => suffix = word["--suffix=".len()..].to_owned(),
+            _ if word.starts_with("-p") && word.len() > 2 => dir = Some(word[2..].to_owned()),
+            _ if word.starts_with('-') => {
+                if !word[1..].chars().all(|c| matches!(c, 'd' | 'u' | 'q')) || word.len() == 1 {
+                    return None;
+                }
+            }
+            _ if template.is_some() => return None,
+            _ => template = Some(word.to_owned()),
+        }
+    }
+    if dir.as_deref() == Some("") {
+        return None;
+    }
+    let random = |t: &str| {
+        let kept = t.trim_end_matches('X');
+        if t.len() - kept.len() >= 3 {
+            format!("{kept}*{suffix}")
+        } else {
+            format!("{t}{suffix}")
+        }
+    };
+    // The default template is `tmp.` then random letters and digits.
+    let default = format!("tmp.*{suffix}");
+    Some(match (dir, template) {
+        (Some(dir), Some(t)) if !t.contains('/') => {
+            Location::At(format!("{}/{}", dir.trim_end_matches('/'), random(&t)))
+        }
+        (Some(_), Some(_)) => return None,
+        (Some(dir), None) => Location::At(format!("{}/{default}", dir.trim_end_matches('/'))),
+        (None, Some(t)) if in_tmp && t.contains('/') => return None,
+        (None, Some(t)) if in_tmp => Location::TmpDir(random(&t)),
+        (None, Some(t)) => Location::At(random(&t)),
+        (None, None) => Location::TmpDir(default),
+    })
+}
+
+/// The refusal for a write whose destination starts with a variable or
+/// substitution the guard cannot resolve to a literal path, or `None`.
+///
+/// Why/What: see the module doc. A redirect, `sed -i` or `truncate` target, a
+/// copy destination and an `xargs cp -t` directory are judged; a source a
+/// link or rename acts on, and a delete operand, are not. A command whose
+/// writes cannot be placed is refused (fail closed); the trust-anchor rule
+/// refuses it first.
+/// Test: `an_unreadable_unassigned_destination_is_refused_12322`,
+/// `an_unparseable_mktemp_or_destination_is_refused_12322`.
+pub(crate) fn opaque_dest(command: &str) -> Option<String> {
+    let writes = match super::super::written_writes(command) {
+        Ok(writes) => writes,
+        Err(what) => return Some(reason(what, "cannot be placed")),
+    };
+    let mut assigned: Option<Assigned> = None;
+    for write in &writes {
+        let word = match write {
+            AnchorWrite::File(raw) => dequote(raw),
+            AnchorWrite::Into { dest, .. } | AnchorWrite::IntoUnnamed(dest) => dequote(dest),
+            _ => continue,
+        };
+        if !word.starts_with(['$', '`']) {
+            continue;
+        }
+        let assigned = assigned.get_or_insert_with(|| Assigned::of(command));
+        if let Some((token, why)) = assigned.unresolved_root(&word, 0) {
+            return Some(reason(&format!("`{token}` in `{word}`"), why.why()));
+        }
+    }
+    None
+}
+
+/// The #12322 refusal text: what the guard could not resolve, and the two
+/// forms that pass.
+fn reason(what: &str, why: &str) -> String {
+    format!(
+        "Write denied (#12322): the guard cannot resolve this write's destination to a literal \
+         path, so it cannot rule out a protected file: {what} {why}. A form that passes: write to the literal absolute \
+         path, or take the path from `mktemp` in the same command (`F=$(mktemp)`, then write to \
+         `\"$F\"`)."
+    )
+}

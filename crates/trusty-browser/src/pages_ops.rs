@@ -75,6 +75,8 @@ const KEEP_LEASE: &[&str] = &[
     "StaleCapture",
     "OutOfViewport",
     "CaptureTooLarge",
+    // #12246, #12437: a focus the keys cannot reach keeps the lease.
+    "NotTypable",
 ];
 
 pub(crate) fn hosted(origin: Option<&str>) -> Result<Option<String>, Stop> {
@@ -144,9 +146,9 @@ pub(crate) async fn send(
     let live = inner.grant(&grant.ident).cloned();
     let lost = matches!(exc.code.as_str(), "BrowserDisconnected" | "OutcomeUnknown")
         && gone_peer
-        && live.as_ref().is_some_and(|g| {
-            g.grace_until.is_none() && g.generation.as_deref() == Some(peer.generation.as_str())
-        });
+        && live
+            .as_ref()
+            .is_some_and(|g| !g.away && g.generation.as_deref() == Some(peer.generation.as_str()));
     if exc.code == "TabNotFound" && grant.scope == "tab" {
         core.retire(&mut inner, &grant.ident, "tab_closed");
     } else if exc.code == "UnknownGrant" || lost {
@@ -384,6 +386,8 @@ async fn query(
     } else {
         pages::FOUND
     };
+    // #12440: a read of a hidden tab may say why it forced no frame first.
+    let (raw, unpainted) = crate::pages_frames::unpainted(&raw, op == "page_read")?;
     // #11301: the optional `frames` and `denied_frames` of a cross-origin child-frame read.
     let result = crate::pages_frames::framed(&raw, shape)?;
     let document = opt_str(result.get("document"));
@@ -397,6 +401,9 @@ async fn query(
     });
     let mut reply = reply_with(ok_tab(claim.tab), result);
     reply.insert("document_changed", Json::Bool(changed));
+    if let Some(note) = unpainted {
+        reply.insert("unpainted", note);
+    }
     Ok((reply, Some(claim.tab), hosted(origin.as_deref())?))
 }
 

@@ -8,6 +8,7 @@
 //! What: the report shaping and exit codes, the TTY/consent invariant, and the
 //! #4964 Phase 1 restart-plan and no-`upgrade_and_restart` guards.
 
+use super::upgrade_finish::{evict_result, restart_plan, upgrade_summary, RestartPlan};
 use super::*;
 use crate::commands::deployment_record::DeploymentAudit;
 
@@ -125,6 +126,43 @@ fn exit_codes_per_status() {
     );
     let applied_ok = UpgradeReport::applied(vec![candidate()], vec![outcome("a", true, "")]);
     assert_eq!(applied_ok.exit_code(), 0);
+}
+
+/// Why (#12474): a failed lookup read as "up to date", and applying only the
+/// members that answered would move part of the set silently.
+/// What: a partial outcome (one candidate, one failure) plans no apply: the
+/// report is `could_not_check`, exits 1, lists both, says nothing was applied
+/// and never says "up to date". A clean outcome passes its candidates through.
+/// Test: This is the test.
+#[test]
+fn a_failed_lookup_applies_nothing_and_exits_one() {
+    let failure = LookupFailure {
+        crate_name: "trusty-memory".to_owned(),
+        reason: "connection refused".to_owned(),
+    };
+    let report = UpgradeReport::plan(CheckOutcome {
+        candidates: vec![candidate()],
+        failures: vec![failure],
+    })
+    .expect_err("a failed lookup must not plan an apply");
+    assert_eq!(report.status, "could_not_check");
+    assert_eq!(report.exit_code(), 1);
+    assert!(report.members.is_empty());
+    let text = render_could_not_check(&report);
+    assert!(text.contains("trusty-search 0.19.0 → 0.20.0"), "{text}");
+    assert!(text.contains("could not check 1 tool(s)"), "{text}");
+    assert!(text.contains("trusty-memory: connection refused"), "{text}");
+    assert!(text.contains("Nothing was applied"), "{text}");
+    assert!(!text.contains("up to date"), "{text}");
+    let json = serde_json::to_value(&report).expect("serialises");
+    assert_eq!(json["failures"][0]["crate_name"], "trusty-memory");
+
+    let clean = UpgradeReport::plan(CheckOutcome {
+        candidates: vec![candidate()],
+        failures: vec![],
+    })
+    .expect("every lookup answered");
+    assert_eq!(clean, vec![candidate()]);
 }
 
 /// Why: The load-bearing safety invariant from re-review: the `tty` value
@@ -719,4 +757,40 @@ fn upgrade_records_and_audits_what_it_placed_10607() {
     assert_eq!(*seen.borrow(), [(vec!["trusty-search".to_owned()], true)]);
     assert_eq!(report.deployment.as_ref().map(|a| a.state), Some("drifted"));
     assert_eq!(report.exit_code(), 2);
+}
+
+/// Why (#12470 critic HIGH): `tctl upgrade` takes the same cargo fallback as
+/// `tctl install` when the archive lacks the converter, and `cargo install
+/// trusty-summarizer` builds the CLI alone; an advancing `--version` reported
+/// the upgrade as done with no converter.
+/// What: a CLI-only archive yields the fallback; a cargo step that "succeeds"
+/// by placing a 0.2.0 CLI stub (no converter) over 0.1.0 must still fail
+/// `upgrade_via_cargo` with an error naming the converter.
+/// Test: This is the test.
+#[tokio::test]
+async fn a_cli_only_cargo_fallback_fails_the_upgrade_naming_the_converter() {
+    use crate::download::summarizer_release_tests::{cli_only_archive_fallback, summarizer_stub};
+    cli_only_archive_fallback().await;
+    let c = UpdateCandidate {
+        crate_name: "trusty-summarizer".to_owned(),
+        binary: "trusty-summarizer".to_owned(),
+        installed: Some("0.1.0".to_owned()),
+        latest: "0.2.0".to_owned(),
+        daemon: false,
+        is_install: false,
+    };
+    let cargo_bin = tempfile::tempdir().unwrap();
+    let bin_path = cargo_bin.path().join("trusty-summarizer");
+    let cargo_step = async {
+        summarizer_stub(cargo_bin.path(), "0.2.0");
+        Ok(())
+    };
+    let result = upgrade_via_cargo(&c, &bin_path, cargo_step).await;
+    let Err(e) = result else {
+        panic!("a CLI-only cargo fallback must not report the upgrade done")
+    };
+    assert!(
+        e.to_string().contains("trusty-summarizer-convert"),
+        "the error must name the converter: {e:#}"
+    );
 }

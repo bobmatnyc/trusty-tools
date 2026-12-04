@@ -147,7 +147,12 @@ fn the_wire_structs_match_the_source() {
     let (path, text) = source(DAEMON);
     assert_eq!(
         struct_fields(&path, &text, "AskRequest"),
-        ["protocol: u32", "question: String"]
+        // #12633: #12624 added `usage_log` to the daemon's request.
+        [
+            "protocol: u32",
+            "question: String",
+            "usage_log: Option<PathBuf>"
+        ]
     );
     assert_eq!(
         struct_fields(&path, &text, "AskReply"),
@@ -188,6 +193,7 @@ fn the_wire_shapes_are_pinned() {
     let req = AskRequest {
         protocol: PROTOCOL_VERSION,
         question: "q".into(),
+        usage_log: None,
     };
     assert_eq!(
         serde_json::to_value(&req).expect("ser"),
@@ -220,6 +226,25 @@ fn the_wire_shapes_are_pinned() {
     ] {
         assert_eq!(serde_json::to_value(kind).expect("ser"), json!(text));
     }
+}
+
+/// #12633: a request without `usage_log` keeps the pre-#12624 bytes, so an
+/// older daemon parses it, and a line without the field still parses here.
+#[test]
+fn a_request_without_a_usage_log_keeps_the_old_wire_shape() {
+    let req = AskRequest {
+        protocol: PROTOCOL_VERSION,
+        question: "q".into(),
+        usage_log: None,
+    };
+    let line = serde_json::to_string(&req).expect("ser");
+    assert_eq!(line, r#"{"protocol":1,"question":"q"}"#);
+    let back: AskRequest = serde_json::from_str(&line).expect("de");
+    assert_eq!(back, req);
+    let with: AskRequest =
+        serde_json::from_value(json!({"protocol": 1, "question": "q", "usage_log": "/u.jsonl"}))
+            .expect("de");
+    assert_eq!(with.usage_log.as_deref(), Some(Path::new("/u.jsonl")));
 }
 
 #[test]
@@ -365,4 +390,57 @@ fn the_window_drops_its_first_partial_line() {
 
     let whole = read_tail_window(&log, 10, 9 * width).expect("read");
     assert_eq!((whole.total, whole.skipped, whole.truncated), (9, 0, false));
+}
+
+const LEDGER: &str = "trusty-assistants/src/handoff/ledger.rs";
+const HANDOFF: &str = "trusty-assistants/src/handoff/mod.rs";
+
+/// #12453: the ledger file, version, record tags and fields the console folds
+/// are `ta`'s own; a change there fails here.
+#[test]
+fn the_ledger_mirror_matches_the_source() {
+    declares(
+        LEDGER,
+        &format!(
+            "pub const LEDGER_FILE: &str = \"{}\";",
+            handoffs::LEDGER_FILE
+        ),
+    );
+    declares(
+        LEDGER,
+        &format!(
+            "pub const LEDGER_RECORD_VERSION: u32 = {};",
+            handoffs::LEDGER_RECORD_VERSION
+        ),
+    );
+    declares(LEDGER, "home.stores_dir().join(LEDGER_FILE)");
+    for needle in [
+        "#[serde(tag = \"kind\", rename_all = \"snake_case\")]\npub enum LedgerRecord {",
+        "    Intent {\n        v: u32,\n        key: String,\n        at: String,\n        target: Target,\n        task: String,\n    },",
+        "    Done {\n        v: u32,\n        key: String,\n        at: String,\n        result: Outcome,\n    },",
+        "#[serde(tag = \"outcome\", rename_all = \"snake_case\")]\npub enum Outcome {",
+        "    Dispatched {",
+        "    Failed { error: String },",
+        "    OutcomeUnknown { error: String },",
+        // The fold: the first intent keeps target and task; a later one reopens.
+        ".and_modify(|e| e.outcome = open.clone())",
+        // #12453 (critic): an open intent reads `OutcomeUnknown` in `ta`.
+        "let open = Outcome::OutcomeUnknown {",
+        "A completion with no intent before it is\n    /// ignored.",
+    ] {
+        declares(LEDGER, needle);
+    }
+    declares(
+        HANDOFF,
+        "#[serde(rename_all = \"snake_case\")]\npub enum Target {\n    /// trusty-mpm, through its durable managed session.\n    Tm,\n    /// trusty-code, through `task.run`.\n    Tc,\n}",
+    );
+}
+
+/// #12453 (D6 open): the title is at most 60 characters, cut between chars.
+#[test]
+fn a_task_title_is_cut_on_a_char_boundary() {
+    assert_eq!(handoffs::TITLE_MAX_CHARS, 60);
+    assert_eq!(handoffs::task_title("short"), "short");
+    assert_eq!(handoffs::task_title(&"é".repeat(70)), "é".repeat(60));
+    assert_eq!(handoffs::task_title(&"x".repeat(60)), "x".repeat(60));
 }

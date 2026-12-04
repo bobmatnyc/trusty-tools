@@ -192,6 +192,7 @@ async fn exchange(
     let request = AskRequest {
         protocol: PROTOCOL_VERSION,
         question: question.to_owned(),
+        usage_log: None,
     };
     let mut line = serde_json::to_vec(&request).map_err(|e| AskFailure::BadReply(e.to_string()))?;
     line.push(b'\n');

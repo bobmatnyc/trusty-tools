@@ -61,10 +61,9 @@ use crate::session::{SessionRegistry, SessionStatus, TaskResult, TaskResultStatu
 use crate::skills::{FsSkillResolver, format_skill_catalog, locate_skills_dir};
 use crate::task::result_capture;
 use crate::tools::{
-    AgentOutput, AgentRunner, BashTool, ClearGoalTool, DelegateToAgentTool, EditTool,
-    FinishTaskTool, GlobTool, GrepTool, ListDirTool, ReadFileTool, RecallSessionTool, RunContext,
-    SetGoalTool, SkillResolver, TodoWriteTool, ToolRegistry, TrustySearchTool, UseSkillTool,
-    WriteFileTool, WriteFilesTool,
+    AgentRunner, BashTool, ClearGoalTool, DelegateToAgentTool, EditTool, FinishTaskTool, GlobTool,
+    GrepTool, ListDirTool, ReadFileTool, RecallSessionTool, RunContext, SetGoalTool, SkillResolver,
+    TodoWriteTool, ToolRegistry, TrustySearchTool, UseSkillTool, WriteFileTool, WriteFilesTool,
 };
 
 use super::sink::SessionToolEventSink;
@@ -105,6 +104,9 @@ pub struct TaskRunParams {
     pub binding: ProjectBinding,
     pub agents_dir: PathBuf,
     pub model_override: Option<String>,
+    /// (#12518) Backend for the delegated agents, from `task.run`'s
+    /// `provider_override` (see `run_task::pinning::pin_delegates`).
+    pub engineer_provider: Option<crate::provider::RouteProvider>,
     /// (#8030) Per-run override for the TOP-LEVEL agent's own model, carried
     /// from `task.run`'s `pm_model` field (which the CLI's `--pm-model` flag
     /// and `TCODE_PM_MODEL` feed). `None` leaves
@@ -696,11 +698,14 @@ async fn run_and_record(
     // cooperative pause like the turn cap. Whoever wires a DIFFERENT signal
     // into this loop must revisit this arm on its own merits rather than
     // inherit this default.
+    // #12453: the failure text also goes into the TaskResult run-task reads.
+    let mut run_error = None;
     let terminal_status = match result {
         Ok(_output) => SessionStatus::Finished,
         Err(crate::agent_loop::AgentLoopError::Cancelled { .. }) => SessionStatus::Cancelled,
         Err(e @ crate::agent_loop::AgentLoopError::Timeout { .. }) => {
             let _ = registry.record_log(&session_id, "error", &format!("run failed: {e}"));
+            run_error = Some(e.to_string());
             SessionStatus::DeadlineExceeded
         }
         Err(e @ crate::agent_loop::AgentLoopError::TurnCapExceeded { .. }) => {
@@ -713,6 +718,7 @@ async fn run_and_record(
             | crate::agent_loop::AgentLoopError::StoppedBySignal { .. }),
         ) => {
             let _ = registry.record_log(&session_id, "error", &format!("run failed: {e}"));
+            run_error = Some(e.to_string());
             SessionStatus::Failed
         }
     };
@@ -721,8 +727,15 @@ async fn run_and_record(
     // `session.status` snapshot rather than in two observable steps.
     registry.set_task_result(
         &session_id,
-        result_capture::build_task_result(terminal_status, &before_snapshot, &work_root),
+        result_capture::build_task_result(
+            terminal_status,
+            &before_snapshot,
+            &work_root,
+            run_error.as_deref(),
+        ),
     );
+    // #12518: the terminal record is durable before `SessionDone`.
+    registry.durable_end_run(&session_id, terminal_status).await;
     let _ = registry.finish(&session_id, terminal_status);
     registry.finish_execution(&session_id);
 }
@@ -793,7 +806,13 @@ fn build_engineer_runner(
     if let Some(catalog) = skills_catalog {
         runner = runner.with_skills_catalog(catalog);
     }
-    apply_engineer_model_override(Arc::new(runner), params)
+    // #12518: the model pin, or the provider alone routing each delegate.
+    crate::run_task::pin_delegates(
+        Arc::new(runner),
+        &params.agents_dir,
+        params.model_override.as_deref(),
+        params.engineer_provider,
+    )
 }
 
 /// The prompt-context strings (plus the skill resolver the `use_skill` tool
@@ -998,51 +1017,6 @@ impl RegistryFactory for ProjectToolFactory {
     }
 }
 
-/// Apply the per-run engineer-model override, if any (mirrors
-/// `run_task::apply_engineer_model_override` / `ModelPinningRunner`, both
-/// private to that module).
-fn apply_engineer_model_override(
-    runner: Arc<dyn AgentRunner>,
-    params: &TaskRunParams,
-) -> Arc<dyn AgentRunner> {
-    match &params.model_override {
-        Some(model) => Arc::new(ModelPinningRunner {
-            inner: runner,
-            model: model.clone(),
-        }),
-        None => runner,
-    }
-}
-
-/// An `AgentRunner` decorator pinning a fixed model for every delegation
-/// (mirrors `run_task::ModelPinningRunner`).
-struct ModelPinningRunner {
-    inner: Arc<dyn AgentRunner>,
-    model: String,
-}
-
-#[async_trait]
-impl AgentRunner for ModelPinningRunner {
-    async fn run(&self, agent_name: &str, task: &str) -> anyhow::Result<AgentOutput> {
-        let ctx = RunContext {
-            model: Some(self.model.clone()),
-            ..Default::default()
-        };
-        self.inner.run_with_context(agent_name, task, &ctx).await
-    }
-
-    async fn run_with_context(
-        &self,
-        agent_name: &str,
-        task: &str,
-        ctx: &RunContext,
-    ) -> anyhow::Result<AgentOutput> {
-        let mut ctx = ctx.clone();
-        ctx.model = Some(self.model.clone());
-        self.inner.run_with_context(agent_name, task, &ctx).await
-    }
-}
-
 /// Resolve the engineer's model the SAME way `InProcessAgentRunner` does
 /// internally, purely so the cost split below can price the engineer's
 /// turns against its own slug rather than blending everything under the PM
@@ -1080,6 +1054,9 @@ async fn finish_with_failure(registry: &SessionRegistry, session_id: &str, messa
         session_id,
         TaskResult::new(TaskResultStatus::Failed).with_summary(Some(message.to_string())),
     );
+    registry
+        .durable_end_run(session_id, SessionStatus::Failed)
+        .await; // #12518
     let _ = registry.finish(session_id, SessionStatus::Failed);
     registry.finish_execution(session_id);
 }

@@ -30,8 +30,10 @@
 //! | `mpm.sessions.output` | `GET /sessions/{id}/output` |
 //! | `mpm.sessions.pane` | `GET /sessions/{id}/pane` |
 //! | `mpm.sessions.set_pid` | `PATCH /sessions/{id}/pid` |
+//! | `mpm.sessions.rename` | `PATCH /sessions/{id}/name` |
 //! | `mpm.sessions.events_poll` | `GET /sessions/{id}/events/poll` |
 //! | `mpm.events.poll` | `GET /events/poll` |
+//! | `mpm.events.daemon_poll` | `GET /events/daemon/poll` (#12049) |
 //! | `mpm.hooks.ingest` | `POST /hooks` |
 //!
 //! Three naming notes, so a reader does not have to diff the table against
@@ -123,8 +125,10 @@ pub const METHODS: &[&str] = &[
     "mpm.sessions.output",
     "mpm.sessions.pane",
     "mpm.sessions.set_pid",
+    "mpm.sessions.rename",
     "mpm.sessions.events_poll",
     "mpm.events.poll",
+    "mpm.events.daemon_poll",
     "mpm.hooks.ingest",
 ];
 
@@ -157,6 +161,15 @@ pub struct SetPidParams {
     pub id: String,
     /// OS-level `claude` process id discovered inside the session's tmux pane.
     pub pid: u32,
+}
+
+/// `PATCH /sessions/{id}/name`'s path segment plus its body (#11090).
+#[derive(Deserialize)]
+pub struct RenameParams {
+    /// Session UUID or friendly tmux name.
+    pub id: String,
+    /// The requested name.
+    pub name: String,
 }
 
 /// `POST /sessions/{id}/command`'s path segment, query, and body as one object.
@@ -255,7 +268,7 @@ pub fn register(router: RpcRouter, state: &Arc<DaemonState>) -> RpcRouter {
         "mpm.sessions.reap",
         NoParams,
         t::ReapResponse,
-        |s, _p| ops::reap_sessions(&s)
+        |s, _p| ops::reap_sessions(&s).await
     );
     let r = fallible!(
         r,
@@ -315,6 +328,13 @@ pub fn register(router: RpcRouter, state: &Arc<DaemonState>) -> RpcRouter {
     );
     let r = fallible!(
         r,
+        "mpm.sessions.rename",
+        RenameParams,
+        t::RenameSessionResponse,
+        |s, p| ops::rename_session(&s, &p.id, &p.name).await
+    );
+    let r = fallible!(
+        r,
         "mpm.sessions.events_poll",
         SessionIdParams,
         t::EventsResponse,
@@ -326,6 +346,14 @@ pub fn register(router: RpcRouter, state: &Arc<DaemonState>) -> RpcRouter {
         NoParams,
         t::EventsResponse,
         |s, _p| ops::recent_events(&s)
+    );
+    // #12049: the daemon's own events, `ci_transition` among them.
+    let r = ok!(
+        r,
+        "mpm.events.daemon_poll",
+        NoParams,
+        t::DaemonEventsResponse,
+        |s, _p| ops::recent_daemon_events(&s)
     );
     fallible!(
         r,

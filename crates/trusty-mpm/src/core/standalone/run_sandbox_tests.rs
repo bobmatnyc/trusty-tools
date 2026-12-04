@@ -150,3 +150,56 @@ fn run_refuses_an_opt_in_with_no_home_12077() {
         "a default run removes the switch"
     );
 }
+
+/// #12077 part A: the managed root and alias of [`fixture`]'s repo, and a
+/// tmux socket directory beside it.
+fn preflight_fixture() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+    let (tmp, repo, _home, _config) = fixture();
+    let root = repo
+        .ancestors()
+        .nth(3)
+        .expect("the managed root")
+        .to_path_buf();
+    let socket_dir = root.join("tmux-501");
+    std::fs::create_dir_all(&socket_dir).expect("socket dir");
+    (tmp, root, socket_dir)
+}
+
+/// #12077 part A: an opted-in `tm run` started from a pane on another tmux
+/// server is refused naming the workspace server, before the alias loads.
+#[test]
+fn an_opted_in_run_from_another_tmux_server_is_refused_12077() {
+    let (_tmp, root, socket_dir) = preflight_fixture();
+    let repo = root.join("projects/a/repo");
+    let server = crate::session_manager::launch_server::server_name_for(&repo);
+    let other = format!("{},4242,0", socket_dir.join("default").display());
+    let err = super::run_tmux_preflight("a", &root, true, Some(&other), &socket_dir)
+        .expect_err("a pane on the default server is refused");
+    let text = err.to_string();
+    assert!(text.contains(&server), "names {server}: {text}");
+    assert!(text.contains("$TMUX"), "{text}");
+    assert!(
+        !text.contains("TM_WORKSPACE_TMUX"),
+        "promises no move: {text}"
+    );
+}
+
+/// #12077 part A controls: outside tmux, a pane on the workspace server, and
+/// a run that did not opt in are allowed.
+#[test]
+fn run_preflight_allows_outside_tmux_the_workspace_server_and_no_opt_in_12077() {
+    let (_tmp, root, socket_dir) = preflight_fixture();
+    let repo = root.join("projects/a/repo");
+    let server = crate::session_manager::launch_server::server_name_for(&repo);
+    let on_server = format!("{},4242,0", socket_dir.join(&server).display());
+    let other = format!("{},4242,0", socket_dir.join("default").display());
+    for (opted_in, tmux) in [
+        (true, None),
+        (true, Some("")),
+        (true, Some(on_server.as_str())),
+        (false, Some(other.as_str())),
+    ] {
+        super::run_tmux_preflight("a", &root, opted_in, tmux, &socket_dir)
+            .unwrap_or_else(|e| panic!("{opted_in} {tmux:?} is allowed: {e}"));
+    }
+}

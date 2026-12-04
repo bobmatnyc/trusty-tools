@@ -14,7 +14,7 @@ pub(crate) struct Fixture {
 }
 
 pub(crate) fn fixture() -> Fixture {
-    let dir = tempfile::tempdir().expect("tempdir");
+    let dir = tempfile::tempdir_in(fixture_base()).expect("tempdir");
     let root = std::fs::canonicalize(dir.path()).expect("canonical tempdir");
     let home = root.join("home");
     std::fs::create_dir_all(home.join(ANCHOR_ROOT)).expect("mkdir anchor root");
@@ -38,6 +38,37 @@ pub(crate) fn fixture() -> Fixture {
         anchor,
         project,
     }
+}
+
+/// Why: the tests name `/tmp/...` as a path outside every anchor. A fixture
+/// under `/tmp` (Linux with TMPDIR unset, or TMPDIR=/tmp) puts `/tmp` above
+/// the anchor, and the guard rightly refuses it.
+/// What: the system temp dir, unless it is `/tmp` or sits under it; then
+/// `/var/tmp`, which no test names.
+/// Test: `fixture_base_is_never_under_tmp`.
+// #12419: tests independent of TMPDIR (CI /tmp)
+fn fixture_base() -> PathBuf {
+    let tmp = std::env::temp_dir();
+    let under_tmp = |p: &Path| {
+        let canon = |q: &Path| std::fs::canonicalize(q).unwrap_or_else(|_| q.to_path_buf());
+        canon(p).starts_with(canon(Path::new("/tmp")))
+    };
+    if under_tmp(&tmp) {
+        PathBuf::from("/var/tmp")
+    } else {
+        tmp
+    }
+}
+
+#[test]
+fn fixture_base_is_never_under_tmp() {
+    let fx = fixture();
+    let tmp = std::fs::canonicalize("/tmp").unwrap_or_else(|_| PathBuf::from("/tmp"));
+    assert!(
+        !fx.home.starts_with(&tmp),
+        "fixture home under /tmp: {:?}",
+        fx.home
+    );
 }
 
 /// A PM session: a known home, no supervisor stamp.
@@ -227,7 +258,8 @@ fn bash_write_shapes_onto_the_anchor_are_denied() {
         "cd ~/.trusty-mpm && echo x > config.toml", // path-literal: allow (guard input)
         "cp a.txt ~/.trusty-mpm/*.toml",      // path-literal: allow (guard input)
         "cp a.txt $DIR/config.toml",
-        "echo x > $OUT",
+        // #12419: a variable is refused where its literal directory is an anchor's.
+        "echo x > ~/.trusty-mpm/$OUT", // path-literal: allow (guard input)
         // The documented limit: after a `cd`, `.` could be `~/.trusty-mpm`.
         "cd /tmp && cp a.txt .",
     ] {
@@ -278,7 +310,7 @@ fn reads_and_other_writes_stay_allowed() {
         "echo x > notes.md",
         "sed -i 's/a.*/b/' a.txt",
         "sed -i '' -e 's/[0-9]/x/' a.txt",
-        "echo x > \"$SP/out.log\"",
+        "SP=/tmp/sp; echo x > \"$SP/out.log\"",
     ] {
         assert_eq!(pm_bash(&fx, command), None, "denied: {command}");
     }
@@ -785,6 +817,47 @@ fn a_configured_config_dir_anchor_write_is_denied() {
     );
 }
 
+/// #12439: the Slack-read lift reads `$HOME`'s `config.yaml` whatever
+/// `config_dir` says, so the floor still guards that copy once it moves.
+#[test]
+fn a_home_config_yaml_write_is_denied_when_config_dir_moves_12439() {
+    let fx = fixture();
+    relocate_config_dir(&fx);
+    let yaml = trusty_common::crate_config::crate_config_path_at(
+        &fx.home,
+        trusty_mpm::core::trusty_tools_config::CRATE_NAME,
+    );
+    std::fs::create_dir_all(yaml.parent().expect("crate dir")).expect("mkdir crate dir");
+    std::fs::write(&yaml, "channels: {}\n").expect("write home config.yaml");
+    let reason = pm_verdict(&fx, "Write", write_input(&yaml))
+        .unwrap_or_else(|| panic!("{} must be denied", yaml.display()));
+    assert!(reason.contains("trust anchor"), "{reason}");
+    let cmd = format!("echo 'x: 1' >> {}", yaml.display());
+    assert!(
+        pm_bash(&fx, &cmd).is_some(),
+        "a Bash write must be denied too"
+    );
+}
+
+/// #12439: trusty-secrets reads `secrets.remote_hosts` from `$HOME`'s
+/// trusty-common `config.yaml` whatever `config_dir` says (#11463).
+#[test]
+fn a_home_trusty_common_config_write_is_denied_when_config_dir_moves_12439() {
+    let fx = fixture();
+    relocate_config_dir(&fx);
+    let yaml = trusty_common::crate_config::crate_config_path_at(&fx.home, "trusty-common");
+    std::fs::create_dir_all(yaml.parent().expect("crate dir")).expect("mkdir crate dir");
+    std::fs::write(&yaml, "secrets: {}\n").expect("write home config.yaml");
+    let reason = pm_verdict(&fx, "Write", write_input(&yaml))
+        .unwrap_or_else(|| panic!("{} must be denied", yaml.display()));
+    assert!(reason.contains("trust anchor"), "{reason}");
+    let cmd = format!("echo 'x: 1' >> {}", yaml.display());
+    assert!(
+        pm_bash(&fx, &cmd).is_some(),
+        "a Bash write must be denied too"
+    );
+}
+
 /// #11821 P3 (C2): `install.toml` decides where the anchors live, so the
 /// enforcing floor guards it.
 #[test]
@@ -825,4 +898,132 @@ fn a_broken_install_file_denies_every_write() {
         reason.contains("a hooked session cannot write it"),
         "{reason}"
     );
+}
+
+/// #12322: the deny for an expanded file name names the token, the target it
+/// sits in, and one literal spelling of that target, and the spelling passes.
+fn assert_names_token_and_passing_form(
+    fx: &Fixture,
+    command: &str,
+    token: &str,
+    target: &str,
+    passing: &str,
+) {
+    let reason = pm_bash(fx, command).expect("denied");
+    assert!(
+        reason.contains(&format!("does not evaluate `{token}` in `{target}`")),
+        "{command}: {reason}"
+    );
+    assert!(
+        reason.contains(&format!("`{passing}`")),
+        "{command}: {reason}"
+    );
+    let retry = command.replace(target, passing);
+    assert_eq!(
+        pm_bash(fx, &retry),
+        None,
+        "the passing form is denied: {retry}"
+    );
+}
+
+/// #12322: a bare `$f` (or `${f}`) file name. #12419: the directory is a
+/// variable and the name ends in a protected extension, so it is refused.
+#[test]
+fn a_variable_file_name_deny_names_the_token_and_a_passing_form() {
+    let fx = fixture();
+    assert_names_token_and_passing_form(
+        &fx,
+        "OUT=/tmp/o; cp a.txt $OUT/$f.grant",
+        "$f",
+        "$OUT/$f.grant",
+        "$OUT/file1",
+    );
+    assert_names_token_and_passing_form(
+        &fx,
+        "OUT=/tmp/o; cp a.txt $OUT/${f}.grant",
+        "${f}",
+        "$OUT/${f}.grant",
+        "$OUT/file1",
+    );
+}
+
+/// #12322: a variable with a literal suffix (`$f.out`).
+#[test]
+fn a_variable_with_a_suffix_deny_names_the_token_and_a_passing_form() {
+    let fx = fixture();
+    assert_names_token_and_passing_form(
+        &fx,
+        "OUT=/tmp/o; grep -r key src > $OUT/$f.architect",
+        "$f",
+        "$OUT/$f.architect",
+        "$OUT/file1",
+    );
+}
+
+/// #12322: a command substitution in the file name.
+#[test]
+fn a_command_substitution_deny_names_the_token_and_a_passing_form() {
+    let fx = fixture();
+    assert_names_token_and_passing_form(
+        &fx,
+        "OUT=/tmp/o; date > $OUT/$(date +%s).grant",
+        "$(date +%s)",
+        "$OUT/$(date +%s).grant",
+        "$OUT/file1",
+    );
+}
+
+/// #12322 fix round: the passing form a deny shows for `command`, retried in
+/// place of `target`, is allowed. Returns that form.
+fn shown_form_passes(fx: &Fixture, command: &str, target: &str) -> String {
+    let reason = pm_bash(fx, command).expect("denied");
+    let shown = reason
+        .split_once("such as `")
+        .and_then(|(_, rest)| rest.split_once('`'))
+        .map(|(form, _)| form.to_owned())
+        .unwrap_or_else(|| panic!("{command}: no passing form shown: {reason}"));
+    let retry = command.replace(target, &shown);
+    assert_eq!(
+        pm_bash(fx, &retry),
+        None,
+        "the shown form is denied: {retry}"
+    );
+    shown
+}
+
+/// #12322 fix round (critic HIGH): with a live arming record a `*.json` name
+/// is refused, so the passing form for `$f.json` drops the extension.
+#[test]
+fn a_json_suffix_with_live_records_shows_a_form_that_passes() {
+    let fx = fixture();
+    arm(&fx);
+    assert_eq!(
+        shown_form_passes(&fx, "OUT=/tmp/o; echo x > $OUT/$f.json", "$OUT/$f.json"),
+        "$OUT/file1"
+    );
+    // #12419: after a `cd` the directory is unknown, so the name decides.
+    assert_eq!(
+        shown_form_passes(&fx, "cd /tmp && echo x > out/$f.json", "out/$f.json"),
+        "out/file1"
+    );
+}
+
+/// #12322 fix round: a protected extension (`*.grant`) is never shown.
+#[test]
+fn a_protected_extension_suffix_shows_a_form_that_passes() {
+    let fx = fixture();
+    assert_eq!(
+        shown_form_passes(&fx, "OUT=/tmp/o; cp a.txt $OUT/$f.grant", "$OUT/$f.grant"),
+        "$OUT/file1"
+    );
+}
+
+/// #12322 (ruling A): when the directory is a variable the command never
+/// assigns, the deny shows no form under it, since that form is refused too.
+#[test]
+fn an_unassigned_directory_deny_shows_no_variable_form_12322() {
+    let fx = fixture();
+    let reason = pm_bash(&fx, "cp a.txt $OUT/$f.grant").expect("denied");
+    assert!(!reason.contains("`$OUT/file1`"), "{reason}");
+    assert!(reason.contains("not a trust-anchor name"), "{reason}");
 }

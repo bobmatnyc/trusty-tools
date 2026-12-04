@@ -203,3 +203,56 @@ fn a_symlinked_destination_resolves_as_a_redirect_does() {
         assert_eq!(verdict(&copy, &t.worktree).is_some(), denied, "{copy}");
     }
 }
+
+// #12419: the lifter and each segment's tokenizer read quoted here-document
+// prose as blanks, so an apostrophe in it no longer refuses the call; a source
+// write beside the body still denies, and a later pipe stage no longer reads
+// the terminator line as its last operand.
+#[test]
+fn reads_past_quoted_heredoc_prose_in_a_main_checkout_12419() {
+    let t = tree();
+    let main = t.main.display();
+    assert_allowed(
+        &[
+            "B2=$(cat <<'EOF'\nThe owner's note (today).\nEOF\n) && gh issue comment 1 --body \"$B2\""
+                .to_owned(),
+            "python3 tool.py f.txt <<'EOF' | sed -n 1,4p\nThe owner's rule.\nEOF".to_owned(),
+            "cat <<'EOF' | tee notes.md\nIt's a note.\nEOF".to_owned(),
+            "cd /tmp/wt && sed -i '' -E \\\n -e 's#a#b#' notes.md".to_owned(),
+        ],
+        &t.main,
+    );
+    assert_denied(
+        &[
+            format!("cat <<'EOF' | tee {main}/src/lib.rs\nIt's a note.\nEOF"),
+            format!("B=$(cat <<'EOF'\nIt's a note.\nEOF\n) && echo x > {main}/src/lib.rs"),
+            format!("cat <<'EOF' | cp a.rs {main}/src/lib.rs\nIt's a note.\nEOF"),
+            format!("cat <<'EOF' | cp a.rs {main}/src/lib.rs\nA note.\nEOF"),
+            format!("sed -i '' -E \\\n -e 's#a#b#' {main}/src/lib.rs"),
+        ],
+        &t.worktree,
+    );
+}
+
+// #12431: a `$( … )` or backtick in an UNQUOTED here-document body runs,
+// so its write into a main checkout denies; a quoted body stays data.
+#[test]
+fn reads_a_substitution_write_in_an_unquoted_heredoc_body() {
+    let t = tree();
+    let main = t.main.display();
+    assert_denied(
+        &[
+            format!("cat > f.txt <<E\n$(echo x > {main}/src/lib.rs)\nE"),
+            format!("cat <<E\n$(echo x > {main}/src/lib.rs)\nE"),
+            format!("cat <<E\n`echo x > {main}/src/lib.rs`\nE"),
+        ],
+        &t.worktree,
+    );
+    assert_allowed(
+        &[
+            format!("cat <<'E'\n$(echo x > {main}/src/lib.rs)\nE"),
+            format!("cat <<\"E\"\n`echo x > {main}/src/lib.rs`\nE"),
+        ],
+        &t.worktree,
+    );
+}

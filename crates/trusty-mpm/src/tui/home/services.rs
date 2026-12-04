@@ -97,6 +97,7 @@ impl ServiceId {
             ServiceId::Analyze => "trusty-analyze",
             ServiceId::Review => "trusty-review",
             ServiceId::Mpm => "trusty-mpm",
+            // #12330: pre-rename id kept on purpose; the console matches on it.
             ServiceId::Agents => "trusty-agents",
             ServiceId::Events => "trusty-events",
             ServiceId::Console => "trusty-console",
@@ -118,10 +119,13 @@ impl ServiceId {
     }
 
     /// The binary whose presence on `PATH` separates "stopped" from "absent".
+    ///
+    /// Test: `agents_tile_probes_the_ta_binary_and_keeps_its_id`.
     pub fn binary(self) -> &'static str {
         match self {
             ServiceId::Mpm => "tm",
-            ServiceId::Agents => "tagent",
+            // #12330: install ships `ta`; the `tagent` alias is never installed.
+            ServiceId::Agents => "ta",
             other => other.id(),
         }
     }

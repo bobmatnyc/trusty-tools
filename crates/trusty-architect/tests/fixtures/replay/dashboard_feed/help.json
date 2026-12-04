@@ -1,0 +1,17 @@
+{
+  "version": 3,
+  "argv": [
+    "-h"
+  ],
+  "stdin": "",
+  "env": {
+    "TZ": "UTC"
+  },
+  "files": {},
+  "reads": [],
+  "stdout": "usage: dashboard_feed.py [-h] [--out OUT] [--ledger LEDGER]\n                         [--store-root STORE_ROOT] [--live LIVE]\n\ndashboard_feed.py: per-session agent and token usage feed for the dashboard\n(stdlib only).\n\noptions:\n  -h, --help            show this help message and exit\n  --out OUT\n  --ledger LEDGER\n  --store-root STORE_ROOT\n  --live LIVE           JSON file of per-session live state from fleet-poll.py\n",
+  "stderr": "",
+  "exit": 0,
+  "writes": {},
+  "clock": 1795784400
+}

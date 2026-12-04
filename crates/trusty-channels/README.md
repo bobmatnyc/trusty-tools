@@ -1,5 +1,9 @@
 # trusty-channels
 
+`trusty-channels` provides chat channels for the trusty-* tools: a deny-by-default route policy, a route-checked Google Chat MCP server, and Slack and Telegram API clients.
+
+Set it up and configure it through the Architect: run the installer, then `tm architect`. The commands below are the manual route, kept for reference.
+
 Chat channels for the trusty-* tools. Version 0.1.x is an early release: the
 route policy and the Google Chat server are complete; the Slack and Telegram
 servers do not yet use the policy.

@@ -131,6 +131,18 @@ pub(super) fn resolve_for_write(
     }
 }
 
+/// The user-tier `settings.json` for `home` and `config_dir`, through
+/// [`resolve_for_write`] (#12077).
+///
+/// Why: the one-time `statusLine` strip must target the file the retired
+/// statusLine writer did, which resolved it exactly this way (#9846, #9999).
+/// What: `<config_dir>/settings.json` when `config_dir` is named, else
+/// `<home>/.claude/settings.json`; `None` when the location is unusable.
+/// Test: `a_relocated_user_tier_statusline_is_removed_once_12077`.
+pub fn user_settings_for_write(home: Option<&Path>, config_dir: Option<&Path>) -> Option<PathBuf> {
+    resolve_for_write(home, config_dir).map(|tier| tier.settings_json())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,6 +170,8 @@ mod tests {
     /// #9999: a pinned home takes only the pinned config dir, never the
     /// ambient `CLAUDE_CONFIG_DIR` this test process may carry.
     #[test]
+    // #12312: reads CLAUDE_CONFIG_DIR, serialize with its writers
+    #[serial_test::serial]
     fn a_pinned_home_never_reads_the_ambient_config_dir() {
         let home = Path::new("/h");
         let cfg = Path::new("/cfg");

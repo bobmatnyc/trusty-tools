@@ -13,9 +13,20 @@
 //! - `config` — the `[ask]` table ([`AskSettings`]).
 //! - `tools` — the read-only registry ([`build_registry`]).
 //! - `okg_search` — [`OkgSearchTool`].
+//! - `mcp_scope` — the instance's `[mcp]` table over the global MCP servers
+//!   (#12453).
+//! - `slack_read` — the seven `slack-mcp` read tools with direct messages kept
+//!   out (#12453).
+//! - `propose_handoff` — [`ProposeHandoffTool`], which only records a pending
+//!   handoff proposal for `ta approve` (#12453).
 //! - `turn_log` — [`TurnLog`], the per-instance jsonl log replayed into each
 //!   new transcript and appended only after an answer exists.
+//! - `recall` — [`recall_block`], the turns older than the replay window that
+//!   match the question, appended to the system message (#12453).
+//! - `recall_concepts` — the concept groups that let recall match a
+//!   paraphrase (#12453 M2).
 //! - `error` — [`AskError`].
+//! - `request_usage` — the per-request usage log, `TA_ASK_USAGE_LOG` (#12518).
 //! - `daemon` — the per-instance daemon and the `ta ask` client (#11650).
 //!
 //! Test: `tests` — the submodules under `ask/tests/`.
@@ -24,7 +35,18 @@ pub mod config;
 // #11650: slice 3b, the per-instance daemon and the `ta ask` client.
 pub mod daemon;
 pub mod error;
+// #12453: per-instance `[mcp]` scope for the ask engine.
+pub mod mcp_scope;
 pub mod okg_search;
+// #12453 M10: the approval-gated handoff tool.
+pub mod propose_handoff;
+pub mod recall;
+// #12453: concept groups for paraphrase recall.
+pub mod recall_concepts;
+// #12518: per-request provider usage as JSON Lines.
+pub mod request_usage;
+// #12453: Slack read tools without direct messages.
+pub mod slack_read;
 pub mod tools;
 pub mod turn_log;
 
@@ -43,6 +65,7 @@ use trusty_code::provider::resolve_context_window;
 use crate::assistants::AssistantHome;
 use crate::assistants::own_index_id;
 use crate::assistants::project::read_home_config;
+use crate::assistants::read_overrides;
 
 pub use config::{
     AskLimits, AskSettings, DEFAULT_MAX_REPLAY_CHARS, DEFAULT_MAX_REPLAY_TURNS, DEFAULT_MAX_TURNS,
@@ -50,6 +73,8 @@ pub use config::{
 };
 pub use error::AskError;
 pub use okg_search::{OKG_SEARCH_TOOL_NAME, OkgSearchTool};
+pub use propose_handoff::{PROPOSE_HANDOFF_TOOL_NAME, ProposeHandoffTool};
+pub use recall::recall_block;
 pub use tools::{
     AskTools, Exclusion, READ_ONLY_MCP_TOOLS, build_registry, classify, serves_read_only_tools,
 };
@@ -119,6 +144,16 @@ impl AskEngine {
         self
     }
 
+    /// Log each LLM request's usage to `path` (`None`: no wrapper, unchanged).
+    ///
+    /// Why: #12518 — a study needs per-request cache-read tokens.
+    /// Test: `tests::request_usage_tests::an_ask_with_a_usage_log_writes_one_line_per_request`.
+    #[must_use]
+    pub fn with_request_usage_log(mut self, path: Option<PathBuf>) -> Self {
+        self.llm = request_usage::wrap(self.llm, path);
+        self
+    }
+
     /// Answer `question` with a fresh cancel flag nobody else holds.
     /// Test: `tests::engine_tests::a_cancel_does_not_reach_the_next_ask`.
     pub async fn ask(&self, question: &str) -> Result<String, AskError> {
@@ -135,8 +170,10 @@ impl AskEngine {
     /// What, in order: refuse an empty question; read `instructions.md`
     /// ([`AskError::Instructions`]); read `config.toml` and resolve `[ask]`;
     /// load the turn log ([`TurnLog::load`]); load MCP and build the read-only registry; replay
-    /// the log into a transcript under the system prompt; run the loop with
-    /// `cancel`. Only a non-empty final answer is returned and
+    /// the newest turns ([`replay_window`]) into a transcript under the system
+    /// prompt, with [`recall_block`] over the older turns appended to the
+    /// system prompt when any of them matches the question (#12453); run the
+    /// loop with `cancel`. Only a non-empty final answer is returned and
     /// appended to the log. Every other outcome is an [`AskError`] and leaves
     /// the log unchanged.
     /// Test: `tests::engine_tests::a_second_ask_sees_the_first_turn`,
@@ -145,7 +182,17 @@ impl AskEngine {
     /// `tests::engine_tests::a_timeout_is_typed_and_leaves_the_log_alone`,
     /// `tests::engine_tests::an_instructions_error_stops_the_ask`,
     /// `tests::engine_tests::a_failed_ask_never_advances_the_log`,
-    /// `tests::engine_tests::an_empty_model_is_sent_as_the_default`.
+    /// `tests::engine_tests::an_empty_model_is_sent_as_the_default`,
+    /// `tests::engine_tests::a_fact_older_than_the_window_reaches_the_request_by_retrieval`,
+    /// `tests::engine_tests::a_correction_is_recalled_after_the_original`,
+    /// `tests::engine_tests::recall_never_crosses_into_another_home`,
+    /// `tests::engine_tests::an_open_task_is_recalled_by_its_subject`,
+    /// `tests::engine_tests::no_match_leaves_the_system_prompt_unchanged`,
+    /// `tests::engine_tests::a_paraphrased_question_recalls_a_fact_from_thirty_turns_back`,
+    /// `tests::engine_tests::a_paraphrased_correction_is_recalled_after_the_original`,
+    /// `tests::engine_tests::a_newer_correction_in_the_replay_window_leaves_no_stale_current`,
+    /// `tests::engine_tests::paraphrase_recall_never_crosses_into_another_home`,
+    /// `tests::engine_tests::an_open_task_from_thirty_turns_back_is_recalled`.
     pub async fn ask_with_cancel(
         &self,
         question: &str,
@@ -173,7 +220,8 @@ impl AskEngine {
         // refusing every later ask; mid-file corruption is still an error.
         let turns = log.load()?.turns;
 
-        let tools = build_registry(&self.home.okg_dir(), &self.load_mcp(&project_root).await);
+        // #12453: the home, not only its OKG, so `propose_handoff` is bound to it.
+        let tools = build_registry(&self.home, &self.load_mcp(&project_root).await);
         // #11650: a dead or broken MCP server must not be silent.
         tools.diagnostics.log();
         if !tools.excluded.is_empty() {
@@ -183,9 +231,18 @@ impl AskEngine {
                 "ask: MCP tools off the read-only allowlist were not registered",
             );
         }
-        let system = system_prompt(&self.home, &instructions);
+        let mut system = system_prompt(&self.home, &instructions);
         // #11650: replay only the newest turns that fit the limits.
         let window = replay_window(&turns, limits.max_replay_turns, limits.max_replay_chars);
+        // #12453: recall matching turns from before the window into the system
+        // message, which compaction never shrinks; none match, nothing changes.
+        // #12453 M2.1: its header says every replayed turn is newer than every
+        // recalled entry, so a newer value in the window wins.
+        if let Some(block) = recall_block(&turns[..turns.len() - window.len()], question) {
+            system.push('\n');
+            system.push_str(&block);
+            system.push('\n');
+        }
         if window.len() < turns.len() {
             tracing::debug!(
                 instance = %self.home.id(),
@@ -221,12 +278,43 @@ impl AskEngine {
     ///
     /// What: #11650 — spawns only the servers with at least one allowlisted
     /// tool ([`serves_read_only_tools`]); the others are never started.
-    /// Test: `tests::engine_tests::only_servers_with_allowlisted_tools_are_spawned`.
+    /// #12453 — honours the instance's `[mcp]` table through
+    /// [`mcp_scope::scoped_servers`], and spawns an instance-scoped server
+    /// (`slack-mcp`) only when that table lists it ([`mcp_scope::ask_wants`]).
+    /// A malformed table is warned about and reads as no table; a scoped file
+    /// that cannot be written loads no MCP server.
+    /// Test: `tests::engine_tests::only_servers_with_allowlisted_tools_are_spawned`,
+    /// `tests::mcp_scope_tests::another_instance_gets_no_slack_tool`.
     async fn load_mcp(&self, project_root: &Path) -> McpToolSet {
-        let wanted = |server: &str| serves_read_only_tools(server);
-        match &self.mcp {
-            McpSource::Live => McpToolSet::load_only(project_root, &wanted).await,
-            McpSource::At(path) => McpToolSet::load_at_only(path, project_root, &wanted).await,
+        let read = read_overrides(&self.home);
+        if let Some(error) = &read.error {
+            tracing::warn!(path = %read.path.display(), %error, "ask: [mcp] table unreadable; using the global MCP servers");
+        }
+        let overrides = read.overrides;
+        let wanted = |server: &str| mcp_scope::ask_wants(server, &overrides);
+        let global = match &self.mcp {
+            McpSource::Live if overrides.is_empty() => {
+                return McpToolSet::load_only(project_root, &wanted).await;
+            }
+            // #12453: as `load_only`, never the operator's file under a test.
+            McpSource::Live if trusty_common::running_under_test_harness() => {
+                return McpToolSet::default();
+            }
+            McpSource::Live => match crate::mcp::shared::shared_path() {
+                Ok(path) => path,
+                Err(e) => {
+                    tracing::warn!(error = %e, "ask: no shared MCP server file path resolves");
+                    return McpToolSet::default();
+                }
+            },
+            McpSource::At(path) => path.clone(),
+        };
+        match mcp_scope::scoped_servers(&global, &overrides) {
+            Ok(scoped) => McpToolSet::load_at_only(scoped.path(), project_root, &wanted).await,
+            Err(e) => {
+                tracing::warn!(error = %e, "ask: the instance's MCP servers could not be prepared; no MCP tools this ask");
+                McpToolSet::default()
+            }
         }
     }
 }
@@ -240,7 +328,9 @@ pub fn system_prompt(home: &AssistantHome, instructions: &str) -> String {
         "{instructions}\n\n---\n\
          Primary OKG: your knowledge graph is the store `okg://{id}` at `{okg}` \
          (search index `{index}`). Search it with the `{OKG_SEARCH_TOOL_NAME}` tool.\n\
-         Your tools are read-only: you cannot run commands, change files or send messages.\n",
+         Your tools are read-only: you cannot run commands, change files or send messages.\n\
+         To suggest coding work, call `{PROPOSE_HANDOFF_TOOL_NAME}`: it only records a proposal \
+         the owner reviews and approves with `ta approve … --yes`; you never hand work off yourself.\n",
         instructions = instructions.trim_end(),
         okg = home.okg_dir().display(),
         index = own_index_id(id),

@@ -402,6 +402,35 @@ break self-test failing; #6981 and #6978 both merged with `Rustdoc intra-doc
 links` failing. `preflight-publish.sh` CHECK 5 never blocks on a computed
 break; an infrastructure fault still stops it — owner ruling 2026-09-26.
 
+## Running CI's script checks locally (#12542)
+
+`scripts/member-gate-lints.sh --rung <N> [--base origin/main]` is the one local
+entry point for the script checks CI runs. Run it after committing, before a
+member head is offered to a rollup and before any PR push. It runs every check,
+names each failure with the CI step it mirrors, and exits 1 if any failed.
+
+| Check | CI step it mirrors | Scope |
+|---|---|---|
+| `check_tmux_exact_targets.sh` | `ci.yml` tmux-exact-targets: No bare tmux -t target | always |
+| `check_path_literals.py` | `ci.yml` changes: Hard-coded project-home / config-dir path gate | always |
+| `check_teardown_guard.sh` | `ci.yml` teardown-guard: Every durable write holds the teardown guard | always |
+| `check_context_budget.sh` | `ci.yml` changes: Startup-context budget gate | always |
+| `check_engine_import_path.sh` | `ci.yml` changes: Engine import-path gate | always |
+| `check_non_exhaustive_errors.sh` | `ci.yml` changes: Non-exhaustive error-enum gate | always |
+| `check_line_cap.sh` | `line-cap.yml` line-cap: Enforce SLOC file cap | always |
+| `check_generated_regions.sh` | `line-cap.yml` line-cap: Every generated doc region has an owning test | always |
+| `check_no_tcp_listeners.sh` | `line-cap.yml` line-cap: No TCP listener outside the allowlist (ADR-0032) | always |
+| `check_demo_intentions.sh` | `line-cap.yml` line-cap: Demo test intentions only in declared demo paths | always |
+| `check_dev_dep_edges.sh` | `line-cap.yml` dev-dep-edges (#8341) | always |
+| `check_rustdoc_links.sh` | `ci.yml` rustdoc-links: cargo doc + broken-link ratchet | rung 3+, `rustdoc-links-scope.sh` |
+| `check_okf_boundary.sh` | `line-cap.yml` okf-boundary | rung 3+, `ci-crate-relevance.sh` for trusty-okf or trusty-assistants |
+
+Each check runs with its CI step's command and flags. "Always" checks are
+whole-tree scans with no per-crate mode, so they run whole-tree, as CI does.
+The rustdoc ratchet is skipped on a Cargo-inert diff, as the CI job skips it,
+and otherwise runs workspace-wide. The selftests CI runs before each gate are
+not in the list; run a gate's `*_selftest.sh` when the branch edits that gate.
+
 ## Running CI's clippy locally
 
 🔴 **A crate-scoped local `cargo clippy -p <crate>` exit 0 is not CI

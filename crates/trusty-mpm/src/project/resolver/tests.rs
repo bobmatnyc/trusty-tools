@@ -31,6 +31,7 @@ fn proj(name: &str, repo_url: &str) -> Project {
         project_key: None,
         decommissioned_at: None,
         archived_at: None,
+        registered_via: None,
     }
 }
 
@@ -51,6 +52,7 @@ fn proj_tagged(name: &str, repo_url: &str, tags: &[&str], desc: &str) -> Project
         project_key: None,
         decommissioned_at: None,
         archived_at: None,
+        registered_via: None,
     }
 }
 

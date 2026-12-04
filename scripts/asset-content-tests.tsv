@@ -54,6 +54,10 @@ trusty-code	test:integration	agent_fallback_e2e	runtime: the spawned tcode resol
 trusty-code	test:integration	paths_import_mpm_catalog_e2e	reads checkout_content, AgentRoster::load (a module of the integration target since #9302)
 trusty-code	test:integration	roster_deploy_e2e	runtime: the spawned tcode stages its roster and skill refs from the cwd checkout (#9013)
 trusty-common	lib	content::tests	14 reads: find_dev_checkout, DEV_CLASS_SOURCES, literal 'content/skills' (#8378)	content-resolver
+trusty-mpm	bin:tm	commands::fleet::launch_deploy::tests::replace_edited_12406::a_missing_script_is_written_at_0755_12406	runtime: deploys the Architect seed from the cwd checkout's content via launch_deploy_tests::seed (ArchitectSeed::resolve_in) (#12406)
+trusty-mpm	bin:tm	commands::fleet::launch_deploy::tests::replace_edited_12406::a_stale_script_is_replaced_backed_up_and_reported_12406	runtime: deploys the Architect seed from the cwd checkout's content via launch_deploy_tests::seed (ArchitectSeed::resolve_in) (#12406)
+trusty-mpm	bin:tm	commands::fleet::launch_deploy::tests::replace_edited_12406::an_edited_script_is_replaced_with_the_flag_and_restored_12406	runtime: deploys the Architect seed from the cwd checkout's content via launch_deploy_tests::seed (ArchitectSeed::resolve_in) (#12406)
+trusty-mpm	bin:tm	commands::fleet::launch_deploy::tests::replace_edited_12406::replace_edited_leaves_local_and_non_script_files_untouched_12406	runtime: deploys the Architect seed from the cwd checkout's content via launch_deploy_tests::seed (ArchitectSeed::resolve_in) (#12406)
 trusty-mpm	bin:tm	commands::fleet::tests	runtime: reads the Architect skills and CLAUDE.md template from content through ArchitectSeed::resolve_in (#8436, #9132)
 trusty-mpm	bin:tm	commands::install::tests::install_without_the_bundled_docs_fails_naming_the_doc	reads install::test_content_ref into a docs-less checkout (#9012)
 trusty-mpm	bin:tm	commands::install::tests::install_with_a_failed_first_use_fetch_fails_closed	reads AgentRoster::load after a failed first-use fetch (#9396)
@@ -165,6 +169,7 @@ trusty-mpm	lib	daemon::doctor::doctor_session_profile::tests::an_agents_md_carry
 trusty-mpm	lib	content::bundle_cache::tests::first_use_tests::a_session_with_nothing_installed_uses_the_cwd_checkout_before_a_fetch	reads content::find_dev_checkout — the cwd checkout serves a session with nothing installed (#11499)
 trusty-mpm	lib	daemon::managed_routes::managed_checkout::tests::a_worktree_of_the_managed_checkout_composes_from_its_own_content	reads literal 'content/instructions/sections/identity.md' from a worktree's own content (#11499)
 trusty-mpm	lib	daemon::managed_routes::lifecycle::tests::ensure_deployment_complete_ok_when_already_complete	reads the checkout's content: FrameworkContent via test_support::rc / install::test_content_ref (#9012)
+trusty-mpm	lib	daemon::managed_routes::lifecycle::tests::the_gate_rewrites_a_missing_launch_record_before_resume_12488	reads the checkout's content: FrameworkContent via manifested_workspace (#12488)
 trusty-mpm	test:env_serial	standalone_isolation::output_styles_deploy_to_config_dir_not_home	reads the checkout's content: FrameworkContent via test_support::rc / install::test_content_ref (#9012)
 trusty-mpm	test:env_serial	fleet_status_sync_assets_11700	reads the checkout's content via content::find_dev_checkout (#11700)
 trusty-mpm	test:integration	tm_hook_pm_guard	reads common::stage_repo_content — the spawned guard classifies against it (#9011)

@@ -149,7 +149,8 @@ fn normalize_model_alias(model: &str) -> &str {
 /// (3) `agent_config.llm.model_override`,
 /// else (4) [`DEFAULT_MODEL`] — each candidate passed through
 /// [`normalize_model_alias`] (#3438) so a bare `opus`/`sonnet`/`haiku` alias
-/// never reaches a provider as-is.
+/// never reaches a provider as-is. (#12518) Tiers 2-3 are routed to
+/// `[agent].provider` (front-matter `provider:`) when the config sets one.
 /// Test: `routing::tests::resolve_model_*` cover every tier;
 /// `routing::tests::resolve_model_normalizes_short_alias_from_agent_config`
 /// and `resolve_model_normalizes_short_alias_from_run_context` cover #3438.
@@ -161,18 +162,74 @@ pub fn resolve_model(agent_config: &AgentConfig, run_context: Option<&RunContext
         return normalize_model_alias(model).to_string();
     }
 
-    // 2. Agent-level model.
-    if let Some(model) = non_empty(agent_config.agent.model.as_deref()) {
-        return normalize_model_alias(model).to_string();
-    }
-
-    // 3. `[llm].model_override` (lower precedence than `[agent].model`).
-    if let Some(model) = non_empty(agent_config.llm.model_override.as_deref()) {
-        return normalize_model_alias(model).to_string();
+    // 2-3. The config's own model, routed by its `[agent].provider` (#12518).
+    if let Some(model) = config_model(agent_config) {
+        return super::route_slug(agent_config.agent.provider, normalize_model_alias(model));
     }
 
     // 4. Built-in default.
     DEFAULT_MODEL.to_string()
+}
+
+/// The agent config's own model: `[agent].model`, else `[llm].model_override`.
+fn config_model(agent_config: &AgentConfig) -> Option<&str> {
+    non_empty(agent_config.agent.model.as_deref())
+        .or_else(|| non_empty(agent_config.llm.model_override.as_deref()))
+}
+
+/// Resolve a model slug with a per-run model AND provider override (#12518).
+///
+/// Why: the provider sits beside the model on the CLI and `task.run`; a
+/// provider given without a model must still pick the backend for the
+/// agent's own model.
+/// What: with no `override_provider` this is exactly
+/// [`resolve_model_with_override`]. With one, the override model (else the
+/// config's own model, else [`DEFAULT_MODEL`]) is alias-normalised and
+/// routed to that provider by [`super::route_slug`]; the config's
+/// `[agent].provider` is ignored, because the pair given wins whole.
+/// Test: `routing::tests::resolve_routed_model_unset_provider_matches_override`,
+/// `routing::tests::resolve_routed_model_provider_routes_the_config_model`.
+pub fn resolve_routed_model(
+    agent_config: &AgentConfig,
+    override_model: Option<&str>,
+    override_provider: Option<super::RouteProvider>,
+) -> String {
+    let Some(provider) = override_provider else {
+        return resolve_model_with_override(agent_config, override_model);
+    };
+    let model = non_empty(override_model)
+        .or_else(|| config_model(agent_config))
+        .map_or(DEFAULT_MODEL, normalize_model_alias);
+    super::route_slug(Some(provider), model)
+}
+
+/// A per-run model pin for `agent_name`, with its provider folded in (#12518).
+///
+/// Why: the top-level agent's model is one string per run; a provider given
+/// beside it is folded in once, at the input boundary.
+/// What: with no `provider`, returns `model` unchanged (pre-#12518
+/// behaviour) and loads nothing. With one, loads the agent (disk, then
+/// embedded) and returns [`resolve_routed_model`]'s slug. A load failure is
+/// returned, never replaced by a default model.
+/// Test: `routing::tests::resolve_pinned_route_without_provider_is_unchanged`,
+/// `routing::tests::resolve_pinned_route_fails_closed_on_a_missing_agent`,
+/// `task::protocol::tests::task_run_rejects_a_provider_for_an_agent_that_does_not_load`.
+pub fn resolve_pinned_route(
+    agents_dir: &std::path::Path,
+    agent_name: &str,
+    model: Option<String>,
+    provider: Option<super::RouteProvider>,
+) -> Result<Option<String>, crate::agents::ResolveAgentError> {
+    if provider.is_none() {
+        return Ok(model);
+    }
+    // #12518: fail closed — a provider never pins the default model instead.
+    let config = crate::agents::resolve_agent(agents_dir, agent_name)?;
+    Ok(Some(resolve_routed_model(
+        &config,
+        model.as_deref(),
+        provider,
+    )))
 }
 
 /// Environment variable overriding the TOP-LEVEL (PM) agent's model (#8030).
@@ -327,11 +384,22 @@ pub const DEFAULT_CONTEXT_WINDOW: usize = 128_000;
 /// 128,000; else (4) [`DEFAULT_CONTEXT_WINDOW`]. Deliberately NOT a config file
 /// or per-agent override — the window size is a property of the model itself, not
 /// something an operator should need to tune per project.
+/// (#12518) A run that requests the 1M window
+/// (`super::request_overrides::CONTEXT_WINDOW_ENV`) gets 1,000,000 for Claude
+/// and Ergo on Bedrock, so compaction does not trim early.
 /// Test: `routing::tests::resolve_context_window_maps_bedrock_sonnet_to_200k`,
 /// `routing::tests::resolve_context_window_maps_atlascloud_to_1m`,
-/// `routing::tests::resolve_context_window_falls_back_to_default_for_unknown_model`.
+/// `routing::tests::resolve_context_window_falls_back_to_default_for_unknown_model`,
+/// `provider::request_overrides_tests::one_million_window_applies_only_to_1m_models`.
 pub fn resolve_context_window(model: &str) -> usize {
-    if model.contains("claude-sonnet") || model.contains("claude-opus") {
+    resolve_context_window_with(model, super::RequestOverrides::current())
+}
+
+/// [`resolve_context_window`] under explicit `overrides`.
+pub fn resolve_context_window_with(model: &str, overrides: &super::RequestOverrides) -> usize {
+    if let Some(window) = overrides.context_window(model) {
+        window
+    } else if model.contains("claude-sonnet") || model.contains("claude-opus") {
         200_000
     } else if model.starts_with("atlascloud/") {
         1_050_000
@@ -1017,5 +1085,97 @@ mod tests {
             assert_eq!(resolve_max_turns(None), Ok(None));
         })
         .await;
+    }
+
+    // ── #12518: provider beside the model ────────────────────────────────
+
+    /// Why: with no provider set, the override path must be unchanged.
+    /// What: equal to `resolve_model_with_override` for every input shape.
+    /// Test: this test.
+    #[test]
+    fn resolve_routed_model_unset_provider_matches_override() {
+        let config = cfg(Some("bedrock/us.amazon.ergo-1.0"), None);
+        for model in [None, Some("opus"), Some("moonshotai/kimi-k3")] {
+            assert_eq!(
+                resolve_routed_model(&config, model, None),
+                resolve_model_with_override(&config, model),
+                "{model:?}"
+            );
+        }
+    }
+
+    /// Why: a provider given without a model must route the agent's own
+    /// model, and one given with a model must route that model.
+    /// What: Bedrock with config `us.moonshotai.kimi-k3` gives `bedrock/...`;
+    /// Bedrock with override `us.amazon.ergo-1.0` gives `bedrock/...`; and
+    /// OpenRouter with a `fireworks/` model is forced to OpenRouter.
+    /// Test: this test.
+    #[test]
+    fn resolve_routed_model_provider_routes_the_config_model() {
+        let bedrock = Some(crate::provider::RouteProvider::Bedrock);
+        let config = cfg(Some("us.moonshotai.kimi-k3"), None);
+        assert_eq!(
+            resolve_routed_model(&config, None, bedrock),
+            "bedrock/us.moonshotai.kimi-k3"
+        );
+        assert_eq!(
+            resolve_routed_model(&config, Some("us.amazon.ergo-1.0"), bedrock),
+            "bedrock/us.amazon.ergo-1.0"
+        );
+        assert_eq!(
+            resolve_routed_model(
+                &config,
+                Some("fireworks/x"),
+                Some(crate::provider::RouteProvider::OpenRouter)
+            ),
+            "openrouter/fireworks/x"
+        );
+    }
+
+    /// Why: `[agent].provider` in the config pairs with the config's model.
+    /// What: Bedrock + `qwen.qwen3-coder-next` resolves to the Bedrock slug;
+    /// a per-call model ignores the config provider.
+    /// Test: this test.
+    #[test]
+    fn resolve_model_routes_the_config_provider() {
+        let mut config = cfg(Some("qwen.qwen3-coder-next"), None);
+        config.agent.provider = Some(crate::provider::RouteProvider::Bedrock);
+        assert_eq!(
+            resolve_model(&config, None),
+            "bedrock/qwen.qwen3-coder-next"
+        );
+        let ctx = RunContext {
+            model: Some("z-ai/glm-5.3".into()),
+            ..Default::default()
+        };
+        assert_eq!(resolve_model(&config, Some(&ctx)), "z-ai/glm-5.3");
+    }
+
+    /// Why: no provider means the per-run pin is passed through untouched.
+    /// Test: this test.
+    #[test]
+    fn resolve_pinned_route_without_provider_is_unchanged() {
+        let dir = std::path::Path::new("/nonexistent-agents-dir");
+        let pin = resolve_pinned_route(dir, "engineer", Some("opus".into()), None);
+        assert_eq!(pin.ok(), Some(Some("opus".to_string())));
+        let none = resolve_pinned_route(dir, "engineer", None, None);
+        assert_eq!(none.ok(), Some(None));
+    }
+
+    /// Why (#12518): a provider for an agent that does not load must fail,
+    /// never pin `DEFAULT_MODEL` to that provider.
+    /// What: a missing agent with a provider set is an `Err` naming it.
+    /// Test: this test.
+    #[test]
+    fn resolve_pinned_route_fails_closed_on_a_missing_agent() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let err = resolve_pinned_route(
+            dir.path(),
+            "no-such-agent-12518",
+            None,
+            Some(crate::provider::RouteProvider::Bedrock),
+        )
+        .expect_err("a missing agent must not route the default model");
+        assert!(err.to_string().contains("no-such-agent-12518"), "{err}");
     }
 }

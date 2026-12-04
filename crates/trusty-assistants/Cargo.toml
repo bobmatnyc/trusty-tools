@@ -60,7 +60,7 @@ trusty-search = { path = "../trusty-search", version = "1" }
 # `install_plugins` exists to keep out of this Cargo.toml (see the
 # `trusty-agents-common` comment below) — trusty-gworkspace is a plain
 # connector library, no cargo-cycle concern.
-trusty-channels = { path = "../trusty-channels", version = "0.3.0" }
+trusty-channels = { path = "../trusty-channels", version = "0.4.0" }
 trusty-gworkspace = { path = "../trusty-gworkspace", version = "0.3.1" }
 # trusty-okf: the OKF format, profile, bundle and build layer (source registry,
 # per-item ledger, ingest engine). #10746 S11: it replaces trusty-kb, which is
@@ -106,6 +106,10 @@ mime_guess = "2"
 rustls = { workspace = true }
 flate2 = "1"
 libc = "0.2"
+# #12453 I6: `ta tui`, the terminal chat. Workspace pins already used by
+# trusty-code-tui; crossterm is reached through `ratatui::crossterm`.
+ratatui = { workspace = true }
+unicode-width = { workspace = true }
 
 # Stable plugin surface shared with external agent crates. Defined in its own
 # crate (rather than in trusty-agents/lib.rs) to break the trusty-agents ↔ agent-plugin
@@ -166,6 +170,9 @@ tokio-tungstenite = { version = "0.24", features = ["rustls-tls-native-roots"] }
 # (`ProviderCapabilities`). trusty-code already enables it in this graph, so no
 # new code compiles.
 trusty-common = { path = "../trusty-common", version = "0.70", features = ["credential-test-sandbox", "knowledge-document", "inference-client"] }
+# #12453: the ask Slack tests run slack-mcp's real handlers against a loopback
+# stub. Dev-only: the unrouted sender must never reach a normal build.
+trusty-channels = { path = "../trusty-channels", version = "0.4.0", features = ["unrouted-slack-mcp"] }
 
 [lints.clippy]
 doc_lazy_continuation = "allow"

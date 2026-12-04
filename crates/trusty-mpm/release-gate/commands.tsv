@@ -146,6 +146,7 @@ architect drift	SAFE	$H	architect drift --dir $H/no-architect	-	0	summary:	read-
 architect restore	SAFE	$H	architect restore --dir $H/no-architect	-	1	no kept copy	pinned 1: no launch deploy kept a copy there (#11368); read-only on that path
 architect restart	SKIP	-	-	-	-	-	restarts the Architect behind a checkpoint gate
 architect serve	SKIP	-	-	-	-	-	long-running poll loop (--once exits); polls tmux and may send Slack when configured (default-off); never run in the gate
+architect sched	SAFE	$H	architect sched --version	-	1	is not installed	pinned 1: the gate's HOME and PATH hold no trusty-architect-sched, so require() names the binary and the install command (#9171); spawns nothing
 presence local	SKIP	-	-	-	-	-	Touch ID / login password prompt, owner present
 presence request	SKIP	-	-	-	-	-	asks an enrolled device to approve; outward, owner present
 presence wait	SKIP	-	-	-	-	-	waits for a human grant
@@ -202,6 +203,10 @@ catalog sync	NETWORK	$H	catalog sync --force	-	0	-	excluded (rule 4: only conten
 catalog ls	SAFE	$H	catalog ls --json	-	0	-	after catalog sync
 catalog status	SAFE	$H	catalog status --json	-	0	-	
 catalog apply	NETWORK	$H	catalog apply	-	0	-	excluded (rule 4: only content update runs). sync (cached TTL after catalog sync: 0 calls) then local redeploy
+skills source add	NETWORK	$H	skills source add https://example.invalid/o/skills.git	-	0	-	excluded (rule 4): writes $H/.trusty-mpm/config.toml, then clones the source over the network (#10184)
+skills source list	SAFE	$H	skills source list	-	0	-	reads config.toml and the sync state; no source in the gate home
+skills source remove	SAFE	$H	skills source remove gate-none	-	0	no skill source named	no source registered in the gate home; nothing written
+skills sync	SAFE	$H	skills sync	-	0	-	no source configured in the gate home: no git call
 ticket	SKIP	-	-	-	-	-	issue to branch to PR to close: writes to GitHub
 issue seed-labels	SKIP	-	-	-	-	-	creates labels in a real repo
 issue transition	SKIP	-	-	-	-	-	edits issue labels
@@ -234,6 +239,7 @@ ls	SANDBOX	$H	ls --plain --no-prune	-	0	-	D: non-interactive flags only; bare `l
 f	SKIP	-	-	-	-	-	interactive filter picker, needs a TTY
 load	NETWORK	$H	load gate-a	-	0	-	excluded (rule 4: only content update runs). git clone, 0 REST calls; needs a clone-able alias URL
 run	SKIP	-	-	-	-	-	starts a claude session for a repo
+prompt	SKIP	-	-	-	-	-	runs one headless claude -p PM prompt (#9879); credentials, network
 path	SAFE	$H	path gate-a	-	1	alias 'gate-a' is registered but not loaded	pinned 1: gate-a is registered, not loaded. negative until load; prints path after
 shell-init	SAFE	$H	shell-init zsh	-	0	-	prints text
 login	SKIP	-	-	-	-	-	Keychain login prompt
@@ -248,6 +254,9 @@ statusline	SAFE	$H	statusline	$FX/empty.json	0	-	stdin JSON
 commit-trailers	SAFE	$H	commit-trailers	-	0	-	reads local stores
 banner	SAFE	$H	banner	-	0	-	seeds $H/.trusty-mpm/banner.txt
 whats-new	SAFE	$H	whats-new	-	0	What's new in trusty-mpm	prints embedded text; writes nothing (#11003)
+channels routes list	SAFE	$H	channels routes list	-	0	routes in effect: 0	reads only; no host config in temp HOME, so no route is in effect (#10119)
+channels routes add	SAFE	$H	channels routes add --project $H/proj --channel gchat --name gate --recipient gate@example.com	-	1	the default branch is unknown	negative case: $H/proj has no commit or origin/HEAD, so it cannot take a route PR; refused before the audit log and the write (#10119)
+channels routes remove	SAFE	$H	channels routes remove --project $H/proj --channel gchat --name gate	-	1	the default branch is unknown	negative case, as add (#10119)
 mcp share	SAFE	$H	mcp share gate-m	-	0	-	retired (#7892), prints why
 mcp unshare	SAFE	$H	mcp unshare gate-m	-	0	-	retired
 mcp list	SAFE	$H	mcp list --json	-	0	-	

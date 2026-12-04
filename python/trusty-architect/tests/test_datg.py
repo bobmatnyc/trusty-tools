@@ -20,6 +20,7 @@ SCRIPTS = os.path.join(os.path.dirname(HERE), "scripts")
 sys.path.insert(0, SCRIPTS)
 import datg  # noqa: E402
 import datg_store  # noqa: E402  (#11101: _STATE_DIR lives here)
+import ids36  # noqa: E402  (#11135: the id suffix is base 34)
 
 HOOK = os.path.join(SCRIPTS, "datg-hook.sh")
 BEFORE = datetime(2026, 10, 10, tzinfo=timezone.utc)
@@ -896,28 +897,28 @@ class TaskTagCase(Base):
 
 
 class NextIdCase(unittest.TestCase):
-    """_next_id wraps past ff and recycles free low ids."""
+    """_next_id wraps past zz and recycles free low ids (#11135: base-34 suffix, ids36)."""
 
     @staticmethod
     def st(used, nxt):
         return {"code": "th", "goals": [], "items": [],
-                "tasks": [{"id": f"th-T{i:02x}"} for i in used], "next": {"T": nxt}}
+                "tasks": [{"id": f"th-T{ids36.enc(i)}"} for i in used], "next": {"T": nxt}}
 
     def test_wraps_to_free_low_id_and_pointer_follows(self):
-        st = self.st(range(0x10, 0x100), "ff")
+        st = self.st(range(0x10, ids36.SPACE), "zz")
         self.assertEqual(datg._next_id(st, "T"), "th-T01")
         self.assertEqual(st["next"]["T"], "02")
 
     def test_scans_up_before_wrapping(self):
-        st = self.st([0xfe], "fe")
-        self.assertEqual(datg._next_id(st, "T"), "th-Tff")
-        self.assertEqual(st["next"]["T"], "01")  # ff wraps to 01
+        st = self.st([ids36.SPACE - 2], "zy")
+        self.assertEqual(datg._next_id(st, "T"), "th-Tzz")
+        self.assertEqual(st["next"]["T"], "01")  # zz wraps to 01
 
-    def test_error_only_when_all_255_used(self):
-        st = self.st(range(1, 256), "80")
+    def test_error_only_when_all_1155_used(self):
+        st = self.st(range(1, ids36.SPACE), "80")
         with self.assertRaises(datg.DatgError):
             datg._next_id(st, "T")
-        st = self.st([i for i in range(1, 256) if i != 0x05], "ff")
+        st = self.st([i for i in range(1, ids36.SPACE) if i != 0x05], "zz")
         self.assertEqual(datg._next_id(st, "T"), "th-T05")
 
 

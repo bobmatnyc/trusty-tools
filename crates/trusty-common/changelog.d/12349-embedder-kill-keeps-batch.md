@@ -1,0 +1,2 @@
+Fixed
+- The embed batch in flight when the embedder supervisor kills its sidecar over the hard footprint limit is no longer dropped. The batch waits for the replacement sidecar and is sent to it once, so the embed pass continues and trusty-search no longer marks the semantic stage `Failed`. If no replacement comes (the supervisor gives up, or none answers within the respawn probe timeout plus 10 s), or the replacement fails the batch, the call still fails, and the error names the requeue and the kill's original cause (#12349).

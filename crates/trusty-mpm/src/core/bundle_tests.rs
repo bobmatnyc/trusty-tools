@@ -438,6 +438,41 @@ fn the_labels_project_milestone_standard_is_stated_once() {
     );
 }
 
+#[test]
+fn the_jira_and_linear_tables_are_present_and_marked_unverified_9399() {
+    // #9399 AC3: one table per tracker, each headed "(unverified)", and the
+    // marked rule sentence says so.
+    let skill = skill_text("skills/tm-ticketing.md");
+    assert!(has_rule(
+        skill,
+        "tm-ticketing/other-tracker-tables-unverified"
+    ));
+    for tracker in ["JIRA", "Linear"] {
+        let heading = format!("### {tracker} (unverified)");
+        let at = skill
+            .find(&heading)
+            .unwrap_or_else(|| panic!("missing `{heading}`"));
+        let table: Vec<&str> = skill[at..]
+            .lines()
+            .skip(1)
+            .skip_while(|l| l.trim().is_empty())
+            .take_while(|l| l.starts_with('|'))
+            .collect();
+        assert!(table.len() >= 8, "{tracker} table has too few rows");
+        assert!(
+            table[0].contains("Verified"),
+            "{tracker} table lost its Verified column"
+        );
+        assert!(
+            table
+                .iter()
+                .skip(2)
+                .all(|r| r.trim_end().ends_with("| no |")),
+            "every {tracker} row must be marked unverified"
+        );
+    }
+}
+
 /// The rule id of the milestone/relationships/state rule (#10045, #10058).
 const EVERY_ISSUE_RULE_ID: &str = "tm-ticketing/every-issue-milestone-relationships-state";
 
@@ -3310,6 +3345,40 @@ fn research_report_carries_findings_not_just_a_memory_pointer_8015() {
         has_rule(agent("research.md"), "research/report-carries-findings"),
         "research.md is missing the #8015 report-carries-findings rule"
     );
+}
+
+/// #12264: the long-document rule told an agent to run `trusty-summarizer`
+/// with no step for a machine that lacks it, so the agent failed the read.
+#[test]
+fn summarizer_rule_falls_back_to_a_direct_read_when_missing_12264() {
+    for (file, id) in [
+        ("BASE-AGENT.md", "base-agent/summarizer-missing-fallback"),
+        ("research.md", "research/summarizer-missing-fallback"),
+    ] {
+        let rule = rule_sentence(agent(file), id)
+            .unwrap_or_else(|| panic!("{file} is missing the #12264 `{id}` rule"));
+        for part in ["trusty-summarizer", "read the file directly", "do not stop"] {
+            assert!(rule.contains(part), "{file} `{id}` lacks `{part}`: {rule}");
+        }
+    }
+}
+
+/// #12199: a subagent's `pkill -x make` ended another session's gate; the
+/// base rule names the recorded-pid kill and forbids a by-name kill.
+#[test]
+fn base_agent_kills_by_recorded_pid_never_by_name_12199() {
+    let id = "base-agent/kill-by-recorded-pid";
+    let rule = rule_sentence(agent("BASE-AGENT.md"), id)
+        .unwrap_or_else(|| panic!("BASE-AGENT.md is missing the #12199 `{id}` rule"));
+    assert!(rule.contains("pid you recorded"), "{rule}");
+    let flat = agent("BASE-AGENT.md").replace('\n', " ");
+    for part in [
+        "Never kill by name",
+        "`killall`",
+        "pm-guard refuses it (#12199)",
+    ] {
+        assert!(flat.contains(part), "BASE-AGENT.md lacks `{part}`");
+    }
 }
 
 /// #8566: the rule named a `docs/research/` block that does not exist; the real

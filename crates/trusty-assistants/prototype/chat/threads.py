@@ -1,0 +1,293 @@
+"""Persistent chat threads, their names and their projects (#12617).
+
+Why: one in-memory conversation per assistant lost everything on a restart
+of the chat server or of the console. A thread must keep its turns, its
+inferred name and its project, and a manual project choice must win over any
+later automatic one.
+What: ``ThreadStore`` keeps one JSON file per thread in
+``<app support>/trusty-assistants/<assistant>/threads/<thread id>.json``,
+written atomically (temp file and ``os.replace``) on every change and re-read
+at start; a file that does not parse as a thread record (``REQUIRED_KEYS``)
+is moved aside to ``.bad``, while a read error propagates. A change is made
+on a copy and kept in memory only once its file is written; a failed write
+is a ``ThreadError`` 500. Thread ids match
+``THREAD_RE`` before they are joined to a path. A thread's name starts as the
+start of its first message (``name_source: "first-message"``) and becomes the
+model's name once a reply carries one (``"model"``). Its project is set at
+creation from the assistant's default or ``Unsorted``, raised to a document
+root's name by the first root-bearing file (``"root"``), and set by the owner
+(``"manual"``); ``AUTO_RANK`` makes an automatic choice replace only a weaker
+automatic one, so a manual choice is never overridden.
+Test: ``test_threads.py``.
+
+All custom prototype code will be ported to Tauri and Rust.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import copy
+import json
+import os
+import re
+import secrets
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any, Iterable, Optional
+
+from workspace import WorkspaceError, collapse
+
+THREAD_RE = re.compile(r"^thr_[0-9a-f]{16}$")
+UNSORTED = "Unsorted"
+MAX_PROJECT = 80
+MAX_TITLE_START = 60
+# #12617: automatic sources by strength; "manual" is not automatic and is never replaced by one.
+AUTO_RANK = {"unsorted": 0, "assistant-default": 1, "root": 2}
+SUMMARY_KEYS = ("id", "assistant", "name", "name_source", "project", "project_source", "parent", "origin",
+                "from_turn", "from_part", "created", "updated")
+# #12616: "Branch from here" on the owner's message, or on the assistant's turn (its reply, failed or not).
+BRANCH_PARTS = ("message", "reply")
+# #12617: a record missing one of these is a bad file; ``updated`` orders the list.
+REQUIRED_KEYS = ("name", "name_source", "project", "project_source", "created", "updated")
+
+
+class ThreadError(WorkspaceError):
+    """A thread request the store refuses; ``status`` is the HTTP code."""
+
+
+def check_thread_id(tid: Any) -> str:
+    """Return ``tid`` when it is a thread id; it becomes a file name."""
+    if not isinstance(tid, str) or not THREAD_RE.match(tid):
+        raise ThreadError(404, "unknown thread")
+    return tid
+
+
+def check_project(name: Any) -> str:
+    """A project name: one line, 1 to ``MAX_PROJECT`` characters."""
+    if not isinstance(name, str) or not name.strip() or len(name) > MAX_PROJECT or any(c < " " for c in name):
+        raise ThreadError(400, f"a project is 1 to {MAX_PROJECT} plain characters")
+    return name.strip()
+
+
+def root_project(atts: Iterable[dict[str, Any]]) -> Optional[str]:
+    """The project the first root-bearing file names, checked; None when no file has a root."""
+    root = next((a["root"] for a in atts if a.get("root")), None)
+    return check_project(root) if root else None
+
+
+def first_words(text: str, atts: Iterable[dict[str, Any]]) -> str:
+    """The provisional name: the start of the first message, else its first file's name."""
+    words = collapse(text)
+    if not words:
+        words = next((str(a.get("name", "")) for a in atts), "") or "New thread"
+    return words if len(words) <= MAX_TITLE_START else words[: MAX_TITLE_START - 1].rstrip() + "…"
+
+
+def _parse(stem: str, text: str) -> dict[str, Any]:
+    """One thread record from its file text; ``ValueError`` when it is not one."""
+    item = json.loads(text)
+    if not isinstance(item, dict) or item.get("id") != stem or not THREAD_RE.match(stem):
+        raise ValueError("not a thread record")
+    if not isinstance(item.get("turns"), list):
+        raise ValueError("thread has no turns list")
+    missing = [k for k in REQUIRED_KEYS if k not in item]
+    if missing:
+        raise ValueError(f"thread record lacks {', '.join(missing)}")
+    if isinstance(item["updated"], bool) or not isinstance(item["updated"], (int, float)):
+        raise ValueError("thread record's updated is not a time")
+    return item
+
+
+def branch_turns(source: dict[str, Any], from_turn: str, part: str) -> list[dict[str, Any]]:
+    """Copies of ``source``'s turns up to and including ``from_turn``; 404 when the thread lacks it.
+
+    Why: a child thread started with "Branch from here" opens with the transcript so far (#12616).
+    What: ``part`` ``reply`` keeps the last turn whole, reply and state included (a failed turn
+    too); ``message`` keeps only the owner's message and attachments, state ``unanswered``.
+    Turn ids are kept, so produced-file links still point at the parent's files.
+    Test: ``test_threads_view.ThreadRouteTests.test_branch_from_here_copies_the_transcript_up_to_that_message``.
+    """
+    ids = [t.get("turn_id") for t in source["turns"]]
+    if from_turn not in ids:
+        raise ThreadError(404, f"turn {from_turn} is not in thread {source['id']}")
+    turns = copy.deepcopy(source["turns"][: ids.index(from_turn) + 1])
+    if part == "message":
+        last = turns[-1]
+        turns[-1] = {"turn_id": last["turn_id"], "text": last.get("text", ""), "attachments": last.get("attachments", []),
+                     "at": last.get("at"), "reply": "", "viz": None, "state": "unanswered"}
+    return turns
+
+
+class ThreadStore:
+    """One assistant's threads, mirrored to one file each."""
+
+    def __init__(self, folder: Path, assistant: str) -> None:
+        self.folder = Path(folder)
+        self.assistant = assistant
+        self._lock = threading.Lock()
+        self._items: dict[str, dict[str, Any]] = {}
+        for item in self._load():
+            self._items[item["id"]] = item
+
+    def _load(self) -> list[dict[str, Any]]:
+        if not self.folder.is_dir():
+            return []
+        out = []
+        for path in sorted(self.folder.glob("thr_*.json")):
+            raw = path.read_bytes()  # #12617: a read error is not a bad file; it propagates
+            try:
+                item = _parse(path.stem, raw.decode("utf-8"))
+            except ValueError as e:  # JSONDecodeError and UnicodeDecodeError are ValueErrors
+                bad = path.with_suffix(".json.bad")
+                sys.stderr.write(f"threads: {path} unreadable ({e}); moved to {bad}\n")
+                os.replace(path, bad)
+                continue
+            out.append(item)
+        return out
+
+    def _save(self, item: dict[str, Any]) -> None:
+        """Write one thread atomically, then keep it in memory; the caller holds ``_lock``.
+
+        Why: a turn the file does not hold must not exist in memory either (#12617).
+        What: an ``OSError`` becomes ``ThreadError`` 500 and leaves ``_items`` as it was.
+        Test: ``test_threads.SaveFailureTests.test_store_keeps_memory_when_the_write_fails``.
+        """
+        item["updated"] = time.time()
+        path = self.folder / f"{check_thread_id(item['id'])}.json"
+        tmp = path.with_suffix(".json.tmp")
+        try:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            tmp.write_text(json.dumps(item), encoding="utf-8")
+            os.replace(tmp, path)
+        except OSError as e:
+            with contextlib.suppress(OSError):
+                tmp.unlink(missing_ok=True)
+            raise ThreadError(500, f"thread {item['id']} not saved: {e}") from e
+        self._items[item["id"]] = item
+
+    def _copy(self, tid: Any) -> dict[str, Any]:
+        """A deep copy of one thread to change; ``_save`` makes it the stored one."""
+        return copy.deepcopy(self._get(tid))
+
+    def _get(self, tid: Any) -> dict[str, Any]:
+        found = self._items.get(check_thread_id(tid))
+        if found is None:
+            raise ThreadError(404, "unknown thread")
+        return found
+
+    def create(self, default_project: Optional[str] = None, parent: Optional[str] = None,
+               origin: str = "owner", from_turn: Optional[str] = None, from_part: str = "reply") -> dict[str, Any]:
+        """A new thread, its project chosen with no input: the assistant default, else ``Unsorted``.
+
+        Why: "New thread" and "Branch from here" never ask for a project (#12616, #12617).
+        What: ``parent`` must be one of this assistant's threads; it is recorded with ``from_turn``.
+        A branch with ``from_turn`` holds the parent's turns up to and including that turn
+        (``branch_turns``); with no ``from_turn``, and for any other origin, the thread is empty.
+        Test: ``test_threads.ProjectTests.test_new_thread_takes_the_assistant_default_else_unsorted``,
+        ``test_threads_view.ThreadRouteTests.test_branch_from_here_copies_the_transcript_up_to_that_message``.
+        """
+        if origin not in ("owner", "branch", "task"):
+            raise ThreadError(400, "origin is owner, branch or task")
+        if origin == "branch" and parent is None:  # #12616: "Branch from here" always names its parent
+            raise ThreadError(400, "a branch needs its parent thread")
+        if from_part not in BRANCH_PARTS:
+            raise ThreadError(400, "from_part is message or reply")
+        now = time.time()
+        item = {
+            "id": "thr_" + secrets.token_hex(8), "assistant": self.assistant, "name": "New thread",
+            "name_source": "new", "project": default_project or UNSORTED,
+            "project_source": "assistant-default" if default_project else "unsorted",
+            "parent": None, "origin": origin, "from_turn": None, "from_part": None, "created": now, "updated": now,
+            "turns": [],
+        }
+        with self._lock:
+            if parent is not None:
+                source = self._get(parent)
+                item["parent"], item["from_turn"] = parent, (str(from_turn)[:64] if from_turn else None)
+                if origin == "branch" and from_turn:  # #12616: the child holds the transcript up to that message
+                    item["turns"] = branch_turns(source, str(from_turn), from_part)
+                    item["from_part"] = from_part
+                    item["name"], item["name_source"] = source["name"], "branch"
+            self._save(item)
+            return self._summary(item)
+
+    @staticmethod
+    def _summary(item: dict[str, Any]) -> dict[str, Any]:
+        return {**{k: item.get(k) for k in SUMMARY_KEYS}, "turn_count": len(item["turns"])}
+
+    def summaries(self) -> list[dict[str, Any]]:
+        """Every thread without its turns, newest first."""
+        with self._lock:
+            items = [self._summary(t) for t in self._items.values()]
+        return sorted(items, key=lambda t: t["updated"], reverse=True)
+
+    def summary(self, tid: Any) -> dict[str, Any]:
+        with self._lock:
+            return self._summary(self._get(tid))
+
+    def get(self, tid: Any) -> dict[str, Any]:
+        """The whole thread, turns included (a deep copy)."""
+        with self._lock:
+            return json.loads(json.dumps(self._get(tid)))
+
+    def projects(self) -> list[str]:
+        with self._lock:
+            return sorted({t["project"] for t in self._items.values()})
+
+    def _auto_project(self, item: dict[str, Any], project: str, source: str) -> None:
+        """#12617: an automatic choice replaces only a weaker automatic one; never a manual one."""
+        current = item.get("project_source")
+        if current in AUTO_RANK and AUTO_RANK[source] > AUTO_RANK[current]:
+            item["project"], item["project_source"] = project, source
+
+    def add_turn(self, tid: Any, turn_id: str, text: str, atts: list[dict[str, Any]]) -> dict[str, Any]:
+        """Record the owner's message; the first one names the thread and a root file sets its project.
+
+        Test: ``test_threads.StreamNameTests.test_first_message_names_the_thread_until_a_model_name``,
+        ``test_threads.ProjectTests.test_first_root_file_sets_the_project``.
+        """
+        project = root_project(atts)  # #12617: refused before anything changes
+        with self._lock:
+            item = self._copy(tid)
+            if not item["turns"] and item["name_source"] == "new":
+                item["name"], item["name_source"] = first_words(text, atts), "first-message"
+            if project:
+                self._auto_project(item, project, "root")
+            item["turns"].append({"turn_id": turn_id, "text": text, "attachments": atts, "at": time.time(),
+                                  "reply": "", "viz": None, "state": "open"})
+            self._save(item)
+            return self._summary(item)
+
+    def finish_turn(self, tid: Any, turn_id: str, reply: str, name: Optional[str],
+                    state: str = "done", **extra: Any) -> None:
+        """Store a reply and, when it carried one, the model's name; a reply without one keeps the name.
+
+        ``extra`` carries the turn's work record (#12615) and is stored as given.
+        A turn id the thread does not hold is a ``ThreadError`` 404, never a quiet no-op (#12617).
+        Test: ``test_threads.StreamNameTests.test_reply_without_a_name_keeps_the_current_name``,
+        ``test_threads.SaveFailureTests.test_finishing_an_unknown_turn_is_an_error``.
+        """
+        with self._lock:
+            item = self._copy(tid)
+            turn = next((t for t in item["turns"] if t["turn_id"] == turn_id), None)
+            if turn is None:
+                raise ThreadError(404, f"turn {turn_id} is not in thread {item['id']}")
+            turn.update(reply=reply, state=state, **extra)
+            if name:
+                item["name"], item["name_source"] = name, "model"
+            self._save(item)
+
+    def set_project(self, tid: Any, project: Any) -> dict[str, Any]:
+        """The owner's choice; recorded as ``manual`` and kept from then on.
+
+        Test: ``test_threads.ProjectTests.test_manual_choice_survives_a_later_root_file``.
+        """
+        choice = check_project(project)
+        with self._lock:
+            item = self._copy(tid)
+            item["project"], item["project_source"] = choice, "manual"
+            self._save(item)
+            return self._summary(item)
+

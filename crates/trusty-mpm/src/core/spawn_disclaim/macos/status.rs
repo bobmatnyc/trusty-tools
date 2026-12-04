@@ -204,7 +204,21 @@ fn spawn_pid_inherit_disclaimed(cmd: &Command) -> io::Result<libc::pid_t> {
 /// What: see the module docs.
 /// Test: `super::super::tests::disclaimed_status_*`.
 pub(crate) fn spawn_status_inherit_disclaimed(cmd: &mut Command) -> io::Result<ExitStatus> {
+    spawn_status_inherit_disclaimed_with_pid(cmd, |_| {})
+}
+
+/// [`spawn_status_inherit_disclaimed`] that hands the child's pid to
+/// `on_spawn` after the spawn and before the reap.
+///
+/// Test: `disclaimed_status_with_pid_hands_over_the_childs_own_pid_12308`.
+pub(crate) fn spawn_status_inherit_disclaimed_with_pid(
+    cmd: &mut Command,
+    on_spawn: impl FnOnce(u32),
+) -> io::Result<ExitStatus> {
     let pid = spawn_pid_inherit_disclaimed(cmd)?;
+    // #12308: the launch shim records the Architect `claude` by this pid.
+    // A successful posix_spawnp always yields a positive pid.
+    on_spawn(pid.unsigned_abs());
     wait_for(pid)
 }
 

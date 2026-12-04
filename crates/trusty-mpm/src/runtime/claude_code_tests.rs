@@ -209,7 +209,7 @@ fn build_prompt_file_writes_resolved_prompt_for_project() {
 #[serial_test::serial]
 fn build_prompt_file_refreshes_the_compiled_prompt() {
     // Why (#4752 review, HIGH 3): `resume_managed` never calls `prepare_session*`
-    // on its healthy path — it goes `resume_self_heal` → `ensure_status_line` →
+    // on its healthy path — it goes `resume_self_heal` →
     // `ensure_deployment_complete` → `spawn_resume`, and `spawn_resume` builds
     // its prompt here. Before this fix, every resume, guided-resume and
     // crash-recovery launch ran a prompt that never reached the compiled path.
@@ -1105,22 +1105,16 @@ fn prepare_managed_config_writes_no_mcp_json_and_no_approval() {
     }
 }
 
-/// THE #7490 REGRESSION TEST at the seam every resume path shares — fails on
-/// the pre-fix code.
-///
-/// Why: `prepare_managed_config_with_exe` is what `spawn`, `spawn_resume` and
-/// the bare-`tm` in-place relaunch all reach, and before #7490 it provisioned
-/// the tm-owned config dir and left the PROJECT's `.claude/settings.json`
-/// exactly as it found it. A project whose `SessionStart` array predated the
-/// `tm hook` group therefore never gained it, however many times it was
-/// resumed — no savings row under the live Claude session id, no 💸 segment.
-/// What: seeds the incident file (memory hook only under `SessionStart`),
-/// runs the real function against a NAMED framework root (#8233) with a pinned
-/// installed-looking hook binary, and asserts the lifecycle entry arrived and
-/// the project's own entry stayed.
+/// #12077 part 4c: `prepare_managed_config_with_exe` — reached by `spawn`,
+/// `spawn_resume` and the bare-`tm` in-place relaunch — no longer merges tm's
+/// hook groups into the PROJECT's `.claude/settings.json` (the #7490 merge);
+/// each launch carries them on its `--settings` body instead.
+/// What: seeds a provisioned file, runs the real function against a NAMED
+/// framework root (#8233) with a pinned hook binary, and asserts the file is
+/// byte-identical.
 /// Test: itself.
 #[test]
-fn prepare_managed_config_merges_the_project_hook_group() {
+fn prepare_managed_config_writes_no_project_hooks_12077() {
     let root_dir = tempfile::tempdir().expect("root tempdir");
     let fw = crate::core::paths::FrameworkPaths::under(root_dir.path());
     let cwd_root = tempfile::tempdir().expect("tempdir");
@@ -1143,6 +1137,7 @@ fn prepare_managed_config_merges_the_project_hook_group() {
         .to_string(),
     )
     .expect("seed settings");
+    let before = std::fs::read(&settings).expect("read seed");
 
     prepare_managed_config_with_exe(
         &fw,
@@ -1152,17 +1147,10 @@ fn prepare_managed_config_merges_the_project_hook_group() {
     )
     .expect("a PM spawn prepares");
 
-    let after: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&settings).expect("read settings"))
-            .expect("settings is valid JSON");
-    let session_start = after["hooks"]["SessionStart"].to_string();
-    assert!(
-        session_start.contains(&format!("{} hook\"", crate::test_support::STABLE_HOOK_EXE)),
-        "every session-composition path must merge the SessionStart tm-hook group: {session_start}"
-    );
-    assert!(
-        session_start.contains("trusty-memory inbox-check"),
-        "the project's own SessionStart entry must survive: {session_start}"
+    assert_eq!(
+        std::fs::read(&settings).expect("read settings"),
+        before,
+        "#12077 part 4c: spawn, resume and relaunch write no project hooks"
     );
 }
 
@@ -2393,8 +2381,8 @@ fn managed_sandbox_goes_ahead_with_no_home_12077() {
     std::fs::create_dir_all(&ws).expect("mkdir ws");
     let config = tmp.path().join("claude-config");
     let pm = crate::core::session_profile::SessionProfile::Pm;
-    let payload =
-        super::managed_sandbox_at(&ws, None, &config, pm, false).expect("no home is not refused");
+    let payload = super::managed_sandbox_at(&ws, None, None, &config, pm, false)
+        .expect("no home is not refused");
     assert_eq!(payload, None);
     assert_no_sandbox_in(&ws);
     assert!(!config.join("settings.json").exists(), "no user-tier write");
@@ -2415,6 +2403,12 @@ fn sandbox_switch() -> (String, String) {
     )
 }
 
+/// #12077 AC3: an opted-in launch runs on its workspace tmux server only.
+fn workspace_tmux_on() -> crate::secret_source::test_env::EnvVarGuard {
+    let key = crate::session_manager::launch_server::WORKSPACE_TMUX_ENV;
+    crate::secret_source::test_env::EnvVarGuard::set(key, "1")
+}
+
 /// #12077: an opted-in adapter's spawn and resume carry the role's sandbox
 /// as inline `--settings` and set the switch for the pane's own relaunch; a
 /// default adapter carries neither; and no path writes a sandbox key.
@@ -2423,6 +2417,7 @@ fn sandbox_switch() -> (String, String) {
 fn an_opted_in_spawn_and_resume_carry_the_sandbox_inline_12077() {
     // #9123: the spawn resolves credentials, so it runs in the sandbox.
     let _creds = trusty_common::credentials::test_sandbox::CredentialSandbox::enter();
+    let _tmux = workspace_tmux_on(); // #12077 AC3
     let home = HomeGuard::set();
     let bin_dir = home.home().join("bin");
     std::fs::create_dir_all(&bin_dir).expect("mkdir bin");
@@ -2490,6 +2485,7 @@ fn an_opted_in_spawn_and_resume_carry_the_sandbox_inline_12077() {
 fn a_record_adapter_carries_the_sandbox_opt_in_12077() {
     // #9123: the spawn resolves credentials, so it runs in the sandbox.
     let _creds = trusty_common::credentials::test_sandbox::CredentialSandbox::enter();
+    let _tmux = workspace_tmux_on(); // #12077 AC3
     let home = HomeGuard::set();
     let bin_dir = home.home().join("bin");
     std::fs::create_dir_all(&bin_dir).expect("mkdir bin");
@@ -2529,6 +2525,7 @@ fn an_opted_in_inplace_relaunch_carries_the_sandbox_inline_12077() {
     use crate::secret_source::test_env::EnvVarGuard;
     // #9123: the relaunch resolves credentials, so it runs in the sandbox.
     let _creds = trusty_common::credentials::test_sandbox::CredentialSandbox::enter();
+    let _tmux = workspace_tmux_on(); // #12077 AC3
     let home = HomeGuard::set();
     let bin_dir = home.home().join("bin");
     std::fs::create_dir_all(&bin_dir).expect("mkdir bin");
@@ -2569,7 +2566,8 @@ fn a_managed_launch_refuses_an_opt_in_with_no_home_12077() {
     std::fs::create_dir_all(&ws).expect("mkdir ws");
     let config = tmp.path().join("claude-config");
     let pm = crate::core::session_profile::SessionProfile::Pm;
-    let err = super::managed_sandbox_at(&ws, None, &config, pm, true).expect_err("refused");
+    let err =
+        super::managed_sandbox_at(&ws, None, Some("1"), &config, pm, true).expect_err("refused");
     let text = err.to_string();
     assert!(text.contains("TM_CLAUDE_SANDBOX"), "{text}");
     assert!(text.contains("home"), "{text}");
@@ -2620,7 +2618,7 @@ fn an_opted_in_managed_launch_keeps_the_role_record_without_the_env_12077() {
     let _unset = EnvVarGuard::unset(SANDBOX_OPT_IN_ENV);
     let (_tmp, ws, home, config) = record_workspace();
     let pm = crate::core::session_profile::SessionProfile::Pm;
-    super::managed_sandbox_at(&ws, Some(&home), &config, pm, true).expect("opted in");
+    super::managed_sandbox_at(&ws, Some(&home), Some("1"), &config, pm, true).expect("opted in");
     assert!(
         ws.join(".trusty-mpm").join(ROLE_RECORD_FILE).exists(),
         "an opted-in launch keeps the record whatever the daemon's env says"
@@ -2637,7 +2635,7 @@ fn a_default_managed_launch_deletes_the_role_record_despite_the_env_12077() {
     let _on = EnvVarGuard::set(SANDBOX_OPT_IN_ENV, "1");
     let (_tmp, ws, home, config) = record_workspace();
     let pm = crate::core::session_profile::SessionProfile::Pm;
-    super::managed_sandbox_at(&ws, Some(&home), &config, pm, false).expect("default");
+    super::managed_sandbox_at(&ws, Some(&home), None, &config, pm, false).expect("default");
     assert!(
         !ws.join(".trusty-mpm").join(ROLE_RECORD_FILE).exists(),
         "a launch that did not opt in deletes the record whatever the env says"
@@ -2712,6 +2710,7 @@ fn a_cli_adapter_honours_the_process_switch_12077() {
     use crate::secret_source::test_env::EnvVarGuard;
     // #9123: the spawn resolves credentials, so it runs in the sandbox.
     let _creds = trusty_common::credentials::test_sandbox::CredentialSandbox::enter();
+    let _tmux = workspace_tmux_on(); // #12077 AC3
     let home = HomeGuard::set();
     let bin_dir = home.home().join("bin");
     std::fs::create_dir_all(&bin_dir).expect("mkdir bin");

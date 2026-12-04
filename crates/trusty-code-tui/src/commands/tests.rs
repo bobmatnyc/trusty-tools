@@ -309,11 +309,9 @@ async fn dispatch_forward_clears_busy_set_by_submit_line_when_opening_picker() {
 }
 
 /// Companion to the above: with `busy` correctly cleared, an Up-arrow while
-/// the picker is open must NOT signal `pending_cancel` — `apply_up`
-/// (`crate::app::reduce`) only fires the cancel-in-flight signal when
-/// `busy` is true, so a stuck `busy` would have caused a spurious
-/// `engine.cancel_session()` the next time a picker-open Up arrow was
-/// drained.
+/// the picker is open must NOT signal `pending_cancel`. #12453 (I2): Up
+/// never cancels now (`crate::app::reduce::apply_up`); this pins that the
+/// picker path keeps it that way.
 #[tokio::test]
 async fn dispatch_forward_prevents_spurious_cancel_from_up_arrow_while_picker_open() {
     use crate::app::apply;

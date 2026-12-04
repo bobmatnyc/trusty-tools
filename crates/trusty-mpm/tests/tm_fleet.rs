@@ -6,7 +6,8 @@
 //! supervisor stamp, and that `status` exits 1 until it does.
 //! What: each test owns a scratch HOME and its own tmux server directory
 //! (`TMUX_TMPDIR`, with `TMUX_SOCKET` removed), and puts a fake `claude` and
-//! a fake `launchctl` (#11961) first on `PATH`; the server is
+//! a fake `launchctl` (#11961) first on `PATH`, in the pane's login shell
+//! too, each run once before `tm` sees it (#12442); the server is
 //! killed when the test ends. Nothing reaches the operator's home or tmux.
 //! Test: `cargo test -p trusty-mpm --test integration tm_fleet::`.
 
@@ -73,8 +74,12 @@ impl FleetEnv {
             ),
         )
         .expect("fake launchctl");
+        warm(&claude, &["--version"]);
+        warm(&bin.path().join("launchctl"), &["warm"]);
+        let home = tempfile::tempdir().expect("scratch home");
+        pin_pane_path(home.path(), bin.path());
         Self {
-            home: tempfile::tempdir().expect("scratch home"),
+            home,
             // Short path: tmux refuses a socket path over `sun_path` (104 bytes).
             tmux_dir: tempfile::Builder::new()
                 .prefix("tmf")
@@ -252,23 +257,33 @@ impl FleetEnv {
     }
 
     /// Put a `tmux` first on `tm`'s `PATH` that runs the real one, except
-    /// that it fails a `#{pane_pid}` read while [`PANE_UNREADABLE`] exists and
-    /// a `kill-session` while [`KILL_FAILS`] exists (#8981 round 2).
+    /// that it fails a `#{pane_pid}` read while [`PANE_UNREADABLE`] exists,
+    /// a `kill-session` while [`KILL_FAILS`] exists (#8981 round 2), and a
+    /// `show-environment` of the launch shim's note while [`NOTE_UNREADABLE`]
+    /// exists, and the shim's write of that note (a `set-environment` without
+    /// `-u`) while [`NOTE_UNWRITTEN`] exists (#12378).
     fn wrap_tmux(&self) {
         let real = trusty_common::bin_resolve::resolve_binary("tmux").expect("tmux on PATH");
         let marker = |name: &str| self.bin.path().join(name).display().to_string();
         let script = format!(
-            "#!/bin/sh\nfor arg in \"$@\"; do\n  case \"$arg\" in\n    \
+            "#!/bin/sh\nshow=\nset=\nunset=\nfor arg in \"$@\"; do\n  case \"$arg\" in\n    \
              '#{{pane_pid}}') [ -e {pane:?} ] && {{ echo 'pane unreadable' >&2; exit 1; }};;\n    \
-             kill-session) [ -e {kill:?} ] && {{ echo 'kill refused' >&2; exit 1; }};;\n  \
+             kill-session) [ -e {kill:?} ] && {{ echo 'kill refused' >&2; exit 1; }};;\n    \
+             show-environment) show=1;;\n    set-environment) set=1;;\n    -u) unset=1;;\n    \
+             TM_ARCHITECT_RECORD_FAILED) [ -n \"$show\" ] && [ -e {note:?} ] && \
+             {{ echo 'note unreadable' >&2; exit 1; }}; [ -n \"$set\" ] && [ -z \"$unset\" ] \
+             && [ -e {unwritten:?} ] && {{ echo 'note unwritten' >&2; exit 1; }};;\n  \
              esac\ndone\nexec {real:?} \"$@\"\n",
             pane = marker(PANE_UNREADABLE),
             kill = marker(KILL_FAILS),
+            note = marker(NOTE_UNREADABLE),
+            unwritten = marker(NOTE_UNWRITTEN),
             real = real.display().to_string(),
         );
         let tmux = self.bin.path().join("tmux");
         // See #10248
         trusty_common::exec_stub::write_executable(&tmux, script).expect("tmux wrapper");
+        warm(&tmux, &["-V"]);
     }
 
     /// Create the marker `name` in the fake `bin` dir.
@@ -355,6 +370,38 @@ impl FleetEnv {
     }
 }
 
+/// Run a freshly written stub once, before any `tm` time limit applies.
+///
+/// Why: #12442 — macOS checks a new executable file on its first exec. Under
+/// load that check took up to ~37 s for a two-line script, against `tm`'s 5 s
+/// `claude --version` probe and 10 s pane wait; a second exec took ~15 ms.
+/// What: runs `path` with `args` and drops the output; only the first-exec
+/// check is wanted. A spawn error panics.
+fn warm(path: &Path, args: &[&str]) {
+    Command::new(path)
+        .args(args)
+        .output()
+        .unwrap_or_else(|e| panic!("warm {}: {e}", path.display()));
+}
+
+/// Put `bin` first on the `PATH` of a login shell under `home`.
+///
+/// Why: #12442 — a tmux pane runs a login shell, and on macOS its system
+/// profile (`path_helper`) moves `/etc/paths` and `/etc/paths.d` (Homebrew)
+/// ahead of the inherited `PATH`. The pane's launch shim then ran the host
+/// `tmux`, not the fake one, so the #12378 note-write fault never fired.
+/// What: writes `~/.zprofile` (zsh) and `~/.profile` (sh, bash), read after
+/// the system profile, each prepending `bin`.
+fn pin_pane_path(home: &Path, bin: &Path) {
+    let line = format!(
+        "PATH={:?}:\"$PATH\"; export PATH\n",
+        bin.display().to_string()
+    );
+    for profile in [".zprofile", ".profile"] {
+        std::fs::write(home.join(profile), &line).expect("scratch login profile");
+    }
+}
+
 /// SIGTERM `pid` and wait up to 10 s for it to go.
 fn kill_and_wait(pid: u32) {
     let _ = Command::new("kill").arg(pid.to_string()).status();
@@ -403,6 +450,14 @@ const VERSION_FAILS: &str = "version-fails";
 
 /// The marker that makes [`FleetEnv::wrap_tmux`]'s tmux fail a kill-session.
 const KILL_FAILS: &str = "kill-fails";
+
+/// The marker that makes [`FleetEnv::wrap_tmux`]'s tmux fail a read of the
+/// launch shim's record note (#12378).
+const NOTE_UNREADABLE: &str = "note-unreadable";
+
+/// The marker that makes [`FleetEnv::wrap_tmux`]'s tmux fail the launch
+/// shim's write of its record note (#12378).
+const NOTE_UNWRITTEN: &str = "note-unwritten";
 
 /// The value after `flag` in one launch's argv.
 fn flag_value<'a>(argv: &'a [String], flag: &str) -> Option<&'a str> {
@@ -1107,6 +1162,14 @@ impl ReadOnlyRecords {
         let records = root.join("architect-launch");
         std::fs::create_dir_all(records.join("launch-grants")).unwrap();
         std::fs::set_permissions(&records, std::fs::Permissions::from_mode(0o500)).unwrap();
+        // #12513: a writable directory (e.g. run as root) would let the record
+        // write succeed and fail the caller on an unrelated assertion.
+        let probe = records.join("write-probe");
+        assert!(
+            std::fs::write(&probe, "").is_err(),
+            "{} accepts writes at mode 0500; run the test as a non-root user",
+            records.display()
+        );
         Self(records)
     }
 }
@@ -1161,6 +1224,62 @@ fn fleet_init_fails_and_stops_the_architect_when_its_record_cannot_be_written() 
         .and_then(|rest| rest.split(':').next()?.trim().parse().ok())
         .unwrap_or_else(|| panic!("the fake claude started: {}", text(&out)));
     wait_gone(pid);
+}
+
+/// #12378 Fail-Open Check: when the shim stops its unrecorded `claude` and
+/// its note cannot be read, `init` finds no `claude`, cannot rule out the
+/// shim's failure, and exits 1. It warned and exited 0.
+#[test]
+fn fleet_init_fails_when_no_claude_appears_and_the_shim_note_cannot_be_read_12378() {
+    assert_unrecorded_init_fails(
+        NOTE_UNREADABLE,
+        &[
+            "the launch shim's record note could not be read",
+            "note unreadable",
+        ],
+    );
+}
+
+/// #12378 Fail-Open Check: when the shim stops its unrecorded `claude` and
+/// cannot write its note, `init` finds no `claude`, no note and no live shim
+/// launch record, and exits 1. It warned and exited 0.
+#[test]
+fn fleet_init_fails_when_no_claude_appears_and_the_shim_never_wrote_its_note_12378() {
+    assert_unrecorded_init_fails(
+        NOTE_UNWRITTEN,
+        &["no live process holds the launch shim's record for tm-architect"],
+    );
+}
+
+/// `init` with a read-only launch record directory and `marker` set on the
+/// wrapped tmux exits 1, its stderr holds each of `needles`, and nothing of
+/// the Architect runs afterwards (#12378).
+///
+/// What: the shim's record write fails on the read-only directory, and
+/// [`PANE_UNREADABLE`] makes `init`'s pane probe find no `claude` at once.
+/// #12513: without it, `init` could find the shim's `claude` before the shim
+/// stopped it and fail on its own record write instead (always on macOS).
+fn assert_unrecorded_init_fails(marker: &str, needles: &[&str]) {
+    let env = FleetEnv::new();
+    let dir = env.dir();
+    let _records = ReadOnlyRecords::new(&env.home.path().join(MPM_DIR_NAME));
+    env.wrap_tmux();
+    env.mark(PANE_UNREADABLE);
+    env.mark(marker);
+    let out = env.tm(&["fleet", "init", "--dir", dir_arg(&dir)]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("the Architect was started but NOT bound")
+            && needles.iter().all(|n| stderr.contains(n)),
+        "{}",
+        text(&out)
+    );
+    assert!(!env.has_session("tm-architect"), "{}", text(&out));
+    assert!(!env.has_session("tm-architect-poll"), "the poller started");
+    for pid in launch_pids(&env) {
+        wait_gone(pid);
+    }
 }
 
 /// #11270: a launch grant that cannot be written fails `init` before the
@@ -1561,6 +1680,7 @@ fn fleet_relaunch_exits_1_when_the_new_claude_cannot_be_recorded() {
     let dir = env.dir();
     let out = env.tm(&["fleet", "init", "--dir", dir_arg(&dir)]);
     assert!(out.status.success(), "{}", text(&out));
+    let old = only_record(&env);
     let records = env.home.path().join(MPM_DIR_NAME).join("architect-launch");
     std::fs::remove_dir_all(&records).unwrap();
     let _records = ReadOnlyRecords::new(&env.home.path().join(MPM_DIR_NAME));
@@ -1576,15 +1696,35 @@ fn fleet_relaunch_exits_1_when_the_new_claude_cannot_be_recorded() {
         "{}",
         text(&out)
     );
-    let new = *launch_pids(&env).last().expect("the new claude started");
+    // #12442: take the stopped PID from tm's own error, not the fake's PID
+    // log — the shim SIGTERMs its unrecorded child at spawn, which can land
+    // before the fake `claude` appends its line (as #10783 for `init`).
+    let stopped = ", so no Architect runs unbound";
+    let new: u32 = stderr
+        .split(stopped)
+        .next()
+        .filter(|head| head.len() < stderr.len())
+        .and_then(|head| {
+            head.rsplit("stopped claude pid ")
+                .next()?
+                .trim()
+                .parse()
+                .ok()
+        })
+        .unwrap_or_else(|| panic!("no stopped new claude: {}", text(&out)));
+    assert_ne!(
+        new,
+        old,
+        "the old claude was named as the new: {}",
+        text(&out)
+    );
     assert!(
-        stderr.contains(&format!(
-            "stopped claude pid {new}, so no Architect runs unbound"
-        )),
+        stderr.contains(&format!("stopped claude pid {old} in tmux session")),
         "{}",
         text(&out)
     );
     wait_gone(new);
+    wait_gone(old);
     assert!(
         env.has_session("tm-architect"),
         "relaunch keeps the session"
@@ -2320,6 +2460,7 @@ fn fleet_init_never_reaches_the_server_an_inherited_tmux_names_10701() {
         ),
     )
     .expect("tmux logger");
+    warm(&env.bin.path().join("tmux"), &["-V"]);
     let dir = env.dir();
     let tmux_env = decoy.tmux_env();
     let out = env.tm_in_session(

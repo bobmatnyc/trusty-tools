@@ -16,7 +16,7 @@ wakes as unknown; ack/progress/fyi are held, unless the text asks for a ruling
 (`?` or approve|choose|which), which raises it to a wake. `read_new` reads by byte
 offset and drops a repeat of (session, kind, pr, head, text) within 30 min.
 fleet-poll.py calls `skip_backlog` then `poll_step` each cycle (#10764); an MCP message's wake text
-carries the `origin` prefix.
+carries the `origin` prefix. `step` holds a wake for an MCP message already acked or replied (#11826).
 Cursor commands (D39): `unread [--wake-only]`, `ack <id>... --outcome T [--no-reply-needed]`, `ack-through <id> --outcome T [--no-reply-needed]`,
 `push-due [--mark]` (logic in pm_cursor.py; acks go to inbox/pm-acks.jsonl).
 Test: scripts/test_pm_intake.py, scripts/test_pm_cursor.py, tests/test_pm_intake_receipt.py
@@ -119,6 +119,12 @@ def read_new(state, path=None):
     return out
 
 
+def _answered(msg, mid):
+    """True for an MCP-channel message whose id already has an ack row or a reply row."""
+    import pm_cursor   # lazy: pm_cursor imports this module
+    return pm_cursor.is_mcp(msg) and (mid in pm_cursor.acked_ids() or mid in pm_cursor.replied_ids())
+
+
 def step(state, alert_fn, now):
     """(wake alerts, triage records for every message). Reads the queue once."""
     alerts, recs = [], []
@@ -128,6 +134,8 @@ def step(state, alert_fn, now):
             decision, reason = "hold", "duplicate within 30 min"
         session = str(msg.get("session") or "")
         mid = msg_id(line)
+        if decision == "wake" and _answered(msg, mid):   # #11826: an MCP message already acked or replied wakes no one
+            decision, reason = "hold", "mcp message already acked or replied"
         recs.append({"ts": iso(now), "id": mid, "kind": "pm_message", "session": session,
                      "decision": "wake" if decision == "wake" else "log",
                      "path": "rule:pm_intake", "reason": reason})

@@ -36,6 +36,10 @@
 //!
 //! [`AgentLoop::run_with_transcript`]: crate::agent_loop::AgentLoop::run_with_transcript
 
+// #12518: per-run cache placement.
+mod cache_placement;
+#[cfg(test)]
+mod cache_placement_tests;
 mod cadence;
 mod compaction;
 #[path = "compaction_control.rs"]
@@ -571,6 +575,10 @@ impl AgentLoop {
         transcript: &mut Transcript,
         task: &str,
     ) -> Result<AgentOutput, AgentLoopError> {
+        // #12518: a set but unreadable override fails before any model call.
+        crate::provider::RequestOverrides::resolved().map_err(|e| {
+            AgentLoopError::Llm(crate::llm::InferenceError::Provider(e.to_string()))
+        })?;
         let mark = transcript.assistant_text_mark();
         let mut perf = PerfCollector::new(0, PERF_WORKFLOW, task);
 
@@ -957,7 +965,7 @@ impl AgentLoop {
     /// any turn (e.g. a real `write_file`) needing more than 1024 tokens.
     /// What: Clones the transcript messages, attaches tools (when any), and sets
     /// `tool_choice = "auto"` so the model may call tools but isn't forced to.
-    /// (#2156) When [`Self::prompt_cache_enabled`] is `true`, marks the LAST
+    /// (#2156) When [`Self::cache_placement`] places all three, marks the LAST
     /// tool definition and the system-role message with an ephemeral
     /// prompt-cache breakpoint — the byte-stable prefix this turn resends
     /// unchanged from the last — AND (rolling-history follow-up to #2260)
@@ -985,25 +993,18 @@ impl AgentLoop {
     /// `build_request_sets_detailed_usage_for_openrouter` covers the
     /// detailed-usage gate.
     fn build_request(&self, transcript: &Transcript, schemas: &[ToolDefinition]) -> ChatRequest {
-        let cache_prefix = self.prompt_cache_enabled();
         let provider = crate::provider::provider_for(&self.config.model);
-
-        let tools = if schemas.is_empty() {
-            None
-        } else {
-            let mut schemas = schemas.to_vec();
-            if cache_prefix {
-                mark_cache_breakpoint_on_tools(&mut schemas);
-            }
-            Some(schemas)
-        };
+        let mut tools = (!schemas.is_empty()).then(|| schemas.to_vec());
         let tool_choice = tools.as_ref().map(|_| Value::String("auto".to_string()));
-
         let mut messages = transcript.to_messages();
-        if cache_prefix {
-            mark_cache_breakpoint_on_system(&mut messages);
-            mark_cache_breakpoint_on_history(&mut messages);
-        }
+        // #12518: the placement is the pair table's unless a run forces one.
+        cache_placement::place(self.cache_placement(), &mut messages, tools.as_mut());
+        let (model, overrides) = (
+            &self.config.model,
+            crate::provider::RequestOverrides::current(),
+        );
+        let dropped = crate::provider::request_overrides::DroppedMarkers::global();
+        cache_placement::drop_unsendable(model, overrides, &mut messages, tools.as_mut(), dropped);
 
         let usage = provider
             .wants_detailed_usage()
@@ -1036,16 +1037,19 @@ impl AgentLoop {
     /// resolved `Provider::supports_prompt_caching` so a model/backend whose
     /// `cache_control` passthrough hasn't been verified never receives the
     /// marker.
-    /// What: `true` only when `self.config.mode == HarnessMode::DailyDriver`
-    /// AND `crate::provider::provider_for(&self.config.model)
-    /// .supports_prompt_caching()` is `true`.
+    /// What: all three markers only when `self.config.mode ==
+    /// HarnessMode::DailyDriver` AND `crate::provider::pair_capabilities(&self.config.model)
+    /// .prompt_caching` is `true` (#12518; the backend's own answer for a
+    /// pair with no table row); a run-forced placement wins
+    /// (`cache_placement::placement_for`).
     /// Test: `agent_loop::tests::daily_driver_anthropic_model_marks_cache_breakpoints`,
     /// `agent_loop::tests::daily_driver_bedrock_model_marks_cache_breakpoints`,
     /// `agent_loop::tests::parity_mode_never_marks_cache_breakpoints`,
-    /// `agent_loop::tests::non_anthropic_model_never_marks_cache_breakpoints`.
-    fn prompt_cache_enabled(&self) -> bool {
-        self.config.mode == HarnessMode::DailyDriver
-            && crate::provider::provider_for(&self.config.model).supports_prompt_caching()
+    /// `agent_loop::tests::non_anthropic_model_never_marks_cache_breakpoints`,
+    /// `agent_loop::cache_placement_tests::forced_placement_applies_to_every_pair_and_mode`.
+    fn cache_placement(&self) -> crate::provider::CachePlacement {
+        let overrides = crate::provider::RequestOverrides::current();
+        cache_placement::placement_for(&self.config.model, self.config.mode, overrides)
     }
 
     /// Convert the registry's raw JSON schemas into typed `ToolDefinition`s.

@@ -50,6 +50,19 @@ pub fn python_dumps(value: &Value, sort_keys: bool) -> String {
     )
 }
 
+/// Python's `json.dumps(value, indent=2, sort_keys=True)`: ASCII escapes,
+/// no trailing newline.
+// #12287: the lifecycle's `--json`, state file and memory manifest.
+pub fn python_pretty(value: &Value) -> String {
+    render(
+        value,
+        Style {
+            ensure_ascii: true,
+            ..PRETTY
+        },
+    )
+}
+
 /// Python's `json.dumps(value, ensure_ascii=False)`: default separators,
 /// keys in map order, UTF-8 kept.
 pub fn python_dumps_utf8(value: &Value) -> String {

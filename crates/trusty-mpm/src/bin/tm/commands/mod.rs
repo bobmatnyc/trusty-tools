@@ -29,6 +29,8 @@ pub(crate) mod architect_restore;
 pub(crate) mod architect_dashboard;
 // #9167: the poller's wakes as trusty-events `message` events.
 pub(crate) mod architect_messages;
+// #9171: `tm architect sched`, the installed scheduler run through `require()`.
+pub(crate) mod architect_sched;
 pub(crate) mod auth;
 // #6274: `tm` in a plain directory initializes a repository there instead of
 // refusing; both the guided default and `tm launch` call it before detection.
@@ -92,6 +94,8 @@ pub(crate) mod build_lease_target;
 pub(crate) mod build_lease_where;
 pub(crate) mod doctor_builder_cap;
 // #8454 S2c: the read-only channel route policy rows.
+// #10119: `tm channels routes list|add|remove`.
+pub(crate) mod channels_routes;
 pub(crate) mod doctor_channels;
 // #9741: the egress guard's policy readiness row.
 pub(crate) mod doctor_channels_egress;
@@ -100,6 +104,8 @@ pub(crate) mod doctor_slot_pool;
 // #10212: a bounded entry count of each shared target's and slot's debug/deps.
 pub(crate) mod doctor_deps_budget;
 pub(crate) mod doctor_session_target_dir;
+// #8692: a raw cargo compiling in a shared CARGO_TARGET_DIR, outside the lease.
+pub(crate) mod doctor_raw_cargo;
 // #10212: `tm doctor --rotate-deps`, the operator rotation of an oversized `debug/`.
 pub(crate) mod doctor_rotate_deps;
 // #6336: the standalone `tm doctor` — the battery runs in-process and the
@@ -206,9 +212,11 @@ pub(crate) mod managed_render;
 pub(crate) mod managed_root;
 pub(crate) mod managed_route;
 pub(crate) mod managed_workspace;
+// #10184: `tm skills source|sync`.
 pub(crate) mod manager;
 pub(crate) mod mcp;
 pub(crate) mod memory;
+pub(crate) mod skill_sources;
 // #8782: the per-project prune-worktrees preview and its scope checks.
 pub(crate) mod prune_preview;
 // #7619: the streamed prune-worktrees reader.
@@ -229,6 +237,9 @@ pub(crate) mod pane_identity;
 pub(crate) mod picker_delete;
 pub(crate) mod picker_delete_glob;
 pub(crate) mod picker_launch_new;
+// #9879: `tm prompt`, one headless PM run, and its child runner.
+pub(crate) mod prompt;
+pub(crate) mod prompt_run;
 // #7688: the `tm prompt-feedback` read-back and the capture hook behind it.
 pub(crate) mod prompt_feedback_cli;
 pub(crate) mod prompt_feedback_hook;
@@ -352,6 +363,8 @@ pub(crate) mod push_guard;
 // #9313: `tm sessions rebind` — re-bind a record to its live tmux pane.
 pub(crate) mod rebind;
 pub(crate) mod reconcile_worktrees;
+// #10329: `tm sessions resume --all` — restore every stopped managed session.
+pub(crate) mod resume_all;
 // #4912: `tm register` positional resolution — URL first, alias optional, with
 // the legacy alias-first order still accepted.
 pub(crate) mod register_args;

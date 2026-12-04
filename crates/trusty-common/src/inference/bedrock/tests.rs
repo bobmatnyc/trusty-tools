@@ -32,8 +32,8 @@ use super::convert::{
 };
 use super::stream::{ConverseEventSource, drive, mid_stream_error_message};
 use super::{
-    BedrockAdapter, DEFAULT_REGION, bedrock_model_id, build_converse_parts, resolve_bedrock_region,
-    resolve_region_from,
+    BedrockAdapter, DEFAULT_REGION, bedrock_model_id, build_converse_parts,
+    request_fields_document, resolve_bedrock_region, resolve_region_from,
 };
 use crate::inference::adapter::InferenceAdapter;
 use crate::inference::error::InferenceError;
@@ -343,6 +343,7 @@ fn build_converse_messages_merges_consecutive_tool_results() {
         tool_call_id: None,
         name: None,
         cache_control: None,
+        reasoning: Vec::new(),
     });
     req.messages
         .push(ChatMessage::tool_result("call_1", "get_weather", "72F"));
@@ -383,6 +384,7 @@ fn build_converse_messages_maps_tool_use_arguments_to_document() {
         tool_call_id: None,
         name: None,
         cache_control: None,
+        reasoning: Vec::new(),
     });
 
     let (_, messages) = build_converse_messages(&req).expect("convert");
@@ -471,6 +473,7 @@ fn enforce_tool_pairing_synthesizes_placeholder_for_unanswered_tool_use() {
         tool_call_id: None,
         name: None,
         cache_control: None,
+        reasoning: Vec::new(),
     });
 
     let (_, messages) = build_converse_messages(&req).expect("convert");
@@ -519,6 +522,7 @@ fn enforce_tool_pairing_leaves_valid_conversation_unchanged() {
         tool_call_id: None,
         name: None,
         cache_control: None,
+        reasoning: Vec::new(),
     });
     req.messages
         .push(ChatMessage::tool_result("call_1", "bash", "ok"));
@@ -1680,4 +1684,29 @@ fn mid_stream_error_message_masks_arn_account_ids() {
         msg.starts_with("ConverseStream failed mid-stream (model="),
         "{msg}"
     );
+}
+
+/// Why (#12518): `additionalModelRequestFields` must be an object, and a
+/// caller's mistake must fail before AWS is called.
+/// What: `None` stays `None`; an `anthropic_beta` object converts key and
+/// list intact; a non-object is an error.
+/// Test: this test.
+#[test]
+fn request_fields_document_accepts_only_an_object() {
+    use aws_smithy_types::Document;
+
+    assert!(matches!(request_fields_document(None), Ok(None)));
+
+    let fields = json!({"anthropic_beta": ["context-1m-2025-08-07"]});
+    let Ok(Some(Document::Object(map))) = request_fields_document(Some(&fields)) else {
+        panic!("an object converts to a Document object");
+    };
+    assert_eq!(
+        map.get("anthropic_beta"),
+        Some(&Document::Array(vec![Document::String(
+            "context-1m-2025-08-07".into()
+        )]))
+    );
+
+    assert!(request_fields_document(Some(&json!(["not", "an", "object"]))).is_err());
 }

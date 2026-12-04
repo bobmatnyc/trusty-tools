@@ -12,6 +12,11 @@
 
 use std::process::Command;
 
+use trusty_installer::commands::stable_set::STACK_VERSION;
+
+/// The Phase-0 placeholder `tctl version` printed before #12477.
+const SCAFFOLD: &str = "0.0.0-scaffold";
+
 /// Run `trusty-installer <args>` and return its stdout, asserting exit 0.
 fn run_version(args: &[&str]) -> String {
     let out = Command::new(env!("CARGO_BIN_EXE_trusty-installer"))
@@ -29,13 +34,15 @@ fn run_version(args: &[&str]) -> String {
 }
 
 /// Why: the human line is what an operator pastes into a bug report.
-/// What: asserts it names the crate version and the Phase-0 stack version.
+/// What: asserts it names the crate version and the stack release from
+/// `stable_set::STACK_VERSION`, never the scaffold placeholder (#12477).
 /// Test: This is the test.
 #[test]
 fn version_human_line_names_tool_and_stack_version() {
     let stdout = run_version(&["version"]);
+    assert!(!stdout.contains(SCAFFOLD), "{stdout}");
     let want = format!(
-        "trusty-installer v{}  stack_version: 0.0.0-scaffold",
+        "trusty-installer v{}  stack_version: {STACK_VERSION}",
         env!("CARGO_PKG_VERSION")
     );
     assert!(stdout.contains(&want), "{stdout}");
@@ -50,7 +57,9 @@ fn version_json_is_the_capability_discovery_object() {
     let v: serde_json::Value = serde_json::from_str(&stdout).expect("stdout is JSON");
     assert_eq!(v["tool"], "trusty-installer");
     assert_eq!(v["tool_version"], env!("CARGO_PKG_VERSION"));
-    assert_eq!(v["stack_version"], "0.0.0-scaffold");
+    // #12477: the stack release, from one named constant.
+    assert_ne!(v["stack_version"], SCAFFOLD);
+    assert_eq!(v["stack_version"], STACK_VERSION);
     assert_eq!(v["contract_floor"], 1);
     assert_eq!(v["contract_target"], 1);
 }

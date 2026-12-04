@@ -891,3 +891,53 @@ fn push_response_keeps_a_tool_call_turn_with_no_text() {
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].function.name, "echo");
 }
+
+/// Why (#12453): a Bedrock reasoning model's reply carries reasoning blocks
+/// (one of them an encrypted `redactedContent`) next to its text and tool
+/// call; Converse wants them back unchanged on the next turn, so the
+/// transcript must keep them on the assistant message it records.
+/// What: `push_response` with reasoning, text and a tool call; the recorded
+/// assistant message, as the next request sees it, carries both blocks.
+/// Test: this test.
+#[test]
+fn push_response_keeps_reasoning_for_the_next_request() {
+    use trusty_common::inference::ReasoningBlock;
+    let resp: crate::llm::ChatResponse = serde_json::from_value(serde_json::json!({
+        "id": "gen-r",
+        "choices": [{
+            "message": {
+                "content": "Listing the files.",
+                "tool_calls": [{
+                    "id": "call-1",
+                    "type": "function",
+                    "function": { "name": "bash", "arguments": "{\"command\":\"ls\"}" }
+                }],
+                // #12453: the internal key; a provider's `reasoning` is ignored.
+                "trusty_reasoning": [
+                    { "type": "redacted", "data": "AAFvcGFxdWU=" },
+                    { "type": "text", "text": "call bash", "signature": "sig-1" }
+                ]
+            },
+            "finish_reason": "tool_use"
+        }]
+    }))
+    .expect("valid ChatResponse fixture");
+    let mut t = Transcript::seed("s", "task");
+    t.push_response(&resp);
+
+    let messages = t.messages();
+    let assistant = messages.last().expect("assistant turn recorded");
+    assert_eq!(assistant.role, "assistant");
+    assert_eq!(
+        assistant.reasoning,
+        vec![
+            ReasoningBlock::Redacted {
+                data: "AAFvcGFxdWU=".into()
+            },
+            ReasoningBlock::Text {
+                text: "call bash".into(),
+                signature: Some("sig-1".into())
+            },
+        ]
+    );
+}

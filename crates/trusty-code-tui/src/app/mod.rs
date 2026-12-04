@@ -33,9 +33,10 @@
 //! tagent's actual `keys.rs`/`app.rs`, not just its doc comments — one round
 //! of review on this slice caught a doc/reality drift in tagent itself, see
 //! history below):
-//! - Up-arrow, when `Self::busy`, sets `Self::pending_cancel` — mirrors
-//!   `crates/trusty-agents/src/repl/tui/keys.rs`'s real `KeyCode::Up` arm.
-//!   What Up RECALLS diverges (#8181, see the divergence list below).
+//! - #12453 (I2): Up-arrow no longer sets `Self::pending_cancel` when
+//!   `Self::busy` (tagent's `KeyCode::Up` arm does); Ctrl-C is the only
+//!   cancel key, per DOC-50 and DOC-76. What Up RECALLS diverges too
+//!   (#8181, see the divergence list below).
 //! - Ctrl-E, with an empty input buffer and a non-`None`
 //!   `Self::last_bash_block`, pastes only that block's first non-blank
 //!   line (not the whole block) — matches
@@ -99,16 +100,19 @@
 //!   `history_next` against a `history_idx` nothing ever sets, so Down is a
 //!   no-op there. This crate wires Up to `Self::history_prev` instead, which
 //!   makes both arms live: Up steps older through `Self::history`, Down
-//!   steps newer and restores the in-progress draft at the end. The
-//!   busy-cancel half of Up is unchanged.
+//!   steps newer and restores the in-progress draft at the end. Up never
+//!   cancels (#12453 (I2)).
 //!
 //! # Spec References
 //! - [`SPEC-TTUI-03~draft`](docs/specs/DOC-50-tcode-tui-claude-code-clone.md#SPEC-TTUI-03~draft) — §3.2, the generalization layer.
 //! - [`SPEC-TTUI-05~draft`](docs/specs/DOC-50-tcode-tui-claude-code-clone.md#SPEC-TTUI-05~draft) — Slice 4 deliverable (§5, Slice 4): `ReplApp` state.
 
 mod reduce;
+// #12453 (I2): turn state read from the shared turn view-model.
+mod turns;
 
 pub use reduce::apply;
+pub use turns::{GroupView, TurnPane};
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -450,6 +454,9 @@ pub struct ReplApp {
     /// the reducer, serially — never as a spawned task's load-then-branch
     /// against the shared counter).
     pub current_generation: u64,
+    /// The turn view-model and the queue, live row and folds drawn from it
+    /// (#12453 I2) — see [`TurnPane`].
+    pub turns: TurnPane,
 }
 
 impl ReplApp {
@@ -504,6 +511,7 @@ impl ReplApp {
             last_prompt: String::new(),
             last_bash_block: None,
             current_generation: 0,
+            turns: TurnPane::default(),
         }
     }
 
@@ -594,6 +602,8 @@ impl ReplApp {
         self.delegations.clear();
         // #4596: same for the tool-call index map.
         self.tool_cards.clear();
+        // #12453 (I2): and for the folded tool groups' rows.
+        self.turns.clear_rows();
         self.scroll_offset = 0;
     }
 
@@ -665,85 +675,6 @@ impl ReplApp {
         let composed = crate::commands::compose_selection(request, selected);
         self.active_picker = None;
         Some(composed)
-    }
-
-    /// Push the current input onto history (with adjacent-duplicate dedup),
-    /// record it as [`Self::last_prompt`] (Up-arrow recall), echo it to the
-    /// scrollback, then route it (DOC-50 §5 Slice 7, §6 Q4): a recognized
-    /// built-in command ([`crate::commands::route`]) is applied inline and
-    /// never reaches an engine; anything else marks the app [`Self::busy`]
-    /// and stages it in [`Self::pending_submit`] for the caller to forward.
-    ///
-    /// Why: shared by the Enter-key path and a synthesized
-    /// `ReplEvent::Submit` (e.g. a picker confirmation, DOC-50 §3.2/§6 Q6)
-    /// so both go through one echo+route code path rather than duplicating
-    /// it — see [`reduce`]. Routing lives here rather than in `reduce`'s
-    /// `apply` because [`crate::commands::route`] is pure and needs no
-    /// `TuiEngine` handle (`apply` has none — see that module's doc
-    /// comment), so both submission paths get built-in short-circuiting for
-    /// free. `busy`/`pending_submit` are set ONLY for the non-built-in
-    /// (`Route::Forward`) case — a built-in never calls
-    /// `TuiEngine::handle_input`, so there is nothing to wait on and no
-    /// `AssistantOutput` will ever arrive to clear `busy` again. Setting
-    /// `busy` before any streamed chunk arrives (not on the first
-    /// `AssistantOutput` chunk) closes the pre-first-token latency window —
-    /// see the module doc comment's disclosure list.
-    ///
-    /// **A second turn cannot start while one is in flight**: if
-    /// [`Self::busy`] is already `true`, this whole function (routing
-    /// included) is a no-op — DOC-50 §5 Slice 5's "blocks user input until
-    /// cancel completes" requirement, made literal rather than reasoned
-    /// away. This is the authoritative guard (not just a UI nicety at the
-    /// call site): without it, a second `handle_input` task starts while the
-    /// first is still streaming, and with `streaming_idx` shared per-app
-    /// rather than per-task, the second task's chunks splice into the first
-    /// task's (now orphaned) chat entry — a real corruption bug this guard
-    /// closes at the source. Callers that want to preserve the user's typed
-    /// text when busy (the Enter-key path, [`reduce::apply_key`]) must check
-    /// `!app.busy` themselves BEFORE consuming the input buffer, since by
-    /// the time this function is reached the line is already taken out of
-    /// `input_buf` and would otherwise be silently lost, not just silently
-    /// ignored.
-    /// What: [`crate::commands::BuiltIn::Clear`] reuses
-    /// [`Self::clear_scrollback`] (the same effect
-    /// `ReplEvent::ClearScrollback` produces); [`crate::commands::BuiltIn::Quit`]
-    /// sets [`Self::quit`]; [`crate::commands::BuiltIn::Help`] renders
-    /// [`crate::commands::render_help`] (built-ins + [`Self::commands`]) as
-    /// a status line.
-    /// Test: [`crate::commands::tests::submit_line_builtin_clear_clears_scrollback`],
-    /// [`crate::commands::tests::submit_line_builtin_quit_sets_quit`],
-    /// [`crate::commands::tests::submit_line_builtin_help_lists_commands`],
-    /// [`crate::commands::tests::submit_line_forwards_non_builtin_and_marks_busy`],
-    /// [`reduce::tests::apply_enter_while_busy_inserts_a_newline_instead_of_submitting`],
-    /// [`reduce::tests::queued_multi_line_type_ahead_submits_byte_identical_text`],
-    /// [`reduce::tests::apply_submit_event_is_noop_while_busy`],
-    /// [`reduce::tests::submit_line_is_noop_while_a_permission_prompt_is_pending`].
-    pub(crate) fn submit_line(&mut self, line: String) {
-        // #3422/#8207: a suspended permission request and an unconfirmed cancel
-        // block the turn for the same reason `busy` does — the backend will not
-        // accept new work — so all three live behind one predicate, and it is
-        // authoritative here rather than only at the key-handling call site.
-        if !self.accepts_submit() {
-            return;
-        }
-        self.remember_input(&line);
-        self.last_prompt = line.clone();
-        self.push_user(line.clone());
-        match crate::commands::route(&line) {
-            crate::commands::Route::BuiltIn(crate::commands::BuiltIn::Clear) => {
-                self.clear_scrollback();
-            }
-            crate::commands::Route::BuiltIn(crate::commands::BuiltIn::Quit) => {
-                self.quit = true;
-            }
-            crate::commands::Route::BuiltIn(crate::commands::BuiltIn::Help) => {
-                self.push_status(crate::commands::render_help(&self.commands));
-            }
-            crate::commands::Route::Forward(forwarded) => {
-                self.busy = true;
-                self.pending_submit = Some(forwarded);
-            }
-        }
     }
 
     /// Whether the backend can be handed a new turn right now (#8207).

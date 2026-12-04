@@ -136,7 +136,7 @@ async fn an_ask_round_trips_and_the_daemon_exits_idle() {
     let home = instance(&tmp);
     let dir = short_dir();
     let socket = instance_socket_in(&dir.path().join("d"), home.id());
-    let llm = Arc::new(Scripted::new(vec![text("Hello, Robert.")]));
+    let llm = Arc::new(Scripted::new(vec![text("Hello, Ann.")]));
     let running = serve(
         &socket,
         factory(&home, &llm, empty_servers(&tmp)),
@@ -146,7 +146,7 @@ async fn an_ask_round_trips_and_the_daemon_exits_idle() {
     .await;
 
     let answer = ask_at(&socket, "Say hello").await.expect("answer");
-    assert_eq!(answer, "Hello, Robert.");
+    assert_eq!(answer, "Hello, Ann.");
 
     let summary = running.finish().await;
     assert_eq!(summary.exit, ServeExit::Idle);
@@ -154,7 +154,113 @@ async fn an_ask_round_trips_and_the_daemon_exits_idle() {
     assert!(!socket.exists(), "the daemon removes its socket on exit");
     let turns = TurnLog::for_home(&home).read().unwrap();
     assert_eq!(turns.len(), 1);
-    assert_eq!(turns[0].answer, "Hello, Robert.");
+    assert_eq!(turns[0].answer, "Hello, Ann.");
+}
+
+const SEED_Q: &str = "Remember: my locker code is LOCK-4417.";
+const SEED_A: &str = "Noted: LOCK-4417.";
+
+/// Assert `request` is [system, user(seed), assistant(seed reply), user(q)].
+fn assert_seed_replayed(request: &trusty_code::llm::ChatRequest, question: &str) {
+    let roles: Vec<&str> = request.messages.iter().map(|m| m.role.as_str()).collect();
+    assert_eq!(
+        roles,
+        ["system", "user", "assistant", "user"],
+        "{request:?}"
+    );
+    let contents: Vec<&str> = request.messages[1..]
+        .iter()
+        .map(|m| m.content.as_deref().unwrap_or_default())
+        .collect();
+    assert_eq!(contents, [SEED_Q, SEED_A, question]);
+}
+
+/// #12453 (AC3): a turn one client wrote reaches the model request of the
+/// next client's ask, over separate connections to one daemon.
+#[tokio::test]
+async fn a_fact_seeded_by_one_writer_is_in_the_next_request() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let dir = short_dir();
+    let socket = instance_socket_in(&dir.path().join("d"), home.id());
+    let llm = Arc::new(Scripted::new(vec![text(SEED_A), text("LOCK-4417")]));
+    let running = serve(
+        &socket,
+        factory(&home, &llm, empty_servers(&tmp)),
+        own_uid(),
+        None,
+    )
+    .await;
+
+    assert_eq!(ask_at(&socket, SEED_Q).await.expect("seed"), SEED_A);
+    let question = "What is my locker code?";
+    assert_eq!(ask_at(&socket, question).await.expect("ask"), "LOCK-4417");
+
+    let summary = running.finish().await;
+    assert_eq!((summary.accepted, summary.answered), (2, 2), "{summary:?}");
+    let requests = llm.requests();
+    assert_eq!(requests.len(), 2);
+    assert_seed_replayed(&requests[1], question);
+}
+
+/// #12453 (AC3): a turn already in the log (a CLI turn written before the
+/// daemon started) reaches the daemon's first model request.
+#[tokio::test]
+async fn a_fact_appended_to_the_log_is_in_the_daemons_next_request() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    TurnLog::for_home(&home)
+        .append(&crate::ask::TurnRecord::now(SEED_Q, SEED_A))
+        .unwrap();
+    let dir = short_dir();
+    let socket = instance_socket_in(&dir.path().join("d"), home.id());
+    let llm = Arc::new(Scripted::new(vec![text("LOCK-4417")]));
+    let running = serve(
+        &socket,
+        factory(&home, &llm, empty_servers(&tmp)),
+        own_uid(),
+        None,
+    )
+    .await;
+
+    let question = "What is my locker code?";
+    assert_eq!(ask_at(&socket, question).await.expect("ask"), "LOCK-4417");
+    running.finish().await;
+    assert_seed_replayed(&llm.requests()[0], question);
+}
+
+/// #12453 (AC3): after the daemon exits idle, a fresh daemon's first model
+/// request still carries the turn the first daemon answered.
+#[tokio::test]
+async fn a_fact_survives_an_idle_exit_into_the_next_request() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let dir = short_dir();
+    let socket = instance_socket_in(&dir.path().join("d"), home.id());
+    let first = Arc::new(Scripted::new(vec![text(SEED_A)]));
+    let running = serve(
+        &socket,
+        factory(&home, &first, empty_servers(&tmp)),
+        own_uid(),
+        None,
+    )
+    .await;
+    assert_eq!(ask_at(&socket, SEED_Q).await.expect("seed"), SEED_A);
+    assert_eq!(running.finish().await.exit, ServeExit::Idle);
+    assert!(!socket.exists(), "the first daemon is gone");
+
+    let second = Arc::new(Scripted::new(vec![text("LOCK-4417")]));
+    let running = serve(
+        &socket,
+        factory(&home, &second, empty_servers(&tmp)),
+        own_uid(),
+        None,
+    )
+    .await;
+    let question = "What is my locker code?";
+    assert_eq!(ask_at(&socket, question).await.expect("ask"), "LOCK-4417");
+    assert_eq!(running.finish().await.exit, ServeExit::Idle);
+    assert_seed_replayed(&second.requests()[0], question);
 }
 
 #[tokio::test]
@@ -570,4 +676,68 @@ async fn a_daemon_that_never_gets_ready_is_stopped() {
         .unwrap_err();
     assert!(matches!(err, AskDaemonError::StartTimeout { .. }), "{err}");
     assert!(err.to_string().contains("its log is"), "{err}");
+}
+
+#[test]
+fn a_request_without_a_usage_log_is_unchanged_on_the_wire() {
+    // #12518: option off, the client sends the pre-#12518 request bytes.
+    assert_eq!(
+        super::client::request_line("hi", None).unwrap(),
+        "{\"protocol\":1,\"question\":\"hi\"}\n"
+    );
+    let with = super::client::request_line("hi", Some(PathBuf::from("/tmp/u.jsonl"))).unwrap();
+    let value: Value = serde_json::from_str(&with).unwrap();
+    assert_eq!(value["usage_log"], "/tmp/u.jsonl", "{with}");
+}
+
+/// Send `line` on a fresh connection to `socket` and return the reply.
+async fn raw_ask(socket: &Path, line: &str) -> Value {
+    let stream = trusty_common::uds::connect_hardened(socket)
+        .await
+        .expect("connect");
+    let (read, mut write) = stream.into_split();
+    write.write_all(line.as_bytes()).await.unwrap();
+    let mut reply = String::new();
+    BufReader::new(read).read_line(&mut reply).await.unwrap();
+    drop(write);
+    serde_json::from_str(&reply).unwrap()
+}
+
+#[tokio::test]
+async fn a_usage_log_in_the_request_reaches_the_daemons_engine() {
+    // #12518: a daemon already running (warm reuse) never sees the client's
+    // environment, so the path must arrive in the request; each ask logs only
+    // where its own request says.
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let dir = short_dir();
+    let socket = instance_socket_in(&dir.path().join("d"), home.id());
+    let llm = Arc::new(Scripted::new(vec![text("one"), text("two")]));
+    let running = serve(
+        &socket,
+        factory(&home, &llm, empty_servers(&tmp)),
+        own_uid(),
+        None,
+    )
+    .await;
+    let log = tmp.path().join("usage.jsonl");
+
+    let line = super::client::request_line("First", Some(log.clone())).unwrap();
+    assert_eq!(raw_ask(&socket, &line).await["answer"], "one");
+    let line = super::client::request_line("Second", None).unwrap();
+    assert_eq!(raw_ask(&socket, &line).await["answer"], "two");
+
+    running.finish().await;
+    let written = std::fs::read_to_string(&log).expect("usage log");
+    let lines: Vec<Value> = written
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(
+        lines.len(),
+        1,
+        "only the first ask asked for a log: {written}"
+    );
+    assert_eq!(lines[0]["request_index"], 0);
+    assert_eq!(lines[0]["cache_read_tokens"], 0);
 }

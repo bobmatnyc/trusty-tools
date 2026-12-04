@@ -21,6 +21,8 @@ struct World {
     rollup: String,
     err: Option<String>,
     views: usize,
+    /// #11233: answer as if every REST read were a 304.
+    stale: bool,
 }
 
 #[derive(Default)]
@@ -43,10 +45,12 @@ impl PrReader for FakeReader {
         if let Some(e) = &w.err {
             anyhow::bail!("{e}");
         }
-        parse_pr_view(&format!(
+        let mut snap = parse_pr_view(&format!(
             r#"{{"state":"{}","headRefOid":"{}","baseRefName":"main","statusCheckRollup":{}}}"#,
             w.state, w.head, w.rollup
-        ))
+        ))?;
+        snap.fresh = !w.stale;
+        Ok(snap)
     }
     fn required(&self, _repo: &str, _base: &str) -> anyhow::Result<Option<Vec<String>>> {
         Ok(Some(vec!["ci".into()]))
@@ -266,10 +270,32 @@ async fn a_failed_emit_advances_nothing() {
     assert_eq!((rig.ledger.n(), rig.wake.n()), (0, 0));
     rig.ledger.fail.store(true, Ordering::SeqCst);
     rig.emit.fail.store(false, Ordering::SeqCst);
-    assert_eq!(l.tick(2).await.failed, 1);
+    // #12112: a failed ledger write is reported, and the wake goes ahead.
+    let r = l.tick(2).await;
+    assert_eq!((r.failed, r.ledger_failed, r.woken), (0, 1, 1));
     let r = rig.row();
-    assert_eq!((r.ledger_key, r.last_woken_key), (None, None));
-    assert_eq!(rig.wake.n(), 0, "no wake past a failed ledger write");
+    assert_eq!(r.ledger_key, None, "the refused write is not marked done");
+    assert_eq!(r.last_woken_key.as_deref(), Some("o/r#1@h1:red#1"));
+}
+
+/// #12112: a ledger that refuses every write (an owner state.json over the
+/// size bar) must not hold the wake back; the row must not stay pending beside
+/// an emitted green key, and the retry must not wake twice.
+#[tokio::test]
+async fn a_refused_ledger_write_still_wakes_the_owner_once() {
+    let rig = Rig::new(1);
+    let mut l = rig.driver();
+    rig.reader.set("OPEN", "h1", GREEN);
+    rig.ledger.fail.store(true, Ordering::SeqCst);
+    let first = l.tick(1).await;
+    assert_eq!(first.woken, 1, "the wake goes ahead without the ledger");
+    let r = rig.row();
+    assert_eq!(r.emitted_key.as_deref(), Some("o/r#1@h1:green#1"));
+    assert_eq!(r.last_woken_key, r.emitted_key, "the wake is recorded");
+    assert_eq!(r.verdict, Some(Verdict::Green), "verdict matches the key");
+    assert_eq!(r.ledger_key, None, "the refused write is not marked done");
+    assert_eq!(l.tick(2).await.woken, 0, "no second wake on the next tick");
+    assert_eq!((rig.emit.n(), rig.wake.n()), (1, 1));
 }
 
 #[tokio::test]
@@ -412,4 +438,77 @@ async fn red_rerun_red_writes_the_ledger_each_time() {
         ["o/r#1@h1:red#1", "o/r#1@h1:rerun#2", "o/r#1@h1:red#3"]
     );
     assert_eq!(rig.row().seq, 3);
+}
+
+/// 🔴 #11233: an unchanged PR (every read a 304) is polled less often, up to
+/// the cap, and any change puts it back on every tick.
+#[tokio::test]
+async fn an_unchanged_pr_backs_off_to_the_cap_and_resets_on_change() {
+    use crate::core::pr_watch::pace::BACKOFF_MAX_SECS;
+    let rig = Rig::new(1);
+    let mut l = rig.driver();
+    rig.reader.set("OPEN", "h1", RUNNING);
+    rig.reader.0.lock().stale = true;
+    let views = || rig.reader.0.lock().views;
+    // (tick time, views after it): waits of 120, 240, then 240 again (the cap).
+    for (now, want) in [
+        (0, 1),
+        (60, 1),
+        (120, 2),
+        (300, 2),
+        (360, 3),
+        (540, 3),
+        (600, 4),
+        (780, 4),
+        (840, 5),
+    ] {
+        let r = l.tick(now).await;
+        assert_eq!(views(), want, "tick at {now}");
+        assert_eq!(r.read + r.deferred, 1, "tick at {now}: read or deferred");
+    }
+    assert_eq!(
+        BACKOFF_MAX_SECS, 240,
+        "the waits above assume the 240 s cap"
+    );
+    // A change (a fresh read) resets the pace: polled on every tick again.
+    rig.reader.0.lock().stale = false;
+    l.tick(1080).await;
+    l.tick(1140).await;
+    l.tick(1200).await;
+    assert_eq!(views(), 8, "polled every tick after a change");
+    // A merge on a backed-off PR is still seen within the cap.
+    rig.reader.0.lock().stale = true;
+    l.tick(1260).await;
+    rig.reader.set("MERGED", "h1", RUNNING);
+    let mut removed = 0;
+    for now in (1320..=1260 + BACKOFF_MAX_SECS).step_by(60) {
+        removed += l.tick(now).await.removed;
+    }
+    assert_eq!(removed, 1, "the merge is noticed within BACKOFF_MAX_SECS");
+}
+
+/// 🔴 #11233 fail-open guard: a REST error on a backed-off row advances
+/// nothing, keeps the watch, and is retried on the next tick.
+#[tokio::test]
+async fn a_failed_read_keeps_the_row_and_retries_next_tick() {
+    let rig = Rig::new(1);
+    let mut l = rig.driver();
+    rig.reader.set("OPEN", "h1", RUNNING);
+    rig.reader.0.lock().stale = true;
+    l.tick(0).await;
+    rig.reader.0.lock().err = Some("`gh api repos/o/r/pulls/1` failed (HTTP 502): oops".into());
+    let r = l.tick(120).await;
+    assert_eq!((r.read, r.failed, r.removed, r.woken), (1, 1, 0, 0));
+    assert_eq!(rig.row(), row(1, "h1"), "the row is unchanged");
+    let r = l.tick(180).await;
+    assert_eq!(
+        (r.read, r.deferred),
+        (1, 0),
+        "the failed row is due next tick"
+    );
+    assert_eq!(
+        rig.table.list().expect("list").len(),
+        1,
+        "the watch is kept"
+    );
 }

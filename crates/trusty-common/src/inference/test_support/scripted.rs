@@ -135,6 +135,7 @@ impl ScriptedAdapter {
                 message: AssistantMessage {
                     content: Some(content),
                     tool_calls: Vec::new(),
+                    reasoning: Vec::new(),
                 },
                 finish_reason: Some("stop".into()),
             }],

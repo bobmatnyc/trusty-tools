@@ -1,4 +1,5 @@
-//! The read-only registry and `okg_search` (#11650).
+//! The read-only registry, `okg_search` (#11650) and `propose_handoff`
+//! (#12453).
 //!
 //! Test: this module IS the test surface.
 
@@ -9,13 +10,17 @@ use serde_json::{Value, json};
 use trusty_code::mcp::McpToolSet;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
-use super::{Scripted, empty_servers, instance, text, tool_names};
+use super::{Scripted, empty_servers, instance, text, tool_call, tool_names};
 use crate::ask::okg_search::OkgSearchTool;
+use crate::ask::propose_handoff::ProposeHandoffTool;
 use crate::ask::tools::{
     REASON_PATH_ARG, REASON_SENDS, REASON_UNLISTED, REASON_WRITES, build_registry, classify,
     is_read_only, read_only_view,
 };
-use crate::ask::{AskEngine, Exclusion, OKG_SEARCH_TOOL_NAME};
+use crate::ask::{AskEngine, Exclusion, OKG_SEARCH_TOOL_NAME, PROPOSE_HANDOFF_TOOL_NAME};
+use crate::assistants::AssistantHome;
+use crate::handoff::Ledger;
+use crate::handoff::approvals::Approvals;
 
 /// trusty-code's coding and harness tools; none may reach an ask.
 const CODING_TOOLS: &[&str] = &[
@@ -43,6 +48,8 @@ const KEPT: &[&str] = &[
     "mcp__trusty-memory__memory_recall",
     "mcp__gworkspace__search_gmail_messages",
     "mcp__trusty-mpm__session_status",
+    // #12453: a Slack read tool, registered wrapped.
+    "mcp__slack-mcp__slack_read_channel",
 ];
 
 /// Tools whose schema takes a local path, or whose server cannot be audited
@@ -69,6 +76,12 @@ const EXCLUDED: &[(&str, &str)] = &[
     ("mcp__trusty-search__chat", REASON_SENDS),
     ("mcp__trusty-search__reindex", REASON_WRITES),
     ("mcp__trusty-search__delete_index", REASON_WRITES),
+    // #12453: only the seven Slack reads are kept.
+    ("mcp__slack-mcp__slack_send_message", REASON_SENDS),
+    ("mcp__slack-mcp__slack_read_canvas", REASON_UNLISTED),
+    ("mcp__slack-mcp__slack_schedule_message", REASON_UNLISTED),
+    ("mcp__slack-mcp__slack_add_reaction", REASON_WRITES),
+    ("mcp__slack-mcp__slack_list_users", REASON_UNLISTED),
     // A server the allowlist does not name, and a renamed one.
     ("mcp__example-memory__recall", REASON_UNLISTED),
     ("mcp__search__search", REASON_UNLISTED),
@@ -150,6 +163,12 @@ fn gating_drops_write_and_send_tools_from_a_registry() {
     assert_eq!(tool_names(&view), expected);
 }
 
+/// The ask registry: `okg_search` and `propose_handoff`, sorted.
+const ASK_NATIVE_TOOLS: &[&str] = &[OKG_SEARCH_TOOL_NAME, PROPOSE_HANDOFF_TOOL_NAME];
+
+/// Why: #12453 AC4 — the registry admits exactly one new tool,
+/// `propose_handoff`, and no coding, write or send tool.
+/// Test: itself.
 #[tokio::test]
 async fn the_registry_holds_no_coding_write_or_send_tool() {
     let tmp = tempfile::tempdir().unwrap();
@@ -157,8 +176,8 @@ async fn the_registry_holds_no_coding_write_or_send_tool() {
     let servers = empty_servers(&tmp);
 
     let set = McpToolSet::load_at(&servers, home.path()).await;
-    let tools = build_registry(&home.okg_dir(), &set);
-    assert_eq!(tool_names(&tools.registry), vec![OKG_SEARCH_TOOL_NAME]);
+    let tools = build_registry(&home, &set);
+    assert_eq!(tool_names(&tools.registry), ASK_NATIVE_TOOLS);
 
     // What the model is actually offered on an ask.
     let llm = Arc::new(Scripted::new(vec![text("ok")]));
@@ -167,17 +186,103 @@ async fn the_registry_holds_no_coding_write_or_send_tool() {
         .ask("hello")
         .await
         .unwrap();
-    let offered: Vec<String> = llm.requests()[0]
+    let mut offered: Vec<String> = llm.requests()[0]
         .tools
         .iter()
         .flatten()
         .map(|t| t.function.name.clone())
         .collect();
-    assert_eq!(offered, vec![OKG_SEARCH_TOOL_NAME]);
+    offered.sort();
+    assert_eq!(offered, ASK_NATIVE_TOOLS);
     for name in &offered {
         assert!(!CODING_TOOLS.contains(&name.as_str()), "{name}");
         assert!(!EXCLUDED.iter().any(|(t, _)| t == name), "{name}");
     }
+}
+
+/// Give `home` a `config.toml` whose `project_dir` is a fresh directory.
+fn with_project(home: &AssistantHome) -> tempfile::TempDir {
+    let project = tempfile::tempdir().unwrap();
+    std::fs::write(
+        home.config_path(),
+        format!(
+            "id = \"assistant\"\nproject_dir = \"{}\"\n",
+            project.path().display()
+        ),
+    )
+    .unwrap();
+    project
+}
+
+/// Why: #12453 AC1 — an ask whose model calls `propose_handoff` records one
+/// pending proposal, returns its key and the approve line, and hands nothing
+/// off: the handoff ledger does not exist afterwards.
+/// Test: itself.
+#[tokio::test]
+async fn propose_handoff_writes_only_a_pending_proposal() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let _project = with_project(&home);
+    let llm = Arc::new(Scripted::new(vec![
+        tool_call(
+            PROPOSE_HANDOFF_TOOL_NAME,
+            json!({ "task": "add a retry to the fetcher", "key": "k-1" }),
+        ),
+        text("proposed"),
+    ]));
+    AskEngine::new(home.clone(), llm.clone())
+        .with_mcp_config(empty_servers(&tmp))
+        .ask("please get the fetcher fixed")
+        .await
+        .unwrap();
+
+    let reply = llm.requests()[1]
+        .messages
+        .iter()
+        .find(|m| m.role == "tool")
+        .and_then(|m| m.content.clone())
+        .expect("tool reply");
+    let body: Value = serde_json::from_str(&reply).unwrap_or_else(|e| panic!("{e}: {reply}"));
+    assert_eq!(body["status"], "pending_approval");
+    assert_eq!(body["key"], "k-1");
+    assert_eq!(body["target"], "tc");
+    assert_eq!(
+        body["approve_command"],
+        format!("ta approve {} k-1", home.id())
+    );
+
+    assert!(
+        !Ledger::path_for(&home).exists(),
+        "the handoff ledger was touched before `ta approve`"
+    );
+    let proposals = Approvals::open(&Approvals::path_for(&home))
+        .await
+        .unwrap()
+        .proposals();
+    assert_eq!(proposals.len(), 1);
+    let proposal = &proposals["k-1"];
+    assert_eq!(proposal.task, "add a retry to the fetcher");
+    assert_eq!(proposal.decision, None);
+}
+
+/// Why: #12453 AC3 — with no `project_dir` the tool records nothing.
+/// Test: itself.
+#[tokio::test]
+async fn propose_handoff_refuses_an_unset_project_dir() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let tool = ProposeHandoffTool::new(home.clone());
+    match tool
+        .execute(json!({ "task": "do it", "target": "tm" }))
+        .await
+    {
+        ToolResult::Error { message, .. } => {
+            assert!(message.contains("no project_dir"), "{message}")
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(!Approvals::path_for(&home).exists());
+    assert!(!Ledger::path_for(&home).exists());
 }
 
 #[tokio::test]

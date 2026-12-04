@@ -2,7 +2,7 @@
 
 Generated from `Cli::command()` (clap's command-tree introspection) — every `tm <command>` and its nested subcommands, verbatim. Source: `crates/trusty-mpm/src/bin/tm/cli/mod.rs` (top-level `Command` enum) plus one action enum per group under `cli/actions/*.rs`. Regenerate with `tm generate capabilities`.
 
-75 top-level commands.
+78 top-level commands.
 
 - `agent` — Inspect the deployed agent roster's declared skills (DOC-42, issue #2889)
   - `list` — List every deployed agent with its declared skills
@@ -29,6 +29,7 @@ Generated from `Cli::command()` (clap's command-tree introspection) — every `t
   - `quiet` — Print the quiet-session list, sorted, one name per line
   - `restart` — Restart the Architect behind the checkpoint gate (#11365)
   - `restore` — Put back the files the last launch deploy replaced (#11368)
+  - `sched` — Run the installed `trusty-architect-sched` with these arguments (#9171)
   - `self-ctx` — Print the Architect's own context in tokens (`self-ctx.py`)
   - `serve` — The poll cycle as a service, run on local events (#9779)
   - `up` — Bring the Architect up from any state, then attach (#11364)
@@ -44,6 +45,11 @@ Generated from `Cli::command()` (clap's command-tree introspection) — every `t
   - `ls` — List the cached agents and skills
   - `status` — Report whether the deployed content has drifted from the synced catalog
   - `sync` — Fetch or refresh the agent/skill catalog from the claude-mpm repo
+- `channels` — Show or change the channel routing table (`tm channels routes`, #10119)
+  - `routes` — Show or change the channel routing table
+    - `add` — Add a route on the current branch; it takes effect after its PR merges
+    - `list` — Print the routing table in effect
+    - `remove` — Remove a route on the current branch; it takes effect after its PR merges
 - `commit-trailers` — Print this session's commit-stats trailers, or splice them into a commit message file (#7074)
 - `compress` — Compress a piped command's stdout — the `tm hook` PreToolUse Bash command-rewrite spike's filter stage (issue #1956, Option 0)
 - `config` — Manage inference provider configuration (API keys) — the universal `config keys set/list/test/unset` surface shared by every trusty-* binary (epic #2400 Wave 1, #2405)
@@ -213,6 +219,7 @@ Generated from `Cli::command()` (clap's command-tree introspection) — every `t
   - `register` — Register (idempotent upsert) a project in registry B
   - `show` — Show a project's config PLUS a read-only nested sessions listing
   - `status` — Show a project's deterministic status rollup (session histogram + flags)
+- `prompt` — Run one prompt through the PM headlessly and print the result (#9879)
 - `prompt-feedback` — Read back the prompt critiques `tm hook --prompt-feedback` captured (#7688)
 - `register` — Register a repo alias for the standalone managed driver (DOC-24)
 - `reinstall` — Redeploy the bundled agents and skills to EVERY deploy destination, and optionally reinstall the binary
@@ -332,6 +339,12 @@ Generated from `Cli::command()` (clap's command-tree introspection) — every `t
   - `sync-assets` — Re-sync a live managed session's deployed agents/skills/output-styles against the current catalog (issue #2444)
   - `tui` — Launch the coordinator TUI: an input box over a live session list (#1272)
 - `shell-init` — Print a shell wrapper so `tm run <alias>` leaves you in that repo
+- `skills` — Pull skills from external git repositories into the user tier (#10184)
+  - `source` — Manage git repositories that supply skills to the user tier
+    - `add` — Register a git skill source in `config.toml`, then sync
+    - `list` — List configured sources with their last sync
+    - `remove` — Remove a source from `config.toml`; copied skills stay in place
+  - `sync` — Clone or refresh every configured source into `~/.trusty-mpm/skills/`
 - `slack` — Manage the Slack remote-management bot (start, stop) — DOC-20 adapter #1294
   - `start` — Start the Slack bot process (Socket Mode — no public webhook required)
   - `stop` — Stop the Slack bot process if running

@@ -49,7 +49,7 @@ pub use project_key::{
     accepted_index_ids_for, assign_project_key, index_id_for_registered_root, index_id_for_root_in,
     project_key_from_repo_url, registered_project_for_root, registered_project_for_root_in,
 };
-pub use record::{Project, derive_name_from_url};
+pub use record::{Project, RegistrationSource, derive_name_from_url};
 pub use registry::ProjectRegistry;
 pub use resolver::{
     DISAMBIGUATION_FLOOR, KEYWORD_COLLECTION_FLOOR, ProjectFleet, ProjectMatch, ProjectResolution,

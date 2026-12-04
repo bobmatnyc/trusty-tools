@@ -157,6 +157,8 @@ async fn recycle_on_footprint_ceiling_keeps_inflight_call_and_counts_no_failure(
     assert_eq!(snap.last_trigger.as_deref(), Some("footprint"));
     assert_eq!(snap.last_old_pid, Some(first_pid));
     assert_eq!(snap.last_new_pid, Some(pid_slot.load(Ordering::Acquire)));
+    // #12387: the footprint the trigger fired on.
+    assert_eq!(snap.last_footprint_mb, Some(101), "{snap:?}");
     assert!(
         !handle.has_given_up(),
         "a recycle was counted as a crash (max_restarts=0 gave up)"
@@ -840,8 +842,23 @@ async fn hard_limit_kills_a_sidecar_whose_replacement_cannot_start() {
     let snap = stats.snapshot();
     assert_eq!(snap.hard_footprint_kills, 1, "{snap:?}");
     assert_eq!(snap.recycles_total, 0, "{snap:?}");
+    assert_hard_kill_recorded(&snap, first_pid, pid_slot.load(Ordering::Acquire));
     assert!(!handle.has_given_up());
     handle.shutdown().await;
+}
+
+/// #12387: a hard kill is the last recycle record — trigger, the killed pid,
+/// the respawned pid, the time, and the 250 MB footprint it fired on.
+fn assert_hard_kill_recorded(snap: &RecycleSnapshot, old_pid: u32, new_pid: u32) {
+    assert_eq!(
+        snap.last_trigger.as_deref(),
+        Some("hard_footprint"),
+        "{snap:?}"
+    );
+    assert_eq!(snap.last_old_pid, Some(old_pid), "{snap:?}");
+    assert_eq!(snap.last_new_pid, Some(new_pid), "{snap:?}");
+    assert!(snap.last_recycle_unix_secs.is_some(), "{snap:?}");
+    assert_eq!(snap.last_footprint_mb, Some(250), "{snap:?}");
 }
 
 /// #10207: the old sidecar crosses the hard limit while its replacement
@@ -907,6 +924,11 @@ async fn hard_limit_abandons_a_hanging_replacement_spawn() {
     let client = client_slot.read().await.clone();
     assert!(client.embed_batch(vec!["back".into()]).await.is_ok());
     assert_eq!(stats.snapshot().hard_footprint_kills, 1);
+    assert_hard_kill_recorded(
+        &stats.snapshot(),
+        first_pid,
+        pid_slot.load(Ordering::Acquire),
+    );
     assert!(!handle.has_given_up());
     handle.shutdown().await;
 }
@@ -980,5 +1002,103 @@ async fn repeated_hard_limit_breaches_give_up() {
         stats.snapshot()
     );
     assert_eq!(stats.snapshot().hard_footprint_kills, 3);
+    handle.shutdown().await;
+}
+
+/// #12349: a not-yet-started supervisor whose first sidecar reads 250 MB and
+/// every later one 50 MB, against a 100 MB ceiling (hard limit 200 MB).
+/// Returns the supervisor, its client slot and the first pid.
+async fn over_hard_limit_supervisor(
+    binary: PathBuf,
+    max_restarts: u32,
+    stats: &Arc<RecycleStats>,
+) -> (
+    EmbedderSupervisor,
+    Arc<tokio::sync::RwLock<Arc<dyn EmbedderClient>>>,
+    u32,
+) {
+    let mut recycle = quiet_recycle();
+    recycle.footprint_ceiling_mb = 100;
+    let cfg = SupervisorConfig {
+        max_restarts,
+        ..config(recycle)
+    };
+    let (supervisor, client_slot, pid_slot) = EmbedderSupervisor::spawn_stdio(binary, cfg)
+        .await
+        .expect("spawn_stdio");
+    let first_pid = pid_slot.load(Ordering::Acquire);
+    let (_now, clock) = manual_clock();
+    let supervisor = supervisor.with_recycle_hooks(RecycleHooks {
+        sampler: Arc::new(move |pid| Some(if pid == first_pid { 250 } else { 50 })),
+        clock,
+        stats: Arc::clone(stats),
+    });
+    (supervisor, client_slot, first_pid)
+}
+
+/// #12349 (AC 1, 3): the supervisor kills the sidecar over its hard limit
+/// while a batch is in flight. The batch is re-sent to the replacement and
+/// answered, so the embed pass that sent it never sees a failure.
+#[tokio::test]
+async fn hard_limit_kill_requeues_the_inflight_batch() {
+    let (_dir, binary) = write_mock();
+    let stats = Arc::new(RecycleStats::new());
+    let (supervisor, client_slot, first_pid) = over_hard_limit_supervisor(binary, 5, &stats).await;
+    // `crawl` keeps the call in flight for 2 s; the first judged check
+    // (~100 ms after start) kills the sidecar while it is still answering.
+    let client = client_slot.read().await.clone();
+    let inflight = tokio::spawn(async move { client.embed_batch(vec!["crawl".into()]).await });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let handle = supervisor.start_supervisor_task();
+    assert!(
+        wait_until(3, || !process_alive(first_pid)).await,
+        "the sidecar over the hard limit was never killed: {:?}",
+        stats.snapshot()
+    );
+    let answered = tokio::time::timeout(Duration::from_secs(20), inflight)
+        .await
+        .expect("the in-flight batch neither finished nor failed in 20 s")
+        .expect("join in-flight call");
+    let vectors = answered.expect("the hard-limit kill dropped the in-flight batch");
+    assert_eq!(vectors.len(), 1, "one text in, one vector out");
+    assert_eq!(stats.snapshot().hard_footprint_kills, 1);
+    assert!(!handle.has_given_up());
+    handle.shutdown().await;
+}
+
+/// #12349 (AC 4) error arm: the hard-limit kill's replacement can never
+/// start, so the supervisor gives up. The in-flight batch fails promptly, and
+/// its error names the failed requeue and the kill's original cause — never a
+/// silent success, never a hang.
+#[tokio::test]
+async fn hard_limit_requeue_that_fails_surfaces_the_cause() {
+    let (dir, binary) = write_mock();
+    let stats = Arc::new(RecycleStats::new());
+    let (supervisor, client_slot, first_pid) = over_hard_limit_supervisor(binary, 1, &stats).await;
+    let client = client_slot.read().await.clone();
+    let inflight = tokio::spawn(async move { client.embed_batch(vec!["crawl".into()]).await });
+    // The first sidecar is already running; every respawn now exits at once.
+    std::fs::write(dir.path().join("fail"), b"").expect("write fail marker");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let handle = supervisor.start_supervisor_task();
+    assert!(
+        wait_until(3, || !process_alive(first_pid)).await,
+        "the sidecar over the hard limit was never killed"
+    );
+    let answered = tokio::time::timeout(Duration::from_secs(20), inflight)
+        .await
+        .expect("a requeue with no replacement hung instead of failing")
+        .expect("join in-flight call");
+    let err = answered.expect_err("a batch no sidecar answered reported success");
+    let msg = err.to_string();
+    assert!(
+        msg.contains("requeue"),
+        "error does not name the requeue: {msg}"
+    );
+    assert!(
+        msg.contains("closed stdout"),
+        "error lost the kill's original cause: {msg}"
+    );
+    assert!(wait_until(10, || handle.has_given_up()).await);
     handle.shutdown().await;
 }

@@ -15,7 +15,8 @@
 //! crate must never contain; see DOC-50 §3.2 and Q9). [`tool_card`] renders
 //! one tool call and its result as a scrollback card (#4596), and
 //! [`permission_prompt`] renders the modal prompt a suspended tool call
-//! raises (#3422).
+//! raises (#3422). [`turn_rows`] draws the folded tool groups, the live row
+//! and the message queue from the turn view-model (#12453 I2).
 //!
 //! # Spec References
 //! - [`SPEC-TTUI-03~draft`](docs/specs/DOC-50-tcode-tui-claude-code-clone.md#SPEC-TTUI-03~draft) — §3.1 module layout (`widgets/`).
@@ -27,3 +28,5 @@ pub mod permission_prompt;
 pub mod scrollback;
 pub mod status_line;
 pub mod tool_card;
+// #12453 (I2): folded tool groups, the live row and the message queue.
+pub mod turn_rows;

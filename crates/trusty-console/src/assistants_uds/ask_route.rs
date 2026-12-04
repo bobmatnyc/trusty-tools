@@ -5,7 +5,7 @@
 //! route that makes a model run. Three of them apply here, on top of the
 //! router-wide ones: the routes refuse a request no gated listener admitted,
 //! the POST needs a same-origin `Origin`, and each ask is logged with its peer.
-//! What: [`router`] mounts the three assistants routes behind
+//! What: [`router`] mounts the assistants routes behind
 //! [`require_gated_listener`], and the POST behind [`require_same_origin`] and
 //! a body cap. [`ask_handler`] validates, dials the instance's running daemon
 //! through [`ask_socket`], maps the outcome to a status, and logs one line.
@@ -52,20 +52,25 @@ pub const MAX_CONCURRENT_ASKS: usize = 4;
 /// Four times the question cap leaves room for JSON escaping.
 pub const MAX_ASK_BODY_BYTES: usize = 4 * MAX_QUESTION_BYTES;
 
-/// The three assistants routes, each refused on an ungated listener.
+/// The assistants routes, each refused on an ungated listener.
 ///
 /// Why: #11748 item 5 — the assistants routes may be served only where the
 /// loopback guard or the tailnet peer gate ran. The router-level guards are
 /// per listener, so a router served any other way (a plain `axum::serve` on a
 /// public address) would otherwise answer.
-/// What: the two PR1 GETs and the POST, with [`require_gated_listener`] as a
-/// route layer over all three; the POST also carries [`require_same_origin`]
+/// What: the three GETs (#12453 adds `handoffs`) and the POST, with [`require_gated_listener`] as a
+/// route layer over all four; the POST also carries [`require_same_origin`]
 /// and a [`MAX_ASK_BODY_BYTES`] body limit.
 /// Test: `ungated_listener_cannot_reach_assistants` (`tests/assistants_ask.rs`).
 pub(crate) fn router(self_origins: WriteOrigins) -> Router<AppState> {
     Router::new()
         .route("/api/console/assistants", get(list_handler))
         .route("/api/console/assistants/{id}/turns", get(turns_handler))
+        // #12453: read-only, behind the same gated-listener layer as `/turns`.
+        .route(
+            "/api/console/assistants/{id}/handoffs",
+            get(super::handoffs::handoffs_handler),
+        )
         .route(
             "/api/console/assistants/{id}/ask",
             post(ask_handler)

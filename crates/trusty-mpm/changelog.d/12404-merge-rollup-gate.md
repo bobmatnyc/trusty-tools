@@ -1,0 +1,2 @@
+Changed
+- `tm pr merge <n>` refuses while another open, non-draft PR on the same base branch is reviewed and waiting: no hold label, no open code-critic BLOCK, and an APPROVE or WARN pinned to its head. The refusal names those PRs and points to the `tm-workflow` section "Rollup Merge — Reviewed PRs Land as One". A PR whose head branch is `rollup/*` merges as before. `--allow-single-merge` skips the check; its use is printed and heads the squash commit body. A list or verdict read that fails is an error and nothing merges (#12404).

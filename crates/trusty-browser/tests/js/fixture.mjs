@@ -12,6 +12,8 @@ const codesSource = await readFile(new URL("../../extension/codes.js",import.met
 const readSource = await readFile(new URL("../../extension/pages_read.js",import.meta.url),"utf8");
 const emulationSource = await readFile(new URL("../../extension/emulation.js",import.meta.url),"utf8");
 const framesSource = await readFile(new URL("../../extension/pages_frames.js",import.meta.url),"utf8");
+// #12437: getManifest answers the real manifest, so the worker keeps exactly the host patterns it declares.
+const manifest = JSON.parse(await readFile(new URL("../../extension/manifest.json",import.meta.url),"utf8"));
 // importScripts by file name: pages.js loads pages_read.js, emulation.js (#11371) and pages_frames.js (#11808)
 // itself (#11355); the indicator is stubbed.
 const scripts = {"pages.js":pagesSource, "pages_read.js":readSource, "emulation.js":emulationSource,
@@ -42,16 +44,18 @@ const ENROLLED = {enrollment:{profile, key:secret, email, workflow:"w", url:rout
 const PAIRED = {pairing:{profile:"5f0c6b1e-2d4a-4c8e-9b7a-1e2f3a4b5c6d", email, key:"b".repeat(64)}};
 
 // A browser with explicit tabs, a fake broker behind both native hosts, and the real worker table.
+// #12437: `origins` are per-site host permissions an earlier build acquired, `refuse` the ones whose removal
+//   Chrome rejects, `scripts` the registered content script ids; `logs` collects console.error calls.
 async function codeFixture({session:seed = {}, held = false, tabs:layout, live = [], local:localSeed = ENROLLED,
-  ack, stamp:manifestStamp = null, incarnation:life = "epoch-1"} = {}) {
-  const sent = [], ran = [], queries = [], updates = [], brokerCalls = [], alarms = [], badge = [], cdp = [], switches = [], focused = [];
+  ack, stamp:manifestStamp = null, incarnation:life = "epoch-1", origins:granted = [], refuse = [], scripts:registered = []} = {}) {
+  const logs = [], sent = [], ran = [], queries = [], updates = [], brokerCalls = [], alarms = [], badge = [], cdp = [], switches = [], focused = [];
   const timers = new Map(); let serial = 0, mintSerial = 0, generation = 0, reloads = 0;
   const tabs = new Map(Object.entries(layout || {
     7:{origin:"https://a.test", title:"Alpha", active:true},
     8:{origin:"https://b.test", title:"Beta", active:false},
     9:{origin:"https://c.test", title:"Gamma", active:false},
   }).map(([id, t]) => [Number(id), {doc:"doc-" + id, ...t}]));
-  const perms = {held, removed:0, requested:0};
+  const perms = {held, removed:0, requested:0, origins:[...granted]};
   const sessionStore = {...(life === null ? {} : {incarnation:life}), ...structuredClone(seed)};
   const localStore = structuredClone(localSeed);
   const failures = {sessionSet:false};
@@ -95,7 +99,7 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
   const native = {onMessage:event(), onDisconnect:event(), postMessage(m){sent.push(m);}, disconnect(){this.closed = true;}};
   const chrome = {
     runtime:{id, onConnect:event(), onMessage:event(), onStartup:event(), onInstalled:event(),
-      getManifest:() => ({version:"0.2.0", version_name:"0.2.0+" + (manifestStamp ?? "")}),
+      getManifest:() => ({...structuredClone(manifest), version_name:"0.2.0+" + (manifestStamp ?? "")}),
       // Chrome clears storage.session on chrome.runtime.reload().
       reload(){ reloads++; for (const k of Object.keys(sessionStore)) delete sessionStore[k]; },
       connectNative(name) {
@@ -123,7 +127,14 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
     permissions:{
       request:async()=>{ perms.requested++; perms.held = true; return true; },
       contains:async()=>perms.held,
-      remove:async()=>{ perms.removed++; const was = perms.held; perms.held = false; return was; },
+      getAll:async()=>({permissions:[], origins:[...(perms.held ? ["https://*/*"] : []), ...perms.origins]}),
+      remove:async({origins:drop = []} = {})=>{
+        if (drop.some(o => refuse.includes(o))) throw new Error("You cannot remove required permissions.");
+        let was = false;
+        if (drop.includes("https://*/*")) { perms.removed++; was = perms.held; perms.held = false; }
+        for (const o of drop) if (perms.origins.includes(o)) { perms.origins = perms.origins.filter(x => x !== o); was = true; }
+        return was;
+      },
     },
     alarms:{onAlarm:event(), create(name, info){ alarms.push({name, ...info}); }},
     windows:{update:async (win, props) => { focused.push({win, ...props}); return {id:win}; }},
@@ -152,18 +163,24 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
         return go(tab, t, t.origin); },
       onUpdated:{addListener(l){listeners.add(l);}, removeListener(l){listeners.delete(l);}},
     },
-    scripting:{getRegisteredContentScripts:async () => [], unregisterContentScripts:async () => {},
+    scripting:{getRegisteredContentScripts:async () => registered.map(id => ({id})),
+      unregisterContentScripts:async ({ids}) => { for (const i of ids) registered.splice(registered.indexOf(i), 1); },
       executeScript:async ({target, func, args}) => {
       const t = tabs.get(target.tabId);
       if (!accessible(t)) throw new Error("Cannot access contents of the page");
       if (target.documentIds && !target.documentIds.includes(t.doc)) throw new Error("No document with id");
       if (func.name !== "pageProbe") ran.push({tab:target.tabId, func:func.name, args});
-      const result = func.name === "pageProbe" ? [t.origin, t.title]
+      // #12440: `t.visibility` is the document.visibilityState pageProbe reports (undefined when unset).
+      const result = func.name === "pageProbe" ? [t.origin, t.title, undefined, t.visibility]
         : func.name === "pageInspect" ? t.readResult ?? {origin:t.origin, url:t.origin + "/secret-path?q=1", title:t.title,
           text:"private page text", elements:[{ref:"1.0", tag:"button", role:"button", name:"Go"}], truncated:false}
-        : t.result || (func.name === "pageDrag" ? {ok:true, dropped:true} : {ok:true, x:10, y:20});
+        // #12246: `t.byFunc` answers one injected function by name (pageFocus after a coordinate click); a
+        //   function there is called with (func, args) and may throw, as a failed injection rejects.
+        : typeof t.byFunc?.[func.name] === "function" ? t.byFunc[func.name](func, plain(args))
+        : t.byFunc?.[func.name] ?? (t.result || (func.name === "pageDrag" ? {ok:true, dropped:true} : {ok:true, x:10, y:20}));
       if (t.throwAfterRun && func.name !== "pageProbe") throw new Error("script error");
-      return [{frameId:0, documentId:t.doc, result}];
+      // #12246: `t.docOf` answers one injected function from another document id.
+      return [{frameId:0, documentId:t.docOf?.[func.name] ?? t.doc, result}];
     }},
     // #11294: CDP input. `t.dialog` opens one native dialog at the mouse press (`t.dialogFails` makes its
     // answer fail); `t.busy` refuses attach; `t.moveAt` names an event type after which the tab gets
@@ -189,7 +206,7 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
         return {};
       }},
   };
-  const ctx = vm.createContext({chrome, crypto:webcrypto, TextEncoder, URL,
+  const ctx = vm.createContext({chrome, crypto:webcrypto, TextEncoder, URL, console:{error:(...a) => logs.push(a.join(" "))},
     TrustyControlIndicator:{clear(){}, clearAll(){}, grants:async n => { badge.push(n); }},
     setTimeout:(fn, ms) => { timers.set(++serial, {fn, ms}); return serial; }, clearTimeout:t => timers.delete(t)});
   ctx.importScripts = loader(ctx);
@@ -224,7 +241,7 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
     return plain(reply);
   });
   const table = () => plain(sessionStore.grants || {});
-  return {chrome, native, sent, ran, cdp, queries, updates, switches, focused, brokerCalls, alarms, badge, timers, tabs, perms, failures,
+  return {chrome, native, logs, registered, sent, ran, cdp, queries, updates, switches, focused, brokerCalls, alarms, badge, timers, tabs, perms, failures,
     sessionStore, localStore, command, popup, table, handshake, live:ok, fakeBroker, reloads:() => reloads,
     setBroker(fn){ broker = fn; },
     end:(grant, last, reason = "closed") => command("grant_end", {grant, reason, last}),
@@ -248,4 +265,4 @@ const seedRow = (f, grant, scope = "profile", tab = null) => {
 
 const cdpSteps = f => f.cdp.map(c => c.method + (c.params?.type ? ":" + c.params.type : ""));
 
-export {READ, cdpSteps, codeFixture, connectGrant, plain, seedRow, settle};
+export {ENROLLED, READ, cdpSteps, codeFixture, connectGrant, plain, seedRow, settle};

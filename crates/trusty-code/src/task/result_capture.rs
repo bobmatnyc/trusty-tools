@@ -17,7 +17,9 @@
 //! Test: `tests::a_run_that_changed_a_file_reports_a_diff_ref_and_branch`,
 //! `tests::a_run_that_changed_nothing_reports_none_refs`,
 //! `tests::a_non_git_root_reports_no_diff_ref`,
-//! `tests::pr_ref_is_never_invented`.
+//! `tests::pr_ref_is_never_invented`,
+//! `tests::a_failed_run_reports_the_provider_error`,
+//! `tests::a_reported_error_masks_key_ids_and_account_ids`.
 
 use std::path::Path;
 
@@ -35,34 +37,55 @@ use crate::session::{SessionStatus, TaskResult, TaskResultStatus};
 /// root has no such ref, so it reports `None` while still saying in `summary`
 /// that something changed. `pr_ref` is always `None`: nothing in this daemon
 /// opens a pull request, and inventing one would be worse than admitting it.
+/// `error` (#12453) is the run's failure text; masked, it becomes the
+/// result's `error` and is appended to `summary`.
 /// Every probe is fail-open — a git error degrades a field to `None`, it never
 /// fails the run, which has already completed by the time this is called.
 /// Test: `tests::a_run_that_changed_a_file_reports_a_diff_ref_and_branch`,
 /// `tests::a_run_that_changed_nothing_reports_none_refs`,
 /// `tests::a_non_git_root_reports_no_diff_ref`,
-/// `tests::pr_ref_is_never_invented`.
+/// `tests::pr_ref_is_never_invented`,
+/// `tests::a_failed_run_reports_the_provider_error`.
 pub(super) fn build_task_result(
     status: SessionStatus,
     before: &Snapshot,
     root: &Path,
+    error: Option<&str>,
 ) -> TaskResult {
     let after = capture_snapshot(root);
     let changed = !diff_snapshots(before, &after).trim().is_empty();
     let diff_ref = if changed { tree_ref(&after) } else { None };
     let branch = trusty_common::catchup::git::capture_git_status(root).branch;
     let result_status = TaskResultStatus::from_session_status(status);
-    let summary = summarise(
+    // #12453: the caller sees why a run failed, with credentials masked.
+    let error = error.map(redact_error);
+    let mut summary = summarise(
         result_status,
         changed,
         diff_ref.as_deref(),
         branch.as_deref(),
     );
+    if let Some(error) = &error {
+        summary = format!("{summary}; error: {error}");
+    }
 
     TaskResult::new(result_status)
         .with_diff_ref(diff_ref)
         .with_branch(branch)
         .with_pr_ref(None)
         .with_summary(Some(summary))
+        .with_error(error)
+}
+
+/// A run's error text with credentials and AWS account ids masked.
+///
+/// Why (#12453): the text reaches a user and a JSON report, and an AWS SDK
+/// error can quote an access key id (`Credential=AKIA…`) or an ARN account id.
+/// What: masks ARN account ids, then every secret-shaped word.
+/// Test: `tests::a_reported_error_masks_key_ids_and_account_ids`.
+pub(crate) fn redact_error(error: &str) -> String {
+    let masked = trusty_common::inference::bedrock::arn::mask_account_ids(error);
+    trusty_common::catchup::secret_scrub::scrub_secret_like(&masked).into_owned()
 }
 
 /// The git tree object SHA of a snapshot, when it has one.
@@ -145,7 +168,7 @@ mod tests {
 
         std::fs::write(root.join("written-by-the-run.txt"), "hello\n").expect("write");
 
-        let result = build_task_result(SessionStatus::Finished, &before, root);
+        let result = build_task_result(SessionStatus::Finished, &before, root, None);
         assert_eq!(result.status, TaskResultStatus::Success);
         let diff_ref = result.diff_ref.expect("a changed git tree yields a ref");
         assert_eq!(
@@ -169,7 +192,7 @@ mod tests {
         let root = dir.path();
         let before = capture_snapshot(root);
 
-        let result = build_task_result(SessionStatus::TurnCapExceeded, &before, root);
+        let result = build_task_result(SessionStatus::TurnCapExceeded, &before, root, None);
         assert_eq!(result.status, TaskResultStatus::Partial);
         assert_eq!(result.diff_ref, None);
         assert_eq!(result.pr_ref, None);
@@ -188,11 +211,84 @@ mod tests {
         let before = capture_snapshot(root);
         std::fs::write(root.join("a.txt"), "a\n").expect("write");
 
-        let result = build_task_result(SessionStatus::Finished, &before, root);
+        let result = build_task_result(SessionStatus::Finished, &before, root, None);
         assert_eq!(result.status, TaskResultStatus::Success);
         assert_eq!(result.diff_ref, None);
         assert_eq!(result.branch, None);
         assert_eq!(result.summary.as_deref(), Some("success: changes captured"));
+    }
+
+    /// The provider message a live Bedrock trial got back (#12453).
+    const CACHE_POINT_REJECTION: &str = "LLM call failed: Bedrock API error (status 400): \
+        ConverseStream call failed (model=bedrock/us.amazon.ergo-1.0, region=us-east-1): \
+        service error: ValidationException: This model doesn't support the cachePoint field. \
+        Remove cachePoint and try again.";
+
+    /// Why (#12453): a run that failed on a provider error reported only
+    /// `failed: no changes`, so the caller could not see why it failed.
+    /// What: a failed run handed the loop error carries it in `error` and in
+    /// `summary`; a run with no error carries no `error`.
+    /// Test: this test.
+    #[test]
+    fn a_failed_run_reports_the_provider_error() {
+        let dir = git_repo();
+        let root = dir.path();
+        let before = capture_snapshot(root);
+
+        let result = build_task_result(
+            SessionStatus::Failed,
+            &before,
+            root,
+            Some(CACHE_POINT_REJECTION),
+        );
+        assert_eq!(result.status, TaskResultStatus::Failed);
+        let error = result
+            .error
+            .as_deref()
+            .expect("a failed run names its error");
+        assert!(
+            error.contains("doesn't support the cachePoint field"),
+            "error must carry the provider message: {error}"
+        );
+        let summary = result.summary.as_deref().expect("summary");
+        assert!(
+            summary.starts_with("failed: no changes") && summary.contains("cachePoint"),
+            "summary must keep the outcome and add the provider message: {summary}"
+        );
+
+        let clean = build_task_result(SessionStatus::Finished, &before, root, None);
+        assert_eq!(clean.error, None);
+    }
+
+    /// Why (#12453): the error text reaches a user and a log, so it must not
+    /// carry an access key id or an AWS account id an SDK error can quote.
+    /// What: an error quoting both comes back with neither.
+    /// Test: this test.
+    #[test]
+    fn a_reported_error_masks_key_ids_and_account_ids() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let before = capture_snapshot(root);
+        let raw = "SignatureDoesNotMatch: Credential=AKIAIOSFODNN7EXAMPLE/20261202/us-east-1/bedrock \
+                   model=arn:aws:bedrock:us-east-1:123456789012:inference-profile/x";
+
+        let result = build_task_result(SessionStatus::Failed, &before, root, Some(raw));
+        let error = result.error.expect("a failed run names its error");
+        assert!(
+            error.contains("SignatureDoesNotMatch"),
+            "the error kind survives: {error}"
+        );
+        for secret in ["AKIAIOSFODNN7EXAMPLE", "123456789012"] {
+            assert!(!error.contains(secret), "{secret} leaked: {error}");
+            assert!(
+                !result
+                    .summary
+                    .as_deref()
+                    .unwrap_or_default()
+                    .contains(secret),
+                "{secret} leaked into the summary"
+            );
+        }
     }
 
     /// The daemon never opens a pull request, so it never claims one.
@@ -209,7 +305,7 @@ mod tests {
             SessionStatus::Cancelled,
             SessionStatus::DeadlineExceeded,
         ] {
-            assert_eq!(build_task_result(status, &before, root).pr_ref, None);
+            assert_eq!(build_task_result(status, &before, root, None).pr_ref, None);
         }
     }
 }

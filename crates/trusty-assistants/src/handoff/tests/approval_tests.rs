@@ -1,0 +1,271 @@
+//! Approval-gated handoffs against fakes at the client boundary (#12453).
+
+use super::super::approvals::{
+    ApprovalError, Approvals, ApproveStep, Decision, approve, approve_step, propose, task_hash,
+};
+use super::super::{Clients, HandoffReport, Ledger, Target, TmSessionUse};
+use super::{FakeTc, FakeTm, Seen, home};
+use crate::assistants::AssistantHome;
+
+/// Point `home`'s `project_dir` at a fresh directory, or clear it (`None`).
+fn set_project(home: &AssistantHome, project: Option<&std::path::Path>) {
+    let body = match project {
+        Some(dir) => format!("id = \"assistant\"\nproject_dir = \"{}\"\n", dir.display()),
+        None => "id = \"assistant\"\n".to_string(),
+    };
+    std::fs::write(home.config_path(), body).expect("config");
+}
+
+async fn run(
+    home: &AssistantHome,
+    tm: &FakeTm,
+    tc: &FakeTc,
+    key: &str,
+) -> Result<HandoffReport, ApprovalError> {
+    approve(home, key, Clients { tm, tc }).await
+}
+
+/// Why: M3.3 — approve hands the recorded task to the recorded target with
+/// the proposal's key, once, and records the decision.
+/// Test: itself.
+#[tokio::test]
+async fn approve_dispatches_the_proposal_once() {
+    let (_root, home) = home();
+    let project = tempfile::tempdir().expect("project");
+    set_project(&home, Some(project.path()));
+    propose(&home, Target::Tc, Some("k"), "build it")
+        .await
+        .expect("propose");
+    let (tm, tc) = (FakeTm::default(), FakeTc::default());
+
+    let report = run(&home, &tm, &tc, "k").await.expect("approve");
+    assert_eq!((report.key.as_str(), report.handle.as_str()), ("k", "tc-1"));
+    assert!(!report.replayed);
+    assert_eq!(
+        tc.seen(),
+        vec![Seen::Run {
+            task: "build it".into(),
+            project: Some(project.path().to_path_buf()),
+        }]
+    );
+    let proposals = Approvals::open(&Approvals::path_for(&home))
+        .await
+        .expect("approvals")
+        .proposals();
+    assert_eq!(
+        proposals["k"].decision,
+        Some(Decision::Dispatched {
+            handle: "tc-1".into(),
+            replayed: false
+        })
+    );
+    assert!(tm.seen().is_empty());
+}
+
+/// Why: the target decision — a `tm` proposal reaches tm on approve.
+/// Test: itself.
+#[tokio::test]
+async fn a_tm_proposal_dispatches_to_tm_on_approve() {
+    let (_root, home) = home();
+    let project = tempfile::tempdir().expect("project");
+    set_project(&home, Some(project.path()));
+    propose(&home, Target::Tm, Some("k"), "triage it")
+        .await
+        .expect("propose");
+    let (tm, tc) = (FakeTm::default(), FakeTc::default());
+    let report = run(&home, &tm, &tc, "k").await.expect("approve");
+    assert_eq!(report.tm_session, Some(TmSessionUse::Created));
+    assert_eq!(
+        tm.seen(),
+        vec![Seen::New {
+            repo: project.path().to_path_buf(),
+            task: "triage it".into(),
+        }]
+    );
+    assert!(tc.seen().is_empty());
+}
+
+/// Why: #12453 AC2 — a task changed after the proposal no longer matches
+/// its recorded hash, and approve dispatches nothing.
+/// Test: itself.
+#[tokio::test]
+async fn a_changed_task_hash_is_refused_at_approve() {
+    let (_root, home) = home();
+    let project = tempfile::tempdir().expect("project");
+    set_project(&home, Some(project.path()));
+    propose(&home, Target::Tc, Some("k"), "build it")
+        .await
+        .expect("propose");
+    let path = Approvals::path_for(&home);
+    let raw = std::fs::read_to_string(&path).expect("read");
+    assert!(raw.contains(&task_hash("build it")));
+    std::fs::write(&path, raw.replace("build it", "delete it")).expect("tamper");
+
+    let (tm, tc) = (FakeTm::default(), FakeTc::default());
+    let err = run(&home, &tm, &tc, "k").await.expect_err("refused");
+    assert!(
+        matches!(err, ApprovalError::TaskHashMismatch { .. }),
+        "{err:?}"
+    );
+    assert!(tc.seen().is_empty());
+    assert!(!Ledger::path_for(&home).exists());
+}
+
+/// Why: #12453 AC2 — a decision lost after the dispatch (a crash before the
+/// `decided` line) leaves the proposal pending; approving again returns the
+/// first handle from the handoff ledger and dispatches nothing new.
+/// Test: itself.
+#[tokio::test]
+async fn a_lost_decision_replays_without_a_second_dispatch() {
+    let (_root, home) = home();
+    let project = tempfile::tempdir().expect("project");
+    set_project(&home, Some(project.path()));
+    propose(&home, Target::Tc, Some("k"), "build it")
+        .await
+        .expect("propose");
+    let (tm, tc) = (FakeTm::default(), FakeTc::default());
+    let first = run(&home, &tm, &tc, "k").await.expect("first");
+
+    let path = Approvals::path_for(&home);
+    let raw = std::fs::read_to_string(&path).expect("read");
+    let proposed_only = raw.lines().next().expect("proposed line");
+    std::fs::write(&path, format!("{proposed_only}\n")).expect("drop decision");
+
+    let again = run(&home, &tm, &tc, "k").await.expect("again");
+    assert_eq!((again.handle, again.replayed), (first.handle, true));
+    assert_eq!(tc.seen().len(), 1, "dispatched twice");
+}
+
+/// Why: #12453 AC2 — a second approve of a dispatched key returns the first
+/// result (`replayed: true`) and dispatches nothing; a key whose outcome is
+/// unknown is still refused, and an unknown key is refused.
+/// Test: itself.
+#[tokio::test]
+async fn approving_twice_replays_the_first_result_without_a_second_dispatch() {
+    let (_root, home) = home();
+    let project = tempfile::tempdir().expect("project");
+    set_project(&home, Some(project.path()));
+    propose(&home, Target::Tc, Some("k"), "build it")
+        .await
+        .expect("propose");
+    let (tm, tc) = (FakeTm::default(), FakeTc::default());
+    let first = run(&home, &tm, &tc, "k").await.expect("first");
+    let again = run(&home, &tm, &tc, "k").await.expect("replayed");
+    assert_eq!(
+        (again.key.as_str(), again.handle.as_str(), again.replayed),
+        ("k", first.handle.as_str(), true)
+    );
+    assert_eq!(again.target, Target::Tc);
+    assert_eq!(tc.seen().len(), 1, "dispatched twice");
+
+    propose(&home, Target::Tc, Some("u"), "check it")
+        .await
+        .expect("propose");
+    let path = Approvals::path_for(&home);
+    let mut raw = std::fs::read_to_string(&path).expect("read");
+    raw.push_str(
+        "{\"kind\":\"decided\",\"v\":1,\"key\":\"u\",\"at\":\"t\",\
+         \"result\":{\"outcome\":\"outcome_unknown\",\"error\":\"lost\"}}\n",
+    );
+    std::fs::write(&path, raw).expect("decide");
+    let err = run(&home, &tm, &tc, "u")
+        .await
+        .expect_err("unknown outcome");
+    assert!(
+        matches!(&err, ApprovalError::AlreadyDecided { outcome, .. } if outcome.contains("lost")),
+        "{err:?}"
+    );
+    assert_eq!(tc.seen().len(), 1);
+
+    let err = run(&home, &tm, &tc, "nope").await.expect_err("unknown");
+    assert!(
+        matches!(err, ApprovalError::UnknownProposal { .. }),
+        "{err:?}"
+    );
+}
+
+/// Why: #12453 — `ta approve` without `--yes` shows the proposal and hands
+/// nothing off: no client is called and the handoff ledger is not created.
+/// Test: itself.
+#[tokio::test]
+async fn approve_without_yes_shows_the_proposal_and_dispatches_nothing() {
+    let (_root, home) = home();
+    let project = tempfile::tempdir().expect("project");
+    set_project(&home, Some(project.path()));
+    propose(&home, Target::Tm, Some("k"), "triage the flaky test")
+        .await
+        .expect("propose");
+    let (tm, tc) = (FakeTm::default(), FakeTc::default());
+
+    let step = approve_step(&home, "k", false, Clients { tm: &tm, tc: &tc })
+        .await
+        .expect("review");
+    let ApproveStep::Review(text) = step else {
+        panic!("dispatched without --yes: {step:?}");
+    };
+    assert!(text.contains("triage the flaky test"), "{text}");
+    assert!(text.contains("target: tm"), "{text}");
+    assert!(text.contains("--yes"), "{text}");
+    assert!(tm.seen().is_empty() && tc.seen().is_empty());
+    assert!(!Ledger::path_for(&home).exists());
+    let proposals = Approvals::open(&Approvals::path_for(&home))
+        .await
+        .expect("approvals")
+        .proposals();
+    assert_eq!(proposals["k"].decision, None);
+}
+
+/// Why: #12453 AC3 — no `project_dir`, no proposal and no dispatch: propose
+/// refuses, and approve refuses a proposal whose instance lost its
+/// `project_dir` since.
+/// Test: itself.
+#[tokio::test]
+async fn an_unset_project_dir_is_refused_by_propose_and_approve() {
+    let (_root, home) = home();
+    let err = propose(&home, Target::Tc, Some("k"), "build it")
+        .await
+        .expect_err("no project");
+    assert!(
+        matches!(err, ApprovalError::ProjectDirUnset { .. }),
+        "{err:?}"
+    );
+    assert!(!Approvals::path_for(&home).exists());
+
+    let project = tempfile::tempdir().expect("project");
+    set_project(&home, Some(project.path()));
+    propose(&home, Target::Tc, Some("k"), "build it")
+        .await
+        .expect("propose");
+    set_project(&home, None);
+    let (tm, tc) = (FakeTm::default(), FakeTc::default());
+    let err = run(&home, &tm, &tc, "k").await.expect_err("no project");
+    assert!(
+        matches!(err, ApprovalError::ProjectDirUnset { .. }),
+        "{err:?}"
+    );
+    assert!(tc.seen().is_empty() && tm.seen().is_empty());
+    assert!(!Ledger::path_for(&home).exists());
+}
+
+/// Why: a reused proposal key with a different task is refused, and the
+/// same proposal again is not recorded twice.
+/// Test: itself.
+#[tokio::test]
+async fn a_reused_proposal_key_must_match() {
+    let (_root, home) = home();
+    let project = tempfile::tempdir().expect("project");
+    set_project(&home, Some(project.path()));
+    let first = propose(&home, Target::Tc, Some("k"), "build it")
+        .await
+        .expect("propose");
+    let again = propose(&home, Target::Tc, Some("k"), "build it")
+        .await
+        .expect("same");
+    assert!(first.created && !again.created);
+    let err = propose(&home, Target::Tc, Some("k"), "other")
+        .await
+        .expect_err("conflict");
+    assert!(matches!(err, ApprovalError::KeyConflict { .. }), "{err:?}");
+    let raw = std::fs::read_to_string(Approvals::path_for(&home)).expect("read");
+    assert_eq!(raw.lines().count(), 1);
+}

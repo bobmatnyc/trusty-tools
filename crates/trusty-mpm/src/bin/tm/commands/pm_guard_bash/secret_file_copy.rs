@@ -167,7 +167,7 @@ use super::{
     unresolved_target,
 };
 use crate::commands::hook_rewrite::first_command_token;
-use crate::commands::pm_guard_secret_handling::body_written_to_a_file;
+use crate::commands::pm_guard_secret_handling::body_written_to_a_file_or_variable_path;
 // #7266 fix round: the READ guard's own target predicate, so "a name the read
 // guard refuses" has ONE definition that both rules read.
 use crate::commands::pm_guard_secret_read::{Scan, is_secret_read_target, secret_files_named_in};
@@ -722,8 +722,9 @@ fn evaluate_secret_file_copy_command_in(
     env: &PathEnv,
 ) -> Option<String> {
     // #7833: a body `cat` only writes to a file is data, not a source operand.
+    // #12361: so is one written to a destination naming a variable.
     let blanked;
-    let command = if body_written_to_a_file(command) {
+    let command = if body_written_to_a_file_or_variable_path(command) {
         blanked = split_heredoc_bodies(command).0;
         blanked.as_str()
     } else {

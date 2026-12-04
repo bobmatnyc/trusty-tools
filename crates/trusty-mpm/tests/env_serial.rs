@@ -29,10 +29,16 @@ mod fleet_status_sync_assets_11700;
 mod architect_floor_host;
 // #10459: every Architect launch seam refuses an old Claude Code before any write.
 mod architect_version_refusal_10459;
+// #12077 part 4c: the carrier refuses an Architect below the Claude Code floor.
+mod carrier_claude_floor_12077;
 // #12048: session start and connect deploy under the configured config dir.
 mod config_dir_deploy_12048;
+// #9879: `tm prompt`, one headless PM run, against a fake `claude`.
 mod daemon_env_isolation;
 mod inproject_cold_start;
+mod tm_prompt_9879;
+// #12077 part 4c: the Architect arm of the bin's sandbox launch-files test.
+mod launch_files_sandbox_architect_12077;
 // #11821 P2: a broken install.toml fails clone and delete paths closed.
 mod inproject_git_failure;
 mod install_paths_fail_closed_11821;
@@ -45,6 +51,8 @@ mod pane_launch_line_8233;
 mod prompt_refusal_before_post_8286;
 // #8878 PR2a: `TRUSTY_SANDBOX=1` alone keeps the presence key in the Keychain.
 mod presence_key_sandbox_8878;
+// #8928 criterion 3: an opted-in connect and session start carry the sandbox.
+mod sandbox_opt_in_applied_8928;
 mod scratch_home_tmux_gate;
 mod scratch_root_tmux_gate;
 mod session_manager_mvp;

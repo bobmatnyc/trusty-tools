@@ -3,7 +3,7 @@
 # `tests/dependency_boundary.rs` fails the build if one appears here.
 [package]
 name = "trusty-architect"
-version = "0.4.6"
+version = "0.4.8"
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
@@ -27,21 +27,198 @@ path = "src/bin/trusty-architect-il.rs"
 name = "trusty-architect-replay"
 path = "src/bin/trusty-architect-replay.rs"
 
+# #12028: the spec_drift_check.py port.
+[[bin]]
+name = "trusty-architect-spec-drift-check"
+path = "src/bin/trusty-architect-spec-drift-check.rs"
+
+# #12028: the level_lint.py port (owner-facing text against the technical level).
+[[bin]]
+name = "trusty-architect-level-lint"
+path = "src/bin/trusty-architect-level-lint.rs"
+
+# #12028 P1d: the task checker ports (stale-tasks.py, stalled_tasks.py, task_wait_check.py).
+[[bin]]
+name = "trusty-architect-stale-tasks"
+path = "src/bin/trusty-architect-stale-tasks.rs"
+
+[[bin]]
+name = "trusty-architect-stalled-tasks"
+path = "src/bin/trusty-architect-stalled-tasks.rs"
+
+[[bin]]
+name = "trusty-architect-task-wait-check"
+path = "src/bin/trusty-architect-task-wait-check.rs"
+
+# #12028 P1e: the state writer ports (state-archive.py, brief-id.py, aliases.py).
+[[bin]]
+name = "trusty-architect-state-archive"
+path = "src/bin/trusty-architect-state-archive.rs"
+
+[[bin]]
+name = "trusty-architect-brief-id"
+path = "src/bin/trusty-architect-brief-id.rs"
+
+[[bin]]
+name = "trusty-architect-aliases"
+path = "src/bin/trusty-architect-aliases.rs"
+
+# #12028 P1f: the il_agent.py port.
+[[bin]]
+name = "trusty-architect-il-agent"
+path = "src/bin/trusty-architect-il-agent.rs"
+
+# #12028 P1g: the verify-claim.py port.
+[[bin]]
+name = "trusty-architect-verify-claim"
+path = "src/bin/trusty-architect-verify-claim.rs"
+
+# #12087: the gh-session-track.py port.
+[[bin]]
+name = "trusty-architect-gh-session-track"
+path = "src/bin/trusty-architect-gh-session-track.rs"
+
+# #12028 P1i: the ruling_pack.py port.
+[[bin]]
+name = "trusty-architect-ruling-pack"
+path = "src/bin/trusty-architect-ruling-pack.rs"
+
+# #12029 P2a: the ids36.py port (`next <two digits>`).
+[[bin]]
+name = "trusty-architect-ids36"
+path = "src/bin/trusty-architect-ids36.rs"
+
+# #12029 P2b: the dashboard_jsonl.py port (`fsck [ROOT]`).
+[[bin]]
+name = "trusty-architect-dashboard-jsonl"
+path = "src/bin/trusty-architect-dashboard-jsonl.rs"
+
+# #12029 P2g: the `dashboard-db.py` port.
+[[bin]]
+name = "trusty-architect-dashboard-db"
+path = "src/bin/trusty-architect-dashboard-db.rs"
+
+# #12029 P2h: the `dashboard_updates.py` port.
+[[bin]]
+name = "trusty-architect-dashboard-updates"
+path = "src/bin/trusty-architect-dashboard-updates.rs"
+
+# #12030 P3a: the `statusline-tee.sh` port.
+[[bin]]
+name = "trusty-architect-statusline-tee"
+path = "src/bin/trusty-architect-statusline-tee.rs"
+# #12030 P3c3: the `usage.py` command line.
+[[bin]]
+name = "trusty-architect-usage"
+path = "src/bin/trusty-architect-usage.rs"
+# #12030 P3c4: the `usage-probe.sh` port.
+[[bin]]
+name = "trusty-architect-usage-probe"
+path = "src/bin/trusty-architect-usage-probe.rs"
+
+# #12284: the build_pipeline.py port as a command (parity and replay).
+[[bin]]
+name = "trusty-architect-build-pipeline"
+path = "src/bin/trusty-architect-build-pipeline.rs"
+
+# #12282: the commit_hooks.py and install-commit-hooks.py port.
+[[bin]]
+name = "trusty-architect-commit-hooks"
+path = "src/bin/trusty-architect-commit-hooks.rs"
+
+# #12285: the cli-profile.py port.
+[[bin]]
+name = "trusty-architect-cli-profile"
+path = "src/bin/trusty-architect-cli-profile.rs"
+
+# #12285: the dream_catchup.py port.
+[[bin]]
+name = "trusty-architect-dream-catchup"
+path = "src/bin/trusty-architect-dream-catchup.rs"
+
+# #12281 W2a: the rc-restore.sh, rc-disconnect.sh and rc_urls.py port.
+[[bin]]
+name = "trusty-architect-rc"
+path = "src/bin/trusty-architect-rc.rs"
+
+# #12288: the inbox scripts' port (notify-supervisor.sh, pm-notify.sh,
+# install-notify-hook.sh, pm_cursor.py).
+[[bin]]
+name = "trusty-architect-inbox"
+path = "src/bin/trusty-architect-inbox.rs"
+
+# #12279: the share_requests.py port.
+[[bin]]
+name = "trusty-architect-share-requests"
+path = "src/bin/trusty-architect-share-requests.rs"
+
+# #12283: the instructions.py port.
+[[bin]]
+name = "trusty-architect-instructions"
+path = "src/bin/trusty-architect-instructions.rs"
+
+# #12286: the secondary-guard port (secondary-guard.sh / secondary-guard.py).
+[[bin]]
+name = "trusty-architect-secondary-guard"
+path = "src/bin/trusty-architect-secondary-guard.rs"
+
+# #12287 W2g: the project_lifecycle.py port.
+[[bin]]
+name = "trusty-architect-project-lifecycle"
+path = "src/bin/trusty-architect-project-lifecycle.rs"
+
+# #12289 W3a-1: effort-governor.py, effort-send.sh, turn-active.py and
+# architect-idle.py, one verb each.
+[[bin]]
+name = "trusty-architect-session"
+path = "src/bin/trusty-architect-session.rs"
+
+# #12294 W3e-1: ctx-watch.py, the first verb of the il jobs binary.
+[[bin]]
+name = "trusty-architect-il-jobs"
+path = "src/bin/trusty-architect-il-jobs.rs"
+
+# #12292 W3d1: task_progress.py, task_tokens.py, track_gh.py and
+# task_ingest.py, one verb each.
+[[bin]]
+name = "trusty-architect-tasks"
+path = "src/bin/trusty-architect-tasks.rs"
+
+# #12291 W3c-3: the ported per-turn hooks, one verb each.
+[[bin]]
+name = "trusty-architect-hooks"
+path = "src/bin/trusty-architect-hooks.rs"
+
+# #12300 W4c: the architect-mcp.py port (stdio MCP bridge; the script stays a stub that execs it).
+[[bin]]
+name = "trusty-architect-mcp"
+path = "src/bin/trusty-architect-mcp.rs"
+
 [dependencies]
 # #9171 A1: dependencies are limited to std, serde, thiserror, tracing and
 # libc. A2 adds serde/serde_json for the parity JSON; regex and hashing are
 # written by hand (src/classify/matchers.rs, src/sha1.rs) to stay inside that
 # list. A3a adds libc (Architect ruling Q5) for kill(pid, 0), getloadavg,
 # statvfs and the CPU count the host sensors read.
+# Owner ruling D3d: chrono and chrono-tz approved for the usage.py tz port
+# (#12030). chrono-tz carries the IANA zone data; chrono is its TimeZone API.
+chrono = { workspace = true }
+chrono-tz = { workspace = true }
 libc = { workspace = true }
 serde = { workspace = true }
 # #10063: `float_roundtrip` parses every float exactly, so a dashboard
 # document re-renders to the prototype's bytes (no new dependency).
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 thiserror = { workspace = true }
+# #12283: NFKC for quote matching (instructions_verify.py's unicodedata.normalize); already in the workspace lock.
+unicode-normalization = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+# #12302: a reference inflater for the server port's hand-written gzip (tests only).
+flate2 = { workspace = true }
+# #12146: the cross-process lock around the replay tests' example build.
+fd-lock = { workspace = true }
 # Temporary transcript and quiet-list directories in the ported tests.
 tempfile = { workspace = true }
 # Parses this crate's own Cargo.toml in `tests/dependency_boundary.rs`.

@@ -7,11 +7,14 @@
 //! (a smaller file restarts at 0; a partial last line waits), marks a repeat of
 //! `(session, kind, pr, head, text)` inside [`DEDUP_SECONDS`] as held, and
 //! returns one `pm_message` alert, fingerprint `sha1(line)[:12]`, per message
-//! [`pm_message_wakes`] wakes. Held messages are only logged: the prototype
-//! also writes them to `triage.jsonl`, which this crate's triage does not own
-//! yet. A missing file is no alerts.
+//! [`pm_message_wakes`] wakes and no ack or reply already answers (an MCP
+//! message whose id is in the inbox's `pm-acks.jsonl` or `mcp-replies.jsonl`
+//! is held as [`ANSWERED`], #11826). Held messages are only logged: the
+//! prototype also writes them to `triage.jsonl`, which this crate's triage
+//! does not own yet. A missing file is no alerts.
 //! Test: `shadow_reads_selftest_and_pm_messages_from_the_live_inbox`
-//! (tests/shadow_parity_gaps.rs), `pm_intake_holds_repeats_and_waits_for_a_whole_line`.
+//! (tests/shadow_parity_gaps.rs), `pm_intake_holds_repeats_and_waits_for_a_whole_line`,
+//! `pm_intake_holds_an_mcp_message_already_acked_or_replied`.
 
 use std::fs;
 use std::path::Path;
@@ -20,10 +23,34 @@ use serde_json::{Map, Value};
 
 use super::digest::pm_message_wakes;
 use crate::classify::{Alert, alert};
+use crate::inbox::cursor::{Inbox, Message};
+use crate::pyjson_load::loads;
 use crate::sha1::sha1_hex;
 
 /// A repeat of the same message inside this many seconds is held.
 pub const DEDUP_SECONDS: f64 = 1800.0;
+
+/// The held reason of an MCP message already acked or replied (#11826).
+pub const ANSWERED: &str = "mcp message already acked or replied";
+
+/// `pm_intake.py`'s `_answered`: true for an MCP-channel
+/// message whose id has an ack row or a reply row. `ids` caches both id
+/// lists for the call, read only when a wake candidate is MCP.
+fn answered(line: &str, mid: &str, inbox: &Inbox, ids: &mut Option<Vec<String>>) -> bool {
+    let Ok(msg) = loads(line) else {
+        return false;
+    };
+    let id = mid.to_owned();
+    if !(Message { id, msg }).is_mcp() {
+        return false;
+    }
+    let ids = ids.get_or_insert_with(|| {
+        let mut v = inbox.acked_ids();
+        v.extend(inbox.replied_ids());
+        v
+    });
+    ids.iter().any(|i| i == mid)
+}
 
 /// Python `str(v)` for a JSON value the message carries.
 fn py_str(v: &Value) -> String {
@@ -48,10 +75,12 @@ fn field(msg: &Map<String, Value>, k: &str) -> String {
 }
 
 /// `pm_intake_alerts(state, now, dry_run)`; in a dry run `log` gets one line
-/// per held message, as the prototype prints them.
+/// per held message, as the prototype prints them. `inbox` holds the ack and
+/// reply files the answered check reads.
 pub fn pm_intake_alerts(
     state: &mut Map<String, Value>,
     path: &Path,
+    inbox: &Inbox,
     now: f64,
     dry_run: bool,
     log: &mut Vec<String>,
@@ -81,6 +110,7 @@ pub fn pm_intake_alerts(
             .and_then(Value::as_object)
             .cloned()
             .unwrap_or_default();
+        let mut answered_ids = None;
         let text = String::from_utf8_lossy(&chunk[..end]).into_owned();
         for line in crate::pystr::splitlines(&text) {
             let Ok(Value::Object(msg)) = serde_json::from_str::<Value>(line) else {
@@ -95,22 +125,28 @@ pub fn pm_intake_alerts(
                 seen.insert(key, Value::from(now));
             }
             let session = field(&msg, "session");
-            if dup || !pm_message_wakes(&msg) {
-                if dry_run {
-                    let why = if dup {
-                        "duplicate within 30 min"
-                    } else {
-                        "held"
-                    };
-                    log.push(format!("  pm-message held ({session}): {why}"));
-                }
-                continue;
-            }
             let mid = {
                 let mut h = sha1_hex(line.as_bytes());
                 h.truncate(12);
                 h
             };
+            // #11826: Python's order: classify, the dedupe overrides it, then
+            // a wake already acked or replied is held.
+            let held = if dup {
+                Some("duplicate within 30 min")
+            } else if !pm_message_wakes(&msg) {
+                Some("held")
+            } else if answered(line, &mid, inbox, &mut answered_ids) {
+                Some(ANSWERED)
+            } else {
+                None
+            };
+            if let Some(why) = held {
+                if dry_run {
+                    log.push(format!("  pm-message held ({session}): {why}"));
+                }
+                continue;
+            }
             let kind = field(&msg, "kind");
             let mut bits = vec![if kind.is_empty() {
                 "?".to_owned()
@@ -158,12 +194,55 @@ mod tests {
         let done = r#"{"session": "tm-a", "kind": "done", "text": "x"}"#;
         fs::write(&path, format!("{done}\n{done}\n{{\"kind\": \"blocker\""))?;
         let (mut st, mut log) = (Map::new(), Vec::new());
-        let got = pm_intake_alerts(&mut st, &path, 1.0e9, true, &mut log);
+        let inbox = Inbox {
+            dir: dir.path().to_path_buf(),
+        };
+        let got = pm_intake_alerts(&mut st, &path, &inbox, 1.0e9, true, &mut log);
         assert_eq!(got.len(), 1, "the repeat is held");
         assert_eq!(got[0].detail, "done: x");
         assert_eq!(log, ["  pm-message held (tm-a): duplicate within 30 min"]);
         assert_eq!(st["pm_offset"], Value::from(2 * (done.len() as u64 + 1)));
-        assert!(pm_intake_alerts(&mut st, &path, 1.0e9 + 100.0, true, &mut log).is_empty());
+        assert!(pm_intake_alerts(&mut st, &path, &inbox, 1.0e9 + 100.0, true, &mut log).is_empty());
+        Ok(())
+    }
+
+    /// #11826: pm_intake.py `_answered`. Red on origin/main:
+    /// the acked and the replied MCP messages both alerted.
+    #[test]
+    fn pm_intake_holds_an_mcp_message_already_acked_or_replied() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let lines = [
+            r#"{"source": "mcp", "session": "mcp:a", "kind": "decision", "text": "acked"}"#,
+            r#"{"session": "mcp:b", "kind": "decision", "text": "replied only"}"#,
+            r#"{"source": "mcp", "session": "mcp:c", "kind": "decision", "text": "open"}"#,
+            r#"{"session": "tm-a", "kind": "decision", "text": "a PM's own, acked"}"#,
+        ];
+        let id = |l: &str| sha1_hex(l.as_bytes())[..12].to_owned();
+        let path = dir.path().join("pm-messages.jsonl");
+        fs::write(&path, lines.map(|l| format!("{l}\n")).concat())?;
+        let row = |l: &str| {
+            format!(
+                "{{\"ts\": \"x\", \"id\": \"{}\", \"outcome\": \"o\"}}\n",
+                id(l)
+            )
+        };
+        let acks = row(lines[0]) + &row(lines[3]);
+        fs::write(dir.path().join("pm-acks.jsonl"), acks)?;
+        fs::write(dir.path().join("mcp-replies.jsonl"), row(lines[1]))?;
+        let (mut st, mut log) = (Map::new(), Vec::new());
+        let inbox = Inbox {
+            dir: dir.path().to_path_buf(),
+        };
+        let got = pm_intake_alerts(&mut st, &path, &inbox, 1.0e9, true, &mut log);
+        let fps: Vec<&str> = got.iter().map(|a| a.fingerprint.as_str()).collect();
+        // The unacked MCP message alerts; so does the acked non-MCP one.
+        assert_eq!(fps, [id(lines[2]), id(lines[3])]);
+        assert_eq!(ANSWERED, "mcp message already acked or replied");
+        let want = [
+            format!("  pm-message held (mcp:a): {ANSWERED}"),
+            format!("  pm-message held (mcp:b): {ANSWERED}"),
+        ];
+        assert_eq!(log, want);
         Ok(())
     }
 }

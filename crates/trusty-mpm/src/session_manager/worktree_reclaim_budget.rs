@@ -10,13 +10,19 @@
 //! [`PREVIEW_CLASSIFY_BUDGET`]; [`inspect_within`] runs one candidate under that
 //! deadline and keeps any candidate the deadline interrupted; [`reclaim_index`]
 //! lists every pull request in one call, so a branch needs no lookup of its own.
+//! `PrIndex::from_gh_listing` is that call, for any `--state` (#12640).
 //! Test: `worktree_reclaim_budget_tests`.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use super::worktree_reclaim::{BranchPrState, PrIndex, ReclaimGate, ReclaimMode, ReclaimVerdict};
+use super::worktree_reclaim_gh::{
+    PR_JSON_FIELDS, gh_pr_list_command, resolve_daemon_gh_env, run_with_timeout,
+};
+use super::worktree_reclaim_gh_gate as gh_gate;
 use super::worktree_reclaim_sweep::SurveyBudget;
+use super::worktree_repo_slug::repo_slug_for;
 use crate::core::bounded_proc::with_deadline;
 
 /// How long a preview may spend classifying before it stops (#8301).
@@ -73,7 +79,99 @@ impl SurveyBudget {
 /// covers what a complete index saves; the call itself is
 /// `pr_index_from_gh_reads_this_repository`'s.
 pub(crate) fn reclaim_index(registry_root: &Path) -> PrIndex {
-    PrIndex::from_gh_listing(registry_root, RECLAIM_PR_INDEX_LIMIT, RECLAIM_INDEX_TIMEOUT)
+    PrIndex::from_gh_listing(
+        registry_root,
+        "all",
+        RECLAIM_PR_INDEX_LIMIT,
+        RECLAIM_INDEX_TIMEOUT,
+    )
+}
+
+// #12640: moved here from `worktree_reclaim` (SLOC cap) and given a `state`.
+impl PrIndex {
+    /// [`PrIndex::from_gh_within`], asking for up to `limit` rows in `state`
+    /// (#8301). The reclaim survey asks for every pull request (`all`) in one
+    /// call, so no branch needs a lookup of its own. #12640: the open-PR gate
+    /// asks for `open` ones; `worktree_open_pr_budget`.
+    pub(crate) fn from_gh_listing(
+        registry_root: &Path,
+        state: &str,
+        limit: usize,
+        timeout: Duration,
+    ) -> Self {
+        // #7057: WHICH repository, read from this root's own `origin` rather
+        // than left to `gh` to infer from the working directory. Resolved
+        // before the gate because a root whose repository cannot be
+        // established must not spawn a poll at all.
+        let repo = match repo_slug_for(registry_root) {
+            Ok(repo) => repo,
+            Err(reason) => {
+                tracing::warn!(
+                    root = %registry_root.display(),
+                    reason = %reason,
+                    "worktree-reclaim: the repository for this root could not be \
+                     established — every branch under it will block (#7057)"
+                );
+                return Self::unavailable_because(reason);
+            }
+        };
+        // #6867: through the gate, so a survey that overlaps another spawns no
+        // second `gh`, and a root that has hung three times running is skipped
+        // rather than polled again. The identity resolution sits INSIDE the
+        // closure because it shells out to git — a suspended root must not pay
+        // for that either.
+        // #8301: keyed by the limit — a 400-row reply is not a full listing.
+        let outcome =
+            gh_gate::shared().poll(registry_root, &format!("index:{state}:{limit}"), || {
+                // #6623: resolved once per registry root — the daemon's own gh
+                // identity, since launchd hands it neither `GH_TOKEN` nor
+                // `GH_CONFIG_DIR`.
+                let gh_env = resolve_daemon_gh_env(registry_root, &repo)?;
+                let identity = gh_env.describe();
+                let mut cmd = gh_pr_list_command(registry_root, &gh_env, &repo);
+                cmd.args(["--state", state, "--limit"])
+                    .arg(limit.to_string())
+                    .args(["--json", PR_JSON_FIELDS]);
+                // #6929: the caller's ceiling, so a lookup cannot outlive the
+                // survey that asked for it.
+                run_with_timeout(cmd, timeout).map_err(|f| f.with_identity(identity))
+            });
+        match outcome {
+            Ok(stdout) => {
+                let index = Self::from_json(&stdout, limit);
+                // #2919: logged because "resolved 0 branches" is the signature
+                // of a call that ran but answered nothing — the shape the bogus
+                // `-C` flag produced, which was otherwise invisible.
+                tracing::debug!(
+                    root = %registry_root.display(),
+                    repo = %repo,
+                    branches = index.branch_count(),
+                    complete = index.is_complete(),
+                    "worktree-reclaim: built pull-request index (#2919)"
+                );
+                index
+            }
+            Err(failure) => {
+                // #6561: WARN, not debug, and carrying the reason. A silent
+                // debug line is why an auth failure across all 261 worktrees
+                // surfaced only as "0 reclaimable". #6623: the resolved
+                // identity rides along, so "used the wrong config dir" reads
+                // differently from "used none at all".
+                tracing::warn!(
+                    root = %registry_root.display(),
+                    repo = %repo,
+                    reason = %failure,
+                    identity = %failure.identity(),
+                    "worktree-reclaim: the pull-request lookup failed — every branch \
+                     will block, and the survey reports this reason (#6561, #6623)"
+                );
+                // #7057: the repository is part of the reason. A lookup aimed
+                // at the wrong repository fails exactly like one aimed at the
+                // right one, so the slug rides along to the operator.
+                Self::unavailable_because(format!("{failure} (repository searched: {repo})"))
+            }
+        }
+    }
 }
 
 /// Run one candidate's inspection under the survey deadline (#8301).

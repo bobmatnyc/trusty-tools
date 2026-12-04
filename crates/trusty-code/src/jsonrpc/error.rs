@@ -213,6 +213,21 @@ impl RpcError {
     pub fn cancel_unconfirmed(message: impl Into<String>) -> Self {
         Self::domain(-32010, "cancel_unconfirmed", message)
     }
+
+    /// Build a `-32011 session_restore_unavailable` error (#12518).
+    ///
+    /// Why: adopting a managed session id after a restart must not mint an
+    /// empty session when trusty-memory cannot be read (owner decision Dyd:
+    /// fail closed, retryable). The caller retries once memory answers.
+    /// What: `data = {error_type: "session_restore_unavailable", retryable:
+    /// true}`. `-32011` is the next free slot after `-32010`.
+    /// Test: `task::protocol::durable_tests::task_run_fails_closed_when_memory_is_down_on_adopt`.
+    pub fn session_restore_unavailable(message: impl Into<String>) -> Self {
+        Self::new(-32011, message).with_data(json!({
+            "error_type": "session_restore_unavailable",
+            "retryable": true,
+        }))
+    }
 }
 
 impl std::fmt::Display for RpcError {

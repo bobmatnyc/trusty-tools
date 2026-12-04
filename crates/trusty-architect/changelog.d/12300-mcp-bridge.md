@@ -1,0 +1,2 @@
+Added
+- `trusty-architect-mcp {serve|reply|show|list|ack}`, the port of `architect-mcp.py`: the stdio MCP server (`architect_send`, `architect_status`, `architect_get_reply`) and the Architect-side verbs, byte for byte with the frozen script on 52 recorded runs, JSON-RPC sessions and a malformed-request session included. `stubs/architect-mcp.py` is the stub that replaces the script at the cutover and execs the binary with stdio and the exit code passed through; nothing runs the binary yet (#12300).

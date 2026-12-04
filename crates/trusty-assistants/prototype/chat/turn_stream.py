@@ -1,0 +1,163 @@
+"""One turn's event stream, mock or live, with the thread-name line removed (#12617).
+
+Why: ``server.py`` sits near its size cap, and the stream now also strips the
+reply's ``thread-name:`` line and records the reply in its thread, so the two
+emitters live here.
+What: ``emit_live`` makes one console ask whose question carries the naming
+request (``thread_names.ask_text``) and sends the answer, name line removed,
+as one ``chunk``; ``emit_script`` plays the mock script through a
+``NameFilter``, so a name line split over chunks never reaches the browser.
+Both store the shown text on the assistant's turn, record it in the turn's
+thread with the name, and, when the reply carried a name, send one
+``thread`` event ``{"id", "name", "project", "project_source"}`` before
+``done``. A reply with no name keeps the thread's name and sends no
+``thread`` event. A reply its thread file could not take is shown, then
+followed by one ``failure`` event ``{"error": "reply not saved: ..."}``
+before ``done``, so the page never takes a lost reply for a saved one.
+#12615: each turn also records its work for the folded transcript: ``work``
+(the text before each tool step and each tool step, in order), ``result``
+(the text after the last tool step), ``files`` (what its steps produced, each
+also sent as one ``file`` event ``{"name", "size", "kind", "url",
+"preview"?}`` after its tool step) and ``worked_ms``.
+Test: ``test_threads.StreamNameTests``, ``test_threads.LiveNameTests``, ``test_transcript.WorkRecordTests``,
+``test_threads.SaveFailureTests.test_a_reply_that_cannot_be_saved_ends_in_a_failure_event``.
+
+All custom prototype code will be ported to Tauri and Rust.
+"""
+
+from __future__ import annotations
+
+import sys
+import time
+from typing import Any, Optional
+
+import mock_stream
+import thread_names
+import turn_files
+import viz
+from console_backend import BackendError, ConsoleBackend
+from threads import ThreadError
+
+
+def _store(assistant: Any, turn_id: str, reply: str, name: Optional[str], **extra: Any) -> Optional[dict[str, Any]]:
+    """The reply into the turn's thread; the renamed thread's summary when the reply carried a name."""
+    tid = assistant.thread_of(turn_id)
+    if tid is None:
+        return None
+    assistant.threads.finish_turn(tid, turn_id, reply, name, **extra)
+    return assistant.threads.summary(tid) if name else None
+
+
+def _try_store(assistant: Any, turn_id: str, reply: str, name: Optional[str],
+               **extra: Any) -> tuple[Optional[dict[str, Any]], Optional[str]]:
+    """``_store``; a failed write is logged and answered as ``(None, error text)``, never dropped (#12617)."""
+    try:
+        return _store(assistant, turn_id, reply, name, **extra), None
+    except ThreadError as e:
+        sys.stderr.write(f"turn_stream: reply of {turn_id} not saved: {e}\n")
+        return None, f"reply not saved: {e}"
+
+
+def _settle(handler: Any, renamed: Optional[dict[str, Any]], lost: Optional[str]) -> None:
+    """The renamed thread as one ``thread`` event, or the save failure as one ``failure`` event."""
+    if renamed:
+        handler._send_event("thread", {k: renamed[k] for k in ("id", "name", "project", "project_source")})
+    if lost:
+        handler._send_event("failure", {"error": lost})
+
+
+class Work:
+    """#12615: a turn's work steps in order, the text after the last one, and its produced files."""
+
+    def __init__(self) -> None:
+        self.t0 = time.monotonic()
+        self.steps: list[dict[str, Any]] = []
+        self.segment: list[str] = []
+        self.files: list[dict[str, Any]] = []
+
+    def tool(self, ms: int) -> None:
+        if self.segment:  # the text so far was work narration, not the result
+            self.steps.append({"kind": "text", "text": "".join(self.segment)})
+            self.segment = []
+        self.steps.append({"kind": "tool", "ms": ms})
+
+    def record(self) -> dict[str, Any]:
+        ms = int((time.monotonic() - self.t0) * 1000)
+        return {"work": self.steps, "result": "".join(self.segment), "files": self.files, "worked_ms": ms}
+
+
+def emit_live(handler: Any, assistant: Any, turn_id: str, backend: ConsoleBackend) -> None:
+    """One console ask; its final answer as one chunk, or one failure event.
+
+    The reply is stored on ``assistant`` before the stream is written, so
+    it lands in that assistant's thread even if the page has moved on.
+    """
+    work = Work()
+    try:
+        # #12617: the naming request rides on the question; no second model call.
+        reply = backend.ask(thread_names.ask_text(assistant.text_of(turn_id)), instance=assistant.id)
+    except BackendError as e:
+        _try_store(assistant, turn_id, "", None, state="failed", error=str(e), **work.record())
+        handler._send_event("failure", {"error": str(e)})
+    else:
+        body, name = thread_names.split_name(reply)  # #12617: the name line is never shown
+        text, found = viz.extract(body)
+        assistant.set_reply(turn_id, text, found)
+        work.segment.append(text)
+        renamed, lost = _try_store(assistant, turn_id, text, name, viz=found, **work.record())  # before any byte
+        handler._send_event("chunk", {"text": text})
+        if found:  # after the text, never before it
+            handler._send_event("viz", found)
+        _settle(handler, renamed, lost)
+    handler._send_event("done", {})
+
+
+def emit_script(handler: Any, assistant: Any, turn_id: str) -> None:
+    """Play the mock script: chunks through the name filter, tool content to the ledger only."""
+    srv = handler.server
+    sent: list[str] = []
+    shown: Optional[dict[str, Any]] = None
+    names = thread_names.NameFilter()  # #12617: holds back a partial name line between chunks
+    script = mock_stream.script_for(assistant.id, assistant.script or (), assistant.text_of(turn_id))
+    stored = False
+    work = Work()  # #12615
+    tid = assistant.thread_of(turn_id)
+    try:
+        for seq, step in enumerate(script):
+            time.sleep(srv.delay)
+            if isinstance(step, mock_stream.Text):
+                text, found = viz.extract(step.text)
+                shown = shown or found
+                text = names.feed(text)
+                if text:
+                    handler._send_event("chunk", {"text": text})
+                    sent.append(text)
+                    work.segment.append(text)
+                continue
+            # Tool content goes to the ledger only; the browser gets a marker.
+            base = {"turn_id": turn_id, "assistant": assistant.id, "seq": seq, "tool": step.name}
+            srv.ledger.record({**base, "phase": "call", "args": step.args, "ts": time.time()})
+            handler._send_event("tool", {"state": "running"})
+            started = time.monotonic()
+            time.sleep(srv.delay * 2)
+            srv.ledger.record({**base, "phase": "result", "result": step.result, "ts": time.time()})
+            handler._send_event("tool", {"state": "done"})
+            work.tool(int((time.monotonic() - started) * 1000))
+            if step.produces and tid:  # #12615: the file is stored with the thread, then linked
+                work.files.append(turn_files.save_produced(assistant, tid, *step.produces))
+                handler._send_event("file", work.files[-1])
+        tail, name = names.finish()
+        if tail:
+            handler._send_event("chunk", {"text": tail})
+            sent.append(tail)
+            work.segment.append(tail)
+        if shown:
+            handler._send_event("viz", shown)
+        stored = True
+        _settle(handler, *_try_store(assistant, turn_id, "".join(sent), name, viz=shown, **work.record()))
+        handler._send_event("done", {})
+    finally:
+        # The reply is the conversational text only: what clips may quote.
+        assistant.set_reply(turn_id, "".join(sent), shown)
+        if not stored:  # the browser left mid-turn: the thread keeps what was shown
+            _try_store(assistant, turn_id, "".join(sent), names.name, state="interrupted", viz=shown, **work.record())

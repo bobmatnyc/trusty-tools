@@ -110,3 +110,18 @@ channels:
 - Each allowed read prints one stderr line:
   `egress-slack-read-allowed project=<name> tool=<tool> prefix=<server>`.
 - `config.yaml` is a trust anchor: no session writes it.
+
+## Slack for `ta ask`
+
+An instance reads Slack in `ta ask` only when its own `[mcp]` table lists
+`slack-mcp` (#12453). That entry must run `slack-mcp serve --permalinks`.
+Without the flag, messages carry no `permalink` and the ask side refuses
+every channel and thread read.
+
+The ask side exposes seven read tools: `slack_search_messages`,
+`slack_read_channel`, `slack_read_thread`, `slack_search_channels`,
+`slack_list_channels`, `slack_search_users` and `slack_get_user`. It excludes
+DMs and group DMs. It drops a conversation whose id starts with `D`, whose
+name starts with `mpdm-`, or that Slack marks `is_im` or `is_mpim`. The
+channel listings and search matches carry those two flags when Slack sends
+them.
