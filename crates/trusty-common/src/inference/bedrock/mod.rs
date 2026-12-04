@@ -36,6 +36,7 @@
 
 pub mod arn;
 pub(crate) mod cache;
+mod canonical_body;
 pub(crate) mod convert;
 mod reasoning;
 mod send_error;
@@ -267,15 +268,21 @@ impl BedrockAdapter {
             sdk_req = sdk_req.tool_config(tool_config);
         }
 
-        let resp = sdk_req.send().await.map_err(|e| {
-            // #10892: a typed cause, not a flattened `Provider` string.
-            InferenceError::Bedrock(send_error::classify_send_error(
-                "Converse",
-                &request.model,
-                &self.region,
-                &e,
-            ))
-        })?;
+        // #12661: sort the body's JSON keys so identical requests are byte-identical.
+        let resp = sdk_req
+            .customize()
+            .interceptor(canonical_body::CanonicalJsonBody)
+            .send()
+            .await
+            .map_err(|e| {
+                // #10892: a typed cause, not a flattened `Provider` string.
+                InferenceError::Bedrock(send_error::classify_send_error(
+                    "Converse",
+                    &request.model,
+                    &self.region,
+                    &e,
+                ))
+            })?;
 
         Ok(convert::converse_output_to_chat_response(
             &resp,
@@ -335,15 +342,21 @@ impl BedrockAdapter {
             sdk_req = sdk_req.tool_config(tool_config);
         }
 
-        let output = sdk_req.send().await.map_err(|e| {
-            // #10892: a typed cause, not a flattened `Provider` string.
-            InferenceError::Bedrock(send_error::classify_send_error(
-                "ConverseStream",
-                &request.model,
-                &self.region,
-                &e,
-            ))
-        })?;
+        // #12661: same canonical body as the unary path.
+        let output = sdk_req
+            .customize()
+            .interceptor(canonical_body::CanonicalJsonBody)
+            .send()
+            .await
+            .map_err(|e| {
+                // #10892: a typed cause, not a flattened `Provider` string.
+                InferenceError::Bedrock(send_error::classify_send_error(
+                    "ConverseStream",
+                    &request.model,
+                    &self.region,
+                    &e,
+                ))
+            })?;
 
         Ok(stream::drive(stream::SdkEventSource::new(
             output,
@@ -586,3 +599,8 @@ mod send_error_tests;
 #[cfg(test)]
 #[path = "reasoning_tests.rs"]
 mod reasoning_tests;
+
+// #12661: byte-stable request bodies across builds.
+#[cfg(test)]
+#[path = "canonical_body_tests.rs"]
+mod canonical_body_tests;

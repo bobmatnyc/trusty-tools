@@ -1080,6 +1080,8 @@ bedrock-client = [
     "dep:aws-smithy-types",
     # #10892: `CredentialsError`, to type a missing-credential send failure.
     "dep:aws-credential-types",
+    # #12661: `RawValue`, so the canonical request body copies scalars verbatim.
+    "serde_json/raw_value",
 ]
 # Enables the `inference::config` module (issue #2404, epic #2400 Wave 1): the
 # universal `config` clap command (`ConfigCommand`) that any binary mounts with
