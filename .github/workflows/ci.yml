@@ -1836,17 +1836,28 @@ jobs:
           set -euo pipefail
           args=()
           for c in $LEG_CRATES; do
+            # `<crate>:features` is a feature-pass pseudo-entry (#10465), run
+            # by its own step below — never a `-p` argument.
+            case "$c" in *:*) continue ;; esac
             args+=(-p "$c")
           done
+          # A leg holding only pseudo-entries has no default pass; a bare
+          # `cargo test` here would test the whole workspace.
+          if [ ${#args[@]} -eq 0 ]; then
+            echo "no default-feature crates in this leg"
+            exit 0
+          fi
           echo "cargo test ${args[*]} --no-fail-fast"
           cargo test "${args[@]}" --no-fail-fast
 
       # Owner ruling 2026-09-27: a default `cargo test -p trusty-mpm` compiles
       # neither the trusty-memory engine nor ONNX, so the memory-palace tests
       # gated behind `sm-memory` / `manager-memory` run in this step, one build
-      # for both.
+      # for both. #10465: the plan places this pass on its own leg
+      # (`trusty-mpm:features`, scripts/ci-affected-test-plan.sh), so it runs
+      # beside the default pass instead of after it.
       - name: cargo test -p trusty-mpm --features sm-memory,manager-memory,memory-test-support
-        if: contains(format(' {0} ', matrix.crates), ' trusty-mpm ')
+        if: contains(format(' {0} ', matrix.crates), ' trusty-mpm:features ')
         run: cargo test -p trusty-mpm --features sm-memory,manager-memory,memory-test-support --no-fail-fast
 
       # #7519: a default `cargo test -p trusty-secrets` leaves `cli-backends`

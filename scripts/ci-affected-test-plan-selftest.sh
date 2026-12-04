@@ -146,6 +146,34 @@ if [ "$(field "$out" matrix | jq '.include | length')" = 2 ]; then
   pass "--max-legs 2 -> 2 legs"
 else fail "--max-legs 2: $out"; fi
 
+# 6b. #10465: trusty-mpm plans its features pass as a pseudo-entry on a leg of
+# its own. It is in `matrix` exactly once, never in `crates`/`count`, and never
+# shares a leg with the default pass when a second leg exists.
+stub 0 alpha trusty-mpm
+out="$(plan -- --files x)"
+m="$(field "$out" matrix)"
+feat_legs="$(printf '%s' "$m" | jq -r '[.include[] | select(.crates | split(" ") | index("trusty-mpm:features"))] | length')"
+same_leg="$(printf '%s' "$m" | jq -r '[.include[] | select((.crates | split(" ") | index("trusty-mpm:features")) and (.crates | split(" ") | index("trusty-mpm")))] | length')"
+if [ "$feat_legs" = 1 ] && [ "$same_leg" = 0 ] && [ "$(field "$out" count)" = 2 ] &&
+  [ "$(field "$out" crates)" = "alpha trusty-mpm" ] &&
+  [ "$(printf '%s' "$m" | jq -r '.include | length')" = 3 ]; then
+  pass "trusty-mpm selected -> features pass on its own leg, count/crates unchanged"
+else fail "features pass: $out"; fi
+
+# 6c. No trusty-mpm, no features pass.
+stub 0 alpha beta
+out="$(plan -- --files x)"
+if ! field "$out" matrix | grep -q ':features'; then
+  pass "trusty-mpm not selected -> no features pass"
+else fail "features pass without trusty-mpm: $out"; fi
+
+# 6d. --max-legs 1 keeps both passes, in the one leg (each still runs).
+stub 0 trusty-mpm
+out="$(plan --max-legs 1 -- --files x)"
+if [ "$(field "$out" matrix | jq -r '.include[0].crates')" = "trusty-mpm trusty-mpm:features" ]; then
+  pass "--max-legs 1 -> both trusty-mpm passes in the single leg"
+else fail "--max-legs 1 features pass: $out"; fi
+
 # 7. A failing selector fails the plan instead of answering "nothing".
 stub 2
 if plan -- --files x >/dev/null; then fail "selector exit 2 was swallowed"; else pass "selector failure -> non-zero exit"; fi
