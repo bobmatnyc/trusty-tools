@@ -128,6 +128,21 @@ def test_task_tag_il_id_takes_base34_and_refuses_o(task_id, named):
     assert (got == [{"kind": "il", "id": task_id, "stamp": "1203"}]) is named
 
 
+@pytest.mark.parametrize("goal,task_id,ok", [
+    ("th-G01", "th-T0g", True), ("th-G0m", "th-Tzz", True), ("th-G01", "th-T0b", True), ("th-Gff", "th-T0a", True),
+    ("th-G0o", "th-T0b", False), ("th-G01", "th-Tl1", False), ("th-G01", "th-T0o", False),
+])
+def test_handback_block_takes_base34_ids_and_refuses_o_l(goal, task_id, ok):
+    # #11135 (df-D5m): the il block id class is base 34 too; hex block ids still pass.
+    text = f"prose\n```il\ngoal: {goal}\ntask: {task_id}@1203\ndone: wrote it\npct: 40\nnext: test\n```"
+    verdict, rec = task_tag.parse_handback(text)
+    assert (verdict == "ok") is ok, rec
+    if ok:
+        assert rec["id"] == task_id and rec["goal"] == goal
+    else:
+        assert "<b34x2>" in rec
+
+
 @pytest.mark.parametrize("task_id,named", [("th-T0g", True), ("th-T0a", True), ("th-Tl1", False)])
 def test_dispatch_card_regex_takes_base34_and_refuses_l(task_id, named):
     m = re.search(datg_guards.CARD.format(code="th"), f"Goal: th-G01\nTask: {task_id}@1203")

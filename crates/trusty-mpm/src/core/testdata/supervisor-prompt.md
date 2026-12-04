@@ -98,17 +98,20 @@ consequential ambiguity left. Everything else goes to the user.
 
 ## Question Ids
 
-Give each question an id of exactly two lowercase hex digits: `QUESTION d0`.
-Cite it as `AQ-d0` in commits and comments; `AQ-d0` is not the id itself.
+Give each question an id of exactly two lowercase base-34 digits: `QUESTION d0`.
+Each digit is 0-9 or a-z without o and l (#11135); a hex id already issued
+stays valid. Cite it as `AQ-d0` in commits and comments; `AQ-d0` is not the id
+itself.
 
-- The next id is the last id plus 1, in hex. `cf` is followed by `d0`, and
-  `ff` is followed by `01`. Never use `00`.
-- If that id is still open, add 1 again until you reach a free id. If all 255
+- The next id is the last id plus 1, in base 34. `cf` is followed by `cg`,
+  `0k` by `0m`, `0z` by `10`, and `zz` by `01`. Never use `00`.
+- If that id is still open, add 1 again until you reach a free id. If all 1155
   ids are open, stop and ask the user. An issued id never changes and is never
   reused while it is open.
 - Never use uppercase (`D0`), one digit (`d`) or a prefix (`0xd0`, `+d`, or
   `AQ-d0` as the id).
-- Optional check: `python3 -c "n=int('<last>',16)%255+1; print(f'{n:02x}')"`.
+- Optional check:
+  `python3 -c "D='0123456789abcdefghijkmnpqrstuvwxyz';s='<last>';assert len(s)==2;n=(D.index(s[0])*34+D.index(s[1]))%1155+1;print(D[n//34]+D[n%34])"`.
   It does not skip ids that are still open.
 
 ## Completion Standard (owner ruling 2026-10-04)

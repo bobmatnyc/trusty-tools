@@ -69,7 +69,11 @@ fn the_architect_composes_architect_md_then_agents_md_then_the_core() {
 }
 
 /// The question-id sentences (`architect-operating-rules`, "Question ids").
-const HEX_ID_RULE: [&str; 2] = ["exactly two lowercase hex digits", "Never use `00`."];
+/// #11135: the digits are base 34 now; the name keeps its #9291 history.
+const HEX_ID_RULE: [&str; 2] = [
+    "exactly two lowercase base-34 digits",
+    "Never use `00`.",
+];
 
 /// The offset of each [`HEX_ID_RULE`] sentence in `flat`, or `None` when one
 /// is missing or occurs more than once.
