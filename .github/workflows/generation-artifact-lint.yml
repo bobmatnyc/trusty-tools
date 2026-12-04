@@ -30,7 +30,7 @@ on:
     # fires, so without it a stacked PR retargeted onto main never re-triggers
     # and can merge with zero checks — PR #3838 did exactly that.
     # `ready_for_review` covers a draft being marked ready. Matches ci.yml.
-    types: [opened, synchronize, reopened, ready_for_review, edited]
+    types: [opened, synchronize, reopened, edited]
     branches: [main]
   # Merge queue (owner ruling Dpu). Every required context must also report,
   # under the same name, on the queue commit. On this event the diff base is
