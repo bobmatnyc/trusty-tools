@@ -1324,7 +1324,9 @@ pub struct SessionEventEnvelope {
 /// clients working: they fail to decode an unknown variant but skip an
 /// unknown field.
 /// What: `turn_id` is a UUIDv4 minted per `task.run`; `started_at` is when
-/// the daemon reserved the run. Stamped by `SessionRegistry::record`.
+/// the daemon reserved the run. Stamped by `SessionRegistry::record`. The
+/// `SessionDone` that `land_dead_run` (`registry_cancel.rs`) writes for a
+/// crashed run carries no stamp: it releases the run slot first.
 /// Test: `envelope_turn_stamp_round_trips_through_json`,
 /// `session::registry_tests::envelopes_inside_a_run_carry_its_turn_stamp`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -147,7 +147,10 @@ impl TurnView {
     /// Why: queued messages go out one per turn, in the order typed.
     /// What: returns `None` while a turn runs or the queue is empty;
     /// otherwise pops the front message, opens a running turn for it and
-    /// returns it for the caller to send.
+    /// returns it for the caller to send. The queue releases after a failed
+    /// or cancelled turn as well as a completed one. If the caller's send
+    /// fails, it must `apply` a `TurnFinished` itself, or the opened turn
+    /// stays running and holds the rest of the queue.
     /// Test: `turn_view::tests::messages_sent_mid_turn_are_released_in_order_after_it`.
     pub fn take_next_submission(&mut self) -> Option<String> {
         if self.is_active() {

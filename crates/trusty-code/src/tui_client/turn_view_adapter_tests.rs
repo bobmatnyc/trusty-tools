@@ -2,7 +2,7 @@
 //! folded through the shared turn view-model.
 
 use chrono::{TimeZone, Utc};
-use trusty_code_tui::turn_view::{TurnInput, TurnOutcome, TurnStatus, TurnView};
+use trusty_code_tui::turn_view::{TurnInput, TurnItem, TurnOutcome, TurnStatus, TurnView};
 
 use super::TurnViewAdapter;
 use crate::events::{Event, SessionEventEnvelope, TurnStamp};
@@ -164,20 +164,54 @@ fn unstamped_envelopes_from_an_older_daemon_still_fold() {
 /// `SessionDone`'s status picks the turn outcome.
 #[test]
 fn session_done_status_maps_to_turn_outcome() {
-    let mut adapter = TurnViewAdapter::new();
-    let outcome = |adapter: &mut TurnViewAdapter, status: &str| match adapter
+    let outcome = |status: &str| match TurnViewAdapter::new()
         .translate(&envelope(1, done(status), None))
         .pop()
     {
         Some(TurnInput::TurnFinished { outcome }) => outcome,
         other => panic!("expected TurnFinished, got {other:?}"),
     };
-    assert_eq!(outcome(&mut adapter, "finished"), TurnOutcome::Completed);
-    assert_eq!(outcome(&mut adapter, "cancelled"), TurnOutcome::Cancelled);
+    let failed = |status: &str| TurnOutcome::Failed {
+        reason: format!("the run ended with status `{status}`"),
+    };
+    assert_eq!(outcome("finished"), TurnOutcome::Completed);
+    // #12453 (I1): resumable, not a failure (#3888).
+    assert_eq!(outcome("turn_cap_exceeded"), TurnOutcome::Completed);
+    assert_eq!(outcome("cancelled"), TurnOutcome::Cancelled);
+    assert_eq!(outcome("failed"), failed("failed"));
+    assert_eq!(outcome("deadline_exceeded"), failed("deadline_exceeded"));
+}
+
+/// #12453 (I1): a re-attach replays the ring buffer; replayed envelopes
+/// (same or lower `seq`) must neither reopen the turn nor repeat its items.
+#[test]
+fn replayed_envelopes_yield_nothing() {
+    let envelopes = wire_fixture(Some(stamp()));
+    let mut twice = envelopes.clone();
+    twice.extend(envelopes.iter().cloned());
+    let view = fold(&twice);
+
+    assert_eq!(view.turns().len(), 1, "{view:?}");
+    let turn = &view.turns()[0];
+    assert_eq!(turn.status(), TurnStatus::Completed);
+    let groups: Vec<_> = turn.tool_groups().collect();
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].summary(), "Ran 4 commands (1 failed)");
+    let texts: Vec<&TurnItem> = turn
+        .items()
+        .iter()
+        .filter(|item| matches!(item, TurnItem::Text { .. }))
+        .collect();
     assert_eq!(
-        outcome(&mut adapter, "failed"),
-        TurnOutcome::Failed {
-            reason: "the run ended with status `failed`".into()
-        }
+        texts,
+        vec![&TurnItem::Text {
+            text: "Checking.".into()
+        }]
     );
+
+    let mut adapter = TurnViewAdapter::new();
+    for envelope in &envelopes {
+        adapter.translate(envelope);
+    }
+    assert!(adapter.translate(&envelopes[3]).is_empty(), "older seq");
 }
