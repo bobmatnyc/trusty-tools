@@ -279,7 +279,7 @@ fn denies(doc: &str) -> bool {
 /// Why: Claude Code reads one JSON document per hook command, and one
 /// event can now run several hooks (Stop runs two).
 /// What: none is `""`; one is its bytes unchanged; more are folded into one
-/// object: `additionalContext`s joined by newlines, the last `reason` in rule
+/// object: `reason`s and `additionalContext`s joined by newlines in rule
 /// order, every other key first-wins. A document that is not a JSON object
 /// is dropped with a note.
 /// Test: `merge_folds_documents_into_one`,
@@ -316,11 +316,11 @@ pub(crate) fn merge(docs: Vec<String>) -> (String, Vec<String>) {
             }
         }
     }
-    // #12599 PR 5 (criterion 3): two blocking Stop entries decide as the
-    // later one, as the dry run judged the Python entries (stop-poll-no-block:
-    // the IL-REJECT, not the footer line).
-    if let Some(last) = reasons.pop() {
-        top.insert("reason".into(), Value::from(last));
+    // #12599 PR 5: Claude Code feeds back every blocking Stop hook's reason,
+    // so all are kept; the embedded rules put ilio-stop before the footer
+    // check, so the IL-REJECT line comes first.
+    if !reasons.is_empty() {
+        top.insert("reason".into(), Value::from(reasons.join("\n")));
     }
     if !context.is_empty() {
         inner.insert("additionalContext".into(), Value::from(context.join("\n")));

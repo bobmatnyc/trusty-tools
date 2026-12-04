@@ -433,8 +433,8 @@ fn an_override_rule_replaces_the_embedded_rule_with_its_id() {
 
 /// Why: one event can run several built-ins; Claude Code reads one
 /// document. What: one document passes through byte for byte; several fold
-/// into one with contexts joined and the last reason kept (#12599 PR 5); a
-/// non-object is dropped with a note. Test: this test.
+/// into one with reasons and contexts joined; a non-object is dropped with
+/// a note. Test: this test.
 #[test]
 fn merge_folds_documents_into_one() {
     assert_eq!(merge(Vec::new()), (String::new(), Vec::new()));
@@ -443,7 +443,7 @@ fn merge_folds_documents_into_one() {
     let two = "{\"decision\": \"block\", \"reason\": \"b\"}".to_owned();
     let (out, notes) = merge(vec![one, "not json".into(), two]);
     let v: Value = serde_json::from_str(&out).expect("json");
-    assert_eq!(v, json!({"decision": "block", "reason": "b"}));
+    assert_eq!(v, json!({"decision": "block", "reason": "a\nb"}));
     assert_eq!(notes.len(), 1);
     let ctx = |t: &str| {
         json!({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": t}})

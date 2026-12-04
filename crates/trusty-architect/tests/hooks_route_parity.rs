@@ -126,18 +126,17 @@ fn every_hook_entry_keeps_its_output_through_its_rule() {
     assert!(misses.is_empty(), "{}", misses.join("\n"));
 }
 
-/// The router's merge contract (`route::merge`), restated as the oracle:
-/// `additionalContext`s joined by newlines, the last `reason` (#12599 PR 5,
-/// criterion 3: stop-poll-no-block blocks with the IL-REJECT), every other
-/// key first-wins.
+/// The router's merge contract (`route::merge`) for every key but `reason`:
+/// `additionalContext`s joined by newlines, every other key first-wins. The
+/// reasons are checked against the golden entries ([`keeps_every_reason`]).
 fn merged(docs: &[String]) -> Value {
     let (mut top, mut inner) = (Map::new(), Map::new());
-    let (mut reasons, mut context) = (Vec::new(), Vec::new());
+    let mut context = Vec::new();
     for doc in docs {
         let v: Value = serde_json::from_str(doc).expect("an entry prints one JSON object");
         for (k, v) in v.as_object().expect("object") {
             match (k.as_str(), v) {
-                ("reason", Value::String(s)) => reasons.push(s.clone()),
+                ("reason", _) => {}
                 ("hookSpecificOutput", Value::Object(h)) => {
                     for (hk, hv) in h {
                         match (hk.as_str(), hv) {
@@ -154,9 +153,6 @@ fn merged(docs: &[String]) -> Value {
             }
         }
     }
-    if let Some(last) = reasons.pop() {
-        top.insert("reason".into(), Value::from(last));
-    }
     if !context.is_empty() {
         inner.insert("additionalContext".into(), Value::from(context.join("\n")));
     }
@@ -164,6 +160,21 @@ fn merged(docs: &[String]) -> Value {
         top.insert("hookSpecificOutput".into(), Value::Object(inner));
     }
     Value::Object(top)
+}
+
+/// Whether the merged document `v` carries every entry's `reason` (Claude
+/// Code feeds back each blocking hook's reason, #12599 PR 5 M1), and none
+/// when no entry gave one.
+fn keeps_every_reason(v: &Value, docs: &[String]) -> bool {
+    let want: Vec<String> = docs
+        .iter()
+        .filter_map(|d| serde_json::from_str::<Value>(d).ok())
+        .filter_map(|d| d["reason"].as_str().map(str::to_owned))
+        .collect();
+    match v["reason"].as_str() {
+        None => want.is_empty(),
+        Some(got) => !want.is_empty() && want.iter().all(|r| got.contains(r.as_str())),
+    }
 }
 
 /// Why: AC1 and AC4 together: one binary per event replaces the event's
@@ -198,8 +209,14 @@ fn every_event_prints_its_entries_as_one_document() {
             [] => out.stdout.is_empty(),
             [one] => out.stdout == *one,
             many => {
+                let got = serde_json::from_str::<Value>(&out.stdout).ok();
+                let mut rest = got.clone().unwrap_or_default();
+                if let Some(o) = rest.as_object_mut() {
+                    o.remove("reason");
+                }
                 out.stdout.ends_with('\n')
-                    && serde_json::from_str::<Value>(&out.stdout).ok() == Some(merged(many))
+                    && rest == merged(many)
+                    && got.is_some_and(|v| keeps_every_reason(&v, many))
             }
         };
         if !ok {
@@ -287,7 +304,8 @@ const SETTINGS_ENTRIES: [(&str, &[&str]); 5] = [
 /// settings order; all eight entry ids appear; each prints non-empty stdout
 /// in at least one case; ilio-stop and both pending-answers entries record a
 /// file written in at least one case; and criterion 3 is pinned: in
-/// stop-poll-no-block the routed Stop blocks with the IL-REJECT alone.
+/// stop-poll-no-block the routed Stop blocks with the IL-REJECT first and
+/// every blocking entry's golden reason present (#12599 PR 5 M1).
 /// Test: this test.
 #[test]
 fn route_golden_holds_every_settings_entry() {
@@ -346,5 +364,18 @@ fn route_golden_holds_every_settings_entry() {
     assert_eq!(v["decision"], "block");
     let reason = v["reason"].as_str().expect("reason");
     assert!(reason.starts_with("IL-REJECT NO-BLOCK"), "{reason}");
-    assert!(!reason.contains("dashboard footer"), "{reason}");
+    let blocking: Vec<&Value> = entries(case)
+        .iter()
+        .filter(|e| !text(e, "stdout").is_empty())
+        .collect();
+    assert_eq!(blocking.len(), 2, "both Stop entries block");
+    for e in blocking {
+        let doc: Value = serde_json::from_str(text(e, "stdout")).expect("entry json");
+        let want = doc["reason"].as_str().expect("entry reason");
+        assert!(
+            reason.contains(want),
+            "{}: {want:?} missing from {reason:?}",
+            text(e, "id")
+        );
+    }
 }
