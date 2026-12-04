@@ -98,6 +98,7 @@ pub(crate) const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(240);
 /// the response headers arrive; the event stream after that is not bounded.
 /// Test: `super::attempt_timeout_tests::only_the_stream_operation_carries_the_attempt_bound`,
 /// `super::attempt_timeout_tests::stalled_stream_is_retried_with_fresh_signatures_then_times_out`,
+/// `super::attempt_timeout_tests::stalled_stream_attempt_is_retried_and_second_attempt_streams`,
 /// `super::attempt_timeout_tests::stalled_unary_call_has_no_attempt_bound`,
 /// `super::attempt_timeout_tests::open_stream_outlives_the_attempt_bound`.
 pub(crate) fn stream_attempt_override(
@@ -648,7 +649,7 @@ mod send_error_tests;
 #[path = "reasoning_tests.rs"]
 mod reasoning_tests;
 
-// #12677: per-attempt timeout and one re-signed retry.
+// #12677: per-attempt timeout and re-signed retries.
 #[cfg(test)]
 #[path = "attempt_timeout_tests.rs"]
 mod attempt_timeout_tests;

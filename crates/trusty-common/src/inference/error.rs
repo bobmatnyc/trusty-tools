@@ -190,16 +190,13 @@ impl InferenceError {
     ///
     /// Why: the agent loop applies backoff+retry to transient failures only —
     /// retrying a 401 or a schema mismatch just wastes budget.
-    /// What: `true` for [`Self::Transport`], for [`Self::Api`] with a 429 or
-    /// any 5xx status, and for a [`BedrockError::Timeout`]; `false` otherwise.
+    /// What: `true` for [`Self::Transport`] and for [`Self::Api`] with a 429 or
+    /// any 5xx status; `false` otherwise.
     /// Test: `retryable_classification`,
     /// `bedrock_variant_keeps_the_provider_display_and_classification`.
     pub fn is_retryable(&self) -> bool {
         match self {
             Self::Transport(_) => true,
-            // #12677: a timed-out attempt never reached Bedrock in time; a new
-            // call signs afresh and may succeed.
-            Self::Bedrock(BedrockError::Timeout(_)) => true,
             Self::Api { status, .. } => *status == 429 || (500..=599).contains(status),
             _ => false,
         }
@@ -339,7 +336,8 @@ mod tests {
     /// log text or its retry/alarm policy.
     /// What: for each `BedrockError` variant, assert the display equals the
     /// `Provider` display of the same message, no variant is an alarm, and
-    /// `is_retryable` matches the table: only `Timeout` is retryable (#12677).
+    /// `is_retryable` matches the table: no variant is retryable. #12677: the
+    /// SDK already retries a timed-out attempt, so callers must not stack on it.
     /// Test: this test.
     #[test]
     fn bedrock_variant_keeps_the_provider_display_and_classification() {
@@ -356,7 +354,7 @@ mod tests {
             ),
             (BedrockError::Transport(msg.into()), false),
             (BedrockError::MissingCredential(msg.into()), false),
-            (BedrockError::Timeout(msg.into()), true),
+            (BedrockError::Timeout(msg.into()), false),
             (BedrockError::Other(msg.into()), false),
         ];
         for (inner, retryable) in table {

@@ -3,11 +3,12 @@
 //! Why: an unbounded attempt let a signed `ConverseStream` request reach
 //! Bedrock after its SigV4 signature expired.
 //! What: asserts the bound sits on the stream operation only, drives a
-//! stalled local endpoint through re-signed retries to a typed timeout, shows
-//! a stalled unary call is not bounded, and proves an open stream outlives
-//! the bound.
+//! stalled local endpoint through re-signed retries to a typed timeout and a
+//! stalled first attempt to a streaming retry, shows a stalled unary call is
+//! not bounded, and proves an open stream outlives the bound.
 //! Test: the tests below.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -80,10 +81,14 @@ async fn stalled_endpoint() -> (String, Heads) {
 }
 
 /// An adapter for `url` with fake credentials and a short stream bound.
+///
+/// The retry config is the SDK's standard default, named explicitly so an
+/// `AWS_MAX_ATTEMPTS` in the environment cannot change the attempt count.
 async fn adapter_for(url: &str, bound: Duration) -> BedrockAdapter {
     let config = aws_config::defaults(aws_config::BehaviorVersion::latest())
         .region(aws_types::region::Region::new("us-east-1"))
         .credentials_provider(Credentials::new("AKIDTEST", "secret", None, None, "test"))
+        .retry_config(aws_config::retry::RetryConfig::standard())
         .endpoint_url(url)
         .load()
         .await;
@@ -142,9 +147,11 @@ async fn only_the_stream_operation_carries_the_attempt_bound() {
 /// Why (#12677): a stalled attempt must end before its signature expires
 /// and be retried with a new signature.
 /// What: a listener accepts and never answers; the call must end with a
-/// retryable `BedrockError::Timeout` after up to the SDK's 3 attempts, each
-/// with its own `Authorization` header. Attempts are more than a second
-/// apart, so a reused signature would show as a repeated header.
+/// `BedrockError::Timeout` after exactly the SDK's 3 attempts, each with its
+/// own `Authorization` header. Attempts are more than a second apart, so a
+/// reused signature would show as a repeated header. The SDK retries on its
+/// own, so the final timeout is not retryable for callers: a caller retry
+/// would stack on the SDK's three.
 /// Test: this test.
 #[tokio::test]
 async fn stalled_stream_is_retried_with_fresh_signatures_then_times_out() {
@@ -162,16 +169,20 @@ async fn stalled_stream_is_retried_with_fresh_signatures_then_times_out() {
         matches!(err, InferenceError::Bedrock(BedrockError::Timeout(_))),
         "{err:?}"
     );
-    assert!(err.is_retryable(), "a timeout is retryable: {err:?}");
+    assert!(
+        !err.is_retryable(),
+        "the SDK already retried; callers must not stack: {err:?}"
+    );
     assert!(
         err.to_string().contains("ConverseStream call failed"),
         "{err}"
     );
 
     let heads = heads.lock().expect("heads lock").clone();
-    assert!(
-        (2..=SDK_DEFAULT_ATTEMPTS).contains(&heads.len()),
-        "retried, up to {SDK_DEFAULT_ATTEMPTS} attempts: {heads:?}"
+    assert_eq!(
+        heads.len(),
+        SDK_DEFAULT_ATTEMPTS,
+        "the SDK's default attempts: {heads:?}"
     );
     let mut auths = Vec::new();
     for (i, head) in heads.iter().enumerate() {
@@ -186,6 +197,65 @@ async fn stalled_stream_is_retried_with_fresh_signatures_then_times_out() {
         );
         auths.push(auth);
     }
+}
+
+/// A stalled first attempt is retried, and the second attempt streams.
+///
+/// Why (#12677): the issue's acceptance criterion — a stalled attempt past
+/// the bound is retried with a fresh signature and the retry succeeds.
+/// What: the first connection never answers; the second answers 200 and one
+/// text delta. The stream must yield the delta after exactly two requests.
+/// Test: this test.
+#[tokio::test]
+async fn stalled_stream_attempt_is_retried_and_second_attempt_streams() {
+    let connections = Arc::new(AtomicUsize::new(0));
+    let (url, heads) = endpoint(move |mut sock| {
+        let first = connections.fetch_add(1, Ordering::SeqCst) == 0;
+        async move {
+            if first {
+                tokio::time::sleep(GUARD).await;
+                return;
+            }
+            let _ = sock.write_all(&ok_stream_with_delta("retried")).await;
+            let _ = sock.shutdown().await;
+        }
+    })
+    .await;
+    let adapter = adapter_for(&url, TEST_ATTEMPT).await;
+
+    let mut stream: ChatStream =
+        tokio::time::timeout(GUARD, adapter.chat_stream_with_fields(&request(), None))
+            .await
+            .expect("the bound must end the stalled first attempt")
+            .unwrap_or_else(|e| panic!("the retry opens a stream: {e:?}"));
+    let first = tokio::time::timeout(GUARD, stream.next())
+        .await
+        .expect("the delta arrives");
+    assert!(
+        matches!(&first, Some(Ok(ChatStreamEvent::Delta(t))) if t == "retried"),
+        "{first:?}"
+    );
+    let heads = heads.lock().expect("heads lock").clone();
+    assert_eq!(heads.len(), 2, "one stalled attempt, one retry: {heads:?}");
+    assert!(
+        header(&heads[1], "amz-sdk-request").is_some_and(|a| a.contains("attempt=2")),
+        "{}",
+        heads[1]
+    );
+}
+
+/// A 200 event-stream response carrying one `text` delta, then the end.
+fn ok_stream_with_delta(text: &str) -> Vec<u8> {
+    let frame = delta_frame(text);
+    let mut out = format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: application/vnd.amazon.eventstream\r\n\
+         transfer-encoding: chunked\r\n\r\n{:x}\r\n",
+        frame.len()
+    )
+    .into_bytes();
+    out.extend_from_slice(&frame);
+    out.extend_from_slice(b"\r\n0\r\n\r\n");
+    out
 }
 
 /// A stalled unary call is not cut off by the stream bound.
