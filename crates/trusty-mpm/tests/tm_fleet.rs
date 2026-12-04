@@ -1680,6 +1680,7 @@ fn fleet_relaunch_exits_1_when_the_new_claude_cannot_be_recorded() {
     let dir = env.dir();
     let out = env.tm(&["fleet", "init", "--dir", dir_arg(&dir)]);
     assert!(out.status.success(), "{}", text(&out));
+    let old = only_record(&env);
     let records = env.home.path().join(MPM_DIR_NAME).join("architect-launch");
     std::fs::remove_dir_all(&records).unwrap();
     let _records = ReadOnlyRecords::new(&env.home.path().join(MPM_DIR_NAME));
@@ -1695,15 +1696,35 @@ fn fleet_relaunch_exits_1_when_the_new_claude_cannot_be_recorded() {
         "{}",
         text(&out)
     );
-    let new = *launch_pids(&env).last().expect("the new claude started");
+    // #12442: take the stopped PID from tm's own error, not the fake's PID
+    // log — the shim SIGTERMs its unrecorded child at spawn, which can land
+    // before the fake `claude` appends its line (as #10783 for `init`).
+    let stopped = ", so no Architect runs unbound";
+    let new: u32 = stderr
+        .split(stopped)
+        .next()
+        .filter(|head| head.len() < stderr.len())
+        .and_then(|head| {
+            head.rsplit("stopped claude pid ")
+                .next()?
+                .trim()
+                .parse()
+                .ok()
+        })
+        .unwrap_or_else(|| panic!("no stopped new claude: {}", text(&out)));
+    assert_ne!(
+        new,
+        old,
+        "the old claude was named as the new: {}",
+        text(&out)
+    );
     assert!(
-        stderr.contains(&format!(
-            "stopped claude pid {new}, so no Architect runs unbound"
-        )),
+        stderr.contains(&format!("stopped claude pid {old} in tmux session")),
         "{}",
         text(&out)
     );
     wait_gone(new);
+    wait_gone(old);
     assert!(
         env.has_session("tm-architect"),
         "relaunch keeps the session"
