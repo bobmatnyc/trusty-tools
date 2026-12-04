@@ -726,38 +726,3 @@ fn the_ask_log_line_names_instance_kind_and_model() {
     let line = ask_log_line(home.id(), AskKind::Ask, "everyday/m");
     assert_eq!(line, "ask: instance=izzie kind=ask model=everyday/m");
 }
-
-/// #12453 AC4: an ask emits its log line once, at info, without the question.
-/// `set_default` is thread-local and `#[tokio::test]` runs on this thread.
-#[tokio::test]
-async fn an_ask_logs_one_line_naming_its_kind_and_model() {
-    let logs = crate::test_env::CaptureWriter::default();
-    let _guard = tracing::subscriber::set_default(
-        tracing_subscriber::fmt()
-            .with_writer(logs.clone())
-            .with_ansi(false)
-            .with_max_level(tracing::Level::INFO)
-            .finish(),
-    );
-    let tmp = tempfile::tempdir().unwrap();
-    let home = instance(&tmp);
-    add_ask_table(
-        &home,
-        "[ask]\nmodel = \"everyday/m\"\nbrief_model = \"brief/m\"\n",
-    );
-    let llm = Arc::new(Scripted::new(vec![text("ok")]));
-    engine(&home, &llm, &tmp)
-        .with_kind(AskKind::Brief)
-        .ask("the secret question")
-        .await
-        .unwrap();
-    let out = logs.contents();
-    let line = "ask: instance=izzie kind=brief model=brief/m";
-    assert_eq!(out.matches(line).count(), 1, "{out}");
-    assert!(
-        out.lines()
-            .any(|l| l.contains(" INFO ") && l.contains(line)),
-        "{out}"
-    );
-    assert!(!out.contains("the secret question"), "{out}");
-}

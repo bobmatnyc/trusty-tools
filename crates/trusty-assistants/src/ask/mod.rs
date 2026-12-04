@@ -296,8 +296,7 @@ impl AskEngine {
 
 /// The info line one ask logs: instance, kind and resolved model (#12453).
 /// It carries no question text and no credential.
-/// Test: `tests::engine_tests::the_ask_log_line_names_instance_kind_and_model`,
-/// `tests::engine_tests::an_ask_logs_one_line_naming_its_kind_and_model`.
+/// Test: `tests::engine_tests::the_ask_log_line_names_instance_kind_and_model`.
 pub fn ask_log_line(
     instance: &crate::assistants::AssistantInstanceId,
     kind: AskKind,
