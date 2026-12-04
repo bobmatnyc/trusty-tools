@@ -104,7 +104,8 @@ test("the loopback reach outlives a worker start and ends with the last grant", 
 //   storage.session; the incarnation handoff keeps the browser's grant at the broker, and the worker must keep
 //   its row too. A missing row answered UnknownGrant, the broker then ended the grant and the host reach left
 //   every tab, so an agent's next tab, in any window, had access:false.
-const reloaded = async ({age = 0} = {}) => {
+// `live` overrides the broker's list at the new worker's acknowledgement (the grant ended meanwhile).
+const reloaded = async ({age = 0, live = null} = {}) => {
   const before = await codeFixture();
   const {grant} = await connectGrant(before);
   // The broker restarts on the new assets and reports their stamp; the worker reloads once.
@@ -114,7 +115,7 @@ const reloaded = async ({age = 0} = {}) => {
   const local = structuredClone(before.localStore);
   local.reload_incarnation.at -= age;
   // The new worker run: storage.session is empty; the host reach and the broker's grant remain.
-  const f = await codeFixture({local, incarnation:null, held:true, live:before.live.grants});
+  const f = await codeFixture({local, incarnation:null, held:true, live:live ?? before.live.grants});
   f.chrome.tabs.create = async ({url, active}) => {
     f.tabs.set(12, {doc:"doc-12", origin:new URL(url).origin, title:"New", active});
     return {id:12, windowId:1};
@@ -143,6 +144,36 @@ test("a self-reload keeps the grant, so existing and new tabs keep their access"
 test("a stale reload handoff restores no grant row", async () => {
   const {f, grant} = await reloaded({age:61000});
   assert.deepEqual(f.table(), {});
+  const r = await f.command("page_tabs", {grant});
+  assert.equal(r.error, "UnknownGrant", JSON.stringify(r));
+});
+
+// #12639: the handoff sits in storage.local, so the worker restores only rows of the table's own shape.
+test("a reload handoff restores only well-formed grant rows", async () => {
+  const CASES = [
+    // [grant id, handed row, restored row or null]
+    ["g-00000000000a", {scope:"profile", tab:null}, {scope:"profile", tab:null}],
+    ["g-00000000000b", {scope:"tab", tab:7}, {scope:"tab", tab:7}],
+    ["g-00000000000c", {scope:"profile", tab:null, extra:"x"}, {scope:"profile", tab:null}],
+    ["bad-id", {scope:"profile", tab:null}, null],
+    ["g-00000000000d", {scope:"x", tab:null}, null],
+    ["g-00000000000e", {scope:"tab", tab:"7"}, null],
+    ["g-00000000000f", {scope:"profile", tab:7}, null],
+    ["g-000000000010", null, null],
+  ];
+  const grants = Object.fromEntries(CASES.map(([id, row]) => [id, row]));
+  const local = {...structuredClone(ENROLLED), reload_incarnation:{incarnation:"epoch-1", at:Date.now(), grants}};
+  // No acknowledgement yet: the table is what the start restored, before any prune.
+  const f = await codeFixture({local, incarnation:null, held:true, ack:false});
+  const expected = Object.fromEntries(CASES.filter(([, , kept]) => kept).map(([id, , kept]) => [id, kept]));
+  assert.deepEqual(f.table(), expected);
+  assert.equal(f.sessionStore.incarnation, "epoch-1");
+});
+
+// #12639: a grant the broker ended while the worker reloaded is pruned at the acknowledgement, with the reach.
+test("a restored row the broker no longer lists is pruned and the host reach dropped", async () => {
+  const {f, grant} = await reloaded({live:[]});
+  assert.deepEqual([f.table(), f.perms.held], [{}, false]);
   const r = await f.command("page_tabs", {grant});
   assert.equal(r.error, "UnknownGrant", JSON.stringify(r));
 });
