@@ -220,7 +220,7 @@ impl McpToolSet {
         project_root: &Path,
         budget: std::time::Duration,
     ) -> Self {
-        Self::load_selected(global_path, project_root, budget, &|_: &str| true).await
+        Self::load_selected(global_path, project_root, budget, None, &|_: &str| true).await
     }
 
     /// [`McpToolSet::load`], spawning only the servers `wanted` names.
@@ -231,15 +231,20 @@ impl McpToolSet {
     /// What: as [`McpToolSet::load`], including loading nothing under a test
     /// harness, but a server whose name `wanted` rejects is never spawned and
     /// is left out of the diagnostics; one `debug` line names the skipped
-    /// servers.
+    /// servers. `grace` is [`spawn::connect_all`]'s: `Some` stops waiting that
+    /// long after the first server is ready (#12655), `None` waits for all.
     /// Test: `tests::set_tests::an_unwanted_server_is_never_spawned`.
-    pub async fn load_only(project_root: &Path, wanted: &(dyn Fn(&str) -> bool + Sync)) -> Self {
+    pub async fn load_only(
+        project_root: &Path,
+        wanted: &(dyn Fn(&str) -> bool + Sync),
+        grace: Option<std::time::Duration>,
+    ) -> Self {
         if trusty_common::running_under_test_harness() {
             tracing::debug!("mcp: test harness detected; not reading the operator's server file");
             return Self::default();
         }
         match shared_servers_path() {
-            Ok(path) => Self::load_at_only(&path, project_root, wanted).await,
+            Ok(path) => Self::load_at_only(&path, project_root, wanted, grace).await,
             Err(e) => {
                 tracing::warn!(error = %e, "mcp: no shared MCP server file path resolves; no servers configured");
                 Self::default()
@@ -248,21 +253,33 @@ impl McpToolSet {
     }
 
     /// [`McpToolSet::load_only`] against an injected global file.
-    /// Test: `tests::set_tests::an_unwanted_server_is_never_spawned`.
+    /// Test: `tests::set_tests::an_unwanted_server_is_never_spawned`,
+    /// `tests::set_tests::a_server_silent_past_the_grace_is_reported_with_a_reason`.
     pub async fn load_at_only(
         global_path: &Path,
         project_root: &Path,
         wanted: &(dyn Fn(&str) -> bool + Sync),
+        grace: Option<std::time::Duration>,
     ) -> Self {
-        Self::load_selected(global_path, project_root, spawn::HANDSHAKE_TIMEOUT, wanted).await
+        // #12655: the ask passes a grace so one silent server cannot hold its
+        // first model request for the whole handshake bound.
+        Self::load_selected(
+            global_path,
+            project_root,
+            spawn::HANDSHAKE_TIMEOUT,
+            grace,
+            wanted,
+        )
+        .await
     }
 
     /// The shared body of every loader: resolve, drop the servers `wanted`
-    /// rejects, then connect the rest concurrently.
+    /// rejects, then connect the rest concurrently ([`spawn::connect_all`]).
     async fn load_selected(
         global_path: &Path,
         project_root: &Path,
         budget: std::time::Duration,
+        grace: Option<std::time::Duration>,
         wanted: &(dyn Fn(&str) -> bool + Sync),
     ) -> Self {
         let mut resolved = config::resolve_at(global_path, project_root);
@@ -303,12 +320,11 @@ impl McpToolSet {
             .enumerate()
             .filter(|(index, _)| set.diagnostics.statuses[*index].usable)
             .collect();
-        let outcomes = futures_util::future::join_all(
-            attempts
-                .iter()
-                .map(|(_, server)| spawn::connect_within(server, budget)),
-        )
-        .await;
+        let configs: Vec<&trusty_mcp::config::McpServerConfig> =
+            attempts.iter().map(|(_, server)| *server).collect();
+        // #12655: with a grace, a server still silent after it is an `Err`
+        // with a reason, never a wait for its whole handshake bound.
+        let outcomes = spawn::connect_all(&configs, budget, grace).await;
 
         for ((index, server), outcome) in attempts.into_iter().zip(outcomes) {
             match outcome {

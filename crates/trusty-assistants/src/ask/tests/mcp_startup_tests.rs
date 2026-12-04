@@ -87,8 +87,9 @@ async fn first_request(servers: &[(&str, String)]) -> (Duration, String) {
 
 /// #12655: a server that never answers must not hold the first model request
 /// for the 10 s handshake bound, and the ready server's tool is still listed.
-/// The bound is 6 s: the 2 s startup grace plus 4 s for the ready server to
-/// start on a loaded host. Before the fix the request waited 10 s or more.
+/// The bound is 6 s: the 1.5 s startup grace (`MCP_STARTUP_GRACE`) plus
+/// 4.5 s for the ready server to start on a loaded host. Before the fix the
+/// request waited 10 s or more.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_wedged_server_does_not_hold_the_first_request() {

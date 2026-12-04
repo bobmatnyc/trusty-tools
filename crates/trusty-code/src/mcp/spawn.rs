@@ -17,6 +17,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures_util::stream::{FuturesUnordered, StreamExt};
 use tokio::sync::Mutex;
 use tokio::time::timeout;
 use trusty_common::stdio_mcp_client::{McpTool, StdioMcpClient};
@@ -110,6 +111,70 @@ pub async fn connect_within(
         client: Arc::new(Mutex::new(client)),
         tools,
     })
+}
+
+/// Connect every server concurrently; results come back in input order.
+///
+/// Why: #12655 — `None` waits for every server, so one server that never
+/// answers holds the caller for the whole `budget` (10 s in production). The
+/// ask sent no model request until then, even with its other servers ready.
+/// What: `grace` `None` is `join_all` over [`connect_within`]. With `Some`, the
+/// wait ends `grace` after the first server connects; a server still starting
+/// then is dropped (its child is killed) and reported as an `Err` naming the
+/// grace. Before any server connects, only `budget` bounds the wait, so a set
+/// that is all slow is waited for as before.
+/// Test: `super::tests::set_tests::a_server_silent_past_the_grace_is_reported_with_a_reason`;
+/// the ask-level timing is `a_wedged_server_does_not_hold_the_first_request`
+/// (trusty-assistants).
+pub async fn connect_all(
+    servers: &[&McpServerConfig],
+    budget: Duration,
+    grace: Option<Duration>,
+) -> Vec<Result<Connected, String>> {
+    let Some(grace) = grace else {
+        return futures_util::future::join_all(
+            servers.iter().map(|server| connect_within(server, budget)),
+        )
+        .await;
+    };
+    let mut pending: FuturesUnordered<_> = servers
+        .iter()
+        .enumerate()
+        .map(|(index, server)| async move { (index, connect_within(server, budget).await) })
+        .collect();
+    let mut outcomes: Vec<Option<Result<Connected, String>>> =
+        servers.iter().map(|_| None).collect();
+    let mut deadline: Option<tokio::time::Instant> = None;
+    loop {
+        let next = match deadline {
+            None => pending.next().await,
+            Some(at) => match tokio::time::timeout_at(at, pending.next()).await {
+                Ok(next) => next,
+                Err(_) => break,
+            },
+        };
+        let Some((index, outcome)) = next else { break };
+        if deadline.is_none() && outcome.is_ok() {
+            deadline = Some(tokio::time::Instant::now() + grace);
+        }
+        outcomes[index] = Some(outcome);
+    }
+    // Dropping the unfinished attempts drops their clients, which kills the
+    // children still starting.
+    drop(pending);
+    outcomes
+        .into_iter()
+        .map(|outcome| outcome.unwrap_or_else(|| Err(left_out_reason(grace))))
+        .collect()
+}
+
+/// The reason a server still starting after the grace is left out (#12655).
+/// Test: `super::tests::set_tests::a_server_silent_past_the_grace_is_reported_with_a_reason`.
+pub(crate) fn left_out_reason(grace: Duration) -> String {
+    format!(
+        "still starting {}s after the first server was ready; left out of this run",
+        grace.as_secs_f32()
+    )
 }
 
 /// `initialize` then `tools/list`, as one bounded unit.

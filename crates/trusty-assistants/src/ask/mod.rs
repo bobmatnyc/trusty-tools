@@ -92,6 +92,18 @@ pub async fn ask(home: &AssistantHome, question: &str) -> Result<String, AskErro
     AskEngine::production(home.clone())?.ask(question).await
 }
 
+/// How long an ask waits for its other MCP servers once one is ready.
+///
+/// Why: #12655 — the ask waited for every server's handshake before its first
+/// model request, so one silent server (a cold `trusty-search serve` waits on
+/// its daemon) held the first ask about 10 s. The agreed bound is 2 s over a
+/// warm ask; 1.5 s leaves room for a server that is slower cold.
+/// What: a server still starting this long after the first ready one is left
+/// out of this ask with a logged reason; the next ask spawns it again.
+/// Test: `tests::mcp_startup_tests::a_wedged_server_does_not_hold_the_first_request`,
+/// `tests::mcp_startup_tests::a_server_ready_within_the_grace_is_listed_in_the_first_request`.
+pub const MCP_STARTUP_GRACE: std::time::Duration = std::time::Duration::from_millis(1500);
+
 /// Where the MCP server list comes from.
 #[derive(Debug, Clone)]
 enum McpSource {
@@ -297,9 +309,11 @@ impl AskEngine {
     /// [`mcp_scope::scoped_servers`], and spawns an instance-scoped server
     /// (`slack-mcp`) only when that table lists it ([`mcp_scope::ask_wants`]).
     /// A malformed table is warned about and reads as no table; a scoped file
-    /// that cannot be written loads no MCP server.
+    /// that cannot be written loads no MCP server. #12655: the wait ends
+    /// [`MCP_STARTUP_GRACE`] after the first server is ready.
     /// Test: `tests::engine_tests::only_servers_with_allowlisted_tools_are_spawned`,
-    /// `tests::mcp_scope_tests::another_instance_gets_no_slack_tool`.
+    /// `tests::mcp_scope_tests::another_instance_gets_no_slack_tool`,
+    /// `tests::mcp_startup_tests::a_wedged_server_does_not_hold_the_first_request`.
     async fn load_mcp(&self, project_root: &Path) -> McpToolSet {
         let read = read_overrides(&self.home);
         if let Some(error) = &read.error {
@@ -309,7 +323,7 @@ impl AskEngine {
         let wanted = |server: &str| mcp_scope::ask_wants(server, &overrides);
         let global = match &self.mcp {
             McpSource::Live if overrides.is_empty() => {
-                return McpToolSet::load_only(project_root, &wanted).await;
+                return McpToolSet::load_only(project_root, &wanted, Some(MCP_STARTUP_GRACE)).await;
             }
             // #12453: as `load_only`, never the operator's file under a test.
             McpSource::Live if trusty_common::running_under_test_harness() => {
@@ -325,7 +339,15 @@ impl AskEngine {
             McpSource::At(path) => path.clone(),
         };
         match mcp_scope::scoped_servers(&global, &overrides) {
-            Ok(scoped) => McpToolSet::load_at_only(scoped.path(), project_root, &wanted).await,
+            Ok(scoped) => {
+                McpToolSet::load_at_only(
+                    scoped.path(),
+                    project_root,
+                    &wanted,
+                    Some(MCP_STARTUP_GRACE),
+                )
+                .await
+            }
             Err(e) => {
                 tracing::warn!(error = %e, "ask: the instance's MCP servers could not be prepared; no MCP tools this ask");
                 McpToolSet::default()
