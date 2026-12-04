@@ -195,3 +195,99 @@ fn a_one_line_function_keeps_the_lexer_exactness_10567() {
         );
     }
 }
+
+/// Assert each of `refused` refuses and each of `allowed` allows, from `dir`.
+fn verdicts(dir: &Path, refused: &[&str], allowed: &[&str]) {
+    for command in refused {
+        assert!(
+            evaluate_script_body_secret_read(command, dir).is_some(),
+            "`{command}` must refuse"
+        );
+    }
+    for command in allowed {
+        assert_eq!(
+            evaluate_script_body_secret_read(command, dir),
+            None,
+            "`{command}` must allow"
+        );
+    }
+}
+
+/// 🔴 REGRESSION (#10567 critic finding 2): every carrier the lexer walk
+/// descended into (`shell_lex.rs::carried_string`: a shell's `-c`,
+/// `env`/`genv -S`, `flock -c`, `xargs`, `eval`) hands its string to the walk.
+#[test]
+fn every_carrier_string_is_judged_10567() {
+    let dir = dir();
+    let refused = [
+        "env -S 'bash ./steal.sh'",
+        "env -iS 'bash ./steal.sh'",
+        "env --split-string='bash ./steal.sh'",
+        "genv -S 'bash ./steal.sh'",
+        "flock f -c 'bash ./steal.sh'",
+        "flock -c 'bash ./steal.sh' f",
+        "bash -c -e 'bash ./steal.sh'",
+        "sh -c -- 'bash ./steal.sh'",
+        "xargs -n 1 bash -c 'bash ./steal.sh'",
+        "eval -- 'bash ./steal.sh'",
+    ];
+    let allowed = [
+        "env -S './x.sh'",
+        "flock f -c './x.sh'",
+        "bash -c 'echo hi' steal.sh",
+        "rg -n xargs ./steal.sh",
+    ];
+    verdicts(dir.path(), &refused, &allowed);
+}
+
+/// 🔴 REGRESSION (#10567 critic finding 1, option A): a `-c` or `eval` string
+/// built from computed words is parsed as spelled and judged; one whose
+/// command word is itself an expansion refuses.
+#[test]
+fn a_computed_carrier_string_is_judged_as_spelled_10567() {
+    let dir = dir();
+    let refused = [
+        "bash -c \"bash ./steal.sh $1\"",
+        "eval \"bash ./steal.sh $X\"",
+        "eval bash ./steal.sh \"$X\"",
+        "env -S \"bash ./steal.sh $X\"",
+        "bash -c \"$CMD\"",
+        "eval \"$X\"",
+        "sh -c \"${CMD:-true} x\"",
+    ];
+    let allowed = ["bash -c \"./x.sh $1\"", "eval \"./x.sh $X\""];
+    verdicts(dir.path(), &refused, &allowed);
+    for command in ["bash -c \"$CMD\"", "eval \"$X\""] {
+        assert_eq!(
+            script_units(command).err(),
+            Some(ParseFailure::ComputedCommand),
+            "{command}"
+        );
+    }
+    // A literal string keeps its words: `$0` there is bash's own argument.
+    assert!(script_units("bash -c '\"$0\" x' ./x.sh").is_ok());
+}
+
+/// 🔴 REGRESSION (#10567 critic finding 3): a stdin redirect on a compound
+/// body feeds every command inside it, as the `<<` form already did.
+#[test]
+fn a_redirect_on_a_compound_body_binds_inside_it_10567() {
+    let dir = dir();
+    let refused = [
+        "{ bash; } < ./steal.sh",
+        "( bash ) < ./steal.sh",
+        "{ true; bash; } < ./steal.sh",
+        "{ true && bash; } < ./steal.sh",
+        "{ bash && true; } < ./steal.sh",
+        "{ cat | bash; } < ./steal.sh",
+        "while read -r l; do bash; done < ./steal.sh",
+        "if true; then bash; fi < ./steal.sh",
+    ];
+    let allowed = [
+        "{ echo a; } < ./steal.sh",
+        "while read -r l; do echo \"$l\"; done < ./steal.sh",
+        "{ bash ./x.sh; } < ./steal.sh",
+        "{ bash; } && echo a < ./steal.sh",
+    ];
+    verdicts(dir.path(), &refused, &allowed);
+}

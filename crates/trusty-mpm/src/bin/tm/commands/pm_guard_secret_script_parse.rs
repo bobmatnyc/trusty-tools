@@ -7,11 +7,14 @@
 //! bytes are commands, patterns, comments and here-document data.
 //! What: [`script_units`] parses a text and returns one [`Unit`] per simple
 //! command — argv spelled as the walk's candidate reader expects, its depth
-//! inside command and process substitutions, and the text it came from. A
-//! `bash -c '<literal>'`, an `eval` of literal words and a here-document fed
-//! to anything but a known data reader are parsed as nested scripts.
+//! inside command and process substitutions, and the text it came from. The
+//! string a carrier runs — a shell's `-c`, `env -S`, `flock -c`, `xargs`'
+//! argv, `eval`'s operands, the carriers `shell_lex.rs::carried_string` reads
+//! — and a here-document fed to anything but a known data reader are parsed
+//! as nested scripts; a computed string is parsed as spelled.
 //! Fail closed: no tree, an ERROR or MISSING node, a tree deeper than
-//! [`MAX_TREE_DEPTH`] or nested scripts past [`MAX_NESTED_SCRIPTS`] answer a
+//! [`MAX_TREE_DEPTH`], nested scripts past [`MAX_NESTED_SCRIPTS`] or a
+//! computed string whose command word is an expansion answer a
 //! [`ParseFailure`], which the walk refuses.
 //! Test: `pm_guard_secret_fp_10567_tests.rs`.
 //!
@@ -22,7 +25,13 @@
 use tree_sitter::{Node, Parser};
 
 use super::operands::{Family, family_of};
+use crate::commands::pm_guard_bash::{carried_string, dash_c_argument};
 use crate::commands::pm_guard_secret_read::command_basename;
+use crate::commands::program_word::{Unresolved, resolve_program_word};
+
+#[path = "pm_guard_secret_script_parse_words.rs"]
+mod words;
+use words::{push_word, render};
 
 /// Deepest syntax-tree recursion; deeper input refuses, never a stack overflow.
 pub(super) const MAX_TREE_DEPTH: usize = 256;
@@ -40,6 +49,9 @@ pub(crate) enum ParseFailure {
     TooDeep,
     /// Scripts nested past [`MAX_NESTED_SCRIPTS`].
     NestedTooDeep,
+    /// #10567: a computed carrier string whose command word is an expansion
+    /// (`bash -c "$CMD"`, `eval "$X"`): what it runs is not in the text.
+    ComputedCommand,
 }
 
 /// One simple command the walk judges.
@@ -87,7 +99,7 @@ thread_local! {
 /// Test: `every_parse_failure_kind_refuses_10567`.
 pub(super) fn script_units(src: &str) -> Result<Vec<Unit>, ParseFailure> {
     let mut out = Vec::new();
-    let read = parse_into(src, 0, 0, &mut out);
+    let read = parse_into(src, 0, 0, false, &mut out);
     #[cfg(test)]
     if read.is_err() && FAIL_OPEN.with(std::cell::Cell::get) {
         return Ok(out);
@@ -95,12 +107,13 @@ pub(super) fn script_units(src: &str) -> Result<Vec<Unit>, ParseFailure> {
     read.map(|()| out)
 }
 
-/// Parse `src` (nested `nesting` scripts deep, inside `depth` substitutions)
-/// and push its units.
+/// Parse `src` (nested `nesting` scripts deep, inside `depth` substitutions,
+/// `computed` when spelled from a computed carrier string) and push its units.
 fn parse_into(
     src: &str,
     depth: usize,
     nesting: usize,
+    computed: bool,
     out: &mut Vec<Unit>,
 ) -> Result<(), ParseFailure> {
     if nesting > MAX_NESTED_SCRIPTS {
@@ -124,6 +137,7 @@ fn parse_into(
         src,
         context: blanked(src, root).into(),
         nesting,
+        computed,
         functions: Vec::new(),
         aliased: false,
         bound: 0,
@@ -137,6 +151,8 @@ struct Ctx<'a, 'o> {
     src: &'a str,
     context: std::rc::Rc<str>,
     nesting: usize,
+    /// The text is a computed carrier string, parsed as spelled.
+    computed: bool,
     /// Functions the text defines: a here-document fed to one may run.
     functions: Vec<String>,
     /// Whether the text runs `alias`: any reader may be redefined.
@@ -250,18 +266,32 @@ fn visit(node: Node, ctx: &mut Ctx, depth: usize, level: usize) -> Result<(), Pa
 
 /// Push the unit for `command`, then parse the scripts it hands a shell.
 fn command_unit(command: Node, ctx: &mut Ctx, depth: usize) -> Result<(), ParseFailure> {
+    // #10567: a computed string's command word that is an expansion runs a
+    // command the text does not name.
+    if ctx.computed
+        && command
+            .child_by_field_name("name")
+            .is_some_and(|name| expands(name, 0))
+    {
+        return Err(ParseFailure::ComputedCommand);
+    }
     let mut words: Vec<(String, Option<String>)> = Vec::new();
     for child in named(command) {
         push_word(child, ctx.src, &mut words);
     }
-    // The statement's trailing redirects belong to the command it wraps.
-    let statement = redirect_owner(command);
-    if let Some(statement) = statement {
-        for redirect in named(statement).into_iter().filter(|n| *n != command) {
+    // The statement's trailing redirects belong to the command it wraps; a
+    // compound body's redirects to every command inside it (#10567).
+    let owners = redirect_owners(command);
+    for statement in &owners {
+        let body = statement.child_by_field_name("body");
+        for redirect in named(*statement).into_iter().filter(|n| Some(*n) != body) {
             push_word(redirect, ctx.src, &mut words);
         }
     }
-    let own = statement.filter(|s| s.child_by_field_name("body") == Some(command));
+    let own = owners
+        .first()
+        .copied()
+        .filter(|s| s.child_by_field_name("body") == Some(command));
     let span = own.unwrap_or(command).byte_range();
     let unit_text = ctx
         .context
@@ -288,35 +318,97 @@ fn command_unit(command: Node, ctx: &mut Ctx, depth: usize) -> Result<(), ParseF
         prefix,
         context: ctx.context.clone(),
     });
-    if let Some(script) = inline_scripts(&words) {
-        parse_into(&script, depth, ctx.nesting + 1, ctx.out)?;
+    if let Some((script, computed)) = inline_scripts(&words) {
+        // #10567 option A: a computed string is parsed as spelled and judged.
+        // Option B (refuse every computed string) is this one line:
+        // `if computed { return Err(ParseFailure::ComputedCommand); }`.
+        let computed = computed || ctx.computed;
+        parse_into(&script, depth, ctx.nesting + 1, computed, ctx.out)?;
     }
     Ok(())
 }
 
-/// The literal script a command hands a shell: the string after the first
-/// shell's `-c`, else the operands of the first `eval` when every one is
-/// literal. Only the first carrier counts, so a chain is read once per layer.
-fn inline_scripts(words: &[(String, Option<String>)]) -> Option<String> {
-    for (at, (word, _)) in words.iter().enumerate() {
-        let program = command_basename(word);
-        if program == "eval" {
-            let rest: Option<Vec<&str>> =
-                words[at + 1..].iter().map(|(_, l)| l.as_deref()).collect();
-            return rest.filter(|r| !r.is_empty()).map(|r| r.join(" "));
-        }
-        if family_of(&program) == Some(Family::Shell) && !matches!(program.as_str(), "source" | ".")
-        {
-            let dash_c = words[at + 1..].iter().position(|(w, _)| {
-                w.strip_prefix('-')
-                    .is_some_and(|c| !c.starts_with('-') && c.contains('c'))
-            });
-            if let Some(c) = dash_c {
-                return words.get(at + 2 + c).and_then(|(_, l)| l.clone());
-            }
-        }
+/// The script a command hands a shell, and whether a computed word spells it.
+///
+/// Why: #10567 — reading only literal `-c`/`eval` strings let
+/// `bash -c "bash ./steal.sh $1"`, `env -S '…'` and `flock f -c '…'` run
+/// unjudged; the lexer walk descended into all of them.
+/// What: the carrier is found as `shell_lex.rs::wrapped_command_scoped` finds
+/// it: the program word past assignments and wrappers
+/// ([`resolve_program_word`]; `xargs` runs its whole argv, a lookup runs
+/// nothing), or, when that word cannot be resolved, the first word that
+/// carries a string. The string is a shell's `-c` string ([`dash_c_argument`],
+/// options in any order), else [`carried_string`] — `env`/`genv -S`,
+/// `flock -c`, `xargs`' argv, `eval`'s operands — built from the words as
+/// spelled, so an expansion stays as written; `computed` when a word it came
+/// from is not literal.
+/// Test: `every_carrier_string_is_judged_10567`,
+/// `a_computed_carrier_string_is_judged_as_spelled_10567`.
+fn inline_scripts(words: &[(String, Option<String>)]) -> Option<(String, bool)> {
+    let spelled: Vec<String> = words.iter().map(|(w, _)| w.clone()).collect();
+    let carried = |at: usize| carrier_at(words, &spelled, at);
+    // A shell or `eval` anywhere in the words, as this adapter read them
+    // before (`watch bash -c '…'`); a text-only carrier word such as
+    // `rg xargs f.sh` is not read past a resolved program.
+    let shell_or_eval = |at: usize| {
+        let program = command_basename(&spelled[at]);
+        program == "eval" || is_shell(&program)
+    };
+    let anywhere = || {
+        (0..spelled.len())
+            .filter(|&at| shell_or_eval(at))
+            .find_map(carried)
+    };
+    match resolve_program_word(&spelled) {
+        Ok(word) if word.lookup => None,
+        Ok(word) => Some(word.xargs_at.unwrap_or(word.index))
+            .filter(|&at| at < spelled.len())
+            .and_then(carried)
+            .or_else(anywhere),
+        Err(Unresolved) => (0..spelled.len()).find_map(carried),
     }
-    None
+}
+
+/// A shell that runs a `-c` string; `source` and `.` read a file.
+fn is_shell(program: &str) -> bool {
+    family_of(program) == Some(Family::Shell) && !matches!(program, "source" | ".")
+}
+
+/// The string word `at` carries, if it is a carrier, and whether it is computed.
+fn carrier_at(
+    words: &[(String, Option<String>)],
+    spelled: &[String],
+    at: usize,
+) -> Option<(String, bool)> {
+    let word = spelled.get(at)?;
+    let program = command_basename(word);
+    let rest = &spelled[at + 1..];
+    let script = if is_shell(&program) {
+        dash_c_argument(rest)
+    } else {
+        carried_string(word, rest)
+    }?;
+    let rest = &words[at + 1..];
+    let literal = |w: &(String, Option<String>)| w.1.is_some();
+    // The word holding the string: itself, or an option it is attached to.
+    let source = rest
+        .iter()
+        .find(|(w, _)| *w == script || (w.starts_with('-') && w.ends_with(&script)));
+    let computed = match source {
+        Some(w) if !matches!(program.as_str(), "eval" | "xargs") => !literal(w),
+        _ => !rest.iter().all(literal),
+    };
+    Some((script, computed))
+}
+
+/// Whether `node` holds a parameter or arithmetic expansion outside a
+/// substitution, whose body the walk already judges.
+fn expands(node: Node, level: usize) -> bool {
+    match node.kind() {
+        "simple_expansion" | "expansion" | "arithmetic_expansion" => true,
+        "command_substitution" | "process_substitution" => false,
+        _ => level < MAX_TREE_DEPTH && named(node).into_iter().any(|c| expands(c, level + 1)),
+    }
 }
 
 /// Parse each here-document of `statement` whose body a shell may run.
@@ -363,7 +455,7 @@ fn shell_heredocs(statement: Node, ctx: &mut Ctx, depth: usize) -> Result<(), Pa
             .find(|n| n.kind() == "heredoc_body")
         {
             let script = text(body, ctx.src).to_string();
-            parse_into(&script, depth, ctx.nesting + 1, ctx.out)?;
+            parse_into(&script, depth, ctx.nesting + 1, ctx.computed, ctx.out)?;
         }
     }
     Ok(())
@@ -433,20 +525,53 @@ fn last_stage(mut node: Node) -> Node {
     node
 }
 
-/// The redirected statement whose redirects bind to `command`, if any.
-/// Test: `a_heredoc_fed_to_a_runner_is_walked_10567`.
-fn redirect_owner(command: Node) -> Option<Node> {
-    let mut node = command;
+/// Compound bodies whose redirects reach every command inside them.
+const COMPOUND_BODIES: &[&str] = &[
+    "compound_statement",
+    "subshell",
+    "do_group",
+    "if_statement",
+    "elif_clause",
+    "else_clause",
+    "while_statement",
+    "for_statement",
+    "c_style_for_statement",
+    "case_statement",
+    "case_item",
+];
+
+/// The redirected statements whose redirects bind to `command`, innermost
+/// first.
+///
+/// What: a list's or pipeline's trailing redirect binds to its last stage
+/// (`a && b <<E` feeds `b`). #10567: a redirect on a compound body
+/// ([`COMPOUND_BODIES`]: `{ …; }`, `( … )`, a loop, an `if`, a `case`) binds
+/// to every command inside it, at any position — `{ bash && a; } < f` and
+/// `( bash ) < f` hand `f` to `bash`; `{ bash; } && a < f` does not. The
+/// climb stops at a substitution, a function or the root.
+/// Test: `a_heredoc_fed_to_a_runner_is_walked_10567`,
+/// `a_redirect_on_a_compound_body_binds_inside_it_10567`.
+fn redirect_owners(command: Node) -> Vec<Node> {
+    // `early`: an earlier stage of a list or pipeline, whose redirect binds
+    // to a later stage unless a compound body around both takes it first.
+    let (mut owners, mut node, mut early) = (Vec::new(), command, false);
     while let Some(parent) = node.parent() {
-        match parent.kind() {
-            "list" | "pipeline" if named(parent).last() == Some(&node) => node = parent,
-            "redirected_statement" if parent.child_by_field_name("body") == Some(node) => {
-                return Some(parent);
+        let kind = parent.kind();
+        if kind == "redirected_statement" && parent.child_by_field_name("body") == Some(node) {
+            if early {
+                break;
             }
-            _ => return None,
+            owners.push(parent);
+        } else if COMPOUND_BODIES.contains(&kind) {
+            early = false;
+        } else if matches!(kind, "list" | "pipeline") {
+            early |= named(parent).last() != Some(&node);
+        } else {
+            break;
         }
+        node = parent;
     }
-    None
+    owners
 }
 
 /// Every statement under `node` that is not inside a here-document body or a
@@ -473,143 +598,4 @@ fn commands_in<'t>(node: Node<'t>, out: &mut Vec<Option<Node<'t>>>, level: usize
             _ => {}
         }
     }
-}
-
-/// Push the argv words of one child of a command or statement: a word as
-/// `(spelling, literal value)`, a redirect as its operator then its target.
-fn push_word(node: Node, src: &str, out: &mut Vec<(String, Option<String>)>) {
-    match node.kind() {
-        "file_redirect" | "herestring_redirect" => {
-            let target = node.child_by_field_name("destination").or_else(|| {
-                named(node)
-                    .into_iter()
-                    .rfind(|c| c.kind() != "file_descriptor")
-            });
-            let op_end = target.map_or(node.end_byte(), |t| t.start_byte());
-            let op = src.get(node.start_byte()..op_end).unwrap_or("").trim();
-            out.push((op.to_string(), None));
-            if let Some(target) = target {
-                out.push(render(target, src));
-                // #10567: `cmd < in a b` — words after the target are arguments.
-                for extra in named(node)
-                    .into_iter()
-                    .filter(|c| c.start_byte() > target.start_byte())
-                {
-                    out.push(render(extra, src));
-                }
-            }
-        }
-        "heredoc_redirect" => {
-            // The candidate reader skips `<<` and the delimiter word after it.
-            out.push(("<<".to_string(), None));
-            let start = named(node)
-                .into_iter()
-                .find(|c| c.kind() == "heredoc_start");
-            out.push((start.map_or("", |s| text(s, src)).to_string(), None));
-            for child in named(node) {
-                if !matches!(
-                    child.kind(),
-                    "heredoc_start" | "heredoc_body" | "heredoc_end" | "pipeline"
-                ) && node.child_by_field_name("right") != Some(child)
-                {
-                    push_word(child, src, out);
-                }
-            }
-        }
-        _ => out.push(render(node, src)),
-    }
-}
-
-/// One word's spelling for the candidate reader, and its value when literal.
-///
-/// What: quotes removed and backslashes resolved; a parameter expansion,
-/// ANSI-C string or brace expression kept as written (it carries `$` or `{`,
-/// so the reader sees a computed word); a substitution as `$(…)`, `` `…` ``,
-/// `<(…)` or `>(…)`.
-fn render(node: Node, src: &str) -> (String, Option<String>) {
-    let raw = text(node, src);
-    match node.kind() {
-        "word" | "number" => {
-            let plain = unescape(raw);
-            (plain.clone(), Some(plain))
-        }
-        "raw_string" => {
-            let inner = raw
-                .trim_start_matches('\'')
-                .trim_end_matches('\'')
-                .to_string();
-            (inner.clone(), Some(inner))
-        }
-        "command_name" => named(node)
-            .first()
-            .map_or((raw.to_string(), None), |c| render(*c, src)),
-        "string" => parts(node, src, true),
-        "concatenation" => parts(node, src, false),
-        "command_substitution" if raw.starts_with('`') => ("`…`".to_string(), None),
-        "command_substitution" => ("$(…)".to_string(), None),
-        "process_substitution" => (format!("{}…)", raw.get(..2).unwrap_or("<(")), None),
-        "variable_assignment" => {
-            let value = node.child_by_field_name("value");
-            let head_end = value.map_or(node.end_byte(), |v| v.start_byte());
-            let head = src.get(node.start_byte()..head_end).unwrap_or("");
-            let (value, literal) =
-                value.map_or((String::new(), Some(String::new())), |v| render(v, src));
-            (
-                format!("{head}{value}"),
-                literal.map(|l| format!("{head}{l}")),
-            )
-        }
-        _ => (raw.to_string(), None),
-    }
-}
-
-/// A `"…"` string or a concatenation, part by part.
-fn parts(node: Node, src: &str, quoted: bool) -> (String, Option<String>) {
-    let mut spelled = String::new();
-    let mut literal = Some(String::new());
-    let mut at = node.start_byte() + usize::from(quoted);
-    let end = node.end_byte().saturating_sub(usize::from(quoted)).max(at);
-    for child in named(node) {
-        if quoted && child.start_byte() > at {
-            let gap = src.get(at..child.start_byte()).unwrap_or("");
-            spelled.push_str(gap);
-            if let Some(l) = literal.as_mut() {
-                l.push_str(gap);
-            }
-        }
-        at = child.end_byte();
-        let (s, l) = if quoted && child.kind() == "string_content" {
-            let content = text(child, src).to_string();
-            (content.clone(), Some(content))
-        } else {
-            render(child, src)
-        };
-        spelled.push_str(&s);
-        literal = literal.zip(l).map(|(mut a, b)| {
-            a.push_str(&b);
-            a
-        });
-    }
-    if quoted && end > at {
-        let tail = src.get(at..end).unwrap_or("");
-        spelled.push_str(tail);
-        if let Some(l) = literal.as_mut() {
-            l.push_str(tail);
-        }
-    }
-    (spelled, literal)
-}
-
-/// `raw` with each backslash escape resolved, as the shell removes quotes.
-fn unescape(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut chars = raw.chars();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            out.push(c);
-        } else if let Some(n) = chars.next().filter(|n| *n != '\n') {
-            out.push(n);
-        }
-    }
-    out
 }
