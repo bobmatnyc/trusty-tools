@@ -42,6 +42,20 @@
 #                       and a non-zero exit (#11733)
 #     dry-run           runs neither stub and creates nothing; the printed
 #                       command shows git-CLI fetch and the fresh target dir
+#   slack-mcp mode (#12453), with stub `codesign` and `security`:
+#     slack-install     `--slack-mcp-root R --git-rev SHA` runs cargo with
+#                       trusty-channels, the feature and `--bin slack-mcp`,
+#                       signs as com.trusty.slack-mcp, ends `INSTALLED`, and
+#                       never runs tctl or touches `tagent`
+#     slack-unchanged   a re-run at that rev (short or full sha) runs neither
+#                       cargo nor a signing codesign, leaves the binary
+#                       byte-identical and prints `UNCHANGED`
+#     slack-sign-only   recorded at the rev but ad-hoc: signs, no cargo
+#     slack-new-rev     another rev installs again
+#     slack-no-identity no Developer ID identity exits 1, `NOT signed`
+#     slack-refusals    no --git-rev, --from-source, --root, a short rev and
+#                       the cargo home as root exit 2 before cargo runs
+#     slack-dry-run     prints the cargo and codesign commands, creates nothing
 #
 # Usage: ./scripts/install_trusty_assistants_signed_selftest.sh
 # Exit:  0 when every case behaves (or skipped off macOS); 1 naming each
@@ -95,9 +109,15 @@ case "${1:-}" in
 esac
 root=""
 target=""
+bin=""
+git=""
+rev=""
 while [ "$#" -gt 0 ]; do
   if [ "$1" = "--root" ]; then root="$2"; fi
   if [ "$1" = "--target-dir" ]; then target="$2"; fi
+  if [ "$1" = "--bin" ]; then bin="$2"; fi
+  if [ "$1" = "--git" ]; then git="$2"; fi
+  if [ "$1" = "--rev" ]; then rev="$2"; fi
   shift
 done
 # #11733: the env and target dir this install was given.
@@ -116,8 +136,14 @@ done
 if [ -n "${STUB_CARGO_FAIL:-}" ]; then exit "$STUB_CARGO_FAIL"; fi
 if [ "${STUB_CARGO_TERM:-0}" = "1" ]; then kill -TERM "$PPID"; exit 0; fi
 mkdir -p "$root/bin"
-printf 'ta-binary\n' > "$root/bin/ta"
-chmod +x "$root/bin/ta"
+rm -f "$root/bin/$bin"
+printf '%s-binary\n' "$bin" > "$root/bin/$bin"
+chmod +x "$root/bin/$bin"
+if [ "$bin" = "slack-mcp" ]; then
+  # #12453: the record cargo keeps, with the rev padded to a full sha.
+  full="$(printf '%s%0*d' "$rev" $((40 - ${#rev})) 0)"
+  printf '[v1]\n"trusty-channels 0.4.0 (git+%s?rev=%s#%s)" = ["slack-mcp"]\n' "$git" "$rev" "$full" > "$root/.crates.toml"
+fi
 if [ "${STUB_CARGO_TOUCH_TAGENT:-0}" = "1" ]; then
   printf 'replaced\n' > "$root/bin/tagent"
 fi
@@ -150,7 +176,47 @@ ls -A "$dir" > "$STUB_LOG/tctl.dir"
 if [ "${STUB_TCTL_FAIL:-0}" != "0" ]; then exit "$STUB_TCTL_FAIL"; fi
 for f in "$dir"/*; do printf 'signed\n' >> "$f"; done
 STUB
-chmod +x "$STUBS/cargo" "$STUBS/tctl"
+# #12453: codesign marks a signed file with a line; --verify and -dv/-dvv read
+# it. Like the real codesign, only -dvv prints the Authority lines.
+cat > "$STUBS/codesign" <<'STUB'
+#!/usr/bin/env bash
+set -eu
+printf '%s\n' "$*" >> "$STUB_LOG/codesign.argv"
+path="${*: -1}"
+case "$1" in
+  --force)
+    id=""; ident=""
+    while [ "$#" -gt 1 ]; do
+      if [ "$1" = "--identifier" ]; then id="$2"; fi
+      if [ "$1" = "--sign" ]; then ident="$2"; fi
+      shift
+    done
+    team="${ident##*(}"; team="${team%)}"
+    printf 'codesigned %s %s\n' "$id" "$team" >> "$path" ;;
+  --verify) grep -q '^codesigned ' "$path" ;;
+  -dv|-dvv)
+    level="$1"
+    sig="$(grep '^codesigned ' "$path" | tail -n 1 || true)"
+    if [ -n "$sig" ]; then
+      set -- $sig
+      printf 'Identifier=%s\n' "$2" >&2
+      if [ "$level" = "-dvv" ]; then
+        printf 'Authority=Developer ID Application: Stub Signer (%s)\n' "$3" >&2
+      fi
+      printf 'TeamIdentifier=%s\n' "$3" >&2
+    else
+      printf 'Identifier=slack_mcp-0000\nSignature=adhoc\nTeamIdentifier=not set\n' >&2
+    fi ;;
+  *) exit 97 ;;
+esac
+STUB
+cat > "$STUBS/security" <<'STUB'
+#!/usr/bin/env bash
+if [ "${STUB_SECURITY_NONE:-0}" = "1" ]; then echo "     0 valid identities found"; exit 0; fi
+echo '  1) ABCDEF0123 "Developer ID Application: Stub Signer (TEAMID1234)"'
+echo "     1 valid identities found"
+STUB
+chmod +x "$STUBS/cargo" "$STUBS/tctl" "$STUBS/codesign" "$STUBS/security"
 
 # run CASE ARGS...: run the script with the stubs first on PATH; sets $RC,
 # and leaves stdout+stderr in $WORK/CASE.out and the stub logs in $WORK/CASE/.
@@ -368,6 +434,82 @@ dry_line="$(grep '\[DRY RUN\] .*cargo install --git' "$WORK/dry.out" || true)"
 [ -n "$dry_line" ] || fail "dry-run: install command not printed"
 case "$dry_line" in *"CARGO_NET_GIT_FETCH_WITH_CLI=true"*) ;; *) fail "dry-run: no git-CLI fetch [$dry_line]" ;; esac
 case "$dry_line" in *"-u CARGO_TARGET_DIR"*"--target-dir <"*) ;; *) fail "dry-run: no fresh target dir [$dry_line]" ;; esac
+
+# --- slack-mcp mode (#12453) ---------------------------------------------
+sroot="$WORK/slack/root"
+mkdir -p "$sroot/bin"
+printf 'live tagent\n' > "$sroot/bin/tagent"
+tagent_before="$(fp "$sroot/bin/tagent")"
+run slack-install --slack-mcp-root "$sroot" --git-rev 0123abcd
+[ "$RC" -eq 0 ] || fail "slack-install: exit $RC: $(cat "$WORK/slack-install.out")"
+case "$(cat "$WORK/slack-install/cargo.argv" 2>/dev/null)" in
+  "install --git https://github.com/bobmatnyc/trusty-tools --rev 0123abcd trusty-channels --features unrouted-slack-mcp --bin slack-mcp --locked --root $sroot --target-dir "?*) ;;
+  *) fail "slack-install: cargo argv [$(cat "$WORK/slack-install/cargo.argv" 2>/dev/null)]" ;;
+esac
+grep -qx -- "--force --options runtime --timestamp --identifier com.trusty.slack-mcp --sign Developer ID Application: Stub Signer (TEAMID1234) $sroot/bin/slack-mcp" \
+  "$WORK/slack-install/codesign.argv" || fail "slack-install: codesign argv [$(cat "$WORK/slack-install/codesign.argv" 2>/dev/null)]"
+grep -q '^INSTALLED ' "$WORK/slack-install.out" || fail "slack-install: no INSTALLED line"
+[ ! -e "$WORK/slack-install/tctl.argv" ] || fail "slack-install: tctl ran"
+[ "$(fp "$sroot/bin/tagent")" = "$tagent_before" ] || fail "slack-install: tagent changed"
+[ ! -e "$sroot/bin/ta" ] || fail "slack-install: ta installed"
+
+# slack-unchanged: short and full sha both match the record.
+for rev in 0123abcd 0123abcd00000000000000000000000000000000; do
+  bin_before="$(fp "$sroot/bin/slack-mcp")"
+  run "slack-unchanged-${#rev}" --slack-mcp-root "$sroot" --git-rev "$rev"
+  out="$WORK/slack-unchanged-${#rev}"
+  [ "$RC" -eq 0 ] || fail "slack-unchanged [$rev]: exit $RC: $(cat "$out.out")"
+  [ ! -e "$out/cargo.argv" ] || fail "slack-unchanged [$rev]: cargo ran"
+  ! grep -q -- '^--force' "$out/codesign.argv" 2>/dev/null || fail "slack-unchanged [$rev]: re-signed"
+  [ "$(fp "$sroot/bin/slack-mcp")" = "$bin_before" ] || fail "slack-unchanged [$rev]: binary changed"
+  grep -q "^UNCHANGED $sroot/bin/slack-mcp 0123abcd0" "$out.out" || fail "slack-unchanged [$rev]: no UNCHANGED line"
+done
+
+# slack-sign-only: recorded at the rev, binary ad-hoc.
+printf 'slack-mcp-binary\n' > "$sroot/bin/slack-mcp"
+run slack-sign-only --slack-mcp-root "$sroot" --git-rev 0123abcd
+[ "$RC" -eq 0 ] || fail "slack-sign-only: exit $RC: $(cat "$WORK/slack-sign-only.out")"
+[ ! -e "$WORK/slack-sign-only/cargo.argv" ] || fail "slack-sign-only: cargo ran"
+grep -q '^codesigned com.trusty.slack-mcp TEAMID1234$' "$sroot/bin/slack-mcp" || fail "slack-sign-only: not signed"
+grep -q '^SIGNED ' "$WORK/slack-sign-only.out" || fail "slack-sign-only: no SIGNED line"
+
+# slack-new-rev: another rev builds again.
+run slack-new-rev --slack-mcp-root "$sroot" --git-rev 4567cdef
+[ "$RC" -eq 0 ] || fail "slack-new-rev: exit $RC: $(cat "$WORK/slack-new-rev.out")"
+grep -q -- '--rev 4567cdef trusty-channels' "$WORK/slack-new-rev/cargo.argv" 2>/dev/null || fail "slack-new-rev: cargo did not run"
+grep -q '^INSTALLED .* 4567cdef' "$WORK/slack-new-rev.out" || fail "slack-new-rev: no INSTALLED line"
+
+# slack-no-identity: fail closed.
+nroot="$WORK/slack-noid/root"
+STUB_SECURITY_NONE=1 run slack-no-identity --slack-mcp-root "$nroot" --git-rev 0123abcd
+[ "$RC" -eq 1 ] || fail "slack-no-identity: exit $RC, want 1"
+grep -q 'is NOT signed' "$WORK/slack-no-identity.out" || fail "slack-no-identity: no error"
+
+# slack-refusals: exit 2 before cargo runs.
+mkdir -p "$WORK/cargo-home"
+i=0
+for args in "--slack-mcp-root $WORK/r1" \
+            "--slack-mcp-root $WORK/r1 --from-source" \
+            "--slack-mcp-root $WORK/r1 --git-rev 0123abcd --root $WORK/r2" \
+            "--slack-mcp-root $WORK/r1 --git-rev 0123ab" \
+            "--slack-mcp-root $WORK/cargo-home --git-rev 0123abcd"; do
+  i=$((i + 1))
+  # shellcheck disable=SC2086  # word-split on purpose
+  run "slack-refuse-$i" $args
+  [ "$RC" -eq 2 ] || fail "slack-refusals [$args]: exit $RC, want 2"
+  [ ! -e "$WORK/slack-refuse-$i/cargo.argv" ] || fail "slack-refusals [$args]: cargo ran"
+done
+
+# slack-dry-run: prints, creates nothing.
+droot="$WORK/slack-dry/never"
+run slack-dry --slack-mcp-root "$droot" --git-rev 0123abcd --dry-run
+[ "$RC" -eq 0 ] || fail "slack-dry-run: exit $RC"
+[ ! -e "$droot" ] || fail "slack-dry-run: created $droot"
+[ ! -e "$WORK/slack-dry/cargo.argv" ] && [ ! -e "$WORK/slack-dry/codesign.argv" ] || fail "slack-dry-run: a stub ran"
+grep -q '\[DRY RUN\] .*cargo install --git .* trusty-channels --features unrouted-slack-mcp --bin slack-mcp --locked' "$WORK/slack-dry.out" \
+  || fail "slack-dry-run: install command not printed"
+grep -q '\[DRY RUN\] codesign --force --options runtime --timestamp --identifier com.trusty.slack-mcp' "$WORK/slack-dry.out" \
+  || fail "slack-dry-run: codesign command not printed"
 
 if [ -n "$FAILED" ]; then
   echo "install_trusty_assistants_signed_selftest: FAILED:$FAILED" >&2

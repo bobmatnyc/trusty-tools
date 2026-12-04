@@ -56,13 +56,33 @@
 #   pending an owner decision; flipping `NO_CERT_SOFT_PASS` to 0 below
 #   makes it fail too.
 #
-# Test: scripts/install_trusty_assistants_signed_selftest.sh (stub cargo and
-# tctl; tagent untouched, refusals, staging, dry run).
+#   slack-mcp mode (#12453): `--slack-mcp-root DIR --git-rev SHA` installs
+#   `slack-mcp` (crate trusty-channels, feature unrouted-slack-mcp) into DIR
+#   and signs it with identifier com.trusty.slack-mcp. `tctl sign` has no set
+#   for it, so this mode runs codesign itself with the flags `tctl sign` uses
+#   for `ta`: `--force --options runtime --timestamp --identifier`, then
+#   `--verify --deep --strict` and a Developer ID / Team ID readback. The
+#   identity is TRUSTY_SIGN_IDENTITY, else the first "Developer ID
+#   Application" line of `security find-identity -v -p codesigning`.
+#     - Repeatable: when DIR/.crates.toml records slack-mcp at that rev and
+#       the binary verifies Developer-ID signed as com.trusty.slack-mcp, the
+#       run builds and signs nothing and prints `UNCHANGED`. Recorded at the
+#       rev but not signed: it only signs.
+#     - DIR is required and may not be the cargo home: slack-mcp has no route
+#       check (#8454), so it stays off PATH. Only `--git-rev` is accepted.
+#     - No identity, or a failed sign or readback, exits 1 (no soft-pass).
+#     - It touches nothing outside DIR (no assistant config).
+#
+# Test: scripts/install_trusty_assistants_signed_selftest.sh (stub cargo,
+# tctl, codesign and security; tagent untouched, refusals, staging, dry run,
+# slack-mcp install, no-op and sign-only).
 # `shellcheck scripts/install-trusty-assistants-signed.sh` for lint.
 #
 # Usage:
 #   scripts/install-trusty-assistants-signed.sh [--root DIR]
 #       [--git-rev SHA | --from-source | --version V] [--dry-run]
+#   scripts/install-trusty-assistants-signed.sh --slack-mcp-root DIR
+#       --git-rev SHA [--dry-run]
 #
 #   # Real install from a merged commit (into $CARGO_HOME/bin):
 #   scripts/install-trusty-assistants-signed.sh --git-rev <sha>
@@ -73,22 +93,35 @@
 #   # Print every command without running any:
 #   scripts/install-trusty-assistants-signed.sh --git-rev <sha> --dry-run
 #
+#   # slack-mcp at a merged commit into its own root (re-run: UNCHANGED):
+#   scripts/install-trusty-assistants-signed.sh --slack-mcp-root <dir> --git-rev <sha>
+#
 #   TRUSTY_SIGN_IDENTITY=...   override the identity `tctl sign` selects
 #   TRUSTY_CODESIGN_DRY_RUN=1  same as --dry-run
+#   TRUSTY_INSTALL_GIT_URL=... repo `--git-rev` installs from (default the
+#                              GitHub repo; a file:// URL proves an unmerged
+#                              commit in a scratch root)
 #
-# Exit: 0 installed (signed or not); 1 install failed, signer could not be
-# built, or `tagent` changed;
+# Exit: 0 installed (signed or not) or unchanged; 1 install failed, signer
+# could not be built, slack-mcp not signed, or `tagent` changed;
 # 2 usage error or refused argument.
 
 # #7812: re-exec under bash when started from zsh.
 if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
 
-readonly CRATE="trusty-assistants"
-readonly BIN_NAME="ta"
+# CRATE, BIN_NAME and FEATURES change in slack-mcp mode (`select_mode`).
+CRATE="trusty-assistants"
+BIN_NAME="ta"
+FEATURES=""
 readonly GUARDED_BIN="tagent"
 readonly TA_IDENTIFIER="com.trusty.ta"
-readonly REPO_URL="https://github.com/bobmatnyc/trusty-tools"
+readonly REPO_URL="${TRUSTY_INSTALL_GIT_URL:-https://github.com/bobmatnyc/trusty-tools}"
+# #12453: slack-mcp mode.
+readonly SLACK_CRATE="trusty-channels"
+readonly SLACK_BIN="slack-mcp"
+readonly SLACK_FEATURE="unrouted-slack-mcp"
+readonly SLACK_IDENTIFIER="com.trusty.slack-mcp"
 
 TRUSTY_SIGN_IDENTITY="${TRUSTY_SIGN_IDENTITY:-}"
 export TRUSTY_SIGN_IDENTITY
@@ -103,6 +136,7 @@ section() { printf '\n==> %s\n' "$*" >&2; }
 usage_error() {
     error "$*"
     error "usage: $0 [--root DIR] [--git-rev SHA | --from-source | --version V] [--dry-run]"
+    error "       $0 --slack-mcp-root DIR --git-rev SHA [--dry-run]"
     exit 2
 }
 
@@ -180,13 +214,19 @@ ROOT=""
 SOURCE="registry"
 GIT_REV=""
 VERSION=""
+MODE="ta"
+SLACK_ROOT=""
+ROOT_SET=0
 
 parse_args() {
     local picked=0
     while [ "$#" -gt 0 ]; do
         case "$1" in
             --dry-run) DRY_RUN=1; shift ;;
-            --root) [ "$#" -ge 2 ] || usage_error "--root needs a directory"; ROOT="$2"; shift 2 ;;
+            --root) [ "$#" -ge 2 ] || usage_error "--root needs a directory"; ROOT="$2"; ROOT_SET=1; shift 2 ;;
+            --slack-mcp-root)
+                [ "$#" -ge 2 ] || usage_error "--slack-mcp-root needs a directory"
+                MODE="slack-mcp"; SLACK_ROOT="$2"; shift 2 ;;
             --git-rev)
                 [ "$#" -ge 2 ] || usage_error "--git-rev needs a commit"
                 SOURCE="git"; GIT_REV="$2"; picked=$((picked + 1)); shift 2 ;;
@@ -203,6 +243,18 @@ parse_args() {
     done
     [ "$picked" -le 1 ] || usage_error "pick one source: --git-rev, --from-source or --version"
     case "$GIT_REV" in *[!0-9a-f]*) usage_error "--git-rev takes a hex commit sha: $GIT_REV" ;; esac
+    if [ "$MODE" = "slack-mcp" ]; then select_slack_mode; fi
+}
+
+# #12453: slack-mcp mode takes only `--git-rev` (7+ hex digits) and its own root.
+select_slack_mode() {
+    [ "$ROOT_SET" = "0" ] || usage_error "--slack-mcp-root names the root; drop --root"
+    [ "$SOURCE" = "git" ] || usage_error "--slack-mcp-root needs --git-rev (a merged commit)"
+    [ "${#GIT_REV}" -ge 7 ] || usage_error "--git-rev needs at least 7 hex digits: $GIT_REV"
+    CRATE="$SLACK_CRATE"
+    BIN_NAME="$SLACK_BIN"
+    FEATURES="$SLACK_FEATURE"
+    ROOT="$SLACK_ROOT"
 }
 
 CARGO_HOME_DIR="${CARGO_HOME:-$HOME/.cargo}"
@@ -243,6 +295,7 @@ install_argv() {
         git) INSTALL+=(--git "$REPO_URL" --rev "$GIT_REV" "$CRATE") ;;
         path) INSTALL+=(--path "$(repo_root)/crates/$CRATE") ;;
     esac
+    if [ -n "$FEATURES" ]; then INSTALL+=(--features "$FEATURES"); fi
     INSTALL+=(--bin "$BIN_NAME" --locked --root "$ROOT" --target-dir "$1")
 }
 
@@ -346,6 +399,7 @@ run_sign_ta() {
 
 main() {
     parse_args "$@"
+    if [ "$MODE" = "slack-mcp" ]; then main_slack_mcp; return; fi
     printf '=== trusty-assistants signed install: %s only (#4277, #11650) ===\n' "$BIN_NAME" >&2
     if [ "$DRY_RUN" = "1" ]; then warn "DRY RUN: nothing is installed, moved or signed."; fi
 
@@ -380,6 +434,138 @@ main() {
         printf 'NOT SIGNED\n'
         printf 'NOT SIGNED\n' >&2
     fi
+}
+
+# --- slack-mcp mode (#12453) ---------------------------------------------
+
+# The full commit DIR/.crates.toml records for slack-mcp from REPO_URL; empty
+# when there is no such record. Plain string matching: the URL holds regex
+# metacharacters.
+slack_recorded_rev() {
+    local tracker="$ROOT/.crates.toml" line full
+    [ -f "$tracker" ] || return 0
+    while IFS= read -r line; do
+        case "$line" in
+            "\"$SLACK_CRATE "*" (git+$REPO_URL?rev="*"#"*")\" = "*"\"$SLACK_BIN\""*) ;;
+            *) continue ;;
+        esac
+        full="${line##*#}"
+        full="${full%%)*}"
+        echo "$full"
+        return 0
+    done < "$tracker"
+}
+
+# Team ID in an identity's trailing `(TEAMID)`; empty when it has none.
+identity_team() {
+    case "$1" in *"("*")") local t="${1##*(}"; echo "${t%)}" ;; esac
+}
+
+# slack_signed PATH [TEAM]: PATH verifies strictly and reads back Developer ID
+# signed as SLACK_IDENTIFIER (with Team ID TEAM when given). Read-only.
+slack_signed() {
+    local path="$1" team="${2:-}" display
+    [ -f "$path" ] || return 1
+    codesign --verify --deep --strict "$path" >/dev/null 2>&1 || return 1
+    # -dvv: `-dv` prints no Authority lines (the readback `tctl sign` runs).
+    display="$(codesign -dvv "$path" 2>&1)" || return 1
+    printf '%s\n' "$display" | grep -qx "Identifier=$SLACK_IDENTIFIER" || return 1
+    printf '%s\n' "$display" | grep -q '^Authority=Developer ID Application' || return 1
+    ! printf '%s\n' "$display" | grep -qx 'TeamIdentifier=not set' || return 1
+    if [ -n "$team" ]; then
+        printf '%s\n' "$display" | grep -qx "TeamIdentifier=$team" || return 1
+    fi
+}
+
+# The signing identity: TRUSTY_SIGN_IDENTITY, else the first Developer ID
+# Application name `security find-identity` lists (the probe `tctl sign` runs).
+slack_identity() {
+    if [ -n "$TRUSTY_SIGN_IDENTITY" ]; then echo "$TRUSTY_SIGN_IDENTITY"; return 0; fi
+    local line
+    while IFS= read -r line; do
+        case "$line" in
+            *'"Developer ID Application'*'"'*)
+                line="${line#*\"}"
+                echo "${line%\"*}"
+                return 0 ;;
+        esac
+    done < <(security find-identity -v -p codesigning 2>/dev/null || true)
+}
+
+run_sign_slack_mcp() {
+    local path="$BIN_DIR/$SLACK_BIN" identity
+    section "Step 2: codesign \`$SLACK_BIN\` (identifier $SLACK_IDENTIFIER)"
+    if [ "$DRY_RUN" = "1" ]; then
+        info "[DRY RUN] codesign --force --options runtime --timestamp --identifier $SLACK_IDENTIFIER --sign <identity> $path"
+        info "[DRY RUN] codesign --verify --deep --strict $path"
+        info "[DRY RUN] codesign -dvv $path (Developer ID, Team ID readback)"
+        return 0
+    fi
+    identity="$(slack_identity)"
+    if [ -z "$identity" ]; then
+        error "no Developer ID Application identity (set TRUSTY_SIGN_IDENTITY); $path is NOT signed"
+        exit 1
+    fi
+    info "signing $path"
+    if ! codesign --force --options runtime --timestamp \
+            --identifier "$SLACK_IDENTIFIER" --sign "$identity" "$path"; then
+        error "codesign failed for $path"
+        exit 1
+    fi
+    if ! slack_signed "$path" "$(identity_team "$identity")"; then
+        error "$path does not read back Developer-ID signed as $SLACK_IDENTIFIER; check codesign -dvv $path"
+        exit 1
+    fi
+    info "$SLACK_BIN signed (identifier=$SLACK_IDENTIFIER)"
+}
+
+main_slack_mcp() {
+    printf '=== slack-mcp signed install into its own root (#12453) ===\n' >&2
+    if [ "$DRY_RUN" = "1" ]; then warn "DRY RUN: nothing is installed or signed."; fi
+    if [ "$(uname -s)" != "Darwin" ]; then
+        error "This script is macOS-only (codesign / TCC are Apple-specific)."
+        exit 1
+    fi
+    resolve_root
+    local cargo_home
+    cargo_home="$(physical "$CARGO_HOME_DIR")"
+    if [ "$ROOT" = "${cargo_home:-$CARGO_HOME_DIR}" ]; then
+        error "refused: slack-mcp has no route check (#8454); keep it off PATH."
+        error "Name its own root with --slack-mcp-root, not $ROOT."
+        exit 2
+    fi
+
+    local path="$BIN_DIR/$SLACK_BIN" recorded
+    recorded="$(slack_recorded_rev)"
+    case "$recorded" in
+        "$GIT_REV"*)
+            if [ -f "$path" ] && slack_signed "$path"; then
+                info "$path is $SLACK_CRATE at $recorded, signed as $SLACK_IDENTIFIER"
+                printf 'UNCHANGED %s %s\n' "$path" "$recorded"
+                return 0
+            fi
+            if [ -f "$path" ]; then
+                info "$path is at $recorded but not signed; signing only"
+                run_sign_slack_mcp
+                printf 'SIGNED %s %s\n' "$path" "$recorded"
+                return 0
+            fi ;;
+    esac
+    info "installed rev: ${recorded:-none}; wanted: $GIT_REV"
+
+    trap cleanup_all EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    run_cargo_install
+    run_sign_slack_mcp
+    trap - EXIT INT TERM
+    if [ "$DRY_RUN" = "1" ]; then return 0; fi
+    recorded="$(slack_recorded_rev)"
+    case "$recorded" in
+        "$GIT_REV"*) ;;
+        *) error "$ROOT/.crates.toml does not record $SLACK_BIN at $GIT_REV (got: ${recorded:-none})"; exit 1 ;;
+    esac
+    printf 'INSTALLED %s %s\n' "$path" "$recorded"
 }
 
 main "$@"

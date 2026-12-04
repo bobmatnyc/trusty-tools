@@ -13,7 +13,8 @@
 //! required OAuth scopes. #8454: no route check, so this binary needs the
 //! `unrouted-slack-mcp` feature. #12453: `serve --permalinks` adds a
 //! `permalink` to every message `slack_read_channel`/`slack_read_thread`
-//! return; without it the output is unchanged.
+//! return; without it the output is unchanged. `--version` (or `-V`) prints
+//! `slack-mcp <crate version>` and exits before any credential lookup.
 //! Test: Manual via `claude mcp add` / direct stdin piping; the tool bodies
 //! themselves are covered by `cargo test -p trusty-channels`
 //! (`tests/tools_http.rs`).
@@ -31,6 +32,12 @@ use trusty_channels::slack::server::{run_stdio, AppState};
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> anyhow::Result<()> {
+    // #12453: the signed install checks `slack-mcp --version`; answer it before
+    // `BaseClient::new` resolves the Slack tokens.
+    if version_requested(std::env::args().skip(1)) {
+        println!("slack-mcp {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     trusty_common::init_tracing(0);
     let permalinks = permalinks_flag(std::env::args().skip(1));
     let client = BaseClient::new()?.with_permalinks(permalinks);
@@ -47,9 +54,25 @@ fn permalinks_flag(args: impl IntoIterator<Item = String>) -> bool {
     args.into_iter().any(|arg| arg == "--permalinks")
 }
 
+/// Whether the first argument after the program name is `--version` or `-V`.
+/// Test: `tests::version_flag_is_parsed`.
+fn version_requested(args: impl IntoIterator<Item = String>) -> bool {
+    matches!(args.into_iter().next().as_deref(), Some("--version" | "-V"))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::permalinks_flag;
+    use super::{permalinks_flag, version_requested};
+
+    #[test]
+    fn version_flag_is_parsed() {
+        let args = |list: &[&str]| list.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        assert!(version_requested(args(&["--version"])));
+        assert!(version_requested(args(&["-V"])));
+        assert!(!version_requested(args(&["serve", "--version"])));
+        assert!(!version_requested(args(&["serve"])));
+        assert!(!version_requested(args(&[])));
+    }
 
     #[test]
     fn serve_permalinks_flag_is_parsed() {
