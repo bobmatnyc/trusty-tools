@@ -123,15 +123,18 @@ fn ledger_writer_refuses_newer_schema_and_leaves_bytes() -> R {
 #[test]
 fn ledger_id_grammar_accepts_exactly_the_one_form() -> R {
     let id = LedgerId::parse("ab-G0f")?;
-    assert_eq!(
-        (id.code().as_str(), id.prefix(), id.number()),
-        ("ab", Prefix::Goal, 0x0f)
-    );
+    assert_eq!((id.code().as_str(), id.prefix()), ("ab", Prefix::Goal));
     assert_eq!(id.to_string(), "ab-G0f");
     assert!(LedgerId::parse("abcdefgh-B10").is_ok());
+    // #12622: base-34 digits (0-9, a-z without o and l) parse and print back as written.
+    for s in ["tt-D0g", "tt-T1n", "ab-Gzz", "ab-A10"] {
+        assert_eq!(LedgerId::parse(s)?.to_string(), s);
+    }
     // Exhaustive over a small alphabet: the parser agrees with the grammar
-    // `^[a-z][a-z0-9]{1,7}-[GDATB][0-9a-f]{2}$` on every string.
-    let alpha = ['a', '1', 'G', 'B', 'X', 'f', 'g', 'F', '-'];
+    // `^[a-z][a-z0-9]{1,7}-[GDATB][0-9a-km-np-z]{2}$` on every string.
+    let alpha = ['a', '1', 'G', 'B', 'X', 'f', 'g', 'F', '-', 'o', 'l', 'z'];
+    let hex = |x: char| x.is_ascii_digit() || ('a'..='f').contains(&x);
+    let b34 = |x: char| x.is_ascii_digit() || (x.is_ascii_lowercase() && !"ol".contains(x));
     for a in alpha {
         for b in alpha {
             for c in alpha {
@@ -139,9 +142,9 @@ fn ledger_id_grammar_accepts_exactly_the_one_form() -> R {
                     let s = format!("{a}{b}-{p}{c}{a}");
                     let code_ok =
                         a.is_ascii_lowercase() && (b.is_ascii_lowercase() || b.is_ascii_digit());
-                    let hex = |x: char| x.is_ascii_digit() || ('a'..='f').contains(&x);
-                    let want = code_ok && "GDATB".contains(p) && hex(c) && hex(a);
+                    let want = code_ok && "GDATB".contains(p) && b34(c) && b34(a);
                     assert_eq!(LedgerId::parse(&s).is_ok(), want, "{s}");
+                    // The bare form stays hex (LDG-2.2.1); only the full id moved.
                     let bare = format!("{p}{c}{a}");
                     let bare_want = p.is_ascii_uppercase() && hex(c) && hex(a);
                     assert_eq!(ledger::is_bare_id(&bare), bare_want, "{bare}");
@@ -158,6 +161,9 @@ fn ledger_id_grammar_accepts_exactly_the_one_form() -> R {
         "ab-G001",
         "ab_G01",
         " ab-G01",
+        "ab-G0o",
+        "ab-Gl1",
+        "ab-G0g\n",
     ] {
         assert!(LedgerId::parse(bad).is_err(), "{bad}");
     }

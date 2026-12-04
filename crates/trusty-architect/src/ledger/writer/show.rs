@@ -91,11 +91,16 @@ pub fn render_ids(resp: &BatchResponse) -> String {
         .join(", ")
 }
 
-/// The `prune` line; `before` and `after` are `state.json` sizes.
+/// The `prune` line; `before` and `after` are `state.json` sizes. With
+/// nothing archived it is the writer's reason, carried in `warnings`.
 pub fn render_prune(resp: &BatchResponse, dry_run: bool, before: u64, after: u64) -> String {
     let n = resp.archived.len();
     if n == 0 {
-        "nothing to prune".into()
+        // #12622: the writer says why nothing was prunable.
+        resp.warnings
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "nothing to prune".into())
     } else if dry_run {
         format!("dry-run: would archive {n}: {}", resp.archived.join(", "))
     } else {

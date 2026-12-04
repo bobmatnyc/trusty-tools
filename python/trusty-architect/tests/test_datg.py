@@ -527,7 +527,10 @@ class ArchiveCase(Base):
         r = run_cli(self.p, ["prune"])
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual([i["id"] for i in self.state()["items"]], ["th-D03", "th-D04"])
-        self.assertEqual(run_cli(self.p, ["prune"]).stdout.strip(), "nothing to prune")
+        # #12622: an empty prune names what stays and the next step.
+        self.assertRegex(run_cli(self.p, ["prune"]).stdout.strip(),
+                         r"^nothing to prune: 2 open items and tasks; largest: th-\S+ \(\d+ B\).*; "
+                         r"close <id> to free space$")
 
     def test_title_limit_is_120(self):
         datg.write_ops(self.p, [{"op": "add", "kind": "T", "title": "t" * 120, "goal": "th-G01"}])

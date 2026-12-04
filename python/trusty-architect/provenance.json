@@ -66,7 +66,7 @@
     "scripts/datg-hook.sh": "b74b3f6d17084e3e52b67700f05d550a39c0abc9312d6af63ff7cc46a2f9da6f",
     "scripts/datg.py": "82cbcc0873842b9ee2d0c33491b8759aaf500c08452cd36982e826ae518def9e",
     "scripts/datg_guards.py": "5d627e4642331f2b2d9328683fb2063439b09f845e1e74242b6bc652bd2ec8d5",
-    "scripts/datg_log.py": "891c95a5c366cce85beb7533538d1d5d41f83d5c031b0d21137ce98c81c391d1",
+    "scripts/datg_log.py": "32590951d23ec3bfcd9ba168ef1b9944efc5786432afd96817da43543518e758",
     "scripts/datg_ops.py": "4c7e3f68d981df69177b3ec45bd1e0951bbba5fbf4199849d5c079d21663876e",
     "scripts/datg_read.py": "b1d6278b23e6751c48505f528f95875d842b951fc4f90eccaad851a8c4cf2d7e",
     "scripts/datg_ready.py": "2647953581916e7e39b0967aa3265d6eb4e7f66a490fe75021e4aa947d89e82b",

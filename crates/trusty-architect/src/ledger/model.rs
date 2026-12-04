@@ -74,7 +74,7 @@ pub struct Config {
 /// A goal (G).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Goal {
-    /// `<code>-G<hex2>`.
+    /// `<code>-G<2 base-34 digits>`.
     pub id: String,
     /// 1 is first; only the owner changes it.
     pub rank: u32,
@@ -94,7 +94,7 @@ pub struct Goal {
 /// A decision (D, kind question) or an ask (A, kind action).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Item {
-    /// `<code>-D<hex2>` or `<code>-A<hex2>`.
+    /// `<code>-D<2 base-34 digits>` or `<code>-A<2 base-34 digits>`.
     pub id: String,
     /// Question (D) or action (A).
     pub kind: ItemKind,
@@ -153,7 +153,7 @@ pub struct AnswerSource {
 /// A task (T).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Task {
-    /// `<code>-T<hex2>`.
+    /// `<code>-T<2 base-34 digits>`.
     pub id: String,
     /// The goal id it serves.
     pub goal: String,
@@ -490,9 +490,10 @@ impl State {
         let live = ids
             .chain(self.tasks.iter().map(|t| &t.id))
             .filter_map(|id| LedgerId::parse(id).ok());
-        let used: Vec<u8> = live
+        // #12622: live ids may carry base-34 digits; compare the digits as written.
+        let used: Vec<String> = live
             .filter(|id| id.code() == &self.code && id.prefix() == prefix)
-            .map(|id| id.number())
+            .map(|id| id.digits().to_owned())
             .collect();
         let slot = self.next.slot(prefix);
         // #9757 critic round 1: a malformed counter is refused, never read as 01.
@@ -501,7 +502,7 @@ impl State {
         })?;
         let free = (start..=255)
             .chain(1..start)
-            .find(|n| !used.contains(n))
+            .find(|n| !used.contains(&format!("{n:02x}")))
             .ok_or(LedgerError::NoFreeId(prefix.letter()))?;
         // As the prototype: after `ff` the counter stays at `ff`.
         *slot = format!("{:02x}", free.saturating_add(1));
