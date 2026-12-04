@@ -3,9 +3,6 @@
 use super::run_sandbox;
 use crate::core::session_profile::SessionProfile;
 
-/// #12077 AC3: the `TM_WORKSPACE_TMUX` value an opted-in run needs.
-const ON: Option<&str> = Some("1");
-
 /// A repo, home and tm-owned config dir under one canonical temp dir.
 fn fixture() -> (
     tempfile::TempDir,
@@ -68,11 +65,11 @@ fn run_sandbox_goes_ahead_with_no_home_12077() {
 fn run_carries_the_sandbox_inline_only_when_opted_in_12077() {
     let (_tmp, repo, home, config) = fixture();
     assert_eq!(
-        super::run_sandbox_payload(false, None, &repo, Some(&home), SessionProfile::Pm)
+        super::run_sandbox_payload(false, &repo, Some(&home), SessionProfile::Pm)
             .expect("never refused"),
         None
     );
-    let payload = super::run_sandbox_payload(true, ON, &repo, Some(&home), SessionProfile::Pm)
+    let payload = super::run_sandbox_payload(true, &repo, Some(&home), SessionProfile::Pm)
         .expect("not refused")
         .expect("an opted-in payload");
     let files = crate::core::launch_policy::LaunchFiles {
@@ -129,11 +126,11 @@ fn run_carries_the_sandbox_inline_only_when_opted_in_12077() {
 #[test]
 fn run_refuses_an_opt_in_with_no_home_12077() {
     let (_tmp, repo, _home, config) = fixture();
-    let err = super::run_sandbox_payload(true, ON, &repo, None, SessionProfile::Pm)
+    let err = super::run_sandbox_payload(true, &repo, None, SessionProfile::Pm)
         .expect_err("an opt-in with no home is refused");
     assert!(err.to_string().contains("TM_CLAUDE_SANDBOX"), "{err}");
     assert_eq!(
-        super::run_sandbox_payload(false, None, &repo, None, SessionProfile::Pm).expect("default"),
+        super::run_sandbox_payload(false, &repo, None, SessionProfile::Pm).expect("default"),
         None
     );
     let files = crate::core::launch_policy::LaunchFiles::default();
@@ -154,20 +151,55 @@ fn run_refuses_an_opt_in_with_no_home_12077() {
     );
 }
 
-/// #12077 AC3: an opted-in `tm run` without `TM_WORKSPACE_TMUX=1` is refused,
-/// naming the workspace tmux server; with it, the run gets its payload.
+/// #12077 part A: the managed root and alias of [`fixture`]'s repo, and a
+/// tmux socket directory beside it.
+fn preflight_fixture() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+    let (tmp, repo, _home, _config) = fixture();
+    let root = repo
+        .ancestors()
+        .nth(3)
+        .expect("the managed root")
+        .to_path_buf();
+    let socket_dir = root.join("tmux-501");
+    std::fs::create_dir_all(&socket_dir).expect("socket dir");
+    (tmp, root, socket_dir)
+}
+
+/// #12077 part A: an opted-in `tm run` started from a pane on another tmux
+/// server is refused naming the workspace server, before the alias loads.
 #[test]
-fn run_refuses_an_opt_in_off_the_workspace_server_12077() {
-    let (_tmp, repo, home, _config) = fixture();
+fn an_opted_in_run_from_another_tmux_server_is_refused_12077() {
+    let (_tmp, root, socket_dir) = preflight_fixture();
+    let repo = root.join("projects/a/repo");
     let server = crate::session_manager::launch_server::server_name_for(&repo);
-    for tmux in [None, Some("0")] {
-        let err = super::run_sandbox_payload(true, tmux, &repo, Some(&home), SessionProfile::Pm)
-            .expect_err("an opt-in off the workspace server is refused");
-        let text = err.to_string();
-        assert!(text.contains("TM_WORKSPACE_TMUX"), "{text}");
-        assert!(text.contains(&server), "{text}");
+    let other = format!("{},4242,0", socket_dir.join("default").display());
+    let err = super::run_tmux_preflight("a", &root, true, Some(&other), &socket_dir)
+        .expect_err("a pane on the default server is refused");
+    let text = err.to_string();
+    assert!(text.contains(&server), "names {server}: {text}");
+    assert!(text.contains("$TMUX"), "{text}");
+    assert!(
+        !text.contains("TM_WORKSPACE_TMUX"),
+        "promises no move: {text}"
+    );
+}
+
+/// #12077 part A controls: outside tmux, a pane on the workspace server, and
+/// a run that did not opt in are allowed.
+#[test]
+fn run_preflight_allows_outside_tmux_the_workspace_server_and_no_opt_in_12077() {
+    let (_tmp, root, socket_dir) = preflight_fixture();
+    let repo = root.join("projects/a/repo");
+    let server = crate::session_manager::launch_server::server_name_for(&repo);
+    let on_server = format!("{},4242,0", socket_dir.join(&server).display());
+    let other = format!("{},4242,0", socket_dir.join("default").display());
+    for (opted_in, tmux) in [
+        (true, None),
+        (true, Some("")),
+        (true, Some(on_server.as_str())),
+        (false, Some(other.as_str())),
+    ] {
+        super::run_tmux_preflight("a", &root, opted_in, tmux, &socket_dir)
+            .unwrap_or_else(|e| panic!("{opted_in} {tmux:?} is allowed: {e}"));
     }
-    let payload = super::run_sandbox_payload(true, ON, &repo, Some(&home), SessionProfile::Pm)
-        .expect("on the workspace server");
-    assert!(payload.is_some());
 }

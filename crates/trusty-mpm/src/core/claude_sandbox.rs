@@ -58,6 +58,15 @@ pub use statusline_cleanup::{
     user_statusline_files,
 };
 
+// #12077 part A: `tm run` and `tm prompt` run `claude` as a direct child.
+#[path = "claude_sandbox_direct_child.rs"]
+mod direct_child;
+pub use direct_child::{
+    DirectChildOffWorkspaceServer, TMUX_ENV, direct_child_tmux_check,
+    refuse_direct_child_off_workspace_server, require_direct_child_on_workspace_server,
+    tmux_env_socket,
+};
+
 /// The one opt-in switch: `TM_CLAUDE_SANDBOX=1` turns the sandbox on.
 ///
 /// Why: #12077 — an env var reaches every launch path (`tm launch`, `tm run`,
@@ -156,6 +165,29 @@ pub fn opted_in_launch_sandbox(
     // Architect is unsandboxed and supervises from the default server.
     if role != SandboxRole::Architect {
         refuse_opt_in_without_workspace_tmux(opted_in, workspace_tmux, workspace)?;
+    }
+    direct_child_sandbox_payload(opted_in, role, workspace, home)
+}
+
+/// [`opted_in_launch_sandbox`] without the `TM_WORKSPACE_TMUX` refusal, for
+/// a launch that runs `claude` as a direct child and creates no tmux session
+/// (`tm run`, `tm prompt`); such a launch first passes
+/// [`require_direct_child_on_workspace_server`] (#12077 part A).
+///
+/// # Errors
+///
+/// [`OptInSandboxError::NoHome`] or [`OptInSandboxError::Sockets`].
+///
+/// Test: `run_carries_the_sandbox_inline_only_when_opted_in_12077`,
+/// `run_refuses_an_opt_in_with_no_home_12077`.
+pub fn direct_child_sandbox_payload(
+    opted_in: bool,
+    role: SandboxRole,
+    workspace: &Path,
+    home: Option<&Path>,
+) -> Result<Option<Value>, OptInSandboxError> {
+    if !opted_in {
+        return Ok(None);
     }
     // #12077: Fail-Open Check — an opt-in with no home refuses, never drops.
     let home = home.ok_or_else(|| NoHomeForSandbox {

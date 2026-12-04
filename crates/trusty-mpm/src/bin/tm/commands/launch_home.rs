@@ -191,10 +191,42 @@ pub(crate) fn launch_files_with(
     opted_in: bool,
     workspace_tmux: Option<&str>,
 ) -> anyhow::Result<trusty_mpm::core::launch_policy::LaunchFiles> {
-    use trusty_mpm::core::launch_policy::{provision_settings, provision_settings_default};
-    use trusty_mpm::core::session_mcp_scope::{provision_for_spawn, provision_for_spawn_at};
     // #12077: first, so a refused opt-in writes nothing.
     let sandbox = launch_sandbox_with(workspace, home, profile, opted_in, workspace_tmux)?;
+    launch_files_carrying(workspace, config_dir, home, profile, sandbox)
+}
+
+/// [`launch_files`] for a launch that runs `claude` as a direct child and
+/// creates no tmux session (`tm prompt`): the sandbox payload without the
+/// `TM_WORKSPACE_TMUX` refusal, whose text would promise a move this launch
+/// cannot make; the caller checked `$TMUX` first (#12077 part A).
+/// Test: `an_opted_in_prompt_from_another_tmux_server_is_refused_12077`.
+pub(crate) fn direct_child_launch_files(
+    workspace: &Path,
+    config_dir: Option<&Path>,
+    home: Option<&Path>,
+    profile: trusty_mpm::core::session_profile::SessionProfile,
+) -> anyhow::Result<trusty_mpm::core::launch_policy::LaunchFiles> {
+    let role = trusty_mpm::core::session_launch::sandbox_role_for(profile);
+    let opted_in = trusty_mpm::core::claude_sandbox::sandbox_opted_in();
+    // #12077: first, so a refused opt-in writes nothing.
+    let sandbox = trusty_mpm::core::claude_sandbox::direct_child_sandbox_payload(
+        opted_in, role, workspace, home,
+    )?;
+    launch_files_carrying(workspace, config_dir, home, profile, sandbox)
+}
+
+/// The MCP config and owner settings of [`launch_files_with`], carrying the
+/// already-built `sandbox` payload.
+fn launch_files_carrying(
+    workspace: &Path,
+    config_dir: Option<&Path>,
+    home: Option<&Path>,
+    profile: trusty_mpm::core::session_profile::SessionProfile,
+    sandbox: Option<serde_json::Value>,
+) -> anyhow::Result<trusty_mpm::core::launch_policy::LaunchFiles> {
+    use trusty_mpm::core::launch_policy::{provision_settings, provision_settings_default};
+    use trusty_mpm::core::session_mcp_scope::{provision_for_spawn, provision_for_spawn_at};
     // #11821 P3: the layout of `home`'s install.
     let root =
         home.map(|h| trusty_mpm::core::paths::FrameworkPaths::under_home(h).crate_config_root());
