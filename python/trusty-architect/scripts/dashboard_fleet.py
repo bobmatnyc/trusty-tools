@@ -7,11 +7,13 @@ What: collect_messages, resolve_target, dir_mtime, architect_state, map_state, t
 session_status and fleet_status (POLLER, the Architect's own poller session, is never a managed session),
 tmux_sessions, the factory task helpers, and the session worktree list (pane_cwds, parse_worktrees,
 collect_worktrees: read-only `git worktree list --porcelain`, one row per worktree of a session's repository; session_agent_ids and
-agent_worktrees: the rows that are agent-<id> worktrees of the session's own subagents, read from events.jsonl ids and the subagents dirs).
+agent_worktrees: the rows that are agent-<id> worktrees of the session's own subagents, read from events.jsonl ids and the subagents dirs;
+earlier_agent_worktrees: those of sessions no shown row owns, per repository, with owner and last event time).
 dashboard_harness.py re-exports every name.
 Test: tests/test_dashboard_harness.py, tests/test_dashboard_routes.py, tests/test_dashboard_worktrees.py
 """
 import glob
+import math
 import os
 import re
 import subprocess
@@ -327,3 +329,160 @@ def agent_worktrees(rows, ids):
         if m and m.group(1) in ids and not r.get("current") and not r.get("bare"):
             hit.append(r)
     return sorted(hit, key=lambda r: r["path"])
+
+
+# ---- ar-T4f: agent worktrees whose session is no longer a shown row ----
+# Why: a row lists only its own subagents' worktrees; those left by a tmux session that is not running or not shown matched no row.
+# What: earlier_agent_worktrees lists them per repository of the shown sessions, for worktrees that are or were attached to a Claude
+# session: an events row names the owner (tmux name, Claude session id, that id's last event time), else agent-<id>.jsonl exists under
+# <projects>/<encoded repo>/*/subagents/ (session id and file mtime, tmux unknown). No git call; bounded by SID_SCANS, DIR_SCANS and
+# EARLIER_ROWS. A failure (unreadable dir, missing subagents dir, bad mtime, non-UTF-8 name) gives fewer rows or a null time and one
+# deduped stderr line; nothing raises.
+# Test: tests/test_dashboard_earlier_worktrees.py
+EARLIER_ROWS = 200   # worktrees served in all
+SID_SCANS = 200      # (Claude session id, dir) subagents dirs listed from events rows
+DIR_SCANS = 300      # newest session dirs listed per repository in the projects fallback
+_WT_DIR = re.compile(r"^agent-([A-Za-z0-9]+)$")
+_scandir, _stat = os.scandir, os.stat   # seams for the failure-arm tests
+_WHO = "earlier agent worktrees"
+
+
+def _ok_name(name):
+    """True for a name that is valid UTF-8 text (a surrogate-escaped byte from the filesystem is not) and safe as a path part."""
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError:
+        _wt_log(_WHO, "a non-UTF-8 directory name was skipped")
+        return False
+    return _safe(name)
+
+
+def _mtime(path):
+    """Finite positive mtime as int, or None (logged once) when the file cannot be read or the time is not a usable number."""
+    try:
+        m = _stat(path).st_mtime
+        if not isinstance(m, (int, float)) or not math.isfinite(m) or m <= 0:
+            raise ValueError(m)
+        return int(m)
+    except (OSError, ValueError, OverflowError):
+        _wt_log(_WHO, "a subagent file has no usable modification time")
+        return None
+
+
+def _agent_files(dirpath, quiet_missing=False):
+    """{agent id: file path} under one subagents dir; {} (logged once) when it cannot be listed.
+    quiet_missing: an absent dir is silent (an events row names a session that may have spawned no agent); other errors still log."""
+    out = {}
+    try:
+        with _scandir(dirpath) as it:
+            for e in it:
+                m = _AGENT_FILE.match(e.name)
+                if m:
+                    out[m.group(1)] = os.path.join(dirpath, e.name)
+    except FileNotFoundError:
+        if not quiet_missing:
+            _wt_log(_WHO, "a session directory has no readable subagents directory")
+    except OSError:
+        _wt_log(_WHO, "a session directory has no readable subagents directory")
+    return out
+
+
+class _Events:
+    """What the events rows say: last event per Claude session id, and owners found by event cwd or by subagents dir."""
+
+    def __init__(self, projects_dir, rows, wanted):
+        self.last, self.owner = {}, {}   # sid -> (epoch|None, tmux); agent id -> (sid, tmux)
+        pairs = {}
+        for r in rows or []:
+            if not isinstance(r, dict):
+                continue
+            s, sid, cwd, t = r.get("tmux_session"), r.get("session_id"), r.get("cwd"), _iso(r.get("ts"))
+            if not isinstance(s, str) or not isinstance(cwd, str) or not _ok_name(sid):
+                continue
+            m = _AGENT_CWD.search(cwd)
+            if m and m.group(1) in wanted:
+                self.owner.setdefault(m.group(1), (sid, s))
+            if sid not in self.last or (t or 0) >= (self.last[sid][0] or 0):
+                self.last[sid] = (int(t) if t else None, s)
+            pairs[(sid, fold_worktree(encode_cwd(cwd)))] = self.last[sid][0] or 0
+        for (sid, d), _ in sorted(pairs.items(), key=lambda kv: -kv[1])[:SID_SCANS]:
+            if wanted <= set(self.owner):
+                break
+            for aid in _agent_files(os.path.join(projects_dir, d, sid, "subagents"), quiet_missing=True):
+                if aid in wanted:
+                    self.owner.setdefault(aid, (sid, self.last[sid][1]))
+
+
+def _dir_scan(projects_dir, repo_path, wanted):
+    """{agent id: (sid, mtime)} for `wanted` ids found under <projects>/<encoded repo>/*/subagents/, newest session dirs first."""
+    base, found, dirs = os.path.join(projects_dir, encode_cwd(repo_path)), {}, []
+    try:
+        with _scandir(base) as it:
+            for e in it:
+                if e.is_dir() and _ok_name(e.name):
+                    dirs.append((e.stat().st_mtime, e.name))
+    except OSError:
+        if os.path.isdir(projects_dir):
+            _wt_log(_WHO, "a projects directory for a repository cannot be listed")
+        return found
+    for _, sid in sorted(dirs, reverse=True)[:DIR_SCANS]:
+        for aid, p in _agent_files(os.path.join(base, sid, "subagents")).items():
+            if aid in wanted and aid not in found:
+                found[aid] = (sid, _mtime(p))
+        if wanted <= set(found):
+            break
+    return found
+
+
+def earlier_agent_worktrees(projects_dir, ev_rows, sessions):
+    """[{repo, worktrees: [{path, branch, short, detached, tmux_session, session_id, last_event, last_event_from}]}], repos by path.
+    Pre: `sessions` are build()'s session dicts (their `worktrees` rows carry `current`, `agent_worktrees` the listed agent rows).
+    Post: no path that a session row shows (own line or Agent worktrees) is returned, nor a non-agent worktree or one with no known owner;
+    last_event is epoch seconds or None; last_event_from is "events", "subagent_file" or None; tmux_session is None when unknown.
+    Test: test_a_former_sessions_agent_worktrees_are_listed_with_owner_and_time, test_no_event_row_falls_back_to_the_subagent_file"""
+    shown, repos = set(), {}
+    for s in sessions or []:
+        rows = s.get("worktrees") or []
+        shown.update(r["path"] for r in rows if r.get("current"))
+        shown.update(r["path"] for r in s.get("agent_worktrees") or [])
+        if rows:
+            repos.setdefault(rows[0]["path"], rows)
+    cand = {}   # repo -> [(id, row)]
+    for key, rows in repos.items():
+        hit = [(m.group(1), r) for r in rows for m in [_WT_DIR.match(os.path.basename((r.get("path") or "").rstrip(os.sep)))]
+               if m and not r.get("bare") and r["path"] not in shown]
+        if hit:
+            cand[key] = hit
+    if not cand:
+        return []
+    ev = _Events(projects_dir, ev_rows, {i for hit in cand.values() for i, _ in hit})
+    out = []
+    for key in sorted(cand):
+        rows, hit = repos[key], cand[key]
+        todo = {i for i, _ in hit if i not in ev.owner}
+        base = next((r["path"] for r in rows if not r.get("bare")), key)
+        files = _dir_scan(projects_dir, base, todo) if todo else {}
+        items = []
+        for aid, r in hit:
+            tmux = sid = when = src = None
+            if aid in ev.owner:
+                sid, tmux = ev.owner[aid]
+            elif aid in files:
+                sid, when = files[aid]
+                src = "subagent_file" if when else None
+            else:
+                continue   # attached to no session: not listed
+            if sid in ev.last:
+                when, tmux = ev.last[sid][0], ev.last[sid][1]
+                src = "events" if when else src
+            items.append({"path": r["path"], "branch": r.get("branch"), "short": r.get("short") or (r.get("head") or "")[:7],
+                          "detached": bool(r.get("detached")), "tmux_session": tmux, "session_id": sid,
+                          "last_event": when, "last_event_from": src if when else None})
+        if items:
+            items.sort(key=lambda w: (-(w["last_event"] or 0), w["path"]))
+            out.append({"repo": key, "worktrees": items})
+    left = EARLIER_ROWS
+    for g in out:
+        g["worktrees"] = g["worktrees"][:left]
+        left -= len(g["worktrees"])
+    return [g for g in out if g["worktrees"]]

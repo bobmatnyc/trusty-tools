@@ -66,7 +66,7 @@ h3{font:600 var(--fs-xs) var(--font-mono);text-transform:uppercase;letter-spacin
 .arow svg{width:24px;height:24px;flex:none}.arow .ty{font:700 var(--fs-xs) var(--font-mono)}.arow .tk{flex:1;min-width:0;font-size:var(--fs-xs);overflow-wrap:anywhere}.arow .st{font:var(--fs-xs) var(--font-mono);color:var(--ink-2)}
 .empty{color:var(--ink-2);font-size:var(--fs-xs)}
 .wt{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;background:var(--surface-1);border:1px solid var(--line);border-radius:var(--r-md);padding:4px 8px}.wt.cur{border-color:var(--ink-2)}
-.wt .wp{flex:1 1 100%;min-width:0;font:var(--fs-xs) var(--font-mono);overflow-wrap:anywhere;user-select:text}.wt .wb{font:700 var(--fs-xs) var(--font-mono)}.wtag{display:flex;flex-direction:column;gap:4px}.wtag>summary{font:700 var(--fs-xs) var(--font-mono);color:var(--ink-2);cursor:pointer;margin:2px 0}/* side panel (ar-Tea): Events and Docs tabs; right column overlay */
+.wt .wp{flex:1 1 100%;min-width:0;font:var(--fs-xs) var(--font-mono);overflow-wrap:anywhere;user-select:text}.wt .wb{font:700 var(--fs-xs) var(--font-mono)}.wt .wown{color:var(--ink-2)}.wtrepo{font:700 var(--fs-xs) var(--font-mono);color:var(--ink-2);overflow-wrap:anywhere;user-select:text;margin:8px 0 4px}.wtag{display:flex;flex-direction:column;gap:4px}.wtag>summary{font:700 var(--fs-xs) var(--font-mono);color:var(--ink-2);cursor:pointer;margin:2px 0}/* side panel (ar-Tea): Events and Docs tabs; right column overlay */
 #side{position:fixed;z-index:10;top:var(--hh,48px);right:0;bottom:0;width:min(340px,92%);background:var(--surface-0);border-left:1px solid var(--line);display:flex;flex-direction:column;box-shadow:var(--shadow-lg)}
 #side[hidden]{display:none}
 .tabs{display:flex;border-bottom:1px solid var(--line);background:var(--surface-1)}
@@ -166,7 +166,7 @@ html.kiosk #khint{display:block;position:fixed;z-index:6;left:10px;bottom:8px;fo
 <div id="viewer" hidden role="dialog" aria-modal="true" aria-labelledby="vtitle"><div id="vbox"><header><b id="vtitle"></b><button class="ctl dact" id="vdiff" type="button" aria-pressed="false">Diff</button><button class="ctl" id="vclose" type="button">Close</button></header><div id="vbody" tabindex="0"></div></div></div>
 <div class="scrim" id="scrim" hidden></div>
 <aside id="side" aria-label="Events and docs">
-  <div class="tabs" role="tablist"><button class="sclose" id="sclose" type="button" aria-label="Close panel" title="Close panel">&times;</button><button role="tab" id="tab-ev" aria-selected="true" data-tab="ev">Events</button><button role="tab" id="tab-docs" aria-selected="false" data-tab="docs">Docs <span id="ndocs"></span></button></div>
+  <div class="tabs" role="tablist"><button class="sclose" id="sclose" type="button" aria-label="Close panel" title="Close panel">&times;</button><button role="tab" id="tab-ev" aria-selected="true" data-tab="ev">Events</button><button role="tab" id="tab-docs" aria-selected="false" data-tab="docs">Docs <span id="ndocs"></span></button><button role="tab" id="tab-wt" aria-selected="false" data-tab="wt" title="Agent worktrees of sessions that are no longer shown">Worktrees <span id="nwt"></span></button></div>
   <div id="fbar" hidden></div>
   <div id="sbody" role="tabpanel" tabindex="0"></div>
 </aside>
@@ -337,7 +337,7 @@ function agentView(h, a) {
     '<div class="empty">' + (a.branch ? "worktree branch " + esc(a.branch) : "runs in the harness checkout") + " &middot; id " + esc(a.id) + "</div></div>";
 }
 /* the session's own checkout (the row the server flags current), then "Agent worktrees (N)": the worktrees its own subagents created (ar-T4f); path and branch or detached short sha */
-function wtRow(w, cur) { return '<div class="wt' + (cur ? " cur" : "") + '"><span class="wp">' + esc(w.path) + '</span><span class="wb">' + (w.bare ? "bare" : w.detached ? "detached " + esc(w.short) : esc(w.branch || w.short)) + "</span></div>"; }
+function wtRow(w, cur, extra) { return '<div class="wt' + (cur ? " cur" : "") + '"><span class="wp">' + esc(w.path) + '</span><span class="wb">' + (w.bare ? "bare" : w.detached ? "detached " + esc(w.short) : esc(w.branch || w.short)) + "</span>" + (extra ? '<span class="wp wown">' + esc(extra) + "</span>" : "") + "</div>"; }
 function worktreesView(h) {
   const x = (h.wt || []).filter((w) => w && w.current)[0], ag = (h.awt || []).filter((w) => w && w.path);
   if (!x && !ag.length) return "";
@@ -868,6 +868,21 @@ function sideDocs(snap) {
   return d.length ? d.map((x) => '<div class="drow"><a class="dlink" href="#" data-view="' + esc(x.id) + '" title="' + esc(x.full || x.path) + '">' + esc(x.title || x.rel) + "</a>" + '<span class="k loc" title="physical lines in the current file">' + (typeof x.loc === "number" ? x.loc + " LOC" : "\u2014") + "</span>" + (x.kind === "code" ? '<span class="k" title="code file">code</span>' : "") + "</div>").join("")
     : '<div class="empty">' + (side.f ? "No modified files from " + esc(side.f.label) + " in the last 24 h." : "No files modified in the last 24 h.") + "</div>";
 }
+/* Worktrees tab: agent worktrees of sessions no row shows (GET /api/harness earlier_agent_worktrees), per repository: owner tmux name or "unknown", Claude session id, its last event time */
+function evWhen(e) { const t = Number(e), d = new Date(t * 1000); return e == null || !isFinite(t) || t <= 0 || isNaN(d.getTime()) ? "" : shortDate(d.toISOString()); }
+function earlierRepos(snap) {
+  return (Array.isArray(snap && snap.earlier_agent_worktrees) ? snap.earlier_agent_worktrees : []).filter((g) => g && typeof g.repo === "string" && Array.isArray(g.worktrees))
+    .map((g) => ({ repo: g.repo, wts: g.worktrees.filter((w) => w && w.path) })).filter((g) => g.wts.length);
+}
+function earlierCount(snap) { return earlierRepos(snap).reduce((a, g) => a + g.wts.length, 0); }
+function sideWorktrees(snap) {
+  const repos = earlierRepos(snap);
+  if (!repos.length) return '<div class="empty">No earlier sessions\' agent worktrees.</div>';
+  return "<h3>Earlier sessions' agent worktrees (" + earlierCount(snap) + ")</h3>" + repos.map((g) => '<div class="wtrepo">' + esc(g.repo) + "</div>" + '<div class="alist">' + g.wts.map((w) => {
+    const at = evWhen(w.last_event);
+    return wtRow(w, false, (w.tmux_session ? w.tmux_session : "tmux session unknown") + " · session " + (w.session_id || "") + (at ? " · last event " + at : ""));
+  }).join("") + "</div>").join("");
+}
 async function loadDiff(id) {
   const df = diffs[id] || (diffs[id] = {});
   if (df.text != null || df.err) return;
@@ -896,7 +911,9 @@ function renderSide() {
   const nd = docsOf(snap).length;
   $("ndocs").textContent = nd ? "(" + nd + ")" : "";
   const top = b.scrollTop;
-  b.innerHTML = side.tab === "ev" ? sideEvents(snap) : sideDocs(snap);
+  const nw = earlierCount(snap);
+  $("nwt").textContent = nw ? "(" + nw + ")" : "";
+  b.innerHTML = side.tab === "ev" ? sideEvents(snap) : side.tab === "wt" ? sideWorktrees(snap) : sideDocs(snap);
   b.scrollTop = top;
 }
 $("fbar").addEventListener("click", (e) => {

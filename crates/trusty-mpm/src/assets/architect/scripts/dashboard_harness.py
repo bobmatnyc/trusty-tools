@@ -31,7 +31,9 @@ Each session also carries `worktrees`: the rows collect_worktrees read from `git
 [] when that is not a git repo; the caller computes them, build() makes no git call. Read-only. The snapshot's `worktrees_partial` is true when the
 collection's time budget skipped a session, so a [] that round may mean "not collected"; the caller collects only for shown_names().
 `agent_worktrees` (ar-T4f) is the subset of those rows (the session's own current row excluded) that sit at .../agent-<id> where <id> is a subagent of the
-session: the subagents dirs of every Claude session id the session's events carry, plus an event cwd that is itself an agent worktree. Others are listed nowhere.
+session: the subagents dirs of every Claude session id the session's events carry, plus an event cwd that is itself an agent worktree.
+The snapshot's `earlier_agent_worktrees` lists the rest that were attached to a session no shown row owns, per repository of the shown sessions
+(dashboard_fleet.py: owner tmux name, Claude session id, last event time; a worktree no events row or subagent file names is listed nowhere).
 Never serves transcript content for agents: only agentType, description, tool NAMEs and file basenames, token counts and times.
 Docs tab (ar-Tea): `docs` lists files written or edited (Write/Edit/MultiEdit tool_use) in the last DOC_WINDOW_S by fleet sessions and
 the Architect, read incrementally from the session and subagent transcripts of the joined cwds plus the Architect's own; newest first, one row per
@@ -56,7 +58,7 @@ from datetime import datetime, timezone
 
 import dashboard_archctx
 from dashboard_fleet import (  # noqa: F401  (#10571: split out, re-exported for callers and tests)
-    FACTORY_DONE, FACTORY_TASK, GONE_KEEP_S, PAUSED_DOC, POLLER, STATUSES, _iso_epoch, architect_state, collect_messages, dir_mtime, factory_sessions, fleet_status, map_state, agent_worktrees, collect_worktrees, pane_cwds, parse_worktrees, resolve_target, session_agent_ids, session_status, session_tasks, tmux_sessions)
+    FACTORY_DONE, FACTORY_TASK, GONE_KEEP_S, PAUSED_DOC, POLLER, STATUSES, _iso_epoch, architect_state, collect_messages, dir_mtime, factory_sessions, fleet_status, map_state, agent_worktrees, collect_worktrees, earlier_agent_worktrees, pane_cwds, parse_worktrees, resolve_target, session_agent_ids, session_status, session_tasks, tmux_sessions)
 from dashboard_harness_base import (  # noqa: F401  (#10571: split out, re-exported)
     ACTIVITY_S, IDLE_PARK_MIN, SLOW_TOKENS_1H, TAIL_BYTES, TEXT_MAX, WINDOW_S, _SECRET, _iso, one_line, read_json, tail_json,
     tail_lines, CACHE_TTL_S, HarnessCache, encode_cwd, fold_worktree)
@@ -511,8 +513,9 @@ def build(inbox, projects_dir, session_docs, item_docs, now=None, project_cwds=N
                          "summary": one_line(doc.get("summary"), 200), "agents": ags, "tasks": session_tasks(n, item_docs, fac),
                          "worktrees": (worktrees or {}).get(n, []),
                          "agent_worktrees": agent_worktrees((worktrees or {}).get(n, []), agent_ids.get(n, ()))})
+    earlier = earlier_agent_worktrees(projects_dir, ev_rows, sessions)   # agent worktrees no shown row lists (dashboard_fleet)
     arch = dashboard_archctx.architect_ctx(projects_dir, (roots or {}).get("architect"))
     arch["state"] = architect_state(dir_mtime(projects_dir, arch_dir) if arch_dir else 0, max(m["epoch"] for m in msgs) if msgs else 0, user_state, now)
     return {"generated": datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "epoch": int(now),
             "window_s": WINDOW_S, "architect": arch, "sessions": sessions, "messages": msgs[-200:], "docs": doc_rows, "sources": sources,
-            "worktrees_partial": bool(worktrees_partial)}
+            "worktrees_partial": bool(worktrees_partial), "earlier_agent_worktrees": earlier}

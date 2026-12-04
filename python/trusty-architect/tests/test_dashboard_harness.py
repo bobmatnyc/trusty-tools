@@ -425,7 +425,7 @@ class TestEndpoint(Fx):
         s, b = self.call("/api/harness")
         self.assertEqual(s, 200)
         d = json.loads(b)
-        self.assertEqual(set(d), {"generated", "epoch", "window_s", "architect", "sessions", "messages", "docs", "sources", "worktrees_partial"})
+        self.assertEqual(set(d), {"generated", "epoch", "window_s", "architect", "sessions", "messages", "docs", "sources", "worktrees_partial", "earlier_agent_worktrees"})
         self.assertEqual(next(x for x in d["sessions"] if x["name"] == "tm-a")["goal"], "G01")
         for m in ("POST", "PUT", "DELETE"):
             self.assertEqual(self.call("/api/harness", m)[0], 405)
