@@ -331,7 +331,8 @@ async fn chat_omitting_rejected_fields<A: InferenceAdapter + ?Sized>(
     request: &ChatRequest,
     overrides: &RequestOverrides,
 ) -> Result<ChatResponse, InferenceError> {
-    // #12453: Ergo gets no cache point and no temperature; then retry
+    // #12453: Ergo gets no temperature and (#12699) only the system cache
+    // point; then retry
     // without each field the model rejected, at most once each.
     let mut current = ergo::placed_for_model(request, overrides);
     for _ in 0..MAX_FIELD_RETRIES {
@@ -358,7 +359,8 @@ async fn chat_stream_omitting_rejected_fields<A: InferenceAdapter + ?Sized>(
     request: &ChatRequest,
     overrides: &RequestOverrides,
 ) -> Result<ChatStream, InferenceError> {
-    // #12453: Ergo gets no cache point and no temperature; then retry
+    // #12453: Ergo gets no temperature and (#12699) only the system cache
+    // point; then retry
     // without each field the model rejected, at most once each.
     let mut current = ergo::placed_for_model(request, overrides);
     for _ in 0..MAX_FIELD_RETRIES {
