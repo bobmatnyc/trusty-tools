@@ -166,6 +166,9 @@ tokio-tungstenite = { version = "0.24", features = ["rustls-tls-native-roots"] }
 # (`ProviderCapabilities`). trusty-code already enables it in this graph, so no
 # new code compiles.
 trusty-common = { path = "../trusty-common", version = "0.70", features = ["credential-test-sandbox", "knowledge-document", "inference-client"] }
+# #12453: the ask Slack tests run slack-mcp's real handlers against a loopback
+# stub. Dev-only: the unrouted sender must never reach a normal build.
+trusty-channels = { path = "../trusty-channels", version = "0.3.0", features = ["unrouted-slack-mcp"] }
 
 [lints.clippy]
 doc_lazy_continuation = "allow"

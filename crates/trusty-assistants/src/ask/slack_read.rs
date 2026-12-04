@@ -17,7 +17,9 @@
 //!
 //! The DM rule ([`is_dm_entry`]): a conversation is a DM when its id starts
 //! with `D` (a 1:1 DM), its name starts with `mpdm-` (Slack's name for every
-//! group DM), or Slack marks it `is_im`/`is_mpim`. An entry with no id is
+//! group DM), or Slack marks it `is_im`/`is_mpim` (`slack-mcp`'s channel
+//! listings and search matches carry both flags when Slack sends them, so a
+//! group DM without an `mpdm-` name is still caught). An entry with no id is
 //! treated as a DM. Any output the wrapper cannot parse or check fails the
 //! call; nothing passes unchecked.
 //!
@@ -55,10 +57,11 @@ const LIST_CHANNELS: &str = "slack_list_channels";
 
 /// Page size and page bound of the channel walk behind a read.
 const LIST_PAGE_LIMIT: i64 = 1000;
-const MAX_LIST_PAGES: usize = 20;
+pub(crate) const MAX_LIST_PAGES: usize = 20;
 
 /// Whether a conversation entry is a DM or group DM (see the module doc).
-/// Test: `super::tests::slack_read_tests::the_dm_rule_covers_ims_and_mpims`.
+/// Test: `super::tests::slack_read_tests::the_dm_rule_covers_ims_and_mpims`,
+/// `super::tests::slack_read_tests::real_projections_carry_the_flags_that_drop_an_unnamed_mpim_and_an_im`.
 pub fn is_dm_entry(entry: &Value, id_key: &str, name_key: &str) -> bool {
     let Some(id) = entry
         .get(id_key)
@@ -167,7 +170,9 @@ impl SlackReadTool {
     /// What: walks `slack_list_channels` pages (default types, never DMs)
     /// until it finds `channel`, caching what it saw. A failed or unparsable
     /// page, or no match within [`MAX_LIST_PAGES`], refuses the read.
-    /// Test: `super::tests::slack_read_tests::an_mpim_channel_is_not_readable`.
+    /// Test: `super::tests::slack_read_tests::an_mpim_channel_is_not_readable`,
+    /// `super::tests::slack_read_tests::the_channel_walk_refuses_unless_a_listed_page_names_the_channel`,
+    /// `super::tests::slack_read_tests::a_thread_in_a_listed_mpim_is_refused`.
     async fn ensure_readable(&self, channel: &str) -> Result<(), String> {
         if self
             .shared

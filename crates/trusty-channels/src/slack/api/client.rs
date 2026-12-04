@@ -176,6 +176,8 @@ impl BaseClient {
     ///
     /// Why: #12453 — an ask instance cites every Slack message it reads. Other
     /// consumers keep the old output and make no extra `auth.test` call.
+    /// What: sets the flag the read handlers check before adding a
+    /// `permalink` to each message; `false` (the default) leaves reads as before.
     /// Test: `tests/permalinks_http.rs::read_channel_adds_permalinks_when_enabled`.
     #[must_use]
     pub fn with_permalinks(mut self, on: bool) -> Self {

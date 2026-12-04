@@ -11,7 +11,9 @@ use trusty_code::mcp::composed_name;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::tool_names;
-use crate::ask::slack_read::{SLACK_READ_TOOLS, SLACK_SERVER, checked_output, is_dm_entry};
+use crate::ask::slack_read::{
+    MAX_LIST_PAGES, SLACK_READ_TOOLS, SLACK_SERVER, checked_output, is_dm_entry,
+};
 use crate::ask::tools::read_only_view;
 
 const LINK: &str = "https://example.slack.com/archives/C1/p1700000000000100";
@@ -200,4 +202,230 @@ fn slack_tools_are_wrapped_and_a_send_tool_is_not_registered() {
     assert!(!registry.contains(&composed_name(SLACK_SERVER, "slack_send_message")));
     // #12453: a canvas shared only in a DM cannot be told apart yet.
     assert!(!registry.contains(&composed_name(SLACK_SERVER, "slack_read_canvas")));
+}
+
+// See #12453: the scripted channel walk and the real slack-mcp projections.
+
+/// A `slack_list_channels` stand-in whose answer depends on the call's args.
+type Script = Arc<dyn Fn(&Value) -> ToolResult + Send + Sync>;
+
+struct Scripted {
+    name: String,
+    script: Script,
+    calls: Arc<Mutex<Vec<Value>>>,
+}
+
+#[async_trait]
+impl ToolExecutor for Scripted {
+    fn name(&self) -> &str {
+        &self.name
+    }
+    fn schema(&self) -> Value {
+        json!({ "type": "function", "function": { "name": self.name, "parameters": {} } })
+    }
+    async fn execute(&self, args: Value) -> ToolResult {
+        self.calls.lock().unwrap().push(args.clone());
+        (self.script)(&args)
+    }
+}
+
+type Log = Arc<Mutex<Vec<Value>>>;
+
+/// The ask view over a `read_tool` answering one permalinked message and a
+/// scripted `slack_list_channels`; returns the read and list call logs.
+fn scripted_view(read_tool: &str, script: Script) -> (ToolRegistry, Log, Log) {
+    let mut scratch = ToolRegistry::new();
+    let read_name = composed_name(SLACK_SERVER, read_tool);
+    let list_name = composed_name(SLACK_SERVER, "slack_list_channels");
+    let read_log: Log = Arc::default();
+    let list_log: Log = Arc::default();
+    scratch.register(Arc::new(Fake {
+        name: read_name.clone(),
+        reply: json!({ "messages": [{ "ts": "1700000000.000100", "permalink": LINK }] }),
+        calls: Arc::clone(&read_log),
+    }));
+    scratch.register(Arc::new(Scripted {
+        name: list_name.clone(),
+        script,
+        calls: Arc::clone(&list_log),
+    }));
+    let view = read_only_view(&scratch, &[read_name, list_name]).0;
+    (view, read_log, list_log)
+}
+
+fn page(ids: &[&str], next: Option<&str>) -> ToolResult {
+    let channels: Vec<Value> = ids
+        .iter()
+        .map(|id| json!({ "id": id, "name": "team", "is_private": false }))
+        .collect();
+    ToolResult::ok(json!({ "channels": channels, "next_cursor": next }).to_string())
+}
+
+#[tokio::test]
+async fn the_channel_walk_refuses_unless_a_listed_page_names_the_channel() {
+    let target = "C0000000001";
+    let cases: Vec<(&str, Script, bool, usize)> = vec![
+        (
+            "list error",
+            Arc::new(|_| ToolResult::err("boom")),
+            false,
+            1,
+        ),
+        (
+            "non-JSON page",
+            Arc::new(|_| ToolResult::ok("not json")),
+            false,
+            1,
+        ),
+        (
+            "page without channels",
+            Arc::new(|_| ToolResult::ok(json!({ "ok": true }).to_string())),
+            false,
+            1,
+        ),
+        (
+            "found on page 2",
+            Arc::new(move |args: &Value| match args.get("cursor") {
+                Some(_) => page(&[target], None),
+                None => page(&["C0000000009"], Some("page2")),
+            }),
+            true,
+            2,
+        ),
+        (
+            "pages exhausted",
+            Arc::new(|_| page(&["C0000000009"], Some("more"))),
+            false,
+            MAX_LIST_PAGES,
+        ),
+    ];
+    for (case, script, allowed, list_calls) in cases {
+        let (registry, read_log, list_log) = scripted_view("slack_read_channel", script);
+        let out = call(
+            &registry,
+            "slack_read_channel",
+            json!({ "channel": target }),
+        )
+        .await;
+        assert_eq!(list_log.lock().unwrap().len(), list_calls, "{case}");
+        if allowed {
+            assert_eq!(out.unwrap()["messages"][0]["permalink"], LINK, "{case}");
+            assert_eq!(read_log.lock().unwrap().len(), 1, "{case}");
+        } else {
+            let refused = out.unwrap_err();
+            assert!(refused.starts_with("refused"), "{case}: {refused}");
+            assert!(read_log.lock().unwrap().is_empty(), "{case}: no read call");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_thread_in_a_listed_mpim_is_refused() {
+    let script: Script = Arc::new(|_| {
+        ToolResult::ok(
+            json!({ "channels": [{ "id": "C0000000007", "name": "team-chat",
+                    "is_private": true, "is_mpim": true }], "next_cursor": null })
+            .to_string(),
+        )
+    });
+    let (registry, read_log, _) = scripted_view("slack_read_thread", script);
+    let args = json!({ "channel": "C0000000007", "thread_ts": "1700000000.000100" });
+    let refused = call(&registry, "slack_read_thread", args)
+        .await
+        .unwrap_err();
+    assert!(refused.contains("group DMs"), "{refused}");
+    assert!(
+        read_log.lock().unwrap().is_empty(),
+        "the mpim thread was never read"
+    );
+}
+
+/// Serve `conversations` and `search` as Slack's `conversations.list` and
+/// `search.messages` on a loopback port; returns the base URL.
+async fn slack_stub(conversations: Value, search: Value) -> String {
+    use axum::{Json, Router, routing::any};
+    let app = Router::new()
+        .route(
+            "/conversations.list",
+            any(move || {
+                let body = conversations.clone();
+                async move { Json(body) }
+            }),
+        )
+        .route(
+            "/search.messages",
+            any(move || {
+                let body = search.clone();
+                async move { Json(body) }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    format!("http://{addr}")
+}
+
+#[tokio::test]
+async fn real_projections_carry_the_flags_that_drop_an_unnamed_mpim_and_an_im() {
+    let general = json!({ "id": "C0000000001", "name": "general", "is_private": false,
+        "is_im": false, "is_mpim": false });
+    let mpim = json!({ "id": "C0000000002", "name": "team-chat", "is_private": true,
+        "is_im": false, "is_mpim": true });
+    let im = json!({ "id": "D0000000003", "user": "U0000000001", "is_private": true,
+        "is_im": true, "is_mpim": false });
+    let matched = |channel: &Value| {
+        json!({ "channel": channel, "user": "U0000000001", "ts": "1700000000.000100",
+            "text": "hello", "permalink": LINK })
+    };
+    let im_match = json!({ "id": "D0000000003", "name": "U0000000001", "is_im": true });
+    let base = slack_stub(
+        json!({ "ok": true, "channels": [general, mpim, im] }),
+        json!({ "ok": true, "messages": { "matches": [
+            matched(&general), matched(&mpim), matched(&im_match),
+        ]}}),
+    )
+    .await;
+    let client = trusty_channels::slack::api::client::BaseClient::with_endpoint_tokens(
+        base,
+        Some("xoxb-test".into()),
+        Some("xoxp-test".into()),
+    )
+    .unwrap();
+    let cases = [
+        ("slack_list_channels", json!({}), "channels", "id"),
+        (
+            "slack_search_channels",
+            json!({ "query": "" }),
+            "channels",
+            "id",
+        ),
+        (
+            "slack_search_messages",
+            json!({ "query": "hello" }),
+            "matches",
+            "channel_id",
+        ),
+    ];
+    for (tool, args, key, id_key) in cases {
+        let raw = trusty_channels::slack::handlers::dispatch(&client, tool, args)
+            .await
+            .unwrap();
+        // The mpim's name has no `mpdm-` prefix, so only its flag can drop it.
+        let projected: Vec<&Value> = raw[key].as_array().unwrap().iter().collect();
+        assert_eq!(projected.len(), 3, "{tool}: Slack's three conversations");
+        let projected_mpim = projected
+            .iter()
+            .find(|entry| entry[id_key] == "C0000000002")
+            .unwrap();
+        assert_eq!(projected_mpim["is_mpim"], true, "{tool}");
+        let checked: Value =
+            serde_json::from_str(&checked_output(tool, &raw.to_string()).unwrap()).unwrap();
+        let kept: Vec<&str> = checked[key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry[id_key].as_str().unwrap())
+            .collect();
+        assert_eq!(kept, ["C0000000001"], "{tool}");
+    }
 }

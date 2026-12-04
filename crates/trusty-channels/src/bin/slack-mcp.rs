@@ -32,11 +32,30 @@ use trusty_channels::slack::server::{run_stdio, AppState};
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> anyhow::Result<()> {
     trusty_common::init_tracing(0);
-    // #12453: `--permalinks` adds a permalink to every read message.
-    let permalinks = std::env::args().skip(1).any(|arg| arg == "--permalinks");
+    let permalinks = permalinks_flag(std::env::args().skip(1));
     let client = BaseClient::new()?.with_permalinks(permalinks);
     let state = AppState {
         client: Arc::new(client),
     };
     run_stdio(state).await
+}
+
+/// Whether the arguments after the program name ask for `--permalinks`.
+/// Test: `tests::serve_permalinks_flag_is_parsed`.
+fn permalinks_flag(args: impl IntoIterator<Item = String>) -> bool {
+    // #12453: `--permalinks` adds a permalink to every read message.
+    args.into_iter().any(|arg| arg == "--permalinks")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::permalinks_flag;
+
+    #[test]
+    fn serve_permalinks_flag_is_parsed() {
+        let args = |list: &[&str]| list.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        assert!(permalinks_flag(args(&["serve", "--permalinks"])));
+        assert!(!permalinks_flag(args(&["serve"])));
+        assert!(!permalinks_flag(args(&[])));
+    }
 }
