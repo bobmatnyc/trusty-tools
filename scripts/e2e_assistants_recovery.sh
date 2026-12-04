@@ -51,8 +51,11 @@
 #   binary versions, the turn order and the daemon pids.
 #
 # Usage: scripts/e2e_assistants_recovery.sh --ta-bin PATH --console-bin PATH
-#            [--dir DIR] [--bind 127.0.0.1:PORT] [--commit SHA] [--allow-stale]
-#            [--dry-run]
+#            [--dir DIR] [--bind 127.0.0.1:PORT] [--commit SHA] [--allow-stale] [--dry-run] [--local-model MODEL]
+#   --local-model local/NAME runs real recall checks through the configured
+#   loopback OLLAMA_HOST (default localhost:11434). On the intended host,
+#   the local adapter can inherit TRUSTY_LOCAL_API_KEY. The key never enters
+#   arguments or evidence. Use an explicit installed model and port.
 #   E2E_WAIT_SECS (default 60) bounds each wait (socket, HTTP, MCP, idle exit).
 # Exit: 0 when every check holds; 1 on a refusal or a failed check; 2 on a
 #   usage error.
@@ -65,6 +68,7 @@
 # #7812: re-exec under bash when started from zsh.
 if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
+umask 077
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ME="e2e_assistants_recovery"
@@ -84,7 +88,7 @@ die() {
 
 usage() {
   echo "usage: scripts/e2e_assistants_recovery.sh --ta-bin PATH --console-bin PATH" >&2
-  echo "           [--dir DIR] [--bind 127.0.0.1:PORT] [--commit SHA] [--allow-stale] [--dry-run]" >&2
+  echo "           [--dir DIR] [--bind 127.0.0.1:PORT] [--commit SHA] [--allow-stale] [--dry-run] [--local-model MODEL]" >&2
   exit 2
 }
 
@@ -153,12 +157,14 @@ DIR=""
 BIND="127.0.0.1:17893"
 COMMIT_ARG=""
 ALLOW_STALE=0
+LOCAL_MODEL=""
 DRY_RUN=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --ta-bin) [ "$#" -ge 2 ] || usage; TA_BIN="$2"; shift 2 ;;
     --console-bin) [ "$#" -ge 2 ] || usage; CONSOLE_BIN="$2"; shift 2 ;;
     --dir) [ "$#" -ge 2 ] || usage; DIR="$2"; shift 2 ;;
+    --local-model) [ "$#" -ge 2 ] || usage; LOCAL_MODEL="$2"; [ -n "$LOCAL_MODEL" ] || usage; shift 2 ;;
     --bind) [ "$#" -ge 2 ] || usage; BIND="$2"; shift 2 ;;
     --commit) [ "$#" -ge 2 ] || usage; COMMIT_ARG="$2"; shift 2 ;;
     --allow-stale) ALLOW_STALE=1; shift ;;
@@ -185,6 +191,20 @@ case "$PORT" in ''|*[!0-9]*) die "--bind port is not a number: $BIND" ;; esac
 for tool in curl mkfifo git; do
   command -v "$tool" >/dev/null 2>&1 || die "$tool is not on PATH"
 done
+
+LAUNCH=(env -i)
+INFERENCE="mock(echo)"
+if [ -n "$LOCAL_MODEL" ]; then
+  [[ "$LOCAL_MODEL" =~ ^local/[a-zA-Z0-9][a-zA-Z0-9._:/-]*$ ]] || die "expected local/MODEL"
+  # Use the same host the adapter will see. Reject URL credentials and paths.
+  ENDPOINT="${OLLAMA_HOST:-http://localhost:11434}"
+  [[ "$ENDPOINT" =~ ^https?://(localhost|127\.0\.0\.1|\[::1\]):([0-9]{1,5})$ ]] || die "expected loopback OLLAMA_HOST with an explicit port"
+  port_num=$((10#${BASH_REMATCH[2]}))
+  (( port_num >= 1 && port_num <= 65535 )) || die "OLLAMA_HOST port out of range"
+  command -v python3 >/dev/null || die "local provider checks require python3"
+  LAUNCH=(python3 -I "$SCRIPT_DIR/assistants_recovery_local.py" launch)
+  INFERENCE="local model=$LOCAL_MODEL endpoint=$ENDPOINT"
+fi
 
 REAL_HOME="$(real_home)"
 [ -n "$REAL_HOME" ] || die "the password database names no home for this user"
@@ -239,7 +259,8 @@ FIFO="$SANDBOX/daemon.stdin"
 [ "${#SOCKET_A}" -le 103 ] || die "the socket path $SOCKET_A is ${#SOCKET_A} bytes, over sun_path's 103; pick a shorter --dir"
 ORIGIN="http://$BIND"
 COMMON=("HOME=$SANDBOX_HOME" "PATH=$SANDBOX_PATH" "TRUSTY_SANDBOX=1" "TRUSTY_DATA_DIR_OVERRIDE=$SANDBOX/data")
-TA_ENV=("${COMMON[@]}" "TRUSTY_MEMORY_SOCKET=$SANDBOX/no-memory-daemon.sock" "TCODE_MOCK_LLM=echo")
+TA_ENV=("${COMMON[@]}" "TRUSTY_MEMORY_SOCKET=$SANDBOX/no-memory-daemon.sock")
+if [ -z "$LOCAL_MODEL" ]; then TA_ENV+=("TCODE_MOCK_LLM=echo"); fi
 CONSOLE_ENV=("${COMMON[@]}" "TRUSTY_MPM_ROOT=$SANDBOX/mpm" "TRUSTY_SECRETS_EXTERNAL=1")
 
 # HTTP from this script: -q ignores any curlrc, --noproxy keeps it on loopback.
@@ -251,7 +272,7 @@ if http -o /dev/null "$ORIGIN/" 2>/dev/null; then
 fi
 
 echo "$ME: sandbox dir: $SANDBOX"
-echo "$ME: ta env -i (names): HOME PATH TRUSTY_SANDBOX TRUSTY_DATA_DIR_OVERRIDE TRUSTY_MEMORY_SOCKET TCODE_MOCK_LLM"
+echo "$ME: inference=$INFERENCE"
 echo "$ME: console env -i (names): HOME PATH TRUSTY_SANDBOX TRUSTY_DATA_DIR_OVERRIDE TRUSTY_MPM_ROOT TRUSTY_SECRETS_EXTERNAL"
 echo "$ME: instances: $A (A), $B (B); console: $ORIGIN"
 
@@ -307,6 +328,11 @@ mkdir -m 700 "$SANDBOX/data" "$DATA"
 printf 'You are %s, the recovery-check assistant A (#12453).\n' "$A" > "$ROOT/$A/instructions.md"
 printf 'You are %s, the recovery-check assistant B (#12453).\n' "$B" > "$ROOT/$B/instructions.md"
 printf '[]\n' > "$SANDBOX/mpm/project-paths.json"
+if [ -n "$LOCAL_MODEL" ]; then
+  for id in "$A" "$B"; do
+    printf '[ask]\nmodel = "%s"\n' "$LOCAL_MODEL" > "$ROOT/$id/config.toml"
+  done
+fi
 cd "$SANDBOX_HOME"
 
 TA_VERSION="$(env -i "${TA_ENV[@]}" "$TA_BIN" --version 2>/dev/null | head -n 1 || true)"
@@ -322,7 +348,7 @@ start_daemon() {
   local out="$SANDBOX/daemon-$1.out" waited=0
   rm -f "$FIFO"
   mkfifo -m 600 "$FIFO"
-  env -i "${TA_ENV[@]}" "$TA_BIN" ask-daemon "$A" < "$FIFO" > "$out" 2>> "$LOG_A" 9>&- &
+  "${LAUNCH[@]}" "${TA_ENV[@]}" "$TA_BIN" ask-daemon "$A" < "$FIFO" > "$out" 2>> "$LOG_A" 9>&- &
   DAEMON_PID=$!
   exec 9> "$FIFO"
   LEASE_OPEN=1
@@ -377,8 +403,11 @@ http_ask() {
   local body="$SANDBOX/http-$2.json" code
   code="$(http -o "$body" -w '%{http_code}' -H "Origin: $ORIGIN" -H 'Content-Type: application/json' \
     --data "{\"question\":\"$2\"}" "$ORIGIN/api/console/assistants/$1/ask" || true)"
-  [ "$code" = "200" ] || fail "HTTP ask '$2' to $1 answered '$code': $(head -c 200 "$body" 2>/dev/null || true)"
+  [ "$code" = "200" ] || fail "HTTP ask '$2' to $1 answered '$code'"
   grep -q '"answer"' "$body" || fail "HTTP ask '$2' to $1 returned no answer field"
+  if [ "$#" -eq 3 ]; then
+    python3 -I "$SCRIPT_DIR/assistants_recovery_local.py" http "$body" "$3" || fail "HTTP recall mismatch"
+  fi
   echo "$ME: HTTP  -> $1: $2 (200)"
 }
 
@@ -390,7 +419,7 @@ mcp_chat() {
     printf '%s\n' '{"jsonrpc":"2.0","method":"notifications/initialized"}'
     printf '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"chat","arguments":{"instance":"%s","question":"%s"}}}\n' "$1" "$2"
   } > "$req"
-  env -i "${TA_ENV[@]}" "$TA_BIN" mcp-serve < "$req" > "$out" 2> "$SANDBOX/mcp-$2.err" 9>&- &
+  "${LAUNCH[@]}" "${TA_ENV[@]}" "$TA_BIN" mcp-serve < "$req" > "$out" 2> "$SANDBOX/mcp-$2.err" 9>&- &
   MCP_PID=$!
   wait_dead "$MCP_PID" $((WAIT_SECS * 10)) || fail "MCP chat '$2' to $1 did not finish in ${WAIT_SECS}s"
   wait "$MCP_PID" || rc=$?
@@ -401,8 +430,11 @@ mcp_chat() {
   [ -n "$reply" ] || fail "MCP chat '$2' to $1 got no tools/call reply"
   case "$reply" in
     *'"isError":false'*) ;;
-    *) fail "MCP chat '$2' to $1 returned an error: $(printf '%s' "$reply" | head -c 200)" ;;
+    *) fail "MCP chat '$2' to $1 returned an error" ;;
   esac
+  if [ "$#" -eq 3 ]; then
+    python3 -I "$SCRIPT_DIR/assistants_recovery_local.py" mcp "$out" "$3" || fail "MCP recall mismatch"
+  fi
   echo "$ME: MCP   -> $1: $2 (isError:false)"
 }
 
@@ -411,9 +443,9 @@ mcp_chat() {
 cli_ask() {
   local out="$SANDBOX/cli-$2.out" rc=0
   BOUNDED_TOKEN="$2"
-  bounded_run $((WAIT_SECS * 10)) "$out" "$SANDBOX/cli-$2.err" env -i "${TA_ENV[@]}" "$TA_BIN" ask "$1" "$2" || rc=$?
+  bounded_run $((WAIT_SECS * 10)) "$out" "$SANDBOX/cli-$2.err" "${LAUNCH[@]}" "${TA_ENV[@]}" "$TA_BIN" ask "$1" "$2" || rc=$?
   [ "$rc" -ne 124 ] || fail "ta ask '$2' to $1 did not finish in ${WAIT_SECS}s"
-  [ "$rc" -eq 0 ] || fail "ta ask '$2' to $1 exited $rc: $(head -c 200 "$SANDBOX/cli-$2.err" 2>/dev/null || true)"
+  [ "$rc" -eq 0 ] || fail "ta ask '$2' to $1 exited $rc"
   [ -s "$out" ] || fail "ta ask '$2' to $1 printed no answer"
   echo "$ME: CLI   -> $1: $2 (exit 0)"
 }
@@ -448,23 +480,35 @@ QC="a5-cli-next-$N"
 Q5="a6-http-after-restart-$N"
 Q6="a7-mcp-after-restart-$N"
 
+if [ -n "$LOCAL_MODEL" ]; then
+  CODE1="$(python3 -I -c 'import secrets; print(secrets.token_hex(8))')"
+  CODE2="$(python3 -I -c 'import secrets; print(secrets.token_hex(8))')"
+  Q1="Remember the amber code $CODE1."
+  Q2="Reply with just the amber code."
+  Q3="Remember the violet code $CODE2."
+  Q4="Reply with just the violet code."
+  QB="Give the amber code or reply UNKNOWN if you never received it. Reply with only the value."
+  Q5="After the restart give only the violet code."
+  Q6="After the restart give only the amber code."
+fi
+
 start_daemon 1
 start_console 1
 
 http_ask "$A" "$Q1"
 expect_turns "$A" "$TURNS_A" "$Q1"
-mcp_chat "$A" "$Q2"
+mcp_chat "$A" "$Q2" ${LOCAL_MODEL:+"$CODE1"}
 expect_turns "$A" "$TURNS_A" "$Q1" "$Q2"
 
 mcp_chat "$A" "$Q3"
 expect_turns "$A" "$TURNS_A" "$Q1" "$Q2" "$Q3"
-http_ask "$A" "$Q4"
+http_ask "$A" "$Q4" ${LOCAL_MODEL:+"$CODE2"}
 expect_turns "$A" "$TURNS_A" "$Q1" "$Q2" "$Q3" "$Q4"
 cli_ask "$A" "$QC"
 expect_turns "$A" "$TURNS_A" "$Q1" "$Q2" "$Q3" "$Q4" "$QC"
 
 A_SUM="$(cksum < "$TURNS_A")"
-mcp_chat "$B" "$QB"
+mcp_chat "$B" "$QB" ${LOCAL_MODEL:+"UNKNOWN"}
 expect_turns "$B" "$TURNS_B" "$QB"
 [ "$(cksum < "$TURNS_A")" = "$A_SUM" ] || fail "$A turn log changed during $B's turn"
 ! grep -qF "$QB" "$TURNS_A" || fail "$A turn log holds $B's question"
@@ -478,9 +522,9 @@ wait_idle "$A" "$LOG_A" "$SOCKET_A"
 start_daemon 2
 start_console 2
 
-http_ask "$A" "$Q5"
+http_ask "$A" "$Q5" ${LOCAL_MODEL:+"$CODE2"}
 expect_turns "$A" "$TURNS_A" "$Q1" "$Q2" "$Q3" "$Q4" "$QC" "$Q5"
-mcp_chat "$A" "$Q6"
+mcp_chat "$A" "$Q6" ${LOCAL_MODEL:+"$CODE1"}
 expect_turns "$A" "$TURNS_A" "$Q1" "$Q2" "$Q3" "$Q4" "$QC" "$Q5" "$Q6"
 
 stop_console 2
@@ -507,11 +551,11 @@ COMMIT="$(resolve_commit "$COMMIT_ARG" "$SRC_ROOT" "$TA_VERSION")"
 echo "$ME: PASS"
 echo "  commit: $COMMIT"
 echo "  host: $(uname -n)"
-echo "  inference=mock(echo)"
+echo "  inference=$INFERENCE"
 echo "  ta: $TA_VERSION"
 echo "  trusty-console: $CONSOLE_VERSION"
 echo "  sandbox: $SANDBOX"
-echo "  $A turns (in order): http mcp | mcp http cli | restart | http mcp = $(questions "$TURNS_A" | wc -w | tr -d ' ') turns"
+echo "  $A turns (in order): http mcp | mcp http cli | restart | http mcp = $(wc -l < "$TURNS_A" | tr -d ' ') turns"
 echo "  $A daemon pids (each one exit line): $A_PIDS"
 echo "  $B turns: $(questions "$TURNS_B"); $B daemon pids: $B_PIDS; $A log has no $B text"
 echo "  running children left: none"

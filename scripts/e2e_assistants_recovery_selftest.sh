@@ -210,7 +210,7 @@ echo "ok: commit-*"
 
 # bounded-*: a command past its limit is stopped and reported as 124; one that
 # finishes returns its own status.
-printf '#!/bin/sh\nsleep 30\n' > "$WORK/slow"
+printf '#!/bin/sh\nexec sleep 30\n' > "$WORK/slow"
 chmod +x "$WORK/slow"
 bounded() { bash -c '. "$1"; shift; bounded_run "$@"; echo "rc=$?"' _ "$CHECKS" "$@"; }
 start="$(date +%s)"
@@ -221,6 +221,50 @@ elapsed=$(( $(date +%s) - start ))
 got="$(bounded 50 "$WORK/b.out" "$WORK/b.err" sh -c 'echo hi; exit 3')"
 [ "$got" = "rc=3" ] && [ "$(cat "$WORK/b.out")" = "hi" ] || fail "bounded-status: got [$got]"
 echo "ok: bounded-*"
+
+# The optional live mode must stay on the intended host and preserve the
+# sandbox. Dry runs never contact a provider.
+args=(--ta-bin "$TA" --console-bin "$CONSOLE" --bind "$BIND" --dir "$DRY" --dry-run)
+expect bad-model 1 "expected local/MODEL" "${args[@]}" --local-model provider/model
+OLLAMA_HOST=http://example.invalid:8080 expect bad-host 1 "expected loopback" "${args[@]}" --local-model local/test
+OLLAMA_HOST=http://127.0.0.1:65536 expect bad-port 1 "port out of range" "${args[@]}" --local-model local/test
+OLLAMA_HOST=http://127.0.0.1:8000 expect local-plan 0 "local model=local/test" "${args[@]}" --local-model local/test
+[ ! -e "$WORK/ta.ran" ] && [ ! -e "$WORK/console.ran" ] || fail "local-plan: stub ran"
+
+helper="$SCRIPT_DIR/assistants_recovery_local.py"
+printf '%s\n' '{"answer":"amber"}' > "$WORK/http.json"
+printf '%s\n' '{"id":1,"result":{}}' '{"id":2,"result":{"isError":false,"content":[{"type":"text","text":"violet"}]}}' > "$WORK/mcp.json"
+python3 -I "$helper" http "$WORK/http.json" amber || fail "HTTP recall"
+python3 -I "$helper" mcp "$WORK/mcp.json" violet || fail "MCP recall"
+if python3 -I "$helper" http "$WORK/http.json" violet; then fail "HTTP accepted wrong fact"; fi
+if python3 -I "$helper" mcp "$WORK/mcp.json" amber; then fail "MCP accepted wrong fact"; fi
+# Use only synthetic inputs to exercise the subprocess environment boundary.
+TCODE_MOCK_LLM=echo TRUSTY_LOCAL_API_KEY=fixture python3 -I "$helper" launch PATH=/usr/bin:/bin /bin/sh -c \
+  '[ -z "${TCODE_MOCK_LLM+x}" ] && [ "$TRUSTY_LOCAL_API_KEY" = fixture ]' || fail "provider environment"
+
+# A worker that holds its lease but never becomes ready must fail the run,
+# release the FIFO, and exit. This needs no Unix socket or provider.
+cat > "$WORK/unready-ta" <<'STUB'
+#!/bin/sh
+case "$1" in
+  --version) echo fixture ;;
+  ask-daemon)
+    echo "$$" > "$TRUSTY_DATA_DIR_OVERRIDE/worker.pid"
+    cat >/dev/null
+    echo released > "$TRUSTY_DATA_DIR_OVERRIDE/worker.exit"
+    ;;
+  *) exit 2 ;;
+esac
+STUB
+chmod +x "$WORK/unready-ta"
+MID="$(empty_dir mid-run)"
+E2E_WAIT_SECS=1 expect unready-worker 1 "made no socket" --ta-bin "$WORK/unready-ta" \
+  --console-bin "$WORK/unready-ta" --dir "$MID" --bind "$BIND"
+[ -f "$MID/data/worker.exit" ] || fail "unready worker never observed lease release"
+[ ! -e "$MID/daemon.stdin" ] || fail "unready worker left its FIFO"
+if [ -s "$MID/data/worker.pid" ] && kill -0 "$(cat "$MID/data/worker.pid")" 2>/dev/null; then
+  fail "unready worker is still running"
+fi
 
 if [ -n "$FAILED" ]; then
   echo "e2e_assistants_recovery_selftest: FAILED:$FAILED" >&2
