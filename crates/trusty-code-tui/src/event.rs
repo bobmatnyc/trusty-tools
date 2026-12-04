@@ -20,6 +20,7 @@
 //! - [`SPEC-TTUI-05~draft`](docs/specs/DOC-50-tcode-tui-claude-code-clone.md#SPEC-TTUI-05~draft) — per-variant slice ownership (Slices 5/6/8/9).
 
 use crate::model::{CancelReply, PendingPermission, StatuslineSegment};
+use crate::turn_view::TurnInput;
 use serde::{Deserialize, Serialize};
 
 /// Every event that can flow through the shared TUI's event channel.
@@ -342,6 +343,27 @@ pub enum ReplEvent {
     /// `subscribe_workstream_events` call attempts to reconnect (DOC-50
     /// §2.4).
     ConnectionLost { reason: String },
+    /// One input for the shared turn view-model (#12453 I2), produced by the
+    /// product's adapter from its own wire events.
+    ///
+    /// Why: the terminal UI folds tool calls, times the live row and holds
+    /// the message queue from [`crate::turn_view::TurnView`]; this carries
+    /// the view's own vocabulary so the event loop needs no second mapping.
+    /// What: `ReplApp` applies it to its `TurnPane`; a tool input pushes one
+    /// folded row per new tool group.
+    /// Test: `app::turns::tests::tool_group_folds_to_one_row_and_ctrl_o_expands_it`.
+    Turn(TurnInput),
+    /// How much of the context window is in use, in percent (#12453 I2).
+    ///
+    /// Why: the statusline shows context use so the operator sees a long
+    /// session filling its window before compaction does.
+    /// What: values above 100 render as 100. The latest value replaces the
+    /// previous one.
+    /// Test: `widgets::status_line::tests::statusline_renders_context_use_percent`.
+    ContextUsage {
+        /// Percent of the context window in use, 0 to 100.
+        used_pct: u8,
+    },
 }
 
 /// How a delegated sub-agent's run ended (#7940) — the payload of

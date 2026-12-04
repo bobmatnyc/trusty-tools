@@ -34,6 +34,8 @@ mod session_events;
 mod splash;
 // #12453 (I1): wire envelopes -> the shared turn view-model's inputs.
 pub mod turn_view_adapter;
+// #12453 (I2): the per-session feed from envelopes to the TUI's turn view.
+mod turn_feed;
 pub mod uds_rpc;
 mod workstream_subscription;
 

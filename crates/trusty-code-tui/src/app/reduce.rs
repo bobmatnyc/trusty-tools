@@ -37,6 +37,7 @@ use super::{CANCELLED_STATUS, ChatLine, ChatRole, Delegation, ReplApp, ToolCard}
 use crate::event::{DelegationOutcome, KeyCode, KeyInput, ReplEvent};
 use crate::model::{CancelReply, PendingPermission, PermissionAnswer};
 use crate::text::{strip_interior_blank_lines, trim_surrounding_blank_lines};
+use crate::turn_view::TurnOutcome;
 // #8237: the scrollback permission row folds a multi-line subject through the
 // same helper the boxed prompt uses, rather than a second copy that can drift.
 use crate::widgets::permission_prompt::fold_to_one_line;
@@ -53,9 +54,16 @@ const PAGE_SCROLL: isize = 10;
 /// What: dispatches on every [`ReplEvent`] variant (see the module doc
 /// comment for what's out of scope). `Key` events are further dispatched by
 /// [`apply_key`].
+/// After the event, the oldest queued message is released when the
+/// backend can take a turn (#12453 I2, [`ReplApp::release_queue`]).
 /// Test: `tests` below cover every variant this function actually changes
 /// state for.
 pub fn apply(app: &mut ReplApp, ev: ReplEvent) {
+    apply_event(app, ev);
+    app.release_queue();
+}
+
+fn apply_event(app: &mut ReplApp, ev: ReplEvent) {
     match ev {
         ReplEvent::Key(key) => apply_key(app, key),
         ReplEvent::Resize(_, _) => {
@@ -80,8 +88,8 @@ pub fn apply(app: &mut ReplApp, ev: ReplEvent) {
         // a stray blank entry.
         ReplEvent::TurnFinished { generation } => {
             if generation == app.current_generation {
-                app.busy = false;
-                app.streaming_idx = None;
+                // #12453 (I2): the safety net closes the view's turn too.
+                app.end_turn(TurnOutcome::Completed);
             }
         }
         ReplEvent::AssistantOutput {
@@ -185,6 +193,11 @@ pub fn apply(app: &mut ReplApp, ev: ReplEvent) {
         ReplEvent::ConnectionLost { reason } => {
             app.push_status(format!("Connection lost: {reason}"))
         }
+        // #12453 (I2): the turn view-model's inputs and the context figure.
+        ReplEvent::Turn(input) => app.apply_turn_input(input),
+        ReplEvent::ContextUsage { used_pct } => {
+            app.turns.context_used_pct = Some(used_pct.min(100));
+        }
     }
 }
 
@@ -215,9 +228,9 @@ fn apply_cancel_settled(app: &mut ReplApp, reply: CancelReply) {
     match reply {
         CancelReply::Stopped => {
             app.cancelling = false;
-            app.busy = false;
-            app.streaming_idx = None;
             app.push_status(CANCELLED_STATUS);
+            // #12453 (I2): a cancelled turn releases the queue too.
+            app.end_turn(TurnOutcome::Cancelled);
         }
         CancelReply::StillCancelling { detail } => {
             app.push_status(format!(
@@ -248,6 +261,8 @@ fn apply_cancel_settled(app: &mut ReplApp, reply: CancelReply) {
 /// [`tests::apply_assistant_output_finalizes_as_error_role`],
 /// [`tests::apply_assistant_output_refreshes_last_bash_block_on_finalize`].
 fn apply_assistant_output(app: &mut ReplApp, chunk: String, done: bool, is_error: bool) {
+    // #12453 (I2): a done error chunk is the failed turn's reason.
+    let reason = (done && is_error).then(|| chunk.clone());
     match app.streaming_idx {
         Some(idx) => {
             if let Some(entry) = app.chat.get_mut(idx) {
@@ -276,6 +291,13 @@ fn apply_assistant_output(app: &mut ReplApp, chunk: String, done: bool, is_error
             entry.role = ChatRole::Error;
         }
         app.update_last_bash_block();
+    }
+    // #12453 (I2): the terminal chunk ends the view's turn, a failed send too.
+    if done {
+        app.end_turn(match reason {
+            Some(reason) => TurnOutcome::Failed { reason },
+            None => TurnOutcome::Completed,
+        });
     }
 }
 
@@ -665,8 +687,9 @@ fn apply_key(app: &mut ReplApp, key: KeyInput) {
             // #4596: expand/collapse the newest tool-call card. `o` for
             // "output"; the free ctrl bindings were o/b/f/k/w/y and this is
             // the one Claude Code's own TUI uses for the same gesture.
+            // #12453 (I2): the newest folded tool group or tool card.
             'o' => {
-                app.toggle_last_tool_card();
+                app.toggle_newest_fold();
             }
             // Direct port of tagent's real `KeyCode::Char('d')` arm
             // (`crates/trusty-agents/src/repl/tui/keys.rs`): Ctrl-D only
@@ -707,7 +730,8 @@ fn apply_key(app: &mut ReplApp, key: KeyInput) {
             // whole buffer submits verbatim, newlines included, on the first
             // Enter after the turn ends. An empty buffer still gets nothing —
             // a bare Enter must not open the queue with a blank line.
-            if !app.accepts_submit() {
+            // #12453 (I2): with a turn active, Enter queues the line instead.
+            if !app.accepts_submit() && !app.turns.view.is_active() {
                 if !app.input_buf.is_empty() {
                     app.insert_char('\n');
                 }
