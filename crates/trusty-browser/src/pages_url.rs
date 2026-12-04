@@ -189,7 +189,8 @@ impl Split {
     }
 }
 
-/// `floor_host`: the host of an `https` URL, or of `http://127.0.0.1`, else `None`.
+/// `floor_host`: the host of an `https` URL, or of `http://127.0.0.1` or `http://localhost`, else `None`.
+/// Test: `floor_host_matches_python_cases`, `floor_host_accepts_loopback_http_and_no_other_http`.
 pub fn floor_host(url: Option<&Json>) -> Option<String> {
     let url = url?.as_str()?;
     let len = url.chars().count();
@@ -202,7 +203,9 @@ pub fn floor_host(url: Option<&Json>) -> Option<String> {
     if parts.userinfo() != (None, None) {
         return None;
     }
-    let ok = parts.scheme == "https" || (parts.scheme == "http" && host == "127.0.0.1");
+    // #12619: http://localhost is loopback too; Connect grants it beside http://127.0.0.1.
+    let ok = parts.scheme == "https"
+        || (parts.scheme == "http" && matches!(host.as_str(), "127.0.0.1" | "localhost"));
     ok.then_some(host)
 }
 

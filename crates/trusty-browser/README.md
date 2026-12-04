@@ -91,8 +91,8 @@ per-site step. Other http hosts stay out of reach. A profile that connected
 before loopback http was added gets it at its next Connect click; Chrome grants
 a new host permission only inside a click. Disconnect, or the end of the
 profile's last grant, removes all three. On a tab without that access, page
-ops answer `PermissionNeeded`. Navigation accepts `https` URLs and
-`http://127.0.0.1` only.
+ops answer `PermissionNeeded`. Navigation and new tabs accept `https` URLs and
+`http://127.0.0.1` or `http://localhost` on any port, and no other http host.
 
 **Leases.** An agent must lease a tab (`browser_select`) before it acts on it.
 One agent controls a tab at a time; a second claim is refused `TabClaimed`. A
