@@ -147,7 +147,12 @@ fn the_wire_structs_match_the_source() {
     let (path, text) = source(DAEMON);
     assert_eq!(
         struct_fields(&path, &text, "AskRequest"),
-        ["protocol: u32", "question: String"]
+        // #12633: #12624 added `usage_log` to the daemon's request.
+        [
+            "protocol: u32",
+            "question: String",
+            "usage_log: Option<PathBuf>"
+        ]
     );
     assert_eq!(
         struct_fields(&path, &text, "AskReply"),
@@ -188,6 +193,7 @@ fn the_wire_shapes_are_pinned() {
     let req = AskRequest {
         protocol: PROTOCOL_VERSION,
         question: "q".into(),
+        usage_log: None,
     };
     assert_eq!(
         serde_json::to_value(&req).expect("ser"),
@@ -220,6 +226,25 @@ fn the_wire_shapes_are_pinned() {
     ] {
         assert_eq!(serde_json::to_value(kind).expect("ser"), json!(text));
     }
+}
+
+/// #12633: a request without `usage_log` keeps the pre-#12624 bytes, so an
+/// older daemon parses it, and a line without the field still parses here.
+#[test]
+fn a_request_without_a_usage_log_keeps_the_old_wire_shape() {
+    let req = AskRequest {
+        protocol: PROTOCOL_VERSION,
+        question: "q".into(),
+        usage_log: None,
+    };
+    let line = serde_json::to_string(&req).expect("ser");
+    assert_eq!(line, r#"{"protocol":1,"question":"q"}"#);
+    let back: AskRequest = serde_json::from_str(&line).expect("de");
+    assert_eq!(back, req);
+    let with: AskRequest =
+        serde_json::from_value(json!({"protocol": 1, "question": "q", "usage_log": "/u.jsonl"}))
+            .expect("de");
+    assert_eq!(with.usage_log.as_deref(), Some(Path::new("/u.jsonl")));
 }
 
 #[test]
