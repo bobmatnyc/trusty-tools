@@ -310,7 +310,7 @@ impl App {
         Vec::new()
     }
 
-    fn to_threads(&mut self) -> Vec<Effect> {
+    fn show_threads(&mut self) -> Vec<Effect> {
         self.screen = Screen::Threads;
         vec![Effect::LoadThreads(self.filter.clone())]
     }
@@ -327,7 +327,7 @@ impl App {
 
     fn thread_key(&mut self, key: Key) -> Vec<Effect> {
         match (self.focus, key) {
-            (_, Key::Ctrl('t')) | (_, Key::Esc) => return self.to_threads(),
+            (_, Key::Ctrl('t')) | (_, Key::Esc) => return self.show_threads(),
             (_, Key::Ctrl('p')) => return self.pick_project(),
             (_, Key::PageUp) => self.scroll_up += 10,
             (_, Key::PageDown) => self.scroll_up = self.scroll_up.saturating_sub(10),
@@ -340,7 +340,7 @@ impl App {
             (Focus::Transcript, Key::Tab | Key::Char('i')) => self.focus = Focus::Input,
             (Focus::Transcript, Key::Char('q')) => self.quit = true,
             (Focus::Transcript, Key::Char('p')) => return self.pick_project(),
-            (Focus::Transcript, Key::Char('t')) => return self.to_threads(),
+            (Focus::Transcript, Key::Char('t')) => return self.show_threads(),
             (Focus::Transcript, Key::Up | Key::Char('k')) => {
                 self.target_sel = self.target_sel.saturating_sub(1);
             }
