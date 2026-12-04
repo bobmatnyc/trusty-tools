@@ -89,3 +89,13 @@ test("a profile with no per-site state starts with nothing removed and nothing l
   assert.deepEqual([f.perms.held, f.perms.removed, f.logs], [true, 0, []]);
   assert.deepEqual(f.localStore, plain(ENROLLED));
 });
+
+// #12619: Connect's reach includes loopback http, so a worker start keeps it, and the last grant's end drops it
+//   with https://*/*.
+test("the loopback reach outlives a worker start and ends with the last grant", async () => {
+  const LOOPBACK = ["http://127.0.0.1/*", "http://localhost/*"];
+  const f = await codeFixture({...standing(), held:true, origins:LOOPBACK});
+  assert.deepEqual([(await f.chrome.permissions.getAll()).origins, f.logs], [["https://*/*", ...LOOPBACK], []]);
+  await f.brokerEnds("g-000000000009");
+  assert.deepEqual([f.perms.held, (await f.chrome.permissions.getAll()).origins], [false, []]);
+});

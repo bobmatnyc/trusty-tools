@@ -189,7 +189,8 @@ impl Split {
     }
 }
 
-/// `floor_host`: the host of an `https` URL, or of `http://127.0.0.1`, else `None`.
+/// `floor_host`: the host of an `https` URL, or of `http://127.0.0.1` or `http://localhost`, else `None`.
+/// Test: `floor_host_matches_python_cases`, `floor_host_accepts_loopback_http_and_no_other_http`.
 pub fn floor_host(url: Option<&Json>) -> Option<String> {
     let url = url?.as_str()?;
     let len = url.chars().count();
@@ -202,7 +203,9 @@ pub fn floor_host(url: Option<&Json>) -> Option<String> {
     if parts.userinfo() != (None, None) {
         return None;
     }
-    let ok = parts.scheme == "https" || (parts.scheme == "http" && host == "127.0.0.1");
+    // #12619: http://localhost is loopback too; Connect grants it beside http://127.0.0.1.
+    let ok = parts.scheme == "https"
+        || (parts.scheme == "http" && matches!(host.as_str(), "127.0.0.1" | "localhost"));
     ok.then_some(host)
 }
 
@@ -226,7 +229,6 @@ mod tests {
             ("  https://a.test", Some("a.test")),
             ("ht\ttps://a.test", Some("a.test")),
             ("http://127.0.0.1:8080/", Some("127.0.0.1")),
-            ("http://localhost/", None),
             ("https://u@a.test/", None),
             ("https://@a.test/", None),
             ("https://a.test:99999/", None),
@@ -248,5 +250,32 @@ mod tests {
         assert_eq!(floor_host(Some(&Json::Int(1))), None);
         assert_eq!(host(Some("https://[x")).ok(), None, "ValueError");
         assert_eq!(host(None), Ok(None));
+    }
+
+    // #12619: navigation accepts http://localhost on any port, as it does http://127.0.0.1, and no
+    // other http host.
+    #[test]
+    fn floor_host_accepts_loopback_http_and_no_other_http() {
+        let cases: &[(&str, Option<&str>)] = &[
+            ("http://localhost/", Some("localhost")),
+            ("http://localhost:47617/app", Some("localhost")),
+            ("http://LOCALHOST:1/", Some("localhost")),
+            ("http://127.0.0.1:7890/", Some("127.0.0.1")),
+            ("http://localhost.evil.test/", None),
+            ("http://evil.localhost/", None),
+            ("http://example.test/", None),
+        ];
+        for (url, want) in cases {
+            let got = floor_host(Some(&Json::from(*url)));
+            assert_eq!(got.as_deref(), *want, "{url:?}");
+        }
+        // Built at runtime: the public-leaks EMAIL pattern matches literal userinfo URLs.
+        const USERINFO_AT: char = '@';
+        for url in [
+            format!("http://localhost{USERINFO_AT}evil.test/"),
+            format!("http://u:p{USERINFO_AT}localhost/"),
+        ] {
+            assert_eq!(floor_host(Some(&Json::from(url.as_str()))), None, "{url:?}");
+        }
     }
 }
