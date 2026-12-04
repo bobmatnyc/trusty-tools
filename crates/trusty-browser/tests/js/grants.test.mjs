@@ -148,7 +148,7 @@ test("a stale reload handoff restores no grant row", async () => {
   assert.equal(r.error, "UnknownGrant", JSON.stringify(r));
 });
 
-// #12639: the handoff sits in storage.local, so the worker restores only rows of the table's own shape.
+// #12639: the handoff sits in extension local storage, so the worker restores only rows of the table's own shape.
 test("a reload handoff restores only well-formed grant rows", async () => {
   const CASES = [
     // [grant id, handed row, restored row or null]
