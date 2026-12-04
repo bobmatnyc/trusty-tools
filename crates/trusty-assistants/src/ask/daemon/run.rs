@@ -15,22 +15,29 @@ use super::{
     AskDaemonError, BUSY_LINE, Bound, EngineFactory, READY_LINE, ServeOptions, data_dir,
     instance_socket_in, resolve_home,
 };
-use crate::ask::AskEngine;
+use crate::ask::{AskEngine, SharedMcp};
+
+// #12655: MCP startup runs before `ready`, so it must fit the client's wait.
+const _: () =
+    assert!(trusty_code::mcp::spawn::HANDSHAKE_TIMEOUT.as_secs() < super::START_BUDGET.as_secs());
 
 /// Run the ask daemon for `raw_id` until it is idle or signalled.
 ///
 /// Why: the process the `ta ask` client starts on demand.
 /// What, in order: refuse an unknown instance; install SIGTERM/SIGINT
 /// handlers; bind the instance socket ([`super::bind`]). `busy` on stdout
-/// means another daemon serves it, and this one exits 0. Otherwise print
-/// `ready`, point stdout at `/dev/null`, and serve. The spawner holds the
+/// means another daemon serves it, and this one exits 0. Otherwise start the
+/// MCP servers every ask shares (#12655; each is bounded by the 10 s
+/// handshake, inside the client's 15 s start budget), print `ready`, point
+/// stdout at `/dev/null`, and serve. The spawner holds the
 /// daemon's stdin; its EOF is the release the idle exit waits for, so a
 /// daemon run by hand from a terminal stays until that terminal closes stdin
 /// or sends a signal. Lifecycle lines go to stderr, the instance log when
 /// spawned. A bind failure is an error before `ready`, which the client
 /// reports with the log path.
 /// Test: `ask_starts_the_daemon_on_demand_and_it_exits_idle`,
-/// `a_second_ask_reuses_the_running_daemon` (`tests/ask_daemon.rs`).
+/// `a_second_ask_reuses_the_running_daemon` (`tests/ask_daemon.rs`); the
+/// shared MCP set is `engines_sharing_the_set_spawn_each_server_once`.
 pub async fn run_daemon(raw_id: &str) -> Result<(), AskDaemonError> {
     init_tracing();
     let home = resolve_home(None, raw_id)?;
@@ -58,6 +65,22 @@ pub async fn run_daemon(raw_id: &str) -> Result<(), AskDaemonError> {
         }
         Bound::Serving(daemon) => daemon,
     };
+    // #12655: one MCP set per daemon, started before `ready` so the cold
+    // start is paid once and never by an ask; every engine shares it.
+    let mcp = SharedMcp::default();
+    let factory: EngineFactory = {
+        let home = home.clone();
+        let mcp = mcp.clone();
+        Arc::new(move || {
+            AskEngine::production(home.clone()).map(|e| e.with_shared_mcp(mcp.clone()))
+        })
+    };
+    match factory() {
+        Ok(engine) => engine.start_mcp().await,
+        Err(e) => {
+            tracing::warn!(error = %e, "ask daemon: no engine; MCP servers start with the first ask")
+        }
+    }
     announce(READY_LINE)?;
     silence_stdout();
     let pid = std::process::id();
@@ -66,10 +89,6 @@ pub async fn run_daemon(raw_id: &str) -> Result<(), AskDaemonError> {
         socket.display()
     ));
 
-    let factory: EngineFactory = {
-        let home = home.clone();
-        Arc::new(move || AskEngine::production(home.clone()))
-    };
     let options = ServeOptions {
         health_socket,
         own_uid: trusty_common::uds::self_uid(),

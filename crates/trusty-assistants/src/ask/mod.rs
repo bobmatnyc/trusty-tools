@@ -10,6 +10,8 @@
 //!   operator's `servers.toml`.
 //! - [`AskEngine`] — the same ask with the adapter and the MCP config path
 //!   injectable; [`AskEngine::ask_with_cancel`] takes a per-ask cancel flag.
+//! - [`SharedMcp`] — the MCP set one daemon starts once for all its asks
+//!   (#12655).
 //! - `config` — the `[ask]` table ([`AskSettings`]).
 //! - `tools` — the read-only registry ([`build_registry`]).
 //! - `okg_search` — [`OkgSearchTool`].
@@ -92,6 +94,21 @@ pub async fn ask(home: &AssistantHome, question: &str) -> Result<String, AskErro
     AskEngine::production(home.clone())?.ask(question).await
 }
 
+/// The MCP tool set one daemon starts once and every ask of it reuses.
+///
+/// Why: #12655 — each ask spawned every MCP server again, so the first ask
+/// waited for the slowest cold handshake (about 10 s for a cold
+/// `trusty-search serve`), and a tool list that changed between asks broke
+/// the prompt cache.
+/// What: a cell filled by the first [`AskEngine::start_mcp`] or ask of any
+/// engine holding a clone; later callers get the same set, and a caller that
+/// arrives while it is starting waits for it. Each server keeps the full
+/// handshake bound; none is dropped while it is still starting.
+/// Test: `tests::mcp_startup_tests::a_slow_server_is_in_every_request_and_spawned_once`,
+/// `tests::mcp_startup_tests::engines_sharing_the_set_spawn_each_server_once`.
+#[derive(Clone, Default)]
+pub struct SharedMcp(Arc<tokio::sync::OnceCell<Arc<McpToolSet>>>);
+
 /// Where the MCP server list comes from.
 #[derive(Debug, Clone)]
 enum McpSource {
@@ -115,6 +132,8 @@ pub struct AskEngine {
     mcp: McpSource,
     /// What each ask is for; picks the model (#12453).
     kind: AskKind,
+    /// #12655: the MCP set, loaded once and shared with other engines.
+    mcp_set: SharedMcp,
 }
 
 impl AskEngine {
@@ -125,6 +144,35 @@ impl AskEngine {
             llm,
             mcp: McpSource::Live,
             kind: AskKind::Ask,
+            mcp_set: SharedMcp::default(),
+        }
+    }
+
+    /// Use `shared` as this engine's MCP set, so engines built per ask by one
+    /// daemon spawn each server once (#12655).
+    /// Test: `tests::mcp_startup_tests::engines_sharing_the_set_spawn_each_server_once`.
+    #[must_use]
+    pub fn with_shared_mcp(mut self, shared: SharedMcp) -> Self {
+        self.mcp_set = shared;
+        self
+    }
+
+    /// Start this engine's MCP servers now, before any ask.
+    ///
+    /// Why: #12655 — the daemon pays the cold start before it reports ready,
+    /// so its first ask lists every server's tools without waiting on them.
+    /// What: fills the shared set as the first ask would. A `config.toml` that
+    /// cannot be read is warned about and starts nothing; the ask then fails
+    /// with the same config error it always has.
+    /// Test: `tests::mcp_startup_tests::engines_sharing_the_set_spawn_each_server_once`.
+    pub async fn start_mcp(&self) {
+        match self.project_root() {
+            Ok(root) => {
+                self.mcp_tools(&root).await;
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "ask: config unreadable; MCP servers start with the first ask");
+            }
         }
     }
 
@@ -220,10 +268,7 @@ impl AskEngine {
             .read_instructions()
             .map_err(AskError::Instructions)?;
         let config = read_home_config(&self.home).map_err(AskError::Config)?;
-        let project_root = config
-            .as_ref()
-            .and_then(|c| c.project_dir.clone())
-            .unwrap_or_else(|| self.home.path().to_path_buf());
+        let project_root = project_root_of(&self.home, config.as_ref());
         let limits = config
             .map(|c| c.ask)
             .unwrap_or_default()
@@ -236,7 +281,9 @@ impl AskEngine {
         let turns = log.load()?.turns;
 
         // #12453: the home, not only its OKG, so `propose_handoff` is bound to it.
-        let tools = build_registry(&self.home, &self.load_mcp(&project_root).await);
+        // #12655: the set is loaded once per engine group, never per ask.
+        let mcp = self.mcp_tools(&project_root).await;
+        let tools = build_registry(&self.home, &mcp);
         // #11650: a dead or broken MCP server must not be silent.
         tools.diagnostics.log();
         if !tools.excluded.is_empty() {
@@ -289,6 +336,26 @@ impl AskEngine {
         Ok(answer.to_string())
     }
 
+    /// The project root `config.toml` names, read for [`AskEngine::start_mcp`].
+    fn project_root(&self) -> Result<PathBuf, AskError> {
+        let config = read_home_config(&self.home).map_err(AskError::Config)?;
+        Ok(project_root_of(&self.home, config.as_ref()))
+    }
+
+    /// The shared MCP set, loaded by [`AskEngine::load_mcp`] on first use.
+    ///
+    /// What: #12655 — the first caller loads; a caller arriving meanwhile
+    /// waits for that load. The instance's `[mcp]` table and project root are
+    /// read at that load, so a change to either reaches the next daemon.
+    async fn mcp_tools(&self, project_root: &Path) -> Arc<McpToolSet> {
+        let set = self
+            .mcp_set
+            .0
+            .get_or_init(|| async { Arc::new(self.load_mcp(project_root).await) })
+            .await;
+        Arc::clone(set)
+    }
+
     /// Load the MCP tool set from this engine's source.
     ///
     /// What: #11650 — spawns only the servers with at least one allowlisted
@@ -297,9 +364,11 @@ impl AskEngine {
     /// [`mcp_scope::scoped_servers`], and spawns an instance-scoped server
     /// (`slack-mcp`) only when that table lists it ([`mcp_scope::ask_wants`]).
     /// A malformed table is warned about and reads as no table; a scoped file
-    /// that cannot be written loads no MCP server.
+    /// that cannot be written loads no MCP server. Every server gets the full
+    /// handshake bound (#12655); callers go through [`AskEngine::mcp_tools`].
     /// Test: `tests::engine_tests::only_servers_with_allowlisted_tools_are_spawned`,
-    /// `tests::mcp_scope_tests::another_instance_gets_no_slack_tool`.
+    /// `tests::mcp_scope_tests::another_instance_gets_no_slack_tool`,
+    /// `tests::mcp_startup_tests::a_slow_server_is_in_every_request_and_spawned_once`.
     async fn load_mcp(&self, project_root: &Path) -> McpToolSet {
         let read = read_overrides(&self.home);
         if let Some(error) = &read.error {
@@ -332,6 +401,17 @@ impl AskEngine {
             }
         }
     }
+}
+
+/// The project root for MCP resolution: `config.toml`'s `project_dir`, else
+/// the home itself.
+fn project_root_of(
+    home: &AssistantHome,
+    config: Option<&crate::assistants::AssistantHomeConfig>,
+) -> PathBuf {
+    config
+        .and_then(|c| c.project_dir.clone())
+        .unwrap_or_else(|| home.path().to_path_buf())
 }
 
 /// The info line one ask logs: instance, kind and resolved model (#12453).
