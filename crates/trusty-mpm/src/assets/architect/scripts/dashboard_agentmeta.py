@@ -75,7 +75,7 @@ def _read(path):
         except OSError:
             _log("a meta file cannot be read")
             return None, True   # a permission fix does not change the mtime: never cached
-        except ValueError:   # malformed JSON, or bytes that are not UTF-8
+        except (ValueError, RecursionError):   # malformed JSON, bytes that are not UTF-8, or nesting deeper than the parser allows
             _log("a meta file is not valid UTF-8 JSON")
     if key is not None:
         if len(_memo) >= META_KEEP:

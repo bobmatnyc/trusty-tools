@@ -1,7 +1,7 @@
 """Root dashboard: the Worktrees view (dashboard_agentmeta, GET /api/harness `worktree_meta`, templates/dashboard/index.html).
 
 Covers: the agent details read from agent-<id>.meta.json for the listed agent worktrees only (bounded read, cache by (size, mtime_ns), bounded cache),
-the last event time per shown session, each failure arm (missing, unreadable, oversized, malformed, non-UTF-8, wrong shape, wrong-typed fields, bad mtime)
+the last event time per shown session, each failure arm (missing, unreadable, oversized, malformed, non-UTF-8, too deeply nested, wrong shape, wrong-typed fields, bad mtime)
 giving fewer details and one deduplicated stderr line, the snapshot field, and the page: menu entry, entry assembly (tags, sort, dedup), collapsed and
 expanded rows, the Sessions-view context (project, goal, goals, tasks, blockers, decisions), junk and null inputs, and the loading and failed states.
 Synthetic data only; the real claude config and sessions are never read.
@@ -155,6 +155,12 @@ class TestFailureArms(Base):
         am._LOGGED.clear()
         am._memo.clear()
         self.meta("sid-1", "a1", b'{"description": "\xff\xfe"}')
+        self.one_line("not valid UTF-8 JSON", self.run_it(earlier=[]))
+
+    def test_a_deeply_nested_file_under_the_cap_gives_no_details_and_one_line(self):
+        # json.loads raises RecursionError, not ValueError, for ~16k nested "["; 16000 bytes is under META_MAX
+        self.meta("sid-1", "a1", b"[" * 16000)
+        self.assertLess(16000, am.META_MAX)
         self.one_line("not valid UTF-8 JSON", self.run_it(earlier=[]))
 
     def test_the_wrong_shape(self):

@@ -3,7 +3,7 @@
 Covers: the orphan reason from the tm daemon's sessions.json (running at restart, ended earlier, unknown), the current Claude session id from the
 events rows and the daemon record, the `era` label on agent worktrees of a shown session, one entry per former tmux session merging all its
 Claude session ids and listed only while an agent worktree of it exists on disk, the sessions.json location and its bounded, cached read, each failure arm
-(missing, unreadable, oversized, malformed, wrong shape, odd timestamps) giving "unknown" and one deduplicated stderr line, and both pages' tags.
+(missing, unreadable, oversized, malformed, too deeply nested, wrong shape, odd timestamps) giving "unknown" and one deduplicated stderr line, and both pages' tags.
 Synthetic data and a fixture sessions.json only; the real file is never read.
 Test: tests/test_dashboard_former.py
 """
@@ -238,6 +238,13 @@ class TestFailureArms(Base):
             p = os.path.join(self.tmp, "bad.json")
             open(p, "wb").write(raw)
             self.assertArm(lambda: p, "not valid JSON")
+
+    def test_deeply_nested_json_under_the_cap_says_unknown_and_never_raises(self):
+        # json.loads raises RecursionError, not ValueError, for ~100k nested "["; 100000 bytes is under DAEMON_MAX
+        p = os.path.join(self.tmp, "deep.json")
+        open(p, "wb").write(b"[" * 100000)
+        self.assertLess(100000, fo.DAEMON_MAX)
+        self.assertArm(lambda: p, "not valid JSON")
 
     def test_the_wrong_shape(self):
         for doc in ([1, 2], {"sessions": [1]}, {"other": {}}, None):

@@ -90,7 +90,7 @@ def daemon_records(path):
             why = None if len(data) <= DAEMON_MAX else "the file is larger than %d bytes; it was not read" % DAEMON_MAX
         except OSError:
             recs, why = None, "the file cannot be read"
-        except ValueError:   # malformed JSON, or bytes that are not UTF-8
+        except (ValueError, RecursionError):   # malformed JSON, bytes that are not UTF-8, or nesting deeper than the parser allows
             recs, why = None, "the file is not valid JSON"
         recs = recs.get("sessions") if isinstance(recs, dict) else None
         if isinstance(recs, dict):
