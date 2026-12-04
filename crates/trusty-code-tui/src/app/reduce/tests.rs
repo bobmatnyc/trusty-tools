@@ -572,28 +572,30 @@ fn apply_down_is_noop_when_not_navigating_history() {
     assert!(app.history_idx.is_none());
 }
 
-/// Direct port of tagent's `repl_app_up_arrow_when_busy_signals_cancel` —
-/// the busy-cancel half of Up survives #8181's change to what Up recalls.
+/// #12453 (I2): was tagent's `repl_app_up_arrow_when_busy_signals_cancel`.
+/// A busy Up still recalls the newest entry but no longer cancels; Ctrl-C
+/// is the cancel key (DOC-50, DOC-76).
 #[test]
-fn apply_up_signals_cancel_and_recalls_when_busy() {
+fn apply_up_recalls_without_cancelling_when_busy() {
     let mut app = ReplApp::new("demo", "u");
     submit(&mut app, "long task");
     app.busy = true;
     apply(&mut app, key(KeyCode::Up));
-    assert!(app.pending_cancel, "busy Up must signal cancel");
+    assert!(!app.pending_cancel, "busy Up must NOT signal cancel");
+    assert!(app.busy, "the turn is still running");
     assert_eq!(app.input_buf, "long task", "must recall the newest entry");
 }
 
-/// tagent's cancel signal fires unconditionally on `thinking`, ahead of
-/// (and independent of) the recall — pins that the ordering isn't
-/// accidentally coupled to history being non-empty.
+/// #12453 (I2): with nothing to recall, a busy Up is a full no-op — it
+/// neither cancels nor touches the composer.
 #[test]
-fn apply_up_signals_cancel_even_with_no_history() {
+fn apply_up_does_not_cancel_when_busy_with_no_history() {
     let mut app = ReplApp::new("demo", "u");
     app.busy = true;
     assert!(app.history.is_empty());
     apply(&mut app, key(KeyCode::Up));
-    assert!(app.pending_cancel);
+    assert!(!app.pending_cancel);
+    assert!(app.busy);
     assert!(app.input_buf.is_empty());
 }
 

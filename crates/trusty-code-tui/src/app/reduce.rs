@@ -743,18 +743,16 @@ fn apply_key(app: &mut ReplApp, key: KeyInput) {
     }
 }
 
-/// Up-arrow: walk one step back through [`ReplApp::history`], and — while
-/// [`ReplApp::busy`] — ALSO signal [`ReplApp::pending_cancel`].
+/// Up-arrow: walk one step back through [`ReplApp::history`], busy or not.
 ///
 /// Why: #8181. This used to recall [`ReplApp::last_prompt`], a single
 /// snapshot overwritten on every submit, so a second press repeated the
 /// first and `KeyCode::Down` (which calls [`ReplApp::history_next`]) never
 /// had an index to walk forward from. Walking [`ReplApp::history`] is the
 /// readline behavior the owner asked for and is what makes the already-wired
-/// Down arm live. The busy-cancel half is unchanged tagent parity
-/// (`crates/trusty-agents/src/repl/tui/keys.rs`): it fires independent of
-/// whether anything is recallable, and the composer's `↑ to cancel` hint
-/// depends on it.
+/// Down arm live. #12453 (I2): Up no longer cancels a running turn; DOC-50
+/// and DOC-76 bind cancel to Ctrl-C only, and a busy Up would kill the turn
+/// while the operator edits a queued line.
 /// What: the composer is a single ROW — [`crate::widgets::input_composer`]
 /// renders `input_buf` on one line, showing a queued newline as a `⏎` glyph
 /// (#8240) rather than wrapping — so readline's "history only when the
@@ -767,13 +765,12 @@ fn apply_key(app: &mut ReplApp, key: KeyInput) {
 /// [`tests::apply_down_walks_forward_and_restores_the_draft`],
 /// [`tests::apply_up_clamps_at_the_oldest_entry`],
 /// [`tests::apply_down_is_noop_when_not_navigating_history`],
-/// [`tests::apply_up_signals_cancel_and_recalls_when_busy`],
-/// [`tests::apply_up_signals_cancel_even_with_no_history`],
+/// [`tests::apply_up_recalls_without_cancelling_when_busy`],
+/// [`tests::apply_up_does_not_cancel_when_busy_with_no_history`],
+/// `app::turns::tests::apply_up_mid_turn_keeps_the_turn_and_the_queue`,
 /// [`tests::apply_up_is_noop_when_idle_and_history_is_empty`].
 fn apply_up(app: &mut ReplApp) {
-    if app.busy {
-        app.pending_cancel = true;
-    }
+    // #12453 (I2): Up is history only; Ctrl-C is the cancel key (DOC-50, DOC-76).
     // #8181: was a single-level `last_prompt` recall; `history_prev` walks
     // the whole session's submissions and is what gives Down an index.
     app.history_prev();

@@ -338,6 +338,8 @@ impl EngineState {
     /// stream resumes after the previous turn's events instead of replaying
     /// them, and every envelope goes through [`TurnFeed::forward`], which
     /// also feeds the TUI's turn view.
+    /// Test: `session_events_tests::stream_client_reconnects_after_a_truncated_tail`,
+    /// `session_events_tests::a_second_turn_resumes_after_the_first_turns_last_seq`.
     pub(super) async fn pump_session_events(
         &self,
         session_id: &str,

@@ -313,6 +313,45 @@ fn a_cancelled_turn_releases_the_queue() {
     assert_eq!(app.pending_submit.as_deref(), Some("next"));
 }
 
+/// #12453 (I2): Up mid-turn, while a line waits in the queue and another is
+/// being typed, walks history only. The turn keeps running, the queue keeps
+/// its line, and Ctrl-C is still what stages the cancel.
+#[test]
+fn apply_up_mid_turn_keeps_the_turn_and_the_queue() {
+    let mut app = app();
+    type_and_enter(&mut app, "long job");
+    assert_eq!(app.pending_submit.take().as_deref(), Some("long job"));
+    type_and_enter(&mut app, "next");
+    app.set_input("draft".to_string());
+
+    apply(
+        &mut app,
+        ReplEvent::Key(KeyInput {
+            code: KeyCode::Up,
+            modifiers: KeyModifiers::default(),
+        }),
+    );
+
+    assert!(!app.pending_cancel, "Up must not cancel the running turn");
+    assert!(app.busy, "the turn is still running");
+    assert_eq!(app.turns.view.turns()[0].status(), TurnStatus::Running);
+    assert_eq!(app.turns.view.queued().collect::<Vec<_>>(), vec!["next"]);
+    assert!(app.pending_submit.is_none(), "nothing left the queue");
+    assert_ne!(app.input_buf, "draft", "Up recalled a history entry");
+
+    apply(
+        &mut app,
+        ReplEvent::Key(KeyInput {
+            code: KeyCode::Char('c'),
+            modifiers: KeyModifiers {
+                ctrl: true,
+                ..KeyModifiers::default()
+            },
+        }),
+    );
+    assert!(app.pending_cancel, "Ctrl-C still stages the cancel");
+}
+
 /// The daemon's own turn end, ahead of the done chunk, closes the turn with
 /// the daemon's outcome; the done chunk then changes nothing.
 #[test]

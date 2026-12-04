@@ -33,9 +33,10 @@
 //! tagent's actual `keys.rs`/`app.rs`, not just its doc comments — one round
 //! of review on this slice caught a doc/reality drift in tagent itself, see
 //! history below):
-//! - Up-arrow, when `Self::busy`, sets `Self::pending_cancel` — mirrors
-//!   `crates/trusty-agents/src/repl/tui/keys.rs`'s real `KeyCode::Up` arm.
-//!   What Up RECALLS diverges (#8181, see the divergence list below).
+//! - #12453 (I2): Up-arrow no longer sets `Self::pending_cancel` when
+//!   `Self::busy` (tagent's `KeyCode::Up` arm does); Ctrl-C is the only
+//!   cancel key, per DOC-50 and DOC-76. What Up RECALLS diverges too
+//!   (#8181, see the divergence list below).
 //! - Ctrl-E, with an empty input buffer and a non-`None`
 //!   `Self::last_bash_block`, pastes only that block's first non-blank
 //!   line (not the whole block) — matches
@@ -99,8 +100,8 @@
 //!   `history_next` against a `history_idx` nothing ever sets, so Down is a
 //!   no-op there. This crate wires Up to `Self::history_prev` instead, which
 //!   makes both arms live: Up steps older through `Self::history`, Down
-//!   steps newer and restores the in-progress draft at the end. The
-//!   busy-cancel half of Up is unchanged.
+//!   steps newer and restores the in-progress draft at the end. Up never
+//!   cancels (#12453 (I2)).
 //!
 //! # Spec References
 //! - [`SPEC-TTUI-03~draft`](docs/specs/DOC-50-tcode-tui-claude-code-clone.md#SPEC-TTUI-03~draft) — §3.2, the generalization layer.
