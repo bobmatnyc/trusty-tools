@@ -220,7 +220,7 @@ def sized(target):
     return files
 
 
-MIX = "\u00e9\u65e5\U0001F600" * 6   # e-acute (2 UTF-8 bytes), CJK (3), an astral emoji (4; a surrogate pair in JSON)
+MIX = ("\u00e9\u65e5" + chr(0x1F600)) * 6   # e-acute (2 UTF-8 bytes), CJK (3), an astral emoji (4; a surrogate pair in JSON)
 
 
 def straddle(offset):
