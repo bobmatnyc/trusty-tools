@@ -24,7 +24,7 @@
 #   also sets TCODE_MOCK_LLM_RECORD_LOG=<dir>/mock-requests.log; the mock
 #   appends one line per model request,
 #   {"ts_ms":<epoch ms>,"call":<n per ask, from 0>,"tools":[<names>]}, and
-#   answers as echo. The daemon logs `ready at <epoch ms> ms as pid N` in the
+#   answers as echo. The daemon logs `ready at <epoch ms> ms, pid N` in the
 #   instance log when it prints `ready`; the launcher prints those lines, the
 #   record log, and `ask N start_ms=/end_ms=` around each ask.
 #   --mcp-stubs (#12655): writes <config dir>/.trusty-tools/mcp/servers.toml

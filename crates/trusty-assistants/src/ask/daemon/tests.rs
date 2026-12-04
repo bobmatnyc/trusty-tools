@@ -900,13 +900,12 @@ fn an_explicit_aws_directive_is_honoured_and_a_bad_rust_log_keeps_the_guard() {
 }
 
 /// #12655: the ready line names epoch ms and pid, and none of the substrings
-/// the idle checks count.
+/// the serving/exit parsers match.
 #[test]
 fn the_ready_log_line_carries_epoch_ms_and_pid() {
     let line = super::run::ready_log_line("e2e", 42, 1_733_350_000_123);
-    assert_eq!(
-        line,
-        "ask daemon `e2e`: ready at 1733350000123 ms as pid 42"
-    );
-    assert!(!line.contains(": serving ") && !line.contains(" exited ("));
+    assert_eq!(line, "ask daemon `e2e`: ready at 1733350000123 ms, pid 42");
+    for parsed in [": serving ", " as pid ", ": pid ", " exited ("] {
+        assert!(!line.contains(parsed), "{parsed:?} in {line}");
+    }
 }

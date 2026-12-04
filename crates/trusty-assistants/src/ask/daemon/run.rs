@@ -123,12 +123,12 @@ fn epoch_ms() -> u128 {
 /// Why: #12655 — the `ta ask` client reads the stdout `ready` line, so a live
 /// check cannot see when it came; this separate stderr line carries the time
 /// and leaves the stdout contract unchanged.
-/// What: ``ask daemon `<id>`: ready at <epoch ms> ms as pid <pid>``. It holds
-/// neither `: serving ` nor ` exited (`, the substrings the launcher and the
-/// tests count.
+/// What: ``ask daemon `<id>`: ready at <epoch ms> ms, pid <pid>``. It holds
+/// none of `: serving `, ` as pid `, `: pid ` or ` exited (`, the substrings
+/// the launchers and `tests/ask_daemon.rs` parse.
 /// Test: `tests::the_ready_log_line_carries_epoch_ms_and_pid`.
 pub(super) fn ready_log_line(id: &str, pid: u32, ready_ms: u128) -> String {
-    format!("ask daemon `{id}`: ready at {ready_ms} ms as pid {pid}")
+    format!("ask daemon `{id}`: ready at {ready_ms} ms, pid {pid}")
 }
 
 /// Append one lifecycle line to stderr in a single write, so lines from

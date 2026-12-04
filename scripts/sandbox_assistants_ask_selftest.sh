@@ -70,7 +70,7 @@ if [ "$1" = "ask-daemon" ]; then
   sock="$data/trusty-agents-$2.sock"
   : > "$sock"
   trap 'printf "ask daemon \`%s\`: pid %s exited (signalled)\n" "$2" "$$" >> "$log"; /bin/rm -f "$sock"; exit 0' TERM
-  printf 'ask daemon `%s`: ready at 1 ms as pid %s\n' "$2" "$$" >> "$log"
+  printf 'ask daemon `%s`: ready at 1 ms, pid %s\n' "$2" "$$" >> "$log"
   printf 'ask daemon `%s`: serving %s as pid %s\n' "$2" "$sock" "$$" >> "$log"
   echo ready
   while :; do /bin/sleep 1 & wait $!; done
@@ -201,7 +201,7 @@ run s7 --dir "$dir" --role personal --warm personal hi
 [ "$RC" -eq 0 ] || fail "warm: exit $RC: $(cat "$WORK/s7.out")"
 [ "$(wc -l < "$dir/asks" 2>/dev/null | tr -d ' ')" = 2 ] || fail "warm: want 2 asks on one daemon"
 grep -q 'ask 2 start_ms=[0-9]' "$WORK/s7.out" || fail "warm: no ask 2 start stamp"
-grep -q ': ready at 1 ms as pid' "$WORK/s7.out" || fail "warm: ready line not printed"
+grep -q ': ready at 1 ms, pid' "$WORK/s7.out" || fail "warm: ready line not printed"
 wpid="$(sed -n 's/.*--warm: sent TERM to daemon pid \([0-9]*\)$/\1/p' "$WORK/s7.out")"
 [ -n "$wpid" ] || fail "warm: no TERM to the daemon pid"
 grep -q 'idle: no daemon serves personal' "$WORK/s7.out" || fail "warm: daemon not idle after TERM"
