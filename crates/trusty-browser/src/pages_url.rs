@@ -226,7 +226,6 @@ mod tests {
             ("  https://a.test", Some("a.test")),
             ("ht\ttps://a.test", Some("a.test")),
             ("http://127.0.0.1:8080/", Some("127.0.0.1")),
-            ("http://localhost/", None),
             ("https://u@a.test/", None),
             ("https://@a.test/", None),
             ("https://a.test:99999/", None),
@@ -248,5 +247,26 @@ mod tests {
         assert_eq!(floor_host(Some(&Json::Int(1))), None);
         assert_eq!(host(Some("https://[x")).ok(), None, "ValueError");
         assert_eq!(host(None), Ok(None));
+    }
+
+    // #12619: navigation accepts http://localhost on any port, as it does http://127.0.0.1, and no
+    // other http host.
+    #[test]
+    fn floor_host_accepts_loopback_http_and_no_other_http() {
+        let cases: &[(&str, Option<&str>)] = &[
+            ("http://localhost/", Some("localhost")),
+            ("http://localhost:47617/app", Some("localhost")),
+            ("http://LOCALHOST:1/", Some("localhost")),
+            ("http://127.0.0.1:7890/", Some("127.0.0.1")),
+            ("http://localhost.evil.test/", None),
+            ("http://evil.localhost/", None),
+            ("http://localhost@evil.test/", None),
+            ("http://u:p@localhost/", None),
+            ("http://example.test/", None),
+        ];
+        for (url, want) in cases {
+            let got = floor_host(Some(&Json::from(*url)));
+            assert_eq!(got.as_deref(), *want, "{url:?}");
+        }
     }
 }

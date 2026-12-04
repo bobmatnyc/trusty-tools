@@ -149,6 +149,22 @@ test("an opened tab is a background tab and a closed tab is gone", async () => {
   assert.deepEqual(removed, [12]);
 });
 
+// #12619: an agent opens loopback http pages on any port, localhost as well as 127.0.0.1, and no other http.
+test("a tab opens on loopback http on any port and on no other http host", async () => {
+  const f = await codeFixture();
+  const {grant} = await connectGrant(f);
+  const {created} = tabSeams(f);
+  for (const url of ["http://localhost:47617/app", "http://localhost/", "http://127.0.0.1:7890/"]) {
+    const r = await f.command("page_open_tab", {grant, url});
+    assert.equal(r.ok, true, url + " " + JSON.stringify(r));
+  }
+  for (const url of ["http://localhost.evil.test/", "http://evil.localhost/", "http://localhost@evil.test/",
+    "http://u:p@localhost/", "http://example.test/"]) {
+    assert.equal((await f.command("page_open_tab", {grant, url})).error, "InvalidUrl", url);
+  }
+  assert.deepEqual(created.map(c => c.url), ["http://localhost:47617/app", "http://localhost/", "http://127.0.0.1:7890/"]);
+});
+
 test("a close for a tab the worker cannot find answers TabNotFound and removes nothing", async () => {
   const f = await codeFixture();
   const {grant} = await connectGrant(f);
