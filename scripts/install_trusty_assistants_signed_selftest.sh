@@ -82,6 +82,9 @@ fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 SUT="$SCRIPT_DIR/install-trusty-assistants-signed.sh"
+# The codesign identifier the installer pins; `*_IDENTIFIER` keeps it out of
+# the launchd-label scan (#5438).
+readonly SLACK_IDENTIFIER="com.trusty.slack-mcp"
 WORK="$(mktemp -d /tmp/tasig.XXXXXX)"
 WORK="$(cd "$WORK" && pwd -P)"
 trap 'rm -rf "$WORK"' EXIT
@@ -509,7 +512,7 @@ slack_fresh() {
 
 # slack-wrong-team / slack-wrong-id: a binary that fails the code requirement
 # exits 1, is not UNCHANGED and is not re-signed (#12453 M2).
-for c in "wrong-team com.trusty.slack-mcp OTHERTEAMX" "wrong-id com.other.tool TEAMSTUBX"; do
+for c in "wrong-team $SLACK_IDENTIFIER OTHERTEAMX" "wrong-id com.other.tool TEAMSTUBX"; do
   # shellcheck disable=SC2086  # word-split on purpose
   set -- $c
   name="slack-$1"
