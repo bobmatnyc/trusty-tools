@@ -203,6 +203,10 @@ catalog sync	NETWORK	$H	catalog sync --force	-	0	-	excluded (rule 4: only conten
 catalog ls	SAFE	$H	catalog ls --json	-	0	-	after catalog sync
 catalog status	SAFE	$H	catalog status --json	-	0	-	
 catalog apply	NETWORK	$H	catalog apply	-	0	-	excluded (rule 4: only content update runs). sync (cached TTL after catalog sync: 0 calls) then local redeploy
+skills source add	NETWORK	$H	skills source add https://example.invalid/o/skills.git	-	0	-	excluded (rule 4): writes $H/.trusty-mpm/config.toml, then clones the source over the network (#10184)
+skills source list	SAFE	$H	skills source list	-	0	-	reads config.toml and the sync state; no source in the gate home
+skills source remove	SAFE	$H	skills source remove gate-none	-	0	no skill source named	no source registered in the gate home; nothing written
+skills sync	SAFE	$H	skills sync	-	0	-	no source configured in the gate home: no git call
 ticket	SKIP	-	-	-	-	-	issue to branch to PR to close: writes to GitHub
 issue seed-labels	SKIP	-	-	-	-	-	creates labels in a real repo
 issue transition	SKIP	-	-	-	-	-	edits issue labels

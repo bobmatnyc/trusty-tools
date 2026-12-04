@@ -150,6 +150,10 @@ use doctor_skill_unmanaged::check_skill_unmanaged;
 #[path = "doctor_skill_project_tier.rs"]
 mod doctor_skill_project_tier;
 use doctor_skill_project_tier::check_skill_project_tier;
+// #10184: configured git skill sources and their freshness.
+#[path = "doctor_skill_sources.rs"]
+mod doctor_skill_sources;
+use doctor_skill_sources::check_skill_sources;
 
 // #4947: the skill mirror of `agent_reachability`. Every probe above audits
 // something INSIDE the tiers it is handed — checksums, a deploy ledger, a
@@ -503,7 +507,7 @@ use doctor_sidecars::{check_memory, check_search};
 /// the one tm-managed `CLAUDE_CONFIG_DIR` tier and nowhere else, so
 /// `check_agents`/`check_agent_skills` probe `paths.agent_deploy_dir()`, which
 /// is the same directory whether or not a `project_dir` was supplied.
-/// Test: `run_doctor_produces_eighty_four_checks`,
+/// Test: `run_doctor_produces_eighty_five_checks`,
 /// `agents_check_probes_the_managed_config_tier_not_the_workspace`.
 pub async fn run_doctor(
     project_dir: Option<&Path>,
@@ -624,6 +628,8 @@ pub(crate) async fn run_doctor_with_claims(
         // #6586: and this reports the duplicates the ruling retired — a bundled
         // skill still sitting in a project's own tier, which no deploy refreshes.
         check_skill_project_tier(&paths, project_dir),
+        // #10184: git skill sources, their last sync and any clash.
+        check_skill_sources(&FrameworkPaths::default().root),
         check_legacy_instruction_sources(&home),
         // #4286: the five `.trusty-mpm/` override files are no longer read. A
         // leftover file means the project's instructions stopped reaching the
@@ -1073,7 +1079,7 @@ fn replace_row(
 /// managed Claude config dir, then calls
 /// [`doctor_auto_memory::check_auto_memory`].
 /// Test: the three verdicts are covered directly in `doctor_auto_memory_tests`;
-/// this wiring is covered by `run_doctor_produces_eighty_four_checks`.
+/// this wiring is covered by `run_doctor_produces_eighty_five_checks`.
 async fn auto_memory_row(
     project_dir: Option<&Path>,
     home: &Path,

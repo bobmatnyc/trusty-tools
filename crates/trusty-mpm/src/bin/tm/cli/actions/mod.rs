@@ -68,6 +68,11 @@ mod services;
 mod sessctl;
 mod session;
 mod shell;
+// #10184: `tm skills source|sync`.
+mod skills;
+#[cfg(test)]
+#[path = "skills_tests.rs"]
+mod skills_tests;
 mod slack;
 mod telegram;
 // #5843: the `tm wait` condition-poll primitive's flag set.
@@ -116,6 +121,7 @@ pub(crate) use services::ServicesAction;
 pub(crate) use sessctl::SessctlAction;
 pub(crate) use session::SessionAction;
 pub(crate) use shell::ShellArg;
+pub(crate) use skills::{SkillSourceAction, SkillsAction};
 pub(crate) use slack::SlackCmd;
 pub(crate) use telegram::TelegramCmd;
 pub(crate) use wait::{WaitArgs, WaitFor};

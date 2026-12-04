@@ -85,6 +85,18 @@ pub trait GitBackend: Send + Sync {
     /// `git -C dir reset --hard FETCH_HEAD` — works for branches, tags, and SHAs.
     /// Test: FakeGitBackend returns Ok(()) without performing real git operations.
     fn fetch_and_reset(&self, dir: &Path, git_ref: &str) -> Result<(), ProvisionError>;
+
+    /// Return the commit `HEAD` names in the checkout at `dir`.
+    ///
+    /// Why (#10184): a git skill source records which commit its copies came from.
+    /// What: the default reports "unsupported"; [`RealGitBackend`] runs
+    /// `git rev-parse HEAD`.
+    /// Test: `sync_via_a_local_bare_repo`.
+    fn head_commit(&self, _dir: &Path) -> Result<String, ProvisionError> {
+        Err(ProvisionError::Git(
+            "head_commit is not supported by this backend".into(),
+        ))
+    }
 }
 
 /// Real git backend that shells out to the `git` binary.
@@ -241,6 +253,23 @@ impl GitBackend for RealGitBackend {
         } else {
             let stderr = String::from_utf8_lossy(&reset.stderr);
             Err(ProvisionError::Git(format!("git reset failed: {stderr}")))
+        }
+    }
+
+    fn head_commit(&self, dir: &Path) -> Result<String, ProvisionError> {
+        let dir_s = dir.to_string_lossy();
+        let out = self
+            .command()
+            .args(["-C", &dir_s, "rev-parse", "HEAD"])
+            .output()
+            .map_err(|e| ProvisionError::Git(format!("git rev-parse exec failed: {e}")))?;
+        if out.status.success() {
+            Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        } else {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            Err(ProvisionError::Git(format!(
+                "git rev-parse failed: {stderr}"
+            )))
         }
     }
 }

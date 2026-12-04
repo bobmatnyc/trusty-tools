@@ -642,6 +642,7 @@ async fn main() -> anyhow::Result<()> {
         Some(Command::Repair { action }) => commands::repair::dispatch(&client, &url, action).await,
         Some(Command::Auth { action }) => commands::auth::dispatch(action),
         Some(Command::Catalog { action }) => commands::managed::catalog(action).await,
+        Some(Command::Skills { action }) => commands::skill_sources::run(action),
         Some(Command::Issue { cmd, system }) => commands::issue::issue(cmd, system),
         Some(Command::Watch { cmd }) => watch_dispatch::dispatch_watch(&client, &url, cmd).await,
         // #1045: the metaharness boots standalone (no daemon, no HTTP client).

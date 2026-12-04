@@ -425,7 +425,7 @@ fn an_absent_path_still_matches_the_recorded_spelling_of_itself() {
 }
 
 #[tokio::test]
-async fn run_doctor_produces_eighty_four_checks() {
+async fn run_doctor_produces_eighty_five_checks() {
     // Issue #2158 added the `deployment` probe (nine → ten); issue #2246
     // adds `oauth_token` (ten → eleven); issue #2876 adds `skill_staleness`
     // and `legacy_sources` (eleven → thirteen); DOC-42 / issue #2889 adds
@@ -487,6 +487,7 @@ async fn run_doctor_produces_eighty_four_checks() {
     // #12263 adds summarizer (eighty-two → eighty-three).
     // #12266 adds architect_sched (eighty-three → eighty-four; the tally above
     // missed one addition, the list below is the count).
+    // #10184 adds skill_sources (eighty-four → eighty-five).
     //
     // The test NAME had drifted four additions behind the tally above by the
     // time #6586 landed — it still read `thirty_two`. Renaming it is part of
@@ -517,6 +518,8 @@ async fn run_doctor_produces_eighty_four_checks() {
         "skill_unmanaged",
         // #6586: a bundled skill an older binary left at a project's own tier.
         "skill_project_tier",
+        // #10184: git skill sources and their freshness.
+        "skill_sources",
         "legacy_sources",
         "legacy_overrides",
         // #8453: the resolved session profile, or why it fell back to PM.
