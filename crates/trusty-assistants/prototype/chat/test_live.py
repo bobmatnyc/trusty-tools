@@ -30,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import console_backend  # noqa: E402
 import mock_stream  # noqa: E402
 import server  # noqa: E402
+import thread_names  # noqa: E402
 from test_server import parse_sse, tailnet  # noqa: E402
 
 server.ChatHandler.log_message = lambda *_args: None
@@ -128,7 +129,9 @@ class LiveTurnTests(LiveCase):
         posts = [r for r in self.fake.requests if r["method"] == "POST"]
         self.assertEqual(len(posts), 1)
         self.assertEqual(posts[0]["path"], "/api/console/assistants/uat/ask")
-        self.assertEqual(json.loads(posts[0]["body"]), {"question": "Reply with the word ORCHID-7 and nothing else."})
+        # #12617: the question carries the thread-naming request; nothing else is added.
+        asked = thread_names.ask_text("Reply with the word ORCHID-7 and nothing else.")
+        self.assertEqual(json.loads(posts[0]["body"]), {"question": asked})
         self.assertEqual(posts[0]["origin"], "http://127.0.0.1:%d" % self.fake_port)
         self.assertEqual(events, [("chunk", {"text": FAKE_ANSWER}), ("done", {})])
 

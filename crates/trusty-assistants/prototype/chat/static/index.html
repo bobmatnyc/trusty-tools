@@ -123,6 +123,16 @@ header h1 { font-size: var(--trusty-fs-md); margin: 0; }
 #docs-list li button { all: unset; cursor: pointer; color: var(--trusty-accent); }
 #docs-list .mono { margin-left: auto; white-space: nowrap; }
 .docs-foot #docs-count { margin-right: auto; }
+/* issue 12617: the open thread's project, in the header and above the message box; tap to re-select. */
+#hdr-project[hidden], #project-row[hidden] { display: none; }
+#project-row { display: flex; align-items: center; gap: var(--trusty-space-1); margin-bottom: var(--trusty-space-1); }
+#project-btn { all: unset; cursor: pointer; font-family: var(--trusty-mono); font-size: 11px; padding: 1px var(--trusty-space-2); border: 1px solid var(--trusty-border-strong); border-radius: var(--trusty-radius-sm); color: var(--trusty-text-secondary); background: var(--trusty-card-bg); }
+#thread-title { font-family: var(--trusty-display); font-size: 13px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 28rem; }
+#project-dialog { width: min(24rem, calc(100vw - 24px)); padding: 0; border: 1.5px solid var(--trusty-border-strong); border-radius: var(--trusty-radius); background: var(--trusty-card-bg); color: var(--trusty-text-primary); }
+#project-dialog h2 { font-family: var(--trusty-display); font-size: 14px; margin: 0; padding: var(--trusty-space-2) var(--trusty-space-3); border-bottom: 1px solid var(--trusty-border); }
+#project-list { list-style: none; margin: 0; padding: var(--trusty-space-1) var(--trusty-space-3); max-height: 50dvh; overflow-y: auto; }
+#project-list li button { all: unset; cursor: pointer; display: block; padding: 6px 0; color: var(--trusty-accent); }
+#project-list li button[aria-current="true"] { font-weight: 700; }
 @media (max-width: 640px) {
   body { font-size: 16px; }
   #mode { display: none; }
@@ -135,6 +145,8 @@ header h1 { font-size: var(--trusty-fs-md); margin: 0; }
 <body>
 <header>
   <h1 class="display">Assistant</h1>
+  <span id="thread-title"></span>
+  <span id="hdr-project" class="badge badge-muted" hidden></span>
   <span id="build" class="badge badge-info" hidden></span>
   <select id="assistant" class="select" aria-label="Assistant"></select>
   <span id="state" class="badge badge-muted">idle</span>
@@ -161,6 +173,7 @@ header h1 { font-size: var(--trusty-fs-md); margin: 0; }
 <div id="pending" class="chips"></div>
 <form id="compose">
   <input type="file" id="file" hidden>
+  <div id="project-row" hidden><span class="mono">project</span><button type="button" id="project-btn" aria-haspopup="dialog" title="This thread's project. Tap to change it."></button></div>
   <div id="compose-box">
     <button type="button" class="btn btn-ghost" id="attach-btn" aria-label="Attach file" title="Attach a file, or drop or paste one (kept on this machine, 5 MB max)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button>
     <button type="button" class="btn btn-ghost" id="docs-btn" aria-label="Attach from documents" title="Attach from your document folders (read-only, 5 MB max)" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></button>
@@ -168,6 +181,11 @@ header h1 { font-size: var(--trusty-fs-md); margin: 0; }
     <button type="submit" class="btn btn-primary" id="send" aria-label="Send" title="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
   </div>
 </form>
+<dialog id="project-dialog" aria-labelledby="project-title">
+  <h2 id="project-title">Move this thread to a project</h2>
+  <ul id="project-list" aria-label="Projects"></ul>
+  <div class="docs-foot"><button type="button" class="btn btn-sm" id="project-cancel">Cancel</button></div>
+</dialog>
 <dialog id="docs-dialog" aria-labelledby="docs-title">
   <h2 id="docs-title">Attach from documents</h2>
   <div class="docs-bar">
@@ -214,7 +232,8 @@ header h1 { font-size: var(--trusty-fs-md); margin: 0; }
       const thread = document.createElement("div");
       thread.className = "thread"; thread.dataset.assistant = aid; thread.hidden = aid !== current;
       $("events").append(thread);
-      v = { thread, pending: [], inflight: 0, loaded: false, unread: false, info: null, status: "", activity: null };
+      v = { thread, pending: [], inflight: 0, loaded: false, unread: false, info: null, status: "", activity: null,
+        threadId: null, threadInfo: null }; // #12617: the open thread and its summary (name, project, source)
       views.set(aid, v);
     }
     return v;
@@ -325,7 +344,51 @@ header h1 { font-size: var(--trusty-fs-md); margin: 0; }
     $("conn").append(d, document.createTextNode(v && v.inflight ? "streaming" : "idle"));
     $("instr").textContent = v && v.info ? v.info.instructions : "";
     $("text").placeholder = "Message " + (v && v.info ? v.info.name : "the assistant") + "\u2026";
+    paintThread();
   }
+
+  // #12617: the open thread's name and project. The name is the model's, else the start of the
+  // first message; the project shows in the header and above the message box, where a tap re-selects it.
+  const HOW = { root: "from a document folder", "assistant-default": "the assistant's default", manual: "chosen by you", unsorted: "no folder or default" };
+  function paintThread() {
+    const v = current && views.get(current);
+    const t = v && v.threadInfo;
+    $("thread-title").textContent = t ? t.name : "";
+    $("hdr-project").hidden = !t; $("hdr-project").textContent = t ? "project: " + t.project : "";
+    $("project-row").hidden = !t; $("project-btn").textContent = t ? t.project : "";
+    $("project-btn").title = t ? "Project: " + t.project + " (" + (HOW[t.project_source] || t.project_source) + "). Tap to change it." : "";
+  }
+  function setThread(aid, t) {
+    if (!t || typeof t.id !== "string") return;
+    const v = view(aid);
+    const same = v.threadInfo && v.threadInfo.id === t.id;
+    v.threadId = t.id; v.threadInfo = Object.assign({}, same ? v.threadInfo : {}, t);
+    if (aid === current) paintThread();
+  }
+  // A rename or project change for a thread that is no longer open is left to the threads list.
+  function updateThread(aid, t) { const v = views.get(aid); if (v && t && v.threadId === t.id) setThread(aid, t); }
+  $("project-btn").onclick = async () => {
+    const aid = current, v = aid && views.get(aid);
+    if (!v || !v.threadId) return;
+    const tid = v.threadId;
+    let names = [];
+    try { names = (await getJson(route(aid, "/api/projects"))).projects || []; }
+    catch (e) { say("project list failed: " + e.message, aid); return; }
+    $("project-list").replaceChildren(...names.map((name) => {
+      const b = document.createElement("button");
+      b.type = "button"; b.textContent = name; b.dataset.project = name;
+      if (v.threadInfo && v.threadInfo.project === name) b.setAttribute("aria-current", "true");
+      b.onclick = async () => {
+        $("project-dialog").close();
+        try { updateThread(aid, await api(aid, "/api/threads/" + encodeURIComponent(tid) + "/project", { project: name })); say("thread moved to " + name, aid); }
+        catch (e) { say("project change failed: " + e.message, aid); }
+      };
+      const li = document.createElement("li"); li.append(b);
+      return li;
+    }));
+    $("project-dialog").showModal();
+  };
+  $("project-cancel").onclick = () => $("project-dialog").close();
 
   function renderSelector() {
     const sel = $("assistant");
@@ -340,7 +403,7 @@ header h1 { font-size: var(--trusty-fs-md); margin: 0; }
 
   async function api(aid, path, body, raw) {
     const opts = { method: "POST" };
-    if (raw) { opts.body = raw; }
+    if (raw) { opts.body = raw; if (raw.docRoot !== undefined) opts.headers = { "X-Doc-Root": String(raw.docRoot) }; } // #12617: a picked file's root
     else { opts.headers = { "Content-Type": "application/json" }; opts.body = JSON.stringify(body); }
     const r = await fetch(route(aid, path), opts);
     const d = await r.json();
@@ -475,7 +538,7 @@ header h1 { font-size: var(--trusty-fs-md); margin: 0; }
     for (const p of picks) {
       // Over the limit: not read; attachFiles sees the listed size and refuses it like an upload.
       if (p.size > MAX_ATTACH) { files.push({ name: p.name, size: p.size }); continue; }
-      try { files.push(new File([await (await getOk(docUrl("read", p.root, p.path))).blob()], p.name)); }
+      try { const f = new File([await (await getOk(docUrl("read", p.root, p.path))).blob()], p.name); f.docRoot = p.root; files.push(f); } // #12617
       catch (e) { say("attach failed: " + p.name + ": " + e.message); }
     }
     attachFiles(files);
@@ -721,8 +784,12 @@ header h1 { font-size: var(--trusty-fs-md); margin: 0; }
     }
     if (atts.length && live) say("attachments stay on this machine; the assistant gets the question only", aid);
     let turnId;
-    try { turnId = (await api(aid, "/api/chat/turn", { text, attachments: atts.map((a) => a.id) })).turn_id; }
-    catch (e) { say("send failed: " + e.message, aid); setActivity(aid, "failed", "failed · send: " + e.message); v.inflight -= 1; refreshHeader(); renderSelector(); return; }
+    try {
+      const body = { text, attachments: atts.map((a) => a.id) };
+      if (v.threadId) body.thread_id = v.threadId; // #12617: the turn lands in the open thread; none makes one
+      const d = await api(aid, "/api/chat/turn", body);
+      turnId = d.turn_id; setThread(aid, d.thread);
+    } catch (e) { say("send failed: " + e.message, aid); setActivity(aid, "failed", "failed · send: " + e.message); v.inflight -= 1; refreshHeader(); renderSelector(); return; }
     turnOwner.set(turnId, aid);
     // Every write below resolves the thread through turnOwner, so a reply that arrives
     // after a switch lands in its own assistant's (hidden) thread, not the visible one.
@@ -751,6 +818,8 @@ header h1 { font-size: var(--trusty-fs-md); margin: 0; }
         scrollEnd(owner().thread);
       }, 0);
     });
+    // #12617: the model's name for the thread arrives as its own event; the name line is never in a chunk.
+    es.addEventListener("thread", (e) => { try { updateThread(turnOwner.get(turnId), JSON.parse(e.data)); } catch (err) { /* ignore */ } });
     es.addEventListener("tool", (e) => {
       const st = JSON.parse(e.data).state;
       if (st === "running") { marker = toolMarker(bubble); act("working", "working · tool step (content hidden)"); }

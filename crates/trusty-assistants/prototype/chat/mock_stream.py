@@ -16,6 +16,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Union
 
+import thread_names
+
 
 @dataclass(frozen=True)
 class Text:
@@ -52,7 +54,11 @@ SCRIPT: tuple[Step, ...] = (
     ),
     Text("I also found one note about the weekly plan. "),
     Text("Do you want a short summary of it?"),
+    # #12617: the thread-name line, split over two chunks; the server never shows it.
+    Text("\n\nthread-"),
+    Text("name: Weekly schedule check"),
 )
+SCRIPT_NAME = "Weekly schedule check"
 
 
 # Second scripted assistant (third iteration, assistant selector): a different
@@ -66,7 +72,9 @@ SCRIPT_B: tuple[Step, ...] = (
     ),
     Text("The board shows two open cards. "),
     Text("Shall I list them?"),
+    Text("\nthread-name: Open board cards"),  # #12617
 )
+SCRIPT_B_NAME = "Open board cards"
 
 # id -> (display name, instructions label, script). Synthetic; tests only.
 MOCK_ASSISTANTS: dict[str, tuple[str, str, tuple[Step, ...]]] = {
@@ -103,8 +111,14 @@ def script_for(assistant_id: str, script: tuple[Step, ...], question: str) -> tu
 
 
 def text_chunks(script: tuple[Step, ...] = SCRIPT) -> list[str]:
-    """Return the conversational chunks of ``script`` in order."""
-    return [s.text for s in script if isinstance(s, Text)]
+    """Return the conversational chunks of ``script`` in order, as the browser gets them.
+
+    #12617: the thread-name line is filtered out exactly as the server does it.
+    """
+    names = thread_names.NameFilter()
+    out = [names.feed(s.text) for s in script if isinstance(s, Text)]
+    out.append(names.finish()[0])
+    return [c for c in out if c]
 
 
 def tool_steps(script: tuple[Step, ...] = SCRIPT) -> list[Tool]:
