@@ -139,19 +139,19 @@ pub(crate) fn merge(docs: Vec<String>) -> (String, Vec<String>) {
             continue;
         };
         for (k, v) in obj {
-            match (k.as_str(), v) {
-                ("reason", Value::String(s)) => reasons.push(s),
-                ("hookSpecificOutput", Value::Object(h)) => {
+            match v {
+                Value::String(s) if k == "reason" => reasons.push(s),
+                Value::Object(h) if k == "hookSpecificOutput" => {
                     for (hk, hv) in h {
-                        match (hk.as_str(), hv) {
-                            ("additionalContext", Value::String(s)) => context.push(s),
-                            (_, hv) => {
+                        match hv {
+                            Value::String(s) if hk == "additionalContext" => context.push(s),
+                            hv => {
                                 inner.entry(hk).or_insert(hv);
                             }
                         }
                     }
                 }
-                (_, v) => {
+                v => {
                     top.entry(k).or_insert(v);
                 }
             }

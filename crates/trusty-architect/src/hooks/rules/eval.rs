@@ -37,7 +37,7 @@ pub struct Call<'a> {
 impl<'a> Call<'a> {
     /// The call `payload` describes for `event`.
     pub fn new(payload: &'a Value, event: Event) -> Self {
-        let text = |k: &str| payload.get(k).and_then(Value::as_str);
+        let text = move |k: &str| payload.get(k).and_then(Value::as_str);
         let input = payload.get("tool_input").unwrap_or(&Value::Null);
         Self {
             event,
@@ -137,9 +137,8 @@ pub fn evaluate<'r>(
                     ..Verdict::default()
                 };
             }
-            Action::Allow => {
-                v.allow.get_or_insert(rule);
-            }
+            Action::Allow if v.allow.is_none() => v.allow = Some(rule),
+            Action::Allow => {}
             Action::Context => v.context.push(rule),
             Action::Run => v.run.push(rule),
         }

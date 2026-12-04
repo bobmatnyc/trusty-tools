@@ -224,7 +224,7 @@ pub enum RuleError {
         msg: String,
     },
     /// The schema version is not [`SCHEMA_VERSION`].
-    #[error("{origin}: schema_version {found} is not {SCHEMA_VERSION}")]
+    #[error("{origin}: schema_version {found} is not 1")]
     Version {
         /// The file.
         origin: String,
