@@ -81,6 +81,11 @@ class DocRoots:
         """``[{"id", "name"}]`` per root; the name is the folder's own name, never its path."""
         return [{"id": str(i), "name": os.path.basename(r) or r} for i, r in enumerate(self._roots)]
 
+    def contains(self, path: Union[str, os.PathLike[str]]) -> bool:
+        """True when ``path`` is a configured root or sits inside one (#12617: no state under a root)."""
+        real = os.path.realpath(os.fspath(path))
+        return any(_inside(real, r) or _inside(r, real) for r in self._roots)
+
     def _root(self, root_id: str) -> str:
         ids = [str(i) for i in range(len(self._roots))]
         if not isinstance(root_id, str) or root_id not in ids:

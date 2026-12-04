@@ -18,7 +18,9 @@ from __future__ import annotations
 import hashlib
 import re
 import sys
+import tempfile
 import unittest
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -96,6 +98,43 @@ class ServedStylesheetTests(MockCase):
                 self.assertIsNone(re.search(pat, text, re.I), f"{url}: {pat}")
             self.assertNotIn("fonts.googleapis", text, url)
             self.assertNotIn("fonts.gstatic", text, url)
+
+
+class ServedFontTests(MockCase):
+    """#12615: a font is served from a temp source tree; a font the tree lacks is 404, not 500."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        for rel, _ in design_assets.ASSETS.values():
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_bytes(b"wOF2 neutral fixture " + rel.encode())
+        self._root = design_assets.REPO_ROOT
+        design_assets.REPO_ROOT = root
+        self.addCleanup(setattr, design_assets, "REPO_ROOT", self._root)
+        self.root = root
+
+    def fetch(self, url: str) -> tuple[int, bytes, str]:
+        try:
+            with urllib.request.urlopen(self.base + url, timeout=5) as r:
+                return r.status, r.read(), r.headers["Content-Type"]
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, e.read(), e.headers["Content-Type"]
+
+    def test_font_is_served_as_woff2_and_a_missing_one_is_404(self) -> None:
+        fonts = [u for u in design_assets.ASSETS if u.startswith("/design/fonts/")]
+        self.assertEqual(len(fonts), 7)
+        for url in fonts:
+            status, body, ctype = self.fetch(url)
+            self.assertEqual((status, ctype), (200, "font/woff2"), url)
+            self.assertEqual(body, (self.root / design_assets.ASSETS[url][0]).read_bytes(), url)
+        (self.root / design_assets.ASSETS[fonts[0]][0]).unlink()
+        status, _, _ = self.fetch(fonts[0])
+        self.assertEqual(status, 404, "a font missing from the source tree is 404, not 500")
+        self.assertEqual(self.fetch(fonts[1])[0], 200)
 
 
 if __name__ == "__main__":

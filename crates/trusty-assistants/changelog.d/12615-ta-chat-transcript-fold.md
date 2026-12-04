@@ -1,0 +1,2 @@
+Added
+- The chat prototype's transcript folds an assistant turn's work into one closed "Worked for <duration>" line that lists the steps in order when opened; below it come the files the turn produced, each a link with an image thumbnail or its first lines, then the short result. The owner's message is a right-aligned bubble with thumbnails of its attachments above it, and the header shows the thread title with the host and the project beneath it.

@@ -1,0 +1,2 @@
+Added
+- The chat prototype keeps every conversation as a thread under the app-support dir (`trusty-assistants/<assistant>/threads/`), so threads survive a restart of the chat server and of the console. A thread names itself from a `thread-name:` line the reply ends with, which is never shown, also mid-stream; it gets a project with no input (a picked file's document folder, else `--default-project`, else `Unsorted`), shown in the header and above the message box, where a tap re-selects it. A manual choice is kept.
