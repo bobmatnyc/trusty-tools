@@ -34,6 +34,9 @@ collection's time budget skipped a session, so a [] that round may mean "not col
 session: the subagents dirs of every Claude session id the session's events carry, plus an event cwd that is itself an agent worktree.
 The snapshot's `earlier_agent_worktrees` lists the rest that were attached to a session no shown row owns, per repository of the shown sessions
 (dashboard_fleet.py: owner tmux name, Claude session id, last event time; a worktree no events row or subagent file names is listed nowhere).
+Each session's `finished_agents` {total, items} (dashboard_finished.py) lists its subagents that are not running, from every Claude session id the session
+had (type, task, finish time, tokens when derivable, whether its agent worktree still exists), newest first, FIN_CAP items; the snapshot's
+`earlier_finished_agents` lists the same for the sessions behind earlier_agent_worktrees. Bounded tail reads, no git call.
 Never serves transcript content for agents: only agentType, description, tool NAMEs and file basenames, token counts and times.
 Docs tab (ar-Tea): `docs` lists files written or edited (Write/Edit/MultiEdit tool_use) in the last DOC_WINDOW_S by fleet sessions and
 the Architect, read incrementally from the session and subagent transcripts of the joined cwds plus the Architect's own; newest first, one row per
@@ -58,7 +61,8 @@ from datetime import datetime, timezone
 
 import dashboard_archctx
 from dashboard_fleet import (  # noqa: F401  (#10571: split out, re-exported for callers and tests)
-    FACTORY_DONE, FACTORY_TASK, GONE_KEEP_S, PAUSED_DOC, POLLER, STATUSES, _iso_epoch, architect_state, collect_messages, dir_mtime, factory_sessions, fleet_status, map_state, agent_worktrees, collect_worktrees, earlier_agent_worktrees, pane_cwds, parse_worktrees, resolve_target, session_agent_ids, session_status, session_tasks, tmux_sessions)
+    FACTORY_DONE, FACTORY_TASK, GONE_KEEP_S, PAUSED_DOC, POLLER, STATUSES, _iso_epoch, architect_state, collect_messages, dir_mtime, factory_sessions, fleet_status, map_state, agent_worktrees, collect_worktrees, earlier_agent_worktrees, pane_cwds, parse_worktrees, resolve_target, session_agent_ids, session_sid_dirs, session_status, session_tasks, tmux_sessions)
+from dashboard_finished import earlier_finished_agents, finished_agents, worktree_index
 from dashboard_harness_base import (  # noqa: F401  (#10571: split out, re-exported)
     ACTIVITY_S, IDLE_PARK_MIN, SLOW_TOKENS_1H, TAIL_BYTES, TEXT_MAX, WINDOW_S, _SECRET, _iso, one_line, read_json, tail_json,
     tail_lines, CACHE_TTL_S, HarnessCache, encode_cwd, fold_worktree)
@@ -488,6 +492,7 @@ def build(inbox, projects_dir, session_docs, item_docs, now=None, project_cwds=N
     for m in msgs:
         msg_at[m["session"]] = max(msg_at.get(m["session"], 0), m["epoch"])
     agent_ids = session_agent_ids(projects_dir, ev_rows, names)   # ar-T4f: every Claude session id a tm session reported -> its subagent ids
+    sid_dirs, wt_idx = session_sid_dirs(ev_rows, names), worktree_index((worktrees or {}).values())   # dashboard_finished: finished subagents, no git call
     agents_all, agent_owner = [], {}
     for d, lst in agents_by_dir.items():
         for a in lst:   # exact join first: the transcript session dir is the session_id of the tmux session that spawned it
@@ -512,10 +517,12 @@ def build(inbox, projects_dir, session_docs, item_docs, now=None, project_cwds=N
                          "raw_state": raw, "idle_min": idle, "ctx_k": fd.get("ctx_k"), "tokens_1h": fd.get("out_tokens_1h"),
                          "summary": one_line(doc.get("summary"), 200), "agents": ags, "tasks": session_tasks(n, item_docs, fac),
                          "worktrees": (worktrees or {}).get(n, []),
-                         "agent_worktrees": agent_worktrees((worktrees or {}).get(n, []), agent_ids.get(n, ()))})
+                         "agent_worktrees": agent_worktrees((worktrees or {}).get(n, []), agent_ids.get(n, ())),
+                         "finished_agents": finished_agents(projects_dir, sid_dirs.get(n, ()), {a["id"] for a in ags}, wt_idx)})
     earlier = earlier_agent_worktrees(projects_dir, ev_rows, sessions)   # agent worktrees no shown row lists (dashboard_fleet)
     arch = dashboard_archctx.architect_ctx(projects_dir, (roots or {}).get("architect"))
     arch["state"] = architect_state(dir_mtime(projects_dir, arch_dir) if arch_dir else 0, max(m["epoch"] for m in msgs) if msgs else 0, user_state, now)
     return {"generated": datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "epoch": int(now),
             "window_s": WINDOW_S, "architect": arch, "sessions": sessions, "messages": msgs[-200:], "docs": doc_rows, "sources": sources,
-            "worktrees_partial": bool(worktrees_partial), "earlier_agent_worktrees": earlier}
+            "worktrees_partial": bool(worktrees_partial), "earlier_agent_worktrees": earlier,
+            "earlier_finished_agents": earlier_finished_agents(projects_dir, ev_rows, earlier, wt_idx)}

@@ -6,7 +6,7 @@ cohesive block.
 What: collect_messages, resolve_target, dir_mtime, architect_state, map_state, the four STATUSES with
 session_status and fleet_status (POLLER, the Architect's own poller session, is never a managed session),
 tmux_sessions, the factory task helpers, and the session worktree list (pane_cwds, parse_worktrees,
-collect_worktrees: read-only `git worktree list --porcelain`, one row per worktree of a session's repository; session_agent_ids and
+collect_worktrees: read-only `git worktree list --porcelain`, one row per worktree of a session's repository; session_sid_dirs, session_agent_ids and
 agent_worktrees: the rows that are agent-<id> worktrees of the session's own subagents, read from events.jsonl ids and the subagents dirs;
 earlier_agent_worktrees: those of sessions no shown row owns, per repository, with owner and last event time).
 dashboard_harness.py re-exports every name.
@@ -297,19 +297,27 @@ def _safe(part):
     return isinstance(part, str) and bool(part) and part not in (".", "..") and "/" not in part and "\x00" not in part
 
 
-def session_agent_ids(projects_dir, rows, names):
-    """{tmux session: {agent id}} for the sessions in `names`. Pre: rows are events.jsonl dicts; an id is the text after `agent-`."""
-    seen, out = {}, {n: set() for n in names}
+def session_sid_dirs(rows, names):
+    """{tmux session: {(Claude session id, encoded transcript dir)}} for the sessions in `names`, from events.jsonl rows.
+    Pre: rows are events.jsonl dicts. A row with a bad session id, a non-text cwd or a session outside `names` is skipped; a worktree cwd folds into its repo's dir.
+    Test: tests/test_dashboard_finished.py::TestCollection::test_a_session_lists_the_agents_of_every_session_id_it_had"""
+    seen = {}
     for r in rows or []:
         s, sid, cwd = (r.get("tmux_session"), r.get("session_id"), r.get("cwd")) if isinstance(r, dict) else (None, None, None)
-        if not isinstance(s, str) or s not in out or not isinstance(cwd, str):
-            continue
-        m = _AGENT_CWD.search(cwd)
+        if isinstance(s, str) and s in names and isinstance(cwd, str) and _safe(sid):
+            seen.setdefault(s, set()).add((sid, fold_worktree(encode_cwd(cwd))))
+    return seen
+
+
+def session_agent_ids(projects_dir, rows, names):
+    """{tmux session: {agent id}} for the sessions in `names`. Pre: rows are events.jsonl dicts; an id is the text after `agent-`."""
+    out = {n: set() for n in names}
+    for r in rows or []:
+        s, cwd = (r.get("tmux_session"), r.get("cwd")) if isinstance(r, dict) else (None, None)
+        m = _AGENT_CWD.search(cwd) if isinstance(s, str) and s in out and isinstance(cwd, str) else None
         if m:
             out[s].add(m.group(1))   # the subagent's own hook event: its cwd is the worktree it created
-        if _safe(sid):
-            seen.setdefault(s, set()).add((sid, fold_worktree(encode_cwd(cwd))))
-    for s, pairs in seen.items():
+    for s, pairs in session_sid_dirs(rows, out).items():
         for sid, d in pairs:
             try:
                 for e in os.scandir(os.path.join(projects_dir, d, sid, "subagents")):

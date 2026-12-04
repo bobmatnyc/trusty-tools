@@ -66,7 +66,7 @@ h3{font:600 var(--fs-xs) var(--font-mono);text-transform:uppercase;letter-spacin
 .arow svg{width:24px;height:24px;flex:none}.arow .ty{font:700 var(--fs-xs) var(--font-mono)}.arow .tk{flex:1;min-width:0;font-size:var(--fs-xs);overflow-wrap:anywhere}.arow .st{font:var(--fs-xs) var(--font-mono);color:var(--ink-2)}
 .empty{color:var(--ink-2);font-size:var(--fs-xs)}
 .wt{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;background:var(--surface-1);border:1px solid var(--line);border-radius:var(--r-md);padding:4px 8px}.wt.cur{border-color:var(--ink-2)}
-.wt .wp{flex:1 1 100%;min-width:0;font:var(--fs-xs) var(--font-mono);overflow-wrap:anywhere;user-select:text}.wt .wb{font:700 var(--fs-xs) var(--font-mono)}.wt .wown{color:var(--ink-2)}.wtrepo{font:700 var(--fs-xs) var(--font-mono);color:var(--ink-2);overflow-wrap:anywhere;user-select:text;margin:8px 0 4px}.wtag{display:flex;flex-direction:column;gap:4px}.wtag>summary{font:700 var(--fs-xs) var(--font-mono);color:var(--ink-2);cursor:pointer;margin:2px 0}/* side panel (ar-Tea): Events and Docs tabs; right column overlay */
+.wt .wp{flex:1 1 100%;min-width:0;font:var(--fs-xs) var(--font-mono);overflow-wrap:anywhere;user-select:text}.wt .wb{font:700 var(--fs-xs) var(--font-mono)}.wt .wown{color:var(--ink-2)}.wtrepo{font:700 var(--fs-xs) var(--font-mono);color:var(--ink-2);overflow-wrap:anywhere;user-select:text;margin:8px 0 4px}.wtag{display:flex;flex-direction:column;gap:4px}.wtag>summary{font:700 var(--fs-xs) var(--font-mono);color:var(--ink-2);cursor:pointer;margin:2px 0}.fa{flex-wrap:wrap;cursor:default}.fa .wown{flex:1 1 100%;font:var(--fs-xs) var(--font-mono);color:var(--ink-2);overflow-wrap:anywhere;user-select:text}/* side panel (ar-Tea): Events and Docs tabs; right column overlay */
 #side{position:fixed;z-index:10;top:var(--hh,48px);right:0;bottom:0;width:min(340px,92%);background:var(--surface-0);border-left:1px solid var(--line);display:flex;flex-direction:column;box-shadow:var(--shadow-lg)}
 #side[hidden]{display:none}
 .tabs{display:flex;border-bottom:1px solid var(--line);background:var(--surface-1)}
@@ -344,6 +344,24 @@ function worktreesView(h) {
   return '<div><h3>Worktrees</h3><div class="alist">' + (x ? wtRow(x, true) : "") +
     (ag.length ? '<details class="wtag" open><summary>Agent worktrees (' + ag.length + ")</summary>" + ag.map((w) => wtRow(w, false)).join("") + "</details>" : "") + "</div></div>";
 }
+/* "Finished agents (N)", collapsed: the subagents no longer running, newest first (GET /api/harness finished_agents {total, items}; earlier sessions' under earlier_finished_agents).
+   N is the full count, the list the newest few; a field the server could not derive is absent and shown as nothing. The drawer and the side panel are rebuilt on every poll,
+   so the open lists are remembered in finOpen (keyed by data-fo) and restored on each build. */
+const finOpen = new Set();
+function finRow(a) {
+  const id8 = String(a.id).slice(0, 8), at = evWhen(a.finished);
+  const bits = [at ? "finished " + at : "", a.tokens != null ? kt(a.tokens) + " tokens" : "", a.ctx_k != null ? "context " + a.ctx_k + "k" : ""].filter(Boolean).join(" · ");
+  const wt = a.worktree_path ? "worktree " + (a.worktree_exists === true ? "exists" : a.worktree_exists === false ? "removed" : "unchecked") + ": " + a.worktree_path : "";
+  return '<div class="arow fa"><span class="ty">' + esc(a.type || "") + '</span><span class="tk">' + esc(a.task || (a.type ? "" : "agent " + id8)) + '</span><span class="st">' + esc(bits) + "</span>" + (wt ? '<span class="wp wown">' + esc(wt) + "</span>" : "") + "</div>";
+}
+function finBlock(f, key, label) {
+  const items = f && Array.isArray(f.items) ? f.items.filter((a) => a && typeof a.id === "string") : [];
+  if (!items.length) return "";
+  const total = Number(f.total) >= items.length ? Number(f.total) : items.length;
+  return '<details class="wtag" data-fo="' + esc(key) + '"' + (finOpen.has(key) ? " open" : "") + "><summary>" + esc(label) + " (" + total + ")" + (total > items.length ? " · newest " + items.length + " shown" : "") +
+    '</summary><div class="alist">' + items.map(finRow).join("") + "</div></details>";
+}
+function finView(h) { const b = finBlock(h.fin, "h:" + h.name, "Finished agents"); return b ? "<div>" + b + "</div>" : ""; }
 function harnessView(h) {
   const t = GOALS[h.goal];
   const ageTxt = h.idle != null && h.idle > 0 ? " " + h.idle + " min idle" : "";
@@ -351,7 +369,7 @@ function harnessView(h) {
     '<div class="dbody"><div class="status"><b>' + pmLabel(h) + ageTxt + "</b> &middot; " + esc(h.now || "(no summary)") + "</div>" +
     '<div class="chips"><span>' + esc(h.goal ? h.goal + " " + (t || "") : "no goal recorded") + "</span><span>" + (h.ctx != null ? "ctx " + h.ctx + "k" : "ctx n/a") + "</span><span>" + kt(h.tok1h) + " out tokens / h</span></div>" +
     "<div><h3>Asked of it (out)</h3>" + msgs(h.asked, "in") + "</div><div><h3>Reported back (in)</h3>" + msgs(h.reported, "out") + "</div>" +
-    "<div><h3>Subagents (" + h.agents.filter((a) => !a.leaving).length + ')</h3><div class="alist">' + (h.agents.length ? h.agents.filter((a) => !a.leaving).map((a) => '<button class="arow" data-a="' + esc(a.id) + '" data-h="' + esc(h.name) + '" data-key="r:' + esc(a.id) + '"><svg viewBox="0 0 36 36" aria-hidden="true">' + agentShape(a, Math.min(13, agentR(a)), 18) + '</svg><span class="ty">' + esc(a.type) + '</span><span class="tk">' + esc(a.task) + '</span><span class="st">' + mmss(elapsed(a)) + " &middot; " + kt(a.tok) + "</span></button>").join("") : '<div class="empty">No agents running.</div>') + "</div></div>" + worktreesView(h) + "</div>";
+    "<div><h3>Subagents (" + h.agents.filter((a) => !a.leaving).length + ')</h3><div class="alist">' + (h.agents.length ? h.agents.filter((a) => !a.leaving).map((a) => '<button class="arow" data-a="' + esc(a.id) + '" data-h="' + esc(h.name) + '" data-key="r:' + esc(a.id) + '"><svg viewBox="0 0 36 36" aria-hidden="true">' + agentShape(a, Math.min(13, agentR(a)), 18) + '</svg><span class="ty">' + esc(a.type) + '</span><span class="tk">' + esc(a.task) + '</span><span class="st">' + mmss(elapsed(a)) + " &middot; " + kt(a.tok) + "</span></button>").join("") : '<div class="empty">No agents running.</div>') + "</div></div>" + finView(h) + worktreesView(h) + "</div>";
 }
 function renderDrawer() {
   const d = $("drawer"), h = ui.h && findH(ui.h);
@@ -765,7 +783,7 @@ function ingest(snap) {
     if (s.goal && s.goal_title) GOALS[s.goal] = s.goal_title;
     const st4 = ST4[s.status] ? s.status : PSL[s.state];
     if (h.ps !== undefined && h.st4 !== st4) logTo(h, nowS(), pmLabel(h) + " -> " + st4);
-    Object.assign(h, { st4: st4, goal: s.goal, ps: s.state, idle: s.idle_min, ctx: s.ctx_k == null ? null : Math.round(s.ctx_k), tasks: s.tasks || [], wt: s.worktrees || [], awt: s.agent_worktrees || [], now: s.summary, tok1h: s.tokens_1h || 0 });
+    Object.assign(h, { st4: st4, goal: s.goal, ps: s.state, idle: s.idle_min, ctx: s.ctx_k == null ? null : Math.round(s.ctx_k), tasks: s.tasks || [], wt: s.worktrees || [], awt: s.agent_worktrees || [], fin: s.finished_agents || null, now: s.summary, tok1h: s.tokens_1h || 0 });
     const ids = new Set();
     s.agents.forEach((x) => {
       ids.add(x.id);
@@ -875,13 +893,17 @@ function earlierRepos(snap) {
     .map((g) => ({ repo: g.repo, wts: g.worktrees.filter((w) => w && w.path) })).filter((g) => g.wts.length);
 }
 function earlierCount(snap) { return earlierRepos(snap).reduce((a, g) => a + g.wts.length, 0); }
+function earlierFinished(snap) {   /* each earlier session's finished agents, under its worktrees */
+  return (Array.isArray(snap && snap.earlier_finished_agents) ? snap.earlier_finished_agents : []).filter((o) => o && typeof o.session_id === "string")
+    .map((o) => finBlock(o, "e:" + o.session_id, "Finished agents of " + (o.tmux_session || "unknown tmux session") + " · session " + o.session_id)).join("");
+}
 function sideWorktrees(snap) {
   const repos = earlierRepos(snap);
   if (!repos.length) return '<div class="empty">No earlier sessions\' agent worktrees.</div>';
   return "<h3>Earlier sessions' agent worktrees (" + earlierCount(snap) + ")</h3>" + repos.map((g) => '<div class="wtrepo">' + esc(g.repo) + "</div>" + '<div class="alist">' + g.wts.map((w) => {
     const at = evWhen(w.last_event);
     return wtRow(w, false, (w.tmux_session ? w.tmux_session : "tmux session unknown") + " · session " + (w.session_id || "") + (at ? " · last event " + at : ""));
-  }).join("") + "</div>").join("");
+  }).join("") + "</div>").join("") + earlierFinished(snap);
 }
 async function loadDiff(id) {
   const df = diffs[id] || (diffs[id] = {});
@@ -922,6 +944,9 @@ $("fbar").addEventListener("click", (e) => {
   else if (t.dataset.fdet && side.f && side.f.h) openDrawer(side.f.h, side.f.a || null, null);
 });
 svg.addEventListener("click", (e) => { if (!e.target.closest(".node")) clearFilter(); });   /* empty canvas clears the node filter */
+const trackFin = (e) => { const d = e.target; if (d && d.dataset && d.dataset.fo) { if (d.open) finOpen.add(d.dataset.fo); else finOpen.delete(d.dataset.fo); } };   /* toggle does not bubble: listen in the capture phase */
+$("drawer").addEventListener("toggle", trackFin, true);
+$("side").addEventListener("toggle", trackFin, true);
 $("side").addEventListener("click", (e) => {
   const t = e.target.closest("button,a"); if (!t) return;
   if (t.dataset.tab) { setTab(t.dataset.tab); renderSide(); }

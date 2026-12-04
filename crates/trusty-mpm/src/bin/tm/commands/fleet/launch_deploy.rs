@@ -68,6 +68,7 @@ pub(crate) const DASHBOARD_SCRIPTS: &[&str] = &[
     "scripts/dashboard_harness_base.py",
     "scripts/dashboard_routes.py",
     "scripts/dashboard_fleet.py",
+    "scripts/dashboard_finished.py",
     "scripts/dashboard_mask.py",
     "scripts/dashboard_pane_tail.py",
     "scripts/dashboard_attach.py",

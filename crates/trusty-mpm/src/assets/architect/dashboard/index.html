@@ -357,6 +357,7 @@ footer#key .key-text { flex: 1 1 16rem; min-width: 0; }
 .swt-agents .swt-own { color: var(--ink-2); padding-left: 2rem; }
 .swt-agents .swt-repo { margin-top: .4rem; overflow-wrap: anywhere; user-select: text; color: var(--ink-2); }
 .sec-body > .swt-earlier { margin: .75rem 0 0; }
+.swt-agents .swt-fin { margin: .4rem 0 .2rem 1rem; }
 .item.sess > summary .title { flex: 0 1 auto; }
 @media (max-width: 440px) { .item.sess > summary .sess-sum { flex: 1 1 100%; order: 9; padding-left: 1.5rem; } }
 /* Owner cancel of an open Architect task */
@@ -2267,7 +2268,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   const noteOpen = new Set(), noteDrafts = new Map();
   const confirmRm = new Set();        /* goal ids showing the inline "Confirm / Cancel" step */
   const optimisticRm = new Map();     /* goal id -> removal doc id written by this viewer, until the store echoes it */
-  let accounts = [], items = [], meta = null, settings = null, optimisticState = null, goals = [], sessions = [], fleet = null, wtMap = {}, wtEarlier = [], priorities = [], reorders = [];
+  let accounts = [], items = [], meta = null, settings = null, optimisticState = null, goals = [], sessions = [], fleet = null, wtMap = {}, wtEarlier = [], finEarlier = [], priorities = [], reorders = [];
   /* BEGIN loadState */
   /* #11588: a list shows no count and no empty text until its collection's first snapshot lands (the owner); a failed first load shows "!" and an error, never 0. */
   const loaded = {}, loadFailed = {};
@@ -5869,7 +5870,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   /* "Earlier sessions' agent worktrees (N)": agent worktrees of sessions no row shows, per repository, with the owning tmux name (or "unknown"), Claude session id and its last event time.
      GET /api/harness earlier_agent_worktrees; null for none. Text nodes only, never markup. Open state persists under swt:earlier. */
   function evTime(e) { const t = Number(e); if (e == null || !isFinite(t) || t <= 0) return ""; const d = new Date(t * 1000); return isNaN(d.getTime()) ? "" : localTime(d.toISOString()); }
-  function earlierWorktreesEl(list) {
+  function earlierWorktreesEl(list, fin) {
     const repos = (Array.isArray(list) ? list : []).filter((g) => g && typeof g.repo === "string" && Array.isArray(g.worktrees)).map((g) => ({ repo: g.repo, wts: g.worktrees.filter((w) => w && w.path) })).filter((g) => g.wts.length);
     if (!repos.length) return null;
     const d = el("details", "swt-agents swt-earlier");
@@ -5883,8 +5884,39 @@ html.lib-strip.rd-open body { padding-right: 0; }
         d.appendChild(el("div", "swt-row swt-own", (w.tmux_session ? txt(w.tmux_session) : "tmux session unknown") + "  ·  session " + txt(w.session_id) + (at ? "  ·  last event " + at : "")));
       });
     });
+    (Array.isArray(fin) ? fin : []).filter((o) => o && typeof o.session_id === "string").forEach((o) => {   /* each earlier session's finished agents (GET /api/harness earlier_finished_agents) */
+      const f = finBlock(o, "sfa:earlier:" + o.session_id, "Finished agents of " + (o.tmux_session ? txt(o.tmux_session) : "unknown tmux session") + " · session " + txt(o.session_id));
+      if (f) d.appendChild(f);
+    });
     return d;
   }
+  /* "Finished agents (N)", collapsed: the subagents that are no longer running, newest first (GET /api/harness finished_agents {total, items}); N is the full count, the list the newest few.
+     A field the server could not derive is absent and shown as nothing. Text nodes only, never markup. Open state persists under sfa:<session id> (sfa:earlier:<id> in the earlier list). */
+  function finTime(e) {
+    const t = Number(e), d = new Date(t * 1000);
+    if (e == null || !isFinite(t) || t <= 0 || isNaN(d.getTime())) return "";
+    const p = (n) => (n < 10 ? "0" : "") + n;
+    return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + localTime(d.toISOString());
+  }
+  function finK(n) { const v = Number(n); return n == null || n === "" || !isFinite(v) || v < 0 ? "" : (Math.round(v / 100) / 10) + "k"; }
+  function finEntryEls(a) {
+    const head = [a.type, a.task].map(txt).filter(Boolean).join("  ·  ") || "agent " + txt(a.id).slice(0, 8);
+    const at = finTime(a.finished), tk = finK(a.tokens), cx = finK(a.ctx_k == null ? null : Number(a.ctx_k) * 1000);
+    const wt = a.worktree_path ? "worktree " + (a.worktree_exists === true ? "exists" : a.worktree_exists === false ? "removed" : "unchecked") + ": " + txt(a.worktree_path) : "";
+    const bits = [at ? "finished " + at : "", tk ? tk + " tokens" : "", cx ? "context " + cx : "", wt].filter(Boolean);
+    return bits.length ? [el("div", "swt-row", head), el("div", "swt-row swt-own", bits.join("  ·  "))] : [el("div", "swt-row", head)];
+  }
+  function finBlock(f, key, label) {
+    const items = f && Array.isArray(f.items) ? f.items.filter((a) => a && typeof a.id === "string") : [];
+    if (!items.length) return null;
+    const total = Number(f.total) >= items.length ? Number(f.total) : items.length;
+    const d = el("details", "swt-agents swt-fin");
+    bindOpen(d, key, false);
+    d.appendChild(el("summary", null, label + " (" + total + ")" + (total > items.length ? " · newest " + items.length + " shown" : "")));
+    items.forEach((a) => finEntryEls(a).forEach((n) => d.appendChild(n)));
+    return d;
+  }
+  function finishedAgentsEl(s) { return finBlock((wtMap[s.name] || {}).fin, "sfa:" + s.id, "Finished agents"); }
   function renderSession(s) {
     const state = txt(s.status);
     const sc = stateClass(state);
@@ -5921,6 +5953,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     const pick = (k) => (det[k] != null && det[k] !== "" ? det[k] : s[k]);
     const body = el("div", "body");
     const awl = agentWorktreesEl(s); if (awl) body.appendChild(awl);
+    const fal = finishedAgentsEl(s); if (fal) body.appendChild(fal);
     const sdoc = s.doc, stitle = txt(s.name) || s.id;
     if (s.status) body.appendChild(longField(el("p", "line"), txt(s.status), { title: stitle, doc: sdoc }));
     const lf = (v, label) => (isLong(v) ? longField(el("span", "long-field"), txt(v), { title: stitle + ": " + label, doc: sdoc }) : txt(v));
@@ -6088,7 +6121,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
 
   let ewtEl = null;
   function showEarlierWt() {   /* the Earlier-sessions list sits under the status groups; it shows on the Inactive and Managed tabs */
-    const n = earlierWorktreesEl(wtEarlier);
+    const n = earlierWorktreesEl(wtEarlier, finEarlier);
     if (ewtEl) ewtEl.remove();
     ewtEl = n;
     if (n) { n.dataset.sub = "inactive"; $("sessions-body").appendChild(n); }
@@ -6498,9 +6531,9 @@ html.lib-strip.rd-open body { padding-right: 0; }
       }).catch(() => {});
       /* ar-T4f: each session's own worktree (the `current` row) rides GET /api/harness (the Live data, swr-cached 4 s); a failure keeps the last map. */
       const pollWt = () => fetch("/api/harness", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((d) => {
-        const m = {}; ((d && d.sessions) || []).forEach((x) => { if (!x || !x.name) return; const c = Array.isArray(x.worktrees) ? x.worktrees.filter((w) => w && w.current)[0] : null, ag = Array.isArray(x.agent_worktrees) ? x.agent_worktrees : []; if (c || ag.length) m[x.name] = { cur: c || null, agents: ag }; });
-        const e = d && Array.isArray(d.earlier_agent_worktrees) ? d.earlier_agent_worktrees : [];
-        if (d && (JSON.stringify(m) !== JSON.stringify(wtMap) || JSON.stringify(e) !== JSON.stringify(wtEarlier))) { wtMap = m; wtEarlier = e; render(); }
+        const m = {}; ((d && d.sessions) || []).forEach((x) => { if (!x || !x.name) return; const c = Array.isArray(x.worktrees) ? x.worktrees.filter((w) => w && w.current)[0] : null, ag = Array.isArray(x.agent_worktrees) ? x.agent_worktrees : [], fin = x.finished_agents && Array.isArray(x.finished_agents.items) && x.finished_agents.items.length ? x.finished_agents : null; if (c || ag.length || fin) m[x.name] = { cur: c || null, agents: ag, fin: fin }; });
+        const e = d && Array.isArray(d.earlier_agent_worktrees) ? d.earlier_agent_worktrees : [], ef = d && Array.isArray(d.earlier_finished_agents) ? d.earlier_finished_agents : [];
+        if (d && (JSON.stringify(m) !== JSON.stringify(wtMap) || JSON.stringify(e) !== JSON.stringify(wtEarlier) || JSON.stringify(ef) !== JSON.stringify(finEarlier))) { wtMap = m; wtEarlier = e; finEarlier = ef; render(); }
       }).catch(() => {});
       const paneCtl = paneControl(); $("list-q").before(paneCtl);   // #11065: page "Show session" control
       setInterval(() => { const n = Date.now(); paneViews.forEach((v) => { if (v.box.isConnected) v.tick(n); }); }, 5000);
