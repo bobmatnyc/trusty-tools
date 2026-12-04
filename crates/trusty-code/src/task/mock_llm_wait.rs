@@ -23,6 +23,7 @@ use std::time::Duration;
 use super::*;
 
 /// The `TCODE_MOCK_LLM` value that selects [`WaitEchoLlmClient`] (#12453).
+/// Test: `task::mock_llm::mock_llm_wait::tests::echo_wait_is_selected_only_by_its_own_value`.
 pub const MOCK_LLM_ECHO_WAIT: &str = "echo-wait";
 
 /// How many wait slices run before the answer.
@@ -158,6 +159,39 @@ mod tests {
         assert!(
             client.chat(&req).await.is_err(),
             "the script must not silently repeat"
+        );
+    }
+
+    /// The wait client is reachable only through `TCODE_MOCK_LLM=echo-wait`:
+    /// unset builds the real client, and `echo` builds the echo client.
+    #[tokio::test]
+    async fn echo_wait_is_selected_only_by_its_own_value() {
+        let guard = MOCK_LLM_ENV_LOCK.lock().await;
+        let mut names = Vec::new();
+        for value in [Some(MOCK_LLM_ECHO_WAIT), None, Some(MOCK_LLM_ECHO)] {
+            // SAFETY: test-only env mutation; serialized by `MOCK_LLM_ENV_LOCK`.
+            unsafe {
+                match value {
+                    Some(v) => std::env::set_var(MOCK_LLM_ENV, v),
+                    None => std::env::remove_var(MOCK_LLM_ENV),
+                }
+            }
+            let built = build_llm_client();
+            unsafe {
+                std::env::remove_var(MOCK_LLM_ENV);
+            }
+            let client = built.unwrap_or_else(|e| panic!("{value:?} must construct: {e:?}"));
+            names.push((value, client.name().to_string()));
+        }
+        drop(guard);
+
+        assert_eq!(
+            names,
+            vec![
+                (Some(MOCK_LLM_ECHO_WAIT), "mock-echo-wait".to_string()),
+                (None, "dispatching".to_string()),
+                (Some(MOCK_LLM_ECHO), "mock-echo".to_string()),
+            ]
         );
     }
 }
