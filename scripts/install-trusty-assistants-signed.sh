@@ -61,16 +61,17 @@
 #   and signs it with identifier com.trusty.slack-mcp. `tctl sign` has no set
 #   for it, so this mode runs codesign itself with the flags `tctl sign` uses
 #   for `ta`: `--force --options runtime --timestamp --identifier`, then
-#   `--verify --deep --strict` and a Developer ID / Team ID readback. The
-#   identity is TRUSTY_SIGN_IDENTITY, else the first "Developer ID
-#   Application" line of `security find-identity -v -p codesigning`.
-#     - After each sign it writes the binary's sha256 to DIR/.slack-mcp.sha256.
-#     - Repeatable: when DIR/.crates.toml records slack-mcp at that rev, the
-#       binary matches that sidecar, and it verifies Developer-ID signed as
-#       com.trusty.slack-mcp by the identity's Team ID, the run builds and
-#       signs nothing and prints `UNCHANGED`. Sidecar match but a different
-#       signature: it only signs. No sidecar, or a binary that does not match
-#       it: exit 1 with nothing signed; remove the binary to reinstall.
+#   `--verify --deep --strict` against the code requirement below and a
+#   Developer ID readback. The identity is TRUSTY_SIGN_IDENTITY, else the
+#   first "Developer ID Application" line of `security find-identity -v -p
+#   codesigning`; it must name a Team ID.
+#     - Repeatable: when DIR/.crates.toml records slack-mcp at that rev and
+#       the binary satisfies the code requirement `identifier
+#       "com.trusty.slack-mcp" and anchor apple generic and certificate
+#       leaf[subject.OU] = "<TEAMID>"` (Team ID from the identity), the run
+#       builds and signs nothing and prints `UNCHANGED`. Recorded at the rev
+#       but failing that check: exit 1, nothing signed; remove the binary and
+#       re-run to reinstall. There is no sign-only path.
 #     - DIR is required and may not be the cargo home: slack-mcp has no route
 #       check (#8454), so it stays off PATH. Only `--git-rev` is accepted.
 #     - No identity, or a failed sign or readback, exits 1 (no soft-pass).
@@ -78,7 +79,7 @@
 #
 # Test: scripts/install_trusty_assistants_signed_selftest.sh (stub cargo,
 # tctl, codesign and security; tagent untouched, refusals, staging, dry run,
-# slack-mcp install, no-op and sign-only).
+# slack-mcp install, no-op and refusals).
 # `shellcheck scripts/install-trusty-assistants-signed.sh` for lint.
 #
 # Usage:
@@ -127,7 +128,6 @@ readonly SLACK_CRATE="trusty-channels"
 readonly SLACK_BIN="slack-mcp"
 readonly SLACK_FEATURE="unrouted-slack-mcp"
 readonly SLACK_IDENTIFIER="com.trusty.slack-mcp"
-readonly SLACK_SIDECAR_NAME=".slack-mcp.sha256"
 
 TRUSTY_SIGN_IDENTITY="${TRUSTY_SIGN_IDENTITY:-}"
 export TRUSTY_SIGN_IDENTITY
@@ -231,7 +231,6 @@ GIT_REV=""
 VERSION=""
 MODE="ta"
 SLACK_ROOT=""
-SLACK_SIDECAR=""
 ROOT_SET=0
 
 parse_args() {
@@ -478,20 +477,29 @@ identity_team() {
     case "$1" in *"("*")") local t="${1##*(}"; echo "${t%)}" ;; esac
 }
 
-# slack_signed PATH [TEAM]: PATH verifies strictly and reads back Developer ID
-# signed as SLACK_IDENTIFIER (with Team ID TEAM when given). Read-only.
+# The expected Team ID: the signing identity's. Exits 1 when it names none.
+slack_team() {
+    local team
+    team="$(identity_team "$(slack_identity)")"
+    if [ -z "$team" ]; then
+        error "no signing identity with a Team ID, so $BIN_DIR/$SLACK_BIN cannot be signed or checked;"
+        error "set TRUSTY_SIGN_IDENTITY to 'Developer ID Application: <name> (<TEAMID>)'"
+        exit 1
+    fi
+    echo "$team"
+}
+
+# slack_signed PATH TEAM: PATH satisfies a code requirement naming
+# SLACK_IDENTIFIER and Team ID TEAM, and reads back Developer ID. Read-only.
+# #12453 M2: the requirement, not the recorded rev, decides UNCHANGED.
 slack_signed() {
-    local path="$1" team="${2:-}" display
-    [ -f "$path" ] || return 1
-    codesign --verify --deep --strict "$path" >/dev/null 2>&1 || return 1
+    local path="$1" team="$2" req display
+    [ -f "$path" ] && [ -n "$team" ] || return 1
+    req="identifier \"$SLACK_IDENTIFIER\" and anchor apple generic and certificate leaf[subject.OU] = \"$team\""
+    codesign --verify --deep --strict "-R=$req" "$path" >/dev/null 2>&1 || return 1
     # -dvv: `-dv` prints no Authority lines (the readback `tctl sign` runs).
     display="$(codesign -dvv "$path" 2>&1)" || return 1
-    printf '%s\n' "$display" | grep -qx "Identifier=$SLACK_IDENTIFIER" || return 1
     printf '%s\n' "$display" | grep -q '^Authority=Developer ID Application' || return 1
-    ! printf '%s\n' "$display" | grep -qx 'TeamIdentifier=not set' || return 1
-    if [ -n "$team" ]; then
-        printf '%s\n' "$display" | grep -qx "TeamIdentifier=$team" || return 1
-    fi
 }
 
 # The signing identity: TRUSTY_SIGN_IDENTITY, else the first Developer ID
@@ -514,8 +522,8 @@ run_sign_slack_mcp() {
     section "Step 2: codesign \`$SLACK_BIN\` (identifier $SLACK_IDENTIFIER)"
     if [ "$DRY_RUN" = "1" ]; then
         info "[DRY RUN] codesign --force --options runtime --timestamp --identifier $SLACK_IDENTIFIER --sign <identity> $path"
-        info "[DRY RUN] codesign --verify --deep --strict $path"
-        info "[DRY RUN] codesign -dvv $path (Developer ID, Team ID readback)"
+        info "[DRY RUN] codesign --verify --deep --strict -R='identifier \"$SLACK_IDENTIFIER\" and anchor apple generic and certificate leaf[subject.OU] = \"<team>\"' $path"
+        info "[DRY RUN] codesign -dvv $path (Developer ID readback)"
         return 0
     fi
     identity="$(slack_identity)"
@@ -523,67 +531,35 @@ run_sign_slack_mcp() {
         error "no Developer ID Application identity (set TRUSTY_SIGN_IDENTITY); $path is NOT signed"
         exit 1
     fi
+    local team
+    team="$(slack_team)" || exit 1
     info "signing $path"
     if ! codesign --force --options runtime --timestamp \
             --identifier "$SLACK_IDENTIFIER" --sign "$identity" "$path"; then
         error "codesign failed for $path"
         exit 1
     fi
-    if ! slack_signed "$path" "$(identity_team "$identity")"; then
-        error "$path does not read back Developer-ID signed as $SLACK_IDENTIFIER; check codesign -dvv $path"
+    if ! slack_signed "$path" "$team"; then
+        error "$path does not satisfy the $SLACK_IDENTIFIER / Team ID $team requirement; check codesign -dvv $path"
         exit 1
     fi
-    # #12453 M2: record what was signed; the rev-match checks compare to it.
-    local sum
-    sum="$(slack_sha256 "$path")" || { error "cannot hash $path; $SLACK_SIDECAR not written"; exit 1; }
-    printf '%s\n' "$sum" > "$SLACK_SIDECAR.tmp"
-    mv -f "$SLACK_SIDECAR.tmp" "$SLACK_SIDECAR"
-    info "$SLACK_BIN signed (identifier=$SLACK_IDENTIFIER, sha256 $sum)"
-}
-
-# sha256 hex of a file; fails when shasum fails or prints nothing.
-slack_sha256() {
-    local sum
-    sum="$(shasum -a 256 "$1")" || return 1
-    sum="${sum%% *}"
-    [ -n "$sum" ] || return 1
-    echo "$sum"
-}
-
-# `match`, `missing` or `mismatch`: PATH against the sidecar's sha256.
-slack_sidecar_state() {
-    local want have
-    [ -f "$SLACK_SIDECAR" ] || { echo missing; return 0; }
-    want="$(cat "$SLACK_SIDECAR")"
-    have="$(slack_sha256 "$1")" || have=""
-    if [ -n "$want" ] && [ "$want" = "$have" ]; then echo match; else echo mismatch; fi
+    info "$SLACK_BIN signed (identifier=$SLACK_IDENTIFIER, Team ID $team)"
 }
 
 # #12453 M2: DIR/.crates.toml records slack-mcp at the wanted rev and PATH
-# exists. UNCHANGED, or sign-only, only for the binary the sidecar records,
-# and only against the identity's Team ID.
+# exists. UNCHANGED only when PATH satisfies the requirement; otherwise exit 1
+# with nothing signed. There is no sign-only path.
 slack_rev_match() {
-    local path="$1" recorded="$2" team state
-    team="$(identity_team "$(slack_identity)")"
-    if [ -z "$team" ]; then
-        error "the signing identity names no Team ID, so $path cannot be checked;"
-        error "set TRUSTY_SIGN_IDENTITY to 'Developer ID Application: <name> (<TEAMID>)'"
-        exit 1
-    fi
-    state="$(slack_sidecar_state "$path")"
-    if [ "$state" != "match" ]; then
-        error "$path is not the binary this script signed ($SLACK_SIDECAR: $state); nothing signed"
-        error "to reinstall, remove $path and re-run this command"
-        exit 1
-    fi
+    local path="$1" recorded="$2" team
+    team="$(slack_team)" || exit 1
     if slack_signed "$path" "$team"; then
         info "$path is $SLACK_CRATE at $recorded, signed as $SLACK_IDENTIFIER by $team"
         printf 'UNCHANGED %s %s\n' "$path" "$recorded"
         return 0
     fi
-    info "$path is at $recorded but not signed by $team; signing only"
-    run_sign_slack_mcp
-    printf 'SIGNED %s %s\n' "$path" "$recorded"
+    error "$path is recorded at $recorded but is not signed as $SLACK_IDENTIFIER by $team; nothing signed"
+    error "remove the binary ($path) and re-run this command to reinstall"
+    exit 1
 }
 
 main_slack_mcp() {
@@ -602,7 +578,6 @@ main_slack_mcp() {
         exit 2
     fi
 
-    SLACK_SIDECAR="$ROOT/$SLACK_SIDECAR_NAME"
     local path="$BIN_DIR/$SLACK_BIN" recorded
     recorded="$(slack_recorded_rev)"
     case "$recorded" in
@@ -610,8 +585,6 @@ main_slack_mcp() {
             if [ -f "$path" ]; then slack_rev_match "$path" "$recorded"; return 0; fi ;;
     esac
     info "installed rev: ${recorded:-none}; wanted: $GIT_REV"
-    # A reinstall that fails before its sign leaves no sidecar to trust.
-    if [ "$DRY_RUN" != "1" ]; then rm -f "$SLACK_SIDECAR"; fi
 
     trap cleanup_all EXIT
     trap 'exit 130' INT

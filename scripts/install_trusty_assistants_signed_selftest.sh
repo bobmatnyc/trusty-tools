@@ -50,14 +50,13 @@
 #     slack-unchanged   a re-run at that rev (short or full sha) runs neither
 #                       cargo nor a signing codesign, leaves the binary
 #                       byte-identical and prints `UNCHANGED`
-#     slack-sidecar     the install writes DIR/.slack-mcp.sha256 of the binary
-#     slack-sign-only   recorded at the rev, ad-hoc, not the sidecar's binary:
-#                       exit 1, no cargo, no signing
-#     slack-swapped     a swapped binary signed by the right team with a stale
-#                       sidecar: exit 1, not UNCHANGED, no signing
-#     slack-wrong-team  the sidecar's binary signed by another team: not
-#                       UNCHANGED; re-signed, sidecar rewritten
-#     slack-no-sidecar  recorded at the rev, no sidecar: exit 1, no signing
+#     slack-sign-only   recorded at the rev but ad-hoc: exit 1, no cargo, no
+#                       signing (there is no sign-only path)
+#     slack-wrong-team  signed com.trusty.slack-mcp by another team: exit 1,
+#                       not UNCHANGED, no signing
+#     slack-wrong-id    signed by our team under another identifier: same
+#     slack-no-sidecar  the install writes no sidecar file, and a re-run
+#                       with none present prints UNCHANGED
 #     url-ta/-slack/-file  a non-file:// TRUSTY_INSTALL_GIT_URL exits 2 in
 #                       both modes; a file:// one prints `source: <url>`
 #     slack-new-rev     another rev installs again
@@ -204,7 +203,18 @@ case "$1" in
     done
     team="${ident##*(}"; team="${team%)}"
     printf 'codesigned %s %s\n' "$id" "$team" >> "$path" ;;
-  --verify) grep -q '^codesigned ' "$path" ;;
+  --verify)
+    sig="$(grep '^codesigned ' "$path" | tail -n 1 || true)"
+    [ -n "$sig" ] || exit 1
+    # #12453: -R=<requirement> checks the identifier and leaf OU (Team ID).
+    req=""
+    for a in "$@"; do case "$a" in -R=*) req="${a#-R=}" ;; esac; done
+    if [ -n "$req" ]; then
+      want_id="$(printf '%s' "$req" | sed -n 's/^identifier "\([^"]*\)".*/\1/p')"
+      want_ou="$(printf '%s' "$req" | sed -n 's/.*leaf\[subject.OU\] = "\([^"]*\)".*/\1/p')"
+      set -- $sig
+      [ "$2" = "$want_id" ] && [ "$3" = "$want_ou" ] || exit 3
+    fi ;;
   -dv|-dvv)
     level="$1"
     sig="$(grep '^codesigned ' "$path" | tail -n 1 || true)"
@@ -224,7 +234,7 @@ STUB
 cat > "$STUBS/security" <<'STUB'
 #!/usr/bin/env bash
 if [ "${STUB_SECURITY_NONE:-0}" = "1" ]; then echo "     0 valid identities found"; exit 0; fi
-echo '  1) ABCDEF0123 "Developer ID Application: Stub Signer (TEAMID1234)"'
+echo '  1) ABCDEF0123 "Developer ID Application: Stub Signer (TEAMSTUBX)"'
 echo "     1 valid identities found"
 STUB
 chmod +x "$STUBS/cargo" "$STUBS/tctl" "$STUBS/codesign" "$STUBS/security"
@@ -457,7 +467,7 @@ case "$(cat "$WORK/slack-install/cargo.argv" 2>/dev/null)" in
   "install --git https://github.com/bobmatnyc/trusty-tools --rev 0123abcd trusty-channels --features unrouted-slack-mcp --bin slack-mcp --locked --root $sroot --target-dir "?*) ;;
   *) fail "slack-install: cargo argv [$(cat "$WORK/slack-install/cargo.argv" 2>/dev/null)]" ;;
 esac
-grep -qx -- "--force --options runtime --timestamp --identifier com.trusty.slack-mcp --sign Developer ID Application: Stub Signer (TEAMID1234) $sroot/bin/slack-mcp" \
+grep -qx -- "--force --options runtime --timestamp --identifier com.trusty.slack-mcp --sign Developer ID Application: Stub Signer (TEAMSTUBX) $sroot/bin/slack-mcp" \
   "$WORK/slack-install/codesign.argv" || fail "slack-install: codesign argv [$(cat "$WORK/slack-install/codesign.argv" 2>/dev/null)]"
 grep -q '^INSTALLED ' "$WORK/slack-install.out" || fail "slack-install: no INSTALLED line"
 [ ! -e "$WORK/slack-install/tctl.argv" ] || fail "slack-install: tctl ran"
@@ -476,22 +486,16 @@ for rev in 0123abcd 0123abcd00000000000000000000000000000000; do
   grep -q "^UNCHANGED $sroot/bin/slack-mcp 0123abcd0" "$out.out" || fail "slack-unchanged [$rev]: no UNCHANGED line"
 done
 
-sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
 # no_sign CASE: the case ran no signing codesign.
 no_sign() { ! grep -q -- '^--force' "$WORK/$1/codesign.argv" 2>/dev/null; }
 
-# slack-sidecar: the install records the signed binary's sha256.
-[ "$(cat "$sroot/.slack-mcp.sha256" 2>/dev/null)" = "$(sha "$sroot/bin/slack-mcp")" ] \
-  || fail "slack-sidecar: $sroot/.slack-mcp.sha256 does not match the installed binary"
-
-# slack-sign-only: recorded at the rev, an ad-hoc binary that is not the one
-# the sidecar records: refused, never signed (#12453 M2).
+# slack-sign-only: recorded at the rev, binary ad-hoc: refused, never signed.
 printf 'slack-mcp-binary\n' > "$sroot/bin/slack-mcp"
 bin_before="$(fp "$sroot/bin/slack-mcp")"
 run slack-sign-only --slack-mcp-root "$sroot" --git-rev 0123abcd
 [ "$RC" -eq 1 ] || fail "slack-sign-only: exit $RC, want 1: $(cat "$WORK/slack-sign-only.out")"
 [ ! -e "$WORK/slack-sign-only/cargo.argv" ] || fail "slack-sign-only: cargo ran"
-no_sign slack-sign-only || fail "slack-sign-only: signed a binary the sidecar does not record"
+no_sign slack-sign-only || fail "slack-sign-only: signed a binary it did not build"
 [ "$(fp "$sroot/bin/slack-mcp")" = "$bin_before" ] || fail "slack-sign-only: binary changed"
 grep -q 'reinstall' "$WORK/slack-sign-only.out" || fail "slack-sign-only: no reinstall advice"
 
@@ -502,38 +506,31 @@ slack_fresh() {
   [ "$RC" -eq 0 ] || fail "$1: setup install exit $RC: $(cat "$WORK/$1-setup.out")"
 }
 
-# slack-swapped: a different binary, signed com.trusty.slack-mcp by the right
-# team, with the install's (now stale) sidecar: not UNCHANGED, not signed.
-slack_fresh slack-swapped
-printf 'other-binary\ncodesigned com.trusty.slack-mcp TEAMID1234\n' > "$SROOT/bin/slack-mcp"
-bin_before="$(fp "$SROOT/bin/slack-mcp")"
-run slack-swapped --slack-mcp-root "$SROOT" --git-rev 0123abcd
-[ "$RC" -eq 1 ] || fail "slack-swapped: exit $RC, want 1: $(cat "$WORK/slack-swapped.out")"
-! grep -q '^UNCHANGED' "$WORK/slack-swapped.out" || fail "slack-swapped: swapped binary passed as UNCHANGED"
-no_sign slack-swapped || fail "slack-swapped: signed the swapped binary"
-[ "$(fp "$SROOT/bin/slack-mcp")" = "$bin_before" ] || fail "slack-swapped: binary changed"
+# slack-wrong-team / slack-wrong-id: a binary that fails the code requirement
+# exits 1, is not UNCHANGED and is not re-signed (#12453 M2).
+for c in "wrong-team com.trusty.slack-mcp OTHERTEAMX" "wrong-id com.other.tool TEAMSTUBX"; do
+  # shellcheck disable=SC2086  # word-split on purpose
+  set -- $c
+  name="slack-$1"
+  slack_fresh "$name"
+  printf 'slack-mcp-binary\ncodesigned %s %s\n' "$2" "$3" > "$SROOT/bin/slack-mcp"
+  bin_before="$(fp "$SROOT/bin/slack-mcp")"
+  run "$name" --slack-mcp-root "$SROOT" --git-rev 0123abcd
+  [ "$RC" -eq 1 ] || fail "$name: exit $RC, want 1: $(cat "$WORK/$name.out")"
+  ! grep -q '^UNCHANGED' "$WORK/$name.out" || fail "$name: passed as UNCHANGED"
+  no_sign "$name" || fail "$name: re-signed"
+  [ "$(fp "$SROOT/bin/slack-mcp")" = "$bin_before" ] || fail "$name: binary changed"
+  grep -q 'remove the binary' "$WORK/$name.out" || fail "$name: no 'remove the binary' advice"
+done
 
-# slack-wrong-team: the sidecar's binary, signed by another team: not
-# UNCHANGED; re-signed by the identity's team and the sidecar rewritten.
-slack_fresh slack-wrong-team
-printf 'slack-mcp-binary\ncodesigned com.trusty.slack-mcp OTHERTEAM9\n' > "$SROOT/bin/slack-mcp"
-sha "$SROOT/bin/slack-mcp" > "$SROOT/.slack-mcp.sha256"
-run slack-wrong-team --slack-mcp-root "$SROOT" --git-rev 0123abcd
-! grep -q '^UNCHANGED' "$WORK/slack-wrong-team.out" || fail "slack-wrong-team: wrong-team signature passed as UNCHANGED"
-[ "$RC" -eq 0 ] || fail "slack-wrong-team: exit $RC: $(cat "$WORK/slack-wrong-team.out")"
-[ "$(grep '^codesigned ' "$SROOT/bin/slack-mcp" | tail -n 1)" = "codesigned com.trusty.slack-mcp TEAMID1234" ] \
-  || fail "slack-wrong-team: not re-signed by TEAMID1234"
-[ "$(cat "$SROOT/.slack-mcp.sha256" 2>/dev/null)" = "$(sha "$SROOT/bin/slack-mcp")" ] \
-  || fail "slack-wrong-team: sidecar not rewritten after the sign"
-
-# slack-no-sidecar: recorded at the rev, unsigned, no sidecar: refused.
+# slack-no-sidecar: no sidecar file is written or needed for UNCHANGED.
 slack_fresh slack-no-sidecar
+[ ! -e "$SROOT/.slack-mcp.sha256" ] || fail "slack-no-sidecar: the install wrote a sidecar"
 rm -f "$SROOT/.slack-mcp.sha256"
-printf 'slack-mcp-binary\n' > "$SROOT/bin/slack-mcp"
 run slack-no-sidecar --slack-mcp-root "$SROOT" --git-rev 0123abcd
-[ "$RC" -eq 1 ] || fail "slack-no-sidecar: exit $RC, want 1: $(cat "$WORK/slack-no-sidecar.out")"
-no_sign slack-no-sidecar || fail "slack-no-sidecar: signed with no sidecar"
-grep -q 'reinstall' "$WORK/slack-no-sidecar.out" || fail "slack-no-sidecar: no reinstall advice"
+[ "$RC" -eq 0 ] || fail "slack-no-sidecar: exit $RC: $(cat "$WORK/slack-no-sidecar.out")"
+grep -q "^UNCHANGED $SROOT/bin/slack-mcp " "$WORK/slack-no-sidecar.out" || fail "slack-no-sidecar: no UNCHANGED line"
+no_sign slack-no-sidecar || fail "slack-no-sidecar: re-signed"
 
 # --- git-url override (#12453 M1) -----------------------------------------
 # Only a file:// TRUSTY_INSTALL_GIT_URL is accepted, in both modes.

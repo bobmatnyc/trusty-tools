@@ -826,19 +826,17 @@ unrouted-slack-mcp --bin slack-mcp --locked --root <dir>`, then signs
 `<dir>/bin/slack-mcp` with identifier `com.trusty.slack-mcp`. `tctl sign` has
 no set for this binary, so the script runs `codesign` with the flags `tctl
 sign` uses for `ta` (`--force --options runtime --timestamp`), then `--verify
---deep --strict` and a Developer ID and Team ID readback. The identity is
-`TRUSTY_SIGN_IDENTITY`, else the first Developer ID Application identity
-`security find-identity` lists.
+--deep --strict` against a code requirement and a Developer ID readback. The
+identity is `TRUSTY_SIGN_IDENTITY`, else the first Developer ID Application
+identity `security find-identity` lists; it must name a Team ID. The
+requirement is `identifier "com.trusty.slack-mcp" and anchor apple generic and
+certificate leaf[subject.OU] = "<TEAMID>"`, with the identity's Team ID.
 
-- After each sign the script writes the binary's SHA-256 to
-  `<dir>/.slack-mcp.sha256`.
 - A re-run is a no-op when `<dir>/.crates.toml` records `slack-mcp` at that
-  rev, the binary matches the sidecar, and it verifies Developer-ID signed as
-  `com.trusty.slack-mcp` with the identity's Team ID. It builds and signs
-  nothing and prints `UNCHANGED <path> <sha>`. A sidecar match with another
-  signature: it signs only. No sidecar, or a binary that does not match it:
-  exit 1 and nothing is signed; remove `<dir>/bin/slack-mcp` and re-run to
-  reinstall.
+  rev and the binary satisfies the requirement. It builds and signs nothing
+  and prints `UNCHANGED <path> <sha>`. Recorded at the rev but failing the
+  requirement: exit 1 and nothing is signed; remove `<dir>/bin/slack-mcp` and
+  re-run to reinstall. There is no sign-only path.
 - `TRUSTY_INSTALL_GIT_URL` overrides the source repo in both modes. Only a
   `file://` URL is accepted (any other exits 2), and the run prints
   `source: <url>` before it builds.
