@@ -118,18 +118,21 @@ pub enum Builtin {
     /// #12599 PR 2: `secondary-guard.sh pre-tool --role architect` on
     /// PreToolUse and `secondary-guard.sh prompt` on UserPromptSubmit.
     SecondaryGuard,
+    /// #12599 PR 3: `datg-hook.sh` on SessionStart (`hooks::datg_start`).
+    DatgStart,
 }
 
 impl Builtin {
     /// The `trusty-architect-hooks` verb (`hooks::cli::HOOKS`); `None` for
-    /// the secondary guard, which runs `secondary::cli::run`.
+    /// the secondary guard, which runs `secondary::cli::run`, and for
+    /// `datg_start`, which only the router runs (`hooks::datg_start`).
     pub fn hook(self) -> Option<&'static str> {
         Some(match self {
             Self::PendingDedupe => "pending-hook-dedupe",
             Self::IlioStart => "ilio-start",
             Self::IlioStop => "ilio-stop",
             Self::DashFooter => "dash-footer-stop",
-            Self::SecondaryGuard => return None,
+            Self::SecondaryGuard | Self::DatgStart => return None,
         })
     }
 }
@@ -262,6 +265,10 @@ fn check(r: &RawRule) -> Result<(), String> {
             if !matches!(r.event, Event::PreToolUse | Event::UserPromptSubmit) =>
         {
             return refuse("secondary_guard runs on PreToolUse and UserPromptSubmit only");
+        }
+        // #12599 PR 3: the datg hook ports only its SessionStart arm.
+        (Action::Run, Some(Builtin::DatgStart)) if r.event != Event::SessionStart => {
+            return refuse("datg_start runs on SessionStart only");
         }
         (Action::Run, Some(_)) | (_, None) => {}
         (_, Some(_)) => return refuse("run is only for action run"),

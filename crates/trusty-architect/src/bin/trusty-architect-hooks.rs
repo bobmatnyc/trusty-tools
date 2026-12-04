@@ -10,7 +10,9 @@
 //! tmux pane lookup bounded at 5 s as `datg.py` bounds it. Prints the hook's
 //! stdout and its warnings on stderr, and always exits 0 (fail open): a
 //! panic or a non-UTF-8 argument prints nothing on stdout and one stderr
-//! line. It writes only under the checkout's `local/shadow/hooks/`.
+//! line. The named verbs write only under the checkout's
+//! `local/shadow/hooks/`; with no verb, the `datg_start` rule (#12599 PR 3)
+//! also writes `.trusty-mpm/datg-session-start.txt`, as `datg-hook.sh` does.
 //! #12599: with no verb it routes the payload on `hook_event_name` through
 //! the data rules (`hooks::route`); a `session_name` rule reads the tmux
 //! session lazily. PR 2: the `secondary_guard` rules read the environment

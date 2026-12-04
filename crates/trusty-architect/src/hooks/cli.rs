@@ -147,7 +147,10 @@ fn join(a: Option<String>, b: Option<String>) -> Option<String> {
 }
 
 /// `owner_name` from the Architect config; a load error is a warning and `""`.
-fn owner(checkout: &Path, env: &dyn Fn(&str) -> Option<String>) -> (String, Option<String>) {
+pub(crate) fn owner(
+    checkout: &Path,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> (String, Option<String>) {
     match crate::architect_config::load(checkout, env) {
         Ok(c) => (c.owner_name, None),
         // #12291: fail permissive, as an unset owner name does (fae3b7ba0b).

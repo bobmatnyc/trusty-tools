@@ -4,8 +4,8 @@
 //! Why: owner ruling Dpp (2026-12-04): every Architect hook folds into one
 //! Rust process with its rules as data. PR 1 of 5 adds the router beside the
 //! named verbs; the hook config still names the verbs and the scripts (the
-//! Architect makes that flip). PR 2 folds in the secondary guard; the datg
-//! SessionStart hook stays a separate entry until PR 3.
+//! Architect makes that flip). PR 2 folds in the secondary guard; PR 3 the
+//! datg SessionStart arm (`datg_start`, [`super::datg_start`]).
 //! What: [`run`] loads the rules ([`rules::load`]), reads the payload's event
 //! (PreToolUse, PostToolUse, UserPromptSubmit, SessionStart or Stop) and
 //! evaluates it ([`rules::eval::evaluate`]). A deny prints the event's deny
@@ -25,8 +25,10 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, Value};
 
 use super::cli::{self, Printed};
+use super::datg_start::{self, Context};
 use super::rules::eval::{Call, evaluate};
 use super::rules::{self, Action, Builtin, Event, OnError, RuleSet};
+use super::{HookError, Outcome};
 use crate::secondary::cli::{self as guard, Options, hook_json, pre_tool_decision};
 use crate::tmux::{PaneId, Tmux};
 
@@ -197,17 +199,43 @@ fn remaining(deps: &Deps) -> Duration {
 /// ([`remaining`], at most `SECONDARY_GUARD_TIMEOUT`, default 4 s): a
 /// fault, a panic or a timeout is its own SU-20 deny on stdout, and it
 /// exits 0; a nonzero exit is still reported as an error, so a
-/// `fail_closed` rule denies.
+/// `fail_closed` rule denies. `datg_start` (#12599 PR 3) runs
+/// [`super::datg_start::run`] with the owner name the Architect config
+/// gives; no checkout is its error.
 /// Test: `secondary_guard_runs_on_routed_pre_tool`,
+/// `the_routed_session_start_runs_datg_start_in_tm_architect_only`,
 /// `a_hung_or_faulting_guard_denies_through_the_router`,
 /// `a_hung_tmux_lookup_still_denies_within_the_guard_deadline`.
 fn builtin(b: Builtin, event: Event, stdin: &[u8], deps: &Deps) -> (Printed, Option<String>) {
-    if let Some(hook) = b.hook() {
-        let out = cli::outcome(hook, stdin, deps.hooks);
-        let error = out.error.as_ref().map(ToString::to_string);
-        return (cli::print(hook, out), error);
-    }
-    run_guard(event, Ok(stdin), deps)
+    let (name, out) = match (b.hook(), b) {
+        (Some(hook), _) => (hook, cli::outcome(hook, stdin, deps.hooks)),
+        // #12599 PR 3: the datg SessionStart port.
+        (None, Builtin::DatgStart) => ("datg-start", datg_start(stdin, deps.hooks)),
+        (None, _) => return run_guard(event, Ok(stdin), deps),
+    };
+    let error = out.error.as_ref().map(ToString::to_string);
+    (cli::print(name, out), error)
+}
+
+/// The `datg_start` built-in's outcome: no checkout is its error.
+fn datg_start(stdin: &[u8], d: &cli::Deps) -> Outcome {
+    let Some(checkout) = d.checkout else {
+        return Outcome::from_result(Err(HookError::NoCheckout(d.cwd.to_path_buf())));
+    };
+    let (owner_name, warn) = cli::owner(checkout, d.env);
+    let cx = Context {
+        env: d.env,
+        checkout,
+        now: d.clock.now_unix(),
+        pane_session: d.pane_session,
+        owner_name: &owner_name,
+    };
+    let mut out = datg_start::run(stdin, &cx);
+    out.warning = match (warn, out.warning) {
+        (Some(a), Some(b)) => Some(format!("{a}\n{b}")),
+        (a, b) => a.or(b),
+    };
+    out
 }
 
 /// The guard's command line for `event` over `stdin` (see [`builtin`]).
