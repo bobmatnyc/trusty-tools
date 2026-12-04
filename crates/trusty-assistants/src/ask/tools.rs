@@ -24,6 +24,7 @@ use trusty_code::tools::ToolRegistry;
 
 use super::okg_search::OkgSearchTool;
 use super::propose_handoff::ProposeHandoffTool;
+use super::slack_read::{self, SLACK_READ_TOOLS, SLACK_SERVER};
 use crate::assistants::AssistantHome;
 
 /// Known read-only MCP tools, by the server name in `servers.toml`.
@@ -45,6 +46,10 @@ use crate::assistants::AssistantHome;
 /// disk; that is bookkeeping, not a write the model controls. `granola-notes`
 /// is not listed: its server is an external binary with no source or
 /// `tools/list` fixture in this repo, so its schemas cannot be audited.
+/// #12453: `slack-mcp` contributes its seven read tools
+/// ([`SLACK_READ_TOOLS`]); none takes a path. They are registered only through
+/// [`super::slack_read`]'s DM checks, and the server is spawned only for an
+/// instance whose `[mcp]` table lists it ([`super::mcp_scope`]).
 /// Test: `super::tests::tools_tests::the_catalog_split_lists_every_exclusion`,
 /// `super::tests::tools_tests::path_argument_tools_are_never_registered`.
 pub const READ_ONLY_MCP_TOOLS: &[(&str, &[&str])] = &[
@@ -103,6 +108,8 @@ pub const READ_ONLY_MCP_TOOLS: &[(&str, &[&str])] = &[
             "query_free_busy",
         ],
     ),
+    // #12453: read tools only; wrapped by `slack_read`.
+    (SLACK_SERVER, SLACK_READ_TOOLS),
 ];
 
 /// One loaded MCP tool the ask engine did not register, and why.
@@ -258,11 +265,20 @@ pub fn build_registry(home: &AssistantHome, set: &McpToolSet) -> AskTools {
 }
 
 /// The allowlisted subset of `scratch`, given the names loaded into it.
-/// Test: `super::tests::tools_tests::gating_drops_write_and_send_tools_from_a_registry`.
+///
+/// What: #12453 — the `slack-mcp` read tools are registered wrapped in
+/// [`slack_read::SlackReadTool`], never bare.
+/// Test: `super::tests::tools_tests::gating_drops_write_and_send_tools_from_a_registry`,
+/// `super::tests::slack_read_tests::slack_tools_are_wrapped_and_a_send_tool_is_not_registered`.
 pub(crate) fn read_only_view(
     scratch: &ToolRegistry,
     loaded: &[String],
 ) -> (ToolRegistry, Vec<Exclusion>) {
     let (kept, excluded) = classify(loaded);
-    (scratch.gated(&kept), excluded)
+    let (plain, slack) = slack_read::wrap(scratch, kept);
+    let mut registry = scratch.gated(&plain);
+    for tool in slack {
+        registry.register(tool);
+    }
+    (registry, excluded)
 }

@@ -8,9 +8,13 @@
 
 mod config_tests;
 mod engine_tests;
+// #12453: the instance's `[mcp]` table in an ask.
+mod mcp_scope_tests;
 mod recall_tests;
 // #12518: the per-request usage log.
 mod request_usage_tests;
+// #12453: the Slack read tools without direct messages.
+mod slack_read_tests;
 mod tools_tests;
 mod turn_log_tests;
 

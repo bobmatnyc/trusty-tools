@@ -78,6 +78,8 @@ mod conversations;
 mod files;
 mod lookup;
 mod messaging;
+// #12453: per-message permalinks behind `serve --permalinks`.
+mod permalink;
 mod read;
 mod search;
 
