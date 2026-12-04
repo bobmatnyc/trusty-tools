@@ -329,84 +329,7 @@ impl PrIndex {
     /// Test: `a_budgeted_survey_answers_within_its_budget`,
     /// `pr_index_from_gh_reads_this_repository`.
     pub(crate) fn from_gh_within(registry_root: &Path, timeout: Duration) -> Self {
-        Self::from_gh_listing(registry_root, PR_INDEX_LIMIT, timeout)
-    }
-
-    /// [`from_gh_within`](Self::from_gh_within), asking for up to `limit` rows
-    /// (#8301). The reclaim survey asks for every pull request in one call, so
-    /// no branch needs a lookup of its own; see `worktree_reclaim_budget`.
-    pub(crate) fn from_gh_listing(registry_root: &Path, limit: usize, timeout: Duration) -> Self {
-        // #7057: WHICH repository, read from this root's own `origin` rather
-        // than left to `gh` to infer from the working directory. Resolved
-        // before the gate because a root whose repository cannot be
-        // established must not spawn a poll at all.
-        let repo = match repo_slug_for(registry_root) {
-            Ok(repo) => repo,
-            Err(reason) => {
-                tracing::warn!(
-                    root = %registry_root.display(),
-                    reason = %reason,
-                    "worktree-reclaim: the repository for this root could not be \
-                     established — every branch under it will block (#7057)"
-                );
-                return Self::unavailable_because(reason);
-            }
-        };
-        // #6867: through the gate, so a survey that overlaps another spawns no
-        // second `gh`, and a root that has hung three times running is skipped
-        // rather than polled again. The identity resolution sits INSIDE the
-        // closure because it shells out to git — a suspended root must not pay
-        // for that either.
-        // #8301: keyed by the limit — a 400-row reply is not a full listing.
-        let outcome = gh_gate::shared().poll(registry_root, &format!("index:{limit}"), || {
-            // #6623: resolved once per registry root — the daemon's own gh
-            // identity, since launchd hands it neither `GH_TOKEN` nor
-            // `GH_CONFIG_DIR`.
-            let gh_env = resolve_daemon_gh_env(registry_root, &repo)?;
-            let identity = gh_env.describe();
-            let mut cmd = gh_pr_list_command(registry_root, &gh_env, &repo);
-            cmd.args(["--state", "all", "--limit"])
-                .arg(limit.to_string())
-                .args(["--json", PR_JSON_FIELDS]);
-            // #6929: the caller's ceiling, so a lookup cannot outlive the
-            // survey that asked for it.
-            run_with_timeout(cmd, timeout).map_err(|f| f.with_identity(identity))
-        });
-        match outcome {
-            Ok(stdout) => {
-                let index = Self::from_json(&stdout, limit);
-                // #2919: logged because "resolved 0 branches" is the signature
-                // of a call that ran but answered nothing — the shape the bogus
-                // `-C` flag produced, which was otherwise invisible.
-                tracing::debug!(
-                    root = %registry_root.display(),
-                    repo = %repo,
-                    branches = index.branch_count(),
-                    complete = index.is_complete(),
-                    "worktree-reclaim: built pull-request index (#2919)"
-                );
-                index
-            }
-            Err(failure) => {
-                // #6561: WARN, not debug, and carrying the reason. A silent
-                // debug line is why an auth failure across all 261 worktrees
-                // surfaced only as "0 reclaimable". #6623: the resolved
-                // identity rides along, so "used the wrong config dir" reads
-                // differently from "used none at all".
-                tracing::warn!(
-                    root = %registry_root.display(),
-                    repo = %repo,
-                    reason = %failure,
-                    identity = %failure.identity(),
-                    "worktree-reclaim: the pull-request lookup failed — every branch \
-                     will block, and the survey reports this reason (#6561, #6623)"
-                );
-                // #7057: the repository is part of the reason. A lookup aimed
-                // at the wrong repository fails exactly like one aimed at the
-                // right one, so the slug rides along to the operator.
-                Self::unavailable_because(format!("{failure} (repository searched: {repo})"))
-            }
-        }
+        Self::from_gh_listing(registry_root, "all", PR_INDEX_LIMIT, timeout)
     }
 
     /// Is this index known to hold every pull request (#2919)?
@@ -434,6 +357,12 @@ impl PrIndex {
     /// Test: `pr_index_from_gh_reads_this_repository`.
     pub(crate) fn branch_count(&self) -> usize {
         self.by_branch.len()
+    }
+
+    /// Why the lookup that built this index failed; `None` when it answered.
+    /// #12640: the open-PR budget reads it to tell a rate-limit refusal apart.
+    pub(crate) fn failure(&self) -> Option<&str> {
+        self.failure.as_deref()
     }
 
     /// The state this index reports for `branch`.

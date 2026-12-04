@@ -1,0 +1,2 @@
+Fixed
+- The worktree orphan sweep and the agent-worktree reap no longer call `gh pr list --head` once per branch. The open-PR gate now asks GitHub once per repository (one `gh pr list --state open` listing, reused for 60 s), keeps open answers for 5 minutes, and stops every lookup after a rate-limit refusal for its Retry-After, or 60 s doubling to 15 minutes. A refused, skipped or failed lookup still keeps the worktree. Each pass writes one count line (lookups made, cached, skipped) (#12640).
