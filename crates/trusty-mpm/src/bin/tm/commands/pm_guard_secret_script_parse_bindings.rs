@@ -104,7 +104,7 @@ pub(super) fn bound<'e>(node: Node, src: &str, env: &'e Env) -> Option<&'e Strin
 
 /// The statements that run before `command`, outermost list first, or
 /// `None` when `command` is not reached through `;`, newline and `&&` only.
-fn steps_before(command: Node) -> Option<Vec<Step<'_>>> {
+fn steps_before(command: Node<'_>) -> Option<Vec<Step<'_>>> {
     let mut levels: Vec<Vec<Step>> = Vec::new();
     let mut node = command;
     loop {

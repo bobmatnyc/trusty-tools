@@ -187,6 +187,8 @@ impl Candidate {
 /// `every_unread_class_refuses_8879`,
 /// `an_unresolvable_or_missing_script_refuses_8879`,
 /// `the_documented_residuals_allow`.
+// #10567: production calls the labelled form; the tests read the reason.
+#[cfg(test)]
 pub(crate) fn evaluate_script_body_secret_read(command: &str, cwd: &Path) -> Option<String> {
     evaluate_script_body_secret_read_labelled(command, cwd).map(|(_, reason)| reason)
 }
