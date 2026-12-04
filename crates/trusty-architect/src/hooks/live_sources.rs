@@ -5,45 +5,52 @@
 //! Why: until now the hook ran on [`super::cli::NoSources`], so it said
 //! nothing about pending owner answers, the user state, PM messages, names,
 //! unfiled instructions, reminders or stalled tasks. The switch needs the
-//! real reads first, selectable and with no live write.
+//! real reads first, selectable, and (#12599 PR 5) the script's writes.
 //! What: [`LiveSources`] answers each [`Sources`] call as the script's
 //! module does, reading the checkout (store `local/owner-queue`, `inbox/`,
-//! `local/aliases.json`, the Intent Ledger, the transcripts):
+//! `local/aliases.json`, the Intent Ledger, the transcripts). Its writes go
+//! where [`Target`] says: the shadow, or (the router's default) the
+//! script's own paths:
 //!
-//! | call | port | writes |
-//! |---|---|---|
-//! | `pending` | `dashboard::pyanswers` | none |
-//! | `effective`, `record_signal`, `sync_signal` | [`super::live_signal`] | overlay in the shadow |
-//! | `level` | `technical_level::normalize` over the store | none |
-//! | `inject_block` | `inbox::escalate` | escalation state in the shadow; dashboard sync a no-op |
-//! | `resolve_names` | `writers::aliases` | none |
-//! | `intake` | `instructions::intake_line` | none |
-//! | `remind_*` | [`super::live_remind`], `il::remind` | ack write a no-op |
-//! | `stalled_line`, `unasked_line` | `tasks::stalled` | none |
-//! | `tick` | none (`model_cases` stays Python) | none |
+//! | call | port | [`Target::Shadow`] | [`Target::Live`] |
+//! |---|---|---|---|
+//! | `pending` | `dashboard::pyanswers` | none | none |
+//! | `effective`, `record_signal`, `sync_signal` | [`super::live_signal`] | overlay in the shadow | `meta/settings` in the store |
+//! | `level` | `technical_level::normalize` over the store | none | none |
+//! | `inject_block` | `inbox::escalate` | escalation state in the shadow; no sync | `inbox/pm-escalation.json`; `dashboard-db.py` sync |
+//! | `resolve_names` | `writers::aliases` | none | none |
+//! | `intake` | `instructions::intake_line` | none | none |
+//! | `remind_*` | [`super::live_remind`], `il::remind` | none | `remind_done` in the ledger |
+//! | `stalled_line`, `unasked_line` | `tasks::stalled` | none | none |
+//! | `tick` | [`super::live_tick`] | none | `local/model-compare/tick.*`, detached `run-tick` |
 //!
 //! A read the script swallows silently (a pending `OSError`, the alias
 //! table, an unreadable inbox) or turns into a context line (unread,
 //! intake, reminders) also leaves one `hooks: live: <source>: <error>`
-//! line in [`LiveSources::take_warnings`], for the binary's stderr.
+//! line in [`LiveSources::take_warnings`], for the binary's stderr; the
+//! script's own stderr lines (the tick, the sync refusal) are kept as they are.
 //! Test: `live_sources_match_python_goldens`,
-//! `every_live_source_failure_fails_open_with_one_stderr_line` (tests/hooks_live_sources.rs).
+//! `every_live_source_failure_fails_open_with_one_stderr_line` (tests/hooks_live_sources.rs),
+//! `tests/hooks_live_writes.rs`.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::Clock;
+use crate::dashboard::ids::{ID_COLLECTIONS, free_count};
 use crate::dashboard::pyanswers::{ILIO_ACTOR, pending, qualified};
+use crate::dashboard::store::Format;
 use crate::dashboard::store::py::{Options as StoreOptions, PyStore};
 use crate::hooks::live_remind::{self, footer_line, unacked};
 use crate::hooks::live_signal::{Signals, store_err};
+use crate::hooks::live_writes::{Effects, PYTHON};
 use crate::hooks::pending_output::Sources;
 use crate::hooks::py::PyErr;
 use crate::il::json::Json;
 use crate::il::store::{Where, resolve_with};
 use crate::inbox::cursor::{Inbox, Message};
-use crate::inbox::escalate::{EscalationState, SummarySync, inject_block_at};
+use crate::inbox::escalate::{DbCommandSync, EscalationState, SummarySync, inject_block_at};
 use crate::instructions::{InstructionsError, Options as IntakeOptions, intake_line};
 use crate::pyjson_load::PyValue;
 use crate::pyval::{dumps, get};
@@ -53,8 +60,8 @@ use crate::tasks::stalled::{line, load_open_asks, unasked_line};
 /// The value of `ARCHITECT_HOOKS_SOURCES` that selects these sources.
 pub const KNOB: &str = "ARCHITECT_HOOKS_SOURCES";
 
-/// `_dashboard_sync` before the cutover: every sync fails, so nothing is
-/// filed on the live dashboard (#12291 W3c-5).
+/// `_dashboard_sync` in the shadow: every sync fails, so nothing is filed
+/// on the live dashboard (#12291 W3c-5).
 struct NoSync;
 
 impl SummarySync for NoSync {
@@ -75,10 +82,19 @@ pub struct LiveDeps<'a> {
     pub clock: Arc<dyn Clock + Send + Sync>,
     /// The tmux session of a pane (`datg._tmux_session`).
     pub pane_session: &'a dyn Fn(&str) -> Option<String>,
-    /// `<checkout>/local/shadow/hooks`, where every write goes.
-    pub shadow: PathBuf,
+    /// Where the writes go (#12599 PR 5).
+    pub target: Target<'a>,
     /// The owner's name (`owner_name`).
     pub owner: String,
+}
+
+/// Where [`LiveSources`] writes (#12599 PR 5; module doc table).
+pub enum Target<'a> {
+    /// Every write under this directory (`<checkout>/local/shadow/hooks`);
+    /// the ack, the tick and the dashboard sync do nothing.
+    Shadow(PathBuf),
+    /// The script's own paths; the children are started through `Effects`.
+    Live(&'a dyn Effects),
 }
 
 /// The live sources; see the module doc.
@@ -141,9 +157,13 @@ impl<'a> LiveSources<'a> {
 
     fn signals<T>(&self, f: impl FnOnce(&Signals) -> Result<T, PyErr>) -> Result<T, PyErr> {
         let store = self.store()?;
+        let overlay = match &self.d.target {
+            Target::Shadow(dir) => Some(dir.join("owner-signal.json")),
+            Target::Live(_) => None,
+        };
         f(&Signals {
             store: &store,
-            overlay: self.d.shadow.join("owner-signal.json"),
+            overlay,
         })
     }
 
@@ -165,6 +185,38 @@ impl<'a> LiveSources<'a> {
     fn remind_state(&self) -> Result<Json, PyErr> {
         let l = self.ledger(&self.il_dir())?;
         Json::parse(&dumps(&l.0, None, false)).map_err(|e| PyErr::new("ValueError", e))
+    }
+
+    /// The ledger at `il_remind.il_dir()`, resolved as `datg.paths` resolves it.
+    fn remind_paths(&self) -> Result<crate::il::store::Paths, PyErr> {
+        let w = Where {
+            project: self.il_dir(),
+            session: None,
+            state_dir: self.var("DATG_STATE_DIR").map(|d| self.d.cwd.join(d)),
+            env_session: (self.d.env)("DATG_SESSION"),
+            tmux_pane: (self.d.env)("TMUX_PANE"),
+        };
+        resolve_with(&w, self.d.pane_session).map_err(|e| PyErr::new("DatgError", e.to_string()))
+    }
+
+    /// `datg.write_ops_ev(project, [remind_done ...])` for the acked rows.
+    // #12599 PR 5: the ack's ledger write, live only.
+    fn remind_write(&self, rows: &[Json], now: f64) -> Result<(), PyErr> {
+        let ledger = crate::il::Ledger::new(self.remind_paths()?);
+        let mut ctx = crate::il::ops::Ctx {
+            clock: self.d.clock.as_ref(),
+            env_session: (self.d.env)("DATG_SESSION").unwrap_or_default(),
+            warnings: Vec::new(),
+        };
+        ledger
+            .write_ops(&mut ctx, &live_remind::done_ops(rows, now))
+            .map(drop)
+            .map_err(il_err)
+    }
+
+    /// `pm_cursor._dashboard_sync`: `python3 <checkout>/scripts/dashboard-db.py`.
+    fn sync<'s>(&'s self, fx: &'s dyn Effects) -> LiveSync<'s> {
+        LiveSync { src: self, fx }
     }
 
     fn stalled_ledger(&self) -> Result<Ledger, PyErr> {
@@ -244,14 +296,23 @@ impl Sources for LiveSources<'_> {
         {
             self.warn("pm messages", &io_err(&msgs, &e));
         }
-        // #12291 W3c-5: read the live escalation state, save it in the shadow.
-        let state = EscalationState {
-            read: inbox.path("pm-escalation.json"),
-            write: self.d.shadow.join("pm-escalation.json"),
+        let r = match &self.d.target {
+            // #12291 W3c-5: read the live escalation state, save it in the shadow.
+            Target::Shadow(dir) => {
+                let state = EscalationState {
+                    read: inbox.path("pm-escalation.json"),
+                    write: dir.join("pm-escalation.json"),
+                };
+                inject_block_at(&inbox, now, &NoSync, &state).map_err(|e| io_err(&state.write, &e))
+            }
+            // #12599 PR 5: the script's own file and its dashboard-db.py sync.
+            Target::Live(fx) => {
+                let state = EscalationState::live(&inbox);
+                let tmp = PathBuf::from(format!("{}.tmp", state.write.display()));
+                inject_block_at(&inbox, now, &self.sync(*fx), &state).map_err(|e| io_err(&tmp, &e))
+            }
         };
-        let r = inject_block_at(&inbox, now, &NoSync, &state)
-            .map(Option::unwrap_or_default)
-            .map_err(|e| io_err(&state.write, &e));
+        let r = r.map(Option::unwrap_or_default);
         self.noted("pm messages", r)
     }
 
@@ -286,22 +347,24 @@ impl Sources for LiveSources<'_> {
     }
 
     fn remind_ready(&self) -> Result<bool, PyErr> {
-        let w = Where {
-            project: self.il_dir(),
-            session: None,
-            state_dir: self.var("DATG_STATE_DIR").map(|d| self.d.cwd.join(d)),
-            env_session: (self.d.env)("DATG_SESSION"),
-            tmux_pane: (self.d.env)("TMUX_PANE"),
-        };
-        let r = resolve_with(&w, self.d.pane_session)
-            .map(|p| p.state.is_file())
-            .map_err(|e| PyErr::new("DatgError", e.to_string()));
+        let r = self.remind_paths().map(|p| p.state.is_file());
         self.noted("reminders", r)
     }
 
     fn remind_ack(&self, prompt: &str, now: f64) -> Result<(Vec<String>, Vec<String>), PyErr> {
-        // #12291 W3c-5: the ack's ledger write is a no-op before the cutover.
-        let r = live_remind::ack(prompt, || self.remind_state(), now);
+        let r =
+            live_remind::ack(prompt, || self.remind_state(), now).and_then(|(rows, problems)| {
+                // #12291 W3c-5: no ledger write in the shadow; #12599 PR 5: the script's commit when live.
+                if !rows.is_empty()
+                    && let Target::Live(_) = self.d.target
+                {
+                    self.remind_write(&rows, now)?;
+                }
+                Ok((
+                    rows.iter().map(live_remind::key).collect::<Vec<_>>(),
+                    problems,
+                ))
+            });
         if let Ok((acked, _)) = &r {
             self.acked.borrow_mut().extend(acked.iter().cloned());
         }
@@ -331,9 +394,71 @@ impl Sources for LiveSources<'_> {
         Ok(unasked_line(&l, &asks, self.d.clock.as_ref(), Some(2)).unwrap_or_default())
     }
 
-    fn tick(&self, _: f64) -> Result<(), PyErr> {
-        // `model_cases` stays Python (port rule); its tick is not run here.
+    fn tick(&self, now: f64) -> Result<(), PyErr> {
+        // #12599 PR 5 (ruling 6): the tick is ported; `run-tick` stays Python.
+        let Target::Live(fx) = self.d.target else {
+            return Ok(());
+        };
+        let dir = super::live_tick::dir(self.d.checkout, self.d.env);
+        let spawn = |log| fx.spawn_tick(self.d.checkout, log);
+        if let Err(line) = super::live_tick::tick(&dir, now, self.d.env, &spawn) {
+            self.warnings.borrow_mut().push(line);
+        }
         Ok(())
+    }
+}
+
+/// The live `_dashboard_sync`: [`DbCommandSync`] over `dashboard-db.py`,
+/// free `A` ids counted in `<checkout>/local/owner-queue` (`dashboard_ids.free_count`).
+struct LiveSync<'s> {
+    src: &'s LiveSources<'s>,
+    fx: &'s dyn Effects,
+}
+
+impl SummarySync for LiveSync<'_> {
+    fn sync(
+        &self,
+        item: Option<&str>,
+        count: usize,
+        oldest: Option<&Message>,
+        now: f64,
+    ) -> Option<String> {
+        let d = &self.src.d;
+        let script = d.checkout.join("scripts").join("dashboard-db.py");
+        let format = if (d.env)("DASHBOARD_FORMAT").as_deref() == Some("jsonl") {
+            Format::Jsonl
+        } else {
+            Format::Dir
+        };
+        let root = self.src.qroot();
+        let free = || {
+            crate::dashboard::Store::new(root.clone(), format)
+                .snapshot(&ID_COLLECTIONS)
+                .ok()
+                .map(|s| free_count(&s, 'A'))
+        };
+        // `print(..., file=sys.stderr)`: the script's line, as it is.
+        let warn = |m: &str| self.src.warnings.borrow_mut().push(m.to_owned());
+        DbCommandSync {
+            prefix: vec![PYTHON.to_owned(), script.to_string_lossy().into_owned()],
+            free_ids: &free,
+            runner: self.fx.runner(),
+            architect: "tm-architect".to_owned(),
+            warn: &warn,
+        }
+        .sync(item, count, oldest, now)
+    }
+}
+
+/// A ledger write failure as `datg` raises it: an I/O step as the `OSError`
+/// on its file, anything else as `DatgError`.
+fn il_err(e: crate::il::IlError) -> PyErr {
+    match e {
+        crate::il::IlError::Io { what, source } => {
+            let path = what.split_once(' ').map_or(what.as_str(), |(_, p)| p);
+            io_err(Path::new(path), &source)
+        }
+        other => PyErr::new("DatgError", other.to_string()),
     }
 }
 

@@ -5,9 +5,9 @@
 //! reminder still unacked is listed until it is; the hook must say the same
 //! lines as the script.
 //! What: [`parse_ack`] is `parse_ack`; [`ack`] is `ack` without its ledger
-//! write: it returns the acked keys and the problems, and the caller drops
-//! the acked rows from this call's listing (the script's write has removed
-//! them from the state it reads next). [`unacked`] and [`footer_line`] are
+//! write: it returns the acked rows and the problems. The caller writes the
+//! `remind_done` ops ([`done_ops`]) when it writes live (#12599 PR 5), and
+//! drops the acked rows from this call's listing either way. [`unacked`] and [`footer_line`] are
 //! `unacked` (the [`crate::il::remind::listing`] port) and `footer_line`.
 //! Test: `live_sources_match_python_goldens` (`ack-*`), `parse_ack_matches_the_script`,
 //! `parse_ack_refusal_text_is_pinned`.
@@ -105,7 +105,7 @@ pub(crate) fn unacked(st: &Json, now: f64) -> Vec<Json> {
 /// What: `ack(project, text, now)`: not an ack is `([], [])`; a bad word is
 /// `([], [<RemindError>])`; else the unacked rows matched (task id
 /// case-insensitive), with a problem per id that matches none (`ack all` on
-/// nothing is one problem).
+/// nothing is one problem). [`key`] of a row is what the script returns.
 /// Test: the `ack-one`, `ack-unknown` and `ack-all` golden cases.
 ///
 /// # Errors
@@ -114,7 +114,7 @@ pub(crate) fn ack<E>(
     text: &str,
     load: impl FnOnce() -> Result<Json, E>,
     now: f64,
-) -> Result<(Vec<String>, Vec<String>), E> {
+) -> Result<(Vec<Json>, Vec<String>), E> {
     let want = match parse_ack(text) {
         Err(e) => return Ok((Vec::new(), vec![e])),
         Ok(None) => return Ok((Vec::new(), Vec::new())),
@@ -141,7 +141,25 @@ pub(crate) fn ack<E>(
             (hit, problems)
         }
     };
-    Ok((hit.into_iter().map(key).collect(), problems))
+    Ok((hit.into_iter().cloned().collect(), problems))
+}
+
+/// Why: the script's write for an ack: one `datg` commit of every hit.
+/// What: `[{"op": "remind_done", "id": <task>, "n": <n>, "now": _iso(now)}]`,
+/// `_iso` being `%Y-%m-%dT%H:%MZ`.
+/// Test: `an_owner_ack_writes_remind_done_to_the_live_ledger` (tests/hooks_live_writes.rs).
+pub(crate) fn done_ops(rows: &[Json], now: f64) -> Vec<Json> {
+    let at = crate::il::time::fmt_min(now.floor() as i64);
+    rows.iter()
+        .map(|x| {
+            crate::il::json::obj([
+                ("op", "remind_done".into()),
+                ("id", x.s("task").into()),
+                ("n", x.get("n").cloned().unwrap_or(Json::Null)),
+                ("now", at.as_str().into()),
+            ])
+        })
+        .collect()
 }
 
 /// `footer_line(rows)`: at most five `<task>#<n> <note[:60]>` joined by ` · `,

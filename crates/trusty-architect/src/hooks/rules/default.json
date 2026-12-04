@@ -68,21 +68,21 @@
       "on_error": "fail_open"
     },
     {
-      "id": "dash-footer-stop",
-      "event": "Stop",
-      "match": { "caller": "any" },
-      "action": "run",
-      "run": "dash_footer",
-      "message": "dashboard footer check (dash-footer-stop.py port)",
-      "on_error": "fail_open"
-    },
-    {
       "id": "ilio-stop",
       "event": "Stop",
       "match": { "caller": "any" },
       "action": "run",
       "run": "ilio_stop",
       "message": "Intent Ledger stop check (ilio-stop.py port)",
+      "on_error": "fail_open"
+    },
+    {
+      "id": "dash-footer-stop",
+      "event": "Stop",
+      "match": { "caller": "any" },
+      "action": "run",
+      "run": "dash_footer",
+      "message": "dashboard footer check (dash-footer-stop.py port)",
       "on_error": "fail_open"
     }
   ]

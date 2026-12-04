@@ -189,14 +189,23 @@ output, proved by a before-and-after comparison on recorded inputs."
   `datg.py` and replaced by the synthetic `QQQ`, which `local/architect.json`
   also names; it is never written here.
 - A fake `tmux` answers the pane's session (no `$TMUX`/`$TMUX_PANE` when the
-  case's `tmux` is `null`); a `sitecustomize` fixes the clock and stubs
-  `model_cases` (its tick spawns a detached job; the Rust port leaves it in
-  Python). Per case: the world's files (`<PROJ>` is the transcript folder name
-  of a session whose cwd is `<W>`), stdin, and per entry stdout, the exit code
+  case's `tmux` is `null`); a `sitecustomize` fixes the clock, records and does
+  not start the detached `model_cases.py run-tick` job (`spawned`), and records
+  and does not run `ilio.apply_block` (`applied`; the router hands the block to
+  the same Python). Per case: the world's files (`<PROJ>` is the transcript
+  folder name of a session whose cwd is `<W>`), `faults` (#12599 PR 5: a write
+  target replaced by a file, a directory, or removed after the world is built),
+  stdin, and per entry stdout, the exit code, every file it wrote (`writes`:
+  text, or `null` when deleted; `scripts/` not compared), `spawned`, `applied`
   and, for the datg entry, the spill file.
-- The Rust test runs each entry's rule alone (byte for byte) and the whole
-  embedded set (one document, merged in rule order), with
-  `ARCHITECT_HOOKS_SOURCES=live`, the knob the cutover sets.
+- The Rust test runs each entry's rule alone (byte for byte, files written and
+  children started included) and the whole embedded set (one document, merged
+  in rule order, the union of the files written), with
+  `ARCHITECT_HOOKS_SOURCES=live`, the knob the cutover sets, and the router's
+  default live writes. The one named difference: the Rust store's
+  `writer <class> <coll>` claim lines in `owner-queue/.lock` (#12029 AC2) are
+  dropped before the comparison. `tests/hooks_live_writes.rs` runs the fault
+  cases one by one.
 
 Regenerate:
 `env -i HOME=<tmp> TZ=UTC PATH=/usr/bin:/bin /opt/homebrew/bin/python3 -I gen_route.py <architect checkout> 46b4c60a96 > golden_route.json`.

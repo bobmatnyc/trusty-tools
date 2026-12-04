@@ -6,12 +6,13 @@
 //! the Architect; the Python stays until the cutover slice flips the hook
 //! commands. W3c-3 adds [`cli`], the one `trusty-architect-hooks` entry;
 //! no hook config names it yet (no hook flip). #12599 adds [`route`], the
-//! no-verb entry that routes every event through data [`rules`].
+//! no-verb entry that routes every event through data [`rules`]; PR 5 makes
+//! the router write where the scripts write ([`live_writes`]).
 //! What: each `run` takes the hook's stdin bytes and returns the [`Outcome`]
 //! the script would print. All fail open, as the scripts do: any error
 //! prints nothing and exits 0, and the error rides along in
 //! [`Outcome::error`] so a caller can log it. None sends anything; the W3c-2
-//! hooks write only to the shadow paths their caller passes.
+//! hooks write only where their caller says ([`live_writes::Writes`]).
 //! Test: `tests/hooks_parity.rs`, `tests/hooks_w3c2_parity.rs` (goldens
 //! recorded from the scripts) and `tests/hooks_fail_open.rs`.
 
@@ -23,6 +24,8 @@ pub mod ilio_stop; // See #12291 W3c-2
 mod live_remind; // See #12291 W3c-5
 mod live_signal; // See #12291 W3c-5
 pub mod live_sources; // See #12291 W3c-5
+pub mod live_tick; // See #12599 PR 5
+pub mod live_writes; // See #12599 PR 5
 pub mod pending_dedupe; // See #12291 W3c-2
 pub mod pending_output; // See #12291 W3c-2
 pub mod py; // See #12291 W3c-2
