@@ -1440,7 +1440,7 @@ async fn daily_driver_anthropic_model_marks_cache_breakpoints() {
 /// rolling-history follow-up).
 ///
 /// Why: `BedrockProvider::supports_prompt_caching` now returns `true`, so
-/// `AgentLoop::prompt_cache_enabled` must treat a Bedrock route the same as
+/// `AgentLoop::cache_placement` must treat a Bedrock route the same as
 /// an `anthropic/*` OpenRouter slug — this is the `agent_loop`-level half of
 /// #2260 (the Converse-transport half, translating this marker into a
 /// native `cachePoint` block, is covered by

@@ -89,6 +89,10 @@ pub async fn run(
     // daemon — the daemon is a long-lived process whose environment is not
     // this invocation's, so `TCODE_PM_MODEL`/`TCODE_MAX_TURNS` must be read
     // where the user set them and sent over the wire as explicit params.
+    // #12518: a set but unreadable cache or window override fails the run
+    // here, before the daemon or any model call (the daemon inherits it).
+    trusty_code::provider::RequestOverrides::resolved()
+        .map_err(|e| anyhow::anyhow!("tcode run-task: {e}"))?;
     let pm_model = trusty_code::provider::resolve_pm_model_override(pm_model_flag);
     let max_turns =
         trusty_code::provider::resolve_max_turns(max_turns_flag).map_err(anyhow::Error::msg)?;
@@ -224,7 +228,8 @@ pub async fn run(
 /// had no per-run cost without falling back to the legacy path.
 /// What: adds `transcript` (the record's turns), `turns` (their count),
 /// `usage` (the four token counts, the legacy report's shape) and `cost_usd`
-/// (`null` when unpriced). `snapshot` keys are otherwise left untouched; a
+/// (`null` when unpriced), and (#12518) `request_overrides`. `snapshot` keys
+/// are otherwise left untouched; a
 /// non-object `snapshot` is left as it is.
 /// Test: `cli::run_task::tests::run_record_merges_the_legacy_report_keys`,
 /// `tests/cli_e2e.rs::run_task_json_carries_turns_usage_cost_and_transcript`.
@@ -250,6 +255,11 @@ fn merge_run_record(snapshot: &mut serde_json::Value, record: &serde_json::Value
         }),
     );
     doc.insert("cost_usd".to_string(), record["cost_usd"].clone());
+    // #12518: the daemon's effective overrides and dropped forced markers.
+    doc.insert(
+        "request_overrides".to_string(),
+        record["request_overrides"].clone(),
+    );
 }
 
 /// Build the `task.run` request body this subcommand sends.

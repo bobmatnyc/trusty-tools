@@ -54,6 +54,10 @@ mod openrouter;
 pub mod pair;
 #[cfg(test)]
 mod pair_tests;
+// #12518: per-run cache placement and 1M context-window overrides.
+pub mod request_overrides;
+#[cfg(test)]
+mod request_overrides_tests;
 mod routing;
 mod together;
 mod traits;
@@ -66,6 +70,7 @@ pub use openrouter::OpenRouterProvider;
 pub use pair::{
     PairCapabilities, RouteProvider, UnknownProvider, pair_capabilities, route_slug, shape_request,
 };
+pub use request_overrides::{CachePlacement, RequestOverrides};
 pub use routing::{
     DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS, DEFAULT_MODEL, DEFAULT_RUN_DEADLINE_SECS,
     MAX_TURNS_ENV_VAR, PM_MODEL_ENV_VAR, RUN_DEADLINE_ENV_VAR, resolve_context_window,

@@ -18,6 +18,8 @@ use std::borrow::Cow;
 
 use trusty_common::inference::ChatRequest;
 
+use crate::provider::RequestOverrides;
+
 /// Whether `model` names an Amazon Ergo model.
 ///
 /// Why: only Ergo is seen to reject these fields, so the fix must not
@@ -43,19 +45,30 @@ pub(super) fn names_ergo(model: &str) -> bool {
 /// What: for an Ergo model carrying any cache marker (system prompt,
 /// history, tool list) or a temperature, a copy with every marker and the
 /// temperature cleared. Any other request is returned borrowed.
+/// (#12518) Under a forced cache placement the markers are kept and only the
+/// temperature is cleared.
 /// Test: `bedrock::ergo_tests::ergo_slot20_tool_then_user_turn_is_one_accepted_request`,
 /// `bedrock::ergo_tests::ergo_sends_no_cache_point_after_parallel_tool_results`,
 /// `bedrock::ergo_tests::ergo_sends_no_cache_point_after_a_single_tool_result`,
-/// `bedrock::ergo_tests::opus_and_nova_keep_cache_points_and_temperature`.
-pub(super) fn placed_for_model(request: &ChatRequest) -> Cow<'_, ChatRequest> {
+/// `bedrock::ergo_tests::opus_and_nova_keep_cache_points_and_temperature`,
+/// `bedrock::ergo_tests::forced_placement_keeps_ergo_cache_markers`.
+pub(super) fn placed_for_model<'a>(
+    request: &'a ChatRequest,
+    overrides: &RequestOverrides,
+) -> Cow<'a, ChatRequest> {
     // #12453: Ergo rejects every cachePoint and every temperature (MB1786
     // slot 20), so send neither rather than spend two rejected attempts.
-    let shaped = names_ergo(&request.model)
-        && (super::carries_cache_markers(request) || request.temperature.is_some());
+    // #12518: a forced placement is the probe, so its markers go as placed.
+    let strip_cache = !overrides.cache_forced() && super::carries_cache_markers(request);
+    let shaped = names_ergo(&request.model) && (strip_cache || request.temperature.is_some());
     if !shaped {
         return Cow::Borrowed(request);
     }
-    let mut placed = super::without_cache_markers(request);
+    let mut placed = if strip_cache {
+        super::without_cache_markers(request)
+    } else {
+        request.clone()
+    };
     placed.temperature = None;
     Cow::Owned(placed)
 }

@@ -317,9 +317,20 @@ pub fn pair_capabilities(slug: &str) -> PairCapabilities {
 /// reasoning when replay is off, and raises `max_tokens` (or sets it when
 /// absent) to the pair's minimum. Borrowed and unchanged when nothing
 /// applies.
+/// (#12518) A forced cache placement
+/// (`super::request_overrides::CACHE_PLACEMENT_ENV`) keeps the cache markers.
 /// Test: `provider::pair_tests::shape_request_applies_ergo_caps`,
-/// `provider::pair_tests::shape_request_leaves_unlisted_pairs_borrowed`.
+/// `provider::pair_tests::shape_request_leaves_unlisted_pairs_borrowed`,
+/// `provider::request_overrides_tests::forced_placement_survives_pair_shaping`.
 pub fn shape_request(request: &ChatRequest) -> Cow<'_, ChatRequest> {
+    shape_request_with(request, super::RequestOverrides::current())
+}
+
+/// [`shape_request`] under explicit `overrides`.
+pub fn shape_request_with<'a>(
+    request: &'a ChatRequest,
+    overrides: &super::RequestOverrides,
+) -> Cow<'a, ChatRequest> {
     let caps = pair_capabilities(&request.model);
     let has_markers = request.messages.iter().any(|m| m.cache_control.is_some())
         || request
@@ -327,7 +338,8 @@ pub fn shape_request(request: &ChatRequest) -> Cow<'_, ChatRequest> {
             .iter()
             .flatten()
             .any(|t| t.function.cache_control.is_some());
-    let strip_cache = !caps.prompt_caching && has_markers;
+    // #12518: a forced placement is the probe; its markers are sent as placed.
+    let strip_cache = !caps.prompt_caching && has_markers && !overrides.cache_forced();
     let strip_temperature = !caps.temperature && request.temperature.is_some();
     let strip_reasoning =
         !caps.reasoning_replay && request.messages.iter().any(|m| !m.reasoning.is_empty());

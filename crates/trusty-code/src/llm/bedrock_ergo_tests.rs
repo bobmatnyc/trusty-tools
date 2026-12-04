@@ -166,12 +166,16 @@ impl InferenceAdapter for Recorder {
 async fn sent_trailing_blocks(request: &ChatRequest) -> Vec<&'static str> {
     let stream = Recorder::default();
     assert!(
-        chat_stream_omitting_rejected_fields(&stream, request)
+        chat_stream_omitting_rejected_fields(&stream, request, &RequestOverrides::default())
             .await
             .is_ok()
     );
     let unary = Recorder::default();
-    assert!(chat_omitting_rejected_fields(&unary, request).await.is_ok());
+    assert!(
+        chat_omitting_rejected_fields(&unary, request, &RequestOverrides::default())
+            .await
+            .is_ok()
+    );
     let blocks = stream.trailing_blocks();
     assert_eq!(blocks, unary.trailing_blocks(), "stream and unary agree");
     blocks
@@ -313,10 +317,11 @@ async fn ergo_slot20_tool_then_user_turn_is_one_accepted_request() {
     let request = request_from(SLOT20_FIXTURE, ERGO);
 
     let stream = ErgoConverse::default();
-    let opened = chat_stream_omitting_rejected_fields(&stream, &request).await;
+    let opened =
+        chat_stream_omitting_rejected_fields(&stream, &request, &RequestOverrides::default()).await;
     assert!(opened.is_ok(), "stream: {:?}", opened.err());
     let unary = ErgoConverse::default();
-    let reply = chat_omitting_rejected_fields(&unary, &request).await;
+    let reply = chat_omitting_rejected_fields(&unary, &request, &RequestOverrides::default()).await;
     assert!(reply.is_ok(), "unary: {:?}", reply.err());
 
     for (path, stub) in [("stream", &stream), ("unary", &unary)] {
@@ -337,13 +342,17 @@ async fn ergo_slot20_tool_then_user_turn_is_one_accepted_request() {
 #[tokio::test]
 async fn cache_point_placement_rejection_retries_without_cache_points() {
     let request = request_from(SLOT20_FIXTURE, ERGO_APP_PROFILE);
-    let retry = without_rejected_field(&request, &rejection(&request, PLACEMENT_REJECTION))
-        .expect("the placement rejection names a field the wrapper drops");
+    let retry = without_rejected_field(
+        &request,
+        &rejection(&request, PLACEMENT_REJECTION),
+        &RequestOverrides::default(),
+    )
+    .expect("the placement rejection names a field the wrapper drops");
     assert!(!carries_cache_markers(&retry));
     assert_eq!(retry.temperature, request.temperature);
 
     let stub = ErgoConverse::default();
-    let reply = chat_omitting_rejected_fields(&stub, &request).await;
+    let reply = chat_omitting_rejected_fields(&stub, &request, &RequestOverrides::default()).await;
     assert!(reply.is_ok(), "the turn must reach the model: {reply:?}");
     let marked: Vec<bool> = stub.requests().iter().map(carries_cache_markers).collect();
     assert_eq!(marked, vec![true, false, false]);
@@ -361,7 +370,7 @@ async fn opus_and_nova_keep_cache_points_and_temperature() {
         let request = request_from(SLOT20_FIXTURE, model);
         let recorder = Recorder::default();
         assert!(
-            chat_omitting_rejected_fields(&recorder, &request)
+            chat_omitting_rejected_fields(&recorder, &request, &RequestOverrides::default())
                 .await
                 .is_ok()
         );
@@ -408,4 +417,59 @@ fn names_ergo_matches_every_ergo_spelling_and_nothing_else() {
     for (model, expected) in cases {
         assert_eq!(ergo::names_ergo(model), expected, "{model}");
     }
+}
+
+// ── #12518: a forced cache placement (the Stage 1 probe) ────────────────────
+
+/// Overrides forcing `placement`.
+fn forced(placement: &str) -> RequestOverrides {
+    RequestOverrides {
+        cache_placement: Some(placement.parse().expect("a known placement")),
+        ..RequestOverrides::default()
+    }
+}
+
+/// Why (#12518): the probe sends Ergo cache markers on purpose; the Ergo
+/// shaping must not strip them, though it still drops `temperature`.
+/// What: under a forced placement the shaped Ergo request keeps every marker
+/// and has no temperature; with no override the markers are stripped as
+/// before.
+/// Test: this test.
+#[test]
+fn forced_placement_keeps_ergo_cache_markers() {
+    let request = fixture_request(ERGO);
+    let mut hot = request.clone();
+    hot.temperature = Some(0.0);
+    assert!(markers(&request).contains(&true), "the fixture is marked");
+
+    let kept = ergo::placed_for_model(&hot, &forced("system,messages"));
+    assert_eq!(markers(&kept), markers(&request));
+    assert_eq!(kept.temperature, None);
+
+    let stripped = ergo::placed_for_model(&hot, &RequestOverrides::default());
+    assert!(!markers(&stripped).contains(&true));
+}
+
+/// Why (#12518): a forced placement asks whether Bedrock accepts it, so a
+/// rejection must reach the caller with AWS's reason, not be retried away.
+/// What: against the Ergo stub, both paths make exactly one request, which
+/// carries the markers, and return the cache-point rejection.
+/// Test: this test.
+#[tokio::test]
+async fn forced_placement_rejection_surfaces_unretried() {
+    let request = fixture_request(ERGO);
+    let overrides = forced("messages");
+
+    let unary = ErgoConverse::default();
+    let err = chat_omitting_rejected_fields(&unary, &request, &overrides)
+        .await
+        .expect_err("the rejection surfaces");
+    assert!(err.to_string().contains("Cache point"), "{err}");
+    assert_eq!(unary.requests().len(), 1, "not retried");
+    assert!(carries_cache_markers(&unary.requests()[0]));
+
+    let stream = ErgoConverse::default();
+    let opened = chat_stream_omitting_rejected_fields(&stream, &request, &overrides).await;
+    assert!(opened.is_err(), "the stream handshake rejection surfaces");
+    assert_eq!(stream.requests().len(), 1, "not retried");
 }

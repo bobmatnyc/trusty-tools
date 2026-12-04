@@ -134,6 +134,8 @@ impl RunReport {
     /// string derived from `exit`, a `cost_usd` that is `null` when pricing is
     /// unavailable, and (#2823) a `build` object naming the binary that produced
     /// the run. Pretty-printed for readability without affecting parseability.
+    /// (#12518) `request_overrides` carries the effective cache placement,
+    /// 1M window and beta flag, and the forced markers dropped.
     /// Test: `run_task::tests::report_renders_json`,
     /// `report::tests::report_json_carries_build_provenance`.
     pub fn render_json(&self) -> String {
@@ -159,6 +161,8 @@ impl RunReport {
                 "cache_creation_tokens": self.usage.cache_creation_tokens,
             },
             "cost_usd": self.cost_usd,
+            // #12518: read like `build` — this process ran the run.
+            "request_overrides": crate::provider::request_overrides::report_json(),
         });
         serde_json::to_string_pretty(&value).unwrap_or_else(|_| "{}".to_string())
     }
