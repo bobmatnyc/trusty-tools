@@ -41,15 +41,18 @@ pub(crate) fn rehome_to_default(
 /// server), and otherwise keeps it for the existing resume path to decide.
 /// A move clears the socket and the pane identity read on that server; the
 /// project, account and `claude_session_id` are untouched. #12077 AC3: a
-/// record that opted in to the sandbox is refused unless opted in here.
+/// record that opted in to the sandbox is refused unless opted in here, and
+/// refused when it stores no tmux server (it would land on the default one).
 ///
 /// # Errors
 ///
 /// [`ManagedError::InvalidState`] naming the workspace server for an
-/// opted-in record without the opt-in (#12077); a failed route.
+/// opted-in record without the opt-in or without a stored server (#12077); a
+/// failed route.
 ///
 /// Test: `a_live_pane_on_a_workspace_server_is_never_rerouted`,
 /// `resuming_an_opted_in_record_off_the_workspace_server_is_refused_12077`,
+/// `resuming_an_opted_in_record_with_no_server_is_refused_12077`,
 /// `the_opt_in_keeps_a_resumed_record_on_its_workspace_server`,
 /// `a_crashed_workspace_server_moves_the_record_to_the_default_server`,
 /// `a_failed_listing_on_an_answering_socket_keeps_the_record`.
@@ -66,6 +69,20 @@ pub(crate) fn rehome_with(
         workspace,
     )
     .map_err(|e| ManagedError::InvalidState(record.id.to_string(), e.to_string()))?;
+    // #12077 AC3: an opted-in record with no stored server would be recreated
+    // on the default server; it is refused, not placed on a new server.
+    if record.claude_sandbox && record.tmux_socket.is_none() {
+        return Err(ManagedError::InvalidState(
+            record.id.to_string(),
+            format!(
+                "the session opted in to the Claude Code sandbox (TM_CLAUDE_SANDBOX=1) but its \
+                 record stores no tmux server, so a resume would recreate its pane on the \
+                 default tmux server; refusing the resume (#12077). Launch a new session to run \
+                 it on its workspace tmux server `{}`",
+                super::launch_server::server_name_for(workspace)
+            ),
+        ));
+    }
     if super::launch_server::opted_in(opt_in) {
         return Ok(false);
     }

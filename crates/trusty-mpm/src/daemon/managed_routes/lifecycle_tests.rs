@@ -1397,3 +1397,29 @@ async fn a_spawn_opted_in_without_workspace_tmux_creates_no_session_12077() {
     let sessions = fx.state.session_manager().await.list().await;
     assert!(sessions.is_empty(), "a session was created: {sessions:?}");
 }
+
+/// #12077 AC3 Fail-Open Check: with `TM_WORKSPACE_TMUX=1` but a tmux driver
+/// that has no socket directory (so cannot reach the workspace server), an
+/// opted-in spawn is refused naming the workspace server and the reason,
+/// before any tmux session, worktree or record exists.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_spawn_opted_in_off_a_reachable_workspace_server_creates_nothing_12077() {
+    use crate::secret_source::test_env::EnvVarGuard;
+    let _creds = trusty_common::credentials::test_sandbox::CredentialSandbox::enter();
+    let key = crate::session_manager::launch_server::WORKSPACE_TMUX_ENV;
+    let _env = EnvVarGuard::set(key, "1");
+    let fx = decommissioned_widget_on_main().await;
+    let mut params = on_main_params(&fx.checkout);
+    params.claude_sandbox = true;
+    let err = spawn_managed(&fx.state, ManagedSessionId::new(), params)
+        .await
+        .expect_err("an opt-in that cannot reach its workspace server is refused");
+    let server = crate::session_manager::launch_server::server_name_for(&fx.checkout);
+    assert!(err.contains(&server), "{err}");
+    assert!(err.contains("no socket directory"), "{err}");
+    let sessions = fx.state.session_manager().await.list().await;
+    assert!(sessions.is_empty(), "a session was created: {sessions:?}");
+    let worktrees = fx.checkout.join(".claude").join("worktrees");
+    assert!(!worktrees.exists(), "a worktree was created");
+}

@@ -113,6 +113,7 @@ impl SessionManager {
             runtime,
             ephemeral,
             owned,
+            false,
         )
         .await
     }
@@ -135,6 +136,7 @@ impl SessionManager {
     /// Test: exercised transitively by the in-project spawn integration tests;
     /// `create_with_reserved_name_suffixes_stale_reservation` in
     /// `super::naming_tests` (the #3692 stale-reservation safety net).
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn create_with_reserved_name(
         &self,
@@ -148,6 +150,41 @@ impl SessionManager {
         runtime: crate::runtime::RuntimeKind,
         ephemeral: bool,
         owned: bool,
+    ) -> Result<SessionRecord, ManagedError> {
+        self.create_with_reserved_name_sandboxed(
+            id,
+            reserved_name,
+            task,
+            cwd,
+            workspace_path,
+            repo_url,
+            branch,
+            runtime,
+            ephemeral,
+            owned,
+            false,
+        )
+        .await
+    }
+
+    /// [`Self::create_with_reserved_name`] for a launch whose sandbox opt-in
+    /// is `claude_sandbox`; an opted-in launch never falls back to the default
+    /// tmux server (#12077 AC3, [`super::launch_server::launch_target`]).
+    /// Test: `a_spawn_opted_in_off_a_reachable_workspace_server_creates_nothing_12077`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn create_with_reserved_name_sandboxed(
+        &self,
+        id: ManagedSessionId,
+        reserved_name: String,
+        task: String,
+        cwd: Option<PathBuf>,
+        workspace_path: Option<PathBuf>,
+        repo_url: Option<String>,
+        branch: Option<String>,
+        runtime: crate::runtime::RuntimeKind,
+        ephemeral: bool,
+        owned: bool,
+        claude_sandbox: bool,
     ) -> Result<SessionRecord, ManagedError> {
         // #3823: same server-up guarantee as `create_with_id` — this path's
         // first tmux call is `create_with_resolved_name`'s
@@ -174,6 +211,7 @@ impl SessionManager {
             runtime,
             ephemeral,
             owned,
+            claude_sandbox,
         )
         .await
     }
@@ -225,6 +263,7 @@ impl SessionManager {
         runtime: crate::runtime::RuntimeKind,
         ephemeral: bool,
         owned: bool,
+        claude_sandbox: bool,
     ) -> Result<SessionRecord, ManagedError> {
         // #3692 final safety net: the name was resolved/reserved some time ago
         // (clone + worktree provisioning may have run in between) — re-check
@@ -237,7 +276,8 @@ impl SessionManager {
         // own tmux server, started first; its socket is what the record
         // stores. `None` is the default server, the default since the owner
         // ruling of 2026-11-18.
-        let launch = super::launch_server::launch_target(self.tmux.as_ref(), &cwd);
+        // #12077 AC3: an opted-in launch is refused here, never put on the default server.
+        let launch = super::launch_server::launch_target(self.tmux.as_ref(), &cwd, claude_sandbox)?;
         let host: std::sync::Arc<dyn super::ManagedTmuxDriver> = match &launch {
             Some((driver, _)) => {
                 driver.ensure_server_up()?;

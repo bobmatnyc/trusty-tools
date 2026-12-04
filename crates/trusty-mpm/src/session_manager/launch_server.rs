@@ -7,14 +7,15 @@
 //! What: [`launch_target`] answers the driver for the workspace's server and
 //! the socket path the record stores only when [`WORKSPACE_TMUX_ENV`] is `1`
 //! and the driver has a socket directory and reaches a named server; else
-//! `None`, the default server. Only a create calls this; a resume
-//! moves a stopped record in `resume_server` (#10101).
+//! `None`, the default server. A launch that opted in to the Claude Code
+//! sandbox is refused instead of falling back (#12077 AC3). Only a create
+//! calls this; a resume moves a stopped record in `resume_server` (#10101).
 //! Test: `launch_server_tests.rs`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::manager::ManagedTmuxDriver;
+use super::manager::{ManagedError, ManagedTmuxDriver, SessionManager};
 
 /// `TM_WORKSPACE_TMUX=1` launches fresh PMs on the workspace's own server.
 /// Any other value, or none, uses the default server (#10101, owner ruling
@@ -33,6 +34,9 @@ pub fn workspace_tmux_env() -> Option<String> {
     std::env::var(WORKSPACE_TMUX_ENV).ok()
 }
 
+/// The workspace server's driver and socket, or `None` for the default server.
+pub(crate) type LaunchTarget = Option<(Arc<dyn ManagedTmuxDriver>, PathBuf)>;
+
 /// The driver on `workspace`'s server and that server's socket path, or `None`
 /// to launch on the default server.
 ///
@@ -41,17 +45,96 @@ pub fn workspace_tmux_env() -> Option<String> {
 /// [`crate::core::tmux_server::workspace_server_name`] for the project root
 /// that owns `workspace` ([`server_workspace`]) and the
 /// socket is that name in `tmux`'s socket directory, the path the routing
-/// accepts (`tmux_route::route`).
+/// accepts (`tmux_route::route`). `claude_sandbox` is the launch's sandbox opt-in: such a launch never gets
+/// `None` and is refused instead ([`sandboxed_launch_target`], #12077 AC3).
+///
+/// # Errors
+///
+/// [`ManagedError::TmuxUnavailable`] naming the workspace server, for an
+/// opted-in launch that cannot run on it.
+///
 /// Test: `with_no_env_a_launch_stays_on_the_default_server`,
 /// `a_fresh_launch_creates_its_session_on_the_workspace_server`,
 /// `only_the_opt_in_reaches_the_workspace_server`,
-/// `two_worktrees_of_one_project_share_one_server`.
+/// `two_worktrees_of_one_project_share_one_server`,
+/// `an_opted_in_launch_off_a_reachable_workspace_server_is_refused_12077`.
 pub(crate) fn launch_target(
     tmux: &dyn ManagedTmuxDriver,
     workspace: &Path,
-) -> Option<(Arc<dyn ManagedTmuxDriver>, PathBuf)> {
+    claude_sandbox: bool,
+) -> Result<LaunchTarget, ManagedError> {
     let opt_in = std::env::var(WORKSPACE_TMUX_ENV).ok();
-    launch_target_with(tmux, workspace, opt_in.as_deref())
+    if claude_sandbox {
+        return sandboxed_launch_target(tmux, workspace, opt_in.as_deref());
+    }
+    Ok(launch_target_with(tmux, workspace, opt_in.as_deref()))
+}
+
+/// The workspace server for a launch that opted in to the Claude Code
+/// sandbox, or a refusal naming it (#12077 AC3).
+///
+/// Why: the sandbox allows only the workspace server's socket, so the
+/// default server's fallback is never acceptable for such a launch.
+/// What: refuses when [`WORKSPACE_TMUX_ENV`] is not `1`, when `tmux` has no
+/// socket directory, or when it cannot reach the named server; else the
+/// same driver and socket as [`launch_target_with`]. Starts nothing.
+///
+/// # Errors
+///
+/// [`ManagedError::TmuxUnavailable`] naming [`server_name_for`] `workspace`
+/// and the reason.
+///
+/// Test: `an_opted_in_launch_off_a_reachable_workspace_server_is_refused_12077`,
+/// `a_spawn_opted_in_off_a_reachable_workspace_server_creates_nothing_12077`.
+fn sandboxed_launch_target(
+    tmux: &dyn ManagedTmuxDriver,
+    workspace: &Path,
+    opt_in: Option<&str>,
+) -> Result<LaunchTarget, ManagedError> {
+    crate::core::claude_sandbox::refuse_opt_in_without_workspace_tmux(true, opt_in, workspace)
+        .map_err(|e| ManagedError::TmuxUnavailable(e.to_string()))?;
+    let name = server_name_for(workspace);
+    let refuse = |why: &str| {
+        ManagedError::TmuxUnavailable(format!(
+            "TM_CLAUDE_SANDBOX=1 asks for the Claude Code sandbox in `{}`, which runs only on \
+             its workspace tmux server `{name}`, but {why}; refusing the launch rather than \
+             run it on the default tmux server (#12077)",
+            workspace.display()
+        ))
+    };
+    let dir = tmux
+        .socket_dir()
+        .ok_or_else(|| refuse("the tmux driver has no socket directory"))?;
+    let driver = tmux
+        .on_server(&name)
+        .ok_or_else(|| refuse("the tmux driver cannot reach that server"))?;
+    Ok(Some((
+        driver,
+        crate::core::tmux_server::server_socket_path(&dir, &name),
+    )))
+}
+
+impl SessionManager {
+    /// Refuse, before anything is created, a launch at `workspace` that
+    /// [`launch_target`] would refuse (#12077 AC3, Fail-Open Check).
+    ///
+    /// Why: the daemon's spawn makes a worktree before the tmux create, so
+    /// the create's own refusal comes too late to leave nothing behind.
+    /// What: [`launch_target`] over this manager's driver, discarding the
+    /// target; `Ok` for every launch that did not opt in.
+    ///
+    /// # Errors
+    ///
+    /// The refusal [`launch_target`] returns.
+    ///
+    /// Test: `a_spawn_opted_in_off_a_reachable_workspace_server_creates_nothing_12077`.
+    pub(crate) fn require_launch_target(
+        &self,
+        workspace: &Path,
+        claude_sandbox: bool,
+    ) -> Result<(), ManagedError> {
+        launch_target(self.tmux.as_ref(), workspace, claude_sandbox).map(|_| ())
+    }
 }
 
 /// [`launch_target`] with the opt-in variable's value passed in, so a test

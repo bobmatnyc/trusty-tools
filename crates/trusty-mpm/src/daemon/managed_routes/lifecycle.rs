@@ -27,7 +27,6 @@ use super::inproject::try_inproject_spawn;
 use super::local_only_spawn::SessionSource;
 use super::managed_checkout::deny_worktree_fallback;
 use super::resume_error::ResumeManagedError;
-use crate::core::session_launch::SandboxRole::Pm;
 use crate::daemon::state::DaemonState;
 use crate::runtime::{RuntimeKind, build_record_adapter};
 use crate::session_manager::{ManagedSessionId, ManagedSessionState, SessionRecord};
@@ -226,10 +225,11 @@ pub async fn spawn_managed(
     // the message names the two-step remedy that does.
     crate::core::local_repo_url::require_local_repo_url(&params.repo_url)
         .map_err(|e| e.to_string())?;
-    // #12077 AC3: an opted-in spawn off its workspace tmux server (the daemon's
-    // `TM_WORKSPACE_TMUX` decides) is refused before any tmux session exists.
-    let repo = std::path::Path::new(&params.repo_url);
-    crate::core::claude_sandbox::require_workspace_tmux(params.claude_sandbox, Pm, repo)
+    // #12077 AC3: an opted-in spawn that cannot run on its workspace tmux server
+    // (the daemon's `TM_WORKSPACE_TMUX` and tmux decide) is refused before any
+    // worktree, tmux session or record exists.
+    let mgr = state.session_manager().await;
+    mgr.require_launch_target(params.repo_url.as_ref(), params.claude_sandbox)
         .map_err(|e| e.to_string())?;
 
     // Step 0.4 — MCP SPAWN GATE (#1836, #1837): an MCP-triggered spawn (never a
@@ -865,7 +865,7 @@ pub(super) async fn spawn_managed_inproject(
     emit(ProvisioningStage::CreatingTmuxSession);
     let mgr = state.session_manager().await;
     let record = mgr
-        .create_with_reserved_name(
+        .create_with_reserved_name_sandboxed(
             *session_id,
             reserved_name,
             params.task.clone(),
@@ -876,6 +876,7 @@ pub(super) async fn spawn_managed_inproject(
             runtime,
             params.ephemeral.unwrap_or(false),
             false, // workspace_owned: worktrees are inside the base clone; not auto-deletable
+            params.claude_sandbox, // #12077 AC3: refused, never the default server
         )
         .await
         .map_err(|e| {
