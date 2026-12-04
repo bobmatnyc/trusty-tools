@@ -19,8 +19,11 @@
 //! refused. `$HOME` is placed by the trust-anchor rule. A `mktemp` call with
 //! a template or directory adds that location as a value, so the
 //! trust-anchor rule judges where the file lands; a call the guard cannot
-//! parse is unreadable. A destination with a literal directory before the
-//! expansion keeps the #12419 judgment.
+//! parse is unreadable. A default-directory `mktemp` lands in `$TMPDIR`; when
+//! the command sets `TMPDIR`, its value is `$TMPDIR/<file>`, judged the same
+//! way. A `mktemp` the command defines as a function or alias is unreadable.
+//! A destination with a literal directory before the expansion keeps the
+//! #12419 judgment.
 //! Test: `pm_guard_assigned_dest_tests.rs`
 //! (`an_unreadable_command_substitution_destination_is_refused_12322`,
 //! `an_unreadable_parameter_expansion_destination_is_refused_12322`,
@@ -29,7 +32,10 @@
 //! `an_unreadable_deeply_nested_destination_is_refused_12322`,
 //! `a_mktemp_destination_stays_allowed_12322`,
 //! `a_mktemp_destination_reassigned_or_in_an_anchor_dir_is_refused_12322`,
-//! `an_unparseable_mktemp_or_destination_is_refused_12322`).
+//! `an_unparseable_mktemp_or_destination_is_refused_12322`,
+//! `a_mktemp_function_or_alias_destination_is_refused_12322`,
+//! `a_mktemp_in_a_command_set_tmpdir_is_judged_there_12322`,
+//! `a_wrapped_or_composite_mktemp_destination_records_its_verdict_12322`).
 
 use super::{AnchorWrite, Assigned, MAX_DEPTH, is_shell_name, literal_value};
 use crate::commands::pm_guard_trust_anchor_paths::dequote;
@@ -57,6 +63,7 @@ enum Unresolved {
     Input,
     MixedTemp,
     TooDeep,
+    Shadowed,
 }
 
 impl Unresolved {
@@ -70,6 +77,9 @@ impl Unresolved {
             Self::Input => "is set from input (`read`, `mapfile`, `printf -v`, `getopts`)",
             Self::MixedTemp => "is assigned from `mktemp` and also from another value",
             Self::TooDeep => "resolves through more than 4 nested variables",
+            Self::Shadowed => {
+                "is assigned from `mktemp`, which the command defines as a function or alias"
+            }
         }
     }
 }
@@ -180,12 +190,27 @@ impl Assigned {
             match mktemp_location(body).filter(|_| ended) {
                 Some(location) => {
                     self.kind(name).mktemp = true;
-                    if let Some(location) = location {
-                        self.push_value(name, location);
+                    match location {
+                        Location::At(path) => self.push_value(name, path),
+                        Location::TmpDir(file) => self.in_tmpdir.push((name.to_owned(), file)),
                     }
                 }
                 None => self.kind(name).opaque = true,
             }
+        }
+        // #12322 fix round: a `mktemp` function or alias is not `mktemp`.
+        self.mktemp_shadowed |= defines_mktemp(text);
+    }
+
+    /// Give each `$TMPDIR` `mktemp` name the value `$TMPDIR/<file>` when the
+    /// command sets `TMPDIR`, so the variable rule and the trust-anchor rule
+    /// judge where the file lands (#12322 fix round).
+    pub(super) fn add_tmpdir_values(&mut self) {
+        if !self.kinds.contains_key("TMPDIR") {
+            return;
+        }
+        for (name, file) in std::mem::take(&mut self.in_tmpdir) {
+            self.push_value(&name, format!("$TMPDIR/{file}"));
         }
     }
 
@@ -250,6 +275,9 @@ impl Assigned {
         if kinds.mktemp && kinds.literal {
             return fail(Unresolved::MixedTemp);
         }
+        if kinds.mktemp && self.mktemp_shadowed {
+            return fail(Unresolved::Shadowed);
+        }
         let values = self.values.get(name).map(Vec::as_slice).unwrap_or_default();
         values
             .iter()
@@ -290,16 +318,43 @@ fn substitution_body(value: &str) -> Option<(&str, &str)> {
     })
 }
 
-/// Where a `mktemp` call creates its file: `Some(None)` for the system temp
-/// directory, `Some(Some(path))` with the template's random part as `*`,
-/// `None` when `body` is not a `mktemp` call the guard parses.
+/// Where a parsed `mktemp` call creates its file.
+enum Location {
+    /// A path, the template's random part as `*`.
+    At(String),
+    /// A file name, the random part as `*`, in `$TMPDIR` (the system temp
+    /// directory unless the command sets `TMPDIR`).
+    TmpDir(String),
+}
+
+/// Whether `text` defines a function or alias named `mktemp`: `mktemp()`,
+/// `mktemp ()`, `function mktemp`, or `alias … mktemp=` (#12322 fix round).
+fn defines_mktemp(text: &str) -> bool {
+    let ident = |c: char| c == '_' || c == '-' || c.is_ascii_alphanumeric();
+    text.match_indices("mktemp").any(|(at, _)| {
+        let before = &text[..at];
+        let after = &text[at + "mktemp".len()..];
+        if before.chars().next_back().is_some_and(ident)
+            || after.chars().next().is_some_and(|c| ident(c) && c != '-')
+        {
+            return false;
+        }
+        let line = before.rsplit('\n').next().unwrap_or(before);
+        after.trim_start().starts_with('(')
+            || before.trim_end().ends_with("function")
+            || (after.starts_with('=') && line.contains("alias"))
+    })
+}
+
+/// Where a `mktemp` call creates its file, or `None` when `body` is not a
+/// `mktemp` call the guard parses.
 ///
 /// What: options `-d`, `-u`, `-q` (and combined), `--directory`, `--dry-run`,
 /// `--quiet`, `-t`, `--tmpdir[=DIR]`, `-p DIR`, `--suffix[=]S`, and one
 /// template. Any other option, a second template, a missing value, a `-t`
 /// template holding `/`, or a character outside a plain path word is not
 /// parsed. A template with no `-p`/`--tmpdir`/`-t` lands in the cwd.
-fn mktemp_location(body: &str) -> Option<Option<String>> {
+fn mktemp_location(body: &str) -> Option<Location> {
     let plain = |w: &str| {
         w.chars()
             .all(|c| c.is_ascii_alphanumeric() || "_./~+=:%@,-".contains(c))
@@ -341,17 +396,18 @@ fn mktemp_location(body: &str) -> Option<Option<String>> {
             format!("{t}{suffix}")
         }
     };
+    // The default template is `tmp.` then random letters and digits.
+    let default = format!("tmp.*{suffix}");
     Some(match (dir, template) {
         (Some(dir), Some(t)) if !t.contains('/') => {
-            Some(format!("{}/{}", dir.trim_end_matches('/'), random(&t)))
+            Location::At(format!("{}/{}", dir.trim_end_matches('/'), random(&t)))
         }
         (Some(_), Some(_)) => return None,
-        // The default template, `tmp.` then random letters and digits.
-        (Some(dir), None) => Some(format!("{}/tmp.*", dir.trim_end_matches('/'))),
+        (Some(dir), None) => Location::At(format!("{}/{default}", dir.trim_end_matches('/'))),
         (None, Some(t)) if in_tmp && t.contains('/') => return None,
-        (None, Some(_)) if in_tmp => None,
-        (None, Some(t)) => Some(random(&t)),
-        (None, None) => None,
+        (None, Some(t)) if in_tmp => Location::TmpDir(random(&t)),
+        (None, Some(t)) => Location::At(random(&t)),
+        (None, None) => Location::TmpDir(default),
     })
 }
 
@@ -392,8 +448,8 @@ pub(crate) fn opaque_dest(command: &str) -> Option<String> {
 /// forms that pass.
 fn reason(what: &str, why: &str) -> String {
     format!(
-        "Trust-anchor write denied (#12322): the guard cannot resolve this write's destination \
-         to a literal path: {what} {why}. A form that passes: write to the literal absolute \
+        "Write denied (#12322): the guard cannot resolve this write's destination to a literal \
+         path, so it cannot rule out a protected file: {what} {why}. A form that passes: write to the literal absolute \
          path, or take the path from `mktemp` in the same command (`F=$(mktemp)`, then write to \
          `\"$F\"`)."
     )

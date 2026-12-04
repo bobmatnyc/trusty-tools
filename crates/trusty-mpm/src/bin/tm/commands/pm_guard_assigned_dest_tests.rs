@@ -328,3 +328,71 @@ fn a_copy_to_a_suffixed_variable_name_outside_every_anchor_is_allowed_12322() {
     let reason = pm_bash(&fx, command).unwrap_or_else(|| panic!("allowed: {command}"));
     assert!(reason.contains("trust anchor"), "{command}: {reason}");
 }
+
+/// #12322 fix round (critic HIGH): a `mktemp` the command defines as a
+/// function or alias is not the system `mktemp`, so its value is unreadable.
+#[test]
+fn a_mktemp_function_or_alias_destination_is_refused_12322() {
+    let fx = fixture();
+    for command in [
+        "mktemp() { echo ~/.trusty-mpm/config.toml; }; F=$(mktemp); echo x > \"$F\"", // path-literal: allow (guard input)
+        "mktemp () { echo /home/user/x; }; F=$(mktemp); echo x > \"$F\"",
+        "function mktemp { echo /home/user/x; }; F=$(mktemp); echo x > \"$F\"",
+        "alias mktemp='echo /home/user/x'; F=$(mktemp); echo x > \"$F\"",
+        "bash -c 'mktemp() { echo /home/user/x; }; F=$(mktemp); echo x > \"$F\"'",
+        "eval 'mktemp() { echo /home/user/x; }'; F=$(mktemp); echo x > \"$F\"",
+    ] {
+        unresolved(&fx, command);
+    }
+}
+
+/// #12322 fix round (critic HIGH): a default `mktemp` after the command sets
+/// `TMPDIR` lands there, and is judged there.
+#[test]
+fn a_mktemp_in_a_command_set_tmpdir_is_judged_there_12322() {
+    let fx = fixture();
+    for command in [
+        "export TMPDIR=~/.trusty-mpm/architect-launch; F=$(mktemp); echo x > \"$F\"", // path-literal: allow (guard input)
+        "TMPDIR=~/.trusty-mpm; F=$(mktemp -d); echo x > \"$F/out.txt\"", // path-literal: allow (guard input)
+        "declare TMPDIR=$HOME/.trusty-mpm; F=$(mktemp -t scan.XXXXXX); cp a.txt \"$F\"", // path-literal: allow (guard input)
+    ] {
+        let reason = pm_bash(&fx, command).unwrap_or_else(|| panic!("allowed: {command}"));
+        assert!(reason.contains("trust anchor"), "{command}: {reason}");
+    }
+    for command in [
+        "TMPDIR=$(cat /home/user/p.txt); F=$(mktemp); echo x > \"$F\"",
+        "read TMPDIR; F=$(mktemp); echo x > \"$F\"",
+    ] {
+        unresolved(&fx, command);
+    }
+    let command = "export TMPDIR=/tmp/scratch; F=$(mktemp); echo x > \"$F\"";
+    assert_eq!(pm_bash(&fx, command), None, "denied: {command}");
+}
+
+/// #12322 fix round (critic MEDIUM): `mktemp` inside a `bash -c` or `eval`
+/// string, a substitution that runs more than `mktemp`, and a `mktemp` value
+/// with a suffix after it, each with the verdict it gets.
+#[test]
+fn a_wrapped_or_composite_mktemp_destination_records_its_verdict_12322() {
+    let fx = fixture();
+    for command in [
+        "bash -c 'F=$(mktemp); echo x > \"$F\"'",
+        "eval 'F=$(mktemp); echo x > \"$F\"'",
+    ] {
+        assert_eq!(pm_bash(&fx, command), None, "denied: {command}");
+    }
+    for command in [
+        "bash -c 'F=$(mktemp ~/.trusty-mpm/architect-launch/x.XXXXXX); echo x > \"$F\"'", // path-literal: allow (guard input)
+        "eval 'F=$(mktemp -p ~/.trusty-mpm/architect-launch); echo x > \"$F\"'", // path-literal: allow (guard input)
+    ] {
+        let reason = pm_bash(&fx, command).unwrap_or_else(|| panic!("allowed: {command}"));
+        assert!(reason.contains("trust anchor"), "{command}: {reason}");
+    }
+    for command in [
+        "F=$(mktemp; cat /home/user/p.txt); echo x > \"$F\"",
+        "F=$(mktemp)$X; echo x > \"$F\"",
+        "X=/x; F=$(mktemp)$X; echo x > \"$F\"",
+    ] {
+        unresolved(&fx, command);
+    }
+}

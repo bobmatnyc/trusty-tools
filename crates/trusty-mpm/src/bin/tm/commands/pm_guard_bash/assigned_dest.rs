@@ -51,6 +51,11 @@ pub(crate) struct Assigned {
     values: BTreeMap<String, Vec<String>>,
     /// #12322: each assigned name and the kinds of source it has.
     kinds: BTreeMap<String, sources::Kinds>,
+    /// #12322 fix round: whether the command defines `mktemp` itself.
+    mktemp_shadowed: bool,
+    /// #12322 fix round: each name a `mktemp` in `$TMPDIR` assigns, with the
+    /// file name it creates there.
+    in_tmpdir: Vec<(String, String)>,
 }
 
 impl Assigned {
@@ -67,6 +72,9 @@ impl Assigned {
     pub(crate) fn of(command: &str) -> Self {
         let mut assigned = Self::default();
         assigned.scan(command, 0);
+        // #12322 fix round: a `$TMPDIR` the command sets decides where a
+        // default `mktemp` lands.
+        assigned.add_tmpdir_values();
         assigned
     }
 
