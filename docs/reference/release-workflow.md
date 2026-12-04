@@ -808,6 +808,47 @@ with the same source. Do not point a bare `tctl sign trusty-assistants` (or
 `trusty-agents`) at `~/.cargo/bin`: it signs every set binary it finds there,
 including the bot's `tagent`.
 
+#### slack-mcp for the cto-assistant (#12453)
+
+The same script installs `slack-mcp` into its own root with
+`--slack-mcp-root`:
+
+```bash
+scripts/install-trusty-assistants-signed.sh \
+  --slack-mcp-root ~/.trusty-tools/roots/cto-slack-mcp --git-rev <merged sha>
+# Print the cargo and codesign commands without running any:
+scripts/install-trusty-assistants-signed.sh \
+  --slack-mcp-root <dir> --git-rev <sha> --dry-run
+```
+
+It runs `cargo install --git <repo> --rev <sha> trusty-channels --features
+unrouted-slack-mcp --bin slack-mcp --locked --root <dir>`, then signs
+`<dir>/bin/slack-mcp` with identifier `com.trusty.slack-mcp`. `tctl sign` has
+no set for this binary, so the script runs `codesign` with the flags `tctl
+sign` uses for `ta` (`--force --options runtime --timestamp`), then `--verify
+--deep --strict` against a code requirement and a Developer ID readback. The
+identity is `TRUSTY_SIGN_IDENTITY`, else the first Developer ID Application
+identity `security find-identity` lists; it must name a Team ID. The
+requirement is `identifier "com.trusty.slack-mcp" and anchor apple generic and
+certificate leaf[subject.OU] = "<TEAMID>"`, with the identity's Team ID.
+
+- A re-run is a no-op when `<dir>/.crates.toml` records `slack-mcp` at that
+  rev and the binary satisfies the requirement. It builds and signs nothing
+  and prints `UNCHANGED <path> <sha>`. Recorded at the rev but failing the
+  requirement: exit 1 and nothing is signed; remove `<dir>/bin/slack-mcp` and
+  re-run to reinstall. There is no sign-only path.
+- `TRUSTY_INSTALL_GIT_URL` overrides the source repo in both modes. Only a
+  `file://` URL is accepted (any other exits 2), and the run prints
+  `source: <url>` before it builds.
+- Only `--git-rev` is accepted, and the root may not be the cargo home:
+  `slack-mcp` has no route check (#8454), so it stays off `PATH`.
+- No identity, or a failed sign or readback, exits 1. There is no
+  `NOT SIGNED` soft-pass in this mode.
+- It writes nothing outside the root; the cto-assistant config that names
+  the binary is not touched.
+- Check the result with `<dir>/bin/slack-mcp --version` (needs a rev that
+  contains #12453's `--version`) and `codesign --verify --strict`.
+
 ### Signed Install: trusty-memory
 
 Owner ruling 2026-08-06. `trusty-memory` was missing from `SIGNABLE_BINARIES`
