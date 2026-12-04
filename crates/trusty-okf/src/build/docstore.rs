@@ -221,7 +221,7 @@ fn exclude_set(patterns: &[String]) -> Result<Option<GlobSet>, OkfError> {
                 .to_string(),
         });
     }
-    crate::import::plan::glob_set(patterns).map(Some)
+    crate::import::glob_set(patterns).map(Some)
 }
 
 /// Read a file as UTF-8 text plus its content hash, or `None` when binary.
