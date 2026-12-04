@@ -308,13 +308,15 @@ impl SessionManager {
                 break;
             }
             if tokio::time::Instant::now() >= deadline {
+                // #12646: name what the last read saw, once per miss.
+                let cause = echo_miss_cause(&cap);
                 // #10747: an unverified box is never submitted; clear it.
                 // #12236: and report the clear only once a read confirms it.
                 let Some(residual) = clear_unechoed_box(&*tmux, &name, &pane).await? else {
-                    tracing::warn!(session = %id, "session_send: text did not echo; not submitted (#10747)");
+                    tracing::warn!(session = %id, %cause, "session_send: text did not echo; not submitted (#10747)");
                     return Ok(SubmitState::NotEchoed.into());
                 };
-                tracing::warn!(session = %id, "session_send: text did not echo and the box did not clear (#12236)");
+                tracing::warn!(session = %id, %cause, "session_send: text did not echo and the box did not clear (#12236)");
                 // #12236: report what the last read saw in the box.
                 return Ok(SubmitOutcome {
                     state: SubmitState::NotEchoedUncleared,
@@ -426,9 +428,47 @@ fn settle_paste(tail: &str) -> SubmitState {
     }
 }
 
+/// What the last echo read saw when the text did not echo (#12646).
+///
+/// Why: the not-echoed log line named no cause, so three lost sends on
+/// 2026-12-04 could not be told apart from the daemon log.
+/// What: an empty capture is a failed read; no `❯` row is no input box; an
+/// empty box is text that never landed; otherwise the box's `❯` row, cut to
+/// [`ECHO_CAUSE_CHARS`] characters, so a dropped head or a new wrap shape
+/// shows in the log.
+/// Test: `echo_miss_cause_names_each_shape` in this module's `tests`.
+fn echo_miss_cause(cap: &str) -> String {
+    use trusty_architect::InputState;
+    if cap.trim().is_empty() {
+        return "pane read failed or empty".to_owned();
+    }
+    match trusty_architect::classify_input(cap) {
+        (InputState::NoPrompt, _) => "no input box on screen".to_owned(),
+        (InputState::Empty | InputState::Suggestion, _) => "input box stayed empty".to_owned(),
+        (_, row) => {
+            let head: String = row.chars().take(ECHO_CAUSE_CHARS).collect();
+            format!("input box row does not start with the text: {head:?}")
+        }
+    }
+}
+
+/// Characters of the box row the #12646 cause line quotes.
+const ECHO_CAUSE_CHARS: usize = 60;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #12646: each not-echoed shape gets its own cause.
+    /// Test: itself.
+    #[test]
+    fn echo_miss_cause_names_each_shape() {
+        assert_eq!(echo_miss_cause("  \n"), "pane read failed or empty");
+        assert_eq!(echo_miss_cause("● Working…\n"), "no input box on screen");
+        assert_eq!(echo_miss_cause("out\n❯ \n"), "input box stayed empty");
+        let cause = echo_miss_cause("out\n❯ to avoid chasing the guard\n");
+        assert!(cause.contains("\"to avoid chasing the guard\""), "{cause}");
+    }
 
     /// The exact prompt line issue #5699 recorded on the live session.
     /// Test: itself.

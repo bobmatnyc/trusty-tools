@@ -476,6 +476,34 @@ async fn send_input_observed_presses_enter_after_a_full_echo() {
     );
 }
 
+/// #12646: the 13:38Z incident send to a live, idle `tm-ta` pane, 80 columns
+/// wide. Claude Code word-wrapped the 40-character SHA onto an indented
+/// second row, so the `❯` row held 38 of the 60 compared characters. The full
+/// text echoed, so Enter is pressed and the send reports `submitted`.
+/// Pre-fix the echo check read only the `❯` row and answered `not_echoed`.
+/// Test: this function IS the test.
+#[tokio::test(start_paused = true)]
+async fn send_input_observed_presses_enter_after_a_word_wrapped_echo() {
+    let sent = "[tm-trusty-tui] #12453 I1 merged: main 8b18c9ba49b79eb0b8f45fc894d5f66824eee9a1 \
+                (PR #12628). turn_view is in trusty-code-tui 0.3.0; I2 notes are in the PR comment.";
+    let rule = "─".repeat(80);
+    let wrapped = format!(
+        "✻ Waiting for 2 background agents to finish\n\n{rule}\n\
+         ❯ [tm-trusty-tui] #12453 I1 merged: main\n  \
+         8b18c9ba49b79eb0b8f45fc894d5f66824eee9a1 (PR #12628). turn_view is in\n  \
+         trusty-code-tui 0.3.0; I2 notes are in the PR comment.\n{rule}\n  \
+         ⏵⏵ bypass permissions on · 4 background tasks\n"
+    );
+    let dir = crate::test_support::hermetic_temp_dir();
+    let (mgr, fake, id) = active_session_showing(&dir, &wrapped).await;
+
+    let state = mgr.send_input_observed(&id, sent).await.expect("send");
+
+    assert_eq!(state.as_str(), "submitted");
+    let keys = fake.pane_key_calls.lock().unwrap().clone();
+    assert_eq!(keys, vec![("%1".to_string(), "Enter".to_string())]);
+}
+
 /// #10747: Claude Code collapsed the text into its paste placeholder; that
 /// counts as the full text, so Enter is pressed.
 /// Test: this function IS the test.

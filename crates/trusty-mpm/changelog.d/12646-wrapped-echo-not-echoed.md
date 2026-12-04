@@ -1,0 +1,2 @@
+Fixed
+- `session_send` no longer answers `not_echoed` when the target's input box word-wraps the message. A long word near the end of the `❯` row, such as a commit SHA in an 80-column pane, moved onto the next row, and the echo check read only the `❯` row, so a fully echoed message was cleared and never submitted. The check now reads the wrapped rows too. Each not-echoed warning in the daemon log now carries a `cause` field: a failed read, no input box, an empty box, or the start of the box row (#12646).
