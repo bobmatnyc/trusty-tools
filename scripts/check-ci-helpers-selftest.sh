@@ -1774,6 +1774,31 @@ fi
 assert_eq "the loop found pull_request workflows to check" "yes" "${pr_conc_found}"
 
 # ---------------------------------------------------------------------------
+# ci.yml pull_request trigger types and draft gating (#10465)
+#
+# Marking a draft ready fired `ready_for_review` and re-ran the whole workflow
+# on a head SHA that already had a complete run (~749 extra job-minutes over 9
+# of the last 10 merged PRs). Draft-era runs already report every required
+# context, because no job is draft-gated, so the type buys nothing. Assert the
+# trigger set is exactly the four types, and that no workflow gates a job on
+# draft state: a draft-gated required job would make the draft-era run skip it
+# and bring the ready_for_review trigger back as the only way to get a verdict.
+# CI_WF lets a mutation proof point the assertions at a scratch copy.
+# ---------------------------------------------------------------------------
+echo
+echo "ci.yml pull_request types and draft gating (#10465):"
+ci_pr_types="$(pr_trigger_block "${CI_WF:-.github/workflows/ci.yml}" |
+  grep -E '^    types:' | sed -e 's/^[^[]*\[//' -e 's/\].*$//' -e 's/,/ /g' |
+  tr -s ' ' '\n' | grep -v '^$' | sort | tr '\n' ' ')"
+assert_eq "ci.yml pull_request types are exactly opened/synchronize/reopened/edited" \
+  "edited opened reopened synchronize " "${ci_pr_types}"
+assert_eq "ci.yml pull_request trigger does not list ready_for_review" "0" \
+  "$(pr_trigger_block "${CI_WF:-.github/workflows/ci.yml}" | grep -cE '^    types:.*ready_for_review' || true)"
+# shellcheck disable=SC2126  # `grep -c` over several files prints one count per file
+assert_eq "no workflow gates a job or step on pull_request.draft" "0" \
+  "$(grep -hE '^[[:space:]]*(- )?if:.*pull_request\.draft' "${CI_WF_DIR:-.github/workflows}"/*.yml | wc -l | tr -d ' ')"
+
+# ---------------------------------------------------------------------------
 # ci-website-relevance.sh, and website-tests.yml's use of it
 #
 # Same rule the capabilities-drift family asserts: the jobs whose check names
