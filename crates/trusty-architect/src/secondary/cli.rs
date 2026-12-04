@@ -288,8 +288,20 @@ pub(crate) fn pre_tool_decision(decision: &str, reason: &str) -> String {
 /// What: as the module doc says.
 /// Test: `secondary_cli_matches_python_goldens`.
 pub fn run(args: &[String], stdin: ReadStdin<'_>, opts: &Options) -> Outcome {
+    run_within(args, stdin, opts, None)
+}
+
+/// [`run`] with `pre-tool`'s wait capped at `cap` when given: the routed
+/// hooks' remaining process budget (#12599).
+pub fn run_within(
+    args: &[String],
+    stdin: ReadStdin<'_>,
+    opts: &Options,
+    cap: Option<Duration>,
+) -> Outcome {
     if args.first().map(String::as_str) == Some("pre-tool") {
-        return wrapped_pre_tool(args, stdin, opts);
+        let budget = cap.map_or(limit(opts), |c| c.min(limit(opts)));
+        return wrapped_pre_tool(args, stdin, opts, budget);
     }
     let (index, a) = match argparse_sub::parse_top_required(&CLI, args, &check, &required).0 {
         Cmd::Run(i, a) => (i, a),
@@ -393,7 +405,7 @@ fn prompt(opts: &Options) -> Outcome {
 /// out-of-range value is no time at all (the wrapper's `sleep` fails and the
 /// guard is killed at once), so the call is denied.
 /// Test: `pre_tool_denies_on_timeout`, `pre_tool_denies_on_out_of_range_timeout`
-fn limit(opts: &Options) -> Duration {
+pub fn limit(opts: &Options) -> Duration {
     match opts.env("SECONDARY_GUARD_TIMEOUT") {
         None => Duration::from_secs(4),
         // #12286: `from_secs_f64` panics on `1e300` before the deny path;
@@ -409,7 +421,12 @@ fn limit(opts: &Options) -> Duration {
 
 /// `secondary-guard.sh pre-tool ...`: the Dc6 pre-check, then the guard
 /// under the timeout; anything but a clean exit 0 is the wrapper's deny.
-fn wrapped_pre_tool(args: &[String], stdin: ReadStdin<'_>, opts: &Options) -> Outcome {
+fn wrapped_pre_tool(
+    args: &[String],
+    stdin: ReadStdin<'_>,
+    opts: &Options,
+    budget: Duration,
+) -> Outcome {
     let Some(d) = users_dir(opts) else {
         // #12286: no users directory to check; fail closed, the deny reason
         // naming the missing setting, the checkout reason on stderr.
@@ -428,7 +445,7 @@ fn wrapped_pre_tool(args: &[String], stdin: ReadStdin<'_>, opts: &Options) -> Ou
     std::thread::spawn(move || {
         let _ = tx.send(pre_tool(&args, &input, &d, &opts2));
     });
-    match rx.recv_timeout(limit(opts)) {
+    match rx.recv_timeout(budget) {
         Ok(out) if out.code == 0 => outcome(out.stdout, String::new(), 0),
         // A nonzero exit, a panic (sender dropped) or the timeout.
         _ => outcome(WRAPPER_DENY.to_owned(), String::new(), 0),

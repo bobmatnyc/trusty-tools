@@ -6,7 +6,8 @@
 //! What: the rule file schema (`schema_version: 1`, `rules[]`), its loader
 //! and validator. [`DEFAULT_RULES`] is embedded in the binary; an Architect
 //! checkout may add rules to it, or replace rules by id, with
-//! [`OVERRIDE_PATH`]. [`load`] never fails: an unreadable or invalid
+//! [`OVERRIDE_PATH`]; a replacement never weakens a deny or `fail_closed`
+//! rule (the secondary guard's, PR 2). [`load`] never fails: an unreadable or invalid
 //! override is skipped (fail open), the embedded set runs whole, and the
 //! error is named for stderr. Matching lives in [`eval`].
 //! Test: `src/hooks/rules/tests.rs`, `tests/hooks_rules.rs`.
@@ -102,7 +103,7 @@ pub enum Action {
     Run,
 }
 
-/// A built-in hook a `run` rule names; each is a `trusty-architect-hooks` verb.
+/// A built-in hook a `run` rule names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Builtin {
@@ -114,17 +115,22 @@ pub enum Builtin {
     IlioStop,
     /// `dash-footer-stop`.
     DashFooter,
+    /// #12599 PR 2: `secondary-guard.sh pre-tool --role architect` on
+    /// PreToolUse and `secondary-guard.sh prompt` on UserPromptSubmit.
+    SecondaryGuard,
 }
 
 impl Builtin {
-    /// The `trusty-architect-hooks` verb (`hooks::cli::HOOKS`).
-    pub fn hook(self) -> &'static str {
-        match self {
+    /// The `trusty-architect-hooks` verb (`hooks::cli::HOOKS`); `None` for
+    /// the secondary guard, which runs `secondary::cli::run`.
+    pub fn hook(self) -> Option<&'static str> {
+        Some(match self {
             Self::PendingDedupe => "pending-hook-dedupe",
             Self::IlioStart => "ilio-start",
             Self::IlioStop => "ilio-stop",
             Self::DashFooter => "dash-footer-stop",
-        }
+            Self::SecondaryGuard => return None,
+        })
     }
 }
 
@@ -251,6 +257,12 @@ fn check(r: &RawRule) -> Result<(), String> {
     }
     match (r.action, r.run) {
         (Action::Run, None) => return refuse("action run needs run"),
+        // #12599 PR 2: the guard has a PreToolUse and a prompt command only.
+        (Action::Run, Some(Builtin::SecondaryGuard))
+            if !matches!(r.event, Event::PreToolUse | Event::UserPromptSubmit) =>
+        {
+            return refuse("secondary_guard runs on PreToolUse and UserPromptSubmit only");
+        }
         (Action::Run, Some(_)) | (_, None) => {}
         (_, Some(_)) => return refuse("run is only for action run"),
     }
@@ -334,16 +346,48 @@ impl RuleSet {
     }
 
     /// `self` with `over` merged by rule id: a rule whose id `self` holds
-    /// replaces it in place; any other rule is appended in `over`'s order.
-    fn merged(mut self, over: RuleSet) -> Self {
+    /// replaces it in place unless it weakens it ([`keeps_strength`]), which
+    /// keeps `self`'s rule and returns a note naming `origin`; any other rule
+    /// is appended in `over`'s order.
+    fn merged(mut self, over: RuleSet, origin: &str) -> (Self, Vec<String>) {
+        let mut notes = Vec::new();
         for r in over.rules {
             match self.rules.iter_mut().find(|x| x.id == r.id) {
+                Some(slot) if !keeps_strength(slot, &r) => notes.push(format!(
+                    "hook-rules: {origin}: rule {:?} would weaken the embedded rule with its id; \
+                     embedded rule kept",
+                    r.id
+                )),
                 Some(slot) => *slot = r,
                 None => self.rules.push(r),
             }
         }
-        self
+        (self, notes)
     }
+}
+
+/// Why: a same-id override must not weaken an embedded deny, or switch off
+/// the fail-closed secondary guard, without a word (#12599 checklist).
+/// What: true unless `old` is a deny or a `fail_closed` rule and `new`
+/// changes its event, action or built-in, turns `fail_closed` into
+/// `fail_open`, or narrows its match (adds or changes a `tool`,
+/// `tool_input_regex` or `session_name`, or a `caller` other than `old`'s
+/// or `any`). Rewording the message and widening the match are allowed.
+/// Test: `a_same_id_override_cannot_weaken_a_deny_or_the_guard`,
+/// `an_override_rule_replaces_the_embedded_rule_with_its_id`.
+fn keeps_strength(old: &Rule, new: &Rule) -> bool {
+    if old.action != Action::Deny && old.on_error != OnError::FailClosed {
+        return true;
+    }
+    let wider = |o: &Option<String>, n: &Option<String>| n.is_none() || n == o;
+    new.event == old.event
+        && new.action == old.action
+        && new.run == old.run
+        && (old.on_error == OnError::FailOpen || new.on_error == OnError::FailClosed)
+        && wider(&old.when.tool, &new.when.tool)
+        && wider(&old.when.tool_input_regex, &new.when.tool_input_regex)
+        && wider(&old.when.session_name, &new.when.session_name)
+        && (new.when.caller == old.when.caller || new.when.caller == Caller::Any)
 }
 
 /// Why: the router needs a rule set on every call and must never block a
@@ -352,14 +396,17 @@ impl RuleSet {
 /// What: the embedded set merged by rule id with
 /// `<checkout>/config/hook-rules.json` when it exists and is valid. The
 /// override wins on a shared id: its rule replaces the embedded one at the
-/// embedded position. Embedded rules the override does not name stay; an
-/// override rule with a new id is appended after them, in file order. An
-/// unreadable or invalid override is skipped whole: the full embedded set
-/// and one stderr line. No checkout, or no override file, is the embedded
-/// set and no line.
+/// embedded position, unless it would weaken an embedded deny or
+/// `fail_closed` rule: then the embedded rule stays and the warning names
+/// the id (one line per refused rule). Embedded rules the override does not
+/// name stay; an override rule with a new id is appended after them, in
+/// file order. An unreadable or invalid override is skipped whole: the full
+/// embedded set and one stderr line. No checkout, or no override file, is
+/// the embedded set and no line.
 /// Test: `a_bad_override_keeps_the_embedded_set`,
 /// `an_override_rule_replaces_the_embedded_rule_with_its_id`,
-/// `an_override_deny_rule_denies_with_no_code_change`.
+/// `an_override_deny_rule_denies_with_no_code_change`,
+/// `a_same_id_override_cannot_weaken_a_deny_or_the_guard`.
 pub fn load(checkout: Option<&Path>) -> (RuleSet, Option<String>) {
     let embedded = match RuleSet::embedded() {
         Ok(s) => s,
@@ -372,13 +419,16 @@ pub fn load(checkout: Option<&Path>) -> (RuleSet, Option<String>) {
     let parsed = match std::fs::read_to_string(&path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (embedded, None),
         Err(e) => Err(RuleError::Read {
-            origin,
+            origin: origin.clone(),
             msg: e.to_string(),
         }),
         Ok(text) => RuleSet::parse(&text, &origin),
     };
     match parsed {
-        Ok(set) => (embedded.merged(set), None),
+        Ok(set) => {
+            let (merged, notes) = embedded.merged(set, &origin);
+            (merged, (!notes.is_empty()).then(|| notes.join("\n")))
+        }
         Err(e) => (
             embedded,
             Some(format!(

@@ -25,32 +25,12 @@ fn main() -> ExitCode {
         .skip(1)
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
-    let environ: Vec<(String, String)> = std::env::vars_os()
-        .map(|(k, v)| {
-            (
-                k.to_string_lossy().into_owned(),
-                v.to_string_lossy().into_owned(),
-            )
-        })
-        .collect();
     let checkout = std::env::current_dir()
         .ok()
         .as_deref()
         .and_then(find_checkout);
-    let env = |k: &str| std::env::var(k).ok();
-    // #12286: the name comes from instance config, never from this crate.
-    let owner = checkout
-        .as_deref()
-        .and_then(|c| trusty_architect::architect_config::load(c, &env).ok())
-        .map(|c| c.owner_name)
-        .or_else(|| env("ARCHITECT_OWNER_NAME"))
-        .filter(|n| !n.is_empty())
-        .unwrap_or_else(|| "Owner".to_owned());
-    let opts = Options {
-        environ,
-        checkout,
-        owner,
-    };
+    // #12599: one owner lookup, shared with the routed hooks.
+    let opts = Options::from_process(checkout);
     let mut stdin = || {
         let mut buf = Vec::new();
         std::io::stdin()
