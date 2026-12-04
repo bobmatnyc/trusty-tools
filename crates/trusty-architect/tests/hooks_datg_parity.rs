@@ -50,8 +50,13 @@ fn checkout(len: usize) -> (tempfile::TempDir, PathBuf) {
 /// The case's world: its ledger files and, when asked, the spill directory.
 fn world(g: &Value, case: &Value) -> (tempfile::TempDir, PathBuf) {
     let (dir, w) = checkout(usize::try_from(g["w_len"].as_u64().expect("w_len")).expect("len"));
-    if case["spill_dir"].as_bool() == Some(true) {
-        std::fs::create_dir_all(w.join(".trusty-mpm")).expect("spill dir");
+    match &case["spill_dir"] {
+        Value::Bool(true) => std::fs::create_dir_all(w.join(".trusty-mpm")).expect("spill dir"),
+        // #12599: the spill path is a non-empty directory, so its write fails.
+        Value::String(s) if s == "dir" => {
+            std::fs::create_dir_all(w.join(SPILL).join("keep")).expect("spill as dir");
+        }
+        _ => {}
     }
     for (rel, text) in case["files"].as_object().expect("files") {
         let p = w.join(rel);
@@ -144,7 +149,9 @@ fn case<'g>(g: &'g Value, name: &str) -> &'g Value {
 /// print, and the port names what the script swallows.
 /// What: a malformed ledger prints nothing and one `datg-start: ledger:`
 /// stderr line; an unwritable spill prints the uncut document and a
-/// `cannot write` line; no checkout prints nothing and says so.
+/// `cannot write` line, and a failed rename leaves no `.tmp` file and the
+/// spill path as it was; no checkout prints nothing and says so; a
+/// ledger `summary` cannot index prints nothing and names it.
 /// Test: this test.
 #[test]
 fn a_datg_start_error_prints_nothing_and_names_it() {
@@ -172,10 +179,30 @@ fn a_datg_start_error_prints_nothing_and_names_it() {
         "{}",
         out.stderr
     );
+    // #12599: the atomic spill: the rename over a directory fails.
+    let blocked = case(&g, "spill-is-dir");
+    let (_f, w) = world(&g, blocked);
+    let out = routed(&g, blocked, Some(&w), &owner);
+    assert_eq!(
+        out.stdout,
+        fill(blocked["stdout"].as_str().expect("stdout"), &w, &owner)
+    );
+    assert!(out.stderr.contains("cannot write"), "{}", out.stderr);
+    assert!(!w.join(format!("{SPILL}.tmp")).exists(), "tmp left behind");
+    assert!(w.join(SPILL).join("keep").is_dir(), "spill path changed");
     let out = routed(&g, case(&g, "short"), None, &owner);
     assert_eq!(out.stdout, "");
     assert!(
         out.stderr.contains("no Architect checkout"),
+        "{}",
+        out.stderr
+    );
+    let keyless = case(&g, "goal-without-status");
+    let (_h, w) = world(&g, keyless);
+    let out = routed(&g, keyless, Some(&w), &owner);
+    assert_eq!(out.stdout, "");
+    assert!(
+        out.stderr.contains("raised: summary: KeyError: 'status'"),
         "{}",
         out.stderr
     );

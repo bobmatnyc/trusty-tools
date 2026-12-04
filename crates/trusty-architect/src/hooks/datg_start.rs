@@ -30,7 +30,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::hooks::live_remind::{footer_line, unacked};
+use crate::hooks::live_remind::{footer_line_short, unacked};
 use crate::hooks::{HookError, Outcome, hook_object, stdin_text};
 use crate::il::build_digest;
 use crate::il::cli_read::summary;
@@ -90,7 +90,8 @@ fn context(cx: &Context, w: &Where, st: &Json, paths: &crate::il::store::Paths) 
     }
     let text = RULES.replace("{py}", &py).replace("{code}", st.s("code"));
     let s = summary(st);
-    let rl = footer_line(&unacked(st, cx.now))
+    // #12599: 46b4c60a96's footer: notes cut at a word to 120 characters.
+    let rl = footer_line_short(&unacked(st, cx.now))
         .and_then(|l| l.split_once(": ").map(|(_, rest)| rest.to_owned()))
         .map_or_else(String::new, |rest| {
             // #12599: the owner's name from the config, never a literal.
@@ -104,6 +105,47 @@ fn context(cx: &Context, w: &Where, st: &Json, paths: &crate::il::store::Paths) 
     let dig = build_digest(paths, &name, st, DIGEST_TOKENS, cx.now);
     let sep = if s.is_empty() { "" } else { " " };
     format!("{text}{sep}{s}{rl}\n{dig}")
+}
+
+/// Why: `summary(st)` runs outside `hook_output`'s guards, so an entry it
+/// cannot index makes `run_hook` print nothing; the port prints nothing too
+/// (#12599 critic).
+/// What: the `KeyError`/`TypeError` `summary` raises: a goal that is not an
+/// object or has no `status`; an active goal with no `rank`; an item that is
+/// not an object or has no `status`; an open or answered item whose `id` is
+/// not a string; a top goal whose `title` is not a string.
+/// Test: the `goal-without-status` and `item-without-status` golden cases.
+fn summary_raises(st: &Json) -> Result<(), HookError> {
+    let raised = |what: &str| Err(HookError::Raised(format!("summary: {what}")));
+    let has = |o: &Json, k: &str| matches!(o, Json::Obj(_)) && o.get(k).is_some();
+    let goals = st.arr("goals");
+    if let Some(g) = goals.iter().find(|g| !has(g, "status")) {
+        return raised(&format!("KeyError: 'status' in goal {}", g.s("id")));
+    }
+    let active: Vec<&Json> = goals.iter().filter(|g| g.s("status") == "active").collect();
+    if let Some(g) = active.iter().find(|g| !has(g, "rank")) {
+        return raised(&format!("KeyError: 'rank' in goal {}", g.s("id")));
+    }
+    let items = st.arr("items");
+    if let Some(i) = items.iter().find(|i| !has(i, "status")) {
+        return raised(&format!("KeyError: 'status' in item {}", i.s("id")));
+    }
+    let listed = |i: &&Json| matches!(i.s("status"), "open" | "answered");
+    if items
+        .iter()
+        .filter(listed)
+        .any(|i| i.get("id").and_then(Json::as_str).is_none())
+    {
+        return raised("an open or answered item id is not a string");
+    }
+    let mut ranked = active;
+    ranked.sort_by_key(|g| g.i("rank").unwrap_or(0));
+    match ranked.first() {
+        Some(g) if g.get("title").and_then(Json::as_str).is_none() => {
+            raised("the top goal's title is not a string")
+        }
+        _ => Ok(()),
+    }
 }
 
 /// `{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": ctx}}`.
@@ -128,7 +170,7 @@ fn capped(ctx: String, spill: &Path) -> (String, Option<String>) {
     if ctx.chars().count() <= CAP {
         return (dumps_compact(&document(ctx)), None);
     }
-    if let Err(e) = std::fs::write(spill, &ctx) {
+    if let Err(e) = write_atomic(spill, &ctx) {
         // #12599: the shell swallows this; the port names it on stderr.
         let warn = format!("datg-start: {}: cannot write: {e}", spill.display());
         return (dumps_compact(&document(ctx)), Some(warn));
@@ -155,9 +197,27 @@ fn decide(stdin: &[u8], cx: &Context) -> Result<(Option<String>, Option<String>)
     };
     let paths = resolve_with(&w, cx.pane_session).map_err(|e| HookError::Ledger(e.to_string()))?;
     let st = load_state(&paths).map_err(|e| HookError::Ledger(e.to_string()))?;
+    summary_raises(&st)?;
     let ctx = context(cx, &w, &st, &paths);
     let (out, warn) = capped(ctx, &spill_path(cx.checkout));
     Ok((Some(out), warn))
+}
+
+/// Why: a reader of the spill must never see half a file (#12599 critic).
+/// What: writes `<path>.tmp` beside `path`, then renames it over `path`; on
+/// any error the tmp file is removed and `path` is left as it was.
+/// Test: `a_datg_start_error_prints_nothing_and_names_it` (the blocked
+/// rename), `datg_start_matches_python_goldens` (the spill bytes).
+fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    let r = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, path));
+    if r.is_err() {
+        // Best effort: a tmp file that was never made cannot be removed.
+        let _ = std::fs::remove_file(&tmp);
+    }
+    r
 }
 
 /// `<checkout>/.trusty-mpm/datg-session-start.txt`.

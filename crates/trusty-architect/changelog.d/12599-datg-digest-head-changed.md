@@ -1,0 +1,2 @@
+Changed
+- The IL digest (`trusty-architect-il digest` and the datg SessionStart hook) matches the Architect's `datg.py` at 46b4c60a96 in its head: the SIZE line over 32 KiB names the size report and `datg.py park-archive, or close/shorten items`, and a PARKED line counts the tasks in `parked.json` (absent or malformed reads as none). In the SessionStart hook the due-reminders line cuts each note at a word to 120 characters with `…`, a ledger whose goals or items the summary cannot index prints nothing, and the spill file is written to a `.tmp` file and renamed (#12599).
