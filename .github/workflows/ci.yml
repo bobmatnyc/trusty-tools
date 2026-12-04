@@ -338,6 +338,10 @@ jobs:
       - name: Sandbox assistants-ask launcher selftest (#11650)
         run: bash scripts/sandbox_assistants_ask_selftest.sh
 
+      # #12453: the chat-server launcher, mock backend; repo server.py, no build.
+      - name: Sandbox assistants-chat launcher selftest (#12453)
+        run: bash scripts/sandbox_assistants_chat_selftest.sh
+
       # #8998: the PM starting-context probe's stream readout and lever argv;
       # fixture streams only, no claude and no build.
       - name: PM context probe selftest (#8998)
