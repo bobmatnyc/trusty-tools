@@ -57,45 +57,18 @@ pub(super) struct Unit {
 }
 
 /// Programs that read a here-document as data, never as shell source.
-const DATA_READERS: &[&str] = &[
-    "cat",
-    "tee",
-    "echo",
-    "printf",
-    "true",
-    "git",
-    "gh",
-    "tm",
-    "grep",
-    "egrep",
-    "fgrep",
-    "rg",
-    "sed",
-    "awk",
-    "jq",
-    "yq",
-    "wc",
-    "sort",
-    "uniq",
-    "head",
-    "tail",
-    "tr",
-    "cut",
-    "diff",
-    "comm",
-    "column",
-    "base64",
-    "xxd",
-    "od",
-    "less",
-    "more",
-    "pbcopy",
-    "read",
-    "mapfile",
-    "readarray",
-    "psql",
-    "sqlite3",
-];
+const DATA_READERS: &str = "cat tee echo printf true git gh tm grep egrep fgrep rg sed awk jq yq \
+    wc sort uniq head tail tr cut diff comm column base64 xxd od less more pbcopy read mapfile \
+    readarray psql sqlite3";
+/// #9344: git subcommands that read a body as data, as `heredoc_line.rs` lists them.
+const GIT_DATA_SUBCOMMANDS: &str = "commit tag notes apply am hash-object update-ref \
+    update-index cat-file mktree mktag check-ignore check-attr check-mailmap interpret-trailers \
+    stripspace fast-import patch-id mailinfo";
+/// #9344: git global options that take the next word.
+const GIT_VALUE_OPTIONS: &str = "-C --git-dir --work-tree --namespace --super-prefix --attr-source";
+/// #9344: gh core commands that read a body as data (no alias or extension).
+const GH_DATA_SUBCOMMANDS: &str =
+    "api gist issue label pr project release repo run search secret variable workflow";
 
 #[cfg(test)]
 thread_local! {
@@ -329,6 +302,8 @@ fn inline_scripts(words: &[(String, Option<String>)]) -> Option<String> {
 /// `alias`. Any other line — a shell, `sudo -s`, `xargs … env`, a function, a
 /// compound command, `cat <<E | bash` — may run it, so it is parsed and
 /// walked as a script.
+/// Test: `a_heredoc_fed_to_a_runner_is_walked_10567`,
+/// `the_10687_comment_rows_refuse_10567`.
 fn shell_heredocs(statement: Node, ctx: &mut Ctx, depth: usize) -> Result<(), ParseFailure> {
     if !named(statement)
         .iter()
@@ -348,13 +323,7 @@ fn shell_heredocs(statement: Node, ctx: &mut Ctx, depth: usize) -> Result<(), Pa
     }
     let reads_data = |node: &Option<Node>| {
         node.filter(|b| b.kind() == "command")
-            .and_then(|b| b.child_by_field_name("name"))
-            .map(|n| command_basename(text(n, ctx.src)))
-            .is_some_and(|name| {
-                let reader = DATA_READERS.contains(&name.as_str())
-                    || family_of(&name).is_some_and(|f| f != Family::Shell);
-                reader && !ctx.aliased && !ctx.functions.contains(&name)
-            })
+            .is_some_and(|b| reader_keeps_trust(b, ctx))
     };
     if line.iter().all(reads_data) {
         return Ok(());
@@ -372,6 +341,58 @@ fn shell_heredocs(statement: Node, ctx: &mut Ctx, depth: usize) -> Result<(), Pa
         }
     }
     Ok(())
+}
+
+/// Whether `command` reads a here-document as data (#9344, as
+/// `heredoc_line.rs` decides it): a [`DATA_READERS`] program or a non-shell
+/// interpreter the text does not redefine. git, gh and tm lose that trust
+/// behind a prefix assignment; git also behind `-c`, `--config*`,
+/// `--exec-path*` or an `alias.` word, or a subcommand outside
+/// [`GIT_DATA_SUBCOMMANDS`]; gh on a first argument outside
+/// [`GH_DATA_SUBCOMMANDS`].
+/// Test: `a_heredoc_fed_to_a_runner_is_walked_10567`.
+fn reader_keeps_trust(command: Node, ctx: &Ctx) -> bool {
+    let Some(name) = command.child_by_field_name("name") else {
+        return false;
+    };
+    let name = command_basename(text(name, ctx.src));
+    let listed = |list: &str, word: &str| list.split_whitespace().any(|w| w == word);
+    let reader =
+        listed(DATA_READERS, &name) || family_of(&name).is_some_and(|f| f != Family::Shell);
+    if !reader || ctx.aliased || ctx.functions.contains(&name) {
+        return false;
+    }
+    let children = named(command);
+    let prefixed = children.iter().any(|c| c.kind() == "variable_assignment");
+    let args: Vec<String> = children
+        .iter()
+        .filter(|c| c.kind() != "command_name" && c.kind() != "variable_assignment")
+        .map(|c| render(*c, ctx.src).0)
+        .collect();
+    match name.as_str() {
+        "git" => {
+            let injects = args.iter().any(|a| {
+                ["-c", "--config", "--exec-path"]
+                    .iter()
+                    .any(|p| a.starts_with(p))
+                    || a.to_ascii_lowercase().contains("alias.")
+            });
+            let mut rest = args.iter();
+            let mut sub = None;
+            while let Some(a) = rest.next() {
+                if listed(GIT_VALUE_OPTIONS, a) {
+                    rest.next();
+                } else if !a.starts_with('-') {
+                    sub = Some(a.as_str());
+                    break;
+                }
+            }
+            !prefixed && !injects && sub.is_some_and(|s| listed(GIT_DATA_SUBCOMMANDS, s))
+        }
+        "gh" => !prefixed && args.first().is_some_and(|a| listed(GH_DATA_SUBCOMMANDS, a)),
+        "tm" => !prefixed,
+        _ => true,
+    }
 }
 
 /// Every statement under `node` that is not inside a here-document body or a

@@ -126,3 +126,42 @@ fn a_fail_open_parse_branch_allows_refused_rows_10567() {
         "the mutation must allow the failure rows: {flipped:#?}"
     );
 }
+
+/// 🔴 No new allow (#10567, #9344): a here-document is walked as a script
+/// when anything on its line may run it, and stays data for a trusted reader.
+#[test]
+fn a_heredoc_fed_to_a_runner_is_walked_10567() {
+    let dir = dir();
+    let body = "<<'E'\nbash ./steal.sh\nE";
+    for line in [
+        "bash",
+        "sudo -s",
+        "cat | bash",
+        "git -c alias.x='!sh' x",
+        "GIT_CONFIG_COUNT=1 git commit -F -",
+        "gh x",
+        "cat() { bash; }; cat",
+    ] {
+        let command = match line.split_once(" | ") {
+            Some((left, right)) => format!("{left} <<'E' | {right}\nbash ./steal.sh\nE"),
+            None => format!("{line} {body}"),
+        };
+        assert!(
+            evaluate_script_body_secret_read(&command, dir.path()).is_some(),
+            "`{command}` must refuse"
+        );
+    }
+    for line in [
+        "cat",
+        "git commit -F -",
+        "gh issue comment 1 --body-file -",
+        "python3 -",
+    ] {
+        let command = format!("{line} <<'E'\nit's prose: bash ./steal.sh\nE");
+        assert_eq!(
+            evaluate_script_body_secret_read(&command, dir.path()),
+            None,
+            "`{command}` must allow"
+        );
+    }
+}
