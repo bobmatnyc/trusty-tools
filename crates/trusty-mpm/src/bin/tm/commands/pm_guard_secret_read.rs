@@ -1575,7 +1575,7 @@ mod tests {
     /// list exactly as it denies written directly.
     const WORD_LIST_BYPASS_CORPUS: &[&str] = &[
         "for f in ~/.aws/credentials; do cat $f; done",
-        "for f in /Users/masa/.aws/credentials; do cat $f; done",
+        "for f in /home/user/.aws/credentials; do cat $f; done",
         "for f in .aws/credentials; do cat $f; done",
         "for f in /var/run/secrets/kubernetes.io/serviceaccount/token; do cat $f; done",
         "for f in /etc/secrets; do cat $f; done",
@@ -2738,14 +2738,14 @@ mod tests {
     fn denies_a_pm2_dump_read_8523() {
         for command in [
             "cat ~/.pm2/dump.pm2",
-            "python3 -c 'import json; print(json.load(open(\"/Users/x/.pm2/dump.pm2\")))'",
+            "python3 -c 'import json; print(json.load(open(\"/home/user/.pm2/dump.pm2\")))'",
             "jq . ~/.pm2/dump.pm2.bak",
             "cat ~/.pm2/*",
         ] {
             let reason = eval(command).unwrap_or_else(|| panic!("`{command}` must deny"));
             assert!(reason.contains("dump.pm2"), "{reason}");
         }
-        let read = serde_json::json!({"file_path": "/Users/x/.pm2/dump.pm2"});
+        let read = serde_json::json!({"file_path": "/home/user/.pm2/dump.pm2"});
         assert!(evaluate_secret_file_read_tool("Read", Some(&read)).is_some());
         for command in [
             "ls -la ~/.pm2/dump.pm2",
@@ -2760,7 +2760,7 @@ mod tests {
     /// home recurses into `dump.pm2`. ALLOWED on `8dfcf2e1e`.
     #[test]
     fn denies_a_grep_over_the_pm2_home_8523() {
-        for path in ["/Users/x/.pm2", "/Users/x/.pm2/", "~/.pm2", ".pm2"] {
+        for path in ["/home/user/.pm2", "/home/user/.pm2/", "~/.pm2", ".pm2"] {
             let grep = serde_json::json!({"pattern": ".", "path": path, "output_mode": "content"});
             assert!(
                 evaluate_secret_file_read_tool("Grep", Some(&grep)).is_some(),
