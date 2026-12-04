@@ -9,7 +9,8 @@
 //! with no project question; Enter opens), the open thread (Enter sends;
 //! Tab moves to the transcript, where Enter opens a fold and `o` opens an
 //! image; Ctrl-P or `p` re-selects the project; Ctrl-T or Esc returns to the
-//! threads view), and the project picker. A streamed turn is built as the
+//! threads view), and the project picker. Ctrl-C cancels a running turn and
+//! quits when none runs, so a second Ctrl-C after a cancel quits (#12453 I7). A streamed turn is built as the
 //! page builds it (text before a tool step moves into the fold), and on
 //! `done` the thread is read again, so what stays on screen is the saved turn.
 //! Test: `app::tests` (`app_tests.rs`).
@@ -83,6 +84,9 @@ pub enum Effect {
     },
     /// Open a server path in the system viewer.
     View(String),
+    /// #12453 I7: stop reading this turn's stream (the chat server then
+    /// records the turn `interrupted`).
+    Cancel(String),
 }
 
 /// Which screen is up.
@@ -252,8 +256,7 @@ impl App {
     /// One key; the requests it makes.
     pub fn key(&mut self, key: Key) -> Vec<Effect> {
         if key == Key::Ctrl('c') {
-            self.quit = true;
-            return Vec::new();
+            return self.ctrl_c(); // #12453 I7: cancel a running turn, else quit
         }
         match self.screen {
             Screen::Threads => self.threads_key(key),
@@ -467,29 +470,7 @@ impl App {
         Vec::new()
     }
 
-    fn started(&mut self, started: TurnStarted, text: String) -> Vec<Effect> {
-        let s = &started.thread;
-        let same = self.thread.as_ref().is_some_and(|t| t.id == s.id);
-        if !same {
-            self.thread = Some(Thread {
-                id: s.id.clone(),
-                assistant: s.assistant.clone(),
-                ..Thread::default()
-            });
-            self.open_folds.clear();
-        }
-        self.rename(&s.id, &s.name, &s.project, &s.project_source);
-        let live = self.live.get_or_insert_with(LiveTurn::default);
-        live.turn_id = started.turn_id.clone();
-        live.text = text;
-        self.status = "waiting for the reply…".into();
-        vec![Effect::Stream {
-            assistant: s.assistant.clone(),
-            turn_id: started.turn_id,
-        }]
-    }
-
-    fn rename(&mut self, id: &str, name: &str, project: &str, source: &str) {
+    pub(super) fn rename(&mut self, id: &str, name: &str, project: &str, source: &str) {
         if let Some(t) = self.thread.as_mut().filter(|t| t.id == id) {
             t.rename(name, project, source);
         }
@@ -505,7 +486,8 @@ impl App {
             self.rename(&t.id, &t.name, &t.project, &t.project_source);
             return Vec::new();
         }
-        let Some(live) = self.live.as_mut() else {
+        // #12453 I7: a cancelled stream's late events reach no turn.
+        let Some(live) = self.live.as_mut().filter(|l| !l.turn_id.is_empty()) else {
             return Vec::new();
         };
         match ev {
@@ -549,6 +531,10 @@ impl App {
         Vec::new()
     }
 }
+
+// #12453 I7: a turn's start and its Ctrl-C cancel.
+#[path = "app_turn.rs"]
+mod turn;
 
 #[cfg(test)]
 #[path = "app_tests.rs"]

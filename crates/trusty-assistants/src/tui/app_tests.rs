@@ -259,3 +259,82 @@ fn a_failed_send_clears_the_pending_turn() {
     assert!(app.live.is_none());
     assert!(app.status.contains("400"));
 }
+
+/// An open thread with `hello` sent; with `turn`, the server started it.
+fn sent(turn: Option<&str>) -> App {
+    let mut app = app_with_threads();
+    open(&mut app, "t1", "a");
+    for c in "hello".chars() {
+        app.key(Key::Char(c));
+    }
+    app.key(Key::Enter);
+    if let Some(id) = turn {
+        let started = TurnStarted {
+            turn_id: id.into(),
+            thread: summary("t1", "a", "Unsorted", None, 4.0),
+        };
+        app.apply(Msg::Started {
+            started,
+            text: "hello".into(),
+        });
+    }
+    app
+}
+
+// #12453 I7: Ctrl-C cancels a running turn and the UI stays open.
+#[test]
+fn ctrl_c_cancels_a_running_turn_and_keeps_the_ui_open() {
+    let mut app = sent(Some("turn_1"));
+    app.apply(Msg::Stream(StreamEvent::Chunk("partial".into())));
+    assert_eq!(app.key(Key::Ctrl('c')), [Effect::Cancel("turn_1".into())]);
+    assert!(!app.quit, "a cancel is not a quit");
+    assert!(app.live.is_none(), "no turn runs after the cancel");
+    assert_eq!(app.screen, Screen::Thread);
+    let shown: Vec<String> = app.transcript().into_iter().map(|l| l.text).collect();
+    assert!(shown.iter().any(|l| l == "partial"), "{shown:#?}");
+    assert!(shown.iter().any(|l| l == "cancelled"), "{shown:#?}");
+    assert!(app.status.contains("cancelled"), "{}", app.status);
+    // a stream event already in flight changes nothing
+    assert!(app.apply(Msg::Stream(StreamEvent::Done)).is_empty());
+    assert_eq!(
+        app.transcript()
+            .into_iter()
+            .map(|l| l.text)
+            .collect::<Vec<_>>(),
+        shown
+    );
+}
+
+// #12453 I7: a second Ctrl-C right after the cancel quits; with no turn it quits at once.
+#[test]
+fn a_second_ctrl_c_after_a_cancel_quits() {
+    let mut app = sent(Some("turn_1"));
+    app.key(Key::Ctrl('c'));
+    assert!(!app.quit);
+    assert!(app.key(Key::Ctrl('c')).is_empty());
+    assert!(app.quit, "the second Ctrl-C quits");
+    let mut idle = app_with_threads();
+    idle.key(Key::Ctrl('c'));
+    assert!(idle.quit, "with no turn running, Ctrl-C quits");
+}
+
+// #12453 I7: a turn cancelled before the server started it is never streamed.
+#[test]
+fn ctrl_c_before_the_turn_starts_drops_it_and_never_streams() {
+    let mut app = sent(None);
+    assert!(app.live.is_some());
+    assert!(app.key(Key::Ctrl('c')).is_empty(), "no stream to stop yet");
+    assert!(!app.quit);
+    assert!(app.live.is_none());
+    let started = TurnStarted {
+        turn_id: "turn_1".into(),
+        thread: summary("t1", "a", "Unsorted", None, 4.0),
+    };
+    let effects = app.apply(Msg::Started {
+        started,
+        text: "hello".into(),
+    });
+    assert!(effects.is_empty(), "{effects:?}");
+    assert!(app.live.is_none());
+    assert!(app.status.contains("cancelled"), "{}", app.status);
+}

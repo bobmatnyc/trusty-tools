@@ -1,0 +1,2 @@
+Added
+- `ta tui`: Ctrl-C while a turn runs cancels that turn and keeps the chat open. It closes the turn's stream, which the chat server records as `interrupted`, and the transcript shows the turn as `cancelled` with the text it had shown. A turn cancelled before the server started it is never streamed. With no turn running, Ctrl-C quits, so a second Ctrl-C right after a cancel quits. The terminal is also restored when terminal setup fails part way (#12453).

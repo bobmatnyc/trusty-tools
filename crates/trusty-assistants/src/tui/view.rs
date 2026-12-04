@@ -235,6 +235,10 @@ pub fn turn_lines(turn: &Turn, assistant: &str, open: bool) -> Vec<ViewLine> {
             Tone::Failure,
         ));
     }
+    // #12453 I7: a turn stopped by Ctrl-C, or saved `interrupted` by the server.
+    if matches!(turn.state.as_str(), "cancelled" | "interrupted") {
+        out.push(ViewLine::new(turn.state.clone(), Tone::Failure));
+    }
     out.push(ViewLine::new("", Tone::Result));
     out
 }
