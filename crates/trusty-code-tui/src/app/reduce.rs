@@ -37,6 +37,7 @@ use super::{CANCELLED_STATUS, ChatLine, ChatRole, Delegation, ReplApp, ToolCard}
 use crate::event::{DelegationOutcome, KeyCode, KeyInput, ReplEvent};
 use crate::model::{CancelReply, PendingPermission, PermissionAnswer};
 use crate::text::{strip_interior_blank_lines, trim_surrounding_blank_lines};
+use crate::turn_view::TurnOutcome;
 // #8237: the scrollback permission row folds a multi-line subject through the
 // same helper the boxed prompt uses, rather than a second copy that can drift.
 use crate::widgets::permission_prompt::fold_to_one_line;
@@ -53,9 +54,16 @@ const PAGE_SCROLL: isize = 10;
 /// What: dispatches on every [`ReplEvent`] variant (see the module doc
 /// comment for what's out of scope). `Key` events are further dispatched by
 /// [`apply_key`].
+/// After the event, the oldest queued message is released when the
+/// backend can take a turn (#12453 I2, [`ReplApp::release_queue`]).
 /// Test: `tests` below cover every variant this function actually changes
 /// state for.
 pub fn apply(app: &mut ReplApp, ev: ReplEvent) {
+    apply_event(app, ev);
+    app.release_queue();
+}
+
+fn apply_event(app: &mut ReplApp, ev: ReplEvent) {
     match ev {
         ReplEvent::Key(key) => apply_key(app, key),
         ReplEvent::Resize(_, _) => {
@@ -80,8 +88,8 @@ pub fn apply(app: &mut ReplApp, ev: ReplEvent) {
         // a stray blank entry.
         ReplEvent::TurnFinished { generation } => {
             if generation == app.current_generation {
-                app.busy = false;
-                app.streaming_idx = None;
+                // #12453 (I2): the safety net closes the view's turn too.
+                app.end_turn(TurnOutcome::Completed);
             }
         }
         ReplEvent::AssistantOutput {
@@ -185,6 +193,11 @@ pub fn apply(app: &mut ReplApp, ev: ReplEvent) {
         ReplEvent::ConnectionLost { reason } => {
             app.push_status(format!("Connection lost: {reason}"))
         }
+        // #12453 (I2): the turn view-model's inputs and the context figure.
+        ReplEvent::Turn(input) => app.apply_turn_input(input),
+        ReplEvent::ContextUsage { used_pct } => {
+            app.turns.context_used_pct = Some(used_pct.min(100));
+        }
     }
 }
 
@@ -215,9 +228,9 @@ fn apply_cancel_settled(app: &mut ReplApp, reply: CancelReply) {
     match reply {
         CancelReply::Stopped => {
             app.cancelling = false;
-            app.busy = false;
-            app.streaming_idx = None;
             app.push_status(CANCELLED_STATUS);
+            // #12453 (I2): a cancelled turn releases the queue too.
+            app.end_turn(TurnOutcome::Cancelled);
         }
         CancelReply::StillCancelling { detail } => {
             app.push_status(format!(
@@ -248,6 +261,8 @@ fn apply_cancel_settled(app: &mut ReplApp, reply: CancelReply) {
 /// [`tests::apply_assistant_output_finalizes_as_error_role`],
 /// [`tests::apply_assistant_output_refreshes_last_bash_block_on_finalize`].
 fn apply_assistant_output(app: &mut ReplApp, chunk: String, done: bool, is_error: bool) {
+    // #12453 (I2): a done error chunk is the failed turn's reason.
+    let reason = (done && is_error).then(|| chunk.clone());
     match app.streaming_idx {
         Some(idx) => {
             if let Some(entry) = app.chat.get_mut(idx) {
@@ -276,6 +291,13 @@ fn apply_assistant_output(app: &mut ReplApp, chunk: String, done: bool, is_error
             entry.role = ChatRole::Error;
         }
         app.update_last_bash_block();
+    }
+    // #12453 (I2): the terminal chunk ends the view's turn, a failed send too.
+    if done {
+        app.end_turn(match reason {
+            Some(reason) => TurnOutcome::Failed { reason },
+            None => TurnOutcome::Completed,
+        });
     }
 }
 
@@ -665,8 +687,9 @@ fn apply_key(app: &mut ReplApp, key: KeyInput) {
             // #4596: expand/collapse the newest tool-call card. `o` for
             // "output"; the free ctrl bindings were o/b/f/k/w/y and this is
             // the one Claude Code's own TUI uses for the same gesture.
+            // #12453 (I2): the newest folded tool group or tool card.
             'o' => {
-                app.toggle_last_tool_card();
+                app.toggle_newest_fold();
             }
             // Direct port of tagent's real `KeyCode::Char('d')` arm
             // (`crates/trusty-agents/src/repl/tui/keys.rs`): Ctrl-D only
@@ -707,7 +730,8 @@ fn apply_key(app: &mut ReplApp, key: KeyInput) {
             // whole buffer submits verbatim, newlines included, on the first
             // Enter after the turn ends. An empty buffer still gets nothing —
             // a bare Enter must not open the queue with a blank line.
-            if !app.accepts_submit() {
+            // #12453 (I2): with a turn active, Enter queues the line instead.
+            if !app.accepts_submit() && !app.turns.view.is_active() {
                 if !app.input_buf.is_empty() {
                     app.insert_char('\n');
                 }
@@ -719,18 +743,16 @@ fn apply_key(app: &mut ReplApp, key: KeyInput) {
     }
 }
 
-/// Up-arrow: walk one step back through [`ReplApp::history`], and — while
-/// [`ReplApp::busy`] — ALSO signal [`ReplApp::pending_cancel`].
+/// Up-arrow: walk one step back through [`ReplApp::history`], busy or not.
 ///
 /// Why: #8181. This used to recall [`ReplApp::last_prompt`], a single
 /// snapshot overwritten on every submit, so a second press repeated the
 /// first and `KeyCode::Down` (which calls [`ReplApp::history_next`]) never
 /// had an index to walk forward from. Walking [`ReplApp::history`] is the
 /// readline behavior the owner asked for and is what makes the already-wired
-/// Down arm live. The busy-cancel half is unchanged tagent parity
-/// (`crates/trusty-agents/src/repl/tui/keys.rs`): it fires independent of
-/// whether anything is recallable, and the composer's `↑ to cancel` hint
-/// depends on it.
+/// Down arm live. #12453 (I2): Up no longer cancels a running turn; DOC-50
+/// and DOC-76 bind cancel to Ctrl-C only, and a busy Up would kill the turn
+/// while the operator edits a queued line.
 /// What: the composer is a single ROW — [`crate::widgets::input_composer`]
 /// renders `input_buf` on one line, showing a queued newline as a `⏎` glyph
 /// (#8240) rather than wrapping — so readline's "history only when the
@@ -743,13 +765,12 @@ fn apply_key(app: &mut ReplApp, key: KeyInput) {
 /// [`tests::apply_down_walks_forward_and_restores_the_draft`],
 /// [`tests::apply_up_clamps_at_the_oldest_entry`],
 /// [`tests::apply_down_is_noop_when_not_navigating_history`],
-/// [`tests::apply_up_signals_cancel_and_recalls_when_busy`],
-/// [`tests::apply_up_signals_cancel_even_with_no_history`],
+/// [`tests::apply_up_recalls_without_cancelling_when_busy`],
+/// [`tests::apply_up_does_not_cancel_when_busy_with_no_history`],
+/// `app::turns::tests::apply_up_mid_turn_keeps_the_turn_and_the_queue`,
 /// [`tests::apply_up_is_noop_when_idle_and_history_is_empty`].
 fn apply_up(app: &mut ReplApp) {
-    if app.busy {
-        app.pending_cancel = true;
-    }
+    // #12453 (I2): Up is history only; Ctrl-C is the cancel key (DOC-50, DOC-76).
     // #8181: was a single-level `last_prompt` recall; `history_prev` walks
     // the whole session's submissions and is what gives Down an index.
     app.history_prev();
