@@ -73,8 +73,8 @@ impl Assigned {
         let mut assigned = Self::default();
         assigned.scan(command, 0);
         // #12322 fix round: a `$TMPDIR` the command sets decides where a
-        // default `mktemp` lands.
-        assigned.add_tmpdir_values();
+        // default `mktemp` lands, and a `PATH` it sets decides which runs.
+        assigned.finish_mktemp();
         assigned
     }
 

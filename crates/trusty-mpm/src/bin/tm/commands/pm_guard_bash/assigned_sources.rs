@@ -78,7 +78,8 @@ impl Unresolved {
             Self::MixedTemp => "is assigned from `mktemp` and also from another value",
             Self::TooDeep => "resolves through more than 4 nested variables",
             Self::Shadowed => {
-                "is assigned from `mktemp`, which the command defines as a function or alias"
+                "is assigned from `mktemp`, which the command redefines (a function, an alias \
+                 or a `PATH` change)"
             }
         }
     }
@@ -202,10 +203,18 @@ impl Assigned {
         self.mktemp_shadowed |= defines_mktemp(text);
     }
 
-    /// Give each `$TMPDIR` `mktemp` name the value `$TMPDIR/<file>` when the
-    /// command sets `TMPDIR`, so the variable rule and the trust-anchor rule
-    /// judge where the file lands (#12322 fix round).
-    pub(super) fn add_tmpdir_values(&mut self) {
+    /// Settle the `mktemp` names once the command is read (#12322 fix rounds).
+    ///
+    /// What: any `PATH` assignment (plain, `export`, `declare`, `env`, `read`,
+    /// `printf -v`, or inside a wrapped string) may put another `mktemp`
+    /// first, so it ends the exception. Each `$TMPDIR` `mktemp` name gets the
+    /// value `$TMPDIR/<file>` when the command sets `TMPDIR`, so the variable
+    /// rule and the trust-anchor rule judge where the file lands.
+    /// Test: `a_path_change_ends_the_mktemp_exception_12322`,
+    /// `a_mktemp_in_a_command_set_tmpdir_is_judged_there_12322`.
+    pub(super) fn finish_mktemp(&mut self) {
+        // #12322: a changed `PATH` can run another `mktemp`.
+        self.mktemp_shadowed |= self.kinds.contains_key("PATH");
         if !self.kinds.contains_key("TMPDIR") {
             return;
         }

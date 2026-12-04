@@ -396,3 +396,25 @@ fn a_wrapped_or_composite_mktemp_destination_records_its_verdict_12322() {
         unresolved(&fx, command);
     }
 }
+
+/// #12322 fix round 2 (critic HIGH): any `PATH` assignment may put another
+/// `mktemp` first, so it ends the `mktemp` exception, in every spelling.
+#[test]
+fn a_path_change_ends_the_mktemp_exception_12322() {
+    let fx = fixture();
+    for command in [
+        "PATH=/home/user/bin:$PATH; F=$(mktemp); echo x > \"$F\"",
+        "export PATH=/home/user/bin:$PATH; F=$(mktemp); echo x > \"$F\"",
+        "declare PATH=/home/user/bin; F=$(mktemp); echo x > \"$F\"",
+        "typeset PATH=/home/user/bin; F=$(mktemp); echo x > \"$F\"",
+        "env PATH=/home/user/bin true; F=$(mktemp); echo x > \"$F\"",
+        "read PATH; F=$(mktemp); echo x > \"$F\"",
+        "printf -v PATH %s /home/user/bin; F=$(mktemp); echo x > \"$F\"",
+        "bash -c 'PATH=/home/user/bin; F=$(mktemp); echo x > \"$F\"'",
+        "eval 'PATH=/home/user/bin'; F=$(mktemp); echo x > \"$F\"",
+    ] {
+        unresolved(&fx, command);
+    }
+    let command = "F=$(mktemp); echo x > \"$F\"";
+    assert_eq!(pm_bash(&fx, command), None, "denied: {command}");
+}
