@@ -608,6 +608,11 @@ mod node_10548_tests;
 #[path = "pm_guard_secret_fp_10685_tests.rs"]
 mod fp_10685_tests;
 
+// #10567: the parser-backed walk's allowed rows and fail-closed kinds.
+#[cfg(test)]
+#[path = "pm_guard_secret_fp_10567_tests.rs"]
+mod fp_10567_tests;
+
 // #10548/#10672: the two reported refusals, rebuilt with synthetic fixtures.
 #[cfg(test)]
 #[path = "pm_guard_secret_script_matt_10548_tests.rs"]
