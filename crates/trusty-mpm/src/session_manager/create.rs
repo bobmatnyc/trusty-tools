@@ -8,7 +8,7 @@
 //! tmux name BEFORE the per-session git worktree exists (the worktree is now
 //! named after the tmux name, not the raw session UUID) and therefore cannot
 //! let `create_with_id` re-derive a (possibly different) name afterwards.
-//! [`SessionManager::create_with_reserved_name`] accepts that pre-reserved
+//! [`SessionManager::create_with_reserved_name_sandboxed`] accepts that pre-reserved
 //! name directly. All three converge on one private tail,
 //! [`SessionManager::create_with_resolved_name`], so the
 //! tmux-guard/correlation/persist dance is written exactly once.
@@ -53,7 +53,7 @@ impl SessionManager {
     /// priority: `name_hint` > GitHub-parseable `repo_url` > `cwd` basename)
     /// via [`SessionManager::resolve_session_name`] (`naming.rs`, shared
     /// verbatim with the in-project spawn path's pre-worktree name
-    /// reservation — see [`Self::create_with_reserved_name`]), then delegates
+    /// reservation — see [`Self::create_with_reserved_name_sandboxed`]), then delegates
     /// to [`Self::create_with_resolved_name`] for the actual tmux-create +
     /// persist steps. The `ephemeral` flag (#1508) tags test/throwaway
     /// sessions so the bulk-teardown and age-based reap paths may
