@@ -529,11 +529,14 @@ pub(super) async fn drive_bootstrap(
 /// [`background_retry_delay`]`(*round)` and makes one attempt numbered after
 /// the report's `attempts`. `round` is the caller's, so a re-arm after a
 /// later death resumes the backoff where the last one stopped instead of
-/// restarting it. Returns the python teardown handle on a swap, `None` on a
-/// permanent failure (state `Failed`) or a shutdown. ort serves throughout.
-/// Test: `graceful_bootstrap_transient_failure_keeps_retrying` in
-/// `start/tests_9949.rs`; `rearm_failure_stays_on_ort_with_the_error_and_backs_off`
-/// in `start/tests_12582.rs`.
+/// restarting it. A permanent failure ends a #9949 retry (state `Failed`);
+/// in a #12582 re-arm python has already run in this daemon, so it is
+/// retried like a transient one. Returns the python teardown handle on a
+/// swap, `None` on a terminal failure or a shutdown. ort serves throughout.
+/// Test: `graceful_bootstrap_transient_failure_keeps_retrying`,
+/// `graceful_bootstrap_background_decided_failure_is_terminal` in
+/// `start/tests_9949.rs`; `rearm_failure_stays_on_ort_with_the_error_and_backs_off`,
+/// `rearm_permanent_failure_stays_on_ort_and_retries` in `start/tests_12582.rs`.
 pub(super) async fn retry_in_background(
     switchable: &SwitchableEmbedder,
     state: &SearchAppState,
@@ -566,11 +569,12 @@ pub(super) async fn retry_in_background(
         match run_attempt(switchable, state, ops, attempt, &cancel).await {
             Ok(python_teardown) => return Some(python_teardown),
             Err(AttemptError::Cancelled) => return None,
-            Err(AttemptError::Permanent(e)) => {
+            // #12582: a re-arm never gives up; the fallback is never permanent.
+            Err(AttemptError::Permanent(e)) if waiting != BootstrapState::FellBackToOrt => {
                 give_up(switchable, attempt, &e);
                 return None;
             }
-            Err(AttemptError::Transient(e)) => tracing::warn!(
+            Err(AttemptError::Permanent(e) | AttemptError::Transient(e)) => tracing::warn!(
                 "graceful python bootstrap background attempt {attempt} failed ({e:#}) — \
                  staying on the ort sidecar"
             ),

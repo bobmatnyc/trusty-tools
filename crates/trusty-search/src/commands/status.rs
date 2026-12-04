@@ -319,8 +319,8 @@ mod tests {
         );
     }
 
-    /// Test: this test.
     /// #12582: the fallback, its cause and the re-arm time reach the CLI.
+    /// Test: this test.
     #[test]
     fn embedder_line_reports_a_fallback_rearm() {
         let health = serde_json::json!({
@@ -354,6 +354,7 @@ mod tests {
         assert_eq!(embedder_line(&serde_json::json!({})), None);
     }
 
+    /// Test: this test.
     #[test]
     fn not_running_json_reports_healthy_false() {
         let v = not_running_json();

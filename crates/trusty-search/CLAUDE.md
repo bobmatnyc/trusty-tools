@@ -1540,7 +1540,11 @@ After python serves, a sidecar whose supervisor gives up
 backoff (#12582): `python_bootstrap.next_retry_at` says when, `last_error`
 why, and `active` / `intended` which backend serves and which is wanted. The
 backoff continues across deaths rather than restarting, so a python that
-keeps dying is retried at most every 30 minutes.
+keeps dying is retried at most every 30 minutes; a python that served at
+least 30 minutes before dying starts again at the 2-minute step. A re-arm
+never ends on a permanent failure (a missing launcher, say): python has run
+in this daemon before, so the daemon stays on `fell_back_to_ort` with
+`last_error` set and tries again at the next step.
 Each attempt looks up the launcher before any venv work, so a missing
 launcher creates no venv and downloads nothing (#9468). Each attempt's budget (N x `TRUSTY_EMBEDDERD_STARTUP_TIMEOUT_SECS`,
 capped at 3x) is also the supervisor's spawn timeout, and only the first

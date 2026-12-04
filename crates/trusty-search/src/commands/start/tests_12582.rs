@@ -31,6 +31,9 @@ const POLL: Duration = Duration::from_millis(5);
 struct RearmBootstrap {
     /// `true` = the next adapter's probe passes. Empty = pass.
     probes: Mutex<VecDeque<bool>>,
+    /// `true` = the next launcher lookup succeeds; `false` is a permanent
+    /// failure. Empty = succeed.
+    launchers: Mutex<VecDeque<bool>>,
     /// One death flag per built adapter, in build order.
     deaths: Mutex<Vec<OrchestratorArc<AtomicBool>>>,
     /// Virtual time of each `build_adapter` call.
@@ -40,8 +43,13 @@ struct RearmBootstrap {
 
 impl RearmBootstrap {
     fn scripted(probes: &[bool]) -> OrchestratorArc<Self> {
+        Self::scripted_with_launchers(probes, &[])
+    }
+
+    fn scripted_with_launchers(probes: &[bool], launchers: &[bool]) -> OrchestratorArc<Self> {
         OrchestratorArc::new(Self {
             probes: Mutex::new(probes.iter().copied().collect()),
+            launchers: Mutex::new(launchers.iter().copied().collect()),
             deaths: Mutex::new(Vec::new()),
             built_at: Mutex::new(Vec::new()),
             teardowns: OrchestratorArc::new(AtomicUsize::new(0)),
@@ -69,6 +77,15 @@ impl PythonBootstrap for RearmBootstrap {
     }
 
     fn locate_launcher(&self) -> anyhow::Result<std::path::PathBuf> {
+        let found = self
+            .launchers
+            .lock()
+            .expect("launchers lock")
+            .pop_front()
+            .unwrap_or(true);
+        if !found {
+            anyhow::bail!("fake launcher missing");
+        }
         Ok(std::path::PathBuf::from("/fake/trusty-embedderd-py"))
     }
 
@@ -140,6 +157,18 @@ fn start_lifecycle(
     OrchestratorArc<RearmBootstrap>,
     OrchestratorArc<AtomicUsize>,
 ) {
+    start_lifecycle_with(RearmBootstrap::scripted(probes))
+}
+
+/// [`start_lifecycle`] with a caller-built bootstrap fake.
+fn start_lifecycle_with(
+    bootstrap: OrchestratorArc<RearmBootstrap>,
+) -> (
+    OrchestratorArc<SwitchableEmbedder>,
+    SearchAppState,
+    OrchestratorArc<RearmBootstrap>,
+    OrchestratorArc<AtomicUsize>,
+) {
     let ort: OrchestratorArc<dyn crate::core::Embedder> =
         OrchestratorArc::new(FakeOrtEmbedder::new());
     let switchable = OrchestratorArc::new(SwitchableEmbedder::new(
@@ -147,7 +176,6 @@ fn start_lifecycle(
         test_ort_bootstrapping_active(),
     ));
     let state = SearchAppState::new(crate::core::registry::IndexRegistry::new());
-    let bootstrap = RearmBootstrap::scripted(probes);
     let (swap_ops, ort_builds) = FakeSwapBackOps::new();
     let ops: OrchestratorArc<dyn PythonBootstrap> = OrchestratorArc::clone(&bootstrap) as _;
     let swap_ops: OrchestratorArc<dyn SwapBackOps> = swap_ops as _;
@@ -290,6 +318,135 @@ async fn rearm_failure_stays_on_ort_with_the_error_and_backs_off() {
         1,
         "no thrash back to ort"
     );
+
+    assert!(
+        switchable
+            .bootstrap_control()
+            .shutdown(Duration::from_secs(5))
+            .await
+    );
+}
+
+/// Seconds until the report's `next_retry_at`, or zero when none is set.
+fn wait_until_next_retry(sw: &SwitchableEmbedder) -> Duration {
+    sw.bootstrap_control()
+        .report()
+        .next_retry_at
+        .and_then(|at| at.duration_since(std::time::SystemTime::now()).ok())
+        .unwrap_or_default()
+}
+
+/// `true` when `wait` is the backoff step `round`, give or take a minute.
+fn is_step(wait: Duration, round: usize) -> bool {
+    let step = background_retry_delay(round);
+    wait > step - Duration::from_secs(60) && wait <= step
+}
+
+/// Once python has served, a re-arm that fails PERMANENTLY (the launcher is
+/// gone) still leaves the daemon on ort with the error, schedules the next
+/// attempt, and that attempt brings python back. Fails on the first #12582
+/// head, where the permanent failure set `Failed` and ended the lifecycle.
+/// Test: this test.
+#[tokio::test(start_paused = true)]
+async fn rearm_permanent_failure_stays_on_ort_and_retries() {
+    use SwitchableBackendKind::{Ort, Python};
+    use SwitchableBootstrapState::{FellBackToOrt, Ready};
+    // Startup finds the launcher, the first re-arm does not, the second does.
+    let bootstrap = RearmBootstrap::scripted_with_launchers(&[true, true], &[true, false]);
+    let (switchable, _state, bootstrap, _ort_builds) =
+        start_lifecycle_with(OrchestratorArc::clone(&bootstrap));
+
+    assert!(wait_until(|| is(&switchable, Python, Ready)).await);
+    bootstrap.kill(0);
+    assert!(wait_until(|| is(&switchable, Ort, FellBackToOrt)).await);
+
+    assert!(
+        wait_until(|| {
+            let r = switchable.bootstrap_control().report();
+            r.attempts == 2 && r.last_error.is_some() && r.next_retry_at.is_some()
+        })
+        .await,
+        "#12582: a permanent re-arm failure must schedule the next attempt, got {:?}",
+        switchable.bootstrap_control().report()
+    );
+    assert!(
+        is(&switchable, Ort, FellBackToOrt),
+        "a permanent re-arm failure must not latch Failed, got {:?}",
+        switchable.active().bootstrap
+    );
+    let report = switchable.bootstrap_control().report();
+    let error = report.last_error.as_deref().unwrap_or_default();
+    assert!(error.contains("fake launcher missing"), "{error}");
+    assert!(is_step(wait_until_next_retry(&switchable), 1));
+
+    assert!(
+        wait_until(|| is(&switchable, Python, Ready)).await,
+        "the attempt after the permanent failure must bring python back"
+    );
+    assert_eq!(bootstrap.built().len(), 2, "startup plus the second re-arm");
+
+    assert!(
+        switchable
+            .bootstrap_control()
+            .shutdown(Duration::from_secs(5))
+            .await
+    );
+}
+
+/// A python that served at least the backoff cap before dying is re-armed
+/// from the first backoff step; one that died sooner keeps the backoff where
+/// it stopped. Fails on the first #12582 head, where the round never reset.
+/// Test: this test.
+#[tokio::test(start_paused = true)]
+async fn rearm_backoff_restarts_after_a_healthy_run() {
+    use SwitchableBackendKind::{Ort, Python};
+    use SwitchableBootstrapState::{FellBackToOrt, Ready};
+    // Startup passes; three re-arms fail and the fourth passes (round 4);
+    // then two more re-arms pass.
+    let (switchable, _state, bootstrap, _ort_builds) =
+        start_lifecycle(&[true, false, false, false, true, true, true]);
+
+    assert!(wait_until(|| is(&switchable, Python, Ready)).await);
+    bootstrap.kill(0);
+    assert!(wait_until(|| bootstrap.built().len() == 5 && is(&switchable, Python, Ready)).await);
+
+    // Dies at once: the backoff stays at the cap.
+    bootstrap.kill(4);
+    assert!(wait_until(|| is(&switchable, Ort, FellBackToOrt)).await);
+    assert!(
+        wait_until(|| switchable
+            .bootstrap_control()
+            .report()
+            .next_retry_at
+            .is_some())
+        .await
+    );
+    let wait = wait_until_next_retry(&switchable);
+    assert!(
+        is_step(wait, 4),
+        "a short run keeps the backoff, got {wait:?}"
+    );
+    assert!(wait_until(|| is(&switchable, Python, Ready)).await);
+
+    // Serves longer than the cap, then dies: the backoff starts over.
+    tokio::time::sleep(background_retry_delay(usize::MAX) + Duration::from_secs(60)).await;
+    bootstrap.kill(5);
+    assert!(wait_until(|| is(&switchable, Ort, FellBackToOrt)).await);
+    assert!(
+        wait_until(|| switchable
+            .bootstrap_control()
+            .report()
+            .next_retry_at
+            .is_some())
+        .await
+    );
+    let wait = wait_until_next_retry(&switchable);
+    assert!(
+        is_step(wait, 0),
+        "#12582: a healthy run must reset the backoff to its first step, got {wait:?}"
+    );
+    assert!(wait_until(|| is(&switchable, Python, Ready)).await);
+    assert_eq!(bootstrap.built().len(), 7);
 
     assert!(
         switchable
