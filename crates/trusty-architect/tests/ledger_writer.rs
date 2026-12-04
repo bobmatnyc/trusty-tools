@@ -276,6 +276,59 @@ fn ledger_writer_done_needs_outcome_and_close_archives() -> R {
     Ok(())
 }
 
+/// #12622: `show` prints the ids `datg.py` allocates in base 34 (`th-D0g`);
+/// `update` and `close` take every one of them, and an explicit add may name
+/// one. `o` and `l` are still refused.
+#[test]
+fn ledger_writer_closes_a_base34_id_that_show_prints() -> R {
+    let s = Store::new()?;
+    s.ok(json!([{"op": "add", "kind": "D", "title": "q", "goal": "th-G01"}, task("t")]))?;
+    let mut st = s.state();
+    st["items"][0]["id"] = json!("th-D0g");
+    st["tasks"][0]["id"] = json!("th-T1n");
+    fs::write(&s.paths.state, serde_json::to_string(&st)? + "\n")?;
+    let shown = writer::show(&s.store(), false)?;
+    assert!(
+        shown.contains("\"th-D0g\"") && shown.contains("\"th-T1n\""),
+        "{shown}"
+    );
+    s.ok(json!([{"op": "update", "id": "th-T1n", "title": "renamed"}]))?;
+    s.ok(json!([{"op": "close", "id": "th-D0g", "outcome": "decided"}]))?;
+    s.ok(json!([{"op": "close", "id": "th-T1n", "outcome": "merged"}]))?;
+    assert_eq!(s.ids("items"), Vec::<String>::new());
+    assert_eq!(s.ids("tasks"), Vec::<String>::new());
+    s.ok(json!([{"op": "add", "kind": "T", "title": "t", "goal": "th-G01", "id": "th-Tzz"}]))?;
+    assert_eq!(s.ids("tasks"), ["th-Tzz"]);
+    for bad in ["th-T0o", "th-Tl1"] {
+        let err = s
+            .run(json!([{"op": "close", "id": bad, "outcome": "x"}]))
+            .err();
+        assert_eq!(err.as_ref().map(exit), Some(2), "{bad}");
+    }
+    Ok(())
+}
+
+/// #12622: a prune that archives nothing says why: how many records stay
+/// open, which are largest, and the next step.
+#[test]
+fn ledger_writer_prune_of_nothing_names_the_open_records() -> R {
+    let s = Store::new()?;
+    s.ok(json!([task("t1"), task("t2")]))?;
+    for dry_run in [true, false] {
+        let resp = s.ok(json!([{"op": "prune", "dry_run": dry_run}]))?;
+        let line = writer::render_prune(&resp, dry_run, 0, 0);
+        assert!(
+            line.starts_with("nothing to prune: 2 open items and tasks; largest: th-"),
+            "{line}"
+        );
+        assert!(
+            line.contains(" B)") && line.contains("close <id>"),
+            "{line}"
+        );
+    }
+    Ok(())
+}
+
 /// #10780: an answer records who it came from; an inference never carries
 /// an owner quote, the Rust writer never writes an unverified owner source
 /// (critic H3), and a new answer without a source drops the old one.
@@ -444,9 +497,11 @@ fn ledger_writer_prune_archives_done_and_old_answered() -> R {
     );
     assert!(outbox.iter().all(|l| l["id"] != "th-prune"), "{outbox:?}");
     let again = s.ok(json!([{"op": "prune"}]))?;
-    assert_eq!(
-        writer::render_prune(&again, false, 0, 0),
-        "nothing to prune"
+    // #12622: nothing archived names what stays.
+    let line = writer::render_prune(&again, false, 0, 0);
+    assert!(
+        line.starts_with("nothing to prune: 2 open items and tasks; largest: "),
+        "{line}"
     );
     Ok(())
 }
@@ -508,6 +563,11 @@ fn ledger_writer_refuses_over_16kb_naming_largest_items() -> R {
         .err()
         .ok_or("16 KB write was accepted")?;
     assert!(err.to_string().contains("largest"), "{err}");
+    // #12622: the refusal names the next step.
+    assert!(
+        err.to_string().contains("close <id>") && err.to_string().contains("then prune"),
+        "{err}"
+    );
     assert_eq!(exit(&err), 2);
     assert_eq!(s.files(), before);
     Ok(())
