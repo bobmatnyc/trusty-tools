@@ -55,6 +55,8 @@ pub enum Msg {
     Failed(String),
     /// A line for the status bar only.
     Note(String),
+    /// #12453 I7: the server answered a cancel; `Some` holds why it failed.
+    Cancelled(Option<String>),
 }
 
 /// A request the terminal layer makes for the app.
@@ -84,9 +86,12 @@ pub enum Effect {
     },
     /// Open a server path in the system viewer.
     View(String),
-    /// #12453 I7: stop reading this turn's stream (the chat server then
-    /// records the turn `interrupted`).
-    Cancel(String),
+    /// #12453 I7: stop this turn: close its stream and ask the chat server
+    /// to stop it (`POST <prefix>/chat/cancel/<turn id>`).
+    Cancel {
+        assistant: String,
+        turn_id: String,
+    },
 }
 
 /// Which screen is up.
@@ -445,6 +450,7 @@ impl App {
                 }];
             }
             Msg::Started { started, text } => return self.started(started, text),
+            Msg::Cancelled(failed) => return self.cancelled(failed),
             Msg::Stream(ev) => return self.stream(ev),
             Msg::Projects(list) => {
                 let current = self.thread.as_ref().map(|t| t.project.clone());

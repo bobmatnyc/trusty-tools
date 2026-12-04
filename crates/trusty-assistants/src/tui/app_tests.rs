@@ -286,14 +286,17 @@ fn sent(turn: Option<&str>) -> App {
 fn ctrl_c_cancels_a_running_turn_and_keeps_the_ui_open() {
     let mut app = sent(Some("turn_1"));
     app.apply(Msg::Stream(StreamEvent::Chunk("partial".into())));
-    assert_eq!(app.key(Key::Ctrl('c')), [Effect::Cancel("turn_1".into())]);
+    assert_eq!(app.key(Key::Ctrl('c')), [cancel("turn_1")]);
     assert!(!app.quit, "a cancel is not a quit");
     assert!(app.live.is_none(), "no turn runs after the cancel");
     assert_eq!(app.screen, Screen::Thread);
     let shown: Vec<String> = app.transcript().into_iter().map(|l| l.text).collect();
     assert!(shown.iter().any(|l| l == "partial"), "{shown:#?}");
-    assert!(shown.iter().any(|l| l == "cancelled"), "{shown:#?}");
-    assert!(app.status.contains("cancelled"), "{}", app.status);
+    // The daemon stops at its next turn boundary, so the model step running
+    // at Ctrl-C still finishes; the note claims no more than that.
+    let note = "cancelled — stops after the current model step";
+    assert!(shown.iter().any(|l| l == note), "{shown:#?}");
+    assert!(app.status.starts_with(note), "{}", app.status);
     // a stream event already in flight changes nothing
     assert!(app.apply(Msg::Stream(StreamEvent::Done)).is_empty());
     assert_eq!(
@@ -318,9 +321,36 @@ fn a_second_ctrl_c_after_a_cancel_quits() {
     assert!(idle.quit, "with no turn running, Ctrl-C quits");
 }
 
-// #12453 I7: a turn cancelled before the server started it is never streamed.
+fn cancel(turn_id: &str) -> Effect {
+    Effect::Cancel {
+        assistant: "a".into(),
+        turn_id: turn_id.into(),
+    }
+}
+
+// #12453 I7: once the server answers the cancel, the thread is read again,
+// so the screen shows the turn as the server saved it, not the local guess.
 #[test]
-fn ctrl_c_before_the_turn_starts_drops_it_and_never_streams() {
+fn after_a_cancel_the_thread_is_read_again() {
+    let mut app = sent(Some("turn_1"));
+    assert_eq!(app.key(Key::Ctrl('c')), [cancel("turn_1")]);
+    let reread = Effect::Open {
+        assistant: "a".into(),
+        id: "t1".into(),
+    };
+    assert_eq!(
+        app.apply(Msg::Cancelled(None)),
+        std::slice::from_ref(&reread)
+    );
+    // a failed cancel is reported and the thread is still read again
+    assert_eq!(app.apply(Msg::Cancelled(Some("no route".into()))), [reread]);
+    assert!(app.status.contains("no route"), "{}", app.status);
+}
+
+// #12453 I7: a turn cancelled before the server started it is never streamed,
+// and the server is told, so its thread keeps no `open` turn.
+#[test]
+fn ctrl_c_before_the_turn_starts_cancels_it_on_the_server_and_never_streams() {
     let mut app = sent(None);
     assert!(app.live.is_some());
     assert!(app.key(Key::Ctrl('c')).is_empty(), "no stream to stop yet");
@@ -334,7 +364,11 @@ fn ctrl_c_before_the_turn_starts_drops_it_and_never_streams() {
         started,
         text: "hello".into(),
     });
-    assert!(effects.is_empty(), "{effects:?}");
+    assert_eq!(
+        effects,
+        [cancel("turn_1")],
+        "cancelled on the server, never streamed"
+    );
     assert!(app.live.is_none());
     assert!(app.status.contains("cancelled"), "{}", app.status);
 }

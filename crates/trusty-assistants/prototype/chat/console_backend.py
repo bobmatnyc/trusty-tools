@@ -7,7 +7,11 @@ What: ``ConsoleBackend.list_ids`` reads ``GET /api/console/assistants`` (the
 instances the console serves); ``ask`` makes one
 ``POST /api/console/assistants/<id>/ask`` with ``{"question": ...}`` and the
 console's own ``Origin``; ``turns`` reads
-``GET /api/console/assistants/<id>/turns``. The id defaults to ``uat``. Every
+``GET /api/console/assistants/<id>/turns``. The id defaults to ``uat``.
+#12453 I7: an ask made with a ``key`` (the chat turn id) can be stopped from
+another thread with ``cancel(key)``: its socket is shut down, the console
+drops its daemon stream (the daemon's cancel signal), and ``ask`` raises
+``Cancelled``. Every
 socket goes to
 ``127.0.0.1:<port>``, the port default 17954 (``--console-port``, #12453:
 a second console on the Mac); the connection class refuses any other
@@ -22,6 +26,8 @@ from __future__ import annotations
 import http.client
 import json
 import re
+import socket
+import threading
 from typing import Any, Optional
 
 CONSOLE_HOST = "127.0.0.1"
@@ -35,6 +41,10 @@ INSTANCE_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 class BackendError(Exception):
     """A failed console call; ``str()`` is the text the page shows."""
+
+
+class Cancelled(BackendError):
+    """#12453 I7: the ask was stopped by ``ConsoleBackend.cancel``."""
 
 
 class _PinnedConnection(http.client.HTTPConnection):
@@ -80,11 +90,44 @@ class ConsoleBackend:
         port = check_port(port)
         self._addr = (CONSOLE_HOST, port)
         self.origin = f"http://{CONSOLE_HOST}:{port}"
+        self._lock = threading.Lock()  # #12453 I7: guards the two tables below
+        self._open: dict[str, socket.socket] = {}  # key -> the running ask's socket
+        self._cancelled: set[str] = set()  # keys cancelled, ask running or not yet connected
 
     def describe(self, instance: str = INSTANCE) -> str:
         return f"instance {instance} via console {self.origin}"
 
-    def _call(self, method: str, path: str, body: Optional[dict[str, Any]], timeout: float) -> Any:
+    def cancel(self, key: str) -> None:
+        """Stop the ask made with ``key``; one not yet connected is refused when it connects.
+
+        Why: the ask blocks its caller's thread for the whole model run, so only
+        closing its socket from here stops it (#12453 I7).
+        What: marks ``key`` cancelled and shuts its socket down both ways; the
+        console sees the hang-up and drops its daemon stream. The owning thread
+        closes the socket; ``ask`` raises ``Cancelled`` and forgets ``key``.
+        Test: ``test_cancel.LiveCancelTests``.
+        """
+        with self._lock:
+            self._cancelled.add(key)
+            sock = self._open.get(key)
+        if sock is not None:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass  # already closed by its owner
+
+    def _connect(self, conn: http.client.HTTPConnection, key: Optional[str]) -> None:
+        """Connect ``conn``; with a ``key``, register its socket for ``cancel`` (#12453 I7)."""
+        conn.connect()
+        if key is None:
+            return
+        with self._lock:
+            if key in self._cancelled:
+                raise Cancelled("cancelled")
+            self._open[key] = conn.sock
+
+    def _call(self, method: str, path: str, body: Optional[dict[str, Any]], timeout: float,
+              key: Optional[str] = None) -> Any:
         conn = _PinnedConnection(self._addr[0], self._addr[1], self._addr, timeout)
         headers = {"Origin": self.origin, "Accept": "application/json"}
         data = None
@@ -92,19 +135,24 @@ class ConsoleBackend:
             data = json.dumps(body).encode("utf-8")
             headers["Content-Type"] = "application/json"
         try:
+            self._connect(conn, key)
             conn.request(method, path, body=data, headers=headers)
             resp = conn.getresponse()
             raw = resp.read(MAX_REPLY_BYTES + 1)
         except BackendError:
             raise
-        except TimeoutError:
-            raise BackendError(f"console {method} {path}: no answer within {timeout:.0f} s") from None
-        except OSError as e:
-            raise BackendError(f"console {method} {path}: {e}") from None
-        except http.client.HTTPException as e:
+        except (OSError, http.client.HTTPException) as e:
+            if self._was_cancelled(key):
+                raise Cancelled("cancelled") from None
+            if isinstance(e, TimeoutError):
+                raise BackendError(f"console {method} {path}: no answer within {timeout:.0f} s") from None
+            if isinstance(e, OSError):
+                raise BackendError(f"console {method} {path}: {e}") from None
             raise BackendError(f"console {method} {path}: bad HTTP response: {e!r}") from None
         finally:
             conn.close()
+            if key is not None and self._was_cancelled(key, forget=True):
+                raise Cancelled("cancelled")  # a reply that raced the cancel is dropped
         if len(raw) > MAX_REPLY_BYTES:
             raise BackendError(f"console {method} {path}: reply over {MAX_REPLY_BYTES} bytes")
         try:
@@ -116,6 +164,16 @@ class ConsoleBackend:
         if not isinstance(parsed, dict):
             raise BackendError(f"console {method} {path}: HTTP {resp.status} with a body that is not a JSON object")
         return parsed
+
+    def _was_cancelled(self, key: Optional[str], forget: bool = False) -> bool:
+        if key is None:
+            return False
+        with self._lock:
+            hit = key in self._cancelled
+            if forget:
+                self._cancelled.discard(key)
+                self._open.pop(key, None)
+            return hit
 
     def list_ids(self) -> list[str]:
         """The instance ids the console serves, in the console's order.
@@ -133,10 +191,13 @@ class ConsoleBackend:
             out.append(check_instance(item["id"]))
         return out
 
-    def ask(self, question: str, instance: str = INSTANCE) -> str:
-        """One question to ``instance``; the final answer text, or ``BackendError``."""
+    def ask(self, question: str, instance: str = INSTANCE, key: Optional[str] = None) -> str:
+        """One question to ``instance``; the final answer text, or ``BackendError``.
+
+        With ``key``, ``cancel(key)`` from another thread stops it: ``Cancelled`` (#12453 I7).
+        """
         path = f"/api/console/assistants/{check_instance(instance)}/ask"
-        body = self._call("POST", path, {"question": question}, ASK_TIMEOUT)
+        body = self._call("POST", path, {"question": question}, ASK_TIMEOUT, key)
         answer = body.get("answer")
         if "error" in body or not isinstance(answer, str) or not answer.strip():
             raise BackendError(f"console ask: malformed answer body: {json.dumps(body)[:300]}")

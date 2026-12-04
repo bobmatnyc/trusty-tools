@@ -51,6 +51,13 @@ pub struct ViewLine {
     pub target: Option<Target>,
 }
 
+/// #12453 I7: what a turn stopped by Ctrl-C shows. The ask daemon stops at
+/// its next turn boundary, so the model step running at Ctrl-C still ends.
+pub const CANCEL_NOTE: &str = "cancelled — stops after the current model step";
+
+/// #12453 I7: what a turn the server saved `interrupted` shows.
+pub const INTERRUPTED_NOTE: &str = "interrupted — the model step then running was not stopped";
+
 impl ViewLine {
     fn new(text: impl Into<String>, tone: Tone) -> Self {
         Self {
@@ -236,8 +243,10 @@ pub fn turn_lines(turn: &Turn, assistant: &str, open: bool) -> Vec<ViewLine> {
         ));
     }
     // #12453 I7: a turn stopped by Ctrl-C, or saved `interrupted` by the server.
-    if matches!(turn.state.as_str(), "cancelled" | "interrupted") {
-        out.push(ViewLine::new(turn.state.clone(), Tone::Failure));
+    match turn.state.as_str() {
+        "cancelled" => out.push(ViewLine::new(CANCEL_NOTE, Tone::Failure)),
+        "interrupted" => out.push(ViewLine::new(INTERRUPTED_NOTE, Tone::Failure)),
+        _ => {}
     }
     out.push(ViewLine::new("", Tone::Result));
     out

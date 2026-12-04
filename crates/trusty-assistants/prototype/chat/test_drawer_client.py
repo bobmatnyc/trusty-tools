@@ -263,7 +263,7 @@ class FailingAsk(ConsoleBackend):
     def turns(self, limit: int = 50, instance: str = "uat") -> list[dict[str, str]]:
         return []
 
-    def ask(self, question: str, instance: str = "uat") -> str:
+    def ask(self, question: str, instance: str = "uat", key: str | None = None) -> str:
         raise BackendError("console ask: fixture failure")
 
 

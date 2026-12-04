@@ -156,6 +156,12 @@ impl Client {
             .await
     }
 
+    /// `POST <prefix>/chat/cancel/<turn id>`: stop the turn on the chat server (#12453 I7).
+    pub async fn cancel_turn(&self, assistant: &str, turn_id: &str) -> Result<(), TuiError> {
+        let url = self.url(Some(assistant), &["chat", "cancel", turn_id]);
+        self.post::<Value>(url, json!({})).await.map(drop)
+    }
+
     /// `GET <prefix>/chat/stream/<turn id>`: send each event to `tx` until `done`.
     ///
     /// A stream that ends before `done` sends one [`StreamEvent::Failure`]

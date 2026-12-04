@@ -5,7 +5,8 @@
 //! What: [`run`] enters the alternate screen (`ratatui::try_init`, restored
 //! on every exit), reads keys on a thread, runs each [`Effect`] on a task
 //! with the [`Client`], and draws after every key or answer. `Effect::Cancel`
-//! aborts the running turn's stream task (#12453 I7). A link row is
+//! aborts the running turn's stream task and calls the chat server's cancel
+//! route (#12453 I7). A link row is
 //! drawn as one OSC-8 hyperlink cell span (`CellDiffOption::ForcedWidth`);
 //! an image opens through the system viewer (`open` on macOS, `xdg-open`
 //! elsewhere) on its server URL, so nothing is written to disk.
@@ -77,10 +78,11 @@ pub async fn run(client: Client, mut app: App) -> Result<(), TuiError> {
         };
         for effect in effects {
             match effect {
-                Effect::Cancel(id) => {
-                    if let Some((_, h)) = stream.take_if(|(sid, _)| *sid == id) {
+                Effect::Cancel { ref turn_id, .. } => {
+                    if let Some((_, h)) = stream.take_if(|(sid, _)| sid == turn_id) {
                         h.abort(); // dropping the response closes the stream
                     }
+                    spawn_effect(&client, effect, &tx);
                 }
                 Effect::Stream { ref turn_id, .. } => {
                     let id = turn_id.clone();
@@ -217,7 +219,10 @@ fn spawn_effect(client: &Client, effect: Effect, tx: &UnboundedSender<Input>) ->
                 send(r.map_or_else(failed, Msg::ProjectSet));
             }
             Effect::View(path) => send(view_file(&client, &path).await),
-            Effect::Cancel(_) => {} // run by the loop, which holds the stream task
+            Effect::Cancel { assistant, turn_id } => {
+                let r = client.cancel_turn(&assistant, &turn_id).await;
+                send(Msg::Cancelled(r.err().map(|e| e.to_string())));
+            }
         }
     })
 }

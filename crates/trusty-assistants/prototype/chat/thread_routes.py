@@ -26,8 +26,13 @@ What:
 - ``GET <prefix>/threads/<id>`` answers the whole thread, turns included,
   from its file, so it opens after a restart of the server or the console;
   its finished turns are known to the assistant again, so clips work (#12616).
+- ``POST <prefix>/chat/cancel/<turn_id>`` (#12453 I7, ``ta tui``'s Ctrl-C):
+  a turn never streamed is saved ``interrupted`` and never runs; a running
+  live ask has its console connection closed, so the console drops its daemon
+  stream. The answer is ``{"turn_id", "state"}``, the state the thread saved,
+  or ``cancelling`` when the turn is still ``open`` after ``CANCEL_WAIT``.
 
-Test: ``test_threads.ProjectTests``, ``test_threads_view.ThreadRouteTests``.
+Test: ``test_threads.ProjectTests``, ``test_threads_view.ThreadRouteTests``, ``test_cancel``.
 
 All custom prototype code will be ported to Tauri and Rust.
 """
@@ -37,6 +42,7 @@ from __future__ import annotations
 import argparse
 import re
 import secrets
+import time
 import urllib.parse
 from http import HTTPStatus
 from typing import Any, Optional
@@ -46,6 +52,8 @@ from threads import UNSORTED, ThreadError, check_project, root_project
 
 PROJECT_RE = re.compile(r"^/api/threads/([A-Za-z0-9_]{1,64})/project$")
 THREAD_PATH_RE = re.compile(r"^/api/threads/([^/]{1,80})$")
+CANCEL_RE = re.compile(r"^/api/chat/cancel/([A-Za-z0-9_-]{1,64})$")
+CANCEL_WAIT = 2.0  # seconds a cancel waits for the stopped turn to be saved
 
 
 def add_args(parser: argparse.ArgumentParser) -> None:
@@ -161,8 +169,48 @@ def open_thread(assistant: Any, tid: str) -> dict[str, Any]:
     return item
 
 
+def _saved_state(assistant: Any, tid: str, turn_id: str) -> str:
+    turns = assistant.threads.get(tid)["turns"]
+    return next((t.get("state", "open") for t in turns if t["turn_id"] == turn_id), "open")
+
+
+def cancel_turn(server: Any, assistant: Any, turn_id: str) -> dict[str, Any]:
+    """Stop one turn; its saved state, or ``cancelling`` when it is not saved yet.
+
+    Why: ``ta tui``'s Ctrl-C must stop the ask, not only stop reading it; a
+    live ask blocks its stream's thread in one console call (#12453 I7).
+    What: an unknown turn is a 404. A turn already saved is left as it is. A
+    turn never streamed is claimed, so it never streams, and saved
+    ``interrupted``. A streaming turn has its console ask closed
+    (``ConsoleBackend.cancel``; a mock turn stops when its stream is closed),
+    then the route waits up to ``CANCEL_WAIT`` for the save.
+    Test: ``test_cancel.LiveCancelTests``, ``test_cancel.BeforeStartTests``.
+    """
+    tid = assistant.thread_of(turn_id)
+    if tid is None:
+        raise ThreadError(HTTPStatus.NOT_FOUND, "unknown turn")
+    state = _saved_state(assistant, tid, turn_id)
+    if state != "open":
+        return {"turn_id": turn_id, "state": state}
+    if assistant.claim_turn(turn_id) is None:  # never streamed: it never runs now
+        assistant.threads.finish_turn(tid, turn_id, "", None, state="interrupted")
+        return {"turn_id": turn_id, "state": "interrupted"}
+    if server.backend is not None:
+        server.backend.cancel(turn_id)
+    deadline = time.monotonic() + CANCEL_WAIT
+    while state == "open" and time.monotonic() < deadline:
+        time.sleep(0.05)
+        state = _saved_state(assistant, tid, turn_id)
+    return {"turn_id": turn_id, "state": "cancelling" if state == "open" else state}
+
+
 def serve_post(handler: Any, assistant: Any, path: str) -> bool:
     """A per-assistant thread POST; False when ``path`` is not one. Raises ``ThreadError``."""
+    cancel = CANCEL_RE.match(path)
+    if cancel:  # #12453 I7
+        handler._read_json()
+        handler._json(HTTPStatus.OK, cancel_turn(handler.server, assistant, cancel.group(1)))
+        return True
     if path == "/api/threads":  # #12616: New thread, Branch from here, or a task's child thread
         body = handler._read_json()
         parent = body.get("parent") or None
