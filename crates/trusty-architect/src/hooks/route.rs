@@ -22,7 +22,7 @@ use super::cli::{self, Printed};
 use super::rules::eval::{Call, evaluate};
 use super::rules::{self, Event, OnError, RuleSet};
 use crate::secondary::cli::{hook_json, pre_tool_decision};
-use crate::tmux::Tmux;
+use crate::tmux::{PaneId, Tmux};
 
 /// What [`run`] reads besides stdin.
 pub struct Deps<'a> {
@@ -173,14 +173,20 @@ pub(crate) fn merge(docs: Vec<String>) -> (String, Vec<String>) {
 /// none; Claude Code runs the hook inside the session's pane.
 /// What: `None` unless `$TMUX` is set; then the session of `$TMUX_PANE`
 /// (`display-message -p -t <pane> '#S'`), or of the current client when no
-/// pane is set. An empty answer or a tmux error is `None`.
+/// pane is set. A `$TMUX_PANE` that is not a `%N` id, an empty answer or a
+/// tmux error is `None`.
 /// Test: `the_tmux_session_is_read_only_inside_tmux`.
 pub fn tmux_session(env: &dyn Fn(&str) -> Option<String>, tmux: &dyn Tmux) -> Option<String> {
     env("TMUX").filter(|t| !t.is_empty())?;
-    let pane = env("TMUX_PANE").filter(|p| !p.is_empty());
+    // #8443: only an immutable `%N` id is an exact `-t` target.
+    let pane = env("TMUX_PANE")
+        .filter(|p| !p.is_empty())
+        .map(|p| PaneId::parse(&p))
+        .transpose()
+        .ok()?;
     let mut args = vec!["display-message", "-p"];
-    if let Some(p) = pane.as_deref() {
-        args.extend(["-t", p]);
+    if let Some(p) = pane.as_ref() {
+        args.extend(["-t", p.as_target()]);
     }
     args.push("#S");
     let name = tmux.run(&args).ok()?.trim().to_owned();

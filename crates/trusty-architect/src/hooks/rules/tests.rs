@@ -450,6 +450,14 @@ fn the_tmux_session_is_read_only_inside_tmux() {
     let fake = FakeTmux::new();
     assert_eq!(tmux_session(&|_| None, &fake), None);
     assert!(fake.calls().is_empty());
+    // #8443: a pane that is not a `%N` id never reaches `-t`.
+    let bare = |k: &str| match k {
+        "TMUX" => Some("/tmp/tmux-1/default,1,0".to_owned()),
+        "TMUX_PANE" => Some("main".to_owned()),
+        _ => None,
+    };
+    assert_eq!(tmux_session(&bare, &fake), None);
+    assert!(fake.calls().is_empty());
     let env = |k: &str| match k {
         "TMUX" => Some("/tmp/tmux-1/default,1,0".to_owned()),
         "TMUX_PANE" => Some("%3".to_owned()),
