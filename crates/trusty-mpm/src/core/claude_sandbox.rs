@@ -123,22 +123,25 @@ pub struct NoHomeForSandbox {
 /// Why: #12077 — the default launch carries no sandbox at all, and an
 /// explicit opt-in is honoured or refused, never dropped.
 /// What: `Ok(None)` unless `opted_in`; opted in, [`inline_sandbox_settings`]
-/// over [`launch_sandbox_inputs`], or [`NoHomeForSandbox`] when `home` is
-/// `None`. Reads and writes no file.
+/// over [`launch_sandbox_inputs`] once it passes [`verify_unix_sockets`], or
+/// [`NoHomeForSandbox`] when `home` is `None`. Reads and writes no file.
 ///
 /// # Errors
 ///
-/// [`NoHomeForSandbox`] when `opted_in` and no home resolved.
+/// [`OptInSandboxError::NoHome`] when `opted_in` and no home resolved;
+/// [`OptInSandboxError::Sockets`] when the payload fails
+/// [`verify_unix_sockets`] (#12077 AC5).
 ///
 /// Test: `a_default_launch_gets_no_sandbox_payload`,
 /// `an_opted_in_pm_payload_carries_both_tiers`,
-/// `an_opt_in_with_no_home_refuses_naming_the_switch_12077`.
+/// `an_opt_in_with_no_home_refuses_naming_the_switch_12077`,
+/// `an_unresolved_daemon_socket_is_left_out_without_refusing_12077`.
 pub fn opted_in_launch_sandbox(
     opted_in: bool,
     role: SandboxRole,
     workspace: &Path,
     home: Option<&Path>,
-) -> Result<Option<Value>, NoHomeForSandbox> {
+) -> Result<Option<Value>, OptInSandboxError> {
     if !opted_in {
         return Ok(None);
     }
@@ -146,10 +149,157 @@ pub fn opted_in_launch_sandbox(
     let home = home.ok_or_else(|| NoHomeForSandbox {
         workspace: workspace.to_path_buf(),
     })?;
-    Ok(Some(inline_sandbox_settings(
-        role,
-        &launch_sandbox_inputs(workspace, home),
-    )))
+    let inputs = launch_sandbox_inputs(workspace, home);
+    let payload = inline_sandbox_settings(role, &inputs);
+    // #12077 AC5: the payload reaches exactly the sockets tm adds, or the launch is refused.
+    verify_unix_sockets(role, &inputs, &payload)?;
+    Ok(Some(payload))
+}
+
+/// Why an opted-in launch was refused (#12077).
+///
+/// Test: `an_opt_in_with_no_home_refuses_naming_the_switch_12077`,
+/// `verify_accepts_exactly_the_sockets_tm_writes_12077`.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum OptInSandboxError {
+    /// No home resolved to build the policy from.
+    #[error(transparent)]
+    NoHome(#[from] NoHomeForSandbox),
+    /// The payload's unix-socket reach is not the one tm writes.
+    #[error(transparent)]
+    Sockets(#[from] SandboxSocketRefusal),
+}
+
+/// A sandbox payload whose unix-socket reach is not what tm writes (#12077 AC5).
+///
+/// Test: `verify_accepts_exactly_the_sockets_tm_writes_12077`.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "TM_CLAUDE_SANDBOX=1: the sandbox settings {0}; refusing the launch rather than starting \
+     it with a wider sandbox (#12077)"
+)]
+pub struct SandboxSocketRefusal(pub String);
+
+/// The `allowUnixSockets` entries tm writes for `role` from `inputs`.
+///
+/// What: a PM's workspace tmux socket, `trusty-mpm.sock` and
+/// [`SandboxInputs::daemon_sockets`] (an unresolved socket is already absent,
+/// #12077 AC4); an agent the same without tmux; the unsandboxed Architect
+/// none. Never the sccache socket. Derived from the inputs, not from
+/// [`project_policy`], so a policy that adds an entry fails the check.
+/// Test: `verify_accepts_exactly_the_sockets_tm_writes_12077`.
+pub fn expected_unix_sockets(role: SandboxRole, inputs: &SandboxInputs) -> Vec<String> {
+    if role == SandboxRole::Architect {
+        return Vec::new();
+    }
+    let tmux = (role == SandboxRole::Pm)
+        .then_some(inputs.tmux_socket.as_ref())
+        .flatten();
+    tmux.into_iter()
+        .chain(inputs.mpm_socket.as_ref())
+        .chain(&inputs.daemon_sockets)
+        .map(|p| p.display().to_string())
+        .collect()
+}
+
+/// Refuse a `role` payload whose unix-socket reach is not
+/// [`expected_unix_sockets`] (#12077 AC5).
+///
+/// Why: #12077 — nothing read the inline opt-in payload back, so a policy
+/// regression could widen the sandbox's socket reach unnoticed.
+/// What: for the unsandboxed Architect, nothing; else [`unix_socket_refusal`].
+///
+/// # Errors
+///
+/// [`SandboxSocketRefusal`] naming the first wrong entry.
+///
+/// Test: `verify_accepts_exactly_the_sockets_tm_writes_12077`.
+pub fn verify_unix_sockets(
+    role: SandboxRole,
+    inputs: &SandboxInputs,
+    payload: &Value,
+) -> Result<(), SandboxSocketRefusal> {
+    if role == SandboxRole::Architect {
+        return Ok(());
+    }
+    match unix_socket_refusal(payload, &expected_unix_sockets(role, inputs)) {
+        Some(why) => Err(SandboxSocketRefusal(why)),
+        None => Ok(()),
+    }
+}
+
+/// Why `settings` does not reach exactly the `expected` unix sockets, or
+/// `None` when it does.
+///
+/// What: `sandbox.network.allowAllUnixSockets` must be exactly `false`, and
+/// `sandbox.network.allowUnixSockets` a list of text holding every `expected`
+/// entry and no other. FAIL-CLOSED: absent, `null` or mistyped values refuse.
+/// Test: `verify_accepts_exactly_the_sockets_tm_writes_12077`,
+/// `a_carrier_socket_tm_did_not_add_refuses_the_opted_in_launch_12077`.
+pub fn unix_socket_refusal(settings: &Value, expected: &[String]) -> Option<String> {
+    let all = settings.pointer("/sandbox/network/allowAllUnixSockets");
+    if all != Some(&Value::Bool(false)) {
+        return Some(format!(
+            "set `sandbox.network.allowAllUnixSockets` to {}, not `false`",
+            all.map_or_else(|| "nothing".to_owned(), Value::to_string)
+        ));
+    }
+    let list = settings.pointer("/sandbox/network/allowUnixSockets");
+    let Some(entries) = list.and_then(Value::as_array) else {
+        return Some(format!(
+            "set `sandbox.network.allowUnixSockets` to {}, not a list",
+            list.map_or_else(|| "nothing".to_owned(), Value::to_string)
+        ));
+    };
+    for entry in entries {
+        if !entry
+            .as_str()
+            .is_some_and(|e| expected.iter().any(|x| x == e))
+        {
+            return Some(format!(
+                "allow the unix socket {entry}, which tm did not add"
+            ));
+        }
+    }
+    expected
+        .iter()
+        .find(|want| !entries.iter().any(|e| e.as_str() == Some(want.as_str())))
+        .map(|want| format!("lack the unix socket `{want}` tm adds"))
+}
+
+/// The `allowUnixSockets` entries of a payload that sandboxes (#12077).
+///
+/// What: `Ok(None)` for an explicit `sandbox.enabled: false` (the unsandboxed
+/// Architect); `Ok(Some(entries))` for `true`.
+///
+/// # Errors
+///
+/// The refusal reason when `sandbox.enabled` is absent or not a boolean.
+///
+/// Test: `a_carrier_socket_tm_did_not_add_refuses_the_opted_in_launch_12077`,
+/// `a_sandbox_payload_without_enabled_refuses_the_launch_12077`.
+pub fn sandboxed_unix_sockets(payload: &Value) -> Result<Option<Vec<String>>, String> {
+    // #12077: only an explicit `false` skips the check; absent or mistyped refuses.
+    match payload.pointer("/sandbox/enabled") {
+        Some(Value::Bool(false)) => return Ok(None),
+        Some(Value::Bool(true)) => {}
+        other => {
+            return Err(format!(
+                "set `sandbox.enabled` to {}, not `true` or `false`",
+                other.map_or_else(|| "nothing".to_owned(), Value::to_string)
+            ));
+        }
+    }
+    let list = payload.pointer("/sandbox/network/allowUnixSockets");
+    Ok(Some(
+        list.and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
+    ))
 }
 
 /// An opt-in with `CLAUDE_CONFIG_DIR` unset or not absolute (#10102

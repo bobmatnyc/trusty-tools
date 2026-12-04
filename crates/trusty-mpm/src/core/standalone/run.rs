@@ -453,8 +453,8 @@ pub fn run_sandbox(
 ///
 /// # Errors
 ///
-/// [`crate::core::claude_sandbox::NoHomeForSandbox`] when opted in with no
-/// home (#12077 Fail-Open Check).
+/// [`crate::core::claude_sandbox::OptInSandboxError`] when opted in with no
+/// home, or with a payload that fails its socket check (#12077 Fail-Open Check).
 ///
 /// Test: `run_carries_the_sandbox_inline_only_when_opted_in_12077`,
 /// `run_refuses_an_opt_in_with_no_home_12077`.
@@ -463,7 +463,7 @@ pub fn run_sandbox_payload(
     repo_path: &Path,
     home: Option<&Path>,
     profile: crate::core::session_profile::SessionProfile,
-) -> Result<Option<serde_json::Value>, crate::core::claude_sandbox::NoHomeForSandbox> {
+) -> Result<Option<serde_json::Value>, crate::core::claude_sandbox::OptInSandboxError> {
     let role = crate::core::session_launch::sandbox_role_for(profile);
     crate::core::claude_sandbox::opted_in_launch_sandbox(opted_in, role, repo_path, home)
 }
