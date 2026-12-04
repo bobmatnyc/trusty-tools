@@ -289,3 +289,90 @@ fn rollback_picks_the_newest_backup_that_decodes() {
     assert_eq!(items.raw(&slot(1)).as_deref(), Some(newer.as_str()));
     assert_eq!(items.raw(&slot(2)).as_deref(), Some("corrupt"));
 }
+
+/// How long a test deadline runs (#12590).
+const SHORT: std::time::Duration = std::time::Duration::from_millis(300);
+/// How long a held Keychain call or write lock stays held (#12590).
+const HOLD: std::time::Duration = std::time::Duration::from_secs(3);
+/// How far past [`SHORT`] a bounded step may still answer (#12590).
+const SLACK: std::time::Duration = std::time::Duration::from_millis(700);
+
+/// Hold the next read of `id` for [`HOLD`]: an unanswered Keychain prompt.
+fn hold_read(items: &MemItems, id: &ItemId) {
+    *items.read_hook.lock().unwrap() = Some(crate::store::mem_items::ReadHook(
+        id.clone(),
+        Box::new(|| std::thread::sleep(HOLD)),
+    ));
+}
+
+/// Why: #12590 AC1 — a legacy item read that never answers (an unanswered
+/// Keychain prompt) held `migrate`, dry run and real, until the router gave
+/// up, and the real run then wrote its backup and blob after the reply. The
+/// read must be bounded by the request deadline, fail with a time-out, and
+/// leave no write behind: no backup, no blob, the per-item layout intact.
+/// The pre-fix migrate waited [`HOLD`], then succeeded and wrote.
+/// Test: itself.
+#[test]
+fn migrate_with_a_legacy_read_that_never_answers_fails_before_the_deadline() {
+    for dry_run in [true, false] {
+        let (items, store) = seeded();
+        hold_read(&items, &value_item(&vault(), &key("B_KEY")));
+        let started = std::time::Instant::now();
+        let result =
+            crate::store::deadline::within(started + SHORT, || migrate(&store, &legacy(), dry_run));
+        let took = started.elapsed();
+        assert!(took < SHORT + SLACK, "dry_run={dry_run}: took {took:?}");
+        assert!(
+            matches!(result, Err(SecretsError::Timeout { .. })),
+            "dry_run={dry_run}: {result:?}"
+        );
+        // #12590: wait out the held read, so a late write would show.
+        std::thread::sleep(HOLD);
+        let writes = items
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(op, _)| *op != "read")
+            .count();
+        assert_eq!(writes, 0, "dry_run={dry_run}: a timed-out migrate wrote");
+        assert!(items.raw(&ItemId::backup()).is_none(), "a backup landed");
+        still_per_item(&items, &store);
+    }
+}
+
+/// Why: #12590 AC1 — `migrate` took the blob's write lock with no bound, so
+/// a migrate stuck on a prompt made the next one wait past the deadline.
+/// Waiting for the lock must stop at the request deadline with a time-out,
+/// before any Keychain call. The pre-fix migrate waited [`HOLD`].
+/// Test: itself.
+#[test]
+fn migrate_waiting_on_a_held_write_lock_fails_before_the_deadline() {
+    let (items, store) = seeded();
+    let store = Arc::new(store);
+    let (locked, held) = std::sync::mpsc::channel();
+    let holder = {
+        let store = Arc::clone(&store);
+        std::thread::spawn(move || {
+            let _writes = store.write_lock();
+            locked.send(()).unwrap();
+            std::thread::sleep(HOLD);
+        })
+    };
+    held.recv().unwrap();
+    let started = std::time::Instant::now();
+    let result =
+        crate::store::deadline::within(started + SHORT, || migrate(&store, &legacy(), true));
+    let took = started.elapsed();
+    holder.join().unwrap();
+    assert!(took < SHORT + SLACK, "took {took:?}");
+    assert!(
+        matches!(result, Err(SecretsError::Timeout { .. })),
+        "{result:?}"
+    );
+    assert_eq!(
+        items.read_count(),
+        0,
+        "it read the Keychain without the lock"
+    );
+}

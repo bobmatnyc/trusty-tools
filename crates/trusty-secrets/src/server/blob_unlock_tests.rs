@@ -639,3 +639,215 @@ fn unlock_during_a_repin_window_holds_the_blob() {
         assert_eq!(repinned["repinned"], 1, "{repinned}");
     });
 }
+
+/// How long a #12590 test deadline runs.
+const SHORT: std::time::Duration = std::time::Duration::from_millis(300);
+/// How long a held Keychain call stays held (#12590).
+const HOLD: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// The `secrets.migrate` records written so far.
+fn migrate_records(fx: &Fixture) -> Vec<crate::server::audit::AuditRecord> {
+    records(fx)
+        .into_iter()
+        .filter(|r| r.method == AuditMethod::Migrate)
+        .collect()
+}
+
+/// The first legacy item `secrets.migrate` reads in [`blob_state`].
+fn first_legacy() -> ItemId {
+    let keys: Vec<SecretKey> = KEYS.iter().map(|name| key(name)).collect();
+    crate::store::blob_migrate::legacy_items(&[(vault(PROJECT_VAULT), keys)])[0].clone()
+}
+
+/// Wait until no migrate body runs, at most 30 s.
+async fn body_ended(state: &State) {
+    let start = std::time::Instant::now();
+    while migrate::keeps_serving(state) {
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(30),
+            "the migrate body never ended"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+}
+
+/// Why: #12590 AC1 + AC2 — a migrate whose Keychain read waits on a prompt
+/// nobody answers ran until the router's deadline, which answered
+/// `deadline_exceeded` and wrote no record; the body wrote one only when the
+/// prompt ended, after the reply. Through the router with a short deadline,
+/// dry run and real, the reply must come before the router gives up, name
+/// the step it waited on, and leave exactly one record naming that step;
+/// the read ending later adds none and writes nothing to the Keychain.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn timed_out_migrate_writes_one_record_naming_the_step() {
+    for dry_run in [true, false] {
+        let fx = fixture();
+        let (items, state, _) = blob_state(&fx);
+        let released = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let done = Arc::clone(&released);
+        *items.read_hook.lock().unwrap() = Some(ReadHook(
+            first_legacy(),
+            Box::new(move || {
+                std::thread::sleep(HOLD);
+                done.store(true, std::sync::atomic::Ordering::SeqCst);
+            }),
+        ));
+        let state = Arc::new(state);
+        let started = std::time::Instant::now();
+        let (answer, note) = crate::server::router::run_blocking_noted(
+            Arc::clone(&state),
+            Arc::new(tokio::sync::Semaphore::new(1)),
+            started + SHORT,
+            migrate::migrate,
+            caller(),
+            json!({"project": "ignored", "step": "migrate", "dry_run": dry_run}),
+        )
+        .await;
+        let took = started.elapsed();
+        assert_eq!(
+            answer,
+            Err(ErrorKind::KeychainAccessPrompt),
+            "dry_run={dry_run}"
+        );
+        assert!(
+            took < SHORT + crate::server::deadline::BODY_GRACE,
+            "dry_run={dry_run}: the router gave up first ({took:?})"
+        );
+        let reply = ErrorKind::KeychainAccessPrompt.to_rpc_noted(method::MIGRATE, note.as_ref());
+        assert!(
+            reply.message.contains("reading legacy item 1 of "),
+            "the reply names no step: {}",
+            reply.message
+        );
+        let at_reply = migrate_records(&fx);
+        assert_eq!(at_reply.len(), 1, "dry_run={dry_run}: {at_reply:?}");
+        let failure = at_reply[0]
+            .migration
+            .as_ref()
+            .and_then(|m| m.failure.clone())
+            .unwrap_or_default();
+        assert!(
+            failure.contains("reading legacy item 1 of ")
+                && failure.contains("the Keychain prompt was not answered"),
+            "{failure}"
+        );
+        // #12590: the held read ends; a late body must add nothing.
+        while !released.load(std::sync::atomic::Ordering::SeqCst) {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        body_ended(&state).await;
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert_eq!(migrate_records(&fx).len(), 1, "a late body added a record");
+        let writes = items
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(op, _)| *op != "read")
+            .count();
+        assert_eq!(writes, 0, "dry_run={dry_run}: a timed-out migrate wrote");
+    }
+}
+
+/// Why: #12590 AC1 + AC2 — a second migrate while a first one holds the
+/// blob's write lock waited, unbounded, for that lock. It must fail by its
+/// own deadline with exactly one record naming the lock wait, while the
+/// first migrate still finishes with its own record. The pre-fix second
+/// call waited until the first ended, then succeeded.
+/// Test: itself.
+#[test]
+fn second_migrate_while_the_write_lock_is_held_fails_with_one_record() {
+    use crate::store::deadline::within;
+    use std::time::{Duration, Instant};
+
+    let fx = fixture();
+    let (items, state, _) = blob_state(&fx);
+    *items.read_hook.lock().unwrap() = Some(ReadHook(
+        first_legacy(),
+        Box::new(|| std::thread::sleep(Duration::from_millis(1500))),
+    ));
+    std::thread::scope(|s| {
+        let first = s.spawn(|| {
+            within(Instant::now() + Duration::from_secs(20), || {
+                step(&state, "migrate", true)
+            })
+        });
+        let start = Instant::now();
+        while !items
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(_, id)| *id == first_legacy())
+        {
+            assert!(start.elapsed() < Duration::from_secs(10), "no first read");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let started = Instant::now();
+        let second = within(started + SHORT, || step(&state, "migrate", true));
+        let took = started.elapsed();
+        assert_eq!(second, Err(ErrorKind::KeychainAccessPrompt));
+        assert!(took < SHORT + Duration::from_millis(700), "took {took:?}");
+        assert!(first.join().unwrap().is_ok());
+    });
+    let all = migrate_records(&fx);
+    assert_eq!(all.len(), 2, "{all:?}");
+    let failures: Vec<String> = all
+        .iter()
+        .filter_map(|r| r.migration.as_ref().and_then(|m| m.failure.clone()))
+        .collect();
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert!(
+        failures[0].contains("waiting for the store write lock"),
+        "{}",
+        failures[0]
+    );
+}
+
+/// Why: #12590 AC2 — a body stuck in a Keychain write (which is never
+/// abandoned mid-call) outlived the router, which answered with no record;
+/// the body then finished the migration after the reply. The handler must
+/// answer by the deadline with one record naming the write, and the late
+/// body must neither add a record nor leave a blob or a backup.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn migrate_stuck_in_a_write_answers_once_and_leaves_no_blob() {
+    let fx = fixture();
+    let (items, state, _) = blob_state(&fx);
+    *items.write_delay.lock().unwrap() = Some(std::time::Duration::from_millis(1500));
+    let state = Arc::new(state);
+    let started = std::time::Instant::now();
+    let answer = crate::server::router::run_blocking(
+        Arc::clone(&state),
+        Arc::new(tokio::sync::Semaphore::new(1)),
+        started + SHORT,
+        migrate::migrate,
+        caller(),
+        json!({"project": "ignored", "step": "migrate", "dry_run": false}),
+    )
+    .await;
+    assert_eq!(answer, Err(ErrorKind::DeadlineExceeded));
+    let at_reply = migrate_records(&fx);
+    assert_eq!(at_reply.len(), 1, "{at_reply:?}");
+    let failure = at_reply[0]
+        .migration
+        .as_ref()
+        .and_then(|m| m.failure.clone())
+        .unwrap_or_default();
+    assert!(
+        failure.contains("writing the migration backup"),
+        "{failure}"
+    );
+    body_ended(&state).await;
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert_eq!(migrate_records(&fx).len(), 1, "a late body added a record");
+    assert!(
+        items.raw(&ItemId::blob()).is_none(),
+        "a late body wrote the blob"
+    );
+    assert!(
+        items.raw(&ItemId::backup()).is_none(),
+        "a late backup was kept"
+    );
+}
