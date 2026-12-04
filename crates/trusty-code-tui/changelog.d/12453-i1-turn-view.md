@@ -1,0 +1,2 @@
+Added
+- `turn_view`: a serializable turn view-model shared by the terminal UI, the web chat view and `ta tui`. `TurnView::apply` folds `TurnInput`s so a run of tool calls reads "Ran 4 commands (1 failed)" with each failed call named; `TurnInput::TurnStarted` carries the daemon's turn id and start; `TurnView::submit` queues a message typed during a turn and `TurnView::take_next_submission` releases the queue one message at a time, in order, after the turn. The module uses no terminal library and no product types; its JSON shape is documented on `TurnView` (#12453).

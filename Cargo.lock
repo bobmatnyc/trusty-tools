@@ -11681,7 +11681,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-code-tui"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -11689,6 +11689,7 @@ dependencies = [
  "ratatui",
  "serde",
  "serde_json",
+ "thiserror 1.0.69",
  "tokio",
  "tracing",
 ]
