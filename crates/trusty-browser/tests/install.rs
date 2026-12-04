@@ -33,8 +33,9 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// pages.js names the click stage on a refusal or OutcomeUnknown;
 /// #12440: pages.js forces one frame on a hidden tab before page_read reads it;
 /// #12446: pages.js falls back to a script click after a refused attach, and emulation.js marks a hung one;
-/// #12437: codes.js and worker.js revoke per-site host permissions and clear `pending` at every start).
-const EMBEDDED_SIGNATURE: &str = "a376a2c8b5cc7a62c63569afd4170e46feb99c5c5d42c48f8463c1277d240940";
+/// #12437: codes.js and worker.js revoke per-site host permissions and clear `pending` at every start;
+/// #12619: the manifest declares loopback http, and setup.js and codes.js request and drop it with https).
+const EMBEDDED_SIGNATURE: &str = "0c60ec74fbe69080600f561c884ab26a9bf8ee2cd9b3b4f0f2f8f8b6933b4395";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";

@@ -55,19 +55,20 @@ function errorMessage(error) {
   }
   return error.reason ? error.message + " (" + error.reason + ")" : error.message;
 }
-// Chrome needs permissions.request inside the click, so the popup tracks whether https://*/* is held.
-const ALL_HTTPS = {origins:["https://*/*"]};
-let httpsHeld = false;
-async function checkHttps() {
-  try { httpsHeld = await chrome.permissions.contains(ALL_HTTPS) === true; } catch { httpsHeld = false; }
+// Chrome needs permissions.request inside the click, so the popup tracks whether the whole reach is held.
+// #12619: the reach is every optional host pattern the manifest declares (https and loopback http), so a
+//   profile that held only https://*/* is asked once more at its next Connect.
+const reach = () => ({origins:chrome.runtime.getManifest().optional_host_permissions ?? []});
+let reachHeld = false;
+async function checkReach() {
+  try { reachHeld = await chrome.permissions.contains(reach()) === true; } catch { reachHeld = false; }
 }
-const coversAllHttps = change => change?.origins?.includes("https://*/*");
 try {
-  chrome.permissions.onRemoved?.addListener(change => { if (coversAllHttps(change)) httpsHeld = false; });
-  chrome.permissions.onAdded?.addListener(change => { if (coversAllHttps(change)) httpsHeld = true; });
-} catch { /* checkHttps still refreshes the state. */ }
-function askHttps() {
-  try { return chrome.permissions.request(ALL_HTTPS).catch(() => false); } catch { return Promise.resolve(false); }
+  chrome.permissions.onRemoved?.addListener(() => { reachHeld = false; });
+  chrome.permissions.onAdded?.addListener(() => { void checkReach(); });
+} catch { /* checkReach still refreshes the state. */ }
+function askReach() {
+  try { return chrome.permissions.request(reach()).catch(() => false); } catch { return Promise.resolve(false); }
 }
 const connectButton = $("connect");
 function render(state) {
@@ -80,7 +81,7 @@ function render(state) {
 async function load() {
   try {
     const state = await request({type:"status"});
-    await checkHttps();
+    await checkReach();
     render(state);
     return state;
   } catch (error) {
@@ -91,18 +92,19 @@ async function load() {
   }
 }
 // Why: the ruling's single gesture must pair, get host access and create the grant (#11239).
-// What: requests https://*/* inside the click when absent (it needs the gesture), then sends `connect`.
-//   The connected badge shows only after the worker answered ok; any failure leaves Connect showing.
+// What: requests the whole reach inside the click when any of it is absent (it needs the gesture), then sends
+//   `connect`. The connected badge shows only after the worker answered ok; any failure leaves Connect showing.
 // Test: tests/test_activation_dom.py `test_connect_is_one_click_and_disconnect_revokes_at_once`,
-//   `test_a_connect_whose_grant_creation_fails_does_not_show_connected`.
+//   `test_a_connect_whose_grant_creation_fails_does_not_show_connected`; tests/js/popup.test.mjs
+//   `Connect in a profile that held only https reaches loopback http and no other http`.
 connectButton.addEventListener("click", () => {
-  const permission = httpsHeld ? Promise.resolve(true) : askHttps();
+  const permission = reachHeld ? Promise.resolve(true) : askReach();
   connectButton.disabled = true;
   statusLine.textContent = "";
   void (async () => {
     try {
       if (!await permission) throw new Error("Connect needs access to your sites. Click Connect and allow it.");
-      httpsHeld = true;
+      reachHeld = true;
       await request({type:"connect"});
       const state = await load();
       if (state?.connected) statusLine.textContent = "Connected";
