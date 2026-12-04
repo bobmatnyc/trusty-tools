@@ -261,7 +261,7 @@ class ThreadsViewClientTests(unittest.TestCase):
 
 
 BRANCH_STEPS = r"""
-  // #12616: "Branch from here" on every message: owner bubbles and assistant turns, failed ones included.
+  // #12616: "Branch from here" on every assistant turn, failed ones included; #12453: none on owner messages.
   const marks = (n, acc) => { if (n.dataset && n.dataset.branch) acc.push(n.dataset.branch + ":" + n.dataset.branchPart); (n.children || []).forEach((c) => marks(c, acc)); return acc; };
   const evs = (n, acc) => { if (/^ev /.test(n.className || "")) acc.push({ kind: n.className.split(" ")[1], marks: marks(n, []) }); (n.children || []).forEach((c) => evs(c, acc)); return acc; };
   byId.text.value = "will fail"; byId.compose.onsubmit({ preventDefault() {} }); await tick();
@@ -271,7 +271,7 @@ BRANCH_STEPS = r"""
   fire(sources[sources.length - 1], "failure", { error: "neutral failure" });
   fire(sources[sources.length - 1], "done", {}); await tick();
   out.live = evs(byId.events, []);
-  let own = null; const w = (n) => { if (n.dataset && n.dataset.branch === failedId && n.dataset.branchPart === "message") own = n; (n.children || []).forEach(w); }; w(byId.events);
+  let own = null; const w = (n) => { if (n.dataset && n.dataset.branch === failedId && n.dataset.branchPart === "reply") own = n; (n.children || []).forEach(w); }; w(byId.events);
   if (own) { own.onclick(); await tick(); await tick(); }
   const bpost = calls.filter((c) => /\/threads$/.test(c.url) && c.method === "POST").pop();
   out.post = bpost ? { url: bpost.url, body: bpost.body } : null;
@@ -297,7 +297,7 @@ def branch_harness() -> str:
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class BranchEveryMessageClientTests(unittest.TestCase):
-    """#12616: the control is on every owner message and assistant turn; it opens the child's transcript."""
+    """#12616: the control is on every assistant turn (#12453: not under owner messages); it opens the child's transcript."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -309,29 +309,28 @@ class BranchEveryMessageClientTests(unittest.TestCase):
             raise AssertionError(run.stderr)
         cls.got = json.loads(run.stdout.strip().splitlines()[-1])
 
-    def test_every_live_message_offers_branch_from_here_failed_turns_too(self) -> None:
+    def test_every_live_answer_offers_branch_from_here_failed_turns_too_and_no_owner_message_does(self) -> None:
         live = [e for e in self.got["live"] if e["kind"] in ("owner", "assistant")]
         self.assertGreaterEqual(len(live), 6, live)  # three sends: two finished, one failed
         for e in live:
-            part = "message" if e["kind"] == "owner" else "reply"
-            self.assertEqual([m.split(":")[1] for m in e["marks"]], [part], e)
+            self.assertEqual([m.split(":")[1] for m in e["marks"]], [] if e["kind"] == "owner" else ["reply"], e)
         fid = self.got["failed_id"]
-        self.assertEqual(self.got["before_done"], [fid + ":message"])  # the owner's bubble has it while the turn runs
-        self.assertEqual([m for e in live for m in e["marks"] if m.startswith(fid + ":")], [fid + ":message", fid + ":reply"])
+        self.assertEqual(self.got["before_done"], [])  # #12453: nothing under the owner's bubble while the turn runs
+        self.assertEqual([m for e in live for m in e["marks"] if m.startswith(fid + ":")], [fid + ":reply"])
 
-    def test_branching_from_a_message_opens_the_child_with_its_transcript(self) -> None:
+    def test_branching_from_a_failed_answer_opens_the_child_with_its_transcript(self) -> None:
         fid = self.got["failed_id"]
         self.assertEqual(self.got["post"], {"url": "/api/assistants/uat/threads", "body": {
-            "parent": "thr_" + "1" * 16, "from_turn": fid, "from_part": "message", "origin": "branch"}})
+            "parent": "thr_" + "1" * 16, "from_turn": fid, "from_part": "reply", "origin": "branch"}})
         self.assertEqual(self.got["child_get"], ["/api/assistants/uat/threads/thr_b"])
         child = self.got["child"]
         self.assertIn("copied question", child["text"])
         self.assertIn("copied answer", child["text"])
         self.assertIn("copied last message", child["text"])
         kinds = [(e["kind"], e["marks"]) for e in child["evs"] if e["kind"] in ("owner", "assistant")]
-        self.assertEqual(kinds, [("owner", ["turn_c1:message"]), ("assistant", ["turn_c1:reply"]),
-                                 ("owner", ["turn_c2:message"]), ("assistant", ["turn_c2:reply"]),
-                                 ("owner", ["turn_c3:message"])])  # an unanswered message has no assistant turn
+        self.assertEqual(kinds, [("owner", []), ("assistant", ["turn_c1:reply"]),
+                                 ("owner", []), ("assistant", ["turn_c2:reply"]),
+                                 ("owner", [])])  # an unanswered message has no assistant turn
 
 
 if __name__ == "__main__":
