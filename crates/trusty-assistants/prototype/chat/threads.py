@@ -7,7 +7,10 @@ later automatic one.
 What: ``ThreadStore`` keeps one JSON file per thread in
 ``<app support>/trusty-assistants/<assistant>/threads/<thread id>.json``,
 written atomically (temp file and ``os.replace``) on every change and re-read
-at start; an unreadable file is moved aside to ``.bad``. Thread ids match
+at start; a file that does not parse as a thread record (``REQUIRED_KEYS``)
+is moved aside to ``.bad``, while a read error propagates. A change is made
+on a copy and kept in memory only once its file is written; a failed write
+is a ``ThreadError`` 500. Thread ids match
 ``THREAD_RE`` before they are joined to a path. A thread's name starts as the
 start of its first message (``name_source: "first-message"``) and becomes the
 model's name once a reply carries one (``"model"``). Its project is set at
@@ -22,6 +25,8 @@ All custom prototype code will be ported to Tauri and Rust.
 
 from __future__ import annotations
 
+import contextlib
+import copy
 import json
 import os
 import re
@@ -42,6 +47,8 @@ MAX_TITLE_START = 60
 AUTO_RANK = {"unsorted": 0, "assistant-default": 1, "root": 2}
 SUMMARY_KEYS = ("id", "assistant", "name", "name_source", "project", "project_source", "parent", "origin",
                 "from_turn", "created", "updated")
+# #12617: a record missing one of these is a bad file; ``updated`` orders the list.
+REQUIRED_KEYS = ("name", "name_source", "project", "project_source", "created", "updated")
 
 
 class ThreadError(WorkspaceError):
@@ -62,12 +69,33 @@ def check_project(name: Any) -> str:
     return name.strip()
 
 
+def root_project(atts: Iterable[dict[str, Any]]) -> Optional[str]:
+    """The project the first root-bearing file names, checked; None when no file has a root."""
+    root = next((a["root"] for a in atts if a.get("root")), None)
+    return check_project(root) if root else None
+
+
 def first_words(text: str, atts: Iterable[dict[str, Any]]) -> str:
     """The provisional name: the start of the first message, else its first file's name."""
     words = collapse(text)
     if not words:
         words = next((str(a.get("name", "")) for a in atts), "") or "New thread"
     return words if len(words) <= MAX_TITLE_START else words[: MAX_TITLE_START - 1].rstrip() + "…"
+
+
+def _parse(stem: str, text: str) -> dict[str, Any]:
+    """One thread record from its file text; ``ValueError`` when it is not one."""
+    item = json.loads(text)
+    if not isinstance(item, dict) or item.get("id") != stem or not THREAD_RE.match(stem):
+        raise ValueError("not a thread record")
+    if not isinstance(item.get("turns"), list):
+        raise ValueError("thread has no turns list")
+    missing = [k for k in REQUIRED_KEYS if k not in item]
+    if missing:
+        raise ValueError(f"thread record lacks {', '.join(missing)}")
+    if isinstance(item["updated"], bool) or not isinstance(item["updated"], (int, float)):
+        raise ValueError("thread record's updated is not a time")
+    return item
 
 
 class ThreadStore:
@@ -86,13 +114,10 @@ class ThreadStore:
             return []
         out = []
         for path in sorted(self.folder.glob("thr_*.json")):
+            raw = path.read_bytes()  # #12617: a read error is not a bad file; it propagates
             try:
-                item = json.loads(path.read_text(encoding="utf-8"))
-                if not isinstance(item, dict) or item.get("id") != path.stem or not THREAD_RE.match(path.stem):
-                    raise ValueError("not a thread record")
-                if not isinstance(item.get("turns"), list):
-                    raise ValueError("thread has no turns list")
-            except (OSError, ValueError) as e:
+                item = _parse(path.stem, raw.decode("utf-8"))
+            except ValueError as e:  # JSONDecodeError and UnicodeDecodeError are ValueErrors
                 bad = path.with_suffix(".json.bad")
                 sys.stderr.write(f"threads: {path} unreadable ({e}); moved to {bad}\n")
                 os.replace(path, bad)
@@ -101,13 +126,28 @@ class ThreadStore:
         return out
 
     def _save(self, item: dict[str, Any]) -> None:
-        """Write one thread atomically; the caller holds ``_lock``."""
+        """Write one thread atomically, then keep it in memory; the caller holds ``_lock``.
+
+        Why: a turn the file does not hold must not exist in memory either (#12617).
+        What: an ``OSError`` becomes ``ThreadError`` 500 and leaves ``_items`` as it was.
+        Test: ``test_threads.SaveFailureTests.test_store_keeps_memory_when_the_write_fails``.
+        """
         item["updated"] = time.time()
-        self.folder.mkdir(parents=True, exist_ok=True)
         path = self.folder / f"{check_thread_id(item['id'])}.json"
         tmp = path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(item), encoding="utf-8")
-        os.replace(tmp, path)
+        try:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            tmp.write_text(json.dumps(item), encoding="utf-8")
+            os.replace(tmp, path)
+        except OSError as e:
+            with contextlib.suppress(OSError):
+                tmp.unlink(missing_ok=True)
+            raise ThreadError(500, f"thread {item['id']} not saved: {e}") from e
+        self._items[item["id"]] = item
+
+    def _copy(self, tid: Any) -> dict[str, Any]:
+        """A deep copy of one thread to change; ``_save`` makes it the stored one."""
+        return copy.deepcopy(self._get(tid))
 
     def _get(self, tid: Any) -> dict[str, Any]:
         found = self._items.get(check_thread_id(tid))
@@ -138,7 +178,6 @@ class ThreadStore:
             if parent is not None:
                 self._get(parent)
                 item["parent"], item["from_turn"] = parent, (str(from_turn)[:64] if from_turn else None)
-            self._items[item["id"]] = item
             self._save(item)
             return self._summary(item)
 
@@ -174,16 +213,16 @@ class ThreadStore:
     def add_turn(self, tid: Any, turn_id: str, text: str, atts: list[dict[str, Any]]) -> dict[str, Any]:
         """Record the owner's message; the first one names the thread and a root file sets its project.
 
-        Test: ``test_threads.NameTests.test_first_message_names_the_thread_until_a_model_name``,
+        Test: ``test_threads.StreamNameTests.test_first_message_names_the_thread_until_a_model_name``,
         ``test_threads.ProjectTests.test_first_root_file_sets_the_project``.
         """
+        project = root_project(atts)  # #12617: refused before anything changes
         with self._lock:
-            item = self._get(tid)
+            item = self._copy(tid)
             if not item["turns"] and item["name_source"] == "new":
                 item["name"], item["name_source"] = first_words(text, atts), "first-message"
-            root = next((a["root"] for a in atts if a.get("root")), None)
-            if root:
-                self._auto_project(item, check_project(root), "root")
+            if project:
+                self._auto_project(item, project, "root")
             item["turns"].append({"turn_id": turn_id, "text": text, "attachments": atts, "at": time.time(),
                                   "reply": "", "viz": None, "state": "open"})
             self._save(item)
@@ -194,13 +233,16 @@ class ThreadStore:
         """Store a reply and, when it carried one, the model's name; a reply without one keeps the name.
 
         ``extra`` carries the turn's work record (#12615) and is stored as given.
-        Test: ``test_threads.NameTests.test_reply_without_a_name_keeps_the_current_name``.
+        A turn id the thread does not hold is a ``ThreadError`` 404, never a quiet no-op (#12617).
+        Test: ``test_threads.StreamNameTests.test_reply_without_a_name_keeps_the_current_name``,
+        ``test_threads.SaveFailureTests.test_finishing_an_unknown_turn_is_an_error``.
         """
         with self._lock:
-            item = self._get(tid)
-            for turn in item["turns"]:
-                if turn["turn_id"] == turn_id:
-                    turn.update(reply=reply, state=state, **extra)
+            item = self._copy(tid)
+            turn = next((t for t in item["turns"] if t["turn_id"] == turn_id), None)
+            if turn is None:
+                raise ThreadError(404, f"turn {turn_id} is not in thread {item['id']}")
+            turn.update(reply=reply, state=state, **extra)
             if name:
                 item["name"], item["name_source"] = name, "model"
             self._save(item)
@@ -210,9 +252,10 @@ class ThreadStore:
 
         Test: ``test_threads.ProjectTests.test_manual_choice_survives_a_later_root_file``.
         """
+        choice = check_project(project)
         with self._lock:
-            item = self._get(tid)
-            item["project"], item["project_source"] = check_project(project), "manual"
+            item = self._copy(tid)
+            item["project"], item["project_source"] = choice, "manual"
             self._save(item)
             return self._summary(item)
 

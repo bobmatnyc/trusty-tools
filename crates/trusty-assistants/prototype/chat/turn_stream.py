@@ -11,19 +11,23 @@ Both store the shown text on the assistant's turn, record it in the turn's
 thread with the name, and, when the reply carried a name, send one
 ``thread`` event ``{"id", "name", "project", "project_source"}`` before
 ``done``. A reply with no name keeps the thread's name and sends no
-``thread`` event.
+``thread`` event. A reply its thread file could not take is shown, then
+followed by one ``failure`` event ``{"error": "reply not saved: ..."}``
+before ``done``, so the page never takes a lost reply for a saved one.
 #12615: each turn also records its work for the folded transcript: ``work``
 (the text before each tool step and each tool step, in order), ``result``
 (the text after the last tool step), ``files`` (what its steps produced, each
 also sent as one ``file`` event ``{"name", "size", "kind", "url",
 "preview"?}`` after its tool step) and ``worked_ms``.
-Test: ``test_threads.StreamNameTests``, ``test_threads.LiveNameTests``, ``test_transcript.WorkRecordTests``.
+Test: ``test_threads.StreamNameTests``, ``test_threads.LiveNameTests``, ``test_transcript.WorkRecordTests``,
+``test_threads.SaveFailureTests.test_a_reply_that_cannot_be_saved_ends_in_a_failure_event``.
 
 All custom prototype code will be ported to Tauri and Rust.
 """
 
 from __future__ import annotations
 
+import sys
 import time
 from typing import Any, Optional
 
@@ -32,6 +36,7 @@ import thread_names
 import turn_files
 import viz
 from console_backend import BackendError, ConsoleBackend
+from threads import ThreadError
 
 
 def _store(assistant: Any, turn_id: str, reply: str, name: Optional[str], **extra: Any) -> Optional[dict[str, Any]]:
@@ -43,11 +48,22 @@ def _store(assistant: Any, turn_id: str, reply: str, name: Optional[str], **extr
     return assistant.threads.summary(tid) if name else None
 
 
-def _record(handler: Any, assistant: Any, turn_id: str, reply: str, name: Optional[str], **extra: Any) -> None:
-    """``_store``, then the renamed thread's summary to the page as one ``thread`` event."""
-    s = _store(assistant, turn_id, reply, name, **extra)
-    if s:
-        handler._send_event("thread", {k: s[k] for k in ("id", "name", "project", "project_source")})
+def _try_store(assistant: Any, turn_id: str, reply: str, name: Optional[str],
+               **extra: Any) -> tuple[Optional[dict[str, Any]], Optional[str]]:
+    """``_store``; a failed write is logged and answered as ``(None, error text)``, never dropped (#12617)."""
+    try:
+        return _store(assistant, turn_id, reply, name, **extra), None
+    except ThreadError as e:
+        sys.stderr.write(f"turn_stream: reply of {turn_id} not saved: {e}\n")
+        return None, f"reply not saved: {e}"
+
+
+def _settle(handler: Any, renamed: Optional[dict[str, Any]], lost: Optional[str]) -> None:
+    """The renamed thread as one ``thread`` event, or the save failure as one ``failure`` event."""
+    if renamed:
+        handler._send_event("thread", {k: renamed[k] for k in ("id", "name", "project", "project_source")})
+    if lost:
+        handler._send_event("failure", {"error": lost})
 
 
 class Work:
@@ -81,19 +97,18 @@ def emit_live(handler: Any, assistant: Any, turn_id: str, backend: ConsoleBacken
         # #12617: the naming request rides on the question; no second model call.
         reply = backend.ask(thread_names.ask_text(assistant.text_of(turn_id)), instance=assistant.id)
     except BackendError as e:
-        _store(assistant, turn_id, "", None, state="failed", error=str(e), **work.record())
+        _try_store(assistant, turn_id, "", None, state="failed", error=str(e), **work.record())
         handler._send_event("failure", {"error": str(e)})
     else:
         body, name = thread_names.split_name(reply)  # #12617: the name line is never shown
         text, found = viz.extract(body)
         assistant.set_reply(turn_id, text, found)
         work.segment.append(text)
-        renamed = _store(assistant, turn_id, text, name, viz=found, **work.record())  # stored before any byte is sent
+        renamed, lost = _try_store(assistant, turn_id, text, name, viz=found, **work.record())  # before any byte
         handler._send_event("chunk", {"text": text})
         if found:  # after the text, never before it
             handler._send_event("viz", found)
-        if renamed:
-            handler._send_event("thread", {k: renamed[k] for k in ("id", "name", "project", "project_source")})
+        _settle(handler, renamed, lost)
     handler._send_event("done", {})
 
 
@@ -139,10 +154,10 @@ def emit_script(handler: Any, assistant: Any, turn_id: str) -> None:
         if shown:
             handler._send_event("viz", shown)
         stored = True
-        _record(handler, assistant, turn_id, "".join(sent), name, viz=shown, **work.record())
+        _settle(handler, *_try_store(assistant, turn_id, "".join(sent), name, viz=shown, **work.record()))
         handler._send_event("done", {})
     finally:
         # The reply is the conversational text only: what clips may quote.
         assistant.set_reply(turn_id, "".join(sent), shown)
         if not stored:  # the browser left mid-turn: the thread keeps what was shown
-            _store(assistant, turn_id, "".join(sent), names.name, state="interrupted", viz=shown, **work.record())
+            _try_store(assistant, turn_id, "".join(sent), names.name, state="interrupted", viz=shown, **work.record())

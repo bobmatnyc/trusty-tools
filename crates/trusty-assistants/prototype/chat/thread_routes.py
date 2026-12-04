@@ -24,7 +24,7 @@ What:
   from its file, so it opens after a restart of the server or the console;
   its finished turns are known to the assistant again, so clips work (#12616).
 
-Test: ``test_threads.RouteTests``.
+Test: ``test_threads.ProjectTests``, ``test_threads_view.ThreadRouteTests``.
 
 All custom prototype code will be ported to Tauri and Rust.
 """
@@ -33,12 +33,13 @@ from __future__ import annotations
 
 import argparse
 import re
+import secrets
 import urllib.parse
 from http import HTTPStatus
 from typing import Any, Optional
 
 from app_dirs import check_assistant_id
-from threads import UNSORTED, ThreadError, check_project
+from threads import UNSORTED, ThreadError, check_project, root_project
 
 PROJECT_RE = re.compile(r"^/api/threads/([A-Za-z0-9_]{1,64})/project$")
 THREAD_PATH_RE = re.compile(r"^/api/threads/([^/]{1,80})$")
@@ -87,16 +88,24 @@ def start_turn(server: Any, assistant: Any, body: dict[str, Any], text: str, att
     """Bind a new turn to its thread, making the thread when the page names none.
 
     Why: every turn lands in one persisted thread (#12617).
-    What: an unknown ``thread_id`` answers 404 before any turn is made.
-    Test: ``test_threads.RouteTests.test_a_turn_without_a_thread_makes_one``.
+    What: an unknown ``thread_id`` (404) and a refused root name (400) are
+    checked before anything changes; the turn enters the assistant's turn
+    table only after its thread file holds it, so a reply is never streamed
+    for a turn no thread records. A failed write is a ``ThreadError`` 500.
+    Test: ``test_threads.StreamNameTests.test_the_name_line_never_streams_and_names_the_thread``,
+    ``test_threads.SaveFailureTests.test_a_refused_root_makes_no_thread_and_no_turn``,
+    ``test_threads.SaveFailureTests.test_a_failed_write_answers_500_and_keeps_memory_unchanged``.
     """
     tid = body.get("thread_id")
     if tid:
         assistant.threads.summary(tid)  # 404 for an unknown thread
-    else:
+    root_project(atts)  # 400 for a root name no project may carry, before a thread is made
+    if not tid:
         tid = assistant.threads.create(_defaults(server).get(assistant.id))["id"]
-    turn_id = assistant.new_turn(text, atts, thread_id=tid)
-    return {"turn_id": turn_id, "attachments": atts, "thread": assistant.threads.add_turn(tid, turn_id, text, atts)}
+    turn_id = "turn_" + secrets.token_hex(8)
+    thread = assistant.threads.add_turn(tid, turn_id, text, atts)
+    assistant.new_turn(text, atts, turn_id, thread_id=tid)
+    return {"turn_id": turn_id, "attachments": atts, "thread": thread}
 
 
 def projects(server: Any, assistant: Any) -> list[str]:

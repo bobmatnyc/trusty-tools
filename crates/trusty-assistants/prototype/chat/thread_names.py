@@ -7,7 +7,8 @@ line; the server strips that line before anything is shown.
 What: ``ask_text`` appends ``NAME_REQUEST`` to the owner's question;
 ``strip_request`` takes it off again (the console logs the question as sent).
 ``split_name`` removes every ``thread-name:`` line from a whole answer and
-returns the last name. ``NameFilter`` does the same on a stream: it holds
+returns the last name; the line may carry a list or quote marker and
+markdown emphasis or code marks (``**thread-name:** X``), in any case. ``NameFilter`` does the same on a stream: it holds
 back only a partial line that could still become a name line, so no part of
 the name line is ever sent, and newlines before a dropped line are dropped
 with it. ``clean_name`` bounds a name.
@@ -27,7 +28,12 @@ NAME_REQUEST = (
     "`thread-name: <a 2 to 6 word name for this conversation>`.)"
 )
 MAX_NAME = 80
-_LINE_RE = re.compile(r"^\s*`?thread-name:\s*(.*?)`?\s*$", re.IGNORECASE)
+# #12617: a list or quote marker, then emphasis or code marks around the tag, its colon, or the whole line:
+# "thread-name: X", "**thread-name:** X", "*thread-name*: X", "`thread-name: X`", "- ...", "> ...".
+_MARKS = r"[*_`]{0,3}"
+_LINE_RE = re.compile(r"^\s*(?:(?:[-+]\s+|>\s*))*" + _MARKS + r"thread-name" + _MARKS + r":" + _MARKS + r"\s*(.*?)\s*$",
+                      re.IGNORECASE)
+_LEAD = " \t->+*_`"  # characters a name line may open with
 
 
 def ask_text(question: str) -> str:
@@ -42,7 +48,7 @@ def strip_request(question: str) -> str:
 
 def clean_name(raw: str) -> Optional[str]:
     """A name the header can show: one line, no wrapping quotes, at most ``MAX_NAME``; None when empty."""
-    name = " ".join(str(raw).split()).strip("\"'`*").strip().rstrip(".")
+    name = " ".join(str(raw).split()).strip("\"'`*_").strip().rstrip(".")
     if not name:
         return None
     return name if len(name) <= MAX_NAME else name[: MAX_NAME - 1].rstrip() + "…"
@@ -54,8 +60,12 @@ def _name_of(line: str) -> Optional[str]:
 
 
 def _maybe_name(partial: str) -> bool:
-    """True while ``partial`` (a line with no newline yet) could still become a name line."""
-    head = partial.lstrip().lstrip("`").lower()
+    """True while ``partial`` (a line with no newline yet) could still become a name line.
+
+    It may hold back a line that turns out not to be one (``- a bullet`` until its newline); it
+    never lets out the start of one, whatever marks open it (#12617).
+    """
+    head = re.sub(r"[*_`]", "", partial.lstrip(_LEAD)).lower()
     return head.startswith(TAG) or TAG.startswith(head)
 
 

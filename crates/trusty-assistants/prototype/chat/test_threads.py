@@ -61,6 +61,20 @@ class NameFilterTests(unittest.TestCase):
         self.assertEqual(thread_names.split_name("A\nthread-name:\nB"), ("A\nB", None))  # empty name: dropped, kept
         self.assertEqual(thread_names.split_name("Totals\n```\n"), ("Totals\n```\n", None))  # no name: byte for byte
 
+    def test_an_emphasised_name_line_never_shows(self) -> None:
+        for line in ("**thread-name:** Weekly plan", "*thread-name:* Weekly plan", "`thread-name: Weekly plan`",
+                     "- thread-name: Weekly plan", "> thread-name: Weekly plan", "**Thread-Name**: Weekly plan",
+                     "> **thread-name:** Weekly plan", "**thread-name: Weekly plan**",
+                     "__thread-name:__ Weekly plan"):
+            self.assertEqual(thread_names.split_name("Done.\n\n" + line + "\n"), ("Done.", "Weekly plan"), line)
+            for cut in range(1, len(line)):  # every split point inside the name line
+                shown, name = self.run_filter(["Done.\n\n" + line[:cut], line[cut:]])
+                self.assertEqual(("".join(shown), name), ("Done.", "Weekly plan"), (line, cut))
+
+    def test_emphasis_and_bullets_without_the_tag_stay(self) -> None:
+        text = "**Bold** start\n- a bullet\n> a quote\n*thread safety* matters"
+        self.assertEqual(thread_names.split_name(text), (text, None))
+
     def test_the_request_is_stripped_from_a_logged_question(self) -> None:
         self.assertEqual(thread_names.strip_request(thread_names.ask_text("what is on?")), "what is on?")
 
@@ -162,6 +176,11 @@ class StreamNameTests(ChatCase):
         self.stream("mock-b", d["turn_id"])
         self.assertEqual(self.listed("mock-b")[d["thread"]["id"]]["name"], mock_stream.SCRIPT_B_NAME)
 
+    def test_a_user_message_is_never_parsed_for_a_name(self) -> None:
+        d = self.turn("mock-a", "**thread-name:** Not a name")
+        self.assertEqual((d["thread"]["name"], d["thread"]["name_source"]),
+                         ("**thread-name:** Not a name", "first-message"))
+
     def test_an_unknown_thread_is_refused(self) -> None:
         status, _ = self.call("/api/assistants/mock-a/chat/turn", {"text": "hi", "thread_id": "thr_" + "0" * 16})
         self.assertEqual(status, 404)
@@ -235,6 +254,91 @@ class PersistenceTests(ChatCase):
     def test_run_dir_under_a_document_root_is_refused(self) -> None:
         with self.assertRaises(SystemExit):
             server.build(["--run-dir", str(self.doc / "state"), "--doc-root", str(self.doc), "--port", "0"])
+
+
+class SaveFailureTests(ChatCase):
+    """A turn is kept only once its thread file is written (#12617)."""
+
+    def folder(self) -> Path:
+        return self.run_dir / "mock-a" / "threads"
+
+    def read_only(self) -> None:
+        self.folder().chmod(0o500)  # the next thread write fails with PermissionError
+        self.addCleanup(self.folder().chmod, 0o700)
+
+    def test_a_refused_root_makes_no_thread_and_no_turn(self) -> None:
+        long_root = Path(self.tmp.name) / ("n" * (threads.MAX_PROJECT + 1))
+        long_root.mkdir()
+        self.srv.doc_roots = server.doc_routes.DocRoots([long_root])
+        picked = self.attach("mock-a", "plan.md", root="0")
+        status, _ = self.call("/api/assistants/mock-a/chat/turn", {"text": "see this", "attachments": [picked]})
+        self.assertEqual(status, 400)
+        self.assertEqual(self.listed(), {})  # no empty thread left behind
+        self.assertEqual(self.srv.assistants.get("mock-a").chat_log(), [])  # no orphan turn
+        tid = self.turn("mock-a", "hello")["thread"]["id"]
+        status, _ = self.call("/api/assistants/mock-a/chat/turn",
+                              {"text": "see this", "attachments": [picked], "thread_id": tid})
+        self.assertEqual(status, 400)
+        self.assertEqual(self.listed()[tid]["turn_count"], 1)
+        self.assertEqual(len(self.srv.assistants.get("mock-a").chat_log()), 1)
+
+    def test_a_failed_write_answers_500_and_keeps_memory_unchanged(self) -> None:
+        tid = self.turn("mock-a", "hello")["thread"]["id"]
+        self.read_only()
+        status, d = self.call("/api/assistants/mock-a/chat/turn", {"text": "again", "thread_id": tid})
+        self.assertEqual(status, 500, d)
+        self.assertEqual(self.listed()[tid]["turn_count"], 1)
+        self.assertEqual(len(self.srv.assistants.get("mock-a").chat_log()), 1)
+
+    def test_a_reply_that_cannot_be_saved_ends_in_a_failure_event(self) -> None:
+        d = self.turn("mock-a", "hello")
+        (self.folder() / "files" / d["thread"]["id"]).mkdir(parents=True)  # produced files still save
+        self.read_only()
+        events = self.stream("mock-a", d["turn_id"])
+        names = [e[0] for e in events]
+        self.assertIn("failure", names)
+        self.assertIn("not saved", [e[1] for e in events if e[0] == "failure"][0]["error"])
+        self.assertEqual(names[-1], "done")
+
+    def test_store_keeps_memory_when_the_write_fails(self) -> None:
+        store = threads.ThreadStore(Path(self.tmp.name) / "unit", "mock-a")
+        tid = store.create()["id"]
+        store.folder.chmod(0o500)
+        self.addCleanup(store.folder.chmod, 0o700)
+        with self.assertRaises(threads.ThreadError):
+            store.add_turn(tid, "turn_1", "hello", [])
+        self.assertEqual((store.get(tid)["turns"], store.summary(tid)["name"]), ([], "New thread"))
+
+    def test_finishing_an_unknown_turn_is_an_error(self) -> None:
+        store = threads.ThreadStore(Path(self.tmp.name) / "unit", "mock-a")
+        tid = store.create()["id"]
+        with self.assertRaises(threads.ThreadError):
+            store.finish_turn(tid, "turn_missing", "a reply", None)
+
+
+class LoadTests(ChatCase):
+    """Only a malformed thread file is moved aside; a read error is not a bad file (#12617)."""
+
+    def test_a_read_error_propagates_and_keeps_the_file(self) -> None:
+        store = threads.ThreadStore(Path(self.tmp.name) / "unit", "mock-a")
+        path = store.folder / (store.create()["id"] + ".json")
+        path.chmod(0)
+        self.addCleanup(path.chmod, 0o600)
+        with self.assertRaises(OSError):
+            threads.ThreadStore(store.folder, "mock-a")
+        self.assertTrue(path.exists())
+        self.assertEqual(list(store.folder.glob("*.bad")), [])
+
+    def test_a_record_missing_a_key_is_moved_aside_and_the_rest_list(self) -> None:
+        good = self.turn("mock-a", "hello")["thread"]["id"]
+        other = self.turn("mock-a", "again")["thread"]["id"]
+        path = self.run_dir / "mock-a" / "threads" / f"{other}.json"
+        record = json.loads(path.read_text(encoding="utf-8"))
+        del record["updated"]
+        path.write_text(json.dumps(record), encoding="utf-8")
+        self.restart()
+        self.assertEqual(list(self.listed()), [good])
+        self.assertTrue(path.with_suffix(".json.bad").exists())
 
 
 class LiveNameTests(ChatCase):
