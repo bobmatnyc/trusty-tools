@@ -7,8 +7,8 @@
 //! dispatched ahead of the old startup path.
 //! What: [`run`] routes argv to `--version`, `--help`, `config …`,
 //! `config profile …`, `mcp-serve`, `ask`, `ask-daemon`, `handoff` (#11650),
-//! `approve` (#12453), `list` (#11742) or `tui` (#12453 I6); anything else is
-//! a usage error. `<verb> --help` prints that verb's usage (#11742). No path
+//! `approve` (#12453), `list` (#11742), `tui` (#12453 I6) or `okg ingest`
+//! (#12453); anything else is a usage error. `<verb> --help` prints that verb's usage (#11742). No path
 //! here opens a network listener; `tui` is an HTTP client of the chat server
 //! only.
 //! Test: `tests/version_provenance.rs`, `tests/help_exit_code.rs`,
@@ -60,7 +60,9 @@ const USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " approve <instance> <key> [--yes]\n                        Show a handoff an assistant proposed; --yes dispatches it\n  ",
     env!("TA_BIN_NAME"),
-    " tui [--url <server>]  The chat in the terminal, a client of the chat server\n\n\
+    " tui [--url <server>]  The chat in the terminal, a client of the chat server\n  ",
+    env!("TA_BIN_NAME"),
+    " okg ingest <instance> --root <dir> --source-id <id> [--ext …] [--exclude …]\n                        Ingest a document root into an assistant's OKG, no model turn\n\n\
 `<verb> --help` prints that verb's usage. Instances live in ~/trusty-agents/<instance>/.\n",
 );
 
@@ -109,6 +111,8 @@ enum Command {
     List,
     /// #12453 I6: `tui [--url <server>]`, the terminal chat.
     Tui,
+    /// #12453: `okg ingest <instance> …`, a model-free doc-store ingest.
+    Okg,
     Unknown(String),
 }
 
@@ -137,6 +141,7 @@ fn classify(args: &[String]) -> Command {
         Some("approve") => Command::Approve,
         Some("list") => Command::List,
         Some("tui") => Command::Tui,
+        Some("okg") => Command::Okg,
         Some(other) => Command::Unknown(other.to_string()),
     }
 }
@@ -183,6 +188,7 @@ pub async fn run() -> Result<()> {
         Command::Approve => run_approve(&args[2..]).await,
         Command::List => run_list(),
         Command::Tui => Ok(crate::tui::run(&args[2..]).await?),
+        Command::Okg => crate::okg_ingest_cli::run(&args[1..]).await,
         Command::Unknown(arg) => {
             eprint!("{USAGE}");
             anyhow::bail!(
@@ -511,6 +517,10 @@ mod tests {
             Command::Handoff
         );
         assert_eq!(classify(&argv(&["list"])), Command::List);
+        assert_eq!(
+            classify(&argv(&["okg", "ingest", "assistant"])),
+            Command::Okg
+        );
         assert_eq!(
             classify(&argv(&["approve", "assistant", "k"])),
             Command::Approve

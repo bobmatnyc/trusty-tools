@@ -222,6 +222,27 @@ impl KbStore {
         policy: &policy::DocStorePolicy,
         now: &str,
     ) -> anyhow::Result<IngestReport> {
+        self.okg_ingest_docstore_excluding(source_id, policy, now, &[])
+            .map(|(report, _)| report)
+    }
+
+    /// [`Self::okg_ingest_docstore`] with an exclude list, plus the walk's
+    /// file counts (#12453).
+    ///
+    /// Why: `ta okg ingest` prunes vendored trees and reports what the walk
+    /// saw; the report alone counts items, not files.
+    /// What: the same run, walking with
+    /// [`docstore::scan_excluding`]; `exclude` is per run, never stored in
+    /// the registry. Returns the report and a [`ScanCounts`].
+    /// Test: `ingest_seeds_the_okg_then_reruns_with_nothing_new`
+    /// (`tests/okg_ingest_cli.rs`).
+    pub fn okg_ingest_docstore_excluding(
+        &self,
+        source_id: &str,
+        policy: &policy::DocStorePolicy,
+        now: &str,
+        exclude: &[String],
+    ) -> anyhow::Result<(IngestReport, ScanCounts)> {
         let spec = self.okg_source(source_id)?;
         let Locator::DocStore {
             path,
@@ -239,13 +260,15 @@ impl KbStore {
             anyhow::bail!("source {} is disabled", spec.id);
         }
 
-        let scan = docstore::scan(
+        let scan = docstore::scan_excluding(
             std::path::Path::new(path),
             extensions,
             *recursive,
             docstore::DEFAULT_CHUNK_CHARS,
             policy,
+            exclude,
         )?;
+        let counts = ScanCounts::of(&scan);
         let mut report = self.ingest_items(&spec, &scan.items, true, now)?;
         report.errors.extend(scan.errors);
         for binary in scan.skipped_binary {
@@ -253,7 +276,49 @@ impl KbStore {
                 .errors
                 .push(format!("{binary}: skipped (binary content)"));
         }
-        Ok(report)
+        Ok((report, counts))
+    }
+}
+
+/// What one doc-store walk saw, in files (#12453). Counts only: no path or
+/// content, so it is safe to print.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct ScanCounts {
+    /// Text files the walk read into items.
+    pub text_files: usize,
+    /// Files whose name matched an exclude pattern.
+    pub excluded_files: usize,
+    /// Directories pruned by an exclude pattern, contents unwalked.
+    pub excluded_dirs: usize,
+    /// Files outside the accepted extensions.
+    pub skipped_extension: usize,
+    /// Files with binary content.
+    pub skipped_binary: usize,
+    /// Files that could not be read.
+    pub unreadable: usize,
+}
+
+impl ScanCounts {
+    /// The counts of one scan; a chunked file counts once.
+    fn of(scan: &docstore::ScanOutcome) -> Self {
+        let files: std::collections::BTreeSet<&str> = scan
+            .items
+            .iter()
+            .map(|i| {
+                i.fields
+                    .get("source_path")
+                    .map(String::as_str)
+                    .unwrap_or(i.item_id.as_str())
+            })
+            .collect();
+        Self {
+            text_files: files.len(),
+            excluded_files: scan.excluded_files,
+            excluded_dirs: scan.excluded_dirs,
+            skipped_extension: scan.skipped_extension,
+            skipped_binary: scan.skipped_binary.len(),
+            unreadable: scan.errors.len(),
+        }
     }
 }
 

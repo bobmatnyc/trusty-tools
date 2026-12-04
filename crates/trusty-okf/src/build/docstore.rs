@@ -13,15 +13,23 @@
 //! unreadable. Every item carries its relative path as the ledger key, so the
 //! scan is reproducible on any machine.
 //!
+//! [`scan_excluding`] adds an operator exclude list (#12453): a basename
+//! glob that names a directory prunes it without descending; one that names a
+//! file skips it. [`scan`] is `scan_excluding` with no list, so its callers
+//! see the walk they always saw.
+//!
 //! Test: `scan_is_deterministic_and_hashes_content`, `binary_files_are_skipped`,
-//! `edit_changes_the_fingerprint`, `large_file_chunks_deterministically`.
+//! `edit_changes_the_fingerprint`, `large_file_chunks_deterministically`,
+//! `excluded_dirs_are_pruned_and_globs_skip_files`,
+//! `an_empty_exclude_list_scans_like_scan`, `a_bad_exclude_pattern_is_refused`.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use globset::GlobSet;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use walkdir::WalkDir;
+use walkdir::{DirEntry, WalkDir};
 
 use crate::OkfError;
 use crate::build::ingest::SourceItem;
@@ -53,6 +61,11 @@ pub struct ScanOutcome {
     pub skipped_extension: usize,
     /// Files that could not be read at all, with the reason.
     pub errors: Vec<String>,
+    /// #12453: files whose name matched an exclude pattern.
+    pub excluded_files: usize,
+    /// #12453: directories whose name matched an exclude pattern; none of
+    /// their contents was walked.
+    pub excluded_dirs: usize,
 }
 
 /// Walk a doc-store directory into [`SourceItem`]s.
@@ -71,6 +84,32 @@ pub fn scan(
     chunk_chars: usize,
     policy: &DocStorePolicy,
 ) -> Result<ScanOutcome, OkfError> {
+    scan_excluding(dir, extensions, recursive, chunk_chars, policy, &[])
+}
+
+/// [`scan`] with an operator exclude list (#12453).
+///
+/// Why: a real document root carries vendored trees (`node_modules`,
+/// `site-packages`, `__pycache__`) and generated text (`requirements*.txt`)
+/// that would flood the graph with noise; walking them only to drop each file
+/// is also the slow part of a large root.
+/// What: each pattern is a glob over one path component's NAME, never a path
+/// (a `/` is refused). A matching directory is pruned before the walk enters
+/// it and counted in `excluded_dirs`; a matching file is counted in
+/// `excluded_files`. The root itself is never matched. An empty list is
+/// exactly [`scan`]. An invalid pattern is an [`OkfError::Parse`] before any
+/// read.
+/// Test: `excluded_dirs_are_pruned_and_globs_skip_files`,
+/// `an_empty_exclude_list_scans_like_scan`, `a_bad_exclude_pattern_is_refused`.
+pub fn scan_excluding(
+    dir: &Path,
+    extensions: &[String],
+    recursive: bool,
+    chunk_chars: usize,
+    policy: &DocStorePolicy,
+    exclude: &[String],
+) -> Result<ScanOutcome, OkfError> {
+    let exclude = exclude_set(exclude)?;
     // Walk the RESOLVED path the policy returned, never the caller's spelling.
     let dir = &policy.permit(dir)?;
     let accepted: Vec<String> = if extensions.is_empty() {
@@ -94,7 +133,22 @@ pub fn scan(
         .max_depth(if recursive { usize::MAX } else { 1 })
         .sort_by_file_name();
 
-    for entry in walker.into_iter().filter_map(Result::ok) {
+    let (mut excluded_files, mut excluded_dirs) = (0usize, 0usize);
+    let keep = |entry: &DirEntry| {
+        let Some(set) = exclude.as_ref() else {
+            return true;
+        };
+        if entry.depth() == 0 || !set.is_match(Path::new(entry.file_name())) {
+            return true;
+        }
+        if entry.file_type().is_dir() {
+            excluded_dirs += 1;
+        } else {
+            excluded_files += 1;
+        }
+        false
+    };
+    for entry in walker.into_iter().filter_entry(keep).filter_map(Result::ok) {
         let path = entry.path();
         if !entry.file_type().is_file() {
             continue;
@@ -132,7 +186,42 @@ pub fn scan(
             Err(e) => outcome.errors.push(format!("{rel}: {e}")),
         }
     }
+    outcome.excluded_files = excluded_files;
+    outcome.excluded_dirs = excluded_dirs;
     Ok(outcome)
+}
+
+/// Check an exclude list the way [`scan_excluding`] will, before any write.
+///
+/// Why (#12453): a caller that registers a source before scanning refuses a
+/// bad pattern before the registry changes.
+/// Test: `a_bad_exclude_pattern_is_refused`.
+pub fn validate_excludes(patterns: &[String]) -> Result<(), OkfError> {
+    exclude_set(patterns).map(|_| ())
+}
+
+/// The compiled exclude list, or `None` when it is empty.
+///
+/// Why: a pattern is matched against one name, so a `/` in it could never
+/// match and would silently exclude nothing; refusing it says so.
+/// Test: `a_bad_exclude_pattern_is_refused`.
+fn exclude_set(patterns: &[String]) -> Result<Option<GlobSet>, OkfError> {
+    if patterns.is_empty() {
+        return Ok(None);
+    }
+    if let Some(bad) = patterns
+        .iter()
+        .find(|p| p.trim().is_empty() || p.contains('/') || p.contains('\\'))
+    {
+        return Err(OkfError::Parse {
+            path: std::path::PathBuf::from(bad),
+            line: None,
+            message: "an exclude pattern matches one file or directory name; \
+                      it must be non-empty and hold no path separator"
+                .to_string(),
+        });
+    }
+    crate::import::glob_set(patterns).map(Some)
 }
 
 /// Read a file as UTF-8 text plus its content hash, or `None` when binary.
@@ -415,5 +504,95 @@ mod tests {
                 .unwrap()
                 .items
         );
+    }
+
+    fn names(patterns: &[&str]) -> Vec<String> {
+        patterns.iter().map(|p| p.to_string()).collect()
+    }
+
+    /// Why (#12453): vendored trees and generated lists are noise, and an
+    /// excluded directory must not be walked at all.
+    /// What: excludes two directory names and a file glob; asserts no item
+    /// and no skip count comes from inside the pruned trees (their `.pyc` and
+    /// `.js` files would raise `skipped_extension` if walked), and the counts.
+    /// Test: self-contained.
+    #[test]
+    fn excluded_dirs_are_pruned_and_globs_skip_files() {
+        let tmp = seed(&[
+            ("keep.md", b"keep"),
+            ("requirements.txt", b"pkg==1"),
+            ("requirements-dev.txt", b"pkg==2"),
+            ("sub/notes.txt", b"notes"),
+            ("sub/__pycache__/mod.pyc", b"bytecode"),
+            ("sub/__pycache__/stale.md", b"stale"),
+            ("node_modules/lib/index.js", b"js"),
+            ("node_modules/README.md", b"vendored"),
+        ]);
+        let exclude = names(&["requirements*.txt", "__pycache__", "node_modules"]);
+        let out = scan_excluding(
+            tmp.path(),
+            &[],
+            true,
+            DEFAULT_CHUNK_CHARS,
+            &policy(&tmp),
+            &exclude,
+        )
+        .unwrap();
+        let ids: Vec<&str> = out.items.iter().map(|i| i.item_id.as_str()).collect();
+        assert_eq!(ids, vec!["keep.md", "sub/notes.txt"]);
+        assert_eq!(out.excluded_files, 2, "both requirements lists");
+        assert_eq!(out.excluded_dirs, 2, "__pycache__ and node_modules");
+        assert_eq!(out.skipped_extension, 0, "pruned trees were never walked");
+    }
+
+    /// Why (#12453): the model tool calls `scan`; an empty exclude list must
+    /// leave its walk exactly as it was.
+    /// What: scans one tree with `scan` and with `scan_excluding(.., &[])` and
+    /// asserts the outcomes are equal and nothing counts as excluded.
+    /// Test: self-contained.
+    #[test]
+    fn an_empty_exclude_list_scans_like_scan() {
+        let tmp = seed(&[
+            ("a.md", b"alpha"),
+            ("requirements.txt", b"pkg==1"),
+            ("node_modules/x.md", b"x"),
+        ]);
+        let plain = scan(tmp.path(), &[], true, DEFAULT_CHUNK_CHARS, &policy(&tmp)).unwrap();
+        let empty = scan_excluding(
+            tmp.path(),
+            &[],
+            true,
+            DEFAULT_CHUNK_CHARS,
+            &policy(&tmp),
+            &[],
+        )
+        .unwrap();
+        assert_eq!(plain, empty);
+        assert_eq!(plain.items.len(), 3);
+        assert_eq!((plain.excluded_files, plain.excluded_dirs), (0, 0));
+    }
+
+    /// Why (#12453): a pattern with a path separator could never match a
+    /// name, so it would exclude nothing without saying so.
+    /// What: a `/` pattern, an empty pattern and an invalid glob each fail
+    /// with a parse error.
+    /// Test: self-contained.
+    #[test]
+    fn a_bad_exclude_pattern_is_refused() {
+        let tmp = seed(&[("a.md", b"alpha")]);
+        for bad in ["sub/node_modules", " ", "[unclosed"] {
+            let err = scan_excluding(
+                tmp.path(),
+                &[],
+                true,
+                DEFAULT_CHUNK_CHARS,
+                &policy(&tmp),
+                &names(&[bad]),
+            )
+            .unwrap_err();
+            assert!(matches!(err, OkfError::Parse { .. }), "{bad:?}: {err}");
+            assert!(validate_excludes(&names(&[bad])).is_err(), "{bad:?}");
+        }
+        assert!(validate_excludes(&names(&["node_modules", "*.lock"])).is_ok());
     }
 }

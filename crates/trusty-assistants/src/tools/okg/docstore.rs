@@ -76,8 +76,21 @@ async fn run(args: &Value) -> anyhow::Result<ToolResult> {
     ingest_into_store(args, store, &crate::tools::okg::docstore_policy()).await
 }
 
-/// Operator HTTP flows resolve and confine the actual configured store before
-/// invoking this shared engine; model tools still use resolve_store above.
+/// The shared doc-store ingest over an already-resolved store.
+///
+/// Why: model tools resolve their store with `resolve_store` above; the
+/// operator verb `ta okg ingest` (#12453) resolves an assistant's own
+/// `<home>/okg` itself and calls this same engine.
+/// What: registers or updates the source, walks it and ingests what changed.
+/// An `exclude` array of name globs, which the model tool's schema does not
+/// offer, prunes matching directories and files for this run only. The JSON
+/// carries `source`, `ingest`, `scan` (file counts) and `index`. A non-empty
+/// `exclude` on a source with `tombstone_deleted` on is refused before the
+/// registry is written: excluded files are never observed, so the deletion
+/// sweep would tombstone them.
+/// Test: `super::tests::docstore_tool_ingests_and_is_idempotent`,
+/// `super::tests::an_exclude_never_tombstones_skipped_files`,
+/// `ingest_seeds_the_okg_then_reruns_with_nothing_new` (`tests/okg_ingest_cli.rs`).
 pub(crate) async fn ingest_into_store(
     args: &Value,
     store: crate::kb::store::KbStore,
@@ -148,8 +161,19 @@ pub(crate) async fn ingest_into_store(
         &now,
     );
     spec.tombstone_deleted = tombstone;
+    let exclude = string_list(args, "exclude");
+    // #12453: a bad pattern is refused before the registry is written.
+    trusty_okf::build::docstore::validate_excludes(&exclude)?;
+    // See #12453: refuse, not a per-run sweep-off, so the registered flag is never rewritten.
+    if tombstone && !exclude.is_empty() {
+        anyhow::bail!(
+            "source {source_id:?} has tombstone_deleted on, so an exclude would tombstone \
+             the files it skips; run without exclude or turn tombstone_deleted off"
+        );
+    }
     let registered = store.okg_register_source(spec)?;
-    let report = store.okg_ingest_docstore(&registered.id, policy, &now)?;
+    let (report, scan) =
+        store.okg_ingest_docstore_excluding(&registered.id, policy, &now, &exclude)?;
     // Then make it findable. The tree write above is the durable record; this
     // step is fail-open but never silent — see `tools::okg::index_feed`.
     let spec = store.okg_source(&registered.id)?;
@@ -160,6 +184,20 @@ pub(crate) async fn ingest_into_store(
     Ok(ok_json(&json!({
         "source": registered,
         "ingest": report,
+        "scan": scan,
         "index": index,
     })))
+}
+
+/// A string-array argument, or empty when absent.
+fn string_list(args: &Value, key: &str) -> Vec<String> {
+    args.get(key)
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
 }

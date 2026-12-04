@@ -45,10 +45,12 @@ pub mod channels;
 pub mod cli;
 // #11742: per-verb help and `ta list`.
 mod cli_verbs;
+// #12453: `ta okg ingest`, a model-free doc-store ingest.
 pub mod env_compat;
 pub mod events;
 pub mod identity;
 pub mod intent;
+mod okg_ingest_cli;
 // #10746 S11: the agent-side KB glue over trusty-okf, moved from the deleted
 // trusty-kb crate (SPEC-OKF-01 §2.7.2).
 pub mod kb;
