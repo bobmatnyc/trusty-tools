@@ -157,6 +157,56 @@ async fn an_ask_round_trips_and_the_daemon_exits_idle() {
     assert_eq!(turns[0].answer, "Hello, Ann.");
 }
 
+/// Two sibling homes on the same daemon directory must replay only their own
+/// turns, including after both workers exit and their clients reconnect.
+#[tokio::test]
+async fn sibling_workers_recover_only_their_own_model_context() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = short_dir();
+    let servers = empty_servers(&tmp);
+    let mut instances = Vec::new();
+    for (id, marker) in [("alpha", "ALPHA-7062"), ("beta", "BETA-8204")] {
+        let home = AssistantHome::under(
+            tmp.path().join("trusty-agents"),
+            AssistantInstanceId::new(id).unwrap(),
+        );
+        home.ensure().unwrap();
+        std::fs::write(home.instructions_path(), "You are a test assistant.").unwrap();
+        let socket = instance_socket_in(dir.path(), home.id());
+        let llm = Arc::new(Scripted::new(vec![text(marker)]));
+        let engine = factory(&home, &llm, servers.clone());
+        let worker = serve(&socket, engine, own_uid(), None).await;
+        let seed = format!("Store code {marker}");
+        assert_eq!(ask_at(&socket, &seed).await.unwrap(), marker);
+        assert_eq!(worker.finish().await.exit, ServeExit::Idle);
+        instances.push((home, socket, seed, marker));
+    }
+
+    let question = "Which code did I store?";
+    for (home, socket, seed, marker) in &instances {
+        let llm = Arc::new(Scripted::new(vec![text("Recorded.")]));
+        let engine = factory(home, &llm, servers.clone());
+        let worker = serve(socket, engine, own_uid(), None).await;
+        ask_at(socket, question).await.unwrap();
+        assert_eq!(worker.finish().await.exit, ServeExit::Idle);
+        let requests = llm.requests();
+        assert_eq!(requests.len(), 1);
+        let messages = &requests[0].messages;
+        assert_eq!(messages.len(), 4);
+        assert_eq!(messages[1].content.as_deref(), Some(seed.as_str()));
+        assert_eq!(messages[2].content.as_deref(), Some(*marker));
+        assert_eq!(messages[3].content.as_deref(), Some(question));
+        for (_, _, _, other) in &instances {
+            if other != marker {
+                for message in messages {
+                    let content = message.content.as_deref().unwrap_or_default();
+                    assert!(!content.contains(*other), "sibling marker in model request");
+                }
+            }
+        }
+    }
+}
+
 const SEED_Q: &str = "Remember: my locker code is LOCK-4417.";
 const SEED_A: &str = "Noted: LOCK-4417.";
 
