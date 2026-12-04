@@ -7,11 +7,13 @@
 //! list, one thread, a new thread, the project list, a project choice, a new
 //! turn, and the turn's event stream, read with [`SseParser`] and sent to a
 //! channel as [`StreamEvent`]s. Paths are built segment by segment, so an id
-//! is never read as a path. Nothing is written to disk. A turn stream that
-//! sends nothing for [`STREAM_IDLE_TIMEOUT`] ends the turn with an error.
+//! is never read as a path. Nothing is written to disk. A turn stream whose
+//! server sends no response headers, or no bytes, for [`STREAM_IDLE_TIMEOUT`]
+//! ends the turn with an error.
 //! Test: `client::tests::paths_are_built_per_assistant`,
 //! `client::tests::only_http_urls_are_accepted`,
-//! `client::tests::a_silent_stream_ends_the_turn_but_a_slow_one_does_not`.
+//! `client::tests::a_silent_stream_ends_the_turn_but_a_slow_one_does_not`,
+//! `client::tests::a_server_that_never_answers_ends_the_turn`.
 
 use std::time::Duration;
 
@@ -158,6 +160,8 @@ impl Client {
     ///
     /// A stream that ends before `done` sends one [`StreamEvent::Failure`]
     /// and a [`StreamEvent::Done`], as the page shows "stream closed early".
+    /// No response headers within [`STREAM_IDLE_TIMEOUT`] is a
+    /// [`TuiError::Stream`].
     pub async fn stream<F>(
         &self,
         assistant: &str,
@@ -166,12 +170,14 @@ impl Client {
         wrap: fn(StreamEvent) -> F,
     ) -> Result<(), TuiError> {
         let url = self.url(Some(assistant), &["chat", "stream", turn_id]);
-        let mut resp = self
-            .stream_http
-            .get(url.clone())
-            .send()
-            .await
-            .map_err(|e| TuiError::Http(url.path().into(), e.to_string()))?;
+        // See #12453: `stream_http` has no total timeout, so bound the headers.
+        let sent = await_response(
+            self.stream_http.get(url.clone()).send(),
+            STREAM_IDLE_TIMEOUT,
+        )
+        .await
+        .map_err(|why| TuiError::Stream(url.path().into(), why))?;
+        let mut resp = sent.map_err(|e| TuiError::Http(url.path().into(), e.to_string()))?;
         if !resp.status().is_success() {
             return Err(status_error(url, resp).await);
         }
@@ -185,6 +191,21 @@ impl Client {
         .await
         .map_err(|why| TuiError::Stream(url.path().into(), why))
     }
+}
+
+/// Wait at most `idle` for `send`, a turn stream's response headers.
+///
+/// Why: the stream client has no total timeout, so a server that accepts the
+/// connection and never answers left the turn waiting forever (#12453).
+/// What: `send`'s output, or an `Err` saying the server sent no response.
+/// Test: `client::tests::a_server_that_never_answers_ends_the_turn`.
+pub(crate) async fn await_response<T>(
+    send: impl Future<Output = T>,
+    idle: Duration,
+) -> Result<T, String> {
+    tokio::time::timeout(idle, send)
+        .await
+        .map_err(|_| format!("the server sent no response for {} s", idle.as_secs()))
 }
 
 /// The body of a turn stream: the next bytes, or `None` at its end.
@@ -353,6 +374,24 @@ mod tests {
                 StreamEvent::Done
             ]
         );
+    }
+
+    // See #12453: no response headers ends the turn; a prompt answer passes.
+    #[tokio::test(start_paused = true)]
+    async fn a_server_that_never_answers_ends_the_turn() {
+        // a guard far past the bound, so a missing bound fails, not hangs
+        let never = await_response(std::future::pending::<()>(), STREAM_IDLE_TIMEOUT);
+        let why = tokio::time::timeout(STREAM_IDLE_TIMEOUT * 20, never)
+            .await
+            .expect("hung: no header bound")
+            .expect_err("a server that never answers must end the turn");
+        assert!(why.contains("no response"), "{why}");
+
+        let late = async {
+            tokio::time::sleep(STREAM_IDLE_TIMEOUT * 3 / 4).await;
+            7
+        };
+        assert_eq!(await_response(late, STREAM_IDLE_TIMEOUT).await, Ok(7));
     }
 
     #[test]
