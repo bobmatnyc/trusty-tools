@@ -426,6 +426,20 @@ mod tests {
         );
     }
 
+    /// #12656: the refusal names the allowed next step, never an ungranted
+    /// private CARGO_TARGET_DIR as the remedy.
+    #[test]
+    fn a_shared_dir_without_a_pool_names_the_next_step_12656() {
+        let got = plan(Some("/shared/target"), &shared(), Err("no origin".into()));
+        let TargetPlan::Refuse(why) = got else {
+            panic!("refused: {got:?}");
+        };
+        assert!(why.contains("Next step:"), "{why}");
+        assert!(why.contains("git `origin`"), "{why}");
+        assert!(why.contains("cargo install --git"), "{why}");
+        assert!(why.contains("operator grant"), "{why}");
+    }
+
     /// #8261 round 3: another lease's slot directory is shared, not pinned.
     #[test]
     fn an_ambient_pool_slot_counts_as_shared() {

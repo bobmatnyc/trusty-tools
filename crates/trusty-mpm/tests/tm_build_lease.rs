@@ -909,7 +909,7 @@ fn home_with_ceiling_and_cargo(ceiling: u32) -> tempfile::TempDir {
             "[builders]\nmax_concurrent = {ceiling}\ncount_foreign_builds = false\n\
              memory_pressure_max = \"critical\"\nmin_available_pct = 0\nload_factor = 64\n\
              heavy_build_commands = [\"sleep\", \"true\", \"sh\", \"touch\", \"cargo test\", \
-             \"cargo run\"]\n"
+             \"cargo run\", \"cargo install\"]\n"
         ),
     )
     .expect("config");
@@ -1006,6 +1006,71 @@ fn a_target_dir_after_the_double_dash_is_never_read_as_cargos_own_flag() {
         got_argv, want_argv,
         "the argv handed to the child must be byte-identical to the input argv: {err}"
     );
+}
+
+/// #12656: `tm build-lease --expect-cwd <dir> -- cargo install --git <url>
+/// --rev <sha> <crate> --locked`, run outside any workspace (no git origin, no
+/// `Cargo.toml`) with the shared `CARGO_TARGET_DIR` inherited, was refused
+/// with exit 75. It now builds in a private directory the lease makes and
+/// removes, never the shared one, with argv untouched.
+#[test]
+fn a_cargo_install_git_outside_a_workspace_takes_the_install_lane_12656() {
+    let home = home_with_ceiling_and_cargo(2);
+    let outside = home.path().join("outside");
+    std::fs::create_dir_all(&outside).expect("outside dir");
+    let shared_root = home.path().join(TOOLS_DIR_NAME).join("cargo-target");
+    let shared = shared_root.join("acme/widget");
+    let fakebin = home.path().join("fakebin");
+    fake_cargo_bin(&fakebin);
+    let target_out = home.path().join("target-out");
+    let argv_out = home.path().join("argv-out");
+    let path = format!(
+        "{}:{}",
+        fakebin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let install = [
+        "cargo",
+        "install",
+        "--git",
+        "https://github.com/acme/widget",
+        "--rev",
+        "0123456789abcdef",
+        "widget",
+        "--locked",
+    ];
+    let out = build_lease(home.path())
+        .current_dir(&outside)
+        .env("PATH", path)
+        .env("CARGO_TARGET_DIR", &shared)
+        .env("FAKE_CARGO_TARGET_OUT", &target_out)
+        .env("FAKE_CARGO_ARGV_OUT", &argv_out)
+        .args(["--wait-secs", "3", "--expect-cwd"])
+        .arg(&outside)
+        .arg("--")
+        .args(install)
+        .output()
+        .expect("run");
+    let err = stderr(&out);
+    assert_eq!(out.status.code(), Some(0), "the install is admitted: {err}");
+    let target =
+        std::fs::read_to_string(&target_out).expect("the build recorded its CARGO_TARGET_DIR");
+    assert!(!target.is_empty(), "the install gets a directory: {err}");
+    assert!(
+        !Path::new(&target).starts_with(&shared_root),
+        "never the shared directory: {target:?} {err}"
+    );
+    assert!(
+        !Path::new(&target).exists(),
+        "the lease removes its install directory: {target:?}"
+    );
+    assert!(err.contains("#12656"), "the lane is named: {err}");
+    let got_argv: Vec<String> = std::fs::read_to_string(&argv_out)
+        .expect("the build recorded its argv")
+        .lines()
+        .map(str::to_string)
+        .collect();
+    assert_eq!(got_argv, install[1..], "argv is untouched: {err}");
 }
 
 /// The socket a test daemon under `home` serves: its data-dir override is
