@@ -9,7 +9,10 @@ What: ``save_produced`` writes a produced file to
 the name passes ``safe_filename`` and the path must be a direct child of
 that folder) and answers ``{"name", "size", "kind", "url", "preview"?}``:
 ``kind`` is ``image``, ``text`` or ``file``; a text file's ``preview`` is its
-first ``PREVIEW_LINES`` lines. Two GET routes read them back:
+first ``PREVIEW_LINES`` lines; an image's ``width`` and ``height`` come from
+its header (``image_size``; absent when the header is not one it reads), so
+the terminal chat (``ta tui``, #12453 I6) can show them without fetching the
+file. Two GET routes read them back:
 
 - ``<prefix>/threads/<thread id>/files/<name>``: a produced file;
 - ``<prefix>/chat/attachments/<attachment id>``: an attachment, found again
@@ -31,6 +34,7 @@ import os
 import re
 import secrets
 import stat
+import struct
 import urllib.parse
 from http import HTTPStatus
 from pathlib import Path
@@ -60,6 +64,37 @@ def content_type(name: str) -> str:
     return "text/plain; charset=utf-8" if ext in TEXT_EXTS else "application/octet-stream"
 
 
+def image_size(data: bytes) -> Optional[tuple[int, int]]:
+    """``(width, height)`` from a PNG, GIF, JPEG or WebP header; None for anything else.
+
+    Test: ``test_tui_contract.ImageSizeTests``.
+    """
+    if data[:8] == b"\x89PNG\r\n\x1a\n" and data[12:16] == b"IHDR" and len(data) >= 24:
+        return struct.unpack(">II", data[16:24])
+    if data[:6] in (b"GIF87a", b"GIF89a") and len(data) >= 10:
+        return struct.unpack("<HH", data[6:10])
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP" and len(data) >= 30:
+        kind, body = data[12:16], data[20:30]
+        if kind == b"VP8X":
+            return 1 + int.from_bytes(body[4:7], "little"), 1 + int.from_bytes(body[7:10], "little")
+        if kind == b"VP8L" and body[0] == 0x2F:
+            bits = int.from_bytes(body[1:5], "little")
+            return 1 + (bits & 0x3FFF), 1 + ((bits >> 14) & 0x3FFF)
+        if kind == b"VP8 " and body[3:6] == b"\x9d\x01\x2a":
+            w, h = struct.unpack("<HH", body[6:10])
+            return w & 0x3FFF, h & 0x3FFF
+        return None
+    if data[:2] == b"\xff\xd8":
+        i = 2
+        while i + 9 <= len(data) and data[i] == 0xFF:
+            marker, seg = data[i + 1], int.from_bytes(data[i + 2:i + 4], "big")
+            if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+                h, w = struct.unpack(">HH", data[i + 5:i + 9])
+                return w, h
+            i += 2 + seg
+    return None
+
+
 def files_dir(assistant: Any, tid: str) -> Path:
     return Path(assistant.threads.folder) / "files" / check_thread_id(tid)
 
@@ -85,6 +120,9 @@ def save_produced(assistant: Any, tid: str, name: str, data: bytes) -> dict[str,
         "name": clean, "size": len(data), "kind": kind_of(clean),
         "url": f"/api/assistants/{assistant.id}/threads/{tid}/files/{urllib.parse.quote(clean)}",
     }
+    size = image_size(data) if meta["kind"] == "image" else None
+    if size:  # #12453 I6: the terminal shows an image as "[image] <name> <WxH>"
+        meta["width"], meta["height"] = size
     if meta["kind"] == "text":
         lines = data[: PREVIEW_CHARS * 2].decode("utf-8", "replace").splitlines()[:PREVIEW_LINES]
         meta["preview"] = "\n".join(lines)[:PREVIEW_CHARS]

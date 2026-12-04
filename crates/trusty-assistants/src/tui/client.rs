@@ -1,0 +1,251 @@
+//! `ta tui`'s HTTP client of the chat server (#12453 I6).
+//!
+//! Why: the terminal is only a client of the server the web page uses
+//! (ADR-0032: `ta` opens no listener); every read and write goes through the
+//! same routes as the page, so both show the same threads.
+//! What: one method per route the page calls: the assistant list, the thread
+//! list, one thread, a new thread, the project list, a project choice, a new
+//! turn, and the turn's event stream, read with [`SseParser`] and sent to a
+//! channel as [`StreamEvent`]s. Paths are built segment by segment, so an id
+//! is never read as a path. Nothing is written to disk.
+//! Test: `client::tests::paths_are_built_per_assistant`,
+//! `client::tests::only_http_urls_are_accepted`.
+
+use std::time::Duration;
+
+use reqwest::Url;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use tokio::sync::mpsc::UnboundedSender;
+
+use super::TuiError;
+use super::model::{
+    AssistantList, ProjectList, StreamEvent, Thread, ThreadList, ThreadSummary, TurnStarted,
+};
+use super::sse::SseParser;
+
+/// The default chat server, the one the web page is served from.
+pub const DEFAULT_URL: &str = "http://127.0.0.1:47617";
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// A client of one chat server.
+#[derive(Debug, Clone)]
+pub struct Client {
+    base: Url,
+    http: reqwest::Client,
+    stream_http: reqwest::Client,
+}
+
+impl Client {
+    /// A client of the server at `url` (`http` or `https`, no path).
+    pub fn new(url: &str) -> Result<Self, TuiError> {
+        let base = Url::parse(url).map_err(|e| TuiError::BadUrl(url.to_string(), e.to_string()))?;
+        if !matches!(base.scheme(), "http" | "https") || base.host_str().is_none() {
+            return Err(TuiError::BadUrl(
+                url.to_string(),
+                "expected http://host:port".into(),
+            ));
+        }
+        let build = |total: Option<Duration>| {
+            let b = reqwest::Client::builder().connect_timeout(CONNECT_TIMEOUT);
+            let b = match total {
+                Some(t) => b.timeout(t),
+                None => b,
+            };
+            b.build()
+                .map_err(|e| TuiError::Http("client".into(), e.to_string()))
+        };
+        Ok(Self {
+            base,
+            http: build(Some(REQUEST_TIMEOUT))?,
+            stream_http: build(None)?,
+        })
+    }
+
+    /// The absolute URL of a server path such as a produced file's `/api/...`.
+    pub fn absolute(&self, path: &str) -> Option<String> {
+        self.base.join(path).ok().map(String::from)
+    }
+
+    /// `/api/<segments…>` or, with `assistant`, `/api/assistants/<id>/<segments…>`.
+    pub fn url(&self, assistant: Option<&str>, segments: &[&str]) -> Url {
+        let mut url = self.base.clone();
+        if let Ok(mut path) = url.path_segments_mut() {
+            path.clear().push("api");
+            if let Some(aid) = assistant {
+                path.push("assistants").push(aid);
+            }
+            path.extend(segments);
+        }
+        url
+    }
+
+    async fn get<T: DeserializeOwned>(&self, url: Url) -> Result<T, TuiError> {
+        let resp = self.http.get(url.clone()).send().await;
+        decode(url, resp).await
+    }
+
+    async fn post<T: DeserializeOwned>(&self, url: Url, body: Value) -> Result<T, TuiError> {
+        let resp = self.http.post(url.clone()).json(&body).send().await;
+        decode(url, resp).await
+    }
+
+    /// `GET /api/assistants`.
+    pub async fn assistants(&self) -> Result<AssistantList, TuiError> {
+        self.get(self.url(None, &["assistants"])).await
+    }
+
+    /// `GET /api/threads[?assistant=<id>]`.
+    pub async fn threads(&self, assistant: Option<&str>) -> Result<ThreadList, TuiError> {
+        let mut url = self.url(None, &["threads"]);
+        if let Some(aid) = assistant {
+            url.query_pairs_mut().append_pair("assistant", aid);
+        }
+        self.get(url).await
+    }
+
+    /// `GET <prefix>/threads/<id>`.
+    pub async fn thread(&self, assistant: &str, id: &str) -> Result<Thread, TuiError> {
+        self.get(self.url(Some(assistant), &["threads", id])).await
+    }
+
+    /// `POST <prefix>/threads {}`: "New thread", no project asked.
+    pub async fn new_thread(&self, assistant: &str) -> Result<ThreadSummary, TuiError> {
+        self.post(self.url(Some(assistant), &["threads"]), json!({}))
+            .await
+    }
+
+    /// `GET <prefix>/projects`.
+    pub async fn projects(&self, assistant: &str) -> Result<ProjectList, TuiError> {
+        self.get(self.url(Some(assistant), &["projects"])).await
+    }
+
+    /// `POST <prefix>/threads/<id>/project`: the owner's choice, kept as `manual`.
+    pub async fn set_project(
+        &self,
+        assistant: &str,
+        id: &str,
+        project: &str,
+    ) -> Result<ThreadSummary, TuiError> {
+        let url = self.url(Some(assistant), &["threads", id, "project"]);
+        self.post(url, json!({ "project": project })).await
+    }
+
+    /// `POST <prefix>/chat/turn`: the owner's message, in `thread` or a new thread.
+    pub async fn start_turn(
+        &self,
+        assistant: &str,
+        thread: Option<&str>,
+        text: &str,
+    ) -> Result<TurnStarted, TuiError> {
+        let mut body = json!({ "text": text, "attachments": [] });
+        if let Some(tid) = thread {
+            body["thread_id"] = json!(tid);
+        }
+        self.post(self.url(Some(assistant), &["chat", "turn"]), body)
+            .await
+    }
+
+    /// `GET <prefix>/chat/stream/<turn id>`: send each event to `tx` until `done`.
+    ///
+    /// A stream that ends before `done` sends one [`StreamEvent::Failure`]
+    /// and a [`StreamEvent::Done`], as the page shows "stream closed early".
+    pub async fn stream<F>(
+        &self,
+        assistant: &str,
+        turn_id: &str,
+        tx: UnboundedSender<F>,
+        wrap: fn(StreamEvent) -> F,
+    ) -> Result<(), TuiError> {
+        let url = self.url(Some(assistant), &["chat", "stream", turn_id]);
+        let mut resp = self
+            .stream_http
+            .get(url.clone())
+            .send()
+            .await
+            .map_err(|e| TuiError::Http(url.path().into(), e.to_string()))?;
+        if !resp.status().is_success() {
+            return Err(status_error(url, resp).await);
+        }
+        let mut parser = SseParser::default();
+        loop {
+            let chunk = resp
+                .chunk()
+                .await
+                .map_err(|e| TuiError::Http(url.path().into(), e.to_string()))?;
+            let Some(bytes) = chunk else { break };
+            for (event, data) in parser.feed(&bytes) {
+                if let Some(ev) = StreamEvent::from_record(&event, &data) {
+                    let done = ev == StreamEvent::Done;
+                    if tx.send(wrap(ev)).is_err() || done {
+                        return Ok(());
+                    }
+                }
+            }
+        }
+        let _ = tx.send(wrap(StreamEvent::Failure("stream closed early".into())));
+        let _ = tx.send(wrap(StreamEvent::Done));
+        Ok(())
+    }
+}
+
+async fn decode<T: DeserializeOwned>(
+    url: Url,
+    resp: reqwest::Result<reqwest::Response>,
+) -> Result<T, TuiError> {
+    let resp = resp.map_err(|e| TuiError::Http(url.path().into(), e.to_string()))?;
+    if !resp.status().is_success() {
+        return Err(status_error(url, resp).await);
+    }
+    resp.json::<T>()
+        .await
+        .map_err(|e| TuiError::Decode(url.path().into(), e.to_string()))
+}
+
+/// A non-2xx answer: its status and the server's `{"error"}` text.
+async fn status_error(url: Url, resp: reqwest::Response) -> TuiError {
+    let status = resp.status().as_u16();
+    let message = resp
+        .json::<Value>()
+        .await
+        .ok()
+        .and_then(|v| v.get("error").and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_default();
+    TuiError::Status {
+        path: url.path().into(),
+        status,
+        message,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_are_built_per_assistant() {
+        let c = Client::new("http://127.0.0.1:9").expect("client");
+        assert_eq!(
+            c.url(Some("mock-a"), &["threads", "thr_1", "project"])
+                .as_str(),
+            "http://127.0.0.1:9/api/assistants/mock-a/threads/thr_1/project"
+        );
+        // an id is one segment, never a path
+        assert_eq!(
+            c.url(Some("a/../b"), &["threads"]).path(),
+            "/api/assistants/a%2F..%2Fb/threads"
+        );
+        assert_eq!(
+            c.absolute("/api/x/files/board.png").as_deref(),
+            Some("http://127.0.0.1:9/api/x/files/board.png")
+        );
+    }
+
+    #[test]
+    fn only_http_urls_are_accepted() {
+        assert!(Client::new("http://127.0.0.1:47617").is_ok());
+        assert!(Client::new("file:///etc").is_err());
+        assert!(Client::new("not a url").is_err());
+    }
+}

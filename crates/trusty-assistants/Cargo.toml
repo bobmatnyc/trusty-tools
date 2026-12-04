@@ -106,6 +106,10 @@ mime_guess = "2"
 rustls = { workspace = true }
 flate2 = "1"
 libc = "0.2"
+# #12453 I6: `ta tui`, the terminal chat. Workspace pins already used by
+# trusty-code-tui; crossterm is reached through `ratatui::crossterm`.
+ratatui = { workspace = true }
+unicode-width = { workspace = true }
 
 # Stable plugin surface shared with external agent crates. Defined in its own
 # crate (rather than in trusty-agents/lib.rs) to break the trusty-agents ↔ agent-plugin
