@@ -268,7 +268,7 @@ impl BedrockAdapter {
             sdk_req = sdk_req.tool_config(tool_config);
         }
 
-        // #12650: sort the body's JSON keys so identical requests are byte-identical.
+        // #12661: sort the body's JSON keys so identical requests are byte-identical.
         let resp = sdk_req
             .customize()
             .interceptor(canonical_body::CanonicalJsonBody)
@@ -342,7 +342,7 @@ impl BedrockAdapter {
             sdk_req = sdk_req.tool_config(tool_config);
         }
 
-        // #12650: same canonical body as the unary path.
+        // #12661: same canonical body as the unary path.
         let output = sdk_req
             .customize()
             .interceptor(canonical_body::CanonicalJsonBody)
@@ -600,7 +600,7 @@ mod send_error_tests;
 #[path = "reasoning_tests.rs"]
 mod reasoning_tests;
 
-// #12650: byte-stable request bodies across builds.
+// #12661: byte-stable request bodies across builds.
 #[cfg(test)]
 #[path = "canonical_body_tests.rs"]
 mod canonical_body_tests;

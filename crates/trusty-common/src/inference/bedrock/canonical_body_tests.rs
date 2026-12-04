@@ -1,4 +1,4 @@
-//! Byte-stable Bedrock request bodies (#12650).
+//! Byte-stable Bedrock request bodies (#12661).
 //!
 //! Why: Bedrock's prompt cache (and Ergo's, which hashes the tool block ahead
 //! of `system`) keys on the request bytes. Every `Document::Object` in the
@@ -245,7 +245,7 @@ fn assert_stable(bodies: &[Captured]) {
     }
 }
 
-/// #12650: the unary `Converse` body is byte-identical across independent
+/// #12661: the unary `Converse` body is byte-identical across independent
 /// builds, so the prompt cache can hit.
 #[tokio::test]
 async fn converse_body_is_byte_identical_across_builds() {
@@ -262,7 +262,7 @@ async fn converse_body_is_byte_identical_across_builds() {
     assert_stable(&bodies);
 }
 
-/// #12650: the `ConverseStream` body is byte-identical across independent
+/// #12661: the `ConverseStream` body is byte-identical across independent
 /// builds.
 #[tokio::test]
 async fn converse_stream_body_is_byte_identical_across_builds() {
@@ -281,7 +281,7 @@ async fn converse_stream_body_is_byte_identical_across_builds() {
     assert_stable(&bodies);
 }
 
-/// #12650: `canonical_json` sorts keys at every depth, keeps array order, and
+/// #12661: `canonical_json` sorts keys at every depth, keeps array order, and
 /// copies scalar text (number forms, string escapes) unchanged.
 #[test]
 fn canonical_json_sorts_nested_keys_and_keeps_scalars_verbatim() {

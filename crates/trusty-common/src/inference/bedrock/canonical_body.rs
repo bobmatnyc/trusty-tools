@@ -1,4 +1,4 @@
-//! Byte-stable Bedrock request bodies: every JSON object key sorted (#12650).
+//! Byte-stable Bedrock request bodies: every JSON object key sorted (#12661).
 //!
 //! Why: a prompt cache keys on the request bytes, and Ergo's hashes the tool
 //! block ahead of `system`. The SDK models tool schemas, tool-use inputs and
@@ -25,7 +25,7 @@ use aws_sdk_bedrockruntime::config::{ConfigBag, Intercept, RuntimeComponents};
 use aws_smithy_types::body::SdkBody;
 use serde_json::value::RawValue;
 
-/// Sorts every JSON object key in an outgoing Bedrock request body (#12650).
+/// Sorts every JSON object key in an outgoing Bedrock request body (#12661).
 ///
 /// Why/What: see the module doc. Attached per operation in
 /// `BedrockAdapter::chat_with_fields`/`chat_stream_with_fields`, so an
@@ -57,7 +57,7 @@ impl Intercept for CanonicalJsonBody {
                 return Ok(());
             }
         };
-        // #12650: the body length can change (key re-escaping), and both the
+        // #12661: the body length can change (key re-escaping), and both the
         // header and the SigV4 payload hash must describe the bytes sent.
         request
             .headers_mut()
