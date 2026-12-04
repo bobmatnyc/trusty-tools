@@ -10,6 +10,7 @@ on:
       - "crates/trusty-assistants/prototype/chat/**"
       - "crates/trusty-assistants/tests/fixtures/chat_contract.json"
       - "crates/trusty-assistants/tests/tui_contract.rs"
+      - "docs/design/UI/design-system/**"
       - ".github/workflows/assistants-chat-prototype.yml"
 permissions:
   contents: read
