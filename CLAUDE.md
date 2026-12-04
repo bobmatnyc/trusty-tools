@@ -51,7 +51,11 @@ caused: [test-ladder-baseline.md](docs/reference/test-ladder-baseline.md).
   per-user Keychain.
 - 🔴 **k8s, container work and builds run on EVO whenever possible** via
   `Skill(skill="instance-evo")` (owner ruling 2026-11-14). Never start
-  Rancher Desktop, Docker or a local k8s on this Mac. Mac-only work stays on
+  Rancher Desktop, Docker or a local k8s on this Mac. 🔴 **No container
+  engine, VM or local Kubernetes on this Mac** (owner ruling): never start, or brief an agent to start, Rancher Desktop, Docker, colima,
+  lima, kind or minikube. A failing `docker` command here is expected; run
+  containers, image builds, compose and k8s on the remote build host named
+  above. Work that needs a local engine goes to the Architect. Mac-only work stays on
   the Mac: macOS-gated tests, the Apple release build, signing. Rung 3 and 4
   gates follow it: `check` and `clippy` now, `test` once the failing-test-name
   and ci_result conditions are deployed. Run from a clean committed worktree
