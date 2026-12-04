@@ -21,6 +21,7 @@
 //! detection only; the 1Password backend never searches it (#7524 P2-M2).
 //! #7519 P4: `secrets.doctor` reports whether the token was present, never
 //! the token.
+//! #12479: `acl-check` runs the read-only stored-ACL check and exits.
 //! Test: `tests/on_demand_server.rs`.
 
 use std::process::ExitCode;
@@ -53,6 +54,10 @@ fn main() -> ExitCode {
         == Some(trusty_secrets::server::GATE_SUBCOMMAND.as_ref())
     {
         return remote_gate();
+    }
+    // #12479: the read-only stored-ACL check; serves nothing, spawns nothing.
+    if std::env::args_os().nth(1).as_deref() == Some("acl-check".as_ref()) {
+        return acl_check();
     }
     let onepassword_token = take_onepassword_env();
     // #7524 P2-M2: doctor's tool detection only; never the 1Password `op`.
@@ -99,6 +104,61 @@ fn remote_gate() -> ExitCode {
         }
         Err(_) => ExitCode::from(EXIT_UNAVAILABLE),
     }
+}
+
+/// `trusty-secrets acl-check [--binary P] [--keychain P]` (#12479 AC1, AC3).
+///
+/// What: prints the [`trusty_secrets::store::acl_check::AclReport`] as one
+/// JSON line; a non-zero `not_matching` count also prints the fix command on
+/// stderr. The binary defaults to this executable, the keychain to the
+/// default one. Exit 0 with a report (even "could not check"), 2 on bad
+/// arguments. Read-only. #12479 (ruling Dpe): compares paths, not
+/// code-signing identity.
+#[cfg(unix)]
+fn acl_check() -> ExitCode {
+    use std::path::PathBuf;
+    use trusty_secrets::store::acl_check::{FIX_COMMAND, check_stored_acls};
+    let mut binary: Option<PathBuf> = None;
+    let mut keychain: Option<PathBuf> = None;
+    let mut args = std::env::args_os().skip(2);
+    while let Some(flag) = args.next() {
+        let slot = match flag.to_str() {
+            Some("--binary") => &mut binary,
+            Some("--keychain") => &mut keychain,
+            _ => {
+                eprintln!("trusty-secrets acl-check: unknown argument {flag:?}");
+                return ExitCode::from(2);
+            }
+        };
+        let Some(value) = args.next() else {
+            eprintln!("trusty-secrets acl-check: {flag:?} needs a path");
+            return ExitCode::from(2);
+        };
+        *slot = Some(PathBuf::from(value));
+    }
+    let binary = match binary.map_or_else(std::env::current_exe, Ok) {
+        Ok(binary) => binary,
+        Err(e) => {
+            eprintln!("trusty-secrets acl-check: cannot name this executable: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    let report = check_stored_acls(&binary, keychain.as_deref());
+    match serde_json::to_string(&report) {
+        Ok(line) => println!("{line}"),
+        Err(e) => {
+            eprintln!("trusty-secrets acl-check: cannot encode the report: {e}");
+            return ExitCode::FAILURE;
+        }
+    }
+    if report.counts.not_matching > 0 {
+        eprintln!(
+            "{} trusty-secrets Keychain item(s) do not name {}; run `{FIX_COMMAND}`",
+            report.counts.not_matching,
+            binary.display()
+        );
+    }
+    ExitCode::SUCCESS
 }
 
 /// Take the 1Password token out of this process's environment, and drop
