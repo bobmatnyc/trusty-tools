@@ -30,22 +30,22 @@ from test_dashboard_store import serve  # noqa: E402
 LIVE = os.path.join(ROOT, "templates", "dashboard", "live.html")
 INDEX = os.path.join(ROOT, "templates", "dashboard", "index.html")
 
-PORCELAIN = """worktree /home/user/projects/app
+PORCELAIN = """worktree /srv/user/projects/app
 HEAD 1111111111111111111111111111111111111111
 branch refs/heads/main
 
-worktree /home/user/projects/app-feature-x
+worktree /srv/user/projects/app-feature-x
 HEAD 2222222222222222222222222222222222222222
 branch refs/heads/feature-x
 
-worktree /home/user/projects/app-scratch
+worktree /srv/user/projects/app-scratch
 HEAD 3333333333333333333333333333333333333333
 detached
 
-worktree /home/user/projects/app.git
+worktree /srv/user/projects/app.git
 bare
 
-worktree /home/user/projects/app-gone
+worktree /srv/user/projects/app-gone
 HEAD 4444444444444444444444444444444444444444
 branch refs/heads/old-work
 locked in use by another tool
@@ -61,9 +61,9 @@ class Res:
 class TestParse(unittest.TestCase):
     def test_every_entry_kind(self):
         rows = fl.parse_worktrees(PORCELAIN)
-        self.assertEqual([r["path"] for r in rows], ["/home/user/projects/app", "/home/user/projects/app-feature-x",
-                                                     "/home/user/projects/app-scratch", "/home/user/projects/app.git",
-                                                     "/home/user/projects/app-gone"])
+        self.assertEqual([r["path"] for r in rows], ["/srv/user/projects/app", "/srv/user/projects/app-feature-x",
+                                                     "/srv/user/projects/app-scratch", "/srv/user/projects/app.git",
+                                                     "/srv/user/projects/app-gone"])
         main, linked, detached, bare, gone = rows
         self.assertEqual((main["branch"], main["detached"], main["head"][:7]), ("main", False, "1111111"))
         self.assertEqual((linked["branch"], linked["detached"]), ("feature-x", False))
@@ -77,8 +77,8 @@ class TestParse(unittest.TestCase):
             self.assertEqual(fl.parse_worktrees(text), [])
 
     def test_a_path_with_spaces_is_kept_whole(self):
-        rows = fl.parse_worktrees("worktree /home/user/my projects/app\nHEAD 5555555555555555555555555555555555555555\nbranch refs/heads/a b\n")
-        self.assertEqual(rows[0]["path"], "/home/user/my projects/app")
+        rows = fl.parse_worktrees("worktree /srv/user/my projects/app\nHEAD 5555555555555555555555555555555555555555\nbranch refs/heads/a b\n")
+        self.assertEqual(rows[0]["path"], "/srv/user/my projects/app")
 
 
 class TestPaneCwds(unittest.TestCase):

@@ -108,7 +108,7 @@ class TestFormer(Base):
 
     def test_the_path_follows_the_tm_root_resolution(self):
         self.assertEqual(fo.daemon_sessions_path({"TRUSTY_MPM_ROOT": "/x/root"}), "/x/root/session-manager/sessions.json")
-        self.assertEqual(fo.daemon_sessions_path({"TRUSTY_MPM_CONFIG_DIR": "/c"}, "/home/none"), "/c/.trusty-mpm/session-manager/sessions.json")
+        self.assertEqual(fo.daemon_sessions_path({"TRUSTY_MPM_CONFIG_DIR": "/c"}, "/srv/none"), "/c/.trusty-mpm/session-manager/sessions.json")
         path, err = self.quiet(fo.daemon_sessions_path, {"TRUSTY_MPM_CONFIG_DIR": "relative"})   # a broken install: no path, one line
         self.assertEqual((path, err.count("\n"), "install paths" in err), (None, 1, True))
 
