@@ -228,8 +228,14 @@ fn ledger_writer_add_task_stamps_created_after_outcome() -> R {
     ]))?;
     let st = s.state();
     assert_eq!(st["tasks"][0]["created"], json!("2026-10-21T10:00Z"));
-    assert!(st["items"][0].get("created").is_none(), "a D is not stamped");
-    assert!(st["goals"][0].get("created").is_none(), "a G is not stamped");
+    assert!(
+        st["items"][0].get("created").is_none(),
+        "a D is not stamped"
+    );
+    assert!(
+        st["goals"][0].get("created").is_none(),
+        "a G is not stamped"
+    );
     let text = read(&s.paths.state);
     assert!(
         text.contains(r#""outcome":"","created":"2026-10-21T10:00Z"}"#),
