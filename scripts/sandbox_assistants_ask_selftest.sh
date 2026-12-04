@@ -11,6 +11,8 @@
 #   starts) from a caller environment holding fake secrets. Cases:
 #     allowlist  only the pinned and forwarded names reach the stub; the fake
 #                GITHUB_TOKEN, OPENROUTER_API_KEY and SLACK_BOT_TOKEN never do
+#     usage-log  an exported TA_ASK_USAGE_LOG reaches the stub; unexported,
+#                the allowlist case proves it does not
 #     argv-cwd   exactly `ask <instance> <question>`, run from <dir>/home
 #     role       `--role cto` seeds instructions.md from the cto template;
 #                no `--role` and no instructions.md refuses
@@ -34,6 +36,7 @@ LAUNCHER="$SCRIPT_DIR/sandbox_assistants_ask.sh"
 WORK="$(mktemp -d /tmp/tasb.XXXXXX)"
 WORK="$(cd "$WORK" && pwd -P)"
 DAEMON=""
+USAGE_LOG=""
 cleanup() {
   if [ -n "$DAEMON" ]; then kill "$DAEMON" 2>/dev/null || true; fi
   rm -rf "$WORK"
@@ -75,13 +78,14 @@ STUB
 chmod +x "$STUB"
 
 # run NAME ARGS...: launcher with polluted caller env; sets $RC, output in
-# $WORK/NAME.out.
+# $WORK/NAME.out. A non-empty $USAGE_LOG exports TA_ASK_USAGE_LOG to it.
 run() {
   local name="$1"
   shift
   RC=0
   # The optional forwarded names are unset so the allowlist is exact.
-  env -u LANG -u LC_ALL -u RUST_LOG -u TMPDIR \
+  env -u LANG -u LC_ALL -u RUST_LOG -u TMPDIR -u TA_ASK_USAGE_LOG \
+    ${USAGE_LOG:+"TA_ASK_USAGE_LOG=$USAGE_LOG"} \
     GITHUB_TOKEN=ghp_fake OPENROUTER_API_KEY=sk-or-fake SLACK_BOT_TOKEN=xoxb-fake \
     TCODE_MOCK_LLM=echo SANDBOX_IDLE_WAIT_SECS=2 \
     "$LAUNCHER" --bin "$STUB" "$@" > "$WORK/$name.out" 2>&1 || RC=$?
@@ -135,6 +139,17 @@ if [ "$RC" -ne 1 ] || ! grep -q '.env.local' "$WORK/envl.out"; then fail "refusa
 [ ! -e "$WORK/envl/inner/stub.argv" ] || fail "refusals: ta ran under an ancestor .env.local"
 run slash --dir "$WORK/s1" --dry-run "a/b" hi
 [ "$RC" -eq 1 ] || fail "refusals: instance id with / exit $RC, want 1"
+
+# --- usage-log (#12453) ------------------------------------------------
+dir="$WORK/s5"
+mkdir -p "$dir"
+USAGE_LOG="$dir/usage.jsonl"
+run s5 --dir "$dir" --role personal personal hi
+USAGE_LOG=""
+[ "$RC" -eq 0 ] || fail "usage-log: exit $RC: $(cat "$WORK/s5.out")"
+grep -qx "TA_ASK_USAGE_LOG=$dir/usage.jsonl" "$dir/stub.env" \
+  || fail "usage-log: exported TA_ASK_USAGE_LOG did not reach the stub"
+grep -q 'OPENROUTER_API_KEY' "$dir/stub.env" && fail "usage-log: OPENROUTER_API_KEY leaked"
 
 # --- dry-run ------------------------------------------------------------
 dir="$WORK/s4"
