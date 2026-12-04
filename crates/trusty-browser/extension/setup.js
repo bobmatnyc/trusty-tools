@@ -45,6 +45,8 @@ async function request(message) {
 const REMEDIES = {
   host_parent_not_chrome: "Trusty Browser could not confirm this is Google Chrome from /Applications."
     + " If Chrome updated while it was running, relaunch Chrome (quit it, then open it again) and click Connect.",
+  // #12436: Test: tests/js/popup.test.mjs `a pending Chrome update says relaunch, then the reason code`.
+  host_chrome_update_pending: "Chrome has an update waiting. Relaunch Chrome, then Connect",
 };
 function errorMessage(error) {
   if (/native messaging host|enrollment disconnected|BrowserDisconnected/i.test(error.message)) {

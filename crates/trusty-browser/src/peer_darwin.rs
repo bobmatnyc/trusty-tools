@@ -391,7 +391,8 @@ fn own_exe() -> io::Result<PathBuf> {
 /// may pair a profile. What: `host_not_native_host` (unreadable identity or a
 /// different executable/argv), `host_parent_not_chrome`, `host_unsafe_flag`,
 /// `host_timeout` (codesign over 5 s), `host_codesign` (signature failed, or
-/// the peer's PID/parent changed during the check).
+/// the peer's PID/parent changed during the check), `host_chrome_update_pending`
+/// (codesign failed and Chrome must relaunch into an update waiting on disk).
 /// Test: `enroll-host-refused` in `captured_exchanges_replay_byte_identically`.
 #[cfg(target_os = "macos")]
 pub fn verify_chrome_host(sock: &impl AsRawFd, state: &Path) -> Result<(), HostRefused> {

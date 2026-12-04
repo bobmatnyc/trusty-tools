@@ -4,8 +4,10 @@
 //! keeps running fails `codesign -v -R=<requirement> <pid>` with "invalid
 //! Info.plist": codesign's dynamic check also re-reads the bundle on disk,
 //! whose Info.plist no longer matches the running code (#12436).
-//! What: [`parent_signature`] runs codesign. The probe reads of the kernel's
-//! record of the running code (`csops`) and the bundle's Info.plist sit behind
+//! What: [`parent_signature`] runs codesign; a failure is always a refusal.
+//! The kernel's record of the running code (`csops`) and the bundle's
+//! Info.plist only choose its code: [`UPDATE_PENDING`] ("relaunch Chrome")
+//! when an update waits on disk, else `host_codesign`. The OS reads sit behind
 //! [`SignatureProbe`] so tests can reproduce the updated-on-disk state.
 //! Test: `chrome_signature_tests.rs`.
 
@@ -89,14 +91,46 @@ impl SignatureProbe for SystemProbe {
     }
 }
 
+/// The refusal code when Chrome must relaunch into an update waiting on disk.
+pub const UPDATE_PENDING: &str = "host_chrome_update_pending";
+/// Its text; the popup shows the same sentence, then the code.
+pub const UPDATE_PENDING_TEXT: &str = "Chrome has an update waiting. Relaunch Chrome, then Connect";
+
+/// True when the running code is the pinned one and the Info.plist sealed in
+/// it is not the one on disk. Any read error is `false`.
+fn update_waiting(probe: &impl SignatureProbe, pid: i32, pin: &SignerPin<'_>) -> bool {
+    use sha2::{Digest, Sha256};
+    let Ok(kernel) = probe.kernel(pid) else {
+        return false;
+    };
+    if kernel.identifier.as_deref() != Some(pin.identifier) || kernel.team.as_deref() != pin.team {
+        return false;
+    }
+    let Some(sealed) = kernel.info_plist_hash.as_deref() else {
+        return false;
+    };
+    let Ok(disk) = probe.disk_info_plist() else {
+        return false;
+    };
+    Sha256::digest(&disk).get(..sealed.len()) != Some(sealed)
+}
+
 /// The parent's code-signature verdict.
 ///
 /// Why: the enrollment check's identity proof is Chrome's code signature
-/// against [`CHROME_REQUIREMENT`]; a failure is `host_codesign` and a codesign
-/// over 5 s is `host_timeout`. A codesign error never accepts.
-/// What: `Ok(())` when codesign passes; otherwise the refusal.
-/// Test: `a_bad_signature_is_refused_host_codesign`,
-/// `a_codesign_error_is_never_an_accept`.
+/// against [`CHROME_REQUIREMENT`]. codesign also re-reads the bundle on disk,
+/// so a Chrome running under a waiting update fails it, and the owner saw a
+/// bare `host_codesign` with no hint to relaunch (#12436).
+/// What: codesign passes, `Ok(())`; over 5 s, `host_timeout`; any other
+/// codesign error, `host_not_native_host`. codesign fails: always a refusal.
+/// Its code is [`UPDATE_PENDING`] when the kernel's record names the pinned
+/// identifier and team and seals an Info.plist that differs from the one on
+/// disk; otherwise, including any read error, `host_codesign`.
+/// Test: `a_chrome_like_record_under_a_waiting_update_is_refused_update_pending`,
+/// `a_bad_signature_is_refused_host_codesign`,
+/// `a_read_error_falls_back_to_host_codesign`,
+/// `a_codesign_error_is_never_an_accept`,
+/// `an_app_updated_on_disk_while_running_is_refused_update_pending`.
 pub fn parent_signature(
     probe: &impl SignatureProbe,
     pid: i32,
@@ -104,6 +138,10 @@ pub fn parent_signature(
 ) -> Result<(), HostRefused> {
     match probe.codesign(pid, pin.requirement) {
         Ok(true) => Ok(()),
+        // #12436: the kernel record only picks the refusal code; a failed codesign never accepts.
+        Ok(false) if update_waiting(probe, pid, pin) => {
+            Err(HostRefused::new(UPDATE_PENDING, UPDATE_PENDING_TEXT))
+        }
         Ok(false) => Err(HostRefused::new(
             "host_codesign",
             "Chrome code identity could not be verified",
