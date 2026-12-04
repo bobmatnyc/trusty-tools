@@ -1795,8 +1795,42 @@ assert_eq "ci.yml pull_request types are exactly opened/synchronize/reopened/edi
 assert_eq "ci.yml pull_request trigger does not list ready_for_review" "0" \
   "$(pr_trigger_block "${CI_WF:-.github/workflows/ci.yml}" | grep -cE '^    types:.*ready_for_review' || true)"
 # shellcheck disable=SC2126  # `grep -c` over several files prints one count per file
-assert_eq "no workflow gates a job or step on pull_request.draft" "0" \
-  "$(grep -hE '^[[:space:]]*(- )?if:.*pull_request\.draft' "${CI_WF_DIR:-.github/workflows}"/*.yml | wc -l | tr -d ' ')"
+assert_eq "ci.yml gates no job or step on pull_request.draft" "0" \
+  "$(grep -hE '^[[:space:]]*(- )?if:.*pull_request\.draft' "${CI_WF:-.github/workflows/ci.yml}" | wc -l | tr -d ' ')"
+
+# Every OTHER pull_request workflow: `ready_for_review` is listed if and only if
+# the workflow skips drafts (#12632). A workflow that runs on drafts already
+# produced its result, so the ready flip is a redundant run (13-16 per flip). A
+# workflow that skips drafts needs the flip, or a draft->ready PR with no push
+# never gets that run and a required context stays missing. So a workflow that
+# gains a draft gate must regain the type, and one that loses its gate must
+# drop it. A draft gate is a job/step `if:` naming `pull_request.draft`, or a
+# `uses: ./.github/workflows/` call (a gate there is invisible here, so that
+# shape is refused rather than guessed).
+echo
+echo "pull_request workflows: ready_for_review iff draft-gated (#12632):"
+rfr_checked=0
+for wf in "${CI_WF_DIR:-.github/workflows}"/*.yml; do
+  grep -qE '^[[:space:]]+pull_request:' "${wf}" || continue
+  wf_has_gate=no
+  if grep -qE '^[[:space:]]*(- )?if:.*pull_request\.draft' "${wf}"; then
+    wf_has_gate=yes
+  fi
+  assert_eq "$(basename "${wf}"): no reusable-workflow call hides a draft gate" "0" \
+    "$(grep -cE '^[[:space:]]*uses:[[:space:]]*\./\.github/workflows/' "${wf}" || true)"
+  wf_has_rfr=no
+  if pr_trigger_block "${wf}" | grep -qE '^    types:.*ready_for_review'; then
+    wf_has_rfr=yes
+  fi
+  assert_eq "$(basename "${wf}"): lists ready_for_review iff draft-gated" \
+    "${wf_has_gate}" "${wf_has_rfr}"
+  rfr_checked=$((rfr_checked + 1))
+done
+rfr_found=no
+if [ "${rfr_checked}" -gt 0 ]; then
+  rfr_found=yes
+fi
+assert_eq "the loop found pull_request workflows to check" "yes" "${rfr_found}"
 
 # ---------------------------------------------------------------------------
 # ci-website-relevance.sh, and website-tests.yml's use of it
