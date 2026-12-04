@@ -35,7 +35,7 @@ function el() {
 }
 const byId = {};
 global.document = { getElementById: (id) => (byId[id] = byId[id] || el()), createElement: () => el(),
-  createTextNode: (t) => ({ textContent: t }) };
+  createElementNS: () => el(), createTextNode: (t) => ({ textContent: t }) };
 global.window = global;
 global.EventSource = function () { return { addEventListener() {}, close() {} }; };
 const turns = { uat: [{ turn_id: "t1", at: "09:00", question: "q1", answer: "a1" },

@@ -148,6 +148,7 @@ TRANSCRIPT_STEPS = r"""
   out.previews = all(reply, (x) => x.className === "fpreview").map((x) => x.textContent);
   out.file_imgs = all(reply, (x) => x.tagName === "img").map((x) => x.src);
   out.header = { title: byId["thread-title"].textContent, host: byId["hdr-host"].textContent, project: byId["hdr-project"].textContent };
+  out.placeholder = byId.text.placeholder;
   // A saved turn renders the same way when its thread is opened.
   listBody = { threads: [{ id: "thr_s", assistant: "uat", name: "Saved", project: "notes", parent: null, updated: 1, turn_count: 1 }], assistants: ["uat"] };
   threadBody = { id: "thr_s", assistant: "uat", name: "Saved", project: "notes", project_source: "root", parent: null,
@@ -194,7 +195,7 @@ class TranscriptClientTests(unittest.TestCase):
         self.assertRegex(fold["steps"][1], r"^Tool step 1 · done")
 
     def test_the_result_is_short_prose_led_by_the_produced_files(self) -> None:
-        self.assertEqual(self.got["reply_order"], ["meta", "fold", "files", "bubble"])
+        self.assertEqual(self.got["reply_order"], ["fold", "files", "bubble", "extra", "actions"])  # #12453: actions below
         self.assertEqual(self.got["result"], "The plan is ready.")
         self.assertEqual(self.got["files"], [["weekly-plan.md", "/api/assistants/uat/threads/thr_x/files/weekly-plan.md"],
                                              ["board.png", "/api/assistants/uat/threads/thr_x/files/board.png"]])
@@ -204,11 +205,12 @@ class TranscriptClientTests(unittest.TestCase):
     def test_the_owner_message_is_a_bubble_with_thumbnails_above_it(self) -> None:
         o = self.got["owner"]
         self.assertIn("owner", o["cls"])
-        self.assertEqual(o["order"], ["meta", "thumbs", "bubble"])
+        self.assertEqual(o["order"], ["thumbs", "bubble", "actions"])  # #12453: no meta line
         self.assertEqual(o["thumbs"], ["/api/assistants/uat/chat/attachments/att_" + "a" * 16])
 
     def test_the_header_shows_title_host_and_project(self) -> None:
-        self.assertEqual(self.got["header"], {"title": "plan the fixture", "host": "host.example.com", "project": "project: Unsorted"})
+        self.assertEqual(self.got["header"], {"title": "plan the fixture", "host": "host.example.com", "project": "Unsorted"})
+        self.assertEqual(self.got["placeholder"], "Work on host.example.com")  # #12453
 
     def test_a_saved_turn_renders_the_same_fold(self) -> None:
         s = self.got["saved"]

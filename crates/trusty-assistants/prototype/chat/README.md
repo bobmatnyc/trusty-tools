@@ -5,7 +5,7 @@ issue #12453 (brief MB1796). It shows one thread, a composer, the assistant's
 replies, and (mock mode only) a marker while a tool call runs. The marker
 never shows the tool's name, arguments or result.
 
-An assistant selector in the header lists the assistants the backend
+An assistant selector in the header's More menu lists the assistants the backend
 serves. Each assistant keeps its own instructions label, state, history,
 clips, files and briefs: the server keys all of it by assistant id
 (`assistants.py`), and every per-assistant route sits under
@@ -43,7 +43,7 @@ Two backends:
 
 Four actions sit inside the same chat screen:
 
-- **Attach.** The composer's paperclip icon takes one file at a time; a
+- **Attach.** The composer's "+" icon takes one file at a time; a
   drop on the composer or a pasted file or image goes through the same code
   (5 MB cap per file, off while a turn runs). The turn shows a chip with the name and size. The file is written to
   `<data dir>/<assistant>/attachments/<id>-<name>` on this machine (see "Directories"), with the name stripped to
@@ -57,7 +57,7 @@ Four actions sit inside the same chat screen:
   `GET /api/docs/read` and attached by the same code as the paperclip, so the
   5 MB cap and the chip are the same. With no `--doc-root`, the icon stays
   hidden and `GET /api/docs/roots` answers an empty list. See "Document roots".
-- **Clip.** Select text in a finished reply and press `clip selection`. The
+- **Clip.** Select text in a finished reply and press the clip icon under it. The
   clip (excerpt and source turn id) appears inline in the thread with a
   checkbox. The server refuses an excerpt that is not text from that reply,
   so a clip cannot hold tool content.
@@ -74,9 +74,10 @@ Four actions sit inside the same chat screen:
   (`navigator.clipboard.writeText`, with a hidden-textarea
   `execCommand("copy")` fallback) and makes no request. The text comes from
   the preview's `copy_text` field. Copy has not been tested in a real browser.
-- **Composer.** The message field spans the row (#12594, replacing the earlier
-  three equal thirds). One box holds the paperclip icon, the field and
-  a compact Send button at its right edge. The field grows with its text up
+- **Composer.** A pill the width of the text column, about 24 px above the
+  bottom edge (#12453; #12594 before it). It holds the "+" attach icon, the
+  field (placeholder "Work on <host>") and a round Send button at its right
+  edge. There is no mic or voice button. The field grows with its text up
   to 8 lines, then scrolls; Enter sends and Shift+Enter inserts a newline. A
   file dragged over the composer shows a dashed drop-target box. The
   placeholder stays on one line and ends in an ellipsis when it does not
@@ -272,8 +273,17 @@ console. A run dir that overlaps a `--doc-root` is refused at start.
   clips quote. Produced files live in
   `<data dir>/<id>/threads/files/<thread id>/`. The owner's message is a
   right-aligned bubble with thumbnails of its image attachments above it.
-  The header shows the thread title and, beneath it, the host and the
-  project. Live mode has no tool steps or produced files: its fold reads
+  The header shows the thread title and, beneath it, "host • project".
+- Reading layout (#12453): one line on top (menu, back to the threads
+  screen, title, then New chat and More). More holds the assistant
+  selector, state, mode, connection, build label, documents link,
+  instructions, project, the brief and drawer buttons, pending files and
+  the status line. An answer is unframed, full column width, 17 px: blank
+  lines split paragraphs, `**bold**` is bold, and a bare http(s) URL is a
+  new-tab link; anything else stays literal text (DOM only, no HTML
+  strings). Under each answer: copy (browser clipboard, no request),
+  branch, clip, then the time. The owner's message is a grey pill.
+  At 820 px and below the side padding is 48 px; at 640 px and below, 16 px. Live mode has no tool steps or produced files: its fold reads
   "No tool steps reported".
 
 ## Directories
@@ -470,7 +480,11 @@ preview or `copy_text` holds tool content.
 
 `test_layout.py` measures the composer in headless Chrome at 1440 px,
 820 px and 390 px (one, three and twenty lines of text), fires file drags and
-pastes at it, and opens and closes the drawer over a scrolled chat; `test_drawer.py`
+pastes at it, opens and closes the drawer over a scrolled chat, and
+measures the reading layout (top bar, More menu and Esc, answer, owner
+pill, composer pill, spacing); `test_reply_render.py` runs the page under
+Node for the reply renderer (paragraphs, bold, links, script-like text kept
+as text) and the copy, branch and clip icons; `test_drawer.py`
 covers brief links per assistant, brief persistence and the tasks route
 against a stub console; `test_drawer_client.py` runs the page script under
 Node for the drawer, the tasks panel states and the turn activity, driven by
@@ -590,6 +604,6 @@ the files are written only. No route serves it.
 - `doc_roots.py`: the document-root guard (`DocRoots.resolve`, `listdir`, `read`, the fd walk `walk_dirs` with `open_folder` and `open_parent`, `DocRootError`).
 - `doc_routes.py`: the read-only `/api/docs/` routes and the `--doc-root` flag.
 - `origin_guard.py`: the same-origin rule (`origin_allowed`) and the `Host` rule for every GET (`host_allowed`).
-- `test_app_dirs.py`, `test_server.py`, `test_workspace.py`, `test_live.py`, `test_assistants.py`, `test_status_switch.py`, `test_viz.py`, `test_viz_client.py`, `test_drawer.py`, `test_drawer_client.py`, `test_composer_client.py`, `test_doc_roots.py`, `test_docs_client.py`, `test_get_host.py`, `test_ledger.py`, `test_longform.py`, `test_longform_failures.py`, `test_threads.py`, `test_threads_client.py`, `test_threads_view.py`, `test_transcript.py`: the browser-free tests.
-- `test_layout.py`: composer, drawer and document-picker layout in headless Chrome (skipped without Chrome).
+- `test_app_dirs.py`, `test_server.py`, `test_workspace.py`, `test_live.py`, `test_assistants.py`, `test_status_switch.py`, `test_viz.py`, `test_viz_client.py`, `test_drawer.py`, `test_drawer_client.py`, `test_composer_client.py`, `test_doc_roots.py`, `test_docs_client.py`, `test_get_host.py`, `test_ledger.py`, `test_longform.py`, `test_longform_failures.py`, `test_threads.py`, `test_threads_client.py`, `test_threads_view.py`, `test_transcript.py`, `test_reply_render.py`: the browser-free tests.
+- `test_layout.py`: composer, drawer, document-picker and reading layout in headless Chrome (skipped without Chrome).
 - `.run/`: with `--run-dir .run`, the pid file, ledger file and attachments at run time; git-ignored.
