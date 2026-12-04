@@ -20,6 +20,24 @@
 #   TMPDIR, TA_ASK_USAGE_LOG. `TCODE_MOCK_LLM=echo` answers offline with no
 #   provider key. `TA_ASK_USAGE_LOG=<absolute path>` records the ask's token
 #   usage there, to measure a live check's cost (#12453).
+#   Request record (#12655): with TCODE_MOCK_LLM=record exported, the launcher
+#   also sets TCODE_MOCK_LLM_RECORD_LOG=<dir>/mock-requests.log; the mock
+#   appends one line per model request,
+#   {"ts_ms":<epoch ms>,"call":<n per ask, from 0>,"tools":[<names>]}, and
+#   answers as echo. The daemon logs `ready at <epoch ms> ms as pid N` in the
+#   instance log when it prints `ready`; the launcher prints those lines, the
+#   record log, and `ask N start_ms=/end_ms=` around each ask.
+#   --mcp-stubs (#12655): writes <config dir>/.trusty-tools/mcp/servers.toml
+#   (config dir: <dir>/home, or --config-dir) when absent, naming three
+#   allowlisted servers, each a copy of scripts/lib/sandbox_mcp_stub.sh in
+#   <dir>/mcp-stubs: trusty-memory (memory_recall), trusty-mpm (session_list),
+#   and trusty-search (search), which starts after SANDBOX_MCP_STUB_SLOW_SECS
+#   (default 4). Local processes only; no network, Keychain or connector.
+#   Each start appends to <dir>/mcp-stubs/spawns.log.
+#   --warm (#12655): the launcher starts `ask-daemon <instance>` itself with
+#   the same env, holding its stdin (the lease) on a fifo, waits for `ready`,
+#   runs the ask twice on that one daemon (ask 2 is the warm baseline), then
+#   sends TERM to the daemon's own pid and checks it exited.
 #   Instance: the home is <dir>/home/trusty-agents/<instance>/. `--role
 #   personal|cto` writes its `instructions.md` from the crate's role template
 #   (crates/trusty-assistants/src/assistants/templates/<role>.md) when absent;
@@ -37,13 +55,15 @@
 #   trusty-assistants sources refuses (scripts/lib/bin_fresh.sh).
 #
 # Usage: scripts/sandbox_assistants_ask.sh [--bin PATH] [--dir DIR]
-#            [--role personal|cto] [--allow-stale] [--dry-run]
-#            INSTANCE QUESTION
+#            [--role personal|cto] [--mcp-stubs] [--warm] [--allow-stale]
+#            [--dry-run] INSTANCE QUESTION
 #   --bin PATH     the ta binary (default: $CARGO_TARGET_DIR/debug/ta, else
 #                  `ta` on PATH)
 #   --dir DIR      an existing sandbox directory (default: a new mktemp -d
 #                  under /tmp); must not be, or resolve to, the real home
 #   --role ROLE    seed the instance's instructions from the ROLE template
+#   --mcp-stubs    seed the stub MCP servers described above
+#   --warm         keep one daemon for two asks, then stop it by pid
 #   --allow-stale  run a build artifact older than its sources, with a warning
 #   --dry-run      print the exact env and argv, then exit 0; runs nothing
 # Exit: the ask's status; 1 on a refusal or when the daemon did not exit idle;
@@ -77,7 +97,7 @@ die() {
 
 usage() {
   echo "  install paths (#11821): [--projects-root PATH] [--config-dir PATH], inside --dir" >&2
-  echo "usage: scripts/sandbox_assistants_ask.sh [--bin PATH] [--dir DIR] [--role personal|cto] [--allow-stale] [--dry-run] INSTANCE QUESTION" >&2
+  echo "usage: scripts/sandbox_assistants_ask.sh [--bin PATH] [--dir DIR] [--role personal|cto] [--mcp-stubs] [--warm] [--allow-stale] [--dry-run] INSTANCE QUESTION" >&2
   exit 2
 }
 
@@ -136,6 +156,8 @@ idle() {
 BIN=""
 DIR=""
 ROLE=""
+MCP_STUBS=0
+WARM=0
 DRY_RUN=0
 ALLOW_STALE=0
 POSITIONAL=()
@@ -147,6 +169,8 @@ while [ "$#" -gt 0 ]; do
     --projects-root) [ "$#" -ge 2 ] || usage; SIP_PROJECTS="$2"; shift 2 ;;
     --config-dir) [ "$#" -ge 2 ] || usage; SIP_CONFIG="$2"; shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
+    --mcp-stubs) MCP_STUBS=1; shift ;;
+    --warm) WARM=1; shift ;;
     --allow-stale) ALLOW_STALE=1; shift ;;
     -h|--help) usage ;;
     -*) echo "sandbox_assistants_ask: unknown argument: $1" >&2; usage ;;
@@ -235,6 +259,12 @@ for name in $FORWARDED; do
     ENV_WORDS+=("$name=${!name}")
   fi
 done
+# #12655: the record mock's log is the launcher's to place.
+RECORD_LOG=""
+if [ "${EXPORTED#* TCODE_MOCK_LLM }" != "$EXPORTED" ] && [ "${TCODE_MOCK_LLM:-}" = record ]; then
+  RECORD_LOG="$SANDBOX/mock-requests.log"
+  ENV_WORDS+=("TCODE_MOCK_LLM_RECORD_LOG=$RECORD_LOG")
+fi
 ARGV=("$BIN" ask "$INSTANCE" "$QUESTION")
 
 echo "sandbox_assistants_ask: sandbox dir: $SANDBOX"
@@ -243,6 +273,7 @@ echo "sandbox_assistants_ask: socket: $SOCKET"
 echo "sandbox_assistants_ask: env -i:"
 for w in "${ENV_WORDS[@]}"; do echo "  $w"; done
 echo "sandbox_assistants_ask: argv: ${ARGV[*]}"
+[ "$WARM" -eq 0 ] || echo "sandbox_assistants_ask: --warm: daemon argv: $BIN ask-daemon $INSTANCE; the ask runs twice"
 
 # #11821 P6a: admit only install paths inside the sandbox dir.
 sip_check sandbox_assistants_ask "$SANDBOX" || exit 1
@@ -260,8 +291,88 @@ if [ -n "$ROLE" ] && [ ! -f "$INSTANCE_HOME/instructions.md" ]; then
 fi
 [ -f "$INSTANCE_HOME/instructions.md" ] || die "no $INSTANCE_HOME/instructions.md; pass --role"
 
+# Milliseconds since the epoch; bash 3.2 and BSD date have no %N.
+now_ms() { perl -MTime::HiRes=time -e 'printf "%d\n", time() * 1000'; }
+
+# #12655: stub MCP servers under allowlisted names, local processes only.
+seed_mcp_stubs() {
+  local cfg="$SANDBOX/home" stubs="$SANDBOX/mcp-stubs" toml entry
+  local slow="${SANDBOX_MCP_STUB_SLOW_SECS:-4}"
+  case "$slow" in ''|*[!0-9]*) die "SANDBOX_MCP_STUB_SLOW_SECS must be whole seconds: $slow" ;; esac
+  case "$SANDBOX" in *'"'*|*\\*) die "--mcp-stubs: the sandbox path holds a quote or backslash: $SANDBOX" ;; esac
+  if [ -n "$SIP_PROJECTS$SIP_CONFIG" ]; then
+    sip_config_dir sandbox_assistants_ask "$SANDBOX" || exit 1
+    cfg="$SIP_CONFIG_DIR"
+  fi
+  toml="$cfg/.trusty-tools/mcp/servers.toml"
+  if [ -e "$toml" ]; then
+    echo "sandbox_assistants_ask: --mcp-stubs: $toml exists; left unchanged"
+    return 0
+  fi
+  mkdir -p "$stubs" "${toml%/*}"
+  cp "$SCRIPT_DIR/lib/sandbox_mcp_stub.sh" "$stubs/stub.sh"
+  chmod 700 "$stubs/stub.sh"
+  : > "$toml"
+  for entry in "trusty-memory memory_recall 0" "trusty-mpm session_list 0" "trusty-search search $slow"; do
+    # shellcheck disable=SC2086  # three words by construction
+    set -- $entry
+    printf '[[servers]]\nname = "%s"\n[servers.transport]\ntype = "stdio"\ncommand = "%s"\nargs = ["%s", "%s", "%s", "%s"]\n\n' \
+      "$1" "$stubs/stub.sh" "$1" "$2" "$3" "$stubs/spawns.log" >> "$toml"
+  done
+  echo "sandbox_assistants_ask: --mcp-stubs: wrote $toml (trusty-memory, trusty-mpm, trusty-search after ${slow}s)"
+}
+
+# run_ask N: one `ta ask`, bracketed by epoch-ms stamps; a failure sets STATUS.
+run_ask() {
+  local rc=0
+  echo "sandbox_assistants_ask: ask $1 start_ms=$(now_ms)"
+  (cd "$SANDBOX/home" && env -i "${ENV_WORDS[@]}" "${ARGV[@]}") || rc=$?
+  echo "sandbox_assistants_ask: ask $1 end_ms=$(now_ms) exit=$rc"
+  [ "$rc" -eq 0 ] || STATUS=$rc
+}
+
+# #12655 --warm: start the daemon here, holding its stdin lease on fd 3.
+DAEMON_PID=""
+start_daemon() {
+  local lease="$SANDBOX/daemon.lease" out="$SANDBOX/daemon.stdout" waited=0
+  [ ! -e "$SOCKET" ] || die "--warm: $SOCKET already exists; it needs a cold start"
+  rm -f "$lease" "$out"
+  mkfifo "$lease"
+  mkdir -p "$DATA"
+  (cd "$SANDBOX/home" && umask 077 && exec env -i "${ENV_WORDS[@]}" "$BIN" ask-daemon "$INSTANCE" <"$lease" >"$out" 2>>"$LOG") &
+  DAEMON_PID=$!
+  exec 3>"$lease"
+  while [ "$waited" -lt 150 ] && ! grep -qx ready "$out" 2>/dev/null && is_alive "$DAEMON_PID"; do
+    sleep 0.1
+    waited=$((waited + 1))
+  done
+  if ! grep -qx ready "$out" 2>/dev/null; then
+    stop_daemon
+    die "--warm: daemon pid $DAEMON_PID printed no ready line within 15s; its log is $LOG"
+  fi
+  echo "sandbox_assistants_ask: --warm: daemon pid $DAEMON_PID ready"
+}
+
+# Stop the --warm daemon by its own pid, never by name; release the lease.
+stop_daemon() {
+  if [ -n "$DAEMON_PID" ] && is_alive "$DAEMON_PID" && owned_daemon "$DAEMON_PID"; then
+    kill -TERM "$DAEMON_PID" 2>/dev/null || true
+    echo "sandbox_assistants_ask: --warm: sent TERM to daemon pid $DAEMON_PID"
+  fi
+  exec 3>&-
+}
+
+[ "$MCP_STUBS" -eq 0 ] || seed_mcp_stubs
+
 STATUS=0
-(cd "$SANDBOX/home" && env -i "${ENV_WORDS[@]}" "${ARGV[@]}") || STATUS=$?
+if [ "$WARM" -eq 1 ]; then
+  start_daemon
+  run_ask 1
+  run_ask 2
+  stop_daemon
+else
+  run_ask 1
+fi
 echo "sandbox_assistants_ask: ask exit: $STATUS"
 
 waited=0
@@ -271,7 +382,15 @@ while [ "$waited" -lt $((IDLE_WAIT_SECS * 10)) ] && ! idle; do
 done
 if [ -f "$LOG" ]; then
   echo "sandbox_assistants_ask: daemon lifecycle:"
-  grep -E ': serving | exited \(' "$LOG" | sed 's/^/  /' || true
+  grep -E ': ready at |: serving | exited \(' "$LOG" | sed 's/^/  /' || true
+fi
+if [ -n "$RECORD_LOG" ]; then
+  echo "sandbox_assistants_ask: model requests ($RECORD_LOG):"
+  sed 's/^/  /' "$RECORD_LOG" 2>/dev/null || echo "  (none recorded)"
+fi
+if [ -f "$SANDBOX/mcp-stubs/spawns.log" ]; then
+  echo "sandbox_assistants_ask: MCP stub starts:"
+  sed 's/^/  /' "$SANDBOX/mcp-stubs/spawns.log"
 fi
 if idle; then
   echo "sandbox_assistants_ask: idle: no daemon serves $INSTANCE and its sockets are gone"

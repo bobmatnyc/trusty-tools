@@ -81,9 +81,12 @@ pub async fn run_daemon(raw_id: &str) -> Result<(), AskDaemonError> {
             tracing::warn!(error = %e, "ask daemon: no engine; MCP servers start with the first ask")
         }
     }
+    // #12655: the live check reads t(ready) from the instance log.
+    let ready_ms = epoch_ms();
     announce(READY_LINE)?;
     silence_stdout();
     let pid = std::process::id();
+    log_line(&ready_log_line(&id, pid, ready_ms));
     log_line(&format!(
         "ask daemon `{id}`: serving {} as pid {pid}",
         socket.display()
@@ -106,6 +109,26 @@ pub async fn run_daemon(raw_id: &str) -> Result<(), AskDaemonError> {
         "ask daemon `{id}`: pid {pid} exited ({summary:?})"
     ));
     Ok(())
+}
+
+/// Milliseconds since the Unix epoch; 0 on a clock before it.
+fn epoch_ms() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis())
+}
+
+/// The instance-log line stamped when the daemon printed `ready`.
+///
+/// Why: #12655 — the `ta ask` client reads the stdout `ready` line, so a live
+/// check cannot see when it came; this separate stderr line carries the time
+/// and leaves the stdout contract unchanged.
+/// What: ``ask daemon `<id>`: ready at <epoch ms> ms as pid <pid>``. It holds
+/// neither `: serving ` nor ` exited (`, the substrings the launcher and the
+/// tests count.
+/// Test: `tests::the_ready_log_line_carries_epoch_ms_and_pid`.
+pub(super) fn ready_log_line(id: &str, pid: u32, ready_ms: u128) -> String {
+    format!("ask daemon `{id}`: ready at {ready_ms} ms as pid {pid}")
 }
 
 /// Append one lifecycle line to stderr in a single write, so lines from
