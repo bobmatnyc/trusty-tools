@@ -45,6 +45,8 @@ mod client;
 mod debug_capture;
 mod dispatch;
 mod identity;
+// #12518: OpenAI-compatible rejected-field retry and its log line.
+mod rejected_field;
 mod response_ext;
 mod tool_call_extractor;
 

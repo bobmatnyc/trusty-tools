@@ -94,6 +94,9 @@ pub fn load_md_agent(path: &Path) -> anyhow::Result<AgentConfig> {
     let raw = std::fs::read_to_string(path)
         .map_err(|e| anyhow::anyhow!("failed to read agent file {}: {e}", path.display()))?;
     config.permissions = crate::permissions::parse_permissions(&path.display().to_string(), &raw)?;
+    // #12518: the nearest `provider:` along the `extends:` chain that gave
+    // this agent its `model` (leaf wins). An unknown name fails the load.
+    config.agent.provider = chain_provider(name, source_dir)?;
     if config.permissions.is_none() {
         config.permissions = deployed_roster_permissions(name, &raw)?;
     }
@@ -170,6 +173,7 @@ pub(crate) fn project_embedded_md(default_name: &str, raw: &str) -> anyhow::Resu
     // #7948: a bundled agent's block is enforced like a disk agent's.
     config.permissions =
         crate::permissions::parse_permissions(&format!("embedded agent '{default_name}'"), raw)?;
+    config.agent.provider = frontmatter_provider(default_name, raw)?;
     Ok(config)
 }
 
@@ -274,6 +278,7 @@ fn project_in_memory_catalog(
     })?;
     config.permissions =
         crate::permissions::parse_permissions(&format!("embedded tm-catalog agent '{name}'"), own)?;
+    config.agent.provider = frontmatter_provider(name, own)?;
     Ok(config)
 }
 
@@ -291,6 +296,79 @@ fn own_catalog_source<'a>(name: &str, entries: &[(&'a str, &'a str)]) -> Option<
         .rev()
         .find(|(file, _)| key(file) == wanted)
         .map(|(_, md)| *md)
+}
+
+/// The nearest `provider:` along an agent's `extends:` chain (#12518).
+///
+/// Why: `compose_agent` merges `model` down the chain but drops keys it does
+/// not know, so a child of a `provider: bedrock` parent kept the parent's
+/// model and lost its backend.
+/// What: walks the same chain `compose_agent` resolves (`<extends>.md` in
+/// `source_dir`, matched case-insensitively), leaf first, and returns the
+/// first document's `provider:`. Each document is checked by
+/// [`frontmatter_provider`], so an unknown name anywhere it is read fails.
+/// The walk stops at the chain's root or a missing parent (compose has
+/// already rejected cycles and missing parents for this agent).
+/// Test: `agents::md_loader::tests::extends_child_inherits_the_parents_provider_and_leaf_wins`.
+fn chain_provider(
+    name: &str,
+    source_dir: &Path,
+) -> anyhow::Result<Option<crate::provider::RouteProvider>> {
+    let sources = trusty_agents_common::agents::builder::build_source_map(source_dir);
+    let mut current = name.to_lowercase();
+    let mut visited: Vec<String> = Vec::new();
+    while let Some(path) = sources.get(&current) {
+        if visited.contains(&current) {
+            break;
+        }
+        let raw = std::fs::read_to_string(path)
+            .map_err(|e| anyhow::anyhow!("failed to read agent file {}: {e}", path.display()))?;
+        if let Some(provider) = frontmatter_provider(&path.display().to_string(), &raw)? {
+            return Ok(Some(provider));
+        }
+        visited.push(current);
+        match agent_metadata_from_str(&raw).extends {
+            Some(parent) => current = parent.trim().to_lowercase(),
+            None => break,
+        }
+    }
+    Ok(None)
+}
+
+/// The `provider:` key of a document's own front matter (#12518).
+///
+/// Why: `AgentMetadata` (trusty-agents-common) has no provider field, and the
+/// front matter is the only place an agent declares its config, so tcode
+/// reads this one key itself, the way `permissions:` is read from the bytes.
+/// What: scans the leading `---` block for an unindented `provider:` line;
+/// the value (quotes trimmed) parses as a `RouteProvider`. Absent or empty
+/// is `None`; an unknown name is an `Err` naming `label`.
+/// Test: `agents::md_loader::tests::front_matter_provider_routes_the_agent_model`,
+/// `agents::md_loader::tests::unknown_front_matter_provider_fails_the_load`,
+/// `agents::md_loader::tests::extends_child_inherits_the_parents_provider_and_leaf_wins`,
+/// `plugins::agents::tests::plugin_agent_provider_routes_and_unknown_fails`.
+pub(crate) fn frontmatter_provider(
+    label: &str,
+    raw: &str,
+) -> anyhow::Result<Option<crate::provider::RouteProvider>> {
+    let mut lines = raw.lines();
+    if lines.next().map(str::trim) != Some("---") {
+        return Ok(None);
+    }
+    for line in lines.take_while(|l| l.trim() != "---") {
+        let Some(value) = line.strip_prefix("provider:") else {
+            continue;
+        };
+        let value = value.trim().trim_matches(|c| c == '"' || c == '\'');
+        if value.is_empty() {
+            return Ok(None);
+        }
+        return value
+            .parse()
+            .map(Some)
+            .map_err(|e| anyhow::anyhow!("agent {label}: {e}"));
+    }
+    Ok(None)
 }
 
 /// Strip the leading YAML frontmatter block from a composed agent document.
@@ -391,6 +469,9 @@ pub(crate) fn project_to_agent_config(
             name: meta.name.unwrap_or_else(|| default_name.to_string()),
             role: meta.role,
             model: meta.model,
+            // #12518: `AgentMetadata` has no provider; the loaders set it from
+            // the document's own `provider:` line (`frontmatter_provider`).
+            provider: None,
             description: meta.description,
         },
         llm: LlmParams {
@@ -1009,6 +1090,86 @@ mod tests {
         assert!(
             cfg.permissions.is_none(),
             "a hand-authored card must not inherit the roster's rules"
+        );
+    }
+
+    /// Why (#12518): agents load only from `.md` front matter, so the
+    /// provider must be declarable there and must route the agent's model.
+    /// What: an agent file with `model: us.moonshotai.kimi-k3` and
+    /// `provider: bedrock`, loaded through `resolve_agent`, resolves to the
+    /// Bedrock slug.
+    /// Test: this test.
+    #[test]
+    fn front_matter_provider_routes_the_agent_model() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(
+            dir.path().join("kimi.md"),
+            "---\nname: kimi\nmodel: us.moonshotai.kimi-k3\nprovider: bedrock\n---\n\nBody.\n",
+        )
+        .expect("write agent");
+        let config = crate::agents::resolve_agent(dir.path(), "kimi").expect("agent loads");
+        assert_eq!(
+            config.agent.provider,
+            Some(crate::provider::RouteProvider::Bedrock)
+        );
+        assert_eq!(
+            crate::provider::resolve_model(&config, None),
+            "bedrock/us.moonshotai.kimi-k3"
+        );
+    }
+
+    /// Why (#12518): an unknown provider must fail the agent load, never
+    /// fall back to slug routing.
+    /// What: `provider: azure` makes `resolve_agent` return an error naming it.
+    /// Test: this test.
+    #[test]
+    fn unknown_front_matter_provider_fails_the_load() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(
+            dir.path().join("bad.md"),
+            "---\nname: bad\nmodel: m\nprovider: azure\n---\n\nBody.\n",
+        )
+        .expect("write agent");
+        let err = crate::agents::resolve_agent(dir.path(), "bad").expect_err("unknown provider");
+        assert!(
+            format!("{err:#}").contains("unknown provider `azure`"),
+            "{err:#}"
+        );
+    }
+
+    /// Why (#12518): a child inherits its parent's `model` through
+    /// `extends:`, so it must inherit the parent's `provider:` too, or it
+    /// runs on a backend nobody configured.
+    /// What: `child.md` extends `base.md` (Kimi K3 + `provider: bedrock`) and
+    /// resolves to the Bedrock slug; a leaf `provider:` wins over the parent's.
+    /// Test: this test.
+    #[test]
+    fn extends_child_inherits_the_parents_provider_and_leaf_wins() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let write = |name: &str, text: &str| {
+            std::fs::write(dir.path().join(name), text).expect("write agent")
+        };
+        write(
+            "base.md",
+            "---\nname: base\nmodel: us.moonshotai.kimi-k3\nprovider: bedrock\n---\n\nBase.\n",
+        );
+        write(
+            "child.md",
+            "---\nname: child\nextends: base\n---\n\nChild.\n",
+        );
+        write(
+            "leaf.md",
+            "---\nname: leaf\nextends: base\nprovider: openrouter\n---\n\nLeaf.\n",
+        );
+        let child = crate::agents::resolve_agent(dir.path(), "child").expect("child loads");
+        assert_eq!(
+            crate::provider::resolve_model(&child, None),
+            "bedrock/us.moonshotai.kimi-k3"
+        );
+        let leaf = crate::agents::resolve_agent(dir.path(), "leaf").expect("leaf loads");
+        assert_eq!(
+            leaf.agent.provider,
+            Some(crate::provider::RouteProvider::OpenRouter)
         );
     }
 }

@@ -1037,15 +1037,17 @@ impl AgentLoop {
     /// `cache_control` passthrough hasn't been verified never receives the
     /// marker.
     /// What: `true` only when `self.config.mode == HarnessMode::DailyDriver`
-    /// AND `crate::provider::provider_for(&self.config.model)
-    /// .supports_prompt_caching()` is `true`.
+    /// AND `crate::provider::pair_capabilities(&self.config.model)
+    /// .prompt_caching` is `true` (#12518; the backend's own answer for a
+    /// pair with no table row).
     /// Test: `agent_loop::tests::daily_driver_anthropic_model_marks_cache_breakpoints`,
     /// `agent_loop::tests::daily_driver_bedrock_model_marks_cache_breakpoints`,
     /// `agent_loop::tests::parity_mode_never_marks_cache_breakpoints`,
     /// `agent_loop::tests::non_anthropic_model_never_marks_cache_breakpoints`.
     fn prompt_cache_enabled(&self) -> bool {
+        // #12518: the pair table, not the backend, says whether this caches.
         self.config.mode == HarnessMode::DailyDriver
-            && crate::provider::provider_for(&self.config.model).supports_prompt_caching()
+            && crate::provider::pair_capabilities(&self.config.model).prompt_caching
     }
 
     /// Convert the registry's raw JSON schemas into typed `ToolDefinition`s.

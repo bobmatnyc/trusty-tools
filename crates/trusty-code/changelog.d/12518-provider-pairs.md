@@ -1,0 +1,7 @@
+Added
+
+- A provider can be named beside each model: `run-task --pm-provider <p>` and `--engineer-provider <p>`, a `provider:` line in an agent's `.md` front matter, and `pm_provider`/`provider_override` on `task.run`. Accepted names are `openrouter`, `bedrock`, `fireworks`, `together`, `atlascloud` and `local` (alias `ollama`); an unknown name is rejected. With no provider set, the slug prefix still picks the backend. With one set, it picks the backend even for a model id with no prefix, such as `us.moonshotai.kimi-k3` on Bedrock. A provider given without a model keeps each agent's own model and changes only the backend; a provider for an agent that does not load is an error (#12518).
+
+- A per provider + model capability table says whether a pair accepts prompt caching and `temperature`, whether it replays reasoning, and its minimum `max_tokens`. Requests are shaped from it before they are sent: Amazon Ergo on Bedrock gets no cache markers, no `temperature` and `max_tokens` of at least 8192. Rows cover Ergo 1.0 and Qwen3 Coder Next on Bedrock, Kimi K3 on Bedrock and OpenRouter, and GLM 5.3 on OpenRouter (#12518).
+
+- The OpenRouter and other OpenAI-compatible backends now retry a request without `temperature` or the cache markers when the provider rejects that field with a 400, as Bedrock already did. Every such retry, on any backend, logs a warning naming the field and the provider's reason, with secret-shaped text and AWS account ids masked (#12518).

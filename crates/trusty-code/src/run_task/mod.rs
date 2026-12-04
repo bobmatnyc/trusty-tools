@@ -14,6 +14,8 @@
 //! Test: `run_task::tests` drive the whole PM→engineer path offline.
 
 pub(crate) mod diff;
+// #12518: the per-run engineer model/provider pins, shared with `task::executor`.
+mod pinning;
 mod recorder;
 mod redelegation;
 mod report;
@@ -47,6 +49,7 @@ use crate::tools::{
     ToolRegistry, TrustySearchTool, UseSkillTool, WriteFileTool, WriteFilesTool,
 };
 
+pub(crate) use pinning::pin_delegates;
 pub use recorder::{RecordingLlmClient, SharedTranscript, TurnRecord, recording_per_agent};
 pub use redelegation::{MAX_REDELEGATIONS, RedelegationCapSignal};
 pub use report::{ExitCode, RunReport, aggregate_usage_per_role};
@@ -205,6 +208,10 @@ pub struct RunTaskParams {
     /// Optional per-run engineer model override (#1035). `None` routes the
     /// engineer via its own config model.
     pub engineer_model: Option<String>,
+    /// (#12518) Backend for the delegated agents. With `engineer_model`, the
+    /// pair is pinned on every delegation; alone, each delegate keeps its own
+    /// model on this backend (`pinning::pin_delegates`).
+    pub engineer_provider: Option<crate::provider::RouteProvider>,
     /// (#8030) Optional per-run override for the TOP-LEVEL agent's own model.
     ///
     /// Why: `--engineer-model` only rewired the delegated runner, so the
@@ -567,7 +574,7 @@ pub async fn execute_run_task(params: RunTaskParams, llm: Arc<dyn InferenceAdapt
 /// Why: The engineer must write/read/run inside the project and see the same
 /// project context as the PM. This wires a `RegistryFactory` that constructs fs +
 /// bash tools scoped to the project dir plus the project context, then routes the
-/// result through the per-run model-override seam (`apply_engineer_model_override`).
+/// result through the per-run model-override seam (`pinning::pin_delegates`).
 /// `deadline_secs` (#2207) is the SAME resolved wall-clock budget applied to the
 /// delegating PM's own loop, so a raised deadline covers the whole run, not just
 /// the PM's half of it. (#2265) The outermost layer is
@@ -630,7 +637,13 @@ fn build_engineer_runner(
     if let Some((catalog, _)) = skills_catalog {
         runner = runner.with_skills_catalog(catalog);
     }
-    let pinned = apply_engineer_model_override(Arc::new(runner), params);
+    // #12518: the model pin, or the provider alone routing each delegate.
+    let pinned = pin_delegates(
+        Arc::new(runner),
+        &params.agents_dir,
+        params.engineer_model.as_deref(),
+        params.engineer_provider,
+    );
     Arc::new(redelegation::RedelegatingRunner::new(
         pinned,
         redelegation_signal,
@@ -747,31 +760,6 @@ impl RegistryFactory for ProjectToolFactory {
     }
 }
 
-/// Apply the per-run engineer-model override to the runner, if any (#1035).
-///
-/// Why: The engineer routes to its own configured model by default. A per-run
-/// `--engineer-model` (or `TCODE_ENGINEER_MODEL`) must reroute *only* the engineer
-/// for that single run — the model-comparison harness varies the engineer model
-/// while the PM model stays fixed. Keeping the override here lets
-/// `build_engineer_runner` stay agnostic to whether a model is pinned.
-/// What: When `params.engineer_model` is `Some`, wraps the runner in a
-/// `ModelPinningRunner` that injects `RunContext.model` on every delegation;
-/// otherwise returns the runner unchanged.
-/// Test: `run_task::tests::engineer_model_swap_routes_engineer`,
-/// `two_runs_route_engineer_to_distinct_slugs`.
-fn apply_engineer_model_override(
-    runner: Arc<dyn AgentRunner>,
-    params: &RunTaskParams,
-) -> Arc<dyn AgentRunner> {
-    match &params.engineer_model {
-        Some(model) => Arc::new(ModelPinningRunner {
-            inner: runner,
-            model: model.clone(),
-        }),
-        None => runner,
-    }
-}
-
 /// Resolve an agent's model slug, honouring an optional per-run override
 /// (#1035, #1475 bug 1 fix's prerequisite).
 ///
@@ -810,43 +798,6 @@ pub fn resolve_agent_model_slug(
             resolve_model(&config, Some(&ctx))
         }
         None => resolve_model(&config, None),
-    }
-}
-
-/// An `AgentRunner` decorator that pins a fixed model for every delegation (#1035).
-///
-/// Why: `DelegateToAgentTool::execute` calls `runner.run` with a default
-/// `RunContext`, so the per-run `--engineer-model` override cannot be threaded
-/// through the tool itself. This decorator injects `RunContext.model` and forwards
-/// to `run_with_context`, so the engineer's loop routes to the pinned slug while
-/// the PM model stays fixed.
-/// What: Holds the inner runner and the pinned model; both `run` and
-/// `run_with_context` set `ctx.model` before delegating.
-/// Test: `run_task::tests::engineer_model_swap_routes_engineer`.
-struct ModelPinningRunner {
-    inner: Arc<dyn AgentRunner>,
-    model: String,
-}
-
-#[async_trait]
-impl AgentRunner for ModelPinningRunner {
-    async fn run(&self, agent_name: &str, task: &str) -> Result<AgentOutput> {
-        let ctx = RunContext {
-            model: Some(self.model.clone()),
-            ..Default::default()
-        };
-        self.inner.run_with_context(agent_name, task, &ctx).await
-    }
-
-    async fn run_with_context(
-        &self,
-        agent_name: &str,
-        task: &str,
-        ctx: &RunContext,
-    ) -> Result<AgentOutput> {
-        let mut ctx = ctx.clone();
-        ctx.model = Some(self.model.clone());
-        self.inner.run_with_context(agent_name, task, &ctx).await
     }
 }
 

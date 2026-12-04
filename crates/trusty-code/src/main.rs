@@ -225,6 +225,17 @@ enum Command {
         #[arg(long, value_name = "SLUG")]
         pm_model: Option<String>,
 
+        /// Backend for `--pm-model` (or the agent's own model): openrouter,
+        /// bedrock, fireworks, together, atlascloud, local (#12518). Unset
+        /// routes by the slug prefix. Unknown names are rejected.
+        #[arg(long, value_name = "PROVIDER")]
+        pm_provider: Option<trusty_code::provider::RouteProvider>,
+
+        /// Backend for `--engineer-model` (or the engineer's own model), as
+        /// `--pm-provider` (#12518).
+        #[arg(long, value_name = "PROVIDER")]
+        engineer_provider: Option<trusty_code::provider::RouteProvider>,
+
         /// Override the top-level loop's turn cap for this run only (#8128).
         /// Falls back to `TCODE_MAX_TURNS`, then the loop's built-in 8. Raise
         /// it for a multi-step delivery task. Applies to both execution
@@ -596,6 +607,9 @@ async fn main() -> Result<()> {
             // #8030/#8128: both reach either execution path below.
             pm_model,
             max_turns,
+            // #12518: the backend beside each model.
+            pm_provider,
+            engineer_provider,
         } => {
             if legacy_in_process {
                 // #4434: the in-process path (and the agent-name validation
@@ -614,6 +628,8 @@ async fn main() -> Result<()> {
                     no_delegate,
                     pm_model,
                     max_turns,
+                    pm_provider,
+                    engineer_provider,
                 )
                 .await
             } else {
@@ -630,6 +646,10 @@ async fn main() -> Result<()> {
                     no_delegate,
                     pm_model,
                     max_turns,
+                    cli::run_task::RunProviders {
+                        pm: pm_provider,
+                        engineer: engineer_provider,
+                    },
                 )
                 .await
                 {
