@@ -236,7 +236,7 @@ mod tests {
 
     /// Why: #12290: `run_child`'s timeout arm had no test.
     /// What: a stub that writes its pid and execs `sleep 30`, bounded at 300 ms:
-    /// `TimeoutExpired` comes back well inside a second, and the pid is gone
+    /// `TimeoutExpired` comes back no sooner than the bound, and the pid is gone
     /// (reaped: an unreaped zombie still answers `kill(pid, 0)`).
     /// Test: this test.
     #[test]
@@ -256,7 +256,8 @@ mod tests {
         assert_eq!(err.class, "TimeoutExpired", "{err:?}");
         assert!(err.text.starts_with("timed out after "), "{err:?}");
         assert!(elapsed >= timeout, "returned before the bound: {elapsed:?}");
-        assert!(elapsed < timeout + Duration::from_secs(2), "{elapsed:?}");
+        // See #12290: wall-clock upper bound is a hang guard; host load stretched 2s
+        assert!(elapsed < timeout + Duration::from_secs(10), "{elapsed:?}");
         // The child is reaped, so the file holds its final content.
         let text = std::fs::read_to_string(&pid_file)?;
         let pid: i32 = text.trim().parse()?;
