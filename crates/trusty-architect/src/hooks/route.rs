@@ -36,7 +36,7 @@ pub struct Deps<'a> {
 /// What: [`run_with`] over the loaded rules; a rule-file error is the first
 /// stderr line.
 /// Test: `no_subcommand_stdin_routing_denies_ask_user_question`,
-/// `a_bad_override_keeps_runs_and_fails_data_rules_open`.
+/// `a_malformed_override_keeps_the_embedded_deny_with_a_stderr_line`.
 pub fn run(stdin: &[u8], deps: &Deps) -> Printed {
     let (set, warn) = rules::load(deps.hooks.checkout);
     let mut out = run_with(stdin, &set, deps);

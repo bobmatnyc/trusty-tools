@@ -342,32 +342,81 @@ fn the_ac3_rule_denies_only_main_in_tm_architect() {
     );
 }
 
-/// Why: a bad override must never block a turn or drop the built-ins.
-/// What: malformed and unreadable override files load the embedded `run`
-/// rules only, with one warning naming the file; a missing file is the
-/// embedded set with no warning. Test: this test.
+fn ids(s: &RuleSet) -> Vec<&str> {
+    s.rules.iter().map(|r| r.id.as_str()).collect()
+}
+
+/// Why: a bad override must never block a turn or drop an embedded rule,
+/// the AC3 deny included (#12599).
+/// What: malformed, wrong-version, invalid-rule and unreadable override
+/// files each load the full embedded set, with one warning naming the file;
+/// a missing file is the embedded set with no warning. Test: this test.
 #[test]
-fn a_bad_override_keeps_runs_and_fails_data_rules_open() {
+fn a_bad_override_keeps_the_embedded_set() {
     let dir = tempfile::tempdir().expect("tmp");
     let (s, warn) = load(Some(dir.path()));
     assert!(warn.is_none());
-    assert!(s.rules.iter().any(|r| r.action == Action::Deny));
+    let embedded = ids(&s).into_iter().map(str::to_owned).collect::<Vec<_>>();
+    assert!(embedded.iter().any(|id| id == AC3_ID));
     let cfg = dir.path().join("config");
     std::fs::create_dir_all(&cfg).expect("mkdir");
-    std::fs::write(cfg.join("hook-rules.json"), "{\"schema_version\": 1,").expect("write");
-    let (s, warn) = load(Some(dir.path()));
-    let warn = warn.expect("warning");
-    assert!(
-        warn.contains("hook-rules.json") && warn.contains("fail open"),
-        "{warn}"
-    );
-    assert_eq!(s.rules.len(), 5);
-    assert!(s.rules.iter().all(|r| r.action == Action::Run));
-    std::fs::remove_file(cfg.join("hook-rules.json")).expect("rm");
-    std::fs::create_dir(cfg.join("hook-rules.json")).expect("dir in its place");
+    let file = cfg.join("hook-rules.json");
+    let bad_rule = json!({"schema_version": 1, "rules": [
+        rule("x", "SessionStart", json!({"caller": "any"}), "deny")]});
+    for text in [
+        "{\"schema_version\": 1,".to_owned(),
+        json!({"schema_version": 2, "rules": []}).to_string(),
+        bad_rule.to_string(),
+    ] {
+        std::fs::write(&file, &text).expect("write");
+        let (s, warn) = load(Some(dir.path()));
+        let warn = warn.expect("warning");
+        assert!(
+            warn.contains("hook-rules.json") && warn.contains("fail open"),
+            "{warn}"
+        );
+        assert_eq!(ids(&s), embedded, "{text}");
+    }
+    std::fs::remove_file(&file).expect("rm");
+    std::fs::create_dir(&file).expect("dir in its place");
     let (s, warn) = load(Some(dir.path()));
     assert!(warn.expect("warning").contains("cannot read"));
-    assert!(s.rules.iter().all(|r| r.action == Action::Run));
+    assert_eq!(ids(&s), embedded);
+}
+
+/// Why: the override merges by rule id (#12599), so an Architect can
+/// reword or retune one embedded rule without restating the rest.
+/// What: an override holding the AC3 id and a new id loads the embedded
+/// set with the AC3 rule replaced in place and the new rule appended; the
+/// AC3 call is denied with the override's message. Test: this test.
+#[test]
+fn an_override_rule_replaces_the_embedded_rule_with_its_id() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let (base, _) = load(Some(dir.path()));
+    let mut ac3 = rule(
+        AC3_ID,
+        "PreToolUse",
+        json!({"tool": "AskUserQuestion", "caller": "main"}),
+        "deny",
+    );
+    ac3["message"] = json!("reworded");
+    let extra = rule("extra", "Stop", json!({"caller": "any"}), "deny");
+    let cfg = dir.path().join("config");
+    std::fs::create_dir_all(&cfg).expect("mkdir");
+    let doc = json!({"schema_version": 1, "rules": [extra, ac3]});
+    std::fs::write(cfg.join("hook-rules.json"), doc.to_string()).expect("write");
+    let (s, warn) = load(Some(dir.path()));
+    assert_eq!(warn, None);
+    let mut want = ids(&base);
+    want.push("extra");
+    assert_eq!(ids(&s), want);
+    let ask = pre_tool("AskUserQuestion", json!({}));
+    let v = eval(&s, &ask, Some("elsewhere"));
+    let hit = v.deny.expect("AC3 id denies");
+    assert_eq!(
+        (hit.id.as_str(), hit.message.as_str()),
+        (AC3_ID, "reworded")
+    );
 }
 
 /// Why: one event can run several built-ins; Claude Code reads one

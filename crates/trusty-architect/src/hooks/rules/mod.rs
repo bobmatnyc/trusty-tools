@@ -5,10 +5,10 @@
 //! new deny is a JSON edit, not a code change.
 //! What: the rule file schema (`schema_version: 1`, `rules[]`), its loader
 //! and validator. [`DEFAULT_RULES`] is embedded in the binary; an Architect
-//! checkout may replace it with [`OVERRIDE_PATH`]. [`load`] never fails:
-//! an unreadable or invalid override keeps only the embedded `run` rules
-//! (data rules fail open) and names the error for stderr. Matching lives in
-//! [`eval`].
+//! checkout may add rules to it, or replace rules by id, with
+//! [`OVERRIDE_PATH`]. [`load`] never fails: an unreadable or invalid
+//! override is skipped (fail open), the embedded set runs whole, and the
+//! error is named for stderr. Matching lives in [`eval`].
 //! Test: `src/hooks/rules/tests.rs`, `tests/hooks_rules.rs`.
 
 pub mod eval;
@@ -333,26 +333,32 @@ impl RuleSet {
         Self::parse(DEFAULT_RULES, "embedded hook rules")
     }
 
-    /// The `run` rules only: what survives a bad override (data rules fail open).
-    pub fn runs_only(&self) -> Self {
-        Self {
-            rules: self
-                .rules
-                .iter()
-                .filter(|r| r.action == Action::Run)
-                .cloned()
-                .collect(),
+    /// `self` with `over` merged by rule id: a rule whose id `self` holds
+    /// replaces it in place; any other rule is appended in `over`'s order.
+    fn merged(mut self, over: RuleSet) -> Self {
+        for r in over.rules {
+            match self.rules.iter_mut().find(|x| x.id == r.id) {
+                Some(slot) => *slot = r,
+                None => self.rules.push(r),
+            }
         }
+        self
     }
 }
 
 /// Why: the router needs a rule set on every call and must never block a
-/// turn on a bad rule file.
-/// What: `<checkout>/config/hook-rules.json` when it exists and is valid,
-/// else the embedded set. An unreadable or invalid override yields the
-/// embedded set's `run` rules and one stderr line; no checkout, or no
-/// override file, is the embedded set and no line.
-/// Test: `a_bad_override_keeps_runs_and_fails_data_rules_open`,
+/// turn on a bad rule file; an override that adds one deny must not drop
+/// the embedded denies or built-ins (#12599).
+/// What: the embedded set merged by rule id with
+/// `<checkout>/config/hook-rules.json` when it exists and is valid. The
+/// override wins on a shared id: its rule replaces the embedded one at the
+/// embedded position. Embedded rules the override does not name stay; an
+/// override rule with a new id is appended after them, in file order. An
+/// unreadable or invalid override is skipped whole: the full embedded set
+/// and one stderr line. No checkout, or no override file, is the embedded
+/// set and no line.
+/// Test: `a_bad_override_keeps_the_embedded_set`,
+/// `an_override_rule_replaces_the_embedded_rule_with_its_id`,
 /// `an_override_deny_rule_denies_with_no_code_change`.
 pub fn load(checkout: Option<&Path>) -> (RuleSet, Option<String>) {
     let embedded = match RuleSet::embedded() {
@@ -372,11 +378,11 @@ pub fn load(checkout: Option<&Path>) -> (RuleSet, Option<String>) {
         Ok(text) => RuleSet::parse(&text, &origin),
     };
     match parsed {
-        Ok(set) => (set, None),
+        Ok(set) => (embedded.merged(set), None),
         Err(e) => (
-            embedded.runs_only(),
+            embedded,
             Some(format!(
-                "hook-rules: {e}; data rules skipped (fail open), embedded run rules kept"
+                "hook-rules: {e}; override skipped (fail open), embedded rules kept"
             )),
         ),
     }

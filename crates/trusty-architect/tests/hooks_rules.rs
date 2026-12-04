@@ -97,7 +97,8 @@ fn no_subcommand_stdin_routing_denies_ask_user_question() {
 /// Why: AC2 of #12599: a new deny needs no code change.
 /// What: an override `config/hook-rules.json` with one Bash deny rule
 /// (input pattern) denies a matching call and passes a different one; the
-/// override replaces the embedded set, so AskUserQuestion is not denied.
+/// override merges with the embedded set by id, so the embedded AC3 deny
+/// still refuses AskUserQuestion from tm-architect.
 /// Test: this test.
 #[test]
 fn an_override_deny_rule_denies_with_no_code_change() {
@@ -125,22 +126,26 @@ fn an_override_deny_rule_denies_with_no_code_change() {
     let out = bin(&[], &call("git push origin x"), &w);
     assert_eq!(text(&out.stdout), "");
     let out = bin(&[], &ask("tm-architect"), &w);
-    assert_eq!(text(&out.stdout), "");
+    let (verdict, reason) = decision(&out).expect("embedded AC3 deny");
+    assert_eq!(verdict, "deny");
+    assert!(reason.contains("D item"), "{reason}");
 }
 
-/// Why: AC3 semantics of #12599: a bad rule file fails open for data rules
-/// and says so. What: a malformed override lets AskUserQuestion through,
-/// exits 0 and names the file on stderr. Test: this test.
+/// Why: AC3 semantics of #12599: a bad rule file is skipped (fail open)
+/// and says so, without dropping the embedded rules.
+/// What: under a malformed override the embedded AC3 deny still refuses
+/// AskUserQuestion from tm-architect; exit is 0 and stderr names the file.
+/// Test: this test.
 #[test]
-fn a_malformed_override_fails_open_with_a_stderr_line() {
+fn a_malformed_override_keeps_the_embedded_deny_with_a_stderr_line() {
     let (_d, w) = checkout();
     std::fs::create_dir_all(w.join("config")).expect("mkdir");
     std::fs::write(w.join("config/hook-rules.json"), "{\"rules\": [").expect("write");
     let out = bin(&[], &ask("tm-architect"), &w);
-    assert_eq!(
-        (text(&out.stdout), out.status.code()),
-        (String::new(), Some(0))
-    );
+    assert_eq!(out.status.code(), Some(0));
+    let (verdict, reason) = decision(&out).expect("embedded AC3 deny");
+    assert_eq!(verdict, "deny");
+    assert!(reason.contains("D item"), "{reason}");
     let err = text(&out.stderr);
     assert!(
         err.contains("config/hook-rules.json") && err.contains("fail open"),
