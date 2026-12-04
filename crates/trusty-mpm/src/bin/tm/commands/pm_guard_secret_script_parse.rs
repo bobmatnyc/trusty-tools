@@ -31,6 +31,9 @@ use crate::commands::program_word::{Unresolved, resolve_program_word};
 
 #[path = "pm_guard_secret_script_parse_words.rs"]
 mod words;
+// #10567 phase 2: same-line literal bindings (500-SLOC cap).
+#[path = "pm_guard_secret_script_parse_bindings.rs"]
+mod bindings;
 use words::{push_word, render};
 
 /// Deepest syntax-tree recursion; deeper input refuses, never a stack overflow.
@@ -295,19 +298,10 @@ fn command_unit(command: Node, ctx: &mut Ctx, depth: usize) -> Result<(), ParseF
         ctx.out.computed = Some(text(name, ctx.src).to_string());
         return Err(ParseFailure::ComputedCommand);
     }
-    let mut words: Vec<(String, Option<String>)> = Vec::new();
-    for child in named(command) {
-        push_word(child, ctx.src, &mut words);
-    }
     // The statement's trailing redirects belong to the command it wraps; a
     // compound body's redirects to every command inside it (#10567).
     let owners = redirect_owners(command);
-    for statement in &owners {
-        let body = statement.child_by_field_name("body");
-        for redirect in named(*statement).into_iter().filter(|n| Some(*n) != body) {
-            push_word(redirect, ctx.src, &mut words);
-        }
-    }
+    let words = command_words(command, &owners, ctx.src, None);
     let own = owners
         .first()
         .copied()
@@ -338,7 +332,16 @@ fn command_unit(command: Node, ctx: &mut Ctx, depth: usize) -> Result<(), ParseF
         prefix,
         context: ctx.context.clone(),
     });
-    if let Some((script, computed)) = inline_scripts(&words) {
+    let mut scripts = inline_scripts(&words);
+    // #10567 phase 2: a computed string's `$NAME` that the same line provably
+    // set to a literal is read as that literal; what stays computed refuses.
+    if scripts.as_ref().is_some_and(|(_, computed)| *computed) {
+        let env = bindings::in_effect(command, ctx);
+        if !env.is_empty() {
+            scripts = inline_scripts(&command_words(command, &owners, ctx.src, Some(&env)));
+        }
+    }
+    if let Some((script, computed)) = scripts {
         // #10567 option A: a computed string is parsed as spelled and judged.
         // Option B (refuse every computed string) is this one line:
         // `if computed { return Err(ParseFailure::ComputedCommand); }`.
@@ -346,6 +349,27 @@ fn command_unit(command: Node, ctx: &mut Ctx, depth: usize) -> Result<(), ParseF
         parse_into(&script, depth, ctx.nesting + 1, computed, ctx.out)?;
     }
     Ok(())
+}
+
+/// The words of `command` and of the redirects `owners` bind to it, with
+/// `env`'s same-line literals resolved in `"…"` strings (#10567 phase 2).
+fn command_words(
+    command: Node,
+    owners: &[Node],
+    src: &str,
+    env: Option<&bindings::Env>,
+) -> Vec<(String, Option<String>)> {
+    let mut words = Vec::new();
+    for child in named(command) {
+        push_word(child, src, env, &mut words);
+    }
+    for statement in owners {
+        let body = statement.child_by_field_name("body");
+        for redirect in named(*statement).into_iter().filter(|n| Some(*n) != body) {
+            push_word(redirect, src, env, &mut words);
+        }
+    }
+    words
 }
 
 /// The script a command hands a shell, and whether a computed word spells it.

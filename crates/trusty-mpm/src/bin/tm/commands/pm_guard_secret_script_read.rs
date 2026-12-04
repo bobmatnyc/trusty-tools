@@ -224,6 +224,10 @@ pub(crate) fn deny_reason(word: &str, inner: Option<&str>, rule: Rule) -> String
     )
 }
 
+/// The audit label of a computed-command refusal (#10567 phase 2): policy
+/// GP-056, not GP-007, because no secret read was found.
+pub(crate) const COMPUTED_COMMAND_RULE: &str = "computed-command";
+
 /// The refusal for a computed command word in a `-c`/`eval` string (#10567).
 ///
 /// Why: the guard cannot see what such a string runs, but the agent can fix

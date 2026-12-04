@@ -502,6 +502,17 @@ pub static PROCESS_NAME_KILL: GuardPolicy = policy(
     None,
 );
 
+// #10567 phase 2: a computed command word is not a secret read; its own label.
+pub static COMPUTED_COMMAND: GuardPolicy = policy(
+    "GP-056",
+    "computed-command",
+    "No sh -c, bash -c or eval string whose command word is an expansion the guard cannot resolve; a variable the same command line set to a plain literal earlier is resolved first.",
+    "#10567",
+    ALL,
+    true,
+    SECRET_LOCATIONS,
+);
+
 /// Every entry once, in id order.
 pub static POLICIES: &[&GuardPolicy] = &[
     &POLICY_LOOKUP_MISS,
@@ -560,4 +571,5 @@ pub static POLICIES: &[&GuardPolicy] = &[
     &LOCKED_PATH_WRITE,
     &LIVE_ROOT_REMOVAL,
     &PROCESS_NAME_KILL,
+    &COMPUTED_COMMAND,
 ];

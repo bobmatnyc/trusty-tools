@@ -1,0 +1,3 @@
+Fixed
+- The PM guard now runs a `sh -c`, `bash -c` or `eval` string whose command word is a variable the same command line set to a plain literal earlier (`S=/opt/tools; sh -c "$S/gate-log ..."`), judging the resolved command as if written out. Any shape where the value is not provably that literal (a reassignment, `unset`, `read`, a loop, a function call, `source`, `eval`, `||`, a pipeline or subshell, an env prefix, a glob or `~`) is still refused (#10567).
+- A refusal of a computed command word now names its own policy, `[policy GP-056 computed-command; source: #10567]`, instead of GP-007 `secret-file-read` (#10567).

@@ -898,6 +898,7 @@ fn every_deny_names_a_policy_id() {
         crate::commands::pm_guard_architect_envfile::SECRET_FILE_READ_RULE,
         crate::commands::pm_guard_kuzu_store::KUZU_STORE_RULE,
         crate::commands::pm_guard_kuzu_exception::KUZU_IMPORT_PYTHON_RULE,
+        crate::commands::pm_guard_secret_script::COMPUTED_COMMAND_RULE,
         crate::commands::pm_guard_build_lease::DENY_CHECK,
         egress_guard_bash::BASH_CHECK,
         egress_guard_taint::TAINT_CHECK,
