@@ -31,7 +31,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 
-IL_ID = r"[a-z][a-z0-9]{1,7}-T[0-9a-f]{2}"
+IL_ID = r"[a-z][a-z0-9]{1,7}-T[0-9a-km-np-z]{2}"   # #11135: base 34 (ids36.DIGIT_RE); hex ids still match
 DASH_ID = r"T[0-9a-f]{2,4}"
 LOOSE_RE = re.compile(
     rf"(?<![\w-])Task:[ \t]*(?:(?P<il>{IL_ID})(?:@(?P<stamp>\d{{4}}))?|(?P<dash>{DASH_ID}))(?![\w@-])")
