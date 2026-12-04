@@ -240,6 +240,9 @@ fn every_carrier_string_is_judged_10567() {
     verdicts(dir.path(), &refused, &allowed);
 }
 
+// #10567: real use (29 calls/7d); same-line literal assignment resolution is the next phase
+const EVO_GATE: &str = "S=/some/literal/path; nohup sh -c \"$S/evo-gate-log --tag x $S/evo cargo test -p trusty-mpm\" &";
+
 /// 🔴 REGRESSION (#10567 critic finding 1, option A): a `-c` or `eval` string
 /// built from computed words is parsed as spelled and judged; one whose
 /// command word is itself an expansion refuses.
@@ -254,10 +257,11 @@ fn a_computed_carrier_string_is_judged_as_spelled_10567() {
         "bash -c \"$CMD\"",
         "eval \"$X\"",
         "sh -c \"${CMD:-true} x\"",
+        EVO_GATE,
     ];
     let allowed = ["bash -c \"./x.sh $1\"", "eval \"./x.sh $X\""];
     verdicts(dir.path(), &refused, &allowed);
-    for command in ["bash -c \"$CMD\"", "eval \"$X\""] {
+    for command in ["bash -c \"$CMD\"", "eval \"$X\"", EVO_GATE] {
         assert_eq!(
             script_units(command).err(),
             Some(ParseFailure::ComputedCommand),
