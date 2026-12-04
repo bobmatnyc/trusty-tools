@@ -127,6 +127,9 @@ mod list_last_used_tests;
 mod list_repo_identity_tests;
 #[cfg(test)]
 mod state_tests;
+// #12652: `/health` `disk_bytes` sums registered indexes, not the data dir.
+#[cfg(test)]
+mod disk_size_12652_tests;
 // #6699: vector-lane health on the index list, and its agreement with status.
 #[cfg(test)]
 mod list_vector_health_tests;
