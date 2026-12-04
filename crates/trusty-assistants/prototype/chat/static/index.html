@@ -54,10 +54,6 @@ header h1 { font-size: var(--trusty-fs-md); margin: 0; }
 .ev.assistant .bubble { border-left: 3px solid var(--trusty-border-strong); }
 .ev.assistant.streaming .bubble::after { content: "\258D"; animation: blink 1s steps(1) infinite; color: var(--trusty-text-muted); }
 @keyframes blink { 50% { opacity: 0; } }
-.tool { display: inline-flex; align-items: center; gap: 5px; margin: var(--trusty-space-1) 0; padding: 1px var(--trusty-space-2); border-radius: var(--trusty-radius-sm); border: 1px dashed var(--trusty-border-strong); font-family: var(--trusty-mono); font-size: 11px; color: var(--trusty-text-secondary); background: var(--trusty-surface-raised); white-space: nowrap; }
-.tool .spin { width: 9px; height: 9px; border: 2px solid var(--trusty-text-muted); border-top-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
-.tool.done .spin { animation: none; border-color: var(--trusty-success); background: var(--trusty-success); }
-@keyframes spin { to { transform: rotate(360deg); } }
 #status { font-family: var(--trusty-mono); font-size: 11px; color: var(--trusty-text-muted); padding: 2px var(--trusty-space-4); background: var(--trusty-surface-raised); min-height: 1.4em; }
 /* Composer (issue 12594): one box the full row wide, styled as a Foundry field. The attach icon and
    the send button sit inside it; the field grows with its text up to 8 lines, then scrolls. */
@@ -128,6 +124,22 @@ header h1 { font-size: var(--trusty-fs-md); margin: 0; }
 #project-row { display: flex; align-items: center; gap: var(--trusty-space-1); margin-bottom: var(--trusty-space-1); }
 #project-btn { all: unset; cursor: pointer; font-family: var(--trusty-mono); font-size: 11px; padding: 1px var(--trusty-space-2); border: 1px solid var(--trusty-border-strong); border-radius: var(--trusty-radius-sm); color: var(--trusty-text-secondary); background: var(--trusty-card-bg); }
 #thread-title { font-family: var(--trusty-display); font-size: 13px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 28rem; }
+/* issue 12615: the header shows the thread title and, beneath it, the host and the thread's project. */
+#hdr-thread { display: flex; flex-direction: column; min-width: 0; }
+#thread-sub { display: flex; gap: var(--trusty-space-1); }
+#hdr-project:not([hidden])::before { content: "\00b7  "; }
+/* issue 12615: an assistant turn folds its work into one line and leads its result with the files it made. */
+.ev .work { margin: 0 0 var(--trusty-space-1); font-family: var(--trusty-mono); font-size: 12px; color: var(--trusty-text-secondary); }
+.ev .work summary { cursor: pointer; }
+.ev .work ol { margin: var(--trusty-space-1) 0 0; padding-left: var(--trusty-space-4); }
+.ev .work li { white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 2px; }
+.ev .files { display: flex; flex-direction: column; gap: var(--trusty-space-1); margin-bottom: var(--trusty-space-1); }
+.ev .file { padding: var(--trusty-space-1) var(--trusty-space-2); border: 1.5px solid var(--trusty-border); border-radius: var(--trusty-radius-sm); background: var(--trusty-card-bg); }
+.ev .file a { color: var(--trusty-accent); font-family: var(--trusty-mono); font-size: 12px; }
+.ev .file img, .ev .thumbs img { display: block; max-width: 160px; max-height: 120px; margin-top: var(--trusty-space-1); border-radius: var(--trusty-radius-sm); border: 1px solid var(--trusty-border); }
+.fpreview { margin: var(--trusty-space-1) 0 0; font-family: var(--trusty-mono); font-size: 11px; white-space: pre-wrap; color: var(--trusty-text-secondary); max-height: 7.5em; overflow: hidden; }
+.ev .thumbs { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--trusty-space-1); margin-bottom: var(--trusty-space-1); }
+.ev .thumbs img { margin-top: 0; }
 #project-dialog { width: min(24rem, calc(100vw - 24px)); padding: 0; border: 1.5px solid var(--trusty-border-strong); border-radius: var(--trusty-radius); background: var(--trusty-card-bg); color: var(--trusty-text-primary); }
 #project-dialog h2 { font-family: var(--trusty-display); font-size: 14px; margin: 0; padding: var(--trusty-space-2) var(--trusty-space-3); border-bottom: 1px solid var(--trusty-border); }
 #project-list { list-style: none; margin: 0; padding: var(--trusty-space-1) var(--trusty-space-3); max-height: 50dvh; overflow-y: auto; }
@@ -163,8 +175,7 @@ header h1 { font-size: var(--trusty-fs-md); margin: 0; }
 <header>
   <button type="button" class="btn btn-ghost" id="menu-btn" aria-label="Threads" title="All threads" aria-controls="threads-screen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
   <h1 class="display">Assistant</h1>
-  <span id="thread-title"></span>
-  <span id="hdr-project" class="badge badge-muted" hidden></span>
+  <div id="hdr-thread"><span id="thread-title"></span><span id="thread-sub" class="mono"><span id="hdr-host"></span><span id="hdr-project" hidden></span></span></div>
   <span id="build" class="badge badge-info" hidden></span>
   <select id="assistant" class="select" aria-label="Assistant"></select>
   <span id="state" class="badge badge-muted">idle</span>
@@ -298,16 +309,50 @@ header h1 { font-size: var(--trusty-fs-md); margin: 0; }
     bubble.append(f);
   }
 
-  // The marker carries no tool name, arguments or result: the stream has none.
-  function toolMarker(bubble) {
-    const m = document.createElement("span");
-    m.className = "tool";
-    const s = document.createElement("span");
-    s.className = "spin";
-    m.append(s, document.createTextNode("tool running"));
-    bubble.append(document.createTextNode("\n"), m, document.createTextNode("\n"));
-    return m;
+  // #12615: an assistant turn is meta, the work fold ("Worked for <duration>", closed), the files it
+  // produced, then the result prose. The fold lists the steps in order: the text said before each
+  // tool step, and each tool step (content hidden: the stream carries none).
+  const took = (ms) => { const n = Math.max(1, Math.round(ms / 1000)); return n < 60 ? n + "s" : Math.floor(n / 60) + "m " + String(n % 60).padStart(2, "0") + "s"; };
+  function foldTurn({ ev, bubble }) {
+    const fold = document.createElement("details"); fold.className = "work";
+    const summary = document.createElement("summary"); summary.textContent = "Working\u2026";
+    const steps = document.createElement("ol");
+    fold.append(summary, steps);
+    const files = document.createElement("div"); files.className = "files";
+    ev.replaceChildren(ev.metaLine, fold, files, bubble);
+    return { ev, bubble, fold, summary, steps, files, tools: 0 };
   }
+  function addStep(t, text) { const li = document.createElement("li"); li.textContent = text; t.steps.append(li); return li; }
+  function settleFold(t, ms) {
+    t.summary.textContent = typeof ms === "number" ? "Worked for " + took(ms) : "Worked";
+    if (!t.steps.children.length) addStep(t, "No tool steps reported");
+  }
+  function addFile(t, f) {
+    if (!f || typeof f.url !== "string" || !f.url.startsWith("/api/")) return; // same-origin links only
+    const box = document.createElement("div"); box.className = "file";
+    const a = document.createElement("a"); a.href = f.url; a.target = "_blank"; a.rel = "noopener"; a.textContent = String(f.name);
+    box.append(a);
+    if (f.kind === "image") { const img = document.createElement("img"); img.src = f.url; img.alt = String(f.name); img.loading = "lazy"; box.append(img); }
+    else if (typeof f.preview === "string" && f.preview) { const pre = document.createElement("pre"); pre.className = "fpreview"; pre.textContent = f.preview; box.append(pre); }
+    t.files.append(box);
+  }
+  const isImage = (name) => /\.(png|jpe?g|gif|webp)$/i.test(String(name));
+  // #12615: the owner's message is a right-aligned bubble with its attachments above it.
+  function addOwnerTurn(aid, thread, who, text, atts) {
+    const own = addEvent(thread, "owner", who, text);
+    if (atts && atts.length) {
+      const row = document.createElement("div"); row.className = "thumbs";
+      row.append(...atts.map((a) => {
+        if (!isImage(a.name)) return chip(a);
+        const img = document.createElement("img"); img.src = route(aid, "/api/chat/attachments/" + encodeURIComponent(a.id)); img.alt = String(a.name); img.title = a.name;
+        return img;
+      }));
+      own.ev.replaceChildren(own.ev.metaLine, row, own.bubble);
+    }
+    return own;
+  }
+
+  // #12615: tool steps are listed in the turn's work fold (addStep); no marker sits in the result.
 
   // Inline visualization (#12453, fourth iteration): one table or bar chart under its own
   // reply. DOM APIs and textContent only, never innerHTML; anything undrawable, or a draw
@@ -386,6 +431,7 @@ header h1 { font-size: var(--trusty-fs-md); margin: 0; }
     const v = current && views.get(current);
     const t = v && v.threadInfo;
     $("thread-title").textContent = t ? t.name : "";
+    $("hdr-host").textContent = typeof location !== "undefined" && location.hostname ? location.hostname : ""; // #12615
     $("hdr-project").hidden = !t; $("hdr-project").textContent = t ? "project: " + t.project : "";
     $("project-row").hidden = !t; $("project-btn").textContent = t ? t.project : "";
     $("project-btn").title = t ? "Project: " + t.project + " (" + (HOW[t.project_source] || t.project_source) + "). Tap to change it." : "";
@@ -495,9 +541,15 @@ header h1 { font-size: var(--trusty-fs-md); margin: 0; }
   }
   function renderTurn(aid, tid, turn) {
     const v = view(aid);
-    const own = addEvent(v.thread, "owner", "you", turn.text);
-    if (turn.attachments && turn.attachments.length) { const row = document.createElement("div"); row.className = "chips"; row.append(...turn.attachments.map((a) => chip(a))); own.ev.append(row); }
-    const a = addEvent(v.thread, "assistant", v.info ? v.info.name : aid, turn.reply || "");
+    addOwnerTurn(aid, v.thread, "you", turn.text, turn.attachments || []);
+    // #12615: the saved work and files; a turn saved before them shows its whole reply as the result.
+    const a = foldTurn(addEvent(v.thread, "assistant", v.info ? v.info.name : aid, ""));
+    const work = Array.isArray(turn.work) ? turn.work : [];
+    let n = 0;
+    work.forEach((st) => { if (st.kind === "tool") { n += 1; addStep(a, "Tool step " + n + " \u00b7 done" + (typeof st.ms === "number" ? " \u00b7 " + took(st.ms) : "")); } else addStep(a, String(st.text || "")); });
+    (Array.isArray(turn.files) ? turn.files : []).forEach((f) => addFile(a, f));
+    a.bubble.textContent = typeof turn.result === "string" ? turn.result : (turn.reply || "");
+    settleFold(a, turn.worked_ms);
     if (turn.state === "failed") failureIn(a.bubble, "failed: " + (turn.error || "backend failure"));
     if (turn.viz && drawViz(a.ev, turn.viz) && typeof turn.viz.text === "string") a.bubble.textContent = turn.viz.text;
     if (turn.reply) addClipButton(aid, a.ev, a.bubble, turn.turn_id);
@@ -925,13 +977,8 @@ header h1 { font-size: var(--trusty-fs-md); margin: 0; }
     const v = view(aid);
     v.inflight += 1; refreshHeader(); renderSelector();
     setActivity(aid, "waiting");
-    const own = addEvent(v.thread, "owner", "you", text);
-    if (atts.length) {
-      const row = document.createElement("div");
-      row.className = "chips";
-      row.append(...atts.map((a) => chip(a)));
-      own.ev.append(row);
-    }
+    const started = Date.now();
+    addOwnerTurn(aid, v.thread, "you", text, atts); // #12615
     if (atts.length && live) say("attachments stay on this machine; the assistant gets the question only", aid);
     let turnId, turnThread = v.threadId;
     try {
@@ -944,18 +991,19 @@ header h1 { font-size: var(--trusty-fs-md); margin: 0; }
     // Every write below resolves the thread through turnOwner, so a reply that arrives
     // after a switch lands in its own assistant's (hidden) thread, not the visible one.
     const owner = () => views.get(turnOwner.get(turnId));
-    const { ev, bubble } = addEvent(owner().thread, "assistant streaming", v.info ? v.info.name : aid, "");
-    let marker = null;
+    const turnView = foldTurn(addEvent(owner().thread, "assistant streaming", v.info ? v.info.name : aid, "")); // #12615: fold + files + result
+    const { ev, bubble } = turnView;
+    let marker = null, toolStart = 0;
     let failed = false;
     const es = new EventSource(route(turnOwner.get(turnId), "/api/chat/stream/" + encodeURIComponent(turnId)));
     const act = (state, detail) => setActivity(turnOwner.get(turnId), state, detail);
     const actState = () => owner().activity && owner().activity.state;
     es.onopen = () => { if (actState() === "waiting") act("working"); };
-    const chunks = [];
+    const chunks = [], segment = []; // segment: this turn's text since its last tool step
     es.addEventListener("chunk", (e) => {
       if (actState() !== "replying") act("replying");
       const node = document.createTextNode(JSON.parse(e.data).text);
-      chunks.push(node); bubble.append(node); scrollEnd(owner().thread);
+      chunks.push(node); segment.push(node); bubble.append(node); scrollEnd(owner().thread);
     });
     // The viz comes after the text as its own event. It is drawn on a later task into this
     // turn's own entry (ev, in the turn owner's thread) and never holds Send or Attach.
@@ -968,16 +1016,25 @@ header h1 { font-size: var(--trusty-fs-md); margin: 0; }
         scrollEnd(owner().thread);
       }, 0);
     });
+    es.addEventListener("file", (e) => { try { addFile(turnView, JSON.parse(e.data)); } catch (err) { /* ignore */ } scrollEnd(owner().thread); });
     // #12617: the model's name for the thread arrives as its own event; the name line is never in a chunk.
     es.addEventListener("thread", (e) => { try { updateThread(turnOwner.get(turnId), JSON.parse(e.data)); } catch (err) { /* ignore */ } });
     es.addEventListener("tool", (e) => {
       const st = JSON.parse(e.data).state;
-      if (st === "running") { marker = toolMarker(bubble); act("working", "working · tool step (content hidden)"); }
-      else if (marker) { marker.classList.add("done"); marker.lastChild.textContent = "tool done"; marker = null; }
+      // #12615: the text so far was work, not the result; it moves into the fold with the step.
+      if (st === "running") {
+        const said = segment.map((n) => n.textContent).join("");
+        if (said.trim()) addStep(turnView, said);
+        segment.length = 0; bubble.replaceChildren();
+        turnView.tools += 1; toolStart = Date.now();
+        marker = addStep(turnView, "Tool step " + turnView.tools + " \u00b7 running (content hidden)");
+        act("working", "working · tool step (content hidden)");
+      } else if (marker) { marker.textContent = "Tool step " + turnView.tools + " \u00b7 done \u00b7 " + took(Date.now() - toolStart); marker = null; }
       scrollEnd(owner().thread);
     });
     const finish = (msg) => {
       es.close(); ev.classList.remove("streaming");
+      settleFold(turnView, Date.now() - started); // #12615
       const o = owner();
       o.inflight -= 1;
       if (turnOwner.get(turnId) !== current) { o.unread = true; say("reply landed in this thread", turnOwner.get(turnId)); }

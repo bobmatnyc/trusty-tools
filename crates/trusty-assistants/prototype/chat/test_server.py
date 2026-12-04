@@ -95,7 +95,9 @@ class ChatStreamTests(ServerCase):
         n = len(mock_stream.tool_steps())
         self.assertEqual(tools, [{"state": "running"}, {"state": "done"}] * n)
         # #12617: one "thread" event carries the reply's thread name, and nothing of the tools.
-        self.assertEqual({e for e, _ in events}, {"chunk", "tool", "thread", "done"})
+        # #12615: one "file" event links the file a step produced; its keys are pinned below.
+        self.assertEqual({e for e, _ in events}, {"chunk", "tool", "file", "thread", "done"})
+        self.assertEqual([sorted(d) for e, d in events if e == "file"], [["kind", "name", "preview", "size", "url"]])
         self.assertEqual([sorted(d) for e, d in events if e == "thread"], [["id", "name", "project", "project_source"]])
 
     def test_tool_content_never_reaches_browser_but_is_ledgered(self) -> None:

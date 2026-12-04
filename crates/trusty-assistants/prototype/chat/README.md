@@ -259,6 +259,19 @@ console. A run dir that overlaps a `--doc-root` is refused at start.
   parent and the turn (`origin: "branch"`); a thread an assistant starts for
   a task is posted with `origin: "task"`. On first visit an assistant opens
   its newest thread; with none, the console's history shows as before.
+- Transcript (#12615): an assistant turn folds its work into one line,
+  "Worked for <duration>", closed by default; opened, it lists the steps in
+  order (the text said before each tool step, then the step, its content
+  hidden). Below the fold come the files the turn produced, each a link
+  with an image thumbnail or the first lines of a text file, then the result
+  prose (the text after the last tool step). A turn records `work`,
+  `result`, `files` and `worked_ms`; `reply` stays the whole text, which
+  clips quote. Produced files live in
+  `<data dir>/<id>/threads/files/<thread id>/`. The owner's message is a
+  right-aligned bubble with thumbnails of its image attachments above it.
+  The header shows the thread title and, beneath it, the host and the
+  project. Live mode has no tool steps or produced files: its fold reads
+  "No tool steps reported".
 
 ## Directories
 
@@ -383,6 +396,11 @@ project above the message box and its re-select dialog.
 transcript reopened after a restart of the server and of a fake console,
 and, under Node, the menu, both views, the filter, opening a thread, "New
 thread" and "branch from here".
+`test_transcript.py` checks the recorded work steps and result, the produced
+text and image files and their routes (escapes, symlinks and other
+assistants refused), the attachment route after a restart, and, under Node,
+the closed fold, the file links and previews, the owner's thumbnails, the
+header, and a saved turn's fold.
 
 `test_longform.py` checks the block split rules, that a write and a splice
 leave every other byte alone (CRLF, mixed endings, no final newline), the
@@ -464,7 +482,7 @@ and roots attached through the shared attach path, and the 5 MB refusal.
 | `GET /design/...` | Foundry tokens, styles, favicon and fonts from the repo |
 | `GET /api/assistants` | `{"mode", "backend", "default", "assistants": [{"id", "name", "instructions", "state", "answering"}]}`; `502` when the console list fails |
 | `POST /api/chat/turn` `{"text": "...", "thread_id"?}` | `{"turn_id": "turn_...", "attachments", "thread"}`; no `thread_id` starts a thread; an unknown one is 404 |
-| `GET /api/chat/stream/<turn_id>` | Server-Sent Events. Mock: `chunk` `{"text"}`, `tool` `{"state": "running"\|"done"}`, then `done`. Live: one `chunk` or one `failure` `{"error"}`, then `done`. Either mode: at most one `viz` after the text, before `done`, and one `thread` `{"id", "name", "project", "project_source"}` when the reply named the thread. One read per turn; a second read answers 410. |
+| `GET /api/chat/stream/<turn_id>` | Server-Sent Events. Mock: `chunk` `{"text"}`, `tool` `{"state": "running"\|"done"}`, then `done`. Live: one `chunk` or one `failure` `{"error"}`, then `done`. Mock: one `file` `{"name", "size", "kind", "url", "preview"?}` after a tool step that produced a file. Either mode: at most one `viz` after the text, before `done`, and one `thread` `{"id", "name", "project", "project_source"}` when the reply named the thread. One read per turn; a second read answers 410. |
 | `GET /api/chat/history` | `{"mode": "mock"\|"console", "backend", "turns": [{"at", "question", "answer", "viz", "turn_id"}]}`; `502` with `{"error"}` when the console fails |
 | `POST /api/chat/attach?name=<file>` (raw body, 5 MB cap; header `X-Doc-Root: <root id>` for a picked file) | `{"id", "name", "size", "root"?}`; pass the ids as `"attachments"` on the next turn |
 | `GET /api/threads?assistant=<id>` | `{"threads": [summary], "assistants"}`, every registered assistant's threads (or one's), newest first, no turns |
@@ -472,6 +490,8 @@ and roots attached through the shared attach path, and the 5 MB refusal.
 | `POST /api/threads/<id>/project` `{"project"}` | the thread's summary, project chosen `manual`; 400 for a project not in the list |
 | `POST /api/threads` `{"parent"?, "from_turn"?, "origin"?}` | a new empty thread's summary; a parent makes it a child (`branch` by default, or `task`); 404 for another assistant's parent |
 | `GET /api/threads/<id>` | the whole thread with its turns, from its file; 404 for an unknown or another assistant's thread |
+| `GET /api/threads/<id>/files/<name>` | a file the thread's turns produced; images as images, text as `text/plain`, else `application/octet-stream`, with `nosniff` and a sandbox CSP; 404 for a symlink, a hidden or unsafe name, or another thread's file |
+| `GET /api/chat/attachments/<id>` | an attachment's bytes for its thumbnail, found on disk after a restart; same types and headers |
 | `GET /api/clips` | `{"clips": [{"id", "turn_id", "excerpt"}]}` |
 | `POST /api/clips` `{"turn_id", "excerpt"}` | the clip; 400 if the excerpt is not text from that reply |
 | `POST /api/briefs` `{"from": "chat"}` or `{"clip_ids": [...]}` | `{"id", "title", "body", "source", "refs"}` |
@@ -552,13 +572,14 @@ the files are written only. No route serves it.
 - `threads.py`: `ThreadStore`, the per-assistant thread files, names and projects.
 - `thread_names.py`: the `thread-name:` request and the filter that strips the line.
 - `thread_routes.py`: the thread and project routes, `--default-project`.
-- `turn_stream.py`: the mock and live turn streams.
+- `turn_stream.py`: the mock and live turn streams and each turn's work record.
+- `turn_files.py`: produced files and the attachment and produced-file routes.
 - `static/index.html`: the page (HTML, CSS and JavaScript in one file).
 - `workspace.py`: attachments, clips, briefs (kept in `briefs.json`) and share previews.
 - `drawer_routes.py`: brief list and page, and the delegated-tasks route.
 - `doc_roots.py`: the document-root guard (`DocRoots.resolve`, `listdir`, `read`, the fd walk `walk_dirs` with `open_folder` and `open_parent`, `DocRootError`).
 - `doc_routes.py`: the read-only `/api/docs/` routes and the `--doc-root` flag.
 - `origin_guard.py`: the same-origin rule (`origin_allowed`) and the `Host` rule for every GET (`host_allowed`).
-- `test_app_dirs.py`, `test_server.py`, `test_workspace.py`, `test_live.py`, `test_assistants.py`, `test_status_switch.py`, `test_viz.py`, `test_viz_client.py`, `test_drawer.py`, `test_drawer_client.py`, `test_composer_client.py`, `test_doc_roots.py`, `test_docs_client.py`, `test_get_host.py`, `test_ledger.py`, `test_longform.py`, `test_longform_failures.py`, `test_threads.py`, `test_threads_client.py`, `test_threads_view.py`: the browser-free tests.
+- `test_app_dirs.py`, `test_server.py`, `test_workspace.py`, `test_live.py`, `test_assistants.py`, `test_status_switch.py`, `test_viz.py`, `test_viz_client.py`, `test_drawer.py`, `test_drawer_client.py`, `test_composer_client.py`, `test_doc_roots.py`, `test_docs_client.py`, `test_get_host.py`, `test_ledger.py`, `test_longform.py`, `test_longform_failures.py`, `test_threads.py`, `test_threads_client.py`, `test_threads_view.py`, `test_transcript.py`: the browser-free tests.
 - `test_layout.py`: composer, drawer and document-picker layout in headless Chrome (skipped without Chrome).
 - `.run/`: with `--run-dir .run`, the pid file, ledger file and attachments at run time; git-ignored.

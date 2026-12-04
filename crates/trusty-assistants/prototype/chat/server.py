@@ -40,6 +40,7 @@ origins to the POST check; ``--label`` is a build label for the page header.
 - ``GET /api/docs/roots|list|read``, read-only, under ``--doc-root`` folders only: ``doc_routes.py``.
 - ``GET /docs``, ``GET /api/docs/blocks|recent``, ``POST /api/docs/create|block|append|undo|ask``: ``doc_write_routes.py``.
 - ``GET /api/threads``, ``<prefix>/projects``, ``POST <prefix>/threads/<id>/project``: ``thread_routes.py`` (#12617).
+- ``GET <prefix>/threads/<id>/files/<name>``, ``<prefix>/chat/attachments/<id>``: ``turn_files.py`` (#12615).
 
 Every GET checks ``Host`` first (``host_allowed``) and every POST checks ``Origin``
 (``origin_allowed``), both in ``origin_guard.py``. Tool names, arguments and results go only to ``ToolLedger``, the server-side
@@ -73,6 +74,7 @@ import doc_write_routes
 import drawer_routes
 import thread_names
 import thread_routes
+import turn_files
 import turn_stream
 import viz
 from assistants import Assistant, Registry
@@ -273,7 +275,7 @@ class ChatHandler(BaseHTTPRequestHandler):
             self._json(HTTPStatus.OK, {"clips": assistant.workspace.clips()})
         elif STREAM_RE.match(path):
             self._stream(assistant, STREAM_RE.match(path).group(1))
-        elif thread_routes.serve_get(self, assistant, path):  # #12617
+        elif thread_routes.serve_get(self, assistant, path) or turn_files.serve_get(self, assistant, path):  # #12617, #12615
             pass
         elif not drawer_routes.serve_api(self, assistant, path):
             self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})

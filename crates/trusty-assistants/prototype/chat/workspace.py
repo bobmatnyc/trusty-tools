@@ -145,6 +145,17 @@ class Workspace:
                 out.append({k: att[k] for k in ("id", "name", "size", "root") if k in att})
         return out
 
+    def find_attachment(self, att_id: str) -> Path | None:
+        """The stored file of ``att_id``, from memory or, after a restart, from disk (#12615); None if absent."""
+        if not re.fullmatch(r"att_[0-9a-f]{16}", att_id or ""):
+            return None
+        with self._lock:
+            known = self._attachments.get(att_id)
+        if known is not None:
+            return Path(known["path"])
+        hits = sorted(self.attach_dir.glob(f"{att_id}-*")) if self.attach_dir.is_dir() else []
+        return hits[0] if len(hits) == 1 and hits[0].parent == self.attach_dir else None
+
     def attachment_path(self, att_id: str) -> Path:
         with self._lock:
             return Path(self._attachments[att_id]["path"])
