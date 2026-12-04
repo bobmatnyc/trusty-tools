@@ -18,6 +18,7 @@ pub mod cli;
 mod decide;
 mod fsio;
 mod intake;
+mod options; // See #12599 PR 2
 mod pyerr;
 mod registry;
 mod reply;

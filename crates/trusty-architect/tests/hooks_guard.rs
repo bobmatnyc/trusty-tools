@@ -37,7 +37,7 @@ fn world(live: bool) -> (tempfile::TempDir, PathBuf) {
     (dir, w)
 }
 
-fn bin(exe: &str, args: &[&str], stdin: &str, w: &Path, env: &[(&str, &str)]) -> Output {
+fn command(exe: &str, args: &[&str], w: &Path, env: &[(&str, &str)]) -> Command {
     let mut cmd = Command::new(exe);
     cmd.args(args)
         .current_dir(w)
@@ -49,7 +49,11 @@ fn bin(exe: &str, args: &[&str], stdin: &str, w: &Path, env: &[(&str, &str)]) ->
     for (k, v) in env {
         cmd.env(k, v);
     }
-    let mut child = cmd
+    cmd
+}
+
+fn bin(exe: &str, args: &[&str], stdin: &str, w: &Path, env: &[(&str, &str)]) -> Output {
+    let mut child = command(exe, args, w, env)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -311,4 +315,115 @@ fn secondary_guard_runs_only_on_pre_tool_and_prompt() {
             "{event}: {e}"
         );
     }
+}
+
+/// `exe` with a directory as stdin, so every read fails (EISDIR).
+fn bin_unreadable(exe: &str, args: &[&str], w: &Path) -> Output {
+    let dir = std::fs::File::open(w).expect("open dir");
+    command(exe, args, w, &[])
+        .stdin(Stdio::from(dir))
+        .output()
+        .expect("run")
+}
+
+/// Why: #12599 critic HIGH: input the router cannot route must not slip
+/// past the fail-closed guard.
+/// What: with a live context, a payload with no `hook_event_name`, non-JSON
+/// stdin, a JSON array and an unrouted event print, through the router,
+/// byte for byte the standalone guard's deny (SU-20 for a malformed call),
+/// and unreadable stdin prints the wrapper deny as the guard binary does;
+/// with no live context each input is allowed (empty stdout). Exit is 0
+/// throughout.
+/// Test: this test.
+#[test]
+fn unroutable_input_meets_the_guard_like_the_standalone_binary() {
+    let inputs = [
+        r#"{"tool_input":{}}"#,
+        "not json",
+        "[1, 2]",
+        r#"{"hook_event_name": "Notification", "tool_input": {}}"#,
+    ];
+    // Every case is checked before the assert, so one run shows each miss.
+    let mut miss = Vec::new();
+    for input in inputs {
+        let (routed, named) = both(true, input, &PRE, &[]);
+        let want = text(&named.stdout);
+        assert!(
+            want.contains(r#""permissionDecision": "deny""#),
+            "{input}: {want}"
+        );
+        if (text(&routed.stdout), routed.status.code()) != (want, Some(0)) {
+            miss.push(format!("live {input}: {:?}", text(&routed.stdout)));
+        }
+        let (idle, _) = both(false, input, &PRE, &[]);
+        if (text(&idle.stdout), idle.status.code()) != (String::new(), Some(0)) {
+            miss.push(format!("idle {input}: {:?}", text(&idle.stdout)));
+        }
+    }
+    let (_a, a) = world(true);
+    let (_b, b) = world(true);
+    let named = bin_unreadable(GUARD, &PRE, &b);
+    assert_eq!(text(&named.stdout), WRAPPER_DENY);
+    let routed = bin_unreadable(HOOKS, &[], &a);
+    let got = (text(&routed.stdout), routed.status.code());
+    if got != (WRAPPER_DENY.to_owned(), Some(0))
+        || !text(&routed.stderr).contains("cannot read stdin")
+    {
+        miss.push(format!("live unreadable stdin: {:?}", got.0));
+    }
+    let (_c, c) = world(false);
+    let idle = bin_unreadable(HOOKS, &[], &c);
+    if !idle.stdout.is_empty() {
+        miss.push(format!("idle unreadable stdin: {:?}", text(&idle.stdout)));
+    }
+    assert!(miss.is_empty(), "{miss:#?}");
+}
+
+/// Why: #12599 critic: the guard's deadline must hold end to end; a hung
+/// tmux session lookup for the AskUserQuestion rule must not push the
+/// guard past it.
+/// What: tmux is a stand-in that sleeps 30 s; an AskUserQuestion call from
+/// the main thread with no payload session and a live guard context, under
+/// `SECONDARY_GUARD_TIMEOUT=1`, is denied and the process exits within the
+/// 1 s deadline plus 700 ms of slack.
+/// Test: this test.
+#[test]
+fn a_hung_tmux_lookup_still_denies_within_the_guard_deadline() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_d, w) = world(true);
+    let fake = w.join("fakebin");
+    std::fs::create_dir(&fake).expect("mkdir");
+    let tmux = fake.join("tmux");
+    std::fs::write(&tmux, "#!/bin/sh\nexec sleep 30\n").expect("write");
+    std::fs::set_permissions(&tmux, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let path = format!(
+        "{}:{}",
+        fake.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let ask = json!({"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion",
+                     "tool_input": {"questions": []}})
+    .to_string();
+    let env = [
+        ("PATH", path.as_str()),
+        ("TMUX", "/tmp/tmux-0/default,1,0"),
+        ("TMUX_PANE", "%1"),
+        ("SECONDARY_GUARD_TIMEOUT", "1"),
+    ];
+    let t0 = std::time::Instant::now();
+    let out = bin(HOOKS, &[], &ask, &w, &env);
+    let took = t0.elapsed();
+    assert!(
+        text(&out.stdout).contains(r#""permissionDecision":"deny""#)
+            || text(&out.stdout).contains(r#""permissionDecision": "deny""#),
+        "{}",
+        text(&out.stdout)
+    );
+    assert_eq!(out.status.code(), Some(0));
+    assert!(
+        took < std::time::Duration::from_millis(1700),
+        "took {took:?}; stderr {}",
+        text(&out.stderr)
+    );
+    eprintln!("a_hung_tmux_lookup: wall {took:?}");
 }
