@@ -1,10 +1,11 @@
-//! Per-attempt timeout and re-signed retry for Bedrock calls (#12677).
+//! Per-attempt timeout and re-signed retries for `ConverseStream` (#12677).
 //!
 //! Why: an unbounded attempt let a signed `ConverseStream` request reach
 //! Bedrock after its SigV4 signature expired.
-//! What: asserts the production client's bound, drives a stalled local
-//! endpoint through one retry to a typed timeout, and proves an open stream
-//! outlives the bound.
+//! What: asserts the bound sits on the stream operation only, drives a
+//! stalled local endpoint through re-signed retries to a typed timeout, shows
+//! a stalled unary call is not bounded, and proves an open stream outlives
+//! the bound.
 //! Test: the tests below.
 
 use std::sync::{Arc, Mutex};
@@ -16,7 +17,7 @@ use futures_util::StreamExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-use super::{ATTEMPT_TIMEOUT, BedrockAdapter, MAX_ATTEMPTS, bound_attempts};
+use super::{ATTEMPT_TIMEOUT, BedrockAdapter, stream_attempt_override};
 use crate::inference::error::{BedrockError, InferenceError};
 use crate::inference::streaming::{ChatStream, ChatStreamEvent};
 use crate::inference::types::{ChatMessage, ChatRequest};
@@ -25,8 +26,13 @@ use crate::inference::types::{ChatMessage, ChatRequest};
 const SIGV4_WINDOW: Duration = Duration::from_secs(300);
 /// A short attempt bound so the network tests run in seconds.
 const TEST_ATTEMPT: Duration = Duration::from_millis(500);
+/// Over one second, SigV4's date resolution, so each re-signed attempt
+/// carries a new date and therefore a new signature.
+const SIGNING_ATTEMPT: Duration = Duration::from_millis(1100);
 /// Outer guard: a call the attempt bound fails to end fails the test here.
 const GUARD: Duration = Duration::from_secs(20);
+/// The SDK's default attempt count, which #12677 leaves unchanged.
+const SDK_DEFAULT_ATTEMPTS: usize = 3;
 
 /// Request heads the local endpoint received, one per attempt.
 type Heads = Arc<Mutex<Vec<String>>>;
@@ -64,16 +70,29 @@ where
     (url, heads)
 }
 
-/// A Bedrock client for `url` with fake credentials and the given bound.
-async fn client_for(url: &str, attempt: Duration) -> BedrockRuntimeClient {
-    let loader = aws_config::defaults(aws_config::BehaviorVersion::latest())
-        .region(aws_types::region::Region::new("us-east-1"))
-        .credentials_provider(Credentials::new("AKIDTEST", "secret", None, None, "test"))
-        .endpoint_url(url);
-    BedrockRuntimeClient::new(&bound_attempts(loader, attempt).load().await)
+/// A local endpoint that accepts and never answers.
+async fn stalled_endpoint() -> (String, Heads) {
+    endpoint(|sock| async move {
+        tokio::time::sleep(GUARD).await;
+        drop(sock);
+    })
+    .await
 }
 
-/// A minimal streaming request.
+/// An adapter for `url` with fake credentials and a short stream bound.
+async fn adapter_for(url: &str, bound: Duration) -> BedrockAdapter {
+    let config = aws_config::defaults(aws_config::BehaviorVersion::latest())
+        .region(aws_types::region::Region::new("us-east-1"))
+        .credentials_provider(Credentials::new("AKIDTEST", "secret", None, None, "test"))
+        .endpoint_url(url)
+        .load()
+        .await;
+    let mut adapter = BedrockAdapter::with_client("us-east-1", BedrockRuntimeClient::new(&config));
+    adapter.stream_attempt_timeout = bound;
+    adapter
+}
+
+/// A minimal request.
 fn request() -> ChatRequest {
     ChatRequest::new(
         "bedrock/us.anthropic.claude-sonnet-4-6",
@@ -87,49 +106,50 @@ fn header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
         .find_map(|l| l.strip_prefix(name)?.strip_prefix(':').map(str::trim))
 }
 
-/// The production client bounds each attempt inside the SigV4 window.
+/// The attempt bound is on the stream operation, not on the client.
 ///
-/// Why (#12677): the client was built with the attempt timeout Unset.
-/// What: builds the client through `BedrockAdapter::client` and reads its
-/// timeout and retry config.
+/// Why (#12677): `ConverseStream` attempts had no timeout, while unary
+/// `Converse` must stay unbounded for long generations.
+/// What: the production client carries no attempt timeout; the stream
+/// override carries [`ATTEMPT_TIMEOUT`], under the SigV4 window, and keeps
+/// the client's connect timeout.
 /// Test: this test.
 #[tokio::test]
-async fn built_client_bounds_each_attempt_under_sigv4_window() {
+async fn only_the_stream_operation_carries_the_attempt_bound() {
     let adapter = BedrockAdapter::new(Some("us-east-1"));
     let client = adapter.client().await.expect("client builds");
-    let attempt = client
-        .config()
-        .timeout_config()
-        .and_then(|t| t.operation_attempt_timeout());
+    let base = client.config().timeout_config();
+    let client_attempt = base.and_then(|t| t.operation_attempt_timeout());
+    assert_eq!(client_attempt, None, "unary Converse must stay unbounded");
+
+    let stream = stream_attempt_override(base, adapter.stream_attempt_timeout).build();
+    let timeouts = stream.timeout_config().expect("override sets timeouts");
+    let attempt = timeouts.operation_attempt_timeout();
     assert!(
         matches!(attempt, Some(d) if d < SIGV4_WINDOW),
-        "attempt timeout must be set below {SIGV4_WINDOW:?}, got {attempt:?}"
+        "stream attempt timeout must be set below {SIGV4_WINDOW:?}, got {attempt:?}"
     );
     assert_eq!(attempt, Some(ATTEMPT_TIMEOUT));
-    let attempts = client.config().retry_config().map(|r| r.max_attempts());
     assert_eq!(
-        attempts,
-        Some(MAX_ATTEMPTS),
-        "one retry after the first attempt"
+        timeouts.connect_timeout(),
+        base.and_then(|t| t.connect_timeout()),
+        "the override keeps the client's connect timeout"
     );
 }
 
-/// A stalled endpoint gets one re-signed retry, then a retryable timeout.
+/// A stalled stream is retried with fresh signatures, then times out.
 ///
 /// Why (#12677): a stalled attempt must end before its signature expires
 /// and be retried with a new signature.
-/// What: a listener accepts and never answers; the call must end with
-/// `BedrockError::Timeout` after exactly two signed attempts.
+/// What: a listener accepts and never answers; the call must end with a
+/// retryable `BedrockError::Timeout` after up to the SDK's 3 attempts, each
+/// with its own `Authorization` header. Attempts are more than a second
+/// apart, so a reused signature would show as a repeated header.
 /// Test: this test.
 #[tokio::test]
-async fn stalled_endpoint_is_retried_once_then_times_out() {
-    let (url, heads) = endpoint(|sock| async move {
-        // Hold the socket open and never answer.
-        tokio::time::sleep(GUARD).await;
-        drop(sock);
-    })
-    .await;
-    let adapter = BedrockAdapter::with_client("us-east-1", client_for(&url, TEST_ATTEMPT).await);
+async fn stalled_stream_is_retried_with_fresh_signatures_then_times_out() {
+    let (url, heads) = stalled_endpoint().await;
+    let adapter = adapter_for(&url, SIGNING_ATTEMPT).await;
 
     let outcome = tokio::time::timeout(GUARD, adapter.chat_stream_with_fields(&request(), None))
         .await
@@ -149,20 +169,44 @@ async fn stalled_endpoint_is_retried_once_then_times_out() {
     );
 
     let heads = heads.lock().expect("heads lock").clone();
-    assert_eq!(heads.len(), 2, "first attempt plus one retry: {heads:?}");
+    assert!(
+        (2..=SDK_DEFAULT_ATTEMPTS).contains(&heads.len()),
+        "retried, up to {SDK_DEFAULT_ATTEMPTS} attempts: {heads:?}"
+    );
+    let mut auths = Vec::new();
     for (i, head) in heads.iter().enumerate() {
         let attempt = header(head, "amz-sdk-request").unwrap_or_default();
         assert!(attempt.contains(&format!("attempt={}", i + 1)), "{head}");
+        let auth = header(head, "authorization");
+        assert!(auth.is_some(), "attempt {} unsigned", i + 1);
         assert!(
-            header(head, "authorization").is_some(),
-            "attempt {i} unsigned"
+            !auths.contains(&auth),
+            "attempt {} reused a signature",
+            i + 1
         );
+        auths.push(auth);
     }
-    assert_ne!(
-        header(&heads[0], "authorization"),
-        header(&heads[1], "authorization"),
-        "the retry carries its own signature"
+}
+
+/// A stalled unary call is not cut off by the stream bound.
+///
+/// Why (#12677): unary `Converse` answers only after the whole generation,
+/// so a bound under the SigV4 window would cut off long, healthy calls.
+/// What: against a stalled endpoint, a unary call is still pending after
+/// three stream bounds and has made one attempt.
+/// Test: this test.
+#[tokio::test]
+async fn stalled_unary_call_has_no_attempt_bound() {
+    let (url, heads) = stalled_endpoint().await;
+    let adapter = adapter_for(&url, TEST_ATTEMPT).await;
+
+    let outcome =
+        tokio::time::timeout(TEST_ATTEMPT * 6, adapter.chat_with_fields(&request(), None)).await;
+    assert!(
+        outcome.is_err(),
+        "unary Converse must not be bounded: {outcome:?}"
     );
+    assert_eq!(heads.lock().expect("heads lock").len(), 1, "no retry");
 }
 
 /// CRC-32 (IEEE), as the AWS event-stream framing uses.
@@ -231,7 +275,7 @@ async fn open_stream_outlives_the_attempt_bound() {
         let _ = sock.shutdown().await;
     })
     .await;
-    let adapter = BedrockAdapter::with_client("us-east-1", client_for(&url, TEST_ATTEMPT).await);
+    let adapter = adapter_for(&url, TEST_ATTEMPT).await;
 
     let mut stream: ChatStream =
         tokio::time::timeout(GUARD, adapter.chat_stream_with_fields(&request(), None))

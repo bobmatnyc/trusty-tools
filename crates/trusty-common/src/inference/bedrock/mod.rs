@@ -49,11 +49,11 @@ pub use cache::{MIN_CACHEABLE_TOKENS, estimate_tokens, estimate_tools_tokens};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use aws_config::BehaviorVersion;
 use aws_config::meta::region::RegionProviderChain;
-use aws_config::retry::RetryConfig;
 use aws_config::timeout::TimeoutConfig;
-use aws_config::{BehaviorVersion, ConfigLoader};
 use aws_sdk_bedrockruntime::Client as BedrockRuntimeClient;
+use aws_sdk_bedrockruntime::config::Builder as BedrockConfigBuilder;
 use aws_sdk_bedrockruntime::types::{
     InferenceConfiguration, Message, SystemContentBlock, ToolConfiguration,
 };
@@ -83,30 +83,34 @@ pub const DEFAULT_REGION: &str = "us-east-1";
 /// Per-attempt bound: 60 s inside SigV4's 300 s validity window, for clock skew.
 pub(crate) const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(240);
 
-/// Attempts per call: the first and one re-signed retry (#12677).
-pub(crate) const MAX_ATTEMPTS: u32 = 2;
-
-/// Bound every Bedrock request attempt and allow one retry.
+/// Per-operation config override that bounds each `ConverseStream` attempt.
 ///
 /// Why (#12677): with no timeout set, one stalled `ConverseStream` attempt
 /// reached Bedrock 598 s after it was signed, and Bedrock refused the expired
-/// signature with a non-retryable 403.
-/// What: sets the SDK's operation-attempt timeout to `attempt_timeout` and
-/// standard retries with [`MAX_ATTEMPTS`]. The SDK signs inside each attempt,
-/// so the retry carries a fresh signature. The bound ends when `send()`
-/// returns; for `ConverseStream` that is when the response headers arrive, so
-/// the event stream that follows is not bounded.
-/// Test: `super::attempt_timeout_tests::built_client_bounds_each_attempt_under_sigv4_window`,
-/// `super::attempt_timeout_tests::stalled_endpoint_is_retried_once_then_times_out`,
+/// signature with a non-retryable 403. Unary `Converse` stays unbounded: its
+/// response arrives only after the whole generation, which can outlast any
+/// bound inside the SigV4 window.
+/// What: an override carrying `base` with its operation-attempt timeout set
+/// to `attempt_timeout` (the override replaces the client's timeout config,
+/// so `base` keeps its connect timeout). Retries keep the SDK default of 3
+/// attempts, and the SDK signs inside each attempt, so a retry is re-signed.
+/// The bound ends when `send()` returns, which for `ConverseStream` is when
+/// the response headers arrive; the event stream after that is not bounded.
+/// Test: `super::attempt_timeout_tests::only_the_stream_operation_carries_the_attempt_bound`,
+/// `super::attempt_timeout_tests::stalled_stream_is_retried_with_fresh_signatures_then_times_out`,
+/// `super::attempt_timeout_tests::stalled_unary_call_has_no_attempt_bound`,
 /// `super::attempt_timeout_tests::open_stream_outlives_the_attempt_bound`.
-pub(crate) fn bound_attempts(loader: ConfigLoader, attempt_timeout: Duration) -> ConfigLoader {
-    loader
-        .timeout_config(
-            TimeoutConfig::builder()
-                .operation_attempt_timeout(attempt_timeout)
-                .build(),
-        )
-        .retry_config(RetryConfig::standard().with_max_attempts(MAX_ATTEMPTS))
+pub(crate) fn stream_attempt_override(
+    base: Option<&TimeoutConfig>,
+    attempt_timeout: Duration,
+) -> BedrockConfigBuilder {
+    let mut timeouts = TimeoutConfig::builder()
+        .operation_attempt_timeout(attempt_timeout)
+        .build();
+    if let Some(base) = base {
+        timeouts.take_defaults_from(base);
+    }
+    BedrockConfigBuilder::default().timeout_config(timeouts)
 }
 
 /// Resolve the AWS region for the Bedrock client.
@@ -166,13 +170,16 @@ pub fn resolve_region_from(
 /// What: holds the resolved region, a lazily-built `BedrockRuntimeClient` (a
 /// `tokio::sync::OnceCell`, so construction touches no AWS credentials until the
 /// first `chat` — a `Configurator` that merely registers the factory never hits
-/// the AWS SDK, #2245), and the Bedrock [`ProviderCapabilities`].
+/// the AWS SDK, #2245), the Bedrock [`ProviderCapabilities`], and the
+/// `ConverseStream` attempt bound (#12677).
 /// Test: `super::tests::*`.
 #[derive(Debug)]
 pub struct BedrockAdapter {
     region: String,
     client: OnceCell<BedrockRuntimeClient>,
     capabilities: ProviderCapabilities,
+    /// Per-attempt bound for `ConverseStream`; [`ATTEMPT_TIMEOUT`] outside tests.
+    stream_attempt_timeout: Duration,
 }
 
 /// Why: legacy Converse callers must preserve typed image/history content.
@@ -203,6 +210,7 @@ impl BedrockAdapter {
             region: resolve_bedrock_region(region),
             client: OnceCell::new(),
             capabilities: *capabilities(ProviderId::Bedrock),
+            stream_attempt_timeout: ATTEMPT_TIMEOUT,
         }
     }
 
@@ -224,6 +232,7 @@ impl BedrockAdapter {
             region: region.into(),
             client: OnceCell::new_with(Some(client)),
             capabilities: *capabilities(ProviderId::Bedrock),
+            stream_attempt_timeout: ATTEMPT_TIMEOUT,
         }
     }
 
@@ -252,11 +261,12 @@ impl BedrockAdapter {
     pub async fn client(&self) -> Result<&BedrockRuntimeClient, InferenceError> {
         self.client
             .get_or_try_init(|| async {
-                let loader = aws_config::defaults(BehaviorVersion::latest()).region(
-                    RegionProviderChain::first_try(Region::new(self.region.clone())),
-                );
-                // #12677: bound each attempt inside the SigV4 window.
-                let config = bound_attempts(loader, ATTEMPT_TIMEOUT).load().await;
+                let config = aws_config::defaults(BehaviorVersion::latest())
+                    .region(RegionProviderChain::first_try(Region::new(
+                        self.region.clone(),
+                    )))
+                    .load()
+                    .await;
                 Ok::<_, InferenceError>(BedrockRuntimeClient::new(&config))
             })
             .await
@@ -374,9 +384,15 @@ impl BedrockAdapter {
             sdk_req = sdk_req.tool_config(tool_config);
         }
 
+        // #12677: bound each stream attempt inside the SigV4 window; unary is unbounded.
+        let attempt_bound = stream_attempt_override(
+            client.config().timeout_config(),
+            self.stream_attempt_timeout,
+        );
         // #12661: same canonical body as the unary path.
         let output = sdk_req
             .customize()
+            .config_override(attempt_bound)
             .interceptor(canonical_body::CanonicalJsonBody)
             .send()
             .await

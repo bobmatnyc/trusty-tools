@@ -338,30 +338,34 @@ mod tests {
     /// Why (#10892): typing the Bedrock send error must not change a caller's
     /// log text or its retry/alarm policy.
     /// What: for each `BedrockError` variant, assert the display equals the
-    /// `Provider` display of the same message and neither classifier fires,
-    /// except that a `Timeout` is retryable (#12677).
+    /// `Provider` display of the same message, no variant is an alarm, and
+    /// `is_retryable` matches the table: only `Timeout` is retryable (#12677).
     /// Test: this test.
     #[test]
     fn bedrock_variant_keeps_the_provider_display_and_classification() {
         let msg = "Converse call failed (model=m, region=r): boom";
-        for inner in [
-            BedrockError::Api {
-                status: 429,
-                code: Some("ThrottlingException".into()),
-                message: msg.into(),
-            },
-            BedrockError::Transport(msg.into()),
-            BedrockError::MissingCredential(msg.into()),
-            BedrockError::Timeout(msg.into()),
-            BedrockError::Other(msg.into()),
-        ] {
-            let timeout = matches!(inner, BedrockError::Timeout(_));
+        // (variant, retryable)
+        let table = [
+            (
+                BedrockError::Api {
+                    status: 429,
+                    code: Some("ThrottlingException".into()),
+                    message: msg.into(),
+                },
+                false,
+            ),
+            (BedrockError::Transport(msg.into()), false),
+            (BedrockError::MissingCredential(msg.into()), false),
+            (BedrockError::Timeout(msg.into()), true),
+            (BedrockError::Other(msg.into()), false),
+        ];
+        for (inner, retryable) in table {
             let e = InferenceError::from(inner);
             assert_eq!(
                 e.to_string(),
                 InferenceError::Provider(msg.into()).to_string()
             );
-            assert_eq!(e.is_retryable(), timeout, "{e:?}");
+            assert_eq!(e.is_retryable(), retryable, "{e:?}");
             assert!(!e.is_alarm(), "{e:?}");
         }
     }
