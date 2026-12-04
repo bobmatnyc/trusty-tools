@@ -1,0 +1,2 @@
+Fixed
+- The PM ledger (`tm dbatg`) takes the base-34 ids its own `show` prints (`tt-D0g`, `tt-T1n`): `close`, `update`, an explicit `add` id and a goal reference accept two digits from `0-9` and `a-z` without `o` and `l`. Hex ids stay valid and the store format is unchanged; `LedgerId::number()` is replaced by `LedgerId::digits()`. A `prune` that archives nothing now names how many items and tasks stay open, the largest records and the next step, and the 16384 B cap refusal says to `close <id>` the finished records, then `prune` (#12622).

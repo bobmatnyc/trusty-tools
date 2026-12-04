@@ -262,7 +262,12 @@ enum Found<'a> {
 
 fn find<'a>(st: &'a mut State, id: &str) -> Result<Found<'a>, LedgerError> {
     let code = st.code.as_str().to_owned();
-    let bad_id = || bad(format!("bad id {id:?}; expected {code}-<G|D|A|T><hex2>"));
+    // #12622: the parser takes base 34; say so, as `datg.py` does.
+    let bad_id = || {
+        bad(format!(
+            "bad id {id:?}; expected {code}-<G|D|A|T><2 base-34 digits>"
+        ))
+    };
     let parsed = LedgerId::parse(id).map_err(|_| bad_id())?;
     if parsed.code().as_str() != code || parsed.prefix() == Prefix::Brief {
         return Err(bad_id());
