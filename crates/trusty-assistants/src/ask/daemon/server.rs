@@ -404,8 +404,8 @@ async fn handle(stream: UnixStream, shared: &Shared) {
             () = stopped(&mut stop) => return,
         }
     }
-    let question = match parse_request(&line) {
-        Ok(question) => question,
+    let request = match parse_request(&line) {
+        Ok(request) => request,
         Err((kind, message)) => {
             write_reply(&mut write, ReplyOutcome::Error { kind, message }).await;
             return;
@@ -413,7 +413,7 @@ async fn handle(stream: UnixStream, shared: &Shared) {
     };
 
     let cancel = Arc::new(AtomicBool::new(false));
-    let work = run_ask(shared, &question, Arc::clone(&cancel));
+    let work = run_ask(shared, request, Arc::clone(&cancel));
     tokio::pin!(work);
     let finished = tokio::select! {
         result = &mut work => Some(result),
@@ -444,8 +444,8 @@ async fn handle(stream: UnixStream, shared: &Shared) {
     write_reply(&mut write, outcome).await;
 }
 
-/// The question in `line`, or the reply-error to send instead.
-fn parse_request(line: &str) -> Result<String, (ReplyErrorKind, String)> {
+/// The request in `line`, or the reply-error to send instead.
+fn parse_request(line: &str) -> Result<AskRequest, (ReplyErrorKind, String)> {
     let bad = |m: String| (ReplyErrorKind::BadRequest, m);
     if !line.ends_with('\n') {
         return Err(bad(format!(
@@ -464,13 +464,13 @@ fn parse_request(line: &str) -> Result<String, (ReplyErrorKind, String)> {
     }
     let request: AskRequest =
         serde_json::from_value(value).map_err(|e| bad(format!("not an ask request: {e}")))?;
-    Ok(request.question)
+    Ok(request)
 }
 
 /// One ask, after any ask ahead of it.
 async fn run_ask(
     shared: &Shared,
-    question: &str,
+    request: AskRequest,
     cancel: Arc<AtomicBool>,
 ) -> Result<String, AskError> {
     let _turn = shared.ask_lock.lock().await;
@@ -478,8 +478,9 @@ async fn run_ask(
     if cancel.load(Ordering::SeqCst) {
         return Err(AskError::Cancelled);
     }
-    let engine = (shared.factory)()?;
-    engine.ask_with_cancel(question, cancel).await
+    // #12518: the usage log is the client's, per ask.
+    let engine = (shared.factory)()?.with_request_usage_log(request.usage_log);
+    engine.ask_with_cancel(&request.question, cancel).await
 }
 
 /// Resolve when the client closes its end, or when the daemon stops.

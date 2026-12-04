@@ -677,3 +677,67 @@ async fn a_daemon_that_never_gets_ready_is_stopped() {
     assert!(matches!(err, AskDaemonError::StartTimeout { .. }), "{err}");
     assert!(err.to_string().contains("its log is"), "{err}");
 }
+
+#[test]
+fn a_request_without_a_usage_log_is_unchanged_on_the_wire() {
+    // #12518: option off, the client sends the pre-#12518 request bytes.
+    assert_eq!(
+        super::client::request_line("hi", None).unwrap(),
+        "{\"protocol\":1,\"question\":\"hi\"}\n"
+    );
+    let with = super::client::request_line("hi", Some(PathBuf::from("/tmp/u.jsonl"))).unwrap();
+    let value: Value = serde_json::from_str(&with).unwrap();
+    assert_eq!(value["usage_log"], "/tmp/u.jsonl", "{with}");
+}
+
+/// Send `line` on a fresh connection to `socket` and return the reply.
+async fn raw_ask(socket: &Path, line: &str) -> Value {
+    let stream = trusty_common::uds::connect_hardened(socket)
+        .await
+        .expect("connect");
+    let (read, mut write) = stream.into_split();
+    write.write_all(line.as_bytes()).await.unwrap();
+    let mut reply = String::new();
+    BufReader::new(read).read_line(&mut reply).await.unwrap();
+    drop(write);
+    serde_json::from_str(&reply).unwrap()
+}
+
+#[tokio::test]
+async fn a_usage_log_in_the_request_reaches_the_daemons_engine() {
+    // #12518: a daemon already running (warm reuse) never sees the client's
+    // environment, so the path must arrive in the request; each ask logs only
+    // where its own request says.
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let dir = short_dir();
+    let socket = instance_socket_in(&dir.path().join("d"), home.id());
+    let llm = Arc::new(Scripted::new(vec![text("one"), text("two")]));
+    let running = serve(
+        &socket,
+        factory(&home, &llm, empty_servers(&tmp)),
+        own_uid(),
+        None,
+    )
+    .await;
+    let log = tmp.path().join("usage.jsonl");
+
+    let line = super::client::request_line("First", Some(log.clone())).unwrap();
+    assert_eq!(raw_ask(&socket, &line).await["answer"], "one");
+    let line = super::client::request_line("Second", None).unwrap();
+    assert_eq!(raw_ask(&socket, &line).await["answer"], "two");
+
+    running.finish().await;
+    let written = std::fs::read_to_string(&log).expect("usage log");
+    let lines: Vec<Value> = written
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(
+        lines.len(),
+        1,
+        "only the first ask asked for a log: {written}"
+    );
+    assert_eq!(lines[0]["request_index"], 0);
+    assert_eq!(lines[0]["cache_read_tokens"], 0);
+}

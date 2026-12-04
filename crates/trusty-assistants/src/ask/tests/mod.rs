@@ -9,6 +9,8 @@
 mod config_tests;
 mod engine_tests;
 mod recall_tests;
+// #12518: the per-request usage log.
+mod request_usage_tests;
 mod tools_tests;
 mod turn_log_tests;
 
