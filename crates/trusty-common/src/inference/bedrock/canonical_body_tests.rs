@@ -11,7 +11,8 @@
 //! byte-identical, that object keys come out sorted, and that `Content-Length`
 //! matches the body. Covers both `Converse` and `ConverseStream`.
 //! Test: `converse_body_is_byte_identical_across_builds`,
-//! `converse_stream_body_is_byte_identical_across_builds`.
+//! `converse_stream_body_is_byte_identical_across_builds`,
+//! `canonical_json_sorts_nested_keys_and_keeps_scalars_verbatim`.
 
 use std::sync::{Arc, Mutex};
 
@@ -22,6 +23,7 @@ use aws_sdk_bedrockruntime::config::{
 use serde_json::{Value, json};
 
 use super::BedrockAdapter;
+use super::canonical_body::canonical_json;
 use crate::inference::types::{
     ChatMessage, ChatRequest, FunctionCall, FunctionDefinition, ToolCall, ToolDefinition,
 };
@@ -277,4 +279,17 @@ async fn converse_stream_body_is_byte_identical_across_builds() {
         bodies.push(seen.first().cloned().expect("a captured request"));
     }
     assert_stable(&bodies);
+}
+
+/// #12650: `canonical_json` sorts keys at every depth, keeps array order, and
+/// copies scalar text (number forms, string escapes) unchanged.
+#[test]
+fn canonical_json_sorts_nested_keys_and_keeps_scalars_verbatim() {
+    let input = br#"{"b":[{"z":1,"y":2},3],"a":{"d":1.50,"c":"\/\n"},"e":-0.0,"c":1e300}"#;
+    let out = canonical_json(input).expect("valid JSON");
+    assert_eq!(
+        String::from_utf8(out).expect("utf-8"),
+        r#"{"a":{"c":"\/\n","d":1.50},"b":[{"y":2,"z":1},3],"c":1e300,"e":-0.0}"#
+    );
+    assert!(canonical_json(b"{not json").is_err());
 }
