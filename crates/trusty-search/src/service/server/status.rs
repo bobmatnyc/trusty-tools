@@ -137,6 +137,29 @@ pub(super) fn index_last_indexed(index_id: &str, root_path: &std::path::Path) ->
     newest_mtime(&index_storage_dirs(index_id, root_path))
 }
 
+/// On-disk footprint of every registered index, both storage layouts.
+///
+/// Why (#12652): `/health` `disk_bytes` used to walk the whole data dir. That
+/// tree also holds directories no registry row names (leaked `indexes/.tmp*`
+/// stores, the python embedder venv): ~35k directories on one host, a walk
+/// that ran past its 30 s budget every pass and stored a truncated total.
+/// What: resolves each entry's storage dirs as [`index_disk_and_mtime`] does,
+/// walks each distinct dir once (two ids sharing a root share one colocated
+/// store), and returns the sum. Nothing outside those dirs is read.
+/// Test: `disk_size_ticker_skips_unregistered_data_dir_content`,
+/// `disk_size_ticker_counts_a_colocated_registered_store`.
+pub(super) fn registered_indexes_disk_bytes(
+    entries: &[crate::service::persistence::PersistedIndex],
+) -> u64 {
+    let dirs: std::collections::BTreeSet<std::path::PathBuf> = entries
+        .iter()
+        .flat_map(|e| index_storage_dirs(&e.id, &e.root_path))
+        .collect();
+    dirs.iter()
+        .map(|d| trusty_common::sys_metrics::dir_size_bytes(d))
+        .fold(0u64, u64::saturating_add)
+}
+
 /// Newest `index.redb`/`chunks.json` mtime across an index's storage dirs.
 ///
 /// Why (#4706): `first_existing_mtime_rfc3339` fixes precedence WITHIN one

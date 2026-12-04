@@ -271,16 +271,18 @@ pub struct SearchAppState {
     /// install the layer.
     /// Test: `logs_tail_returns_recent_lines` pushes lines then GETs them.
     pub log_buffer: trusty_common::log_buffer::LogBuffer,
-    /// Most recent on-disk footprint of the daemon's data directory, in bytes.
+    /// Most recent on-disk footprint of every registered index store, in bytes.
     ///
     /// Why (issue #35): `GET /health` reports `disk_bytes` (redb + usearch +
     /// snapshot files). Walking the directory tree on every health request
     /// would make a 2 s health poll do unbounded I/O; instead a background
-    /// task recomputes it every 10 s and stores the result here so the
+    /// task recomputes it every 60 s and stores the result here so the
     /// handler reads it lock-free.
     /// What: an `AtomicU64` updated by the task `spawn_daemon_tickers` starts.
-    /// `0` until the first walk completes (typically within 10 s of startup).
-    /// Test: `health_includes_resource_fields` asserts the field is present.
+    /// #12652: the sum over `indexes.toml` rows of both storage layouts, not a
+    /// walk of the data dir. `0` until the first pass completes.
+    /// Test: `health_includes_resource_fields`,
+    /// `disk_size_ticker_skips_unregistered_data_dir_content`.
     pub disk_bytes: Arc<std::sync::atomic::AtomicU64>,
     /// Per-process RSS + CPU sampler, refreshed on each `/health` request.
     ///
