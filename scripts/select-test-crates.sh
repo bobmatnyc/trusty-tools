@@ -47,6 +47,10 @@
 #   1. `crates/<dir>/**`            -> the crate whose manifest lives at the
 #                                       most specific (longest) matching
 #                                       `crates/...` directory prefix.
+#      Plus (#12635), for a path of ANY class: a path SOURCE_READERS declares
+#      as read by another crate's tests (equal to, or under, a declared path)
+#      -> that crate too, direct only. A test that reads a sibling crate's
+#      source by path has no Cargo edge for the closure to follow.
 #   2. Root `Cargo.toml`, `Cargo.lock`, `rust-toolchain`,
 #      `rust-toolchain.toml`, `.cargo/**`, `clippy.toml`, `rustfmt.toml`,
 #      `deny.toml`                  -> ALL crates (every cargo invocation
@@ -317,6 +321,61 @@ trusty-mpm scripts/lib/sandbox_install_paths.sh
 trusty-mpm scripts/lib/sandbox_install_paths.py
 trusty-mpm scripts/lib/sandbox_exec.sh
 trusty-mpm scripts/lib/sandbox_sweep.sh
+"
+# #12635: the ONE declaration of which paths in ANOTHER crate a crate's tests
+# read by path, with no Cargo edge to carry the change (#12624 broke
+# trusty-console that way). One `<reader-crate> <path>` per line; a path
+# selects <reader-crate> when a changed file equals it or sits under it, and
+# it may be a bash glob. A changed path that matches selects the reader,
+# direct only. Rule: a new test that reads another crate's file adds one line
+# here; select-test-crates_selftest.sh fails until it does.
+# Derived lines (no trailing `#`) are exactly the output of the scan between
+# the BEGIN/END markers, run from the repo root; the selftest runs it and diffs:
+# BEGIN source-readers-scan
+# git grep -o -E '"/?(\.\./)+trusty-[a-z0-9-]+/[^"]*"|^[[:space:]]*\.join\("crates/trusty-[a-z0-9-]+/[^"]*"|sibling_source\("trusty-[a-z0-9-]+/[^"]*"|^(const [A-Z_]+: &str = |[[:space:]]+)"trusty-[a-z0-9-]+/(src/|tests/|Cargo\.toml)[^"]*"' \
+#   -- 'crates/*.rs' ':!crates/trusty-common/src/launchd_labels/tests.rs' ':!crates/trusty-mpm/src/credential_test_scan_tests.rs' |
+#   sed -E 's#^crates/([^/]+)/.*"/?(\.\./)*(crates/)?(trusty-[a-z0-9-]+/[^"]*)"$#\1 crates/\4#' |
+#   awk 'index($2, "crates/" $1 "/") != 1' | sort -u
+# END source-readers-scan
+# The two excluded files walk every crate (a workspace sweep, not a named
+# read); their literals are exemption lists. A line ending in `# <why>` is a
+# read the scan cannot see, kept by hand.
+SOURCE_READERS="
+trusty-common crates/trusty-analyze/help.yaml
+trusty-common crates/trusty-memory/help.yaml
+trusty-common crates/trusty-mpm/help.yaml
+trusty-common crates/trusty-search/help.yaml
+trusty-console crates/trusty-agents-common/src/health.rs
+trusty-console crates/trusty-analyze/src/service/rpc.rs
+trusty-console crates/trusty-architect/tests/fixtures/serve
+trusty-console crates/trusty-assistants/Cargo.toml
+trusty-console crates/trusty-assistants/src/ask/daemon/mod.rs
+trusty-console crates/trusty-assistants/src/ask/daemon/run.rs
+trusty-console crates/trusty-assistants/src/ask/turn_log.rs
+trusty-console crates/trusty-assistants/src/assistants/home.rs
+trusty-console crates/trusty-assistants/src/assistants/instance.rs
+trusty-console crates/trusty-assistants/src/cli.rs
+trusty-console crates/trusty-assistants/src/handoff/ledger.rs
+trusty-console crates/trusty-assistants/src/handoff/mod.rs
+trusty-console crates/trusty-events/src
+trusty-console crates/trusty-memory/src/transport/uds.rs
+trusty-console crates/trusty-search/src/service/socket.rs
+trusty-console crates/trusty-secrets/Cargo.toml
+trusty-console crates/trusty-secrets/src
+trusty-crate-contracts crates/trusty-analyze/tests/support/fake_search.rs
+trusty-installer crates/trusty-architect/Cargo.toml
+trusty-installer crates/trusty-summarizer/Cargo.toml
+trusty-mcp crates/trusty-analyze/src/service/rpc.rs
+trusty-mcp crates/trusty-memory/src/transport/uds.rs
+trusty-mcp crates/trusty-search/src/service/rpc/streams.rs
+trusty-mcp crates/trusty-search/src/service/socket.rs
+trusty-mpm crates/trusty-architect/src/ledger/limits.rs
+trusty-mpm crates/trusty-architect/tests/fixtures/a4
+trusty-mpm crates/trusty-architect/tests/fixtures/ledger/pm-small
+trusty-console crates/trusty-analyze/src # linux_lifecycle/tests.rs joins a bare crate name
+trusty-console crates/trusty-memory/src # linux_lifecycle/tests.rs joins a bare crate name
+trusty-console crates/trusty-mpm/src # linux_lifecycle/tests.rs joins a bare crate name
+trusty-console crates/trusty-search/src # linux_lifecycle/tests.rs joins a bare crate name
 "
 # The crates ci.yml's detect-ui step asks ci-crate-relevance.sh about. Same
 # list as that step's UI_CRATES and ci-affected-test-plan.sh's UI_CRATES.
@@ -647,6 +706,21 @@ declared_readers() {
   return 0
 }
 
+# source_readers <path> — rule 1b (#12635): prints each crate SOURCE_READERS
+# declares as reading <path>: the declared path itself, or a file under it.
+# Matches by name, so a deleted or renamed file still selects its reader.
+source_readers() {
+  local path="$1" crate declared
+  while read -r crate declared _; do
+    [ -n "$crate" ] || continue
+    # shellcheck disable=SC2053  # unquoted on purpose: a declared path may be a glob
+    if [[ "$path" == $declared || "$path" == $declared/* ]]; then
+      printf '%s\n' "$crate"
+    fi
+  done <<<"$SOURCE_READERS"
+  return 0
+}
+
 # relevant_ui_crates — rule 3's union: each RELEVANCE_CRATES member that
 # ci-crate-relevance.sh answers `true` for over this change set. That script
 # fails closed (`true`); a missing copy of it counts the same way.
@@ -672,6 +746,11 @@ CANARY_HIT=0
 CODESIGN_HIT=0
 while IFS= read -r path; do
   [ -n "$path" ] || continue
+  while IFS= read -r c; do
+    [ -n "$c" ] || continue
+    [ -n "${IS_MEMBER[$c]:-}" ] || fail_open "source-reader crate '${c}' is not a workspace member"
+    EXTRA_SET["$c"]=1
+  done < <(source_readers "$path")
   cls="$(classify_path "$path")"
   case "$cls" in
     ALL) ANY_ALL=1 ;;
