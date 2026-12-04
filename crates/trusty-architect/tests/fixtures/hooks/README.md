@@ -161,6 +161,13 @@ Goldens for `tests/hooks_datg_parity.rs`, the parity test of
   (`owner_len` is its length, so the Rust test's synthetic name keeps the cut
   where it was).
 - Python 3.10 or later (`tarfile` `filter=`); recorded with CPython 3.14.8.
+- Fix-round cases (#12599 critic): `size-over-32k` and `parked*` (the digest
+  head), `reminders-many` (notes cut at a word to 120, `+2 more`), the state
+  shapes the script prints nothing for (`state-empty-object`,
+  `*-without-status`), `spill-is-dir` (`spill_dir: "dir"`: the spill path is a
+  directory), and four cases calibrated by the recorder: a context of exactly
+  1400 and 1401 characters, and a run of e-acute, CJK and an astral emoji
+  across the cut. The earlier cases are unchanged.
 
 Regenerate:
 `env -i HOME=<tmp> TZ=UTC PATH=/usr/bin:/bin /opt/homebrew/bin/python3 -I gen_datg.py <architect checkout> 46b4c60a96 > golden_datg.json`.

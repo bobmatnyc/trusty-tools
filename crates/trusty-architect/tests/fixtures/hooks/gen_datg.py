@@ -96,6 +96,36 @@ def reminders(st):
         {"n": 3, "at": "2026-12-30T11:10Z", "every": None, "note": "future", "state": "pending"}]}]
 
 
+def big(st):
+    """Over the 32 KiB SIZE_WARN bar: done tasks with long titles (the digest lists none of them)."""
+    st["tasks"] += [{"id": f"fx-T{i:02x}", "goal": "fx-G01", "title": f"finished work item {i} " + "w" * 100,
+                     "status": "done"} for i in range(16, 16 + 300)]
+
+
+PARKED = json.dumps({"v": 1, "tasks": [{"id": "fx-T90", "goal": "fx-G01", "title": "set aside one", "status": "parked"},
+                                       {"id": "fx-T91", "goal": "fx-G01", "title": "set aside two", "status": "parked"}]})
+
+
+def many_reminders(st):
+    """Seven due reminders: a 150-character note of words, a whitespace-heavy one, and `+2 more`."""
+    small(st)
+    long = " ".join(f"word{i}" for i in range(30))[:150]
+    notes = [long, "spaced \t out\n\n  note   with   runs", "third", "fourth", "fifth", "sixth", "seventh"]
+    st["tasks"] = [{"id": "fx-T01", "goal": "fx-G01", "title": "Ship it", "status": "open", "reminders": [
+        {"n": n + 1, "at": f"2026-11-18T10:{n:02d}Z", "every": None, "note": note, "state": "fired"}
+        for n, note in enumerate(notes)]}]
+
+
+def no_goal_status(st):
+    small(st)
+    del st["goals"][0]["status"]
+
+
+def no_item_status(st):
+    small(st)
+    del st["items"][0]["status"]
+
+
 SS = json.dumps({"hook_event_name": "SessionStart", "source": "startup", "session_id": "s1"})
 LEGACY = "local/il/.trusty-mpm/datg"
 CASES = [
@@ -112,11 +142,29 @@ CASES = [
      json.dumps({"hook_event_name": "SessionStart", "source": "startup", "agent_id": "a1"})),
     ("other-session", LEGACY, base(small), "tm-other", True, SS),
     ("no-tmux-pane", LEGACY, base(small), None, True, SS),
+    # #12599 fix round (critic): the 46b4 digest head, the 120-character reminder notes, the cut edges.
+    ("size-over-32k", LEGACY, base(big), "tm-architect", True, SS),
+    ("parked", LEGACY, dict(base(small), **{"parked.json": PARKED}), "tm-architect", True, SS),
+    ("parked-malformed", LEGACY, dict(base(small), **{"parked.json": '{"tasks": [{"id": ""}]}'}), "tm-architect",
+     True, SS),
+    ("reminders-many", LEGACY, base(many_reminders), "tm-architect", True, SS),
+    ("state-empty-object", LEGACY, base(state="{}"), "tm-architect", True, SS),
+    ("goal-without-status", LEGACY, base(no_goal_status), "tm-architect", True, SS),
+    ("item-without-status", LEGACY, base(no_item_status), "tm-architect", True, SS),
+    ("spill-is-dir", LEGACY, base(), "tm-architect", "dir", SS),
+]
+LATE = [
+    lambda: ("exactly-1400", LEGACY, sized(1400), "tm-architect", True, SS),
+    lambda: ("exactly-1401", LEGACY, sized(1401), "tm-architect", True, SS),
+    lambda: ("cut-astral-last", LEGACY, straddle(9), "tm-architect", True, SS),
+    lambda: ("cut-cjk-last", LEGACY, straddle(8), "tm-architect", True, SS),
 ]
 
 SPILL = os.path.join(W, ".trusty-mpm", "datg-session-start.txt")
-out = []
-for name, rel, files, tmux, spill_dir, stdin in CASES:
+
+
+def run(rel, files, tmux, spill_dir, stdin):
+    """One hook call in a wiped <W>: (files written, CompletedProcess, spill text or None), real paths."""
     for e in os.listdir(W):
         if e != "scripts":
             p = os.path.join(W, e)
@@ -125,10 +173,12 @@ for name, rel, files, tmux, spill_dir, stdin in CASES:
         f.write("synthetic\n")
     if spill_dir:
         os.makedirs(os.path.join(W, ".trusty-mpm"))
+    if spill_dir == "dir":   # the spill path is a non-empty directory: the write fails
+        os.makedirs(os.path.join(SPILL, "keep"))
     written = {}
     if rel is not None:
         d = os.path.join(W, rel)
-        os.makedirs(d)
+        os.makedirs(d, exist_ok=True)
         for fn, text in files.items():
             with open(os.path.join(d, fn), "w", encoding="utf-8") as f:
                 f.write(text)
@@ -144,9 +194,49 @@ for name, rel, files, tmux, spill_dir, stdin in CASES:
     spill = None
     if os.path.isfile(SPILL):
         with open(SPILL, encoding="utf-8") as f:
-            spill = f.read().replace(W, "<W>").replace(f"; {OWNER} acks", "; <OWNER> acks")
+            spill = f.read()
+    return written, r, spill
+
+
+def context(files):
+    """The full additionalContext the hook builds for `files` in the legacy directory."""
+    _, r, spill = run(LEGACY, files, "tm-architect", True, SS)
+    return spill if spill is not None else json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"]
+
+
+def padded(next_text):
+    """small(), with session.next set (the digest prints it in SESSION)."""
+    def f(st):
+        small(st)
+        st["session"]["next"] = next_text
+    return {"state.json": base(f)["state.json"]}
+
+
+def sized(target):
+    """A ledger whose context is exactly `target` characters (session.next padded; the length is linear in it)."""
+    files = padded("n" + "n")
+    files = padded("n" * (2 + target - len(context(files))))
+    assert len(context(files)) == target, target
+    return files
+
+
+MIX = "\u00e9\u65e5\U0001F600" * 6   # e-acute (2 UTF-8 bytes), CJK (3), an astral emoji (4; a surrogate pair in JSON)
+
+
+def straddle(offset):
+    """A ledger whose MIX run starts `offset` characters before the cut, so MIX[offset - 1] is the last kept character."""
+    files = padded("nn" + MIX)
+    files = padded("n" * (2 + 1400 - offset - context(files).index(MIX)) + MIX)
+    assert context(files).index(MIX) == 1400 - offset
+    return files
+
+
+out = []
+for name, rel, files, tmux, spill_dir, stdin in CASES + [c() for c in LATE]:
+    written, r, spill = run(rel, files, tmux, spill_dir, stdin)
+    fill = lambda t: t.replace(W, "<W>").replace(f"; {OWNER} acks", "; <OWNER> acks")
     out.append({"name": name, "files": written, "tmux": tmux, "spill_dir": spill_dir, "stdin": stdin,
-                "stdout": r.stdout.decode().replace(W, "<W>").replace(f"; {OWNER} acks", "; <OWNER> acks"), "code": r.returncode, "spill": spill})
+                "stdout": fill(r.stdout.decode()), "code": r.returncode, "spill": None if spill is None else fill(spill)})
 
 ran = ["datg-hook.sh", "datg.py", "datg_store.py", "ids36.py", "il_remind.py", "msg_limits.py", "task_tag.py"]
 src = {"repo": freeze_source.REPO}
