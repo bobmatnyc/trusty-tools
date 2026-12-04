@@ -89,16 +89,35 @@ pub(super) async fn canvas_access_set(
 
 /// Read `slack_canvas_create`'s optional `editor_user_ids`.
 ///
-/// Why: #12627 — the grant runs after the canvas exists, so an over-long list
-/// must be refused before the create, not after it.
-/// What: `None` when the key is absent or empty; otherwise the ids, refused
-/// with [`ToolCallError::InvalidArgs`] above [`MAX_IDS`].
+/// Why: #12627 — the grant runs after the canvas exists, so a bad list must be
+/// refused before the create, not after it, and never silently dropped.
+/// What: `None` when the key is absent, `null` or `[]`. Anything else must be
+/// an array of 1-[`MAX_IDS`] strings; a non-array, a non-string item or an
+/// over-long list is refused with [`ToolCallError::InvalidArgs`].
 /// Test: `tests/tools_http.rs::canvas_create_refuses_too_many_editors_before_network`,
+/// `::canvas_create_refuses_malformed_editor_user_ids_before_network`,
 /// `::canvas_create_with_empty_editor_user_ids_skips_access_set`.
 pub(super) fn editor_user_ids(args: &Value) -> Result<Option<Vec<String>>, ToolCallError> {
-    let Some(ids) = opt_str_array(args, "editor_user_ids") else {
-        return Ok(None);
+    let items = match args.get("editor_user_ids") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::Array(items)) => items,
+        Some(other) => {
+            return Err(ToolCallError::InvalidArgs(format!(
+                "editor_user_ids must be an array of user ID strings, got {other}"
+            )))
+        }
     };
+    // #12627: one non-string item refuses the whole list (fail closed).
+    let ids = items
+        .iter()
+        .map(|v| v.as_str().map(str::to_string))
+        .collect::<Option<Vec<String>>>()
+        .ok_or_else(|| {
+            ToolCallError::InvalidArgs("editor_user_ids must hold user ID strings only".to_string())
+        })?;
+    if ids.is_empty() {
+        return Ok(None);
+    }
     check_count("editor_user_ids", &ids)?;
     Ok(Some(ids))
 }
