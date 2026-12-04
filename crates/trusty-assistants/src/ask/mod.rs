@@ -13,6 +13,10 @@
 //! - `config` — the `[ask]` table ([`AskSettings`]).
 //! - `tools` — the read-only registry ([`build_registry`]).
 //! - `okg_search` — [`OkgSearchTool`].
+//! - `mcp_scope` — the instance's `[mcp]` table over the global MCP servers
+//!   (#12453).
+//! - `slack_read` — the seven `slack-mcp` read tools with direct messages kept
+//!   out (#12453).
 //! - `propose_handoff` — [`ProposeHandoffTool`], which only records a pending
 //!   handoff proposal for `ta approve` (#12453).
 //! - `turn_log` — [`TurnLog`], the per-instance jsonl log replayed into each
@@ -31,6 +35,8 @@ pub mod config;
 // #11650: slice 3b, the per-instance daemon and the `ta ask` client.
 pub mod daemon;
 pub mod error;
+// #12453: per-instance `[mcp]` scope for the ask engine.
+pub mod mcp_scope;
 pub mod okg_search;
 // #12453 M10: the approval-gated handoff tool.
 pub mod propose_handoff;
@@ -39,6 +45,8 @@ pub mod recall;
 pub mod recall_concepts;
 // #12518: per-request provider usage as JSON Lines.
 pub mod request_usage;
+// #12453: Slack read tools without direct messages.
+pub mod slack_read;
 pub mod tools;
 pub mod turn_log;
 
@@ -57,6 +65,7 @@ use trusty_code::provider::resolve_context_window;
 use crate::assistants::AssistantHome;
 use crate::assistants::own_index_id;
 use crate::assistants::project::read_home_config;
+use crate::assistants::read_overrides;
 
 pub use config::{
     AskLimits, AskSettings, DEFAULT_MAX_REPLAY_CHARS, DEFAULT_MAX_REPLAY_TURNS, DEFAULT_MAX_TURNS,
@@ -269,12 +278,43 @@ impl AskEngine {
     ///
     /// What: #11650 — spawns only the servers with at least one allowlisted
     /// tool ([`serves_read_only_tools`]); the others are never started.
-    /// Test: `tests::engine_tests::only_servers_with_allowlisted_tools_are_spawned`.
+    /// #12453 — honours the instance's `[mcp]` table through
+    /// [`mcp_scope::scoped_servers`], and spawns an instance-scoped server
+    /// (`slack-mcp`) only when that table lists it ([`mcp_scope::ask_wants`]).
+    /// A malformed table is warned about and reads as no table; a scoped file
+    /// that cannot be written loads no MCP server.
+    /// Test: `tests::engine_tests::only_servers_with_allowlisted_tools_are_spawned`,
+    /// `tests::mcp_scope_tests::another_instance_gets_no_slack_tool`.
     async fn load_mcp(&self, project_root: &Path) -> McpToolSet {
-        let wanted = |server: &str| serves_read_only_tools(server);
-        match &self.mcp {
-            McpSource::Live => McpToolSet::load_only(project_root, &wanted).await,
-            McpSource::At(path) => McpToolSet::load_at_only(path, project_root, &wanted).await,
+        let read = read_overrides(&self.home);
+        if let Some(error) = &read.error {
+            tracing::warn!(path = %read.path.display(), %error, "ask: [mcp] table unreadable; using the global MCP servers");
+        }
+        let overrides = read.overrides;
+        let wanted = |server: &str| mcp_scope::ask_wants(server, &overrides);
+        let global = match &self.mcp {
+            McpSource::Live if overrides.is_empty() => {
+                return McpToolSet::load_only(project_root, &wanted).await;
+            }
+            // #12453: as `load_only`, never the operator's file under a test.
+            McpSource::Live if trusty_common::running_under_test_harness() => {
+                return McpToolSet::default();
+            }
+            McpSource::Live => match crate::mcp::shared::shared_path() {
+                Ok(path) => path,
+                Err(e) => {
+                    tracing::warn!(error = %e, "ask: no shared MCP server file path resolves");
+                    return McpToolSet::default();
+                }
+            },
+            McpSource::At(path) => path.clone(),
+        };
+        match mcp_scope::scoped_servers(&global, &overrides) {
+            Ok(scoped) => McpToolSet::load_at_only(scoped.path(), project_root, &wanted).await,
+            Err(e) => {
+                tracing::warn!(error = %e, "ask: the instance's MCP servers could not be prepared; no MCP tools this ask");
+                McpToolSet::default()
+            }
         }
     }
 }

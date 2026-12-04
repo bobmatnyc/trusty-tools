@@ -48,6 +48,8 @@ const KEPT: &[&str] = &[
     "mcp__trusty-memory__memory_recall",
     "mcp__gworkspace__search_gmail_messages",
     "mcp__trusty-mpm__session_status",
+    // #12453: a Slack read tool, registered wrapped.
+    "mcp__slack-mcp__slack_read_channel",
 ];
 
 /// Tools whose schema takes a local path, or whose server cannot be audited
@@ -74,6 +76,12 @@ const EXCLUDED: &[(&str, &str)] = &[
     ("mcp__trusty-search__chat", REASON_SENDS),
     ("mcp__trusty-search__reindex", REASON_WRITES),
     ("mcp__trusty-search__delete_index", REASON_WRITES),
+    // #12453: only the seven Slack reads are kept.
+    ("mcp__slack-mcp__slack_send_message", REASON_SENDS),
+    ("mcp__slack-mcp__slack_read_canvas", REASON_UNLISTED),
+    ("mcp__slack-mcp__slack_schedule_message", REASON_UNLISTED),
+    ("mcp__slack-mcp__slack_add_reaction", REASON_WRITES),
+    ("mcp__slack-mcp__slack_list_users", REASON_UNLISTED),
     // A server the allowlist does not name, and a renamed one.
     ("mcp__example-memory__recall", REASON_UNLISTED),
     ("mcp__search__search", REASON_UNLISTED),
