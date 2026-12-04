@@ -47,6 +47,22 @@ Omitted, a new key is minted and printed\n  \
 -h, --help   Print this help\n",
 );
 
+/// `ta approve`'s usage text (#12453).
+const APPROVE_USAGE: &str = concat!(
+    "Usage: ",
+    env!("TA_BIN_NAME"),
+    " approve <instance> <key> [--yes]\n\n\
+Review, then dispatch, a handoff an assistant proposed with its\n\
+`propose_handoff` tool. Without --yes it prints the proposal (key, target,\n\
+project_dir, task) and dispatches nothing. With --yes the proposal's task,\n\
+target and key are used as recorded; a proposal whose task does not match\n\
+its hash, one whose earlier dispatch has an unknown outcome, or an instance\n\
+with no project_dir is refused; an already dispatched one replays its first\n\
+handle without a second dispatch. Prints one JSON line: the key, the target\n\
+and the target's handle.\n\n\
+Options:\n  --yes       Dispatch the proposal\n  -h, --help  Print this help\n",
+);
+
 /// `ta list`'s usage text.
 const LIST_USAGE: &str = concat!(
     "Usage: ",
@@ -83,6 +99,8 @@ pub(crate) enum Verb {
     Ask,
     AskDaemon,
     Handoff,
+    // #12453
+    Approve,
     List,
     McpServe,
 }
@@ -94,6 +112,7 @@ pub(crate) fn verb_usage(verb: Verb) -> &'static str {
         Verb::Ask => ASK_USAGE,
         Verb::AskDaemon => ASK_DAEMON_USAGE,
         Verb::Handoff => HANDOFF_USAGE,
+        Verb::Approve => APPROVE_USAGE,
         Verb::List => LIST_USAGE,
         Verb::McpServe => MCP_SERVE_USAGE,
     }
@@ -134,7 +153,7 @@ pub(crate) fn wants_help(verb: Verb, tail: &[String]) -> bool {
                 }
             }
         }
-        Verb::AskDaemon | Verb::List | Verb::McpServe => {
+        Verb::AskDaemon | Verb::Approve | Verb::List | Verb::McpServe => {
             tail.iter().take_while(|w| w.as_str() != "--").any(is_help)
         }
     }

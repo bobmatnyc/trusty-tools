@@ -2,8 +2,10 @@
 //! (#11650, slice 3c).
 //!
 //! Why: slice 3 of the Trusty Assistants plan. An instance can pass work to
-//! trusty-mpm (`tm`) or trusty-code (`tc`). These are stubs: no approval
-//! flow, no result polling, no callbacks. The command returns the handle.
+//! trusty-mpm (`tm`) or trusty-code (`tc`). No result polling, no callbacks.
+//! The command returns the handle. #12453: the ask path never calls
+//! [`handoff`] itself; it writes a proposal that `ta approve` dispatches
+//! (`approvals`).
 //! What:
 //! - [`parse_args`] — `<instance> --to tm|tc [--key <key>] [--] <task…>`;
 //!   the target is always explicit, the task text is passed through.
@@ -17,9 +19,12 @@
 //!   orphan it.
 //! - tc: `task.run`; the returned `session_id` is the handle.
 //! - `ledger` — the jsonl ledger; `clients` — the client boundary.
+//! - `approvals` — pending proposals and `ta approve` (#12453).
 //!
 //! Test: `tests` — `ledger_tests`, `flow_tests`, `client_tests`, `args_tests`.
 
+// #12453: the approval gate between the ask tool and a dispatch.
+pub mod approvals;
 pub mod clients;
 pub mod ledger;
 
@@ -178,14 +183,15 @@ pub enum HandoffError {
     #[error("cannot read the instance's config: {0}")]
     Config(#[source] crate::assistants::AssistantError),
     /// A ledger line is not a valid record.
-    #[error("handoff ledger `{}` line {line} is corrupt: {reason}", path.display())]
+    // #12453: "ledger", not "handoff ledger" — the approvals file shares it.
+    #[error("ledger `{}` line {line} is corrupt: {reason}", path.display())]
     CorruptLedger {
         path: PathBuf,
         line: usize,
         reason: String,
     },
     /// The ledger could not be opened, locked, read or written.
-    #[error("handoff ledger `{}` could not be used: {source}", path.display())]
+    #[error("ledger `{}` could not be used: {source}", path.display())]
     LedgerIo {
         path: PathBuf,
         #[source]
@@ -376,7 +382,8 @@ async fn dispatch_tm(
 }
 
 /// The instance's configured project directory, if any.
-fn project_dir(home: &AssistantHome) -> Result<Option<PathBuf>, HandoffError> {
+// #12453: crate-visible so approvals read the same value the dispatch uses.
+pub(crate) fn project_dir(home: &AssistantHome) -> Result<Option<PathBuf>, HandoffError> {
     Ok(read_home_config(home)
         .map_err(HandoffError::Config)?
         .and_then(|c| c.project_dir))
@@ -384,7 +391,8 @@ fn project_dir(home: &AssistantHome) -> Result<Option<PathBuf>, HandoffError> {
 
 /// A key must be 1..=[`MAX_KEY_CHARS`] characters with no control character.
 /// Test: `tests::flow_tests::keys_are_validated`.
-fn validate_key(key: &str) -> Result<String, HandoffError> {
+// #12453: crate-visible so a proposal key is checked the same way.
+pub(crate) fn validate_key(key: &str) -> Result<String, HandoffError> {
     let chars = key.chars().count();
     if chars == 0 || chars > MAX_KEY_CHARS || key.chars().any(char::is_control) {
         return Err(HandoffError::InvalidKey(format!(

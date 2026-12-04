@@ -13,6 +13,8 @@
 //! - `config` — the `[ask]` table ([`AskSettings`]).
 //! - `tools` — the read-only registry ([`build_registry`]).
 //! - `okg_search` — [`OkgSearchTool`].
+//! - `propose_handoff` — [`ProposeHandoffTool`], which only records a pending
+//!   handoff proposal for `ta approve` (#12453).
 //! - `turn_log` — [`TurnLog`], the per-instance jsonl log replayed into each
 //!   new transcript and appended only after an answer exists.
 //! - `recall` — [`recall_block`], the turns older than the replay window that
@@ -30,6 +32,8 @@ pub mod config;
 pub mod daemon;
 pub mod error;
 pub mod okg_search;
+// #12453 M10: the approval-gated handoff tool.
+pub mod propose_handoff;
 pub mod recall;
 // #12453: concept groups for paraphrase recall.
 pub mod recall_concepts;
@@ -60,6 +64,7 @@ pub use config::{
 };
 pub use error::AskError;
 pub use okg_search::{OKG_SEARCH_TOOL_NAME, OkgSearchTool};
+pub use propose_handoff::{PROPOSE_HANDOFF_TOOL_NAME, ProposeHandoffTool};
 pub use recall::recall_block;
 pub use tools::{
     AskTools, Exclusion, READ_ONLY_MCP_TOOLS, build_registry, classify, serves_read_only_tools,
@@ -206,7 +211,8 @@ impl AskEngine {
         // refusing every later ask; mid-file corruption is still an error.
         let turns = log.load()?.turns;
 
-        let tools = build_registry(&self.home.okg_dir(), &self.load_mcp(&project_root).await);
+        // #12453: the home, not only its OKG, so `propose_handoff` is bound to it.
+        let tools = build_registry(&self.home, &self.load_mcp(&project_root).await);
         // #11650: a dead or broken MCP server must not be silent.
         tools.diagnostics.log();
         if !tools.excluded.is_empty() {
@@ -282,7 +288,9 @@ pub fn system_prompt(home: &AssistantHome, instructions: &str) -> String {
         "{instructions}\n\n---\n\
          Primary OKG: your knowledge graph is the store `okg://{id}` at `{okg}` \
          (search index `{index}`). Search it with the `{OKG_SEARCH_TOOL_NAME}` tool.\n\
-         Your tools are read-only: you cannot run commands, change files or send messages.\n",
+         Your tools are read-only: you cannot run commands, change files or send messages.\n\
+         To suggest coding work, call `{PROPOSE_HANDOFF_TOOL_NAME}`: it only records a proposal \
+         the owner reviews and approves with `ta approve … --yes`; you never hand work off yourself.\n",
         instructions = instructions.trim_end(),
         okg = home.okg_dir().display(),
         index = own_index_id(id),
