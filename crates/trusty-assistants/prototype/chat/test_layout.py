@@ -17,7 +17,8 @@ Issue 12453 adds ``reading``: at each width it measures the one-line,
 borderless top bar, the More popover (open, inside the viewport, closed by
 Esc with focus back on its button), the unframed 17 px answer at the column
 width, the owner's grey pill, the 40 px turn gap, the action row, the
-lifted pill composer and the side padding.
+lifted pill composer and the side padding. A pending attachment chip stays by
+the composer, outside More, and is on screen with More closed.
 At 390 px and 1440 px it opens the document picker dialog (#12595) and
 checks that it fits the viewport, and that its composer button takes no
 space while no root is listed.
@@ -113,7 +114,7 @@ async function drawer(id) {
 // issue 12453: the reading layout. The API is out of reach (opaque origin), so the thread holds the
 // script's own "assistant list failed" reply and an owner pill built the way addEvent builds one.
 const MORE_IDS = ["assistant", "state", "mode", "conn", "build", "docs-link", "instr", "brief-chat", "brief-clips",
-  "drawer-toggle", "activity", "project-btn", "pending", "status"];
+  "drawer-toggle", "activity", "project-btn", "status"];
 function reading(id) {
   const d = doc(id), w = d.defaultView, cs = (el) => w.getComputedStyle(el), $ = (x) => d.getElementById(x);
   $("thread-title").textContent = "A thread title"; $("hdr-host").textContent = "host.example";
@@ -132,6 +133,11 @@ function reading(id) {
     actions: { gap: cs(reply.querySelector(".actions")).columnGap, top: cs(reply.querySelector(".actions")).marginTop },
     compose: { box: box($("compose-box")), radius: cs($("compose-box")).borderRadius, border_top: cs($("compose")).borderTopWidth, bg: cs($("compose")).backgroundColor },
     in_more: MORE_IDS.filter((x) => $(x) && $(x).closest("#more")), more_hidden: $("more").hidden };
+  // #12453: a chip built the way chip() builds one (attach cannot reach the API from this frame).
+  const pend = $("pending"), c = d.createElement("span"); c.className = "chip"; c.textContent = "file: a.txt (3 B)"; pend.append(c);
+  out.pending = { in_more: !!pend.closest("#more"), in_compose: !!pend.closest("#compose"), more_hidden: $("more").hidden,
+    chip: box(c), display: cs(pend).display, pill: box($("compose-box")) };
+  c.remove(); out.pending.empty_display = cs(pend).display;
   $("more-btn").click();
   out.more_open = { hidden: $("more").hidden, expanded: $("more-btn").getAttribute("aria-expanded"), box: box($("more")), inner: w.innerWidth };
   $("assistant").focus();
@@ -188,6 +194,10 @@ class RuleTests(unittest.TestCase):
         self.assertIn('aria-expanded="false"', more)
         self.assertIn('aria-controls="more"', more)
         self.assertRegex(page, r'<div id="more"[^>]*\bhidden\b')
+        # #12453: pending chips belong to the composer form, never the More popover.
+        more_block = re.search(r'<div id="more".*?</header>', page, re.S).group(0)
+        self.assertNotIn('id="pending"', more_block)
+        self.assertIn('id="pending"', re.search(r'<form id="compose">.*?</form>', page, re.S).group(0))
 
 
 @unittest.skipUnless(chrome(), "Chrome is not installed")
@@ -311,12 +321,23 @@ class BrowserTests(MockCase):
     def test_more_popover_holds_the_tools_and_escape_closes_it_returning_focus(self) -> None:
         for name, g in self.reading().items():
             self.assertTrue(g["more_hidden"], f"{name}: More is open on load")
-            self.assertEqual(len(g["in_more"]), 14, f"{name}: ids outside More: {g['in_more']}")
+            self.assertEqual(len(g["in_more"]), 13, f"{name}: ids outside More: {g['in_more']}")
             o = g["more_open"]
             self.assertEqual((o["hidden"], o["expanded"]), (False, "true"), name)
             self.assertGreaterEqual(o["box"]["left"], 0, f"{name}: More leaves the viewport")
             self.assertLessEqual(o["box"]["right"], o["inner"], f"{name}: More leaves the viewport")
             self.assertEqual(g["more_esc"], {"hidden": True, "expanded": "false", "focus": "more-btn"}, name)
+
+    def test_a_pending_attachment_sits_by_the_composer_and_shows_with_more_closed(self) -> None:
+        # #12453: a user who attaches a file must see it.
+        for name, g in self.reading().items():
+            p = g["pending"]
+            self.assertEqual((p["in_more"], p["in_compose"], p["more_hidden"]), (False, True, True), name)
+            self.assertNotEqual(p["display"], "none", name)
+            self.assertGreater(p["chip"]["h"], 0, f"{name}: the chip is not on screen")
+            self.assertLessEqual(p["chip"]["bottom"], p["pill"]["top"] + 1, f"{name}: the chip is not above the pill")
+            self.assertGreaterEqual(p["chip"]["left"], p["pill"]["left"] - 1, f"{name}: the chip is outside the column")
+            self.assertEqual(p["empty_display"], "none", f"{name}: an empty chip row takes space")
 
     def test_answer_is_full_column_unframed_17px_and_the_owner_is_a_grey_pill(self) -> None:
         for name, g in self.reading().items():

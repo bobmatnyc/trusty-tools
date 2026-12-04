@@ -8,7 +8,9 @@ What: runs the page's own script under Node against a stand-in DOM (the
 turn and a live streamed turn carry bold runs, blank-line paragraphs, a URL
 and script-like text; the test reads back the built nodes, clicks the copy
 icon against a stubbed clipboard, and checks the action order. A static check
-reads the script for any HTML-string API.
+reads the script for any HTML-string API. Three failed asks follow: a 503 on
+send, a stream that closes early and a ``failure`` event; each must leave its
+error text in the transcript, under the owner's message (#12453).
 Limits: the stand-in DOM does no layout; ``test_layout.py`` measures the page
 in Chrome. Skipped when ``node`` is not installed.
 Run: ``python3 -m unittest -v test_reply_render`` from this directory.
@@ -63,12 +65,14 @@ const sources = [];
 global.EventSource = function (url) { this.l = {}; sources.push(this); };
 EventSource.prototype.addEventListener = function (k, f) { this.l[k] = f; };
 EventSource.prototype.close = function () {};
+let turnFail = null; // #12453: set to answer chat/turn with an HTTP error
 global.fetch = async (url) => {
+  if (turnFail && /chat\/turn$/.test(url)) return { ok: false, status: turnFail.status, json: async () => ({ error: turnFail.error }) };
   let body = { mode: "console", backend: "console", default: "uat", assistants: [{ id: "uat", name: "Uat", instructions: "", answering: 0 }] };
   if (/chat\/history/.test(url)) body = { backend: "fixture", turns: [{ turn_id: "h1", at: "09:00", question: "q", answer: ANSWER }] };
   if (/\/api\/threads/.test(url)) body = { threads: [] };
   if (/chat\/turn$/.test(url)) body = { turn_id: "T1", attachments: [], thread: { id: "thr_1", name: "n", project: "p" } };
-  return { ok: true, json: async () => body };
+  return { ok: true, status: 200, json: async () => body };
 };
 const tick = () => new Promise((r) => setTimeout(r, 20));
 const walk = (n, f) => { f(n); (n.children || []).forEach((c) => walk(c, f)); };
@@ -96,6 +100,18 @@ const out = {};
   es.l.done({ data: "{}" }); await tick();
   out.live = bubbleOf(live).children.map(shape);
   out.live_actions = actionsOf(live).children.map((c) => c.attrs["aria-label"] || c.className);
+  // #12453: failed asks. Each owner message is followed by a transcript line that holds the error.
+  const thread = () => byId.events.children[byId.events.children.length - 1];
+  const after = (q) => { const k = thread().children; const i = k.findIndex((n) => /\bowner\b/.test(n.className) && n.textContent === q);
+    return k.slice(i + 1).map((n) => ({ cls: n.className, text: n.textContent, own_text: n._text, role: n.attrs.role })); };
+  const ask = async (q) => { byId.text.value = q; byId.compose.onsubmit({ preventDefault() {} }); await tick(); };
+  turnFail = { status: 503, error: "assistant not running" };
+  await ask("q503"); out.fail_send = after("q503");
+  turnFail = null;
+  await ask("qdrop"); sources[sources.length - 1].onerror(); await tick(); out.fail_stream = after("qdrop");
+  await ask("qfail"); const fs2 = sources[sources.length - 1];
+  fs2.l.failure({ data: JSON.stringify({ error: "protocol mismatch" }) }); fs2.l.done({ data: "{}" }); await tick();
+  out.fail_event = after("qfail");
   let scripts = 0; walk(byId.events, (n) => { if (n.tagName === "script" || n.tagName === "b") scripts++; });
   out.markup_elements = scripts;
   out.inner_html_writes = innerHTMLWrites;
@@ -156,6 +172,28 @@ class ReplyRenderTests(unittest.TestCase):
         self.assertEqual(self.got["live_streaming"], ["#text"])
         self.assertEqual([p["tag"] for p in self.got["live"]], ["p", "p"])
         self.assertEqual(self.got["live"][0]["kids"][1]["tag"], "strong")
+
+
+    # #12453: a failed ask shows where the user is looking, not only in the More popover.
+    def test_an_http_error_on_send_is_a_transcript_line_under_the_owner_message(self) -> None:
+        self.assertEqual(self.got["fail_send"], [{"cls": "ev fail", "text": "send failed: 503 assistant not running",
+                                                  "own_text": "send failed: 503 assistant not running", "role": "alert"}])
+
+    def test_a_stream_that_closes_early_adds_a_transcript_line(self) -> None:
+        fails = [e for e in self.got["fail_stream"] if e["cls"] == "ev fail"]
+        self.assertEqual([(e["own_text"], e["role"]) for e in fails], [("failed: stream closed early", "alert")])
+
+    def test_a_failure_event_shows_its_error_text_in_the_turn(self) -> None:
+        self.assertIn("failed: protocol mismatch", " ".join(e["text"] for e in self.got["fail_event"]))
+        self.assertEqual(self.got["inner_html_writes"], 0)
+
+    def test_the_failure_line_and_inline_links_use_design_tokens(self) -> None:
+        page = PAGE.read_text(encoding="utf-8")
+        fail = re.search(r"\.ev\.fail \{([^}]*)\}", page).group(1)
+        self.assertIn("color: var(--trusty-danger)", fail)
+        self.assertNotRegex(fail, r"mono|display|#[0-9a-fA-F]{3}")
+        link = re.search(r"\.bubble a\.ref \{([^}]*)\}", page).group(1)
+        self.assertIn("color: var(--trusty-info)", link)
 
 
 if __name__ == "__main__":
