@@ -541,7 +541,9 @@ header h1 { font-size: var(--trusty-fs-md); margin: 0; }
   }
   function renderTurn(aid, tid, turn) {
     const v = view(aid);
-    addOwnerTurn(aid, v.thread, "you", turn.text, turn.attachments || []);
+    const own = addOwnerTurn(aid, v.thread, "you", turn.text, turn.attachments || []);
+    addBranchButton(aid, tid, own.ev, turn.turn_id, "message"); // #12616: every owner message
+    if (turn.state === "unanswered") return; // #12616: a branch cut at the owner's message has no reply yet
     // #12615: the saved work and files; a turn saved before them shows its whole reply as the result.
     const a = foldTurn(addEvent(v.thread, "assistant", v.info ? v.info.name : aid, ""));
     const work = Array.isArray(turn.work) ? turn.work : [];
@@ -553,7 +555,7 @@ header h1 { font-size: var(--trusty-fs-md); margin: 0; }
     if (turn.state === "failed") failureIn(a.bubble, "failed: " + (turn.error || "backend failure"));
     if (turn.viz && drawViz(a.ev, turn.viz) && typeof turn.viz.text === "string") a.bubble.textContent = turn.viz.text;
     if (turn.reply) addClipButton(aid, a.ev, a.bubble, turn.turn_id);
-    addBranchButton(aid, tid, a.ev, turn.turn_id);
+    addBranchButton(aid, tid, a.ev, turn.turn_id, "reply"); // #12616: every assistant turn, failed ones too
   }
   async function openThread(aid, tid) {
     showThreads(false);
@@ -565,7 +567,9 @@ header h1 { font-size: var(--trusty-fs-md); margin: 0; }
   }
   async function startThread(aid, body) {
     try {
-      const t = await api(aid, "/api/threads", body);
+      let t = await api(aid, "/api/threads", body);
+      // #12616: a branch holds the parent's transcript; read it back so its turns are known for clips.
+      if (t.turn_count) t = await getJson(route(aid, "/api/threads/" + encodeURIComponent(t.id)));
       showThreads(false);
       view(aid).loaded = true;
       if (aid !== current) select(aid);
@@ -574,12 +578,14 @@ header h1 { font-size: var(--trusty-fs-md); margin: 0; }
     } catch (e) { say("new thread failed: " + e.message, aid); }
   }
   $("threads-new").onclick = () => { const aid = $("threads-assistant").value || current; if (aid) startThread(aid, {}); };
-  // "Branch from here" on a reply: a child thread that records this thread and turn as its parent.
-  function addBranchButton(aid, tid, ev, turnId) {
-    if (!tid || !turnId) return;
+  // #12616: "Branch from here" on any message: a child thread that records this thread and turn as its
+  // parent and holds the transcript up to and including that message (part "message" or "reply").
+  function addBranchButton(aid, tid, ev, turnId, part) {
+    if (!tid || !turnId || ev.branchPart === part) return;
+    ev.branchPart = part;
     const b = document.createElement("button");
-    b.type = "button"; b.textContent = "branch from here"; b.dataset.branch = turnId;
-    b.onclick = () => { if (!view(aid).inflight) startThread(aid, { parent: tid, from_turn: turnId, origin: "branch" }); };
+    b.type = "button"; b.textContent = "Branch from here"; b.dataset.branch = turnId; b.dataset.branchPart = part;
+    b.onclick = () => { if (!view(aid).inflight) startThread(aid, { parent: tid, from_turn: turnId, from_part: part, origin: "branch" }); };
     ev.metaLine.append(b);
   }
   // First visit to an assistant: its newest thread, else the console's history as before.
@@ -978,7 +984,7 @@ header h1 { font-size: var(--trusty-fs-md); margin: 0; }
     v.inflight += 1; refreshHeader(); renderSelector();
     setActivity(aid, "waiting");
     const started = Date.now();
-    addOwnerTurn(aid, v.thread, "you", text, atts); // #12615
+    const own = addOwnerTurn(aid, v.thread, "you", text, atts); // #12615
     if (atts.length && live) say("attachments stay on this machine; the assistant gets the question only", aid);
     let turnId, turnThread = v.threadId;
     try {
@@ -988,6 +994,7 @@ header h1 { font-size: var(--trusty-fs-md); margin: 0; }
       turnId = d.turn_id; setThread(aid, d.thread); turnThread = d.thread && d.thread.id;
     } catch (e) { say("send failed: " + e.message, aid); setActivity(aid, "failed", "failed · send: " + e.message); v.inflight -= 1; refreshHeader(); renderSelector(); return; }
     turnOwner.set(turnId, aid);
+    addBranchButton(aid, turnThread, own.ev, turnId, "message"); // #12616: the owner's message, once it has a turn id
     // Every write below resolves the thread through turnOwner, so a reply that arrives
     // after a switch lands in its own assistant's (hidden) thread, not the visible one.
     const owner = () => views.get(turnOwner.get(turnId));
@@ -1049,13 +1056,16 @@ header h1 { font-size: var(--trusty-fs-md); margin: 0; }
       scrollEnd(owner().thread);
     });
     es.addEventListener("done", () => {
+      addBranchButton(turnOwner.get(turnId), turnThread, ev, turnId, "reply"); // #12616: failed turns too
       if (failed) { finish("turn " + turnId + " failed"); return; }
       act("finished");
       addClipButton(turnOwner.get(turnId), ev, bubble, turnId);
-      addBranchButton(turnOwner.get(turnId), turnThread, ev, turnId); // #12616
       finish("turn " + turnId + " complete");
     });
-    es.onerror = () => { act("failed", "failed · stream closed early"); finish("stream closed early for " + turnId); };
+    es.onerror = () => {
+      addBranchButton(turnOwner.get(turnId), turnThread, ev, turnId, "reply"); // #12616
+      act("failed", "failed · stream closed early"); finish("stream closed early for " + turnId);
+    };
   }
 
   $("compose").onsubmit = (ev) => {

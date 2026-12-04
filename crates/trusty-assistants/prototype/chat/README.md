@@ -255,8 +255,11 @@ console. A run dir that overlaps a `--doc-root` is refused at start.
   and Threads (each parent, its children nested). Back returns to the open
   thread. Selecting a thread opens its transcript from its file, not from the
   console. "New thread" starts an empty thread with no project question;
-  "branch from here" on a reply starts a child thread that records its
-  parent and the turn (`origin: "branch"`); a thread an assistant starts for
+  "Branch from here" on any message (the owner's message, or an assistant
+  turn, failed ones included) starts a child thread that records its parent,
+  the turn and the part (`origin: "branch"`, `from_part` `message` or
+  `reply`), holds the transcript up to and including that message, and
+  opens; a thread an assistant starts for
   a task is posted with `origin: "task"`. On first visit an assistant opens
   its newest thread; with none, the console's history shows as before.
 - Transcript (#12615): an assistant turn folds its work into one line,
@@ -344,6 +347,13 @@ The page CSS uses `--trusty-*` custom properties and Foundry classes
 a test fails on any colour literal in it. Dark ("Night Shift") follows the
 system setting through `data-theme` on `<html>`. Fonts load from the repo,
 not a font CDN. The layout is the one of the earlier iterations.
+
+A copy of the source that runs the server (for example a deployed
+`src-root`) must hold the font folder above as well as
+`docs/design/UI/design-system/`: the fonts are not in the design-system
+folder. A font missing from the copy answers 404 and one stderr line naming
+its path, and the page falls back to the system font; a missing stylesheet
+or favicon answers 500 (#12615).
 
 ## Late replies
 
@@ -488,7 +498,7 @@ and roots attached through the shared attach path, and the 5 MB refusal.
 | `GET /api/threads?assistant=<id>` | `{"threads": [summary], "assistants"}`, every registered assistant's threads (or one's), newest first, no turns |
 | `GET /api/projects` | `{"projects": [...]}`: the document roots, the assistant's default, `Unsorted` and the projects in use |
 | `POST /api/threads/<id>/project` `{"project"}` | the thread's summary, project chosen `manual`; 400 for a project not in the list |
-| `POST /api/threads` `{"parent"?, "from_turn"?, "origin"?}` | a new empty thread's summary; a parent makes it a child (`branch` by default, or `task`); 404 for another assistant's parent |
+| `POST /api/threads` `{"parent"?, "from_turn"?, "from_part"?, "origin"?}` | a new thread's summary; a parent makes it a child (`branch` by default, or `task`); a branch with `from_turn` holds the parent's turns up to and including it (`from_part` `reply`, the default, or `message`: the owner's message only, state `unanswered`); 404 for another assistant's parent or a turn it lacks, 400 for another `from_part` |
 | `GET /api/threads/<id>` | the whole thread with its turns, from its file; 404 for an unknown or another assistant's thread |
 | `GET /api/threads/<id>/files/<name>` | a file the thread's turns produced; images as images, text as `text/plain`, else `application/octet-stream`, with `nosniff` and a sandbox CSP; 404 for a symlink, a hidden or unsafe name, or another thread's file |
 | `GET /api/chat/attachments/<id>` | an attachment's bytes for its thumbnail, found on disk after a restart; same types and headers |

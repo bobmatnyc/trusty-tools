@@ -46,7 +46,9 @@ MAX_TITLE_START = 60
 # #12617: automatic sources by strength; "manual" is not automatic and is never replaced by one.
 AUTO_RANK = {"unsorted": 0, "assistant-default": 1, "root": 2}
 SUMMARY_KEYS = ("id", "assistant", "name", "name_source", "project", "project_source", "parent", "origin",
-                "from_turn", "created", "updated")
+                "from_turn", "from_part", "created", "updated")
+# #12616: "Branch from here" on the owner's message, or on the assistant's turn (its reply, failed or not).
+BRANCH_PARTS = ("message", "reply")
 # #12617: a record missing one of these is a bad file; ``updated`` orders the list.
 REQUIRED_KEYS = ("name", "name_source", "project", "project_source", "created", "updated")
 
@@ -96,6 +98,26 @@ def _parse(stem: str, text: str) -> dict[str, Any]:
     if isinstance(item["updated"], bool) or not isinstance(item["updated"], (int, float)):
         raise ValueError("thread record's updated is not a time")
     return item
+
+
+def branch_turns(source: dict[str, Any], from_turn: str, part: str) -> list[dict[str, Any]]:
+    """Copies of ``source``'s turns up to and including ``from_turn``; 404 when the thread lacks it.
+
+    Why: a child thread started with "Branch from here" opens with the transcript so far (#12616).
+    What: ``part`` ``reply`` keeps the last turn whole, reply and state included (a failed turn
+    too); ``message`` keeps only the owner's message and attachments, state ``unanswered``.
+    Turn ids are kept, so produced-file links still point at the parent's files.
+    Test: ``test_threads_view.ThreadRouteTests.test_branch_from_here_copies_the_transcript_up_to_that_message``.
+    """
+    ids = [t.get("turn_id") for t in source["turns"]]
+    if from_turn not in ids:
+        raise ThreadError(404, f"turn {from_turn} is not in thread {source['id']}")
+    turns = copy.deepcopy(source["turns"][: ids.index(from_turn) + 1])
+    if part == "message":
+        last = turns[-1]
+        turns[-1] = {"turn_id": last["turn_id"], "text": last.get("text", ""), "attachments": last.get("attachments", []),
+                     "at": last.get("at"), "reply": "", "viz": None, "state": "unanswered"}
+    return turns
 
 
 class ThreadStore:
@@ -156,28 +178,38 @@ class ThreadStore:
         return found
 
     def create(self, default_project: Optional[str] = None, parent: Optional[str] = None,
-               origin: str = "owner", from_turn: Optional[str] = None) -> dict[str, Any]:
-        """A new empty thread, its project chosen with no input: the assistant default, else ``Unsorted``.
+               origin: str = "owner", from_turn: Optional[str] = None, from_part: str = "reply") -> dict[str, Any]:
+        """A new thread, its project chosen with no input: the assistant default, else ``Unsorted``.
 
         Why: "New thread" and "Branch from here" never ask for a project (#12616, #12617).
         What: ``parent`` must be one of this assistant's threads; it is recorded with ``from_turn``.
-        Test: ``test_threads.ProjectTests.test_new_thread_takes_the_assistant_default_else_unsorted``.
+        A branch with ``from_turn`` holds the parent's turns up to and including that turn
+        (``branch_turns``); with no ``from_turn``, and for any other origin, the thread is empty.
+        Test: ``test_threads.ProjectTests.test_new_thread_takes_the_assistant_default_else_unsorted``,
+        ``test_threads_view.ThreadRouteTests.test_branch_from_here_copies_the_transcript_up_to_that_message``.
         """
         if origin not in ("owner", "branch", "task"):
             raise ThreadError(400, "origin is owner, branch or task")
         if origin == "branch" and parent is None:  # #12616: "Branch from here" always names its parent
             raise ThreadError(400, "a branch needs its parent thread")
+        if from_part not in BRANCH_PARTS:
+            raise ThreadError(400, "from_part is message or reply")
         now = time.time()
         item = {
             "id": "thr_" + secrets.token_hex(8), "assistant": self.assistant, "name": "New thread",
             "name_source": "new", "project": default_project or UNSORTED,
             "project_source": "assistant-default" if default_project else "unsorted",
-            "parent": None, "origin": origin, "from_turn": None, "created": now, "updated": now, "turns": [],
+            "parent": None, "origin": origin, "from_turn": None, "from_part": None, "created": now, "updated": now,
+            "turns": [],
         }
         with self._lock:
             if parent is not None:
-                self._get(parent)
+                source = self._get(parent)
                 item["parent"], item["from_turn"] = parent, (str(from_turn)[:64] if from_turn else None)
+                if origin == "branch" and from_turn:  # #12616: the child holds the transcript up to that message
+                    item["turns"] = branch_turns(source, str(from_turn), from_part)
+                    item["from_part"] = from_part
+                    item["name"], item["name_source"] = source["name"], "branch"
             self._save(item)
             return self._summary(item)
 

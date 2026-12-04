@@ -20,6 +20,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from typing import Any
 
 import console_backend
 import mock_stream
@@ -42,6 +43,41 @@ class ThreadRouteTests(ChatCase):
         status, _ = self.call("/api/assistants/mock-b/threads", {"parent": parent})  # another assistant's thread
         self.assertEqual(status, 404)
         status, _ = self.call("/api/assistants/mock-a/threads", {"origin": "branch"})  # a branch needs a parent
+        self.assertEqual(status, 400)
+
+    def test_branch_from_here_copies_the_transcript_up_to_that_message(self) -> None:
+        # #12616: a branch holds the parent's transcript up to and including the chosen message.
+        first = self.turn("mock-a", "first question")
+        self.stream("mock-a", first["turn_id"])
+        tid = first["thread"]["id"]
+        second = self.turn("mock-a", "second question", thread=tid)
+        self.srv.assistant("mock-a").threads.finish_turn(tid, second["turn_id"], "", None, state="failed", error="neutral failure")
+        third = self.turn("mock-a", "third question", thread=tid)
+        self.stream("mock-a", third["turn_id"])
+        parent = self.call(f"/api/assistants/mock-a/threads/{tid}")[1]
+
+        def branch(turn_id: str, part: str) -> dict[str, Any]:
+            status, child = self.call("/api/assistants/mock-a/threads", {"parent": tid, "from_turn": turn_id, "from_part": part})
+            self.assertEqual(status, 200, child)
+            self.assertEqual((child["parent"], child["from_turn"], child["from_part"], child["origin"]), (tid, turn_id, part, "branch"))
+            status, full = self.call(f"/api/assistants/mock-a/threads/{child['id']}")
+            self.assertEqual(status, 200, full)
+            self.assertEqual(child["turn_count"], len(full["turns"]))
+            return full
+
+        on_reply = branch(first["turn_id"], "reply")  # an assistant turn: its reply is included
+        self.assertEqual(on_reply["turns"], parent["turns"][:1])
+        on_failed = branch(second["turn_id"], "reply")  # a failed turn is a message too
+        self.assertEqual(on_failed["turns"], parent["turns"][:2])
+        self.assertEqual(on_failed["turns"][1]["state"], "failed")
+        on_message = branch(third["turn_id"], "message")  # the owner's message: no reply after it
+        self.assertEqual(on_message["turns"][:2], parent["turns"][:2])
+        self.assertEqual([on_message["turns"][2][k] for k in ("turn_id", "text", "reply", "state")],
+                         [third["turn_id"], "third question", "", "unanswered"])
+        self.assertEqual(self.call(f"/api/assistants/mock-a/threads/{tid}")[1], parent)  # the parent is unchanged
+        status, _ = self.call("/api/assistants/mock-a/threads", {"parent": tid, "from_turn": "turn_" + "0" * 16})
+        self.assertEqual(status, 404)
+        status, _ = self.call("/api/assistants/mock-a/threads", {"parent": tid, "from_turn": first["turn_id"], "from_part": "x"})
         self.assertEqual(status, 400)
 
     def test_new_thread_is_empty_and_listed_newest_first_across_assistants(self) -> None:
@@ -191,15 +227,88 @@ class ThreadsViewClientTests(unittest.TestCase):
 
     def test_branch_from_here_starts_a_child_thread(self) -> None:
         self.assertEqual(self.got["branch_post"], {"url": "/api/assistants/uat/threads",
-                                                   "body": {"parent": "thr_p", "from_turn": "turn_p1", "origin": "branch"}})
-        self.assertEqual(self.got["after_branch"]["title"], "New thread")
-        self.assertNotIn("old answer", self.got["after_branch"]["text"])
+                                                   "body": {"parent": "thr_p", "from_turn": "turn_p1", "from_part": "reply",
+                                                            "origin": "branch"}})
 
     def test_new_thread_asks_for_no_project(self) -> None:
         self.assertEqual(self.got["new_post"], {"url": "/api/assistants/uat/threads", "body": {}})
         self.assertEqual(self.got["after_new"]["text"], "")
         self.assertTrue(self.got["after_new"]["hidden"])
         self.assertFalse(self.got["after_new"]["dialogs"])
+
+
+BRANCH_STEPS = r"""
+  // #12616: "Branch from here" on every message: owner bubbles and assistant turns, failed ones included.
+  const marks = (n, acc) => { if (n.dataset && n.dataset.branch) acc.push(n.dataset.branch + ":" + n.dataset.branchPart); (n.children || []).forEach((c) => marks(c, acc)); return acc; };
+  const evs = (n, acc) => { if (/^ev /.test(n.className || "")) acc.push({ kind: n.className.split(" ")[1], marks: marks(n, []) }); (n.children || []).forEach((c) => evs(c, acc)); return acc; };
+  byId.text.value = "will fail"; byId.compose.onsubmit({ preventDefault() {} }); await tick();
+  const failedId = calls.filter((c) => /chat\/turn$/.test(c.url)).length && sources[sources.length - 1].url.split("/").pop();
+  out.failed_id = failedId;
+  out.before_done = marks(byId.events, []).filter((m) => m.startsWith(failedId + ":"));
+  fire(sources[sources.length - 1], "failure", { error: "neutral failure" });
+  fire(sources[sources.length - 1], "done", {}); await tick();
+  out.live = evs(byId.events, []);
+  let own = null; const w = (n) => { if (n.dataset && n.dataset.branch === failedId && n.dataset.branchPart === "message") own = n; (n.children || []).forEach(w); }; w(byId.events);
+  if (own) { own.onclick(); await tick(); await tick(); }
+  const bpost = calls.filter((c) => /\/threads$/.test(c.url) && c.method === "POST").pop();
+  out.post = bpost ? { url: bpost.url, body: bpost.body } : null;
+  out.child_get = calls.filter((c) => /\/threads\/thr_b$/.test(c.url)).map((c) => c.url);
+  out.child = { title: byId["thread-title"].textContent, text: byId.events.textContent, evs: evs(byId.events, []) };
+"""
+
+
+def branch_harness() -> str:
+    """The #12617 harness with a branch POST and the child thread's GET, plus the branch steps."""
+    h = BASE_HARNESS.replace("""  if (url.startsWith("/api/threads")) body = { threads: [], assistants: ["uat"] };""",
+                             """  if (url.startsWith("/api/threads")) body = { threads: [], assistants: ["uat"] };
+  const CHILD = { id: "thr_b", assistant: "uat", name: "plan the fixture", project: "Unsorted", project_source: "unsorted",
+    parent: THREAD.id, origin: "branch", updated: 9, created: 9, turn_count: 2 };
+  if (/\\/threads$/.test(url) && opts && opts.method === "POST") { const p = JSON.parse(opts.body);
+    body = { ...CHILD, from_turn: p.from_turn, from_part: p.from_part }; }
+  if (/\\/threads\\/thr_b$/.test(url)) body = { ...CHILD, turns: [
+    { turn_id: "turn_c1", text: "copied question", attachments: [], reply: "copied answer", viz: null, state: "done" },
+    { turn_id: "turn_c2", text: "copied failure", attachments: [], reply: "", viz: null, state: "failed", error: "neutral" },
+    { turn_id: "turn_c3", text: "copied last message", attachments: [], reply: "", viz: null, state: "unanswered" }] };""")
+    return h.replace("  console.log(JSON.stringify(out));", BRANCH_STEPS + "  console.log(JSON.stringify(out));")
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class BranchEveryMessageClientTests(unittest.TestCase):
+    """#12616: the control is on every owner message and assistant turn; it opens the child's transcript."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            script = Path(d) / "harness.js"
+            script.write_text(branch_harness(), encoding="utf-8")
+            run = subprocess.run(["node", str(script), str(PAGE)], capture_output=True, text=True, timeout=60)
+        if run.returncode != 0:
+            raise AssertionError(run.stderr)
+        cls.got = json.loads(run.stdout.strip().splitlines()[-1])
+
+    def test_every_live_message_offers_branch_from_here_failed_turns_too(self) -> None:
+        live = [e for e in self.got["live"] if e["kind"] in ("owner", "assistant")]
+        self.assertGreaterEqual(len(live), 6, live)  # three sends: two finished, one failed
+        for e in live:
+            part = "message" if e["kind"] == "owner" else "reply"
+            self.assertEqual([m.split(":")[1] for m in e["marks"]], [part], e)
+        fid = self.got["failed_id"]
+        self.assertEqual(self.got["before_done"], [fid + ":message"])  # the owner's bubble has it while the turn runs
+        self.assertEqual([m for e in live for m in e["marks"] if m.startswith(fid + ":")], [fid + ":message", fid + ":reply"])
+
+    def test_branching_from_a_message_opens_the_child_with_its_transcript(self) -> None:
+        fid = self.got["failed_id"]
+        self.assertEqual(self.got["post"], {"url": "/api/assistants/uat/threads", "body": {
+            "parent": "thr_" + "1" * 16, "from_turn": fid, "from_part": "message", "origin": "branch"}})
+        self.assertEqual(self.got["child_get"], ["/api/assistants/uat/threads/thr_b"])
+        child = self.got["child"]
+        self.assertIn("copied question", child["text"])
+        self.assertIn("copied answer", child["text"])
+        self.assertIn("copied last message", child["text"])
+        kinds = [(e["kind"], e["marks"]) for e in child["evs"] if e["kind"] in ("owner", "assistant")]
+        self.assertEqual(kinds, [("owner", ["turn_c1:message"]), ("assistant", ["turn_c1:reply"]),
+                                 ("owner", ["turn_c2:message"]), ("assistant", ["turn_c2:reply"]),
+                                 ("owner", ["turn_c3:message"])])  # an unanswered message has no assistant turn
 
 
 if __name__ == "__main__":

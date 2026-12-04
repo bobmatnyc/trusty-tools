@@ -17,9 +17,12 @@ What:
   project the assistant's threads already use.
 - ``POST <prefix>/threads/<id>/project`` ``{"project"}`` is the owner's
   choice, one of those projects; it is recorded as ``manual``.
-- ``POST <prefix>/threads`` ``{"parent"?, "from_turn"?, "origin"?}`` makes an
-  empty thread with no project question; with a parent it is a child
-  (``origin`` ``branch`` by default, or ``task``) (#12616).
+- ``POST <prefix>/threads`` ``{"parent"?, "from_turn"?, "from_part"?, "origin"?}``
+  makes a thread with no project question; with a parent it is a child
+  (``origin`` ``branch`` by default, or ``task``). A branch with
+  ``from_turn`` holds the parent's turns up to and including that turn:
+  ``from_part`` ``reply`` (default) keeps its reply, ``message`` only the
+  owner's message (#12616).
 - ``GET <prefix>/threads/<id>`` answers the whole thread, turns included,
   from its file, so it opens after a restart of the server or the console;
   its finished turns are known to the assistant again, so clips work (#12616).
@@ -165,7 +168,8 @@ def serve_post(handler: Any, assistant: Any, path: str) -> bool:
         parent = body.get("parent") or None
         origin = body.get("origin") or ("branch" if parent else "owner")
         default = _defaults(handler.server).get(assistant.id)
-        handler._json(HTTPStatus.OK, assistant.threads.create(default, parent, origin, body.get("from_turn")))
+        handler._json(HTTPStatus.OK, assistant.threads.create(default, parent, origin, body.get("from_turn"),
+                                                              body.get("from_part") or "reply"))  # #12616
         return True
     m = PROJECT_RE.match(path)
     if m is None:

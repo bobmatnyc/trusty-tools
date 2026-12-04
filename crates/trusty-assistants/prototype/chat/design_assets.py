@@ -18,6 +18,7 @@ All custom prototype code will be ported to Tauri and Rust.
 from __future__ import annotations
 
 import hashlib
+import sys
 from pathlib import Path
 from typing import Optional
 
@@ -47,14 +48,25 @@ ASSETS: dict[str, tuple[str, str]] = {
 def read_asset(url_path: str) -> Optional[tuple[bytes, str]]:
     """Return ``(bytes, content type)`` for an allow-listed URL, else None.
 
-    Raises ``FileNotFoundError`` when an allow-listed repo file is missing,
-    so a moved token file is a visible 500, not a silently unstyled page.
+    Why: a font absent from the source tree (a deployed copy without
+    ``FONT_DIR``) answered 500, which reads as a server fault (#12615).
+    What: a missing stylesheet or favicon raises ``FileNotFoundError``, so a
+    moved token file is a visible 500, not a silently unstyled page. A missing
+    font is None (404) and one stderr line naming the path; the page then
+    uses its fallback font.
+    Test: ``test_design.ServedFontTests.test_font_is_served_as_woff2_and_a_missing_one_is_404``.
     """
     entry = ASSETS.get(url_path.split("?", 1)[0])  # #12453: ?v=<hash> busts caches
     if entry is None:
         return None
     rel, ctype = entry
-    return (REPO_ROOT / rel).read_bytes(), ctype
+    try:
+        return (REPO_ROOT / rel).read_bytes(), ctype
+    except FileNotFoundError:
+        if ctype != "font/woff2":
+            raise
+        sys.stderr.write(f"design: font missing from the source tree: {REPO_ROOT / rel}\n")  # #12615: 404, not 500
+        return None
 
 
 def versioned_page(html: bytes) -> bytes:
