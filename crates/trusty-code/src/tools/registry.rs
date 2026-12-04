@@ -1,4 +1,4 @@
-//! Tool registry — HashMap dispatcher + schema emitter.
+//! Tool registry — name-ordered dispatcher + schema emitter.
 //!
 //! Why: Replaces hardcoded `if name == "delegate_to_agent"` dispatch with a
 //! polymorphic registry so new tools (`web_search`, `load_skill`, etc.) plug in
@@ -10,7 +10,7 @@
 //! `dispatch("mock")` returns the mock's output and `schemas()` contains the
 //! mock's schema.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -22,12 +22,15 @@ use crate::tools::traits::{ToolExecutor, ToolResult};
 ///
 /// Why: Centralizes tool lookup and schema emission so the PM loop and
 /// multi-turn sub-agent loop stay short and test-friendly.
-/// What: `HashMap<String, Arc<dyn ToolExecutor>>` with `register`, `dispatch`,
+/// What: `BTreeMap<String, Arc<dyn ToolExecutor>>` with `register`, `dispatch`,
 /// `dispatch_gated`, `dispatch_for_user`, `schemas`, and `filter_tools_for_user`.
 /// Test: See unit tests below.
 #[derive(Default)]
 pub struct ToolRegistry {
-    tools: HashMap<String, Arc<dyn ToolExecutor>>,
+    // #12518: a BTreeMap, not a HashMap, so every iteration (schemas, gated,
+    // merge, RBAC filter) walks tools sorted by name and the request's tool
+    // list is byte-stable across registry instances — a prompt-cache prefix.
+    tools: BTreeMap<String, Arc<dyn ToolExecutor>>,
 }
 
 impl ToolRegistry {
@@ -38,7 +41,7 @@ impl ToolRegistry {
     /// Test: `new_registry_is_empty`.
     pub fn new() -> Self {
         Self {
-            tools: HashMap::new(),
+            tools: BTreeMap::new(),
         }
     }
 
@@ -81,7 +84,7 @@ impl ToolRegistry {
     /// Whether a tool with the given name is registered.
     ///
     /// Why: Lets callers skip registration when a tool already exists.
-    /// What: HashMap membership check.
+    /// What: Map membership check.
     /// Test: `contains_after_register`.
     pub fn contains(&self, name: &str) -> bool {
         self.tools.contains_key(name)
@@ -175,13 +178,18 @@ impl ToolRegistry {
         ToolRegistry { tools }
     }
 
-    /// Emit all registered tool schemas as raw JSON values.
+    /// Emit all registered tool schemas as raw JSON values, sorted by name.
     ///
     /// Why: The sub-agent tool-calling loop attaches raw JSON schemas to LLM
-    /// requests; the OpenAI-compatible schema is produced by each tool.
-    /// What: Collects `tool.schema()` for every registered tool.
-    /// Test: Registering two tools returns a vector of length 2.
+    /// requests, and a provider prompt cache keys on the exact request prefix,
+    /// which the tool list leads (#12518). A per-instance `HashMap` order gave
+    /// two requests in one session different tool orders and no cache read.
+    /// What: Collects `tool.schema()` for every registered tool in ascending
+    /// tool-name order, so the same tool set always yields the same vector.
+    /// Test: `schemas_are_sorted_by_name`,
+    /// `request_tool_list_is_byte_identical_and_sorted_across_requests`.
     pub fn schemas(&self) -> Vec<Value> {
+        // #12518: BTreeMap iteration is name-ordered; never collect from a hash map here.
         self.tools.values().map(|t| t.schema()).collect()
     }
 
@@ -326,6 +334,47 @@ mod tests {
         reg.register(Arc::new(MockTool::new("tool_a")));
         reg.register(Arc::new(MockTool::new("tool_b")));
         assert_eq!(reg.schemas().len(), 2);
+    }
+
+    /// Every emitting path yields tools in ascending name order (#12518).
+    ///
+    /// Why: `schemas`, `gated`, `merge_missing` and `filter_tools_for_user`
+    /// all feed a provider request; each must be order-stable for its cache.
+    /// What: registers tools out of order, then checks the order each path
+    /// emits is the sorted one.
+    /// Test: this test.
+    #[test]
+    fn schemas_are_sorted_by_name() {
+        let names = ["zeta", "alpha", "mu", "beta", "omega", "kappa"];
+        let mut sorted = names.to_vec();
+        sorted.sort_unstable();
+        let mut reg = ToolRegistry::new();
+        for name in names {
+            reg.register(Arc::new(MockTool::new(name)));
+        }
+        let schema_names = |r: &ToolRegistry| -> Vec<String> {
+            r.schemas()
+                .iter()
+                .filter_map(|s| s["function"]["name"].as_str().map(str::to_string))
+                .collect()
+        };
+        assert_eq!(schema_names(&reg), sorted);
+
+        let allowed: Vec<String> = ["mu", "alpha", "zeta"].map(String::from).to_vec();
+        assert_eq!(schema_names(&reg.gated(&allowed)), ["alpha", "mu", "zeta"]);
+
+        let mut merged = ToolRegistry::new();
+        merged.register(Arc::new(MockTool::new("omega")));
+        merged.merge_missing(&reg);
+        assert_eq!(schema_names(&merged), sorted);
+
+        let user = UserIdentity::default();
+        let filtered: Vec<String> = reg
+            .filter_tools_for_user(&user)
+            .iter()
+            .map(|t| t.name().to_string())
+            .collect();
+        assert_eq!(filtered, sorted);
     }
 
     /// `schema_for` returns the registered tool's schema.
