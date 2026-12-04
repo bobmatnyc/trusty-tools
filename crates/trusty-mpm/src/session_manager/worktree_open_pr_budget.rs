@@ -326,4 +326,4 @@ pub(crate) fn log_pr_lookup_counts(pass: &str) {
 
 #[cfg(test)]
 #[path = "worktree_open_pr_budget_tests.rs"]
-mod tests;
+mod worktree_open_pr_budget_tests;
