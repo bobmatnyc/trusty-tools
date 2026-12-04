@@ -815,3 +815,86 @@ async fn a_brief_in_the_request_runs_on_the_brief_model() {
     let models: Vec<String> = llm.requests().iter().map(|r| r.model.clone()).collect();
     assert_eq!(models, ["brief/m", "everyday/m"]);
 }
+
+/// A `MakeWriter` that keeps every formatted log line in memory.
+#[derive(Clone, Default)]
+struct Capture(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Capture {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().expect("capture lock").extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Capture {
+    type Writer = Capture;
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+
+/// What the daemon's subscriber writes under `run::log_filter(rust_log)`
+/// for AWS credential, SDK and own-crate events. Thread-local subscriber and
+/// an explicit directive string: no global state, no env mutation.
+fn emitted(rust_log: Option<&str>) -> String {
+    let capture = Capture::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_env_filter(super::run::log_filter(rust_log))
+        .with_writer(capture.clone())
+        .with_ansi(false)
+        .finish();
+    tracing::subscriber::with_default(subscriber, || {
+        tracing::info!(target: "aws_config::profile::credentials", "key-12654");
+        tracing::warn!(target: "aws_config::profile::credentials", "warn-12654");
+        tracing::info!(target: "aws_credential_types::provider", "provider-12654");
+        tracing::info!(target: "aws_sdk_bedrockruntime::client", "sdk-12654");
+        tracing::info!(target: "trusty_assistants::ask::daemon", "own-12654");
+    });
+    let bytes = capture.0.lock().expect("capture lock").clone();
+    String::from_utf8(bytes).expect("utf8 log output")
+}
+
+/// REGRESSION (#12654): at the default level (`RUST_LOG` unset) and under
+/// `RUST_LOG=info`, the AWS credential-provider INFO line that carries the
+/// access key ID stays out of the ask-daemon log; AWS WARN and the daemon's
+/// own INFO still show.
+#[test]
+fn aws_credential_info_stays_out_of_the_ask_daemon_log() {
+    for rust_log in [None, Some("info")] {
+        let out = emitted(rust_log);
+        for leaked in ["key-12654", "provider-12654", "sdk-12654"] {
+            assert!(
+                !out.contains(leaked),
+                "{rust_log:?}: {leaked} leaked: {out}"
+            );
+        }
+        assert!(
+            out.contains("warn-12654"),
+            "{rust_log:?}: AWS WARN must show: {out}"
+        );
+        assert!(
+            out.contains("own-12654"),
+            "{rust_log:?}: own INFO must show: {out}"
+        );
+    }
+}
+
+/// An operator's explicit `aws` or `aws_config` directive opens the target it
+/// names; an unparsable `RUST_LOG` falls back to `info` with the guard.
+#[test]
+fn an_explicit_aws_directive_is_honoured_and_a_bad_rust_log_keeps_the_guard() {
+    assert!(emitted(Some("info,aws=info")).contains("key-12654"));
+    let out = emitted(Some("info,aws_config=info"));
+    assert!(out.contains("key-12654"), "aws_config opt-in: {out}");
+    assert!(!out.contains("sdk-12654"), "siblings stay guarded: {out}");
+    let out = emitted(Some("info,aws_config=notalevel"));
+    assert!(
+        !out.contains("key-12654"),
+        "fallback keeps the guard: {out}"
+    );
+    assert!(out.contains("own-12654"), "fallback is info: {out}");
+}
