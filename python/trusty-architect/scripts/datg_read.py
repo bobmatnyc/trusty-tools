@@ -19,7 +19,7 @@ from datg_guards import guard_lines, owner_rulings
 from datg_log import append_log
 from datg_ops import OWED_MAX
 from datg_task import task_mode, task_problem
-from datg_store import (DEFAULT_BLOCK_AFTER, SIZE_WARN, DatgError, Locked, _atomic_write, _jl, _size, load_state,
+from datg_store import (DEFAULT_BLOCK_AFTER, ID_DIGITS,SIZE_WARN, DatgError, Locked, _atomic_write, _jl, _size, load_state,
                         now_iso, parse_iso, parse_ts, paths, per_pm_session, read_log)
 
 # ---- read-only side -------------------------------------------------------------
@@ -60,7 +60,7 @@ def check_dispatch(st, prompt, now=None):
     if not active:
         return "allow", ""
     code = st["code"]
-    m = re.search(rf"Goal:\s*({re.escape(code)}-G[0-9a-f]{{2}})\b", prompt or "")
+    m = re.search(rf"Goal:\s*({re.escape(code)}-G{ID_DIGITS})\b", prompt or "")   # #11135: base 34
     parts, decs = [], []
     if not (m and m.group(1) in active):
         top = sorted((g for g in st["goals"] if g["status"] == "active"), key=lambda g: g["rank"])[0]
@@ -79,7 +79,7 @@ def check_dispatch(st, prompt, now=None):
 def goal_named(st, prompt):
     """True when no goal is active or the prompt names an active goal: the goal half of check_dispatch (#11101)."""
     active = {g["id"] for g in st["goals"] if g["status"] == "active"}
-    m = re.search(rf"Goal:\s*({re.escape(st['code'])}-G[0-9a-f]{{2}})\b", prompt or "")
+    m = re.search(rf"Goal:\s*({re.escape(st['code'])}-G{ID_DIGITS})\b", prompt or "")   # #11135: base 34
     return not active or bool(m and m.group(1) in active)
 
 

@@ -821,12 +821,12 @@
   ],
   [
    [
-    "```il\ngoal: zyx-G0g\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+    "```il\ngoal: zyx-G0o\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
    ],
    [
     0,
     [
-     "goal: zyx-G0g",
+     "goal: zyx-G0o",
      "task: zyx-T0b@1120",
      "done: wrote the parser",
      "pct: 40",
@@ -863,6 +863,71 @@
      "done: wrote the parser",
      "pct: 40",
      "next: run the gate"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G0g\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G0g",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-Tzz@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-Tzz@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-Gl1\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-Gl1",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate"
+    ],
+    null
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nopen: zyx-D0m zyx-A0o\n```"
+   ],
+   [
+    0,
+    [
+     "goal: zyx-G01",
+     "task: zyx-T0b@1120",
+     "done: wrote the parser",
+     "pct: 40",
+     "next: run the gate",
+     "open: zyx-D0m zyx-A0o"
     ],
     null
    ]
@@ -1680,7 +1745,7 @@
    ],
    [
     "reject",
-    "line 1: goal: bad id 'zyx-T01' (want <code>-<G><hex2>, code [a-z][a-z0-9]{1,7})"
+    "line 1: goal: bad id 'zyx-T01' (want <code>-<G><b34x2>, code [a-z][a-z0-9]{1,7})"
    ]
   ],
   [
@@ -1689,7 +1754,7 @@
    ],
    [
     "reject",
-    "line 1: goal: bad id 'z-G01' (want <code>-<G><hex2>, code [a-z][a-z0-9]{1,7})"
+    "line 1: goal: bad id 'z-G01' (want <code>-<G><b34x2>, code [a-z][a-z0-9]{1,7})"
    ]
   ],
   [
@@ -1698,16 +1763,16 @@
    ],
    [
     "reject",
-    "line 1: goal: bad id 'zyxabcdef-G01' (want <code>-<G><hex2>, code [a-z][a-z0-9]{1,7})"
+    "line 1: goal: bad id 'zyxabcdef-G01' (want <code>-<G><b34x2>, code [a-z][a-z0-9]{1,7})"
    ]
   ],
   [
    [
-    "```il\ngoal: zyx-G0g\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+    "```il\ngoal: zyx-G0o\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
    ],
    [
     "reject",
-    "line 1: goal: bad id 'zyx-G0g' (want <code>-<G><hex2>, code [a-z][a-z0-9]{1,7})"
+    "line 1: goal: bad id 'zyx-G0o' (want <code>-<G><b34x2>, code [a-z][a-z0-9]{1,7})"
    ]
   ],
   [
@@ -1716,7 +1781,7 @@
    ],
    [
     "reject",
-    "line 1: goal: bad id 'Zyx-G01' (want <code>-<G><hex2>, code [a-z][a-z0-9]{1,7})"
+    "line 1: goal: bad id 'Zyx-G01' (want <code>-<G><b34x2>, code [a-z][a-z0-9]{1,7})"
    ]
   ],
   [
@@ -1725,7 +1790,77 @@
    ],
    [
     "reject",
-    "line 1: goal: bad id '9yx-G01' (want <code>-<G><hex2>, code [a-z][a-z0-9]{1,7})"
+    "line 1: goal: bad id '9yx-G01' (want <code>-<G><b34x2>, code [a-z][a-z0-9]{1,7})"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G0g\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    "ok",
+    {
+     "kind": "il",
+     "id": "zyx-T0b",
+     "stamp": "1120",
+     "done": "wrote the parser",
+     "est": null,
+     "remaining": null,
+     "pct": 40,
+     "line": "goal: zyx-G0g\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate",
+     "source": "block",
+     "goal": "zyx-G0g",
+     "next": "run the gate",
+     "open": [],
+     "new": [],
+     "evidence": [],
+     "error": null,
+     "feedback": null
+    }
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-Tzz@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    "ok",
+    {
+     "kind": "il",
+     "id": "zyx-Tzz",
+     "stamp": "1120",
+     "done": "wrote the parser",
+     "est": null,
+     "remaining": null,
+     "pct": 40,
+     "line": "goal: zyx-G01\ntask: zyx-Tzz@1120\ndone: wrote the parser\npct: 40\nnext: run the gate",
+     "source": "block",
+     "goal": "zyx-G01",
+     "next": "run the gate",
+     "open": [],
+     "new": [],
+     "evidence": [],
+     "error": null,
+     "feedback": null
+    }
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-Gl1\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    "reject",
+    "line 1: goal: bad id 'zyx-Gl1' (want <code>-<G><b34x2>, code [a-z][a-z0-9]{1,7})"
+   ]
+  ],
+  [
+   [
+    "```il\ngoal: zyx-G01\ntask: zyx-T0b@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\nopen: zyx-D0m zyx-A0o\n```"
+   ],
+   [
+    "reject",
+    "line 6: open: bad id 'zyx-A0o' (want <code>-<D|A><b34x2>, code [a-z][a-z0-9]{1,7})"
    ]
   ],
   [
@@ -1778,7 +1913,7 @@
    ],
    [
     "reject",
-    "line 2: task: bad id 'zyx-G0b' (want <code>-<T><hex2>, code [a-z][a-z0-9]{1,7})"
+    "line 2: task: bad id 'zyx-G0b' (want <code>-<T><b34x2>, code [a-z][a-z0-9]{1,7})"
    ]
   ],
   [
@@ -1866,7 +2001,7 @@
    ],
    [
     "reject",
-    "line 6: open: bad id 'zyx-T02' (want <code>-<D|A><hex2>, code [a-z][a-z0-9]{1,7})"
+    "line 6: open: bad id 'zyx-T02' (want <code>-<D|A><b34x2>, code [a-z][a-z0-9]{1,7})"
    ]
   ],
   [
@@ -2261,6 +2396,32 @@
    [
     "reject",
     "tag is not the last line"
+   ]
+  ],
+  [
+   [
+    "prose\n```il\ngoal: zyx-G01\ntask: zyx-T0g@1120\ndone: wrote the parser\npct: 40\nnext: run the gate\n```"
+   ],
+   [
+    "ok",
+    {
+     "kind": "il",
+     "id": "zyx-T0g",
+     "stamp": "1120",
+     "done": "wrote the parser",
+     "est": null,
+     "remaining": null,
+     "pct": 40,
+     "line": "goal: zyx-G01\ntask: zyx-T0g@1120\ndone: wrote the parser\npct: 40\nnext: run the gate",
+     "source": "block",
+     "goal": "zyx-G01",
+     "next": "run the gate",
+     "open": [],
+     "new": [],
+     "evidence": [],
+     "error": null,
+     "feedback": null
+    }
    ]
   ],
   [

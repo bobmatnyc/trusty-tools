@@ -232,7 +232,7 @@ impl NamesIndex {
     ///
     /// Test: `store_delete_removes_entry_and_row`.
     pub fn remove(&self, vault: &VaultName, key: &SecretKey) -> Result<bool, SecretsError> {
-        self.remove_with(vault, key, || Ok(false))
+        self.remove_with(vault, key, |_| Ok(false))
             .map(|(_, had_row)| had_row)
     }
 
@@ -244,17 +244,21 @@ impl NamesIndex {
     /// What: takes the lock and re-reads the index (a corrupt file or a lock
     /// timeout fails here, before `sweep` runs), calls `sweep`, and only on
     /// its success drops the row and publishes. A `sweep` error leaves the
-    /// row in place. Returns `(sweep's result, whether a row existed)`.
+    /// row in place. `sweep` is told whether the vault indexes no key other
+    /// than `key` (#12577: the vault is emptied). Returns `(sweep's result,
+    /// whether a row existed)`.
     /// Test: `store_delete_across_holds_the_index_lock_through_the_sweep`,
-    /// `store_delete_across_keeps_the_row_when_any_backend_fails`.
+    /// `store_delete_across_keeps_the_row_when_any_backend_fails`,
+    /// `store_delete_of_the_last_key_removes_the_vault_marker`.
     pub(crate) fn remove_with(
         &self,
         vault: &VaultName,
         key: &SecretKey,
-        sweep: impl FnOnce() -> Result<bool, SecretsError>,
+        sweep: impl FnOnce(bool) -> Result<bool, SecretsError>,
     ) -> Result<(bool, bool), SecretsError> {
         self.update(vault, |file| {
-            let swept = sweep()?;
+            let emptied = file.keys.keys().all(|name| name == key.as_str());
+            let swept = sweep(emptied)?;
             Ok((swept, file.keys.remove(key.as_str()).is_some()))
         })
     }

@@ -273,7 +273,7 @@ fn the_shipped_history_is_pinned_so_an_asset_edit_trips() {
         ),
         (
             "architect-operating-rules",
-            "cd4130f466da33d8b63baa6a5948d2474b2677862f4b1df4a89d62b5b91dd249",
+            "c81035dbe4fdf7e139300b901d34c3eeeb047ab016eb01bcc5ba246c92cb6e47",
         ),
         (
             "architect-workflow",
@@ -330,8 +330,8 @@ fn the_shipped_history_is_pinned_so_an_asset_edit_trips() {
         ),
         (
             "trusty-tools",
-            // #12441: the environment-variables page named without a `docs/` path.
-            "453b8b783de48c4108e8d2b580a93c375e7a611ba3f10ae64e010b3e23004f9f",
+            // #12441: the memory-limit default states the compiled-in 8192 MB.
+            "fdaf584c7c3e036200cf777944af2cb0850ef30954ea05e23ee865435e803ad6",
         ),
     ];
     // #9997: a skill on its first release has no earlier text; its first
