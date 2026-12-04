@@ -173,14 +173,11 @@ fn an_unreadable_parameter_expansion_destination_is_refused_12322() {
     for command in [
         "echo x > \"${S:-/tmp/x}\"",
         "S=/tmp/x/y; echo x > \"${S%/*}/z\"",
+        "S=${X:-/tmp/a}; echo x > \"$S\"",
     ] {
         assert!(pm_bash(&fx, command).is_some(), "allowed: {command}");
     }
-    for command in [
-        "echo x > \"${S:-out}\"",
-        "S=${X:-/tmp/a}; echo x > \"$S\"",
-        "echo x > \"${!S}\"",
-    ] {
+    for command in ["echo x > \"${S:-out}\"", "echo x > \"${!S}\""] {
         unresolved(&fx, command);
     }
 }
