@@ -1244,6 +1244,9 @@ mod inference_retry;
 // #7948 permission-gate wiring guards (a denied call never reaches the tool).
 mod permission_gate;
 
+// #12518 deterministic request tool-order guards (prompt-cache prefix).
+mod tool_order;
+
 /// Live OpenRouter test: trivial task through the real client + a real tool.
 ///
 /// Why: End-to-end confidence that the loop drives a real model to a final
