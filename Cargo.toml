@@ -596,6 +596,10 @@ debug = "line-tables-only"
 [profile.test.package.hnsw_rs]
 opt-level = 3
 
+# #10465: experiment — optimise deps in test builds; measure CI leg
+[profile.test.package."*"]
+opt-level = 1
+
 [profile.release]
 opt-level = 3
 lto = "thin"
