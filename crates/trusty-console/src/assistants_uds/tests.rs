@@ -55,12 +55,22 @@ const TURN_LOG: &str = "trusty-assistants/src/ask/turn_log.rs";
 const HOME: &str = "trusty-assistants/src/assistants/home.rs";
 const INSTANCE: &str = "trusty-assistants/src/assistants/instance.rs";
 const HEALTH: &str = "trusty-agents-common/src/health.rs";
+const ASK_CONFIG: &str = "trusty-assistants/src/ask/config.rs";
 
 #[test]
 fn the_mirrored_constants_match_the_source() {
     declares(
         DAEMON,
         &format!("pub const PROTOCOL_VERSION: u32 = {PROTOCOL_VERSION};"),
+    );
+    // #12453: a request without a kind goes at the oldest version.
+    declares(
+        DAEMON,
+        &format!("pub const MIN_PROTOCOL_VERSION: u32 = {MIN_PROTOCOL_VERSION};"),
+    );
+    declares(
+        DAEMON,
+        "pub fn request_protocol(kind: Option<AskKind>) -> u32 {\n    if kind.is_some() {\n        PROTOCOL_VERSION\n    } else {\n        MIN_PROTOCOL_VERSION\n    }\n}",
     );
     declares(
         HOME,
@@ -147,13 +157,32 @@ fn the_wire_structs_match_the_source() {
     let (path, text) = source(DAEMON);
     assert_eq!(
         struct_fields(&path, &text, "AskRequest"),
-        // #12633: #12624 added `usage_log` to the daemon's request.
+        // #12633: #12624 added `usage_log`; #12453 added `kind`.
         [
             "protocol: u32",
             "question: String",
-            "usage_log: Option<PathBuf>"
+            "usage_log: Option<PathBuf>",
+            "kind: Option<AskKind>"
         ]
     );
+    // #12453: `kind` is omitted when `None`, so a plain ask keeps its bytes.
+    let (config_path, config) = source(ASK_CONFIG);
+    let kind_field = "#[serde(default, skip_serializing_if = \"Option::is_none\")]\n    pub kind: Option<AskKind>,";
+    assert!(
+        text.contains(kind_field),
+        "`{kind_field}` is not in {}",
+        path.display()
+    );
+    for needle in [
+        "#[serde(rename_all = \"lowercase\")]\npub enum AskKind {",
+        "    #[default]\n    Ask,\n    /// A brief.\n    Brief,\n}",
+    ] {
+        assert!(
+            config.contains(needle),
+            "`{needle}` is not in {}",
+            config_path.display()
+        );
+    }
     assert_eq!(
         struct_fields(&path, &text, "AskReply"),
         ["protocol: u32", "daemon_pid: u32", "outcome: ReplyOutcome"]
@@ -189,11 +218,14 @@ fn the_turn_record_fields_match_the_source() {
 /// AC4: the JSON shape is pinned as literals; a change on either side fails.
 #[test]
 fn the_wire_shapes_are_pinned() {
-    assert_eq!(PROTOCOL_VERSION, 1);
+    assert_eq!(PROTOCOL_VERSION, 2);
+    assert_eq!(request_protocol(None), 1);
+    assert_eq!(request_protocol(Some(AskKind::Brief)), 2);
     let req = AskRequest {
-        protocol: PROTOCOL_VERSION,
+        protocol: request_protocol(None),
         question: "q".into(),
         usage_log: None,
+        kind: None,
     };
     assert_eq!(
         serde_json::to_value(&req).expect("ser"),
@@ -226,6 +258,9 @@ fn the_wire_shapes_are_pinned() {
     ] {
         assert_eq!(serde_json::to_value(kind).expect("ser"), json!(text));
     }
+    for (kind, text) in [(AskKind::Ask, "ask"), (AskKind::Brief, "brief")] {
+        assert_eq!(serde_json::to_value(kind).expect("ser"), json!(text));
+    }
 }
 
 /// #12633: a request without `usage_log` keeps the pre-#12624 bytes, so an
@@ -233,9 +268,10 @@ fn the_wire_shapes_are_pinned() {
 #[test]
 fn a_request_without_a_usage_log_keeps_the_old_wire_shape() {
     let req = AskRequest {
-        protocol: PROTOCOL_VERSION,
+        protocol: request_protocol(None),
         question: "q".into(),
         usage_log: None,
+        kind: None,
     };
     let line = serde_json::to_string(&req).expect("ser");
     assert_eq!(line, r#"{"protocol":1,"question":"q"}"#);
@@ -245,6 +281,11 @@ fn a_request_without_a_usage_log_keeps_the_old_wire_shape() {
         serde_json::from_value(json!({"protocol": 1, "question": "q", "usage_log": "/u.jsonl"}))
             .expect("de");
     assert_eq!(with.usage_log.as_deref(), Some(Path::new("/u.jsonl")));
+    // #12453: a request with a kind parses too.
+    let brief: AskRequest =
+        serde_json::from_value(json!({"protocol": 2, "question": "q", "kind": "brief"}))
+            .expect("de");
+    assert_eq!(brief.kind, Some(AskKind::Brief));
 }
 
 #[test]

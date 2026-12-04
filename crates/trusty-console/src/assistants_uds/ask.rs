@@ -21,7 +21,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use trusty_common::uds::{UdsSecurityError, connect_hardened};
 
-use super::{AskReply, AskRequest, PROTOCOL_VERSION, ReplyErrorKind, ReplyOutcome};
+use super::{AskReply, AskRequest, ReplyErrorKind, ReplyOutcome, request_protocol};
 
 /// Bound on dialling the socket.
 ///
@@ -106,7 +106,10 @@ pub enum AskFailure {
     #[error("malformed reply: {0}")]
     BadReply(String),
     /// The daemon speaks another protocol version.
-    #[error("the daemon speaks protocol {theirs}, the console {PROTOCOL_VERSION}")]
+    #[error(
+        "the daemon replied in protocol {theirs}, the console sent {}",
+        request_protocol(None)
+    )]
     ProtocolMismatch {
         /// The daemon's version, `0` when absent.
         theirs: u64,
@@ -189,10 +192,12 @@ async fn exchange(
     max_reply: usize,
 ) -> Result<String, AskFailure> {
     let (read, mut write) = stream.into_split();
+    // #12453: no kind, so version 1, which every daemon build accepts.
     let request = AskRequest {
-        protocol: PROTOCOL_VERSION,
+        protocol: request_protocol(None),
         question: question.to_owned(),
         usage_log: None,
+        kind: None,
     };
     let mut line = serde_json::to_vec(&request).map_err(|e| AskFailure::BadReply(e.to_string()))?;
     line.push(b'\n');
@@ -236,7 +241,8 @@ pub(crate) fn parse_reply(line: &[u8]) -> Result<String, AskFailure> {
     let value: serde_json::Value =
         serde_json::from_slice(line).map_err(|e| AskFailure::BadReply(e.to_string()))?;
     let theirs = value.get("protocol").and_then(serde_json::Value::as_u64);
-    if theirs != Some(u64::from(PROTOCOL_VERSION)) {
+    // #12453: the daemon echoes the request's version; any other is a mismatch.
+    if theirs != Some(u64::from(request_protocol(None))) {
         return Err(AskFailure::ProtocolMismatch {
             theirs: theirs.unwrap_or(0),
         });
