@@ -99,6 +99,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use super::args::{opt_str, opt_str_array, require_str};
+use super::canvas_access::{editor_user_ids, grant_editors};
 use super::clean::field_str;
 use super::{
     CANVASES_CREATE, CANVASES_EDIT, CANVASES_SECTIONS_LOOKUP, CONVERSATIONS_CANVASES_CREATE,
@@ -307,20 +308,34 @@ pub(super) async fn create_canvas(
 /// `tools/list` description. Returns `{ok, canvas_id}`; Slack errors
 /// (`canvas_creation_failed`, `canvas_disabled_user_team`, `missing_scope`,
 /// `channel_canvas_already_exists`, …) surface through [`SlackError::Api`]
-/// with the attempted method named by [`with_endpoint`].
+/// with the attempted method named by [`with_endpoint`]. Optional
+/// `editor_user_ids` (1-20) are granted `write` after the create via
+/// [`grant_editors`], and Slack's reply comes back under `access`; a failed
+/// grant still returns the `canvas_id` (#12627).
 /// Test: `tests/tools_http.rs::canvas_create_requires_markdown`,
 /// `::canvas_create_posts_document_content_and_channel`,
-/// `::canvas_create_without_channel_uses_standalone_endpoint`.
+/// `::canvas_create_without_channel_uses_standalone_endpoint`,
+/// `::canvas_create_grants_editor_user_ids_write_access`,
+/// `::canvas_create_keeps_canvas_id_when_access_set_fails`.
 pub(super) async fn canvas_create(
     client: &BaseClient,
     args: Value,
 ) -> Result<Value, ToolCallError> {
     let markdown = require_str(&args, "markdown")?;
+    // #12627: validate the editor list before the canvas exists.
+    let editors = editor_user_ids(&args)?;
     let mut body = json!({ "document_content": document_content(&markdown) });
     if let Some(title) = opt_str(&args, "title") {
         body["title"] = json!(title);
     }
-    post_create_canvas(client, body, opt_str(&args, "channel_id")).await
+    let mut created = post_create_canvas(client, body, opt_str(&args, "channel_id")).await?;
+    // #12627: grant edit only after a successful create; a grant failure
+    // rides along under `access` instead of discarding the canvas.
+    if let Some(ids) = editors {
+        let canvas_id = field_str(&created, "canvas_id");
+        created["access"] = grant_editors(client, &canvas_id, &ids).await;
+    }
+    Ok(created)
 }
 
 /// Replace a canvas's entire document content via `canvases.edit` (requires

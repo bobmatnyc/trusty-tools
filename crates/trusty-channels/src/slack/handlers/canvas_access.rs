@@ -5,9 +5,10 @@
 //! it is shared with as a link can only view it. `canvases.access.set` lets
 //! the owner grant edit access to named users or regular channels.
 //! What: [`canvas_access_set`] validates its arguments, then posts one
-//! `canvases.access.set` call with the bot token. Kept out of `canvas.rs`,
-//! which is near the line cap.
-//! Test: `tests/canvas_access_http.rs`.
+//! `canvases.access.set` call with the bot token. [`editor_user_ids`] and
+//! [`grant_editors`] serve `slack_canvas_create`'s `editor_user_ids` option
+//! (#12627). Kept out of `canvas.rs`, which is near the line cap.
+//! Test: `tests/canvas_access_http.rs`, `tests/tools_http.rs`.
 
 use serde_json::{json, Value};
 
@@ -15,6 +16,7 @@ use super::args::{opt_str_array, require_str};
 use super::canvas::with_endpoint;
 use super::CANVASES_ACCESS_SET;
 use crate::slack::api::client::BaseClient;
+use crate::slack::api::error::SlackError;
 use crate::slack::server::ToolCallError;
 
 /// The access levels this tool grants. `owner` is left out on purpose.
@@ -83,6 +85,47 @@ pub(super) async fn canvas_access_set(
         .await
         .map_err(|e| with_endpoint(CANVASES_ACCESS_SET, e))?;
     Ok(json!({ "ok": true, "canvas_id": canvas_id, "access_level": access_level }))
+}
+
+/// Read `slack_canvas_create`'s optional `editor_user_ids`.
+///
+/// Why: #12627 — the grant runs after the canvas exists, so an over-long list
+/// must be refused before the create, not after it.
+/// What: `None` when the key is absent or empty; otherwise the ids, refused
+/// with [`ToolCallError::InvalidArgs`] above [`MAX_IDS`].
+/// Test: `tests/tools_http.rs::canvas_create_refuses_too_many_editors_before_network`,
+/// `::canvas_create_with_empty_editor_user_ids_skips_access_set`.
+pub(super) fn editor_user_ids(args: &Value) -> Result<Option<Vec<String>>, ToolCallError> {
+    let Some(ids) = opt_str_array(args, "editor_user_ids") else {
+        return Ok(None);
+    };
+    check_count("editor_user_ids", &ids)?;
+    Ok(Some(ids))
+}
+
+/// Grant `write` on a just-created canvas to `user_ids`, never failing.
+///
+/// Why: #12627 — a bot-owned canvas is view-only for the people it is shared
+/// with; granting edit in the same call saves a second tool call. The canvas
+/// already exists when this runs, so a grant failure must not discard it.
+/// What: posts one `canvases.access.set` (`access_level: write`) and returns
+/// Slack's reply as-is. A Slack `ok:false` comes back as
+/// `{ok: false, error: <slug>}`; any other failure as
+/// `{ok: false, error: <message>}`.
+/// Test: `tests/tools_http.rs::canvas_create_grants_editor_user_ids_write_access`,
+/// `::canvas_create_with_channel_grants_editor_user_ids`,
+/// `::canvas_create_keeps_canvas_id_when_access_set_fails`.
+pub(super) async fn grant_editors(
+    client: &BaseClient,
+    canvas_id: &str,
+    user_ids: &[String],
+) -> Value {
+    let body = json!({ "canvas_id": canvas_id, "access_level": "write", "user_ids": user_ids });
+    match client.call_method(CANVASES_ACCESS_SET, &body).await {
+        Ok(reply) => reply,
+        Err(SlackError::Api(slug)) => json!({ "ok": false, "error": slug }),
+        Err(e) => json!({ "ok": false, "error": e.to_string() }),
+    }
 }
 
 /// Refuse a target list longer than Slack's [`MAX_IDS`].
