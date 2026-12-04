@@ -153,7 +153,12 @@ Rules, each checked against the repo:
   under it as shared
   (`crates/trusty-mpm/src/core/build_lease/target_dir.rs`). `cargo install` is
   on the hook's heavy-build list, so an agent run is rewritten to `tm
-  build-lease -- cargo install …`. Expect a cold build of the whole graph
+  build-lease -- cargo install …`. Run outside any checkout with the shared
+  `CARGO_TARGET_DIR` still set, the lease builds a `--git` or registry
+  install in a private directory it makes and removes, so no private
+  `CARGO_TARGET_DIR` grant is needed; a `--path` install, or an explicit
+  `--target-dir` naming the shared dir, is still refused (#12656). Expect a
+  cold build of the whole graph
   ([agent-cost-controls.md](agent-cost-controls.md#2-the-shared-cargo_target_dir-comes-from-the-repo-local-envrc)).
 - Read the exit code, not the log tail. `PIPESTATUS[0]` is `cargo`'s status.
 
