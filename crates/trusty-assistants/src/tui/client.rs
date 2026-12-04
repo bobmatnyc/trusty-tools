@@ -7,9 +7,11 @@
 //! list, one thread, a new thread, the project list, a project choice, a new
 //! turn, and the turn's event stream, read with [`SseParser`] and sent to a
 //! channel as [`StreamEvent`]s. Paths are built segment by segment, so an id
-//! is never read as a path. Nothing is written to disk.
+//! is never read as a path. Nothing is written to disk. A turn stream that
+//! sends nothing for [`STREAM_IDLE_TIMEOUT`] ends the turn with an error.
 //! Test: `client::tests::paths_are_built_per_assistant`,
-//! `client::tests::only_http_urls_are_accepted`.
+//! `client::tests::only_http_urls_are_accepted`,
+//! `client::tests::a_silent_stream_ends_the_turn_but_a_slow_one_does_not`.
 
 use std::time::Duration;
 
@@ -28,6 +30,11 @@ use super::sse::SseParser;
 pub const DEFAULT_URL: &str = "http://127.0.0.1:47617";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a turn stream may send no bytes before `ta tui` ends the turn.
+/// The live server is silent while the console answers, up to its 180 s
+/// `ASK_TIMEOUT` (`prototype/chat/console_backend.py`), so this waits longer.
+/// The bound is per read: a slow stream that keeps sending is never cut.
+pub const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(240); // See #12453
 
 /// A client of one chat server.
 #[derive(Debug, Clone)]
@@ -168,26 +175,65 @@ impl Client {
         if !resp.status().is_success() {
             return Err(status_error(url, resp).await);
         }
-        let mut parser = SseParser::default();
-        loop {
-            let chunk = resp
-                .chunk()
-                .await
-                .map_err(|e| TuiError::Http(url.path().into(), e.to_string()))?;
-            let Some(bytes) = chunk else { break };
-            for (event, data) in parser.feed(&bytes) {
-                if let Some(ev) = StreamEvent::from_record(&event, &data) {
-                    let done = ev == StreamEvent::Done;
-                    if tx.send(wrap(ev)).is_err() || done {
-                        return Ok(());
-                    }
+        read_stream(
+            &mut resp,
+            SseParser::default(),
+            STREAM_IDLE_TIMEOUT,
+            &tx,
+            wrap,
+        )
+        .await
+        .map_err(|why| TuiError::Stream(url.path().into(), why))
+    }
+}
+
+/// The body of a turn stream: the next bytes, or `None` at its end.
+pub(crate) trait ChunkSource {
+    type Chunk: AsRef<[u8]>;
+    fn next_chunk(&mut self) -> impl Future<Output = Result<Option<Self::Chunk>, String>> + Send;
+}
+
+impl ChunkSource for reqwest::Response {
+    type Chunk = bytes::Bytes;
+    async fn next_chunk(&mut self) -> Result<Option<Self::Chunk>, String> {
+        self.chunk().await.map_err(|e| e.to_string())
+    }
+}
+
+/// Read a turn stream from `body`, sending each event to `tx` until `done`.
+///
+/// Why: a server that stopped sending mid-turn left `ta tui` waiting on the
+/// turn forever, and a record that never ended grew memory (#12453).
+/// What: each read waits at most `idle`; a silent stream, a read error or an
+/// oversized record is an `Err` naming why, which the caller shows as the
+/// turn's failure. A stream that ends before `done` sends a
+/// [`StreamEvent::Failure`] and a [`StreamEvent::Done`], as the page shows
+/// "stream closed early".
+/// Test: `client::tests::a_silent_stream_ends_the_turn_but_a_slow_one_does_not`.
+pub(crate) async fn read_stream<S: ChunkSource, F>(
+    body: &mut S,
+    mut parser: SseParser,
+    idle: Duration,
+    tx: &UnboundedSender<F>,
+    wrap: fn(StreamEvent) -> F,
+) -> Result<(), String> {
+    loop {
+        let Ok(read) = tokio::time::timeout(idle, body.next_chunk()).await else {
+            return Err(format!("the server sent nothing for {} s", idle.as_secs())); // See #12453
+        };
+        let Some(bytes) = read? else { break };
+        for (event, data) in parser.feed(bytes.as_ref()).map_err(|e| e.to_string())? {
+            if let Some(ev) = StreamEvent::from_record(&event, &data) {
+                let done = ev == StreamEvent::Done;
+                if tx.send(wrap(ev)).is_err() || done {
+                    return Ok(());
                 }
             }
         }
-        let _ = tx.send(wrap(StreamEvent::Failure("stream closed early".into())));
-        let _ = tx.send(wrap(StreamEvent::Done));
-        Ok(())
     }
+    let _ = tx.send(wrap(StreamEvent::Failure("stream closed early".into())));
+    let _ = tx.send(wrap(StreamEvent::Done));
+    Ok(())
 }
 
 async fn decode<T: DeserializeOwned>(
@@ -239,6 +285,73 @@ mod tests {
         assert_eq!(
             c.absolute("/api/x/files/board.png").as_deref(),
             Some("http://127.0.0.1:9/api/x/files/board.png")
+        );
+    }
+
+    /// A body that plays `(wait, bytes)` steps, then stays silent forever.
+    struct Scripted(std::collections::VecDeque<(Duration, &'static str)>);
+
+    impl ChunkSource for Scripted {
+        type Chunk = &'static [u8];
+        async fn next_chunk(&mut self) -> Result<Option<Self::Chunk>, String> {
+            match self.0.pop_front() {
+                Some((wait, bytes)) => {
+                    tokio::time::sleep(wait).await;
+                    Ok(Some(bytes.as_bytes()))
+                }
+                None => std::future::pending().await,
+            }
+        }
+    }
+
+    async fn play(steps: &[(Duration, &'static str)]) -> (Result<(), String>, Vec<StreamEvent>) {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut body = Scripted(steps.iter().copied().collect());
+        let wrap: fn(StreamEvent) -> StreamEvent = |e| e;
+        // a guard far past the idle bound, so a missing bound fails, not hangs
+        let read = read_stream(
+            &mut body,
+            SseParser::default(),
+            STREAM_IDLE_TIMEOUT,
+            &tx,
+            wrap,
+        );
+        let result = tokio::time::timeout(STREAM_IDLE_TIMEOUT * 20, read)
+            .await
+            .unwrap_or_else(|_| Err("hung: no idle bound".into()));
+        drop(tx);
+        let mut events = Vec::new();
+        while let Some(e) = rx.recv().await {
+            events.push(e);
+        }
+        (result, events)
+    }
+
+    // See #12453: silence ends the turn; slow but steady bytes do not.
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_stream_ends_the_turn_but_a_slow_one_does_not() {
+        let gap = STREAM_IDLE_TIMEOUT * 3 / 4;
+        let (silent, events) = play(&[(gap, "event: chunk\ndata: {\"text\": \"hi\"}\n\n")]).await;
+        let why = silent.expect_err("a silent stream must end the turn");
+        assert!(why.contains("sent nothing"), "{why}");
+        assert_eq!(events, vec![StreamEvent::Chunk("hi".into())]);
+
+        // four gaps add up to three idle bounds, each gap under one
+        let (slow, events) = play(&[
+            (gap, "event: chunk\ndata: {\"text\": \"a\"}\n\n"),
+            (gap, "event: chunk\ndata: {\"text\": \"b\"}\n"),
+            (gap, "\n"),
+            (gap, "event: done\ndata: {}\n\n"),
+        ])
+        .await;
+        assert_eq!(slow, Ok(()));
+        assert_eq!(
+            events,
+            vec![
+                StreamEvent::Chunk("a".into()),
+                StreamEvent::Chunk("b".into()),
+                StreamEvent::Done
+            ]
         );
     }
 

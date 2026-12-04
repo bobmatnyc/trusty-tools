@@ -41,6 +41,8 @@ pub enum TuiError {
         status: u16,
         message: String,
     },
+    #[error("stream {0} stopped: {1}")]
+    Stream(String, String), // See #12453
     #[error("{0} answered JSON ta tui cannot read: {1}")]
     Decode(String, String),
     #[error("terminal: {0}")]
