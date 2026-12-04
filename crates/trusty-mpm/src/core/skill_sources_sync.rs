@@ -2,9 +2,9 @@
 //!
 //! Why: the session deploy already carries `~/.trusty-mpm/skills/` into every
 //! session, so a source only has to land its skills there, owned and recorded.
-//! What: [`sync_sources`] runs every configured source in registration order
-//! under the user tier's ledger lock: validate, clone or fetch through
-//! [`GitBackend`], copy each `<stem>/SKILL.md` directory with a provenance
+//! What: [`sync_sources`] runs every configured source in registration order:
+//! validate, clone or fetch through [`GitBackend`] under a sources lock, then,
+//! under the user tier's ledger lock, copy each `<stem>/SKILL.md` directory with a provenance
 //! marker, record it in the tier's `.trusty-mpm-skills-manifest.json`, and
 //! save the per-source state. [`refresh_at_prep`] is the non-fatal session-prep
 //! entry point.
@@ -22,9 +22,11 @@ use crate::core::paths::FrameworkPaths;
 use crate::core::skill_manifest::{SkillManifest, SkillManifestEntry, with_skill_manifest_lock};
 use crate::core::skill_sources::{
     PROVENANCE_FILE, Result, SOURCES_DIR, SkillSourceError, SkillSourceSpec, SourceState,
-    is_safe_stem, load_sources, load_state, resolve_skills_root, save_state,
+    SourcesState, is_safe_stem, load_sources, load_state, resolve_skills_root, save_state,
 };
-use crate::provisioner::workspace::{GitBackend, RealGitBackend};
+use crate::core::skill_sources_git::{GIT_DEADLINE, SourceGitBackend};
+use crate::provisioner::workspace::GitBackend;
+use trusty_agents_common::agents::manifest::with_ledger_lock;
 
 /// Session prep re-attempts a source only after this many minutes.
 pub const PREP_REFRESH_MINUTES: i64 = 60;
@@ -68,11 +70,16 @@ struct Provenance<'a> {
 /// fails (invalid value, git error, escape) records only `last_attempt` and
 /// `last_error`; its earlier skills keep their claim. A skill already claimed
 /// by an earlier source is shadowed, never written. A skill whose name an
-/// operator-authored skill holds (no provenance marker) is skipped.
+/// operator-authored skill holds (no provenance marker) is skipped. Skill
+/// names compare ignoring ASCII case, because the default macOS filesystem
+/// does. Git runs under a sources lock only; the skill ledger lock covers the
+/// local copy, never network I/O.
 /// Test: `sync_copies_skills_and_records_them`,
 /// `a_failed_sync_does_not_advance_state`,
+/// `a_partial_sync_is_a_failure_and_keeps_prior_freshness`,
 /// `an_operator_skill_is_never_overwritten`,
-/// `first_registered_source_wins_a_clash`, `sync_via_a_local_bare_repo`.
+/// `first_registered_source_wins_a_clash`,
+/// `skill_names_differing_only_by_case_clash`, `sync_via_a_local_bare_repo`.
 pub fn sync_sources(
     root: &Path,
     user_skills: &Path,
@@ -85,99 +92,158 @@ pub fn sync_sources(
         return Ok(Vec::new());
     }
     std::fs::create_dir_all(user_skills)?;
-    with_skill_manifest_lock(user_skills, || {
-        sync_locked(root, user_skills, git, now, due_minutes, &specs)
+    // #10184: the sources lock serialises clones and state.json; the skill
+    // ledger lock is taken only after every fetch has finished.
+    with_ledger_lock(&root.join(SOURCES_DIR).join(SYNC_LOCK_FILE), || {
+        let mut state = load_state(root)?;
+        let fetched: Vec<Option<Result<Fetched>>> = specs
+            .iter()
+            .map(|spec| {
+                let prior = state.sources.get(&spec.name).cloned().unwrap_or_default();
+                is_due(&prior, now, due_minutes).then(|| fetch_source(root, git, spec))
+            })
+            .collect();
+        let outcomes = with_skill_manifest_lock(user_skills, || {
+            install_all(root, user_skills, now, &specs, fetched, &mut state)
+        })?;
+        save_state(root, &state)?;
+        Ok(outcomes)
     })
 }
 
-fn sync_locked(
+/// Sources-lock file inside [`SOURCES_DIR`]; a source name cannot start with `.`.
+const SYNC_LOCK_FILE: &str = ".sync.lock";
+
+/// A fetched source: its skills and the commit they came from.
+type Fetched = (Vec<FoundSkill>, Option<String>);
+
+fn install_all(
     root: &Path,
     user_skills: &Path,
-    git: &dyn GitBackend,
     now: DateTime<Utc>,
-    due_minutes: Option<i64>,
     specs: &[SkillSourceSpec],
+    fetched: Vec<Option<Result<Fetched>>>,
+    state: &mut SourcesState,
 ) -> Result<Vec<SourceOutcome>> {
-    let mut state = load_state(root)?;
     let base = SkillManifest::load(user_skills)?;
     let mut manifest = base.clone();
+    // #10184: keyed by lowercased stem; a case-insensitive filesystem would
+    // let `Foo` and `foo` overwrite each other.
     let mut claims: HashMap<String, String> = HashMap::new();
     let mut outcomes = Vec::new();
     let stamp = now.to_rfc3339();
-    for spec in specs {
+    for (spec, fetched) in specs.iter().zip(fetched) {
         let prior = state.sources.get(&spec.name).cloned().unwrap_or_default();
         let mut outcome = SourceOutcome {
             name: spec.name.clone(),
             ..SourceOutcome::default()
         };
-        if !is_due(&prior, now, due_minutes) {
+        let Some(fetched) = fetched else {
             claim_prior(&mut claims, &prior, &spec.name);
             outcomes.push(outcome);
             continue;
-        }
+        };
         outcome.attempted = true;
         let entry = state.sources.entry(spec.name.clone()).or_default();
         entry.last_attempt = Some(stamp.clone());
-        match fetch_source(root, git, spec) {
+        let (skills, commit) = match fetched {
+            Ok(found) => found,
             Err(err) => {
                 tracing::warn!(source = %spec.name, "skill source sync failed (non-fatal): {err}");
                 entry.last_error = Some(err.to_string());
                 outcome.error = Some(err.to_string());
                 claim_prior(&mut claims, &prior, &spec.name);
+                outcomes.push(outcome);
+                continue;
             }
-            Ok((skills, commit)) => {
-                let ctx = Ctx {
-                    spec,
-                    commit: commit.as_deref(),
-                    stamp: &stamp,
-                };
-                for (stem, src) in skills {
-                    if let Some(winner) = claims.get(&stem) {
-                        tracing::warn!(skill = %stem, loser = %spec.name, winner = %winner,
-                            "skill name clash between sources; the first-registered source wins");
-                        outcome.shadowed.push((stem, winner.clone()));
-                        continue;
-                    }
-                    claims.insert(stem.clone(), spec.name.clone());
-                    match install_skill(user_skills, &root.join(SOURCES_DIR), &stem, &src, &ctx) {
-                        Ok(Some(checksum)) => {
-                            manifest.managed.insert(
-                                stem.clone(),
-                                SkillManifestEntry {
-                                    checksum,
-                                    deployed_at: stamp.clone(),
-                                },
-                            );
-                            outcome.copied.push(stem);
-                        }
-                        Ok(None) => {
-                            tracing::warn!(skill = %stem, source = %spec.name,
-                                "an operator-authored skill holds this name; the sourced copy is skipped");
-                            outcome.skipped_operator.push(stem);
-                        }
-                        Err(err) => tracing::warn!(skill = %stem, source = %spec.name,
-                            "could not copy sourced skill (non-fatal): {err}"),
-                    }
+        };
+        let ctx = Ctx {
+            spec,
+            commit: commit.as_deref(),
+            stamp: &stamp,
+        };
+        let mut failed: Vec<(String, String)> = Vec::new();
+        for (stem, src) in skills {
+            if let Some(winner) = claims.get(&stem.to_ascii_lowercase()) {
+                tracing::warn!(skill = %stem, loser = %spec.name, winner = %winner,
+                    "skill name clash between sources; the first-registered source wins");
+                outcome.shadowed.push((stem, winner.clone()));
+                continue;
+            }
+            claims.insert(stem.to_ascii_lowercase(), spec.name.clone());
+            match install_skill(user_skills, &root.join(SOURCES_DIR), &stem, &src, &ctx) {
+                Ok(Some(checksum)) => {
+                    let deployed_at = stamp.clone();
+                    let row = SkillManifestEntry {
+                        checksum,
+                        deployed_at,
+                    };
+                    manifest.managed.insert(stem.clone(), row);
+                    outcome.copied.push(stem);
                 }
-                *entry = SourceState {
-                    url: spec.url.clone(),
-                    last_attempt: Some(stamp.clone()),
-                    last_success: Some(stamp.clone()),
-                    commit,
-                    last_error: None,
-                    skills: outcome.copied.clone(),
-                    shadowed: outcome.shadowed.clone(),
-                    skipped_operator: outcome.skipped_operator.clone(),
-                };
+                Ok(None) => {
+                    tracing::warn!(skill = %stem, source = %spec.name,
+                        "an operator-authored skill holds this name; the sourced copy is skipped");
+                    outcome.skipped_operator.push(stem);
+                }
+                Err(err) => {
+                    tracing::warn!(skill = %stem, source = %spec.name,
+                        "could not copy sourced skill: {err}");
+                    failed.push((stem, err.to_string()));
+                }
             }
         }
+        *entry = settle(spec, &prior, &stamp, commit, &mut outcome, &failed);
         outcomes.push(outcome);
     }
     if manifest != base {
         let _ = manifest.save_merging(user_skills, &base)?;
     }
-    save_state(root, &state)?;
     Ok(outcomes)
+}
+
+/// The state a fetched source records.
+///
+/// What: with no per-skill failure, a success. With any (#10184), a failure:
+/// `last_error` is set, `last_success` and `commit` keep their prior values,
+/// and `skills` keeps the copies made now plus the failed skills it already
+/// owned, so its claims survive.
+/// Test: `a_partial_sync_is_a_failure_and_keeps_prior_freshness`.
+fn settle(
+    spec: &SkillSourceSpec,
+    prior: &SourceState,
+    stamp: &str,
+    commit: Option<String>,
+    outcome: &mut SourceOutcome,
+    failed: &[(String, String)],
+) -> SourceState {
+    let mut next = SourceState {
+        url: spec.url.clone(),
+        last_attempt: Some(stamp.to_owned()),
+        last_success: Some(stamp.to_owned()),
+        commit,
+        last_error: None,
+        skills: outcome.copied.clone(),
+        shadowed: outcome.shadowed.clone(),
+        skipped_operator: outcome.skipped_operator.clone(),
+    };
+    if failed.is_empty() {
+        return next;
+    }
+    let detail: Vec<String> = failed.iter().map(|(s, e)| format!("{s}: {e}")).collect();
+    let msg = format!(
+        "{} skill(s) failed to install: {}",
+        failed.len(),
+        detail.join("; ")
+    );
+    let held = failed.iter().filter(|(s, _)| prior.skills.contains(s));
+    next.skills.extend(held.map(|(s, _)| s.clone()));
+    next.url = prior.url.clone();
+    next.last_success = prior.last_success.clone();
+    next.commit = prior.commit.clone();
+    next.last_error = Some(msg.clone());
+    outcome.error = Some(msg);
+    next
 }
 
 fn is_due(prior: &SourceState, now: DateTime<Utc>, due_minutes: Option<i64>) -> bool {
@@ -194,7 +260,7 @@ fn is_due(prior: &SourceState, now: DateTime<Utc>, due_minutes: Option<i64>) -> 
 fn claim_prior(claims: &mut HashMap<String, String>, prior: &SourceState, name: &str) {
     for stem in &prior.skills {
         claims
-            .entry(stem.clone())
+            .entry(stem.to_ascii_lowercase())
             .or_insert_with(|| name.to_owned());
     }
 }
@@ -266,11 +332,12 @@ struct Ctx<'a> {
 
 /// Copy one skill into the user tier; `Ok(None)` when the operator owns it.
 ///
-/// What: a name held by a flat `<stem>.md`, a symlink, or a directory with no
-/// provenance marker belongs to the operator and is left untouched. Otherwise
-/// the skill is staged, marked, and swapped in. Returns the `SKILL.md`
-/// checksum.
-/// Test: `an_operator_skill_is_never_overwritten`.
+/// What: a name held, ignoring ASCII case (#10184), by a flat `<stem>.md`, a
+/// symlink, or a directory with no provenance marker belongs to the operator
+/// and is left untouched. Otherwise the skill is staged, marked, and swapped
+/// in for any earlier sourced copy. Returns the `SKILL.md` checksum.
+/// Test: `an_operator_skill_is_never_overwritten`,
+/// `skill_names_differing_only_by_case_clash`.
 fn install_skill(
     user_skills: &Path,
     staging_root: &Path,
@@ -278,22 +345,17 @@ fn install_skill(
     src: &Path,
     ctx: &Ctx<'_>,
 ) -> Result<Option<String>> {
-    if std::fs::symlink_metadata(user_skills.join(format!("{stem}.md"))).is_ok() {
-        return Ok(None);
-    }
     let target = user_skills.join(stem);
-    let replace = match std::fs::symlink_metadata(&target) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
-        Err(e) => return Err(e.into()),
-        Ok(meta) => {
-            let marked =
-                std::fs::symlink_metadata(target.join(PROVENANCE_FILE)).is_ok_and(|m| m.is_file());
-            if !meta.is_dir() || !marked {
-                return Ok(None);
-            }
-            true
+    let mut replace = None;
+    for held in entries_named(user_skills, stem)? {
+        let meta = std::fs::symlink_metadata(&held)?;
+        let marked =
+            std::fs::symlink_metadata(held.join(PROVENANCE_FILE)).is_ok_and(|m| m.is_file());
+        if !meta.is_dir() || !marked {
+            return Ok(None);
         }
-    };
+        replace = Some(held);
+    }
     let staging = staging_root.join(".staging");
     std::fs::create_dir_all(&staging)?;
     let fresh = staging.join(stem);
@@ -316,16 +378,32 @@ fn install_skill(
         .map_err(|e| SkillSourceError::Config(e.to_string()))?;
     std::fs::write(fresh.join(PROVENANCE_FILE), json)?;
     let body = std::fs::read_to_string(fresh.join("SKILL.md"))?;
-    if replace {
-        std::fs::rename(&target, &old)?;
+    if let Some(held) = &replace {
+        std::fs::rename(held, &old)?;
     }
     std::fs::rename(&fresh, &target)?;
-    if replace {
+    if replace.is_some() {
         std::fs::remove_dir_all(&old)?;
     }
     Ok(Some(trusty_agents_common::agents::manifest::checksum(
         &body,
     )))
+}
+
+/// User-tier entries named `stem` or `<stem>.md`, ignoring ASCII case.
+fn entries_named(user_skills: &Path, stem: &str) -> Result<Vec<PathBuf>> {
+    let dir_name = stem.to_ascii_lowercase();
+    let flat_name = format!("{dir_name}.md");
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(user_skills)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if name == dir_name || name == flat_name {
+            out.push(entry.path());
+        }
+    }
+    out.sort();
+    Ok(out)
 }
 
 /// Copy regular files and directories; skip symlinks and hidden entries.
@@ -352,20 +430,10 @@ fn copy_tree(src: &Path, dst: &Path, depth: usize) -> Result<()> {
 
 /// The git backend sync uses outside tests.
 ///
-/// What: [`RealGitBackend`] with terminal prompts off, so a missing credential
-/// fails instead of hanging session prep, and only the allowed transports on.
-pub fn source_git_backend() -> RealGitBackend {
-    let env = [
-        ("GIT_TERMINAL_PROMPT", "0"),
-        ("GIT_ALLOW_PROTOCOL", "https:ssh:file"),
-    ];
-    RealGitBackend::new(crate::core::git_identity::GitIdentity {
-        env: env
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-            .collect(),
-        ..Default::default()
-    })
+/// What: a [`SourceGitBackend`] with the [`GIT_DEADLINE`] per git call; it
+/// never prompts and never runs unbounded (#10184).
+pub fn source_git_backend() -> SourceGitBackend {
+    SourceGitBackend::new(GIT_DEADLINE)
 }
 
 /// Refresh due sources during session prep; never fails the prep.

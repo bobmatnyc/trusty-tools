@@ -627,3 +627,184 @@ fn sync_via_a_local_bare_repo() {
     );
     assert!(SkillManifest::load(&dest).unwrap().is_managed("team-skill"));
 }
+
+#[test]
+fn validate_rejects_url_credentials() {
+    // #10184: userinfo would land in config.toml, state.json and reports.
+    for url in [
+        "https://s3cr3t@github.com/org/repo.git",
+        "https://user:s3cr3t@github.com/org/repo.git",
+        "file://s3cr3t@localhost/srv/repo.git",
+        "ssh://git:s3cr3t@github.com/org/repo.git",
+        "git:s3cr3t@github.com:org/repo.git",
+        "https://s3cr3t@-host/org/repo.git",
+    ] {
+        let err = match validate_url(url) {
+            Ok(()) => panic!("url {url} must be refused"),
+            Err(e) => e.to_string(),
+        };
+        assert!(
+            !err.contains("s3cr3t"),
+            "{url}: error echoes the secret: {err}"
+        );
+    }
+    for url in [
+        "ssh://git@github.com/org/repo.git",
+        "ssh://git@github.com:22/org/repo.git",
+        "git@github.com:org/repo.git",
+    ] {
+        validate_url(url).unwrap_or_else(|e| panic!("{url}: {e}"));
+    }
+}
+
+#[test]
+fn a_partial_sync_is_a_failure_and_keeps_prior_freshness() {
+    let f = fixture();
+    skill(&f.tree, "good", "good v1");
+    skill(&f.tree, "broken", "broken v1");
+    config(
+        &f.root,
+        &format!("[skills.sources.team]\nurl = \"{URL}\"\n"),
+    );
+    let git = FakeSource::with(URL, &f.tree);
+    sync_sources(&f.root, &f.user, &git, now(), None).unwrap();
+    // The next copy of `broken` fails: its SKILL.md is not UTF-8.
+    std::fs::write(f.tree.join("broken/SKILL.md"), [0xff, 0xfe, 0xfd]).unwrap();
+    write(&f.tree.join("good/SKILL.md"), "good v2");
+    let later = now() + Duration::hours(2);
+
+    let out = sync_sources(&f.root, &f.user, &git, later, None).unwrap();
+
+    let error = out[0].error.clone().unwrap_or_default();
+    assert!(
+        error.contains("broken"),
+        "the failure is reported: {error:?}"
+    );
+    assert_eq!(out[0].copied, vec!["good".to_owned()]);
+    let team = load_state(&f.root).unwrap().sources["team"].clone();
+    assert_eq!(
+        team.last_success.as_deref(),
+        Some(now().to_rfc3339().as_str()),
+        "a partial sync never marks the source fresh"
+    );
+    assert_eq!(
+        team.last_attempt.as_deref(),
+        Some(later.to_rfc3339().as_str())
+    );
+    assert!(
+        team.last_error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("broken"),
+        "{team:?}"
+    );
+    assert_eq!(team.skills, vec!["good".to_owned(), "broken".to_owned()]);
+    assert_eq!(
+        std::fs::read_to_string(f.user.join("broken/SKILL.md")).unwrap(),
+        "broken v1"
+    );
+}
+
+#[test]
+fn skill_names_differing_only_by_case_clash() {
+    // #10184: APFS is case-insensitive, so `Shared` and `shared` are one name.
+    let f = fixture();
+    let other = f.tree.with_file_name("other");
+    let other_url = "https://example.invalid/org/other.git";
+    skill(&f.tree, "Shared", "from zeta");
+    skill(&other, "shared", "from alpha");
+    skill(&other, "mine", "sourced");
+    write(&f.user.join("Mine/SKILL.md"), "operator");
+    config(
+        &f.root,
+        &format!(
+            "[skills.sources.zeta]\nurl = \"{URL}\"\n\n[skills.sources.alpha]\nurl = \"{other_url}\"\n"
+        ),
+    );
+    let mut git = FakeSource::with(URL, &f.tree);
+    git.trees.insert(other_url.to_owned(), other.clone());
+
+    let out = sync_sources(&f.root, &f.user, &git, now(), None).unwrap();
+
+    assert_eq!(
+        out[1].shadowed,
+        vec![("shared".to_owned(), "zeta".to_owned())]
+    );
+    assert_eq!(out[1].skipped_operator, vec!["mine".to_owned()]);
+    let mut names: Vec<String> = std::fs::read_dir(&f.user)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| !n.starts_with('.'))
+        .collect();
+    names.sort();
+    assert_eq!(names, vec!["Mine".to_owned(), "Shared".to_owned()]);
+    assert_eq!(
+        std::fs::read_to_string(f.user.join("Shared/SKILL.md")).unwrap(),
+        "from zeta"
+    );
+    assert_eq!(
+        std::fs::read_to_string(f.user.join("Mine/SKILL.md")).unwrap(),
+        "operator"
+    );
+}
+
+/// The backend the stall test drives: a short per-call deadline.
+fn bounded_backend() -> impl GitBackend + 'static {
+    crate::core::skill_sources_git::SourceGitBackend::new(std::time::Duration::from_secs(2))
+}
+
+/// Opens a FIFO's write end on drop, releasing any reader blocked on it.
+struct ReleaseFifo(PathBuf);
+
+impl Drop for ReleaseFifo {
+    fn drop(&mut self) {
+        use std::os::unix::fs::OpenOptionsExt;
+        for _ in 0..40 {
+            let _ = std::fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&self.0);
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+    }
+}
+
+#[test]
+fn a_stalled_git_call_is_killed_at_the_deadline() {
+    // #10184: a remote that never answers must not hang session prep. A bare
+    // repo whose HEAD is a FIFO blocks git's read forever, with no network.
+    let f = fixture();
+    let parent = f.tree.parent().unwrap().to_owned();
+    git(&parent, &["init", "-q", "--bare", "stalled.git"]);
+    let head = parent.join("stalled.git/HEAD");
+    std::fs::remove_file(&head).unwrap();
+    let made = std::process::Command::new("mkfifo")
+        .arg(&head)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let _release = ReleaseFifo(head);
+    let url = format!("file://{}", parent.join("stalled.git").display());
+    config(
+        &f.root,
+        &format!("[skills.sources.team]\nurl = \"{url}\"\n"),
+    );
+    let (root, user) = (f.root.clone(), f.user.clone());
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let backend = bounded_backend();
+        let out = sync_sources(&root, &user, &backend, now(), None);
+        let _ = tx.send(out.map(|o| o[0].error.clone()).map_err(|e| e.to_string()));
+    });
+
+    let got = rx.recv_timeout(std::time::Duration::from_secs(30));
+
+    let error = got
+        .expect("sync must return once the git deadline passes")
+        .expect("a timeout is a per-source failure, not a sync error")
+        .expect("the timeout is reported");
+    assert!(error.contains("timed out"), "{error}");
+    let team = load_state(&f.root).unwrap().sources["team"].clone();
+    assert_eq!(team.last_success, None, "a timeout never marks it fresh");
+    assert!(team.last_error.is_some());
+}

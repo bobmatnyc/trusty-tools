@@ -16,7 +16,7 @@ use chrono::{DateTime, Utc};
 
 use crate::core::doctor::{CheckStatus, DoctorCheck};
 use crate::core::skill_sources::{
-    STALE_AFTER_HOURS, SkillSourceSpec, SourcesState, load_sources, load_state,
+    STALE_AFTER_HOURS, SkillSourceSpec, SourcesState, load_sources, load_state, redact_url,
 };
 
 /// The check's name, as `tm doctor --json` reports it.
@@ -36,7 +36,7 @@ pub(super) fn check_skill_sources(root: &Path) -> DoctorCheck {
 /// Test: `no_sources_is_ok`, `a_fresh_source_is_ok_and_named`,
 /// `a_never_synced_source_warns`, `a_failed_last_attempt_warns`,
 /// `a_stale_source_warns`, `a_clash_loser_warns`, `an_invalid_source_warns`,
-/// `an_operator_skip_warns`.
+/// `an_operator_skip_warns`, `an_invalid_source_never_prints_url_credentials`.
 pub(super) fn build_check(
     specs: Result<Vec<SkillSourceSpec>, String>,
     state: Result<SourcesState, String>,
@@ -71,7 +71,8 @@ pub(super) fn build_check(
     };
     let mut lines = Vec::new();
     for spec in &specs {
-        let label = format!("{} ({})", spec.name, spec.url);
+        // #10184: a hand-edited url may carry a credential; never print it.
+        let label = format!("{} ({})", spec.name, redact_url(&spec.url));
         if let Err(e) = spec.validate() {
             warn = true;
             lines.push(format!("{label}: {e}"));

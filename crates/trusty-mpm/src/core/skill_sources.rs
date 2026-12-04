@@ -145,18 +145,28 @@ pub fn is_safe_stem(stem: &str) -> bool {
 /// as an option, so only plain transports pass.
 /// What: allows `https://`, `ssh://`, `file:///abs` and scp-like
 /// `user@host:path`; refuses whitespace, control characters, a leading `-`,
-/// and a host or path that starts with `-`.
+/// and a host or path that starts with `-`. Userinfo (#10184) is refused in
+/// every form except a plain ssh user name, so no credential reaches
+/// `config.toml`, the state file or any report; error text is redacted.
 /// Test: `validate_rejects_option_injection`, `validate_rejects_unexpected_schemes`,
-/// `validate_accepts_supported_forms`.
+/// `validate_accepts_supported_forms`, `validate_rejects_url_credentials`.
 pub fn validate_url(url: &str) -> Result<()> {
     if url.is_empty() || url.len() > 2048 {
         return Err(invalid("url must be 1-2048 characters"));
     }
-    if url.starts_with('-') {
-        return Err(invalid(format!("url `{url}` starts with `-`")));
-    }
     if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err(invalid("url contains whitespace or a control character"));
+    }
+    if let Some(range) = userinfo(url)
+        && !plain_ssh_user(url, range)
+    {
+        return Err(invalid(
+            "url carries credentials; only an ssh:// or user@host:path url may name a user, with no password",
+        ));
+    }
+    let shown = redact_url(url);
+    if url.starts_with('-') {
+        return Err(invalid(format!("url `{shown}` starts with `-`")));
     }
     let host_ok = |rest: &str| {
         let authority = rest.split('/').next().unwrap_or_default();
@@ -168,7 +178,7 @@ pub fn validate_url(url: &str) -> Result<()> {
             Ok(())
         } else {
             Err(invalid(format!(
-                "url `{url}` has an empty or `-`-prefixed host"
+                "url `{shown}` has an empty or `-`-prefixed host"
             )))
         };
     }
@@ -176,7 +186,7 @@ pub fn validate_url(url: &str) -> Result<()> {
         return if rest.starts_with('/') && !rest.contains("/../") && !rest.ends_with("/..") {
             Ok(())
         } else {
-            Err(invalid(format!("url `{url}` must name an absolute path")))
+            Err(invalid(format!("url `{shown}` must name an absolute path")))
         };
     }
     if !url.contains("://")
@@ -194,8 +204,48 @@ pub fn validate_url(url: &str) -> Result<()> {
         }
     }
     Err(invalid(format!(
-        "url `{url}` is not https://, ssh://, file:///<path> or user@host:path"
+        "url `{shown}` is not https://, ssh://, file:///<path> or user@host:path"
     )))
+}
+
+/// Byte range of the userinfo in `url` (before the authority's `@`), if any.
+fn userinfo(url: &str) -> Option<(usize, usize)> {
+    match url.find("://") {
+        Some(i) => {
+            let start = i + 3;
+            let end = url[start..].find('/').map_or(url.len(), |j| start + j);
+            url[start..end].rfind('@').map(|at| (start, start + at))
+        }
+        None => url
+            .find('@')
+            .filter(|&at| !url[..at].contains('/'))
+            .map(|at| (0, at)),
+    }
+}
+
+/// Whether the userinfo at `range` is a bare ssh user name (no password).
+fn plain_ssh_user(url: &str, (start, end): (usize, usize)) -> bool {
+    let ssh = url.starts_with("ssh://") || !url.contains("://");
+    let user = &url[start..end];
+    ssh && !user.is_empty()
+        && !user.starts_with('-')
+        && user
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// `url` with any userinfo other than a plain ssh user name replaced by `***`.
+///
+/// Why (#10184): a URL read from a hand-edited `config.toml` is echoed by
+/// errors, `tm doctor` and `tm skills source list`.
+/// Test: `an_invalid_source_never_prints_url_credentials`.
+pub fn redact_url(url: &str) -> String {
+    match userinfo(url) {
+        Some(range) if !plain_ssh_user(url, range) => {
+            format!("{}***{}", &url[..range.0], &url[range.1..])
+        }
+        _ => url.to_owned(),
+    }
 }
 
 /// Check a git ref (branch, tag or commit).

@@ -11,7 +11,7 @@
 use chrono::Utc;
 use trusty_mpm::core::paths::FrameworkPaths;
 use trusty_mpm::core::skill_sources::{
-    SkillSourceSpec, add_source, load_sources, load_state, remove_source,
+    SkillSourceSpec, add_source, load_sources, load_state, redact_url, remove_source,
 };
 use trusty_mpm::core::skill_sources_sync::{SourceOutcome, source_git_backend, sync_sources};
 
@@ -116,7 +116,7 @@ fn list(fw: &FrameworkPaths) -> anyhow::Result<()> {
         println!(
             "{}\t{}\tref={}\tpath={}\tsynced={synced}\tskills={count}",
             spec.name,
-            spec.url,
+            redact_url(&spec.url), // #10184: never print a credential.
             spec.git_ref.as_deref().unwrap_or("-"),
             spec.path.as_deref().unwrap_or("-"),
         );
