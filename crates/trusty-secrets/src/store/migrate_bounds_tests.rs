@@ -33,8 +33,8 @@ fn stop_reason_names_the_step_and_the_cause() {
             Some(true),
             &[
                 "stopped while reading legacy item 7 of 204",
-                "the Keychain prompt was not answered within 20.0 s",
-                "GUI access",
+                "a Keychain read did not answer within 20.0 s",
+                "this server's session can show a prompt, so one may be waiting",
                 "nothing was changed",
             ],
         ),
@@ -43,15 +43,15 @@ fn stop_reason_names_the_step_and_the_cause() {
             timed_out("read", wait),
             Some(false),
             &[
-                "the Keychain prompt was not answered",
-                "none could be shown",
+                "a Keychain read did not answer",
+                "this server's session cannot show a Keychain prompt",
             ],
         ),
         (
             legacy,
             timed_out("read", wait),
             None,
-            &["whether a prompt could be shown is unknown"],
+            &["whether this server's session can show a prompt is unknown"],
         ),
         (
             Step::WriteLock,
@@ -95,6 +95,23 @@ fn stop_reason_names_the_step_and_the_cause() {
     let other = crate::store::vault_blob::item_error(&ItemId::blob(), "broken");
     assert_eq!(stop_reason(legacy, &other, Some(true)), None);
     assert!(late_reason(Step::Repin).starts_with("stopped while re-pinning the vault blob"));
+    // #12590: a stop inside finish or rollback says how far it got.
+    let finishing = Step::Finishing { done: 3, of: 13 };
+    let late = late_reason(finishing);
+    assert!(
+        late.contains("deleting the old per-item items, 3 of 13 done"),
+        "{late}"
+    );
+    assert!(late.contains("no further write or delete starts"), "{late}");
+    let rolling = stop_reason(
+        Step::RollingBack { done: 2, of: 5 },
+        &timed_out("write", Duration::ZERO),
+        None,
+    );
+    assert!(
+        rolling.is_some_and(|t| t.contains("writing the per-item items back, 2 of 5 done")),
+        "a rollback stop lost its count"
+    );
 }
 
 /// Why: #12590 AC3 — whether a prompt can be shown is read from the

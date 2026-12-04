@@ -12,13 +12,16 @@
 //! own thread. One past its bound is abandoned, not stopped, and holds no
 //! lock; until it ends, a later read of the same item is refused at once
 //! instead of raising a second prompt. [`may_write`] refuses a write once
-//! the deadline has passed, so a late step starts no write after the reply.
+//! the deadline has passed; a step calls it before each Keychain write or
+//! delete, so a late step starts no write after the reply.
 //! [`stop_reason`] and [`late_reason`] name the step and the cause for the
 //! audit record and the reply. Outside a request (no deadline) every call is
 //! direct and unbounded, as before.
 //! Test: `migrate_with_a_legacy_read_that_never_answers_fails_before_the_deadline`,
 //! `migrate_waiting_on_a_held_write_lock_fails_before_the_deadline`,
-//! `stop_reason_names_the_step_and_the_cause`, `gui_session_answers_on_macos`.
+//! `stop_reason_names_the_step_and_the_cause`, `gui_session_answers_on_macos`,
+//! `finish_held_past_the_deadline_starts_no_later_delete`,
+//! `rollback_past_the_deadline_starts_no_later_write`.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -60,10 +63,11 @@ pub(crate) enum Step {
     WritingBlob,
     /// Re-pinning the vault blob's access control.
     Repin,
-    /// `finish`: deleting the old per-item items.
-    Finishing,
-    /// `rollback`: writing the per-item items back.
-    RollingBack,
+    /// `finish`: deleting the old per-item items, `done` of `of` handled.
+    // #12590: the count says how far a stop or a late step got.
+    Finishing { done: usize, of: usize },
+    /// `rollback`: writing the per-item items back, `done` of `of` written.
+    RollingBack { done: usize, of: usize },
 }
 
 impl Step {
@@ -91,8 +95,12 @@ impl fmt::Display for Step {
             Self::WritingBackup => f.write_str("writing the migration backup"),
             Self::WritingBlob => f.write_str("writing the vault blob"),
             Self::Repin => f.write_str("re-pinning the vault blob"),
-            Self::Finishing => f.write_str("deleting the old per-item items"),
-            Self::RollingBack => f.write_str("writing the per-item items back"),
+            Self::Finishing { done, of } => {
+                write!(f, "deleting the old per-item items, {done} of {of} done")
+            }
+            Self::RollingBack { done, of } => {
+                write!(f, "writing the per-item items back, {done} of {of} done")
+            }
         }
     }
 }
@@ -225,6 +233,8 @@ pub(crate) fn read(
 
 /// Move to write step `step`, refused once the request deadline has passed.
 ///
+/// Called before every Keychain write or delete (#12590), not once per step.
+///
 /// # Errors
 ///
 /// [`SecretsError::Timeout`] with no wait when no time is left.
@@ -270,7 +280,8 @@ pub(crate) fn gui_session() -> Option<bool> {
 ///
 /// What: names `step`, then the cause: the lock still held, an earlier
 /// read still waiting, no time left, no session that can show a prompt,
-/// or a prompt not answered, with whether `gui` says one could be shown.
+/// or a read that did not answer, with whether `gui` says this session can
+/// show a prompt. It never claims a prompt was shown: that is not knowable.
 /// A stop before any write says nothing was changed. Never a key or value.
 pub(crate) fn stop_reason(step: Step, err: &SecretsError, gui: Option<bool>) -> Option<String> {
     let cause = match err {
@@ -294,19 +305,18 @@ pub(crate) fn stop_reason(step: Step, err: &SecretsError, gui: Option<bool>) -> 
             "no time was left before the request deadline".to_owned()
         }
         SecretsError::Timeout { waited, .. } => {
+            // #12590 AC3: the session says whether a prompt CAN show, never
+            // whether one did.
             let seen = match gui {
                 Some(true) => {
-                    "; this server's session has GUI access, so macOS shows the \
-                               prompt to the logged-in user"
+                    "; this server's session can show a prompt, so one may be waiting for \
+                     the logged-in user"
                 }
-                Some(false) => {
-                    ", and none could be shown: this trusty-secrets server's \
-                                session has no GUI access"
-                }
-                None => "; whether a prompt could be shown is unknown on this host",
+                Some(false) => "; this server's session cannot show a Keychain prompt",
+                None => "; whether this server's session can show a prompt is unknown",
             };
             format!(
-                "the Keychain prompt was not answered within {:.1} s{seen}",
+                "a Keychain read did not answer within {:.1} s{seen}",
                 waited.as_secs_f64()
             )
         }
@@ -325,7 +335,7 @@ pub(crate) fn late_reason(step: Step) -> String {
     format!(
         "stopped while {step}: the step did not finish by the request deadline; the Keychain \
          call it waits on was abandoned, not stopped, so a write under way may still land, \
-         and no further write starts"
+         and no further write or delete starts"
     )
 }
 

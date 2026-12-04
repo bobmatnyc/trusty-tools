@@ -234,6 +234,7 @@ fn restore_missing(
     store: &BlobStore,
     backup: &Blob,
     dry_run: bool,
+    progress: &Progress,
 ) -> Result<StepReport, SecretsError> {
     let mut missing = Blob::default();
     for (id, value) in backup.items() {
@@ -254,7 +255,10 @@ fn restore_missing(
     if dry_run {
         return Ok(report);
     }
+    let of = missing.len();
     for (restored, (id, value)) in missing.items().enumerate() {
+        // #12590: checked before EACH write, so none starts past the deadline.
+        bounds::may_write(progress, Step::RollingBack { done: restored, of })?;
         store.items().write(id, value)?;
         // #12479: a read error after the write is a mismatch too.
         let matches = matches!(store.items().read(id), Ok(Some(back)) if back.as_str() == value);
@@ -263,6 +267,7 @@ fn restore_missing(
         }
         // #12479: a bad item left in place reads as present, so a re-run
         // would skip it and migrate would build the blob from it.
+        // #12590: so this removal of its own write is not deadline-gated.
         let stopped = format!(
             "rollback stopped after restoring {restored} items: the item did not read \
              back as written"
@@ -430,7 +435,10 @@ pub(crate) fn finish(
 }
 
 /// [`finish`], reporting each step to `progress`; the lock, the blob read
-/// and the backup scan are bounded (#12590).
+/// and the backup scan are bounded, and no delete starts past the deadline
+/// (#12590).
+/// Test: `finish_held_past_the_deadline_starts_no_later_delete`,
+/// `finish_stuck_in_a_delete_answers_once_and_deletes_no_more`.
 pub(crate) fn finish_with(
     store: &BlobStore,
     legacy: &[ItemId],
@@ -449,9 +457,10 @@ pub(crate) fn finish_with(
         report.items = legacy.len();
         return Ok(report);
     }
-    bounds::may_write(progress, Step::Finishing)?;
-    let mut deleted = 0;
-    for id in legacy {
+    let (mut deleted, of) = (0, legacy.len());
+    for (done, id) in legacy.iter().enumerate() {
+        // #12590: checked before EACH delete, so none starts past the deadline.
+        bounds::may_write(progress, Step::Finishing { done, of })?;
         match store.items().delete(id) {
             Ok(existed) => deleted += usize::from(existed),
             Err(SecretsError::Backend { reason, .. }) => {
@@ -483,7 +492,9 @@ pub(crate) fn rollback(store: &BlobStore, dry_run: bool) -> Result<StepReport, S
 }
 
 /// [`rollback`], reporting each step to `progress`; the lock, the backup
-/// scan and the blob read are bounded (#12590).
+/// scan and the blob read are bounded, and no write or delete starts past
+/// the deadline (#12590).
+/// Test: `rollback_past_the_deadline_starts_no_later_write`.
 pub(crate) fn rollback_with(
     store: &BlobStore,
     dry_run: bool,
@@ -496,10 +507,11 @@ pub(crate) fn rollback_with(
     progress.set(Step::Probe);
     let Some(raw) = bounds::read(store, &ItemId::blob())? else {
         if !dry_run {
-            bounds::may_write(progress, Step::RollingBack)?;
+            let of = backup.len();
+            bounds::may_write(progress, Step::RollingBack { done: 0, of })?;
         }
         // #12479: a lost blob is recovered from the backup, gaps only.
-        return restore_missing(store, &backup, dry_run);
+        return restore_missing(store, &backup, dry_run, progress);
     };
     let (source, name) = match Blob::decode(&ItemId::blob(), &raw) {
         Ok(blob) => (blob, "blob"),
@@ -513,8 +525,10 @@ pub(crate) fn rollback_with(
     if dry_run {
         return Ok(report);
     }
-    bounds::may_write(progress, Step::RollingBack)?;
-    for (id, value) in source.items() {
+    let of = source.len();
+    for (done, (id, value)) in source.items().enumerate() {
+        // #12590: checked before EACH write, so none starts past the deadline.
+        bounds::may_write(progress, Step::RollingBack { done, of })?;
         store.items().write(id, value)?;
         let back = store.items().read(id)?;
         if back.as_deref().map(String::as_str) != Some(value) {
@@ -524,6 +538,8 @@ pub(crate) fn rollback_with(
             ));
         }
     }
+    // #12590: past the deadline the blob stays, so reads are unchanged.
+    bounds::may_write(progress, Step::RollingBack { done: of, of })?;
     store.items().delete(&ItemId::blob())?;
     Ok(report)
 }

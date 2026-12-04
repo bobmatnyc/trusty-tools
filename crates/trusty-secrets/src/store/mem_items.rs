@@ -11,7 +11,8 @@
 //! every call. #12479: it models the Keychain ACL too — an item created by
 //! a write trusts the fake caller's requirement, an update keeps the
 //! item's old requirement, and a delete drops it — plus a write fault that
-//! fires once per armed item.
+//! fires once per armed item. #12590: a one-shot hook inside a write or
+//! delete, to hold one Keychain change past a deadline.
 //! Test: used by `vault_blob_tests.rs`, `blob_migrate_tests.rs` and the
 //! server's unlock tests.
 
@@ -47,6 +48,9 @@ pub(crate) struct MemItems {
     pub(crate) trusts: Mutex<BTreeMap<ItemId, String>>,
     /// Items whose next write fails, once each (#12479).
     pub(crate) fail_write_once: Mutex<BTreeSet<ItemId>>,
+    /// Run once inside the next write or delete of its item, before it
+    /// lands: a Keychain change held past a deadline (#12590).
+    pub(crate) change_hook: Mutex<Option<ReadHook>>,
 }
 
 /// The calling binary, as a Keychain ACL sees it (#12479).
@@ -137,6 +141,20 @@ impl MemItems {
     pub(crate) fn read_count(&self) -> usize {
         self.reads.load(Ordering::SeqCst)
     }
+
+    /// Run [`Self::change_hook`] if it is armed for `id` (#12590).
+    fn run_change_hook(&self, id: &ItemId) {
+        let hook = {
+            let mut armed = self.change_hook.lock().unwrap();
+            match armed.as_ref() {
+                Some(ReadHook(item, _)) if item == id => armed.take(),
+                _ => None,
+            }
+        };
+        if let Some(ReadHook(_, hook)) = hook {
+            hook();
+        }
+    }
 }
 
 /// `text` changed but still well formed: a blob loses its first item, any
@@ -186,6 +204,7 @@ impl ItemStore for MemItems {
         if let Some(delay) = delay {
             std::thread::sleep(delay);
         }
+        self.run_change_hook(id);
         let stored = if self.garble_write.lock().unwrap().contains(id) {
             garbled(id, text)
         } else {
@@ -198,6 +217,7 @@ impl ItemStore for MemItems {
 
     fn delete(&self, id: &ItemId) -> Result<bool, SecretsError> {
         self.log("delete", id);
+        self.run_change_hook(id);
         let mut budget = self.delete_budget.lock().unwrap();
         if let Some(left) = budget.as_mut() {
             if *left == 0 {

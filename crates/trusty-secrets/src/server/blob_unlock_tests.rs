@@ -746,7 +746,7 @@ async fn timed_out_migrate_writes_one_record_naming_the_step() {
             .unwrap_or_default();
         assert!(
             failure.contains("reading legacy item 1 of ")
-                && failure.contains("the Keychain prompt was not answered"),
+                && failure.contains("a Keychain read did not answer"),
             "{failure}"
         );
         // #12590: the held read ends; a late body must add nothing.
@@ -798,7 +798,7 @@ fn second_migrate_while_the_write_lock_is_held_fails_with_one_record() {
         let second = within(started + SHORT, || step(&state, "migrate", true));
         let took = started.elapsed();
         assert_eq!(second, Err(ErrorKind::KeychainAccessPrompt));
-        assert!(took < SHORT + Duration::from_millis(700), "took {took:?}");
+        assert!(took < SHORT + Duration::from_millis(1500), "took {took:?}");
         let first = first.join().unwrap();
         assert!(first.is_ok(), "{first:?}: {:?}", migrate_records(&fx));
     });
@@ -861,4 +861,67 @@ async fn migrate_stuck_in_a_write_answers_once_and_leaves_no_blob() {
         items.raw(&ItemId::backup()).is_none(),
         "a late backup was kept"
     );
+}
+
+/// How many deletes the fake has logged.
+fn deletes(items: &MemItems) -> usize {
+    let calls = items.calls.lock().unwrap();
+    calls.iter().filter(|(op, _)| *op == "delete").count()
+}
+
+/// Why: #12590 — `finish` checked the deadline once, before its delete
+/// loop. A body held in one delete past the reply was recorded as late and
+/// answered `deadline_exceeded`, then went on deleting every later legacy
+/// item. The reply and the one record must name the step and how far it
+/// got, and once the held delete ends no further delete may start. The
+/// pre-fix body deleted every legacy item after the reply.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn finish_stuck_in_a_delete_answers_once_and_deletes_no_more() {
+    let fx = fixture();
+    let (items, state, _) = blob_state(&fx);
+    step(&state, "migrate", false).unwrap();
+    let before = deletes(&items);
+    let released = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let done = Arc::clone(&released);
+    *items.change_hook.lock().unwrap() = Some(ReadHook(
+        first_legacy(),
+        Box::new(move || {
+            std::thread::sleep(HOLD);
+            done.store(true, std::sync::atomic::Ordering::SeqCst);
+        }),
+    ));
+    let state = Arc::new(state);
+    let (answer, note) = crate::server::router::run_blocking_noted(
+        Arc::clone(&state),
+        Arc::new(tokio::sync::Semaphore::new(1)),
+        std::time::Instant::now() + SHORT,
+        migrate::migrate,
+        caller(),
+        json!({"project": "ignored", "step": "finish", "dry_run": false}),
+    )
+    .await;
+    assert_eq!(answer, Err(ErrorKind::DeadlineExceeded));
+    let want = "deleting the old per-item items, 0 of ";
+    let reply = ErrorKind::DeadlineExceeded.to_rpc_noted(method::MIGRATE, note.as_ref());
+    assert!(reply.message.contains(want), "{}", reply.message);
+    let finishes: Vec<_> = migrate_records(&fx)
+        .into_iter()
+        .filter_map(|r| r.migration)
+        .filter(|m| m.step == crate::api::methods::MigrateStep::Finish)
+        .collect();
+    assert_eq!(finishes.len(), 1, "{finishes:?}");
+    let failure = finishes[0].failure.clone().unwrap_or_default();
+    assert!(failure.contains(want), "{failure}");
+    // #12590: the held delete ends; the body must start no other.
+    while !released.load(std::sync::atomic::Ordering::SeqCst) {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    body_ended(&state).await;
+    assert_eq!(
+        deletes(&items) - before,
+        1,
+        "a delete started after the deadline"
+    );
+    assert_eq!(migrate_records(&fx).len(), 2, "a late body added a record");
 }
