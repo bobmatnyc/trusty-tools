@@ -273,7 +273,7 @@ fn the_shipped_history_is_pinned_so_an_asset_edit_trips() {
         ),
         (
             "architect-operating-rules",
-            "cd4130f466da33d8b63baa6a5948d2474b2677862f4b1df4a89d62b5b91dd249",
+            "c81035dbe4fdf7e139300b901d34c3eeeb047ab016eb01bcc5ba246c92cb6e47",
         ),
         (
             "architect-workflow",
