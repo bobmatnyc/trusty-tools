@@ -8,10 +8,13 @@ Architect's .claude/settings.json runs for the case's event, each as settings ru
 path; the export points them at <W> instead (the count is recorded, the path is not). The owner's name the scripts
 hard-code is read from the frozen datg.py and replaced in the export by the synthetic OWNER, which local/architect.json
 also names; it is never written here. A fake `tmux` on PATH answers the pane's session (absent with no $TMUX_PANE);
-a sitecustomize on PYTHONPATH fixes time.time, time.gmtime and datetime.now, and stubs model_cases (its tick spawns a
-detached job; the Rust port leaves it in Python). Per case: the world's files, the environment, stdin, and per entry
-its stdout and exit code; the datg entry adds its spill file. Nothing outside the temp dirs is read or written; every
-id and text is made up (fx- ledger ids from tests/fixtures/il/base_datg, D/B store ids, zz- users).
+a sitecustomize on PYTHONPATH fixes time.time, time.gmtime and datetime.now, records (and does not start) the
+detached `model_cases.py run-tick` job model_cases.tick spawns, and records (and does not run) ilio.apply_block, which
+the Rust router hands to the same Python. Per case: the world's files, the environment, stdin, and per entry its
+stdout and exit code, every file it wrote (#12599 PR 5: `writes`, text or null for a deleted file; `scripts/` is not
+compared), the jobs it spawned (`spawned`) and the blocks it applied (`applied`); the datg entry adds its spill file.
+Nothing outside the temp dirs is read or written; every id and text is made up (fx- ledger ids from
+tests/fixtures/il/base_datg, D/B store ids, zz- users).
 """
 import datetime as _dt
 import json
@@ -64,8 +67,10 @@ for wrapper in ("pending-answers-hook.sh", "dash-footer-stop.sh"):
 
 PROJ = re.sub(r"[/.]", "-", W)   # the transcript folder name of a session whose cwd is <W>
 SITE = tempfile.mkdtemp()
+SPAWNED = os.path.join(SITE, "spawned.jsonl")
+APPLIED = os.path.join(SITE, "applied.jsonl")
 with open(os.path.join(SITE, "sitecustomize.py"), "w") as f:
-    f.write(f"""import datetime as _dt, sys, time, types
+    f.write(f"""import datetime as _dt, importlib.machinery as _im, json as _json, subprocess as _sp, sys, time
 NOW = {NOW!r}
 _gm = time.gmtime
 time.time = lambda: NOW
@@ -75,7 +80,35 @@ class FixedDT(_dt.datetime):
     def now(cls, tz=None):
         return cls.fromtimestamp(NOW, tz)
 _dt.datetime = FixedDT
-sys.modules["model_cases"] = types.SimpleNamespace(tick=lambda now=None: None)
+_Popen = _sp.Popen
+def _record(path, rec):
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(_json.dumps(rec) + "\\n")
+class _Spawn:
+    pid = 0
+def Popen(args, *a, **kw):   # model_cases._spawn: recorded, never started
+    if isinstance(args, list) and len(args) == 3 and str(args[1]).endswith("/model_cases.py") and args[2] == "run-tick":
+        _record({SPAWNED!r}, ["python3"] + [str(x) for x in args[1:]])
+        return _Spawn()
+    return _Popen(args, *a, **kw)
+_sp.Popen = Popen
+class _IlioHook:   # ilio.apply_block: recorded, never run (the router hands the text to the same Python)
+    def find_spec(self, name, path=None, target=None):
+        if name != "ilio":
+            return None
+        spec = _im.PathFinder.find_spec(name, path)
+        if spec is None:
+            return None
+        run = spec.loader.exec_module
+        def exec_module(m):
+            run(m)
+            def apply_block(text, proj=None):
+                _record({APPLIED!r}, text)
+                return "recorded"
+            m.apply_block = apply_block
+        spec.loader.exec_module = exec_module
+        return spec
+sys.meta_path.insert(0, _IlioHook())
 """)
 sys.path.insert(0, os.path.join(W, "scripts"))
 import dashboard_store as ds  # noqa: E402
@@ -90,9 +123,16 @@ def fake_tmux(answer):
 
 
 def ledger(full):
-    """base_datg's state.json; unless `full`, cut to one goal and one item (the digest stays under the 1400 cap)."""
+    """base_datg's state.json; unless `full`, cut to one goal and one item (the digest stays under the 1400 cap).
+    `full == "due"`: the whole ledger with fx-T02's reminder due before NOW, so an owner `ack` has one to ack."""
     with open(os.path.join(BASE, "state.json"), encoding="utf-8") as f:
         text = f.read()
+    if full == "due":
+        st = json.loads(NAME.sub(OWNER, text))
+        for t in st["tasks"]:
+            if t["id"] == "fx-T02":
+                t["reminders"][0]["at"] = "2026-11-18T11:00Z"
+        return json.dumps(st, ensure_ascii=False)
     if full:   # base_datg names the owner in one ledger note (#12659); the golden carries OWNER
         return NAME.sub(OWNER, text)
     st = json.loads(text)
@@ -187,6 +227,7 @@ def tool(name, **inp):
 
 
 POLL = "[poll 11:20Z] queue quiet"
+VALID_BLOCK = "Queue checked.\n```il\ntask: fx-T01\ndone: read the queue; nothing new\npct: 15\nnext: wait for the next poll\n```\n"
 CASES = [
     # (name, event, stdin, tmux answer or None for no $TMUX/$TMUX_PANE, users files or "full" for the whole ledger,
     #  transcript)
@@ -216,7 +257,52 @@ CASES = [
     ("stop-poll-no-block", "Stop", payload("Stop"), "tm-architect", None, j(u(POLL), a("Nothing to do."))),
     ("stop-hook-active", "Stop", payload("Stop", stop_hook_active=True), "tm-architect", None,
      j(u(POLL), a("Nothing to do."))),
+    # #12599 PR 5: an owner ack of a due reminder writes remind_done to the ledger.
+    ("prompt-owner-ack", "UserPromptSubmit", payload("UserPromptSubmit", prompt="ack fx-T02#1"), "tm-architect",
+     "due", None),
+    # #12599 PR 5: a poll turn ending in a valid il block: a metrics row and the ledger apply.
+    ("stop-poll-valid-block", "Stop", payload("Stop"), "tm-architect", "full",
+     j(u(POLL), a(VALID_BLOCK))),
+    # #12599 PR 5 fail-open arms: the cases above with one write target broken (FAULTS).
+    ("stop-fault-ilio-file", "Stop", payload("Stop"), "tm-architect", "full", j(u(POLL), a("Nothing to do."))),
+    ("stop-fault-rejects-dir", "Stop", payload("Stop"), "tm-architect", "full", j(u(POLL), a("Nothing to do."))),
+    ("post-fault-no-inbox", "PostToolUse", payload("PostToolUse", tool_name="Bash", tool_input={"command": "ls"}),
+     "tm-architect", None, None),
+    ("post-fault-store-lock-dir", "PostToolUse",
+     payload("PostToolUse", tool_name="Bash", tool_input={"command": "ls"}), "tm-architect", None, None),
+    ("post-fault-escalation-tmp-dir", "PostToolUse",
+     payload("PostToolUse", tool_name="Bash", tool_input={"command": "ls"}), "tm-architect", None, None),
+    ("post-fault-tick-file", "PostToolUse", payload("PostToolUse", tool_name="Bash", tool_input={"command": "ls"}),
+     "tm-architect", None, None),
+    ("prompt-fault-ledger-lock-dir", "UserPromptSubmit", payload("UserPromptSubmit", prompt="ack fx-T02#1"),
+     "tm-architect", "due", None),
 ]
+# Per case, the write targets broken after the world is built: ["file", rel] puts a file `x` where a directory
+# goes, ["dir", rel] a directory where a file goes, ["rm", rel] removes it (Rust: `fault` in hooks_support).
+FAULTS = {
+    "stop-fault-ilio-file": [["file", "local/ilio"]],
+    "stop-fault-rejects-dir": [["dir", "local/ilio/stop-rejects.json"]],
+    "post-fault-no-inbox": [["rm", "inbox"]],
+    "post-fault-store-lock-dir": [["dir", "local/owner-queue/.lock"]],
+    "post-fault-escalation-tmp-dir": [["dir", "inbox/pm-escalation.json.tmp"]],
+    "post-fault-tick-file": [["file", "local/model-compare"]],
+    "prompt-fault-ledger-lock-dir": [["dir", "local/il/.trusty-mpm/datg/.lock"]],
+}
+
+
+def fault(faults):
+    for op, rel in faults:
+        p = os.path.join(W, rel)
+        if os.path.isdir(p):
+            shutil.rmtree(p)
+        elif os.path.exists(p):
+            os.remove(p)
+        if op == "file":
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "w", encoding="utf-8") as f:
+                f.write("x")
+        elif op == "dir":
+            os.makedirs(p)
 SPILL = os.path.join(W, ".trusty-mpm", "datg-session-start.txt")
 
 
@@ -244,22 +330,57 @@ def scrub(text):
     return text.replace(W, "<W>")
 
 
+def tree():
+    """{rel: text} of every file under <W> but scripts/ (the export is not the hook's write)."""
+    out = {}
+    for d, subs, names in os.walk(W):
+        subs[:] = sorted(x for x in subs if not (d == W and x == "scripts"))
+        for n in sorted(names):
+            p = os.path.join(d, n)
+            with open(p, encoding="utf-8") as f:
+                out[os.path.relpath(p, W).replace(PROJ, "<PROJ>")] = f.read()
+    return out
+
+
+def writes(before, after):
+    """Every file the entry added or changed (its text, <W> written as such) or deleted (null)."""
+    out = {}
+    for rel in sorted(set(before) | set(after)):
+        if before.get(rel) != after.get(rel):
+            out[rel] = None if rel not in after else scrub(after[rel])
+    return out
+
+
+def recorded(path):
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8") as f:
+        return [json.loads(line.replace(W, "<W>")) for line in f]
+
+
 out = []
 for name, event, stdin, tmux, users, transcript in CASES:
     entries = []
     files = None
-    full = users == "full"
+    full = users if users in ("full", "due") else False
     for rule, cmd, extra in ENTRIES[event]:
         files = world(None if full else users, transcript, full)
+        fault(FAULTS.get(name, []))
+        before = tree()
+        for log in (SPAWNED, APPLIED):
+            if os.path.exists(log):
+                os.remove(log)
         r = run(cmd, extra, stdin, tmux)
-        rec = {"id": rule, "stdout": scrub(r.stdout.decode()), "code": r.returncode}
+        rec = {"id": rule, "stdout": scrub(r.stdout.decode()), "code": r.returncode,
+               "writes": writes(before, tree()), "spawned": recorded(SPAWNED), "applied": recorded(APPLIED)}
         if rule == "datg-session-start":
             rec["spill"] = None
             if os.path.isfile(SPILL):
                 with open(SPILL, encoding="utf-8") as f:
                     rec["spill"] = scrub(f.read())
         entries.append(rec)
-    out.append({"name": name, "event": event, "tmux": tmux, "stdin": stdin, "files": files, "entries": entries})
+    out.append({"name": name, "event": event, "tmux": tmux, "stdin": stdin, "files": files,
+                "faults": FAULTS.get(name, []), "entries": entries})
 
 ran = ["datg-hook.sh", "ilio-start.sh", "ilio-stop.sh", "dash-footer-stop.sh", "pending-answers-hook.sh",
        "secondary-guard.sh", "secondary-guard.py", "datg.py", "ilio-start.py", "ilio-stop.py", "dash-footer-stop.py",

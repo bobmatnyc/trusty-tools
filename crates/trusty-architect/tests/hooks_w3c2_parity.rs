@@ -102,7 +102,7 @@ fn ilio_stop_matches_python_goldens() {
             env: &lookup,
             cwd: w,
             checkout: &w.join("checkout"),
-            shadow: &idir,
+            dir: &idir,
             now,
             pane_session: &|_| None,
             apply: &apply,

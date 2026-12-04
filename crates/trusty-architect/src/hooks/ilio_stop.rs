@@ -14,10 +14,12 @@
 //!
 //! Departures, each marked `// #12291:` at its site:
 //! - writes (`metrics.jsonl`, `stop-rejects.json`, `stop-pass.log`) go to
-//!   [`Context::shadow`], not `ilio_dir()`; `r-library.json` is still read
-//!   from `$ILIO_DIR` or `<checkout>/local/ilio`;
-//! - the ledger apply is [`Context::apply`], a no-op until the cutover, and
-//!   its failure line goes to [`Outcome::warning`] (the script's stderr);
+//!   [`Context::dir`]: `ilio_dir()` when the router writes live, a shadow
+//!   otherwise (#12599 PR 5, `hooks::live_writes`); `r-library.json` is
+//!   always read from `$ILIO_DIR` or `<checkout>/local/ilio`;
+//! - the ledger apply is [`Context::apply`] (the Python `ilio.apply_block`
+//!   when live, a no-op in the shadow), and its failure line goes to
+//!   [`Outcome::warning`] (the script's stderr);
 //! - a numeric `transcript_path` is refused, as in `dash_footer_stop`;
 //! - the check is the Rust `ilio check`, which carries no `plan_block` dry
 //!   run (the script's `check_all` adds its problems after the grammar pass).
@@ -55,8 +57,9 @@ pub struct Context<'a> {
     pub cwd: &'a Path,
     /// The Architect checkout (the script's `REPO`).
     pub checkout: &'a Path,
-    /// Where the hook's own files are written (#12291: a shadow of `ilio_dir()`).
-    pub shadow: &'a Path,
+    /// Where the hook's own files are written: `ilio_dir()`, or a shadow of it.
+    // #12599 PR 5: live in the router; a shadow for the named verb.
+    pub dir: &'a Path,
     /// The clock, epoch seconds.
     pub now: f64,
     /// The tmux session of a pane (`datg._tmux_session`).
@@ -210,9 +213,8 @@ fn record(
         ("fields".into(), n(rows.unwrap_or(0))),
         ("free".into(), PyValue::Bool(free)),
     ]);
-    // #12291: the shadow directory, never the live ilio_dir().
-    std::fs::create_dir_all(ctx.shadow).map_err(|e| write_err(ctx.shadow, &e))?;
-    let path = ctx.shadow.join("metrics.jsonl");
+    std::fs::create_dir_all(ctx.dir).map_err(|e| write_err(ctx.dir, &e))?;
+    let path = ctx.dir.join("metrics.jsonl");
     let mut f = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -247,7 +249,7 @@ fn count_of(n: &PyValue) -> Result<f64, HookError> {
 /// A file that is JSON but not an object, a count that is not a number, an
 /// `ILIO_MAX_REJECTS` that is not an integer, a write that fails.
 fn allow_reject(ctx: &Context, key: &str) -> Result<bool, HookError> {
-    let path = ctx.shadow.join("stop-rejects.json");
+    let path = ctx.dir.join("stop-rejects.json");
     let read = std::fs::read(&path)
         .ok()
         .and_then(|b| String::from_utf8(b).ok())
@@ -269,7 +271,7 @@ fn allow_reject(ctx: &Context, key: &str) -> Result<bool, HookError> {
     };
     let count = count_of(&n)?;
     if count >= limit as f64 {
-        let log = ctx.shadow.join("stop-pass.log");
+        let log = ctx.dir.join("stop-pass.log");
         let line = format!(
             "{} passed after {} rejections: {key}\n",
             fmt_sec(ctx.now as i64),
@@ -291,7 +293,7 @@ fn allow_reject(ctx: &Context, key: &str) -> Result<bool, HookError> {
         _ => PyValue::Int(PyInt::Small(count as i64 + 1)),
     };
     crate::hooks::pending_dedupe::set(&mut d, key, next);
-    std::fs::create_dir_all(ctx.shadow).map_err(|e| write_err(ctx.shadow, &e))?;
+    std::fs::create_dir_all(ctx.dir).map_err(|e| write_err(ctx.dir, &e))?;
     std::fs::write(&path, dumps(&PyValue::Dict(d), None, true))
         .map_err(|e| write_err(&path, &e))?;
     Ok(true)
@@ -361,7 +363,7 @@ fn decide(
             .var("ILIO_SESSION")
             .unwrap_or_else(|| "tm-architect".into());
         let lines = warn_all(&text);
-        if let Err(e) = log_warnings(ctx.shadow, "stop", &session, &lines, &text, ctx.now) {
+        if let Err(e) = log_warnings(ctx.dir, "stop", &session, &lines, &text, ctx.now) {
             *warning = Some(format!("ilio: warning not logged: {e}"));
         }
     }
@@ -369,7 +371,7 @@ fn decide(
         .as_deref()
         .is_none_or(|e| e.starts_with("IL-REJECT ORDER"));
     if applies && rows.is_some() {
-        // #12291: the apply is the caller's; a no-op until the cutover.
+        // #12599 PR 5: the apply is the caller's (Python when live, a no-op in the shadow).
         // #12291: written before `allow_reject` can raise, as the script's stderr is.
         if let Err(e) = (ctx.apply)(&text) {
             *warning = Some(format!("ilio-stop: apply failed: {e}"));

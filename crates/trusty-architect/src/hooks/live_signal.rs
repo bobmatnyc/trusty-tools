@@ -3,18 +3,21 @@
 //!
 //! Why: the hook's `USER STATE` line is the owner's presence, read from the
 //! dashboard settings and every owner write in the store; an owner turn
-//! records a signal that can flip a sleeping state to active. Before the
-//! cutover that record must not reach the live store.
-//! What: [`Signals`] reads `meta/settings` through the Python-faithful store
-//! and applies the shadow overlay `<shadow>/owner-signal.json` to it:
-//! `{"base_version": <settings version>, "patch": {...}}`, used only while
-//! the live document still has that version (a later live write, such as
-//! the script's own or the owner's, wins). [`Signals::effective`],
-//! [`Signals::record_signal`] and [`Signals::sync_signal`] are the script's
-//! functions; the two writes merge their patch into the overlay instead of
-//! `store.update`.
+//! records a signal that can flip a sleeping state to active. A shadow run
+//! must not reach the live store; the router's live run must (#12599 PR 5).
+//! What: [`Signals`] reads `meta/settings` through the Python-faithful store.
+//! With an overlay (the shadow) it applies `<shadow>/owner-signal.json` to
+//! it: `{"base_version": <settings version>, "patch": {...}}`, used only
+//! while the live document still has that version (a later live write, such
+//! as the script's own or the owner's, wins), and the two writes merge their
+//! patch into the overlay. With none (live) the writes are the script's
+//! `store.update("meta", "settings", patch, if_version=<version>,
+//! actor=<user_state_by of the patch>)`, a `Conflict` being no write.
+//! [`Signals::effective`], [`Signals::record_signal`] and
+//! [`Signals::sync_signal`] are the script's functions.
 //! Test: `live_sources_match_python_goldens` (`signal-sequence`, `mobile`,
-//! `ups-owner-full`), `the_owner_signal_lands_in_the_shadow_overlay`.
+//! `ups-owner-full`), `the_owner_signal_lands_in_the_shadow_overlay`,
+//! `every_hook_entry_keeps_its_output_through_its_rule` (tests/hooks_route_parity.rs).
 
 use std::path::PathBuf;
 
@@ -95,13 +98,13 @@ struct Settings {
 pub(crate) struct Signals<'a> {
     /// The owner-queue store.
     pub(crate) store: &'a PyStore,
-    /// `<shadow>/owner-signal.json`.
-    pub(crate) overlay: PathBuf,
+    /// `<shadow>/owner-signal.json`; `None` writes the store itself.
+    pub(crate) overlay: Option<PathBuf>,
 }
 
 impl Signals<'_> {
     fn load_overlay(&self) -> Option<PyValue> {
-        let bytes = std::fs::read(&self.overlay).ok()?;
+        let bytes = std::fs::read(self.overlay.as_ref()?).ok()?;
         loads(&String::from_utf8(bytes).ok()?).ok()
     }
 
@@ -276,8 +279,7 @@ impl Signals<'_> {
         self.write_signal(&s, &kind, at, now)
     }
 
-    /// `_write_signal`: the `_signal_patch` fields merged into the overlay.
-    // #12291 W3c-5: the shadow overlay, never `store.update` on the live store.
+    /// `_write_signal`: the `_signal_patch` fields, to the store or the overlay.
     fn write_signal(&self, s: &Settings, kind: &str, sig: f64, now: f64) -> Result<(), PyErr> {
         let mut patch = vec![
             ("owner_signal_at".to_owned(), PyValue::Str(iso_ms(sig))),
@@ -297,6 +299,10 @@ impl Signals<'_> {
                 PyValue::Str(format!("{AUTO_PREFIX} owner activity ({kind})")),
             ));
         }
+        let Some(overlay) = self.overlay.as_ref() else {
+            return self.update(s, patch);
+        };
+        // #12291 W3c-5: the shadow overlay, never `store.update` on the live store.
         let mut all = match self.load_overlay() {
             Some(o) if get(&o, "base_version") == Some(&s.version) => match get(&o, "patch") {
                 Some(PyValue::Dict(p)) => p.clone(),
@@ -309,11 +315,31 @@ impl Signals<'_> {
             ("base_version".into(), s.version.clone()),
             ("patch".into(), PyValue::Dict(all)),
         ]);
-        let shown = self.overlay.to_string_lossy().into_owned();
-        let tmp = self.overlay.with_extension("json.tmp");
+        let shown = overlay.to_string_lossy().into_owned();
+        let tmp = overlay.with_extension("json.tmp");
         std::fs::write(&tmp, dumps(&doc, None, true))
-            .and_then(|()| std::fs::rename(&tmp, &self.overlay))
+            .and_then(|()| std::fs::rename(&tmp, overlay))
             .map_err(|e| store_err(&PyStoreError::os(&shown, &e)))
+    }
+
+    /// `store.update("meta", "settings", patch, if_version=..., actor=...)`;
+    /// `ds.Conflict` (a concurrent owner edit) wins and is no write.
+    // #12599 PR 5: the live write the script makes.
+    fn update(&self, s: &Settings, patch: Vec<(String, PyValue)>) -> Result<(), PyErr> {
+        let actor = patch
+            .iter()
+            .find(|(k, _)| k == "user_state_by")
+            .map(|(_, v)| py_str(v));
+        match self.store.update(
+            &PyValue::Str("meta".into()),
+            &PyValue::Str("settings".into()),
+            Some(&PyValue::Dict(patch)),
+            Some(&s.version),
+            actor.as_deref(),
+        ) {
+            Ok(_) | Err(PyStoreError::Conflict(_)) => Ok(()),
+            Err(e) => Err(store_err(&e)),
+        }
     }
 }
 

@@ -8,114 +8,76 @@
 //! the frozen Python) on synthetic worlds (`fixtures/hooks/gen_route.py`).
 //! What: each case rebuilds its world at the golden's path length and
 //! routes its payload through `route::run_with` with a fixed clock, the
-//! case's tmux answer and the knob the cutover sets
-//! (`ARCHITECT_HOOKS_SOURCES=live`). Per entry, the embedded rule that
-//! replaces it, run alone, prints the entry's bytes (and the datg spill);
-//! with every embedded rule, the event prints its entries' outputs as one
-//! document (`route::merge`).
+//! case's tmux answer, the knob the cutover sets
+//! (`ARCHITECT_HOOKS_SOURCES=live`) and the router's default live writes
+//! (#12599 PR 5), its Python children recorded by a fake. Per entry, the
+//! embedded rule that replaces it, run alone, prints the entry's bytes (and
+//! the datg spill), writes the files the entry wrote with the same bytes,
+//! and starts the same children (`spawned`, `applied`); with every embedded
+//! rule, the event prints its entries' outputs as one document
+//! (`route::merge`) and writes the union of their files. The one named
+//! difference: the Rust store's writer-class claim lines in
+//! `owner-queue/.lock` (#12029 AC2), which the Python never writes or reads.
 //! Test: `every_hook_entry_keeps_its_output_through_its_rule`,
 //! `every_event_prints_its_entries_as_one_document`,
-//! `route_golden_records_its_source`.
+//! `route_golden_records_its_source`, `route_golden_holds_every_settings_entry`.
 
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+mod hooks_support;
+
+use std::collections::BTreeMap;
+use std::path::Path;
 
 use serde_json::{Map, Value};
-use trusty_architect::FakeClock;
-use trusty_architect::hooks::cli::{self, Printed};
-use trusty_architect::hooks::route::{self, run_with};
-use trusty_architect::hooks::rules::{RuleSet, load};
-use trusty_architect::secondary::cli::Options;
+use trusty_architect::hooks::rules::load;
+
+use hooks_support::{entries, fill, golden, routed, text, world};
 
 const SPILL: &str = ".trusty-mpm/datg-session-start.txt";
 /// The Architect checkout commit the golden was recorded from (#12599 PR 3's baseline).
 const BASELINE: &str = "46b4c60a9634907b57897135798bdf241256ca70";
 
-fn golden() -> Value {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hooks/golden_route.json");
-    serde_json::from_str(&std::fs::read_to_string(path).expect("golden")).expect("golden json")
+/// The golden's writes of one entry, `<W>` filled.
+fn golden_writes(e: &Value, w: &Path) -> BTreeMap<String, Option<String>> {
+    e["writes"]
+        .as_object()
+        .expect("writes")
+        .iter()
+        .map(|(k, v)| (k.clone(), v.as_str().map(|s| fill(s, w))))
+        .collect()
 }
 
-fn text<'v>(v: &'v Value, key: &str) -> &'v str {
-    v[key]
-        .as_str()
-        .unwrap_or_else(|| panic!("{key} is not a string"))
+/// The golden's `spawned` argv lists of one entry, `<W>` filled.
+fn golden_spawned(e: &Value, w: &Path) -> Vec<Vec<String>> {
+    e["spawned"]
+        .as_array()
+        .expect("spawned")
+        .iter()
+        .map(|argv| {
+            argv.as_array()
+                .expect("argv")
+                .iter()
+                .map(|a| fill(a.as_str().expect("arg"), w))
+                .collect()
+        })
+        .collect()
 }
 
-/// The case's world in a checkout whose path has the golden's `w_len` characters.
-fn world(g: &Value, case: &Value) -> (tempfile::TempDir, PathBuf) {
-    let dir = tempfile::tempdir().expect("tmp");
-    let root = dir.path().canonicalize().expect("canonical");
-    let len = usize::try_from(g["w_len"].as_u64().expect("w_len")).expect("len");
-    let pad = len - root.to_str().expect("utf-8 path").len() - "/w".len();
-    let w = root.join(format!("w{}", "x".repeat(pad)));
-    // The transcript folder name of a session whose cwd is the checkout.
-    let proj = w.to_str().expect("utf-8 path").replace(['/', '.'], "-");
-    for (rel, body) in case["files"].as_object().expect("files") {
-        let p = w.join(rel.replace("<PROJ>", &proj));
-        std::fs::create_dir_all(p.parent().expect("parent")).expect("mkdir");
-        std::fs::write(&p, fill(body.as_str().expect("file text"), &w)).expect("write");
-    }
-    std::fs::create_dir_all(w.join(".trusty-mpm")).expect("spill dir");
-    assert_eq!(w.to_str().expect("utf-8 path").len(), len);
-    (dir, w)
-}
-
-fn fill(s: &str, w: &Path) -> String {
-    s.replace("<W>", w.to_str().expect("utf-8 path"))
-}
-
-/// The case's payload routed through `set` in `w`, as the binary routes it.
-fn routed(g: &Value, case: &Value, w: &Path, set: &RuleSet) -> Printed {
-    let tmux = case["tmux"].as_str().map(str::to_owned);
-    let mut vars = vec![
-        (
-            "HOME".to_owned(),
-            w.join("no-home").to_string_lossy().into_owned(),
-        ),
-        ("TZ".to_owned(), "UTC".to_owned()),
-        ("ARCHITECT_HOOKS_SOURCES".to_owned(), "live".to_owned()),
-    ];
-    let mut add = |set: &Value| {
-        for (k, v) in set.as_object().expect("env") {
-            vars.push((k.clone(), fill(v.as_str().expect("env value"), w)));
-        }
-    };
-    add(&g["env"]);
-    if tmux.is_some() {
-        add(&g["tmux_env"]);
-    }
-    let lookup = vars.clone();
-    let env = move |k: &str| lookup.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
-    let pane = |_: &str| tmux.clone();
-    let deps = cli::Deps {
-        env: &env,
-        cwd: w,
-        checkout: Some(w),
-        clock: Arc::new(FakeClock::new(g["now"].as_f64().expect("now"))),
-        pane_session: &pane,
-    };
-    let session = |_: Option<Duration>| tmux.clone();
-    let guard = Options::resolve(vars, Some(w.to_path_buf()));
-    let r = route::Deps {
-        hooks: &deps,
-        session: &session,
-        guard: &guard,
-        started: Instant::now(),
-    };
-    run_with(fill(text(case, "stdin"), w).as_bytes(), set, &r)
-}
-
-fn entries(case: &Value) -> &Vec<Value> {
-    case["entries"].as_array().expect("entries")
+/// The golden's `applied` block texts of one entry.
+fn golden_applied(e: &Value, w: &Path) -> Vec<String> {
+    e["applied"]
+        .as_array()
+        .expect("applied")
+        .iter()
+        .map(|t| fill(t.as_str().expect("text"), w))
+        .collect()
 }
 
 /// Why: AC4, per hook: the rule that replaces a settings entry prints what
-/// the entry prints today, gate and all.
+/// the entry prints today, gate and all, and (#12599 PR 5) writes and starts
+/// what the entry writes and starts.
 /// What: per case and entry, a fresh world and the embedded set cut to the
-/// entry's rule id; stdout and, for the datg entry, the spill file are
-/// byte for byte the golden's.
+/// entry's rule id; stdout, the datg spill, every file written (text or
+/// deletion) and the children started are the golden's.
 /// Test: this test.
 #[test]
 fn every_hook_entry_keeps_its_output_through_its_rule() {
@@ -129,12 +91,12 @@ fn every_hook_entry_keeps_its_output_through_its_rule() {
             let mut set = load(Some(&w)).0;
             set.rules.retain(|r| r.id == id);
             assert_eq!(set.rules.len(), 1, "{name}: no embedded rule {id}");
-            let out = routed(&g, case, &w, &set);
+            let run = routed(&g, case, &w, &set);
             let want = fill(text(e, "stdout"), &w);
-            if out.stdout != want {
+            if run.out.stdout != want {
                 misses.push(format!(
                     "{name} {id}: stdout\n got: {:?}\nwant: {want:?}\nstderr: {}",
-                    out.stdout, out.stderr
+                    run.out.stdout, run.out.stderr
                 ));
             }
             if let Some(spill) = e.get("spill") {
@@ -144,14 +106,30 @@ fn every_hook_entry_keeps_its_output_through_its_rule() {
                     misses.push(format!("{name} {id}: spill\n got: {got:?}\nwant: {want:?}"));
                 }
             }
+            let want = golden_writes(e, &w);
+            if run.writes != want {
+                misses.push(format!(
+                    "{name} {id}: files written\n got: {:#?}\nwant: {want:#?}\nstderr: {}",
+                    run.writes, run.out.stderr
+                ));
+            }
+            if run.seen.spawned != golden_spawned(e, &w)
+                || run.seen.applied != golden_applied(e, &w)
+            {
+                misses.push(format!(
+                    "{name} {id}: children\n got: {:?} {:?}\nwant: {} {}",
+                    run.seen.spawned, run.seen.applied, e["spawned"], e["applied"]
+                ));
+            }
         }
     }
     assert!(misses.is_empty(), "{}", misses.join("\n"));
 }
 
 /// The router's merge contract (`route::merge`), restated as the oracle:
-/// `reason`s and `additionalContext`s joined by newlines, every other key
-/// first-wins.
+/// `additionalContext`s joined by newlines, the last `reason` (#12599 PR 5,
+/// criterion 3: stop-poll-no-block blocks with the IL-REJECT), every other
+/// key first-wins.
 fn merged(docs: &[String]) -> Value {
     let (mut top, mut inner) = (Map::new(), Map::new());
     let (mut reasons, mut context) = (Vec::new(), Vec::new());
@@ -176,8 +154,8 @@ fn merged(docs: &[String]) -> Value {
             }
         }
     }
-    if !reasons.is_empty() {
-        top.insert("reason".into(), Value::from(reasons.join("\n")));
+    if let Some(last) = reasons.pop() {
+        top.insert("reason".into(), Value::from(last));
     }
     if !context.is_empty() {
         inner.insert("additionalContext".into(), Value::from(context.join("\n")));
@@ -214,7 +192,8 @@ fn every_event_prints_its_entries_as_one_document() {
             .collect();
         printed.sort_by_key(|(at, _)| *at);
         let docs: Vec<String> = printed.into_iter().map(|(_, s)| s).collect();
-        let out = routed(&g, case, &w, &set);
+        let run = routed(&g, case, &w, &set);
+        let out = &run.out;
         let ok = match docs.as_slice() {
             [] => out.stdout.is_empty(),
             [one] => out.stdout == *one,
@@ -227,6 +206,17 @@ fn every_event_prints_its_entries_as_one_document() {
             misses.push(format!(
                 "{name}: got {:?}\nwant {docs:?}\nstderr: {}",
                 out.stdout, out.stderr
+            ));
+        }
+        // #12599 PR 5: the event writes the union of its entries' files.
+        let mut want = BTreeMap::new();
+        for e in entries(case) {
+            want.extend(golden_writes(e, &w));
+        }
+        if run.writes != want {
+            misses.push(format!(
+                "{name}: files written\n got: {:#?}\nwant: {want:#?}",
+                run.writes
             ));
         }
     }
@@ -276,4 +266,85 @@ fn route_golden_records_its_source() {
     ] {
         assert!(events.contains(&e), "no {e} case");
     }
+}
+
+/// The Architect's eight `.claude/settings.json` entries, by the rule id that
+/// replaces each, per event.
+const SETTINGS_ENTRIES: [(&str, &[&str]); 5] = [
+    ("PreToolUse", &["secondary-guard-pre-tool"]),
+    ("PostToolUse", &["pending-answers-post-tool"]),
+    (
+        "UserPromptSubmit",
+        &["pending-answers-prompt", "secondary-guard-prompt"],
+    ),
+    ("SessionStart", &["datg-session-start", "ilio-start"]),
+    ("Stop", &["dash-footer-stop", "ilio-stop"]),
+];
+
+/// Why: #12599 PR 4 critic MEDIUM: parity over a golden that lost an entry,
+/// or recorded only empty outputs for one, proves nothing for that entry.
+/// What: every case records exactly its event's settings entries, in
+/// settings order; all eight entry ids appear; each prints non-empty stdout
+/// in at least one case; ilio-stop and both pending-answers entries record a
+/// file written in at least one case; and criterion 3 is pinned: in
+/// stop-poll-no-block the routed Stop blocks with the IL-REJECT alone.
+/// Test: this test.
+#[test]
+fn route_golden_holds_every_settings_entry() {
+    let g = golden();
+    let mut printed: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut wrote: BTreeMap<&str, usize> = BTreeMap::new();
+    for case in g["cases"].as_array().expect("cases") {
+        let event = text(case, "event");
+        let ids: Vec<&str> = entries(case).iter().map(|e| text(e, "id")).collect();
+        let want = SETTINGS_ENTRIES
+            .iter()
+            .find(|(ev, _)| *ev == event)
+            .map(|(_, ids)| ids.to_vec())
+            .expect("a settings event");
+        assert_eq!(ids, want, "{}: entries", text(case, "name"));
+        for e in entries(case) {
+            let id = text(e, "id");
+            if !text(e, "stdout").is_empty() {
+                *printed.entry(id).or_default() += 1;
+            }
+            if !e["writes"].as_object().expect("writes").is_empty() {
+                *wrote.entry(id).or_default() += 1;
+            }
+        }
+    }
+    let all: Vec<&str> = SETTINGS_ENTRIES
+        .iter()
+        .flat_map(|(_, ids)| ids.iter().copied())
+        .collect();
+    assert_eq!(all.len(), 8);
+    for id in &all {
+        assert!(
+            printed.get(id).is_some_and(|n| *n > 0),
+            "{id}: no case prints anything"
+        );
+    }
+    for id in [
+        "ilio-stop",
+        "pending-answers-post-tool",
+        "pending-answers-prompt",
+    ] {
+        assert!(
+            wrote.get(id).is_some_and(|n| *n > 0),
+            "{id}: no case writes a file"
+        );
+    }
+    let case = g["cases"]
+        .as_array()
+        .expect("cases")
+        .iter()
+        .find(|c| text(c, "name") == "stop-poll-no-block")
+        .expect("stop-poll-no-block");
+    let (_d, w) = world(&g, case);
+    let run = routed(&g, case, &w, &load(Some(&w)).0);
+    let v: Value = serde_json::from_str(&run.out.stdout).expect("one document");
+    assert_eq!(v["decision"], "block");
+    let reason = v["reason"].as_str().expect("reason");
+    assert!(reason.starts_with("IL-REJECT NO-BLOCK"), "{reason}");
+    assert!(!reason.contains("dashboard footer"), "{reason}");
 }

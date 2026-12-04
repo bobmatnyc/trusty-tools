@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use trusty_architect::FakeClock;
 use trusty_architect::hooks::cli::{self, Printed};
+use trusty_architect::hooks::live_writes::SystemEffects;
 use trusty_architect::hooks::route::{self, run_with};
 use trusty_architect::hooks::rules::{RuleSet, load};
 use trusty_architect::secondary::cli::Options;
@@ -82,6 +83,7 @@ fn routed(g: &Value, case: &Value, w: Option<&Path>, owner: &str) -> Printed {
         checkout: w,
         clock: Arc::new(FakeClock::new(g["now"].as_f64().expect("now"))),
         pane_session: &pane,
+        effects: &SystemEffects,
     };
     let session = |_: Option<Duration>| tmux.clone();
     let guard = Options::resolve(Vec::new(), w.map(Path::to_path_buf));

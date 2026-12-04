@@ -17,8 +17,10 @@
 //! built-in's own PreToolUse deny is printed alone, over any allow. Input
 //! that cannot be routed (unreadable, not a JSON object, no routed event)
 //! still meets a `fail_closed` guard, and the guard and a guarded session
-//! lookup share one deadline taken at process start.
-//! Test: `tests/hooks_rules.rs`, `tests/hooks_guard.rs`.
+//! lookup share one deadline taken at process start. PR 5: the built-ins
+//! write where the scripts write unless `ARCHITECT_HOOKS_WRITES=shadow`
+//! ([`super::live_writes::router_writes`]).
+//! Test: `tests/hooks_rules.rs`, `tests/hooks_guard.rs`, `tests/hooks_live_writes.rs`.
 
 use std::time::{Duration, Instant};
 
@@ -26,6 +28,7 @@ use serde_json::{Map, Value};
 
 use super::cli::{self, Printed};
 use super::datg_start::{self, Context};
+use super::live_writes::{Writes, router_writes};
 use super::rules::eval::{Call, evaluate};
 use super::rules::{self, Action, Builtin, Event, OnError, RuleSet};
 use super::{HookError, Outcome};
@@ -116,6 +119,11 @@ pub fn run_with(stdin: &[u8], set: &RuleSet, deps: &Deps) -> Printed {
     };
     let v = evaluate(set, &call, &session);
     let mut stderr: String = v.notes.iter().map(|n| format!("{n}\n")).collect();
+    // #12599 PR 5: live writes unless a test or parity run asks for the shadow.
+    let (writes, warn) = router_writes(deps.hooks.env);
+    if let Some(w) = warn {
+        stderr.push_str(&format!("{w}\n"));
+    }
     if let Some(r) = v.deny {
         return Printed {
             stdout: deny_doc(event, &r.message),
@@ -133,7 +141,7 @@ pub fn run_with(stdin: &[u8], set: &RuleSet, deps: &Deps) -> Printed {
         let Some(b) = r.run else {
             continue;
         };
-        let (printed, error) = builtin(b, event, stdin, deps);
+        let (printed, error) = builtin(b, event, stdin, deps, writes);
         stderr.push_str(&printed.stderr);
         if let (Some(e), OnError::FailClosed) = (error, r.on_error) {
             let reason = format!("{}: {e}", r.message);
@@ -206,9 +214,15 @@ fn remaining(deps: &Deps) -> Duration {
 /// `the_routed_session_start_runs_datg_start_in_tm_architect_only`,
 /// `a_hung_or_faulting_guard_denies_through_the_router`,
 /// `a_hung_tmux_lookup_still_denies_within_the_guard_deadline`.
-fn builtin(b: Builtin, event: Event, stdin: &[u8], deps: &Deps) -> (Printed, Option<String>) {
+fn builtin(
+    b: Builtin,
+    event: Event,
+    stdin: &[u8],
+    deps: &Deps,
+    writes: Writes,
+) -> (Printed, Option<String>) {
     let (name, out) = match (b.hook(), b) {
-        (Some(hook), _) => (hook, cli::outcome(hook, stdin, deps.hooks)),
+        (Some(hook), _) => (hook, cli::outcome(hook, stdin, deps.hooks, writes)),
         // #12599 PR 3: the datg SessionStart port.
         (None, Builtin::DatgStart) => ("datg-start", datg_start(stdin, deps.hooks)),
         (None, _) => return run_guard(event, Ok(stdin), deps),
@@ -265,10 +279,11 @@ fn denies(doc: &str) -> bool {
 /// Why: Claude Code reads one JSON document per hook command, and one
 /// event can now run several hooks (Stop runs two).
 /// What: none is `""`; one is its bytes unchanged; more are folded into one
-/// object: `reason`s and `additionalContext`s joined by newlines, every
-/// other key first-wins. A document that is not a JSON object is dropped
-/// with a note.
-/// Test: `merge_folds_documents_into_one`.
+/// object: `additionalContext`s joined by newlines, the last `reason` in rule
+/// order, every other key first-wins. A document that is not a JSON object
+/// is dropped with a note.
+/// Test: `merge_folds_documents_into_one`,
+/// `every_event_prints_its_entries_as_one_document` (tests/hooks_route_parity.rs).
 pub(crate) fn merge(docs: Vec<String>) -> (String, Vec<String>) {
     if docs.len() < 2 {
         return (docs.into_iter().next().unwrap_or_default(), Vec::new());
@@ -301,8 +316,11 @@ pub(crate) fn merge(docs: Vec<String>) -> (String, Vec<String>) {
             }
         }
     }
-    if !reasons.is_empty() {
-        top.insert("reason".into(), Value::from(reasons.join("\n")));
+    // #12599 PR 5 (criterion 3): two blocking Stop entries decide as the
+    // later one, as the dry run judged the Python entries (stop-poll-no-block:
+    // the IL-REJECT, not the footer line).
+    if let Some(last) = reasons.pop() {
+        top.insert("reason".into(), Value::from(last));
     }
     if !context.is_empty() {
         inner.insert("additionalContext".into(), Value::from(context.join("\n")));

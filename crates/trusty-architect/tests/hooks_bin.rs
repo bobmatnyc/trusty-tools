@@ -16,6 +16,7 @@ use serde_json::Value;
 use trusty_architect::FakeClock;
 use trusty_architect::hooks::cli::{self, Deps, Printed, USAGE, shadow_dir};
 use trusty_architect::hooks::dash_footer_stop::OWNER_UNSET;
+use trusty_architect::hooks::live_writes::SystemEffects;
 
 const OWNER: &str = "Ann";
 const BIN: &str = env!("CARGO_BIN_EXE_trusty-architect-hooks");
@@ -215,6 +216,7 @@ fn deps_run(
         checkout,
         clock: Arc::new(FakeClock::new(1_790_000_000.5)),
         pane_session: &|_| None,
+        effects: &SystemEffects,
     };
     let argv: Vec<String> = argv.iter().map(|a| (*a).to_owned()).collect();
     cli::run(&argv, stdin, &deps)
@@ -334,6 +336,7 @@ fn a_config_error_exempts_the_footer_with_a_warning() {
         checkout: Some(&w),
         clock: Arc::new(FakeClock::new(1_790_000_000.5)),
         pane_session: &|_| None,
+        effects: &SystemEffects,
     };
     let stdin = format!("{{\"transcript_path\": \"{ws}/t.jsonl\"}}");
     let out = cli::run(&["dash-footer-stop".to_owned()], stdin.as_bytes(), &deps);

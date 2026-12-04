@@ -19,7 +19,7 @@ mod decide;
 mod fsio;
 mod intake;
 mod options; // See #12599 PR 2
-mod pyerr;
+pub(crate) mod pyerr; // #12599 PR 5: also the hooks' tick line
 mod registry;
 mod reply;
 mod session;

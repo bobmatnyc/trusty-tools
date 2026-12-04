@@ -12,7 +12,10 @@
 //! panic or a non-UTF-8 argument prints nothing on stdout and one stderr
 //! line. The named verbs write only under the checkout's
 //! `local/shadow/hooks/`; with no verb, the `datg_start` rule (#12599 PR 3)
-//! also writes `.trusty-mpm/datg-session-start.txt`, as `datg-hook.sh` does.
+//! also writes `.trusty-mpm/datg-session-start.txt`, as `datg-hook.sh` does,
+//! and (#12599 PR 5) ilio-stop and pending-hook-dedupe write where the
+//! scripts write and start their Python children (`SystemEffects`), unless
+//! `ARCHITECT_HOOKS_WRITES=shadow`.
 //! #12599: with no verb it routes the payload on `hook_event_name` through
 //! the data rules (`hooks::route`); a `session_name` rule reads the tmux
 //! session lazily. PR 2: the `secondary_guard` rules read the environment
@@ -34,6 +37,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use trusty_architect::hooks::cli::{self, Printed};
+use trusty_architect::hooks::live_writes::SystemEffects;
 use trusty_architect::hooks::route;
 use trusty_architect::il_agent::cli::pane_session;
 use trusty_architect::secondary::cli::Options;
@@ -82,6 +86,7 @@ fn hook(started: Instant) -> Printed {
         checkout: checkout.as_deref(),
         clock: Arc::new(SystemClock),
         pane_session: &pane,
+        effects: &SystemEffects,
     };
     if argv.is_empty() {
         // #12599: no verb routes the payload on `hook_event_name` by the rules.
