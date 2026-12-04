@@ -137,6 +137,7 @@ fn the_fixture_lists_by_project_and_by_parent() {
             })
             .collect()
     };
+    // #12670: a branch takes its parent's name (#12616), so the child reads "Weekly schedule check".
     assert_eq!(
         show(list_rows(&list.threads, ListTab::Projects)),
         [
@@ -144,12 +145,16 @@ fn the_fixture_lists_by_project_and_by_parent() {
             "Open board cards",
             "Weekly schedule check",
             "# Unsorted",
-            "New thread",
+            "Weekly schedule check",
         ]
     );
     assert_eq!(
         show(list_rows(&list.threads, ListTab::Threads)),
-        ["Open board cards", "Weekly schedule check", "  New thread"]
+        [
+            "Open board cards",
+            "Weekly schedule check",
+            "  Weekly schedule check"
+        ]
     );
 }
 

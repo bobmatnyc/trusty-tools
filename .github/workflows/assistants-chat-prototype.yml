@@ -1,0 +1,36 @@
+# #12670: the chat prototype's Python suite, including the TUI contract test
+# that reads tests/fixtures/chat_contract.json alongside tests/tui_contract.rs.
+# Stdlib only; servers bind loopback; no secrets. macOS runner: the layout and
+# long-form tests drive the Mac Chrome path and node, as on the dev host.
+# PR-only and path-filtered, so not a required context (docs/reference/ci-gates.md).
+name: Assistants chat prototype
+on:
+  pull_request:
+    paths:
+      - "crates/trusty-assistants/prototype/chat/**"
+      - "crates/trusty-assistants/tests/fixtures/chat_contract.json"
+      - "crates/trusty-assistants/tests/tui_contract.rs"
+      - "docs/design/UI/design-system/**"
+      - ".github/workflows/assistants-chat-prototype.yml"
+permissions:
+  contents: read
+concurrency:
+  group: assistants-chat-prototype-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'edited' && github.event.action != 'ready_for_review' }}
+jobs:
+  test:
+    name: prototype/chat Python tests
+    runs-on: macos-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: crates/trusty-assistants/prototype/chat
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Unit tests
+        run: python -m unittest discover -v
