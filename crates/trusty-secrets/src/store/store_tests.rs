@@ -1020,6 +1020,60 @@ fn store_delete_of_the_last_key_removes_the_vault_marker() {
     assert!(marker(), "reusing the vault migrates it again");
 }
 
+/// Why: #12577 critic finding on 8813a66b — `list` migrated the emptied
+/// vault and wrote its marker back, so the marker returned in real use.
+/// Red when a read of an emptied vault writes the marker.
+/// Test: itself.
+#[test]
+fn store_list_of_an_emptied_vault_writes_no_marker() {
+    let (_tmp, backend, store) = fixture();
+    let marker = || {
+        backend
+            .control_item(ControlItem::DenyMigrated, &project(), None)
+            .unwrap()
+    };
+    let name = key("ONLY");
+    store
+        .set(&project(), &name, &SecretValue::new(FAKE_VALUE))
+        .unwrap();
+    assert!(store.delete(&project(), &name).unwrap().removed);
+    assert!(!marker(), "the delete removed the marker");
+
+    assert!(store.list(&project()).unwrap().is_empty());
+    // Every indexed vault, as a list of all vaults reads them.
+    for vault in store.index().vaults().unwrap() {
+        store.list(&vault).unwrap();
+    }
+    assert!(store.agents_may_use(&project(), &name).unwrap());
+    assert!(store.agents_may_push(&project(), &name).unwrap());
+    assert!(
+        !marker(),
+        "a read of the emptied vault wrote its marker back"
+    );
+}
+
+/// Why: #12577 — the read-path skip must not change a reused vault's
+/// verdict: under `KeepClosed` a key set into an emptied vault stays open,
+/// as on 8813a66b, because `set` marks the vault before the key lands.
+/// Red when a skipped marker lets the next migration deny the new key.
+/// Test: itself.
+#[test]
+fn store_reused_vault_keeps_the_set_key_open_under_keep_closed() {
+    let backend = Arc::new(MemoryBackend::new());
+    let (_tmp, store) = fixture_with(Arc::clone(&backend) as Arc<dyn SecretBackend>);
+    let store = store.with_agent_deny_migration(AgentDenyMigration::KeepClosed);
+    let value = SecretValue::new(FAKE_VALUE);
+    store.set(&project(), &key("FIRST"), &value).unwrap();
+    store.delete(&project(), &key("FIRST")).unwrap();
+    assert!(store.list(&project()).unwrap().is_empty());
+
+    store.set(&project(), &key("AGAIN"), &value).unwrap();
+    assert!(store.agents_may_use(&project(), &key("AGAIN")).unwrap());
+    assert!(store.list(&project()).unwrap()[0].agents_may_use);
+    let denied = backend.control_item(ControlItem::AgentDeny, &project(), Some(&key("AGAIN")));
+    assert!(!denied.unwrap(), "the reused vault's new key holds no deny");
+}
+
 /// Why: #12577 Fail-Open Check — a marker that could not be removed must not
 /// read as a clean delete. The error is returned and the row kept, so a
 /// retry removes the marker. Red when the removal's error is dropped.
