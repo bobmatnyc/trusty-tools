@@ -1,0 +1,2 @@
+Fixed
+- The ask daemon starts its MCP servers once, before it reports ready, and every ask it serves reuses them. The first ask no longer pays the servers' cold start, and every model request of one daemon lists the same tools, the first included. A slow server is waited for up to the 10 s handshake bound and never dropped while it starts; a server that fails or times out is left out with its reason in the ask's MCP diagnostics warning, as before (#12655).

@@ -8,10 +8,10 @@
 
 mod config_tests;
 mod engine_tests;
-// #12655: MCP startup before the first model request.
-mod mcp_startup_tests;
 // #12453: the instance's `[mcp]` table in an ask.
 mod mcp_scope_tests;
+// #12655: MCP startup before the first model request.
+mod mcp_startup_tests;
 mod recall_tests;
 // #12518: the per-request usage log.
 mod request_usage_tests;

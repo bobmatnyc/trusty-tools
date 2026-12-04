@@ -111,13 +111,8 @@ async fn an_unwanted_server_is_never_spawned() {
     text.push_str(&one_stdio_server("other", &other_cmd.display().to_string()));
     let global = global_file(home.path(), &text);
 
-    let set = McpToolSet::load_at_only(
-        &global,
-        project.path(),
-        &|name: &str| name == "wanted",
-        None,
-    )
-    .await;
+    let set =
+        McpToolSet::load_at_only(&global, project.path(), &|name: &str| name == "wanted").await;
 
     assert!(wanted_marker.exists(), "the wanted server was started");
     assert!(
@@ -132,55 +127,3 @@ async fn an_unwanted_server_is_never_spawned() {
         .collect();
     assert_eq!(names, ["wanted"], "only the wanted server is reported");
 }
-
-/// #12655: with a grace, a server still silent after it is reported unusable
-/// with the grace in its reason, and the ready server's tool is kept. The
-/// silent server's 10 s handshake bound is never waited out.
-#[cfg(unix)]
-#[tokio::test]
-async fn a_server_silent_past_the_grace_is_reported_with_a_reason() {
-    let home = tempdir().expect("tempdir");
-    let project = tempdir().expect("tempdir");
-    let ready = home.path().join("ready.sh");
-    let silent = home.path().join("silent.sh");
-    // #10248: no write fd to the stub in this process.
-    trusty_common::exec_stub::write_executable(&ready, READY_SERVER).expect("write ready");
-    trusty_common::exec_stub::write_executable(&silent, "#!/bin/sh\nexec sleep 3600\n")
-        .expect("write silent");
-    let mut text = one_stdio_server("ready", &ready.display().to_string());
-    text.push_str(&one_stdio_server("silent", &silent.display().to_string()));
-    let global = global_file(home.path(), &text);
-    let grace = std::time::Duration::from_millis(200);
-
-    let started = std::time::Instant::now();
-    let set = McpToolSet::load_at_only(&global, project.path(), &|_: &str| true, Some(grace)).await;
-
-    assert!(
-        started.elapsed() < crate::mcp::spawn::HANDSHAKE_TIMEOUT / 2,
-        "the silent server's handshake bound was waited out: {:?}",
-        started.elapsed(),
-    );
-    assert_eq!(set.tool_names(), ["mcp__ready__echo"]);
-    let statuses = &set.diagnostics().statuses;
-    assert!(statuses[0].usable, "{:?}", statuses[0]);
-    assert!(!statuses[1].usable);
-    assert_eq!(
-        statuses[1].detail.as_deref(),
-        Some(crate::mcp::spawn::left_out_reason(grace).as_str()),
-    );
-}
-
-/// A stdio server that answers `initialize` and lists one tool, `echo`.
-#[cfg(unix)]
-const READY_SERVER: &str = r#"#!/bin/sh
-while IFS= read -r line; do
-  case "$line" in
-    *'"method":"initialize"'*)
-      printf '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{},"serverInfo":{"name":"fake","version":"0.1.0"}}}\n'
-      ;;
-    *'"method":"tools/list"'*)
-      printf '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"echo","description":"fake","inputSchema":{"type":"object","properties":{}}}]}}\n'
-      ;;
-  esac
-done
-"#;
