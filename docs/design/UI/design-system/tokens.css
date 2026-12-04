@@ -1,9 +1,10 @@
 /*
  * Trusty Suite design tokens — "FOUNDRY" theme.
  * Robot-themed, rust-colored. Drop-in replacement for
- * crates/*/ui/src/lib/styles/tokens.css (same variable names).
+ * crates/<crate>/ui/src/lib/styles/tokens.css (same variable names).
  * Fonts: Chakra Petch (display), IBM Plex Sans (body), IBM Plex Mono (code/labels).
- * Load: https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap
+ * Load the fonts from the page's own origin (self-hosted woff2), never a font CDN.
+ * Never write a path glob with a slash-star in this comment: it closes the comment early.
  */
 :root {
   /* Sidebar (dark oxide chassis) */

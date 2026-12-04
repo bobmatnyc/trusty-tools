@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Trusty Assistants long-form writing prototype (#12602). All custom prototype code will be ported to Tauri and Rust. -->
+<title>Documents (prototype)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="/design/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/design/tokens.css">
+<link rel="stylesheet" href="/design/foundry.css">
+<script>
+  (function () {
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const apply = () => { document.documentElement.dataset.theme = mq.matches ? "dark" : "light"; };
+    mq.addEventListener("change", apply);
+    apply();
+  })();
+</script>
+<style>
+body { background: var(--trusty-content-bg); color: var(--trusty-text-primary); font-family: var(--trusty-font); font-size: 15px; line-height: 1.5; margin: 0; }
+header { display: flex; flex-wrap: wrap; gap: var(--trusty-space-2) var(--trusty-space-3); align-items: center; padding: var(--trusty-space-2) var(--trusty-space-4); border-bottom: 1.5px solid var(--trusty-border); background: var(--trusty-surface-raised); }
+header h1 { font-size: var(--trusty-fs-md); margin: 0; }
+header a { color: var(--trusty-accent); }
+#doc-assistant { width: auto; max-width: 14rem; padding: 4px 8px; }
+main { max-width: 860px; margin: 0 auto; padding: var(--trusty-space-3) var(--trusty-space-4); }
+.mono { font-family: var(--trusty-mono); font-size: var(--trusty-fs-xs); color: var(--trusty-text-muted); }
+#recent { list-style: none; margin: 0 0 var(--trusty-space-3); padding: 0; font-size: 13px; }
+#recent button, #pick-list button { all: unset; cursor: pointer; color: var(--trusty-accent); overflow-wrap: anywhere; }
+#doc-title { font-family: var(--trusty-display); font-size: 16px; margin: var(--trusty-space-2) 0; overflow-wrap: anywhere; }
+.block { position: relative; border: 1.5px solid transparent; border-radius: var(--trusty-radius-sm); padding: 2px var(--trusty-space-2); margin: 0 0 var(--trusty-space-2); }
+.block:hover, .block:focus-within { border-color: var(--trusty-border); }
+.block-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; cursor: text; min-height: 1.2em; }
+.block-body[hidden] { display: none; }
+.kind-heading .block-body { font-family: var(--trusty-display); font-weight: 600; font-size: 17px; }
+.kind-code .block-body, .kind-table .block-body, .kind-front_matter .block-body { font-family: var(--trusty-mono); font-size: 13px; background: var(--trusty-surface-raised); padding: var(--trusty-space-1) var(--trusty-space-2); border-radius: var(--trusty-radius-sm); overflow-x: auto; }
+.block-tools { position: absolute; top: 2px; right: 2px; opacity: 0; }
+.block:hover .block-tools, .block:focus-within .block-tools { opacity: 1; }
+.block-panel:empty { display: none; }
+.block-panel { margin-top: var(--trusty-space-1); }
+.block-panel textarea, #doc-prompt { width: 100%; box-sizing: border-box; font-family: var(--trusty-mono); font-size: 13px; }
+.row { display: flex; gap: var(--trusty-space-2); margin-top: var(--trusty-space-1); flex-wrap: wrap; }
+.diff { font-family: var(--trusty-mono); font-size: 13px; border: 1px solid var(--trusty-border); border-radius: var(--trusty-radius-sm); padding: var(--trusty-space-1); white-space: pre-wrap; overflow-wrap: anywhere; }
+.diff-del { background: var(--trusty-danger-soft); text-decoration: line-through; }
+.diff-del::before { content: "- "; }
+.diff-add { background: var(--trusty-success-soft); }
+.diff-add::before { content: "+ "; }
+.diff-same::before { content: "  "; }
+.conflict { border: 1.5px solid var(--trusty-warning); border-radius: var(--trusty-radius-sm); padding: var(--trusty-space-2); }
+.conflict pre { white-space: pre-wrap; margin: 0 0 var(--trusty-space-1); font-family: var(--trusty-mono); font-size: 13px; }
+#undo-bar[hidden], #doc-area[hidden], #undo-notice[hidden] { display: none; }
+#undo-notice { border: 1.5px solid var(--trusty-warning); border-radius: var(--trusty-radius-sm); padding: var(--trusty-space-2); margin: var(--trusty-space-2) 0; }
+#doc-status { position: sticky; bottom: 0; font-family: var(--trusty-mono); font-size: 11px; color: var(--trusty-text-muted); background: var(--trusty-surface-raised); padding: 2px var(--trusty-space-4); min-height: 1.4em; }
+#pick-dialog { width: min(36rem, calc(100vw - 24px)); max-height: min(36rem, calc(100dvh - 24px)); padding: 0; border: 1.5px solid var(--trusty-border-strong); border-radius: var(--trusty-radius); background: var(--trusty-card-bg); color: var(--trusty-text-primary); }
+#pick-dialog[open] { display: flex; flex-direction: column; }
+#pick-dialog h2 { font-family: var(--trusty-display); font-size: 14px; margin: 0; padding: var(--trusty-space-2) var(--trusty-space-3); border-bottom: 1px solid var(--trusty-border); }
+.pick-bar { display: flex; gap: var(--trusty-space-2); align-items: center; padding: var(--trusty-space-2) var(--trusty-space-3); }
+#pick-root { width: auto; max-width: 12rem; padding: 4px 8px; }
+#pick-list { flex: 1; min-height: 6rem; overflow-y: auto; margin: 0; padding: 0 var(--trusty-space-3); list-style: none; border-top: 1px solid var(--trusty-border); border-bottom: 1px solid var(--trusty-border); }
+#pick-list li { padding: 4px 0; font-size: 13px; }
+#pick-name-row[hidden] { display: none; }
+#pick-name { flex: 1; min-width: 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1 class="display">Documents</h1>
+  <a href="/" class="mono">chat</a>
+  <button type="button" class="btn btn-sm" id="doc-new">New document</button>
+  <button type="button" class="btn btn-sm" id="doc-open">Open</button>
+  <label class="mono" for="doc-assistant">Ask</label>
+  <select id="doc-assistant" class="select" aria-label="Assistant for prompts"></select>
+</header>
+<main>
+  <ul id="recent" aria-label="Recent documents"></ul>
+  <section id="doc-area" hidden>
+    <h2 id="doc-title"></h2>
+    <div id="undo-bar" hidden><button type="button" class="btn btn-sm ask-undo" id="doc-undo">Undo last change</button></div>
+    <div id="undo-notice" role="alert" hidden></div>
+    <div id="blocks" aria-label="Document blocks"></div>
+    <h2 class="mono">Ask about the whole document (adds blocks at the end)</h2>
+    <textarea id="doc-prompt" class="textarea" rows="2" aria-label="Prompt for the whole document"></textarea>
+    <div class="row"><button type="button" class="btn btn-sm btn-primary" id="doc-prompt-send">Ask</button></div>
+    <div id="doc-prompt-result" class="block-panel"></div>
+  </section>
+</main>
+<div id="doc-status" role="status"></div>
+<dialog id="pick-dialog" aria-labelledby="pick-title">
+  <h2 id="pick-title">Pick a folder</h2>
+  <div class="pick-bar">
+    <select id="pick-root" class="select" aria-label="Document folder"></select>
+    <button type="button" class="btn btn-sm" id="pick-up" aria-label="Up one folder" title="Up one folder">..</button>
+    <span id="pick-path" class="mono"></span>
+  </div>
+  <ul id="pick-list" aria-label="Folders and documents"></ul>
+  <div class="pick-bar" id="pick-name-row">
+    <input id="pick-name" class="input" aria-label="File name" placeholder="name.md">
+  </div>
+  <div class="pick-bar">
+    <button type="button" class="btn btn-sm" id="pick-cancel">Cancel</button>
+    <button type="button" class="btn btn-sm btn-primary" id="pick-ok">Create</button>
+  </div>
+</dialog>
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const st = { roots: [], root: null, path: null, doc: null, editing: null, pick: { mode: "new", root: null, path: "" } };
+  const say = (t) => { $("doc-status").textContent = t; };
+  const q = (root, path) => "?root=" + encodeURIComponent(root) + "&path=" + encodeURIComponent(path);
+  function el(tag, cls, text) {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined) n.textContent = text;
+    return n;
+  }
+  function button(text, cls, onclick) { const b = el("button", cls, text); b.type = "button"; b.onclick = onclick; return b; }
+  function row(...xs) { const r = el("div", "row"); r.append(...xs); return r; }
+  async function req(url, body) {
+    const opts = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+    let r;
+    try { r = await fetch(url, opts); } catch (e) { return { ok: false, status: 0, body: { error: String(e) } }; }
+    let d;
+    try { d = await r.json(); } catch (e) { d = { error: "HTTP " + r.status }; }
+    return { ok: r.ok, status: r.status, body: d };
+  }
+  const writer = () => $("doc-assistant").value;
+  const rootName = (id) => (st.roots.find((r) => r.id === id) || {}).name || id;
+
+  // Line diff (LCS) for the before/after view of a proposal.
+  function lineDiff(a, b) {
+    const x = a ? a.split("\n") : [], y = b ? b.split("\n") : [];
+    const L = Array.from({ length: x.length + 1 }, () => new Array(y.length + 1).fill(0));
+    for (let i = x.length - 1; i >= 0; i--) for (let j = y.length - 1; j >= 0; j--)
+      L[i][j] = x[i] === y[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+    const out = [];
+    let i = 0, j = 0;
+    while (i < x.length || j < y.length) {
+      if (i < x.length && j < y.length && x[i] === y[j]) { out.push([" ", x[i]]); i++; j++; }
+      else if (j < y.length && (i >= x.length || L[i][j + 1] >= L[i + 1][j])) { out.push(["+", y[j]]); j++; }
+      else { out.push(["-", x[i]]); i++; }
+    }
+    return out;
+  }
+
+  function show(doc) {
+    st.doc = doc; st.editing = null;
+    $("doc-area").hidden = false;
+    $("doc-title").textContent = rootName(doc.root) + " / " + doc.path;
+    $("blocks").replaceChildren(...doc.blocks.map(blockEl));
+  }
+  async function openDoc(root, path) {
+    const r = await req("/api/docs/blocks" + q(root, path));
+    if (!r.ok) { say("open failed: " + r.body.error); return false; }
+    st.root = root; st.path = path; $("undo-bar").hidden = true; undoNote({});
+    show(r.body);
+    history.replaceState(null, "", "/docs" + q(root, path));
+    say("opened " + path);
+    loadRecent();
+    return true;
+  }
+  async function reload() {
+    if (st.root === null) return;
+    const r = await req("/api/docs/blocks" + q(st.root, st.path));
+    if (r.ok) show(r.body); else say("reload failed: " + r.body.error);
+  }
+  const panelsOpen = () => [...document.querySelectorAll(".block-panel")].some((p) => p.childElementCount);
+  // #12602: no watcher; the file is read again when the window regains focus.
+  window.addEventListener("focus", () => { if (!panelsOpen()) reload(); });
+
+  function blockEl(b) {
+    const wrap = el("div", "block kind-" + b.kind);
+    wrap.dataset.index = b.index; wrap.dataset.hash = b.hash;
+    const body = el(b.kind === "paragraph" || b.kind === "heading" || b.kind === "list" ? "div" : "pre", "block-body", b.text);
+    body.tabIndex = 0; body.title = "Click to edit this block";
+    body.onclick = () => edit(wrap, b);
+    body.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); edit(wrap, b); } };
+    const tools = el("div", "block-tools");
+    tools.append(button("Ask", "btn btn-sm btn-ghost block-ask", () => askBox(wrap, b)));
+    wrap.append(body, tools, el("div", "block-panel"));
+    return wrap;
+  }
+  const panelOf = (wrap) => wrap.querySelector(".block-panel");
+  function closePanel(wrap) { panelOf(wrap).replaceChildren(); wrap.querySelector(".block-body").hidden = false; st.editing = null; }
+
+  function edit(wrap, b) {
+    if (wrap.querySelector("textarea.block-edit")) return;
+    st.editing = b.index;
+    const ta = el("textarea", "textarea block-edit");
+    ta.value = b.text; ta.rows = Math.min(24, b.text.split("\n").length + 1);
+    ta.setAttribute("aria-label", "Block Markdown");
+    ta.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); closePanel(wrap); say("edit cancelled"); } });
+    wrap.querySelector(".block-body").hidden = true;
+    panelOf(wrap).replaceChildren(ta, row(
+      button("Save", "btn btn-sm btn-primary block-save", () => writeBlock(wrap, b, ta.value)),
+      button("Cancel", "btn btn-sm block-cancel", () => closePanel(wrap))));
+    ta.focus();
+  }
+  // #12602: the write landed but its undo history did not; say so and hide undo for it.
+  function undoNote(body) {
+    const n = $("undo-notice"), off = body.undo_unavailable === true;
+    n.textContent = off ? "Undo is unavailable for this change: " + (body.undo_reason || "the undo history could not be saved") : "";
+    n.hidden = !off;
+    return !off;
+  }
+  async function writeBlock(wrap, b, text, base) {
+    base = base || { file_hash: st.doc.file_hash, block_hash: b.hash, index: b.index };
+    const r = await req("/api/docs/block", { root: st.root, path: st.path, ...base, text });
+    if (r.status === 409) { conflict(wrap, b, r.body, text); return; }
+    if (!r.ok) { say("save failed: " + r.body.error); return; }
+    show(r.body); $("undo-bar").hidden = !undoNote(r.body); say("saved block " + (b.index + 1));
+  }
+  function conflict(wrap, b, body, mine) {
+    st.doc = body.doc;
+    const disk = body.disk_block;
+    const box = el("div", "conflict");
+    box.append(el("p", "", "This block changed on disk after it was read. Pick the text to keep."),
+      el("div", "mono", "On disk"), el("pre", "conflict-disk", disk ? disk.text : "(block gone)"),
+      el("div", "mono", "Yours"), el("pre", "conflict-mine", mine));
+    const keep = button("Keep mine", "btn btn-sm btn-primary conflict-keep-mine", () =>
+      writeBlock(wrap, b, mine, { file_hash: body.doc.file_hash, block_hash: disk.hash, index: disk.index }));
+    keep.disabled = !disk;
+    wrap.querySelector(".block-body").hidden = true;
+    box.append(row(keep, button("Use disk", "btn btn-sm conflict-use-disk", () => { show(body.doc); say("kept the disk text"); })));
+    panelOf(wrap).replaceChildren(box);
+    say("conflict: the file changed on disk");
+  }
+
+  function proposal(target, reply, accept) {
+    const diff = el("div", "diff");
+    lineDiff(reply.before, reply.after).forEach(([op, t]) => diff.append(el("div", op === "-" ? "diff-del" : op === "+" ? "diff-add" : "diff-same", t)));
+    target.replaceChildren(el("div", "mono", reply.assistant + " suggests:"), diff, row(
+      button("Accept", "btn btn-sm btn-primary ask-accept", () => accept(reply.after)),
+      button("Reject", "btn btn-sm ask-reject", () => { target.replaceChildren(); say("suggestion dropped"); })));
+  }
+  function askBox(wrap, b) {
+    const ta = el("textarea", "textarea ask-text");
+    ta.rows = 2; ta.placeholder = "What should change in this block?"; ta.setAttribute("aria-label", "Prompt for this block");
+    const cancel = () => { panelOf(wrap).replaceChildren(); };
+    ta.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); cancel(); } });
+    const send = button("Send", "btn btn-sm btn-primary ask-send", async () => {
+      send.disabled = true; say("asking " + writer() + "...");
+      const r = await req("/api/docs/ask", { root: st.root, path: st.path, assistant: writer(), scope: "block",
+        file_hash: st.doc.file_hash, block_hash: b.hash, index: b.index, prompt: ta.value });
+      if (r.status === 409) { show(r.body.doc); say("the block changed on disk; reloaded, ask again"); return; }
+      if (!r.ok) { send.disabled = false; say("ask failed: " + r.body.error); return; }
+      say("suggestion ready: accept or reject");
+      proposal(panelOf(wrap), r.body, (after) => writeBlock(wrap, b, after,
+        { file_hash: r.body.file_hash, block_hash: r.body.block_hash, index: r.body.index }));
+    });
+    panelOf(wrap).replaceChildren(ta, row(send, button("Cancel", "btn btn-sm", cancel)));
+    ta.focus();
+  }
+  $("doc-prompt-send").onclick = async () => {
+    const prompt = $("doc-prompt").value;
+    if (!prompt.trim() || st.root === null) return;
+    say("asking " + writer() + "...");
+    const r = await req("/api/docs/ask", { root: st.root, path: st.path, assistant: writer(), scope: "document",
+      file_hash: st.doc.file_hash, prompt });
+    if (!r.ok) { say("ask failed: " + r.body.error); return; }
+    proposal($("doc-prompt-result"), r.body, async (after) => {
+      const w = await req("/api/docs/append", { root: st.root, path: st.path, file_hash: r.body.file_hash, text: after });
+      if (!w.ok) { say("append failed: " + w.body.error); return; }
+      $("doc-prompt-result").replaceChildren(); $("doc-prompt").value = "";
+      show(w.body); $("undo-bar").hidden = !undoNote(w.body); say("added at the end");
+    });
+  };
+  $("doc-undo").onclick = async () => {
+    const r = await req("/api/docs/undo", { root: st.root, path: st.path });
+    if (r.status === 409) { if (r.body.doc) show(r.body.doc); say("undo refused: " + r.body.error); return; }
+    if (!r.ok) { say("undo failed: " + r.body.error); return; }
+    show(r.body); $("undo-bar").hidden = true; undoNote(r.body); say("undone");
+  };
+
+  // Folder and document picker over the #12595 roots and list routes.
+  async function pickList(root, path) {
+    st.pick.root = root; st.pick.path = path;
+    $("pick-root").value = root; $("pick-path").textContent = rootName(root) + "/" + path;
+    $("pick-up").disabled = !path;
+    const r = await req("/api/docs/list" + q(root, path));
+    if (!r.ok) { $("pick-list").replaceChildren(); say("folder list failed: " + r.body.error); return; }
+    const items = r.body.entries.filter((e) => e.dir || (st.pick.mode === "open" && e.name.endsWith(".md"))).map((e) => {
+      const li = el("li"), sub = path ? path + "/" + e.name : e.name;
+      li.append(button(e.dir ? e.name + "/" : e.name, "", e.dir ? () => pickList(root, sub)
+        : async () => { if (await openDoc(root, sub)) $("pick-dialog").close(); }));
+      return li;
+    });
+    $("pick-list").replaceChildren(...items);
+  }
+  function openPicker(mode) {
+    if (!st.roots.length) { say("no document folders: start the server with --doc-root"); return; }
+    st.pick.mode = mode;
+    $("pick-title").textContent = mode === "new" ? "New document: pick a folder and a name" : "Open a document";
+    $("pick-name-row").hidden = mode !== "new"; $("pick-ok").hidden = mode !== "new";
+    $("pick-name").value = "";
+    $("pick-dialog").showModal();
+    pickList(st.pick.root === null ? st.roots[0].id : st.pick.root, st.pick.path);
+  }
+  $("doc-new").onclick = () => openPicker("new");
+  $("doc-open").onclick = () => openPicker("open");
+  $("pick-root").onchange = () => pickList($("pick-root").value, "");
+  $("pick-up").onclick = () => pickList(st.pick.root, st.pick.path.split("/").slice(0, -1).join("/"));
+  $("pick-cancel").onclick = () => $("pick-dialog").close();
+  $("pick-ok").onclick = async () => {
+    let name = $("pick-name").value.trim();
+    if (name && !name.endsWith(".md")) name += ".md";
+    const r = await req("/api/docs/create", { root: st.pick.root, folder: st.pick.path, name });
+    if (!r.ok) { say("create failed: " + r.body.error); return; }
+    $("pick-dialog").close();
+    openDoc(r.body.root, r.body.path);
+  };
+
+  async function loadRecent() {
+    const r = await req("/api/docs/recent");
+    if (!r.ok) return;
+    $("recent").replaceChildren(...r.body.recent.map((d) => {
+      const li = el("li");
+      li.append(button(rootName(d.root) + " / " + d.path, "", () => openDoc(d.root, d.path)));
+      return li;
+    }));
+    return r.body.writer;
+  }
+  (async () => {
+    const roots = await req("/api/docs/roots");
+    st.roots = roots.ok ? roots.body.roots : [];
+    $("pick-root").replaceChildren(...st.roots.map((r) => { const o = el("option", "", r.name); o.value = r.id; return o; }));
+    const fallback = await loadRecent();
+    const list = await req("/api/assistants");
+    const ids = list.ok ? list.body.assistants.map((a) => a.id) : [];
+    $("doc-assistant").replaceChildren(...ids.map((id) => { const o = el("option", "", id); o.value = id; return o; }));
+    if (ids.includes(fallback)) $("doc-assistant").value = fallback;
+    if (!st.roots.length) say("no document folders: start the server with --doc-root");
+    const p = new URLSearchParams(location.search);
+    if (p.get("root") !== null && p.get("path")) openDoc(p.get("root"), p.get("path"));
+  })();
+})();
+</script>
+</body>
+</html>
