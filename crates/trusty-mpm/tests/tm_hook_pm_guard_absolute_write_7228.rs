@@ -159,7 +159,14 @@ fn pm_guard_denies_an_unlexable_cp_from_a_worktree_agent() {
     let fx = fixture();
     let command = format!("cp src/lib.rs '{}/src/lib.rs", fx.main.display());
     let stdout = run(&fx, &command, &fx.worktree, AGENT);
-    assert_denied(&stdout, "#8730", &command);
+    // #10567: the #8879 script guard's bash parser refuses the unterminated
+    // quote first, ahead of the #8730 write boundary.
+    let marker = if stdout.contains("bash parser") {
+        "#8879"
+    } else {
+        "#8730"
+    };
+    assert_denied(&stdout, marker, &command);
 }
 
 #[test]

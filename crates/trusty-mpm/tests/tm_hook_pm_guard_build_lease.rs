@@ -703,10 +703,19 @@ fn a_build_named_by_an_expansion_is_refused_11886() {
 /// is refused when its words name a heavy build, never passed through.
 #[test]
 fn an_unparseable_build_is_refused_not_passed_through_11886() {
-    assert_all_11886(
-        &["bash -c 'cargo test -p x", "eval \"cargo test"],
-        Verdict11886::Refused,
-    );
+    for command in ["bash -c 'cargo test -p x", "eval \"cargo test"] {
+        let verdict = verdict_11886(command);
+        // #10567: the #8879 script guard's bash parser refuses the unbalanced
+        // quote first, ahead of the lease's own #11886 refusal.
+        let parse_refused = matches!(
+            &verdict,
+            Verdict11886::Other(out) if out.contains("\"deny\"") && out.contains("bash parser")
+        );
+        assert!(
+            verdict == Verdict11886::Refused || parse_refused,
+            "`{command}` must be refused: {verdict:?}"
+        );
+    }
 }
 
 /// #11886 critic round 1: tool paths under an expanded directory and a build
