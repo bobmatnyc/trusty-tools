@@ -1,13 +1,14 @@
-"""dashboard_former.py: the tm daemon's session records, the current-or-earlier label and the orphan reason (GET /api/harness).
+"""dashboard_former.py: the tm daemon's session records, the current-or-earlier label, former sessions and their orphan reason (GET /api/harness).
 
 Why: after saving sessions, closing tmux, restarting the computer and recovering with `tm fleet`, the owner wants per session the
-agents and worktrees from before the restart and from now, and for each session that was not recovered, why it is left over. No
-record links an old session to its successor: a recovered session keeps its tmux name, and its Claude session id changes.
+worktrees attached before the restart and now, and for each session that was not recovered, which worktrees it left and why it is
+left over. No record links an old session to its successor: a recovered session keeps its tmux name, and its Claude session id changes.
 What: daemon_sessions_path locates <tm root>/session-manager/sessions.json (TRUSTY_MPM_ROOT, else the install's config dir, as the
 Projects view does); daemon_records reads it read-only, at most DAEMON_MAX bytes, kept by (size, mtime_ns), as {tmux name: [record]}.
 current_sids names each shown session's current Claude session id: the newest events row when it is not older than the daemon record's
-creation, else the record's claude_session_id, else none. era / tag_agent_worktrees / tag_finished label each worktree or finished agent
-"current" or "earlier" by that id. orphan_of says why a former session (no shown row carries its tmux name) is left over:
+creation, else the record's claude_session_id, else none. era / tag_agent_worktrees label each agent worktree "current" or "earlier" by that id.
+former_sessions turns earlier_agent_worktrees' rows into one entry per former tmux session (all its Claude session ids merged), each with its
+worktrees, session ids, last event and orphan; a session with no worktree on disk is not listed. orphan_of says why a former session (no shown row carries its tmux name) is left over:
 running_at_restart (its record ended unexpectedly, or is still active), ended_earlier (its record was stopped deliberately, or every
 record is newer than its last event), unknown (no record, or the file cannot be used). Nothing here invents a restart time.
 A missing, unreadable, oversized or malformed file, and a record with a time that cannot be read, give "unknown" and one deduplicated
@@ -18,10 +19,12 @@ import json
 import os
 import sys
 
-from dashboard_fleet import _WT_DIR, _safe
+from dashboard_fleet import _WT_DIR, POLLER, _ok_name, _safe
 from dashboard_harness_base import _iso
 
 DAEMON_MAX = 4 * 1024 * 1024    # bytes read from sessions.json; a bigger file is not read
+SESSION_IDS = 20                # Claude session ids named per former session; `session_count` carries the full count
+ARCHITECT = os.environ.get("ARCHITECT_SESSION") or "tm-architect"   # infrastructure like the poller: never a former PM session
 RESTART = "running at restart, not recovered"
 _TEXT = {"running_at_restart": RESTART, "ended_earlier": "ended earlier", "unknown": "unknown"}
 _stat, _open = os.stat, open    # seams for the failure-arm tests
@@ -141,9 +144,43 @@ def tag_agent_worktrees(rows, tmux, sid_of, current):
     return out
 
 
-def tag_finished(fin, current):
-    """finished_agents' {total, items} with `era` added to each item."""
-    return dict(fin, items=[dict(i, era=era(i.get("session_id"), current)) for i in fin["items"]])
+def _see(o, sid, when):
+    """Record a Claude session id and its event time (epoch or None) on a former-session owner."""
+    if sid:
+        o["sids"][sid] = max(o["sids"].get(sid) or 0, when or 0) or None
+    o["last_event"] = max(o["last_event"] or 0, when or 0) or None
+
+
+def former_sessions(ev_rows, earlier, shown=(), records=None):
+    """[{tmux_session, session_id, session_ids, session_count, last_event, worktrees, orphan}], one per former tmux session, newest first.
+    Pre: `earlier` is earlier_agent_worktrees' result (rows of worktrees that exist on disk), `shown` the shown session names, `records`
+    daemon_records' result (None: orphan "unknown"). A former session owns an earlier worktree and is no shown row, the poller or the Architect;
+    an owner with no tmux name is keyed by its Claude session id. session_id is the newest, session_ids at most SESSION_IDS newest first, merged
+    from the worktrees and every events row of that tmux name. Post: every entry has at least one worktree; orphan is orphan_of's dict.
+    Test: tests/test_dashboard_former.py::TestFormerSessions"""
+    skip, owners = set(shown or ()) | {POLLER, ARCHITECT}, {}
+    for g in earlier or []:
+        for w in (g.get("worktrees") or []) if isinstance(g, dict) else []:
+            tmux, sid = (w.get("tmux_session"), w.get("session_id")) if isinstance(w, dict) and w.get("path") else (None, None)
+            tmux = tmux if isinstance(tmux, str) and tmux else None
+            if tmux in skip or not (tmux or _safe(sid)):
+                continue
+            o = owners.setdefault(tmux or "\0" + sid, {"tmux_session": tmux, "sids": {}, "last_event": None, "worktrees": []})
+            _see(o, sid if _safe(sid) else None, w.get("last_event"))
+            o["worktrees"].append(dict(w))
+    for r in ev_rows or []:
+        s, sid = (r.get("tmux_session"), r.get("session_id")) if isinstance(r, dict) else (None, None)
+        if isinstance(s, str) and s in owners and _ok_name(sid):
+            t = _iso(r.get("ts"))
+            _see(owners[s], sid, int(t) if t else None)
+    out = []
+    for o in owners.values():
+        sids = sorted(o["sids"], key=lambda s: (-(o["sids"][s] or 0), s))
+        o["worktrees"].sort(key=lambda w: (-(w.get("last_event") or 0), w["path"]))
+        out.append({"tmux_session": o["tmux_session"], "session_id": sids[0] if sids else None, "session_ids": sids[:SESSION_IDS], "session_count": len(sids),
+                    "last_event": o["last_event"], "worktrees": o["worktrees"], "orphan": orphan_of(records, o["tmux_session"], o["last_event"])})
+    out.sort(key=lambda e: (-(e["last_event"] or 0), e["tmux_session"] or "", e["session_id"] or ""))
+    return out
 
 
 def orphan_of(records, tmux, last_event):

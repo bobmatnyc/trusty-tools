@@ -1,7 +1,7 @@
 """Live view: agent worktrees of sessions that are no longer a shown row (dashboard_fleet, GET /api/harness `earlier_agent_worktrees`).
 
 Covers: owner from an events row (tmux name, Claude session id, last event time), the subagent-file fallback when no events row names
-the owner, the exclusions (a worktree a shown row lists, non-agent worktrees, agent worktrees no session owns), the snapshot field,
+the owner, the exclusions (a worktree a shown row lists, non-agent worktrees, agent worktrees no session owns, prunable ones), the snapshot field,
 each failure arm (unreadable projects dir, missing subagents dir, bad mtime, non-UTF-8 name) giving fewer rows or a null time and one
 stderr line, and both pages' rendering (root page and Live). Synthetic data only.
 Test: tests/test_dashboard_earlier_worktrees.py
@@ -102,6 +102,9 @@ class TestAttribution(Base):
         self.rows[1]["current"] = True   # old111 is a shown session's own checkout
         got = by_leaf(self.run_it()[0])
         self.assertEqual(sorted(got), ["agent-old222"])
+        self.rows[1]["current"] = False
+        self.rows[2]["prunable"] = True   # git lists it, the directory is gone: nothing to clean up
+        self.assertEqual(sorted(by_leaf(self.run_it()[0])), ["agent-old111"])
         self.assertEqual(fl.earlier_agent_worktrees(self.proj, self.ev, []), [])
         self.assertEqual(fl.earlier_agent_worktrees(self.proj, self.ev, [{"name": "tm-x", "worktrees": [], "agent_worktrees": []}]), [])
 
@@ -201,9 +204,13 @@ const out = {};
 %s
 console.log(JSON.stringify(out));
 """
-DATA = [{"repo": "/w/app", "worktrees": [
-    {"path": "/w/app/.claude/worktrees/agent-a1<b>", "branch": "feature-1", "short": "1111111", "detached": False, "tmux_session": "tm-gone", "session_id": "sid-g1-long-id", "last_event": 1796292000, "last_event_from": "events"},
-    {"path": "/w/app/.claude/worktrees/agent-b2", "branch": None, "short": "2222222", "detached": True, "tmux_session": None, "session_id": "sid-x9", "last_event": None, "last_event_from": None}]}]
+DATA = [{"tmux_session": "tm-gone", "session_id": "sid-g1-long-id", "session_ids": ["sid-g1-long-id", "sid-g0"], "session_count": 2, "last_event": 1796292000,
+         "orphan": {"reason": "running_at_restart", "text": "running at restart, not recovered", "state": "decommissioned", "stop_cause": "unexpected", "terminal_at": 1796295000},
+         "worktrees": [{"path": "/w/app/.claude/worktrees/agent-a1<b>", "branch": "feature-1", "short": "1111111", "detached": False, "tmux_session": "tm-gone", "session_id": "sid-g1-long-id", "last_event": 1796292000}]},
+        {"tmux_session": None, "session_id": "sid-x9", "session_ids": ["sid-x9"], "session_count": 1, "last_event": None,
+         "orphan": {"reason": "unknown", "text": "unknown", "state": None, "stop_cause": None, "terminal_at": None},
+         "worktrees": [{"path": "/w/app/.claude/worktrees/agent-b2", "branch": None, "short": "2222222", "detached": True, "tmux_session": None, "session_id": "sid-x9", "last_event": None}]}]
+JUNK = [None, {"tmux_session": "t", "worktrees": "x"}, {"tmux_session": "t", "worktrees": [None, {"branch": "no-path"}]}]
 
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")
@@ -217,14 +224,16 @@ class TestPages(unittest.TestCase):
         src = open(INDEX, encoding="utf-8").read()
         self.assertIn('bindOpen(d, "swt:earlier", false)', src)
         self.assertIn("earlierWorktreesEl(", src)
-        self.assertIn("d.earlier_agent_worktrees", src)
+        self.assertIn("d.former_sessions", src)
         a, b = src.index("const wtRef = "), src.index("function renderSession(")
-        got = self.node(src[a:b], 'out.v = flat(earlierWorktreesEl(%s)); out.bound = bound.slice(); out.none = earlierWorktreesEl([]); out.junk = earlierWorktreesEl([null, {repo: 5}, {worktrees: "x"}]);' % json.dumps(DATA))
-        self.assertIn("Earlier sessions' agent worktrees (2)", got["v"])
-        self.assertIn("/w/app", got["v"])
+        got = self.node(src[a:b], 'out.v = flat(earlierWorktreesEl(%s)); out.bound = bound.slice(); out.none = earlierWorktreesEl([]); out.junk = earlierWorktreesEl(%s);' % (json.dumps(DATA), json.dumps(JUNK)))
+        self.assertIn("Former sessions' agent worktrees (2) \u00b7 2 former sessions", got["v"])
+        self.assertIn("sessions sid-g1-long-id, sid-g0", got["v"])
+        self.assertIn("running at restart, not recovered", got["v"])
+        self.assertIn("stop cause unexpected", got["v"])
+        self.assertIn("ended T:", got["v"])
         self.assertIn("agent-a1<b>", got["v"])   # text node: never markup
         self.assertIn("tm-gone", got["v"])
-        self.assertIn("session sid-g1-long-id", got["v"])
         self.assertIn("last event T:", got["v"])
         self.assertIn("tmux session unknown", got["v"])
         self.assertIn("detached 2222222", got["v"])
@@ -234,19 +243,20 @@ class TestPages(unittest.TestCase):
 
     def test_live_page_lists_per_repo_escaped_in_a_panel_tab(self):
         src = open(LIVE, encoding="utf-8").read()
-        for needle in ('data-tab="wt"', "function sideWorktrees(snap)", "snap.earlier_agent_worktrees", "Earlier sessions"):
+        for needle in ('data-tab="wt"', "function sideWorktrees(snap)", "snap.former_sessions", "Former sessions"):
             self.assertIn(needle, src)
-        w0, w1 = src.index("const finOpen = "), src.index("function harnessView(")   # finBlock, which the earlier list embeds
         a, b = src.index("function evWhen("), src.index("async function loadDiff(")
-        got = self.node("const kt = (n) => String(n);\n" + src[src.index("function wtRow("):src.index("function worktreesView(")] + src[w0:w1] + src[a:b],'out.v = sideWorktrees({earlier_agent_worktrees: %s}); out.none = sideWorktrees({}); out.n = earlierCount({earlier_agent_worktrees: %s});' % (json.dumps(DATA), json.dumps(DATA)))
+        got = self.node("const kt = (n) => String(n);\n" + src[src.index("function wtRow("):src.index("function worktreesView(")] + src[a:b], 'out.v = sideWorktrees({former_sessions: %s}); out.none = sideWorktrees({}); out.junk = sideWorktrees({former_sessions: %s});' % (json.dumps(DATA), json.dumps(JUNK)))
         self.assertIn("agent-a1&lt;b&gt;", got["v"])
         self.assertNotIn("agent-a1<b>", got["v"])   # the raw markup never reaches the HTML string
         self.assertIn("tm-gone", got["v"])
         self.assertIn("sid-g1-long-id", got["v"])
         self.assertIn("tmux session unknown", got["v"])
         self.assertIn("last event S:2026-12-0", got["v"])
-        self.assertIn("No earlier", got["none"])
-        self.assertEqual(got["n"], 2)
+        self.assertIn("sessions sid-g1-long-id, sid-g0", got["v"])
+        self.assertIn("running at restart, not recovered", got["v"])
+        self.assertIn("No former sessions", got["none"])
+        self.assertIn("No former sessions", got["junk"])
 
 
 if __name__ == "__main__":

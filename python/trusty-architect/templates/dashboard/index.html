@@ -357,7 +357,6 @@ footer#key .key-text { flex: 1 1 16rem; min-width: 0; }
 .swt-agents .swt-own { color: var(--ink-2); padding-left: 2rem; }
 .swt-agents .swt-repo { margin-top: .4rem; overflow-wrap: anywhere; user-select: text; color: var(--ink-2); }
 .sec-body > .swt-earlier { margin: .75rem 0 0; }
-.swt-agents .swt-fin { margin: .4rem 0 .2rem 1rem; }
 .item.sess > summary .title { flex: 0 1 auto; }
 @media (max-width: 440px) { .item.sess > summary .sess-sum { flex: 1 1 100%; order: 9; padding-left: 1.5rem; } }
 /* Owner cancel of an open Architect task */
@@ -2268,7 +2267,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   const noteOpen = new Set(), noteDrafts = new Map();
   const confirmRm = new Set();        /* goal ids showing the inline "Confirm / Cancel" step */
   const optimisticRm = new Map();     /* goal id -> removal doc id written by this viewer, until the store echoes it */
-  let accounts = [], items = [], meta = null, settings = null, optimisticState = null, goals = [], sessions = [], fleet = null, wtMap = {}, wtEarlier = [], finEarlier = [], priorities = [], reorders = [];
+  let accounts = [], items = [], meta = null, settings = null, optimisticState = null, goals = [], sessions = [], fleet = null, wtMap = {}, wtFormer = [], priorities = [], reorders = [];
   /* BEGIN loadState */
   /* #11588: a list shows no count and no empty text until its collection's first snapshot lands (the owner); a failed first load shows "!" and an error, never 0. */
   const loaded = {}, loadFailed = {};
@@ -5867,40 +5866,24 @@ html.lib-strip.rd-open body { padding-right: 0; }
     ag.forEach((w) => { const ref = wtRef(w); d.appendChild(el("div", "swt-row", txt(w.path) + (ref ? "  \u00b7  " + ref : "") + eraTag(w))); });
     return d;
   }
-  /* era: "earlier" marks an agent worktree or finished agent whose Claude session is not the session's current one (before a tm fleet restart or /clear); the current one stays untagged */
+  /* era: "earlier" marks an agent worktree whose Claude session is not the session's current one (before a tm fleet restart or /clear); the current one stays untagged */
   const eraTag = (x) => (x && x.era === "earlier" ? "  \u00b7  earlier session" : "");
-  /* "Earlier sessions' agent worktrees (N)": one block per former tmux session no row shows (or "tmux session unknown"): why it is left over, its Claude session ids, last event time,
-     its agent worktrees and its finished agents. GET /api/harness earlier_agent_worktrees and earlier_finished_agents; null for none. Text nodes only, never markup. Open state persists under swt:earlier. */
+  /* "Former sessions' agent worktrees (N)": one block per former tmux session that still has an agent worktree on disk (or "tmux session unknown"): why it is left over, its Claude session ids,
+     last event time and its agent worktrees. GET /api/harness former_sessions; null for none. Text nodes only, never markup. Open state persists under swt:earlier. */
   function evTime(e) { const t = Number(e); if (e == null || !isFinite(t) || t <= 0) return ""; const d = new Date(t * 1000); return isNaN(d.getTime()) ? "" : localTime(d.toISOString()); }
-  function earlierWorktreesEl(list, fin) {
-    const repos = (Array.isArray(list) ? list : []).filter((g) => g && typeof g.repo === "string" && Array.isArray(g.worktrees)).map((g) => ({ repo: g.repo, wts: g.worktrees.filter((w) => w && w.path) })).filter((g) => g.wts.length);
-    const groups = earlierGroups(repos, fin);
+  function earlierWorktreesEl(list) {
+    const groups = (Array.isArray(list) ? list : []).filter((o) => o && Array.isArray(o.worktrees)).map((o) => ({ o: o, wts: o.worktrees.filter((w) => w && w.path) })).filter((g) => g.wts.length);
     if (!groups.length) return null;
     const d = el("details", "swt-agents swt-earlier");
     bindOpen(d, "swt:earlier", false);   /* an opened list stays open across renders */
-    d.appendChild(el("summary", null, "Earlier sessions' agent worktrees (" + repos.reduce((a, g) => a + g.wts.length, 0) + ") · " + groups.length + " former session" + (groups.length === 1 ? "" : "s")));
-    groups.forEach((g) => {   /* one block per former tmux session: why it is left over, its Claude session ids, its worktrees, its finished agents */
-      const at = evTime(g.last), why = orphanLine(g.e);
-      d.appendChild(el("div", "swt-repo", (g.tmux ? txt(g.tmux) : "tmux session unknown") + (why ? "  ·  " + why : "")));
-      d.appendChild(el("div", "swt-row swt-own", (g.sids.length > 1 ? "sessions " : "session ") + g.sids.map(txt).join(", ") + (at ? "  ·  last event " + at : "")));
+    d.appendChild(el("summary", null, "Former sessions' agent worktrees (" + groups.reduce((a, g) => a + g.wts.length, 0) + ") · " + groups.length + " former session" + (groups.length === 1 ? "" : "s")));
+    groups.forEach((g) => {   /* one block per former tmux session: why it is left over, its Claude session ids, its worktrees */
+      const o = g.o, at = evTime(o.last_event), why = orphanLine(o), sids = (Array.isArray(o.session_ids) && o.session_ids.length ? o.session_ids : o.session_id ? [o.session_id] : []).map(txt);
+      d.appendChild(el("div", "swt-repo", (o.tmux_session ? txt(o.tmux_session) : "tmux session unknown") + (why ? "  ·  " + why : "")));
+      d.appendChild(el("div", "swt-row swt-own", (sids.length > 1 ? "sessions " : "session ") + sids.join(", ") + (at ? "  ·  last event " + at : "")));
       g.wts.forEach((w) => { const ref = wtRef(w); d.appendChild(el("div", "swt-row", txt(w.path) + (ref ? "  ·  " + ref : ""))); });
-      const f = finBlock(g.e, "sfa:earlier:" + (g.tmux || g.sids[0]), "Finished agents");
-      if (f) d.appendChild(f);
     });
     return d;
-  }
-  /* GET /api/harness earlier_agent_worktrees (per repository) and earlier_finished_agents (per former tmux session, with `orphan`) grouped by tmux name; an owner with no tmux name is grouped by its Claude session id */
-  function earlierGroups(repos, fin) {
-    const out = [], by = {};
-    const grp = (tmux, sid) => { const k = typeof tmux === "string" && tmux ? "t:" + tmux : "s:" + sid; if (!by[k]) { by[k] = { tmux: k[0] === "t" ? tmux : null, sids: [], last: null, e: null, wts: [] }; out.push(by[k]); } return by[k]; };
-    const add = (g, sid) => { if (typeof sid === "string" && sid && !g.sids.includes(sid)) g.sids.push(sid); };
-    (Array.isArray(fin) ? fin : []).filter((o) => o && typeof o.session_id === "string").forEach((o) => {
-      const g = grp(o.tmux_session, o.session_id);
-      g.e = o; g.last = o.last_event;
-      (Array.isArray(o.session_ids) && o.session_ids.length ? o.session_ids : [o.session_id]).forEach((s) => add(g, s));
-    });
-    repos.forEach((r) => r.wts.forEach((w) => { const g = grp(w.tmux_session, w.session_id); add(g, w.session_id); if (g.last == null) g.last = w.last_event; g.wts.push(w); }));
-    return out;
   }
   /* why a former session is left over (server `orphan`: text, stop_cause, terminal_at); "" when absent */
   function orphanLine(e) {
@@ -5909,33 +5892,6 @@ html.lib-strip.rd-open body { padding-right: 0; }
     const at = evTime(o.terminal_at);
     return [txt(o.text), o.stop_cause ? "stop cause " + txt(o.stop_cause) : "", at ? "ended " + at : ""].filter(Boolean).join("  ·  ");
   }
-  /* "Finished agents (N)", collapsed: the subagents that are no longer running, newest first (GET /api/harness finished_agents {total, items}); N is the full count, the list the newest few.
-     A field the server could not derive is absent and shown as nothing. Text nodes only, never markup. Open state persists under sfa:<session id> (sfa:earlier:<id> in the earlier list). */
-  function finTime(e) {
-    const t = Number(e), d = new Date(t * 1000);
-    if (e == null || !isFinite(t) || t <= 0 || isNaN(d.getTime())) return "";
-    const p = (n) => (n < 10 ? "0" : "") + n;
-    return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + localTime(d.toISOString());
-  }
-  function finK(n) { const v = Number(n); return n == null || n === "" || !isFinite(v) || v < 0 ? "" : (Math.round(v / 100) / 10) + "k"; }
-  function finEntryEls(a) {
-    const head = [a.type, a.task].map(txt).filter(Boolean).join("  ·  ") || "agent " + txt(a.id).slice(0, 8);
-    const at = finTime(a.finished), tk = finK(a.tokens), cx = finK(a.ctx_k == null ? null : Number(a.ctx_k) * 1000);
-    const wt = a.worktree_path ? "worktree " + (a.worktree_exists === true ? "exists" : a.worktree_exists === false ? "removed" : "unchecked") + ": " + txt(a.worktree_path) : "";
-    const bits = [at ? "finished " + at : "", tk ? tk + " tokens" : "", cx ? "context " + cx : "", wt, a.era === "earlier" ? "earlier session" : ""].filter(Boolean);
-    return bits.length ? [el("div", "swt-row", head), el("div", "swt-row swt-own", bits.join("  ·  "))] : [el("div", "swt-row", head)];
-  }
-  function finBlock(f, key, label) {
-    const items = f && Array.isArray(f.items) ? f.items.filter((a) => a && typeof a.id === "string") : [];
-    if (!items.length) return null;
-    const total = Number(f.total) >= items.length ? Number(f.total) : items.length;
-    const d = el("details", "swt-agents swt-fin");
-    bindOpen(d, key, false);
-    d.appendChild(el("summary", null, label + " (" + total + ")" + (total > items.length ? " · newest " + items.length + " shown" : "")));
-    items.forEach((a) => finEntryEls(a).forEach((n) => d.appendChild(n)));
-    return d;
-  }
-  function finishedAgentsEl(s) { return finBlock((wtMap[s.name] || {}).fin, "sfa:" + s.id, "Finished agents"); }
   function renderSession(s) {
     const state = txt(s.status);
     const sc = stateClass(state);
@@ -5972,7 +5928,6 @@ html.lib-strip.rd-open body { padding-right: 0; }
     const pick = (k) => (det[k] != null && det[k] !== "" ? det[k] : s[k]);
     const body = el("div", "body");
     const awl = agentWorktreesEl(s); if (awl) body.appendChild(awl);
-    const fal = finishedAgentsEl(s); if (fal) body.appendChild(fal);
     const sdoc = s.doc, stitle = txt(s.name) || s.id;
     if (s.status) body.appendChild(longField(el("p", "line"), txt(s.status), { title: stitle, doc: sdoc }));
     const lf = (v, label) => (isLong(v) ? longField(el("span", "long-field"), txt(v), { title: stitle + ": " + label, doc: sdoc }) : txt(v));
@@ -6140,7 +6095,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
 
   let ewtEl = null;
   function showEarlierWt() {   /* the Earlier-sessions list sits under the status groups; it shows on the Inactive and Managed tabs */
-    const n = earlierWorktreesEl(wtEarlier, finEarlier);
+    const n = earlierWorktreesEl(wtFormer);
     if (ewtEl) ewtEl.remove();
     ewtEl = n;
     if (n) { n.dataset.sub = "inactive"; $("sessions-body").appendChild(n); }
@@ -6550,9 +6505,9 @@ html.lib-strip.rd-open body { padding-right: 0; }
       }).catch(() => {});
       /* ar-T4f: each session's own worktree (the `current` row) rides GET /api/harness (the Live data, swr-cached 4 s); a failure keeps the last map. */
       const pollWt = () => fetch("/api/harness", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((d) => {
-        const m = {}; ((d && d.sessions) || []).forEach((x) => { if (!x || !x.name) return; const c = Array.isArray(x.worktrees) ? x.worktrees.filter((w) => w && w.current)[0] : null, ag = Array.isArray(x.agent_worktrees) ? x.agent_worktrees : [], fin = x.finished_agents && Array.isArray(x.finished_agents.items) && x.finished_agents.items.length ? x.finished_agents : null; if (c || ag.length || fin) m[x.name] = { cur: c || null, agents: ag, fin: fin }; });
-        const e = d && Array.isArray(d.earlier_agent_worktrees) ? d.earlier_agent_worktrees : [], ef = d && Array.isArray(d.earlier_finished_agents) ? d.earlier_finished_agents : [];
-        if (d && (JSON.stringify(m) !== JSON.stringify(wtMap) || JSON.stringify(e) !== JSON.stringify(wtEarlier) || JSON.stringify(ef) !== JSON.stringify(finEarlier))) { wtMap = m; wtEarlier = e; finEarlier = ef; render(); }
+        const m = {}; ((d && d.sessions) || []).forEach((x) => { if (!x || !x.name) return; const c = Array.isArray(x.worktrees) ? x.worktrees.filter((w) => w && w.current)[0] : null, ag = Array.isArray(x.agent_worktrees) ? x.agent_worktrees : []; if (c || ag.length) m[x.name] = { cur: c || null, agents: ag }; });
+        const f = d && Array.isArray(d.former_sessions) ? d.former_sessions : [];
+        if (d && (JSON.stringify(m) !== JSON.stringify(wtMap) || JSON.stringify(f) !== JSON.stringify(wtFormer))) { wtMap = m; wtFormer = f; render(); }
       }).catch(() => {});
       const paneCtl = paneControl(); $("list-q").before(paneCtl);   // #11065: page "Show session" control
       setInterval(() => { const n = Date.now(); paneViews.forEach((v) => { if (v.box.isConnected) v.tick(n); }); }, 5000);

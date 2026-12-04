@@ -1,8 +1,8 @@
 """Live view: former sessions and the current-or-earlier label (dashboard_former, GET /api/harness).
 
 Covers: the orphan reason from the tm daemon's sessions.json (running at restart, ended earlier, unknown), the current Claude session id from the
-events rows and the daemon record, the `era` label on agent worktrees and finished agents of a shown session, one entry per former tmux session
-merging all its Claude session ids (also with no worktree left on disk), the sessions.json location and its bounded, cached read, each failure arm
+events rows and the daemon record, the `era` label on agent worktrees of a shown session, one entry per former tmux session merging all its
+Claude session ids and listed only while an agent worktree of it exists on disk, the sessions.json location and its bounded, cached read, each failure arm
 (missing, unreadable, oversized, malformed, wrong shape, odd timestamps) giving "unknown" and one deduplicated stderr line, and both pages' tags.
 Synthetic data and a fixture sessions.json only; the real file is never read.
 Test: tests/test_dashboard_former.py
@@ -21,7 +21,6 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
-import dashboard_finished as fin  # noqa: E402
 import dashboard_former as fo  # noqa: E402
 import dashboard_harness as dh  # noqa: E402
 
@@ -29,7 +28,6 @@ LIVE = os.path.join(ROOT, "templates", "dashboard", "live.html")
 INDEX = os.path.join(ROOT, "templates", "dashboard", "index.html")
 REPO = "/r/app"
 E = lambda s: int(dh._iso(s))  # noqa: E731
-NO_IDX = fin.worktree_index([])
 
 
 def wt(name):
@@ -45,8 +43,6 @@ class Base(unittest.TestCase):
     def setUp(self):
         fo._LOGGED.clear()
         fo._memo.clear()
-        fin._LOGGED.clear()
-        fin._memo.clear()
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.proj = os.path.join(self.tmp, "projects")
@@ -138,45 +134,36 @@ class TestFormer(Base):
             self.assertEqual(len(opens), n)   # over the cap: never opened
 
 
-class TestMerge(Base):
-    def test_a_former_session_merges_its_session_ids_and_is_listed_without_any_worktree(self):
-        for i in range(5):
-            self.agent("bench-a", "a%d" % i, 1700000000 + i)
-        for i in range(11):
-            self.agent("bench-b", "b%02d" % i, 1700001000 + i)
-        self.agent("live-1", "l0", 1700002000)
-        ev = [{"tmux_session": "tm-bench", "session_id": "bench-a", "cwd": REPO, "ts": "2026-11-26T11:32:44Z"},
-              {"tmux_session": "tm-bench", "session_id": "bench-b", "cwd": REPO + "/.claude/worktrees/agent-zz", "ts": "2026-11-26T12:56:48Z"},
-              {"tmux_session": "tm-live", "session_id": "live-1", "cwd": REPO, "ts": "2026-12-03T12:00:00Z"},
-              {"tmux_session": "tm-architect", "session_id": "arch-1", "cwd": REPO, "ts": "2026-12-03T12:00:00Z"},
-              {"tmux_session": dh.POLLER, "session_id": "poll-1", "cwd": REPO, "ts": "2026-12-03T12:00:00Z"}]
-        self.agent("arch-1", "x0")
-        self.agent("poll-1", "x1")
+class TestFormerSessions(Base):
+    def test_a_former_session_merges_its_session_ids_and_is_listed_only_with_a_worktree(self):
+        w = lambda aid, tmux, sid, last: {"path": REPO + "/.claude/worktrees/agent-" + aid, "branch": "b", "short": "1234567", "detached": False,  # noqa: E731
+                                          "tmux_session": tmux, "session_id": sid, "last_event": last}
+        earlier = [{"repo": REPO, "worktrees": [
+            w("a0", "tm-bench", "bench-a", E("2026-11-26T11:32:44Z")), w("b0", "tm-bench", "bench-b", E("2026-11-26T12:56:48Z")),
+            w("l0", "tm-live", "live-1", E("2026-12-03T12:00:00Z")), w("x0", "tm-architect", "arch-1", None), w("p0", dh.POLLER, "poll-1", None),
+            w("u0", None, "sid-unk", None)]}]
+        ev = [{"tmux_session": "tm-bench", "session_id": "bench-c", "cwd": REPO, "ts": "2026-11-26T10:00:00Z"},   # a Claude session of it that left no worktree
+              {"tmux_session": "tm-nowt", "session_id": "nowt-1", "cwd": REPO, "ts": "2026-11-27T10:00:00Z"},   # a former session with no worktree at all
+              {"tmux_session": "tm-bench", "session_id": "../x", "cwd": REPO, "ts": "2026-12-01T10:00:00Z"}]
         recs = fo.daemon_records(self.daemon([drec("tm-bench", "2026-11-24T20:00:00Z", "decommissioned", "2026-12-03T19:30:42Z", "unexpected")]))
-        out, err = self.quiet(fin.earlier_finished_agents, self.proj, ev, [], NO_IDX, ["tm-live"], recs)
-        self.assertEqual([o["tmux_session"] for o in out], ["tm-bench"])   # shown, Architect and poller sessions are not former sessions
-        o = out[0]
-        self.assertEqual((o["total"], o["session_id"], o["session_ids"], o["session_count"], o["last_event"]), (16, "bench-b", ["bench-b", "bench-a"], 2, E("2026-11-26T12:56:48Z")))
+        out, err = self.quiet(fo.former_sessions, ev, earlier, ["tm-live"], recs)
+        self.assertEqual([o["tmux_session"] for o in out], ["tm-bench", None])   # shown, Architect and poller sessions and tm-nowt are not listed
+        o, u = out
+        self.assertEqual((o["session_id"], o["session_ids"], o["session_count"], o["last_event"]), ("bench-b", ["bench-b", "bench-a", "bench-c"], 3, E("2026-11-26T12:56:48Z")))
+        self.assertEqual([x["path"].rsplit("-", 1)[1] for x in o["worktrees"]], ["b0", "a0"])   # newest first
         self.assertEqual((o["orphan"]["reason"], o["orphan"]["stop_cause"]), ("running_at_restart", "unexpected"))
-        self.assertEqual((len(o["items"]), err), (16, ""))   # under FIN_CAP: every agent of both Claude sessions
+        self.assertEqual((u["session_id"], u["last_event"], u["orphan"]["reason"], len(u["worktrees"])), ("sid-unk", None, "unknown", 1))   # no tmux name: keyed by its session id
+        self.assertEqual(err, "")
         json.dumps(out)
 
-    def test_the_owner_cap_keeps_worktree_owners_first_and_the_scan_budget_holds(self):
-        ev = []
-        for i in range(4):
-            self.agent("s%d" % i, "a%d" % i, 1700000000 + i)
-            ev.append({"tmux_session": "tm-%d" % i, "session_id": "s%d" % i, "cwd": REPO, "ts": "2026-12-0%dT10:00:00Z" % (i + 1)})
-        earlier = [{"repo": REPO, "worktrees": [{"path": REPO + "/.claude/worktrees/agent-a0", "tmux_session": "tm-0", "session_id": "s0", "last_event": E("2026-12-01T10:00:00Z")}]}]
-        with mock.patch.object(fin, "FIN_OWNERS", 2):
-            out = fin.earlier_finished_agents(self.proj, ev, earlier, NO_IDX, [], None)
-        self.assertEqual([o["tmux_session"] for o in out], ["tm-3", "tm-0"])   # tm-0 holds a worktree so it outranks the newer tm-2; newest first in the answer
-        with mock.patch.object(fin, "SID_SCANS", 1):
-            self.assertEqual(len(fin.earlier_finished_agents(self.proj, ev, earlier, NO_IDX, [], None)), 1)
-        self.assertEqual(fin.earlier_finished_agents(self.proj, [None, {"tmux_session": "tm-q"}, {"tmux_session": 5, "session_id": "s0", "cwd": REPO}], [None], NO_IDX, [], None), [])
+    def test_bad_input_gives_no_entry_and_never_raises(self):
+        junk = [None, {"worktrees": "x"}, {"worktrees": [None, {"path": "/p"}, {"path": "/q", "tmux_session": 5, "session_id": "../x"}]}]
+        self.assertEqual(fo.former_sessions([None, {"tmux_session": 5}], junk, [], None), [])
+        self.assertEqual(fo.former_sessions(None, None), [])
 
 
 class TestEra(Base):
-    def snap(self, daemon=None):
+    def snap(self, daemon=None, extra=()):
         inbox = os.path.join(self.tmp, "inbox")
         os.makedirs(inbox, exist_ok=True)
         json.dump({"tm-live": {"state": "idle", "idle_min": 1}}, open(os.path.join(inbox, "dashboard-live.json"), "w"))
@@ -185,7 +172,7 @@ class TestEra(Base):
         open(os.path.join(inbox, "events.jsonl"), "w").write("\n".join(json.dumps(r) for r in ev) + "\n")
         self.agent("sid-old", "old111", 1700000100)
         self.agent("sid-new", "new222", 1700000200)
-        rows = [wt("main"), wt("agent-old111"), wt("agent-new222")]
+        rows = [wt("main"), wt("agent-old111"), wt("agent-new222")] + list(extra)
         return dh.build(inbox, self.proj, [], [], now=1792576800, worktrees={"tm-live": rows}, daemon_sessions=daemon)
 
     def test_agent_worktrees_carry_their_session_and_era(self):
@@ -193,8 +180,6 @@ class TestEra(Base):
         self.assertEqual(s["current_session_id"], "sid-new")
         self.assertEqual({w["path"].rsplit("/", 1)[1]: (w["session_id"], w["era"]) for w in s["agent_worktrees"]},
                          {"agent-old111": ("sid-old", "earlier"), "agent-new222": ("sid-new", "current")})
-        self.assertEqual({i["id"]: (i["session_id"], i["era"]) for i in s["finished_agents"]["items"]}, {"old111": ("sid-old", "earlier"), "new222": ("sid-new", "current")})
-        self.assertEqual(s["finished_agents"]["total"], 2)
         json.dumps(s)
 
     def test_a_record_newer_than_the_events_makes_every_known_session_earlier(self):
@@ -202,19 +187,21 @@ class TestEra(Base):
         s = self.snap(p)["sessions"][0]
         self.assertIsNone(s["current_session_id"])
         self.assertEqual({w["era"] for w in s["agent_worktrees"]}, {"earlier"})
-        self.assertEqual({i["era"] for i in s["finished_agents"]["items"]}, {"earlier"})
 
     def test_the_snapshot_lists_a_former_session_with_its_orphan_reason(self):
         self.agent("sid-gone", "g0", 1700000300)
+        self.agent("sid-gone", "p0", 1700000400)
         inbox = os.path.join(self.tmp, "inbox")
         p = self.daemon([drec("tm-gone", "2026-12-02T11:35:04Z", "decommissioned", "2026-12-03T19:30:42Z", "unexpected")])
-        self.snap(p)   # writes the inbox
+        extra = (wt("agent-g0"), dict(wt("agent-p0"), prunable=True))   # g0 is on disk, p0 is gone (git lists it as prunable)
+        self.snap(p, extra)   # writes the inbox
         with open(os.path.join(inbox, "events.jsonl"), "a") as f:
             f.write(json.dumps({"tmux_session": "tm-gone", "session_id": "sid-gone", "cwd": REPO, "ts": "2026-12-03T18:21:21Z"}) + "\n")
-        snap = dh.build(inbox, self.proj, [], [], now=1792576800, worktrees={"tm-live": [wt("main")]}, daemon_sessions=p)
-        (o,) = snap["earlier_finished_agents"]
-        self.assertEqual((o["tmux_session"], o["session_ids"], o["total"], o["orphan"]["text"]), ("tm-gone", ["sid-gone"], 1, "running at restart, not recovered"))
-        self.assertEqual(set(snap), {"generated", "epoch", "window_s", "architect", "sessions", "messages", "docs", "sources", "worktrees_partial", "earlier_agent_worktrees", "earlier_finished_agents"})
+        snap = dh.build(inbox, self.proj, [], [], now=1792576800, worktrees={"tm-live": [wt("main"), *extra]}, daemon_sessions=p)
+        (o,) = snap["former_sessions"]
+        self.assertEqual((o["tmux_session"], o["session_ids"], o["orphan"]["text"]), ("tm-gone", ["sid-gone"], "running at restart, not recovered"))
+        self.assertEqual([w["path"].rsplit("/", 1)[1] for w in o["worktrees"]], ["agent-g0"])   # the prunable p0 is not on disk
+        self.assertEqual(set(snap), {"generated", "epoch", "window_s", "architect", "sessions", "messages", "docs", "sources", "worktrees_partial", "earlier_agent_worktrees", "former_sessions"})
 
 
 class TestFailureArms(Base):
@@ -270,7 +257,7 @@ class TestFailureArms(Base):
     def test_build_never_raises_when_the_daemon_file_is_unusable(self):
         s = TestEra.snap(self, os.path.join(self.tmp, "nope.json"))
         self.assertEqual(s["sessions"][0]["current_session_id"], "sid-new")   # without records the newest event is the current session
-        self.assertEqual(s["earlier_finished_agents"], [])
+        self.assertEqual(s["former_sessions"], [])
 
 
 NODE = """
@@ -304,7 +291,7 @@ class TestPages(unittest.TestCase):
         src = open(INDEX, encoding="utf-8").read()
         self.assertIn("eraTag(w)", src)
         a, b = src.index("const wtRef = "), src.index("function renderSession(")
-        wtmap = "const wtMap = %s;\n" % json.dumps({"tm-a": {"cur": None, "agents": AW, "fin": None}})
+        wtmap = "const wtMap = %s;\n" % json.dumps({"tm-a": {"cur": None, "agents": AW}})
         got = self.node(wtmap + src[a:b], 'out.v = flat(agentWorktreesEl({name: "tm-a", id: "ida"}));')
         rows = got["v"].split("|")
         self.assertEqual([r.endswith("earlier session") for r in rows if "/agent-" in r], [True, False, False])

@@ -8,7 +8,7 @@ session_status and fleet_status (POLLER, the Architect's own poller session, is 
 tmux_sessions, the factory task helpers, and the session worktree list (pane_cwds, parse_worktrees,
 collect_worktrees: read-only `git worktree list --porcelain`, one row per worktree of a session's repository; session_sid_dirs, session_agent_ids and
 agent_worktrees: the rows that are agent-<id> worktrees of the session's own subagents, read from events.jsonl ids and the subagents dirs;
-earlier_agent_worktrees: those of sessions no shown row owns, per repository, with owner and last event time).
+earlier_agent_worktrees: those still on disk of sessions no shown row owns, per repository, with owner and last event time).
 dashboard_harness.py re-exports every name.
 Test: tests/test_dashboard_harness.py, tests/test_dashboard_routes.py, tests/test_dashboard_worktrees.py
 """
@@ -300,7 +300,7 @@ def _safe(part):
 def session_sid_dirs(rows, names):
     """{tmux session: {(Claude session id, encoded transcript dir)}} for the sessions in `names`, from events.jsonl rows.
     Pre: rows are events.jsonl dicts. A row with a bad session id, a non-text cwd or a session outside `names` is skipped; a worktree cwd folds into its repo's dir.
-    Test: tests/test_dashboard_finished.py::TestCollection::test_a_session_lists_the_agents_of_every_session_id_it_had"""
+    Test: tests/test_dashboard_former.py::TestEra::test_agent_worktrees_carry_their_session_and_era"""
     seen = {}
     for r in rows or []:
         s, sid, cwd = (r.get("tmux_session"), r.get("session_id"), r.get("cwd")) if isinstance(r, dict) else (None, None, None)
@@ -450,7 +450,8 @@ def _dir_scan(projects_dir, repo_path, wanted):
 def earlier_agent_worktrees(projects_dir, ev_rows, sessions):
     """[{repo, worktrees: [{path, branch, short, detached, tmux_session, session_id, last_event, last_event_from}]}], repos by path.
     Pre: `sessions` are build()'s session dicts (their `worktrees` rows carry `current`, `agent_worktrees` the listed agent rows).
-    Post: no path that a session row shows (own line or Agent worktrees) is returned, nor a non-agent worktree or one with no known owner;
+    Post: no path that a session row shows (own line or Agent worktrees) is returned, nor a non-agent worktree, a prunable one (git lists it,
+    the directory is gone) or one with no known owner;
     last_event is epoch seconds or None; last_event_from is "events", "subagent_file" or None; tmux_session is None when unknown.
     Test: test_a_former_sessions_agent_worktrees_are_listed_with_owner_and_time, test_no_event_row_falls_back_to_the_subagent_file"""
     shown, repos = set(), {}
@@ -463,7 +464,7 @@ def earlier_agent_worktrees(projects_dir, ev_rows, sessions):
     cand = {}   # repo -> [(id, row)]
     for key, rows in repos.items():
         hit = [(m.group(1), r) for r in rows for m in [_WT_DIR.match(os.path.basename((r.get("path") or "").rstrip(os.sep)))]
-               if m and not r.get("bare") and r["path"] not in shown]
+               if m and not r.get("bare") and not r.get("prunable") and r["path"] not in shown]
         if hit:
             cand[key] = hit
     if not cand:
