@@ -145,9 +145,9 @@ on:
     # description edits (routine here, agents rewrite PR bodies) the checks
     # could be kept from ever settling. The `cancel-in-progress` expression
     # below excludes `edited` for exactly that reason, so an edit-triggered run
-    # leaves the in-flight one alone instead of killing it. `ready_for_review`
-    # (also non-default) covers a draft being marked ready.
-    types: [opened, synchronize, reopened, ready_for_review, edited]
+    # leaves the in-flight one alone instead of killing it.
+    # #10465: no `ready_for_review` — a draft's own run already reports every required context, so a ready flip only re-ran the full workflow on the same SHA.
+    types: [opened, synchronize, reopened, edited]
     branches: [main]
   # Merge queue (owner ruling Dpu). Every required context must also report,
   # under the same name, on the queue commit. On this event the diff base is
@@ -190,7 +190,9 @@ on:
 # unchanged SHA. The group stays keyed on `github.ref`, not on the head SHA, so
 # a later push (`synchronize`) still cancels the stale running or queued run.
 # Every pull_request workflow carries the same exclusion, asserted per file by
-# scripts/check-ci-helpers-selftest.sh.
+# scripts/check-ci-helpers-selftest.sh. #10465: ci.yml no longer triggers on
+# `ready_for_review`, so the clause is inert here; it stays because that
+# per-file assertion covers ci.yml too and it changes no other event.
 #
 # That extra run has to be a REAL one. Uncancelled, it shares every context
 # name with the run it coexists with, and GitHub surfaces only the
