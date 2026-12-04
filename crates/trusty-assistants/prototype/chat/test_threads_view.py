@@ -143,8 +143,22 @@ VIEW_STEPS = r"""
   byId["menu-btn"].onclick(); await tick();
   out.screen_open = byId["threads-screen"].hidden === false;
   out.projects_view = byId["threads-list"].children.map((sec) => label(sec.children[0]) + ": " + flat(sec, 0, []).map((s) => s.trim()).join(","));
+  out.projects_rows = byId["threads-list"].children.map((sec) => [label(sec.children[0]), (function r(n, d, acc) {
+    if (n.dataset && n.dataset.threadId) acc.push(n.dataset.threadId + "@" + d);
+    (n.children || []).forEach((c) => r(c, d + (n.tagName === "ul" ? 1 : 0), acc)); return acc; })(sec, 0, [])]);
+  // A branch gets its own project (Unsorted, as the server does); it still sits under its parent.
+  listBody = { threads: LIST.map((t) => (t.id === "thr_c" ? { ...t, project: "Unsorted" } : t)), assistants: ["uat", "other"] };
+  byId["threads-assistant"].onchange(); await tick();
+  out.projects_rows_cross = byId["threads-list"].children.map((sec) => [label(sec.children[0]), (function r(n, d, acc) {
+    if (n.dataset && n.dataset.threadId) acc.push(n.dataset.threadId + "@" + d);
+    (n.children || []).forEach((c) => r(c, d + (n.tagName === "ul" ? 1 : 0), acc)); return acc; })(sec, 0, [])]);
+  listBody = { threads: LIST, assistants: ["uat", "other"] };
   byId["tab-threads"].onclick(); await tick();
   out.threads_view = flat(byId["threads-list"], 0, []);
+  // #12616: rows with their count of enclosing lists; "#threads-list ul ul" indents a depth-2 row.
+  const rows = (n, depth, acc) => { if (n.dataset && n.dataset.threadId) acc.push(n.dataset.threadId + "@" + depth);
+    (n.children || []).forEach((c) => rows(c, depth + (n.tagName === "ul" ? 1 : 0), acc)); return acc; };
+  out.threads_rows = rows(byId["threads-list"], 0, []);
   out.filter_options = byId["threads-assistant"].children.map((o) => o.value);
   byId["threads-assistant"].value = "other"; byId["threads-assistant"].onchange(); await tick();
   out.filter_url = calls.filter((c) => c.url.startsWith("/api/threads")).pop().url;
@@ -207,10 +221,19 @@ class ThreadsViewClientTests(unittest.TestCase):
         self.assertTrue(self.got["back_hidden"])
 
     def test_projects_view_groups_threads_newest_first(self) -> None:
-        self.assertEqual(self.got["projects_view"], ["notes: thr_c,thr_p", "Unsorted: thr_o"])
+        self.assertEqual(self.got["projects_view"], ["notes: thr_p,thr_c", "Unsorted: thr_o"])
 
     def test_threads_view_nests_children_under_their_parent(self) -> None:
-        self.assertEqual(self.got["threads_view"], ["thr_o", "thr_p", "  thr_c"])
+        self.assertEqual(self.got["threads_view"], ["  thr_o", "  thr_p", "    thr_c"])
+
+    def test_both_views_indent_a_child_under_its_parent(self) -> None:
+        # #12616 AC2: a root row sits in one list, a child in a list inside it (the indented, bordered
+        # "#threads-list ul ul"), directly after its parent, in the Threads and the Projects view.
+        self.assertEqual(self.got["threads_rows"], ["thr_o@1", "thr_p@1", "thr_c@2"])
+        self.assertEqual(self.got["projects_rows"], [["notes", ["thr_p@1", "thr_c@2"]], ["Unsorted", ["thr_o@1"]]])
+        # a child in another project than its parent is still shown under the parent
+        self.assertEqual(self.got["projects_rows_cross"], [["notes", ["thr_p@1", "thr_c@2"]], ["Unsorted", ["thr_o@1"]]])
+        self.assertRegex(PAGE.read_text(encoding="utf-8"), r"#threads-list ul ul \{ padding-left: [^;]+; border-left: ")
 
     def test_the_view_spans_assistants_with_a_filter(self) -> None:
         self.assertEqual(self.got["filter_options"], ["", "uat", "other"])

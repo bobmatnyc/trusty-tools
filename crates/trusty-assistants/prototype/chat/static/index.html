@@ -488,16 +488,8 @@ header h1 { font-size: var(--trusty-fs-md); margin: 0; }
     $("tab-projects").setAttribute("aria-selected", String(tv.tab === "projects"));
     $("tab-threads").setAttribute("aria-selected", String(tv.tab === "threads"));
     if (!items.length) { list.replaceChildren(line("div", "No threads yet")); return; }
-    if (tv.tab === "projects") {
-      const groups = new Map(); // first seen = newest, since the list is newest first
-      items.forEach((t) => { if (!groups.has(t.project)) groups.set(t.project, []); groups.get(t.project).push(t); });
-      list.replaceChildren(...[...groups.entries()].map(([project, ts]) => {
-        const sec = document.createElement("section"); const ul = document.createElement("ul");
-        ul.append(...ts.map(threadRow)); sec.append(line("h3", project), ul);
-        return sec;
-      }));
-      return;
-    }
+    // #12616: both views nest a child under its parent (from the list's "parent" field). Rows go in
+    // a <ul> so a child's list is "#threads-list ul ul", the indented and bordered one.
     const ids = new Set(items.map((t) => t.id)), kids = new Map();
     items.forEach((t) => { if (t.parent && ids.has(t.parent)) { if (!kids.has(t.parent)) kids.set(t.parent, []); kids.get(t.parent).push(t); } });
     const nest = (t, seen) => {
@@ -505,7 +497,22 @@ header h1 { font-size: var(--trusty-fs-md); margin: 0; }
       if (under.length) { const ul = document.createElement("ul"); ul.append(...under.map((c) => nest(c, new Set([...seen, c.id])))); row.append(ul); }
       return row;
     };
-    list.replaceChildren(...items.filter((t) => !t.parent || !ids.has(t.parent)).map((t) => nest(t, new Set([t.id]))));
+    const tree = (ts) => { const ul = document.createElement("ul"); ul.append(...ts.map((t) => nest(t, new Set([t.id])))); return ul; };
+    const roots = items.filter((t) => !t.parent || !ids.has(t.parent));
+    if (tv.tab === "projects") {
+      // Each parent thread under its own project, its children with it (a branch may be in another project).
+      // A project's place is its newest thread, children included: the list is newest first.
+      const byTid = new Map(items.map((t) => [t.id, t])), groups = new Map();
+      const rootOf = (t, seen = new Set()) => (t.parent && byTid.has(t.parent) && !seen.has(t.id) ? rootOf(byTid.get(t.parent), seen.add(t.id)) : t);
+      items.forEach((t) => { const p = rootOf(t).project; if (!groups.has(p)) groups.set(p, []); });
+      roots.forEach((t) => groups.get(t.project).push(t));
+      list.replaceChildren(...[...groups.entries()].map(([project, ts]) => {
+        const sec = document.createElement("section"); sec.append(line("h3", project), tree(ts));
+        return sec;
+      }));
+      return;
+    }
+    list.replaceChildren(tree(roots));
   }
   async function loadThreads() {
     const want = $("threads-assistant").value;
