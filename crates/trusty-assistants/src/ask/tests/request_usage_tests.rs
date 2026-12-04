@@ -211,3 +211,28 @@ async fn an_ask_without_a_usage_log_writes_no_file() {
     assert_eq!(answer, "Done.");
     assert_eq!(names(), before, "no usage file is created");
 }
+
+#[tokio::test]
+async fn a_failed_write_answers_and_leaves_an_index_gap() {
+    // #12518: the write failure is warn-only; the ask still answers and the
+    // lost line shows as a gap in `request_index`.
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("not-yet");
+    let log = dir.join("usage.jsonl");
+    let inner = Arc::new(Scripted::new(vec![
+        with_usage(text("one"), bedrock_usage(), ERGO),
+        with_usage(text("two"), bedrock_usage(), ERGO),
+    ]));
+    let llm = wrap(inner, Some(log.clone()));
+
+    let first = llm.chat(&request(ERGO)).await;
+    assert_eq!(first.unwrap().first_text().as_deref(), Some("one"));
+    assert!(
+        !log.exists(),
+        "nothing is written under a missing directory"
+    );
+
+    std::fs::create_dir(&dir).unwrap();
+    llm.chat(&request(ERGO)).await.unwrap();
+    assert_eq!(lines(&log), [line(1, ERGO, [1834, 212, 1536, 298])]);
+}

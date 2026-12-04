@@ -7,6 +7,17 @@
 //! when a log path is set, and returns the adapter unchanged when it is not.
 //! The path comes from [`USAGE_LOG_ENV`] in the `ta ask` client process and
 //! travels to the daemon inside the ask request (`AskRequest::usage_log`).
+//!
+//! Consumer contract:
+//! - One path is one run. `request_index` restarts at 0 for every ask, so
+//!   give each ask its own path.
+//! - A lost write is a warn-only gap: the index is spent and no line is
+//!   written. Key on `request_index` and require it to run 0..n with no gap;
+//!   a gap means the run's usage is incomplete.
+//! - A missing file is an error, not "no requests". An ask daemon from a
+//!   build before #12518 that is still running ignores `usage_log` without a
+//!   word, and so does a failed first write.
+//!
 //! Test: `tests::request_usage_tests`.
 
 use std::io::Write as _;
@@ -118,6 +129,8 @@ impl UsageLog {
     /// What: one `write_all` of the whole line to a file opened in append
     /// mode. A write failure is logged at warn and never fails the ask: the
     /// model call already happened, and an error here could trigger a retry.
+    /// The index is spent either way, so a lost line shows as a gap.
+    /// Test: `tests::request_usage_tests::a_failed_write_answers_and_leaves_an_index_gap`.
     fn record(&self, model: &str, usage: &Usage) {
         let index = self.next_index.fetch_add(1, Ordering::SeqCst);
         let line = RequestUsageLine::new(index, model, usage);
@@ -178,6 +191,10 @@ impl InferenceAdapter for RequestUsageAdapter {
     }
 
     /// Forward the stream and log the usage its terminal `Done` carries.
+    ///
+    /// What: the line names the requested model. Unlike [`Self::chat`], no
+    /// resolved model is available: the stream's `Done` carries none. `ta ask`
+    /// takes the `chat` path; this one exists so a streaming caller is logged.
     async fn chat_stream(&self, request: &ChatRequest) -> Result<ChatStream, InferenceError> {
         let stream = self.inner.chat_stream(request).await?;
         let log = Arc::clone(&self.log);
