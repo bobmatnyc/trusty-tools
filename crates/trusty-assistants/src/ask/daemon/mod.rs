@@ -39,14 +39,37 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use trusty_common::uds::UdsSecurityError;
 
+use crate::ask::AskKind;
 use crate::assistants::{AssistantError, AssistantHome, AssistantInstanceId};
 
 pub use client::{DaemonLauncher, START_BUDGET, ask_at, ask_instance};
 pub use run::run_daemon;
 pub use server::{Bound, BoundDaemon, EngineFactory, ServeExit, ServeOptions, ServeSummary, bind};
 
-/// The wire protocol version both ends must speak.
-pub const PROTOCOL_VERSION: u32 = 1;
+/// The newest wire protocol version this build speaks.
+///
+/// Why: #12453 — version 2 adds [`AskRequest::kind`]. A daemon built before
+/// it accepts only version 1 and drops unknown fields, so a brief sent at
+/// version 1 would run on the everyday model without a word. A request with a
+/// kind is therefore sent at version 2: an old daemon refuses it, and the
+/// client reports [`AskDaemonError::ProtocolMismatch`].
+/// Test: `tests::a_brief_is_refused_by_a_version_1_daemon`.
+pub const PROTOCOL_VERSION: u32 = 2;
+
+/// The oldest version this daemon accepts. A request without a kind is sent
+/// at this version, so a running daemon of an older build still answers it.
+/// Test: `tests::a_request_without_a_usage_log_is_unchanged_on_the_wire`.
+pub const MIN_PROTOCOL_VERSION: u32 = 1;
+
+/// The version a request carrying `kind` is sent at.
+/// Test: `tests::a_brief_is_refused_by_a_version_1_daemon`.
+pub fn request_protocol(kind: Option<AskKind>) -> u32 {
+    if kind.is_some() {
+        PROTOCOL_VERSION
+    } else {
+        MIN_PROTOCOL_VERSION
+    }
+}
 
 /// The `ta` verb that runs one instance's daemon.
 pub const DAEMON_VERB: &str = "ask-daemon";
@@ -64,7 +87,7 @@ pub const MAX_LINE_BYTES: u64 = 1024 * 1024;
 /// Test: `tests::an_ask_round_trips_and_the_daemon_exits_idle`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AskRequest {
-    /// The sender's [`PROTOCOL_VERSION`].
+    /// The sender's version: [`request_protocol`] of `kind`.
     pub protocol: u32,
     /// The question, as typed.
     pub question: String,
@@ -78,13 +101,19 @@ pub struct AskRequest {
     /// `tests::a_request_without_a_usage_log_is_unchanged_on_the_wire`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage_log: Option<PathBuf>,
+    /// What the ask is for (#12453); absent means [`AskKind::Ask`] and is
+    /// omitted from the wire. Needs protocol 2 ([`PROTOCOL_VERSION`]).
+    /// Test: `tests::a_brief_in_the_request_runs_on_the_brief_model`,
+    /// `tests::an_old_format_request_still_parses`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<AskKind>,
 }
 
 /// The daemon's one reply on a connection.
 /// Test: `tests::an_ask_round_trips_and_the_daemon_exits_idle`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AskReply {
-    /// The daemon's [`PROTOCOL_VERSION`].
+    /// The request's version, echoed; [`PROTOCOL_VERSION`] on a refusal.
     pub protocol: u32,
     /// The daemon's process id, so a client can tell daemons apart.
     pub daemon_pid: u32,

@@ -1,0 +1,2 @@
+Added
+- `ta ask <instance> --kind brief <question…>` marks an ask as a brief. A brief runs on the instance's `[ask] brief_model` (for example `brief_model = "bedrock/us.anthropic.claude-opus-5-5"`), else `[ask] model`; a plain ask never uses `brief_model`. Each ask logs one info line naming the instance, the kind and the resolved model. A brief is sent at ask protocol 2, so a running daemon from an older build refuses it with a protocol-mismatch error instead of running it on the everyday model; plain asks stay at protocol 1 and work with either daemon (#12453).

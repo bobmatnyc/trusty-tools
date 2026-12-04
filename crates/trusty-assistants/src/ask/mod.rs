@@ -68,8 +68,8 @@ use crate::assistants::project::read_home_config;
 use crate::assistants::read_overrides;
 
 pub use config::{
-    AskLimits, AskSettings, DEFAULT_MAX_REPLAY_CHARS, DEFAULT_MAX_REPLAY_TURNS, DEFAULT_MAX_TURNS,
-    DEFAULT_TIMEOUT_SECS,
+    AskKind, AskLimits, AskSettings, DEFAULT_MAX_REPLAY_CHARS, DEFAULT_MAX_REPLAY_TURNS,
+    DEFAULT_MAX_TURNS, DEFAULT_TIMEOUT_SECS,
 };
 pub use error::AskError;
 pub use okg_search::{OKG_SEARCH_TOOL_NAME, OkgSearchTool};
@@ -113,6 +113,8 @@ pub struct AskEngine {
     home: AssistantHome,
     llm: Arc<dyn InferenceAdapter>,
     mcp: McpSource,
+    /// What each ask is for; picks the model (#12453).
+    kind: AskKind,
 }
 
 impl AskEngine {
@@ -122,6 +124,7 @@ impl AskEngine {
             home,
             llm,
             mcp: McpSource::Live,
+            kind: AskKind::Ask,
         }
     }
 
@@ -154,6 +157,14 @@ impl AskEngine {
         self
     }
 
+    /// Run this engine's asks as `kind`; the default is [`AskKind::Ask`].
+    /// Test: `tests::engine_tests::a_brief_is_sent_on_the_brief_model`.
+    #[must_use]
+    pub fn with_kind(mut self, kind: AskKind) -> Self {
+        self.kind = kind;
+        self
+    }
+
     /// Answer `question` with a fresh cancel flag nobody else holds.
     /// Test: `tests::engine_tests::a_cancel_does_not_reach_the_next_ask`.
     pub async fn ask(&self, question: &str) -> Result<String, AskError> {
@@ -168,7 +179,8 @@ impl AskEngine {
     /// reset, so one cancel failed every later ask on a long-lived engine.
     ///
     /// What, in order: refuse an empty question; read `instructions.md`
-    /// ([`AskError::Instructions`]); read `config.toml` and resolve `[ask]`;
+    /// ([`AskError::Instructions`]); read `config.toml` and resolve `[ask]`
+    /// for this engine's [`AskKind`], logging [`ask_log_line`];
     /// load the turn log ([`TurnLog::load`]); load MCP and build the read-only registry; replay
     /// the newest turns ([`replay_window`]) into a transcript under the system
     /// prompt, with [`recall_block`] over the older turns appended to the
@@ -183,6 +195,7 @@ impl AskEngine {
     /// `tests::engine_tests::an_instructions_error_stops_the_ask`,
     /// `tests::engine_tests::a_failed_ask_never_advances_the_log`,
     /// `tests::engine_tests::an_empty_model_is_sent_as_the_default`,
+    /// `tests::engine_tests::a_brief_is_sent_on_the_brief_model`,
     /// `tests::engine_tests::a_fact_older_than_the_window_reaches_the_request_by_retrieval`,
     /// `tests::engine_tests::a_correction_is_recalled_after_the_original`,
     /// `tests::engine_tests::recall_never_crosses_into_another_home`,
@@ -214,7 +227,9 @@ impl AskEngine {
         let limits = config
             .map(|c| c.ask)
             .unwrap_or_default()
-            .resolve(&self.home.config_path())?;
+            .resolve_for(&self.home.config_path(), self.kind)?;
+        // #12453: one line per ask naming the model; never the question.
+        tracing::info!("{}", ask_log_line(self.home.id(), self.kind, &limits.model));
         let log = TurnLog::for_home(&self.home);
         // #11650: `load` moves a corrupt last line aside (and warns) instead of
         // refusing every later ask; mid-file corruption is still an error.
@@ -317,6 +332,17 @@ impl AskEngine {
             }
         }
     }
+}
+
+/// The info line one ask logs: instance, kind and resolved model (#12453).
+/// It carries no question text and no credential.
+/// Test: `tests::engine_tests::the_ask_log_line_names_instance_kind_and_model`.
+pub fn ask_log_line(
+    instance: &crate::assistants::AssistantInstanceId,
+    kind: AskKind,
+    model: &str,
+) -> String {
+    format!("ask: instance={instance} kind={kind} model={model}")
 }
 
 /// The system prompt: the instance's instructions, then a note naming its

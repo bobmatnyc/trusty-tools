@@ -27,7 +27,9 @@ Options:\n  \
 -h, --help  Print this help. Only `ask --help` or `ask <instance> --help`\n              \
 with nothing after it; anywhere else it is question text\n  \
 --          Before the question: every later word is question text, so\n              \
-`ask <instance> -- --help` asks \"--help\"\n",
+`ask <instance> -- --help` asks \"--help\"\n  \
+--kind brief  Right after <instance>: ask for a brief, run on the\n              \
+instance's `[ask] brief_model` (else `[ask] model`)\n",
 );
 
 /// `ta handoff`'s usage text.

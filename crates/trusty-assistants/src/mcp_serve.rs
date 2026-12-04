@@ -210,6 +210,7 @@ async fn call_tool(name: &str, args: Value) -> ToolCallOutcome {
 /// `mcp_chat_continues_the_cli_instances_turn_log`,
 /// `mcp_chat_keeps_each_instances_turns_apart`.
 async fn chat(args: Value) -> anyhow::Result<String> {
+    use crate::ask::AskKind;
     use crate::ask::daemon::{DaemonLauncher, ask_instance};
 
     #[derive(serde::Deserialize)]
@@ -221,7 +222,7 @@ async fn chat(args: Value) -> anyhow::Result<String> {
     let ChatArgs { instance, question } = serde_json::from_value(args)?;
     anyhow::ensure!(!question.trim().is_empty(), "question must contain text");
     let launcher = DaemonLauncher::current_exe()?;
-    Ok(ask_instance(None, &instance, &question, &launcher).await?)
+    Ok(ask_instance(None, &instance, &question, AskKind::Ask, &launcher).await?)
 }
 
 /// Run a `dispatch_task` call through an already-constructed [`PmBridgeTool`]

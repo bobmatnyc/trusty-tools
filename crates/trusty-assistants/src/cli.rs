@@ -207,35 +207,69 @@ fn hand_parsed_verb(command: &Command) -> Option<Verb> {
     }
 }
 
-/// `ta ask <instance> <question…>`: print the instance's answer (#11650).
+/// `ta ask <instance> [--kind brief] <question…>`: print the instance's
+/// answer (#11650).
 ///
 /// Why: the client half of slice 3b.
-/// What: the words after the instance id are joined into one question; a
-/// leading `--` among them is dropped (#11742). The daemon is this
-/// executable (`ask-daemon`), started only when none serves the instance.
-/// Every failure is an error with a non-zero exit.
+/// What: [`parse_ask_args`], then the daemon is this executable
+/// (`ask-daemon`), started only when none serves the instance. Every failure
+/// is an error with a non-zero exit.
 /// Test: `ask_starts_the_daemon_on_demand_and_it_exits_idle`,
 /// `ask_names_an_unknown_instance`,
 /// `help_words_inside_a_question_are_asked`,
 /// `a_leading_double_dash_is_dropped_from_the_question` (`tests/ask_daemon.rs`).
 async fn run_ask(rest: &[String]) -> Result<()> {
     use crate::ask::daemon::{DaemonLauncher, ask_instance};
-    // #11742: a leading `--` ends options; the words after it are the question.
-    let words = match rest.get(1..).unwrap_or_default() {
-        [dashes, tail @ ..] if dashes == "--" => tail,
-        words => words,
-    };
-    let (Some(id), question) = (rest.first(), words.join(" ")) else {
-        anyhow::bail!("usage: {BIN_NAME} ask <instance> <question…>");
-    };
-    if question.trim().is_empty() {
-        anyhow::bail!("usage: {BIN_NAME} ask <instance> <question…>");
-    }
+    let (id, kind, question) = parse_ask_args(rest)?;
     // #11742: a cold start prints one progress line on stderr.
     let launcher = DaemonLauncher::current_exe()?.with_progress();
-    let answer = ask_instance(None, id, &question, &launcher).await?;
+    let answer = ask_instance(None, &id, &question, kind, &launcher).await?;
     println!("{answer}");
     Ok(())
+}
+
+/// The instance id, kind and question of `ta ask`'s arguments.
+///
+/// What: `--kind <k>` (or `--kind=<k>`) is an option only as the first word
+/// after the instance id, and only `brief` is accepted (#12453); then a
+/// leading `--` is dropped (#11742) and the remaining words are joined into
+/// the question. A `--kind` anywhere else is question text.
+/// Test: `tests::ask_args_without_kind_are_a_plain_ask`,
+/// `tests::ask_args_with_kind_brief_are_a_brief`,
+/// `tests::an_unknown_or_missing_kind_is_a_usage_error`.
+fn parse_ask_args(rest: &[String]) -> Result<(String, crate::ask::AskKind, String)> {
+    let usage = || anyhow::anyhow!("usage: {BIN_NAME} ask <instance> [--kind brief] <question…>");
+    let id = rest.first().ok_or_else(usage)?;
+    let mut words = rest.get(1..).unwrap_or_default();
+    let mut kind = crate::ask::AskKind::Ask;
+    // See #12453
+    let value = match words {
+        [flag, value, tail @ ..] if flag == "--kind" => Some((value.as_str(), tail)),
+        [flag] if flag == "--kind" => {
+            anyhow::bail!("--kind needs a value; only `brief` is accepted")
+        }
+        [flag, tail @ ..] => flag.strip_prefix("--kind=").map(|v| (v, tail)),
+        [] => None,
+    };
+    if let Some((value, tail)) = value {
+        anyhow::ensure!(
+            value == "brief",
+            "unknown --kind `{value}`; only `brief` is accepted"
+        );
+        kind = crate::ask::AskKind::Brief;
+        words = tail;
+    }
+    // #11742: a leading `--` ends options; the words after it are the question.
+    if let [dashes, tail @ ..] = words
+        && dashes == "--"
+    {
+        words = tail;
+    }
+    let question = words.join(" ");
+    if question.trim().is_empty() {
+        return Err(usage());
+    }
+    Ok((id.clone(), kind, question))
 }
 
 /// `ta handoff <instance> --to tm|tc [--key <key>] [--] <task…>` (#11650).
@@ -513,5 +547,59 @@ mod tests {
         assert_eq!(BIN_NAME, "ta");
         assert!(USAGE.starts_with("ta — Trusty Assistants"), "{USAGE}");
         assert!(!USAGE.contains("tagent"), "{USAGE}");
+    }
+
+    fn words(parts: &[&str]) -> Vec<String> {
+        parts.iter().map(|p| (*p).to_string()).collect()
+    }
+
+    /// #12453: without `--kind` the parse is the pre-#12453 one.
+    #[test]
+    fn ask_args_without_kind_are_a_plain_ask() {
+        use crate::ask::AskKind::Ask;
+        for (parts, question) in [
+            (
+                &["izzie", "what", "--kind", "brief"][..],
+                "what --kind brief",
+            ),
+            (&["izzie", "--", "--kind", "brief", "x"], "--kind brief x"),
+            (&["izzie", "--", "hi"], "hi"),
+        ] {
+            let parsed = parse_ask_args(&words(parts)).unwrap();
+            assert_eq!(parsed, ("izzie".into(), Ask, question.into()), "{parts:?}");
+        }
+    }
+
+    #[test]
+    fn ask_args_with_kind_brief_are_a_brief() {
+        use crate::ask::AskKind::Brief;
+        for parts in [
+            &["izzie", "--kind", "brief", "plan", "the", "week"][..],
+            &["izzie", "--kind=brief", "plan", "the", "week"],
+            &["izzie", "--kind", "brief", "--", "plan", "the", "week"],
+        ] {
+            let parsed = parse_ask_args(&words(parts)).unwrap();
+            assert_eq!(
+                parsed,
+                ("izzie".into(), Brief, "plan the week".into()),
+                "{parts:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unknown_or_missing_kind_is_a_usage_error() {
+        for (parts, says) in [
+            (
+                &["izzie", "--kind", "long", "hi"][..],
+                "unknown --kind `long`",
+            ),
+            (&["izzie", "--kind=ask", "hi"], "unknown --kind `ask`"),
+            (&["izzie", "--kind"], "--kind needs a value"),
+            (&["izzie", "--kind", "brief"], "usage:"),
+        ] {
+            let err = parse_ask_args(&words(parts)).unwrap_err().to_string();
+            assert!(err.contains(says), "{parts:?}: {err}");
+        }
     }
 }

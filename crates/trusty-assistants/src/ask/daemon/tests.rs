@@ -19,7 +19,7 @@ use tokio::task::JoinHandle;
 use super::client::{ask_home_in, parse_reply};
 use super::*;
 use crate::ask::tests::{Scripted, empty_servers, instance, text, tool_call};
-use crate::ask::{AskEngine, OKG_SEARCH_TOOL_NAME, TurnLog};
+use crate::ask::{AskEngine, AskKind, OKG_SEARCH_TOOL_NAME, TurnLog};
 
 /// A short directory under `/tmp`, so socket paths fit `sun_path` on macOS.
 fn short_dir() -> tempfile::TempDir {
@@ -528,8 +528,11 @@ async fn the_socket_is_0600_in_a_0700_directory() {
 
 #[tokio::test]
 async fn a_protocol_mismatch_is_refused_both_ways() {
-    let err = parse_reply(r#"{"protocol":999,"daemon_pid":1,"outcome":"answer","answer":"x"}"#)
-        .unwrap_err();
+    let err = parse_reply(
+        r#"{"protocol":999,"daemon_pid":1,"outcome":"answer","answer":"x"}"#,
+        PROTOCOL_VERSION,
+    )
+    .unwrap_err();
     assert!(
         matches!(
             err,
@@ -652,7 +655,7 @@ async fn a_daemon_that_dies_at_start_names_its_log() {
     let dir = short_dir();
     let launcher =
         DaemonLauncher::program("/bin/sh").with_args(["-c", "echo daemon-boom >&2; exit 3"]);
-    let err = ask_home_in(&home, dir.path(), "hi", &launcher)
+    let err = ask_home_in(&home, dir.path(), "hi", AskKind::Ask, &launcher)
         .await
         .unwrap_err();
     let log = instance_log_in(dir.path(), home.id());
@@ -671,7 +674,7 @@ async fn a_daemon_that_never_gets_ready_is_stopped() {
     let launcher = DaemonLauncher::program("/bin/sh")
         .with_args(["-c", "exec sleep 30"])
         .with_budget(Duration::from_millis(300));
-    let err = ask_home_in(&home, dir.path(), "hi", &launcher)
+    let err = ask_home_in(&home, dir.path(), "hi", AskKind::Ask, &launcher)
         .await
         .unwrap_err();
     assert!(matches!(err, AskDaemonError::StartTimeout { .. }), "{err}");
@@ -682,10 +685,12 @@ async fn a_daemon_that_never_gets_ready_is_stopped() {
 fn a_request_without_a_usage_log_is_unchanged_on_the_wire() {
     // #12518: option off, the client sends the pre-#12518 request bytes.
     assert_eq!(
-        super::client::request_line("hi", None).unwrap(),
-        "{\"protocol\":1,\"question\":\"hi\"}\n"
+        super::client::request_line("hi", None, AskKind::Ask).unwrap(),
+        ("{\"protocol\":1,\"question\":\"hi\"}\n".to_string(), 1)
     );
-    let with = super::client::request_line("hi", Some(PathBuf::from("/tmp/u.jsonl"))).unwrap();
+    let (with, _) =
+        super::client::request_line("hi", Some(PathBuf::from("/tmp/u.jsonl")), AskKind::Ask)
+            .unwrap();
     let value: Value = serde_json::from_str(&with).unwrap();
     assert_eq!(value["usage_log"], "/tmp/u.jsonl", "{with}");
 }
@@ -722,9 +727,9 @@ async fn a_usage_log_in_the_request_reaches_the_daemons_engine() {
     .await;
     let log = tmp.path().join("usage.jsonl");
 
-    let line = super::client::request_line("First", Some(log.clone())).unwrap();
+    let (line, _) = super::client::request_line("First", Some(log.clone()), AskKind::Ask).unwrap();
     assert_eq!(raw_ask(&socket, &line).await["answer"], "one");
-    let line = super::client::request_line("Second", None).unwrap();
+    let (line, _) = super::client::request_line("Second", None, AskKind::Ask).unwrap();
     assert_eq!(raw_ask(&socket, &line).await["answer"], "two");
 
     running.finish().await;
@@ -740,4 +745,73 @@ async fn a_usage_log_in_the_request_reaches_the_daemons_engine() {
     );
     assert_eq!(lines[0]["request_index"], 0);
     assert_eq!(lines[0]["cache_read_tokens"], 0);
+}
+
+#[test]
+fn an_old_format_request_still_parses() {
+    // #12453: a request from a client before `kind` is a plain ask.
+    let old: AskRequest = serde_json::from_str(r#"{"protocol":1,"question":"hi"}"#).unwrap();
+    assert_eq!(old.kind, None);
+    let brief: AskRequest =
+        serde_json::from_str(r#"{"protocol":2,"question":"hi","kind":"brief"}"#).unwrap();
+    assert_eq!(brief.kind, Some(AskKind::Brief));
+    let line = serde_json::to_string(&brief).unwrap();
+    assert_eq!(serde_json::from_str::<AskRequest>(&line).unwrap(), brief);
+}
+
+#[test]
+fn a_brief_is_refused_by_a_version_1_daemon() {
+    // #12453: a brief goes at version 2, which a pre-#12453 daemon (exactly
+    // version 1, unknown fields dropped) refuses instead of running it on
+    // the everyday model.
+    let (line, sent) = super::client::request_line("hi", None, AskKind::Brief).unwrap();
+    let value: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!((value["protocol"].clone(), sent), (json!(2), 2), "{line}");
+    assert_eq!(value["kind"], "brief", "{line}");
+    // The refusal such a daemon writes, in its own version 1.
+    let old = r#"{"protocol":1,"daemon_pid":1,"outcome":"error","kind":"protocol_mismatch","message":"the client speaks protocol 2, this daemon speaks 1"}"#;
+    let err = parse_reply(old, sent).unwrap_err();
+    assert!(
+        matches!(err, AskDaemonError::ProtocolMismatch { ours: 2, theirs: 1 }),
+        "{err}"
+    );
+    assert!(err.to_string().contains("stop the old daemon"), "{err}");
+}
+
+#[tokio::test]
+async fn a_brief_in_the_request_runs_on_the_brief_model() {
+    // #12453: the kind reaches the daemon's engine; a plain ask on the same
+    // daemon keeps the everyday model, and each reply echoes its version.
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let mut config = std::fs::read_to_string(home.config_path()).unwrap();
+    config.push_str("[ask]\nmodel = \"everyday/m\"\nbrief_model = \"brief/m\"\n");
+    std::fs::write(home.config_path(), config).unwrap();
+    let dir = short_dir();
+    let socket = instance_socket_in(&dir.path().join("d"), home.id());
+    let llm = Arc::new(Scripted::new(vec![text("one"), text("two")]));
+    let running = serve(
+        &socket,
+        factory(&home, &llm, empty_servers(&tmp)),
+        own_uid(),
+        None,
+    )
+    .await;
+
+    let (line, _) = super::client::request_line("First", None, AskKind::Brief).unwrap();
+    let reply = raw_ask(&socket, &line).await;
+    assert_eq!(
+        (reply["answer"].clone(), reply["protocol"].clone()),
+        (json!("one"), json!(2))
+    );
+    let (line, _) = super::client::request_line("Second", None, AskKind::Ask).unwrap();
+    let reply = raw_ask(&socket, &line).await;
+    assert_eq!(
+        (reply["answer"].clone(), reply["protocol"].clone()),
+        (json!("two"), json!(1))
+    );
+
+    running.finish().await;
+    let models: Vec<String> = llm.requests().iter().map(|r| r.model.clone()).collect();
+    assert_eq!(models, ["brief/m", "everyday/m"]);
 }
