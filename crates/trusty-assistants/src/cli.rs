@@ -7,8 +7,10 @@
 //! dispatched ahead of the old startup path.
 //! What: [`run`] routes argv to `--version`, `--help`, `config …`,
 //! `config profile …`, `mcp-serve`, `ask`, `ask-daemon`, `handoff` (#11650),
-//! `approve` (#12453) or `list` (#11742); anything else is a usage error. `<verb> --help` prints that
-//! verb's usage (#11742). No path here opens a network listener.
+//! `approve` (#12453), `list` (#11742) or `tui` (#12453 I6); anything else is
+//! a usage error. `<verb> --help` prints that verb's usage (#11742). No path
+//! here opens a network listener; `tui` is an HTTP client of the chat server
+//! only.
 //! Test: `tests/version_provenance.rs`, `tests/help_exit_code.rs`,
 //! `tests/config_mount.rs`, `tests/no_network_listener.rs`.
 
@@ -56,7 +58,9 @@ const USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " handoff <instance> --to tm|tc [--key <key>] [--] <task…>\n                        Hand a task to trusty-mpm or trusty-code; prints the handle\n  ",
     env!("TA_BIN_NAME"),
-    " approve <instance> <key> [--yes]\n                        Show a handoff an assistant proposed; --yes dispatches it\n\n\
+    " approve <instance> <key> [--yes]\n                        Show a handoff an assistant proposed; --yes dispatches it\n  ",
+    env!("TA_BIN_NAME"),
+    " tui [--url <server>]  The chat in the terminal, a client of the chat server\n\n\
 `<verb> --help` prints that verb's usage. Instances live in ~/trusty-agents/<instance>/.\n",
 );
 
@@ -103,6 +107,8 @@ enum Command {
     Approve,
     /// #11742: `list`, the instance homes.
     List,
+    /// #12453 I6: `tui [--url <server>]`, the terminal chat.
+    Tui,
     Unknown(String),
 }
 
@@ -130,6 +136,7 @@ fn classify(args: &[String]) -> Command {
         Some("handoff") => Command::Handoff,
         Some("approve") => Command::Approve,
         Some("list") => Command::List,
+        Some("tui") => Command::Tui,
         Some(other) => Command::Unknown(other.to_string()),
     }
 }
@@ -175,6 +182,7 @@ pub async fn run() -> Result<()> {
         Command::Handoff => run_handoff(&args[2..]).await,
         Command::Approve => run_approve(&args[2..]).await,
         Command::List => run_list(),
+        Command::Tui => Ok(crate::tui::run(&args[2..]).await?),
         Command::Unknown(arg) => {
             eprint!("{USAGE}");
             anyhow::bail!(
@@ -194,6 +202,7 @@ fn hand_parsed_verb(command: &Command) -> Option<Verb> {
         Command::Approve => Some(Verb::Approve),
         Command::List => Some(Verb::List),
         Command::McpServe => Some(Verb::McpServe),
+        Command::Tui => Some(Verb::Tui),
         _ => None,
     }
 }
@@ -455,6 +464,10 @@ mod tests {
         );
         assert_eq!(classify(&argv(&["mcp-serve", "-V"])), Command::Version);
         assert_eq!(classify(&argv(&["ask", "izzie", "hi"])), Command::Ask);
+        assert_eq!(
+            classify(&argv(&["tui", "--url", "http://127.0.0.1:9"])),
+            Command::Tui
+        );
         assert_eq!(
             classify(&argv(&["ask-daemon", "izzie"])),
             Command::AskDaemon

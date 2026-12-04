@@ -83,6 +83,8 @@ pub mod state_writer;
 pub mod stores;
 pub mod tls;
 pub mod tools;
+// #12453 I6: `ta tui`, an HTTP client of the chat server.
+pub mod tui;
 pub mod untrusted;
 pub mod usage;
 

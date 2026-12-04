@@ -1,0 +1,261 @@
+//! Tests of `ta tui`'s screens and keys, with no terminal and no server (#12453 I6).
+
+use super::*;
+use crate::tui::model::{AssistantInfo, ProducedFile, ThreadEvent};
+
+fn summary(
+    id: &str,
+    assistant: &str,
+    project: &str,
+    parent: Option<&str>,
+    updated: f64,
+) -> ThreadSummary {
+    ThreadSummary {
+        id: id.into(),
+        assistant: assistant.into(),
+        name: format!("name {id}"),
+        project: project.into(),
+        project_source: "unsorted".into(),
+        parent: parent.map(str::to_string),
+        updated,
+    }
+}
+
+fn app_with_threads() -> App {
+    let mut app = App::default();
+    app.apply(Msg::Assistants(AssistantList {
+        default: "a".into(),
+        assistants: vec![
+            AssistantInfo {
+                id: "a".into(),
+                name: "Alpha".into(),
+            },
+            AssistantInfo {
+                id: "b".into(),
+                name: "Beta".into(),
+            },
+        ],
+    }));
+    app.apply(Msg::Threads(ThreadList {
+        threads: vec![
+            summary("t2", "b", "P2", None, 2.0),
+            summary("t1", "a", "P1", None, 1.0),
+        ],
+        assistants: vec!["a".into(), "b".into()],
+    }));
+    app
+}
+
+fn open(app: &mut App, id: &str, assistant: &str) {
+    app.apply(Msg::Opened(Thread {
+        id: id.into(),
+        assistant: assistant.into(),
+        name: "Old name".into(),
+        project: "Unsorted".into(),
+        project_source: "unsorted".into(),
+        ..Thread::default()
+    }));
+}
+
+#[test]
+fn the_threads_view_toggles_filters_and_opens() {
+    let mut app = app_with_threads();
+    assert_eq!(
+        app.start(),
+        [Effect::LoadAssistants, Effect::LoadThreads(None)]
+    );
+    assert_eq!(app.screen, Screen::Threads);
+    assert!(matches!(app.rows()[0], ListRow::Header(ref p) if p == "P2"));
+    app.key(Key::Tab);
+    assert_eq!(app.tab, ListTab::Threads);
+    assert_eq!(
+        app.key(Key::Char('f')),
+        [Effect::LoadThreads(Some("a".into()))]
+    );
+    assert_eq!(
+        app.key(Key::Char('f')),
+        [Effect::LoadThreads(Some("b".into()))]
+    );
+    assert_eq!(app.key(Key::Char('f')), [Effect::LoadThreads(None)]);
+    app.key(Key::Down);
+    assert_eq!(
+        app.key(Key::Enter),
+        [Effect::Open {
+            assistant: "a".into(),
+            id: "t1".into()
+        }]
+    );
+}
+
+#[test]
+fn new_thread_asks_no_project_and_opens_the_thread() {
+    let mut app = app_with_threads();
+    assert_eq!(app.key(Key::Char('n')), [Effect::NewThread("a".into())]);
+    let created = summary("t3", "a", "Unsorted", None, 3.0);
+    assert_eq!(
+        app.apply(Msg::Created(created)),
+        [Effect::Open {
+            assistant: "a".into(),
+            id: "t3".into()
+        }]
+    );
+    open(&mut app, "t3", "a");
+    assert_eq!(app.screen, Screen::Thread);
+    assert_eq!(app.focus, Focus::Input);
+}
+
+#[test]
+fn a_sent_message_streams_folds_its_work_and_renames_the_thread() {
+    let mut app = app_with_threads();
+    open(&mut app, "t1", "a");
+    for c in "hello".chars() {
+        app.key(Key::Char(c));
+    }
+    assert_eq!(
+        app.key(Key::Enter),
+        [Effect::Send {
+            assistant: "a".into(),
+            thread: Some("t1".into()),
+            text: "hello".into()
+        }]
+    );
+    let started = TurnStarted {
+        turn_id: "turn_1".into(),
+        thread: summary("t1", "a", "Unsorted", None, 4.0),
+    };
+    assert_eq!(
+        app.apply(Msg::Started {
+            started,
+            text: "hello".into()
+        }),
+        [Effect::Stream {
+            assistant: "a".into(),
+            turn_id: "turn_1".into()
+        }]
+    );
+    for ev in [
+        StreamEvent::Chunk("Looking. ".into()),
+        StreamEvent::Tool { running: true },
+        StreamEvent::Tool { running: false },
+        StreamEvent::File(ProducedFile {
+            name: "plan.md".into(),
+            kind: "text".into(),
+            url: "/api/f".into(),
+            ..ProducedFile::default()
+        }),
+        StreamEvent::Chunk("Done.".into()),
+        StreamEvent::Thread(ThreadEvent {
+            id: "t1".into(),
+            name: "New name".into(),
+            project: "P1".into(),
+            project_source: "root".into(),
+        }),
+    ] {
+        assert!(app.apply(Msg::Stream(ev)).is_empty());
+    }
+    let live = app.live.as_ref().expect("streaming").as_turn();
+    assert_eq!(
+        live.work
+            .iter()
+            .map(|s| s.kind.as_str())
+            .collect::<Vec<_>>(),
+        ["text", "tool"]
+    );
+    assert_eq!(live.result.as_deref(), Some("Done."));
+    let t = app.thread.as_ref().expect("thread");
+    assert_eq!((t.name.as_str(), t.project.as_str()), ("New name", "P1"));
+    assert!(
+        app.items
+            .iter()
+            .any(|i| i.id == "t1" && i.name == "New name")
+    );
+    assert!(app.transcript().iter().any(|l| l.text == "▸ Working…"));
+    // done: the saved thread is read again, and only it stays on screen
+    assert_eq!(
+        app.apply(Msg::Stream(StreamEvent::Done)),
+        [Effect::Open {
+            assistant: "a".into(),
+            id: "t1".into()
+        }]
+    );
+    assert!(app.live.is_none());
+}
+
+#[test]
+fn a_fold_opens_on_enter_and_an_image_opens_in_the_viewer() {
+    let mut app = app_with_threads();
+    let turn = Turn {
+        turn_id: "turn_1".into(),
+        text: "board".into(),
+        state: "done".into(),
+        worked_ms: Some(2000.0),
+        files: vec![ProducedFile {
+            name: "board.png".into(),
+            kind: "image".into(),
+            url: "/api/assistants/b/threads/t2/files/board.png".into(),
+            width: Some(24),
+            height: Some(16),
+            ..ProducedFile::default()
+        }],
+        ..Turn::default()
+    };
+    app.apply(Msg::Opened(Thread {
+        id: "t2".into(),
+        assistant: "b".into(),
+        turns: vec![turn],
+        ..Thread::default()
+    }));
+    assert!(app.transcript().iter().any(|l| l.text == "▸ Worked for 2s"));
+    app.key(Key::Tab);
+    app.key(Key::Enter);
+    assert!(app.transcript().iter().any(|l| l.text == "▾ Worked for 2s"));
+    app.key(Key::Down);
+    assert_eq!(
+        app.key(Key::Char('o')),
+        [Effect::View(
+            "/api/assistants/b/threads/t2/files/board.png".into()
+        )]
+    );
+}
+
+#[test]
+fn the_project_is_reselected_from_the_list() {
+    let mut app = app_with_threads();
+    open(&mut app, "t1", "a");
+    assert!(
+        app.project_line()
+            .starts_with("project: Unsorted (no folder or default)")
+    );
+    assert_eq!(app.key(Key::Ctrl('p')), [Effect::LoadProjects("a".into())]);
+    app.apply(Msg::Projects(vec!["notes".into(), "Unsorted".into()]));
+    assert_eq!((app.screen, app.project_sel), (Screen::Picker, 1));
+    app.key(Key::Up);
+    assert_eq!(
+        app.key(Key::Enter),
+        [Effect::SetProject {
+            assistant: "a".into(),
+            id: "t1".into(),
+            project: "notes".into()
+        }]
+    );
+    let mut moved = summary("t1", "a", "notes", None, 5.0);
+    moved.project_source = "manual".into();
+    moved.name = "Old name".into();
+    app.apply(Msg::ProjectSet(moved));
+    assert!(
+        app.project_line()
+            .starts_with("project: notes (chosen by you)")
+    );
+}
+
+#[test]
+fn a_failed_send_clears_the_pending_turn() {
+    let mut app = app_with_threads();
+    open(&mut app, "t1", "a");
+    app.key(Key::Char('x'));
+    app.key(Key::Enter);
+    assert!(app.live.is_some());
+    app.apply(Msg::Failed("/api/chat/turn answered 400".into()));
+    assert!(app.live.is_none());
+    assert!(app.status.contains("400"));
+}

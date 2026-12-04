@@ -93,6 +93,23 @@ Run one instance's ask daemon. `",
 Options:\n  -h, --help  Print this help\n",
 );
 
+/// `ta tui`'s usage text (#12453 I6).
+const TUI_USAGE: &str = concat!(
+    "Usage: ",
+    env!("TA_BIN_NAME"),
+    " tui [--url <server>]\n\n\
+The Trusty Assistants chat in the terminal: the threads view (Projects or\n\
+Threads), a thread's transcript with its work folded, and the message box.\n\
+It is a client of the chat server the web page uses and opens no port.\n\n\
+Options:\n  \
+--url <server>  The chat server (default http://127.0.0.1:47617)\n  \
+-h, --help      Print this help\n\n\
+Keys: Tab toggles Projects/Threads, f filters by assistant, n starts a\n\
+thread, Enter opens; in a thread Enter sends, Tab moves to the transcript\n\
+(Enter opens a fold, o opens an image), Ctrl-P re-selects the project,\n\
+Ctrl-T or Esc returns to the threads, Ctrl-C quits.\n",
+);
+
 /// A verb whose argv `ta` parses by hand and so owns its help text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Verb {
@@ -103,6 +120,7 @@ pub(crate) enum Verb {
     Approve,
     List,
     McpServe,
+    Tui,
 }
 
 /// The usage text `<verb> --help` prints.
@@ -115,6 +133,7 @@ pub(crate) fn verb_usage(verb: Verb) -> &'static str {
         Verb::Approve => APPROVE_USAGE,
         Verb::List => LIST_USAGE,
         Verb::McpServe => MCP_SERVE_USAGE,
+        Verb::Tui => TUI_USAGE,
     }
 }
 
@@ -153,7 +172,7 @@ pub(crate) fn wants_help(verb: Verb, tail: &[String]) -> bool {
                 }
             }
         }
-        Verb::AskDaemon | Verb::Approve | Verb::List | Verb::McpServe => {
+        Verb::AskDaemon | Verb::Approve | Verb::List | Verb::McpServe | Verb::Tui => {
             tail.iter().take_while(|w| w.as_str() != "--").any(is_help)
         }
     }
