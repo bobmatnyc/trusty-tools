@@ -272,7 +272,8 @@ class Handler(BaseHTTPRequestHandler):
         shown = dashboard_harness.shown_names(read("dashboard-live.json"), read("dashboard-feed.json"))   # only the sessions build() serves spend the git budget
         wt = dashboard_harness.collect_worktrees(shown, pane, cwds)
         return dashboard_harness.build(sv.inbox, sv.claude_projects, sdocs, idocs, project_cwds=cwds, roots=roots, goal_docs=gdocs,
-                                       user_state=ustate, tmux=dashboard_harness.tmux_sessions(), worktrees=wt, worktrees_partial=wt.partial)
+                                       user_state=ustate, tmux=dashboard_harness.tmux_sessions(), worktrees=wt, worktrees_partial=wt.partial,
+                                       daemon_sessions=dashboard_harness.daemon_sessions_path())   # the tm daemon's records: orphan reason, current vs earlier session
 
     def _file(self, path):
         """Serve /files/local/briefs/<rel>. Anything that does not resolve to a regular file

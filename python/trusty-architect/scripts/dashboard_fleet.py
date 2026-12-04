@@ -309,14 +309,18 @@ def session_sid_dirs(rows, names):
     return seen
 
 
-def session_agent_ids(projects_dir, rows, names):
-    """{tmux session: {agent id}} for the sessions in `names`. Pre: rows are events.jsonl dicts; an id is the text after `agent-`."""
+def session_agent_ids(projects_dir, rows, names, sid_of=None):
+    """{tmux session: {agent id}} for the sessions in `names`. Pre: rows are events.jsonl dicts; an id is the text after `agent-`.
+    sid_of, when a dict, is filled with {(tmux session, agent id): Claude session id or None}: the subagents dir is authoritative, else the event row's id.
+    Test: tests/test_dashboard_former.py::TestEra::test_agent_worktrees_carry_their_session_and_era"""
     out = {n: set() for n in names}
+    sid_of = {} if sid_of is None else sid_of
     for r in rows or []:
         s, cwd = (r.get("tmux_session"), r.get("cwd")) if isinstance(r, dict) else (None, None)
         m = _AGENT_CWD.search(cwd) if isinstance(s, str) and s in out and isinstance(cwd, str) else None
         if m:
             out[s].add(m.group(1))   # the subagent's own hook event: its cwd is the worktree it created
+            sid_of.setdefault((s, m.group(1)), r.get("session_id") if _safe(r.get("session_id")) else None)
     for s, pairs in session_sid_dirs(rows, out).items():
         for sid, d in pairs:
             try:
@@ -324,6 +328,7 @@ def session_agent_ids(projects_dir, rows, names):
                     m = _AGENT_FILE.match(e.name)
                     if m:
                         out[s].add(m.group(1))
+                        sid_of[(s, m.group(1))] = sid
             except OSError:
                 continue   # no subagents dir: the session spawned none
     return out

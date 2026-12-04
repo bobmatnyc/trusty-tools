@@ -6,7 +6,8 @@ What: finished_agents lists every agent-<id>.jsonl under <projects>/<encoded cwd
 pairs, minus the agents shown as running; per agent: type and task from agent-<id>.meta.json, finish time (the last record time in the
 transcript tail, else the file mtime), context size at the last request and, for a transcript that fits the read window, the output-token sum.
 worktree_index and the entry's worktree_path / worktree_exists cross-reference the worktree rows already collected: no git call.
-earlier_finished_agents does the same for the sessions of the earlier-sessions list. Cost: one directory listing per pair, one stat per
+earlier_finished_agents does the same per former tmux session (one entry merging all its Claude session ids, with the orphan reason from
+dashboard_former), also when no agent worktree of it remains. Cost: one directory listing per pair, one stat per
 file, then for the FIN_CAP newest files one meta read (META_MAX) and one tail read (FIN_TAIL); a result is kept by (size, mtime) because a
 finished transcript does not change. A field that cannot be derived is left out. A failure (unreadable or malformed file, bad mtime,
 non-UTF-8 session id) gives fewer entries or fewer fields and one deduplicated stderr line; nothing raises.
@@ -18,13 +19,16 @@ import os
 import re
 import sys
 
-from dashboard_fleet import _AGENT_FILE, _WT_DIR, _safe
+from dashboard_fleet import _AGENT_FILE, _WT_DIR, POLLER, SID_SCANS, _safe
+from dashboard_former import orphan_of
 from dashboard_harness_base import _iso, encode_cwd, fold_worktree, one_line
 
 FIN_CAP = 20            # most recent finished agents listed per session; `total` carries the full count
 FIN_TAIL = 64 * 1024    # bytes read from the end of one transcript; a file this small is read whole
 META_MAX = 16 * 1024    # bytes read from one meta file
-FIN_OWNERS = 10         # earlier sessions (newest first) whose finished agents are listed
+FIN_OWNERS = 10         # former tmux sessions (newest first) listed with their finished agents
+SESSION_IDS = 20        # Claude session ids named per former session; `session_count` carries the full count
+ARCHITECT = os.environ.get("ARCHITECT_SESSION") or "tm-architect"   # infrastructure like the poller: never a former PM session
 _WT_MARK = "/.claude/worktrees/"
 _TOKEN_KEYS = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 _scandir, _open = os.scandir, open   # seams for the failure-arm tests
@@ -210,26 +214,50 @@ def finished_agents(projects_dir, pairs, running, idx):
     return {"total": len(found), "items": items}
 
 
-def earlier_finished_agents(projects_dir, ev_rows, earlier, idx):
-    """[{tmux_session, session_id, last_event, total, items}] for the Claude sessions behind earlier_agent_worktrees, newest first, at most FIN_OWNERS.
-    Pre: `earlier` is earlier_agent_worktrees' result. Dirs searched: the encoded repo of each listed worktree and the cwd of every events row of that id.
-    Post: a session with no finished agent is left out. Test: tests/test_dashboard_finished.py::TestCollection::test_earlier_sessions_list_their_finished_agents"""
-    owners = {}
+def _former_owners(ev_rows, earlier, shown):
+    """{key: {tmux_session, sids: {Claude session id: last event epoch|None}, pairs: {(sid, dir)}, last_event, wt}}, one per former tmux session.
+    A former session is a tmux name in the events rows (or an earlier-worktree owner) that no shown row carries, the poller and the Architect
+    aside; an owner with no tmux name is keyed by its Claude session id. wt: it owns a listed earlier worktree."""
+    skip, owners = set(shown or ()) | {POLLER, ARCHITECT}, {}
+
+    def add(tmux, sid, when, d, wt=False):
+        if not _clean(sid) or not isinstance(d, str):
+            return
+        tmux = tmux if isinstance(tmux, str) else None
+        o = owners.setdefault(tmux or "\0" + sid, {"tmux_session": tmux, "sids": {}, "pairs": set(), "last_event": None, "wt": False})
+        o["sids"][sid] = max(o["sids"].get(sid) or 0, when or 0) or None
+        o["pairs"].add((sid, d))
+        o["last_event"] = max(o["last_event"] or 0, when or 0) or None
+        o["wt"] = o["wt"] or wt
     for g in earlier or []:
         for w in (g.get("worktrees") or []) if isinstance(g, dict) else []:
-            sid = w.get("session_id") if isinstance(w, dict) else None
-            if not _clean(sid) or not isinstance(g.get("repo"), str):
-                continue
-            o = owners.setdefault(sid, {"tmux_session": None, "last_event": None, "dirs": set()})
-            o["dirs"].add(fold_worktree(encode_cwd(g["repo"])))
-            o["tmux_session"] = o["tmux_session"] or w.get("tmux_session")
-            o["last_event"] = max(o["last_event"] or 0, w.get("last_event") or 0) or None
+            if isinstance(w, dict) and isinstance(g.get("repo"), str) and w.get("tmux_session") not in skip:
+                add(w.get("tmux_session"), w.get("session_id"), w.get("last_event"), fold_worktree(encode_cwd(g["repo"])), True)
     for r in ev_rows or []:
-        if isinstance(r, dict) and r.get("session_id") in owners and isinstance(r.get("cwd"), str):
-            owners[r["session_id"]]["dirs"].add(fold_worktree(encode_cwd(r["cwd"])))
-    out = []
-    for sid, o in sorted(owners.items(), key=lambda kv: (-(kv[1]["last_event"] or 0), kv[0]))[:FIN_OWNERS]:
-        fin = finished_agents(projects_dir, {(sid, d) for d in o["dirs"]}, set(), idx)
-        if fin["total"]:
-            out.append({"tmux_session": o["tmux_session"], "session_id": sid, "last_event": o["last_event"], **fin})
+        s = r.get("tmux_session") if isinstance(r, dict) else None
+        if isinstance(s, str) and s not in skip and isinstance(r.get("cwd"), str):
+            add(s, r.get("session_id"), _epoch(_iso(r.get("ts"))), fold_worktree(encode_cwd(r["cwd"])))
+    return owners
+
+
+def earlier_finished_agents(projects_dir, ev_rows, earlier, idx, shown=(), records=None):
+    """[{tmux_session, session_id, session_ids, session_count, last_event, total, items, orphan}] one per former tmux session (all its Claude session ids
+    merged; session_id is the newest, session_ids at most SESSION_IDS newest first), newest first, at most FIN_OWNERS.
+    Pre: `earlier` is earlier_agent_worktrees' result, `shown` the shown session names, `records` daemon_records' result (None: orphan "unknown").
+    Post: a former session is listed when it has finished agents or an earlier worktree, whether or not any worktree remains on disk; owners of an earlier
+    worktree are tried first; orphan is orphan_of's dict; at most SID_SCANS (session id, dir) listings per call.
+    Test: tests/test_dashboard_finished.py::TestCollection::test_earlier_sessions_list_their_finished_agents, tests/test_dashboard_former.py::TestFormer"""
+    out, left = [], SID_SCANS
+    for o in sorted(_former_owners(ev_rows, earlier, shown).values(), key=lambda o: (not o["wt"], -(o["last_event"] or 0), o["tmux_session"] or "", min(o["sids"]))):
+        if len(out) >= FIN_OWNERS or left <= 0:
+            break
+        pairs = sorted(o["pairs"])[:left]
+        left -= len(pairs)
+        fin = finished_agents(projects_dir, pairs, set(), idx)
+        if not (fin["total"] or o["wt"]):
+            continue
+        sids = sorted(o["sids"], key=lambda s: (-(o["sids"][s] or 0), s))
+        out.append({"tmux_session": o["tmux_session"], "session_id": sids[0], "session_ids": sids[:SESSION_IDS], "session_count": len(sids),
+                    "last_event": o["last_event"], **fin, "orphan": orphan_of(records, o["tmux_session"], o["last_event"])})
+    out.sort(key=lambda e: (-(e["last_event"] or 0), e["tmux_session"] or "", e["session_id"]))
     return out

@@ -166,7 +166,7 @@ html.kiosk #khint{display:block;position:fixed;z-index:6;left:10px;bottom:8px;fo
 <div id="viewer" hidden role="dialog" aria-modal="true" aria-labelledby="vtitle"><div id="vbox"><header><b id="vtitle"></b><button class="ctl dact" id="vdiff" type="button" aria-pressed="false">Diff</button><button class="ctl" id="vclose" type="button">Close</button></header><div id="vbody" tabindex="0"></div></div></div>
 <div class="scrim" id="scrim" hidden></div>
 <aside id="side" aria-label="Events and docs">
-  <div class="tabs" role="tablist"><button class="sclose" id="sclose" type="button" aria-label="Close panel" title="Close panel">&times;</button><button role="tab" id="tab-ev" aria-selected="true" data-tab="ev">Events</button><button role="tab" id="tab-docs" aria-selected="false" data-tab="docs">Docs <span id="ndocs"></span></button><button role="tab" id="tab-wt" aria-selected="false" data-tab="wt" title="Agent worktrees of sessions that are no longer shown">Worktrees <span id="nwt"></span></button></div>
+  <div class="tabs" role="tablist"><button class="sclose" id="sclose" type="button" aria-label="Close panel" title="Close panel">&times;</button><button role="tab" id="tab-ev" aria-selected="true" data-tab="ev">Events</button><button role="tab" id="tab-docs" aria-selected="false" data-tab="docs">Docs <span id="ndocs"></span></button><button role="tab" id="tab-wt" aria-selected="false" data-tab="wt" title="Former sessions that are no longer shown: why each is left over, its agent worktrees and finished agents">Worktrees <span id="nwt"></span></button></div>
   <div id="fbar" hidden></div>
   <div id="sbody" role="tabpanel" tabindex="0"></div>
 </aside>
@@ -342,7 +342,7 @@ function worktreesView(h) {
   const x = (h.wt || []).filter((w) => w && w.current)[0], ag = (h.awt || []).filter((w) => w && w.path);
   if (!x && !ag.length) return "";
   return '<div><h3>Worktrees</h3><div class="alist">' + (x ? wtRow(x, true) : "") +
-    (ag.length ? '<details class="wtag" open><summary>Agent worktrees (' + ag.length + ")</summary>" + ag.map((w) => wtRow(w, false)).join("") + "</details>" : "") + "</div></div>";
+    (ag.length ? '<details class="wtag" open><summary>Agent worktrees (' + ag.length + ")</summary>" + ag.map((w) => wtRow(w, false, w.era === "earlier" ? "earlier session" : "")).join("") + "</details>" : "") + "</div></div>";
 }
 /* "Finished agents (N)", collapsed: the subagents no longer running, newest first (GET /api/harness finished_agents {total, items}; earlier sessions' under earlier_finished_agents).
    N is the full count, the list the newest few; a field the server could not derive is absent and shown as nothing. The drawer and the side panel are rebuilt on every poll,
@@ -350,7 +350,7 @@ function worktreesView(h) {
 const finOpen = new Set();
 function finRow(a) {
   const id8 = String(a.id).slice(0, 8), at = evWhen(a.finished);
-  const bits = [at ? "finished " + at : "", a.tokens != null ? kt(a.tokens) + " tokens" : "", a.ctx_k != null ? "context " + a.ctx_k + "k" : ""].filter(Boolean).join(" · ");
+  const bits = [at ? "finished " + at : "", a.tokens != null ? kt(a.tokens) + " tokens" : "", a.ctx_k != null ? "context " + a.ctx_k + "k" : "", a.era === "earlier" ? "earlier session" : ""].filter(Boolean).join(" · ");
   const wt = a.worktree_path ? "worktree " + (a.worktree_exists === true ? "exists" : a.worktree_exists === false ? "removed" : "unchecked") + ": " + a.worktree_path : "";
   return '<div class="arow fa"><span class="ty">' + esc(a.type || "") + '</span><span class="tk">' + esc(a.task || (a.type ? "" : "agent " + id8)) + '</span><span class="st">' + esc(bits) + "</span>" + (wt ? '<span class="wp wown">' + esc(wt) + "</span>" : "") + "</div>";
 }
@@ -893,17 +893,35 @@ function earlierRepos(snap) {
     .map((g) => ({ repo: g.repo, wts: g.worktrees.filter((w) => w && w.path) })).filter((g) => g.wts.length);
 }
 function earlierCount(snap) { return earlierRepos(snap).reduce((a, g) => a + g.wts.length, 0); }
-function earlierFinished(snap) {   /* each earlier session's finished agents, under its worktrees */
-  return (Array.isArray(snap && snap.earlier_finished_agents) ? snap.earlier_finished_agents : []).filter((o) => o && typeof o.session_id === "string")
-    .map((o) => finBlock(o, "e:" + o.session_id, "Finished agents of " + (o.tmux_session || "unknown tmux session") + " · session " + o.session_id)).join("");
+/* GET /api/harness earlier_agent_worktrees (per repository) and earlier_finished_agents (per former tmux session, with `orphan`) grouped by tmux name; an owner with no tmux name is grouped by its Claude session id */
+function earlierGroups(snap) {
+  const out = [], by = {};
+  const grp = (tmux, sid) => { const k = typeof tmux === "string" && tmux ? "t:" + tmux : "s:" + sid; if (!by[k]) { by[k] = { tmux: k[0] === "t" ? tmux : null, sids: [], last: null, e: null, wts: [] }; out.push(by[k]); } return by[k]; };
+  const add = (g, sid) => { if (typeof sid === "string" && sid && !g.sids.includes(sid)) g.sids.push(sid); };
+  (Array.isArray(snap && snap.earlier_finished_agents) ? snap.earlier_finished_agents : []).filter((o) => o && typeof o.session_id === "string").forEach((o) => {
+    const g = grp(o.tmux_session, o.session_id);
+    g.e = o; g.last = o.last_event;
+    (Array.isArray(o.session_ids) && o.session_ids.length ? o.session_ids : [o.session_id]).forEach((s) => add(g, s));
+  });
+  earlierRepos(snap).forEach((r) => r.wts.forEach((w) => { const g = grp(w.tmux_session, w.session_id); add(g, w.session_id); if (g.last == null) g.last = w.last_event; g.wts.push(w); }));
+  return out;
+}
+/* why a former session is left over (server `orphan`: text, stop_cause, terminal_at); "" when absent */
+function orphanLine(e) {
+  const o = e && e.orphan;
+  if (!o || typeof o.text !== "string" || !o.text) return "";
+  const at = evWhen(o.terminal_at);
+  return [o.text, o.stop_cause ? "stop cause " + o.stop_cause : "", at ? "ended " + at : ""].filter(Boolean).join(" · ");
 }
 function sideWorktrees(snap) {
-  const repos = earlierRepos(snap);
-  if (!repos.length) return '<div class="empty">No earlier sessions\' agent worktrees.</div>';
-  return "<h3>Earlier sessions' agent worktrees (" + earlierCount(snap) + ")</h3>" + repos.map((g) => '<div class="wtrepo">' + esc(g.repo) + "</div>" + '<div class="alist">' + g.wts.map((w) => {
-    const at = evWhen(w.last_event);
-    return wtRow(w, false, (w.tmux_session ? w.tmux_session : "tmux session unknown") + " · session " + (w.session_id || "") + (at ? " · last event " + at : ""));
-  }).join("") + "</div>").join("") + earlierFinished(snap);
+  const groups = earlierGroups(snap);
+  if (!groups.length) return '<div class="empty">No earlier sessions\' agent worktrees.</div>';
+  return "<h3>Earlier sessions' agent worktrees (" + earlierCount(snap) + ") · " + groups.length + " former session" + (groups.length === 1 ? "" : "s") + "</h3>" + groups.map((g) => {
+    const at = evWhen(g.last), why = orphanLine(g.e);
+    return '<div class="wtrepo">' + esc(g.tmux || "tmux session unknown") + (why ? " · " + esc(why) : "") + "</div>" +
+      '<div class="empty">' + (g.sids.length > 1 ? "sessions " : "session ") + esc(g.sids.join(", ")) + (at ? " · last event " + esc(at) : "") + "</div>" +
+      (g.wts.length ? '<div class="alist">' + g.wts.map((w) => wtRow(w, false)).join("") + "</div>" : "") + finBlock(g.e, "e:" + (g.tmux || g.sids[0]), "Finished agents");
+  }).join("");
 }
 async function loadDiff(id) {
   const df = diffs[id] || (diffs[id] = {});
@@ -933,7 +951,7 @@ function renderSide() {
   const nd = docsOf(snap).length;
   $("ndocs").textContent = nd ? "(" + nd + ")" : "";
   const top = b.scrollTop;
-  const nw = earlierCount(snap);
+  const nw = earlierGroups(snap).length;   /* former sessions, with or without a worktree left */
   $("nwt").textContent = nw ? "(" + nw + ")" : "";
   b.innerHTML = side.tab === "ev" ? sideEvents(snap) : side.tab === "wt" ? sideWorktrees(snap) : sideDocs(snap);
   b.scrollTop = top;

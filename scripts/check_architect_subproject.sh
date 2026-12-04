@@ -195,6 +195,7 @@ scripts/dashboard_harness.py|crates/trusty-mpm/src/assets/architect/scripts/dash
 scripts/dashboard_routes.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_routes.py
 scripts/dashboard_fleet.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_fleet.py
 scripts/dashboard_finished.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_finished.py
+scripts/dashboard_former.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_former.py
 scripts/dashboard_harness_base.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_harness_base.py
 scripts/dashboard_mask.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_mask.py
 scripts/dashboard_pane_tail.py|crates/trusty-mpm/src/assets/architect/scripts/dashboard_pane_tail.py

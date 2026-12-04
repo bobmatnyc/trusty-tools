@@ -159,12 +159,15 @@ class TestCollection(Base):
         err = io.StringIO()
         with redirect_stderr(err):
             out = fin.earlier_finished_agents(self.proj, ev, earlier, idx)
-        self.assertEqual([(o["session_id"], o["tmux_session"], o["total"]) for o in out], [("sid-g2", "tm-gone", 1), ("sid-g1", "tm-gone", 2)])   # newest session first
-        self.assertEqual([i["id"] for i in out[1]["items"]], ["old222", "old111"])
-        self.assertEqual(out[1]["items"][1]["worktree_exists"], True)
+        # one entry per former tmux session: both Claude session ids merged, newest id first, every session id listed
+        self.assertEqual([(o["session_id"], o["session_ids"], o["tmux_session"], o["total"]) for o in out], [("sid-g2", ["sid-g2", "sid-g1"], "tm-gone", 3)])
+        self.assertEqual([i["id"] for i in out[0]["items"]], ["old333", "old222", "old111"])
+        self.assertEqual(out[0]["items"][2]["worktree_exists"], True)
         self.assertEqual(err.getvalue(), "")
-        self.assertEqual(fin.earlier_finished_agents(self.proj, ev, [], idx), [])
-        self.assertEqual(fin.earlier_finished_agents(self.proj, ev, [None, {"repo": 5}, {"repo": REPO, "worktrees": [None, 3]}], idx), [])
+        # no worktree left on disk: an events row alone makes tm-gone a former session with its agents; with no rows and no worktrees nothing is listed
+        self.assertEqual([(o["tmux_session"], o["total"]) for o in fin.earlier_finished_agents(self.proj, ev, [], idx)], [("tm-gone", 1)])
+        self.assertEqual(fin.earlier_finished_agents(self.proj, [], [], idx), [])
+        self.assertEqual(fin.earlier_finished_agents(self.proj, [], [None, {"repo": 5}, {"repo": REPO, "worktrees": [None, 3]}], idx), [])
         json.dumps(out)
 
     def test_the_snapshot_serves_the_fields_and_keeps_the_existing_ones(self):
@@ -327,11 +330,12 @@ const out = {};
 console.log(JSON.stringify(out));
 """
 ITEMS = {"total": 31, "items": [
-    {"id": "a1<b>0000", "session_id": "s1", "type": "code-critic", "task": "Review <i>x</i>", "finished": 1796292000, "finished_from": "record", "tokens": 1234, "ctx_k": 55.5,
+    {"id": "a1<b>0000", "session_id": "s1", "era": "earlier", "type": "code-critic", "task": "Review <i>x</i>", "finished": 1796292000, "finished_from": "record", "tokens": 1234, "ctx_k": 55.5,
      "worktree_path": "/w/app/.claude/worktrees/agent-a1<b>0000", "worktree_exists": True},
     {"id": "b2000000", "session_id": "s1", "finished": 1796292100, "worktree_path": "/w/app/.claude/worktrees/agent-b2000000", "worktree_exists": False},
     {"id": "c3000000", "session_id": "s1"}]}
-EARLIER = [{"tmux_session": "tm-gone", "session_id": "sid-g1", "last_event": 1796292000, **ITEMS}, {"tmux_session": None, "session_id": "sid-x", "last_event": None, "total": 1, "items": [ITEMS["items"][2]]}]
+ORPHAN = {"reason": "running_at_restart", "text": "running at restart, not recovered", "state": "decommissioned", "stop_cause": "unexpected", "terminal_at": 1796292100}
+EARLIER = [{"tmux_session": "tm-gone", "session_id": "sid-g1", "session_ids": ["sid-g1", "sid-g0"], "last_event": 1796292000, "orphan": ORPHAN, **ITEMS}, {"tmux_session": None, "session_id": "sid-x", "last_event": None, "total": 1, "items": [ITEMS["items"][2]]}]
 WTS = [{"repo": "/w/app", "worktrees": [{"path": "/w/app/.claude/worktrees/agent-a1", "branch": "b", "short": "1", "detached": False, "tmux_session": "tm-gone", "session_id": "sid-g1", "last_event": None, "last_event_from": None}]}]
 
 
@@ -344,7 +348,7 @@ class TestPages(unittest.TestCase):
 
     def test_root_page_lists_finished_agents_collapsed_escaped_and_persisted(self):
         src = open(INDEX, encoding="utf-8").read()
-        for needle in ("finishedAgentsEl(s)", "x.finished_agents", "d.earlier_finished_agents", "earlierWorktreesEl(wtEarlier, finEarlier)", '"sfa:" + s.id', '"sfa:earlier:" + o.session_id'):
+        for needle in ("finishedAgentsEl(s)", "x.finished_agents", "d.earlier_finished_agents", "earlierWorktreesEl(wtEarlier, finEarlier)", '"sfa:" + s.id', '"sfa:earlier:" + (g.tmux || g.sids[0])'):
             self.assertIn(needle, src)
         a, b = src.index("const wtRef = "), src.index("function renderSession(")
         wtmap = "const wtMap = %s;\n" % json.dumps({"tm-a": {"cur": None, "agents": [], "fin": ITEMS}, "tm-n": {"cur": None, "agents": [], "fin": None}})
@@ -361,18 +365,22 @@ class TestPages(unittest.TestCase):
         self.assertIn("worktree removed: /w/app/.claude/worktrees/agent-b2000000", v)
         self.assertRegex(v, r"finished \d{4}-\d{2}-\d{2} T:2026-12-03T10:00")   # local date, then localTime
         self.assertIn("agent c3000000", v)   # no type and no task: the id, nothing invented
+        self.assertEqual(v.count("earlier session"), 1)   # only the entry of an earlier Claude session is tagged; current and unlabelled stay plain
         self.assertEqual(got["bound"], [["sfa:ida", False]])
         self.assertIsNone(got["none"])
         self.assertIsNone(got["missing"])
-        self.assertIn("Finished agents of tm-gone · session sid-g1 (31)", got["e"])
-        self.assertIn("Finished agents of unknown tmux session · session sid-x (1)", got["e"])
-        self.assertEqual(got["ebound"], [["swt:earlier", False], ["sfa:earlier:sid-g1", False], ["sfa:earlier:sid-x", False]])
+        self.assertIn("Finished agents (31)", got["e"])   # one block per former tmux session, merged by its name
+        self.assertIn("tm-gone  ·  running at restart, not recovered  ·  stop cause unexpected  ·  ended T:", got["e"])
+        self.assertIn("sessions sid-g1, sid-g0", got["e"])
+        self.assertIn("tmux session unknown", got["e"])
+        self.assertIn("session sid-x", got["e"])
+        self.assertEqual(got["ebound"], [["swt:earlier", False], ["sfa:earlier:tm-gone", False], ["sfa:earlier:sid-x", False]])
         self.assertNotIn("Finished agents", got["noFin"])
         self.assertTrue(got["junkFin"])
 
     def test_live_page_lists_finished_agents_collapsed_escaped_and_remembers_open_lists(self):
         src = open(LIVE, encoding="utf-8").read()
-        for needle in ("fin: s.finished_agents || null", "finView(h) + worktreesView(h)", "earlierFinished(snap)", "snap.earlier_finished_agents", 'addEventListener("toggle", trackFin, true)'):
+        for needle in ("fin: s.finished_agents || null", "finView(h) + worktreesView(h)", "earlierGroups(snap)", "snap.earlier_finished_agents", 'addEventListener("toggle", trackFin, true)'):
             self.assertIn(needle, src)
         w0, w1 = src.index("function wtRow("), src.index("function harnessView(")
         a, b = src.index("function evWhen("), src.index("async function loadDiff(")
@@ -390,12 +398,14 @@ class TestPages(unittest.TestCase):
         self.assertIn("1.2k tokens", v)
         self.assertIn("context 55.5k", v)
         self.assertIn("agent c3000000", v)
+        self.assertEqual(v.count("earlier session"), 1)   # only the entry of an earlier Claude session is tagged
         self.assertIn("<details", v)
         self.assertNotIn(" open", v.split("<summary>")[0])   # collapsed by default
         self.assertEqual(got["none"], ["", ""])
         self.assertIn('data-fo="h:tm-a" open', got["open"])   # a list the viewer opened stays open on the next build
-        self.assertIn("Finished agents of tm-gone", got["side"])
-        self.assertIn('data-fo="e:sid-g1"', got["side"])
+        self.assertIn("tm-gone · running at restart, not recovered · stop cause unexpected · ended S:", got["side"])
+        self.assertIn("sessions sid-g1, sid-g0", got["side"])
+        self.assertIn('data-fo="e:tm-gone"', got["side"])
         self.assertNotIn("Finished agents", got["sideNone"])
 
 

@@ -5864,31 +5864,50 @@ html.lib-strip.rd-open body { padding-right: 0; }
     const d = el("details", "swt-agents");
     bindOpen(d, "swt:" + s.id, false);   /* an opened list stays open across renders */
     d.appendChild(el("summary", null, "Agent worktrees (" + ag.length + ")"));
-    ag.forEach((w) => { const ref = wtRef(w); d.appendChild(el("div", "swt-row", txt(w.path) + (ref ? "  \u00b7  " + ref : ""))); });
+    ag.forEach((w) => { const ref = wtRef(w); d.appendChild(el("div", "swt-row", txt(w.path) + (ref ? "  \u00b7  " + ref : "") + eraTag(w))); });
     return d;
   }
-  /* "Earlier sessions' agent worktrees (N)": agent worktrees of sessions no row shows, per repository, with the owning tmux name (or "unknown"), Claude session id and its last event time.
-     GET /api/harness earlier_agent_worktrees; null for none. Text nodes only, never markup. Open state persists under swt:earlier. */
+  /* era: "earlier" marks an agent worktree or finished agent whose Claude session is not the session's current one (before a tm fleet restart or /clear); the current one stays untagged */
+  const eraTag = (x) => (x && x.era === "earlier" ? "  \u00b7  earlier session" : "");
+  /* "Earlier sessions' agent worktrees (N)": one block per former tmux session no row shows (or "tmux session unknown"): why it is left over, its Claude session ids, last event time,
+     its agent worktrees and its finished agents. GET /api/harness earlier_agent_worktrees and earlier_finished_agents; null for none. Text nodes only, never markup. Open state persists under swt:earlier. */
   function evTime(e) { const t = Number(e); if (e == null || !isFinite(t) || t <= 0) return ""; const d = new Date(t * 1000); return isNaN(d.getTime()) ? "" : localTime(d.toISOString()); }
   function earlierWorktreesEl(list, fin) {
     const repos = (Array.isArray(list) ? list : []).filter((g) => g && typeof g.repo === "string" && Array.isArray(g.worktrees)).map((g) => ({ repo: g.repo, wts: g.worktrees.filter((w) => w && w.path) })).filter((g) => g.wts.length);
-    if (!repos.length) return null;
+    const groups = earlierGroups(repos, fin);
+    if (!groups.length) return null;
     const d = el("details", "swt-agents swt-earlier");
     bindOpen(d, "swt:earlier", false);   /* an opened list stays open across renders */
-    d.appendChild(el("summary", null, "Earlier sessions' agent worktrees (" + repos.reduce((a, g) => a + g.wts.length, 0) + ")"));
-    repos.forEach((g) => {
-      d.appendChild(el("div", "swt-repo", g.repo));
-      g.wts.forEach((w) => {
-        const ref = wtRef(w), at = evTime(w.last_event);
-        d.appendChild(el("div", "swt-row", txt(w.path) + (ref ? "  ·  " + ref : "")));
-        d.appendChild(el("div", "swt-row swt-own", (w.tmux_session ? txt(w.tmux_session) : "tmux session unknown") + "  ·  session " + txt(w.session_id) + (at ? "  ·  last event " + at : "")));
-      });
-    });
-    (Array.isArray(fin) ? fin : []).filter((o) => o && typeof o.session_id === "string").forEach((o) => {   /* each earlier session's finished agents (GET /api/harness earlier_finished_agents) */
-      const f = finBlock(o, "sfa:earlier:" + o.session_id, "Finished agents of " + (o.tmux_session ? txt(o.tmux_session) : "unknown tmux session") + " · session " + txt(o.session_id));
+    d.appendChild(el("summary", null, "Earlier sessions' agent worktrees (" + repos.reduce((a, g) => a + g.wts.length, 0) + ") · " + groups.length + " former session" + (groups.length === 1 ? "" : "s")));
+    groups.forEach((g) => {   /* one block per former tmux session: why it is left over, its Claude session ids, its worktrees, its finished agents */
+      const at = evTime(g.last), why = orphanLine(g.e);
+      d.appendChild(el("div", "swt-repo", (g.tmux ? txt(g.tmux) : "tmux session unknown") + (why ? "  ·  " + why : "")));
+      d.appendChild(el("div", "swt-row swt-own", (g.sids.length > 1 ? "sessions " : "session ") + g.sids.map(txt).join(", ") + (at ? "  ·  last event " + at : "")));
+      g.wts.forEach((w) => { const ref = wtRef(w); d.appendChild(el("div", "swt-row", txt(w.path) + (ref ? "  ·  " + ref : ""))); });
+      const f = finBlock(g.e, "sfa:earlier:" + (g.tmux || g.sids[0]), "Finished agents");
       if (f) d.appendChild(f);
     });
     return d;
+  }
+  /* GET /api/harness earlier_agent_worktrees (per repository) and earlier_finished_agents (per former tmux session, with `orphan`) grouped by tmux name; an owner with no tmux name is grouped by its Claude session id */
+  function earlierGroups(repos, fin) {
+    const out = [], by = {};
+    const grp = (tmux, sid) => { const k = typeof tmux === "string" && tmux ? "t:" + tmux : "s:" + sid; if (!by[k]) { by[k] = { tmux: k[0] === "t" ? tmux : null, sids: [], last: null, e: null, wts: [] }; out.push(by[k]); } return by[k]; };
+    const add = (g, sid) => { if (typeof sid === "string" && sid && !g.sids.includes(sid)) g.sids.push(sid); };
+    (Array.isArray(fin) ? fin : []).filter((o) => o && typeof o.session_id === "string").forEach((o) => {
+      const g = grp(o.tmux_session, o.session_id);
+      g.e = o; g.last = o.last_event;
+      (Array.isArray(o.session_ids) && o.session_ids.length ? o.session_ids : [o.session_id]).forEach((s) => add(g, s));
+    });
+    repos.forEach((r) => r.wts.forEach((w) => { const g = grp(w.tmux_session, w.session_id); add(g, w.session_id); if (g.last == null) g.last = w.last_event; g.wts.push(w); }));
+    return out;
+  }
+  /* why a former session is left over (server `orphan`: text, stop_cause, terminal_at); "" when absent */
+  function orphanLine(e) {
+    const o = e && e.orphan;
+    if (!o || typeof o.text !== "string" || !o.text) return "";
+    const at = evTime(o.terminal_at);
+    return [txt(o.text), o.stop_cause ? "stop cause " + txt(o.stop_cause) : "", at ? "ended " + at : ""].filter(Boolean).join("  ·  ");
   }
   /* "Finished agents (N)", collapsed: the subagents that are no longer running, newest first (GET /api/harness finished_agents {total, items}); N is the full count, the list the newest few.
      A field the server could not derive is absent and shown as nothing. Text nodes only, never markup. Open state persists under sfa:<session id> (sfa:earlier:<id> in the earlier list). */
@@ -5903,7 +5922,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     const head = [a.type, a.task].map(txt).filter(Boolean).join("  ·  ") || "agent " + txt(a.id).slice(0, 8);
     const at = finTime(a.finished), tk = finK(a.tokens), cx = finK(a.ctx_k == null ? null : Number(a.ctx_k) * 1000);
     const wt = a.worktree_path ? "worktree " + (a.worktree_exists === true ? "exists" : a.worktree_exists === false ? "removed" : "unchecked") + ": " + txt(a.worktree_path) : "";
-    const bits = [at ? "finished " + at : "", tk ? tk + " tokens" : "", cx ? "context " + cx : "", wt].filter(Boolean);
+    const bits = [at ? "finished " + at : "", tk ? tk + " tokens" : "", cx ? "context " + cx : "", wt, a.era === "earlier" ? "earlier session" : ""].filter(Boolean);
     return bits.length ? [el("div", "swt-row", head), el("div", "swt-row swt-own", bits.join("  ·  "))] : [el("div", "swt-row", head)];
   }
   function finBlock(f, key, label) {

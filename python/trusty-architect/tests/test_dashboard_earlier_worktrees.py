@@ -236,9 +236,9 @@ class TestPages(unittest.TestCase):
         src = open(LIVE, encoding="utf-8").read()
         for needle in ('data-tab="wt"', "function sideWorktrees(snap)", "snap.earlier_agent_worktrees", "Earlier sessions"):
             self.assertIn(needle, src)
-        w0, w1 = src.index("function wtRow("), src.index("function worktreesView(")
+        w0, w1 = src.index("const finOpen = "), src.index("function harnessView(")   # finBlock, which the earlier list embeds
         a, b = src.index("function evWhen("), src.index("async function loadDiff(")
-        got = self.node(src[w0:w1] + src[a:b],'out.v = sideWorktrees({earlier_agent_worktrees: %s}); out.none = sideWorktrees({}); out.n = earlierCount({earlier_agent_worktrees: %s});' % (json.dumps(DATA), json.dumps(DATA)))
+        got = self.node("const kt = (n) => String(n);\n" + src[src.index("function wtRow("):src.index("function worktreesView(")] + src[w0:w1] + src[a:b],'out.v = sideWorktrees({earlier_agent_worktrees: %s}); out.none = sideWorktrees({}); out.n = earlierCount({earlier_agent_worktrees: %s});' % (json.dumps(DATA), json.dumps(DATA)))
         self.assertIn("agent-a1&lt;b&gt;", got["v"])
         self.assertNotIn("agent-a1<b>", got["v"])   # the raw markup never reaches the HTML string
         self.assertIn("tm-gone", got["v"])
