@@ -14,6 +14,15 @@
       "on_error": "fail_open"
     },
     {
+      "id": "secondary-guard-pre-tool",
+      "event": "PreToolUse",
+      "match": { "caller": "any" },
+      "action": "run",
+      "run": "secondary_guard",
+      "message": "secondary-guard: SU-20 guard (secondary-guard.sh pre-tool --role architect port)",
+      "on_error": "fail_closed"
+    },
+    {
       "id": "pending-answers-post-tool",
       "event": "PostToolUse",
       "match": { "caller": "any" },
@@ -29,6 +38,15 @@
       "action": "run",
       "run": "pending_dedupe",
       "message": "pending-answers hook (pending_hook_dedupe.py port)",
+      "on_error": "fail_open"
+    },
+    {
+      "id": "secondary-guard-prompt",
+      "event": "UserPromptSubmit",
+      "match": { "caller": "any" },
+      "action": "run",
+      "run": "secondary_guard",
+      "message": "secondary-guard prompt hook (secondary-guard.sh prompt port)",
       "on_error": "fail_open"
     },
     {

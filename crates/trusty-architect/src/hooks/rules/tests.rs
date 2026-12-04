@@ -40,7 +40,7 @@ fn denied_by(v: &Verdict) -> Option<String> {
 
 /// Why: the embedded set ships in the binary; a broken one would leave
 /// every hook ruleless. What: it parses, and carries the AC3 rule and the
-/// five built-in runs. Test: this test.
+/// seven built-in runs, the secondary guard's two included. Test: this test.
 #[test]
 fn the_embedded_set_loads() {
     let s = RuleSet::embedded().expect("embedded rules parse");
@@ -60,8 +60,10 @@ fn the_embedded_set_loads() {
     assert_eq!(
         runs,
         [
+            (Event::PreToolUse, Builtin::SecondaryGuard),
             (Event::PostToolUse, Builtin::PendingDedupe),
             (Event::UserPromptSubmit, Builtin::PendingDedupe),
+            (Event::UserPromptSubmit, Builtin::SecondaryGuard),
             (Event::SessionStart, Builtin::IlioStart),
             (Event::Stop, Builtin::DashFooter),
             (Event::Stop, Builtin::IlioStop),

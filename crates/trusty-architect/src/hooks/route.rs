@@ -4,24 +4,25 @@
 //! Why: owner ruling Dpp (2026-12-04): every Architect hook folds into one
 //! Rust process with its rules as data. PR 1 of 5 adds the router beside the
 //! named verbs; the hook config still names the verbs and the scripts (the
-//! Architect makes that flip). The secondary guard and the datg SessionStart
-//! hook stay separate entries until PRs 2 and 3.
+//! Architect makes that flip). PR 2 folds in the secondary guard; the datg
+//! SessionStart hook stays a separate entry until PR 3.
 //! What: [`run`] loads the rules ([`rules::load`]), reads the payload's event
 //! (PreToolUse, PostToolUse, UserPromptSubmit, SessionStart or Stop) and
 //! evaluates it ([`rules::eval::evaluate`]). A deny prints the event's deny
 //! document and nothing else runs. Otherwise the allow, the context rules
 //! and each `run` built-in (through [`cli::outcome`], the verbs' own code
-//! path) print, merged into one JSON document when more than one does. Exit
-//! is always 0; every error is a stderr line. A built-in error under a
-//! `fail_closed` rule denies.
-//! Test: `tests/hooks_rules.rs`.
+//! path, or `secondary::cli::run` for the guard) print, merged into one
+//! JSON document when more than one does. Exit is always 0; every error is
+//! a stderr line. A built-in error under a `fail_closed` rule denies, and a
+//! built-in's own PreToolUse deny is printed alone, over any allow.
+//! Test: `tests/hooks_rules.rs`, `tests/hooks_guard.rs`.
 
 use serde_json::{Map, Value};
 
 use super::cli::{self, Printed};
 use super::rules::eval::{Call, evaluate};
-use super::rules::{self, Event, OnError, RuleSet};
-use crate::secondary::cli::{hook_json, pre_tool_decision};
+use super::rules::{self, Builtin, Event, OnError, RuleSet};
+use crate::secondary::cli::{self as guard, Options, hook_json, pre_tool_decision};
 use crate::tmux::{PaneId, Tmux};
 
 /// What [`run`] reads besides stdin.
@@ -30,6 +31,8 @@ pub struct Deps<'a> {
     pub hooks: &'a cli::Deps<'a>,
     /// The tmux session name, asked for only by a `session_name` predicate.
     pub session: &'a dyn Fn() -> Option<String>,
+    /// #12599 PR 2: what the `secondary_guard` built-in reads.
+    pub guard: &'a Options,
 }
 
 /// Why: the binary's no-verb mode (module doc).
@@ -95,17 +98,23 @@ pub fn run_with(stdin: &[u8], set: &RuleSet, deps: &Deps) -> Printed {
         docs.push(hook_json(event.name(), "additionalContext", &r.message));
     }
     for r in &v.run {
-        let Some(hook) = r.run.map(|b| b.hook()) else {
+        let Some(b) = r.run else {
             continue;
         };
-        let out = cli::outcome(hook, stdin, deps.hooks);
-        let error = out.error.as_ref().map(ToString::to_string);
-        let printed = cli::print(hook, out);
+        let (printed, error) = builtin(b, event, stdin, deps);
         stderr.push_str(&printed.stderr);
         if let (Some(e), OnError::FailClosed) = (error, r.on_error) {
             let reason = format!("{}: {e}", r.message);
             return Printed {
                 stdout: deny_doc(event, &reason),
+                stderr,
+            };
+        }
+        // #12599 PR 2: the guard's deny must beat a data allow; Claude Code
+        // reads one document, so it is printed alone.
+        if event == Event::PreToolUse && denies(&printed.stdout) {
+            return Printed {
+                stdout: printed.stdout,
                 stderr,
             };
         }
@@ -116,6 +125,45 @@ pub fn run_with(stdin: &[u8], set: &RuleSet, deps: &Deps) -> Printed {
     let (stdout, notes) = merge(docs);
     stderr.extend(notes.iter().map(|n| format!("{n}\n")));
     Printed { stdout, stderr }
+}
+
+/// Why: one call site for every built-in a `run` rule names.
+/// What: a `hooks::cli` verb's printed outcome and its swallowed error. The
+/// secondary guard (#12599 PR 2) runs its own command line with the hook
+/// entries' arguments: `pre-tool --role architect` on PreToolUse, else
+/// `prompt` (load-time `check` allows no other event). The guard keeps its
+/// fail-closed wrapper and its `SECONDARY_GUARD_TIMEOUT` deadline (default
+/// 4 s): a fault, a panic or a timeout is its own SU-20 deny on stdout, and
+/// it exits 0; a nonzero exit is still reported as an error, so a
+/// `fail_closed` rule denies.
+/// Test: `secondary_guard_runs_on_routed_pre_tool`,
+/// `a_hung_or_faulting_guard_denies_through_the_router`.
+fn builtin(b: Builtin, event: Event, stdin: &[u8], deps: &Deps) -> (Printed, Option<String>) {
+    if let Some(hook) = b.hook() {
+        let out = cli::outcome(hook, stdin, deps.hooks);
+        let error = out.error.as_ref().map(ToString::to_string);
+        return (cli::print(hook, out), error);
+    }
+    let args: &[&str] = if event == Event::PreToolUse {
+        &["pre-tool", "--role", "architect"]
+    } else {
+        &["prompt"]
+    };
+    let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+    let mut read = || Ok(stdin.to_vec());
+    let out = guard::run(&args, &mut read, deps.guard);
+    let error = (out.code != 0).then(|| format!("secondary-guard exited {}", out.code));
+    let printed = Printed {
+        stdout: out.stdout,
+        stderr: out.stderr,
+    };
+    (printed, error)
+}
+
+/// Whether `doc` is a PreToolUse document whose `permissionDecision` is `deny`.
+fn denies(doc: &str) -> bool {
+    serde_json::from_str::<Value>(doc)
+        .is_ok_and(|v| v["hookSpecificOutput"]["permissionDecision"].as_str() == Some("deny"))
 }
 
 /// Why: Claude Code reads one JSON document per hook command, and one

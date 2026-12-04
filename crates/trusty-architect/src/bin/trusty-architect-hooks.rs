@@ -13,9 +13,11 @@
 //! line. It writes only under the checkout's `local/shadow/hooks/`.
 //! #12599: with no verb it routes the payload on `hook_event_name` through
 //! the data rules (`hooks::route`); a `session_name` rule reads the tmux
-//! session lazily.
+//! session lazily. PR 2: the `secondary_guard` rules read the environment
+//! and owner name `trusty-architect-secondary-guard` reads.
 //! Test: `the_binary_replays_one_golden_per_hook`,
 //! `no_subcommand_stdin_routing_denies_ask_user_question`,
+//! `secondary_guard_runs_on_routed_pre_tool`,
 //! `malformed_stdin_prints_nothing_and_exits_zero`,
 //! `a_non_utf8_argument_prints_nothing_and_exits_zero`,
 //! `a_panic_prints_nothing_and_one_stderr_line`.
@@ -28,6 +30,7 @@ use std::time::Duration;
 use trusty_architect::hooks::cli::{self, Printed};
 use trusty_architect::hooks::route;
 use trusty_architect::il_agent::cli::pane_session;
+use trusty_architect::secondary::cli::Options;
 use trusty_architect::writers::find_checkout;
 use trusty_architect::{SystemClock, SystemTmux};
 
@@ -72,9 +75,12 @@ fn hook() -> Printed {
     if argv.is_empty() {
         // #12599: no verb routes the payload on `hook_event_name` by the rules.
         let session = || route::tmux_session(&env, &tmux);
+        // #12599 PR 2: the guard reads what `trusty-architect-secondary-guard` reads.
+        let guard = Options::from_process(checkout.clone());
         let r = route::Deps {
             hooks: &deps,
             session: &session,
+            guard: &guard,
         };
         return route::run(&stdin, &r);
     }
