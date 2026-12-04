@@ -2381,8 +2381,8 @@ fn managed_sandbox_goes_ahead_with_no_home_12077() {
     std::fs::create_dir_all(&ws).expect("mkdir ws");
     let config = tmp.path().join("claude-config");
     let pm = crate::core::session_profile::SessionProfile::Pm;
-    let payload =
-        super::managed_sandbox_at(&ws, None, &config, pm, false).expect("no home is not refused");
+    let payload = super::managed_sandbox_at(&ws, None, None, &config, pm, false)
+        .expect("no home is not refused");
     assert_eq!(payload, None);
     assert_no_sandbox_in(&ws);
     assert!(!config.join("settings.json").exists(), "no user-tier write");
@@ -2403,6 +2403,12 @@ fn sandbox_switch() -> (String, String) {
     )
 }
 
+/// #12077 AC3: an opted-in launch runs on its workspace tmux server only.
+fn workspace_tmux_on() -> crate::secret_source::test_env::EnvVarGuard {
+    let key = crate::session_manager::launch_server::WORKSPACE_TMUX_ENV;
+    crate::secret_source::test_env::EnvVarGuard::set(key, "1")
+}
+
 /// #12077: an opted-in adapter's spawn and resume carry the role's sandbox
 /// as inline `--settings` and set the switch for the pane's own relaunch; a
 /// default adapter carries neither; and no path writes a sandbox key.
@@ -2411,6 +2417,7 @@ fn sandbox_switch() -> (String, String) {
 fn an_opted_in_spawn_and_resume_carry_the_sandbox_inline_12077() {
     // #9123: the spawn resolves credentials, so it runs in the sandbox.
     let _creds = trusty_common::credentials::test_sandbox::CredentialSandbox::enter();
+    let _tmux = workspace_tmux_on(); // #12077 AC3
     let home = HomeGuard::set();
     let bin_dir = home.home().join("bin");
     std::fs::create_dir_all(&bin_dir).expect("mkdir bin");
@@ -2478,6 +2485,7 @@ fn an_opted_in_spawn_and_resume_carry_the_sandbox_inline_12077() {
 fn a_record_adapter_carries_the_sandbox_opt_in_12077() {
     // #9123: the spawn resolves credentials, so it runs in the sandbox.
     let _creds = trusty_common::credentials::test_sandbox::CredentialSandbox::enter();
+    let _tmux = workspace_tmux_on(); // #12077 AC3
     let home = HomeGuard::set();
     let bin_dir = home.home().join("bin");
     std::fs::create_dir_all(&bin_dir).expect("mkdir bin");
@@ -2517,6 +2525,7 @@ fn an_opted_in_inplace_relaunch_carries_the_sandbox_inline_12077() {
     use crate::secret_source::test_env::EnvVarGuard;
     // #9123: the relaunch resolves credentials, so it runs in the sandbox.
     let _creds = trusty_common::credentials::test_sandbox::CredentialSandbox::enter();
+    let _tmux = workspace_tmux_on(); // #12077 AC3
     let home = HomeGuard::set();
     let bin_dir = home.home().join("bin");
     std::fs::create_dir_all(&bin_dir).expect("mkdir bin");
@@ -2557,7 +2566,8 @@ fn a_managed_launch_refuses_an_opt_in_with_no_home_12077() {
     std::fs::create_dir_all(&ws).expect("mkdir ws");
     let config = tmp.path().join("claude-config");
     let pm = crate::core::session_profile::SessionProfile::Pm;
-    let err = super::managed_sandbox_at(&ws, None, &config, pm, true).expect_err("refused");
+    let err =
+        super::managed_sandbox_at(&ws, None, Some("1"), &config, pm, true).expect_err("refused");
     let text = err.to_string();
     assert!(text.contains("TM_CLAUDE_SANDBOX"), "{text}");
     assert!(text.contains("home"), "{text}");
@@ -2608,7 +2618,7 @@ fn an_opted_in_managed_launch_keeps_the_role_record_without_the_env_12077() {
     let _unset = EnvVarGuard::unset(SANDBOX_OPT_IN_ENV);
     let (_tmp, ws, home, config) = record_workspace();
     let pm = crate::core::session_profile::SessionProfile::Pm;
-    super::managed_sandbox_at(&ws, Some(&home), &config, pm, true).expect("opted in");
+    super::managed_sandbox_at(&ws, Some(&home), Some("1"), &config, pm, true).expect("opted in");
     assert!(
         ws.join(".trusty-mpm").join(ROLE_RECORD_FILE).exists(),
         "an opted-in launch keeps the record whatever the daemon's env says"
@@ -2625,7 +2635,7 @@ fn a_default_managed_launch_deletes_the_role_record_despite_the_env_12077() {
     let _on = EnvVarGuard::set(SANDBOX_OPT_IN_ENV, "1");
     let (_tmp, ws, home, config) = record_workspace();
     let pm = crate::core::session_profile::SessionProfile::Pm;
-    super::managed_sandbox_at(&ws, Some(&home), &config, pm, false).expect("default");
+    super::managed_sandbox_at(&ws, Some(&home), None, &config, pm, false).expect("default");
     assert!(
         !ws.join(".trusty-mpm").join(ROLE_RECORD_FILE).exists(),
         "a launch that did not opt in deletes the record whatever the env says"
@@ -2700,6 +2710,7 @@ fn a_cli_adapter_honours_the_process_switch_12077() {
     use crate::secret_source::test_env::EnvVarGuard;
     // #9123: the spawn resolves credentials, so it runs in the sandbox.
     let _creds = trusty_common::credentials::test_sandbox::CredentialSandbox::enter();
+    let _tmux = workspace_tmux_on(); // #12077 AC3
     let home = HomeGuard::set();
     let bin_dir = home.home().join("bin");
     std::fs::create_dir_all(&bin_dir).expect("mkdir bin");

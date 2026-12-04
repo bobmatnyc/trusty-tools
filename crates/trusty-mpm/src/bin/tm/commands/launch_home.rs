@@ -85,6 +85,23 @@ pub(crate) fn apply_sandbox(
         .map_err(|err| anyhow::anyhow!("{err}"))
 }
 
+/// Refuse a launch of `profile` in `workspace` that opted in
+/// (`TM_CLAUDE_SANDBOX=1`) without `TM_WORKSPACE_TMUX=1` (#12077 AC3), for a
+/// path that creates its tmux session before it builds the payload.
+/// Test: `an_opted_in_connect_off_the_workspace_server_is_refused_12077`.
+pub(crate) fn require_workspace_tmux(
+    workspace: &Path,
+    profile: trusty_mpm::core::session_profile::SessionProfile,
+) -> anyhow::Result<()> {
+    use trusty_mpm::core::{claude_sandbox, session_launch::sandbox_role_for};
+    let role = sandbox_role_for(profile);
+    Ok(claude_sandbox::require_workspace_tmux(
+        claude_sandbox::sandbox_opted_in(),
+        role,
+        workspace,
+    )?)
+}
+
 /// The role's inline sandbox payload for a launch of `profile` in `workspace`
 /// (#12077), with this process's switch (`TM_CLAUDE_SANDBOX=1`): see
 /// [`launch_sandbox_with`].
@@ -95,24 +112,33 @@ pub(crate) fn launch_sandbox(
     profile: trusty_mpm::core::session_profile::SessionProfile,
 ) -> anyhow::Result<Option<serde_json::Value>> {
     let opted_in = trusty_mpm::core::claude_sandbox::sandbox_opted_in();
-    launch_sandbox_with(workspace, home, profile, opted_in)
+    // #12077 AC3: and this process's `TM_WORKSPACE_TMUX`.
+    let tmux = trusty_mpm::session_manager::launch_server::workspace_tmux_env();
+    launch_sandbox_with(workspace, home, profile, opted_in, tmux.as_deref())
 }
 
-/// [`launch_sandbox`] with the switch passed in (#12077).
+/// [`launch_sandbox`] with the switch and the raw `TM_WORKSPACE_TMUX` value
+/// passed in (#12077).
 ///
 /// What: `None` when not `opted_in`; opted in, the role's payload, or an
-/// error naming the switch and the missing home (Fail-Open Check). Writes no
-/// file.
-/// Test: `a_cli_launch_refuses_an_opt_in_with_no_home_12077`.
+/// error naming the switch and the missing home, or the workspace tmux
+/// server (#12077 AC3) (Fail-Open Check). Writes no file.
+/// Test: `a_cli_launch_refuses_an_opt_in_with_no_home_12077`,
+/// `a_cli_launch_refuses_an_opt_in_off_the_workspace_server_12077`.
 pub(crate) fn launch_sandbox_with(
     workspace: &Path,
     home: Option<&Path>,
     profile: trusty_mpm::core::session_profile::SessionProfile,
     opted_in: bool,
+    workspace_tmux: Option<&str>,
 ) -> anyhow::Result<Option<serde_json::Value>> {
     let role = trusty_mpm::core::session_launch::sandbox_role_for(profile);
     Ok(trusty_mpm::core::claude_sandbox::opted_in_launch_sandbox(
-        opted_in, role, workspace, home,
+        opted_in,
+        workspace_tmux,
+        role,
+        workspace,
+        home,
     )?)
 }
 
@@ -142,11 +168,20 @@ pub(crate) fn launch_files(
     profile: trusty_mpm::core::session_profile::SessionProfile,
 ) -> anyhow::Result<trusty_mpm::core::launch_policy::LaunchFiles> {
     let opted_in = trusty_mpm::core::claude_sandbox::sandbox_opted_in();
-    launch_files_with(workspace, config_dir, home, profile, opted_in)
+    // #12077 AC3: and this process's `TM_WORKSPACE_TMUX`.
+    let tmux = trusty_mpm::session_manager::launch_server::workspace_tmux_env();
+    launch_files_with(
+        workspace,
+        config_dir,
+        home,
+        profile,
+        opted_in,
+        tmux.as_deref(),
+    )
 }
 
-/// [`launch_files`] with the sandbox opt-in passed in (#12077), so a test
-/// never sets the process-global switch.
+/// [`launch_files`] with the sandbox opt-in and the raw `TM_WORKSPACE_TMUX`
+/// value passed in (#12077), so a test never sets process-global env.
 /// Test: `launch_files_carry_the_sandbox_only_when_opted_in_12077`.
 pub(crate) fn launch_files_with(
     workspace: &Path,
@@ -154,11 +189,44 @@ pub(crate) fn launch_files_with(
     home: Option<&Path>,
     profile: trusty_mpm::core::session_profile::SessionProfile,
     opted_in: bool,
+    workspace_tmux: Option<&str>,
+) -> anyhow::Result<trusty_mpm::core::launch_policy::LaunchFiles> {
+    // #12077: first, so a refused opt-in writes nothing.
+    let sandbox = launch_sandbox_with(workspace, home, profile, opted_in, workspace_tmux)?;
+    launch_files_carrying(workspace, config_dir, home, profile, sandbox)
+}
+
+/// [`launch_files`] for a launch that runs `claude` as a direct child and
+/// creates no tmux session (`tm prompt`): the sandbox payload without the
+/// `TM_WORKSPACE_TMUX` refusal, whose text would promise a move this launch
+/// cannot make; the caller checked `$TMUX` first (#12077 part A).
+/// Test: `an_opted_in_prompt_from_another_tmux_server_is_refused_12077`.
+pub(crate) fn direct_child_launch_files(
+    workspace: &Path,
+    config_dir: Option<&Path>,
+    home: Option<&Path>,
+    profile: trusty_mpm::core::session_profile::SessionProfile,
+) -> anyhow::Result<trusty_mpm::core::launch_policy::LaunchFiles> {
+    let role = trusty_mpm::core::session_launch::sandbox_role_for(profile);
+    let opted_in = trusty_mpm::core::claude_sandbox::sandbox_opted_in();
+    // #12077: first, so a refused opt-in writes nothing.
+    let sandbox = trusty_mpm::core::claude_sandbox::direct_child_sandbox_payload(
+        opted_in, role, workspace, home,
+    )?;
+    launch_files_carrying(workspace, config_dir, home, profile, sandbox)
+}
+
+/// The MCP config and owner settings of [`launch_files_with`], carrying the
+/// already-built `sandbox` payload.
+fn launch_files_carrying(
+    workspace: &Path,
+    config_dir: Option<&Path>,
+    home: Option<&Path>,
+    profile: trusty_mpm::core::session_profile::SessionProfile,
+    sandbox: Option<serde_json::Value>,
 ) -> anyhow::Result<trusty_mpm::core::launch_policy::LaunchFiles> {
     use trusty_mpm::core::launch_policy::{provision_settings, provision_settings_default};
     use trusty_mpm::core::session_mcp_scope::{provision_for_spawn, provision_for_spawn_at};
-    // #12077: first, so a refused opt-in writes nothing.
-    let sandbox = launch_sandbox_with(workspace, home, profile, opted_in)?;
     // #11821 P3: the layout of `home`'s install.
     let root =
         home.map(|h| trusty_mpm::core::paths::FrameworkPaths::under_home(h).crate_config_root());

@@ -1565,7 +1565,11 @@ fn an_opted_in_session_start_spec_carries_the_sandbox_inline_12077() {
         trusty_mpm::core::claude_sandbox::SANDBOX_OPT_IN_ENV.to_owned(),
         "1".to_owned(),
     );
-    let payload = serde_json::json!({ "sandbox": { "enabled": true } });
+    // #12077 AC5: a sandboxing payload names its unix-socket reach.
+    let payload = serde_json::json!({ "sandbox": {
+        "enabled": true,
+        "network": { "allowAllUnixSockets": false, "allowUnixSockets": [] },
+    } });
     let cwd = std::path::Path::new("/w");
     let prompt = probe_prompt("/p.txt");
     let spec = super::inplace_session_spec(cwd, root.path(), &prompt, None, Some(&payload))
@@ -1611,6 +1615,7 @@ fn launch_files_carry_the_sandbox_only_when_opted_in_12077() {
         Some(home.path()),
         profile,
         false,
+        None,
     )
     .expect("default launch files");
     assert_eq!(off.sandbox, None, "{profile:?}: default is off");
@@ -1620,6 +1625,7 @@ fn launch_files_carry_the_sandbox_only_when_opted_in_12077() {
         Some(home.path()),
         profile,
         true,
+        Some("1"), // #12077 AC3: on the workspace tmux server.
     )
     .expect("opted-in launch files");
     let enabled = on
@@ -1680,12 +1686,45 @@ fn a_cli_launch_refuses_an_opt_in_with_no_home_12077() {
     use trusty_mpm::core::session_profile::SessionProfile;
     let workspace = crate::test_support::hermetic_temp_dir();
     for profile in [SessionProfile::Pm, SessionProfile::Architect] {
-        let err = launch_sandbox_with(workspace.path(), None, profile, true)
+        let err = launch_sandbox_with(workspace.path(), None, profile, true, Some("1"))
             .expect_err("an opt-in with no home is refused");
         assert!(err.to_string().contains("TM_CLAUDE_SANDBOX"), "{err}");
-        let off = launch_sandbox_with(workspace.path(), None, profile, false).expect("default");
+        let off =
+            launch_sandbox_with(workspace.path(), None, profile, false, None).expect("default");
         assert_eq!(off, None);
     }
+    assert!(
+        !workspace.path().join(".claude").exists(),
+        "nothing written"
+    );
+}
+
+/// #12077 AC3: `tm session start`, `tm launch` and `tm connect` refuse an
+/// opted-in PM without `TM_WORKSPACE_TMUX=1`, naming the workspace tmux
+/// server; the Architect, which is unsandboxed, is not refused for it.
+#[test]
+fn a_cli_launch_refuses_an_opt_in_off_the_workspace_server_12077() {
+    use crate::commands::launch_home::launch_sandbox_with;
+    use trusty_mpm::core::session_profile::SessionProfile;
+    let workspace = crate::test_support::hermetic_temp_dir();
+    let home = crate::test_support::hermetic_temp_dir();
+    let server = trusty_mpm::session_manager::launch_server::server_name_for(workspace.path());
+    for tmux in [None, Some("0")] {
+        let err = launch_sandbox_with(
+            workspace.path(),
+            Some(home.path()),
+            SessionProfile::Pm,
+            true,
+            tmux,
+        )
+        .expect_err("an opt-in off the workspace server is refused");
+        let text = err.to_string();
+        assert!(text.contains("TM_WORKSPACE_TMUX"), "{text}");
+        assert!(text.contains(&server), "{text}");
+    }
+    let architect = SessionProfile::Architect;
+    launch_sandbox_with(workspace.path(), Some(home.path()), architect, true, None)
+        .expect("the unsandboxed Architect is not refused for the tmux server");
     assert!(
         !workspace.path().join(".claude").exists(),
         "nothing written"

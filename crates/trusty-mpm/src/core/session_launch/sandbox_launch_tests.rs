@@ -202,6 +202,213 @@ fn a_launch_allows_exactly_the_client_daemon_sockets() {
     }
 }
 
+/// The daemon sockets resolved under `data` only: the socket overrides are
+/// cleared, so the data-dir rule decides every path (#12077).
+fn sockets_under(data: &Path) -> Vec<crate::core::session_launch::tests::EnvVarGuard> {
+    use crate::core::session_launch::tests::EnvVarGuard;
+    let mut guards = vec![EnvVarGuard::set(
+        trusty_common::data_dir::DATA_DIR_OVERRIDE_ENV,
+        data,
+    )];
+    guards.extend(
+        [
+            trusty_common::mpm_rpc::TRUSTY_MPM_SOCKET_ENV,
+            trusty_common::memory_rpc::TRUSTY_MEMORY_SOCKET_ENV,
+            trusty_common::search_rpc::TRUSTY_SEARCH_SOCKET_ENV,
+            trusty_common::search_rpc::TRUSTY_SEARCH_DATA_DIR_ENV,
+            trusty_agents_common::health::TRUSTY_AGENTS_SOCKET_ENV,
+        ]
+        .map(EnvVarGuard::clear),
+    );
+    guards
+}
+
+/// #12077 AC5: Verify accepts exactly the `allowUnixSockets` entries tm
+/// writes for an opted-in role, and refuses `allowAllUnixSockets`, an entry
+/// tm did not add (trusty-code, sccache), a missing entry and a mistyped list.
+#[test]
+#[serial_test::serial]
+fn verify_accepts_exactly_the_sockets_tm_writes_12077() {
+    use crate::core::claude_sandbox::{inline_sandbox_settings, verify_unix_sockets};
+    let fx = Fx::new();
+    let data = fx.root.join("data");
+    let _env = sockets_under(&data);
+    let inputs = launch_sandbox_inputs(&fx.root.join("ws"), &fx.root.join("home"));
+    for role in [SandboxRole::Pm, SandboxRole::Agent] {
+        let payload = inline_sandbox_settings(role, &inputs);
+        verify_unix_sockets(role, &inputs, &payload).expect("tm's own sockets verify");
+        let network = |edit: &dyn Fn(&mut Value)| {
+            let mut wrong = payload.clone();
+            edit(&mut wrong["sandbox"]["network"]);
+            verify_unix_sockets(role, &inputs, &wrong).map_err(|e| e.to_string())
+        };
+        let code = data.join("trusty-code/trusty-code.sock");
+        let sccache = crate::core::sccache_socket::socket_path_at(&inputs.home);
+        for extra in [code, sccache] {
+            let why = network(&|n| {
+                n["allowUnixSockets"]
+                    .as_array_mut()
+                    .expect("list")
+                    .push(json!(extra.display().to_string()));
+            })
+            .expect_err("an entry tm did not add refuses");
+            assert!(why.contains("tm did not add"), "{role:?}: {why}");
+            assert!(why.contains("TM_CLAUDE_SANDBOX"), "{role:?}: {why}");
+        }
+        for (key, value) in [
+            ("allowAllUnixSockets", json!(true)),
+            ("allowAllUnixSockets", Value::Null),
+            ("allowUnixSockets", json!("/tmp/a.sock")),
+        ] {
+            assert!(
+                network(&|n| n[key] = value.clone()).is_err(),
+                "{role:?}: `{key}: {value}` refuses"
+            );
+        }
+        // #12077: an absent `allowAllUnixSockets` refuses like a wrong one.
+        let why = network(&|n| {
+            n.as_object_mut()
+                .expect("network object")
+                .remove("allowAllUnixSockets");
+        })
+        .expect_err("a missing `allowAllUnixSockets` refuses");
+        assert!(why.contains("allowAllUnixSockets"), "{role:?}: {why}");
+        let why = network(&|n| {
+            n["allowUnixSockets"].as_array_mut().expect("list").pop();
+        })
+        .expect_err("a missing entry refuses");
+        assert!(why.contains("lack"), "{role:?}: {why}");
+    }
+    let architect = inline_sandbox_settings(SandboxRole::Architect, &inputs);
+    verify_unix_sockets(SandboxRole::Architect, &inputs, &architect)
+        .expect("the unsandboxed Architect has no socket list to check");
+}
+
+/// #12077 AC5 Fail-Open Check: the owner carrier's lists union into the
+/// opted-in payload, so a carrier socket tm did not add refuses the launch;
+/// a clean carrier passes with exactly tm's sockets and
+/// `allowAllUnixSockets: false`, even when the carrier asked for `true`.
+#[test]
+#[serial_test::serial]
+fn a_carrier_socket_tm_did_not_add_refuses_the_opted_in_launch_12077() {
+    use crate::core::architect_lockdown::Lockdown;
+    let fx = Fx::new();
+    let data = fx.root.join("data");
+    let _env = sockets_under(&data);
+    let ws = fx.root.join("ws");
+    let home = fx.root.join("home");
+    let payload = crate::core::claude_sandbox::opted_in_launch_sandbox(
+        true,
+        Some("1"), // #12077 AC3: on the workspace tmux server.
+        SandboxRole::Pm,
+        &ws,
+        Some(&home),
+    )
+    .expect("not refused")
+    .expect("an opted-in payload");
+    let mut want = sockets(&project_policy(
+        SandboxRole::Pm,
+        &launch_sandbox_inputs(&ws, &home),
+    ));
+    want.sort();
+    let carrier = fx.root.join("owner-settings.json");
+    let argv = |body: Value| {
+        std::fs::write(&carrier, body.to_string()).expect("write carrier");
+        Lockdown::PRODUCTION
+            .with_sandbox(Some(&payload))
+            .settings_argv(SessionProfile::Pm, Some(&carrier))
+    };
+    let clean = argv(json!({"sandbox": {"network": {"allowAllUnixSockets": true}}}))
+        .expect("tm's own sockets pass");
+    let inline: Value = serde_json::from_str(&clean[1]).expect("inline JSON");
+    let mut got = sockets(&inline);
+    got.sort();
+    assert_eq!(got, want, "exactly the sockets tm writes");
+    assert_eq!(
+        inline.pointer("/sandbox/network/allowAllUnixSockets"),
+        Some(&json!(false))
+    );
+    let foreign = data.join("trusty-code/trusty-code.sock");
+    let err = argv(json!({"sandbox": {"network": {
+        "allowUnixSockets": [foreign.display().to_string()]
+    }}}))
+    .expect_err("a socket tm did not add refuses the launch");
+    let why = err.to_string();
+    assert!(
+        why.contains("trusty-code.sock") && why.contains("refusing the launch"),
+        "{why}"
+    );
+}
+
+/// #12077: only an explicit `sandbox.enabled: false` skips the socket check;
+/// a payload with `enabled` absent or mistyped refuses the launch.
+#[test]
+fn a_sandbox_payload_without_enabled_refuses_the_launch_12077() {
+    use crate::core::architect_lockdown::Lockdown;
+    let argv = |payload: Value| {
+        Lockdown::PRODUCTION
+            .with_sandbox(Some(&payload))
+            .settings_argv(SessionProfile::Pm, None)
+            .map_err(|e| e.to_string())
+    };
+    let network = json!({ "allowAllUnixSockets": false, "allowUnixSockets": [] });
+    for sandbox in [
+        json!({ "network": network.clone() }),
+        json!({ "enabled": null, "network": network.clone() }),
+        json!({ "enabled": "true", "network": network.clone() }),
+    ] {
+        let why = argv(json!({ "sandbox": sandbox })).expect_err("no explicit `enabled` refuses");
+        assert!(why.contains("sandbox.enabled"), "{why}");
+    }
+    argv(json!({ "sandbox": { "enabled": false } })).expect("an explicit `false` is not checked");
+    argv(json!({ "sandbox": { "enabled": true, "network": network.clone() } }))
+        .expect("a sandboxing payload with tm's reach passes");
+}
+
+/// #12077 AC4: a daemon socket that does not resolve is left out of the
+/// list, and the opted-in launch still goes ahead with the others.
+#[test]
+#[serial_test::serial]
+fn an_unresolved_daemon_socket_is_left_out_without_refusing_12077() {
+    use crate::core::session_launch::tests::EnvVarGuard;
+    let fx = Fx::new();
+    let data = fx.root.join("data");
+    let _env = sockets_under(&data);
+    // A relative search data dir is refused by its resolver (`search_dial_socket`).
+    let _search = EnvVarGuard::set_str(
+        trusty_common::search_rpc::TRUSTY_SEARCH_DATA_DIR_ENV,
+        "relative/search",
+    );
+    assert!(trusty_common::search_rpc::search_dial_socket().is_err());
+    let payload = crate::core::claude_sandbox::opted_in_launch_sandbox(
+        true,
+        Some("1"), // #12077 AC3: on the workspace tmux server.
+        SandboxRole::Agent,
+        &fx.root.join("ws"),
+        Some(&fx.root.join("home")),
+    )
+    .expect("an unresolved socket does not refuse the launch")
+    .expect("an opted-in payload");
+    let sock = |app: &str| {
+        data.join(app)
+            .join(format!("{app}.sock"))
+            .display()
+            .to_string()
+    };
+    let mut got = sockets(&payload);
+    got.sort();
+    let mut want: Vec<String> = [
+        "trusty-mpm",
+        "trusty-memory",
+        "trusty-analyze",
+        "trusty-agents",
+    ]
+    .map(sock)
+    .to_vec();
+    want.sort();
+    assert_eq!(got, want, "trusty-search is left out, the rest stay");
+}
+
 /// #10102 Fail-Open Check: a read-back that does not verify refuses the launch.
 #[test]
 fn a_verify_failure_refuses_the_launch() {
@@ -412,6 +619,7 @@ fn an_opted_in_launch_puts_the_client_sockets_on_inline_settings_12077() {
     let home = fx.root.join("home");
     let payload = crate::core::claude_sandbox::opted_in_launch_sandbox(
         true,
+        Some("1"), // #12077 AC3: on the workspace tmux server.
         SandboxRole::Pm,
         &ws,
         Some(&home),
@@ -469,4 +677,29 @@ fn an_opted_in_launch_puts_the_client_sockets_on_inline_settings_12077() {
     ] {
         assert!(!file.exists(), "{} was written", file.display());
     }
+}
+
+/// #12077 AC3: a launch from a worktree allows the tmux socket of its project
+/// root's server, the server the launch creates the pane on; the worktree's
+/// own hash names no server.
+#[test]
+#[serial_test::serial]
+fn a_worktree_launch_allows_its_project_roots_tmux_socket_12077() {
+    use crate::core::tmux_server::{ambient_socket_dir, server_socket_path, workspace_server_name};
+    let fixture = crate::session_manager::worktree_git_fixture::GitWorktreeFixture::new();
+    let worktree = fixture.add_worktree("pm-12077-sock");
+    let fx = Fx::new();
+    let inputs = launch_sandbox_inputs(&worktree, &fx.root.join("home"));
+    let dir = ambient_socket_dir();
+    assert_eq!(
+        inputs.tmux_socket,
+        Some(server_socket_path(
+            &dir,
+            &workspace_server_name(&fixture.repo)
+        ))
+    );
+    assert_ne!(
+        inputs.tmux_socket,
+        Some(server_socket_path(&dir, &workspace_server_name(&worktree)))
+    );
 }
