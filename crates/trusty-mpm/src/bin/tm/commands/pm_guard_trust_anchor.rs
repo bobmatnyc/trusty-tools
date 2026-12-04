@@ -770,3 +770,7 @@ mod pattern_tests;
 #[cfg(test)]
 #[path = "pm_guard_trust_anchor_lift_tests.rs"]
 mod lift_tests;
+
+#[cfg(test)]
+#[path = "pm_guard_assigned_dest_tests.rs"]
+mod assigned_dest_tests;

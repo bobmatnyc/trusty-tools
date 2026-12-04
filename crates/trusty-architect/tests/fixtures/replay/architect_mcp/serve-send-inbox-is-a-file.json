@@ -1,0 +1,19 @@
+{
+  "version": 3,
+  "argv": [
+    "serve"
+  ],
+  "stdin": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"architect_send\", \"arguments\": {\"text\": \"one message\", \"sender\": \"codex\", \"kind\": \"question\"}}}\n",
+  "env": {
+    "TZ": "UTC"
+  },
+  "files": {
+    "inbox": "not a directory\n"
+  },
+  "reads": [],
+  "stdout": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"result\": {\"content\": [{\"type\": \"text\", \"text\": \"failed: FileExistsError: [Errno 17] File exists: '{ROOT}/inbox'\"}], \"isError\": true}}\n",
+  "stderr": "",
+  "exit": 0,
+  "writes": {},
+  "clock": 1795784400
+}

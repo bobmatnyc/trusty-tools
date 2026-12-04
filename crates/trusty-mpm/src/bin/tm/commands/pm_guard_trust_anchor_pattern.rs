@@ -18,8 +18,9 @@
 //! hook cwd, or a `cd`/`pushd` target — and is an anchor directory
 //! ([`Anchors::work_dir_is_anchor`]), a word not rooted at `/`, `~` or
 //! `$HOME` is refused outright.
-//! Residual: a variable holding an anchor path (`F=~/.ssh/authorized_keys;
-//! echo > $F`) is allowed; the guard does not evaluate assignments.
+//! A variable the same command assigns is also judged at each value it is
+//! assigned (`pm_guard_bash/assigned_dest.rs`); a value the guard cannot read
+//! literally keeps the judgment above.
 //! Test: `a_variable_or_glob_target_outside_every_anchor_is_allowed_12419`,
 //! `a_pattern_target_in_an_anchor_directory_is_still_denied_12419`.
 

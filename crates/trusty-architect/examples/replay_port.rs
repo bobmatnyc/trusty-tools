@@ -24,6 +24,7 @@
 //! the library; `dashboard_add` (#12029 P2i, the add and remind cases) is
 //! mirrored in the library. The other drivers live in `replay_port/drivers.rs`;
 //! the W3d2 and W3d3 task scripts (#12471 item e) in `replay_port/tasks_w3d.rs`.
+//! `architect_mcp` (#12300 W4c) mirrors its driver in `replay_port/drivers.rs`.
 //! Test: `spec_drift_recordings_replay_clean_against_the_port`,
 //! `level_lint_recordings_replay_clean_against_the_port`,
 //! `technical_level_recordings_replay_clean_against_the_port`,
@@ -49,8 +50,9 @@
 //! `dashboard_updates_recordings_replay_clean_against_the_port`,
 //! `dashboard_attach_recordings_replay_clean_against_the_port` and
 //! `dashboard_add_recordings_replay_clean_against_the_port`, and the
-//! `tests/replay_tasks_w3d.rs` tests (#12471 item e), and the
-//! `tests/replay_feeds.rs` tests (#12299 W4b slice 5).
+//! `tests/replay_tasks_w3d.rs` tests (#12471 item e), the
+//! `tests/replay_feeds.rs` tests (#12299 W4b slice 5), and
+//! `architect_mcp_recordings_replay_clean_against_the_port` (#12300).
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -296,6 +298,8 @@ fn main() -> ExitCode {
             }
         }
         "dashboard_add" => drivers::dashboard_add(&rest, frozen),
+        // #12300 W4c: `am_driver.py` puts the checkout at the working directory.
+        "architect_mcp" => drivers::architect_mcp(&rest, clock.as_ref()),
         "technical_level" => technical_level(&rest),
         "architect_config" => architect_config(&rest),
         // #12433: `architect_config.py poll-interval|owner-name` (bundled copy).
@@ -321,7 +325,8 @@ fn main() -> ExitCode {
                  dashboard_derive, dashboard_store, dashboard_ids, dashboard_qual, \
                  owner_answers, pending-answers, questions_rc, dashboard-db, \
                  dashboard_updates, dashboard_attach, dashboard_add, task_pulse, task_tag, \
-                 task_steer, task_reconcile, factory_tasks, work_driver, goal_reconcile"
+                 task_steer, task_reconcile, factory_tasks, work_driver, goal_reconcile, \
+                 architect_mcp"
             );
             return ExitCode::from(2);
         }

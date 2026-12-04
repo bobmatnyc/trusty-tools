@@ -555,3 +555,182 @@ fn guard_12361_a_quoted_body_cat_to_a_variable_path_is_data() {
         );
     }
 }
+
+/// 🔴 REGRESSION (#12361 C1): the realistic form assigns `$S` in the same
+/// command first (`S=/tmp/x/` then a newline, `;`, `&&` or `export`). The
+/// 2026-12-03 live check (probes A5, G1-G3) found the copy rule still read the
+/// `json.dump([{k:r[k] …` body as a secret-shaped source.
+///
+/// The bound: an assignment whose value is not literal path bytes, an env
+/// prefix on a command, or a background `&` keeps today's scan, and a
+/// secret-shaped destination still refuses.
+/// Test: itself; whole-hook verdict in
+/// `pm_guard_allows_an_assigned_variable_dest_quoted_heredoc_12361`.
+#[test]
+fn guard_12361_an_assigned_variable_dest_quoted_body_is_data() {
+    let body =
+        "json.dump([{k:r[k] for k in ('a','b')} for r in hit], open(S+'users_hits.json','w'))";
+    let heredoc = format!("cat > \"$S/x.py\" <<'EOF'\n{body}\nEOF");
+    for prefix in [
+        "S=/tmp/x/\n",
+        "S=/tmp/x; ",
+        "S=/tmp/x && ",
+        "export S=/tmp/x\n",
+        "S=/tmp/x T=/tmp/y\nU=/tmp/z;\n",
+    ] {
+        let command = format!("{prefix}{heredoc}");
+        assert!(
+            body_written_to_a_file_or_variable_path(&command),
+            "grant: {command}"
+        );
+        assert_eq!(refusal(&command), None, "{command}");
+    }
+    for command in [
+        "S=/tmp/x\ncat > \"$S/.env\" <<'EOF'\nx\nEOF",
+        "S=/tmp/x; cat > \"$S/a.sh\" <<'EOF'\ncat .env\nEOF",
+        "S=/tmp/x\ncat > \"$S/x.py\" <<EOF\n$(cat .env)\nEOF",
+    ] {
+        assert!(refusal(command).is_some(), "expected DENY: {command}");
+    }
+    // Fail-closed: a prefix outside the grant keeps today's body scan.
+    for prefix in [
+        "S=$(pwd)\n",
+        "S=\"/tmp/x\"\n",
+        "S=/tmp/*\n",
+        "S=/tmp/x & ",
+        "S=/tmp/x cat .env; ",
+        "cp .env /tmp/x\n",
+        "; ",
+    ] {
+        let command = format!("{prefix}cat > \"$S/x.py\" <<'EOF'\nx\nEOF");
+        assert!(
+            !body_written_to_a_file_or_variable_path(&command),
+            "no grant: {command}"
+        );
+    }
+}
+
+/// 🔴 BYPASS BOUND (#12361 phase 2, Architect 13:51Z): the assigned-variable
+/// grant never reaches a trust anchor or a secret-shaped destination. Each row
+/// writes the reported `json.dump([{k:r[k] …` body; the grant must not apply,
+/// so the copy rule keeps its body scan and refuses. The phase-1 grant
+/// applied to the reassignment, bare-variable and non-temp rows.
+///
+/// Classes: indirection (`T=$S`, `$HOME`, `$(…)`, backticks), reassignment
+/// (twice, after the heredoc, in a subshell, behind `&&`), expansion in the
+/// name (`${S}`, `${S:-…}`, `${!P}`, `$S$X`, `"$S"/../`, `~` and a glob in
+/// the value), each trust-anchor class, and `.env`- and key-shaped names.
+/// Test: itself; whole-hook verdicts in
+/// `pm_guard_refuses_an_assigned_variable_bypass_12361`.
+#[test]
+fn guard_12361_an_assigned_variable_cannot_reach_an_anchor_or_secret() {
+    let body =
+        "json.dump([{k:r[k] for k in ('a','b')} for r in hit], open(S+'users_hits.json','w'))";
+    let h = |dest: &str| format!("cat > {dest} <<'EOF'\n{body}\nEOF");
+    let rows = [
+        // Indirection.
+        format!("S=/home/user/.claude\nT=$S\n{}", h("\"$T/settings.json\"")),
+        format!("S=$HOME/.trusty-mpm\n{}", h("\"$S/config.toml\"")), // path-literal: allow (guard input)
+        format!(
+            "S=$(echo /home/user/.claude)\n{}",
+            h("\"$S/settings.json\"")
+        ),
+        format!("S=`echo /home/user/.claude`\n{}", h("\"$S/settings.json\"")),
+        // Reassignment.
+        format!(
+            "S=/tmp/ok; S=/home/user/.claude/settings.json\n{}",
+            h("\"$S\"")
+        ),
+        format!(
+            "S=/tmp/ok; S=/home/user/.claude\n{}",
+            h("\"$S/settings.json\"")
+        ),
+        format!(
+            "S=/tmp/ok S=/home/user/.claude\n{}",
+            h("\"$S/settings.json\"")
+        ),
+        format!("{}\nS=/home/user/.claude/settings.json", h("\"$S\"")),
+        format!("(S=/home/user/.claude/settings.json)\n{}", h("\"$S\"")),
+        format!(
+            "true && S=/home/user/.claude/settings.json\n{}",
+            h("\"$S\"")
+        ),
+        // Expansion in the name or value.
+        format!("S=/home/user/.claude\n{}", h("\"${S}/settings.json\"")),
+        format!(
+            "S=/tmp\n{}",
+            h("\"${S:-/home/user/.claude}/settings.json\"")
+        ),
+        format!(
+            "P=S; S=/home/user/.claude\n{}",
+            h("\"${!P}/settings.json\"")
+        ),
+        format!("S=/home/user/.cl; X=aude\n{}", h("\"$S$X/settings.json\"")),
+        format!(
+            "S=/tmp/x\n{}",
+            h("\"$S\"/../../home/user/.claude/settings.json")
+        ),
+        format!("S=~/.claude\n{}", h("\"$S/settings.json\"")),
+        format!("S=/tmp/*/x\n{}", h("\"$S/settings.json\"")),
+        format!("S=/tmp/x\n{}", h("\"$S$T/settings.json\"")),
+        // Each trust-anchor class.
+        format!("S=/home/user/.trusty-mpm\n{}", h("\"$S/config.toml\"")), // path-literal: allow (guard input)
+        format!("S=/home/user/.trusty-mpm\n{}", h("\"$S/install.toml\"")), // path-literal: allow (guard input)
+        format!(
+            "S=/home/user/.trusty-mpm/twin/armed\n{}",
+            h("\"$S/a.json\"")
+        ), // path-literal: allow (guard input)
+        format!(
+            "S=/home/user/.trusty-mpm/architect-launch\n{}",
+            h("\"$S/r.json\"")
+        ), // path-literal: allow (guard input)
+        format!("S=/home/user/.trusty-mpm/config.toml\n{}", h("\"$S\"")), // path-literal: allow (guard input)
+        format!("S=/home/user/.claude\n{}", h("\"$S/settings.json\"")),
+        format!("S=/home/user/.ssh\n{}", h("\"$S/authorized_keys\"")),
+        // Secret-shaped names, under a temp root too.
+        format!("S=/tmp/x\n{}", h("\"$S/.env\"")),
+        format!("S=/tmp/x\n{}", h("\"$S/.env.local\"")),
+        format!("S=/tmp/x\n{}", h("\"$S/id_rsa\"")),
+        format!("S=/tmp/x\n{}", h("\"$S/server.pem\"")),
+        format!("S=/tmp/x\n{}", h("\"$S/prod.tfvars\"")),
+        format!("S=/tmp/x/.env\n{}", h("\"$S\"")),
+    ];
+    // Outside a temp root, or through any shape but plain assignments, the
+    // grant does not apply, so the copy rule keeps its body scan.
+    for command in &rows[..25] {
+        assert!(
+            !body_written_to_a_file_or_variable_path(command),
+            "grant applied: {command}"
+        );
+    }
+    // Under a temp root the read rule still refuses a secret-shaped name.
+    for command in &rows[25..] {
+        assert!(refusal(command).is_some(), "bypass allowed: {command}");
+    }
+    // 🔴 REGRESSION (#12361 rung-5 critic, two HIGH): bash splits words on
+    // blanks only, so U+00A0, `\v` or `\f` joins `S=/tmp/x<c>A=/../../<home>`
+    // into one value the guard read as two assignments; and fragments joined
+    // by `"$S$T"` or `"${S}v"` resolve to `.env`. The grant applied to each.
+    for command in [
+        format!(
+            "S=/tmp/x\u{a0}A=/../../home/user/.claude\n{}",
+            h("\"$S/settings.json\"")
+        ),
+        format!(
+            "S=/tmp/x\u{b}A=/../../home/user/.claude\n{}",
+            h("\"$S/settings.json\"")
+        ),
+        format!(
+            "S=/tmp/x\u{c}A=/../../home/user/.claude\n{}",
+            h("\"$S/settings.json\"")
+        ),
+        "S=/tmp/x/.en\nT=v\ncat > \"$S$T\" <<'EOF'\nX=1\nEOF".to_string(),
+        format!("S=/tmp/x/.en\nT=v\n{}", h("\"$S$T\"")),
+        format!("S=/tmp/x/.en\n{}", h("\"${S}v\"")),
+    ] {
+        assert!(
+            !body_written_to_a_file_or_variable_path(&command),
+            "grant applied: {command:?}"
+        );
+    }
+}

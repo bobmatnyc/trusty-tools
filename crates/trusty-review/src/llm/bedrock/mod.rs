@@ -517,9 +517,16 @@ const NO_TEMPERATURE_FAMILIES: &[&str] =
 /// cannot read — an application-inference-profile ARN — keeps `temperature`:
 /// for a model that accepts it, dropping it silently swaps the configured
 /// value for the model default, while a wrong `true` fails loudly with the
-/// same `ValidationException` this fix removes.
-/// Test: `inference_config_omits_temperature_only_for_claude_5_5`.
+/// same `ValidationException` this fix removes. Amazon Ergo is also `false`,
+/// read with [`vendor::names_amazon_ergo`] (#12453).
+/// Test: `inference_config_omits_temperature_only_for_claude_5_5`,
+/// `inference_config_omits_temperature_for_amazon_ergo`.
 fn accepts_temperature(model: &str) -> bool {
+    // #12453: Ergo answers every `temperature` with HTTP 400 ("This model
+    // doesn't support the temperature field").
+    if vendor::names_amazon_ergo(model) {
+        return false;
+    }
     tool_use::bedrock_model_family(model).is_none_or(|f| !NO_TEMPERATURE_FAMILIES.contains(&f))
 }
 

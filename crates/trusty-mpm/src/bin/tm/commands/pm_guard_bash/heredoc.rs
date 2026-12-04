@@ -513,6 +513,30 @@ impl HeredocBodies {
         // #9720: callers ask per byte; a binary search, not a scan.
         covers(&self.frames, idx)
     }
+
+    /// `command` with each `'`, `"` and backtick inside a data-body frame made
+    /// a space (#12429).
+    ///
+    /// Why: an apostrophe in a `cat <<'E'` body is data, but a whole-command
+    /// [`QuoteScan`] read it as an open quote, so a `(` or `;` in a
+    /// double-quoted string elsewhere read as live syntax and a commit there
+    /// could not be placed (GP-019).
+    /// What: only quote bytes in the frames [`Self::suppresses_separator`]
+    /// answers for change, so every offset, every body and its terminator
+    /// survive a rescan; a body a shell runs keeps its own quotes.
+    /// Test: `grouped_steps_reads_a_heredoc_apostrophe_as_data_12429`,
+    /// `the_logged_architect_command_passes_the_commit_rule_12429`.
+    pub(super) fn blank_frame_quotes(&self, command: &str) -> String {
+        let mut bytes = command.as_bytes().to_vec();
+        for &(start, end) in &self.frames {
+            for byte in &mut bytes[start..end] {
+                if matches!(*byte, b'\'' | b'"' | b'`') {
+                    *byte = b' ';
+                }
+            }
+        }
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
 }
 
 /// Whether one of `ranges`, half-open, in order and disjoint, holds `idx`

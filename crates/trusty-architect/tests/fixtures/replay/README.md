@@ -1280,3 +1280,41 @@ Regenerate (never inside the live checkout):
 git -C <architect> archive <sha> scripts | tar -x -C $TMP
 python3 -I -B tests/fixtures/replay/gen_feeds.py $TMP/scripts <target>/debug/trusty-architect-replay [script...]
 ```
+
+## architect_mcp (#12300 W4c)
+
+Fifty-two runs of `architect-mcp.py` at the Architect freeze `0fbbc81eed`
+(the script is unchanged since), with `pm_intake.py`, `pm_cursor.py` and
+`task_tag.py` beside it, recorded with `--clock 1795784400` and replayed in
+`tests/replay_architect_mcp.rs` against `examples/replay_port.rs
+architect_mcp`. `driver.py` (copied beside the frozen modules as
+`am_driver.py`) puts the checkout at the sandbox root, counts the uuid4
+nonces (`00000001`, `00000002`, ...) and points the status commands at the
+stand-ins `datg` and `dashboard-db`, which the `serve-status-*` recordings
+declare as fakes. `seeds.py` builds every inbox and stdin file; every
+sender, text and id is made up, and no name has the `tm-` session shape
+(the pane-pointer line is pinned by a unit test instead).
+
+- `serve-*`: JSON-RPC sessions on stdin. `serve-malformed` is the
+  malformed-request recording: undecodable JSON, blank lines, non-objects, a
+  wrong `jsonrpc`, a non-string method, a notification, unknown methods and
+  tools, non-object arguments, odd ids (`1e400`, a big integer, `NaN`,
+  `-0.0`, a repeated key) and trailing data. The others cover the send
+  refusals, a queue that exists, an inbox that is a file, a body store that
+  is a directory, the reply reads (with and without a wait), and the status
+  commands (ok and failing, truncated at 8 KB inside a character, missing).
+- `reply-*`, `show-*`, `list-*`, `ack-*`: the Architect-side verbs.
+- `help*`, `bad-arg-*`: the argparse paths.
+
+Not recorded: a run that ends in a traceback (see the README's MCP bridge
+departures), and a status command whose output is not UTF-8 (a fake's
+answer is a JSON string); `src/mcp/tests.rs` covers both.
+
+```sh
+R=trusty-architect-replay; D=tests/fixtures/replay/architect_mcp
+python3 -I $D/seeds.py $S          # $S: a scratch directory
+cp $D/driver.py $P/am_driver.py    # $P: the frozen modules, under a path with no symlink
+$R record --clock 1795784400 --out $D/serve-malformed.json --stdin-file $S/stdin/malformed.jsonl -- $P/am_driver.py serve
+$R record --clock 1795784400 --out $D/list-all.json --seed $S/full/inbox=inbox -- $P/am_driver.py list
+$R replay $D/*.json -- <target>/debug/examples/replay_port architect_mcp
+```

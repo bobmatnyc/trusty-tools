@@ -310,3 +310,38 @@ pub(crate) fn dashboard_add(args: &[String], frozen: Option<i64>) -> Outcome {
     let clock: std::sync::Arc<dyn Clock + Send + Sync> = std::sync::Arc::new(FakeClock::new(at));
     trusty_architect::dashboard::pyadd::cases::replay_cases(args, clock)
 }
+
+/// #12300 W4c: `replay_port architect_mcp`, the mirror of
+/// `tests/fixtures/replay/architect_mcp/driver.py`: the checkout at the
+/// working directory, nonce n as `{n:08x}` from 1, and the status stand-ins
+/// `datg --project local/il digest` and `dashboard-db summary`.
+pub(crate) fn architect_mcp(args: &[String], clock: &dyn trusty_architect::Clock) -> Outcome {
+    use trusty_architect::mcp::{Deps, cli};
+    let env = |k: &str| std::env::var(k).ok();
+    let n = std::cell::Cell::new(0u32);
+    let nonce = || -> std::io::Result<String> {
+        n.set(n.get() + 1);
+        Ok(format!("{:08x}", n.get()))
+    };
+    let argv = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect::<Vec<String>>();
+    let deps = Deps {
+        env: &env,
+        checkout: Some(std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))),
+        status: vec![
+            (
+                "IL digest",
+                argv(&["datg", "--project", "local/il", "digest"]),
+            ),
+            ("Dashboard summary", argv(&["dashboard-db", "summary"])),
+        ],
+        clock,
+        nonce: &nonce,
+    };
+    let (mut o, mut e) = (Vec::new(), Vec::new());
+    let code = cli::run(args, &mut std::io::stdin().lock(), &mut o, &mut e, &deps);
+    out(
+        String::from_utf8_lossy(&o).into_owned(),
+        String::from_utf8_lossy(&e).into_owned(),
+        code,
+    )
+}

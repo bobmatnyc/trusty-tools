@@ -532,7 +532,7 @@ jobs:
 
           elif [[ "$CRATE" == "trusty-architect" ]]; then
             # #12265: the Architect's scheduler and tools. Every `src/bin` target
-            # ships: `cargo install trusty-architect` places all 22, and the
+            # ships: `cargo install trusty-architect` places all 37, and the
             # installer's tarball allowlist and ownership guard read the same
             # list (trusty-common CRATE_BINARIES). The scheduler is FIRST: it is
             # the formula's `test do` target and tctl's health-gate binary, and
@@ -552,6 +552,7 @@ jobs:
             # #12294: il-jobs added with the W3e-1 ctx-watch port.
             # #12292: tasks added with the W3d1 task-tracking entry points.
             # #12291: hooks added with the W3c-3 per-turn hooks binary.
+            # #12300: mcp added with the W4c MCP bridge.
             ARCHITECT_BINS=(
               trusty-architect-sched
               trusty-architect-aliases
@@ -572,6 +573,7 @@ jobs:
               trusty-architect-inbox
               trusty-architect-instructions
               trusty-architect-level-lint
+              trusty-architect-mcp
               trusty-architect-project-lifecycle
               trusty-architect-rc
               trusty-architect-replay
@@ -661,7 +663,7 @@ jobs:
             echo "  trusty-analyze, trusty-review, trusty-mpm,"
             echo "  trusty-code, trusty-console, trusty-summarizer,"
             echo "  trusty-installer (+ tctl alias)."
-            echo "  trusty-architect (35 binaries, #12265)."
+            echo "  trusty-architect (37 binaries, #12265)."
             echo "Library-only / internal crates (green-skip, no standalone binary):"
             echo "  trusty-common, trusty-embedderd, trusty-progress,"
             echo "  trusty-assistants, trusty-agents-common, tc-services,"

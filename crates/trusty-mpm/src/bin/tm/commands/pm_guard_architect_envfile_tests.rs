@@ -421,3 +421,14 @@ fn an_exempted_call_is_audited_with_the_path_and_key_names_only() {
     );
     assert_eq!(allow_audit_body(&ctx, &gate), None);
 }
+
+/// A write the guard cannot place, to a secret-bearing name an assigned
+/// variable spells, is refused on the Architect's path, which does not rely
+/// on the trust-anchor rule.
+#[test]
+fn the_architect_may_not_write_a_secret_name_through_an_unplaceable_variable_write_t8m() {
+    let fx = fixture();
+    let command = "S=/home/user/proj/.en; echo /tmp/a | xargs -I{} cp {} \"${S}v\"";
+    let deny = architect(&fx, command).unwrap_or_else(|| panic!("allowed: {command}"));
+    assert!(deny.contains("#7266"), "{command}: {deny}");
+}
