@@ -757,6 +757,8 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   }
 
   const MAX_ATTACH = 5 * 1024 * 1024; // the server's attach limit
+  // #12453 M16: a refused or failed attachment shows in the transcript as well as in More.
+  const attachFail = (msg, aid = current) => { say(msg, aid); if (aid) failNote(view(aid).thread, msg); };
   // The file goes to the prototype's run directory on this machine only.
   // #12594: the attach icon, a drop on the composer and a pasted file all end here.
   async function attachFiles(files) {
@@ -764,12 +766,12 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     if (!files.length || !aid) return;
     if ($("attach-btn").disabled) { say("attach unavailable while a turn runs", aid); return; }
     for (const f of files) {
-      if (f.size > MAX_ATTACH) { say("attach refused: " + f.name + " is over 5 MB", aid); continue; }
+      if (f.size > MAX_ATTACH) { attachFail("attach refused: " + f.name + " is over 5 MB", aid); continue; }
       try {
         view(aid).pending.push(await api(aid, "/api/chat/attach?name=" + encodeURIComponent(f.name), null, f));
         renderPending();
         say("attached " + f.name + " to " + aid + " (kept on this machine)", aid);
-      } catch (e) { say("attach failed: " + e.message, aid); }
+      } catch (e) { attachFail("attach failed: " + f.name + " upload failed: " + e.message, aid); }
     }
   }
   $("attach-btn").onclick = () => $("file").click();
@@ -865,7 +867,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       // Over the limit: not read; attachFiles sees the listed size and refuses it like an upload.
       if (p.size > MAX_ATTACH) { files.push({ name: p.name, size: p.size }); continue; }
       try { const f = new File([await (await getOk(docUrl("read", p.root, p.path))).blob()], p.name); f.docRoot = p.root; files.push(f); } // #12617
-      catch (e) { say("attach failed: " + p.name + ": " + e.message); }
+      catch (e) { attachFail("attach failed: " + p.name + " could not be read: " + e.message); }
     }
     attachFiles(files);
   };

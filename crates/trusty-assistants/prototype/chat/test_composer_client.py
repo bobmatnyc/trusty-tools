@@ -53,6 +53,7 @@ global.fetch = async (url, opts) => {
   const m = /\/chat\/attach\?name=([^&]+)$/.exec(url);
   let body = { mode: "console", backend: "fixture", default: "uat", assistants: [{ id: "uat", name: "uat", instructions: "", answering: 0 }] };
   if (/chat\/history$/.test(url)) body = { backend: "fixture", turns: [] };
+  if (m && m[1] === "fail.txt") return { ok: false, status: 500, json: async () => ({ error: "disk full" }) }; // #12453
   if (m) { uploads.push(decodeURIComponent(m[1])); body = { id: "att" + uploads.length, name: decodeURIComponent(m[1]), size: opts.body.size }; }
   if (/chat\/turn$/.test(url)) body = { turn_id: "T1", attachments: [] };
   return { ok: true, json: async () => body };
@@ -72,6 +73,9 @@ const out = {};
   out.paste_text = await step(() => { const e = ev({ clipboardData: dt([]) }); byId.text.l.paste(e); return e; });
   out.pending = byId.pending.children.length;
   out.text_drop = await step(() => { const e = ev({ dataTransfer: dt([]) }); byId.compose.l.drop(e); return e; });
+  // #12453: a refused and a failed attachment each leave a fail note in the transcript.
+  out.attach_fail = await step(() => { byId.file.files = [file("huge.bin", 6 * 1024 * 1024), file("fail.txt")]; byId.file.onchange(); });
+  out.attach_fail.notes = byId.events.children.flatMap((t) => t.children).filter((c) => /\bfail\b/.test(c.className)).map((c) => c.textContent);
   // A turn that never finishes keeps the composer busy: Send and the icon are disabled.
   byId.text.value = "question"; byId.compose.onsubmit({ preventDefault() {} }); await tick();
   out.busy = { send: byId.send.disabled, attach: byId["attach-btn"].disabled };
@@ -105,6 +109,15 @@ class ComposerClientTests(unittest.TestCase):
 
     def test_drop_keeps_the_5_mb_refusal(self) -> None:
         self.assertNotIn("big.bin", self.got["drop"]["uploaded"])
+
+    def test_a_refused_or_failed_attachment_shows_a_note_in_the_transcript(self) -> None:
+        # #12453 M16: the notice sits in the transcript, not only in the More popover status.
+        notes = self.got["attach_fail"]["notes"]
+        self.assertEqual(len(notes), 3, notes)  # the earlier drop's big.bin, then huge.bin and fail.txt
+        for note, name, why in zip(notes, ("big.bin", "huge.bin", "fail.txt"), ("over 5 MB", "over 5 MB", "upload failed")):
+            self.assertIn(name, note)
+            self.assertIn(why, note)
+        self.assertEqual(self.got["attach_fail"]["uploaded"], [])
 
     def test_text_paste_and_text_drop_are_left_to_the_browser(self) -> None:
         for key in ("paste_text", "text_drop"):
