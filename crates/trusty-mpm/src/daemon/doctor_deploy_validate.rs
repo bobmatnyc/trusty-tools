@@ -181,6 +181,10 @@ mod tests {
         paths.trusty_mpm_root = None;
         seed_manifests(&paths);
         seed_settings(&config_dir);
+        // #12593: the record path hashes the canonical dir, and a missing dir
+        // cannot canonicalise, so on macOS (`/var` -> `/private/var`) the write
+        // and the later read would key two different records.
+        std::fs::create_dir_all(&project).unwrap();
         // #12488: a launched project, so its missing style is a real gap.
         seed_record_without_style(&paths);
         let _env = EnvVarGuard::set("CLAUDE_CONFIG_DIR", &config_dir);
