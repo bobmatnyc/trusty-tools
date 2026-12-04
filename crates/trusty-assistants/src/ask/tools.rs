@@ -1,8 +1,10 @@
-//! The ask engine's tool registry: read-only MCP tools plus `okg_search`
-//! (#11650).
+//! The ask engine's tool registry: read-only MCP tools, `okg_search` and
+//! `propose_handoff` (#11650, #12453).
 //!
-//! Why: slice 3 exposes only the read-only part of the MCP catalog; write and
-//! send tools wait for the approvals work. The catalog carries no read/write
+//! Why: slice 3 exposes only the read-only part of the MCP catalog. #12453:
+//! the one exception is `propose_handoff`, which writes a pending proposal to
+//! the instance's approvals ledger and dispatches nothing; `ta approve` is
+//! the owner's step. No MCP write or send tool is registered. The catalog carries no read/write
 //! marker (`trusty_common::stdio_mcp_client::McpTool` keeps only name,
 //! description and input schema), so the rule is an explicit allowlist of
 //! known read-only tools. Anything not on it is excluded, including every tool
@@ -10,17 +12,19 @@
 //! What: [`READ_ONLY_MCP_TOOLS`] keyed by configured server name;
 //! [`classify`] splits loaded tool names into kept and [`Exclusion`]s;
 //! [`build_registry`] registers the loaded set into a scratch registry, keeps
-//! only the allowlisted tools, and adds [`OkgSearchTool`]. No trusty-code
-//! coding tool (bash, file edit, delegate, finish) is ever registered.
+//! only the allowlisted tools, and adds [`OkgSearchTool`] and
+//! [`ProposeHandoffTool`]. No trusty-code coding tool (bash, file edit,
+//! delegate, finish) is ever registered.
 //! Test: `super::tests::tools_tests` — the whole module.
 
-use std::path::Path;
 use std::sync::Arc;
 
 use trusty_code::mcp::{McpDiagnostics, McpToolSet, composed_name, register_configured_tools};
 use trusty_code::tools::ToolRegistry;
 
 use super::okg_search::OkgSearchTool;
+use super::propose_handoff::ProposeHandoffTool;
+use crate::assistants::AssistantHome;
 
 /// Known read-only MCP tools, by the server name in `servers.toml`.
 ///
@@ -223,7 +227,7 @@ pub fn classify(loaded: &[String]) -> (Vec<String>, Vec<Exclusion>) {
 
 /// The registry one ask runs with, and what was left out.
 pub struct AskTools {
-    /// Allowlisted MCP tools plus `okg_search`.
+    /// Allowlisted MCP tools, `okg_search` and `propose_handoff`.
     pub registry: ToolRegistry,
     /// Loaded MCP tools that were not registered.
     pub excluded: Vec<Exclusion>,
@@ -231,19 +235,21 @@ pub struct AskTools {
     pub diagnostics: McpDiagnostics,
 }
 
-/// Build the ask registry from a loaded MCP set and the instance's OKG.
+/// Build the ask registry from a loaded MCP set for the instance at `home`.
 ///
 /// What: registers every loaded tool into a scratch registry through
 /// trusty-code's own [`register_configured_tools`], keeps the allowlisted ones
 /// with [`ToolRegistry::gated`], then registers [`OkgSearchTool`] rooted at
-/// `okg_dir`.
+/// the home's OKG and [`ProposeHandoffTool`] bound to the home (#12453).
 /// Test: `super::tests::tools_tests::the_registry_holds_no_coding_write_or_send_tool`,
 /// `super::tests::tools_tests::gating_drops_write_and_send_tools_from_a_registry`.
-pub fn build_registry(okg_dir: &Path, set: &McpToolSet) -> AskTools {
+pub fn build_registry(home: &AssistantHome, set: &McpToolSet) -> AskTools {
     let mut scratch = ToolRegistry::new();
     let diagnostics = register_configured_tools(&mut scratch, set);
     let (mut registry, excluded) = read_only_view(&scratch, &diagnostics.tools);
-    registry.register(Arc::new(OkgSearchTool::new(okg_dir)));
+    registry.register(Arc::new(OkgSearchTool::new(home.okg_dir())));
+    // #12453 M10: proposes only; `ta approve` dispatches.
+    registry.register(Arc::new(ProposeHandoffTool::new(home.clone())));
     AskTools {
         registry,
         excluded,

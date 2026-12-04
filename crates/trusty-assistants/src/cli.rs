@@ -6,8 +6,8 @@
 //! stdio MCP server and the daemon-less `config` verbs, which were already
 //! dispatched ahead of the old startup path.
 //! What: [`run`] routes argv to `--version`, `--help`, `config …`,
-//! `config profile …`, `mcp-serve`, `ask`, `ask-daemon`, `handoff` (#11650) or
-//! `list` (#11742); anything else is a usage error. `<verb> --help` prints that
+//! `config profile …`, `mcp-serve`, `ask`, `ask-daemon`, `handoff` (#11650),
+//! `approve` (#12453) or `list` (#11742); anything else is a usage error. `<verb> --help` prints that
 //! verb's usage (#11742). No path here opens a network listener.
 //! Test: `tests/version_provenance.rs`, `tests/help_exit_code.rs`,
 //! `tests/config_mount.rs`, `tests/no_network_listener.rs`.
@@ -54,7 +54,9 @@ const USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " ask-daemon <instance> Run an instance's ask daemon (started by `ask`)\n  ",
     env!("TA_BIN_NAME"),
-    " handoff <instance> --to tm|tc [--key <key>] [--] <task…>\n                        Hand a task to trusty-mpm or trusty-code; prints the handle\n\n\
+    " handoff <instance> --to tm|tc [--key <key>] [--] <task…>\n                        Hand a task to trusty-mpm or trusty-code; prints the handle\n  ",
+    env!("TA_BIN_NAME"),
+    " approve <instance> <key> [--yes]\n                        Show a handoff an assistant proposed; --yes dispatches it\n\n\
 `<verb> --help` prints that verb's usage. Instances live in ~/trusty-agents/<instance>/.\n",
 );
 
@@ -97,6 +99,8 @@ enum Command {
     AskDaemon,
     /// #11650: `handoff <instance> --to tm|tc …` (slice 3c).
     Handoff,
+    /// #12453: `approve <instance> <key>`, an approval-gated handoff.
+    Approve,
     /// #11742: `list`, the instance homes.
     List,
     Unknown(String),
@@ -124,6 +128,7 @@ fn classify(args: &[String]) -> Command {
         Some("ask") => Command::Ask,
         Some(crate::ask::daemon::DAEMON_VERB) => Command::AskDaemon,
         Some("handoff") => Command::Handoff,
+        Some("approve") => Command::Approve,
         Some("list") => Command::List,
         Some(other) => Command::Unknown(other.to_string()),
     }
@@ -168,6 +173,7 @@ pub async fn run() -> Result<()> {
             Ok(crate::ask::daemon::run_daemon(id).await?)
         }
         Command::Handoff => run_handoff(&args[2..]).await,
+        Command::Approve => run_approve(&args[2..]).await,
         Command::List => run_list(),
         Command::Unknown(arg) => {
             eprint!("{USAGE}");
@@ -185,6 +191,7 @@ fn hand_parsed_verb(command: &Command) -> Option<Verb> {
         Command::Ask => Some(Verb::Ask),
         Command::AskDaemon => Some(Verb::AskDaemon),
         Command::Handoff => Some(Verb::Handoff),
+        Command::Approve => Some(Verb::Approve),
         Command::List => Some(Verb::List),
         Command::McpServe => Some(Verb::McpServe),
         _ => None,
@@ -241,6 +248,38 @@ async fn run_handoff(rest: &[String]) -> Result<()> {
     let tc = UdsTc::shared();
     let report = handoff(&home, &args, Clients { tm: &tm, tc: &tc }).await?;
     println!("{}", serde_json::to_string(&report)?);
+    Ok(())
+}
+
+/// `ta approve <instance> <key> [--yes]`: review, then dispatch, a proposed
+/// handoff (#12453).
+///
+/// Why: M3.3 — the owner's step between an ask's `propose_handoff` and the
+/// dispatch; the ask path never dispatches, and a bare approve only shows
+/// the proposal.
+/// What: resolves the instance home and runs
+/// [`crate::handoff::approvals::approve_step`] with the same clients as
+/// `ta handoff`. Without `--yes` it prints the proposal and exits 0; with it,
+/// prints the report as one JSON line. Every refusal or failure is an error
+/// with a non-zero exit.
+/// Test: `approve_without_yes_shows_the_proposal_and_dispatches_nothing`,
+/// `approve_dispatches_the_proposal_once` (in `handoff::tests::approval_tests`),
+/// `verbs_route`.
+async fn run_approve(rest: &[String]) -> Result<()> {
+    use crate::handoff::approvals::{ApproveStep, approve_step};
+    use crate::handoff::{Clients, StdioTm, UdsTc};
+    let yes = rest.iter().any(|a| a == "--yes");
+    let words: Vec<&String> = rest.iter().filter(|a| *a != "--yes").collect();
+    let [instance, key] = words.as_slice() else {
+        anyhow::bail!("usage: {BIN_NAME} approve <instance> <key> [--yes]");
+    };
+    let home = crate::ask::daemon::resolve_home(None, instance)?;
+    let tm = StdioTm::new("tm");
+    let tc = UdsTc::shared();
+    match approve_step(&home, key, yes, Clients { tm: &tm, tc: &tc }).await? {
+        ApproveStep::Review(text) => print!("{text}"),
+        ApproveStep::Dispatched(report) => println!("{}", serde_json::to_string(&report)?),
+    }
     Ok(())
 }
 
@@ -425,6 +464,10 @@ mod tests {
             Command::Handoff
         );
         assert_eq!(classify(&argv(&["list"])), Command::List);
+        assert_eq!(
+            classify(&argv(&["approve", "assistant", "k"])),
+            Command::Approve
+        );
     }
 
     /// Why (#11742): one help rule for every hand-parsed verb; `--` ends it.
