@@ -129,6 +129,8 @@ const OPERATING_RULES: ShippedSkill = ShippedSkill {
         "630dd0dbd1927963fb7e1a54167a90c230930c967744c1b9678e808fc962ff1c",
         // IN0055: the text that named the MCP `search` tool.
         "5bf15512eb4244c6ab7f3199b6a4829a35b26675faa8fb9a10a229ca97f52427",
+        // #11135: the text with hex question ids.
+        "cd4130f466da33d8b63baa6a5948d2474b2677862f4b1df4a89d62b5b91dd249",
     ],
 };
 
