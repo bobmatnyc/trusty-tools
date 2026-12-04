@@ -14,7 +14,10 @@
 //! it sits, so a reassignment or a branch adds a reading instead of replacing
 //! one. A value the guard cannot read literally (a substitution, a quote left
 //! after lexing) adds no reading, which keeps the verdict the written word
-//! gets. A word with more than [`MAX_READINGS`] readings is
+//! gets; #12322: the PM's destination that starts with such a variable is
+//! then refused by [`opaque_dest`] (`assigned_sources.rs`), a `mktemp` value
+//! excepted, and a `for` loop over literal words adds each word as a value.
+//! A word with more than [`MAX_READINGS`] readings is
 //! [`TOO_MANY_READINGS`], which the trust-anchor rule refuses.
 //! Test: `pm_guard_assigned_dest_tests.rs`
 //! (`a_variable_destination_resolving_to_an_anchor_is_refused_t8m`,
@@ -46,6 +49,13 @@ pub(crate) const TOO_MANY_READINGS: UnplaceableWrite =
 pub(crate) struct Assigned {
     /// Each assigned name and its distinct literal values, in command order.
     values: BTreeMap<String, Vec<String>>,
+    /// #12322: each assigned name and the kinds of source it has.
+    kinds: BTreeMap<String, sources::Kinds>,
+    /// #12322 fix round: whether the command defines `mktemp` itself.
+    mktemp_shadowed: bool,
+    /// #12322 fix round: each name a `mktemp` in `$TMPDIR` assigns, with the
+    /// file name it creates there.
+    in_tmpdir: Vec<(String, String)>,
 }
 
 impl Assigned {
@@ -62,25 +72,40 @@ impl Assigned {
     pub(crate) fn of(command: &str) -> Self {
         let mut assigned = Self::default();
         assigned.scan(command, 0);
+        // #12322 fix round: a `$TMPDIR` the command sets decides where a
+        // default `mktemp` lands, and a `PATH` it sets decides which runs.
+        assigned.finish_mktemp();
         assigned
     }
 
     /// Add the assignments of `command`, then of each wrapped string in it.
     fn scan(&mut self, command: &str, depth: usize) {
         let (text, _) = split_heredoc_bodies(command);
-        for line in text.lines() {
-            for word in line_words(line) {
-                self.add(&word);
+        let mut inners = Vec::new();
+        for segment in split_shell_segments_raw(&text) {
+            if let WrappedCommand::Inner(inner) = wrapped_command(segment.trim()) {
+                inners.push(inner);
             }
         }
+        for line in text.lines() {
+            let words = line_words(line);
+            // #12322: a wrapper's string is read below, not as one assignment.
+            for word in words
+                .iter()
+                .filter(|w| !inners.iter().any(|i| i.trim() == w.trim()))
+            {
+                self.add(word);
+            }
+            // #12322: `read`, `for` and the other assigning builtins.
+            self.add_line_sources(&words);
+        }
+        self.add_substitutions(&text);
         if depth >= MAX_DEPTH {
             return;
         }
         // T8m: `bash -c 'S=<path>; echo x > "$S"'` assigns inside the string.
-        for segment in split_shell_segments_raw(&text) {
-            if let WrappedCommand::Inner(inner) = wrapped_command(segment.trim()) {
-                self.scan(&inner, depth + 1);
-            }
+        for inner in inners {
+            self.scan(&inner, depth + 1);
         }
     }
 
@@ -98,8 +123,11 @@ impl Assigned {
             return;
         }
         let Some(value) = literal_value(value) else {
+            // #12322: an unreadable value leaves the name unresolvable.
+            self.mark_unreadable(name, value);
             return;
         };
+        self.mark_literal(name);
         let slot = self.values.entry(name.to_owned()).or_default();
         let new: Vec<String> = if append {
             slot.iter().map(|v| format!("{v}{value}")).collect()
@@ -110,6 +138,14 @@ impl Assigned {
             if !slot.contains(&value) {
                 slot.push(value);
             }
+        }
+    }
+
+    /// Add `value` to `name`'s values unless it is there already.
+    fn push_value(&mut self, name: &str, value: String) {
+        let slot = self.values.entry(name.to_owned()).or_default();
+        if !slot.contains(&value) {
+            slot.push(value);
         }
     }
 
@@ -349,3 +385,8 @@ fn is_shell_name(s: &str) -> bool {
         .is_some_and(|c| c == '_' || c.is_ascii_alphabetic())
         && s.chars().all(|c| c == '_' || c.is_ascii_alphanumeric())
 }
+
+// #12322: the source of each assigned name, and the unresolved-destination rule.
+#[path = "assigned_sources.rs"]
+mod sources;
+pub(crate) use sources::opaque_dest;

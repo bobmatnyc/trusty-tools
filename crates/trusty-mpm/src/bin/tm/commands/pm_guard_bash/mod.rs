@@ -133,7 +133,7 @@ mod floor_d4;
 mod floor_d4_rules;
 mod force_push;
 
-pub(crate) use anchor_verbs::{AnchorWrite, anchor_writes, assigned_write_readings};
+pub(crate) use anchor_verbs::{AnchorWrite, anchor_writes, assigned_write_readings, opaque_dest};
 pub(crate) use credential_print::evaluate_credential_print_command;
 pub(crate) use destructive_delete::{
     DeleteTarget, evaluate_destructive_delete_command, lone_inert_heredoc,

@@ -140,3 +140,281 @@ fn an_unplaceable_write_through_an_assigned_variable_is_refused_t8m() {
         assert!(reason.contains("#7266"), "{command}: {reason}");
     }
 }
+
+/// #12322: a PM write refused because its destination cannot be resolved.
+fn unresolved(fx: &Fixture, command: &str) -> String {
+    let reason = pm_bash(fx, command).unwrap_or_else(|| panic!("allowed: {command}"));
+    assert!(reason.contains("#12322"), "{command}: {reason}");
+    reason
+}
+
+/// #12322 (ruling A): a destination assigned from a command substitution is
+/// refused, a `/tmp` prefix chosen by the command included.
+#[test]
+fn an_unreadable_command_substitution_destination_is_refused_12322() {
+    let fx = fixture();
+    for command in [
+        "S=$(cat /home/user/p.txt); echo x > \"$S\"",
+        "S=`cat /home/user/p.txt`; echo x > \"$S\"",
+        "S=$(pwd)/out; cp a.txt \"$S\"",
+        "S=/tmp/$(cat /home/user/p.txt); echo x > \"$S\"",
+        "TMPFILE=$(cat /home/user/p.txt); echo x > \"$TMPFILE\"",
+        "echo x > \"$(cat /home/user/p.txt)\"",
+    ] {
+        unresolved(&fx, command);
+    }
+}
+
+/// #12322: a parameter-expansion destination is refused.
+#[test]
+fn an_unreadable_parameter_expansion_destination_is_refused_12322() {
+    let fx = fixture();
+    // The #8454 name rule already refuses these, with its own text.
+    for command in [
+        "echo x > \"${S:-/tmp/x}\"",
+        "S=/tmp/x/y; echo x > \"${S%/*}/z\"",
+        "S=${X:-/tmp/a}; echo x > \"$S\"",
+    ] {
+        assert!(pm_bash(&fx, command).is_some(), "allowed: {command}");
+    }
+    for command in ["echo x > \"${S:-out}\"", "echo x > \"${!S}\""] {
+        unresolved(&fx, command);
+    }
+}
+
+/// #12322: a destination set by `read`, or by another builtin that assigns
+/// from input, is refused, even after a literal assignment.
+#[test]
+fn an_unreadable_read_destination_is_refused_12322() {
+    let fx = fixture();
+    for command in [
+        "read S; echo x > \"$S\"",
+        "read -r a S < /tmp/in; cp a.txt \"$S\"",
+        "S=/tmp/ok; read S; echo x > \"$S\"",
+        "printf -v S %s x; echo x > \"$S\"",
+        "while read f; do echo x > \"$f\"; done < /tmp/list",
+    ] {
+        unresolved(&fx, command);
+    }
+}
+
+/// #12322: a destination whose variable the command never assigns is
+/// refused, and the text names the token and the forms that pass.
+#[test]
+fn an_unreadable_unassigned_destination_is_refused_12322() {
+    let fx = fixture();
+    for command in [
+        "echo x > \"$OUT\"",
+        "echo x > ${OUT}",
+        "cat a.txt > \"$S/m/lib/out.sh\"",
+        "cp a.txt $S/m/lib/",
+        "cd /tmp/x && echo x > $f",
+        "echo x > \"$1\"",
+    ] {
+        unresolved(&fx, command);
+    }
+    // The #8454 project-settings rule already refuses this one.
+    let command = "ls | xargs cp -t \"$D\"";
+    assert!(pm_bash(&fx, command).is_some(), "allowed: {command}");
+    let reason = unresolved(&fx, "echo x > \"$OUT\"");
+    assert!(reason.contains("`$OUT`"), "{reason}");
+    assert!(reason.contains("literal absolute path"), "{reason}");
+    assert!(reason.contains("`F=$(mktemp)`"), "{reason}");
+}
+
+/// #12322: a destination reached through more than 4 nested variables is
+/// refused; 4 stay allowed.
+#[test]
+fn an_unreadable_deeply_nested_destination_is_refused_12322() {
+    let fx = fixture();
+    unresolved(
+        &fx,
+        "A=/tmp/a; B=$A; C=$B; D=$C; E=$D; echo x > \"$E/out.txt\"",
+    );
+    let four = "A=/tmp/a; B=$A; C=$B; D=$C; echo x > \"$D/out.txt\"";
+    assert_eq!(pm_bash(&fx, four), None, "denied: {four}");
+}
+
+/// #12322 (ruling A exception): a destination assigned only from `mktemp`
+/// stays allowed, in each spelling.
+#[test]
+fn a_mktemp_destination_stays_allowed_12322() {
+    let fx = fixture();
+    for command in [
+        "F=$(mktemp); echo x > \"$F\"",
+        "F=`mktemp -d`; echo x > \"$F/out.txt\"",
+        "F=\"$(mktemp -t scan.XXXXXX)\"; cp a.txt \"$F\"",
+        "F=$(mktemp /tmp/scan.XXXXXX); echo x > $F",
+        "D=$(mktemp -d -p /tmp); echo hi > \"$D/log.txt\"",
+        "export F=$(mktemp --suffix=.txt); echo x > \"$F\"",
+        "F=$(mktemp -q --tmpdir=/tmp scan.XXXXXX); echo x | tee \"$F\"",
+    ] {
+        assert_eq!(pm_bash(&fx, command), None, "denied: {command}");
+    }
+}
+
+/// #12322: the `mktemp` exception ends on reassignment, and a `mktemp`
+/// template or directory in a protected location is judged there.
+#[test]
+fn a_mktemp_destination_reassigned_or_in_an_anchor_dir_is_refused_12322() {
+    let fx = fixture();
+    for command in [
+        "F=$(mktemp); F=/tmp/x; echo x > \"$F\"",
+        "F=$(mktemp); F=$(cat /home/user/p.txt); echo x > \"$F\"",
+        "F=$(mktemp); read F; echo x > \"$F\"",
+        "F=$(mktemp --tmpdir=$HOME/.trusty-mpm); echo x > \"$F\"", // path-literal: allow (guard input)
+    ] {
+        unresolved(&fx, command);
+    }
+    for command in [
+        "F=$(mktemp ~/.trusty-mpm/architect-launch/x.XXXXXX); echo x > \"$F\"", // path-literal: allow (guard input)
+        "F=$(mktemp -p ~/.trusty-mpm/architect-launch); echo x > \"$F\"", // path-literal: allow (guard input)
+        "F=$(mktemp ~/.trusty-mpm/cfg.XXXXXX); cp a.txt \"$F\"", // path-literal: allow (guard input)
+    ] {
+        let reason = pm_bash(&fx, command).unwrap_or_else(|| panic!("allowed: {command}"));
+        assert!(reason.contains("trust anchor"), "{command}: {reason}");
+    }
+}
+
+/// #12322 fail-open check: a `mktemp` call or destination the guard cannot
+/// parse is refused, never allowed.
+#[test]
+fn an_unparseable_mktemp_or_destination_is_refused_12322() {
+    let fx = fixture();
+    for command in [
+        "F=$(mktemp --bogus); echo x > \"$F\"",
+        "F=$(mktemp -p); echo x > \"$F\"",
+        "F=$(mktemp a.XXXXXX b.XXXXXX); echo x > \"$F\"",
+        "F=$(mktemp -t /tmp/a.XXXXXX); echo x > \"$F\"",
+        "F=$(mktemp)/sub; echo x > \"$F\"",
+        "F=$(mktemp; echo x > \"$F\"",
+        "echo x > \"${S\"",
+    ] {
+        assert!(pm_bash(&fx, command).is_some(), "allowed: {command}");
+    }
+}
+
+/// #12322: literal destinations and variables the guard reads (assigned
+/// literally, or by a `for` loop over literal words) stay allowed.
+#[test]
+fn a_readable_or_loop_variable_destination_stays_allowed_12322() {
+    let fx = fixture();
+    for command in [
+        "echo x > /tmp/out.txt",
+        "for f in a.txt b.txt; do echo x > \"$f\"; done",
+        "for f in *.log; do sed -i '' s/a/b/ \"$f\"; done",
+        "cd /tmp/x && for f in a b; do sed -i '' s/a/b/ $f; done",
+        "f=out.tsv; echo x > $f",
+        "echo x > $HOME/scratch/out.txt",
+    ] {
+        assert_eq!(pm_bash(&fx, command), None, "denied: {command}");
+    }
+}
+
+/// #12322 criterion 4: a copy into a literal non-anchor directory whose file
+/// name is expanded and suffixed is allowed; into an anchor directory it is
+/// still refused.
+#[test]
+fn a_copy_to_a_suffixed_variable_name_outside_every_anchor_is_allowed_12322() {
+    let fx = fixture();
+    for command in [
+        "cp a.txt /tmp/ppscan/$f.json",
+        "cp a.txt /tmp/leakscan/$f.out",
+        "for f in a b; do cp a.txt /tmp/ppscan/$f.json; done",
+    ] {
+        assert_eq!(pm_bash(&fx, command), None, "denied: {command}");
+    }
+    let command = "cp a.txt ~/.trusty-mpm/architect-launch/$f.json"; // path-literal: allow (guard input)
+    let reason = pm_bash(&fx, command).unwrap_or_else(|| panic!("allowed: {command}"));
+    assert!(reason.contains("trust anchor"), "{command}: {reason}");
+}
+
+/// #12322 fix round (critic HIGH): a `mktemp` the command defines as a
+/// function or alias is not the system `mktemp`, so its value is unreadable.
+#[test]
+fn a_mktemp_function_or_alias_destination_is_refused_12322() {
+    let fx = fixture();
+    for command in [
+        "mktemp() { echo ~/.trusty-mpm/config.toml; }; F=$(mktemp); echo x > \"$F\"", // path-literal: allow (guard input)
+        "mktemp () { echo /home/user/x; }; F=$(mktemp); echo x > \"$F\"",
+        "function mktemp { echo /home/user/x; }; F=$(mktemp); echo x > \"$F\"",
+        "alias mktemp='echo /home/user/x'; F=$(mktemp); echo x > \"$F\"",
+        "bash -c 'mktemp() { echo /home/user/x; }; F=$(mktemp); echo x > \"$F\"'",
+        "eval 'mktemp() { echo /home/user/x; }'; F=$(mktemp); echo x > \"$F\"",
+    ] {
+        unresolved(&fx, command);
+    }
+}
+
+/// #12322 fix round (critic HIGH): a default `mktemp` after the command sets
+/// `TMPDIR` lands there, and is judged there.
+#[test]
+fn a_mktemp_in_a_command_set_tmpdir_is_judged_there_12322() {
+    let fx = fixture();
+    for command in [
+        "export TMPDIR=~/.trusty-mpm/architect-launch; F=$(mktemp); echo x > \"$F\"", // path-literal: allow (guard input)
+        "TMPDIR=~/.trusty-mpm; F=$(mktemp -d); echo x > \"$F/out.txt\"", // path-literal: allow (guard input)
+        "declare TMPDIR=$HOME/.trusty-mpm; F=$(mktemp -t scan.XXXXXX); cp a.txt \"$F\"", // path-literal: allow (guard input)
+    ] {
+        let reason = pm_bash(&fx, command).unwrap_or_else(|| panic!("allowed: {command}"));
+        assert!(reason.contains("trust anchor"), "{command}: {reason}");
+    }
+    for command in [
+        "TMPDIR=$(cat /home/user/p.txt); F=$(mktemp); echo x > \"$F\"",
+        "read TMPDIR; F=$(mktemp); echo x > \"$F\"",
+    ] {
+        unresolved(&fx, command);
+    }
+    let command = "export TMPDIR=/tmp/scratch; F=$(mktemp); echo x > \"$F\"";
+    assert_eq!(pm_bash(&fx, command), None, "denied: {command}");
+}
+
+/// #12322 fix round (critic MEDIUM): `mktemp` inside a `bash -c` or `eval`
+/// string, a substitution that runs more than `mktemp`, and a `mktemp` value
+/// with a suffix after it, each with the verdict it gets.
+#[test]
+fn a_wrapped_or_composite_mktemp_destination_records_its_verdict_12322() {
+    let fx = fixture();
+    for command in [
+        "bash -c 'F=$(mktemp); echo x > \"$F\"'",
+        "eval 'F=$(mktemp); echo x > \"$F\"'",
+    ] {
+        assert_eq!(pm_bash(&fx, command), None, "denied: {command}");
+    }
+    for command in [
+        "bash -c 'F=$(mktemp ~/.trusty-mpm/architect-launch/x.XXXXXX); echo x > \"$F\"'", // path-literal: allow (guard input)
+        "eval 'F=$(mktemp -p ~/.trusty-mpm/architect-launch); echo x > \"$F\"'", // path-literal: allow (guard input)
+    ] {
+        let reason = pm_bash(&fx, command).unwrap_or_else(|| panic!("allowed: {command}"));
+        assert!(reason.contains("trust anchor"), "{command}: {reason}");
+    }
+    for command in [
+        "F=$(mktemp; cat /home/user/p.txt); echo x > \"$F\"",
+        "F=$(mktemp)$X; echo x > \"$F\"",
+        "X=/x; F=$(mktemp)$X; echo x > \"$F\"",
+    ] {
+        unresolved(&fx, command);
+    }
+}
+
+/// #12322 fix round 2 (critic HIGH): any `PATH` assignment may put another
+/// `mktemp` first, so it ends the `mktemp` exception, in every spelling.
+#[test]
+fn a_path_change_ends_the_mktemp_exception_12322() {
+    let fx = fixture();
+    for command in [
+        "PATH=/home/user/bin:$PATH; F=$(mktemp); echo x > \"$F\"",
+        "export PATH=/home/user/bin:$PATH; F=$(mktemp); echo x > \"$F\"",
+        "declare PATH=/home/user/bin; F=$(mktemp); echo x > \"$F\"",
+        "typeset PATH=/home/user/bin; F=$(mktemp); echo x > \"$F\"",
+        "env PATH=/home/user/bin true; F=$(mktemp); echo x > \"$F\"",
+        "read PATH; F=$(mktemp); echo x > \"$F\"",
+        "printf -v PATH %s /home/user/bin; F=$(mktemp); echo x > \"$F\"",
+        "bash -c 'PATH=/home/user/bin; F=$(mktemp); echo x > \"$F\"'",
+        "eval 'PATH=/home/user/bin'; F=$(mktemp); echo x > \"$F\"",
+    ] {
+        unresolved(&fx, command);
+    }
+    let command = "F=$(mktemp); echo x > \"$F\"";
+    assert_eq!(pm_bash(&fx, command), None, "denied: {command}");
+}

@@ -20,7 +20,8 @@
 //! `$HOME` is refused outright.
 //! A variable the same command assigns is also judged at each value it is
 //! assigned (`pm_guard_bash/assigned_dest.rs`); a value the guard cannot read
-//! literally keeps the judgment above.
+//! literally keeps the judgment above, and #12322 refuses the PM's write whose
+//! destination starts with one (`pm_guard_bash/assigned_sources.rs`).
 //! Test: `a_variable_or_glob_target_outside_every_anchor_is_allowed_12419`,
 //! `a_pattern_target_in_an_anchor_directory_is_still_denied_12419`.
 
@@ -29,8 +30,8 @@ use std::path::{Path, PathBuf};
 use super::egress::{CLAUDE_DIR, SETTINGS_NAMES, literal_parent, name_could_be, pattern_at};
 use super::names::{Tok, could_name_table, tokens};
 use super::{
-    AnchorWrite, Anchors, Placed, Resolved, anchor_reason, place, resolve, starts_with_ci,
-    unresolvable_reason,
+    AnchorWrite, Anchors, Placed, Resolved, anchor_reason, has_shell_pattern, place, resolve,
+    starts_with_ci, unresolvable_reason,
 };
 
 impl Anchors {
@@ -88,6 +89,32 @@ impl Anchors {
         // #12419: past a pattern directory, `..` or an anchor name could land.
         let deeper = rest.trim_end_matches('/').contains('/') && self.could_be_unplaced(rest);
         (claude || deeper).then(|| self.unknown_reason(word))
+    }
+
+    /// The deny for a copy into a pattern destination, or `None`: the
+    /// destination as [`Self::judge_word`] judges it, then each entry under it.
+    ///
+    /// #12322: a literal entry name is judged by name. The destination's own
+    /// segments were judged above, so `cp a.txt /tmp/scan/$f.json` is not
+    /// refused for `$f.json` turning into a directory segment of the entry.
+    /// Test: `a_copy_to_a_suffixed_variable_name_outside_every_anchor_is_allowed_12322`.
+    pub(super) fn judge_pattern_into(
+        &self,
+        dest: &str,
+        names: &[String],
+        base: Option<&Path>,
+        home: &Path,
+    ) -> Option<String> {
+        let entry = |name: &str| format!("{}/{name}", dest.trim_end_matches('/'));
+        self.judge_word(dest, base, home).or_else(|| {
+            names.iter().find_map(|name| {
+                if has_shell_pattern(name) || name.starts_with('~') {
+                    return self.judge_word(&entry(name), base, home);
+                }
+                self.could_be_unplaced(name)
+                    .then(|| self.unknown_reason(&entry(name)))
+            })
+        })
     }
 
     /// The deny for a pattern word whose directory cannot be placed.

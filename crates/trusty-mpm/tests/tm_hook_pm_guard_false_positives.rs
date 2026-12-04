@@ -594,17 +594,19 @@ fn pm_guard_judges_a_script_behind_a_glued_redirect_11262() {
 /// Why: a quoted-body `cat` heredoc to a variable destination was refused as a
 /// secret-shaped source file. The unit test chains only some rules, so only
 /// the built binary pins the primary acceptance criterion.
-/// What: ALLOW the heredoc verbatim; DENY the same heredoc to `$S/.env`, and
-/// DENY a plain `cat .env`.
+/// What: ALLOW the heredoc with `$S` assigned; DENY the same heredoc to
+/// `$S/.env`, a plain `cat .env`, and (#12322) the heredoc with `$S` unassigned.
 /// Test: itself; unit coverage in
 /// `guard_12361_a_quoted_body_cat_to_a_variable_path_is_data`.
 #[test]
 fn pm_guard_allows_a_variable_dest_quoted_heredoc_whole_verdict_12361() {
     // #12361: the body's `[{k:r[k] ...}]` shape read as a secret source path.
     let body = "json.dump([{k:r[k] for k in r} for r in rows], f)";
-    assert_allowed(&format!("cat > \"$S/x.py\" <<'EOF'\n{body}\nEOF"));
+    assert_allowed(&format!("S=/tmp/x; cat > \"$S/x.py\" <<'EOF'\n{body}\nEOF"));
     assert_denied(&format!("cat > \"$S/.env\" <<'EOF'\n{body}\nEOF"));
     assert_denied("cat .env");
+    // #12322 (ruling A): `$S` never assigned is a destination the guard cannot resolve.
+    assert_denied(&format!("cat > \"$S/x.py\" <<'EOF'\n{body}\nEOF"));
 }
 
 /// #12361 C1: the same heredoc with `$S` assigned in the command first, judged
