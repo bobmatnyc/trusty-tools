@@ -384,11 +384,22 @@ pub const DEFAULT_CONTEXT_WINDOW: usize = 128_000;
 /// 128,000; else (4) [`DEFAULT_CONTEXT_WINDOW`]. Deliberately NOT a config file
 /// or per-agent override — the window size is a property of the model itself, not
 /// something an operator should need to tune per project.
+/// (#12518) A run that requests the 1M window
+/// (`super::request_overrides::CONTEXT_WINDOW_ENV`) gets 1,000,000 for Claude
+/// and Ergo on Bedrock, so compaction does not trim early.
 /// Test: `routing::tests::resolve_context_window_maps_bedrock_sonnet_to_200k`,
 /// `routing::tests::resolve_context_window_maps_atlascloud_to_1m`,
-/// `routing::tests::resolve_context_window_falls_back_to_default_for_unknown_model`.
+/// `routing::tests::resolve_context_window_falls_back_to_default_for_unknown_model`,
+/// `provider::request_overrides_tests::one_million_window_applies_only_to_1m_models`.
 pub fn resolve_context_window(model: &str) -> usize {
-    if model.contains("claude-sonnet") || model.contains("claude-opus") {
+    resolve_context_window_with(model, super::RequestOverrides::current())
+}
+
+/// [`resolve_context_window`] under explicit `overrides`.
+pub fn resolve_context_window_with(model: &str, overrides: &super::RequestOverrides) -> usize {
+    if let Some(window) = overrides.context_window(model) {
+        window
+    } else if model.contains("claude-sonnet") || model.contains("claude-opus") {
         200_000
     } else if model.starts_with("atlascloud/") {
         1_050_000

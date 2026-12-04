@@ -41,6 +41,10 @@ mod reasoning;
 mod send_error;
 pub(crate) mod stream;
 
+// #12518: the cachePoint size floor, so a caller can tell a marker it forces
+// will not be sent.
+pub use cache::{MIN_CACHEABLE_TOKENS, estimate_tokens, estimate_tools_tokens};
+
 use async_trait::async_trait;
 use aws_config::BehaviorVersion;
 use aws_config::meta::region::RegionProviderChain;
@@ -224,43 +228,28 @@ impl BedrockAdapter {
             })
             .await
     }
-}
 
-#[async_trait]
-impl InferenceAdapter for BedrockAdapter {
-    /// The stable provider name (`"bedrock"`).
-    fn name(&self) -> &str {
-        ProviderId::Bedrock.as_str()
-    }
-
-    /// The Bedrock capability descriptor.
-    fn capabilities(&self) -> &ProviderCapabilities {
-        &self.capabilities
-    }
-
-    /// Execute one Converse call and return the normalized response.
+    /// One unary `Converse` call, with optional `additionalModelRequestFields`.
     ///
-    /// Why: the one method the whole agent loop depends on; all Converse
-    /// mechanics (message conversion, tool config, region/auth, SDK-error
-    /// classification) live here so callers only speak [`ChatRequest`]/
-    /// [`ChatResponse`].
-    /// What: converts `request` via [`convert::build_converse_messages`] and
-    /// [`convert::build_tool_config`], sends the Converse request (model id =
-    /// [`bedrock_model_id`] applied to `request.model`, e.g.
-    /// `us.anthropic.claude-sonnet-4-6` with the `bedrock/` routing prefix
-    /// stripped), maps a failed send to [`InferenceError::Bedrock`] via
-    /// `send_error::classify_send_error` (#10892: a typed
-    /// [`crate::inference::BedrockError`] carrying the full source-chain
-    /// context), and converts the response back via [`convert::converse_output_to_chat_response`] (which keeps the
-    /// FULL `request.model` slug, prefix included, for telemetry readability —
-    /// only the value sent to AWS is stripped).
-    /// Test: `super::tests::*` cover the conversion helpers directly;
-    /// `chat_without_credentials_returns_missing_credential` drives the error
-    /// path; the `#[ignore]`-gated `live_bedrock_call` exercises this end-to-end.
-    async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse, InferenceError> {
+    /// Why (#12518): a model-specific opt-in — the `anthropic_beta` list that
+    /// asks an Anthropic model for its 1M-token window — has no
+    /// [`ChatRequest`] field; Converse carries it as
+    /// `additionalModelRequestFields`. A per-call argument leaves the shared
+    /// request type, and every existing caller, unchanged.
+    /// What: the body [`InferenceAdapter::chat`] runs (it passes `None`).
+    /// `fields` must be a JSON object; anything else is refused before the
+    /// client is built.
+    /// Test: `super::tests::request_fields_document_accepts_only_an_object`;
+    /// the mount is covered by the `#[ignore]`-gated live call.
+    pub async fn chat_with_fields(
+        &self,
+        request: &ChatRequest,
+        fields: Option<&Value>,
+    ) -> Result<ChatResponse, InferenceError> {
         // #5588: Converse has no schema-constrained-output parameter — refuse
         // before the client is built, never drop the schema silently.
         self.ensure_structured_output_supported(request)?;
+        let fields = request_fields_document(fields)?;
         let client = self.client().await?;
         let parts = build_converse_parts(request)?;
 
@@ -268,7 +257,8 @@ impl InferenceAdapter for BedrockAdapter {
             .converse()
             .model_id(bedrock_model_id(&request.model))
             .inference_config(parts.inference)
-            .set_messages(Some(parts.messages));
+            .set_messages(Some(parts.messages))
+            .set_additional_model_request_fields(fields);
 
         if !parts.system.is_empty() {
             sdk_req = sdk_req.set_system(Some(parts.system));
@@ -306,7 +296,7 @@ impl InferenceAdapter for BedrockAdapter {
     /// foremost, which delegates `chat_stream` straight through — gets real token
     /// streaming with no change of its own.
     /// What: converts `request` with the SAME [`build_converse_parts`] the unary
-    /// [`Self::chat`] uses (so the two transports can never disagree about
+    /// [`Self::chat_with_fields`] uses (so the two transports can never disagree about
     /// messages, sampling, or tool config), sends `ConverseStream`, and returns
     /// the SDK's event receiver wrapped as a [`ChatStream`] via
     /// [`stream::drive`]. A failed `stream=true` handshake surfaces
@@ -318,9 +308,16 @@ impl InferenceAdapter for BedrockAdapter {
     /// event sequence; `chat_without_credentials_returns_missing_credential`
     /// covers the handshake error; `super::tests::live_bedrock_converse_stream` (`#[ignore]`)
     /// covers this method end to end against the real service.
-    async fn chat_stream(&self, request: &ChatRequest) -> Result<ChatStream, InferenceError> {
+    /// #12518: `fields` as in [`Self::chat_with_fields`]; the trait's
+    /// `chat_stream` passes `None`.
+    pub async fn chat_stream_with_fields(
+        &self,
+        request: &ChatRequest,
+        fields: Option<&Value>,
+    ) -> Result<ChatStream, InferenceError> {
         // #5588: same refusal as the unary path — the two transports share a body.
         self.ensure_structured_output_supported(request)?;
+        let fields = request_fields_document(fields)?;
         let client = self.client().await?;
         let parts = build_converse_parts(request)?;
 
@@ -328,7 +325,8 @@ impl InferenceAdapter for BedrockAdapter {
             .converse_stream()
             .model_id(bedrock_model_id(&request.model))
             .inference_config(parts.inference)
-            .set_messages(Some(parts.messages));
+            .set_messages(Some(parts.messages))
+            .set_additional_model_request_fields(fields);
 
         if !parts.system.is_empty() {
             sdk_req = sdk_req.set_system(Some(parts.system));
@@ -352,6 +350,49 @@ impl InferenceAdapter for BedrockAdapter {
             &request.model,
             &self.region,
         )))
+    }
+}
+
+#[async_trait]
+impl InferenceAdapter for BedrockAdapter {
+    /// The stable provider name (`"bedrock"`).
+    fn name(&self) -> &str {
+        ProviderId::Bedrock.as_str()
+    }
+
+    /// The Bedrock capability descriptor.
+    fn capabilities(&self) -> &ProviderCapabilities {
+        &self.capabilities
+    }
+
+    /// Execute one Converse call and return the normalized response.
+    ///
+    /// Why: the one method the whole agent loop depends on; all Converse
+    /// mechanics (message conversion, tool config, region/auth, SDK-error
+    /// classification) live here so callers only speak [`ChatRequest`]/
+    /// [`ChatResponse`].
+    /// What: converts `request` via [`convert::build_converse_messages`] and
+    /// [`convert::build_tool_config`], sends the Converse request (model id =
+    /// [`bedrock_model_id`] applied to `request.model`, e.g.
+    /// `us.anthropic.claude-sonnet-4-6` with the `bedrock/` routing prefix
+    /// stripped), maps a failed send to [`InferenceError::Bedrock`] via
+    /// `send_error::classify_send_error` (#10892: a typed
+    /// [`crate::inference::BedrockError`] carrying the full source-chain
+    /// context), and converts the response back via [`convert::converse_output_to_chat_response`] (which keeps the
+    /// FULL `request.model` slug, prefix included, for telemetry readability —
+    /// only the value sent to AWS is stripped).
+    /// Test: `super::tests::*` cover the conversion helpers directly;
+    /// `chat_without_credentials_returns_missing_credential` drives the error
+    /// path; the `#[ignore]`-gated `live_bedrock_call` exercises this end-to-end.
+    async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse, InferenceError> {
+        self.chat_with_fields(request, None).await
+    }
+
+    /// Execute one `ConverseStream` call; see [`BedrockAdapter::chat_stream_with_fields`].
+    ///
+    /// Test: `super::tests::stream_*`; `super::tests::live_bedrock_converse_stream` (`#[ignore]`).
+    async fn chat_stream(&self, request: &ChatRequest) -> Result<ChatStream, InferenceError> {
+        self.chat_stream_with_fields(request, None).await
     }
 
     /// Translate a neutral [`ToolChoice`] into Converse's own tool-choice JSON
@@ -445,6 +486,26 @@ pub(crate) fn build_converse_parts(request: &ChatRequest) -> Result<ConversePart
         inference,
         tool_config,
     })
+}
+
+/// `fields` as the `Document` Converse's `additionalModelRequestFields` takes.
+///
+/// Why (#12518): Converse requires an object there; a caller's mistake must
+/// fail before any AWS call, not as an opaque service error.
+/// What: `None` -> `Ok(None)`; a JSON object -> its `Document`; any other
+/// value -> [`InferenceError::Provider`].
+/// Test: `super::tests::request_fields_document_accepts_only_an_object`.
+pub(crate) fn request_fields_document(
+    fields: Option<&Value>,
+) -> Result<Option<aws_smithy_types::Document>, InferenceError> {
+    match fields {
+        None => Ok(None),
+        Some(value) => convert::json_to_document(value).map(Some).ok_or_else(|| {
+            InferenceError::Provider(
+                "Bedrock additionalModelRequestFields must be a JSON object".into(),
+            )
+        }),
+    }
 }
 
 /// Strip the `bedrock/` dispatch-routing prefix from a model slug, yielding the
