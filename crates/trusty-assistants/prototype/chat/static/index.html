@@ -47,6 +47,8 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 .hdr-pill .icon-btn { background: transparent; }
 #more { position: absolute; top: calc(100% - 4px); right: var(--side); z-index: 15; width: min(22rem, calc(100vw - 24px)); max-height: 70dvh; overflow-y: auto; display: flex; flex-direction: column; gap: var(--trusty-space-2); padding: var(--trusty-space-3); box-sizing: border-box; border: 1px solid var(--trusty-border); border-radius: var(--trusty-radius-lg); background: var(--trusty-card-bg); box-shadow: var(--trusty-shadow-lg); }
 #more[hidden] { display: none; }
+/* issue 12453: the popover reads in the page's sans, not the kit's mono capitals. */
+#more, #more :is(button, select, .badge) { font-family: var(--trusty-font); text-transform: none; letter-spacing: normal; }
 .more-row { display: flex; flex-wrap: wrap; gap: var(--trusty-space-2); align-items: center; }
 #assistant { width: auto; max-width: 14rem; padding: 5px 10px; }
 .mono { font-family: var(--trusty-mono); font-size: var(--trusty-fs-xs); color: var(--trusty-text-muted); }
@@ -323,18 +325,21 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   }
 
   // Builds one entry in the given thread; text is set with textContent, never innerHTML.
-  // #12453: an owner or assistant message has no meta line; its actions (copy, branch, clip) and,
-  // for a reply, its time sit in a row under it. Clips and briefs keep their source line on top.
+  // #12453: an owner or assistant message has no meta line. Only a reply has a row under it: its
+  // actions (copy, branch, clip) and its time. Clips and briefs keep their source line on top.
+  // The time is ev.actTime: Chrome's EventTarget has a native when(), so ev.when would read it.
   const el = (tag, cls) => { const n = document.createElement(tag); if (cls) n.className = cls; return n; };
   const clock = (at) => typeof at === "number" ? new Date(at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
     : typeof at === "string" && at ? at : hhmm();
   function addEvent(thread, kind, who, text, at) {
     const ev = el("div", "ev " + kind), bubble = el("div", "bubble");
     const reply = /\bassistant\b/.test(kind);
-    if (/\b(owner|assistant)\b/.test(kind)) {
-      ev.acts = {}; ev.actions = el("div", "actions");
-      if (reply) { ev.extra = el("div", "extra"); ev.when = el("span", "act-time"); ev.when.textContent = clock(at); paintActs(ev); }
-      ev.append(bubble, ...(reply ? [ev.extra] : []), ev.actions);
+    if (reply) {
+      ev.acts = {}; ev.actions = el("div", "actions"); ev.extra = el("div", "extra");
+      ev.actTime = el("span", "act-time"); ev.actTime.textContent = clock(at); paintActs(ev);
+      ev.append(bubble, ev.extra, ev.actions);
+    } else if (/\bowner\b/.test(kind)) {
+      ev.append(bubble);
     } else {
       const meta = el("div", "meta"); meta.textContent = hhmm() + " · " + who;
       ev.append(meta, bubble);
@@ -388,7 +393,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     ev.acts[slot] = b; paintActs(ev);
     return b;
   }
-  const paintActs = (ev) => ev.actions.replaceChildren(...["copy", "branch", "clip"].map((k) => ev.acts[k]).filter(Boolean), ...(ev.when ? [ev.when] : []));
+  const paintActs = (ev) => ev.actions.replaceChildren(...["copy", "branch", "clip"].map((k) => ev.acts[k]).filter(Boolean), ev.actTime);
 
   // #12453: a failed ask as its own transcript line under the owner's message; text only, never markup.
   function failNote(thread, text) {
@@ -441,7 +446,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
         const img = document.createElement("img"); img.src = route(aid, "/api/chat/attachments/" + encodeURIComponent(a.id)); img.alt = String(a.name); img.title = a.name;
         return img;
       }));
-      own.ev.replaceChildren(row, own.bubble, own.ev.actions);
+      own.ev.replaceChildren(row, own.bubble);
     }
     return own;
   }
@@ -643,8 +648,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   }
   function renderTurn(aid, tid, turn) {
     const v = view(aid);
-    const own = addOwnerTurn(aid, v.thread, "you", turn.text, turn.attachments || []);
-    addBranchButton(aid, tid, own.ev, turn.turn_id, "message"); // #12616: every owner message
+    addOwnerTurn(aid, v.thread, "you", turn.text, turn.attachments || []); // #12453: no row under it
     if (turn.state === "unanswered") return; // #12616: a branch cut at the owner's message has no reply yet
     // #12615: the saved work and files; a turn saved before them shows its whole reply as the result.
     const a = foldTurn(addEvent(v.thread, "assistant", v.info ? v.info.name : aid, "", turn.at));
@@ -1103,7 +1107,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     v.inflight += 1; refreshHeader(); renderSelector();
     setActivity(aid, "waiting");
     const started = Date.now();
-    const own = addOwnerTurn(aid, v.thread, "you", text, atts); // #12615
+    addOwnerTurn(aid, v.thread, "you", text, atts); // #12615; #12453: no row under it
     if (atts.length && live) say("attachments stay on this machine; the assistant gets the question only", aid);
     let turnId, turnThread = v.threadId;
     try {
@@ -1117,7 +1121,6 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       v.inflight -= 1; refreshHeader(); renderSelector(); return;
     }
     turnOwner.set(turnId, aid);
-    addBranchButton(aid, turnThread, own.ev, turnId, "message"); // #12616: the owner's message, once it has a turn id
     // Every write below resolves the thread through turnOwner, so a reply that arrives
     // after a switch lands in its own assistant's (hidden) thread, not the visible one.
     const owner = () => views.get(turnOwner.get(turnId));

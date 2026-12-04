@@ -202,10 +202,10 @@ class TranscriptClientTests(unittest.TestCase):
         self.assertEqual(self.got["previews"], ["# Weekly plan\n- Tuesday"])
         self.assertEqual(self.got["file_imgs"], ["/api/assistants/uat/threads/thr_x/files/board.png"])
 
-    def test_the_owner_message_is_a_bubble_with_thumbnails_above_it(self) -> None:
+    def test_the_owner_message_is_a_bubble_with_thumbnails_above_it_and_no_row_under_it(self) -> None:
         o = self.got["owner"]
         self.assertIn("owner", o["cls"])
-        self.assertEqual(o["order"], ["thumbs", "bubble", "actions"])  # #12453: no meta line
+        self.assertEqual(o["order"], ["thumbs", "bubble"])  # #12453: no meta line, no row under it
         self.assertEqual(o["thumbs"], ["/api/assistants/uat/chat/attachments/att_" + "a" * 16])
 
     def test_the_header_shows_title_host_and_project(self) -> None:
@@ -218,6 +218,74 @@ class TranscriptClientTests(unittest.TestCase):
         self.assertEqual(s["steps"][0], "Step one. ")
         self.assertRegex(s["steps"][1], r"^Tool step 1 · done")
         self.assertEqual((s["result"], s["files"]), ("Done.", ["notes.txt"]))
+
+
+# #12453: Chrome 135+ gives every EventTarget a native when() (the Observable API), and the DOM
+# turns any non-Node argument of append/replaceChildren into text. The stand-in models both, so a
+# stray function in a row shows up here as it did on the live page.
+CHROME_DOM = (
+    ("  t.append = (...xs) => xs.forEach((x) => t.children.push(typeof x === \"string\" ? text(x) : x));",
+     "  t.append = (...xs) => xs.forEach((x) => t.children.push(x && typeof x === \"object\" ? x : text(x)));\n"
+     "  t.when = NATIVE_WHEN;"),
+    ("function node(tag) {",
+     "const NATIVE_WHEN = function when() {}; NATIVE_WHEN.toString = () => \"function when() { [native code] }\";\n"
+     "function node(tag) {"),
+)
+
+SAVED_THREAD_STEPS = r"""
+  // A saved thread shaped like the live one: two turns, each with work, worked_ms and at.
+  listBody = { threads: [{ id: "thr_s", assistant: "uat", name: "Saved", project: "notes", parent: null, updated: 1, turn_count: 2 }], assistants: ["uat"] };
+  const turn = (id, q, at) => ({ turn_id: id, text: q, attachments: [], reply: "Looked. Done.", viz: null, state: "done", at,
+    work: [{ kind: "text", text: "Looked. " }, { kind: "tool", ms: 900 }], result: "Done.", worked_ms: 4200, files: [] });
+  threadBody = { id: "thr_s", assistant: "uat", name: "Saved", project: "notes", project_source: "root", parent: null,
+    turns: [turn("turn_1", "first question", 1764864000), turn("turn_2", "second question", 1764864060)] };
+  byId["menu-btn"].onclick(); await tick();
+  const find = (n, f) => { let hit = null; const w = (x) => { if (!hit && f(x)) hit = x; (x.children || []).forEach(w); }; w(n); return hit; };
+  find(byId["threads-list"], (x) => x.dataset && x.dataset.threadId === "thr_s").onclick(); await tick();
+  const thread = byId.events.children.find((t) => t.dataset.assistant === "uat");
+  const evs = thread.children.filter((n) => /\bev\b/.test(n.className));
+  out.text = thread.textContent;
+  out.evs = evs.map((e) => ({ kind: e.className.split(" ")[1], order: e.children.map((c) => c.tagName === "details" ? "fold" : c.className),
+    actions: (e.children.find((c) => c.className === "actions") || { children: [] }).children.map((c) => (c.attrs && c.attrs["aria-label"]) || (c.className || c.tagName) + ":" + c.textContent) }));
+  out.clocks = [1764864000, 1764864060].map((t) => new Date(t * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
+"""
+
+
+def saved_thread_harness() -> str:
+    h = transcript_harness().replace(TRANSCRIPT_STEPS, SAVED_THREAD_STEPS)
+    for old, new in CHROME_DOM:
+        assert old in h, old
+        h = h.replace(old, new)
+    return h
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class SavedThreadInChromeDomTests(unittest.TestCase):
+    """#12453: a reopened two-turn thread prints no function text and has no row under the owner's message."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            script = Path(d) / "harness.js"
+            script.write_text(saved_thread_harness(), encoding="utf-8")
+            run = subprocess.run(["node", str(script), str(PAGE)], capture_output=True, text=True, timeout=60)
+        if run.returncode != 0:
+            raise AssertionError(run.stderr)
+        cls.got = json.loads(run.stdout.strip().splitlines()[-1])
+
+    def test_the_transcript_holds_no_function_text(self) -> None:
+        self.assertNotIn("function ", self.got["text"])
+        self.assertNotIn("[native code]", self.got["text"])
+        self.assertEqual(self.got["text"].count("Worked for 4s"), 2)
+
+    def test_an_owner_message_has_no_row_under_it_and_an_answer_keeps_its_action_row(self) -> None:
+        kinds = [e["kind"] for e in self.got["evs"]]
+        self.assertEqual(kinds, ["owner", "assistant", "owner", "assistant"])
+        for e in self.got["evs"][0::2]:
+            self.assertEqual(e["order"], ["bubble"], e)
+        for e, clock in zip(self.got["evs"][1::2], self.got["clocks"]):
+            self.assertEqual(e["order"], ["fold", "files", "bubble", "extra", "actions"])
+            self.assertEqual(e["actions"], ["Copy reply", "Branch from here", "Clip selection", "act-time:" + clock])
 
 
 if __name__ == "__main__":
