@@ -65,6 +65,7 @@ fn the_embedded_set_loads() {
             (Event::UserPromptSubmit, Builtin::PendingDedupe),
             (Event::UserPromptSubmit, Builtin::SecondaryGuard),
             (Event::SessionStart, Builtin::IlioStart),
+            (Event::SessionStart, Builtin::DatgStart),
             (Event::Stop, Builtin::DashFooter),
             (Event::Stop, Builtin::IlioStop),
         ]
@@ -165,6 +166,15 @@ fn invalid_rules_refuse_the_file() {
                 json!("fail_closed"),
             ),
             "fail_closed cannot apply",
+        ),
+        // #12599 PR 3: the datg port is its SessionStart arm only.
+        (
+            with(
+                rule("x", "Stop", any.clone(), "run"),
+                "run",
+                json!("datg_start"),
+            ),
+            "datg_start runs on SessionStart only",
         ),
         (rule("x", "Stop", any.clone(), "allow"), "allow applies"),
         (

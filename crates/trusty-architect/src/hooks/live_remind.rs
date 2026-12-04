@@ -13,12 +13,15 @@
 //! `parse_ack_refusal_text_is_pinned`.
 
 use crate::il::json::Json;
+use crate::pyjson_load::PyValue;
 use crate::pystr::{is_space, lstrip, py_repr, strip};
 
 /// `FOOTER_MAX`.
 const FOOTER_MAX: usize = 5;
-/// `FOOTER_NOTE`.
+/// `FOOTER_NOTE` at the 703709e56f baseline.
 const FOOTER_NOTE: usize = 60;
+/// `FOOTER_NOTE` from 57cb71a473 on (46b4c60a96), cut by `msg_limits.short`.
+const FOOTER_NOTE_SHORT: usize = 120;
 
 /// What an owner turn asks to ack.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,16 +147,29 @@ pub(crate) fn ack<E>(
 /// `footer_line(rows)`: at most five `<task>#<n> <note[:60]>` joined by ` · `,
 /// then `+N more`; `None` for no rows.
 pub(crate) fn footer_line(rows: &[Json]) -> Option<String> {
+    footer_with(rows, |n| n.chars().take(FOOTER_NOTE).collect())
+}
+
+/// Why: the Architect's `il_remind.py` from 57cb71a473 on (46b4c60a96, the
+/// datg port's baseline) fits each note with `msg_limits.short` at 120;
+/// the pending hook keeps its recorded 703709e56f baseline (#12599).
+/// What: [`footer_line`] with each note folded and cut at a word to
+/// [`FOOTER_NOTE_SHORT`] characters, ending `…` when cut.
+/// Test: `datg_start_matches_python_goldens` (`reminders-*` cases).
+pub(crate) fn footer_line_short(rows: &[Json]) -> Option<String> {
+    footer_with(rows, |n| {
+        crate::hooks::pending_dedupe::short(&PyValue::Str(n.to_owned()), FOOTER_NOTE_SHORT)
+    })
+}
+
+fn footer_with(rows: &[Json], note: impl Fn(&str) -> String) -> Option<String> {
     if rows.is_empty() {
         return None;
     }
     let mut parts: Vec<String> = rows
         .iter()
         .take(FOOTER_MAX)
-        .map(|x| {
-            let note: String = x.s("note").chars().take(FOOTER_NOTE).collect();
-            format!("{} {note}", key(x))
-        })
+        .map(|x| format!("{} {}", key(x), note(x.s("note"))))
         .collect();
     if rows.len() > FOOTER_MAX {
         parts.push(format!("+{} more", rows.len() - FOOTER_MAX));

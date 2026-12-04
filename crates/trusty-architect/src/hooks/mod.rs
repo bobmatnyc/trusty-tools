@@ -17,6 +17,7 @@
 
 pub mod cli; // See #12291 W3c-3
 pub mod dash_footer_stop;
+pub mod datg_start; // See #12599 PR 3
 pub mod ilio_start;
 pub mod ilio_stop; // See #12291 W3c-2
 mod live_remind; // See #12291 W3c-5

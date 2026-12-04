@@ -59,6 +59,15 @@
       "on_error": "fail_open"
     },
     {
+      "id": "datg-session-start",
+      "event": "SessionStart",
+      "match": { "session_name": "tm-architect", "caller": "any" },
+      "action": "run",
+      "run": "datg_start",
+      "message": "DATG rules, reminders and IL digest (datg-hook.sh SessionStart port)",
+      "on_error": "fail_open"
+    },
+    {
       "id": "dash-footer-stop",
       "event": "Stop",
       "match": { "caller": "any" },

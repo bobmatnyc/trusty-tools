@@ -48,7 +48,7 @@ const SHOW: Spec = Spec {
 };
 
 /// `summary`: `TOP <goal>; OPEN ids; ANSWERED ids`.
-fn summary(st: &Json) -> String {
+pub(crate) fn summary(st: &Json) -> String {
     let mut goals: Vec<&Json> = st
         .arr("goals")
         .iter()
