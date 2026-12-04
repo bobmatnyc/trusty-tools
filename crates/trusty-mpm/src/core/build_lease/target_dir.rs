@@ -17,6 +17,8 @@
 //! [`plan_with_worktree`] adds one case (#10215): an unset `CARGO_TARGET_DIR`
 //! in a LINKED worktree gets the held slot's directory too, so a session with
 //! no `.envrc` never cold-builds into a worktree-local `target/`.
+//! [`install_lane`] turns a no-pool refusal of a git or registry `cargo
+//! install` into a private per-build directory (#12656).
 //! Test: the `#[cfg(test)]` suite below.
 
 use std::path::{Path, PathBuf};
@@ -98,6 +100,10 @@ pub enum TargetPlan {
         /// The repo's warm shared directory, if any.
         clone_from: Option<PathBuf>,
     },
+    /// A git or registry `cargo install` with no pool and a shared directory
+    /// inherited (#12656): build in a fresh private directory the lease makes
+    /// for this build and removes afterwards ([`install_lane`]).
+    Install,
 }
 
 /// Decide the target directory before a slot is taken.
@@ -150,12 +156,61 @@ pub fn plan_with_worktree(
     match pool {
         Ok((pool, clone_from)) => TargetPlan::Slot { pool, clone_from },
         // #8261 round 3: a shared directory with no pool never builds there.
+        // #12656: name the allowed next step, not an ungranted private dir.
         Err(why) => TargetPlan::Refuse(format!(
             "CARGO_TARGET_DIR={dir} is a shared target directory that concurrent builds \
-             overwrite, and no private slot directory can replace it ({why}). Set a private \
-             CARGO_TARGET_DIR for this build, or add a git `origin` to the checkout"
+             overwrite, and no private slot directory can replace it ({why}). Next step: run \
+             the build in a checkout whose git `origin` names its repo, so a slot replaces the \
+             shared directory. A `cargo install --git <url>` or registry install needs no \
+             checkout: the lease builds it in a private directory of its own. Any other \
+             private CARGO_TARGET_DIR needs an operator grant"
         )),
     }
+}
+
+/// Turn a no-pool refusal of a source install into the install lane (#12656).
+///
+/// Why: `cargo install --git <url> --rev <sha>` (ADR-0043) runs outside any
+/// workspace, so its cwd has no git `origin` to key a slot pool by, and the
+/// inherited shared `CARGO_TARGET_DIR` made [`plan`] refuse it. The build's
+/// source is the URL, not the cwd, so a fresh private directory serves it.
+/// What: a [`TargetPlan::Refuse`] becomes [`TargetPlan::Install`] when `argv`
+/// is a cargo install of a git or registry source (`is_source_install`) and
+/// the shared directory came from the environment, not an explicit
+/// `--target-dir` (`explicit`), which the lease never rewrites to a
+/// non-slot directory. Every other plan is returned unchanged.
+/// Test: `a_source_install_without_a_pool_takes_the_install_lane_12656`.
+#[must_use]
+pub fn install_lane(plan: TargetPlan, argv: &[String], explicit: bool) -> TargetPlan {
+    match plan {
+        TargetPlan::Refuse(_) if !explicit && is_source_install(argv) => TargetPlan::Install,
+        other => other,
+    }
+}
+
+/// Whether `argv` is `cargo [+toolchain] install` of a git or registry source.
+///
+/// What: the program's basename is `cargo`, the first non-option word before
+/// any `--` is `install`, and no `--path` or `--list` argument appears.
+fn is_source_install(argv: &[String]) -> bool {
+    let Some((program, rest)) = argv.split_first() else {
+        return false;
+    };
+    if Path::new(program).file_name().and_then(|n| n.to_str()) != Some("cargo") {
+        return false;
+    }
+    let words: Vec<&str> = rest
+        .iter()
+        .map(String::as_str)
+        .take_while(|w| *w != "--")
+        .collect();
+    let sub = words
+        .iter()
+        .find(|w| !w.starts_with('-') && !w.starts_with('+'));
+    sub == Some(&"install")
+        && !words
+            .iter()
+            .any(|w| matches!(*w, "--path" | "--list") || w.starts_with("--path="))
 }
 
 /// The `--target-dir` value `argv` sets explicitly, if any (#8261 round 6).
@@ -438,6 +493,44 @@ mod tests {
         assert!(why.contains("git `origin`"), "{why}");
         assert!(why.contains("cargo install --git"), "{why}");
         assert!(why.contains("operator grant"), "{why}");
+    }
+
+    /// #12656: a git or registry install with no pool takes the install
+    /// lane; a `--path` install, `--list`, another verb, an explicit
+    /// `--target-dir` or a plan that is not a refusal stays as it was.
+    #[test]
+    fn a_source_install_without_a_pool_takes_the_install_lane_12656() {
+        let refuse = || plan(Some("/shared/target"), &shared(), Err("no origin".into()));
+        for words in [
+            &[
+                "cargo",
+                "install",
+                "--git",
+                "https://x/o/r",
+                "--rev",
+                "abc",
+                "r",
+            ][..],
+            &["/bin/cargo", "+stable", "install", "ripgrep", "--locked"][..],
+        ] {
+            let got = install_lane(refuse(), &argv(words), false);
+            assert!(matches!(got, TargetPlan::Install), "{words:?}: {got:?}");
+        }
+        for words in [
+            &["cargo", "install", "--path", "."][..],
+            &["cargo", "install", "--path=."][..],
+            &["cargo", "install", "--list"][..],
+            &["cargo", "build", "--", "install"][..],
+            &["sh", "-c", "cargo install r"][..],
+        ] {
+            let got = install_lane(refuse(), &argv(words), false);
+            assert!(matches!(got, TargetPlan::Refuse(_)), "{words:?}: {got:?}");
+        }
+        let git = argv(&["cargo", "install", "--git", "https://x/o/r"]);
+        let got = install_lane(refuse(), &git, true);
+        assert!(matches!(got, TargetPlan::Refuse(_)), "explicit: {got:?}");
+        let got = install_lane(plan(Some("/shared/target"), &shared(), pool()), &git, false);
+        assert!(matches!(got, TargetPlan::Slot { .. }), "pooled: {got:?}");
     }
 
     /// #8261 round 3: another lease's slot directory is shared, not pinned.

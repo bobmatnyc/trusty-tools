@@ -37,6 +37,15 @@ use trusty_mpm::core::builder_slot_pool::SlotPool;
 /// Test: `a_subagents_leased_build_runs_in_its_slot_directory`,
 /// `an_unset_target_dir_in_a_linked_worktree_builds_in_a_slot_10215`.
 pub(super) fn announce_slot(plan: &TargetPlan, slot: u32, target: Option<&str>) {
+    // #12656: the install lane names its private directory.
+    if let (TargetPlan::Install, Some(dir)) = (plan, target) {
+        eprintln!(
+            "tm build-lease: slot {slot} — this install has no slot pool (no checkout), so it \
+             builds in the private directory CARGO_TARGET_DIR={dir}, which the lease removes \
+             when the build ends (#12656)."
+        );
+        return;
+    }
     let replaced = matches!(plan, TargetPlan::Slot { .. } | TargetPlan::UnsetSlot { .. });
     if let (true, Some(dir)) = (replaced, target) {
         eprintln!(
@@ -86,9 +95,40 @@ pub(super) fn target_dir(
                 .ok());
         }
         TargetPlan::Refuse(why) => return Err(why.clone()),
+        // #12656: a source install builds in a private directory of its own.
+        TargetPlan::Install => return install_dir().map(Some),
         _ => return Ok(None),
     };
     slot_dir(pool, clone_from, slot, cwd, seed_wait, SHARED_CLAUSE).map(Some)
+}
+
+/// A fresh private target directory for a [`TargetPlan::Install`] build.
+///
+/// Why: a git or registry `cargo install` has no slot pool, and the inherited
+/// shared directory must not be its target (#12656).
+/// What: a new, empty directory under the system temp dir, which no other
+/// build names; [`discard_install_dir`] removes it once the build ends.
+/// `Err` names why it could not be made, and the caller refuses.
+/// Test: `a_cargo_install_git_outside_a_workspace_takes_the_install_lane_12656`.
+pub(super) fn install_dir() -> Result<String, String> {
+    tempfile::Builder::new()
+        .prefix("tm-build-lease-install-")
+        .tempdir()
+        .map(|dir| dir.keep().display().to_string())
+        .map_err(|err| format!("could not make a private install directory: {err}"))
+}
+
+/// Remove the [`install_dir`] an install-lane build ran in (#12656).
+///
+/// What: a no-op for every other plan; a failed removal is named on stderr
+/// and never changes the build's exit status.
+pub(super) fn discard_install_dir(plan: &TargetPlan, target: Option<&str>) {
+    let (TargetPlan::Install, Some(dir)) = (plan, target) else {
+        return;
+    };
+    if let Err(err) = std::fs::remove_dir_all(dir) {
+        eprintln!("tm build-lease: WARNING could not remove the install directory {dir}: {err}");
+    }
 }
 
 /// Appended to a seed failure when the build inherited a SHARED directory.
