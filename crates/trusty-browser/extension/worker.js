@@ -26,9 +26,17 @@ const lifetime = (async () => {
   const carried = typeof handoff?.incarnation === "string" && handoff.incarnation &&
     Number.isFinite(handoff.at) && Date.now() - handoff.at >= 0 && Date.now() - handoff.at < HANDOFF_MS;
   const fresh = carried ? handoff.incarnation : crypto.randomUUID();
-  await chrome.storage.session.set({incarnation:fresh});
+  // #12639: the grant table rides the same handoff; the broker's acknowledgement then prunes it to `live`.
+  await chrome.storage.session.set({incarnation:fresh, ...(carried ? {grants:handedGrants(handoff.grants)} : {})});
   return fresh;
 })();
+// #12639: the rows a self-reload handed over, well-formed ones only ({scope, tab} under a `g-` id).
+function handedGrants(table) {
+  const rows = Object.entries(table && typeof table === "object" ? table : {});
+  return Object.fromEntries(rows.filter(([grant, row]) => /^g-[0-9a-f]{1,64}$/.test(grant) &&
+    (row?.scope === "profile" ? row.tab === null : row?.scope === "tab" && Number.isInteger(row.tab)))
+    .map(([grant, row]) => [grant, {scope:row.scope, tab:row.tab}]));
+}
 const report = status => chrome.storage.session.set({status});
 async function identity() {
   const {email} = await chrome.identity.getProfileUserInfo({accountStatus:"ANY"});
@@ -67,15 +75,21 @@ function loadedAssets() {
 }
 // Why: Chrome keeps running the code it loaded, so republished assets need a reload (#11363).
 // What: when the broker reports another stamp, reloads the extension at most once per stamp. The guard is
-//   in storage.local, because the reload clears storage.session; the incarnation handoff is written last.
+//   in storage.local, because the reload clears storage.session; the incarnation handoff, with the grant
+//   table (#12639), is written last.
 // Test: tests/test_worker.mjs `a stale asset stamp in the acknowledgement reloads the extension once`,
-//   `a self-reload keeps the browser incarnation and a browser restart does not`.
+//   `a self-reload keeps the browser incarnation and a browser restart does not`; tests/js/grants.test.mjs
+//   `a self-reload keeps the grant, so existing and new tabs keep their access`,
+//   `a stale reload handoff restores no grant row`.
 async function checkAssets(stamp) {
   if (typeof stamp !== "string" || !stamp || stamp === loadedAssets()) return;
   const {reloaded_for:done} = await chrome.storage.local.get("reloaded_for");
   if (done === stamp) return;
   await chrome.storage.local.set({reloaded_for:stamp});
-  await chrome.storage.local.set({reload_incarnation:{incarnation:await lifetime, at:Date.now()}});
+  // #12639: the reload clears storage.session, so the grant table is handed over too; without its row the
+  //   next page op answered UnknownGrant, the broker ended the grant and the host reach left every tab.
+  const {grants = {}} = await chrome.storage.session.get("grants");
+  await chrome.storage.local.set({reload_incarnation:{incarnation:await lifetime, at:Date.now(), grants}});
   chrome.runtime.reload();
 }
 function schedule() {

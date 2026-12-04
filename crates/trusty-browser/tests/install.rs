@@ -37,7 +37,7 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// #12619: the manifest declares loopback http, and setup.js and codes.js request and drop it with https;
 /// pages.js navigates to http://localhost as to http://127.0.0.1;
 /// #12436: setup.js tells the owner to relaunch Chrome on a host_chrome_update_pending refusal).
-const EMBEDDED_SIGNATURE: &str = "9360a7040ce1326d9c3e6d08333fae58e19dccddbaeb0ade2f339bb4a1ee771e";
+const EMBEDDED_SIGNATURE: &str = "3e3de9ee77eb82cc4e83eb61942505ec07e28ff30cabb2914528ebc8894eac92";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";

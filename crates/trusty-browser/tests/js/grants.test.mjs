@@ -99,3 +99,50 @@ test("the loopback reach outlives a worker start and ends with the last grant", 
   await f.brokerEnds("g-000000000009");
   assert.deepEqual([f.perms.held, (await f.chrome.permissions.getAll()).origins], [false, []]);
 });
+
+// #12639: a release install republishes the assets and the worker reloads itself (#11363). Chrome clears
+//   storage.session; the incarnation handoff keeps the browser's grant at the broker, and the worker must keep
+//   its row too. A missing row answered UnknownGrant, the broker then ended the grant and the host reach left
+//   every tab, so an agent's next tab, in any window, had access:false.
+const reloaded = async ({age = 0} = {}) => {
+  const before = await codeFixture();
+  const {grant} = await connectGrant(before);
+  // The broker restarts on the new assets and reports their stamp; the worker reloads once.
+  await quiet(before);
+  await before.handshake(undefined, {assets:"ffffffffffffffff"});
+  assert.equal(before.reloads(), 1);
+  const local = structuredClone(before.localStore);
+  local.reload_incarnation.at -= age;
+  // The new worker run: storage.session is empty; the host reach and the broker's grant remain.
+  const f = await codeFixture({local, incarnation:null, held:true, live:before.live.grants});
+  f.chrome.tabs.create = async ({url, active}) => {
+    f.tabs.set(12, {doc:"doc-12", origin:new URL(url).origin, title:"New", active});
+    return {id:12, windowId:1};
+  };
+  return {f, grant};
+};
+// The broker's answer to a page op the worker refused UnknownGrant: it ends the grant (pages_ops::send).
+const asBroker = async (f, grant, reply) => {
+  if (reply.error === "UnknownGrant") await f.brokerEnds(grant, "browser_gone");
+  return reply;
+};
+
+test("a self-reload keeps the grant, so existing and new tabs keep their access", async () => {
+  const {f, grant} = await reloaded();
+  const tabs = await asBroker(f, grant, await f.command("page_tabs", {grant}));
+  assert.equal(tabs.ok, true, JSON.stringify(tabs) + " host reach held: " + f.perms.held);
+  assert.ok(tabs.result.tabs.every(t => t.access === true), JSON.stringify(tabs.result.tabs));
+  const opened = await asBroker(f, grant, await f.command("page_open_tab", {grant, url:"https://a.test/new"}));
+  assert.equal(opened.ok, true, JSON.stringify(opened));
+  assert.equal(opened.result.access, true, JSON.stringify(opened.result));
+  assert.deepEqual([f.perms.held, Object.keys(f.table())], [true, [grant]]);
+  // The handoff is spent: a later start finds nothing to restore.
+  assert.equal(f.localStore.reload_incarnation, undefined);
+});
+
+test("a stale reload handoff restores no grant row", async () => {
+  const {f, grant} = await reloaded({age:61000});
+  assert.deepEqual(f.table(), {});
+  const r = await f.command("page_tabs", {grant});
+  assert.equal(r.error, "UnknownGrant", JSON.stringify(r));
+});
