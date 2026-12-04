@@ -17,7 +17,7 @@
 //! [`DEFAULT_CONTEXT_WINDOW`] constant. (#8030/#8128) The per-run top-level
 //! overrides live here too: [`resolve_pm_model_override`] +
 //! [`resolve_model_with_override`] with [`PM_MODEL_ENV_VAR`], and
-//! [`resolve_max_turns`] with [`MAX_TURNS_ENV_VAR`]. (#12518) [`pair`] holds
+//! [`resolve_max_turns`] with [`MAX_TURNS_ENV_VAR`]. (#12518) [`crate::provider::pair`] holds
 //! the explicit provider beside a model and the per-pair capability table.
 //! Test: submodule `tests` in each file; routing/adapter coverage in
 //! `routing.rs` and `adapter.rs`.
