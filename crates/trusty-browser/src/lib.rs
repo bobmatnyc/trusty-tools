@@ -23,6 +23,7 @@ pub mod broker;
 mod broker_agent;
 mod broker_enroll;
 mod broker_service;
+mod broker_workflow;
 pub mod casefold;
 // #12436: the parent Chrome's signature proof behind a probe seam.
 pub mod chrome_signature;
