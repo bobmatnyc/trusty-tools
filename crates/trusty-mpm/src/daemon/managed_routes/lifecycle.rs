@@ -27,6 +27,7 @@ use super::inproject::try_inproject_spawn;
 use super::local_only_spawn::SessionSource;
 use super::managed_checkout::deny_worktree_fallback;
 use super::resume_error::ResumeManagedError;
+use crate::core::session_launch::SandboxRole::Pm;
 use crate::daemon::state::DaemonState;
 use crate::runtime::{RuntimeKind, build_record_adapter};
 use crate::session_manager::{ManagedSessionId, ManagedSessionState, SessionRecord};
@@ -224,6 +225,11 @@ pub async fn spawn_managed(
     // specific defect: no daemon configuration can make a remote URL work, and
     // the message names the two-step remedy that does.
     crate::core::local_repo_url::require_local_repo_url(&params.repo_url)
+        .map_err(|e| e.to_string())?;
+    // #12077 AC3: an opted-in spawn off its workspace tmux server (the daemon's
+    // `TM_WORKSPACE_TMUX` decides) is refused before any tmux session exists.
+    let repo = std::path::Path::new(&params.repo_url);
+    crate::core::claude_sandbox::require_workspace_tmux(params.claude_sandbox, Pm, repo)
         .map_err(|e| e.to_string())?;
 
     // Step 0.4 — MCP SPAWN GATE (#1836, #1837): an MCP-triggered spawn (never a

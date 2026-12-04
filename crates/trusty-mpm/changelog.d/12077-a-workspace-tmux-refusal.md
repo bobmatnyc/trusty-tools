@@ -1,0 +1,3 @@
+Security
+- An opted-in PM launch (`TM_CLAUDE_SANDBOX=1`) without `TM_WORKSPACE_TMUX=1` is now refused, and the error names the workspace tmux server the launch needs; a worktree names its project root's server. The refusal covers `tm launch`, `tm connect`, `tm session start`, `tm run`, `tm meta run`, the daemon's managed spawn (read from the daemon's environment, before any tmux session is created) and the resume of a record that opted in, which is no longer moved to the default server. The Architect, which runs unsandboxed, is not refused (#12077).
+- The sandbox's allowed tmux socket in a worktree is now the project root's server, the one the launch creates the pane on, rather than a server named after the worktree (#12077).

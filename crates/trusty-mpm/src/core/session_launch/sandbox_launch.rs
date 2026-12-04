@@ -32,7 +32,8 @@ pub fn sandbox_role_for(profile: SessionProfile) -> SandboxRole {
 
 /// The paths a policy for `workspace` under `home` names.
 ///
-/// What: the workspace's private tmux socket (#10101), the daemon's
+/// What: the private tmux socket of the project root that owns `workspace`
+/// (#10101; #12077: a worktree shares its project's server), the daemon's
 /// `trusty-mpm.sock` when it resolves, the [`client_daemon_sockets`]
 /// (#12077), an absolute `CARGO_TARGET_DIR`, and the sccache socket when
 /// `home`'s config opts in (`build.sccache: true`). A config that cannot be
@@ -41,7 +42,8 @@ pub fn sandbox_role_for(profile: SessionProfile) -> SandboxRole {
 /// `a_launch_allows_exactly_the_client_daemon_sockets`.
 pub fn launch_sandbox_inputs(workspace: &Path, home: &Path) -> SandboxInputs {
     let mut inputs = SandboxInputs::new(workspace, home);
-    let server = crate::core::tmux_server::workspace_server_name(workspace);
+    // #12077: the project root's server, the one the launch creates the pane on.
+    let server = crate::session_manager::launch_server::server_name_for(workspace);
     inputs.tmux_socket = Some(crate::core::tmux_server::server_socket_path(
         &crate::core::tmux_server::ambient_socket_dir(),
         &server,

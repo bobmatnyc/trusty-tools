@@ -9,6 +9,9 @@ use super::*;
 use crate::core::architect_lockdown::Lockdown;
 use crate::core::session_profile::SessionProfile;
 
+/// #12077 AC3: the `TM_WORKSPACE_TMUX` value an opted-in launch needs.
+const ON: Option<&str> = Some("1");
+
 /// A canonical temp root with a workspace and a home under it.
 fn fixture() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -70,7 +73,8 @@ fn a_default_launch_gets_no_sandbox_payload() {
     let (_dir, ws, home) = fixture();
     for role in [SandboxRole::Pm, SandboxRole::Agent, SandboxRole::Architect] {
         for home in [Some(home.as_path()), None] {
-            let payload = opted_in_launch_sandbox(false, role, &ws, home).expect("never refused");
+            let payload =
+                opted_in_launch_sandbox(false, None, role, &ws, home).expect("never refused");
             assert_eq!(payload, None);
         }
     }
@@ -84,7 +88,7 @@ fn a_default_launch_gets_no_sandbox_payload() {
 fn an_opt_in_with_no_home_refuses_naming_the_switch_12077() {
     let (_dir, ws, _home) = fixture();
     for role in [SandboxRole::Pm, SandboxRole::Agent, SandboxRole::Architect] {
-        let err = opted_in_launch_sandbox(true, role, &ws, None).expect_err("refused");
+        let err = opted_in_launch_sandbox(true, ON, role, &ws, None).expect_err("refused");
         let text = err.to_string();
         assert!(text.contains("TM_CLAUDE_SANDBOX"), "{text}");
         assert!(text.contains("home"), "{text}");
@@ -162,7 +166,7 @@ fn an_off_launch_unsets_a_stale_switch_12077() {
 #[test]
 fn an_opted_in_pm_payload_carries_both_tiers() {
     let (_dir, ws, home) = fixture();
-    let pm = opted_in_launch_sandbox(true, SandboxRole::Pm, &ws, Some(&home))
+    let pm = opted_in_launch_sandbox(true, ON, SandboxRole::Pm, &ws, Some(&home))
         .expect("not refused")
         .expect("pm");
     assert_eq!(pm.pointer("/sandbox/enabled"), Some(&json!(true)));
@@ -180,7 +184,7 @@ fn an_opted_in_pm_payload_carries_both_tiers() {
     assert!(pm.pointer("/sandbox/credentials/envVars").is_some());
     assert_eq!(pm.pointer("/env/RUSTC_WRAPPER"), Some(&json!("")));
 
-    let architect = opted_in_launch_sandbox(true, SandboxRole::Architect, &ws, Some(&home))
+    let architect = opted_in_launch_sandbox(true, ON, SandboxRole::Architect, &ws, Some(&home))
         .expect("not refused")
         .expect("arch");
     assert_eq!(architect.pointer("/sandbox/enabled"), Some(&json!(false)));
@@ -273,7 +277,7 @@ fn an_opted_in_launch_carries_the_sandbox_inline_12077() {
 #[test]
 fn no_role_record_means_tm_owns_nothing_in_the_project() {
     let (_dir, ws, home) = fixture();
-    let pm = opted_in_launch_sandbox(true, SandboxRole::Pm, &ws, Some(&home))
+    let pm = opted_in_launch_sandbox(true, ON, SandboxRole::Pm, &ws, Some(&home))
         .expect("not refused")
         .expect("pm");
     write_json(&ws.join(".claude/settings.json"), &pm);
@@ -396,4 +400,50 @@ fn a_corrupt_role_record_is_an_error_not_a_guess() {
     assert!(err.to_string().contains(ROLE_RECORD_FILE), "{err}");
     assert_eq!(std::fs::read_to_string(&project).expect("read"), before);
     assert_eq!(std::fs::read_to_string(&record).expect("read"), "{not json");
+}
+
+/// #12077 AC3: an opt-in without `TM_WORKSPACE_TMUX=1` (unset or `0`) is
+/// refused naming the workspace tmux server; `1`, or no opt-in, passes; and
+/// `opted_in_launch_sandbox` refuses a PM and an agent before any payload,
+/// but never the unsandboxed Architect.
+#[test]
+fn an_opted_in_launch_off_the_workspace_server_is_refused_12077() {
+    let (_dir, ws, home) = fixture();
+    let server = crate::session_manager::launch_server::server_name_for(&ws);
+    for tmux in [None, Some("0")] {
+        let err = refuse_opt_in_without_workspace_tmux(true, tmux, &ws).expect_err("refused");
+        assert_eq!(err.server, server);
+        let text = err.to_string();
+        for want in ["TM_CLAUDE_SANDBOX", "TM_WORKSPACE_TMUX", server.as_str()] {
+            assert!(text.contains(want), "{want}: {text}");
+        }
+        refuse_opt_in_without_workspace_tmux(false, tmux, &ws).expect("not opted in");
+        for role in [SandboxRole::Pm, SandboxRole::Agent] {
+            let err = opted_in_launch_sandbox(true, tmux, role, &ws, Some(&home))
+                .expect_err("an opted-in launch off the workspace server");
+            assert!(
+                matches!(err, OptInSandboxError::NoWorkspaceTmux(_)),
+                "{err}"
+            );
+        }
+        let architect =
+            opted_in_launch_sandbox(true, tmux, SandboxRole::Architect, &ws, Some(&home))
+                .expect("the Architect is unsandboxed");
+        assert!(architect.is_some());
+    }
+    refuse_opt_in_without_workspace_tmux(true, ON, &ws).expect("on the workspace server");
+    assert!(!ws.join(".claude").exists(), "nothing written");
+}
+
+/// #12077 AC3: a launch from a worktree is refused naming its project root's
+/// server, the one the launch would create the pane on, not the worktree's.
+#[test]
+#[serial_test::serial]
+fn a_worktree_refusal_names_the_project_root_server_12077() {
+    use crate::core::tmux_server::workspace_server_name;
+    let fixture = crate::session_manager::worktree_git_fixture::GitWorktreeFixture::new();
+    let worktree = fixture.add_worktree("pm-12077-a");
+    let err = refuse_opt_in_without_workspace_tmux(true, None, &worktree).expect_err("refused");
+    assert_eq!(err.server, workspace_server_name(&fixture.repo));
+    assert_ne!(err.server, workspace_server_name(&worktree));
 }

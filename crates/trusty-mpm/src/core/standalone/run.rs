@@ -386,6 +386,8 @@ pub fn run_alias(alias: &str, managed_root: &Path, claude_config_dir: &Path) -> 
         // #12077: the role's sandbox, inline on argv, only when opted in.
         sandbox: run_sandbox_payload(
             crate::core::claude_sandbox::sandbox_opted_in(),
+            // #12077 AC3: an opt-in off the workspace tmux server refuses.
+            crate::session_manager::launch_server::workspace_tmux_env().as_deref(),
             &repo_path,
             home.as_deref(),
             cli.profile,
@@ -449,23 +451,33 @@ pub fn run_sandbox(
 
 /// The inline sandbox payload a `tm run` of `profile` in `repo_path` carries
 /// (#12077): [`crate::core::claude_sandbox::opted_in_launch_sandbox`] for the
-/// profile's role; `None` unless `opted_in`.
+/// profile's role; `None` unless `opted_in`. `workspace_tmux` is the raw
+/// `TM_WORKSPACE_TMUX` value.
 ///
 /// # Errors
 ///
 /// [`crate::core::claude_sandbox::OptInSandboxError`] when opted in with no
-/// home, or with a payload that fails its socket check (#12077 Fail-Open Check).
+/// home, off the workspace tmux server (#12077 AC3), or with a payload that
+/// fails its socket check (#12077 Fail-Open Check).
 ///
 /// Test: `run_carries_the_sandbox_inline_only_when_opted_in_12077`,
-/// `run_refuses_an_opt_in_with_no_home_12077`.
+/// `run_refuses_an_opt_in_with_no_home_12077`,
+/// `run_refuses_an_opt_in_off_the_workspace_server_12077`.
 pub fn run_sandbox_payload(
     opted_in: bool,
+    workspace_tmux: Option<&str>,
     repo_path: &Path,
     home: Option<&Path>,
     profile: crate::core::session_profile::SessionProfile,
 ) -> Result<Option<serde_json::Value>, crate::core::claude_sandbox::OptInSandboxError> {
     let role = crate::core::session_launch::sandbox_role_for(profile);
-    crate::core::claude_sandbox::opted_in_launch_sandbox(opted_in, role, repo_path, home)
+    crate::core::claude_sandbox::opted_in_launch_sandbox(
+        opted_in,
+        workspace_tmux,
+        role,
+        repo_path,
+        home,
+    )
 }
 
 /// Resolve the repo path for an alias without launching it.

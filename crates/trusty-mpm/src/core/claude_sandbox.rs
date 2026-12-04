@@ -122,12 +122,17 @@ pub struct NoHomeForSandbox {
 ///
 /// Why: #12077 — the default launch carries no sandbox at all, and an
 /// explicit opt-in is honoured or refused, never dropped.
-/// What: `Ok(None)` unless `opted_in`; opted in, [`inline_sandbox_settings`]
-/// over [`launch_sandbox_inputs`] once it passes [`verify_unix_sockets`], or
+/// What: `Ok(None)` unless `opted_in`; opted in, a sandboxed role is first
+/// refused off its workspace tmux server
+/// ([`refuse_opt_in_without_workspace_tmux`] over `workspace_tmux`, the raw
+/// `TM_WORKSPACE_TMUX` value); then [`inline_sandbox_settings`] over
+/// [`launch_sandbox_inputs`] once it passes [`verify_unix_sockets`], or
 /// [`NoHomeForSandbox`] when `home` is `None`. Reads and writes no file.
 ///
 /// # Errors
 ///
+/// [`OptInSandboxError::NoWorkspaceTmux`] when `opted_in`, `role` is not the
+/// Architect and `workspace_tmux` is not `1` (#12077 AC3);
 /// [`OptInSandboxError::NoHome`] when `opted_in` and no home resolved;
 /// [`OptInSandboxError::Sockets`] when the payload fails
 /// [`verify_unix_sockets`] (#12077 AC5).
@@ -135,15 +140,22 @@ pub struct NoHomeForSandbox {
 /// Test: `a_default_launch_gets_no_sandbox_payload`,
 /// `an_opted_in_pm_payload_carries_both_tiers`,
 /// `an_opt_in_with_no_home_refuses_naming_the_switch_12077`,
-/// `an_unresolved_daemon_socket_is_left_out_without_refusing_12077`.
+/// `an_unresolved_daemon_socket_is_left_out_without_refusing_12077`,
+/// `an_opted_in_launch_off_the_workspace_server_is_refused_12077`.
 pub fn opted_in_launch_sandbox(
     opted_in: bool,
+    workspace_tmux: Option<&str>,
     role: SandboxRole,
     workspace: &Path,
     home: Option<&Path>,
 ) -> Result<Option<Value>, OptInSandboxError> {
     if !opted_in {
         return Ok(None);
+    }
+    // #12077 AC3: a sandboxed role never runs on the default tmux server. The
+    // Architect is unsandboxed and supervises from the default server.
+    if role != SandboxRole::Architect {
+        refuse_opt_in_without_workspace_tmux(opted_in, workspace_tmux, workspace)?;
     }
     // #12077: Fail-Open Check — an opt-in with no home refuses, never drops.
     let home = home.ok_or_else(|| NoHomeForSandbox {
@@ -159,7 +171,8 @@ pub fn opted_in_launch_sandbox(
 /// Why an opted-in launch was refused (#12077).
 ///
 /// Test: `an_opt_in_with_no_home_refuses_naming_the_switch_12077`,
-/// `verify_accepts_exactly_the_sockets_tm_writes_12077`.
+/// `verify_accepts_exactly_the_sockets_tm_writes_12077`,
+/// `an_opted_in_launch_off_the_workspace_server_is_refused_12077`.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum OptInSandboxError {
@@ -169,6 +182,85 @@ pub enum OptInSandboxError {
     /// The payload's unix-socket reach is not the one tm writes.
     #[error(transparent)]
     Sockets(#[from] SandboxSocketRefusal),
+    /// `TM_WORKSPACE_TMUX` is not `1`, so the pane would run on the default
+    /// tmux server (#12077 AC3).
+    #[error(transparent)]
+    NoWorkspaceTmux(#[from] NoWorkspaceTmuxForSandbox),
+}
+
+/// An opt-in launch that would run on the default tmux server (#12077 AC3).
+///
+/// Why: the default server is shared by every session on the host; the
+/// sandbox allows only the workspace server's socket, and allowing the
+/// default one would give one PM every other session's panes.
+/// What: names the workspace server the launch would need
+/// ([`crate::session_manager::launch_server::server_name_for`]: a worktree
+/// maps to its project root's server).
+/// Test: `an_opted_in_launch_off_the_workspace_server_is_refused_12077`.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "TM_CLAUDE_SANDBOX=1 asks for the Claude Code sandbox in `{}`, but TM_WORKSPACE_TMUX is \
+     not `1`, so the session would run on the default tmux server, which every session on \
+     the host shares and the sandbox does not allow; refusing the launch (#12077). Set \
+     TM_WORKSPACE_TMUX=1 (for a daemon-spawned or resumed session, in the tm daemon's \
+     environment) to run it on its workspace tmux server `{server}`, or unset \
+     TM_CLAUDE_SANDBOX to start without the sandbox",
+    .workspace.display()
+)]
+pub struct NoWorkspaceTmuxForSandbox {
+    /// The workspace the refused launch was for.
+    pub workspace: std::path::PathBuf,
+    /// The workspace tmux server the launch needs.
+    pub server: String,
+}
+
+/// Refuse an opt-in launch whose `TM_WORKSPACE_TMUX` is not `1` (#12077 AC3).
+///
+/// Why: #12077 AC3 — an opted-in launch runs on its workspace tmux server or
+/// is refused naming it; there is no new mandatory config.
+/// What: `Err` only when `opted_in` and `tmux_env` (the raw
+/// `TM_WORKSPACE_TMUX` value) does not opt in to the workspace server; reads
+/// nothing but `workspace`'s git registry to name the server.
+///
+/// # Errors
+///
+/// [`NoWorkspaceTmuxForSandbox`] naming `workspace`'s server.
+///
+/// Test: `an_opted_in_launch_off_the_workspace_server_is_refused_12077`,
+/// `a_worktree_refusal_names_the_project_root_server_12077`.
+pub fn refuse_opt_in_without_workspace_tmux(
+    opted_in: bool,
+    tmux_env: Option<&str>,
+    workspace: &Path,
+) -> Result<(), NoWorkspaceTmuxForSandbox> {
+    use crate::session_manager::launch_server;
+    if !opted_in || launch_server::opted_in(tmux_env) {
+        return Ok(());
+    }
+    Err(NoWorkspaceTmuxForSandbox {
+        workspace: workspace.to_path_buf(),
+        server: launch_server::server_name_for(workspace),
+    })
+}
+
+/// [`refuse_opt_in_without_workspace_tmux`] over this process's
+/// `TM_WORKSPACE_TMUX`, for a launch of `role` whose opt-in is `opted_in`
+/// (#12077 AC3). The Architect is never refused.
+///
+/// Why: a launch path that creates its tmux session before it builds the
+/// payload (`tm connect`, `tm meta run`, the daemon's managed spawn) must
+/// refuse before that create (Fail-Open Check).
+/// Test: `a_spawn_opted_in_without_workspace_tmux_creates_no_session_12077`.
+pub fn require_workspace_tmux(
+    opted_in: bool,
+    role: SandboxRole,
+    workspace: &Path,
+) -> Result<(), NoWorkspaceTmuxForSandbox> {
+    if role == SandboxRole::Architect {
+        return Ok(());
+    }
+    let tmux_env = crate::session_manager::launch_server::workspace_tmux_env();
+    refuse_opt_in_without_workspace_tmux(opted_in, tmux_env.as_deref(), workspace)
 }
 
 /// A sandbox payload whose unix-socket reach is not what tm writes (#12077 AC5).

@@ -1375,3 +1375,25 @@ async fn a_spawn_reports_a_failed_reactivation() {
         .expect_err("a failed reactivation must reach the caller");
     assert!(err.contains("still reads decommissioned"), "{err}");
 }
+
+/// #12077 AC3 Fail-Open Check: a spawn that opted in to the sandbox while the
+/// daemon's env lacks `TM_WORKSPACE_TMUX=1` is refused naming the workspace
+/// server, before any tmux session or record exists.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_spawn_opted_in_without_workspace_tmux_creates_no_session_12077() {
+    use crate::secret_source::test_env::EnvVarGuard;
+    let key = crate::session_manager::launch_server::WORKSPACE_TMUX_ENV;
+    let _env = EnvVarGuard::unset(key);
+    let fx = decommissioned_widget_on_main().await;
+    let mut params = on_main_params(&fx.checkout);
+    params.claude_sandbox = true;
+    let err = spawn_managed(&fx.state, ManagedSessionId::new(), params)
+        .await
+        .expect_err("an opt-in off the workspace server is refused");
+    let server = crate::session_manager::launch_server::server_name_for(&fx.checkout);
+    assert!(err.contains("TM_WORKSPACE_TMUX"), "{err}");
+    assert!(err.contains(&server), "{err}");
+    let sessions = fx.state.session_manager().await.list().await;
+    assert!(sessions.is_empty(), "a session was created: {sessions:?}");
+}

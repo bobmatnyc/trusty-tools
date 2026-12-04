@@ -28,6 +28,11 @@ pub(crate) fn opted_in(value: Option<&str>) -> bool {
     value.is_some_and(|v| v.trim() == "1")
 }
 
+/// This process's [`WORKSPACE_TMUX_ENV`] value, raw (#12077).
+pub fn workspace_tmux_env() -> Option<String> {
+    std::env::var(WORKSPACE_TMUX_ENV).ok()
+}
+
 /// The driver on `workspace`'s server and that server's socket path, or `None`
 /// to launch on the default server.
 ///
@@ -103,7 +108,9 @@ fn cli_launch_server_with(
 
 /// The server name a fresh PM at `workspace` launches on, for both the
 /// daemon's [`launch_target`] and the CLI's [`cli_launch_server`].
-fn server_name_for(workspace: &Path) -> String {
+/// #12077: also the sandbox's allowed tmux socket and the AC3 refusal's name.
+/// Test: `two_worktrees_of_one_project_share_one_server`.
+pub fn server_name_for(workspace: &Path) -> String {
     crate::core::tmux_server::workspace_server_name(&server_workspace(workspace))
 }
 

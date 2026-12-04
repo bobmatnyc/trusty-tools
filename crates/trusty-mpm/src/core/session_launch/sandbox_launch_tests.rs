@@ -299,6 +299,7 @@ fn a_carrier_socket_tm_did_not_add_refuses_the_opted_in_launch_12077() {
     let home = fx.root.join("home");
     let payload = crate::core::claude_sandbox::opted_in_launch_sandbox(
         true,
+        Some("1"), // #12077 AC3: on the workspace tmux server.
         SandboxRole::Pm,
         &ws,
         Some(&home),
@@ -381,6 +382,7 @@ fn an_unresolved_daemon_socket_is_left_out_without_refusing_12077() {
     assert!(trusty_common::search_rpc::search_dial_socket().is_err());
     let payload = crate::core::claude_sandbox::opted_in_launch_sandbox(
         true,
+        Some("1"), // #12077 AC3: on the workspace tmux server.
         SandboxRole::Agent,
         &fx.root.join("ws"),
         Some(&fx.root.join("home")),
@@ -617,6 +619,7 @@ fn an_opted_in_launch_puts_the_client_sockets_on_inline_settings_12077() {
     let home = fx.root.join("home");
     let payload = crate::core::claude_sandbox::opted_in_launch_sandbox(
         true,
+        Some("1"), // #12077 AC3: on the workspace tmux server.
         SandboxRole::Pm,
         &ws,
         Some(&home),
@@ -674,4 +677,29 @@ fn an_opted_in_launch_puts_the_client_sockets_on_inline_settings_12077() {
     ] {
         assert!(!file.exists(), "{} was written", file.display());
     }
+}
+
+/// #12077 AC3: a launch from a worktree allows the tmux socket of its project
+/// root's server, the server the launch creates the pane on; the worktree's
+/// own hash names no server.
+#[test]
+#[serial_test::serial]
+fn a_worktree_launch_allows_its_project_roots_tmux_socket_12077() {
+    use crate::core::tmux_server::{ambient_socket_dir, server_socket_path, workspace_server_name};
+    let fixture = crate::session_manager::worktree_git_fixture::GitWorktreeFixture::new();
+    let worktree = fixture.add_worktree("pm-12077-sock");
+    let fx = Fx::new();
+    let inputs = launch_sandbox_inputs(&worktree, &fx.root.join("home"));
+    let dir = ambient_socket_dir();
+    assert_eq!(
+        inputs.tmux_socket,
+        Some(server_socket_path(
+            &dir,
+            &workspace_server_name(&fixture.repo)
+        ))
+    );
+    assert_ne!(
+        inputs.tmux_socket,
+        Some(server_socket_path(&dir, &workspace_server_name(&worktree)))
+    );
 }
