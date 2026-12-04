@@ -141,3 +141,26 @@ Goldens for `tests/hooks_live_sources.rs`, the parity test of
 
 Regenerate (a clean environment, a temp home):
 `env -i HOME=<tmp> TZ=UTC PATH=<path with git and python3> TMPDIR=/tmp python3 -I gen_w3c5.py <architect checkout> 703709e56f > golden_w3c5.json`.
+
+## #12599 PR 3: `datg-hook.sh` SessionStart (baseline `46b4c60a96`)
+
+Goldens for `tests/hooks_datg_parity.rs`, the parity test of
+`src/hooks/datg_start.rs`.
+
+- `gen_datg.py` exports `scripts/` at the Architect checkout commit
+  `46b4c60a96` into a synthetic checkout `<W>` padded to `w_len` characters,
+  and runs the hook as the Architect's settings run it:
+  `DATG_HOOK_CAP=1400 /bin/sh <W>/scripts/datg-hook.sh tm-architect <W>/local/il`.
+  A fake `tmux` on `PATH` answers the pane's session; a `sitecustomize`
+  fixes the clock. Each case records the ledger files, stdout, the exit code
+  and `.trusty-mpm/datg-session-start.txt` (the spill), or `null` for none.
+- Ledgers are `tests/fixtures/il/base_datg`, trimmed or patched per case
+  (`fx-` ids). Nothing outside the temp dirs is read or written.
+- Placeholders: `<W>` is the checkout; `<OWNER>` the owner's name in the
+  reminders line, read from the frozen script, never written here
+  (`owner_len` is its length, so the Rust test's synthetic name keeps the cut
+  where it was).
+- Python 3.10 or later (`tarfile` `filter=`); recorded with CPython 3.14.8.
+
+Regenerate:
+`env -i HOME=<tmp> TZ=UTC PATH=/usr/bin:/bin /opt/homebrew/bin/python3 -I gen_datg.py <architect checkout> 46b4c60a96 > golden_datg.json`.
