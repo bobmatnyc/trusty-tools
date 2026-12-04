@@ -670,13 +670,16 @@ globalThis.TrustyPages = (() => {
     return {ok:true};
   }
 
-  // URL floor: https any host, or http on 127.0.0.1; no credentials; at most 8192 characters.
+  // URL floor: https any host, or http on 127.0.0.1 or localhost; no credentials; at most 8192 characters.
+  // #12619: localhost is loopback too; Connect grants it beside 127.0.0.1.
+  // Test: tests/js/pages.test.mjs `a tab opens on loopback http on any port and on no other http host`.
   function urlAllowed(url) {
     if (typeof url !== "string" || !url || url.length > 8192) return false;
     let address;
     try { address = new URL(url); } catch { return false; }
     if (address.username || address.password) return false;
-    return address.protocol === "https:" || (address.protocol === "http:" && address.hostname === "127.0.0.1");
+    return address.protocol === "https:" ||
+      (address.protocol === "http:" && ["127.0.0.1", "localhost"].includes(address.hostname));
   }
   // #11286: the keys page_press accepts; any other single printable character is also a key.
   const NAMED_KEYS = ["Enter","Tab","Escape","Backspace","Delete","ArrowUp","ArrowDown","ArrowLeft","ArrowRight",

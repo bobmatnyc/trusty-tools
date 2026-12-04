@@ -39,11 +39,13 @@ origins to the POST check; ``--label`` is a build label for the page header.
 - ``GET <prefix>/briefs``, ``<prefix>/briefs/<id>``, ``<prefix>/tasks``, the brief page: ``drawer_routes.py``.
 - ``GET /api/docs/roots|list|read``, read-only, under ``--doc-root`` folders only: ``doc_routes.py``.
 - ``GET /docs``, ``GET /api/docs/blocks|recent``, ``POST /api/docs/create|block|append|undo|ask``: ``doc_write_routes.py``.
+- ``GET /api/threads``, ``<prefix>/projects``, ``POST <prefix>/threads/<id>/project``: ``thread_routes.py`` (#12617).
+- ``GET <prefix>/threads/<id>/files/<name>``, ``<prefix>/chat/attachments/<id>``: ``turn_files.py`` (#12615).
 
 Every GET checks ``Host`` first (``host_allowed``) and every POST checks ``Origin``
 (``origin_allowed``), both in ``origin_guard.py``. Tool names, arguments and results go only to ``ToolLedger``, the server-side
 stand-in for the Intent Ledger, keyed by turn id. No route serves it.
-Test: ``test_server.py``, ``test_workspace.py``, ``test_live.py``, ``test_assistants.py``, ``test_viz.py``, ``test_drawer.py``, ``test_doc_roots.py``, ``test_longform.py``, ``test_get_host.py``.
+Test: ``test_server.py``, ``test_workspace.py``, ``test_live.py``, ``test_assistants.py``, ``test_viz.py``, ``test_drawer.py``, ``test_doc_roots.py``, ``test_longform.py``, ``test_get_host.py``, ``test_threads.py``.
 
 All custom prototype code will be ported to Tauri and Rust.
 """
@@ -59,7 +61,6 @@ import re
 import sys
 import tempfile
 import threading
-import time
 import urllib.parse
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -71,7 +72,10 @@ import design_assets
 import doc_routes
 import doc_write_routes
 import drawer_routes
-import mock_stream
+import thread_names
+import thread_routes
+import turn_files
+import turn_stream
 import viz
 from assistants import Assistant, Registry
 from console_backend import CONSOLE_PORT, BackendError, ConsoleBackend, check_port
@@ -122,6 +126,7 @@ class ChatServer(ThreadingHTTPServer):
         self.backend = backend  # None: mock stream (tests only)
         self.assistants_dir: Optional[Path] = None  # ta homes; the delegated-tasks ledger fallback (drawer_routes)
         self.doc_roots = doc_routes.DocRoots(())  # #12595: --doc-root folders; none by default
+        self.default_projects: dict[str, str] = {}  # #12617: --default-project, per assistant
         self.ledger = ledger
 
     def server_close(self) -> None:
@@ -259,6 +264,8 @@ class ChatHandler(BaseHTTPRequestHandler):
         if self.path == "/api/assistants":
             self._list_assistants()
             return
+        if thread_routes.serve_global(self):  # #12617: threads of every assistant
+            return
         assistant, path = self._target(self.path)
         if assistant is None:
             self._json(HTTPStatus.NOT_FOUND, {"error": "unknown assistant"})
@@ -268,6 +275,8 @@ class ChatHandler(BaseHTTPRequestHandler):
             self._json(HTTPStatus.OK, {"clips": assistant.workspace.clips()})
         elif STREAM_RE.match(path):
             self._stream(assistant, STREAM_RE.match(path).group(1))
+        elif thread_routes.serve_get(self, assistant, path) or turn_files.serve_get(self, assistant, path):  # #12617, #12615
+            pass
         elif not drawer_routes.serve_api(self, assistant, path):
             self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
 
@@ -320,8 +329,9 @@ class ChatHandler(BaseHTTPRequestHandler):
         try:
             if path == "/api/chat/attach":
                 name = urllib.parse.parse_qs(url.query).get("name", [""])[0]
+                root = thread_routes.root_name(self.server, self.headers.get("X-Doc-Root"))  # #12617: a picked file's root
                 data = self._read_body(MAX_ATTACHMENT_BYTES)
-                self._json(HTTPStatus.OK, ws.store_attachment(name, data))
+                self._json(HTTPStatus.OK, ws.store_attachment(name, data, root))
             elif path == "/api/chat/turn":
                 self._json(HTTPStatus.OK, self._post_turn(assistant, self._read_json()))
             elif path == "/api/clips":
@@ -335,7 +345,7 @@ class ChatHandler(BaseHTTPRequestHandler):
                 body = self._read_json()
                 brief = ws.brief(share.group(1))
                 self._json(HTTPStatus.OK, share_preview(brief, str(body.get("target", ""))))
-            else:
+            elif not thread_routes.serve_post(self, assistant, path):  # #12617
                 self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
         except (BadRequest, WorkspaceError) as e:
             self._json(e.status, {"error": str(e)})
@@ -351,7 +361,7 @@ class ChatHandler(BaseHTTPRequestHandler):
         if self.server.backend is not None and not text.strip():
             # The console ask takes a question only; attachments stay local.
             raise BadRequest(HTTPStatus.BAD_REQUEST, "live mode needs question text; attachments are not sent")
-        return {"turn_id": assistant.new_turn(text, atts), "attachments": atts}
+        return thread_routes.start_turn(self.server, assistant, body, text, atts)  # #12617: every turn has a thread
 
     def _post_brief(self, assistant: Assistant, body: dict[str, Any]) -> dict[str, Any]:
         if body.get("from") == "chat":
@@ -378,10 +388,10 @@ class ChatHandler(BaseHTTPRequestHandler):
         self.close_connection = True
         assistant.begin()
         try:
-            if self.server.backend is None:
-                self._emit_script(assistant, turn_id)
+            if self.server.backend is None:  # #12617: both emitters strip the thread-name line
+                turn_stream.emit_script(self, assistant, turn_id)
             else:
-                self._emit_live(assistant, turn_id, self.server.backend)
+                turn_stream.emit_live(self, assistant, turn_id, self.server.backend)
         except (BrokenPipeError, ConnectionResetError):
             pass  # the browser went away mid-turn; the reply is already stored
         finally:
@@ -402,58 +412,10 @@ class ChatHandler(BaseHTTPRequestHandler):
             self._json(HTTPStatus.BAD_GATEWAY, {"error": str(e)})
             return
         for t in turns:  # the viz is re-derived from the stored answer on every load
-            t["answer"], t["viz"] = viz.extract(t["answer"])
+            t["question"] = thread_names.strip_request(t["question"])  # #12617: as the owner typed it
+            t["answer"], t["viz"] = viz.extract(thread_names.split_name(t["answer"])[0])
             t["turn_id"] = assistant.new_turn(t["question"], [], history_id(t), t["answer"], t["viz"])
         self._json(HTTPStatus.OK, {"mode": "console", "backend": backend.describe(assistant.id), "turns": turns})
-
-    def _emit_live(self, assistant: Assistant, turn_id: str, backend: ConsoleBackend) -> None:
-        """One console ask; its final answer as one chunk, or one failure event.
-
-        The reply is stored on ``assistant`` before the stream is written, so
-        it lands in that assistant's thread even if the page has moved on.
-        """
-        try:
-            reply = backend.ask(assistant.text_of(turn_id), instance=assistant.id)
-        except BackendError as e:
-            self._send_event("failure", {"error": str(e)})
-        else:
-            text, found = viz.extract(reply)
-            assistant.set_reply(turn_id, text, found)
-            self._send_event("chunk", {"text": text})
-            if found:  # after the text, never before it
-                self._send_event("viz", found)
-        self._send_event("done", {})
-
-    def _emit_script(self, assistant: Assistant, turn_id: str) -> None:
-        sent: list[str] = []
-        shown: Optional[dict[str, Any]] = None
-        script = mock_stream.script_for(assistant.id, assistant.script or (), assistant.text_of(turn_id))
-        try:
-            for seq, step in enumerate(script):
-                time.sleep(self.server.delay)
-                if isinstance(step, mock_stream.Text):
-                    text, found = viz.extract(step.text)
-                    shown = shown or found
-                    self._send_event("chunk", {"text": text})
-                    sent.append(text)
-                    continue
-                # Tool content goes to the ledger only; the browser gets a marker.
-                base = {"turn_id": turn_id, "assistant": assistant.id, "seq": seq, "tool": step.name}
-                self.server.ledger.record(
-                    {**base, "phase": "call", "args": step.args, "ts": time.time()}
-                )
-                self._send_event("tool", {"state": "running"})
-                time.sleep(self.server.delay * 2)
-                self.server.ledger.record(
-                    {**base, "phase": "result", "result": step.result, "ts": time.time()}
-                )
-                self._send_event("tool", {"state": "done"})
-            if shown:
-                self._send_event("viz", shown)
-            self._send_event("done", {})
-        finally:
-            # The reply is the conversational text only: what clips may quote.
-            assistant.set_reply(turn_id, "".join(sent), shown)
 
 
 def build(argv: Optional[list[str]] = None) -> tuple[ChatServer, Optional[Path]]:
@@ -491,6 +453,7 @@ def build(argv: Optional[list[str]] = None) -> tuple[ChatServer, Optional[Path]]
     parser.add_argument("--assistants-dir", type=Path, default=drawer_routes.env_assistants_dir(),
                         help="ta assistants dir (default $TA_ASSISTANTS_DIR): the read-only delegated-tasks ledger fallback")
     doc_routes.add_args(parser)
+    thread_routes.add_args(parser)
     args = parser.parse_args(argv)
     allow = [a.strip() for a in args.assistants.split(",") if a.strip()] if args.assistants else None
     try:
@@ -510,6 +473,8 @@ def build(argv: Optional[list[str]] = None) -> tuple[ChatServer, Optional[Path]]
         label=args.label,
     )
     srv.assistants_dir, srv.doc_roots = args.assistants_dir, doc_routes.configure(parser, args.doc_root)
+    srv.default_projects = thread_routes.configure(parser, args.default_project)  # #12617
+    thread_routes.check_state_dir(parser, srv.doc_roots, plan.run_dir)  # #12617: never under a root
     return srv, plan.pid_file
 
 

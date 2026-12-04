@@ -83,11 +83,16 @@ extension worker does not end a grant: it waits, with no deadline, for the
 worker to return from the same browser session. A broker restart keeps grants.
 `trusty-browser grants` lists them.
 
-**Site reach.** The grant covers a profile, not a site. Which sites the agent
-can read or act on follows Chrome's own host permission: the extension holds
-`https://*/*` only as an optional permission that you grant in the popup. On a
-tab without that access, page ops answer `PermissionNeeded`. Navigation accepts
-`https` URLs and `http://127.0.0.1` only.
+**Site reach.** The grant covers a profile, not a site. One Connect click in
+the popup grants Chrome host permission for `https://*/*`, `http://127.0.0.1/*`
+and `http://localhost/*` together, on any port. After it, the agent can read and
+act on every https page and every loopback http page in that profile, with no
+per-site step. Other http hosts stay out of reach. A profile that connected
+before loopback http was added gets it at its next Connect click; Chrome grants
+a new host permission only inside a click. Disconnect, or the end of the
+profile's last grant, removes all three. On a tab without that access, page
+ops answer `PermissionNeeded`. Navigation and new tabs accept `https` URLs and
+`http://127.0.0.1` or `http://localhost` on any port, and no other http host.
 
 **Leases.** An agent must lease a tab (`browser_select`) before it acts on it.
 One agent controls a tab at a time; a second claim is refused `TabClaimed`. A

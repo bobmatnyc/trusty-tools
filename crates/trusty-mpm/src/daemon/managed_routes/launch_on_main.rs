@@ -190,7 +190,7 @@ pub(super) async fn spawn_managed_on_main(
 
     emit(ProvisioningStage::CreatingTmuxSession);
     let record = mgr
-        .create_with_reserved_name(
+        .create_with_reserved_name_sandboxed(
             *session_id,
             reserved_name,
             params.task.clone(),
@@ -201,6 +201,7 @@ pub(super) async fn spawn_managed_on_main(
             runtime,
             params.ephemeral.unwrap_or(false),
             false, // workspace_owned: the operator's own main checkout, never auto-deletable
+            params.claude_sandbox, // #12077 AC3: refused, never the default server
         )
         .await
         .map_err(|e| {

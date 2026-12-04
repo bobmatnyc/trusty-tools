@@ -245,13 +245,21 @@ fn traceback(e: &PyErr) -> Outcome {
     outcome(String::new(), format!("{}: {}\n", e.class, e.text), 1)
 }
 
-fn hook_json(event: &str, key: &str, text: &str) -> String {
-    let inner = PyValue::Dict(vec![
-        ("hookEventName".into(), PyValue::Str(event.into())),
-        (key.into(), PyValue::Str(text.into())),
-    ]);
+/// `{"hookSpecificOutput": {"hookEventName": event, key: text}}` and a newline.
+// #12599: shared with the routed hooks (`hooks::route`) for `context` rules.
+pub(crate) fn hook_json(event: &str, key: &str, text: &str) -> String {
+    hook_doc(event, vec![(key, text)])
+}
+
+fn hook_doc(event: &str, fields: Vec<(&str, &str)>) -> String {
+    let mut inner = vec![("hookEventName".into(), PyValue::Str(event.into()))];
+    inner.extend(
+        fields
+            .into_iter()
+            .map(|(k, v)| (k.into(), PyValue::Str(v.into()))),
+    );
     let mut doc = dumps(
-        &PyValue::Dict(vec![("hookSpecificOutput".into(), inner)]),
+        &PyValue::Dict(vec![("hookSpecificOutput".into(), PyValue::Dict(inner))]),
         None,
         true,
     );
@@ -260,21 +268,20 @@ fn hook_json(event: &str, key: &str, text: &str) -> String {
 }
 
 fn deny_json(reason: &str) -> String {
-    let inner = PyValue::Dict(vec![
-        ("hookEventName".into(), PyValue::Str("PreToolUse".into())),
-        ("permissionDecision".into(), PyValue::Str("deny".into())),
-        (
-            "permissionDecisionReason".into(),
-            PyValue::Str(format!("secondary-guard: {reason}")),
-        ),
-    ]);
-    let mut doc = dumps(
-        &PyValue::Dict(vec![("hookSpecificOutput".into(), inner)]),
-        None,
-        true,
-    );
-    doc.push('\n');
-    doc
+    pre_tool_decision("deny", &format!("secondary-guard: {reason}"))
+}
+
+/// The PreToolUse `permissionDecision` document and a newline.
+// #12599: shared with the routed hooks (`hooks::route`), so a data-rule deny
+// has the guard's shape byte for byte.
+pub(crate) fn pre_tool_decision(decision: &str, reason: &str) -> String {
+    hook_doc(
+        "PreToolUse",
+        vec![
+            ("permissionDecision", decision),
+            ("permissionDecisionReason", reason),
+        ],
+    )
 }
 
 /// Why: `main()` of the scripts; one body for the binary and the parity tests.

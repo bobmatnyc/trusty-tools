@@ -29,7 +29,8 @@ from typing import Any, Optional
 
 import mock_stream
 from app_dirs import SHARED
-from console_backend import INSTANCE, ConsoleBackend
+from console_backend import INSTANCE, BackendError, ConsoleBackend
+from threads import ThreadStore
 from workspace import Workspace
 
 ASSISTANT_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -54,6 +55,7 @@ class Assistant:
         self.instructions = instructions
         self.script = script  # None: live, answered by the console
         self.workspace = Workspace(Path(run_dir) / assistant_id)
+        self.threads = ThreadStore(Path(run_dir) / assistant_id / "threads", assistant_id)  # #12617: persisted threads
         self._lock = threading.Lock()
         self._turns: dict[str, dict[str, Any]] = {}
         self._inflight = 0
@@ -84,6 +86,7 @@ class Assistant:
         turn_id: str = "",
         reply: str = "",
         viz: Optional[dict[str, Any]] = None,
+        thread_id: Optional[str] = None,
     ) -> str:
         """Add a turn; a ``turn_id`` given with a ``reply`` is a finished history turn."""
         turn_id = turn_id or "turn_" + secrets.token_hex(8)
@@ -98,8 +101,15 @@ class Assistant:
                 "streamed": bool(reply),
                 "reply": reply,
                 "viz": viz,
+                "thread": thread_id,  # #12617: the thread whose file records this turn
             }
         return turn_id
+
+    def thread_of(self, turn_id: str) -> Optional[str]:
+        """The thread a turn belongs to; None for a console history turn."""
+        with self._lock:
+            turn = self._turns.get(turn_id)
+            return None if turn is None else turn["thread"]
 
     def text_of(self, turn_id: str) -> str:
         with self._lock:
@@ -201,3 +211,11 @@ class Registry:
                 if aid not in self._items:
                     self._add(self._live(aid))
             return [self._items[aid] for aid in ids]
+
+    def refresh_quiet(self) -> list[Assistant]:
+        """``refresh``, else the assistants already registered (#12617: threads outlive a console outage)."""
+        try:
+            return self.refresh()
+        except BackendError:
+            with self._lock:
+                return list(self._items.values())

@@ -168,7 +168,7 @@ const MAX_FIELD_RETRIES: usize = 2;
 /// `cachePoint` or "cache point" drops every cache marker (system prompt, history, tools) when
 /// the request carries one; a message naming `temperature` drops the
 /// temperature when it is set. Each field can be dropped once, which bounds
-/// the retries.
+/// the retries. (#12518) Each drop is logged with the field and the reason.
 /// Test: `bedrock::tests::rejected_temperature_is_retried_without_it`,
 /// `bedrock::tests::accepted_temperature_and_other_validation_errors_are_untouched`,
 /// `bedrock::tests::rejected_cache_point_is_retried_without_cache_markers`,
@@ -189,17 +189,23 @@ fn without_rejected_field(request: &ChatRequest, err: &InferenceError) -> Option
     }
     // #12453: read only AWS's reason, never the model id the message quotes
     // ahead of it — a slug can itself contain "temperature".
-    let reason = message
+    let reason_text = message
         .rsplit_once("ValidationException:")
-        .map_or(message.as_str(), |(_, reason)| reason)
-        .to_ascii_lowercase();
+        .map_or(message.as_str(), |(_, reason)| reason);
+    let reason = reason_text.to_ascii_lowercase();
     // #12453: a model that does not cache rejects every cachePoint block;
     // Ergo rejects a misplaced one as "Cache point cannot be inserted ...".
     let names_cache_point = reason.contains("cachepoint") || reason.contains("cache point");
+    // #12518: every retry is logged with the field and AWS's masked reason.
+    let log = |field| {
+        super::rejected_field::log_field_retry("bedrock", &request.model, field, reason_text)
+    };
     if names_cache_point && carries_cache_markers(request) {
+        log("cachePoint");
         return Some(without_cache_markers(request));
     }
     if reason.contains("temperature") && request.temperature.is_some() {
+        log("temperature");
         return Some(ChatRequest {
             temperature: None,
             ..request.clone()

@@ -108,8 +108,10 @@ class Workspace:
 
     # -- attachments ---------------------------------------------------------
 
-    def store_attachment(self, name: str, data: bytes) -> dict[str, Any]:
-        """Write ``data`` under the run directory; return ``{id, name, size}``.
+    def store_attachment(self, name: str, data: bytes, root: str | None = None) -> dict[str, Any]:
+        """Write ``data`` under the run directory; return ``{id, name, size}`` (and ``root``).
+
+        ``root`` is the name of the document root a picked file came from (#12617).
 
         Postcondition: the stored path is a direct child of ``attach_dir``.
         Test: ``test_workspace.AttachmentTests.test_turn_round_trips_name_and_size``.
@@ -126,6 +128,8 @@ class Workspace:
             raise WorkspaceError(400, "bad filename")
         path.write_bytes(data)
         meta = {"id": att_id, "name": clean, "size": len(data)}
+        if root:
+            meta["root"] = root  # #12617: the thread's project follows the first root file
         with self._lock:
             self._put(self._attachments, att_id, {**meta, "path": path})
         return meta
@@ -138,8 +142,19 @@ class Workspace:
                 att = self._attachments.get(att_id)
                 if att is None:
                     raise WorkspaceError(400, f"unknown attachment {att_id!r}")
-                out.append({k: att[k] for k in ("id", "name", "size")})
+                out.append({k: att[k] for k in ("id", "name", "size", "root") if k in att})
         return out
+
+    def find_attachment(self, att_id: str) -> Path | None:
+        """The stored file of ``att_id``, from memory or, after a restart, from disk (#12615); None if absent."""
+        if not re.fullmatch(r"att_[0-9a-f]{16}", att_id or ""):
+            return None
+        with self._lock:
+            known = self._attachments.get(att_id)
+        if known is not None:
+            return Path(known["path"])
+        hits = sorted(self.attach_dir.glob(f"{att_id}-*")) if self.attach_dir.is_dir() else []
+        return hits[0] if len(hits) == 1 and hits[0].parent == self.attach_dir else None
 
     def attachment_path(self, att_id: str) -> Path:
         with self._lock:

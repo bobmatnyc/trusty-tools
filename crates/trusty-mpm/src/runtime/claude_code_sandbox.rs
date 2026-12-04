@@ -35,21 +35,29 @@ pub(super) fn managed_sandbox(
     // #10102: the real (sandbox-aware) home, never `fw.root`'s parent — that is
     // the config base, which can sit off `$HOME`.
     let home = crate::core::launch_home::sandbox_launch_home().map_err(RuntimeError::Spawn)?;
-    managed_sandbox_at(cwd, home.as_deref(), config_dir, profile, opted_in)
+    // #12077 AC3: the env of the process that creates the pane (the daemon, or
+    // the pane itself on an in-place relaunch) decides the tmux server.
+    let tmux = crate::session_manager::launch_server::workspace_tmux_env();
+    let (home, tmux) = (home.as_deref(), tmux.as_deref()); // #12077 AC3
+    managed_sandbox_at(cwd, home, tmux, config_dir, profile, opted_in)
 }
 
-/// [`managed_sandbox`] with the home passed in (#12077).
+/// [`managed_sandbox`] with the home and the raw `TM_WORKSPACE_TMUX` value
+/// passed in (#12077).
 ///
 /// What: with no home, a default launch skips the step and an opted-in one
-/// is refused ([`crate::core::claude_sandbox::NoHomeForSandbox`]); otherwise
-/// the no-write sandbox step, then the inline payload when `opted_in`.
+/// is refused ([`crate::core::claude_sandbox::NoHomeForSandbox`]); an
+/// opted-in PM off its workspace tmux server is refused (#12077 AC3);
+/// otherwise the no-write sandbox step, then the inline payload when `opted_in`.
 /// Test: `managed_sandbox_goes_ahead_with_no_home_12077`,
+/// `a_managed_launch_refuses_an_opt_in_off_the_workspace_server_12077`,
 /// `a_managed_launch_refuses_an_opt_in_with_no_home_12077`,
 /// `an_opted_in_managed_launch_keeps_the_role_record_without_the_env_12077`,
 /// `a_default_managed_launch_deletes_the_role_record_despite_the_env_12077`.
 pub(super) fn managed_sandbox_at(
     cwd: &Path,
     home: Option<&Path>,
+    workspace_tmux: Option<&str>,
     config_dir: &Path,
     profile: crate::core::session_profile::SessionProfile,
     opted_in: bool,
@@ -57,8 +65,14 @@ pub(super) fn managed_sandbox_at(
     use crate::core::session_launch as sl;
     let role = sl::sandbox_role_for(profile);
     // #12077: Fail-Open Check — an opt-in with no home refuses the launch.
-    let payload = crate::core::claude_sandbox::opted_in_launch_sandbox(opted_in, role, cwd, home)
-        .map_err(|err| RuntimeError::Spawn(err.to_string()))?;
+    let payload = crate::core::claude_sandbox::opted_in_launch_sandbox(
+        opted_in,
+        workspace_tmux,
+        role,
+        cwd,
+        home,
+    )
+    .map_err(|err| RuntimeError::Spawn(err.to_string()))?;
     if let Some(home) = home {
         let inputs = sl::launch_sandbox_inputs(cwd, home);
         // #12077: the launch's own opt-in (request or record), not the daemon's env.
@@ -89,3 +103,7 @@ pub(super) fn inplace_tail_args(
     args.extend(crate::core::pm_tool_trim::trim_args(profile));
     Ok(args)
 }
+
+#[cfg(test)]
+#[path = "claude_code_sandbox_tests.rs"]
+mod tests;

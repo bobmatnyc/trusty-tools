@@ -21,7 +21,9 @@
 //! `an_opted_in_session_start_starts_claude_with_the_pm_sandbox_8928`,
 //! `an_opted_in_session_start_without_claude_config_dir_is_refused_12501`,
 //! `an_opted_in_launch_without_claude_config_dir_uses_the_tm_managed_dir_12501`,
-//! `an_opted_in_connect_without_claude_config_dir_uses_the_tm_managed_dir_12501`.
+//! `an_opted_in_connect_without_claude_config_dir_uses_the_tm_managed_dir_12501`,
+//! `an_opted_in_launch_off_the_workspace_server_is_refused_12077`,
+//! `an_opted_in_connect_off_the_workspace_server_is_refused_12077`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -92,11 +94,23 @@ impl Scratch {
         }
     }
 
-    /// Run `tm --url <stub> <args>` with `TM_CLAUDE_SANDBOX=1`; returns the
-    /// stub, the exit success and stderr. #12501: `with_config_dir` sets the
-    /// child's `CLAUDE_CONFIG_DIR` to a scratch dir, which `tm session start`
-    /// needs under the opt-in; `tm launch` and `tm connect` relocate it.
+    /// Run `tm --url <stub> <args>` with `TM_CLAUDE_SANDBOX=1` and
+    /// `TM_WORKSPACE_TMUX=1` (#12077 AC3); returns the stub, the exit success
+    /// and stderr. #12501: `with_config_dir` sets the child's
+    /// `CLAUDE_CONFIG_DIR` to a scratch dir, which `tm session start` needs
+    /// under the opt-in; `tm launch` and `tm connect` relocate it.
     fn tm_opted_in(&self, args: &[&str], with_config_dir: bool) -> (StubDaemon, bool, String) {
+        self.tm_opted_in_with(args, with_config_dir, true)
+    }
+
+    /// [`Self::tm_opted_in`], with `TM_WORKSPACE_TMUX=1` only when
+    /// `workspace_tmux` (#12077 AC3).
+    fn tm_opted_in_with(
+        &self,
+        args: &[&str],
+        with_config_dir: bool,
+        workspace_tmux: bool,
+    ) -> (StubDaemon, bool, String) {
         let sock = self.root.join("sock");
         std::fs::create_dir_all(&sock).expect("sock dir");
         let daemon = StubDaemon::start(&sock);
@@ -111,6 +125,9 @@ impl Scratch {
         }
         if with_config_dir {
             cmd.env("CLAUDE_CONFIG_DIR", self.root.join("claude-config"));
+        }
+        if workspace_tmux {
+            cmd.env("TM_WORKSPACE_TMUX", "1");
         }
         let out = cmd
             .arg("--url")
@@ -316,4 +333,43 @@ fn an_opted_in_connect_without_claude_config_dir_uses_the_tm_managed_dir_12501()
     let s = Scratch::new();
     let (_daemon, ok, stderr) = s.tm_opted_in(&["connect", &s.project_arg()], false);
     assert_used_the_tm_managed_config_dir(&s, ok, &stderr);
+}
+
+/// #12077 AC3: an opted-in launch without `TM_WORKSPACE_TMUX=1` exits
+/// non-zero naming the workspace tmux server, registers nothing and creates
+/// no tmux session.
+fn assert_refused_off_the_workspace_server(args: &[&str]) {
+    let s = Scratch::new();
+    let project = s.project_arg();
+    let mut argv = args.to_vec();
+    argv.push(&project);
+    let (daemon, ok, stderr) = s.tm_opted_in_with(&argv, false, false);
+    assert!(!ok, "must refuse; stderr: {stderr}");
+    let server = trusty_mpm::session_manager::launch_server::server_name_for(&s.project);
+    assert!(stderr.contains("TM_WORKSPACE_TMUX"), "{stderr}");
+    assert!(stderr.contains(&server), "names {server}: {stderr}");
+    let registered = daemon
+        .calls()
+        .into_iter()
+        .filter(|c| c == "mpm.sessions.register" || c == "mpm.sessions.connect")
+        .count();
+    assert_eq!(registered, 0, "{:?}; stderr: {stderr}", daemon.calls());
+    let log = std::fs::read_to_string(s.root.join("tmux.log")).unwrap_or_default();
+    assert!(
+        !log.contains("new-session"),
+        "a tmux session was created: {log}"
+    );
+}
+
+/// #12077 AC3, `tm launch`.
+#[test]
+fn an_opted_in_launch_off_the_workspace_server_is_refused_12077() {
+    assert_refused_off_the_workspace_server(&["launch"]);
+}
+
+/// #12077 AC3, `tm connect`: refused before it registers or creates its
+/// session, which it does before it builds the sandbox payload.
+#[test]
+fn an_opted_in_connect_off_the_workspace_server_is_refused_12077() {
+    assert_refused_off_the_workspace_server(&["connect"]);
 }

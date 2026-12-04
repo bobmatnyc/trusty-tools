@@ -12329,6 +12329,7 @@ dependencies = [
 name = "trusty-secrets"
 version = "0.9.4"
 dependencies = [
+ "core-foundation 0.10.1",
  "dirs 5.0.1",
  "fd-lock",
  "keyring",

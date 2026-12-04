@@ -22,6 +22,7 @@ fn blank_config() -> AgentConfig {
             name: "imported".to_string(),
             role: None,
             model: None,
+            provider: None,
             description: None,
         },
         llm: LlmParams {

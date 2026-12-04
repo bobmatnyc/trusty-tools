@@ -48,6 +48,8 @@ pub const REASONS: &[&str] = &[
     "host_unsafe_flag",
     "host_codesign",
     "host_timeout",
+    // #12436: codesign failed while a Chrome update waits on disk; relaunch Chrome.
+    "host_chrome_update_pending",
     "route_unknown",
     "ticket_mismatch",
     "proof_mismatch",

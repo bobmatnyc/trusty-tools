@@ -5,7 +5,8 @@
 //! Why: the hooks run on every turn, so they move to Rust with the rest of
 //! the Architect; the Python stays until the cutover slice flips the hook
 //! commands. W3c-3 adds [`cli`], the one `trusty-architect-hooks` entry;
-//! no hook config names it yet (no hook flip).
+//! no hook config names it yet (no hook flip). #12599 adds [`route`], the
+//! no-verb entry that routes every event through data [`rules`].
 //! What: each `run` takes the hook's stdin bytes and returns the [`Outcome`]
 //! the script would print. All fail open, as the scripts do: any error
 //! prints nothing and exits 0, and the error rides along in
@@ -24,6 +25,8 @@ pub mod live_sources; // See #12291 W3c-5
 pub mod pending_dedupe; // See #12291 W3c-2
 pub mod pending_output; // See #12291 W3c-2
 pub mod py; // See #12291 W3c-2
+pub mod route; // See #12599
+pub mod rules; // See #12599
 pub mod transcript;
 
 use std::path::PathBuf;

@@ -68,6 +68,16 @@ pub struct AskRequest {
     pub protocol: u32,
     /// The question, as typed.
     pub question: String,
+    /// Where to log this ask's per-request usage (#12518): the client's
+    /// `TA_ASK_USAGE_LOG`, absolute. Sent per ask, never read from the
+    /// daemon's own environment, so a running daemon of this build or later
+    /// honours it and a daemon started with the variable does not log other
+    /// asks. A running daemon from an older build drops the field silently.
+    /// Omitted from the wire when `None`, so the request is unchanged.
+    /// Test: `tests::a_usage_log_in_the_request_reaches_the_daemons_engine`,
+    /// `tests::a_request_without_a_usage_log_is_unchanged_on_the_wire`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage_log: Option<PathBuf>,
 }
 
 /// The daemon's one reply on a connection.

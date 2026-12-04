@@ -548,6 +548,9 @@ pub(crate) async fn connect(
     let content = trusty_mpm::core::content_source::framework_content_for(&path)
         .map_err(|err| anyhow::anyhow!("cannot compose the PM instructions: {err}"))?;
     let cli = trusty_mpm::core::session_launch::cli_launch(&content, &path, None);
+    // #12077 AC3: connect creates its tmux session before `launch_files`, so
+    // an opt-in off the workspace server refuses here, before registering.
+    super::launch_home::require_workspace_tmux(&path, cli.profile)?;
     let prompt_path = connect_prompt_file(&std::env::temp_dir(), &cli.prompt, &path)?;
 
     // 2. Register the session with the daemon via the connect endpoint.

@@ -35,6 +35,8 @@
   },
   "options_page": "setup.html",
   "optional_host_permissions": [
-    "https://*/*"
+    "https://*/*",
+    "http://127.0.0.1/*",
+    "http://localhost/*"
   ]
 }
