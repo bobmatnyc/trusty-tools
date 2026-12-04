@@ -240,8 +240,10 @@ fn every_carrier_string_is_judged_10567() {
     verdicts(dir.path(), &refused, &allowed);
 }
 
-// #10567: real use (29 calls/7d); same-line literal assignment resolution is the next phase
-const REMOTE_GATE: &str = "S=/some/literal/path; nohup sh -c \"$S/gate-log --tag x $S/remote cargo test -p trusty-mpm\" &";
+// #10567: real use (29 calls/7d), with `S` not set on the line; phase 2
+// resolves a same-line literal (`pm_guard_secret_script_bindings_tests.rs`).
+const REMOTE_GATE: &str =
+    "nohup sh -c \"$S/gate-log --tag x $S/remote cargo test -p trusty-mpm\" &";
 
 /// 🔴 REGRESSION (#10567 critic finding 1, option A): a `-c` or `eval` string
 /// built from computed words is parsed as spelled and judged; one whose

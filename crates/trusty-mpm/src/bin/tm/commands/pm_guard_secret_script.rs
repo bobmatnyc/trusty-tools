@@ -620,6 +620,11 @@ mod fp_10567_tests;
 #[path = "pm_guard_secret_script_parse_tests.rs"]
 mod parse_10567_tests;
 
+// #10567 phase 2: a same-line literal command word, and its bypass table.
+#[cfg(test)]
+#[path = "pm_guard_secret_script_bindings_tests.rs"]
+mod bindings_10567_tests;
+
 // #10548/#10672: the two reported refusals, rebuilt with synthetic fixtures.
 #[cfg(test)]
 #[path = "pm_guard_secret_script_matt_10548_tests.rs"]
