@@ -259,3 +259,56 @@ async fn health_reports_the_python_bootstrap_retry_detail() {
     let json: Value = serde_json::to_value(&resp).expect("serialize");
     assert!(json.get("python_bootstrap").is_none());
 }
+
+/// #12582: after the swap-back to ort, `/health` reports the fallback as a
+/// re-arm in progress, not a dead end: `python_bootstrap` names the active
+/// and intended backends, the state, the last error and the next retry time,
+/// and the note gives that time instead of telling the operator to restart.
+/// `status` stays `degraded`, because ort serves while python is intended.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn health_reports_a_fallback_rearm_with_active_intended_and_next_retry() {
+    let state = SearchAppState::new(IndexRegistry::new());
+    let inner: Arc<dyn Embedder> = Arc::new(MockEmbedder::new(384));
+    let active = ActiveBackend {
+        kind: BackendKind::Ort,
+        provider: trusty_common::embedder::ExecutionProvider::Cpu,
+        model: "all-MiniLM-L6-v2".to_string(),
+        quantized: false,
+        bootstrap: BootstrapState::FellBackToOrt,
+    };
+    let switchable = Arc::new(SwitchableEmbedder::new(inner, active));
+    let next = std::time::SystemTime::now() + std::time::Duration::from_secs(120);
+    switchable.bootstrap_control().update_report(|_| {
+        crate::service::embedder_supervisor::bootstrap_control::BootstrapReport {
+            attempts: 2,
+            last_error: Some("python sidecar supervisor gave up".to_string()),
+            next_retry_at: Some(next),
+            ..Default::default()
+        }
+    });
+    state.install_switchable_embedder(Arc::clone(&switchable));
+
+    let resp = health_report(Arc::new(state)).await;
+    assert_eq!(resp["status"], "degraded");
+    assert_eq!(resp["embedder_bootstrap"], "fell_back_to_ort");
+    let json: Value = serde_json::to_value(&resp).expect("serialize");
+    let py = json.get("python_bootstrap").expect("python_bootstrap");
+    assert_eq!(py["active"].as_str(), Some("ort"));
+    assert_eq!(py["intended"].as_str(), Some("python"));
+    assert_eq!(py["state"].as_str(), Some("fell_back_to_ort"));
+    assert_eq!(
+        py["last_error"].as_str(),
+        Some("python sidecar supervisor gave up")
+    );
+    let at = py["next_retry_at"].as_str().expect("next_retry_at");
+    let parsed = chrono::DateTime::parse_from_rfc3339(at).expect("RFC 3339");
+    assert_eq!(
+        parsed.timestamp(),
+        chrono::DateTime::<chrono::Utc>::from(next).timestamp()
+    );
+    let note = py["note"].as_str().expect("note");
+    assert!(note.contains(at), "the note names the retry time: {note}");
+    assert!(!note.contains("Restart the daemon"), "{note}");
+}

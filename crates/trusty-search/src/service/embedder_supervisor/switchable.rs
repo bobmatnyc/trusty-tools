@@ -100,6 +100,8 @@ pub enum BootstrapState {
     /// `BootstrapControl::report` carries the last error and next retry time.
     Retrying,
     /// The bootstrap failed and the orchestrator fell back to the ort backend.
+    /// #12582: on the graceful path python is re-armed from here on a
+    /// backoff; `BootstrapControl::report` carries the cause and next retry.
     FellBackToOrt,
 }
 
