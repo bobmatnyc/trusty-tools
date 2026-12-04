@@ -222,7 +222,11 @@ fn an_opted_in_launch_carries_the_sandbox_inline_12077() {
     let (dir, _ws, _home) = fixture();
     let carrier = dir.path().join("owner.json");
     std::fs::write(&carrier, r#"{"permissions":{"deny":["Workflow"]}}"#).expect("carrier");
-    let payload = json!({ "sandbox": { "enabled": true }, "permissions": { "deny": ["X"] } });
+    // #12077 AC5: a sandboxing payload names its unix-socket reach.
+    let payload = json!({
+        "sandbox": { "enabled": true, "network": { "allowAllUnixSockets": false, "allowUnixSockets": [] } },
+        "permissions": { "deny": ["X"] },
+    });
     for profile in [SessionProfile::Pm, SessionProfile::Architect] {
         let argv = Lockdown::PRODUCTION
             .with_sandbox(Some(&payload))

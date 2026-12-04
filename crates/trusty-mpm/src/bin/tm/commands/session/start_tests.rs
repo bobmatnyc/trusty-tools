@@ -1565,7 +1565,11 @@ fn an_opted_in_session_start_spec_carries_the_sandbox_inline_12077() {
         trusty_mpm::core::claude_sandbox::SANDBOX_OPT_IN_ENV.to_owned(),
         "1".to_owned(),
     );
-    let payload = serde_json::json!({ "sandbox": { "enabled": true } });
+    // #12077 AC5: a sandboxing payload names its unix-socket reach.
+    let payload = serde_json::json!({ "sandbox": {
+        "enabled": true,
+        "network": { "allowAllUnixSockets": false, "allowUnixSockets": [] },
+    } });
     let cwd = std::path::Path::new("/w");
     let prompt = probe_prompt("/p.txt");
     let spec = super::inplace_session_spec(cwd, root.path(), &prompt, None, Some(&payload))
