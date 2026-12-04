@@ -57,6 +57,8 @@ pub enum Msg {
     Note(String),
     /// #12453 I7: the server answered a cancel; `Some` holds why it failed.
     Cancelled(Option<String>),
+    /// #12453: the server answered a cancel with `cancelling`: the turn still runs.
+    Cancelling,
 }
 
 /// A request the terminal layer makes for the app.
@@ -163,6 +165,9 @@ pub struct App {
     pub projects: Vec<String>,
     pub project_sel: usize,
     pub status: String,
+    /// #12453: the status of a cancel the server has not confirmed; it outlives
+    /// a thread re-read, and Ctrl-C warns once before it quits.
+    pub unstopped: Option<String>,
     pub quit: bool,
 }
 
@@ -185,6 +190,7 @@ impl Default for App {
             projects: Vec::new(),
             project_sel: 0,
             status: String::from("loading threads…"),
+            unstopped: None,
             quit: false,
         }
     }
@@ -411,6 +417,7 @@ impl App {
         };
         self.input.clear();
         self.scroll_up = 0;
+        self.unstopped = None; // #12453: a new turn replaces the old cancel's status
         self.live = Some(LiveTurn {
             text: text.clone(),
             ..LiveTurn::default()
@@ -441,7 +448,8 @@ impl App {
                 self.thread = Some(thread);
                 self.screen = Screen::Thread;
                 self.focus = Focus::Input;
-                self.status = "opened thread".into();
+                // #12453: a cancel the server has not confirmed stays on the status line.
+                self.status = self.unstopped.clone().unwrap_or("opened thread".into());
             }
             Msg::Created(summary) => {
                 return vec![Effect::Open {
@@ -451,6 +459,7 @@ impl App {
             }
             Msg::Started { started, text } => return self.started(started, text),
             Msg::Cancelled(failed) => return self.cancelled(failed),
+            Msg::Cancelling => return self.cancelling(),
             Msg::Stream(ev) => return self.stream(ev),
             Msg::Projects(list) => {
                 let current = self.thread.as_ref().map(|t| t.project.clone());

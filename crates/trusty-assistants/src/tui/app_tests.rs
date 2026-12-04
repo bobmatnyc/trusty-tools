@@ -347,6 +347,71 @@ fn after_a_cancel_the_thread_is_read_again() {
     assert!(app.status.contains("no route"), "{}", app.status);
 }
 
+/// The thread `t1` as the server reads it back, its `turn_1` still `open`.
+fn reread_open() -> Msg {
+    Msg::Opened(Thread {
+        id: "t1".into(),
+        assistant: "a".into(),
+        turns: vec![Turn {
+            turn_id: "turn_1".into(),
+            text: "hello".into(),
+            state: "open".into(),
+            ..Turn::default()
+        }],
+        ..Thread::default()
+    })
+}
+
+fn turn_1_state(app: &App) -> Option<String> {
+    let t = app.thread.as_ref()?;
+    t.turns
+        .iter()
+        .find(|t| t.turn_id == "turn_1")
+        .map(|t| t.state.clone())
+}
+
+// #12453 I7: a failed cancel leaves the ask running, so the turn is not shown
+// cancelled, the failure outlives the re-read, and Ctrl-C warns before it quits.
+#[test]
+fn a_failed_cancel_keeps_the_turn_open_and_its_status_after_the_reread() {
+    let mut app = sent(Some("turn_1"));
+    app.key(Key::Ctrl('c'));
+    app.apply(Msg::Cancelled(Some("no route".into())));
+    assert_ne!(turn_1_state(&app).as_deref(), Some("cancelled"));
+    app.apply(reread_open());
+    assert!(
+        app.status.contains("cancel failed: no route"),
+        "{}",
+        app.status
+    );
+    assert_ne!(turn_1_state(&app).as_deref(), Some("cancelled"));
+    app.key(Key::Ctrl('c'));
+    assert!(!app.quit, "the ask still runs: warn first");
+    assert!(app.status.contains("still runs"), "{}", app.status);
+    app.key(Key::Ctrl('c'));
+    assert!(app.quit, "a Ctrl-C after the warning quits");
+}
+
+// #12453: a `cancelling` answer is shown over the re-read, and a new turn clears it.
+#[test]
+fn a_cancel_still_stopping_says_so_after_the_reread() {
+    let mut app = sent(Some("turn_1"));
+    app.key(Key::Ctrl('c'));
+    assert_eq!(
+        app.apply(Msg::Cancelling),
+        [Effect::Open {
+            assistant: "a".into(),
+            id: "t1".into(),
+        }]
+    );
+    app.apply(reread_open());
+    assert!(app.status.starts_with("still stopping"), "{}", app.status);
+    app.key(Key::Char('x'));
+    app.key(Key::Enter);
+    app.apply(reread_open());
+    assert_eq!(app.status, "opened thread");
+}
+
 // #12453 I7: a turn cancelled before the server started it is never streamed,
 // and the server is told, so its thread keeps no `open` turn.
 #[test]

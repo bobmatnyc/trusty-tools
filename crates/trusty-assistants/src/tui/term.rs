@@ -220,8 +220,11 @@ fn spawn_effect(client: &Client, effect: Effect, tx: &UnboundedSender<Input>) ->
             }
             Effect::View(path) => send(view_file(&client, &path).await),
             Effect::Cancel { assistant, turn_id } => {
-                let r = client.cancel_turn(&assistant, &turn_id).await;
-                send(Msg::Cancelled(r.err().map(|e| e.to_string())));
+                // #12453: a `cancelling` answer is its own message, never dropped.
+                send(match client.cancel_turn(&assistant, &turn_id).await {
+                    Ok(state) if state == "cancelling" => Msg::Cancelling,
+                    r => Msg::Cancelled(r.err().map(|e| e.to_string())),
+                });
             }
         }
     })

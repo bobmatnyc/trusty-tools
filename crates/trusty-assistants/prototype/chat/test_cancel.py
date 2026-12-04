@@ -99,6 +99,26 @@ class LiveCancelTests(LiveCase):
         reader.join(WAIT)
         self.assertEqual(self.saved("uat", tid, turn_id)["state"], "interrupted")
 
+    def test_a_cancelled_ask_whose_save_fails_ends_in_a_failure_event(self) -> None:
+        # #12453 I7: a failed `interrupted` save is reported, never dropped.
+        d = self.turn("uat", "a long question")
+        turn_id = d["turn_id"]
+        folder = self.run_dir / "uat" / "threads"
+        events: list[list[tuple[str, dict]]] = []
+        reader = threading.Thread(target=lambda: events.append(self.stream("uat", turn_id)), daemon=True)
+        reader.start()
+        self.assertTrue(self.fake.asked.wait(WAIT), "the console never got the ask")
+        folder.chmod(0o500)  # the `interrupted` write fails with PermissionError
+        self.addCleanup(folder.chmod, 0o700)
+        status, body = self.call(f"/api/assistants/uat/chat/cancel/{turn_id}", {})
+        self.assertEqual(status, 200, body)
+        reader.join(WAIT * 2)
+        self.assertEqual(len(events), 1, "the stream never ended")
+        names = [e[0] for e in events[0]]
+        self.assertIn("failure", names, events[0])
+        self.assertIn("not saved", [e[1] for e in events[0] if e[0] == "failure"][0]["error"])
+        self.assertEqual(names[-1], "done")
+
 
 class BeforeStartTests(LiveCase):
     def test_cancel_before_the_stream_closes_the_turn_and_the_stream_is_gone(self) -> None:

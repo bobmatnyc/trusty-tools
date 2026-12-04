@@ -8,8 +8,12 @@
 //! turn never streamed as `interrupted`. The daemon stops at its next turn
 //! boundary, so the model step running at Ctrl-C still finishes; the note
 //! ([`CANCEL_NOTE`]) says so. When the server answers, the thread is read
-//! again, so the screen shows what the server saved.
+//! again, so the screen shows what the server saved. A failed cancel puts the
+//! turn back to `open`; a failed or `cancelling` cancel keeps its status over
+//! the re-read, and the next Ctrl-C says the ask still runs before one quits.
 //! Test: `app::tests::ctrl_c_cancels_a_running_turn_and_keeps_the_ui_open`,
+//! `app::tests::a_failed_cancel_keeps_the_turn_open_and_its_status_after_the_reread`,
+//! `app::tests::a_cancel_still_stopping_says_so_after_the_reread`,
 //! `app::tests::a_second_ctrl_c_after_a_cancel_quits`,
 //! `app::tests::after_a_cancel_the_thread_is_read_again`,
 //! `app::tests::ctrl_c_before_the_turn_starts_cancels_it_on_the_server_and_never_streams`.
@@ -26,12 +30,20 @@ impl App {
     /// What: with a live turn, drops it, keeps what it showed as a
     /// `cancelled` turn of the open thread, and asks the terminal to cancel
     /// it (not yet when the server has not started it: `started` does). With
-    /// no live turn, sets `quit`; so a second Ctrl-C after a cancel quits.
+    /// no live turn, sets `quit`; so a second Ctrl-C after a cancel quits,
+    /// except that a cancel the server did not confirm is warned of first.
     /// Test: `app::tests::ctrl_c_cancels_a_running_turn_and_keeps_the_ui_open`,
-    /// `app::tests::a_second_ctrl_c_after_a_cancel_quits`.
+    /// `app::tests::a_second_ctrl_c_after_a_cancel_quits`,
+    /// `app::tests::a_failed_cancel_keeps_the_turn_open_and_its_status_after_the_reread`.
     pub(super) fn ctrl_c(&mut self) -> Vec<Effect> {
         let Some(live) = self.live.take() else {
-            self.quit = true;
+            // #12453: never quit silently while a cancelled ask may still run.
+            if self.unstopped.take().is_some() {
+                self.status =
+                    "the cancelled ask still runs on the server · Ctrl-C again quits".into();
+            } else {
+                self.quit = true;
+            }
             return Vec::new();
         };
         let mut turn = live.as_turn();
@@ -56,10 +68,35 @@ impl App {
     ///
     /// Why: the local `cancelled` turn is a guess; the server may have saved
     /// the full reply first, or `interrupted`.
-    /// Test: `app::tests::after_a_cancel_the_thread_is_read_again`.
+    /// What: on failure the ask still runs, so the local turn goes back to
+    /// `open` and the failure is kept in `unstopped` over the re-read.
+    /// Test: `app::tests::after_a_cancel_the_thread_is_read_again`,
+    /// `app::tests::a_failed_cancel_keeps_the_turn_open_and_its_status_after_the_reread`.
     pub(super) fn cancelled(&mut self, failed: Option<String>) -> Vec<Effect> {
         if let Some(why) = failed {
-            self.status = format!("cancel failed: {why}");
+            // #12453: a failed cancel stopped nothing: the turn is not cancelled.
+            let last = self.thread.as_mut().and_then(|t| t.turns.last_mut());
+            if let Some(turn) = last.filter(|t| t.state == "cancelled") {
+                turn.state = "open".into();
+            }
+            self.unstopped = Some(format!("cancel failed: {why} · the ask still runs"));
+        }
+        self.reread()
+    }
+
+    /// The server answered `cancelling`: the turn was still open when it
+    /// stopped waiting; say so over the re-read (#12453).
+    ///
+    /// Test: `app::tests::a_cancel_still_stopping_says_so_after_the_reread`.
+    pub(super) fn cancelling(&mut self) -> Vec<Effect> {
+        self.unstopped = Some("still stopping — the ask ends after its current model step".into());
+        self.reread()
+    }
+
+    /// Show any unconfirmed cancel, and read the open thread again.
+    fn reread(&mut self) -> Vec<Effect> {
+        if let Some(note) = &self.unstopped {
+            self.status = note.clone();
         }
         self.thread
             .as_ref()
