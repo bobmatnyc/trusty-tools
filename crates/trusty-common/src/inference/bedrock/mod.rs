@@ -46,9 +46,13 @@ pub(crate) mod stream;
 // will not be sent.
 pub use cache::{MIN_CACHEABLE_TOKENS, estimate_tokens, estimate_tools_tokens};
 
+use std::time::Duration;
+
 use async_trait::async_trait;
-use aws_config::BehaviorVersion;
 use aws_config::meta::region::RegionProviderChain;
+use aws_config::retry::RetryConfig;
+use aws_config::timeout::TimeoutConfig;
+use aws_config::{BehaviorVersion, ConfigLoader};
 use aws_sdk_bedrockruntime::Client as BedrockRuntimeClient;
 use aws_sdk_bedrockruntime::types::{
     InferenceConfiguration, Message, SystemContentBlock, ToolConfiguration,
@@ -75,6 +79,35 @@ const ENV_REGION_AWS: &str = "AWS_REGION";
 /// #5469: public so a consumer that reports the resolved region — trusty-review's
 /// `BedrockProvider` — names this constant rather than repeating the literal.
 pub const DEFAULT_REGION: &str = "us-east-1";
+
+/// Per-attempt bound: 60 s inside SigV4's 300 s validity window, for clock skew.
+pub(crate) const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(240);
+
+/// Attempts per call: the first and one re-signed retry (#12677).
+pub(crate) const MAX_ATTEMPTS: u32 = 2;
+
+/// Bound every Bedrock request attempt and allow one retry.
+///
+/// Why (#12677): with no timeout set, one stalled `ConverseStream` attempt
+/// reached Bedrock 598 s after it was signed, and Bedrock refused the expired
+/// signature with a non-retryable 403.
+/// What: sets the SDK's operation-attempt timeout to `attempt_timeout` and
+/// standard retries with [`MAX_ATTEMPTS`]. The SDK signs inside each attempt,
+/// so the retry carries a fresh signature. The bound ends when `send()`
+/// returns; for `ConverseStream` that is when the response headers arrive, so
+/// the event stream that follows is not bounded.
+/// Test: `super::attempt_timeout_tests::built_client_bounds_each_attempt_under_sigv4_window`,
+/// `super::attempt_timeout_tests::stalled_endpoint_is_retried_once_then_times_out`,
+/// `super::attempt_timeout_tests::open_stream_outlives_the_attempt_bound`.
+pub(crate) fn bound_attempts(loader: ConfigLoader, attempt_timeout: Duration) -> ConfigLoader {
+    loader
+        .timeout_config(
+            TimeoutConfig::builder()
+                .operation_attempt_timeout(attempt_timeout)
+                .build(),
+        )
+        .retry_config(RetryConfig::standard().with_max_attempts(MAX_ATTEMPTS))
+}
 
 /// Resolve the AWS region for the Bedrock client.
 ///
@@ -219,12 +252,11 @@ impl BedrockAdapter {
     pub async fn client(&self) -> Result<&BedrockRuntimeClient, InferenceError> {
         self.client
             .get_or_try_init(|| async {
-                let config = aws_config::defaults(BehaviorVersion::latest())
-                    .region(RegionProviderChain::first_try(Region::new(
-                        self.region.clone(),
-                    )))
-                    .load()
-                    .await;
+                let loader = aws_config::defaults(BehaviorVersion::latest()).region(
+                    RegionProviderChain::first_try(Region::new(self.region.clone())),
+                );
+                // #12677: bound each attempt inside the SigV4 window.
+                let config = bound_attempts(loader, ATTEMPT_TIMEOUT).load().await;
                 Ok::<_, InferenceError>(BedrockRuntimeClient::new(&config))
             })
             .await
@@ -599,6 +631,11 @@ mod send_error_tests;
 #[cfg(test)]
 #[path = "reasoning_tests.rs"]
 mod reasoning_tests;
+
+// #12677: per-attempt timeout and one re-signed retry.
+#[cfg(test)]
+#[path = "attempt_timeout_tests.rs"]
+mod attempt_timeout_tests;
 
 // #12661: byte-stable request bodies across builds.
 #[cfg(test)]
