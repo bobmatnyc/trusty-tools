@@ -1,0 +1,2 @@
+Security
+- An opted-in launch (`TM_CLAUDE_SANDBOX=1`) now checks its inline sandbox settings before `claude` starts. The launch is refused when `allowAllUnixSockets` is not `false`, or when `allowUnixSockets` holds a socket tm did not add or lacks one it did. This covers the owner settings file merged into `--settings` and the launch-keys record merged into a divert worker's settings. A daemon socket that does not resolve is still left out without refusing the launch (#12077).

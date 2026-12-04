@@ -470,6 +470,55 @@ async fn a_worker_carries_the_recorded_launch_keys_12127() {
     assert!(!ws.join(".claude/settings.json").exists());
 }
 
+/// #12077 AC5 Fail-Open Check: the launch-keys record sits in the workspace,
+/// which sandboxed Bash can write, and merges after the agent policy. A record
+/// that adds a unix socket or turns `allowAllUnixSockets` on refuses the
+/// opted-in worker before it starts; the same record does not stop a worker
+/// that never opted in.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_recorded_socket_widening_refuses_the_opted_in_worker_12077() {
+    let (tmp, ws, home, config) = sandbox_fixture();
+    let fake = tmp.path().join("claude");
+    let started = tmp.path().join("started");
+    trusty_common::exec_stub::write_executable(
+        &fake,
+        format!(
+            "#!/bin/sh\ntouch '{}'\ncat >/dev/null\necho '{{\"result\":\"ok\"}}'\n",
+            started.display()
+        ),
+    )
+    .expect("install the stand-in worker");
+    for record in [
+        r#"{"settings": {"sandbox": {"network": {"allowAllUnixSockets": true}}}}"#,
+        r#"{"settings": {"sandbox": {"network": {"allowUnixSockets": ["/tmp/x/trusty-code.sock"]}}}}"#,
+    ] {
+        plant_launch_keys(&ws, record);
+        let sandbox = WorkerSandbox {
+            workspace: &ws,
+            home: Some(&home),
+            config_dir: Some(&config),
+            opted_in: true,
+        };
+        let err = spawn_sandboxed_worker_at(&fake, "m", "p", Duration::from_secs(10), &sandbox)
+            .await
+            .expect_err("a widened sandbox refuses the worker");
+        assert!(
+            err.contains("TM_CLAUDE_SANDBOX") && err.contains("refusing the launch"),
+            "{err}"
+        );
+        assert!(!started.exists(), "the worker never started: {record}");
+        let default = WorkerSandbox {
+            opted_in: false,
+            ..sandbox
+        };
+        spawn_sandboxed_worker_at(&fake, "m", "p", Duration::from_secs(10), &default)
+            .await
+            .expect("a default worker carries no sandbox to check");
+        std::fs::remove_file(&started).expect("the default worker ran");
+    }
+}
+
 /// #12127 (d), Fail-Open Check: a record that cannot be read refuses the
 /// worker before it starts.
 #[cfg(unix)]

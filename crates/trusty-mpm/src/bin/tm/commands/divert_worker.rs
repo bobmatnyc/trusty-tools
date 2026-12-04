@@ -301,8 +301,11 @@ pub(crate) struct WorkerSandbox<'a> {
 /// agent policy rides inline on the worker's argv as `--settings '<json>'`,
 /// and an opt-in with no home is refused before the worker starts. #12127:
 /// the launch keys recorded for the workspace join that one payload, and a
-/// record that cannot be read refuses the worker.
+/// record that cannot be read refuses the worker. #12077 AC5: an opted-in
+/// payload whose merged unix-socket reach is not the agent policy's refuses
+/// the worker.
 /// Test: `a_worker_carries_the_recorded_launch_keys_12127`,
+/// `a_recorded_socket_widening_refuses_the_opted_in_worker_12077`,
 /// `a_worker_with_a_malformed_record_is_refused_12127`,
 /// `a_worker_starts_without_a_config_dir_or_over_a_local_override_12077`,
 /// `a_worker_runs_with_no_sandbox_written_12077`,
@@ -324,6 +327,8 @@ pub(crate) async fn spawn_sandboxed_worker_at(
     }
     // #12077: a default worker with no home skips the step.
     let mut settings = None;
+    // #12077 AC5: the sockets the agent policy may reach, checked after the merge below.
+    let mut expected_sockets = None;
     if let Some(home) = sandbox.home {
         let inputs = sl::launch_sandbox_inputs(sandbox.workspace, home);
         // #12077: the worker's own opt-in decides the record delete.
@@ -341,6 +346,9 @@ pub(crate) async fn spawn_sandboxed_worker_at(
                 &inputs,
             )
         });
+        expected_sockets = sandbox.opted_in.then(|| {
+            trusty_mpm::core::claude_sandbox::expected_unix_sockets(sl::SandboxRole::Agent, &inputs)
+        });
     }
     // #12127: the launch keys the session's preparation recorded, on the same
     // one `--settings`; a record that cannot be read refuses the worker.
@@ -353,6 +361,13 @@ pub(crate) async fn spawn_sandboxed_worker_at(
             body,
             &serde_json::Value::Object(keys),
         );
+    }
+    // #12077 AC5 Fail-Open Check: a merged body that reaches another socket
+    // refuses the worker; the record lives in the sandbox-writable workspace.
+    if let (Some(body), Some(expected)) = (&settings, &expected_sockets)
+        && let Some(why) = trusty_mpm::core::claude_sandbox::unix_socket_refusal(body, expected)
+    {
+        return Err(trusty_mpm::core::claude_sandbox::SandboxSocketRefusal(why).to_string());
     }
     let settings = settings.map(|body| body.to_string());
     spawn_worker_at(program, model, payload, timeout, settings.as_deref()).await

@@ -169,6 +169,18 @@ pub enum LockdownError {
         /// What was wrong with it.
         reason: String,
     },
+    /// The merged `--settings` payload would reach a unix socket the opted-in
+    /// sandbox does not (#12077 AC5).
+    #[error(
+        "sandbox (#12077): with the owner settings file {path} merged in, the --settings \
+         payload would {why}; refusing the launch"
+    )]
+    SandboxSockets {
+        /// The carrier file.
+        path: PathBuf,
+        /// What the merged payload gets wrong.
+        why: String,
+    },
     /// The merged payload could not be serialised.
     #[error("Architect lockdown (#10127): cannot serialise the --settings payload: {0}")]
     Serialise(#[from] serde_json::Error),
@@ -332,6 +344,17 @@ impl<'a> Lockdown<'a> {
         // #12077: the sandbox joins the same payload; its lists union with the carrier's.
         if let Some(sandbox) = self.sandbox {
             crate::core::claude_sandbox::merge_settings_payload(&mut body, sandbox);
+            // #12077 AC5: the carrier's lists union in, so the merged body must
+            // still reach exactly the sockets of tm's verified payload.
+            if let Some(expected) = crate::core::claude_sandbox::sandboxed_unix_sockets(sandbox)
+                && let Some(why) =
+                    crate::core::claude_sandbox::unix_socket_refusal(&body, &expected)
+            {
+                return Err(LockdownError::SandboxSockets {
+                    path: carrier.map(Path::to_path_buf).unwrap_or_default(),
+                    why,
+                });
+            }
         }
         // #10735: no `disableClaudeAiConnectors`; the connectors load (#10725).
         Ok(Some(serde_json::to_string(&body)?))
