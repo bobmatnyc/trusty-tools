@@ -263,7 +263,7 @@ fn page(ids: &[&str], next: Option<&str>) -> ToolResult {
 
 #[tokio::test]
 async fn the_channel_walk_refuses_unless_a_listed_page_names_the_channel() {
-    let target = "C0000000001";
+    let target = "CEXAMPLEAAA";
     let cases: Vec<(&str, Script, bool, usize)> = vec![
         (
             "list error",
@@ -287,14 +287,14 @@ async fn the_channel_walk_refuses_unless_a_listed_page_names_the_channel() {
             "found on page 2",
             Arc::new(move |args: &Value| match args.get("cursor") {
                 Some(_) => page(&[target], None),
-                None => page(&["C0000000009"], Some("page2")),
+                None => page(&["CEXAMPLEABA"], Some("page2")),
             }),
             true,
             2,
         ),
         (
             "pages exhausted",
-            Arc::new(|_| page(&["C0000000009"], Some("more"))),
+            Arc::new(|_| page(&["CEXAMPLEABA"], Some("more"))),
             false,
             MAX_LIST_PAGES,
         ),
@@ -323,13 +323,13 @@ async fn the_channel_walk_refuses_unless_a_listed_page_names_the_channel() {
 async fn a_thread_in_a_listed_mpim_is_refused() {
     let script: Script = Arc::new(|_| {
         ToolResult::ok(
-            json!({ "channels": [{ "id": "C0000000007", "name": "team-chat",
+            json!({ "channels": [{ "id": "CEXAMPLEACA", "name": "team-chat",
                     "is_private": true, "is_mpim": true }], "next_cursor": null })
             .to_string(),
         )
     });
     let (registry, read_log, _) = scripted_view("slack_read_thread", script);
-    let args = json!({ "channel": "C0000000007", "thread_ts": "1700000000.000100" });
+    let args = json!({ "channel": "CEXAMPLEACA", "thread_ts": "1700000000.000100" });
     let refused = call(&registry, "slack_read_thread", args)
         .await
         .unwrap_err();
@@ -367,17 +367,17 @@ async fn slack_stub(conversations: Value, search: Value) -> String {
 
 #[tokio::test]
 async fn real_projections_carry_the_flags_that_drop_an_unnamed_mpim_and_an_im() {
-    let general = json!({ "id": "C0000000001", "name": "general", "is_private": false,
+    let general = json!({ "id": "CEXAMPLEAAA", "name": "general", "is_private": false,
         "is_im": false, "is_mpim": false });
-    let mpim = json!({ "id": "C0000000002", "name": "team-chat", "is_private": true,
+    let mpim = json!({ "id": "CEXAMPLEADA", "name": "team-chat", "is_private": true,
         "is_im": false, "is_mpim": true });
-    let im = json!({ "id": "D0000000003", "user": "U0000000001", "is_private": true,
+    let im = json!({ "id": "DEXAMPLEAEA", "user": "UEXAMPLEAFA", "is_private": true,
         "is_im": true, "is_mpim": false });
     let matched = |channel: &Value| {
-        json!({ "channel": channel, "user": "U0000000001", "ts": "1700000000.000100",
+        json!({ "channel": channel, "user": "UEXAMPLEAFA", "ts": "1700000000.000100",
             "text": "hello", "permalink": LINK })
     };
-    let im_match = json!({ "id": "D0000000003", "name": "U0000000001", "is_im": true });
+    let im_match = json!({ "id": "DEXAMPLEAEA", "name": "UEXAMPLEAFA", "is_im": true });
     let base = slack_stub(
         json!({ "ok": true, "channels": [general, mpim, im] }),
         json!({ "ok": true, "messages": { "matches": [
@@ -415,7 +415,7 @@ async fn real_projections_carry_the_flags_that_drop_an_unnamed_mpim_and_an_im() 
         assert_eq!(projected.len(), 3, "{tool}: Slack's three conversations");
         let projected_mpim = projected
             .iter()
-            .find(|entry| entry[id_key] == "C0000000002")
+            .find(|entry| entry[id_key] == "CEXAMPLEADA")
             .unwrap();
         assert_eq!(projected_mpim["is_mpim"], true, "{tool}");
         let checked: Value =
@@ -426,6 +426,6 @@ async fn real_projections_carry_the_flags_that_drop_an_unnamed_mpim_and_an_im() 
             .iter()
             .map(|entry| entry[id_key].as_str().unwrap())
             .collect();
-        assert_eq!(kept, ["C0000000001"], "{tool}");
+        assert_eq!(kept, ["CEXAMPLEAAA"], "{tool}");
     }
 }

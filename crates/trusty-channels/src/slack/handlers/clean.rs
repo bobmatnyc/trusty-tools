@@ -383,8 +383,8 @@ mod tests {
     #[test]
     fn clean_and_filter_channels_carry_dm_flags() {
         let resp = json!({ "channels": [
-            { "id": "C0000000001", "name": "general", "is_private": false },
-            { "id": "C0000000002", "name": "team-chat", "is_private": true, "is_mpim": true, "is_im": false },
+            { "id": "CEXAMPLEAAA", "name": "general", "is_private": false },
+            { "id": "CEXAMPLEABA", "name": "team-chat", "is_private": true, "is_mpim": true, "is_im": false },
         ]});
         for out in [clean_channels(&resp), filter_channels(&resp, "")] {
             assert!(out[0].get("is_im").is_none(), "absent flags stay absent");
@@ -398,8 +398,8 @@ mod tests {
     #[test]
     fn clean_search_match_carries_dm_flags_from_the_channel() {
         let resp = json!({ "messages": { "matches": [
-            { "channel": { "id": "C0000000001", "name": "general" }, "ts": "1.1" },
-            { "channel": { "id": "C0000000002", "name": "team-chat", "is_mpim": true }, "ts": "2.2" },
+            { "channel": { "id": "CEXAMPLEAAA", "name": "general" }, "ts": "1.1" },
+            { "channel": { "id": "CEXAMPLEABA", "name": "team-chat", "is_mpim": true }, "ts": "2.2" },
         ]}});
         let out = clean_search_matches(&resp);
         assert!(out[0].get("is_mpim").is_none());
