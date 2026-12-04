@@ -91,6 +91,10 @@ pub const MOCK_LLM_ECHO_SOAK: &str = "echo-soak";
 /// [`MOCK_LLM_ECHO_SOAK`] — see [`SoakLoadEchoLlmClient`]'s module docs.
 pub const MOCK_LLM_ECHO_SOAK_LOAD: &str = "echo-soak-load";
 
+// #12453 (I2): live-check mock with a running window
+/// The `TCODE_MOCK_LLM` value that selects [`SlowEchoLlmClient`]: one `bash` `sleep 15`, then a final reply.
+pub const MOCK_LLM_ECHO_SLOW: &str = "echo-slow";
+
 /// Build the `Arc<dyn InferenceAdapter>` `task.run` executions share.
 ///
 /// Why: the single seam that decides "real model or offline mock" — kept
@@ -121,6 +125,7 @@ pub fn build_llm_client() -> Result<Arc<dyn InferenceAdapter>, RpcError> {
         Some(MOCK_LLM_ECHO_SEARCH) => return Ok(Arc::new(SearchEchoLlmClient::new())),
         Some(MOCK_LLM_ECHO_SOAK) => return Ok(Arc::new(SoakEchoLlmClient::new())),
         Some(MOCK_LLM_ECHO_SOAK_LOAD) => return Ok(Arc::new(SoakLoadEchoLlmClient::new())),
+        Some(MOCK_LLM_ECHO_SLOW) => return Ok(Arc::new(SlowEchoLlmClient::new())),
         _ => {}
     }
     Ok(Arc::new(DispatchingLlmClient::new()))
@@ -181,6 +186,48 @@ impl InferenceAdapter for EchoLlmClient {
         };
         serde_json::from_value(fixture).map_err(|e| {
             InferenceError::MissingConfig(format!("EchoLlmClient: invalid scripted fixture: {e}"))
+        })
+    }
+}
+
+/// Scripted client for [`MOCK_LLM_ECHO_SLOW`]: `bash` `sleep 15`, then a short final reply.
+///
+/// Test: `task::mock_llm::tests::echo_slow_mode_parses_and_starts_with_sleep_15`.
+pub struct SlowEchoLlmClient {
+    cursor: AtomicUsize,
+}
+
+impl SlowEchoLlmClient {
+    /// Construct a fresh client at the start of its script.
+    pub fn new() -> Self {
+        Self {
+            cursor: AtomicUsize::new(0),
+        }
+    }
+}
+
+impl Default for SlowEchoLlmClient {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[async_trait]
+impl InferenceAdapter for SlowEchoLlmClient {
+    crate::llm::mock_adapter_identity!("mock-echo-slow");
+
+    async fn chat(&self, _req: &ChatRequest) -> Result<ChatResponse, InferenceError> {
+        let fixture = match self.cursor.fetch_add(1, Ordering::SeqCst) {
+            0 => bash_response_named("call-sleep", "sleep 15"),
+            1 => stop_response("slow turn finished"),
+            idx => {
+                return Err(InferenceError::MissingConfig(format!(
+                    "SlowEchoLlmClient script exhausted at call {idx}"
+                )));
+            }
+        };
+        serde_json::from_value(fixture).map_err(|e| {
+            InferenceError::MissingConfig(format!("SlowEchoLlmClient: invalid fixture: {e}"))
         })
     }
 }
@@ -747,6 +794,39 @@ mod tests {
             std::env::remove_var(MOCK_LLM_ENV);
         }
         assert!(result.is_ok(), "echo mode must never fail to construct");
+    }
+
+    /// `echo-slow` selects its client, and the first turn is `bash` `sleep 15`.
+    #[tokio::test]
+    async fn echo_slow_mode_parses_and_starts_with_sleep_15() {
+        let _guard = MOCK_LLM_ENV_LOCK.lock().await;
+        // SAFETY: test-only env mutation; serialized by `MOCK_LLM_ENV_LOCK`.
+        unsafe {
+            std::env::set_var(MOCK_LLM_ENV, "echo-slow");
+        }
+        let result = build_llm_client();
+        unsafe {
+            std::env::remove_var(MOCK_LLM_ENV);
+        }
+        let client = result.expect("echo-slow must construct");
+        assert_eq!(client.name(), "mock-echo-slow");
+        let req = ChatRequest {
+            model: "mock".to_string(),
+            messages: vec![],
+            temperature: None,
+            max_tokens: None,
+            tools: None,
+            tool_choice: None,
+            usage: None,
+            response_schema: None,
+            stop: None,
+        };
+        let turn1 = client.chat(&req).await.expect("turn 1");
+        let call = &turn1.first_tool_calls()[0];
+        assert_eq!(call.function.name, "bash");
+        assert!(call.function.arguments.contains("sleep 15"));
+        let turn2 = client.chat(&req).await.expect("turn 2");
+        assert!(turn2.first_tool_calls().is_empty());
     }
 
     /// `build_llm_client` must succeed even when `OPENROUTER_API_KEY` is
