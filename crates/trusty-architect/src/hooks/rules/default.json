@@ -52,7 +52,7 @@
     {
       "id": "ilio-start",
       "event": "SessionStart",
-      "match": { "caller": "any" },
+      "match": { "session_name": "tm-architect", "caller": "any" },
       "action": "run",
       "run": "ilio_start",
       "message": "Intent Ledger session rules (ilio-start.py port)",

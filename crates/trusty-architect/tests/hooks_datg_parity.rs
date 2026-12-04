@@ -232,16 +232,21 @@ fn bin(stdin: &str, w: &Path) -> Output {
 /// predicate; another PM's session must not get the Architect's ledger.
 /// What: the binary with no verb, every embedded rule, a SessionStart in
 /// tm-architect (the payload names the session; no `$TMUX`) carries the
-/// DATG rules beside the IL rules; in another session only the IL rules.
+/// DATG rules beside the IL rules; in another session nothing (#12599
+/// PR 4: the IL rules are gated on tm-architect too, as `ilio-start.sh` is).
 /// Test: this test.
 #[test]
 fn the_routed_session_start_runs_datg_start_in_tm_architect_only() {
     let g = golden();
     let (_d, w) = world(&g, case(&g, "short"));
-    let start = |session: &str| {
+    let run = |session: &str| {
         let payload = json!({"hook_event_name": "SessionStart", "source": "startup", "session_name": session});
         let out = bin(&payload.to_string(), &w);
         assert_eq!(out.status.code(), Some(0));
+        out
+    };
+    let start = |session: &str| {
+        let out = run(session);
         let v: Value = serde_json::from_slice(&out.stdout).expect("one JSON document");
         let ctx = v["hookSpecificOutput"]["additionalContext"]
             .as_str()
@@ -253,7 +258,10 @@ fn the_routed_session_start_runs_datg_start_in_tm_architect_only() {
     assert!(ctx.starts_with("IL response model"), "{ctx}");
     assert!(ctx.contains("\nDATG rules (state: "), "{ctx}\n{stderr}");
     assert!(ctx.contains("IL DIGEST tm-architect (fx)"), "{ctx}");
-    let (ctx, _) = start("tm-other");
-    assert!(ctx.starts_with("IL response model"), "{ctx}");
-    assert!(!ctx.contains("DATG rules"), "{ctx}");
+    let other = run("tm-other");
+    assert!(
+        other.stdout.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&other.stdout)
+    );
 }

@@ -154,16 +154,18 @@ fn a_malformed_override_keeps_the_embedded_deny_with_a_stderr_line() {
 }
 
 /// Why: AC1 of #12599: routed events run the built-ins through their
-/// existing code paths. What: SessionStart and PostToolUse piped with no
-/// verb print what `ilio-start` and `pending-hook-dedupe` print for the
-/// same input; a payload with no routed event prints nothing and exits 0.
+/// existing code paths. What: SessionStart (in tm-architect, the session
+/// its rule names) and PostToolUse piped with no verb print what
+/// `ilio-start` and `pending-hook-dedupe` print for the same input; a
+/// payload with no routed event prints nothing and exits 0.
 /// Test: this test.
 #[test]
 fn routed_events_print_what_their_verbs_print() {
     let cases = [
         (
             "ilio-start",
-            json!({"hook_event_name": "SessionStart", "source": "startup"}),
+            // #12599 PR 4: the ilio-start rule runs in tm-architect only.
+            json!({"hook_event_name": "SessionStart", "source": "startup", "session_name": "tm-architect"}),
         ),
         (
             "pending-hook-dedupe",
