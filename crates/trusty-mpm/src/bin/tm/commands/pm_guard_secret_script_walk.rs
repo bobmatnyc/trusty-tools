@@ -13,7 +13,7 @@
 use std::path::PathBuf;
 
 use super::operand::resolve_script_operand;
-use super::parse::{Unit, script_units};
+use super::parse::{ParseFailure, Unit, script_units_naming};
 use super::{Candidate, Role, Unread, candidates, existing_paths, expand, is_computed};
 use super::{fd_pipe_script, is_fd_pipe};
 use super::{locate, segment_bases, unresolved};
@@ -60,14 +60,16 @@ pub(super) struct Walk<'a> {
 
 /// [`each_script`] over `command`, a substitution body `sub_depth` deep.
 ///
-/// #10567: the text is read by tree-sitter-bash ([`script_units`]), one unit
+/// #10567: the text is read by tree-sitter-bash ([`script_units_naming`]), one unit
 /// per simple command. A unit outside every substitution is judged with
 /// `walk.own`; one inside a `$( … )`, backtick or `<( … )` body (#10566) with
 /// `walk.subs`, substitutions before the command that holds them, so the
 /// refusal names the script inside. Past [`MAX_SUBSTITUTION_DEPTH`] a body
 /// refuses ([`Unread::SubstitutionTooDeep`]). A text the parser cannot read
-/// in full refuses ([`Unread::Unparsed`]).
-/// Test: `a_script_run_in_a_substitution_is_judged_10566`,
+/// in full refuses ([`Unread::Unparsed`]); a computed command word in a
+/// `-c`/`eval` string refuses as [`Unread::ComputedCommand`], judged under
+/// that word.
+/// Test: `a_computed_command_word_refusal_names_the_rewrite_10567`, `a_script_run_in_a_substitution_is_judged_10566`,
 /// `substitutions_nested_past_the_bound_refuse_10566`,
 /// `an_unquoted_heredoc_substitution_is_judged_10566`,
 /// `every_parse_failure_kind_refuses_10567`.
@@ -79,8 +81,12 @@ pub(super) fn each_script_in<T>(
     judge: &mut Judge<'_, T>,
 ) -> Option<T> {
     // #10567: any parse failure refuses; it never reads as "no scripts".
-    let units = match script_units(command) {
+    let units = match script_units_naming(command) {
         Ok(units) => units,
+        // #10567: a computed command word gets its own refusal, naming the word.
+        Err((ParseFailure::ComputedCommand, Some(word))) => {
+            return judge(&word, Err(Unread::ComputedCommand), None, bases);
+        }
         Err(_) => return judge(command.trim(), Err(Unread::Unparsed), None, bases),
     };
     for unit in &units {

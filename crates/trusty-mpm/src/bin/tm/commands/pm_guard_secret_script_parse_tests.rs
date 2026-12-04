@@ -272,6 +272,28 @@ fn a_computed_carrier_string_is_judged_as_spelled_10567() {
     assert!(script_units("bash -c '\"$0\" x' ./x.sh").is_ok());
 }
 
+/// 🔴 REGRESSION (#10567, Architect 21:13Z): a computed command word in a
+/// `-c`/`eval` string still refuses, but its refusal names the computed word
+/// and the rewrite instead of sending the agent to the Architect. Every other
+/// parse failure keeps the generic text.
+#[test]
+fn a_computed_command_word_refusal_names_the_rewrite_10567() {
+    let dir = dir();
+    let why = evaluate_script_body_secret_read(REMOTE_GATE, dir.path()).unwrap_or_default();
+    assert_eq!(
+        why,
+        "`tm hook --pm-guard` refused this command (#10567): the command word inside its \
+         sh -c/bash -c/eval string is computed (`$S/gate-log`), so the guard cannot see what \
+         runs and fails closed. No credential read was found: the guard read no body at all. \
+         Write that path literally in the string, or put the command in a script file and run \
+         that file."
+    );
+    assert!(!why.contains("Stop and report"), "{why}");
+    let syntax = evaluate_script_body_secret_read("./x.sh )\n", dir.path()).unwrap_or_default();
+    assert!(syntax.contains("bash parser"), "{syntax}");
+    assert!(syntax.contains("Stop and report"), "{syntax}");
+}
+
 /// 🔴 REGRESSION (#10567 critic finding 3): a stdin redirect on a compound
 /// body feeds every command inside it, as the `<<` form already did.
 #[test]

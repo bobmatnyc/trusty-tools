@@ -5,7 +5,7 @@
 //! `a | b)` patterns read as two scripts (P1, P3), and a comment apostrophe
 //! unbalanced the quoting of everything after it. A real grammar knows which
 //! bytes are commands, patterns, comments and here-document data.
-//! What: [`script_units`] parses a text and returns one [`Unit`] per simple
+//! What: [`script_units_naming`] parses a text and returns one [`Unit`] per simple
 //! command — argv spelled as the walk's candidate reader expects, its depth
 //! inside command and process substitutions, and the text it came from. The
 //! string a carrier runs — a shell's `-c`, `env -S`, `flock -c`, `xargs`'
@@ -97,14 +97,33 @@ thread_local! {
 ///
 /// Why: see the module doc. What: parses `src`, then each nested script.
 /// Test: `every_parse_failure_kind_refuses_10567`.
+#[cfg(test)]
 pub(super) fn script_units(src: &str) -> Result<Vec<Unit>, ParseFailure> {
-    let mut out = Vec::new();
+    script_units_naming(src).map_err(|(why, _)| why)
+}
+
+/// `script_units`, and on a failure the computed command word a
+/// [`ParseFailure::ComputedCommand`] refused, as written (`$S/gate-log`).
+///
+/// Why: #10567 — that refusal names the word and its rewrite; the walk needs
+/// the word to say which. What: the same parse; the word rides beside the kind.
+/// Test: `a_computed_command_word_refusal_names_the_rewrite_10567`.
+pub(super) fn script_units_naming(src: &str) -> Result<Vec<Unit>, (ParseFailure, Option<String>)> {
+    let mut out = Out::default();
     let read = parse_into(src, 0, 0, false, &mut out);
     #[cfg(test)]
     if read.is_err() && FAIL_OPEN.with(std::cell::Cell::get) {
-        return Ok(out);
+        return Ok(out.units);
     }
-    read.map(|()| out)
+    read.map(|()| out.units).map_err(|why| (why, out.computed))
+}
+
+/// What a parse pushes: its units, and the command word a computed string
+/// was refused for (#10567).
+#[derive(Default)]
+struct Out {
+    units: Vec<Unit>,
+    computed: Option<String>,
 }
 
 /// Parse `src` (nested `nesting` scripts deep, inside `depth` substitutions,
@@ -114,7 +133,7 @@ fn parse_into(
     depth: usize,
     nesting: usize,
     computed: bool,
-    out: &mut Vec<Unit>,
+    out: &mut Out,
 ) -> Result<(), ParseFailure> {
     if nesting > MAX_NESTED_SCRIPTS {
         return Err(ParseFailure::NestedTooDeep);
@@ -159,7 +178,7 @@ struct Ctx<'a, 'o> {
     aliased: bool,
     /// Where the innermost substitution's body starts: a [`Unit::prefix`] stops there.
     bound: usize,
-    out: &'o mut Vec<Unit>,
+    out: &'o mut Out,
 }
 
 fn text<'a>(node: Node, src: &'a str) -> &'a str {
@@ -269,10 +288,11 @@ fn command_unit(command: Node, ctx: &mut Ctx, depth: usize) -> Result<(), ParseF
     // #10567: a computed string's command word that is an expansion runs a
     // command the text does not name.
     if ctx.computed
-        && command
-            .child_by_field_name("name")
-            .is_some_and(|name| expands(name, 0))
+        && let Some(name) = command.child_by_field_name("name")
+        && expands(name, 0)
     {
+        // #10567: keep the word, so the refusal can name the rewrite.
+        ctx.out.computed = Some(text(name, ctx.src).to_string());
         return Err(ParseFailure::ComputedCommand);
     }
     let mut words: Vec<(String, Option<String>)> = Vec::new();
@@ -311,7 +331,7 @@ fn command_unit(command: Node, ctx: &mut Ctx, depth: usize) -> Result<(), ParseF
         .trim()
         .to_string();
     let argv: Vec<String> = words.iter().map(|(w, _)| w.clone()).collect();
-    ctx.out.push(Unit {
+    ctx.out.units.push(Unit {
         argv,
         depth,
         text: unit_text,
