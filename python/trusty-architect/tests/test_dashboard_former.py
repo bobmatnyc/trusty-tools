@@ -201,7 +201,7 @@ class TestEra(Base):
         (o,) = snap["former_sessions"]
         self.assertEqual((o["tmux_session"], o["session_ids"], o["orphan"]["text"]), ("tm-gone", ["sid-gone"], "running at restart, not recovered"))
         self.assertEqual([w["path"].rsplit("/", 1)[1] for w in o["worktrees"]], ["agent-g0"])   # the prunable p0 is not on disk
-        self.assertEqual(set(snap), {"generated", "epoch", "window_s", "architect", "sessions", "messages", "docs", "sources", "worktrees_partial", "earlier_agent_worktrees", "former_sessions"})
+        self.assertEqual(set(snap), {"generated", "epoch", "window_s", "architect", "sessions", "messages", "docs", "sources", "worktrees_partial", "earlier_agent_worktrees", "former_sessions", "worktree_meta"})
 
 
 class TestFailureArms(Base):

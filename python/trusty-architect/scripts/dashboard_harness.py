@@ -36,6 +36,7 @@ The snapshot's `earlier_agent_worktrees` lists the rest that were attached to a 
 (dashboard_fleet.py: owner tmux name, Claude session id, last event time; a worktree no events row or subagent file names is listed nowhere).
 The snapshot's `former_sessions` (dashboard_former.py) has one entry per former tmux session that still has an agent worktree on disk: its worktrees,
 Claude session ids (all merged), last event and `orphan` (why it is left over, from the daemon's sessions.json: running at restart, ended earlier, unknown).
+The snapshot's `worktree_meta` (dashboard_agentmeta.py) is {agents: {agent id: type, description, model, finished}, last_event: {session: epoch}} for the Worktrees view.
 Each session's `current_session_id`, and the `era` ("current"/"earlier") of its agent worktrees, come from dashboard_former.py. Bounded tail reads, no git call.
 Never serves transcript content for agents: only agentType, description, tool NAMEs and file basenames, token counts and times.
 Docs tab (ar-Tea): `docs` lists files written or edited (Write/Edit/MultiEdit tool_use) in the last DOC_WINDOW_S by fleet sessions and
@@ -62,6 +63,7 @@ from datetime import datetime, timezone
 import dashboard_archctx
 from dashboard_fleet import (  # noqa: F401  (#10571: split out, re-exported for callers and tests)
     FACTORY_DONE, FACTORY_TASK, GONE_KEEP_S, PAUSED_DOC, POLLER, STATUSES, _iso_epoch, architect_state, collect_messages, dir_mtime, factory_sessions, fleet_status, map_state, agent_worktrees, collect_worktrees, earlier_agent_worktrees, pane_cwds, parse_worktrees, resolve_target, session_agent_ids, session_sid_dirs, session_status, session_tasks, tmux_sessions)
+from dashboard_agentmeta import worktree_meta
 from dashboard_former import current_sids, daemon_records, daemon_sessions_path, former_sessions, tag_agent_worktrees  # noqa: F401
 from dashboard_harness_base import (  # noqa: F401  (#10571: split out, re-exported)
     ACTIVITY_S, IDLE_PARK_MIN, SLOW_TOKENS_1H, TAIL_BYTES, TEXT_MAX, WINDOW_S, _SECRET, _iso, one_line, read_json, tail_json,
@@ -528,4 +530,4 @@ def build(inbox, projects_dir, session_docs, item_docs, now=None, project_cwds=N
     return {"generated": datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "epoch": int(now),
             "window_s": WINDOW_S, "architect": arch, "sessions": sessions, "messages": msgs[-200:], "docs": doc_rows, "sources": sources,
             "worktrees_partial": bool(worktrees_partial), "earlier_agent_worktrees": earlier,
-            "former_sessions": former_sessions(ev_rows, earlier, names, records)}
+            "former_sessions": former_sessions(ev_rows, earlier, names, records), "worktree_meta": worktree_meta(projects_dir, ev_rows, sessions, earlier, names)}

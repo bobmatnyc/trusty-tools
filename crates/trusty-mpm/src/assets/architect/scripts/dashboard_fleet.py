@@ -448,7 +448,7 @@ def _dir_scan(projects_dir, repo_path, wanted):
 
 
 def earlier_agent_worktrees(projects_dir, ev_rows, sessions):
-    """[{repo, worktrees: [{path, branch, short, detached, tmux_session, session_id, last_event, last_event_from}]}], repos by path.
+    """[{repo, worktrees: [{path, branch, short, detached, locked, tmux_session, session_id, last_event, last_event_from}]}], repos by path.
     Pre: `sessions` are build()'s session dicts (their `worktrees` rows carry `current`, `agent_worktrees` the listed agent rows).
     Post: no path that a session row shows (own line or Agent worktrees) is returned, nor a non-agent worktree, a prunable one (git lists it,
     the directory is gone) or one with no known owner;
@@ -490,7 +490,7 @@ def earlier_agent_worktrees(projects_dir, ev_rows, sessions):
                 when, tmux = ev.last[sid][0], ev.last[sid][1]
                 src = "events" if when else src
             items.append({"path": r["path"], "branch": r.get("branch"), "short": r.get("short") or (r.get("head") or "")[:7],
-                          "detached": bool(r.get("detached")), "tmux_session": tmux, "session_id": sid,
+                          "detached": bool(r.get("detached")), "locked": bool(r.get("locked")), "tmux_session": tmux, "session_id": sid,
                           "last_event": when, "last_event_from": src if when else None})
         if items:
             items.sort(key=lambda w: (-(w["last_event"] or 0), w["path"]))

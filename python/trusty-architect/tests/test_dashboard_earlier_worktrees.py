@@ -84,6 +84,11 @@ class TestAttribution(Base):
         self.assertEqual(err, "")
         json.dumps(out)
 
+    def test_a_locked_worktree_says_so(self):   # the Worktrees view shows the locked state of a former session's worktree
+        self.rows[1]["locked"] = True
+        got = by_leaf(self.run_it()[0])
+        self.assertEqual((got["agent-old111"]["locked"], got["agent-old222"]["locked"]), (True, False))
+
     def test_no_event_row_falls_back_to_the_subagent_file(self):
         agent_file(self.proj, "sid-x9", "orphan", mtime=1700000000)
         out, err = self.run_it(ev=[])
