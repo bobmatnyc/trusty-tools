@@ -101,7 +101,7 @@ pub(crate) const DOCTOR_CHECKS: &[(&str, &str)] = &[
     ),
     (
         "skill_sources",
-        "Lists every `[skills.sources.<name>]` git skill source in `~/.trusty-mpm/config.toml` with its last successful sync, commit and skill count. Warns for an invalid entry, a source never synced, a last attempt that failed, a sync older than seven days, a skill name an earlier-registered source won, or a sourced skill skipped because an operator-authored skill holds the name. Reads config and the sync state only, never the remote; `tm skills sync` is the refresh (issue #10184).",
+        "Lists every `[skills.sources.<name>]` git skill source in `~/.trusty-mpm/config.toml` with its last successful sync, commit and skill count. Warns for an invalid entry, a source never synced, a last attempt that failed, a sync older than seven days, a skill name an earlier-registered source won, or a sourced skill skipped because an operator-authored skill holds the name. Reads config and the sync state only, never the remote; `tm skills sync` is the refresh (issue #10184).", // path-literal: allow (display text)
     ),
     (
         "legacy_sources",

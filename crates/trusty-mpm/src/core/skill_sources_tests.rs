@@ -196,8 +196,8 @@ fn validate_rejects_path_traversal() {
 fn validate_accepts_supported_forms() {
     for url in [
         URL,
-        "ssh://git@github.com/org/repo.git",
-        "git@github.com:org/repo.git",
+        "ssh://git@example.com/org/repo.git",
+        "git@example.com:org/repo.git",
         "file:///srv/mirror/skills.git",
     ] {
         validate_url(url).unwrap_or_else(|e| panic!("{url}: {e}"));
@@ -558,7 +558,7 @@ fn prep_skips_a_source_attempted_recently() {
 
 fn git(dir: &Path, args: &[&str]) {
     let out = trusty_common::git::command()
-        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -632,11 +632,11 @@ fn sync_via_a_local_bare_repo() {
 fn validate_rejects_url_credentials() {
     // #10184: userinfo would land in config.toml, state.json and reports.
     for url in [
-        "https://s3cr3t@github.com/org/repo.git",
-        "https://user:s3cr3t@github.com/org/repo.git",
+        "https://s3cr3t@example.com/org/repo.git",
+        "https://user:s3cr3t@example.com/org/repo.git",
         "file://s3cr3t@localhost/srv/repo.git",
-        "ssh://git:s3cr3t@github.com/org/repo.git",
-        "git:s3cr3t@github.com:org/repo.git",
+        "ssh://git:s3cr3t@example.com/org/repo.git",
+        "git:s3cr3t@example.com:org/repo.git",
         "https://s3cr3t@-host/org/repo.git",
     ] {
         let err = match validate_url(url) {
@@ -649,9 +649,9 @@ fn validate_rejects_url_credentials() {
         );
     }
     for url in [
-        "ssh://git@github.com/org/repo.git",
-        "ssh://git@github.com:22/org/repo.git",
-        "git@github.com:org/repo.git",
+        "ssh://git@example.com/org/repo.git",
+        "ssh://git@example.com:22/org/repo.git",
+        "git@example.com:org/repo.git",
     ] {
         validate_url(url).unwrap_or_else(|e| panic!("{url}: {e}"));
     }

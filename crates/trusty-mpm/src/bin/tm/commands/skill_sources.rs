@@ -131,10 +131,10 @@ mod tests {
     #[test]
     fn default_name_is_the_repo_name() {
         assert_eq!(
-            default_name("https://github.com/org/team-skills.git"),
+            default_name("https://example.com/org/team-skills.git"),
             "team-skills"
         );
-        assert_eq!(default_name("git@github.com:org/skills"), "skills");
+        assert_eq!(default_name("git@example.com:org/skills"), "skills");
         assert_eq!(default_name("file:///srv/mirror/skills/"), "skills");
     }
 }

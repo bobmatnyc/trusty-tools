@@ -1048,7 +1048,7 @@ fn an_earlier_phase_failure_still_restores_a_deleted_architect_skill() {
 /// Run git in `dir` with a fixed test identity.
 fn git_in(dir: &Path, args: &[&str]) {
     let out = trusty_common::git::command()
-        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
         .arg("-C")
         .arg(dir)
         .args(args)

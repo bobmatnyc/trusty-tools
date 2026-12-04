@@ -140,7 +140,7 @@ fn an_invalid_source_warns() {
 fn an_invalid_source_never_prints_url_credentials() {
     // #10184: a hand-edited url with a token must not reach the doctor row.
     let mut bad = spec("team");
-    bad.url = "https://user:s3cr3t@example.invalid/team.git".into();
+    bad.url = "https://user:s3cr3t@example.com/team.git".into();
     let check = run(vec![bad], SourcesState::default());
     assert_eq!(check.status, CheckStatus::Warn);
     assert!(!check.message.contains("s3cr3t"), "{}", check.message);
