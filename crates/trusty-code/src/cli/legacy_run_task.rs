@@ -67,7 +67,9 @@ const ENGINEER_MODEL_ENV: &str = "TCODE_ENGINEER_MODEL";
 /// `crate::provider::resolve_pm_model_override` /
 /// `crate::provider::resolve_max_turns` so their env tiers
 /// (`TCODE_PM_MODEL`, `TCODE_MAX_TURNS`) are applied before the params are
-/// built — a zero turn cap exits 2 rather than running nothing),
+/// built — a zero turn cap exits 2 rather than running nothing), and
+/// `--pm-provider`/`--engineer-provider` (#12518) folded into those pins by
+/// `crate::provider::resolve_pinned_route`,
 /// prints the human or JSON report, and exits with the report's `ExitCode`. A
 /// missing OpenRouter key is only a config error (exit 2) when the resolved
 /// model actually needs OpenRouter; a pure-Bedrock model needs only AWS
@@ -89,6 +91,8 @@ pub async fn run(
     no_delegate: bool,
     pm_model_flag: Option<String>,
     max_turns_flag: Option<u32>,
+    pm_provider: Option<trusty_code::provider::RouteProvider>,
+    engineer_provider: Option<trusty_code::provider::RouteProvider>,
 ) -> Result<()> {
     // #8030/#8128: resolve the two top-level overrides' flag-then-env tiers
     // here, so `RunTaskParams` carries an already-settled value. A zero turn
@@ -134,6 +138,20 @@ pub async fn run(
                 .ok()
                 .filter(|s| !s.trim().is_empty())
         });
+    // #12518: the PM's provider is folded into its model; a PM that does not
+    // load is a config error, never a default model on that provider.
+    let pm_model = match trusty_code::provider::resolve_pinned_route(
+        &agents_dir,
+        agent_name,
+        pm_model,
+        pm_provider,
+    ) {
+        Ok(model) => model,
+        Err(e) => {
+            eprintln!("tcode run-task: --pm-provider: {e}");
+            process::exit(ExitCode::ConfigError.code());
+        }
+    };
 
     info!(
         agent = agent_name,
@@ -162,6 +180,8 @@ pub async fn run(
         project: project_root,
         agents_dir,
         engineer_model,
+        // #12518: applied per delegate by `run_task::pin_delegates`.
+        engineer_provider,
         // #8030/#8128: resolved above; `None` means "no override".
         pm_model,
         max_turns,
