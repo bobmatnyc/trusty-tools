@@ -15,12 +15,13 @@ use tokio::net::UnixStream;
 use tokio::process::{Child, ChildStdin, Command};
 use trusty_common::uds::{UdsSecurityError, connect_hardened};
 
+use crate::ask::AskKind;
 use crate::ask::request_usage::usage_log_from_env;
 use crate::assistants::AssistantHome;
 
 use super::{
-    AskDaemonError, AskReply, AskRequest, BUSY_LINE, DAEMON_VERB, MAX_LINE_BYTES, PROTOCOL_VERSION,
-    READY_LINE, ReplyErrorKind, ReplyOutcome, data_dir, instance_log_in, instance_socket_in,
+    AskDaemonError, AskReply, AskRequest, BUSY_LINE, DAEMON_VERB, MAX_LINE_BYTES, READY_LINE,
+    ReplyErrorKind, ReplyOutcome, data_dir, instance_log_in, instance_socket_in, request_protocol,
     resolve_home,
 };
 
@@ -115,6 +116,7 @@ enum Started {
 /// line; on `ready` connect and release the daemon; on `busy` connect to the
 /// winner. Any other connect failure is returned at once, never "fixed" by
 /// starting a daemon over it. `root` `None` means the default assistants root.
+/// `kind` travels in the request (#12453).
 /// Test: `ask_starts_the_daemon_on_demand_and_it_exits_idle`,
 /// `a_second_ask_reuses_the_running_daemon`,
 /// `racing_asks_all_answer_through_one_daemon_at_a_time`
@@ -123,10 +125,11 @@ pub async fn ask_instance(
     root: Option<&Path>,
     raw_id: &str,
     question: &str,
+    kind: AskKind,
     launcher: &DaemonLauncher,
 ) -> Result<String, AskDaemonError> {
     let home = resolve_home(root, raw_id)?;
-    ask_home_in(&home, &data_dir()?, question, launcher).await
+    ask_home_in(&home, &data_dir()?, question, kind, launcher).await
 }
 
 /// [`ask_instance`] for a resolved home and an explicit data directory.
@@ -135,6 +138,7 @@ pub(super) async fn ask_home_in(
     home: &AssistantHome,
     dir: &Path,
     question: &str,
+    kind: AskKind,
     launcher: &DaemonLauncher,
 ) -> Result<String, AskDaemonError> {
     let socket = instance_socket_in(dir, home.id());
@@ -143,7 +147,7 @@ pub(super) async fn ask_home_in(
     let mut announced = !launcher.progress;
     for _ in 0..MAX_STARTS {
         if let Some(stream) = connect(&socket).await? {
-            return exchange(stream, question).await;
+            return exchange(stream, question, kind).await;
         }
         if !announced {
             // #11742: the cold-start notice; stderr, so stdout stays the answer.
@@ -157,7 +161,7 @@ pub(super) async fn ask_home_in(
                 // exit once this connection closes.
                 drop(lease);
                 if let Some(stream) = stream {
-                    return exchange(stream, question).await;
+                    return exchange(stream, question, kind).await;
                 }
             }
             Started::Busy => {}
@@ -175,7 +179,7 @@ pub(super) async fn ask_home_in(
 /// `super::tests::a_protocol_mismatch_is_refused_both_ways`.
 pub async fn ask_at(socket: &Path, question: &str) -> Result<String, AskDaemonError> {
     match connect(socket).await? {
-        Some(stream) => exchange(stream, question).await,
+        Some(stream) => exchange(stream, question, AskKind::Ask).await,
         None => Err(AskDaemonError::Disconnected),
     }
 }
@@ -212,10 +216,14 @@ async fn connect(socket: &Path) -> Result<Option<UnixStream>, AskDaemonError> {
 ///
 /// What: the write half stays open until the reply is read; closing it
 /// earlier would read as a hang-up and cancel the ask.
-async fn exchange(stream: UnixStream, question: &str) -> Result<String, AskDaemonError> {
+async fn exchange(
+    stream: UnixStream,
+    question: &str,
+    kind: AskKind,
+) -> Result<String, AskDaemonError> {
     let (read, mut write) = stream.into_split();
     // #12518: the usage log travels in the request; see `AskRequest::usage_log`.
-    let line = request_line(question, usage_log_from_env())?;
+    let (line, sent) = request_line(question, usage_log_from_env(), kind)?;
     write
         .write_all(line.as_bytes())
         .await
@@ -230,18 +238,20 @@ async fn exchange(stream: UnixStream, question: &str) -> Result<String, AskDaemo
     if read == 0 {
         return Err(AskDaemonError::Disconnected);
     }
-    parse_reply(&reply)
+    parse_reply(&reply, sent)
 }
 
-/// The answer in `line`, or the failure it reports.
-/// Test: `super::tests::a_protocol_mismatch_is_refused_both_ways`.
-pub(super) fn parse_reply(line: &str) -> Result<String, AskDaemonError> {
+/// The answer in `line`, or the failure it reports. `sent` is the request's
+/// version; a reply in any other version is a mismatch (#12453).
+/// Test: `super::tests::a_protocol_mismatch_is_refused_both_ways`,
+/// `super::tests::a_brief_is_refused_by_a_version_1_daemon`.
+pub(super) fn parse_reply(line: &str, sent: u32) -> Result<String, AskDaemonError> {
     let value: serde_json::Value =
         serde_json::from_str(line).map_err(|e| AskDaemonError::BadReply(e.to_string()))?;
     let theirs = value.get("protocol").and_then(serde_json::Value::as_u64);
-    if theirs != Some(u64::from(PROTOCOL_VERSION)) {
+    if theirs != Some(u64::from(sent)) {
         return Err(AskDaemonError::ProtocolMismatch {
-            ours: PROTOCOL_VERSION,
+            ours: sent,
             theirs: theirs.and_then(|v| u32::try_from(v).ok()).unwrap_or(0),
         });
     }
@@ -260,21 +270,28 @@ pub(super) fn parse_reply(line: &str) -> Result<String, AskDaemonError> {
     }
 }
 
-/// The newline-terminated [`AskRequest`] for `question` and `usage_log`.
-/// Test: `super::tests::a_request_without_a_usage_log_is_unchanged_on_the_wire`.
+/// The newline-terminated [`AskRequest`] for `question`, `usage_log` and
+/// `kind`, with the version it is sent at. A plain ask sends no kind, at
+/// version 1, so its bytes are the pre-#12453 request.
+/// Test: `super::tests::a_request_without_a_usage_log_is_unchanged_on_the_wire`,
+/// `super::tests::a_brief_is_refused_by_a_version_1_daemon`.
 pub(super) fn request_line(
     question: &str,
     usage_log: Option<PathBuf>,
-) -> Result<String, AskDaemonError> {
+    kind: AskKind,
+) -> Result<(String, u32), AskDaemonError> {
+    let kind = (kind != AskKind::Ask).then_some(kind);
+    let protocol = request_protocol(kind);
     let request = AskRequest {
-        protocol: PROTOCOL_VERSION,
+        protocol,
         question: question.to_string(),
         usage_log,
+        kind,
     };
     let mut line =
         serde_json::to_string(&request).map_err(|e| AskDaemonError::BadReply(e.to_string()))?;
     line.push('\n');
-    Ok(line)
+    Ok((line, protocol))
 }
 
 /// Spawn one daemon and wait for its readiness line.

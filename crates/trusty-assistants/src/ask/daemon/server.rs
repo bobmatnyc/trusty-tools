@@ -19,8 +19,8 @@ use tokio::sync::{Mutex, Notify, watch};
 use trusty_common::uds::{UdsSecurityError, bind_singleton_hardened, peer_uid};
 
 use super::{
-    AskDaemonError, AskReply, AskRequest, MAX_LINE_BYTES, OwnedSocketPath, PROTOCOL_VERSION,
-    ReplyErrorKind, ReplyOutcome,
+    AskDaemonError, AskReply, AskRequest, MAX_LINE_BYTES, MIN_PROTOCOL_VERSION, OwnedSocketPath,
+    PROTOCOL_VERSION, ReplyErrorKind, ReplyOutcome,
 };
 use crate::ask::{AskEngine, AskError};
 
@@ -407,10 +407,13 @@ async fn handle(stream: UnixStream, shared: &Shared) {
     let request = match parse_request(&line) {
         Ok(request) => request,
         Err((kind, message)) => {
-            write_reply(&mut write, ReplyOutcome::Error { kind, message }).await;
+            let outcome = ReplyOutcome::Error { kind, message };
+            write_reply(&mut write, PROTOCOL_VERSION, outcome).await;
             return;
         }
     };
+    // #12453: reply in the client's version, so a version-1 client reads it.
+    let protocol = request.protocol;
 
     let cancel = Arc::new(AtomicBool::new(false));
     let work = run_ask(shared, request, Arc::clone(&cancel));
@@ -441,7 +444,7 @@ async fn handle(stream: UnixStream, shared: &Shared) {
             }
         }
     };
-    write_reply(&mut write, outcome).await;
+    write_reply(&mut write, protocol, outcome).await;
 }
 
 /// The request in `line`, or the reply-error to send instead.
@@ -455,11 +458,16 @@ fn parse_request(line: &str) -> Result<AskRequest, (ReplyErrorKind, String)> {
     let value: serde_json::Value =
         serde_json::from_str(line).map_err(|e| bad(format!("not JSON: {e}")))?;
     let theirs = value.get("protocol").and_then(serde_json::Value::as_u64);
-    if theirs != Some(u64::from(PROTOCOL_VERSION)) {
+    // #12453: version 1 (no kind) and version 2 are both accepted.
+    let spoken = u64::from(MIN_PROTOCOL_VERSION)..=u64::from(PROTOCOL_VERSION);
+    if !theirs.is_some_and(|v| spoken.contains(&v)) {
         let theirs = theirs.map_or_else(|| "none".to_string(), |v| v.to_string());
         return Err((
             ReplyErrorKind::ProtocolMismatch,
-            format!("the client speaks protocol {theirs}, this daemon speaks {PROTOCOL_VERSION}"),
+            format!(
+                "the client speaks protocol {theirs}, this daemon speaks \
+                 {MIN_PROTOCOL_VERSION} to {PROTOCOL_VERSION}"
+            ),
         ));
     }
     let request: AskRequest =
@@ -479,7 +487,10 @@ async fn run_ask(
         return Err(AskError::Cancelled);
     }
     // #12518: the usage log is the client's, per ask.
-    let engine = (shared.factory)()?.with_request_usage_log(request.usage_log);
+    // #12453: the kind is the client's too; absent is a plain ask.
+    let engine = (shared.factory)()?
+        .with_request_usage_log(request.usage_log)
+        .with_kind(request.kind.unwrap_or_default());
     engine.ask_with_cancel(&request.question, cancel).await
 }
 
@@ -507,9 +518,9 @@ async fn stopped(stop: &mut watch::Receiver<bool>) {
 }
 
 /// Write `outcome` as this daemon's reply; a client already gone is not an error.
-async fn write_reply(write: &mut OwnedWriteHalf, outcome: ReplyOutcome) {
+async fn write_reply(write: &mut OwnedWriteHalf, protocol: u32, outcome: ReplyOutcome) {
     let reply = AskReply {
-        protocol: PROTOCOL_VERSION,
+        protocol,
         daemon_pid: std::process::id(),
         outcome,
     };

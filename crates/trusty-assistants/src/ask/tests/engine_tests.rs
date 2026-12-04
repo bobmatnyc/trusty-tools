@@ -9,7 +9,9 @@ use serde_json::json;
 
 use super::{Scripted, empty_servers, instance, text, tool_call};
 use crate::agents::FALLBACK_MODEL;
-use crate::ask::{AskEngine, AskError, OKG_SEARCH_TOOL_NAME, TurnLog, TurnRecord};
+use crate::ask::{
+    AskEngine, AskError, AskKind, OKG_SEARCH_TOOL_NAME, TurnLog, TurnRecord, ask_log_line,
+};
 use crate::assistants::{AssistantError, AssistantHome};
 
 fn engine(home: &AssistantHome, llm: &Arc<Scripted>, tmp: &tempfile::TempDir) -> AskEngine {
@@ -692,4 +694,35 @@ async fn only_servers_with_allowlisted_tools_are_spawned() {
         !markers[1].exists(),
         "a server with no allowlisted tool must not start"
     );
+}
+
+/// #12453: a brief engine sends `brief_model`; a plain engine on the same
+/// config sends `model`.
+#[tokio::test]
+async fn a_brief_is_sent_on_the_brief_model() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    add_ask_table(
+        &home,
+        "[ask]\nmodel = \"everyday/m\"\nbrief_model = \"brief/m\"\n",
+    );
+    for (kind, expected) in [(AskKind::Brief, "brief/m"), (AskKind::Ask, "everyday/m")] {
+        let llm = Arc::new(Scripted::new(vec![text("ok")]));
+        engine(&home, &llm, &tmp)
+            .with_kind(kind)
+            .ask("hi")
+            .await
+            .unwrap();
+        assert_eq!(llm.requests()[0].model, expected, "{kind}");
+    }
+}
+
+#[test]
+fn the_ask_log_line_names_instance_kind_and_model() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let line = ask_log_line(home.id(), AskKind::Brief, "brief/m");
+    assert_eq!(line, "ask: instance=izzie kind=brief model=brief/m");
+    let line = ask_log_line(home.id(), AskKind::Ask, "everyday/m");
+    assert_eq!(line, "ask: instance=izzie kind=ask model=everyday/m");
 }
