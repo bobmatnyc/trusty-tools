@@ -32,14 +32,14 @@ tool name:
 - The native server has no `slack_read_user_profile`, `slack_search_public`,
   or `slack_search_public_and_private` — use `slack_get_user` and
   `slack_search_messages` (with its `scope` parameter) instead.
-- The native server has three tools the connector doesn't: `slack_canvas_create`,
-  `slack_canvas_lookup_sections`, `slack_canvas_push` — the preferred canvas
-  path (see below).
+- The native server has four tools the connector doesn't: `slack_canvas_create`,
+  `slack_canvas_lookup_sections`, `slack_canvas_push`,
+  `slack_canvas_access_set` — the preferred canvas path (see below).
 
 ## The Native Tool Surface
 
 Verified against `crates/trusty-channels/src/slack/tools.rs` and
-`tool_schemas_canvas.rs` — the 22 tools in `TOOL_NAMES` are the entire native
+`tool_schemas_canvas.rs` — the 23 tools in `TOOL_NAMES` are the entire native
 surface; do not invent others.
 
 | Category | Tools |
@@ -49,7 +49,7 @@ surface; do not invent others.
 | Discover | `slack_list_channels`, `slack_search_channels`, `slack_list_users`, `slack_get_user`, `slack_search_users`, `slack_search_messages`, `slack_search_emojis`, `slack_list_channel_members` |
 | React | `slack_add_reaction`, `slack_get_reactions` |
 | Manage | `slack_create_conversation` |
-| Canvas | `slack_create_canvas`, `slack_update_canvas`, `slack_read_canvas`, `slack_canvas_create`, `slack_canvas_lookup_sections`, `slack_canvas_push` |
+| Canvas | `slack_create_canvas`, `slack_update_canvas`, `slack_read_canvas`, `slack_canvas_create`, `slack_canvas_lookup_sections`, `slack_canvas_push`, `slack_canvas_access_set` |
 
 Load full schemas with `ToolSearch(query: "select:mcp__slack-mcp__slack_send_message,mcp__slack-mcp__slack_canvas_create,...")`
 before calling — see `tm-tool-usage-guide`'s deferred-tool-loading section.
@@ -91,9 +91,17 @@ the document.
    parameter being schema-optional does not make it workspace-optional.
    `slack_canvas_create` requires `markdown` (initial content); pass it
    directly rather than creating empty and pushing separately when you
-   already have the content.
+   already have the content. When named people must edit the canvas, pass
+   their user IDs in `editor_user_ids` (up to 20): the tool grants them
+   `write` through `canvases.access.set` after the create, with or without
+   `channel_id`, and returns Slack's reply under `access`. A failed grant
+   still returns the `canvas_id`, with the error under `access`; retry it
+   with `slack_canvas_access_set` (`access_level: "write"`, `user_ids`).
+   Use `slack_canvas_access_set` the same way to grant edit on an existing
+   bot-owned canvas.
 
-3. **The response is `{ok, canvas_id}` only — no permalink.** Slack's API
+3. **The response is `{ok, canvas_id}` (plus `access` when you passed
+   `editor_user_ids`) — no permalink.** Slack's API
    does not return one on create. Reference the channel tab itself ("added a
    canvas to #channel: title") in your delivery message, or capture a
    `canvas_url` if a later push/update call happens to surface one.

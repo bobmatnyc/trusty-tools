@@ -1,0 +1,2 @@
+Added
+- `slack_canvas_create` takes an optional `editor_user_ids` list (up to 20 user IDs). After a successful create it grants those users `write` through `canvases.access.set`, with or without `channel_id`, and returns Slack's reply under `access`. A failed grant still returns the `canvas_id`, with the error under `access`. A list that is not an array of strings, or holds more than 20 ids, is refused before the canvas is created. Without `editor_user_ids` the tool sends the same requests and returns the same result as before (#12627).

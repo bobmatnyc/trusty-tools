@@ -3,7 +3,7 @@
 Moved from the crate README (#8454). `slack-mcp` builds only with the
 `unrouted-slack-mcp` feature; it has no route check.
 
-22 chat-as-tools operations, all live. Schemas are authoritative — see
+23 chat-as-tools operations, all live. Schemas are authoritative — see
 [`src/slack/tools.rs`](../src/slack/tools.rs) and
 [`src/slack/tool_schemas_canvas.rs`](../src/slack/tool_schemas_canvas.rs); the
 `TOOL_NAMES` constant in the former is the complete list.
@@ -29,7 +29,7 @@ Moved from the crate README (#8454). `slack-mcp` builds only with the
 | `slack_read_file`            | Read a file's metadata and (text files only) content | `files:read` |
 | `slack_search_emojis`        | Search custom emoji by name (client-side filter — no `emoji.search`) | `emoji:read` |
 | `slack_search_users`         | Search users by name/real name/email (client-side filter — no non-admin `users.search`) | `users:read` |
-| `slack_canvas_create`        | Create a canvas seeded with markdown; with `channel_id` it becomes the channel's canvas and members inherit edit access | **`canvases:write`** (+ `channels:read`*) |
+| `slack_canvas_create`        | Create a canvas seeded with markdown; with `channel_id` it becomes the channel's canvas and members inherit edit access; optional `editor_user_ids` (up to 20) are granted `write` via `canvases.access.set` after the create, with Slack's reply under `access` | **`canvases:write`** (+ `channels:read`*) |
 | `slack_canvas_lookup_sections` | Look up section ids within a canvas, filtered by heading type and/or contained text; returns ids only, never content | **`canvases:read`** |
 | `slack_canvas_push`          | Translate CommonMark to canvas markdown and append it, or replace the canvas's header-delimited sections (non-atomic) | **`canvases:write`** (+ **`canvases:read`** for `replace_all`) |
 | `slack_canvas_access_set`    | Grant users (or regular channels) `read`/`write` access on a bot-owned canvas, so a shared link becomes editable; never grants `owner` | **`canvases:write`** |
