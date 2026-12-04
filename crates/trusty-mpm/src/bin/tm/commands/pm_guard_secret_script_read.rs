@@ -43,6 +43,13 @@ pub(crate) enum Unread {
     /// #10567: a text the bash parser cannot read in full — no tree, a
     /// syntax error, a tree past its depth bound, or scripts nested too deep.
     Unparsed,
+    /// Why: #10567 — `sh -c "$S/gate-log …"` refused with the generic parse
+    /// text, which sent the agent to the Architect for a one-word rewrite.
+    /// What: a `-c`/`eval` string whose command word is an expansion
+    /// (`ParseFailure::ComputedCommand`); its refusal names the word and the
+    /// rewrite.
+    /// Test: `a_computed_command_word_refusal_names_the_rewrite_10567`.
+    ComputedCommand,
 }
 
 /// What [`read_script`] found at a path.
@@ -182,13 +189,18 @@ pub(crate) fn deny_reason(word: &str, inner: Option<&str>, rule: Rule) -> String
                 "the guard cannot place the shell operators of the command that runs it, so it \
                  cannot tell which script runs and fails closed"
             }
-            // #10567: every parse failure kind refuses.
-            Unread::Unparsed => {
+            // #10567: every parse failure kind refuses; a computed command
+            // word's text is written below, with its rewrite.
+            Unread::Unparsed | Unread::ComputedCommand => {
                 "the guard's bash parser cannot read the command that runs it in full, so it \
                  cannot tell which script runs and fails closed"
             }
         },
     };
+    // #10567: a computed command word names its rewrite, not the Architect.
+    if matches!(rule, Rule::Unread(Unread::ComputedCommand)) {
+        return computed_command_reason(word, inner);
+    }
     // #10548: a nested refusal says which script it was about, not the outer one.
     let what = match (inner, what.strip_prefix("it ")) {
         (Some(inner), Some(rest)) => format!("it runs the script `{inner}`, which {rest}"),
@@ -209,5 +221,27 @@ pub(crate) fn deny_reason(word: &str, inner: Option<&str>, rule: Rule) -> String
          gets the same credential-read refusal as the command written inline (owner rulings \
          263 and 268), so moving a refused read into a script does not change the answer. \
          Stop and report this refusal to the Architect; do not retry the read in another form."
+    )
+}
+
+/// The refusal for a computed command word in a `-c`/`eval` string (#10567).
+///
+/// Why: the guard cannot see what such a string runs, but the agent can fix
+/// that itself by spelling the word literally, so the text says how instead
+/// of "stop and report". What: `computed` is the word as written; `word` is
+/// the script that runs the string, when `inner` carries the word from a
+/// script body.
+/// Test: `a_computed_command_word_refusal_names_the_rewrite_10567`.
+fn computed_command_reason(word: &str, inner: Option<&str>) -> String {
+    let (refused, whose, computed) = match inner {
+        Some(inner) => (format!("running the script `{word}`"), "a", inner),
+        None => ("this command".to_string(), "its", word),
+    };
+    format!(
+        "`tm hook --pm-guard` refused {refused} (#10567): the command word inside {whose} \
+         sh -c/bash -c/eval string is computed (`{computed}`), so the guard cannot see what \
+         runs and fails closed. No credential read was found: the guard read no body at all. \
+         Write that path literally in the string, or put the command in a script file and run \
+         that file."
     )
 }
