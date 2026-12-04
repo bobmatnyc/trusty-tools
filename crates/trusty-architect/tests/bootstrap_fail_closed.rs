@@ -269,3 +269,132 @@ fn start_follows_architect_session_and_tmux_socket() {
         "-S /tmp/sock has-session -t =tm-other\n"
     );
 }
+
+/// Why: #12290: an IL reader that cannot start must read as a failed check, not as readable.
+/// What: `DATG_CMD` names a binary that does not exist: the acts line is
+/// `FAIL` (it is `OK` with `/usr/bin/true`) and doctor exits 1.
+/// Test: this test.
+#[test]
+fn doctor_fails_a_datg_that_cannot_run() {
+    const ACTS: &str = "IL acts readable (datg.py acts)\n";
+    let mut wd = World::new();
+    let lookup = |k: &str| wd.env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+    let good = doctor::run(&args(&["--no-host"]), &wd.deps(&lookup, Some(&wd.root)));
+    assert!(
+        good.stdout.contains(&format!("OK       {ACTS}")),
+        "{}",
+        good.stdout
+    );
+    let missing = format!("{}/no-such-datg", wd.root.display());
+    wd.env.retain(|(k, _)| k != "DATG_CMD");
+    wd.env.push(("DATG_CMD".to_owned(), missing));
+    let lookup = |k: &str| wd.env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+    let out = doctor::run(&args(&["--no-host"]), &wd.deps(&lookup, Some(&wd.root)));
+    assert!(
+        out.stdout.contains(&format!("FAIL     {ACTS}")),
+        "{}",
+        out.stdout
+    );
+    assert_eq!(out.code, 1);
+}
+
+/// Why: #12290: a `DATG_CMD` that does not split must stop the verb, not run something else.
+/// What: `DATG_CMD='unterminated`: doctor and init print one line naming the
+/// variable, exit 1, write nothing to stdout, and init creates no `local/`.
+/// Test: this test.
+#[test]
+fn doctor_and_init_refuse_an_unsplittable_datg_cmd() {
+    let mut wd = World::new();
+    wd.env.retain(|(k, _)| k != "DATG_CMD");
+    wd.env
+        .push(("DATG_CMD".to_owned(), "'unterminated".to_owned()));
+    let lookup = |k: &str| wd.env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+    let d = wd.deps(&lookup, Some(&wd.root));
+    for (verb, out) in [
+        ("doctor", doctor::run(&[], &d)),
+        ("init", init::run(&[], &d)),
+    ] {
+        assert_eq!(
+            (out.stdout.as_str(), out.code),
+            ("", 1),
+            "{verb}: {}",
+            out.stderr
+        );
+        assert_eq!(
+            out.stderr,
+            format!("{verb}: DATG_CMD: No closing quotation\n"),
+            "{verb}"
+        );
+    }
+    assert!(!wd.root.join("local").exists(), "init wrote the checkout");
+}
+
+/// Why: #12290 (PR #12428 note: untimed tmux and datg): a hung tmux server or
+/// IL reader froze doctor, and `init` through it, with no output.
+/// What: a tmux stub and a datg stub that each sleep 60 s: doctor returns
+/// within both bounds (8 s datg, 10 s tmux, plus slack), both lines `FAIL`.
+/// Test: this test.
+#[test]
+fn doctor_bounds_a_hung_tmux_and_datg() {
+    let mut wd = World::new();
+    wd.script("bin/tmux", "#!/bin/sh\nexec sleep 60\n");
+    wd.env.retain(|(k, _)| k != "DATG_CMD");
+    wd.env.push((
+        "DATG_CMD".to_owned(),
+        "/bin/sh -c 'exec sleep 60'".to_owned(),
+    ));
+    let lookup = |k: &str| wd.env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+    let start = std::time::Instant::now();
+    let out = doctor::run(&[], &wd.deps(&lookup, Some(&wd.root)));
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed < std::time::Duration::from_secs(40),
+        "doctor waited {elapsed:?} on hung children"
+    );
+    for line in [
+        "FAIL     IL acts readable (datg.py acts)\n",
+        "FAIL     tmux session tm-architect-poll\n",
+    ] {
+        assert!(out.stdout.contains(line), "{line}: {}", out.stdout);
+    }
+    assert_eq!(out.code, 1);
+}
+
+/// Why: #12290: a notify-hook script that is not there must stop init, not be skipped.
+/// What: the watch set names `tm-x`, whose pane is a project with `.claude/`,
+/// and `scripts/install-notify-hook.sh` is absent: stderr names the script
+/// with Python's errno text, exit 127, and no "Next" checklist.
+/// Test: this test.
+#[test]
+fn init_stops_when_the_notify_hook_script_is_missing() {
+    let wd = World::new();
+    let proj = wd.root.join("proj");
+    std::fs::create_dir_all(proj.join(".claude")).expect("mkdir proj/.claude");
+    wd.script(
+        "bin/tmux",
+        &format!(
+            "#!/bin/sh\n[ \"$1\" = list-panes ] && {{ echo {}; exit 0; }}\nexit 1\n",
+            proj.display()
+        ),
+    );
+    wd.write(
+        "local/state.md",
+        "# State\n\n## Watch set\n- tm-x  project\n",
+    );
+    let lookup = |k: &str| wd.env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+    let out = init::run(&[], &wd.deps(&lookup, Some(&wd.root)));
+    let script = wd.root.join("scripts/install-notify-hook.sh");
+    assert_eq!(
+        out.stderr,
+        format!(
+            "init: scripts/install-notify-hook.sh: [Errno 2] No such file or directory: '{}'\n",
+            script.display()
+        )
+    );
+    assert_eq!(out.code, 127);
+    assert!(
+        !out.stdout.contains("Next (full checklist"),
+        "{}",
+        out.stdout
+    );
+}

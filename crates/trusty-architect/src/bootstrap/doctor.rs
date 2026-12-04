@@ -101,7 +101,9 @@ pub(crate) fn report(
     }
     let mut argv = datg.to_vec();
     argv.extend(["--project", "local/il", "acts", "--since", "48h"].map(str::to_owned));
-    let acts = run_child(&argv, Some(root), d.environ, None).is_ok_and(|r| r.code == 0);
+    // #12290: bounded (hydrate's datg bound); an overrun is a FAIL, never a hang.
+    let bound = Some(super::hydrate::TIMEOUT);
+    let acts = run_child(&argv, Some(root), d.environ, bound).is_ok_and(|r| r.code == 0);
     check("IL acts readable (datg.py acts)", acts);
     check(
         "settings env.TRUSTY_MPM_PM_UNRESTRICTED",
