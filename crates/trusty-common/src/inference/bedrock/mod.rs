@@ -586,3 +586,8 @@ mod send_error_tests;
 #[cfg(test)]
 #[path = "reasoning_tests.rs"]
 mod reasoning_tests;
+
+// #12650: byte-stable request bodies across builds.
+#[cfg(test)]
+#[path = "canonical_body_tests.rs"]
+mod canonical_body_tests;
