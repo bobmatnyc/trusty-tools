@@ -1101,7 +1101,9 @@ TrustyPages.commands = deps => {
   //   `a no-access tab is never debugger-attached`, `a failed dialog answer or a hung command answers OutcomeUnknown`,
   //   `a timed-out click sends no input after a later attach`; tests/extension/test_emulation.mjs
   //   `a click that stalls before any input names the stage it reached`,
-  //   `a click that stalls in a mouse event is OutcomeUnknown at stage dispatch`.
+  //   `a click that stalls in a mouse event is OutcomeUnknown at stage dispatch`;
+  //   tests/extension/test_background_click.mjs `a trusted click lands on a link and a button in a background tab`.
+  // #12660: in a hidden tab, focus emulation is on for the attachment (stage page_enable), so input is acked.
   // #11211: `aim` replaces the ref lookup with another source of the point (a captured coordinate).
   // #12446: `clicks` (page_click, page_click_at) names the path in the reply, `path` "trusted", and lets a
   //   `scriptable` refusal of the trusted click fall back to `scripted`; the trusted click always runs first.
@@ -1148,6 +1150,8 @@ TrustyPages.commands = deps => {
     // #12244: a refused attach names its holder and a next step; our own leftover is freed and retried.
     const {own, release} = await claimed(req).catch(error => { throw staged(error, stage); });
     stage = "page_enable";
+    // #12660: set once focus emulation is on; a shared (emulation) attachment has it turned off again.
+    let focusing = false;
     let seen = null, answered = Promise.resolve(true), timer;
     const answer = (source, method, params) => {
       if (source.tabId !== req.tab || method !== "Page.javascriptDialogOpening") return;
@@ -1169,6 +1173,11 @@ TrustyPages.commands = deps => {
       aborted = true;
       clearTimeout(timer);
       chrome.debugger.onEvent.removeListener(answer);
+      // #12660: our own detach drops the override; a held emulation attachment stays, so it is undone here.
+      if (focusing && !own) {
+        await chrome.debugger.sendCommand(debuggee, "Emulation.setFocusEmulationEnabled", {enabled:false})
+          .catch(() => {});
+      }
       await release(own);
     }
     const where = frame ? {frame:{id:frame.id, origin:frame.origin}} : {};
@@ -1176,6 +1185,13 @@ TrustyPages.commands = deps => {
 
     async function steps() {
       await raw("Page.enable");
+      // #12660: a hidden tab (an agent-opened background tab) draws no frames, and Chromium acks each CDP mouse
+      //   event only at a frame, so a click there outran the 5 s bound at stage dispatch. Focus emulation lets
+      //   the page draw while attached, without activating the tab or focusing its window.
+      if (await hidden(req.tab)) {
+        focusing = true;
+        await raw("Emulation.setFocusEmulationEnabled", {enabled:true});
+      }
       stage = "target";
       const point = await (aim || (() => targetOf(req, frame)))();
       // #11808: a child's point is in its own viewport; CDP maps it through the owner iframe's quad, and the

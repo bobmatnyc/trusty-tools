@@ -1,0 +1,2 @@
+Fixed
+- `page_click`, `page_click_at` and `page_type_at` now land in a tab the agent opened with `browser_open_tab`, instead of timing out with `OutcomeUnknown` at stage `dispatch`. Such a tab is a background tab and draws no frames, and Chrome confirms each trusted mouse event only at a frame. While a click in a hidden tab holds the debugger, the extension turns on focus emulation, so the page draws. The tab is not activated and its window keeps its focus. A visible tab is clicked as before ([#12660](https://github.com/bobmatnyc/trusty-tools/issues/12660)).
