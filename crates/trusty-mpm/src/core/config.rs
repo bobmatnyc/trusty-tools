@@ -103,7 +103,11 @@ pub struct ModelsConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct SkillsConfig {
     /// Ordered list of skill sources (e.g. `["bundled", "user"]`).
-    #[serde(default)]
+    // #10184: a `[skills.sources.<name>]` git-source table shares this key.
+    #[serde(
+        default,
+        deserialize_with = "crate::core::skill_sources::list_or_table"
+    )]
     pub sources: Vec<String>,
 }
 

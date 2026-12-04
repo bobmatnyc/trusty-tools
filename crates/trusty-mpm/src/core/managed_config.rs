@@ -331,6 +331,8 @@ fn ensure_managed_config_dir_phases(
     // reasoning — see that function's doc comment for why the project-custom
     // tier is naturally N/A at this destination).
     let skills_dest = config_dir.join("skills");
+    // #10184: refresh git skill sources into the user tier first; non-fatal.
+    crate::core::skill_sources_sync::refresh_at_prep(fw);
     let skills = deploy_all_skill_tiers(
         &fw.skill_source_dir(),
         &fw.user_skill_source_dir(),

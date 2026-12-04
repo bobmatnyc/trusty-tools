@@ -212,9 +212,11 @@ pub(crate) mod managed_render;
 pub(crate) mod managed_root;
 pub(crate) mod managed_route;
 pub(crate) mod managed_workspace;
+// #10184: `tm skills source|sync`.
 pub(crate) mod manager;
 pub(crate) mod mcp;
 pub(crate) mod memory;
+pub(crate) mod skill_sources;
 // #8782: the per-project prune-worktrees preview and its scope checks.
 pub(crate) mod prune_preview;
 // #7619: the streamed prune-worktrees reader.

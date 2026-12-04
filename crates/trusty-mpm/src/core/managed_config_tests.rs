@@ -1044,3 +1044,93 @@ fn an_earlier_phase_failure_still_restores_a_deleted_architect_skill() {
         "an earlier-phase failure skipped the Architect deploy"
     );
 }
+
+/// Run git in `dir` with a fixed test identity.
+fn git_in(dir: &Path, args: &[&str]) {
+    let out = trusty_common::git::command()
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// #10184: session prep pulls a configured git source into the user tier, and
+/// the same prep deploys it into the session's config dir.
+#[test]
+fn ensure_managed_config_dir_deploys_a_git_sourced_skill() {
+    let tmp = TempDir::new().unwrap();
+    let fw = seed_framework(tmp.path());
+    let work = tmp.path().join("team-skills");
+    std::fs::create_dir_all(work.join("team-skill")).unwrap();
+    std::fs::write(
+        work.join("team-skill/SKILL.md"),
+        "---\nname: team-skill\ndescription: team\n---\n\nTEAM.\n",
+    )
+    .unwrap();
+    git_in(&work, &["init", "-q", "-b", "main"]);
+    git_in(&work, &["add", "."]);
+    git_in(&work, &["commit", "-q", "-m", "init"]);
+    git_in(
+        tmp.path(),
+        &["clone", "-q", "--bare", "team-skills", "team-skills.git"],
+    );
+    std::fs::create_dir_all(&fw.root).unwrap();
+    std::fs::write(
+        fw.root.join("config.toml"),
+        format!(
+            "[skills.sources.team]\nurl = \"file://{}\"\n",
+            tmp.path().join("team-skills.git").display()
+        ),
+    )
+    .unwrap();
+
+    let config_dir = tmp.path().join(".trusty-tools/trusty-mpm/claude-config");
+    ensure_managed_config_dir_with_root(&fw, &config_dir, &project_dir(tmp.path())).unwrap();
+
+    assert!(fw.user_skills.join("team-skill/SKILL.md").is_file());
+    assert!(
+        config_dir.join("skills/team-skill/SKILL.md").is_file(),
+        "the session's config dir must carry the git-sourced skill"
+    );
+}
+
+/// #10184: a source that cannot sync warns, prep still succeeds, and the
+/// source is not recorded as synced.
+#[test]
+fn a_failing_source_does_not_block_managed_config_prep() {
+    let tmp = TempDir::new().unwrap();
+    let fw = seed_framework(tmp.path());
+    std::fs::create_dir_all(&fw.root).unwrap();
+    std::fs::write(
+        fw.root.join("config.toml"),
+        format!(
+            "[skills.sources.team]\nurl = \"file://{}\"\n",
+            tmp.path().join("missing.git").display()
+        ),
+    )
+    .unwrap();
+
+    let config_dir = tmp.path().join(".trusty-tools/trusty-mpm/claude-config");
+    ensure_managed_config_dir_with_root(&fw, &config_dir, &project_dir(tmp.path()))
+        .expect("a failed source sync must not fail session prep");
+
+    assert!(
+        config_dir.join("skills/tm-doctor/SKILL.md").is_file(),
+        "prep continued"
+    );
+    let state = crate::core::skill_sources::load_state(&fw.root).unwrap();
+    let team = &state.sources["team"];
+    assert!(team.last_error.is_some());
+    assert_eq!(
+        team.last_success, None,
+        "a failed sync never reads as fresh"
+    );
+    assert!(team.skills.is_empty());
+}

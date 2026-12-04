@@ -1383,6 +1383,8 @@ async fn doctor_endpoint_returns_report() {
         "skill_unmanaged",
         // #6586: a bundled skill an older binary left at a project's own tier.
         "skill_project_tier",
+        // #10184: git skill sources and their freshness.
+        "skill_sources",
         "legacy_sources",
         "legacy_overrides",
         // #8453: the resolved session profile, or why it fell back to PM.

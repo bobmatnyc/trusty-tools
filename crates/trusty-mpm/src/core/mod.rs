@@ -479,6 +479,9 @@ pub mod skill_reconcile;
 pub mod skill_repair;
 pub mod skill_retire;
 pub mod skill_source;
+// #10184: external git skill sources and their sync engine.
+pub mod skill_sources;
+pub mod skill_sources_sync;
 pub mod skill_staleness;
 pub mod skill_tiers;
 pub mod skill_unmanaged;

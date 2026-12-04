@@ -1144,6 +1144,18 @@ pub(crate) enum Command {
         action: CatalogAction,
     },
 
+    /// Pull skills from external git repositories into the user tier (#10184).
+    ///
+    /// What: `source add|list|remove` edits `[skills.sources.<name>]` in
+    /// `~/.trusty-mpm/config.toml`; `sync` clones or refreshes every source
+    /// into `~/.trusty-mpm/skills/`. Session prep also refreshes due sources.
+    /// Test: `cli_parses_skills_source_add`, `cli_parses_skills_sync`.
+    Skills {
+        /// Skills action to perform.
+        #[command(subcommand)]
+        action: SkillsAction,
+    },
+
     /// One-shot issue → branch → PR → close workflow (#1237).
     ///
     /// Why: packages the manual issue-resolution loop (validate the issue,
