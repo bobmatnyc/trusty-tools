@@ -349,6 +349,7 @@ trusty-console crates/trusty-agents-common/src/health.rs
 trusty-console crates/trusty-analyze/src/service/rpc.rs
 trusty-console crates/trusty-architect/tests/fixtures/serve
 trusty-console crates/trusty-assistants/Cargo.toml
+trusty-console crates/trusty-assistants/src/ask/config.rs
 trusty-console crates/trusty-assistants/src/ask/daemon/mod.rs
 trusty-console crates/trusty-assistants/src/ask/daemon/run.rs
 trusty-console crates/trusty-assistants/src/ask/turn_log.rs
