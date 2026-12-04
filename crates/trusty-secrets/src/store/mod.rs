@@ -9,6 +9,12 @@
 //! touchpoint sits in the private `platform` module.
 //! Test: the `*_tests.rs` files beside this module.
 
+// #12479: whether each stored item's ACL still names this binary (read-only).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub mod acl_check;
+// #12479: the macOS ACL reader behind `acl_check`; public Security calls only.
+#[cfg(target_os = "macos")]
+mod acl_os;
 pub mod agent_deny;
 mod backend;
 // #10524: the Keychain backend's calls over the one vault blob item.
