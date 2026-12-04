@@ -17,7 +17,9 @@
 #            <bin> ask <instance> <question>
 #   with cwd <dir>/home. No other variable reaches `ta` or its daemon.
 #   FORWARDED (only when exported): RUST_LOG, TCODE_MOCK_LLM, LANG, LC_ALL,
-#   TMPDIR. `TCODE_MOCK_LLM=echo` answers offline with no provider key.
+#   TMPDIR, TA_ASK_USAGE_LOG. `TCODE_MOCK_LLM=echo` answers offline with no
+#   provider key. `TA_ASK_USAGE_LOG=<absolute path>` records the ask's token
+#   usage there, to measure a live check's cost (#12453).
 #   Instance: the home is <dir>/home/trusty-agents/<instance>/. `--role
 #   personal|cto` writes its `instructions.md` from the crate's role template
 #   (crates/trusty-assistants/src/assistants/templates/<role>.md) when absent;
@@ -63,7 +65,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/lib/bin_fresh.sh
 . "$SCRIPT_DIR/lib/bin_fresh.sh"
 
-FORWARDED="RUST_LOG TCODE_MOCK_LLM LANG LC_ALL TMPDIR"
+FORWARDED="RUST_LOG TCODE_MOCK_LLM LANG LC_ALL TMPDIR TA_ASK_USAGE_LOG"
 SANDBOX_PATH="/usr/bin:/bin"
 IDLE_WAIT_SECS="${SANDBOX_IDLE_WAIT_SECS:-30}"
 TEMPLATES="$SCRIPT_DIR/../crates/trusty-assistants/src/assistants/templates"
