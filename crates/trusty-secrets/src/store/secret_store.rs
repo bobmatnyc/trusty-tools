@@ -378,13 +378,22 @@ impl SecretStore {
     /// What: names, lengths and times from the index; `agents_may_use` is the
     /// absence of the key's deny item in the backend (#9070, #10386), after
     /// the vault's migration, one lookup per key. A failed lookup fails the
-    /// list; it never reports a key usable. Never reads a value.
+    /// list; it never reports a key usable. Never reads a value. A vault that
+    /// indexes no key is not marked migrated (#12577).
     /// Test: `store_list_reports_length_and_time_never_characters`,
+    /// `store_list_of_an_emptied_vault_writes_no_marker`,
     /// `store_list_and_get_ignore_a_hand_edited_index_flag`,
     /// `resolve_agent_gate_fails_closed_when_the_deny_read_fails`.
     pub fn list(&self, vault: &VaultName) -> Result<Vec<KeyMeta>, SecretsError> {
         if self.backend.holds_agent_controls() {
-            self.migrate(vault)?;
+            // #12577: listing an emptied vault does not write its marker back.
+            agent_deny::migrate_vault_on_read(
+                self.backend.as_ref(),
+                &self.index,
+                vault,
+                self.migration,
+                self.deny_audit.as_ref(),
+            )?;
         }
         let mut keys = self.index.list(vault)?;
         for meta in &mut keys {
@@ -426,7 +435,7 @@ impl SecretStore {
     /// through the audit hook first), so a failed delete leaves the deny in
     /// place. #12577: when the vault indexes no other key, the vault's
     /// deny-migration marker is removed from those backends too; a later
-    /// `set` or `list` migrates the empty vault again and writes it anew.
+    /// `set` migrates the vault again and writes it anew, a read does not.
     /// If any backend failed, the first error is returned and
     /// the index row is kept, so `list` still shows a key a backend may hold.
     /// Otherwise the row is dropped in the same locked update, so no `set`

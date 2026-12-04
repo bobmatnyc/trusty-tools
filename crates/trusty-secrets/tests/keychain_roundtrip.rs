@@ -85,6 +85,11 @@ fn roundtrip(vault: &VaultName, key: &SecretKey) {
         !marker_present(vault),
         "removing the last key removes the marker"
     );
+    assert!(store.list(vault).expect("list").is_empty());
+    assert!(
+        !marker_present(vault),
+        "listing the emptied vault does not write the marker back"
+    );
     assert!(
         KeychainBackend::new()
             .get(vault, key)
