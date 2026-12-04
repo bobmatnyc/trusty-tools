@@ -132,8 +132,8 @@ fn an_unplaceable_heredoc_fails_closed_9180() {
 }
 
 /// No-false-deny control: commit messages on stdin or in `$(cat <<'EOF')`,
-/// continued argv, a quoted body that only names a delete, and an
-/// unterminated body with no delete verb, all allow.
+/// continued argv, and a quoted body that only names a delete all allow.
+/// #10567: an unterminated body is a known parse FP (`KNOWN_PARSE_FPS_10567`).
 #[test]
 fn ordinary_heredoc_and_continuation_commands_allow_9180() {
     let wrong = wrong_verdicts(
@@ -144,10 +144,50 @@ fn ordinary_heredoc_and_continuation_commands_allow_9180() {
             "gh pr create --title t --body-file - <<'EOF'\nrun make; then rm old.log\nEOF",
             "git log --oneline \\\n  -5",
             "python3 - <<'PY'\nprint('a' \\\n  'b')\nPY",
-            "cat <<X\nhello there",
+            // #10567: the unterminated-body row moved to KNOWN_PARSE_FPS_10567.
         ],
         false,
         &[],
     );
     assert!(wrong.is_empty(), "wrong verdicts:\n{}", wrong.join("\n"));
+}
+
+/// #10567: valid bash that tree-sitter-bash 0.25.1 cannot parse, as
+/// `(construct, command, moved from)`. The #8879 script guard refuses any
+/// command it cannot parse, so each row refuses today.
+const KNOWN_PARSE_FPS_10567: [(&str, &str, &str); 2] = [
+    // #10567: known FP, tree-sitter-bash cannot parse an unterminated here-document
+    (
+        "unterminated here-document (bash runs the body to end of input)",
+        "cat <<X\nhello there",
+        "ordinary_heredoc_and_continuation_commands_allow_9180, \
+         an_unterminated_unquoted_heredoc_body_is_expanded_9155",
+    ),
+    // #10567: known FP, tree-sitter-bash cannot parse a here-document opened inside a one-line subshell
+    (
+        "here-document opened inside a one-line `( … )` subshell, body after the `)`",
+        "(cat <<'EOF')\n$(rm -rf /)\nEOF\necho benign",
+        "a_plain_quoted_heredoc_with_substitution_text_still_allows",
+    ),
+];
+
+/// 🔴 KNOWN FALSE POSITIVES (#10567): each row is refused by the guard's bash
+/// parser. A grammar fix that parses a row turns this test red; move that
+/// row back to the allow test it came from.
+#[test]
+fn known_parse_false_positives_refuse_10567() {
+    let fx = Fixture::new();
+    let wrong: Vec<String> = KNOWN_PARSE_FPS_10567
+        .iter()
+        .filter_map(|(construct, command, from)| {
+            let out = run(&fx, &bash_payload(&fx, command), &[], Some("pm"));
+            (!(out.contains("\"deny\"") && out.contains("bash parser")))
+                .then(|| format!("{construct} (from {from}) {command:?}: {out:?}"))
+        })
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "no longer a parse refusal:\n{}",
+        wrong.join("\n")
+    );
 }

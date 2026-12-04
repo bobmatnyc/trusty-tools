@@ -116,6 +116,9 @@ use walk::{Walk, each_script, each_script_in};
 // #10566: the walk that locates each script, split out for the 500-SLOC cap.
 #[path = "pm_guard_secret_script_walk.rs"]
 mod walk;
+// #10567: the tree-sitter-bash adapter the walk reads commands from.
+#[path = "pm_guard_secret_script_parse.rs"]
+mod parse;
 // #10665: a whole-server tmux kill in a script body is judged too.
 #[path = "pm_guard_secret_script_tmux.rs"]
 pub(crate) mod tmux_kill;
@@ -607,6 +610,15 @@ mod node_10548_tests;
 #[cfg(test)]
 #[path = "pm_guard_secret_fp_10685_tests.rs"]
 mod fp_10685_tests;
+
+// #10567: the parser-backed walk's allowed rows and fail-closed kinds.
+#[cfg(test)]
+#[path = "pm_guard_secret_fp_10567_tests.rs"]
+mod fp_10567_tests;
+
+#[cfg(test)]
+#[path = "pm_guard_secret_script_parse_tests.rs"]
+mod parse_10567_tests;
 
 // #10548/#10672: the two reported refusals, rebuilt with synthetic fixtures.
 #[cfg(test)]

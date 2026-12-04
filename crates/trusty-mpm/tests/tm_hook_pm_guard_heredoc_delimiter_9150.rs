@@ -101,7 +101,8 @@ fn a_plain_quoted_heredoc_with_substitution_text_still_allows() {
         "# list files\nls -la",
         "cat <<'EOF' # note\n$(rm -rf /)\nEOF\necho benign",
         "x=$(cat <<'EOF'\n$(rm -rf /)\nEOF\n)\necho \"$x\"",
-        "(cat <<'EOF')\n$(rm -rf /)\nEOF\necho benign",
+        // #10567: the `(cat <<'EOF')` row moved to `KNOWN_PARSE_FPS_10567`
+        // (tm_hook_pm_guard_heredoc_continuation_9180.rs).
         "echo $((1 << 3))\necho benign",
         "cat <<'END_OF-file.1'\n$(rm -rf /)\nEND_OF-file.1\necho benign",
         // Round 3: a CRLF body is data like its LF form (denied on a753c016c9).

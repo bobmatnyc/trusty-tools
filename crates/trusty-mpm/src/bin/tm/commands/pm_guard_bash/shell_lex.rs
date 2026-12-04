@@ -215,7 +215,7 @@ fn carrier(program: &str) -> &str {
 /// The command string word `program` runs from its arguments `rest`, if it
 /// is a carrier: a shell's `-c`, `env`/`genv` `-S`, `flock -c`, `xargs`' argv
 /// or `eval`'s operands.
-fn carried_string(program: &str, rest: &[String]) -> Option<String> {
+pub(crate) fn carried_string(program: &str, rest: &[String]) -> Option<String> {
     let base = carrier(program);
     match base {
         _ if DASH_C_SHELLS.contains(&base) => dash_c_argument(rest),
@@ -271,7 +271,7 @@ const SHELL_LONG_OPTS_WITH_ARG: &[&str] = &["--rcfile", "--init-file"];
 /// no operand follows.
 /// Test: `wrappers_do_not_hide_the_inner_command_from_the_git_verb_rules`,
 /// `refuses_a_dump_through_every_dash_c_spelling`.
-fn dash_c_argument(rest: &[String]) -> Option<String> {
+pub(crate) fn dash_c_argument(rest: &[String]) -> Option<String> {
     let mut saw_c = false;
     let mut i = 0;
     while let Some(tok) = rest.get(i) {

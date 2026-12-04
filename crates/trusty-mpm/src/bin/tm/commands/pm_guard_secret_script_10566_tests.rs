@@ -5,7 +5,9 @@ use super::*;
 
 use std::time::Duration;
 
-use crate::commands::pm_guard_bash::{MAX_SUBSTITUTION_DEPTH, blank_shell_comments};
+use crate::commands::pm_guard_bash::MAX_SUBSTITUTION_DEPTH;
+// #10567: the walk no longer uses it, so it is no longer re-exported.
+use crate::commands::pm_guard_bash::substitutions::blank_shell_comments;
 use crate::commands::pm_guard_secret_script_read::MAX_SCRIPT_BYTES;
 
 /// A Keychain read that prints its value — refused inline (#8596).
@@ -235,8 +237,9 @@ fn an_fd_pipe_after_a_missing_script_refuses_10748() {
         "T=$(/proc/self/fd/3) 3< x.sh",
     ] {
         let reason = evaluate_script_body_secret_read(command, dir.path()).unwrap_or_default();
+        // #10567: the bash parser cannot read a bare assignment's `3<`; it refuses.
         assert!(
-            reason.contains("computed at run time"),
+            reason.contains("computed at run time") || reason.contains("bash parser"),
             "`{command}` must deny as unresolvable: {reason}"
         );
     }

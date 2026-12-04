@@ -5,19 +5,19 @@
 //! the scripts a `$( … )` or backtick body runs — in the argv text and in an
 //! unquoted here-document body — which made the walk its own unit.
 //! What: [`each_script`] and the pass it runs ([`each_script_in`], [`Walk`]).
-//! Test: `pm_guard_secret_script_tests.rs`, `pm_guard_secret_script_10566_tests.rs`.
+//! #10567: the pass reads commands from the tree-sitter-bash adapter
+//! (`pm_guard_secret_script_parse.rs`), not from the hand-written lexer.
+//! Test: `pm_guard_secret_script_tests.rs`, `pm_guard_secret_script_10566_tests.rs`,
+//! `pm_guard_secret_fp_10567_tests.rs`.
 
-use std::ops::Range;
 use std::path::PathBuf;
 
 use super::operand::resolve_script_operand;
+use super::parse::{Unit, script_units};
 use super::{Candidate, Role, Unread, candidates, existing_paths, expand, is_computed};
 use super::{fd_pipe_script, is_fd_pipe};
 use super::{locate, segment_bases, unresolved};
-use crate::commands::pm_guard_bash::{
-    MAX_SUBSTITUTION_DEPTH, Substitution, TokenizeError, blank_shell_comments, heredoc_expansions,
-    segment_substitution_spans, split_heredoc_bodies, split_shell_segments, tokenize,
-};
+use crate::commands::pm_guard_bash::MAX_SUBSTITUTION_DEPTH;
 
 /// The callback [`each_script`] hands each located (or unresolved) script.
 pub(super) type Judge<'a, T> =
@@ -60,16 +60,17 @@ pub(super) struct Walk<'a> {
 
 /// [`each_script`] over `command`, a substitution body `sub_depth` deep.
 ///
-/// #10566: a script run inside a `$( … )` or backtick body (`T=$(bash s.sh)`)
-/// was never located, so its credential read allowed. With `walk.subs`, the
-/// bodies of every unquoted here-document and of every segment (read with its
-/// shell comments blanked, [`blank_shell_comments`]) are judged as commands
-/// of their own, first, so the refusal names the script inside. Past
-/// [`MAX_SUBSTITUTION_DEPTH`] a body is not followed and refuses
-/// ([`Unread::SubstitutionTooDeep`]).
+/// #10567: the text is read by tree-sitter-bash ([`script_units`]), one unit
+/// per simple command. A unit outside every substitution is judged with
+/// `walk.own`; one inside a `$( … )`, backtick or `<( … )` body (#10566) with
+/// `walk.subs`, substitutions before the command that holds them, so the
+/// refusal names the script inside. Past [`MAX_SUBSTITUTION_DEPTH`] a body
+/// refuses ([`Unread::SubstitutionTooDeep`]). A text the parser cannot read
+/// in full refuses ([`Unread::Unparsed`]).
 /// Test: `a_script_run_in_a_substitution_is_judged_10566`,
 /// `substitutions_nested_past_the_bound_refuse_10566`,
-/// `an_unquoted_heredoc_substitution_is_judged_10566`.
+/// `an_unquoted_heredoc_substitution_is_judged_10566`,
+/// `every_parse_failure_kind_refuses_10567`.
 pub(super) fn each_script_in<T>(
     command: &str,
     bases: &[PathBuf],
@@ -77,164 +78,90 @@ pub(super) fn each_script_in<T>(
     sub_depth: usize,
     judge: &mut Judge<'_, T>,
 ) -> Option<T> {
-    let inner = Walk {
-        own: true,
-        subs: true,
-        ..walk
+    // #10567: any parse failure refuses; it never reads as "no scripts".
+    let units = match script_units(command) {
+        Ok(units) => units,
+        Err(_) => return judge(command.trim(), Err(Unread::Unparsed), None, bases),
     };
-    let (argv_text, _) = split_heredoc_bodies(command);
-    let argv_text = if walk.subs {
-        // #10566: an expanding here-document runs its substitutions too.
-        let expanded = heredoc_expansions(command);
-        if let Some(answer) = bodies(expanded, bases, inner, sub_depth, judge) {
-            return Some(answer);
-        }
-        blank_shell_comments(&argv_text)
-    } else {
-        argv_text
-    };
-    for segment in split_shell_segments(&argv_text) {
-        let trimmed = segment.trim();
-        let found = segment_substitution_spans(trimmed);
-        // #10548: a substitution's words are not the segment's words; its body
-        // is judged below as a command of its own.
-        let argv = if walk.own {
-            match own_words(trimmed, &found) {
-                Some(argv) => argv,
-                // #11276: a segment whose operators cannot be placed may run
-                // any script, so it refuses rather than reading as no words.
-                None => match judge(trimmed, Err(Unread::Unplaceable), None, bases) {
-                    Some(answer) => return Some(answer),
-                    None => Vec::new(),
-                },
-            }
-        } else {
-            Vec::new()
-        };
-        let spans: Vec<Substitution> = if walk.subs {
-            found.into_iter().map(|(_, body)| body).collect()
-        } else {
-            Vec::new()
-        };
-        let (mut candidates, exact) = candidates(&argv);
-        if spans.is_empty() && candidates.is_empty() {
+    for unit in &units {
+        if !(if unit.depth == 0 { walk.own } else { walk.subs }) {
             continue;
         }
-        let seg_bases = segment_bases(&argv_text, trimmed, bases);
-        // #11276: an assignment the script word reads that cannot be placed.
-        if resolve_script_operand(&mut candidates, &argv_text, trimmed, &seg_bases)
-            && let Some(answer) = judge(trimmed, Err(Unread::Unplaceable), None, &seg_bases)
-        {
-            return Some(answer);
-        }
-        if let Some(answer) = bodies(Some(spans), &seg_bases, inner, sub_depth, judge) {
-            return Some(answer);
-        }
-        for (word, path, interpreter) in locate(&candidates, &seg_bases) {
-            if let Some(answer) = judge(&word, Ok(path), interpreter.as_deref(), &seg_bases) {
-                return Some(answer);
+        if sub_depth + unit.depth > MAX_SUBSTITUTION_DEPTH {
+            // #10566: the guard does not follow a body this deep.
+            match judge("$( … )", Err(Unread::SubstitutionTooDeep), None, bases) {
+                Some(answer) => return Some(answer),
+                None => continue,
             }
         }
-        // #8879: an unresolvable or missing script fails closed at the top level.
-        let why = if walk.strict {
-            unresolved(&candidates, &seg_bases, walk.root)
-        } else {
-            lenient_unresolved(&candidates, &seg_bases, walk.written)
-        };
-        // #10748: an fd pipe refuses past an inexact prefix too; the probe it
-        // replaces ran on every segment.
-        if let Some((word, why)) = why
-            && (exact || is_fd_pipe(&expand(&word, &seg_bases)))
-            && let Some(answer) = judge(&word, Err(why), None, &seg_bases)
-        {
+        if let Some(answer) = judge_unit(unit, bases, walk, judge) {
             return Some(answer);
         }
     }
     None
 }
 
-/// A segment's own words: its [`masked`] spelling, else its spelling as
-/// written, else either with shell comments blanked (#11276).
-///
-/// What: `None` only when no spelling lexes and one of them failed with
-/// [`TokenizeError::AmbiguousOperators`]; unbalanced quoting alone keeps the
-/// empty list it always had. A comment's apostrophe is what bash ignores and
-/// the `shlex` view does not, so blanking comments is tried before refusing.
-/// Test: `an_unplaced_script_run_refuses_11276`.
-fn own_words(segment: &str, spans: &[(Range<usize>, Substitution)]) -> Option<Vec<String>> {
-    let masked = masked(segment, spans);
-    let spellings = [
-        masked.clone(),
-        segment.to_string(),
-        blank_shell_comments(&masked),
-        blank_shell_comments(segment),
-    ];
-    let mut unplaced = false;
-    for spelling in &spellings {
-        match tokenize(spelling) {
-            Ok(argv) => return Some(argv),
-            Err(error) => unplaced |= error == TokenizeError::AmbiguousOperators,
-        }
-    }
-    (!unplaced).then(Vec::new)
-}
-
-/// `segment` with each substitution span replaced by a placeholder word —
-/// `$(…)`, `<(…)`, `>(…)` or `` `…` `` — that the shell computes at run time.
-///
-/// Why: `f=$(find . dir | head -1)` lexed as `f=$(find`, `.`, …; the
-/// assignment was skipped, so `.` read as the `source` builtin and the next
-/// existing operand as its script (#10548).
-/// What: an unclosed span runs to the segment's end, as the scanner reports
-/// it. The placeholder keeps an interpreter's substituted script word
-/// computed, so `bash $(…)` still refuses.
-/// Test: `a_find_dot_operand_in_a_substitution_allows_matt_10548`,
-/// `substitution_runs_and_a_sourced_script_still_refuse_10548`.
-fn masked(segment: &str, spans: &[(Range<usize>, Substitution)]) -> String {
-    let mut out = String::with_capacity(segment.len());
-    let mut at = 0;
-    for (range, _) in spans {
-        out.push_str(&segment[at..range.start]);
-        match segment.get(range.start..range.start + 2) {
-            Some(opener) if !opener.starts_with('`') && opener.ends_with('(') => {
-                out.push_str(opener);
-                out.push_str("…)");
-            }
-            _ => out.push_str("`…`"),
-        }
-        at = range.end;
-    }
-    out.push_str(&segment[at..]);
-    out
-}
-
-/// Judge each substitution body one level deeper; `None` bodies (a
-/// here-document walk past its own bound) and a body past
-/// [`MAX_SUBSTITUTION_DEPTH`] refuse ([`Unread::SubstitutionTooDeep`]).
-fn bodies<T>(
-    found: Option<Vec<Substitution>>,
+/// Judge the scripts one parsed command runs.
+fn judge_unit<T>(
+    unit: &Unit,
     bases: &[PathBuf],
     walk: Walk<'_>,
-    sub_depth: usize,
     judge: &mut Judge<'_, T>,
 ) -> Option<T> {
-    let too_deep =
-        |judge: &mut Judge<'_, T>| judge("$( … )", Err(Unread::SubstitutionTooDeep), None, bases);
-    let Some(found) = found else {
-        return too_deep(judge);
-    };
-    for body in found {
-        let answer = if sub_depth >= MAX_SUBSTITUTION_DEPTH {
-            // #10566: the guard cannot see what a body this deep runs.
-            too_deep(judge)
-        } else {
-            each_script_in(body.text(), bases, walk, sub_depth + 1, judge)
-        };
-        if answer.is_some() {
-            return answer;
+    let (mut candidates, exact) = candidates(&unit.argv);
+    if candidates.is_empty() {
+        return None;
+    }
+    let exact = exact && lexer_saw_the_program(unit);
+    let (context, text) = (&*unit.context, unit.text.as_str());
+    let seg_bases = segment_bases(context, text, bases);
+    // #11276: an assignment the script word reads that cannot be placed.
+    if resolve_script_operand(&mut candidates, context, text, &seg_bases)
+        && let Some(answer) = judge(text, Err(Unread::Unplaceable), None, &seg_bases)
+    {
+        return Some(answer);
+    }
+    for (word, path, interpreter) in locate(&candidates, &seg_bases) {
+        if let Some(answer) = judge(&word, Ok(path), interpreter.as_deref(), &seg_bases) {
+            return Some(answer);
         }
     }
+    // #8879: an unresolvable or missing script fails closed at the top level.
+    let why = if walk.strict {
+        unresolved(&candidates, &seg_bases, walk.root)
+    } else {
+        lenient_unresolved(&candidates, &seg_bases, walk.written)
+    };
+    // #10748: an fd pipe refuses past an inexact prefix too.
+    let (word, why) = why?;
+    if exact || is_fd_pipe(&expand(&word, &seg_bases)) {
+        return judge(&word, Err(why), None, &seg_bases);
+    }
     None
+}
+
+/// Whether the lexer walk, reading [`Unit::prefix`] in front of the argv as
+/// one segment, found this command's scripts exactly (#10567).
+///
+/// Why: the lexer read `f() { python3 "$X" …` as a program `f()`, so a
+/// computed script behind a one-line function header never refused; the
+/// seeded Architect scripts rely on that (#10570). What: `true` when the
+/// prefix is empty, or when the joined words still yield candidates read
+/// exactly. Otherwise an unresolved script is not refused, as before; a
+/// script that exists is still judged, and an fd pipe still refuses.
+/// Test: `a_one_line_function_keeps_the_lexer_exactness_10567`.
+fn lexer_saw_the_program(unit: &Unit) -> bool {
+    if unit.prefix.is_empty() {
+        return true;
+    }
+    let joined: Vec<String> = unit
+        .prefix
+        .split_whitespace()
+        .map(str::to_string)
+        .chain(unit.argv.iter().cloned())
+        .collect();
+    let (found, exact) = candidates(&joined);
+    exact && !found.is_empty()
 }
 
 /// The lenient pass's unresolved script (#10566, residual 10): an
