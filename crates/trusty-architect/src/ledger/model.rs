@@ -166,6 +166,12 @@ pub struct Task {
     pub to: String,
     /// The verified outcome, or empty.
     pub outcome: String,
+    /// `YYYY-MM-DDTHH:MMZ` the task was added; absent on a task made before
+    /// #11101.
+    // #12693: typed, so it serializes right after `outcome` as `datg_ops.py`
+    // writes it, never sorted among the unknown keys.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created: Option<String>,
     /// Unknown keys.
     #[serde(flatten)]
     pub extra: Extra,
