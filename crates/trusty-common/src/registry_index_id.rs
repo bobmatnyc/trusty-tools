@@ -133,6 +133,28 @@ pub fn index_id_for_root(root: &Path, registered: Option<&RegisteredProject>) ->
     }
 }
 
+/// The id a root's index takes when [`index_id_for_root`] is held by another
+/// tree (#12813).
+///
+/// Why: trusty-search's `search.project.ensure` (tm) and the client collision
+/// recovery in `search_index` (trusty-code, and tm when the daemon call fails)
+/// each mint an id when the naming id is taken and no index serves the root
+/// yet. They minted different ids — the daemon `registry_id_for_root`, the
+/// client a path digest — so the root's index id depended on which of tm and
+/// trusty-code registered it first. trusty-code has no tm registry project, so
+/// the one rule both can compute is a function of the root alone.
+/// What: [`crate::derive_checkout_index_id`] over `root`:
+/// `<slug(basename)>-<8 hex>` of the canonical path. `None` for a root with no
+/// final component. Neither caller mints it before first looking for an index
+/// already registered at the root.
+/// Test: `collision_fallback_is_the_checkout_digest`;
+/// `a_taken_basename_falls_back_to_the_id_trusty_code_mints` (trusty-search)
+/// and `registration_falls_back_to_a_collision_resistant_id` (client).
+#[must_use]
+pub fn collision_fallback_index_id(root: &Path) -> Option<String> {
+    crate::derive_checkout_index_id(root)
+}
+
 #[cfg(test)]
 #[path = "registry_index_id_tests.rs"]
 mod registry_index_id_tests;

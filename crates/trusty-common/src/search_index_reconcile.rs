@@ -319,16 +319,16 @@ pub(super) fn create_and_reconcile(
 /// all. A collision on the ID instead needs the registry read, which is the one
 /// extra round trip this fix costs. Only when neither finds an index for this
 /// tree is a second create justified — and it uses
-/// [`crate::derive_checkout_index_id`], the path-digest form #6149 defined for
-/// exactly this, rather than a new scheme.
+/// [`crate::collision_fallback_index_id`], the path-digest form #6149 defined
+/// and #12813 made the daemon's fallback too, rather than a new scheme.
 /// What: returns the id to pin, or `None` when nothing serves this root and the
-/// fallback create did not land. Registering under the digest id can itself
+/// fallback create did not land, or when the registry read failed (#12813). Registering under the digest id can itself
 /// conflict — a COLD registry entry for this tree is not listed by
 /// `search.indexes.list` but is still checked by the daemon's root-collision
 /// guard — so that answer's `existing_id` is honoured too.
 /// Test: `a_root_collision_message_carries_the_existing_id` covers the message
 /// read; the three-tier resolution is the two live-daemon tests named on
-/// [`create_and_reconcile`].
+/// [`create_and_reconcile`]; `a_failed_registry_read_mints_no_fallback_id`.
 fn resolve_colliding_id(
     socket: &Path,
     derived: &str,
@@ -345,9 +345,17 @@ fn resolve_colliding_id(
         return Some(id);
     }
 
-    if let Some(body) = fetch_index_list(socket, ListFailure::Warn)
-        && let Some(id) = index_id_serving_root(&body, root)
-    {
+    // #12813: a failed read cannot say whether the root already has an index
+    // (tm's, under another id), so it ends the recovery instead of minting one.
+    let Some(body) = fetch_index_list(socket, ListFailure::Warn) else {
+        tracing::warn!(
+            "trusty-search could not list its indexes, so the index serving {} is unknown; \
+             registering nothing rather than a second id (#12813)",
+            root.display()
+        );
+        return None;
+    };
+    if let Some(id) = index_id_serving_root(&body, root) {
         tracing::info!(
             "trusty-search index '{derived}' identifies another tree; {} is registered \
              as '{id}' and that is what this session pins (#6864)",
@@ -356,7 +364,9 @@ fn resolve_colliding_id(
         return Some(id);
     }
 
-    let fresh = crate::derive_checkout_index_id(root)?;
+    // #12813: the fallback rule `search.project.ensure` uses too, so tm and
+    // trusty-code mint one id whichever registers the root first.
+    let fresh = crate::collision_fallback_index_id(root)?;
     tracing::info!(
         "no trusty-search index is registered for {}; registering it under the \
          collision-resistant id '{fresh}' because '{derived}' names another tree (#6864)",

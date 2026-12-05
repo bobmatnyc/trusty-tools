@@ -113,6 +113,13 @@ const CREATE_TIMEOUT: Duration = Duration::from_secs(1);
 /// Overall budget for each half of the freshness-gated reindex trigger (#7237).
 const REINDEX_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// The variable naming a spawned MCP server's trusty-search index (#5394).
+///
+/// Why (#12813): tm and trusty-code each export it into the MCP servers they
+/// spawn for a project, so both read the name from here.
+/// Test: `a_spawned_mcp_server_receives_the_index_id_tm_exports` (trusty-code).
+pub const SEARCH_INDEX_ENV: &str = "TRUSTY_INDEX";
+
 /// Find-or-create the trusty-search index for `project_root`, best-effort
 /// trigger a reindex so it is actually populated, and return its id (issues
 /// #1373, #1908).
@@ -400,7 +407,8 @@ pub fn ensure_project_indexed_reporting(
 /// What: identical to [`ensure_project_indexed_reporting`] except the id is
 /// [`crate::index_id_for_root`]`(root, registered)`, which is the legacy
 /// basename until the registry id is adopted (`REGISTRY_IDS_ADOPTED`), so tm and
-/// trusty-code name one index.
+/// trusty-code name one index. #12813: `opts.skip_vector` is forced on for a
+/// worktree root ([`crate::index_skips_vector`]), whoever the caller is.
 /// Test: `registered_and_plain_entry_points_register_the_same_id`,
 /// `unregistered_root_keeps_the_legacy_basename_id` in `search_index_tests.rs`.
 pub fn ensure_project_indexed_reporting_as(
@@ -422,6 +430,9 @@ pub fn ensure_project_indexed_reporting_as(
             registration: IndexRegistration::RefusedUnindexableRoot(refusal),
         };
     }
+    // #12813: the worktree rule applies to every caller, so trusty-code's
+    // registration cannot give a worktree the vector lane tm withholds.
+    let opts = opts.with_skip_vector(opts.skip_vector || crate::index_skips_vector(&root));
     let mut index_id = crate::index_id_for_root(&root, registered);
     if index_id.trim().is_empty() {
         tracing::warn!(
