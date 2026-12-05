@@ -94,7 +94,8 @@ fn cli_parses_hook() {
             standing_rules: false,
             turn_task: false,
             pm_guard_shadow: false,
-            completion_evidence: false
+            completion_evidence: false,
+            capture_prompt: false
         }
     ));
 }
@@ -115,7 +116,8 @@ fn cli_parses_hook_prompt_feedback() {
             standing_rules: false,
             turn_task: false,
             pm_guard_shadow: false,
-            completion_evidence: false
+            completion_evidence: false,
+            capture_prompt: false
         }
     ));
 }
@@ -135,7 +137,8 @@ fn cli_parses_hook_standing_rules() {
             standing_rules: true,
             turn_task: false,
             pm_guard_shadow: false,
-            completion_evidence: false
+            completion_evidence: false,
+            capture_prompt: false
         }
     ));
 }
@@ -155,7 +158,8 @@ fn cli_parses_hook_egress_guard() {
             standing_rules: false,
             turn_task: false,
             pm_guard_shadow: false,
-            completion_evidence: false
+            completion_evidence: false,
+            capture_prompt: false
         }
     ));
 }
@@ -176,7 +180,8 @@ fn cli_parses_hook_pm_guard() {
             standing_rules: false,
             turn_task: false,
             pm_guard_shadow: false,
-            completion_evidence: false
+            completion_evidence: false,
+            capture_prompt: false
         }
     ));
 }
