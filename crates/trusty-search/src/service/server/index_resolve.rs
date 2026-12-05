@@ -119,6 +119,8 @@ pub(super) async fn resolve_or_load_index(
             // contract — anything short of a finished restore is a lazy-load
             // failure, surfaced loudly as a 503 below.
             restore_one_index_bounded(entry, move |en| async move {
+                #[cfg(test)]
+                test_detached_restore_delay(&en.id);
                 restore_index_on_demand(&s, &e, en).await;
             })
             .await
@@ -178,5 +180,32 @@ async fn test_cold_load_delay(id: &str) {
         .map(|(_, d)| *d);
     if let Some(d) = delay {
         tokio::time::sleep(d).await;
+    }
+}
+
+/// #12810 test hook: a blocking cost INSIDE the bounded (detached) restore for
+/// one index id, so a test can make the restore outlast the warm-boot deadline.
+#[cfg(test)]
+pub(super) static TEST_DETACHED_RESTORE_DELAY: std::sync::Mutex<
+    Option<(String, std::time::Duration)>,
+> = std::sync::Mutex::new(None);
+
+/// #12810 test hook: how many detached restores started for the armed id.
+#[cfg(test)]
+pub(super) static TEST_DETACHED_RESTORE_STARTS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// Runs on the blocking-pool thread, so it blocks with `std::thread::sleep`.
+#[cfg(test)]
+fn test_detached_restore_delay(id: &str) {
+    let delay = TEST_DETACHED_RESTORE_DELAY
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .filter(|(armed, _)| armed == id)
+        .map(|(_, d)| *d);
+    if let Some(d) = delay {
+        TEST_DETACHED_RESTORE_STARTS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        std::thread::sleep(d);
     }
 }
