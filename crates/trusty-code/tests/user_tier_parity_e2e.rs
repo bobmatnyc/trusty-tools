@@ -172,3 +172,35 @@ async fn assert_home_claude_is_not_read(projectless: bool) {
         "projectless={projectless}: agents.describe did not load the MPM-tier agent"
     );
 }
+
+/// #12779: a projectless daemon refuses `agents.create` and `agents.delete`
+/// and never creates `<home>/.trusty-code/agents`.
+#[tokio::test]
+async fn projectless_daemon_refuses_agent_writes_and_creates_no_home_agents_dir() {
+    let home = tempfile::tempdir().expect("home");
+    let mut daemon = StdioSession::spawn_projectless_with_mock_llm(home.path());
+    let body = "---\nname: d3g-write\n---\n\nBody.\n";
+    let create = daemon
+        .call(
+            1,
+            "agents.create",
+            json!({ "name": "d3g-write", "content": body }),
+        )
+        .await;
+    let delete = daemon
+        .call(2, "agents.delete", json!({ "name": "d3g-write" }))
+        .await;
+    for (method, resp) in [("agents.create", &create), ("agents.delete", &delete)] {
+        assert_eq!(resp["error"]["code"], -32001, "{method}: {resp}");
+        assert!(
+            resp["error"]["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("no project bound")),
+            "{method}: {resp}"
+        );
+    }
+    assert!(
+        !home.path().join(".trusty-code/agents").exists(), // path-literal: allow (fixture: the documented layout, named by hand)
+        "a projectless daemon created <home>/.trusty-code/agents"
+    );
+}

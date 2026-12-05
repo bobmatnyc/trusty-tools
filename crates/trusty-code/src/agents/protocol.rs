@@ -38,7 +38,8 @@
 //!     never lets a disk file silently shadow it) with `-32001
 //!     permission_denied` (403); an already-existing disk file of the same
 //!     name with a `-32009 already_exists` conflict (409, use
-//!     delete-then-create to replace).
+//!     delete-then-create to replace). A projectless daemon refuses
+//!     `agents.create` and `agents.delete` with `-32001` (#12779).
 //!   - `agents.describe{name, include_instructions?}` -> the effective
 //!     configuration, source provenance, and warnings for ONE agent (#2074).
 //!     Every field and every rule lives in [`super::describe`]; this module
@@ -444,7 +445,8 @@ pub(crate) fn validate_agent_name(name: &str) -> Result<(), RpcError> {
 /// `tests::create_rejects_embedded_name_collision`,
 /// `tests::create_rejects_existing_disk_file`,
 /// `tests::create_conflict_does_not_clobber_existing_content`,
-/// `create_refuses_claude_agents_dir` (#12707: `-32001` outside `.trusty-code`).
+/// `create_refuses_claude_agents_dir` (#12707: `-32001` outside `.trusty-code`),
+/// `create_refuses_projectless` (#12779: `-32001` with no project bound).
 async fn agents_create(
     state: &AgentsCatalogState,
     params: Value,
@@ -452,6 +454,7 @@ async fn agents_create(
 ) -> Result<Value, RpcError> {
     let p: CreateParams = serde_json::from_value(params)
         .map_err(|e| RpcError::invalid_params(format!("agents.create: {e}")))?;
+    require_bound_project(state, "agents.create")?;
 
     validate_agent_name(&p.name)?;
 
@@ -477,6 +480,24 @@ async fn agents_create(
     })?;
 
     Ok(json!({ "name": p.name, "tier": state.tier }))
+}
+
+/// Refuse a catalog mutation on a projectless daemon (#12779).
+///
+/// Why: a projectless daemon's agents dir (`~/.trusty-code/agents`) is a
+/// read-only input tcode never creates; owner ruling D3g covers no new
+/// user-level write path.
+/// What: `-32001 permission_denied` naming `method` when `state.tier` is
+/// `"user"` (no project bound); `Ok` otherwise.
+/// Test: `create_refuses_projectless`, `delete_refuses_projectless`.
+fn require_bound_project(state: &AgentsCatalogState, method: &str) -> Result<(), RpcError> {
+    if state.tier == "project" {
+        return Ok(());
+    }
+    Err(RpcError::permission_denied(format!(
+        "{method}: no project bound; a projectless tcode daemon does not write agents to disk. \
+         Start the daemon with --project <dir> to manage that project's agents"
+    )))
 }
 
 /// Atomically create `path` with `content`, failing with `-32009
@@ -536,7 +557,8 @@ struct DeleteParams {
 /// Test: `tests::delete_removes_disk_file`,
 /// `tests::delete_missing_name_returns_not_found`,
 /// `tests::delete_embedded_name_returns_permission_denied`,
-/// `delete_refuses_claude_agents_dir` (#12707: `-32001` outside `.trusty-code`).
+/// `delete_refuses_claude_agents_dir` (#12707: `-32001` outside `.trusty-code`),
+/// `delete_refuses_projectless` (#12779: `-32001` with no project bound).
 async fn agents_delete(
     state: &AgentsCatalogState,
     params: Value,
@@ -544,6 +566,7 @@ async fn agents_delete(
 ) -> Result<Value, RpcError> {
     let p: DeleteParams = serde_json::from_value(params)
         .map_err(|e| RpcError::invalid_params(format!("agents.delete: {e}")))?;
+    require_bound_project(state, "agents.delete")?;
     validate_agent_name(&p.name)?;
 
     let path = agent_path(&state.dir, &p.name)?;

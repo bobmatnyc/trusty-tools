@@ -162,10 +162,10 @@ fn agents_dir_uses_project_root_when_bound() {
     assert_eq!(binding.agents_dir(), agents);
 }
 
-/// A projectless daemon still needs agent configs; it falls back to tcode's
-/// USER-level `~/.trusty-code/agents` (never `~/.claude/agents`, #12779)
-/// rather than the process CWD, which would silently bind to a directory the
-/// operator never chose.
+/// A projectless daemon still needs a disk agents dir; it is tcode's
+/// read-only USER-level `~/.trusty-code/agents` (never `~/.claude/agents`,
+/// #12779) rather than the process CWD, which would silently bind to a
+/// directory the operator never chose.
 #[test]
 fn projectless_agents_dir_is_user_level() {
     let Some(home) = dirs::home_dir() else {

@@ -323,7 +323,9 @@ pub fn is_git_worktree(root: &Path) -> bool {
 /// (`crate::paths::mpm::user_tier_dirs`) already carries the MPM tier and any
 /// explicitly configured Claude dir.
 /// What: `<home>/.trusty-code/agents`, tcode's own directory, never the
-/// `.claude` or `.open-mpm` fallback. Not created here.
+/// `.claude` or `.open-mpm` fallback. Read-only: tcode never creates it, and
+/// `agents.create`/`agents.delete` refuse on a projectless daemon; it is read
+/// only when an operator creates it by hand.
 /// Test: `binding::tests::projectless_agents_dir_is_user_level`,
 /// `binding::tests::projectless_lists_no_home_claude_agent`.
 pub fn projectless_agents_dir_at(home: &Path) -> PathBuf {
