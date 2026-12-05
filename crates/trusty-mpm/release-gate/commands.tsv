@@ -283,3 +283,4 @@ sessions prune-idle	SANDBOX	$H	sessions prune-idle	-	0	-	D: empty registry, no-o
 sessions prune	SANDBOX	$H	sessions prune --state ephemeral	-	0	-	D: state values per --help; empty registry
 sessions decommission-ephemeral	SANDBOX	$H	sessions decommission-ephemeral	-	0	-	D: tears down EVERY ephemeral session; safe only on the pinned sandbox socket
 serve --stdio	SANDBOX	$H	serve --stdio	$FX/initialize.json	0	-	stdin MCP initialize smoke against the sandbox daemon (rule 7)
+archive run	NETWORK	$H	archive run	-	0	-	excluded (rule 4: only content update runs). Puts transcripts and prompt logs to the archive: S3 destination; needs an archive: config section (#12739)
