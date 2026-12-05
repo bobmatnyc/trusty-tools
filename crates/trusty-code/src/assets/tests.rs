@@ -346,7 +346,7 @@ fn research_remains_unrestricted() {
 /// #12714: tcode's `research` role runs on Amazon Ergo on Bedrock; the
 /// engineer role keeps its model.
 ///
-/// Why: the owner moved only the research role to Ergo (ruling D0e); Bedrock
+/// Why: the owner moved only the research role to Ergo (#12714); Bedrock
 /// routes only the full model id, so a short alias would not reach Ergo.
 /// What: composes `research` and `engineer` through the embedded roster and
 /// resolves each through `provider::resolve_model`. `research` must resolve to

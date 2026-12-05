@@ -53,7 +53,7 @@
 //! the same read-only tool allowlist tcode's own `code-reviewer` default uses
 //! (no `write_file`/`edit`/`bash`). `research` stays unrestricted per the
 //! #2958 ruling — it builds research reports, not verdicts. Its tcode fork
-//! (#12714, owner ruling D0e) differs from the shared file in its `model:`
+//! (owner ruling, #12714) differs from the shared file in its `model:`
 //! line, `bedrock/us.amazon.ergo-1.0` (the full id Bedrock routes on), and
 //! drops the shared `<!-- rule:research/... -->` markers, as the `web-qa`
 //! fork does, because a rule id must occur once across `content/`.
