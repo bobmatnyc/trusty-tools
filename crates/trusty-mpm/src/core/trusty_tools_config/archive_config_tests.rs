@@ -51,18 +51,39 @@ fn defaults_fill_the_ledger_and_age() {
 
     let mut with_prefix = section(Some("bkt"), Some("arch"));
     with_prefix.prefix = Some("/team/".to_string());
-    with_prefix.ledger_path = Some("~/ledger.jsonl".into());
+    // The default path, spelled with `~`, is accepted.
+    with_prefix.ledger_path = Some("~/logs/.archive-ledger.jsonl".into());
     with_prefix.min_age_days = Some(3);
     let r = resolve_archive(
         Some(&with_prefix),
-        Path::new("/x"),
+        Path::new("/home/u/logs"),
         Some(Path::new("/home/u")),
     )
     .expect("resolves");
     assert_eq!(r.prefix, "team");
-    assert_eq!(r.ledger_path, Path::new("/home/u/ledger.jsonl"));
+    assert_eq!(
+        r.ledger_path,
+        Path::new("/home/u/logs/.archive-ledger.jsonl")
+    );
     assert_eq!(r.min_age_days, 3);
     assert_eq!(r.destination.prefix(), "team");
+}
+
+/// #12739 (critic LOW): trusty-memory reads the ledger only at its default
+/// place, so any other `archive.ledger_path` is refused.
+#[test]
+fn non_default_ledger_path_is_refused() {
+    let mut s = section(Some("bkt"), Some("arch"));
+    s.ledger_path = Some("~/ledger.jsonl".into());
+    let err = resolve_archive(Some(&s), Path::new("/x"), Some(Path::new("/home/u")))
+        .expect_err("a non-default ledger is refused");
+    assert_eq!(
+        err,
+        ArchiveConfigError::LedgerPathNotDefault {
+            configured: "/home/u/ledger.jsonl".into(),
+            expected: "/x/.archive-ledger.jsonl".into(),
+        }
+    );
 }
 
 #[test]

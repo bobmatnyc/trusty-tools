@@ -14,7 +14,7 @@
 //!   bucket: my-archive-bucket
 //!   prefix: ""                 # optional key prefix above `v1/`
 //!   aws_profile: trusty-archive
-//!   ledger_path: ~/.../logs/.archive-ledger.jsonl   # optional
+//!   ledger_path: <prompt-log dir>/.archive-ledger.jsonl   # optional; no other value
 //!   min_age_days: 1            # optional
 //! ```
 
@@ -53,7 +53,7 @@ pub struct ArchiveConfig {
     /// Named profile in `~/.aws/config` the upload signs with. Required.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aws_profile: Option<String>,
-    /// Ledger path. Default: `<prompt-log dir>/.archive-ledger.jsonl`.
+    /// Ledger path. Only `<prompt-log dir>/.archive-ledger.jsonl` is accepted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ledger_path: Option<PathBuf>,
     /// Minimum file age in days. Default: [`DEFAULT_MIN_AGE_DAYS`].
@@ -103,6 +103,19 @@ pub enum ArchiveConfigError {
     /// `archive.min_age_days: 0`.
     #[error("archive.min_age_days must be at least 1")]
     ZeroMinAge,
+    /// `archive.ledger_path` names a place trusty-memory never reads.
+    #[error(
+        "archive.ledger_path is {}, but trusty-memory reads the ledger only at {}; \
+         remove the key or set it to that path",
+        configured.display(),
+        expected.display()
+    )]
+    LedgerPathNotDefault {
+        /// The path as configured, `~` expanded.
+        configured: PathBuf,
+        /// `<prompt-log dir>/.archive-ledger.jsonl`.
+        expected: PathBuf,
+    },
     /// The assembled URI did not parse.
     #[error("archive destination did not parse: {0}")]
     Uri(String),
@@ -112,12 +125,14 @@ pub enum ArchiveConfigError {
 ///
 /// Why: one place decides defaults and refusals, so the CLI and its tests
 /// cannot disagree.
-/// What: requires `bucket` and `aws_profile`; trims `prefix` of `/`; defaults
-/// `ledger_path` to `<prompt_log_dir>/.archive-ledger.jsonl` (a leading `~`
-/// expands against `home`) and `min_age_days` to 1. Builds and parses
+/// What: requires `bucket` and `aws_profile`; trims `prefix` of `/`; fixes
+/// `ledger_path` at `<prompt_log_dir>/.archive-ledger.jsonl` (a configured
+/// value, `~` expanded against `home`, must equal it) and defaults
+/// `min_age_days` to 1. Builds and parses
 /// `s3://<bucket>[/<prefix>]?profile=<profile>`.
 /// Test: `missing_bucket_is_refused`, `missing_profile_is_refused`,
-/// `defaults_fill_the_ledger_and_age`, `uri_hostile_values_are_refused`.
+/// `defaults_fill_the_ledger_and_age`, `uri_hostile_values_are_refused`,
+/// `non_default_ledger_path_is_refused`.
 ///
 /// # Errors
 /// [`ArchiveConfigError`] naming the first problem found.
@@ -145,10 +160,18 @@ pub fn resolve_archive(
     if min_age_days == 0 {
         return Err(ArchiveConfigError::ZeroMinAge);
     }
-    let ledger_path = match &section.ledger_path {
-        Some(p) => expand_tilde(p, home),
-        None => prompt_log_dir.join(LEDGER_FILENAME),
-    };
+    // #12739: trusty-memory reads the ledger only at its default place, so a
+    // ledger written anywhere else would block every prompt-log prune.
+    let ledger_path = prompt_log_dir.join(LEDGER_FILENAME);
+    if let Some(p) = &section.ledger_path {
+        let configured = expand_tilde(p, home);
+        if configured != ledger_path {
+            return Err(ArchiveConfigError::LedgerPathNotDefault {
+                configured,
+                expected: ledger_path,
+            });
+        }
+    }
     let path_part = if prefix.is_empty() {
         bucket.to_string()
     } else {
