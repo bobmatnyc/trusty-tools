@@ -63,11 +63,9 @@ ta handoff helper --to tc -- "add a --dry-run flag to the export script"
 
 trusty-assistants is at version 0.1.0 and is pre-release. It is not published on crates.io. The crate was renamed from `trusty-agents`, and the old crate was never published either.
 
-The documented route is the repository's signed installer, `scripts/install-trusty-assistants-signed.sh`. It installs `ta` alone and fails if the older `tagent` binary in your install root changed. Do not install the `tagent` alias. The README also points you to the Architect for setup: run the installer, then `tm architect`.
+There is no public install yet, and the trusty-tools installer does not include trusty-assistants. A signed install script is in the repository for early users.
 
-[CONFIRM: no public one-line install command is documented for `ta`; confirm the supported route and whether a crates.io publish or prebuilt download comes with the release.]
-
-Check the install, then list your instances:
+Once `ta` is installed, check it and list your instances:
 
 ```sh
 ta --version
@@ -81,19 +79,16 @@ The model call needs an inference provider key. `ta config keys --help` shows ho
 - The agent harness this crate used to be is gone. The orchestrator, the REPL, the workflow engine, the HTTP API, the desktop UI and the Slack and Telegram bot gateways were cut. Coding belongs to trusty-code and multi-project orchestration belongs to trusty-mpm.
 - `ta` does not create instances. You write the directory and the instructions file yourself.
 - `ta ask` needs an inference provider key and a first-call wait of about ten seconds.
-- `tagent` stays as a deprecated alias for one release.
 - Data stays where the old tool kept it, under `~/trusty-agents/` and `~/.trusty-agents/`, so the rename moved nothing.
 
 ## What Is Coming
 
-The first release of trusty-assistants is coming as 0.1.0. [CONFIRM: the release version and the trusty-mpm release it ships with. The crate manifest says 0.1.0, and no source names a release.]
+The first release of trusty-assistants is coming as 0.1.0. No trusty-mpm release is named for it yet.
 
-The roadmap tracks the assistant platform as open milestones, with work still in progress. Nothing beyond the crate's current commands is promised here.
+Open work on it is tracked in the issue tracker, with no release named. Nothing beyond the crate's current commands is promised here.
 
 ## Where to Go Next
 
-- The crate: [trusty-assistants on GitHub](https://github.com/bobmatnyc/trusty-tools/tree/main/crates/trusty-assistants)
 - The README, with the full command reference: [README](https://github.com/bobmatnyc/trusty-tools/blob/main/crates/trusty-assistants/README.md)
-- The signed-install notes: [release workflow](https://github.com/bobmatnyc/trusty-tools/blob/main/docs/reference/release-workflow.md)
 
 If you keep rewriting the same context into a chat box, give an assistant a home and call it from your terminal.

@@ -23,17 +23,19 @@ The trigger is the context bar, 250k tokens by default. The poller alerts at 90 
 
 1. **Let the session write its ledger.** Ask it to update the session record: what it is doing now, what it does next, who it is waiting on, what it owes, which agents are out and which scheduled jobs are running, each with its id. The digest is built from this record.
 
-2. **Run the freshness check.** The check exits 0 when the record was written after the last change, 1 when it is stale, and 2 when the ledger cannot be read. Only 0 allows a clear. On 1, ask the session to update the ledger and check again. On 2, stop and read the troubleshooting section below. [CONFIRM: the command a user types for the freshness check in trusty-mpm 1.15.0, and whether the exit codes ship as written]
+2. **Run the freshness check.** The ledger passes when it was written after the last change. Only a fresh ledger allows a clear. If the check says stale, ask the session to update the ledger and check again. If the ledger cannot be read, stop and read the troubleshooting section below.
 
 3. **Clear, alone.** Send `/clear` as its own message, with the input box empty. Confirm the conversation reset before you go on.
 
-4. **Resume from the digest.** The session gets one prompt: resume from your ledger digest. It reads the digest and nothing else. It skips `/tm-session-resume` and the catch-up tool, which belong to the older path. [CONFIRM: the exact resume prompt and the command that prints the digest in 1.15.0]
+4. **Resume from the digest.** After the clear, the session is told to read its ledger digest and continue from the next step. It skips `/tm-session-resume` and the catch-up tool, which belong to the older path.
 
 5. **Read the first turn.** Send no new work yet. Check that it names the right next step, says who it waits on and claims no parked task. A good first turn also compares the commit log since the ledger's last boundary with what the ledger expected, so edits made while the session was away get noticed.
 
 6. **Check the scheduled jobs.** After a `/clear` in the same process, list them. Each job that existed before should still be there, once. The resumed session must not create them again.
 
-A relaunch in a new process is the other case, such as a restart onto a fresh process or account. Session crons die with the old process, so the resume re-creates each cron listed in the digest exactly once. [CONFIRM: that the relaunch case ships this way in 1.15.0]
+A relaunch in a new process is the other case, such as a restart onto a fresh process or account. Session crons die with the old process, so the resume re-creates each cron listed in the digest exactly once. The rule is short: after a clear, keep your scheduled jobs. After a full relaunch, recreate each one once.
+
+For the Architect itself, one command does the restart: `tm architect restart`. Before it restarts, it checks that its ledger was written recently and that the session is idle. If not, it refuses and says why.
 
 ## One Real Restart
 
@@ -61,8 +63,8 @@ On its first turn the session compared the repository's commit log since the led
 
 - The conversation. `/clear` resets it, and nothing in the ledger replays it.
 - Anything the session never wrote down. That is why step 1 comes first.
-- Detail beyond the digest budget. The digest holds 3,000 tokens, not a transcript.
-- A running agent's own conversation, which was never in the ledger. Let agents finish before you clear. [CONFIRM: whether a background agent keeps running through a clear in 1.15.0]
+- Detail beyond the digest. The digest is a short summary, not a transcript.
+- A running agent's own conversation, which was never in the ledger. Do not assume an agent keeps running through a clear. Let agents finish, or record each agent's id before you clear.
 - Scheduled jobs, through a relaunch in a new process. They die with the old one, and the resume re-creates each from the digest.
 - Jobs created a second time after a `/clear`. They do not replace the first set. They double it.
 
@@ -82,7 +84,7 @@ On its first turn the session compared the repository's commit log since the led
 
 ## What Is Coming
 
-The ledger moves into the Rust daemon in 2.0.0, so every session shares one writer. [CONFIRM: that this ships in 2.0.0]
+A Rust port of the ledger tools is in progress and partly released. It is targeted to complete with 2.0.0.
 
 ## Where to Go Next
 

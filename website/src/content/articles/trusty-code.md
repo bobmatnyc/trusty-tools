@@ -50,7 +50,7 @@ An imported agent is gated to the tools its frontmatter grants. Claude Code tool
 
 ## How to Try It
 
-Prebuilt binaries exist for macOS on Apple Silicon and Linux on x86_64. Download the newest `trusty-code-v<version>` archive from GitHub Releases, then:
+Prebuilt binaries exist for macOS on Apple Silicon and Linux on ARM64. Download the `trusty-code-v0.8.2` archive from GitHub Releases, then:
 
 ```sh
 tar xzf trusty-code-*.tar.gz
@@ -65,15 +65,12 @@ Or build from source. This needs Rust 1.94 or later:
 cargo install --git https://github.com/bobmatnyc/trusty-tools trusty-code --locked
 ```
 
-To pin a release, add `--tag trusty-code-vx.y.z`, with your version in place of `x.y.z`. You will also need an inference key. `tcode config keys list` shows what is configured, and `tcode config keys test <provider>` checks a key.
-
-If you use trusty-mpm, the README's own route is the installer, then `tm architect`. The manual commands above are kept for reference.
-
-[CONFIRM: whether the crate is published on crates.io and whether `cargo install trusty-code` is a supported route. The README documents only the GitHub Releases and git routes, so only those are given.]
+That builds the latest main. To pin this release, add `--tag trusty-code-v0.8.2`. You will also need an inference key. `tcode config keys list` shows what is configured, and `tcode config keys test <provider>` checks a key.
 
 ## Limits
 
 - `tcode run-workflow` is reserved and not implemented yet.
+- Sessions are lost on restart.
 - Provider API keys are stored in a `0600` file, `~/.trusty-tools/credentials.toml`, shared with other trusty binaries. The OS keychain is not used, and a key stored there by another tool is invisible to `tcode`.
 - Agent inspection (`agents.describe`) is JSON-RPC only. There is no `tcode agents` command.
 - Agents carry a flat tool allowlist. Finer grants for writes, shell, network and credentials are a later slice, and the output claims none.
@@ -83,7 +80,7 @@ If you use trusty-mpm, the README's own route is the installer, then `tm archite
 
 ## What Is Coming
 
-A Homebrew formula is under development. The roadmap lists open trusty-code milestones for Claude Code TUI parity, PM-delegated coding tasks and shared instructions, agents and skills, with no dates given here. Capability grants for agents are planned, not shipped.
+Planned: parity with trusty-mpm, and session persistence so a session survives a restart. A Homebrew formula is planned too, and capability grants for agents are planned, not shipped. None of these has a date.
 
 ## Where to Go Next
 

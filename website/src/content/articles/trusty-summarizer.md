@@ -49,9 +49,7 @@ For early access, you can build the command-line tool from the repository:
 cargo install --git https://github.com/bobmatnyc/trusty-tools --rev 3d3c9e2206 trusty-summarizer --locked
 ```
 
-[CONFIRM: the early-access install command has not been compiled by the writer; confirm it builds before this goes out.]
-
-That gives you the CLI alone, without the PDF and Office worker. Then:
+I haven't built this exact command myself, so treat it as untested. That gives you the CLI alone, without the PDF and Office worker. Then:
 
 ```sh
 trusty-summarizer --version
@@ -75,8 +73,6 @@ For the supported route, wait for 2.0.0. It is coming with trusty-mpm 2.0.0.
 ## What Is Coming
 
 A packaged PDF and Office converter is planned for 2.0.0, along with the release and installer. Better PowerPoint table handling is on the backlog, not scheduled.
-
-[CONFIRM: any user or adoption count. The facts file has none, so none is claimed.]
 
 ## Where to Go Next
 

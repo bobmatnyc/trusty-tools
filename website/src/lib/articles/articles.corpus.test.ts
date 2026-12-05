@@ -61,6 +61,17 @@ describe('the real article collection', () => {
 		const images = (architect.html.match(/<img /g) ?? []).length;
 		const boxes = (architect.html.match(/class="article-placeholder"/g) ?? []).length;
 		expect(images + boxes).toBe(6);
-		expect(architect.html).toContain('<mark class="article-confirm">');
+	});
+
+	// Drafts gain and lose `[CONFIRM ...]` notes as the writer resolves them, so
+	// this pins the count against the source rather than a fixed article.
+	it('highlights exactly as many [CONFIRM] notes as each source carries', () => {
+		const built = buildArticleSite(sources, media, true);
+		for (const article of built) {
+			const raw = sources.find((source) => source.file.endsWith(`/${article.slug}.md`))!.raw;
+			const notes = (raw.match(/\[CONFIRM/g) ?? []).length;
+			const marks = (article.html.match(/<mark class="article-confirm">/g) ?? []).length;
+			expect(marks, article.slug).toBe(notes);
+		}
 	});
 });

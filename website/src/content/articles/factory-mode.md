@@ -17,8 +17,6 @@ Factory mode answers that question from the project's own records. A factory ses
 
 The rest of the loop has written rules too. Done means four things, all of them: the acceptance criteria are met, the required gates pass, a runtime change passed a live check, and the work shipped and closed with evidence. The standard also says when to stop. After the first review, a session gets at most one fix round and one follow-up review. A blocker left after that goes to the Architect (see [the-architect](the-architect)), which decides between closing it and folding it into other work, re-scoping it, or asking you.
 
-[CONFIRM: one concrete outcome from Bob's own factory sessions, with a source he can check. None of the material reviewed qualifies. The AI adoption ladder draft covers other people's factories, and the vacation-week measurements describe the Intent Ledger, not factory sessions.]
-
 ## Who It Is For
 
 Factory mode is for anyone whose projects already track work in GitHub issues with written acceptance criteria. The intake command skips any issue without acceptance criteria, so a board of one-line issues gives a factory session nothing to take.
@@ -55,20 +53,19 @@ Factory mode is not a command or a setting. No `tm` flag or config key turns it 
    curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh
    ```
 
-2. Start the Architect. `tm architect` starts the session, or reattaches if it is already running. If you set up by hand, `tm fleet init` creates a local-only project and starts the session. Installing and setting up the Architect by default is still open for 2.0.0 (see What Is Coming).
+2. Set up the Architect with `tm fleet init`. It creates a local-only project and starts the session. After that, `tm architect` starts the Architect or reattaches to it. Installing the Architect by default is still being finished for 2.0.0 (see What Is Coming).
 
    ```bash
-   tm architect
+   tm fleet init
    ```
 
-3. Add the project to the Architect's watched set, so it sees the project's sessions:
+3. Add the project to the Architect's watch list, so it sees the project's sessions. The project must already be registered:
 
    ```bash
-   tm fleet project add <path>
+   tm fleet project add <project>
    ```
 
-   [CONFIRM: exact argument form of `tm fleet project add`]
-4. Open a coding session on that project. When a new session starts, the Architect asks whether it is a factory session, as a multiple-choice question. Answer yes. A designated session gets the factory rules in the first instruction the Architect relays to it. [CONFIRM: how to designate a factory session, in the exact steps a reader follows, and whether a session that is already running can be designated later]
+4. Open a coding session on that project. When a new session starts, the Architect asks you whether it should be a factory session, as a multiple-choice question. Say yes and it records that. A session that was started earlier gets asked too, until it has an answer.
 5. Put your work where the intake command can see it. Give each issue acceptance criteria, and mark it ready with a board Status of `Ready for Development` or a `status:` label such as `status:ready`. The command uses the labels your repository already has and creates none.
 6. Run the intake yourself before you hand it over:
 
@@ -76,7 +73,7 @@ Factory mode is not a command or a setting. No `tm` flag or config key turns it 
    tm issue next --repo OWNER/REPO --goal G01 --limit 5
    ```
 
-   Add `--json` for a list a script can read, and `--refresh` to skip the cache. `--repo` defaults to the repository in your current directory, and `--limit` defaults to 10. `tm issue next` is in trusty-mpm 1.15.0, the current release on crates.io.
+   Add `--json` for a list a script can read, and `--refresh` to skip the cache. `--repo` defaults to the repository in your current directory, and `--limit` defaults to 10. `tm issue next` first shipped in trusty-mpm 1.14.10 and is in 1.15.0, the current release on crates.io.
 
 If your repository uses different labels, a per-repository override file, `issue-next.yaml`, maps your ready labels, not-ready labels and priority labels to the command's rules.
 
@@ -86,13 +83,12 @@ Start small. Mark three well-specified issues ready and watch what the session d
 
 These are planned or proposed, not shipped:
 
-- **The Architect release, coming in 2.0.0.** Still open for it: installing and setting up the Architect by default, and moving its helper scripts to Rust. [CONFIRM: whether any factory-session work is in 2.0.0, since no open 2.0.0 item is named for it]
+- **The Architect release, coming in 2.0.0.** Still being finished for it: installing the Architect by default, and moving its helper scripts to Rust.
 - **A dashboard view in 2.1.0,** after 2.0.0.
-- **A multi-session managed runner.** The metacoding vision spec, which is still a draft, describes a runner that provisions and tears down many sessions from templates, so a factory scales past the sessions you start by hand. [CONFIRM: whether to name the runner in public text, and its release]
 - **Shared intent between factories,** so work can move across several of them while staying tied to what you want. This is a design direction and has no implementation yet.
 
 ## Where to Go Next
 
 - Read [the-architect](the-architect), the session that designates factory sessions and carries your decisions to them.
-- Read the `tm issue next` reference in the trusty-tools docs for the label mapping and the override file. [CONFIRM: public docs URL]
+- Read the [`tm issue next` reference](https://github.com/bobmatnyc/trusty-tools/blob/main/docs/reference/issue-next.md) for the label mapping and the override file.
 - Browse the source and issue tracker at [trusty-tools on GitHub](https://github.com/bobmatnyc/trusty-tools).

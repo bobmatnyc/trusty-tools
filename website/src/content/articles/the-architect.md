@@ -76,10 +76,10 @@ These are the jobs the Architect does in the current release.
 Start with one project and one goal.
 
 1. Install trusty-mpm. The current release is 1.15.0. The installer does not start a session: `curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh`. If you prefer cargo, run `cargo install trusty-mpm --locked`. You need Claude Code, git and tmux.
-2. In the current release, start the Architect with `tm architect`. It starts the session or reattaches to one that is already running. If you set up by hand, `tm fleet init` creates a local-only project with no remote and starts the session. Run it again and nothing changes. Add `--no-launch` to set up without starting, and check with `tm fleet status`. [CONFIRM: where its working directory is created]
-3. Tell it the goals you want, in rank order. For example: quick builds, effective tests, managed worktrees. [CONFIRM: how goals are entered or stored]
-4. Add the projects it should watch with `tm fleet project add <path>`. The same command group has `remove` and `list`. [CONFIRM: exact argument form of `tm fleet project add`]
-5. Let it run for a day, then read its queue. Look for questions it answered from your earlier decisions and for the ones it brought to you. Correct any answer that is wrong. [CONFIRM: where the queue and action log are viewed]
+2. Run `tm fleet init`. Setup creates a folder called architect under your trusty-mpm-projects directory, or in the folder you name with `--dir`. It is a local-only project with no remote, and setup starts the session. Setup is safe to repeat. Add `--no-launch` to set up without starting, and check with `tm fleet status`. From then on, `tm architect` starts the Architect or reattaches to it.
+3. Tell the Architect your goals in conversation, in rank order. For example: quick builds, effective tests, managed worktrees. It keeps them in a goals file, ranks them, and maps each coding session to one.
+4. Add the projects it should watch with `tm fleet project add <project>`, which adds a registered project to the Architect's watch list. The same command group has `remove` and `list`.
+5. Let it run for a day, then open the dashboard in your browser at the local address the Architect reports. Its queue of decisions and questions for you is there, and the Architect also keeps a plain-text log of what it did. Look for questions it answered from your earlier decisions and for the ones it brought to you. Correct any answer that is wrong.
 
 Check its recommendations against what you would have decided before you add more projects.
 
@@ -87,8 +87,8 @@ Check its recommendations against what you would have decided before you add mor
 
 The Architect itself is in the current release. These parts are not yet something you can install, and I am marking them as coming:
 
-- The Architect release is coming in 2.0.0. Still open for it: installing and setting up the Architect by default, moving its helper scripts to Rust, hook rules, and dashboard fixes.
-- The Architect already has a dashboard in the current release (`tm dashboard`). Version 2.1.0 is the dashboard release. The roadmap describes it as a console view of the event stream, as a scrolling list and as a call tree.
+- The Architect release is coming in 2.0.0. Still being finished for it: installing the Architect by default, moving its helper scripts to Rust, and dashboard views.
+- The Architect already has a dashboard page in the current release, which you open in your browser at the local address the Architect reports. A dashboard view follows in 2.1.0.
 
 ## Where to Go Next
 

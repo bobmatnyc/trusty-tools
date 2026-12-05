@@ -622,7 +622,6 @@ describe('production build', () => {
 	it('shows the Architect video placeholder and its screenshots or their boxes', () => {
 		const html = readFileSync(path.join(STATIC, 'articles/the-architect.html'), 'utf8');
 		expect(html).toContain('Video coming');
-		expect(html).toContain('<mark class="article-confirm">');
 		const factory = readFileSync(path.join(STATIC, 'articles/factory-mode.html'), 'utf8');
 		expect(factory, 'a bare-slug link rewritten').toContain('href="/articles/the-architect"');
 	});

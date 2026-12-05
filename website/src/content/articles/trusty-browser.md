@@ -9,7 +9,7 @@ author: Bob
 
 The pages an agent most needs are the ones behind your login. A fresh automated browser has none of your sessions, so you either paste credentials into a script or give up on those pages. Neither is a good trade.
 
-trusty-browser is a local broker that lets AI agents drive your own signed-in Chrome profiles instead. You approve each profile with one click, and everything it does is logged on your machine. It is published on crates.io today. This article covers who it is for, what it does, how to install it, and where it stops.
+trusty-browser is a local broker that lets AI agents drive your own signed-in Chrome profiles instead. You approve each profile with one click, and everything it does is logged on your machine. Version 0.10.1, for Chrome on macOS, is published on crates.io today. This article covers who it is for, what it does, how to install it, and where it stops.
 
 ## Who It Is For
 
@@ -55,7 +55,7 @@ Point your MCP client at the installed `trusty-browser-mcp` binary. `trusty-brow
 
 Always install with `cargo install`. Copying the installed binary to another path gets it killed at its next start on macOS. The install steps also sign the binaries with your Developer ID so the Keychain trusts them across upgrades. `--no-sign` skips that and brings back a Keychain prompt on each upgrade.
 
-The README also describes setting it up through the Architect with the installer and `tm architect`. [CONFIRM: whether that route is live for this release, since the README labels the commands above "the manual route".]
+The trusty-tools installer does not include trusty-browser yet, so the commands above are how you install it today.
 
 ## Limits
 
@@ -68,11 +68,11 @@ The README also describes setting it up through the Architect with the installer
 
 ## What Is Coming
 
-[CONFIRM: any milestone-planned trusty-browser work for 2.0.0 or later. The repo roadmap and the facts file do not mention this crate, so nothing is claimed as coming.]
+Open fixes are tracked in the [issue tracker](https://github.com/bobmatnyc/trusty-tools/issues), and there is no dated roadmap.
 
 ## Where to Go Next
 
-- The crate: [trusty-browser on GitHub](https://github.com/bobmatnyc/trusty-tools/tree/main/crates/trusty-browser)
+- The crate: [trusty-browser on crates.io](https://crates.io/crates/trusty-browser), and its source [on GitHub](https://github.com/bobmatnyc/trusty-tools/tree/main/crates/trusty-browser)
 - The README, with the full tool list and consent model: [README](https://github.com/bobmatnyc/trusty-tools/blob/main/crates/trusty-browser/README.md)
 - The changelog: [CHANGELOG](https://github.com/bobmatnyc/trusty-tools/blob/main/crates/trusty-browser/CHANGELOG.md)
 

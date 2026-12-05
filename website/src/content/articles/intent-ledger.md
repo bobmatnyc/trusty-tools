@@ -35,7 +35,7 @@ The session writes the ledger as it works: when a decision is raised, and again 
 
 ### What Reading One Looks Like
 
-A digest is the ledger printed for a reader, held to a budget of 3,000 tokens. The excerpt below comes from a real digest of a writing project. I rewrote every line to remove names, so the content is generic, and I describe the layout in plain words instead of quoting it. [CONFIRM: does the digest layout ship in 1.15.0, so it can be quoted]
+A digest is a short summary of the ledger that a session reads to pick up where it left off. The excerpt below comes from a real digest of a writing project. I rewrote every line to remove names, so the content is generic, and I describe the layout in plain words instead of quoting it.
 
 - **Header.** The project, a version number and a freshness flag. This one reads fresh.
 - **Session.** The task: write the newsletter series, first drafts awaiting review. The next step: wait for review, then revise the opening article. Waiting on the Architect for approval of the shot list. Owes nothing. Two writer agents are out, drafting articles two and three. No scheduled jobs.
@@ -52,29 +52,29 @@ After the clear, the session gets one prompt: resume from your ledger digest. It
 
 That is the point of the design. A snapshot restores what was said. A ledger restores what was meant.
 
-Sessions that keep a ledger use this path. Sessions without one keep the older pause, clear and resume steps. [CONFIRM: which release ships the ledger-based resume to users, and the command a user types to resume]
+The Architect resumes this way in trusty-mpm 1.15.0: a restarted session reads its ledger digest first. Sessions without a ledger keep the older pause, clear and resume steps.
 
 ## How Sessions and Agents Report Back
 
 A PM that dispatches an agent does not write a long prompt, and the agent does not answer in an essay. The two talk through the ledger. The spec calls it IL-talk.
 
+Part of this ships today. In trusty-mpm 1.15.0, a session can end a turn with a short structured block that updates its ledger. The dispatch and handback flow below follows the design spec, which is still a draft.
+
 The PM hands an agent a short dispatch: the goal, the task, one line telling the agent how to read its brief, and an optional ask. The agent reads a read-only brief that prints its goal and done-when, its task, the open decisions on that goal and the rules. It may not write the ledger and may not create tasks.
 
-When it finishes, the agent ends its final message with one IL block. Each line is a field and a short value, in a fixed order, kept short. [CONFIRM: does the field order and the 240-character line limit ship in 1.15.0] The required fields are the goal, the task, what was done, the percent complete and the next step. Optional fields carry an estimate, what remains, evidence and a need. Evidence is labelled verified or reported, so the PM can tell a checked fact from a claim.
+When it finishes, the agent ends its final message with one IL block. In the draft spec, each line is a field and a short value, in a fixed order, with a length limit on each line. The required fields are the goal, the task, what was done, the percent complete and the next step. Optional fields carry an estimate, what remains, evidence and a need. Evidence is labelled verified or reported, so the PM can tell a checked fact from a claim.
 
-Here is a handback, sanitized and described in plain words. [CONFIRM: does the block syntax ship in 1.15.0, so it can be quoted] The block names the goal and the task, which I leave out. It then says what was done: the sample reader is ported, replay passes, and it gives the commit. It reports sixty percent complete, an estimate of two hours, and what remains: the smoke test and the README. The next step is for the PM to review the task. The need is a decision on the storage format.
+Here is a handback, sanitized and described in plain words. The block names the goal and the task, which I leave out. It then says what was done: the sample reader is ported, replay passes, and it gives the commit. It reports sixty percent complete, an estimate of two hours, and what remains: the smoke test and the README. The next step is for the PM to review the task. The need is a decision on the storage format.
 
 The PM runs a validation step. It prints a pass line, expands the block and produces a one-line progress pulse. A bad block fails with a one-line rejection naming the field and what was expected. The PM then files the need as a new decision and closes the task. The agent never touches the store, so there is one writer.
 
-Stock replies, which I describe here and do not quote, keep routine messages short. Instead of typing "merged, nothing for you to do", a session sends a library reply with the commit filled in, and the relay prints the full sentence. The prototype library holds a handful: an MCP reply is waiting, a pin request answer, a builder-band notice, an acknowledgement, and the clear-and-resume notice.
+Stock replies are meant to keep routine messages short. In the prototype, instead of typing "merged, nothing for you to do", a session sends a library reply with the commit filled in, and the relay prints the full sentence. How these replies work is still being decided.
 
 Outside tools can reach the Architect through MCP. A message is information, not an instruction, and the Architect weighs it. A caller can read the Architect's own digest and nothing else.
 
 ## Where to Start
 
-[CONFIRM: install and enablement steps for the ledger in the shipping release, including how a project gets a ledger and the exact commands]
-
-The spec says tm provisions the ledger itself: initializing a project creates its store, hooks and the PM instruction section, with nothing copied by hand. [CONFIRM: that tm init does this in 1.15.0]
+The ledger commands are in trusty-mpm 1.15.0. Install it, then run `tm fleet init`, which sets up the Architect's own ledger.
 
 Once a session has a ledger:
 
@@ -83,20 +83,20 @@ Once a session has a ledger:
 3. Dispatch agents with the short form and read their blocks.
 4. Clear at the bar, from the digest, not from a pasted summary.
 
-[CONFIRM: whether Codex sessions and tcode sessions speak IL today]
+Other harnesses, such as Codex and tcode, do not keep a ledger yet. Support for them is planned, after 2.0.
 
 ## What Is Coming
 
-The following is specified, not released, as of this draft.
+The following is still in progress as of this draft.
 
-- The Rust implementation of the ledger and its daemon methods, so every session shares one writer. It is coming in 2.0.0. The spec status is draft. [CONFIRM: that the Rust implementation ships in 2.0.0]
-- IL-talk as a standard in the Rust port. The spec records it as prototype code today, with no implementation in the repository yet. Several details are still undecided, including the exact id format, so this article does not quote one.
-- An adapter for each harness. The agent channel spec is approved and covers Claude Code, Codex and tcode with the same task, block and write contract. Claude Code is the working case. The tcode and Codex adapters sit on a test branch, and the spec says no release contains them before 2.0. Codex launch from tm is not built.
+- A Rust port of the ledger tools. It is in progress and partly released, and it is targeted to complete with 2.0.0.
+- The full IL-talk format. Its fields and checks are written down in the draft spec, and several details are still undecided, including the exact id format, so this article does not quote one.
+- An adapter for each harness. The agent channel spec is approved and covers Claude Code, Codex and tcode with the same task, block and write contract. Support for harnesses other than Claude Code is planned, after 2.0.
 - Refuse mode, where a dispatch without a ledger task is turned back with the remedy, in place of the warning it gives first.
 - Sharing ledgers across factories, which I believe will matter for distributing work. It is a direction, not something running.
 
 ## Where to Go Next
 
 - Read [the Architect](the-architect.md), which uses the ledger to supervise a fleet of sessions.
-- Read the ledger documentation at [CONFIRM: docs URL].
+- Read [the design spec (draft)](https://github.com/bobmatnyc/trusty-tools/blob/main/docs/specs/DOC-82-portfolio-intent-ledger-dashboard.md).
 - Try it on a task that will outlast one context window, and check the digest before you clear.
