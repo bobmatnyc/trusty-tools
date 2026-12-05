@@ -48,6 +48,8 @@
 use std::path::{Path, PathBuf};
 
 pub mod import;
+// #12707: trusty-mpm's install paths, for the read-only user tier.
+pub mod mpm;
 pub mod private_state;
 pub mod write_dir;
 

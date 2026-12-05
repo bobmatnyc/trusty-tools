@@ -555,6 +555,8 @@ async fn main() -> Result<()> {
         trusty_code::logging::init_tracing();
         None
     };
+    // #12707: user-level agents and skills (Claude Code, trusty-mpm), read-only.
+    trusty_code::paths::mpm::install_process_user_tier();
 
     match cli.command {
         Command::Serve {

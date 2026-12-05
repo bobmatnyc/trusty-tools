@@ -203,6 +203,34 @@ outside through a symlink — is refused, not redirected.
 
 Run `tcode paths show [--json]` to see which root won for each entry.
 
+### User-level agents and skills (#12707)
+
+Agents and skills also come from two user-level folders. Precedence, highest
+first, for one agent or skill name:
+
+| # | Tier | Folder |
+|---|---|---|
+| 1 | Project | `<project>/.trusty-code/agents` (or `skills`), else `<project>/.claude/…`, else `<project>/.open-mpm/…` — the first folder that exists |
+| 2 | Claude Code user | `<claude dir>/agents` (or `skills`) |
+| 3 | trusty-mpm config | `<config dir>/.trusty-tools/trusty-mpm/claude-config/agents` (or `skills`) |
+| 4 | Bundled | the built-in roster and default skills |
+
+A name at a higher tier wins; the tiers below still contribute every other
+name. `<claude dir>` is `CLAUDE_CONFIG_DIR`, else `claude_config_dir` in
+`~/.trusty-tools/install.toml`, else `~/.claude`. `<config dir>` is
+`TRUSTY_MPM_CONFIG_DIR`, else `config_dir` in `install.toml`, else `~`. tcode
+resolves both through `trusty_common::install_paths`, the resolver trusty-mpm
+uses. A broken `install.toml` disables the user tiers with a warning.
+
+A user-level agent file that does not parse is skipped with a warning, and the
+lookup falls through to the next tier. A project-level file that does not parse
+is still an error for that name, as before.
+
+tcode only reads these folders. It writes nothing under `.trusty-mpm/`,
+`.trusty-mpm.toml`, `.claude/`, `~/.claude/` or `~/.trusty-tools/trusty-mpm/`.
+It does not read `.trusty-mpm.toml` or `~/.trusty-mpm/config.toml`: none of
+their keys has a tcode equivalent today.
+
 ### Private state — `~/.trusty-code/`
 
 Transcripts, logs, compression telemetry, daemon discovery files, and the

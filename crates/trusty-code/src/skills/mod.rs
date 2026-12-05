@@ -137,7 +137,41 @@ pub fn locate_skills_dir(project_root: &Path) -> PathBuf {
 /// `discover_skill_metadata_unions_disk_with_defaults`,
 /// `discover_skill_metadata_falls_back_to_dirname`.
 pub fn discover_skill_metadata(dir: &Path) -> Vec<SkillMetadata> {
-    union_with_defaults(discover_disk_skill_metadata(dir), embedded_skill_metadata())
+    discover_skill_metadata_with_user_tier(dir, &process_user_skill_dirs())
+}
+
+/// The process's user-tier skill directories, highest precedence first (#12707).
+///
+/// What: `crate::paths::mpm::user_tier_dirs("skills")` — Claude Code's user
+/// skills, then trusty-mpm's managed config skills. Read-only.
+pub fn process_user_skill_dirs() -> Vec<PathBuf> {
+    crate::paths::mpm::user_tier_dirs("skills")
+}
+
+/// [`discover_skill_metadata`] with the user-tier directories passed in (#12707).
+///
+/// What: project skills, then user-tier skills whose name no project skill
+/// takes (first directory wins a name), then the defaults no earlier tier
+/// takes. A user skill dir without a readable `SKILL.md` is skipped.
+/// Test: `skills::user_tier_tests::user_skill_appears_and_precedence_holds`.
+pub fn discover_skill_metadata_with_user_tier(
+    dir: &Path,
+    user_dirs: &[PathBuf],
+) -> Vec<SkillMetadata> {
+    let disk = union_with_defaults(
+        discover_disk_skill_metadata(dir),
+        discover_user_skill_metadata(user_dirs),
+    );
+    union_with_defaults(disk, embedded_skill_metadata())
+}
+
+/// Every user-tier skill, first directory winning a name, sorted (#12707).
+///
+/// Test: `skills::user_tier_tests::user_skill_appears_and_precedence_holds`.
+pub(crate) fn discover_user_skill_metadata(user_dirs: &[PathBuf]) -> Vec<SkillMetadata> {
+    user_dirs.iter().fold(Vec::new(), |acc, dir| {
+        union_with_defaults(acc, discover_disk_skill_metadata(dir))
+    })
 }
 
 /// `disk` plus every `defaults` entry whose name no `disk` entry takes,
@@ -298,13 +332,33 @@ pub fn load_skill_body(
     name: &str,
     known: &[SkillMetadata],
 ) -> Result<String, SkillError> {
+    load_skill_body_with_user_tier(skills_dir, &process_user_skill_dirs(), name, known)
+}
+
+/// [`load_skill_body`] with the user-tier directories passed in (#12707).
+///
+/// What: the project file, then the first user-tier `<dir>/<name>/SKILL.md`
+/// that reads, then the default body from content.
+/// Test: `skills::user_tier_tests::user_skill_appears_and_precedence_holds`.
+pub fn load_skill_body_with_user_tier(
+    skills_dir: &Path,
+    user_dirs: &[PathBuf],
+    name: &str,
+    known: &[SkillMetadata],
+) -> Result<String, SkillError> {
     if !known.iter().any(|m| m.name == name) {
         return Err(SkillError::Unknown(name.to_string()));
     }
     let path = skills_dir.join(name).join("SKILL.md");
-    let raw = match std::fs::read_to_string(&path) {
-        Ok(raw) => raw,
-        Err(source) => {
+    // #12707: a project miss falls through to the user tier, then defaults.
+    let user = || {
+        user_dirs
+            .iter()
+            .find_map(|d| std::fs::read_to_string(d.join(name).join("SKILL.md")).ok())
+    };
+    let raw = match std::fs::read_to_string(&path).map_err(|e| (user(), e)) {
+        Ok(raw) | Err((Some(raw), _)) => raw,
+        Err((None, source)) => {
             // #9013: the default body is content, read only for a default name.
             let default = crate::assets::content::load_default_skill(name).map_err(|source| {
                 SkillError::Content {
@@ -434,6 +488,11 @@ impl SkillResolver for FsSkillResolver {
         self.metadata.clone()
     }
 }
+
+// #12707: the user-level skill tier and the no-write-to-MPM-paths proof.
+#[cfg(test)]
+#[path = "user_tier_tests.rs"]
+mod user_tier_tests;
 
 #[cfg(test)]
 mod tests {

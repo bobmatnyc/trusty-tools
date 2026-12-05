@@ -1,0 +1,136 @@
+//! Tests for the user-level agent tier (#12707). Tempdir home only.
+
+use super::*;
+use crate::agents::{
+    ResolveAgentError, available_agent_names_with_user_tier, resolve_agent,
+    resolve_agent_with_user_tier,
+};
+use crate::paths::mpm::MpmPaths;
+
+fn write_agent(dir: &Path, name: &str, desc: &str) {
+    std::fs::create_dir_all(dir).expect("mkdir");
+    std::fs::write(
+        dir.join(format!("{name}.md")),
+        format!("---\nname: {name}\ndescription: {desc}\n---\n\nBody.\n"),
+    )
+    .expect("write");
+}
+
+/// A tempdir home's user-tier agent dirs: Claude user dir, then MPM config.
+fn home_tiers(home: &Path) -> (PathBuf, PathBuf, Vec<PathBuf>) {
+    let paths = MpmPaths::resolve_with(|_| None, home).expect("resolve");
+    let dirs = paths.user_tier_dirs("agents");
+    (dirs[0].clone(), dirs[1].clone(), dirs)
+}
+
+fn desc(cfg: &AgentConfig) -> &str {
+    cfg.agent.description.as_deref().unwrap_or_default()
+}
+
+#[test]
+fn user_agent_appears_when_project_and_bundled_miss() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let project = tmp.path().join("project/.claude/agents");
+    let (claude, mpm, dirs) = home_tiers(tmp.path());
+    write_agent(&claude, "claude-only", "FROM CLAUDE");
+    write_agent(&mpm, "mpm-only", "FROM MPM");
+
+    let cfg = resolve_agent_with_user_tier(&project, &dirs, "claude-only").expect("claude");
+    assert_eq!(desc(&cfg), "FROM CLAUDE");
+    let cfg = resolve_agent_with_user_tier(&project, &dirs, "mpm-only").expect("mpm");
+    assert_eq!(desc(&cfg), "FROM MPM");
+
+    let names = available_agent_names_with_user_tier(&project, &dirs);
+    assert!(names.contains(&"claude-only".to_string()), "{names:?}");
+    assert!(names.contains(&"mpm-only".to_string()), "{names:?}");
+    // The process tier is not installed in lib tests: no user tier there.
+    assert!(matches!(
+        resolve_agent(&project, "mpm-only"),
+        Err(ResolveAgentError::NotFound { .. })
+    ));
+}
+
+#[test]
+fn precedence_project_beats_user_beats_bundled() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let project = tmp.path().join("project/.claude/agents");
+    let (claude, mpm, dirs) = home_tiers(tmp.path());
+
+    // Bundled only.
+    let bundled = resolve_agent_with_user_tier(&project, &dirs, "engineer").expect("bundled");
+    assert_ne!(desc(&bundled), "MPM");
+
+    write_agent(&mpm, "engineer", "MPM");
+    let cfg = resolve_agent_with_user_tier(&project, &dirs, "engineer").expect("mpm");
+    assert_eq!(desc(&cfg), "MPM", "user tier beats bundled");
+
+    write_agent(&claude, "engineer", "CLAUDE");
+    let cfg = resolve_agent_with_user_tier(&project, &dirs, "engineer").expect("claude");
+    assert_eq!(desc(&cfg), "CLAUDE", "Claude user dir beats MPM config");
+
+    write_agent(&project, "engineer", "PROJECT");
+    let cfg = resolve_agent_with_user_tier(&project, &dirs, "engineer").expect("project");
+    assert_eq!(desc(&cfg), "PROJECT", "project beats user tier");
+}
+
+#[test]
+fn claude_user_dir_beats_mpm_config_dir() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (claude, mpm, dirs) = home_tiers(tmp.path());
+    write_agent(&claude, "writer", "CLAUDE");
+    write_agent(&mpm, "writer", "MPM");
+    write_agent(&mpm, "ops", "MPM");
+
+    let found = discover_user_agents(&dirs);
+    let names: Vec<&str> = found.iter().map(|(n, _, _)| n.as_str()).collect();
+    assert_eq!(names, ["ops", "writer"]);
+    assert_eq!(desc(&found[1].2), "CLAUDE");
+    assert_eq!(found[1].1, claude.join("writer.md"));
+}
+
+#[test]
+fn malformed_user_agent_is_skipped_not_fatal() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let project = tmp.path().join("project/.claude/agents");
+    let (claude, mpm, dirs) = home_tiers(tmp.path());
+    let broken = "---\nname: rust-engineer\nextends: does-not-exist\n---\n\nBroken.\n";
+    std::fs::create_dir_all(&claude).expect("mkdir");
+    std::fs::write(claude.join("rust-engineer.md"), broken).expect("write");
+
+    // Only the broken user file: falls through to the bundled roster.
+    let cfg = resolve_agent_with_user_tier(&project, &dirs, "rust-engineer").expect("bundled");
+    assert!(cfg.system_prompt.content.contains("# Rust Engineer"));
+    assert!(
+        discover_user_agents(&dirs).is_empty(),
+        "a malformed file is not listed"
+    );
+
+    // A valid lower user tier wins over the broken higher one.
+    write_agent(&mpm, "rust-engineer", "MPM");
+    let cfg = resolve_agent_with_user_tier(&project, &dirs, "rust-engineer").expect("mpm");
+    assert_eq!(desc(&cfg), "MPM");
+}
+
+#[test]
+fn list_overlays_user_tier_between_embedded_and_disk() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let project = tmp.path().join("project/.claude/agents");
+    let (claude, _mpm, dirs) = home_tiers(tmp.path());
+    write_agent(&claude, "user-only", "USER");
+    write_agent(&claude, "engineer", "USER");
+    write_agent(&claude, "qa", "USER");
+    write_agent(&project, "qa", "PROJECT");
+
+    let state = crate::agents::protocol::AgentsCatalogState::new(project.clone(), true);
+    let listed = crate::agents::protocol::list_agents(&state, &dirs);
+    let agents = listed["agents"].as_array().expect("agents");
+    let tier_of = |name: &str| {
+        let hits: Vec<_> = agents.iter().filter(|a| a["name"] == name).collect();
+        assert_eq!(hits.len(), 1, "{name} listed once: {agents:?}");
+        hits[0]["tier"].as_str().expect("tier").to_string()
+    };
+    assert_eq!(tier_of("user-only"), "user");
+    assert_eq!(tier_of("engineer"), "user");
+    assert_eq!(tier_of("qa"), "project");
+    assert_eq!(tier_of("rust-engineer"), "embedded");
+}

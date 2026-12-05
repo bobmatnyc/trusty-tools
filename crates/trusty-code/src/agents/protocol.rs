@@ -250,6 +250,19 @@ async fn agents_list(
     _params: Value,
     _ctx: ConnectionContext,
 ) -> Result<Value, RpcError> {
+    Ok(list_agents(
+        state,
+        &super::user_tier::process_user_agent_dirs(),
+    ))
+}
+
+/// [`agents_list`] with the user-tier directories passed in (#12707).
+///
+/// What: embedded, then the user tier (`tier: "user"`, a malformed file
+/// skipped with a warning), then the disk tier; each later tier replaces an
+/// earlier entry of the same name.
+/// Test: `agents::user_tier_tests::list_overlays_user_tier_between_embedded_and_disk`.
+pub(crate) fn list_agents(state: &AgentsCatalogState, user_dirs: &[PathBuf]) -> Value {
     let mut by_name: Vec<(String, Value)> = load_embedded_default_agents()
         .iter()
         .filter(|cfg| !is_base_agent(&cfg.agent.name))
@@ -257,6 +270,18 @@ async fn agents_list(
         // nothing about it that could be stale or diverged.
         .map(|cfg| (cfg.agent.name.clone(), entry_json(cfg, "embedded", false)))
         .collect();
+
+    // #12707: user-level agents replace a bundled entry of the same name.
+    for (name, _, cfg) in super::user_tier::discover_user_agents(user_dirs) {
+        if is_base_agent(&name) {
+            continue;
+        }
+        let entry = entry_json(&cfg, "user", false);
+        match by_name.iter_mut().find(|(n, _)| *n == name) {
+            Some(slot) => slot.1 = entry,
+            None => by_name.push((name, entry)),
+        }
+    }
 
     // #2074: read the deployed-agent ledger ONCE for the whole listing rather
     // than once per row.
@@ -308,7 +333,7 @@ async fn agents_list(
 
     by_name.sort_by(|a, b| a.0.cmp(&b.0));
     let agents: Vec<Value> = by_name.into_iter().map(|(_, v)| v).collect();
-    Ok(json!({ "agents": agents }))
+    json!({ "agents": agents })
 }
 
 /// `params` shape for `agents.describe` (#2074).

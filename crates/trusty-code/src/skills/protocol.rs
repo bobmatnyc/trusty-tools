@@ -153,13 +153,23 @@ async fn skills_list(
     _params: Value,
     _ctx: ConnectionContext,
 ) -> Result<Value, RpcError> {
-    list_catalog(state, super::try_embedded_skill_metadata())
+    list_catalog(
+        state,
+        super::try_embedded_skill_metadata(),
+        &super::process_user_skill_dirs(),
+    )
 }
 
 /// [`skills_list`] over the default catalog `defaults` as read (#12707).
-fn list_catalog(
+///
+/// What: project skills (`tier: "project"`), then user-tier skills no project
+/// skill shadows (`tier: "user"`), then the bundled defaults no earlier tier
+/// shadows, then plugin skills.
+/// Test: `skills::user_tier_tests::list_labels_user_tier_skills`.
+pub(crate) fn list_catalog(
     state: &SkillsCatalogState,
     defaults: Result<Vec<SkillMetadata>, trusty_agents_common::agent_content::AgentContentError>,
+    user_dirs: &[std::path::PathBuf],
 ) -> Result<Value, RpcError> {
     // #12707: fail closed; the disk skills alone are not the catalog.
     let defaults = defaults
@@ -172,11 +182,16 @@ fn list_catalog(
 
     // #12707: disk skills add to the bundled catalog, as `use_skill` sees it.
     let disk_names: Vec<String> = disk.iter().map(|m| m.name.clone()).collect();
+    let user = super::discover_user_skill_metadata(user_dirs);
+    let user_names: Vec<String> = user.iter().map(|m| m.name.clone()).collect();
+    let disk = super::union_with_defaults(disk, user);
     let mut entries: Vec<(String, Value)> = super::union_with_defaults(disk, defaults)
         .iter()
         .map(|m| {
             let tier = if disk_names.contains(&m.name) {
                 "project"
+            } else if user_names.contains(&m.name) {
+                "user"
             } else {
                 "bundled"
             };
@@ -421,7 +436,7 @@ mod tests {
             dir: Some(disk.path().to_path_buf()),
         };
 
-        let err = list_catalog(&s, defaults).expect_err("a missing default skill must fail");
+        let err = list_catalog(&s, defaults, &[]).expect_err("a missing default skill must fail");
         assert!(
             err.message.contains(missing),
             "names the file: {}",
