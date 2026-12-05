@@ -10,8 +10,8 @@
 //! let an operator add/remove disk-tier ones; the embedded roster (32
 //! agents incl. `pm`, #2958/#3437) is compiled in and therefore read-only.
 //! There is exactly ONE disk tier active at a time — `<binding
-//! root>/.claude/agents` when a project is bound, `~/.claude/agents`
-//! (Claude-Code's user-level convention) when projectless (see
+//! root>/.claude/agents` when a project is bound, `~/.trusty-code/agents`
+//! when projectless, never `~/.claude/agents` (#12779; see
 //! `crate::binding::ProjectBinding::agents_dir`) — so every disk entry this
 //! module reports carries the SAME tier label for one daemon instance,
 //! computed once at [`register`] time from how the daemon itself was

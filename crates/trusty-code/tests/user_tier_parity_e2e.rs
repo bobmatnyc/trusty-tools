@@ -87,15 +87,24 @@ fn write_agent_and_skill(dir: &std::path::Path, name: &str, desc: &str) {
 }
 
 /// `agents.list` / `skills.list` names and whether `agents.describe` loads `name`.
-async fn tier_view(home: &std::path::Path, name: &str) -> (Vec<String>, Vec<String>, bool) {
+/// A bound throwaway project, or projectless when `projectless` is set.
+async fn tier_view(
+    home: &std::path::Path,
+    name: &str,
+    projectless: bool,
+) -> (Vec<String>, Vec<String>, bool) {
     let project = tempfile::tempdir().expect("project");
     let home_env = home.display().to_string();
     // `env_clear` in the spawn: no CLAUDE_CONFIG_DIR reaches the child.
-    let mut daemon = StdioSession::spawn_with_mock_llm_variant_and_envs(
-        project.path(),
-        trusty_code::task::mock_llm::MOCK_LLM_ECHO,
-        &[("HOME", home_env.as_str())],
-    );
+    let mut daemon = if projectless {
+        StdioSession::spawn_projectless_with_mock_llm(home)
+    } else {
+        StdioSession::spawn_with_mock_llm_variant_and_envs(
+            project.path(),
+            trusty_code::task::mock_llm::MOCK_LLM_ECHO,
+            &[("HOME", home_env.as_str())],
+        )
+    };
     let names = |v: &Value, key: &str| -> Vec<String> {
         v["result"][key]
             .as_array()
@@ -115,16 +124,31 @@ async fn tier_view(home: &std::path::Path, name: &str) -> (Vec<String>, Vec<Stri
 /// #12779 (D3g): outside a tm session, with no `CLAUDE_CONFIG_DIR` and no
 /// install-file `claude_config_dir`, an agent and a skill present only in
 /// `<home>/.claude` are neither listed nor loadable; the same names in the
-/// MPM tier are.
+/// MPM tier are. Checked bound and projectless.
 #[tokio::test]
 async fn home_claude_dir_is_not_a_user_tier_without_an_explicit_config_dir() {
+    for projectless in [false, true] {
+        assert_home_claude_is_not_read(projectless).await;
+    }
+}
+
+async fn assert_home_claude_is_not_read(projectless: bool) {
     let name = "d3g-probe";
     let claude_only = tempfile::tempdir().expect("home");
     write_agent_and_skill(&claude_only.path().join(".claude"), name, "CLAUDE");
-    let (agents, skills, loads) = tier_view(claude_only.path(), name).await;
-    assert!(!agents.iter().any(|n| n == name), "{agents:?}");
-    assert!(!skills.iter().any(|n| n == "d3g-probe-skill"), "{skills:?}");
-    assert!(!loads, "agents.describe loaded a ~/.claude-only agent");
+    let (agents, skills, loads) = tier_view(claude_only.path(), name, projectless).await;
+    assert!(
+        !agents.iter().any(|n| n == name),
+        "projectless={projectless}: {agents:?}"
+    );
+    assert!(
+        !skills.iter().any(|n| n == "d3g-probe-skill"),
+        "projectless={projectless}: {skills:?}"
+    );
+    assert!(
+        !loads,
+        "projectless={projectless}: agents.describe loaded a ~/.claude-only agent"
+    );
 
     let mpm_only = tempfile::tempdir().expect("home");
     write_agent_and_skill(
@@ -134,8 +158,17 @@ async fn home_claude_dir_is_not_a_user_tier_without_an_explicit_config_dir() {
         name,
         "MPM",
     );
-    let (agents, skills, loads) = tier_view(mpm_only.path(), name).await;
-    assert!(agents.iter().any(|n| n == name), "{agents:?}");
-    assert!(skills.iter().any(|n| n == "d3g-probe-skill"), "{skills:?}");
-    assert!(loads, "agents.describe did not load the MPM-tier agent");
+    let (agents, skills, loads) = tier_view(mpm_only.path(), name, projectless).await;
+    assert!(
+        agents.iter().any(|n| n == name),
+        "projectless={projectless}: {agents:?}"
+    );
+    assert!(
+        skills.iter().any(|n| n == "d3g-probe-skill"),
+        "projectless={projectless}: {skills:?}"
+    );
+    assert!(
+        loads,
+        "projectless={projectless}: agents.describe did not load the MPM-tier agent"
+    );
 }
