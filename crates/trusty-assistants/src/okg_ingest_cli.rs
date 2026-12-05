@@ -10,7 +10,10 @@
 //! [`crate::tools::okg::docstore::ingest_into_store`] with a store at
 //! `<home>/okg` and the operator's `[okg] docstore_roots` policy. It refuses a
 //! document root that contains the store or sits inside it, so the root is
-//! only read. It prints counts, never a path inside the root or any content.
+//! only read. It prints counts on stdout and never any content. #12746: each
+//! failed item and unreadable file goes to stderr, one line each, by its path
+//! relative to the root and a reason kind; an item failure exits
+//! [`EXIT_ITEMS_FAILED`].
 //! Test: `tests/okg_ingest_cli.rs`.
 
 use std::path::{Path, PathBuf};
@@ -25,10 +28,33 @@ use crate::cli::BIN_NAME;
 use crate::kb::store::KbStore;
 use crate::tools::traits::ToolResult;
 
-/// The undo note `ta okg ingest --help` prints.
-const UNDO_NOTE: &str = "Undo in this release: copy the assistant's okg directory \
+/// The undo and exit-code notes `ta okg ingest --help` prints.
+const AFTER_HELP: &str = "Undo in this release: copy the assistant's okg directory \
 (<home>/okg) before the run, and restore that copy to undo it. There is no \
-undo verb.";
+undo verb.
+
+Each failed item and unreadable file is named on stderr by its path relative \
+to --root and a reason kind, first 50 of each. Exit status: 0 when every item \
+was written or skipped, including a run with unreadable files only (they are \
+reported and left out, as binary files are); 3 when at least one item failed \
+(failed > 0); 1 on any other error.";
+
+/// #12746: the exit status of a run that refused at least one item. Distinct
+/// from 1 (any other error) and 2 (clap's usage error).
+pub(crate) const EXIT_ITEMS_FAILED: u8 = 3;
+
+/// #12746: at most this many failed items, and as many unreadable files, are
+/// named on stderr; the rest are counted in one closing line.
+const MAX_NAMED: usize = 50;
+
+/// A run that finished and printed its counts, but refused at least one item.
+///
+/// Why (#12746): the run exited 0 with `failed > 0`, so a script saw success.
+/// What: [`crate::cli::run_to_completion`] maps it to [`EXIT_ITEMS_FAILED`].
+/// Test: `failed_and_unreadable_items_are_named_and_the_run_exits_3`.
+#[derive(Debug, thiserror::Error)]
+#[error("okg ingest: {0} item(s) failed; each is named above")]
+pub(crate) struct ItemsFailed(pub usize);
 
 /// `ta okg <verb>`.
 #[derive(clap::Parser, Debug)]
@@ -46,7 +72,7 @@ enum OkgVerb {
     /// Ingest a directory of text documents into an assistant's own OKG
     /// (<home>/okg, the store `ask` searches). Unchanged files are skipped by
     /// content hash, so a rerun reports 0 new. The document root is only read.
-    #[command(after_help = UNDO_NOTE)]
+    #[command(after_help = AFTER_HELP)]
     Ingest(IngestArgs),
 }
 
@@ -86,12 +112,30 @@ pub(crate) async fn run(argv_tail: &[String]) -> Result<()> {
     let OkgVerb::Ingest(args) = OkgParser::parse_from(argv).verb;
     let home = crate::ask::daemon::resolve_home(None, &args.instance)?;
     let policy = crate::tools::okg::docstore_policy();
-    let summary = ingest(&home, &args, &policy).await?;
-    println!("{summary}");
+    let outcome = ingest(&home, &args, &policy).await?;
+    println!("{}", outcome.summary);
+    // #12746: name every failed item and unreadable file on stderr.
+    for line in &outcome.named {
+        eprintln!("{line}");
+    }
+    if outcome.failed > 0 {
+        return Err(ItemsFailed(outcome.failed).into());
+    }
     Ok(())
 }
 
-/// Ingest `args.root` into `home`'s `<home>/okg` and return the count lines.
+/// What one `ta okg ingest` run reports.
+#[derive(Debug)]
+pub(crate) struct IngestOutcome {
+    /// The three count lines, for stdout.
+    pub summary: String,
+    /// #12746: one stderr line per failed item and unreadable file, capped.
+    pub named: Vec<String>,
+    /// #12746: how many items failed; non-zero exits [`EXIT_ITEMS_FAILED`].
+    pub failed: usize,
+}
+
+/// Ingest `args.root` into `home`'s `<home>/okg` and return what to print.
 ///
 /// Why: the testable body of [`run`]; the policy is a parameter so a test
 /// needs no `$HOME`.
@@ -102,7 +146,7 @@ pub(crate) async fn ingest(
     home: &AssistantHome,
     args: &IngestArgs,
     policy: &DocStorePolicy,
-) -> Result<String> {
+) -> Result<IngestOutcome> {
     let okg = home.okg_dir();
     refuse_overlap(&args.root, &okg)?;
     let store = KbStore::new(okg.clone(), Profile::default_profile());
@@ -123,7 +167,46 @@ pub(crate) async fn ingest(
         ToolResult::Error { message, .. } => anyhow::bail!(message),
     };
     let out: Value = serde_json::from_str(&text).context("ingest result is not JSON")?;
-    Ok(count_lines(&args.source_id, &okg, &out))
+    let failed = entries(&out["ingest"]["failed"], "item_id");
+    let unreadable = entries(&out["unreadable"], "path");
+    let mut named = named_lines("failed", &failed);
+    named.extend(named_lines("unreadable", &unreadable));
+    Ok(IngestOutcome {
+        summary: count_lines(&args.source_id, &okg, &out),
+        named,
+        failed: failed.len(),
+    })
+}
+
+/// `(name, reason)` pairs of a JSON array of objects; empty when absent.
+fn entries(list: &Value, name_key: &str) -> Vec<(String, String)> {
+    let Some(list) = list.as_array() else {
+        return Vec::new();
+    };
+    list.iter()
+        .map(|v| (text(v, name_key), text(v, "reason")))
+        .collect()
+}
+
+/// The string at `key`, or empty.
+fn text(v: &Value, key: &str) -> String {
+    v.get(key).and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+/// One stderr line per entry, `okg ingest: <label>: <path> (<reason>)`,
+/// the first [`MAX_NAMED`] only, then `… and N more <label>` (#12746).
+/// Test: `named_lines_cap_the_list_and_count_the_rest`.
+fn named_lines(label: &str, entries: &[(String, String)]) -> Vec<String> {
+    let mut lines: Vec<String> = entries
+        .iter()
+        .take(MAX_NAMED)
+        .map(|(name, reason)| format!("okg ingest: {label}: {name} ({reason})"))
+        .collect();
+    if entries.len() > MAX_NAMED {
+        let more = entries.len() - MAX_NAMED;
+        lines.push(format!("okg ingest: … and {more} more {label}"));
+    }
+    lines
 }
 
 /// Refuse a document root that contains `okg` or lies inside it.
@@ -181,4 +264,24 @@ fn count_lines(source_id: &str, okg: &Path, out: &Value) -> String {
         len(ingest, "missing"),
         len(ingest, "failed"),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Why (#12746): a run with thousands of failures must not flood stderr.
+    /// What: 52 entries print 50 named lines and one `… and 2 more` line.
+    /// Test: itself.
+    #[test]
+    fn named_lines_cap_the_list_and_count_the_rest() {
+        let all: Vec<(String, String)> = (0..MAX_NAMED + 2)
+            .map(|i| (format!("d/{i}.md"), "collision".to_string()))
+            .collect();
+        let lines = named_lines("failed", &all);
+        assert_eq!(lines.len(), MAX_NAMED + 1);
+        assert_eq!(lines[0], "okg ingest: failed: d/0.md (collision)");
+        assert_eq!(lines[MAX_NAMED], "okg ingest: … and 2 more failed");
+        assert_eq!(named_lines("failed", &all[..1]).len(), 1);
+    }
 }
