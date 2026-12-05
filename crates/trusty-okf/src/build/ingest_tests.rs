@@ -564,8 +564,8 @@ fn reingest_over_a_deprecated_concept_writes_content_and_keeps_status() {
 
 // #12453: doc-store files whose paths differ only by extension.
 
-/// A doc-store source over `dir`, deletion-tombstoning on, as `ta okg ingest`
-/// runs it (a full-corpus walk).
+/// A doc-store source over `dir`, deletion-tombstoning on, as the assistants' doc-store
+/// ingest verb runs it (a full-corpus walk).
 fn docstore_spec(dir: &std::path::Path) -> SourceSpec {
     let mut s = SourceSpec::new(
         "docs",
@@ -597,7 +597,7 @@ fn big(word: &str) -> String {
     vec![para.as_str(); 30].join("\n\n")
 }
 
-/// Scan `docs` the way `ta okg ingest` does and ingest the items.
+/// Scan `docs` the way the assistants' doc-store ingest verb does and ingest the items.
 fn ingest_tree(store: &Kb, docs: &tempfile::TempDir, now: &str) -> (usize, IngestReport) {
     let dir = docs.path().canonicalize().unwrap();
     let policy = crate::build::policy::DocStorePolicy::new(vec![dir.clone()]);
