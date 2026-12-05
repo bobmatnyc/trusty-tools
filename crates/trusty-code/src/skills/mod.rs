@@ -199,17 +199,38 @@ pub(crate) fn discover_disk_skill_metadata(dir: &Path) -> Vec<SkillMetadata> {
 /// `parse_frontmatter`, sorted by name. With no content, or a content release
 /// lacking a default skill, the catalog is empty under one ERROR per process
 /// naming the remedy (ADR-0064: runtime-only, fail closed) — never a partial
-/// catalog.
+/// catalog. `skills.list` reads [`try_embedded_skill_metadata`] instead, so
+/// its caller sees the error (#12707).
 /// Test: `discover_skill_metadata_falls_back_to_embedded_when_disk_empty`.
 pub(crate) fn embedded_skill_metadata() -> Vec<SkillMetadata> {
+    try_embedded_skill_metadata().unwrap_or_default()
+}
+
+/// [`embedded_skill_metadata`], with the content error returned (#12707).
+///
+/// Why: `skills.list` must not answer a silently shrunk catalog when a
+/// default skill file is missing or invalid.
+/// What: the default catalog's metadata over the content resolved for this
+/// process; the error is still logged once, as before.
+/// Test: `skills::protocol::tests::list_fails_closed_when_a_default_skill_is_missing`.
+pub(crate) fn try_embedded_skill_metadata()
+-> Result<Vec<SkillMetadata>, trusty_agents_common::agent_content::AgentContentError> {
     const UNAVAILABLE: &str = "tcode's default skills are unavailable";
-    let Ok(defaults) = crate::assets::content::load_default_skills().inspect_err(|e| {
+    let defaults = crate::assets::content::load_default_skills().inspect_err(|e| {
         if !trusty_agents_common::agent_content::report_not_installed(e, UNAVAILABLE) {
             tracing::error!("{UNAVAILABLE}: {e}");
         }
-    }) else {
-        return Vec::new();
-    };
+    })?;
+    Ok(default_skill_metadata(&defaults))
+}
+
+/// The catalog entries of `defaults`, sorted by name (#12707).
+///
+/// What: each `SKILL.md`'s frontmatter `name:` (else its catalog name) and
+/// `description:`.
+pub(crate) fn default_skill_metadata(
+    defaults: &[crate::assets::content::DefaultSkill],
+) -> Vec<SkillMetadata> {
     let mut skills: Vec<SkillMetadata> = defaults
         .iter()
         .map(|embedded| {

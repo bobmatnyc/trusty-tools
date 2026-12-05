@@ -140,15 +140,30 @@ fn entry_json(m: &SkillMetadata, tier: &str) -> Value {
 /// project with one custom skill AND a plugin still sees both its custom
 /// skill and every plugin skill (#3539's locked precedence-interaction requirement; see
 /// `tests::list_plugin_skills_are_additive_alongside_project_custom_skill`).
+///
+/// #12707: a missing or invalid default skill file is an `-32603` error naming
+/// the remedy, never a listing without the bundled catalog.
 /// Test: `tests::list_returns_bundled_when_projectless`,
 /// `tests::list_returns_bundled_when_disk_empty`,
 /// `tests::list_unions_disk_skills_with_bundled_entries`,
-/// `tests::list_plugin_skills_are_additive_alongside_project_custom_skill`.
+/// `tests::list_plugin_skills_are_additive_alongside_project_custom_skill`,
+/// `tests::list_fails_closed_when_a_default_skill_is_missing`.
 async fn skills_list(
     state: &SkillsCatalogState,
     _params: Value,
     _ctx: ConnectionContext,
 ) -> Result<Value, RpcError> {
+    list_catalog(state, super::try_embedded_skill_metadata())
+}
+
+/// [`skills_list`] over the default catalog `defaults` as read (#12707).
+fn list_catalog(
+    state: &SkillsCatalogState,
+    defaults: Result<Vec<SkillMetadata>, trusty_agents_common::agent_content::AgentContentError>,
+) -> Result<Value, RpcError> {
+    // #12707: fail closed; the disk skills alone are not the catalog.
+    let defaults = defaults
+        .map_err(|e| RpcError::internal(format!("tcode's default skills are unavailable: {e}")))?;
     let disk = state
         .dir
         .as_ref()
@@ -157,18 +172,17 @@ async fn skills_list(
 
     // #12707: disk skills add to the bundled catalog, as `use_skill` sees it.
     let disk_names: Vec<String> = disk.iter().map(|m| m.name.clone()).collect();
-    let mut entries: Vec<(String, Value)> =
-        super::union_with_defaults(disk, super::embedded_skill_metadata())
-            .iter()
-            .map(|m| {
-                let tier = if disk_names.contains(&m.name) {
-                    "project"
-                } else {
-                    "bundled"
-                };
-                (m.name.clone(), entry_json(m, tier))
-            })
-            .collect();
+    let mut entries: Vec<(String, Value)> = super::union_with_defaults(disk, defaults)
+        .iter()
+        .map(|m| {
+            let tier = if disk_names.contains(&m.name) {
+                "project"
+            } else {
+                "bundled"
+            };
+            (m.name.clone(), entry_json(m, tier))
+        })
+        .collect();
 
     if let Some(dir) = &state.dir
         && let Some(project_root) = crate::plugins::project_root_two_levels_up(dir)
@@ -356,6 +370,63 @@ mod tests {
             crate::assets::DEFAULT_SKILL_NAMES.len() + crate::assets::MPM_SKILL_NAMES.len()
         );
         assert!(skills.iter().all(|sk| sk["tier"] == "bundled"));
+    }
+
+    /// #12707: one trusty-mpm skill file missing from content, with a
+    /// non-empty disk skills dir, fails `skills.list` instead of listing the
+    /// disk skill alone.
+    ///
+    /// Why: before this fix `embedded_skill_metadata` turned the content error
+    /// into an empty catalog, and the union with the disk skills answered `Ok`
+    /// with one `project` row and no sign of the loss.
+    /// What: a stub checkout carrying every default skill but `tm-workflow`,
+    /// read through `default_skills_from`, fed to the handler's core.
+    /// Test: this test.
+    #[test]
+    fn list_fails_closed_when_a_default_skill_is_missing() {
+        let checkout = tempfile::tempdir().expect("checkout tempdir");
+        let root = checkout.path();
+        for (_, rel) in trusty_common::content::DEV_CLASS_SOURCES {
+            std::fs::create_dir_all(root.join(rel)).expect("class dir");
+        }
+        std::fs::create_dir_all(root.join(".git")).expect(".git");
+        std::fs::write(root.join("Cargo.toml"), "[workspace]\n").expect("Cargo.toml");
+        let missing = "tm-workflow";
+        assert!(crate::assets::MPM_SKILL_NAMES.contains(&missing));
+        for name in crate::assets::DEFAULT_SKILL_NAMES
+            .iter()
+            .chain(crate::assets::MPM_SKILL_NAMES)
+            .filter(|n| **n != missing)
+        {
+            let path = root
+                .join("content")
+                .join(crate::assets::content::skill_path(name));
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
+            std::fs::write(path, format!("---\nname: {name}\n---\nbody\n")).expect("skill");
+        }
+        let content =
+            trusty_agents_common::agent_content::checkout_content(root).expect("checkout");
+        let defaults = crate::assets::content::default_skills_from(&content)
+            .map(|d| crate::skills::default_skill_metadata(&d));
+
+        let disk = tempfile::tempdir().expect("disk tempdir");
+        let dir = disk.path().join("my-custom-skill");
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        std::fs::write(
+            dir.join("SKILL.md"),
+            "---\nname: my-custom-skill\n---\n\nBody.\n",
+        )
+        .expect("write");
+        let s = SkillsCatalogState {
+            dir: Some(disk.path().to_path_buf()),
+        };
+
+        let err = list_catalog(&s, defaults).expect_err("a missing default skill must fail");
+        assert!(
+            err.message.contains(missing),
+            "names the file: {}",
+            err.message
+        );
     }
 
     /// A project's disk skills add to the bundled catalog, each row tiered by
