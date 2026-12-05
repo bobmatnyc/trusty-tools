@@ -58,7 +58,7 @@ fn pricing_for(model: &str) -> (f64, f64, f64, f64) {
     // #12714: Amazon Ergo 1.0, Bedrock US profile — $1.10 in, $3.30 out,
     // $0.033 cache read, $1.375 cache write (AWS rates recorded in #12453,
     // "Ergo prompt caching gap", MB1786 defect 2).
-    if m.contains("amazon.ergo-1") {
+    if m.ends_with("amazon.ergo-1.0") {
         return (
             per_million(1.10),
             per_million(3.30),

@@ -159,6 +159,8 @@ fn cost_usd_ergo_matches_bedrock_us_profile_rates() {
             );
         }
     }
+    // A later Ergo id is not priced as 1.0; it takes the default row.
+    assert!((cost_usd("us.amazon.ergo-10.0", 1_000_000, 0, 0, 0) - 3.0).abs() < 1e-9);
 }
 
 /// The pre-#8128 4.x rows still price exactly as they did.

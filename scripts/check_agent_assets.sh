@@ -16,8 +16,11 @@
 #
 #   1. PINNED DEVIATION (5 files, $DEVIATED_FILES) — trusty-code keeps five
 #      deliberately forked copies (qa.md, code-critic.md, code-analyzer.md,
-#      web-qa.md) carrying a restrictive `tools:` frontmatter line plus, for
-#      three of them, reworded read-only prose. They are supposed to differ, so
+#      web-qa.md, research.md). The first four carry a restrictive `tools:`
+#      frontmatter line plus, for three of them, reworded read-only prose;
+#      research.md differs in its `model:` line and drops the shared rule
+#      markers, which must stay unique across content/ (#12714). For
+#      all five, they are supposed to differ, so
 #      byte-parity is the wrong test. Instead this hashes the CURRENT SHARED
 #      source file and compares it against the sha256 recorded in
 #      scripts/agent-asset-pins.tsv. If the shared source moved on behind a
