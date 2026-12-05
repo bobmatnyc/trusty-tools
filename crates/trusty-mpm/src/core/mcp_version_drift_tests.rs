@@ -578,3 +578,39 @@ fn the_default_claude_json_is_read_without_claude_config_dir() {
     std::fs::write(&file, "{not json").expect("corrupt");
     assert!(session_servers(&cwd, Some(&file), None, Some(bin_dir.as_os_str())).is_empty());
 }
+
+// #12715 N1: a backdated mtime does not hide the install; an unreadable
+// install time keeps the notice (fail closed).
+#[test]
+fn an_unreadable_install_time_keeps_the_notice() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let missing = tmp.path().join("absent");
+    assert_eq!(install_time(&missing), None);
+    let server = LaunchedServer {
+        name: "trusty-x".into(),
+        binary: missing,
+        version: "0.7.0".into(),
+    };
+    let me = ClaudeIdentity {
+        pid: std::process::id(),
+        start_time: 1,
+    };
+    assert!(!running_from_installed(Some(&me), &server));
+    let bin = install(tmp.path(), "echo 'trusty-x 0.11.0'");
+    let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(946_684_800);
+    std::fs::File::options()
+        .write(true)
+        .open(&bin)
+        .expect("open")
+        .set_modified(old)
+        .expect("backdate mtime");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    let at = install_time(&bin).expect("readable");
+    assert!(
+        at + 60 >= now,
+        "a backdated mtime is not the install time: {at} vs {now}"
+    );
+}

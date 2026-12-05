@@ -566,10 +566,10 @@ pub fn live_drifts(
 }
 
 /// Whether `server`'s process under `claude` provably runs the installed
-/// binary: every matching child started at or after the binary's mtime,
-/// less [`START_TIME_SLACK_SECS`].
+/// binary: every matching child started at or after the binary's
+/// [`install_time`], less [`START_TIME_SLACK_SECS`].
 ///
-/// What: `false` — keep the notice — with no `claude`, an unreadable mtime,
+/// What: `false` — keep the notice — with no `claude`, an unreadable install time,
 /// or no matching child process. A child matches when one of its first two
 /// argv words is the binary's path or basename (a script server runs as
 /// `sh <path>`).
@@ -580,12 +580,7 @@ pub fn running_from_installed(claude: Option<&ClaudeIdentity>, server: &Launched
     let Some(c) = claude else {
         return false;
     };
-    let Some(mtime) = std::fs::metadata(&server.binary)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map(|d| d.as_secs())
-    else {
+    let Some(installed_at) = install_time(&server.binary) else {
         return false;
     };
     let mut sys = System::new();
@@ -608,7 +603,34 @@ pub fn running_from_installed(claude: Option<&ClaudeIdentity>, server: &Launched
         .map(|p| p.start_time())
         .collect();
     // #12715: sysinfo's start time can read up to 1 s early (truncated boot time).
-    !starts.is_empty() && starts.iter().all(|s| s + START_TIME_SLACK_SECS >= mtime)
+    !starts.is_empty()
+        && starts
+            .iter()
+            .all(|s| s + START_TIME_SLACK_SECS >= installed_at)
+}
+
+/// When `binary` was installed: the later of its mtime and its ctime, in
+/// seconds since the epoch. `None` when either cannot be read.
+///
+/// Why: a tarball or `cp -p` install keeps the build's mtime, which predates a
+/// server started after the build but before the install. The ctime is set by
+/// the kernel on every write, `utimes` and rename, so no install step can
+/// backdate it; the mtime is kept in the max for a filesystem whose ctime
+/// lags. Failing to read either keeps the notice (fail closed).
+/// Test: `a_backdated_install_keeps_the_notice` (integration),
+/// `an_unreadable_install_time_keeps_the_notice`.
+// #12715 (N1): mtime alone can be backdated by the installer.
+pub fn install_time(binary: &Path) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt as _;
+    let meta = std::fs::metadata(binary).ok()?;
+    let mtime = meta
+        .modified()
+        .ok()?
+        .duration_since(UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    let ctime = u64::try_from(meta.ctime()).ok()?;
+    Some(mtime.max(ctime))
 }
 
 /// The `PATH` a hook resolves server commands against.

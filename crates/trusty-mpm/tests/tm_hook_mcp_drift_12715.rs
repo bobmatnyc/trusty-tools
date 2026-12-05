@@ -312,3 +312,22 @@ fn the_default_claude_json_is_read_when_claude_config_dir_is_unset() {
         assert!(text.contains(needle), "notice lacks {needle}: {text}");
     }
 }
+
+// #12715 N1: a tarball-style install keeps the build's old mtime; the server
+// started before the install is still stale and keeps its notice.
+#[test]
+fn a_backdated_install_keeps_the_notice() {
+    let f = fixture();
+    install(&f.bin, "0.7.0");
+    stage(&f, "0.11.0");
+    let a = prompt_payload(&f, "s-n1");
+    let script = "SERVERS=\n\"$BIN/trusty-fake-mcp\" serve & SERVERS=\"$SERVERS $!\"\nsleep 1\n\
+         \"$TM\" hook --turn-task < \"$P/a\" > \"$OUT/1\"\nsleep 2\n\
+         cp \"$P/server-0.11.0\" \"$BIN/.up\" && chmod 755 \"$BIN/.up\" \
+         && touch -t 200001010000 \"$BIN/.up\" && mv \"$BIN/.up\" \"$BIN/trusty-fake-mcp\"\n\
+         \"$TM\" hook --turn-task < \"$P/a\" > \"$OUT/2\"";
+    let out = under_claude(&f, &[("a", a)], script);
+    assert_eq!(notice(&read(&out, "1")), None, "launch");
+    let text = notice(&read(&out, "2")).expect("the old server is still stale");
+    assert!(text.contains("running 0.7.0"), "{text}");
+}
