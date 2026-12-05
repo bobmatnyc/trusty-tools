@@ -183,6 +183,29 @@ async fn handoffs_lists_two_keys_newest_first() {
     assert_eq!(tasks[1]["at"], "2026-12-01T09:00:00+00:00");
 }
 
+/// #12453 M22: an `architect` handoff is folded and served like `tm`/`tc`.
+#[tokio::test]
+async fn handoffs_serves_an_architect_target() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    instance(dir.path(), "izzie");
+    let ledger = intent("a", "2026-12-01T10:00:00+00:00", "architect", "plan it")
+        + &done("a", json!({"outcome":"dispatched","handle":"h"}));
+    write_ledger(dir.path(), "izzie", &ledger);
+    let (_, body) = get(dir.path(), &handoffs("izzie")).await;
+    assert_eq!(body["state"], "ok", "{body}");
+    assert_eq!(body["skipped"], 0, "{body}");
+    assert_eq!(
+        body["tasks"],
+        json!([{
+            "key": "a",
+            "harness": "architect",
+            "at": "2026-12-01T10:00:00+00:00",
+            "outcome": "dispatched",
+            "title": "plan it",
+        }])
+    );
+}
+
 /// Critic HIGH: only the file's last record can be an in-flight intent; an
 /// earlier open intent was abandoned and reads `outcome_unknown`, as in `ta`.
 #[tokio::test]
