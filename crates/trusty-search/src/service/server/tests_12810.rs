@@ -221,6 +221,7 @@ async fn still_running_restore_is_loading_never_ok_nor_failed() {
 /// What: claims the mark twice (second refused), drops the guard, claims again.
 /// Test: this test.
 #[test]
+#[serial_test::parallel]
 fn cold_store_restore_in_flight_guard_clears_on_drop() {
     let cold = crate::service::lazy_loader::ColdIndexStore::new();
     let id = IndexId::new("guard-12810".to_string());
