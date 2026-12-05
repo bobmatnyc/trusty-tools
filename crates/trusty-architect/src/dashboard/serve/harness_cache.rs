@@ -6,14 +6,18 @@
 //! hang on it, and a build that hangs must not freeze the cache.
 //! What: without `swr` an expired [`HarnessCache::get`] rebuilds inline.
 //! With `swr` the first get builds inline; later an expired get returns the
-//! held snapshot and starts one background rebuild. A rebuild running past
-//! [`REFRESH_BOUND`] is abandoned and replaced, unless [`MAX_ABANDONED`]
-//! abandoned ones are still alive (then the stale snapshot is served). A
-//! request finding data older than [`STALE_S`] waits up to [`WAIT_FRESH`]
-//! for the running rebuild (a zero wait never waits). A snapshot older than [`STALE_S`] is served with
-//! `meta {age_s, refreshing, cached, stale: true}`. With a path, the last
-//! snapshot is persisted and restored once after a restart.
-//! Test: `harness_cache_swr_serves_then_refreshes` (src/dashboard/serve/tests.rs).
+//! held snapshot and starts one background rebuild; no second rebuild starts
+//! while one is alive, so builds never stack (#12718). A rebuild that fails,
+//! or runs past [`REFRESH_BOUND`], stamps `meta {error, last_ok_epoch,
+//! build_s}` on the held snapshot, which stays served. A request finding data
+//! older than [`STALE_S`] waits up to [`WAIT_FRESH`] for the running rebuild
+//! (a zero wait never waits). A snapshot older than [`STALE_S`] is served with
+//! `meta {age_s, refreshing, cached, stale: true}` merged into its meta. With
+//! a path, the last snapshot is persisted and restored once after a restart.
+//! Test: `harness_cache_swr_serves_then_refreshes`,
+//! `harness_cache_failed_rebuild_reports_error_in_meta`,
+//! `harness_cache_restores_old_snapshot_as_stale`,
+//! `harness_cache_never_stacks_rebuilds` (src/dashboard/serve/tests.rs).
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -25,10 +29,8 @@ use crate::pyval::get;
 
 /// `CACHE_TTL_S`.
 pub const CACHE_TTL: f64 = 4.0;
-/// `REFRESH_BOUND_S`.
+/// `REFRESH_BOUND_S`: past this a running rebuild is reported overdue.
 pub const REFRESH_BOUND: f64 = 60.0;
-/// `MAX_ABANDONED`.
-pub const MAX_ABANDONED: usize = 2;
 /// `WAIT_FRESH_S`.
 pub const WAIT_FRESH: Duration = Duration::from_secs(8);
 /// `STALE_S`.
@@ -77,11 +79,10 @@ struct Inner {
     at: f64,
     val: Option<Arc<PyValue>>,
     refreshing: bool,
-    abandoned: Vec<Arc<Flag>>,
-    capped: bool,
     thread: Option<Arc<Flag>>,
-    generation: u64,
     started: f64,
+    // #12718: the running rebuild is already reported overdue.
+    overdue: bool,
     disk_tried: bool,
 }
 
@@ -106,6 +107,29 @@ fn meta(pairs: &[(&str, PyValue)]) -> PyValue {
 
 fn int(n: i64) -> PyValue {
     crate::dashboard::serve::page::int(n)
+}
+
+/// `v` with `pairs` merged into its `meta`; `None` when nothing changes, or
+/// when `v` has no `meta` dict and `create` is false.
+fn merged(v: &PyValue, pairs: &[(&str, PyValue)], create: bool) -> Option<PyValue> {
+    if !matches!(v, PyValue::Dict(_)) {
+        return None;
+    }
+    let mut m = match get(v, "meta") {
+        Some(PyValue::Dict(m)) => m.clone(),
+        _ if create => Vec::new(),
+        _ => return None,
+    };
+    let mut changed = false;
+    for (k, val) in pairs {
+        match m.iter_mut().find(|(mk, _)| mk == k) {
+            Some(slot) if slot.1 == *val => continue,
+            Some(slot) => slot.1 = val.clone(),
+            None => m.push(((*k).to_owned(), val.clone())),
+        }
+        changed = true;
+    }
+    changed.then(|| with_key(v, "meta", PyValue::Dict(m)))
 }
 
 fn with_key(v: &PyValue, key: &str, val: PyValue) -> PyValue {
@@ -149,11 +173,9 @@ impl HarnessCache {
                 at: 0.0,
                 val: None,
                 refreshing: false,
-                abandoned: Vec::new(),
-                capped: false,
                 thread: None,
-                generation: 0,
                 started: 0.0,
+                overdue: false,
                 disk_tried: false,
             })),
         }
@@ -186,15 +208,39 @@ impl HarnessCache {
             _ => return,
         };
         if let Some(v @ PyValue::Dict(_)) = get(&d, "val") {
-            let age = ((self.clock)() - at).max(0.0) as i64;
+            g.val = Some(Arc::new(v.clone()));
+            g.at = at;
+            // #12718: `refreshing` is the real state and an old snapshot is
+            // `stale`; `g.at` is the persisted time, past the TTL, so the
+            // next swr `get` starts its rebuild at once.
+            let age = ((self.clock)() - Self::data_at(g)).max(0.0) as i64;
             let m = meta(&[
                 ("age_s", int(age)),
-                ("refreshing", PyValue::Bool(true)),
+                ("refreshing", PyValue::Bool(g.refreshing)),
                 ("cached", PyValue::Bool(true)),
+                ("stale", PyValue::Bool(age as f64 >= STALE_S)),
             ]);
             g.val = Some(Arc::new(with_key(v, "meta", m)));
-            g.at = at;
         }
+    }
+
+    /// Merge `pairs` into the held snapshot's meta (see [`merged`]).
+    fn stamp(g: &mut Inner, pairs: &[(&str, PyValue)], create: bool) {
+        if let Some(v) = g.val.as_deref().and_then(|v| merged(v, pairs, create)) {
+            g.val = Some(Arc::new(v));
+        }
+    }
+
+    /// #12718: record a failed or overdue rebuild on the held snapshot.
+    fn stamp_error(g: &mut Inner, error: &str, build_s: f64) {
+        let last_ok = int(Self::data_at(g) as i64);
+        let pairs = [
+            ("error", PyValue::Str(error.to_owned())),
+            ("last_ok_epoch", last_ok),
+            ("build_s", PyValue::Float((build_s * 10.0).round() / 10.0)),
+            ("refreshing", PyValue::Bool(g.refreshing)),
+        ];
+        Self::stamp(g, &pairs, true);
     }
 
     fn data_at(g: &Inner) -> f64 {
@@ -208,52 +254,47 @@ impl HarnessCache {
     fn aged(g: &Inner, t: f64) -> Option<Arc<PyValue>> {
         let age = (t - Self::data_at(g)).max(0.0) as i64;
         let v = g.val.clone()?;
-        if (age as f64) < STALE_S || !matches!(*v, PyValue::Dict(_)) {
+        if (age as f64) < STALE_S {
             return Some(v);
         }
-        let m = meta(&[
+        // #12718: merge, so a recorded `error` survives the stale marks.
+        let pairs = [
             ("age_s", int(age)),
             ("refreshing", PyValue::Bool(g.refreshing)),
             ("cached", PyValue::Bool(true)),
             ("stale", PyValue::Bool(true)),
-        ]);
-        Some(Arc::new(with_key(&v, "meta", m)))
+        ];
+        Some(merged(&v, &pairs, true).map_or(v, Arc::new))
     }
 
-    fn refresh(&self, build: HarnessBuild, generation: u64, flag: Arc<Flag>) {
+    fn refresh(&self, build: HarnessBuild, flag: Arc<Flag>) {
         let t0 = std::time::Instant::now();
-        match build() {
+        let res = build();
+        let build_s = t0.elapsed().as_secs_f64();
+        let mut g = self.lock();
+        g.refreshing = false;
+        match res {
             Ok(val) => {
-                tracing::info!("harness build {:.1}s", t0.elapsed().as_secs_f64());
+                tracing::info!("harness build {build_s:.1}s");
                 let m = meta(&[
                     ("age_s", int(0)),
                     ("refreshing", PyValue::Bool(false)),
                     ("cached", PyValue::Bool(false)),
                 ]);
                 let val = with_key(&val, "meta", m);
-                let mut g = self.lock();
-                let newer = match get(&val, "epoch") {
-                    Some(PyValue::Int(crate::pyjson_load::PyInt::Small(n))) => {
-                        *n as f64 > Self::data_at(&g)
-                    }
-                    Some(PyValue::Float(f)) => *f > Self::data_at(&g),
-                    _ => false,
-                };
-                if generation == g.generation || newer {
-                    g.at = (self.clock)();
-                    let at = g.at;
-                    g.val = Some(Arc::new(val.clone()));
-                    drop(g);
-                    self.persist(&val, at);
-                }
+                g.at = (self.clock)();
+                let at = g.at;
+                g.val = Some(Arc::new(val.clone()));
+                drop(g);
+                self.persist(&val, at);
             }
-            Err(e) => tracing::warn!("harness refresh failed: {e}"),
+            Err(e) => {
+                // #12718: the page shows the failure, not only a growing age.
+                tracing::warn!("harness refresh failed after {build_s:.1}s: {e}");
+                Self::stamp_error(&mut g, &e, build_s);
+                drop(g);
+            }
         }
-        let mut g = self.lock();
-        if generation == g.generation {
-            g.refreshing = false;
-        }
-        drop(g);
         flag.done.store(true, Ordering::SeqCst);
         let _l = flag.lock.lock().unwrap_or_else(|p| p.into_inner());
         flag.cv.notify_all();
@@ -296,30 +337,24 @@ impl HarnessCache {
                     .clone()
                     .ok_or_else(|| "harness: no snapshot".to_owned());
             }
-            if t - g.at >= self.ttl && (!g.refreshing || t - g.started >= REFRESH_BOUND) {
-                g.abandoned.retain(|f| !f.done.load(Ordering::SeqCst));
-                let capped = g.refreshing && g.abandoned.len() >= MAX_ABANDONED;
-                if capped != g.capped {
-                    tracing::warn!(
-                        "harness refresh capped={capped}: {} hung refresh threads alive",
-                        g.abandoned.len()
-                    );
-                    g.capped = capped;
-                }
-                if !capped {
-                    if g.refreshing
-                        && let Some(th) = g.thread.take()
-                    {
-                        g.abandoned.push(th);
-                    }
-                    g.generation += 1;
-                    g.refreshing = true;
-                    g.started = t;
-                    let flag: Arc<Flag> = Arc::default();
-                    g.thread = Some(Arc::clone(&flag));
-                    let (me, b, generation) = (self.clone(), Arc::clone(&build), g.generation);
-                    std::thread::spawn(move || me.refresh(b, generation, flag));
-                }
+            // #12718: one rebuild at a time; an overdue one is reported, never
+            // replaced, so slow builds do not stack and slow each other.
+            if g.refreshing && !g.overdue && t - g.started >= REFRESH_BOUND {
+                let build_s = t - g.started;
+                tracing::warn!("harness refresh still running after {build_s:.0}s");
+                let e = format!("harness build still running after {REFRESH_BOUND:.0}s");
+                Self::stamp_error(&mut g, &e, build_s);
+                g.overdue = true;
+            }
+            if t - g.at >= self.ttl && !g.refreshing {
+                g.refreshing = true;
+                g.overdue = false;
+                g.started = t;
+                Self::stamp(&mut g, &[("refreshing", PyValue::Bool(true))], false);
+                let flag: Arc<Flag> = Arc::default();
+                g.thread = Some(Arc::clone(&flag));
+                let (me, b) = (self.clone(), Arc::clone(&build));
+                std::thread::spawn(move || me.refresh(b, flag));
             }
             let waiting = !wait_for.is_zero()
                 && g.refreshing
