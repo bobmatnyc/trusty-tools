@@ -85,6 +85,33 @@ thread_local! {
     static ROW_SCOPE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     // #12689: set when a child the row started was killed at its budget.
     static CHILD_TIMED_OUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    // #12689: inside [`inline_rows`], whether a `git` read there has timed out.
+    static INLINE_GIT_HUNG: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Run the battery's inline rows so a hung `git` costs them one probe budget
+/// in all, not one per call (#12689).
+///
+/// Why: the rows the battery runs inline on its own thread reach `git`
+/// through `harness_root` (skill tier, instruction fold, session scope) outside
+/// any row, each at [`GIT_READ_BUDGET`]; with `git` hung they added up to 24 s.
+/// What: runs `rows` as one doctor-row scope ([`GIT_PROBE_BUDGET`] per probe).
+/// `hung` carries in whether an earlier inline segment saw `git` time out and
+/// carries out whether this one did. Once it is set, every later
+/// [`run_git_probe`] here answers `TimedOut` at once, which an
+/// [`unknown_on_timeout`] row nested inside reads as its own timeout. The
+/// previous thread marks are restored on exit. `rows` must not await.
+/// Test: `inline_rows_pay_one_git_budget_then_short_circuit_12689`,
+/// `run_doctor_in_a_project_returns_timeout_rows_when_git_hangs_12689`.
+pub fn inline_rows<T>(hung: &mut bool, rows: impl FnOnce() -> T) -> T {
+    let scope = ROW_SCOPE.with(|s| s.replace(true));
+    let timed_out = CHILD_TIMED_OUT.with(|t| t.replace(false));
+    let inline = INLINE_GIT_HUNG.with(|h| h.replace(Some(*hung)));
+    let out = rows();
+    *hung = INLINE_GIT_HUNG.with(|h| h.replace(inline)) == Some(true);
+    CHILD_TIMED_OUT.with(|t| t.set(timed_out));
+    ROW_SCOPE.with(|s| s.set(scope));
+    out
 }
 
 /// Run one doctor row so that any child it started past its budget makes the
@@ -183,13 +210,21 @@ pub fn run_git_probe(
 ) -> Result<crate::core::bounded_proc::BoundedOutput, crate::core::bounded_proc::BoundedError> {
     use crate::core::bounded_proc::{BoundedError, run_bounded};
     let in_row = in_doctor_row();
-    if in_row && row_timed_out() {
+    // #12689: an inline segment whose `git` already hung spawns no more.
+    let inline_hung = INLINE_GIT_HUNG.with(|h| h.get() == Some(true));
+    if in_row && (row_timed_out() || inline_hung) {
+        note_child_timeout();
         return Err(BoundedError::TimedOut);
     }
     cmd.stdin(std::process::Stdio::null());
     let out = run_bounded(cmd, git_probe_budget());
     if in_row && matches!(out, Err(BoundedError::TimedOut)) {
         note_child_timeout();
+        INLINE_GIT_HUNG.with(|h| {
+            if h.get().is_some() {
+                h.set(Some(true));
+            }
+        });
     }
     out
 }
@@ -296,6 +331,35 @@ mod tests {
             DoctorCheck::new("scaffold_tracking", CheckStatus::Ok, "fine")
         });
         assert_eq!(clean.status, CheckStatus::Ok, "{}", clean.message);
+    }
+
+    /// #12689 regression: in the battery's inline rows a hung `git` costs one
+    /// [`GIT_PROBE_BUDGET`]; every later probe, in this segment, a nested row
+    /// or the next segment, answers `TimedOut` at once and spawns nothing.
+    #[test]
+    fn inline_rows_pay_one_git_budget_then_short_circuit_12689() {
+        let hung_child = || {
+            let mut cmd = std::process::Command::new("sleep");
+            cmd.arg("30");
+            cmd
+        };
+        let mut hung = false;
+        let started = std::time::Instant::now();
+        let row = inline_rows(&mut hung, || {
+            assert!(run_git_probe(hung_child()).is_err());
+            assert!(run_git_probe(hung_child()).is_err());
+            unknown_on_timeout("skill_project_tier", || {
+                let _ = run_git_probe(hung_child());
+                DoctorCheck::new("skill_project_tier", CheckStatus::Ok, "fallback")
+            })
+        });
+        assert!(hung, "the timeout must carry out of the segment");
+        assert_eq!(row.status, CheckStatus::Unknown, "{}", row.message);
+        inline_rows(&mut hung, || assert!(run_git_probe(hung_child()).is_err()));
+        let took = started.elapsed();
+        assert!(took < GIT_PROBE_BUDGET + Duration::from_secs(2), "{took:?}");
+        assert!(!in_doctor_row(), "the scope must be restored");
+        assert_eq!(INLINE_GIT_HUNG.with(std::cell::Cell::get), None);
     }
 
     /// #12689: a killed child ends its blocking task before the row times out.
