@@ -14,6 +14,17 @@
 //! gate, and hands both to `trusty_mcp::config::resolve` — the ONE resolver
 //! (ADR-0060 decision 5). Nothing here does precedence arithmetic of its own.
 //!
+//! #12707 adds a third tier between the two: the project's Claude Code
+//! `.mcp.json` ([`super::mcp_json`]), loaded only when the project is trusted
+//! ([`super::trust::project_is_trusted`]). Merge order, furthest first — on a
+//! same-name server the CLOSER tier wins:
+//!
+//! 1. `~/.trusty-tools/mcp/servers.toml` (the operator's shared file);
+//! 2. `<project>/.mcp.json`, only when the project is trusted — a server of
+//!    the same name replaces the shared entry wholesale;
+//! 3. `<project>/.trusty-code/mcp.toml` — enables and disables only, gated by
+//!    content against tiers 1 and 2 combined ([`super::trust::gate`]).
+//!
 //! Failure is fail-open-and-visible, never a silent empty catalog: a file that
 //! exists and does not parse yields zero servers from that tier PLUS an
 //! [`McpIssue`] and a `tracing::warn!` naming the path. See
@@ -26,7 +37,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
-use trusty_mcp::config::{McpConfigFile, McpServerConfig, McpTransport};
+use trusty_mcp::config::{McpConfigFile, McpServerConfig, McpServerOverride, McpTransport};
 
 use crate::paths::{EntryKind, resolve_project_entry};
 
@@ -47,16 +58,21 @@ pub enum McpTier {
     Global,
     /// `<project>/.trusty-code/mcp.toml` (or its `.claude/` compatibility twin).
     Project,
+    /// `<project>/.mcp.json`, Claude Code's project file, read only when the
+    /// project is trusted (#12707).
+    McpJson,
 }
 
 impl McpTier {
     /// A stable lowercase token for logs and diagnostics.
     ///
-    /// Test: `super::tests::config_tests::tier_tokens_are_stable`.
+    /// Test: `super::tests::config_tests::tier_tokens_are_stable`,
+    /// `super::tests::mcp_json_tests::a_trusted_project_loads_mcp_json_servers`.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Global => "global",
             Self::Project => "project",
+            Self::McpJson => "mcp_json",
         }
     }
 }
@@ -154,6 +170,9 @@ impl ProjectOverrides {
 pub struct ResolvedMcp {
     /// The global tier, before overrides.
     pub global: Vec<McpServerConfig>,
+    /// The trusted project's `.mcp.json` servers, decoded and expanded; empty
+    /// when the project is untrusted (#12707).
+    pub mcp_json: Vec<McpServerConfig>,
     /// The project's own table, as parsed.
     pub overrides: ProjectOverrides,
     /// The effective set, in resolver order.
@@ -263,28 +282,100 @@ pub fn read_project_overrides(project_root: &Path) -> (ProjectOverrides, Vec<Mcp
 /// statuses a caller renders and the servers it connects to from disagreeing.
 /// Test: `super::tests::config_tests` — the whole module.
 pub fn resolve_at(global_path: &Path, project_root: &Path) -> ResolvedMcp {
+    resolve_with(global_path, project_root, &|name: &str| {
+        std::env::var(name).ok()
+    })
+}
+
+/// [`resolve_at`] with the `${VAR}` lookup injected.
+///
+/// Why: #12707 — tests prove expansion and log hygiene without mutating the
+/// process environment.
+/// What: the merge order in the module doc. The `.mcp.json` servers are
+/// layered over the shared tier with `trusty_mcp::config::resolve` (a `Set`
+/// per server), and that combined list is the base the `mcp.toml` gate and the
+/// second `resolve` run against — the one resolver does all precedence.
+/// Test: `super::tests::mcp_json_tests::merge_precedence_closer_tier_wins`,
+/// `super::tests::mcp_json_tests::no_env_value_appears_in_log_output`.
+pub fn resolve_with(
+    global_path: &Path,
+    project_root: &Path,
+    env: super::mcp_json::EnvLookup<'_>,
+) -> ResolvedMcp {
     let (global, mut issues) = load_global(global_path);
+
+    // #12707: the `.mcp.json` tier, behind the project trust gate.
+    let mcp_json = load_mcp_json(global_path, project_root, env, &mut issues);
+    let mcp_json_sets: Vec<McpServerOverride> = mcp_json
+        .iter()
+        .cloned()
+        .map(McpServerOverride::Set)
+        .collect();
+    let base = trusty_mcp::config::resolve(&global, &mcp_json_sets);
+
     let (overrides, project_issues) = read_project_overrides(project_root);
     issues.extend(project_issues);
 
     let project_path = resolve_project_entry(project_root, PROJECT_MCP_FILE, EntryKind::File).path;
-    let (accepted, refused) = super::trust::gate(&global, &overrides, &project_path);
+    let (accepted, refused) = super::trust::gate(&base, &overrides, &project_path);
     issues.extend(refused);
 
     let overridden: Vec<&str> = accepted.iter().map(|o| o.name()).collect();
-    let servers = trusty_mcp::config::resolve(&global, &accepted);
+    let from_mcp_json: Vec<&str> = mcp_json.iter().map(|s| s.name.as_str()).collect();
+    let servers = trusty_mcp::config::resolve(&base, &accepted);
     let statuses = servers
         .iter()
-        .map(|server| grade(server, &overridden))
+        .map(|server| grade(server, &overridden, &from_mcp_json))
         .collect();
 
     ResolvedMcp {
         global,
+        mcp_json,
         overrides,
         servers,
         statuses,
         issues,
     }
+}
+
+/// Read, trust-gate, decode and expand `<project>/.mcp.json`.
+///
+/// Why: #12707 — the file is read before the trust check only to know whether
+/// it declares anything; nothing is decoded or expanded for an untrusted
+/// project, so its contents never reach a resolver, a spawn or a log line.
+/// What: no file, or no servers in it, is no servers and no issue. Untrusted:
+/// zero servers plus [`super::trust::mcp_json_refusal`]. Trusted: every entry
+/// that decodes and expands.
+/// Test: `super::tests::mcp_json_tests::a_trusted_project_loads_mcp_json_servers`,
+/// `super::tests::mcp_json_tests::an_untrusted_project_loads_none_and_warns`.
+fn load_mcp_json(
+    global_path: &Path,
+    project_root: &Path,
+    env: super::mcp_json::EnvLookup<'_>,
+    issues: &mut Vec<McpIssue>,
+) -> Vec<McpServerConfig> {
+    let path = super::mcp_json::path_for(project_root);
+    let (entries, read_issues) = super::mcp_json::read_entries(&path);
+    issues.extend(read_issues);
+    if entries.is_empty() {
+        return Vec::new();
+    }
+    let trust_file = super::trust::trusted_projects_path(global_path);
+    let (trusted, trust_issue) = super::trust::project_is_trusted(&trust_file, project_root);
+    issues.extend(trust_issue);
+    if !trusted {
+        let names: Vec<&str> = entries.iter().map(|(name, _)| name.as_str()).collect();
+        issues.push(super::trust::mcp_json_refusal(
+            &path,
+            &trust_file,
+            project_root,
+            &names,
+        ));
+        return Vec::new();
+    }
+    let (servers, decode_issues) = super::mcp_json::decode(&path, &entries, env);
+    issues.extend(decode_issues);
+    servers
 }
 
 /// One server's config-time [`ServerStatus`].
@@ -296,9 +387,13 @@ pub fn resolve_at(global_path: &Path, project_root: &Path) -> ResolvedMcp {
 /// unimplemented one.
 /// Test: `super::tests::config_tests::a_disabled_server_is_reported_not_dropped`,
 /// `super::tests::config_tests::a_remote_transport_is_reported_not_usable`.
-fn grade(server: &McpServerConfig, overridden: &[&str]) -> ServerStatus {
-    let tier = if overridden.contains(&server.name.as_str()) {
+fn grade(server: &McpServerConfig, overridden: &[&str], from_mcp_json: &[&str]) -> ServerStatus {
+    let name = server.name.as_str();
+    // #12707: the closest tier that supplied the winning entry.
+    let tier = if overridden.contains(&name) {
         McpTier::Project
+    } else if from_mcp_json.contains(&name) {
+        McpTier::McpJson
     } else {
         McpTier::Global
     };

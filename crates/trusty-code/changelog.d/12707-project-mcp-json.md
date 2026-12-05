@@ -1,0 +1,3 @@
+Added
+
+- `tcode` now loads the MCP servers in a project's Claude Code `.mcp.json` (stdio `command`/`args`/`env`, http/sse `type`/`url`/`headers`, `${VAR}` and `${VAR:-default}` expansion), but only for a trusted project. To trust a project, list its path in `trusted-projects.toml` beside the shared `servers.toml` (`projects = ["/path/to/repo"]`). An untrusted project loads none of them and warns with that instruction. Merge order: `servers.toml`, then `.mcp.json`, then `.trusty-code/mcp.toml`; the closer tier wins on a same-name server. An entry with an unsupported transport or an unset variable is skipped with a warning naming the server; expanded values are never logged (#12707).
