@@ -7,8 +7,8 @@
 //! with a private key the same way. The executing command never named the
 //! credential, so no rule saw it. Ruling 268: a script an agent runs gets the
 //! same credential-read refusal as the inline command.
-//! What: [`evaluate_script_body_secret_read`] finds every script a segment
-//! runs — an interpreter (`bash`, `sh`, `zsh`, `dash`, `ksh`, `source`, `.`,
+//! What: [`evaluate_script_body_secret_read_labelled`] finds every script a
+//! segment runs — an interpreter (`bash`, `sh`, `zsh`, `dash`, `ksh`, `source`, `.`,
 //! `python*`, `node`, `ruby`, `perl`) given a script operand, a file it loads
 //! as code (`node -r`, `ruby -r`, `bash --rcfile`), or its stdin redirected
 //! from a file, and a first word that is a path to a file — in the segment
@@ -101,8 +101,9 @@ use crate::commands::pm_guard_secret_read::{
 };
 // #8879: the bounded, fail-closed read lives in its own file (500-SLOC cap).
 // #10548: so do the rule classes and the refusal text.
+use crate::commands::pm_guard_architect_envfile::SECRET_FILE_READ_RULE;
 pub(crate) use crate::commands::pm_guard_secret_script_read::{
-    Body, Rule, Unread, deny_reason, read_script,
+    Body, COMPUTED_COMMAND_RULE, Rule, Unread, deny_reason, read_script,
 };
 #[cfg(test)]
 use crate::commands::pm_guard_secret_script_self::resolve_self_paths;
@@ -186,7 +187,23 @@ impl Candidate {
 /// `every_unread_class_refuses_8879`,
 /// `an_unresolvable_or_missing_script_refuses_8879`,
 /// `the_documented_residuals_allow`.
+// #10567: production calls the labelled form; the tests read the reason.
+#[cfg(test)]
 pub(crate) fn evaluate_script_body_secret_read(command: &str, cwd: &Path) -> Option<String> {
+    evaluate_script_body_secret_read_labelled(command, cwd).map(|(_, reason)| reason)
+}
+
+/// `evaluate_script_body_secret_read` (test-only, so not a doc link), with
+/// the audit label the refusal records: [`COMPUTED_COMMAND_RULE`] for a
+/// computed command word, else `SECRET_FILE_READ_RULE`.
+///
+/// Why: #10567 phase 2 — a computed command word is a parse refusal, not a
+/// secret read, so it names its own policy (GP-056). What: the same walk.
+/// Test: `a_computed_command_refusal_names_its_own_policy_10567`.
+pub(crate) fn evaluate_script_body_secret_read_labelled(
+    command: &str,
+    cwd: &Path,
+) -> Option<(&'static str, String)> {
     let mut seen = Vec::new();
     let bases = [cwd.to_path_buf()];
     // #10622: an env prefix or export on the invoking command reaches every
@@ -197,7 +214,14 @@ pub(crate) fn evaluate_script_body_secret_read(command: &str, cwd: &Path) -> Opt
             Ok(path) => judge_script(&path, interpreter, seg_bases, (0, git_env), &mut seen),
             Err(why) => Some((Rule::Unread(why), None)),
         };
-        rule.map(|(rule, inner)| deny_reason(word, inner.as_deref(), rule))
+        rule.map(|(rule, inner)| {
+            // #10567: a computed command word audits under its own label.
+            let label = match rule {
+                Rule::Unread(Unread::ComputedCommand) => COMPUTED_COMMAND_RULE,
+                _ => SECRET_FILE_READ_RULE,
+            };
+            (label, deny_reason(word, inner.as_deref(), rule))
+        })
     })
 }
 
@@ -619,6 +643,11 @@ mod fp_10567_tests;
 #[cfg(test)]
 #[path = "pm_guard_secret_script_parse_tests.rs"]
 mod parse_10567_tests;
+
+// #10567 option C: a same-line literal command word is not resolved; refused under GP-056.
+#[cfg(test)]
+#[path = "pm_guard_secret_script_bindings_tests.rs"]
+mod bindings_10567_tests;
 
 // #10548/#10672: the two reported refusals, rebuilt with synthetic fixtures.
 #[cfg(test)]

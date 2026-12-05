@@ -417,10 +417,29 @@ async fn outside_git_menu_reports_a_listing_failure_and_still_offers_the_options
 // ── dispatch_session_argv ────────────────────────────────────────────────────
 
 /// A non-`sessions` argv is an internal bug, not a silently different command.
-#[tokio::test]
-async fn outside_git_dispatch_rejects_a_non_session_argv() {
-    let client = reqwest::Client::new();
-    let out =
-        dispatch_session_argv(&client, "http://127.0.0.1:1", vec!["status".to_string()]).await;
+///
+/// #12722: the full-CLI parse needs a bounded ~2.02 MiB of stack in a debug
+/// build (measured, no recursion), so the test runs on its own thread with an
+/// explicit 8 MiB stack, the size of the real `tm` main thread, instead of
+/// relying on the process-wide `RUST_MIN_STACK` default.
+#[test]
+fn outside_git_dispatch_rejects_a_non_session_argv() {
+    let out = std::thread::Builder::new()
+        .stack_size(crate::test_support::TEST_THREAD_STACK_BYTES)
+        .spawn(|| {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("build a current-thread runtime");
+            let client = reqwest::Client::new();
+            rt.block_on(dispatch_session_argv(
+                &client,
+                "http://127.0.0.1:1",
+                vec!["status".to_string()],
+            ))
+        })
+        .expect("spawn the dispatch thread")
+        .join()
+        .expect("the dispatch thread");
     assert!(out.is_err(), "a non-sessions argv must be refused");
 }

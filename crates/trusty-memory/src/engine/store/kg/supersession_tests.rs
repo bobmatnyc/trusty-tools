@@ -112,7 +112,8 @@ fn percentiles(samples: &mut [Duration]) -> (u128, u128) {
 }
 
 /// See the module header. Asserts nothing about timing.
-#[tokio::test(flavor = "multi_thread")]
+// #12757: pin test runtime workers so parallel tests don't each spawn a core-sized runtime
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn kg_supersession_latency_profile() {
     if std::env::var_os(PROFILE_ENV).is_none() {
         return;

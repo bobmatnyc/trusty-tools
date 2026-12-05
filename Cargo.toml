@@ -112,7 +112,7 @@ trusty-code = { path = "crates/trusty-code", version = "0.8" }
 # new `ReplEvent::ToolInvocation` field is breaking pre-1.0).
 trusty-code-tui = { path = "crates/trusty-code-tui", version = "0.3" }
 trusty-agents-common = { path = "crates/trusty-agents-common", version = "0.11.0" }
-trusty-common = { path = "crates/trusty-common", version = "0.70.8" }
+trusty-common = { path = "crates/trusty-common", version = "0.71.0" }
 # #7521: secret storage and its on-demand socket (DOC-74 §15.2). Defaults off
 # here so each member names the features it needs (#5466 pattern).
 trusty-secrets = { path = "crates/trusty-secrets", version = "0.9", default-features = false }
@@ -549,7 +549,7 @@ pdf-extract = "0.12"
 # RUSTSEC-2026-0194/0195 (DoS, CVSS 7.5 each); 0.36 pulls patched
 # quick-xml >=0.41.
 # 0.38 requires zip ^9.0 (patched 9.0.5), clearing GHSA-m665-v7pm-7grj.
-calamine = "0.38"
+calamine = "0.39"
 # zip + quick-xml: OOXML (.docx) is a zip container around XML parts. Parsing
 # `word/document.xml` ourselves (rather than pulling in docx-rs) matches this
 # repo's own-the-parsing style and avoids a much larger dependency surface for

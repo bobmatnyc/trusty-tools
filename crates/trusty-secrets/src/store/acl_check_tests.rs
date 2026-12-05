@@ -183,3 +183,20 @@ fn check_reports_a_list_error_as_could_not_check_overall() {
     assert!(report.items.is_empty());
     assert_eq!(*fake.calls.borrow(), ["items"]);
 }
+
+/// A keychain that does not open is CouldNotCheck overall, never an empty clean report.
+// #12725: kills the `Unreadable::items` -> `Ok(vec![])` mutant (acl_check.rs:249).
+#[cfg(target_os = "macos")]
+#[test]
+fn check_stored_acls_reports_a_missing_keychain_as_could_not_check() {
+    let tmp = tempfile::TempDir::new().expect("tempdir");
+    let keychain = tmp.path().join("absent").join("none.keychain-db");
+    let report = super::check_stored_acls(Path::new(BINARY), Some(&keychain));
+    let AclOutcome::CouldNotCheck(reason) = &report.outcome else {
+        panic!("outcome {:?}, want CouldNotCheck", report.outcome);
+    };
+    assert!(reason.ends_with("nothing was changed"), "reason: {reason}");
+    assert_eq!(report.counts, AclCounts::default());
+    assert!(report.items.is_empty());
+    assert!(!keychain.exists(), "the check created the keychain");
+}

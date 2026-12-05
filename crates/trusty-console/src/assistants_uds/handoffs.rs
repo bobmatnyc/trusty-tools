@@ -50,6 +50,9 @@ pub const LEDGER_WINDOW_BYTES: u64 = 4 * 1024 * 1024;
 pub const TITLE_MAX_CHARS: usize = 60;
 
 /// Where a handoff went (`handoff/mod.rs` `Target`).
+///
+/// Test: `tests::the_ledger_mirror_matches_the_source`,
+/// `handoffs_serves_an_architect_target` (`tests/assistants_handoffs.rs`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Harness {
@@ -57,6 +60,10 @@ pub enum Harness {
     Tm,
     /// trusty-code.
     Tc,
+    /// The Architect.
+    // #12453 M22: `ta approve` hands off to the Architect; mirror it so the
+    // fold keeps that record instead of skipping it.
+    Architect,
 }
 
 /// A completion's outcome tag (`handoff/ledger.rs` `Outcome`); its other

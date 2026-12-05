@@ -418,12 +418,20 @@ pub fn resolve_context_window_with(model: &str, overrides: &super::RequestOverri
 /// every call site building an `AgentLoopConfig` ignored the agent's
 /// `[llm].max_tokens` entirely and the loop hard-coded a 1024-token cap,
 /// truncating any turn that needed to emit more (#run_task-maxtokens-bug).
-/// What: Returns `agent_config.llm.max_tokens` when set, else
-/// [`DEFAULT_MAX_TOKENS`]. There is no per-call `RunContext` override yet —
-/// the config-file value or the built-in default are the only two tiers.
+/// What: Returns `agent_config.llm.max_tokens` when set, else the default
+/// for `model`'s route (`super::output_limit::default_max_tokens`: Bedrock
+/// gets an agent-turn sized limit, every other route [`DEFAULT_MAX_TOKENS`]),
+/// clamped to the model's known maximum. There is no per-call `RunContext`
+/// override yet — the config-file value or the built-in default are the only
+/// two tiers.
 /// Test: `routing::tests::resolve_max_tokens_*`.
-pub fn resolve_max_tokens(agent_config: &AgentConfig) -> u32 {
-    agent_config.llm.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS)
+pub fn resolve_max_tokens(agent_config: &AgentConfig, model: &str) -> u32 {
+    // #12738: Bedrock turns were cut off at the shared 8192 default.
+    let limit = agent_config
+        .llm
+        .max_tokens
+        .unwrap_or_else(|| super::output_limit::default_max_tokens(model));
+    super::output_limit::clamp_to_model(model, limit)
 }
 
 /// Treat empty/whitespace-only strings as absent.
@@ -713,7 +721,7 @@ mod tests {
             },
             ..Default::default()
         };
-        assert_eq!(resolve_max_tokens(&config), 8192);
+        assert_eq!(resolve_max_tokens(&config, "openai/gpt-4o-mini"), 8192);
     }
 
     /// Falls back to `DEFAULT_MAX_TOKENS` when `[llm].max_tokens` is unset.
@@ -725,7 +733,15 @@ mod tests {
     #[test]
     fn resolve_max_tokens_falls_back_to_default() {
         let config = AgentConfig::default();
-        assert_eq!(resolve_max_tokens(&config), DEFAULT_MAX_TOKENS);
+        assert_eq!(
+            resolve_max_tokens(&config, "openai/gpt-4o-mini"),
+            DEFAULT_MAX_TOKENS
+        );
+        // #12738: a Bedrock slug gets the agent-turn limit, not 8192.
+        assert_eq!(
+            resolve_max_tokens(&config, "bedrock/us.amazon.ergo-1.0"),
+            super::super::output_limit::BEDROCK_DEFAULT_MAX_TOKENS
+        );
     }
 
     // ── #2308: resolve_context_window ───────────────────────────────────────

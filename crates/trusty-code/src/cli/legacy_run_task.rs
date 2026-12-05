@@ -44,7 +44,8 @@ use trusty_code::plugins::is_valid_namespaced_name;
 use trusty_code::run_task::{ExitCode, RunTaskParams, execute_run_task};
 
 /// Environment variable that overrides the engineer model for a single run (#1035).
-const ENGINEER_MODEL_ENV: &str = "TCODE_ENGINEER_MODEL";
+// #12707: one constant, shared with the daemon-path resolver.
+const ENGINEER_MODEL_ENV: &str = trusty_code::provider::ENGINEER_MODEL_ENV_VAR;
 
 /// Execute `tcode run-task`: run the PM→engineer pipeline and print the report.
 ///

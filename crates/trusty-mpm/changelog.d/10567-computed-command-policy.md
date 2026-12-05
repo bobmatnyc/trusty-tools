@@ -1,0 +1,2 @@
+Fixed
+- A PM guard refusal of a `sh -c`, `bash -c` or `eval` string whose command word is computed (`sh -c "$S/gate-log ..."`) now names its own policy, `[policy GP-056 computed-command; source: #10567]`, instead of GP-007 `secret-file-read`: no credential read was found. The guard still resolves no variable, including one the same command line set to a literal (`S=/opt/tools; sh -c "$S/gate-log ..."`), so every such string stays refused (#10567).

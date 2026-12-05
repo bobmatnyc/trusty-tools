@@ -88,6 +88,8 @@ const TM_HOOK_ARGV_TAILS: &[&str] = &[
     PM_GUARD_SHADOW_SUFFIX,
     // #10575: the PM's warn-only completion-evidence check.
     COMPLETION_EVIDENCE_SUFFIX,
+    // #9389: the PM's human-prompt capture.
+    CAPTURE_PROMPT_SUFFIX,
 ];
 
 /// The `statusLine.command` argv tail (`#4492`, `#7262`).
@@ -156,6 +158,12 @@ pub(crate) const STANDING_RULES_SUFFIX: &str = " hook --standing-rules";
 ///
 /// Test: `pm_sessions_register_the_turn_task_group_and_the_architect_does_not`.
 pub(crate) const TURN_TASK_SUFFIX: &str = " hook --turn-task";
+
+/// The `hook --capture-prompt` argv tail (#9389): the PM writer, the strip
+/// predicate and [`TM_HOOK_ARGV_TAILS`] read this one string.
+///
+/// Test: `pm_sessions_register_the_capture_group_and_the_architect_does_not`.
+pub(crate) const CAPTURE_PROMPT_SUFFIX: &str = " hook --capture-prompt";
 
 /// The `hook --pm-guard-shadow` argv tail (#11431): the PM and Architect
 /// writer, the strip predicate and [`TM_HOOK_ARGV_TAILS`] read this one string.

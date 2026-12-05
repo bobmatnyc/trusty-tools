@@ -876,7 +876,7 @@ async fn a_daemon_that_dies_at_start_names_its_log() {
     let dir = short_dir();
     let launcher =
         DaemonLauncher::program("/bin/sh").with_args(["-c", "echo daemon-boom >&2; exit 3"]);
-    let err = ask_home_in(&home, dir.path(), "hi", AskKind::Ask, &launcher)
+    let err = ask_home_in(&home, dir.path(), "hi", AskKind::Ask, None, &launcher)
         .await
         .unwrap_err();
     let log = instance_log_in(dir.path(), home.id());
@@ -895,7 +895,7 @@ async fn a_daemon_that_never_gets_ready_is_stopped() {
     let launcher = DaemonLauncher::program("/bin/sh")
         .with_args(["-c", "exec sleep 30"])
         .with_budget(Duration::from_millis(300));
-    let err = ask_home_in(&home, dir.path(), "hi", AskKind::Ask, &launcher)
+    let err = ask_home_in(&home, dir.path(), "hi", AskKind::Ask, None, &launcher)
         .await
         .unwrap_err();
     assert!(matches!(err, AskDaemonError::StartTimeout { .. }), "{err}");
@@ -1035,6 +1035,129 @@ async fn a_brief_in_the_request_runs_on_the_brief_model() {
     running.finish().await;
     let models: Vec<String> = llm.requests().iter().map(|r| r.model.clone()).collect();
     assert_eq!(models, ["brief/m", "everyday/m"]);
+}
+
+/// Ruling C contract (#12453 M23): a request WITHOUT `thread` keeps today's
+/// bytes, replays ask-turns.jsonl, appends to it, writes no thread file, and
+/// gets today's reply shape.
+#[tokio::test]
+async fn a_request_without_a_thread_behaves_as_before() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let dir = short_dir();
+    let socket = instance_socket_in(&dir.path().join("d"), home.id());
+    let llm = Arc::new(Scripted::new(vec![text("one"), text("two")]));
+    let running = serve(
+        &socket,
+        factory(&home, &llm, empty_servers(&tmp)),
+        own_uid(),
+        None,
+    )
+    .await;
+
+    let (line, sent) = super::client::request_line("First", None, AskKind::Ask).unwrap();
+    assert_eq!(
+        (line.as_str(), sent),
+        ("{\"protocol\":1,\"question\":\"First\"}\n", 1)
+    );
+    let reply = raw_ask(&socket, &line).await;
+    let mut keys: Vec<&str> = reply
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        ["answer", "daemon_pid", "outcome", "protocol"],
+        "{reply}"
+    );
+    assert_eq!(
+        (reply["protocol"].clone(), reply["outcome"].clone()),
+        (json!(1), json!("answer"))
+    );
+    let (line, _) = super::client::request_line("Second", None, AskKind::Ask).unwrap();
+    assert_eq!(raw_ask(&socket, &line).await["answer"], "two");
+    running.finish().await;
+
+    let turns = TurnLog::for_home(&home).read().unwrap();
+    let asked: Vec<&str> = turns.iter().map(|t| t.question.as_str()).collect();
+    assert_eq!(asked, ["First", "Second"]);
+    let second = &llm.requests()[1];
+    let roles: Vec<&str> = second.messages.iter().map(|m| m.role.as_str()).collect();
+    assert_eq!(
+        roles,
+        ["system", "user", "assistant", "user"],
+        "the log was replayed"
+    );
+    assert_eq!(second.messages[1].content.as_deref(), Some("First"));
+    assert!(
+        !home
+            .stores_dir()
+            .join(crate::ask::threads::THREADS_DIR)
+            .exists()
+    );
+}
+
+/// #12453 M23: a thread request goes at version 3, which a version-2 daemon
+/// refuses; this daemon answers it in the thread file and leaves
+/// ask-turns.jsonl alone.
+#[tokio::test]
+async fn a_thread_request_goes_at_version_3_and_writes_only_its_thread() {
+    let thread = crate::ask::ThreadRef {
+        origin: crate::ask::Origin::Architect,
+        key: "d-9".into(),
+    };
+    let (line, sent) =
+        super::client::thread_request_line("Decide.", None, AskKind::Ask, Some(&thread)).unwrap();
+    let value: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(sent, THREAD_PROTOCOL_VERSION);
+    assert_eq!(value["protocol"], 3, "{line}");
+    assert_eq!(
+        value["thread"],
+        json!({"origin": "architect", "key": "d-9"}),
+        "{line}"
+    );
+    let old = r#"{"protocol":2,"daemon_pid":1,"outcome":"error","kind":"protocol_mismatch","message":"m"}"#;
+    assert!(matches!(
+        parse_reply(old, sent).unwrap_err(),
+        AskDaemonError::ProtocolMismatch { ours: 3, theirs: 2 }
+    ));
+
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let dir = short_dir();
+    let socket = instance_socket_in(&dir.path().join("d"), home.id());
+    let llm = Arc::new(Scripted::new(vec![text("Named the blocker.")]));
+    let running = serve(
+        &socket,
+        factory(&home, &llm, empty_servers(&tmp)),
+        own_uid(),
+        None,
+    )
+    .await;
+    let reply = raw_ask(&socket, &line).await;
+    assert_eq!(
+        (reply["answer"].clone(), reply["protocol"].clone()),
+        (json!("Named the blocker."), json!(3))
+    );
+    // The same key again: the stored reply, no second model call.
+    assert_eq!(
+        raw_ask(&socket, &line).await["answer"],
+        "Named the blocker."
+    );
+    running.finish().await;
+
+    assert_eq!(llm.requests().len(), 1);
+    assert!(
+        !TurnLog::for_home(&home).path().exists(),
+        "no ask-turns.jsonl line"
+    );
+    let stored = crate::ask::ThreadStore::for_home(&home)
+        .load(&thread)
+        .unwrap();
+    assert_eq!(stored.expect("thread file").turns.len(), 1);
 }
 
 /// A `MakeWriter` that keeps every formatted log line in memory.

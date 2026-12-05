@@ -152,9 +152,10 @@ fn every_r3_bypass_is_refused_and_a_script_operand_passes_under_each_bypass() {
             assert!(out.contains("\"deny\""), "{command} {bypass:?}: {out}");
             // #10665: a whole-server kill is refused first by its own floor.
             let mut floor = out.contains("#9001") || out.contains("#10665");
-            // #10567: tree-sitter parse refusal (#8879) may fire before the tmux floor; either deny is correct
+            // #10567: tree-sitter parse refusal (#8879) may fire before the tmux floor; either deny is correct.
+            // Phase 2: a computed command word refuses under its own policy, GP-056.
             if command.starts_with("read -d ''") {
-                floor = floor || out.contains("#8879");
+                floor = floor || out.contains("#8879") || out.contains("GP-056 computed-command");
             }
             assert!(floor, "{command} {bypass:?}: {out}");
         }

@@ -34,6 +34,7 @@ use super::divert_hooks::{divert_hook_groups, is_divert_hook_command};
 use super::prompt_feedback_hooks::{is_prompt_feedback_hook_command, prompt_feedback_hook_groups};
 use super::settings::{PM_GUARD_SUFFIX, TRUSTY_MEMORY_HOOKS, pm_guard_hook_value};
 // #11398: the PM-only per-turn task stamp.
+use super::prompt_capture_hooks::{is_prompt_capture_hook_command, push_prompt_capture_group};
 use super::shadow_guard_hooks::{is_shadow_guard_hook_command, push_shadow_guard_group};
 use super::turn_task_hooks::{is_turn_task_hook_command, push_turn_task_group};
 // #10575: the PM-only warn-only completion-evidence `Stop` check.
@@ -174,7 +175,8 @@ pub(super) fn project_managed_hook_additions_with_pm_guard(
 /// and appends [`push_prompt_hook_groups`] then (#10960)
 /// [`push_standing_rules_groups`] last, so every other group keeps its bytes
 /// and position. #11398: `None` (a PM) appends the
-/// [`push_turn_task_group`] `UserPromptSubmit` group last; `Some` never does.
+/// [`push_turn_task_group`] `UserPromptSubmit` group last, after (#9389)
+/// [`push_prompt_capture_group`]; `Some` never does.
 /// #11431: every profile appends [`push_shadow_guard_group`] onto
 /// `PreToolUse` right after the egress guard.
 /// Test: `architect_hook_settings_golden`, `pm_session_registers_no_ticket_handler`.
@@ -291,6 +293,9 @@ pub(super) fn project_managed_hook_additions_for_profile(
     }
     // #11398: the turn-task stamp, PM sessions only, appended last.
     if let (None, Some(hooks_obj)) = (architect, hooks.as_object_mut()) {
+        // #9389: the human-prompt capture, PM only, no toggle; before the
+        // turn-task stamp, which stays the last `UserPromptSubmit` group.
+        push_prompt_capture_group(hooks_obj, &exe);
         push_turn_task_group(hooks_obj, &exe);
         // #10575: appended last onto `Stop`.
         push_completion_evidence_group(hooks_obj, &exe);
@@ -398,6 +403,8 @@ pub(super) fn is_project_managed_hook_command(cmd: &str) -> bool {
         || is_completion_evidence_hook_command(cmd)
         // #11431: replaced on relaunch, never duplicated.
         || is_shadow_guard_hook_command(cmd)
+        // #9389: replaced on relaunch, stripped on a flip to the Architect.
+        || is_prompt_capture_hook_command(cmd)
 }
 
 /// Recognise a hook command only the PROJECT tier ever writes.
