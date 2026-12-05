@@ -619,9 +619,13 @@ describe('production build', () => {
 		}
 	});
 
-	it('shows the Architect video placeholder and its screenshots or their boxes', () => {
+	// Owner ruling D28: no film footage on the site, so the Architect names no
+	// video and renders no video box. The video branches are pinned on a fixture
+	// in `src/lib/components/ArticleMedia.test.ts`.
+	it('renders no video box on the Architect page, and rewrites bare-slug links', () => {
 		const html = readFileSync(path.join(STATIC, 'articles/the-architect.html'), 'utf8');
-		expect(html).toContain('Video coming');
+		expect(html).not.toContain('Video coming');
+		expect(html).not.toContain('<video');
 		const factory = readFileSync(path.join(STATIC, 'articles/factory-mode.html'), 'utf8');
 		expect(factory, 'a bare-slug link rewritten').toContain('href="/articles/the-architect"');
 	});

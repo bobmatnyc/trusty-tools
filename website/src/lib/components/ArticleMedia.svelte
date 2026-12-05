@@ -6,8 +6,8 @@
 	 * What: the hero image when its URL is mapped (a hero with no URL renders
 	 * nothing), then the video when its URL is mapped, else a "Video coming"
 	 * box when the article names a video.
-	 * Test: `src/lib/articles/articles.test.ts` covers the URL resolution;
-	 * `tests/build-smoke.test.ts` checks the placeholder on the built page.
+	 * Test: `ArticleMedia.test.ts` (hero, video, "Video coming" box);
+	 * `src/lib/articles/articles.test.ts` covers the URL resolution.
 	 */
 	import type { Article } from '$lib/articles/articles';
 
