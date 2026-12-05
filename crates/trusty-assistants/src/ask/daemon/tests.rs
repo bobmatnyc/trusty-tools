@@ -19,7 +19,7 @@ use tokio::task::JoinHandle;
 use super::client::{ask_home_in, parse_reply};
 use super::*;
 use crate::ask::tests::{Scripted, empty_servers, instance, text, tool_call};
-use crate::ask::{AskEngine, AskKind, OKG_SEARCH_TOOL_NAME, TurnLog};
+use crate::ask::{AskEngine, AskKind, OKG_SEARCH_TOOL_NAME, SharedMcp, TurnLog};
 use trusty_code::llm::{ChatRequest, ChatResponse, InferenceAdapter, InferenceError};
 use trusty_code::task::mock_llm::{WAIT_ECHO_ANSWER, WAIT_SLICE, WAIT_SLICES, WaitEchoLlmClient};
 
@@ -66,6 +66,16 @@ async fn serve(
     own_uid: u32,
     health: Option<PathBuf>,
 ) -> Running {
+    serve_with(socket, factory, own_uid, health, SharedMcp::default()).await
+}
+
+async fn serve_with(
+    socket: &Path,
+    factory: EngineFactory,
+    own_uid: u32,
+    health: Option<PathBuf>,
+    mcp: SharedMcp,
+) -> Running {
     let Bound::Serving(daemon) = bind(socket).await.expect("bind") else {
         panic!("socket already served");
     };
@@ -74,6 +84,7 @@ async fn serve(
     let options = ServeOptions {
         health_socket: health,
         own_uid,
+        mcp,
     };
     let lease = async move {
         let _ = lease_rx.await;
@@ -1118,4 +1129,140 @@ fn the_ready_log_line_carries_epoch_ms_and_pid() {
     for parsed in [": serving ", " as pid ", ": pid ", " exited ("] {
         assert!(!line.contains(parsed), "{parsed:?} in {line}");
     }
+}
+
+/// Serve with `mcp` as the daemon's shared MCP set, as `run_daemon` does.
+async fn serve_sharing(socket: &Path, factory: EngineFactory, mcp: SharedMcp) -> Running {
+    serve_with(socket, factory, own_uid(), None, mcp).await
+}
+
+/// #12453: a stdio MCP server that logs its pid to `pids` and answers the
+/// handshake. The first one then reads 4 KiB into `partial` and stops
+/// reading, so a larger request blocks mid-write; later ones answer each
+/// `tools/call` with `fresh-gen-<n>`, `n` being their start count.
+fn generation_server(pids: &Path, partial: &Path) -> String {
+    format!(
+        r#"#!/bin/sh
+echo $$ >> '{pids}'
+gen=$(wc -l < '{pids}' | tr -d ' ')
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{{"jsonrpc":"2.0","id":%s,"result":{{"protocolVersion":"2024-11-05","capabilities":{{}},"serverInfo":{{"name":"fake","version":"0.1.0"}}}}}}\n' "$id"
+      ;;
+    *'"method":"tools/list"'*)
+      printf '{{"jsonrpc":"2.0","id":%s,"result":{{"tools":[{{"name":"search","description":"fake","inputSchema":{{"type":"object","properties":{{}}}}}}]}}}}\n' "$id"
+      if [ "$gen" = 1 ]; then head -c 4096 > '{partial}'; exec sleep 3600; fi
+      ;;
+    *'"method":"tools/call"'*)
+      printf '{{"jsonrpc":"2.0","id":%s,"result":{{"content":[{{"type":"text","text":"fresh-gen-%s"}}]}}}}\n' "$id" "$gen"
+      ;;
+  esac
+done
+"#,
+        pids = pids.display(),
+        partial = partial.display(),
+    )
+}
+
+/// True once `pid` no longer runs (gone, or a zombie awaiting its reaper).
+fn process_gone(pid: &str) -> bool {
+    let out = std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", pid])
+        .output()
+        .expect("ps");
+    let stat = String::from_utf8_lossy(&out.stdout);
+    stat.trim().is_empty() || stat.trim_start().starts_with('Z')
+}
+
+/// Poll `ready` every 20 ms for at most `bound`.
+async fn until(bound: Duration, mut ready: impl FnMut() -> bool) -> bool {
+    let deadline = tokio::time::Instant::now() + bound;
+    while tokio::time::Instant::now() < deadline {
+        if ready() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    ready()
+}
+
+/// #12453: a hang-up while a large MCP tool call is half written drops the
+/// daemon's shared MCP set: the old stdio child is killed, and the next ask
+/// starts a fresh one whose tool call answers, instead of writing behind the
+/// old child's partial frame.
+#[tokio::test]
+async fn a_hang_up_mid_tool_call_replaces_the_shared_mcp_set() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let dir = short_dir();
+    let socket = instance_socket_in(&dir.path().join("d"), home.id());
+    let (pids, partial) = (tmp.path().join("pids"), tmp.path().join("partial"));
+    let script = tmp.path().join("trusty-search.sh");
+    trusty_common::exec_stub::write_executable(&script, generation_server(&pids, &partial))
+        .expect("write server");
+    let servers = tmp.path().join("servers.toml");
+    std::fs::write(
+        &servers,
+        format!(
+            "[[servers]]\nname = \"trusty-search\"\n[servers.transport]\ntype = \"stdio\"\ncommand = {:?}\n",
+            script.display().to_string()
+        ),
+    )
+    .expect("write servers.toml");
+    let tool = "mcp__trusty-search__search";
+    let large = "x".repeat(1 << 20);
+    let llm = Arc::new(Scripted::new(vec![
+        tool_call(tool, json!({ "query": large })),
+        tool_call(tool, json!({ "query": "small" })),
+        text("fresh answered"),
+    ]));
+    let mcp = SharedMcp::default();
+    let factory: EngineFactory = {
+        let (home, llm, mcp) = (home.clone(), Arc::clone(&llm), mcp.clone());
+        Arc::new(move || {
+            let llm: Arc<dyn InferenceAdapter> = llm.clone();
+            Ok(AskEngine::new(home.clone(), llm)
+                .with_mcp_config(servers.clone())
+                .with_shared_mcp(mcp.clone()))
+        })
+    };
+    let running = serve_sharing(&socket, factory, mcp).await;
+
+    let mut stream = trusty_common::uds::connect_hardened(&socket)
+        .await
+        .expect("connect");
+    let request = json!({ "protocol": PROTOCOL_VERSION, "question": "Search big" });
+    stream
+        .write_all(format!("{request}\n").as_bytes())
+        .await
+        .expect("send");
+    let half_written = until(Duration::from_secs(10), || {
+        std::fs::read_to_string(&partial).is_ok_and(|p| p.contains("tools/call"))
+    })
+    .await;
+    assert!(half_written, "the large tool call reached the first child");
+    let first_pid = std::fs::read_to_string(&pids).expect("pids");
+    let first_pid = first_pid.lines().next().expect("first pid").to_string();
+    drop(stream);
+
+    let next = tokio::time::timeout(Duration::from_secs(20), ask_at(&socket, "Search again"))
+        .await
+        .expect("the next ask answered before the old child's call bound")
+        .expect("the next ask is answered");
+    assert_eq!(next, "fresh answered");
+    let requests = llm.requests();
+    let last = serde_json::to_string(&requests[2].messages).expect("serialise");
+    assert!(
+        last.contains("fresh-gen-2"),
+        "a fresh child answered: {last}"
+    );
+    assert!(
+        until(Duration::from_secs(5), || process_gone(&first_pid)).await,
+        "the old MCP child {first_pid} still runs"
+    );
+
+    let summary = running.finish().await;
+    assert_eq!((summary.abandoned, summary.answered), (1, 1), "{summary:?}");
 }

@@ -22,7 +22,7 @@ use super::{
     AskDaemonError, AskReply, AskRequest, MAX_LINE_BYTES, MIN_PROTOCOL_VERSION, OwnedSocketPath,
     PROTOCOL_VERSION, ReplyErrorKind, ReplyOutcome,
 };
-use crate::ask::{AskEngine, AskError};
+use crate::ask::{AskEngine, AskError, SharedMcp};
 
 /// Builds the engine for one ask. A fresh engine per ask gives each ask its
 /// own adapter state; the turn log carries the context.
@@ -55,6 +55,8 @@ pub struct ServeOptions {
     pub health_socket: Option<PathBuf>,
     /// The uid a peer must have. Production passes this process's uid.
     pub own_uid: u32,
+    /// #12453: the MCP set `factory`'s engines share; reset after a dropped ask.
+    pub mcp: SharedMcp,
 }
 
 /// Why [`BoundDaemon::serve`] returned.
@@ -168,6 +170,8 @@ impl Drop for ConnGuard {
 /// State every connection handler shares.
 struct Shared {
     factory: EngineFactory,
+    /// #12453: the engines' shared MCP set, reset when a started ask is dropped.
+    mcp: SharedMcp,
     /// One ask at a time per instance: the turn log has one writer.
     ask_lock: Mutex<()>,
     stop: watch::Receiver<bool>,
@@ -221,6 +225,7 @@ impl BoundDaemon {
         let activity = Arc::new(Activity::default());
         let shared = Arc::new(Shared {
             factory,
+            mcp: options.mcp.clone(),
             ask_lock: Mutex::new(()),
             stop: stop_rx,
             counts: std::sync::Mutex::new(ServeSummary {
@@ -394,8 +399,11 @@ fn admit(stream: UnixStream, own_uid: u32, activity: &Arc<Activity>, shared: &Ar
 /// pay for a model call nobody reads and log its answer.
 /// What: on the client's EOF or the daemon's stop, the ask future is dropped
 /// at once, cancelling any call in flight; no answer is logged for it and it
-/// counts as `abandoned`.
+/// counts as `abandoned`. When the dropped ask held the ask lock, the shared
+/// MCP set is reset first, so a tool call cut mid-frame never reaches the
+/// next ask and the old stdio children are killed.
 /// Test: `super::tests::a_hang_up_mid_model_call_drops_the_call_and_logs_nothing`,
+/// `super::tests::a_hang_up_mid_tool_call_replaces_the_shared_mcp_set`,
 /// `super::tests::a_client_disconnect_cancels_its_ask`.
 async fn handle(stream: UnixStream, shared: &Shared) {
     let (read, mut write) = stream.into_split();
@@ -424,8 +432,10 @@ async fn handle(stream: UnixStream, shared: &Shared) {
     let protocol = request.protocol;
 
     let cancel = Arc::new(AtomicBool::new(false));
+    // #12453: set once the ask holds the lock and may touch the MCP set.
+    let began = AtomicBool::new(false);
     // #12453: boxed, so `drop(work)` below drops the ask itself.
-    let mut work = Box::pin(run_ask(shared, request, Arc::clone(&cancel)));
+    let mut work = Box::pin(run_ask(shared, request, Arc::clone(&cancel), &began));
     let finished = tokio::select! {
         result = &mut work => Some(result),
         () = client_gone(&mut read, &mut stop) => None,
@@ -436,6 +446,11 @@ async fn handle(stream: UnixStream, shared: &Shared) {
         // synchronous, so a drop lands before it or after it, never inside it.
         // The flag still reaches any holder of a clone the drop cannot reach.
         cancel.store(true, Ordering::SeqCst);
+        // #12453: reset before the drop releases the ask lock, so the next
+        // ask can only see the fresh cell; the drop then frees the old set.
+        if began.load(Ordering::SeqCst) {
+            shared.mcp.reset();
+        }
         drop(work);
         let ended = if *stop.borrow() {
             "dropped: daemon stopping"
@@ -495,8 +510,10 @@ async fn run_ask(
     shared: &Shared,
     request: AskRequest,
     cancel: Arc<AtomicBool>,
+    began: &AtomicBool,
 ) -> Result<String, AskError> {
     let _turn = shared.ask_lock.lock().await;
+    began.store(true, Ordering::SeqCst);
     // A client that left while queued never reaches the model.
     if cancel.load(Ordering::SeqCst) {
         return Err(AskError::Cancelled);
