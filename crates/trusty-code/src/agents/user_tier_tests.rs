@@ -210,3 +210,26 @@ fn base_templates_are_not_listed_from_the_user_tier() {
         .collect();
     assert_eq!(names, ["ops-helper"]);
 }
+
+/// #12707: on case-insensitive APFS `Engineer` opens the deployed
+/// `engineer.md`; the classifier must still see a roster copy, so the bundled
+/// Ergo engineer answers.
+#[test]
+fn mixed_case_roster_name_keeps_the_ergo_override() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let project = tmp.path().join("project/.claude/agents");
+    let (_claude, mpm, dirs) = home_tiers(tmp.path());
+    write_framework_copy(&mpm, "engineer");
+
+    assert!(is_framework_roster_copy(
+        &mpm.join("engineer.md"),
+        "Engineer"
+    ));
+    let cfg = resolve_agent_with_user_tier(&project, &dirs, "Engineer").expect("Engineer");
+    assert_eq!(
+        cfg.agent.model.as_deref(),
+        Some("bedrock/us.amazon.ergo-1.0")
+    );
+    let grant = allowed(&cfg).expect("engineer has an allowlist");
+    assert!(grant.iter().any(|t| t == "use_skill"), "{grant:?}");
+}

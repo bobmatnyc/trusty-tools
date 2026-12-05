@@ -377,9 +377,11 @@ pub fn resolve_agent_with_user_tier(
         return Ok(cfg);
     }
 
+    // #12707: the roster classifier ignores ASCII case, so the bundled lookup
+    // does too; `Engineer` gets the bundled engineer, never the MPM copy.
     if let Some(embedded) = crate::assets::DEFAULT_AGENTS
         .iter()
-        .find(|a| a.name() == name)
+        .find(|a| a.name().eq_ignore_ascii_case(name))
     {
         match embedded {
             crate::assets::EmbeddedAgent::Direct { name: n } => {

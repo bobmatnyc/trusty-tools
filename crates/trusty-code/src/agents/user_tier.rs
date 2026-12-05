@@ -80,9 +80,11 @@ pub fn discover_user_agents(dirs: &[PathBuf]) -> Vec<(String, PathBuf, AgentConf
 /// `agents::user_tier::user_tier_tests::framework_research_copy_keeps_the_unrestricted_grant`,
 /// `agents::user_tier::user_tier_tests::user_authored_roster_name_still_overrides`.
 pub fn is_framework_roster_copy(path: &Path, name: &str) -> bool {
+    // #12707: ignore ASCII case — case-insensitive APFS opens `engineer.md`
+    // for `Engineer`.
     if !crate::assets::DEFAULT_AGENTS
         .iter()
-        .any(|a| a.name() == name)
+        .any(|a| a.name().eq_ignore_ascii_case(name))
     {
         return false;
     }
