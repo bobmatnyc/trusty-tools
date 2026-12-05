@@ -358,7 +358,9 @@ async fn an_already_parked_index_is_reported_not_parked_again() {
 /// The blocking entry `tm doctor --fix` calls runs inside a tokio runtime
 /// without panicking, against the socket `TRUSTY_SEARCH_SOCKET` names (#9664).
 #[tokio::test(flavor = "multi_thread")]
+// #12689: the default key, and the search socket it writes.
 #[serial_test::serial]
+#[serial_test::serial(search_socket)]
 async fn the_blocking_entry_runs_inside_a_runtime() {
     let resolve = resolved(serde_json::json!([dup("a-wt", "worktree", "/wt/a", false)]));
     let (d, parks) = daemon(Ok(map_body(&[])), resolve, Park::Ok).await;
