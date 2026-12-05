@@ -412,6 +412,9 @@ async fn daemon_rows(daemon: &trusty_mpm::client::DaemonClient) -> Vec<DoctorChe
     );
     // #8454 S2c: read-only channel route policy rows, each load bounded.
     rows.extend(super::doctor_channels::channel_rows().await);
+    // #12715: one row per live session's MCP server older than its binary.
+    let drift = tokio::task::spawn_blocking(super::mcp_drift_hook::doctor_rows).await;
+    rows.extend(drift.unwrap_or_default());
     rows
 }
 

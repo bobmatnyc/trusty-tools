@@ -613,6 +613,11 @@ pub(crate) async fn hook(client: &reqwest::Client, url: &str) -> anyhow::Result<
     // fires once per session and the claim resolves a git-owned project root.
     if event == "SessionStart" && !session_id.is_empty() {
         trusty_mpm::core::savings_sidecar::emit_staged_row_for_session(&session_id);
+        // #12715: record the versions this session's MCP servers launch with.
+        super::mcp_drift_hook::on_session_start(&session_id, stdin_payload.as_ref());
+    }
+    if event == "SessionEnd" && !session_id.is_empty() {
+        super::mcp_drift_hook::on_session_end(&session_id); // #12715
     }
 
     let tool_name = stdin_payload
