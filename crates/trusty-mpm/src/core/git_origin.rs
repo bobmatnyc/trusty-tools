@@ -12,6 +12,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::core::bounded_proc::BoundedError;
+
 /// Confirm git reads the repository rooted at `path`, when one is rooted there.
 ///
 /// Why: `git config --get` answers from whatever repository DISCOVERY finds,
@@ -47,7 +49,7 @@ fn ensure_repo_rooted_at(path: &Path) -> Result<(), String> {
         .args(["rev-parse", "--show-toplevel"]);
     // #12689: bounded; a timeout is `Err`, and in a doctor row `Unknown`.
     let out = crate::core::doctor_bounded::run_git_probe(cmd)
-        .map_err(|e| format!("`git rev-parse` in '{}' {e}", path.display()))?;
+        .map_err(|e| probe_error("rev-parse --show-toplevel", path, &e))?;
 
     if !out.status.success() {
         return Err(format!(
@@ -71,6 +73,24 @@ fn ensure_repo_rooted_at(path: &Path) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// The error a failed origin `git` read surfaces, naming the call (#12689).
+///
+/// Why: `tm launch` prints this string as its refusal; a timeout must name the
+/// `git` call that hung and its budget, so the operator knows what to probe.
+/// What: `` `git <call>` in '<path>' `` then, for a timeout, "did not answer
+/// within <n> s and was killed", else the [`BoundedError`] text.
+/// Test: `a_timed_out_origin_read_names_the_git_call_and_budget_12689`.
+fn probe_error(call: &str, path: &Path, e: &BoundedError) -> String {
+    match e {
+        BoundedError::TimedOut => format!(
+            "`git {call}` in '{}' did not answer within {} s and was killed (#12689)",
+            path.display(),
+            crate::core::doctor_bounded::git_probe_budget().as_secs()
+        ),
+        other => format!("`git {call}` in '{}' {other}", path.display()),
+    }
 }
 
 /// Read the `remote.origin.url` from a git repository at `path`.
@@ -113,12 +133,8 @@ pub fn get_origin_url(path: &Path) -> Result<Option<String>, String> {
         .args(["config", "--get", "remote.origin.url"]);
     // #12689: bounded; a timeout is `Err` (never "no origin"), and in a
     // doctor row `Unknown`.
-    let out = crate::core::doctor_bounded::run_git_probe(cmd).map_err(|e| {
-        format!(
-            "`git config --get remote.origin.url` in '{}' {e}",
-            path.display()
-        )
-    })?;
+    let out = crate::core::doctor_bounded::run_git_probe(cmd)
+        .map_err(|e| probe_error("config --get remote.origin.url", path, &e))?;
 
     match out.status.code() {
         Some(0) => {
@@ -183,4 +199,25 @@ pub(crate) fn effective_remote_urls(path: &Path, push: bool) -> Result<Vec<Strin
         ));
     }
     Ok(urls)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #12689: a timed-out origin read names the `git` call and the 10 s
+    /// non-doctor budget in the error `tm launch` prints.
+    #[test]
+    fn a_timed_out_origin_read_names_the_git_call_and_budget_12689() {
+        let path = Path::new("/tmp/repo");
+        for call in [
+            "config --get remote.origin.url",
+            "rev-parse --show-toplevel",
+        ] {
+            let msg = probe_error(call, path, &BoundedError::TimedOut);
+            assert!(msg.contains(&format!("`git {call}`")), "{msg}");
+            assert!(msg.contains("within 10 s"), "{msg}");
+            assert!(msg.contains("/tmp/repo"), "{msg}");
+        }
+    }
 }

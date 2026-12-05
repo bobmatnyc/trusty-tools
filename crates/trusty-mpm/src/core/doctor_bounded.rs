@@ -153,6 +153,18 @@ pub const GIT_PROBE_BUDGET: Duration = Duration::from_secs(3);
 /// healthy answer keeps a slow host from turning into a refused launch.
 pub const GIT_READ_BUDGET: Duration = Duration::from_secs(10);
 
+/// The budget [`run_git_probe`] gives a `git` read on this thread (#12689).
+///
+/// What: [`GIT_PROBE_BUDGET`] inside a doctor row, else [`GIT_READ_BUDGET`].
+/// Test: `a_timed_out_origin_read_names_the_git_call_and_budget_12689`.
+pub fn git_probe_budget() -> Duration {
+    if in_doctor_row() {
+        GIT_PROBE_BUDGET
+    } else {
+        GIT_READ_BUDGET
+    }
+}
+
 /// Run one short `git` read with a budget, for every caller (#12689).
 ///
 /// Why: `harness_root`, `push_guard` and `git_origin` each ran `git` with
@@ -175,12 +187,7 @@ pub fn run_git_probe(
         return Err(BoundedError::TimedOut);
     }
     cmd.stdin(std::process::Stdio::null());
-    let budget = if in_row {
-        GIT_PROBE_BUDGET
-    } else {
-        GIT_READ_BUDGET
-    };
-    let out = run_bounded(cmd, budget);
+    let out = run_bounded(cmd, git_probe_budget());
     if in_row && matches!(out, Err(BoundedError::TimedOut)) {
         note_child_timeout();
     }
