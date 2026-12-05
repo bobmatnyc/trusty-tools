@@ -668,3 +668,7 @@ mod tests {
         assert!(validate_excludes(&names(&["node_modules", "*.lock"])).is_ok());
     }
 }
+
+#[cfg(test)]
+#[path = "docstore_dotdir_tests.rs"]
+mod dotdir_tests;
