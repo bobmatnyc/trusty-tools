@@ -9,6 +9,8 @@
 //! home, one whose home holds a framework-owned copy (`model: sonnet`,
 //! `tools: [Read]`) of every `MPM_ROSTER_AGENTS` name — answer
 //! `agents.describe` with the same model and tool grant for every roster name.
+//! #12779: a second test pins that `<home>/.claude` is no user tier unless
+//! `CLAUDE_CONFIG_DIR` or the install file names it.
 //! Test: this file IS the test.
 
 use crate::support;
@@ -64,4 +66,76 @@ async fn framework_roster_copies_in_the_process_tier_keep_bundled_parity() {
             .is_some_and(|a| a.iter().any(|t| t == "use_skill")),
         "{engineer:?}"
     );
+}
+
+/// Write `<dir>/agents/<name>.md` and `<dir>/skills/<name>-skill/SKILL.md`.
+fn write_agent_and_skill(dir: &std::path::Path, name: &str, desc: &str) {
+    let agents = dir.join("agents");
+    let skill = dir.join("skills").join(format!("{name}-skill"));
+    std::fs::create_dir_all(&agents).expect("mkdir agents");
+    std::fs::create_dir_all(&skill).expect("mkdir skill");
+    std::fs::write(
+        agents.join(format!("{name}.md")),
+        format!("---\nname: {name}\ndescription: {desc}\n---\n\nBody.\n"),
+    )
+    .expect("write agent");
+    std::fs::write(
+        skill.join("SKILL.md"),
+        format!("---\nname: {name}-skill\ndescription: {desc}\n---\nBody.\n"),
+    )
+    .expect("write skill");
+}
+
+/// `agents.list` / `skills.list` names and whether `agents.describe` loads `name`.
+async fn tier_view(home: &std::path::Path, name: &str) -> (Vec<String>, Vec<String>, bool) {
+    let project = tempfile::tempdir().expect("project");
+    let home_env = home.display().to_string();
+    // `env_clear` in the spawn: no CLAUDE_CONFIG_DIR reaches the child.
+    let mut daemon = StdioSession::spawn_with_mock_llm_variant_and_envs(
+        project.path(),
+        trusty_code::task::mock_llm::MOCK_LLM_ECHO,
+        &[("HOME", home_env.as_str())],
+    );
+    let names = |v: &Value, key: &str| -> Vec<String> {
+        v["result"][key]
+            .as_array()
+            .unwrap_or_else(|| panic!("{key}: {v}"))
+            .iter()
+            .filter_map(|e| e["name"].as_str().map(str::to_string))
+            .collect()
+    };
+    let agents = names(&daemon.call(1, "agents.list", json!({})).await, "agents");
+    let skills = names(&daemon.call(2, "skills.list", json!({})).await, "skills");
+    let described = daemon
+        .call(3, "agents.describe", json!({ "name": name }))
+        .await;
+    (agents, skills, described["error"].is_null())
+}
+
+/// #12779 (D3g): outside a tm session, with no `CLAUDE_CONFIG_DIR` and no
+/// install-file `claude_config_dir`, an agent and a skill present only in
+/// `<home>/.claude` are neither listed nor loadable; the same names in the
+/// MPM tier are.
+#[tokio::test]
+async fn home_claude_dir_is_not_a_user_tier_without_an_explicit_config_dir() {
+    let name = "d3g-probe";
+    let claude_only = tempfile::tempdir().expect("home");
+    write_agent_and_skill(&claude_only.path().join(".claude"), name, "CLAUDE");
+    let (agents, skills, loads) = tier_view(claude_only.path(), name).await;
+    assert!(!agents.iter().any(|n| n == name), "{agents:?}");
+    assert!(!skills.iter().any(|n| n == "d3g-probe-skill"), "{skills:?}");
+    assert!(!loads, "agents.describe loaded a ~/.claude-only agent");
+
+    let mpm_only = tempfile::tempdir().expect("home");
+    write_agent_and_skill(
+        &mpm_only
+            .path()
+            .join(".trusty-tools/trusty-mpm/claude-config"), // path-literal: allow (fixture: the documented layout, named by hand)
+        name,
+        "MPM",
+    );
+    let (agents, skills, loads) = tier_view(mpm_only.path(), name).await;
+    assert!(agents.iter().any(|n| n == name), "{agents:?}");
+    assert!(skills.iter().any(|n| n == "d3g-probe-skill"), "{skills:?}");
+    assert!(loads, "agents.describe did not load the MPM-tier agent");
 }
