@@ -151,6 +151,7 @@ scripts/test_dashboard_media_ids.py	tests/test_dashboard_media_ids.py
 scripts/test_dashboard_meters.py	tests/test_dashboard_meters.py
 scripts/test_dashboard_mobile.py	tests/test_dashboard_mobile.py
 scripts/test_dashboard_mode.py	tests/test_dashboard_mode.py
+scripts/test_dashboard_nofile.py	tests/test_dashboard_nofile.py
 scripts/test_dashboard_progress.py	tests/test_dashboard_progress.py
 scripts/test_dashboard_pruned.py	tests/test_dashboard_pruned.py
 scripts/test_dashboard_qualified.py	tests/test_dashboard_qualified.py
