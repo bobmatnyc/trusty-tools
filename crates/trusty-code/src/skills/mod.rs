@@ -481,7 +481,11 @@ mod tests {
             "# Alpha\nbody\n",
         );
 
-        let skills = discover_skill_metadata(tmp.path());
+        // #12707: the defaults are unioned in; keep only the disk skills.
+        let skills: Vec<SkillMetadata> = discover_skill_metadata(tmp.path())
+            .into_iter()
+            .filter(|s| !crate::assets::content::is_default_skill(&s.name))
+            .collect();
         assert_eq!(skills.len(), 2);
         assert_eq!(skills[0].name, "alpha-skill");
         assert_eq!(skills[0].description, "Does alpha things");
@@ -505,7 +509,11 @@ mod tests {
             "body\n",
         );
 
-        let skills = discover_skill_metadata(tmp.path());
+        // #12707: the defaults are unioned in; keep only the disk skills.
+        let skills: Vec<SkillMetadata> = discover_skill_metadata(tmp.path())
+            .into_iter()
+            .filter(|s| !crate::assets::content::is_default_skill(&s.name))
+            .collect();
         assert_eq!(skills.len(), 1);
         assert_eq!(skills[0].name, "real-skill");
     }
@@ -517,8 +525,7 @@ mod tests {
     /// fresh project must still see trusty-mpm's universal skill set rather
     /// than starting with zero skills.
     /// What: Discover from a nonexistent path; expect the full embedded
-    /// catalog (28 skills, sorted by name — matches
-    /// `crate::assets::tests::default_skills_names_are_unique`'s count).
+    /// catalog (tcode's defaults plus the trusty-mpm skills, sorted by name).
     /// Test: this test.
     #[test]
     fn discover_skill_metadata_falls_back_to_embedded_when_disk_empty() {
@@ -722,8 +729,14 @@ mod tests {
             "body\n",
         );
         let resolver = FsSkillResolver::new(tmp.path());
-        assert_eq!(resolver.list(), vec!["demo-skill".to_string()]);
-        assert_eq!(resolver.metadata().len(), 1);
+        let names: Vec<String> = resolver.metadata().into_iter().map(|m| m.name).collect();
+        assert_eq!(resolver.list(), names);
+        // #12707: the disk skill plus every default.
+        assert!(names.iter().any(|n| n == "demo-skill"));
+        assert_eq!(
+            names.len(),
+            1 + crate::assets::DEFAULT_SKILL_NAMES.len() + crate::assets::MPM_SKILL_NAMES.len()
+        );
     }
 
     /// `FsSkillResolver::resolve` returns `None` for an unknown skill name.

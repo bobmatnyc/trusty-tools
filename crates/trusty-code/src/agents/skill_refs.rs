@@ -43,6 +43,8 @@ pub const REFERENCED_SKILLS: &[&str] = &[
     // #8010: BASE-AGENT's revert/bisect rule points here (#7628).
     "git-workflow",
     "self-improvement-loop",
+    // #12707: `secrets-manager` joined the roster and points here.
+    "tm-secrets",
     // #11481: BASE-AGENT's Write Plainly section points here.
     "tm-prose-style",
     "verification-before-completion",

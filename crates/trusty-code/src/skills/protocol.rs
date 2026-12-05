@@ -601,9 +601,10 @@ mod tests {
             .expect("the namespaced plugin skill must be listed too");
         assert_eq!(plugin_entry["tier"], "plugin");
 
+        // #12707: the bundled catalog is unioned in beside both.
         assert!(
-            skills.iter().all(|sk| sk["tier"] != "bundled"),
-            "the bundled catalog must still be entirely absent (unrelated to the plugin tier)"
+            skills.iter().any(|sk| sk["tier"] == "bundled"),
+            "bundled skills are listed beside the project and plugin tiers"
         );
     }
 }

@@ -445,7 +445,11 @@ fn default_skills_names_are_unique() {
     assert_eq!(names.len(), before, "no duplicate default skill names");
     // #9013: every default skill is present in content, fenced, and named.
     let skills = content::default_skills_from(&checkout()).expect("every default skill");
-    assert_eq!(skills.len(), DEFAULT_SKILL_NAMES.len());
+    // #12707: tcode's own defaults, then the trusty-mpm skills.
+    assert_eq!(
+        skills.len(),
+        DEFAULT_SKILL_NAMES.len() + MPM_SKILL_NAMES.len()
+    );
     for skill in &skills {
         assert!(!skill.name.is_empty());
         assert!(
@@ -767,7 +771,10 @@ fn pm_routing_block_names_only_delegable_roster_agents() {
 #[test]
 fn pm_card_stays_within_the_doc_75_size_cap() {
     let cap = PM_CARD_BASELINE_BYTES * 2;
-    let pm_md = direct_md("pm");
+    // #12707: tcode's own card file; trusty-mpm's PM card appended at load
+    // time is measured by the parity plan's W3 check, not this cap.
+    let pm_md =
+        content::require_file(&checkout(), &content::own_agent_path("pm.md")).expect("pm.md");
     assert!(
         pm_md.len() <= cap,
         "pm.md is {} bytes, over DOC-75 §4b's cap of {cap} (2x the \
@@ -793,7 +800,12 @@ fn pm_card_stays_within_the_doc_75_size_cap() {
 /// Test: this test.
 #[test]
 fn pm_card_names_no_tool_the_delegate_mode_pm_lacks() {
-    let body = resolve_embedded("pm").system_prompt.content;
+    let prompt = resolve_embedded("pm").system_prompt.content;
+    // #12707: tcode's own card only; the appended trusty-mpm PM card speaks
+    // Claude Code and is mapped by `content::MPM_PM_CARD_PREAMBLE` (P6 maps it).
+    let body = prompt
+        .split_once(content::MPM_PM_CARD_BEGIN)
+        .map_or(prompt.as_str(), |(own, _)| own);
     let delegate_mode_tools = [
         crate::tools::DELEGATE_TO_AGENT_TOOL_NAME,
         crate::tools::FINISH_TASK_TOOL_NAME,

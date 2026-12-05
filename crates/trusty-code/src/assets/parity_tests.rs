@@ -64,7 +64,8 @@ fn roster_names_every_shared_agent_file() {
 }
 
 /// A2: each roster agent's prompt holds its shared file's body, byte-equal
-/// after the same `{{TM_SKILLS}}` substitution the composer applies.
+/// after the two rewrites the shared composer applies for trusty-mpm too:
+/// `{{TM_SKILLS}}` substitution and rule-id marker stripping (#10058).
 #[test]
 fn shared_bodies_are_byte_equal_to_content() {
     let refs = crate::agents::skill_refs::user_skill_refs_dir();
@@ -73,7 +74,8 @@ fn shared_bodies_are_byte_equal_to_content() {
         .filter(|(name, raw)| {
             let resolved = crate::agents::skill_refs::resolve_skill_refs(raw, &refs);
             let body = crate::agents::md_loader::extract_body(&resolved);
-            !prompt_of(name).contains(&body)
+            let body = trusty_agents_common::agents::rule_marker::strip_rule_markers(&body);
+            !prompt_of(name).contains(body.trim())
         })
         .map(|(name, _)| name)
         .collect();
