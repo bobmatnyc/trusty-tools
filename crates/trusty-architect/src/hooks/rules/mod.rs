@@ -163,7 +163,7 @@ pub struct Match {
     #[serde(default)]
     pub tool_input_regex: Option<String>,
     /// #12610: a pattern that, found in the same JSON, stops the rule
-    /// matching (an exception, such as an EVO route); no look-around.
+    /// matching (an exception, such as a remote route); no look-around.
     #[serde(default)]
     pub tool_input_unless_regex: Option<String>,
     /// #12610: the host OS, as `std::env::consts::OS` spells it

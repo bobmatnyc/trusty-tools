@@ -14,20 +14,6 @@
       "on_error": "fail_open"
     },
     {
-      "id": "no-local-container-engines",
-      "event": "PreToolUse",
-      "match": {
-        "tool": "Bash",
-        "os": "macos",
-        "tool_input_regex": "\"command\":\"(?:(?:[^\"\\\\]|\\\\.)*(?:[;&|(`]|\\\\n))?\\s*(?:sudo\\s+|exec\\s+|command\\s+|time\\s+|nohup\\s+|\\w+=[^\\s\"\\\\]*\\s+|env\\s+(?:-\\S+\\s+)*|xargs\\s+(?:-\\S+\\s+)*|timeout\\s+(?:-\\S+\\s+)*[\\d.]+[smhd]?\\s+|do\\s+|then\\s+|else\\s+|if\\s+|while\\s+|until\\s+|!\\s+|(?:ba|z)?sh\\s+-\\w*c\\s+(?:\\'|\\\\\")\\s*)*(?:[\\w.~/-]*/)?(?:rdctl\\s+start\\b|colima\\s+start\\b|limactl\\s+start\\b|kind\\s+create\\b|minikube\\s+start\\b|podman\\s+machine\\s+start\\b|docker\\b|kubectl\\b|open\\s(?:[^;&|\"\\\\]|\\\\.)*(?:Rancher|OrbStack|Docker\\.app|com\\.docker\\b|-a\\s+(?:\\\\\"|\\')?Docker\\b))",
-        "tool_input_unless_regex": "\"command\":\"\\s*(?:(?:\\w+=[^\\s\"\\\\]*\\s+)*(?:docker|kubectl)\\s+(?:--context(?:=|\\s+)evo\\b|-c\\s+evo\\b|-H\\s+ssh://(?:\\w+@)?evo-linux\\b)(?:[^;&|(`\"\\\\]|\\\\[^n])*\"|(?:\\w+=[^\\s\"\\\\]*\\s+)*DOCKER_CONTEXT=evo\\s+(?:\\w+=[^\\s\"\\\\]*\\s+)*docker\\b(?:[^;&|(`\"\\\\]|\\\\[^n])*\"|(?:\\w+=[^\\s\"\\\\]*\\s+)*ssh\\s+(?:-\\S+\\s+)*(?:\\w+@)?evo-linux\\s+(?:\\'(?:[^\\'\"\\\\]|\\\\.)*\\'|\\\\\"(?:[^\"\\\\]|\\\\[^\"])*\\\\\")\\s*\")",
-        "caller": "any"
-      },
-      "action": "deny",
-      "message": "Refused: no Docker, container engine, local Kubernetes or VM on this Mac (owner ruling 2026-12-04, #12610). Run container and k8s work on EVO: `docker --context evo <args>`, or `ssh evo-linux '<command>'` (skill instance-evo).",
-      "on_error": "fail_open"
-    },
-    {
       "id": "secondary-guard-pre-tool",
       "event": "PreToolUse",
       "match": { "caller": "any" },

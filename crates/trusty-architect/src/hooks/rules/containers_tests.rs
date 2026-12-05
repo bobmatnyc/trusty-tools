@@ -1,5 +1,7 @@
-//! #12610: the embedded rule that refuses local container and VM engines on
-//! the Mac, and the `os` / `tool_input_unless_regex` predicates it uses.
+//! #12610: a host-specific rule that refuses local container and VM engines,
+//! loaded as an override, and the `os` / `tool_input_unless_regex`
+//! predicates it uses. The fixture names a placeholder remote: the docker
+//! context `remote-builder` and the ssh host `buildhost`.
 
 use serde_json::{Value, json};
 
@@ -7,6 +9,19 @@ use super::eval::{Call, evaluate};
 use super::{Action, OnError, RuleError, RuleSet, load};
 
 const ID: &str = "no-local-container-engines";
+/// The rule shape an operator installs as `config/hook-rules.json`.
+const FIXTURE: &str = include_str!("../../../tests/fixtures/container_rule.json");
+
+/// The embedded set merged with [`FIXTURE`] through the override loader.
+fn via_override() -> RuleSet {
+    let dir = tempfile::tempdir().expect("tmp");
+    let cfg = dir.path().join("config");
+    std::fs::create_dir_all(&cfg).expect("mkdir");
+    std::fs::write(cfg.join("hook-rules.json"), FIXTURE).expect("write");
+    let (s, warn) = load(Some(dir.path()));
+    assert_eq!(warn, None, "the fixture loads cleanly");
+    s
+}
 
 /// The rule that denies `command` from Bash on `os`, if any.
 fn denied(s: &RuleSet, command: &str, os: &str) -> Option<String> {
@@ -18,21 +33,15 @@ fn denied(s: &RuleSet, command: &str, os: &str) -> Option<String> {
     evaluate(s, &call, &none).deny.map(|r| r.id.clone())
 }
 
-fn embedded() -> RuleSet {
-    RuleSet::embedded().expect("embedded rules parse")
-}
-
-/// Why: #12610 AC1: on the Mac the hook refuses each local engine start and
+/// Why: #12610 AC1: on the Mac the rule refuses each local engine start and
 /// `docker` / `kubectl` against a local context.
-/// What: each AC1 command, `docker` / `kubectl` with no context flag, with
-/// an explicit local context, and in a compound or prefixed command, is
-/// denied by the rule on `macos`. #12610 fix round: an EVO route earlier in
-/// the same command does not clear a local call, and the wrapper prefixes,
-/// shell keywords, paths and app bundles the critic found are caught.
-/// Test: this test.
+/// What: each AC1 command, `docker` / `kubectl` with no context flag or a
+/// local one, a compound or prefixed command, a remote route that pipes or
+/// chains into a local engine, and the wrapper prefixes, shell keywords,
+/// paths and app bundles are denied on `macos`. Test: this test.
 #[test]
 fn the_container_rule_refuses_local_engines_on_macos() {
-    let s = embedded();
+    let s = via_override();
     for cmd in [
         "rdctl start",
         r#"open -a "Rancher Desktop""#,
@@ -55,12 +64,13 @@ fn the_container_rule_refuses_local_engines_on_macos() {
         "echo hi\ndocker ps",
         "FOO=1 docker ps",
         "sudo docker ps",
-        // #12610 fix round: an EVO route does not clear a local call.
-        "ssh evo-linux 'docker save app' | docker load",
-        "docker --context evo save app | docker load",
-        "docker --context evo ps; docker ps",
-        "ssh evo-linux true && colima start",
-        // #12610 fix round: prefixes and forms that hid the call.
+        // A remote route does not clear a local call in the same command.
+        "ssh buildhost 'docker save app' | docker load",
+        "docker --context remote-builder save app | docker load",
+        "docker --context remote-builder ps; docker ps",
+        "docker --context remote-builder ps | xargs docker rm",
+        "ssh buildhost true && colima start",
+        // Prefixes and forms that hid the call.
         "echo a | xargs docker rm",
         "env docker ps",
         "nohup docker ps",
@@ -77,40 +87,47 @@ fn the_container_rule_refuses_local_engines_on_macos() {
 }
 
 /// Why: #12610 AC2: the refusal must say where the work goes.
-/// What: the rule's message names `ssh evo-linux` and `docker --context evo`.
-/// Test: this test.
+/// What: the rule's message names the ssh route and the docker context
+/// route. Test: this test.
 #[test]
-fn the_container_refusal_names_the_evo_routes() {
-    let s = embedded();
+fn the_container_refusal_names_the_remote_routes() {
+    let s = via_override();
     let rule = s.rules.iter().find(|r| r.id == ID).expect("container rule");
     assert_eq!(
         (rule.action, rule.on_error),
         (Action::Deny, OnError::FailOpen)
     );
-    for route in ["ssh evo-linux", "docker --context evo"] {
+    for route in ["ssh buildhost", "docker --context remote-builder"] {
         assert!(rule.message.contains(route), "{route}: {}", rule.message);
     }
 }
 
-/// Why: #12610 AC3: the EVO routes, and commands that only name an engine,
-/// must pass, or the rule blocks the sanctioned path.
-/// What: `docker --context evo`, `ssh evo-linux`, `DOCKER_CONTEXT=evo`, an
-/// unrelated command and a command that only mentions `docker` or `kubectl`
-/// as an argument are not denied on `macos`. Test: this test.
+/// Why: #12610 AC3: the remote routes, and commands that only name an
+/// engine, must pass, or the rule blocks the sanctioned path.
+/// What: a whole-command remote route (docker context, `DOCKER_CONTEXT`,
+/// `-H ssh://`, ssh with one quoted argument), one piped into a text filter
+/// or redirected, an unrelated command, and a command that only mentions an
+/// engine as an argument are not denied on `macos`. Test: this test.
 #[test]
-fn evo_routes_and_unrelated_commands_pass() {
-    let s = embedded();
+fn remote_routes_and_unrelated_commands_pass() {
+    let s = via_override();
     for cmd in [
-        "docker --context evo ps",
-        "docker --context=evo ps",
-        "docker -c evo ps",
-        "kubectl --context evo get pods",
-        "ssh evo-linux 'docker ps'",
-        r#"ssh evo-linux "cd /x && docker build .""#,
-        r#"ssh evo-linux "cd x && docker compose up""#,
-        "ssh -t evo-linux 'kind create cluster'",
-        "DOCKER_CONTEXT=evo docker ps",
-        "docker -H ssh://evo-linux ps",
+        "docker --context remote-builder ps",
+        "docker --context=remote-builder ps",
+        "docker -c remote-builder ps",
+        "kubectl --context remote-builder get pods",
+        "ssh buildhost 'docker ps'",
+        r#"ssh buildhost "cd /x && docker build .""#,
+        r#"ssh buildhost "cd x && docker compose up""#,
+        "ssh -t buildhost 'kind create cluster'",
+        "DOCKER_CONTEXT=remote-builder docker ps",
+        "docker -H ssh://buildhost ps",
+        // Pipes into a text filter and redirects stay on the remote route.
+        "docker --context remote-builder logs app 2>&1",
+        "docker --context remote-builder logs app | tail -50",
+        "docker --context remote-builder ps | grep x",
+        "kubectl --context remote-builder get pods -o json | jq .items",
+        "docker --context remote-builder logs app > /tmp/x.log",
         "git status",
         r#"git commit -m "docs: no docker on the Mac""#,
         "grep -rn kubectl docs/",
@@ -122,13 +139,13 @@ fn evo_routes_and_unrelated_commands_pass() {
     }
 }
 
-/// Why: "this Mac" is decided by `std::env::consts::OS`; EVO (Linux) is
-/// where container work belongs, and the same binary runs gates there.
-/// What: on `linux` the rule denies none of the AC1 commands; another tool
-/// than Bash is not matched either. Test: this test.
+/// Why: the rule is host-specific; the same binary runs on other hosts.
+/// What: on `linux` the rule denies none of the AC1 commands, another tool
+/// than Bash is not matched, and the embedded set alone has no container
+/// rule. Test: this test.
 #[test]
 fn the_container_rule_is_off_on_other_hosts() {
-    let s = embedded();
+    let s = via_override();
     for cmd in ["docker ps", "rdctl start", "kind create cluster"] {
         assert_eq!(denied(&s, cmd, "linux"), None, "{cmd:?}");
     }
@@ -137,6 +154,8 @@ fn the_container_rule_is_off_on_other_hosts() {
     let mut call = Call::new(&write, super::Event::PreToolUse);
     call.os = "macos";
     assert!(evaluate(&s, &call, &|| None).deny.is_none());
+    let embedded = RuleSet::embedded().expect("embedded");
+    assert_eq!(denied(&embedded, "docker ps", "macos"), None);
 }
 
 /// Why: a misspelt `os` would match no host and switch a deny off unseen.
@@ -170,18 +189,17 @@ fn an_invalid_unless_regex_refuses_the_file() {
     );
 }
 
-/// Why: #12599 checklist, applied to #12610: an override must not turn the
-/// container deny off by adding an exception or moving it to another host.
-/// What: a same-id override that adds a catch-all `tool_input_unless_regex`,
-/// sets `os` to `linux`, narrows the regex or turns the deny into context
-/// keeps the embedded rule and warns naming the id; a reworded message
-/// replaces it with no warning. Test: this test.
+/// Why: #12599 checklist, applied to #12610: a later rule with the same id
+/// must not turn the container deny off by adding an exception or moving it
+/// to another host.
+/// What: over a base holding the fixture rule, a same-id rule that adds a
+/// catch-all `tool_input_unless_regex`, sets `os` to `linux`, narrows the
+/// regex or turns the deny into context keeps the base rule with a note
+/// naming the id; a reworded message replaces it with no note.
+/// Test: this test.
 #[test]
 fn an_override_cannot_weaken_the_container_deny() {
-    let dir = tempfile::tempdir().expect("tmp");
-    let cfg = dir.path().join("config");
-    std::fs::create_dir_all(&cfg).expect("mkdir");
-    let base = embedded();
+    let base = RuleSet::parse(FIXTURE, "base").expect("fixture parses");
     let was = base
         .rules
         .iter()
@@ -198,31 +216,35 @@ fn an_override_cannot_weaken_the_container_deny() {
         m[key] = v;
         m
     };
-    let rule = |when: Value, action: &str, message: &str| {
-        json!({"id": ID, "event": "PreToolUse", "match": when, "action": action,
-               "message": message, "on_error": "fail_open"})
+    let over = |when: Value, action: &str, message: &str| {
+        let doc = json!({"schema_version": 1, "rules": [{
+            "id": ID, "event": "PreToolUse", "match": when, "action": action,
+            "message": message, "on_error": "fail_open"}]});
+        RuleSet::parse(&doc.to_string(), "over").expect("override parses")
     };
     let weak = [
-        rule(with("tool_input_unless_regex", json!(".")), "deny", "m"),
-        rule(with("os", json!("linux")), "deny", "m"),
-        rule(with("tool_input_regex", json!("rdctl")), "deny", "m"),
-        rule(original.clone(), "context", "m"),
+        over(with("tool_input_unless_regex", json!(".")), "deny", "m"),
+        over(with("os", json!("linux")), "deny", "m"),
+        over(with("tool_input_regex", json!("rdctl")), "deny", "m"),
+        over(original.clone(), "context", "m"),
     ];
-    for r in weak {
-        let doc = json!({"schema_version": 1, "rules": [r]});
-        std::fs::write(cfg.join("hook-rules.json"), doc.to_string()).expect("write");
-        let (s, warn) = load(Some(dir.path()));
-        let warn = warn.unwrap_or_default();
+    for (n, o) in weak.into_iter().enumerate() {
+        let (s, notes) = base.clone().merged(o, "over");
+        let note = notes.join("\n");
         assert!(
-            warn.contains("would weaken") && warn.contains(ID),
-            "{warn:?}"
+            note.contains("would weaken") && note.contains(ID),
+            "case {n}: {note:?}"
         );
-        assert_eq!(denied(&s, "docker ps", "macos").as_deref(), Some(ID), "{r}");
+        assert_eq!(
+            denied(&s, "docker ps", "macos").as_deref(),
+            Some(ID),
+            "case {n}"
+        );
     }
-    let doc = json!({"schema_version": 1, "rules": [rule(original, "deny", "reworded")]});
-    std::fs::write(cfg.join("hook-rules.json"), doc.to_string()).expect("write");
-    let (s, warn) = load(Some(dir.path()));
-    assert_eq!(warn, None);
+    let (s, notes) = base
+        .clone()
+        .merged(over(original, "deny", "reworded"), "over");
+    assert!(notes.is_empty(), "{notes:?}");
     let r = s.rules.iter().find(|r| r.id == ID).expect("rule");
     assert_eq!(r.message, "reworded");
 }
