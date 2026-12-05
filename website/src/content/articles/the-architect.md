@@ -45,7 +45,7 @@ These are the jobs the Architect does in the current release.
 
 ![The question queue filtered to answered questions](S2-qa-answered.png)
 
-*The single question queue, filtered to questions already answered, with the time of each answer. Three of the five titles are sample text; the last two are real questions from my own sessions.*
+*The single question queue, filtered to questions already answered, with the time of each answer. All eleven titles are sample text.*
 
 ![The question queue filtered to pending questions](S2-qa-pending.png)
 
@@ -61,7 +61,7 @@ These are the jobs the Architect does in the current release.
 
 ![Sessions grouped by state](S4-sessions.png)
 
-*Every managed session, filtered by state, with its goal, its current task, a ring showing how full its context is, and whether it is working or waiting. Most rows are sample text; the rows for my own trusty-tools sessions are real.*
+*Every managed session, filtered by state, with its goal, its current task, a ring showing how full its context is, and whether it is working or waiting. Every row is sample text, including the rows for my own trusty-tools sessions.*
 
 **It separates reported from verified.** A project manager saying tests passed is a report. A command or observation that confirms it is verification. The Architect labels each recorded fact reported until its own command or capture confirms it, and only then verified.
 
