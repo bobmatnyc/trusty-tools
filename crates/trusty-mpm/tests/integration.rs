@@ -172,6 +172,8 @@ mod tm_hook_session_start_taint_8433;
 mod tm_hook_standing_rules_10960;
 // #11398: the PM's per-turn `Task: <id>@<MMDD>` stamp from datg.
 mod tm_hook_turn_task_11398;
+// #12715: a trusty-* MCP server older than its installed binary gets a notice.
+mod tm_hook_mcp_drift_12715;
 // #9389: the human-prompt capture exits 0 with the daemon down.
 mod tm_hook_capture_prompt_9389;
 // #10575: the warn-only completion-evidence Stop check.
