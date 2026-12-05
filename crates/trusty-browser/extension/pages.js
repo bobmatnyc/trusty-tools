@@ -801,7 +801,13 @@ TrustyPages.commands = deps => {
     const seen = {access:true, document:hit.documentId, origin:hit.result[0], title:String(hit.result[1]).slice(0, 200)};
     return withUrl ? {...seen, url:String(hit.result[2] ?? "").slice(0, 2048)} : seen;
   }
-  async function needed(tabId) { return refuse("PermissionNeeded", {tab:tabId, origin:await deps.originOf(tabId)}); }
+  // #12639: grants are profile-wide, so a tab without access needs the extension reload that installs the
+  //   manifest's hosts, then Connect; the broker's refusal.rs `ACCESS_NEXT` carries the same text.
+  // Test: tests/js/pages.test.mjs `a tab without access is refused with the reload and Connect remedy`.
+  const ACCESS_NEXT = "Reload the Trusty Browser extension in chrome://extensions, then click Connect in its popup";
+  async function needed(tabId) {
+    return refuse("PermissionNeeded", {tab:tabId, origin:await deps.originOf(tabId), next:ACCESS_NEXT});
+  }
 
   // #11301: cross-origin child frames for page_read and page_find (docs/activation-codes.md, "Element addressing").
   const CHILD_FRAMES = 8, DENIED_FRAMES = 20, READ_LIMIT = 262144 - 512;
@@ -856,7 +862,8 @@ TrustyPages.commands = deps => {
   }
   const frameKey = (tab, id) => tab + ":" + id;
   // #11808: resolves a frame-scoped action ref to the child document a read recorded.
-  const frameActs = TrustyFrameActs.worker({refuse, probe, granted, frameDocs, frameKey, pageProbe});
+  const frameActs = TrustyFrameActs.worker({refuse, probe, granted, frameDocs, frameKey, pageProbe,
+    accessNext:ACCESS_NEXT});
   // A child entry's ref (and its container's) gain the frame key; every entry names its frame.
   const inFrame = (id, entry) => id === 0 ? {...entry, frame:0} : {...entry, ref:id + ":" + entry.ref, frame:id,
     ...(entry.in ? {in:{...entry.in, ref:id + ":" + entry.in.ref}} : {})};

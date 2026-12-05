@@ -542,7 +542,9 @@ async fn select(core: &Arc<Core>, session: &Session, grant: &Grant, tab: i64) ->
     } else {
         None
     };
-    Ok((reply_with(head, seen), Some(tab), where_))
+    let mut reply = reply_with(head, seen);
+    crate::refusal::name_access_next(&mut reply); // #12639: never a bare `access: false`.
+    Ok((reply, Some(tab), where_))
 }
 
 /// A fresh code-session lease on `tab`, expiring [`TTL`] after `now`.

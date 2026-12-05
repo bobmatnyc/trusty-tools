@@ -95,7 +95,7 @@ globalThis.TrustyFrameActs = (() => {
   //   `a click is refused when the owner is ambiguous, covered or unconfirmed`,
   //   `a click waits for a scrolling owner to hold still`, `a click waits for the child to draw`,
   //   `a click the child missed names where it landed`, `click witnesses are removed on every exit path`.
-  function worker({refuse, probe, granted, frameDocs, frameKey, pageProbe}) {
+  function worker({refuse, probe, granted, frameDocs, frameKey, pageProbe, accessNext}) {
     const named = frame => ({id:frame.id, origin:frame.origin});
     async function of(req) {
       const match = typeof req.ref === "string" ? FRAME_REF.exec(req.ref) : null;
@@ -108,7 +108,8 @@ globalThis.TrustyFrameActs = (() => {
       if (!known || known.top !== req.document) throw refuse("StaleElement", {tab:req.tab});
       const frame = {id:Number(match[1]), childRef:match[2], document:known.document, origin:known.origin};
       if (!await granted(known.origin)) {
-        throw refuse("PermissionNeeded", {tab:req.tab, origin:known.origin, frame:named(frame)});
+        // #12639: the same reload-and-Connect remedy as a top document without access.
+        throw refuse("PermissionNeeded", {tab:req.tab, origin:known.origin, next:accessNext, frame:named(frame)});
       }
       return frame;
     }

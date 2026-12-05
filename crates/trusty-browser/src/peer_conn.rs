@@ -195,7 +195,8 @@ impl Peer {
                         refusal = refusal.with(*k, v.clone());
                     }
                 }
-                refusal
+                // #12639: an extension older than the broker sends PermissionNeeded with no remedy.
+                crate::refusal::with_access_next(refusal)
             };
             if let Some(frame) = frame {
                 refusal = refusal.with("frame", frame);

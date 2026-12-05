@@ -351,7 +351,10 @@ test("an action on a child origin without permission is refused and never reache
     ["page_hover", {}], ["page_scroll", {to:"element", wait_ms:0}], ["page_click", {dialog:"dismiss"}]];
   for (const [op, fields] of ops) {
     await assert.rejects(act(cmds, op, {ref:"7:22.0", ...fields}, top),
-      e => e.message === "PermissionNeeded" && e.fields.origin === CHILD && e.fields.tab === 1, op);
+      // #12639: the refusal names the reload-and-Connect remedy, never a per-site grant.
+      e => e.message === "PermissionNeeded" && e.fields.origin === CHILD && e.fields.tab === 1 &&
+        e.fields.next === "Reload the Trusty Browser extension in chrome://extensions, then click Connect in its popup",
+      op);
   }
   const acting = ["pageKeys", "pageSelect", "pageHover", "pageScroll", "pageTarget"];
   assert.deepEqual(b.calls.filter(c => acting.includes(c.func)), [], "no frame and no top document was acted on");
