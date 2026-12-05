@@ -731,3 +731,36 @@ fn a_collision_the_extension_cannot_resolve_is_still_refused() {
     );
     assert_eq!(report.ingested, 0);
 }
+
+/// Why (#12453): an extension-kept name can equal another file's bare slug —
+/// `notes.md` named `notes-md` collided with `notes-md.txt`, which ingested
+/// before the extension rule, and both were refused.
+/// What: for `notes-md.txt` and `notes-md.md` in turn, beside `notes.md` and
+/// `notes.txt`; asserts all three ingest to distinct concepts, the third file
+/// keeps its bare slug, and a second run is all unchanged.
+/// Test: self-contained.
+#[test]
+fn an_extension_kept_name_yields_to_a_bare_slug_it_equals() {
+    for third in ["notes-md.txt", "notes-md.md"] {
+        let (_t, store) = store();
+        let docs = doc_tree(&[
+            ("notes.md", "md".into()),
+            ("notes.txt", "txt".into()),
+            (third, "third".into()),
+        ]);
+        let (n, first) = ingest_tree(&store, &docs, "t1");
+        assert_eq!(first.failed, Vec::new(), "{third}: nothing is refused");
+        assert_eq!((n, first.ingested), (3, 3), "{third}");
+        assert_eq!(pinned(&store, third), "sources/notes-md", "{third}");
+        assert_eq!(pinned(&store, "notes.md"), "sources/notes-md-md");
+        assert_eq!(pinned(&store, "notes.txt"), "sources/notes-txt");
+
+        let (_, second) = ingest_tree(&store, &docs, "t2");
+        assert_eq!(
+            (second.ingested, second.updated, second.skipped),
+            (0, 0, 3),
+            "{third}: a re-run is all unchanged"
+        );
+        assert_eq!(second.failed, Vec::new());
+    }
+}

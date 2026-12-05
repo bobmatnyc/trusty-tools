@@ -13,7 +13,7 @@
 //! unreadable. Every item carries its relative path as the ledger key, so the
 //! scan is reproducible on any machine. An item's name is its path minus the
 //! extension; #12453: when files share that stem's slug, each keeps its
-//! extension instead (see [`shared_stems`], SPEC-OKF-01 §2.9).
+//! extension instead (see [`name_bases`], SPEC-OKF-01 §2.9).
 //!
 //! [`scan_excluding`] adds an operator exclude list (#12453): a basename
 //! glob that names a directory prunes it without descending; one that names a
@@ -186,14 +186,10 @@ pub fn scan_excluding(
             Err(e) => outcome.errors.push(format!("{rel}: {e}")),
         }
     }
-    let shared = shared_stems(texts.iter().map(|t| t.0.as_str()));
-    for (rel, text, fingerprint, timestamp) in &texts {
-        // #12453: a stem another file shares keeps its extension (§2.9).
-        let base = if shared.contains(&slugify(stem(rel))) {
-            rel.as_str()
-        } else {
-            stem(rel)
-        };
+    // #12453: a stem another file shares keeps its extension (§2.9).
+    let rels: Vec<&str> = texts.iter().map(|t| t.0.as_str()).collect();
+    let bases = name_bases(&rels);
+    for ((rel, text, fingerprint, timestamp), base) in texts.iter().zip(&bases) {
         outcome.items.extend(chunk_items(
             rel,
             base,
@@ -274,7 +270,7 @@ fn read_text(path: &Path) -> Result<Option<(String, String)>, OkfError> {
 /// that shrinks leaves its surplus parts detectable as vanished.
 /// What: splits on blank lines at the chunk boundary, falling back to a hard cut
 /// when a single paragraph exceeds the budget. `stem` is the name the items
-/// derive from (see [`shared_stems`]).
+/// derive from (see [`name_bases`]).
 /// Test: `large_file_chunks_deterministically`.
 fn chunk_items(
     rel: &str,
@@ -328,29 +324,56 @@ fn stem(rel: &str) -> &str {
     rel.rsplit_once('.').map(|(s, _)| s).unwrap_or(rel)
 }
 
-/// The stem slugs two or more files of one walk share (#12453).
+/// The base name each file's items derive from, one per `rels` entry (#12453).
 ///
 /// Why: `notes.md` and `notes.txt` slug to one concept path, and §2.9 refuses
 /// every item of a colliding group, so both files were dropped from the
 /// store. Keeping the extension in the name of such files only (`notes.md` →
 /// `notes-md`) separates them and leaves every other file's path as it was,
-/// so an existing store moves nothing. A ledger record still pins the path
-/// an item was first written to (§2.13), so a re-run is idempotent.
-/// What: counts files per `slugify(stem)` and returns the slugs with a count
-/// above one. A collision the extension does not resolve (`a b.md`,
-/// `a-b.md`) is still refused by the ingest engine.
+/// so an existing store moves nothing. That kept name can equal the bare slug
+/// of a third file (`notes-md.txt`), which ingested before; the third file
+/// keeps its name and the extension-kept one yields.
+/// What: a file whose stem slug no other file shares keeps its stem; those
+/// slugs are reserved. Every other file takes its full path; while that slugs
+/// to a reserved name, the extension is appended once more (`notes.md` →
+/// `notes-md-md`). The result depends on the set of paths only, never on walk
+/// order. A ledger record still pins the path an item was first written to
+/// (§2.13). A collision this does not resolve (`a b.md`, `a-b.md`) is still
+/// refused by the ingest engine.
 /// Test: `same_stem_files_of_different_extensions_all_ingest_once`,
+/// `an_extension_kept_name_yields_to_a_bare_slug_it_equals`,
 /// `an_existing_concept_keeps_its_path_when_a_same_stem_file_arrives`,
 /// `a_collision_the_extension_cannot_resolve_is_still_refused`.
-fn shared_stems<'a>(rels: impl Iterator<Item = &'a str>) -> BTreeSet<String> {
-    let mut count: BTreeMap<String, usize> = BTreeMap::new();
-    for rel in rels {
-        *count.entry(slugify(stem(rel))).or_default() += 1;
+fn name_bases(rels: &[&str]) -> Vec<String> {
+    let bare: Vec<String> = rels.iter().map(|r| slugify(stem(r))).collect();
+    let mut count: BTreeMap<&str, usize> = BTreeMap::new();
+    for slug in &bare {
+        *count.entry(slug.as_str()).or_default() += 1;
     }
-    count
-        .into_iter()
-        .filter(|(_, n)| *n > 1)
-        .map(|(slug, _)| slug)
+    let reserved: BTreeSet<&str> = count
+        .iter()
+        .filter(|(_, n)| **n == 1)
+        .map(|(slug, _)| *slug)
+        .collect();
+    rels.iter()
+        .zip(&bare)
+        .map(|(rel, slug)| {
+            if reserved.contains(slug.as_str()) {
+                return stem(rel).to_string();
+            }
+            let mut base = rel.to_string();
+            // #12453: each step lengthens the slug unless the extension has
+            // no alphanumeric character, so the bound only stops that case.
+            if let Some((_, ext)) = rel.rsplit_once('.') {
+                for _ in 0..=reserved.len() {
+                    if !reserved.contains(slugify(&base).as_str()) {
+                        break;
+                    }
+                    base = format!("{base}.{ext}");
+                }
+            }
+            base
+        })
         .collect()
 }
 
