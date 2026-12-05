@@ -10,6 +10,11 @@ from `cargo metadata`; the human-readable map is
 
 ## Start here: the Architect is the way in
 
+The Architect is the one fleet session per user. It watches the PM sessions
+of the projects you name, relays between them and you, and does not implement.
+It also does the configuration that needs judgment, such as which projects to
+watch and per-project skills and agents.
+
 Setup takes two steps. You do not configure any crate by hand.
 
 1. **Run the installer.** It sets up the harness (`trusty-mpm` and the

@@ -5,6 +5,9 @@
 Do not configure crates by hand. Run the installer, then hand the session to
 the Architect. The Architect configures everything else.
 
+The Architect is the one fleet session per user. It watches the PM sessions of
+the projects you name, relays between them and you, and does not implement.
+
 1. Run the installer. It sets up the harness (`trusty-mpm` and the services it
    needs) and the Architect's files. It does not start a session:
 
