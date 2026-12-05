@@ -61,7 +61,8 @@ use tracing_subscriber::util::SubscriberInitExt as _;
 /// [`DEFAULT_LOG_LEVEL`] instead.
 /// Test: `tests/logging_e2e.rs`.
 fn env_filter() -> EnvFilter {
-    EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(DEFAULT_LOG_LEVEL))
+    // #12726: hold AWS SDK targets at warn so a verbose RUST_LOG cannot log key ids.
+    aws_floor::filter_for_spec(std::env::var("RUST_LOG").ok().as_deref())
 }
 
 /// Initialise the global tracing subscriber.
@@ -99,6 +100,8 @@ pub fn init_tracing_for_test() {
 /// What: A static string literal used by [`env_filter`] as its real fallback.
 /// Test: `tests/logging_e2e.rs` covers unset and invalid `RUST_LOG` values.
 pub const DEFAULT_LOG_LEVEL: &str = "info";
+
+mod aws_floor;
 
 /// Basename `tracing_appender::rolling::daily` rotates:
 /// `tcode.log.YYYY-MM-DD` (#6537).
