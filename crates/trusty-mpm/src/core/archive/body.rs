@@ -6,7 +6,7 @@
 //! What: [`transcript_body`] keeps only the `text` blocks of `user` and
 //! `assistant` records of a Claude Code transcript; [`prompt_log_body`] keeps
 //! every prompt-log record. Both run every string through
-//! [`trusty_delegation_guard::redact::redact`] before serialising, then run the
+//! [`trusty_common::credentials::shape_redact::redact`] before serialising, then run the
 //! serialised line through it again. [`first_timestamp`] reads the date a
 //! transcript's key is filed under.
 //! Test: `body_tests.rs`.
@@ -22,7 +22,7 @@
 //! dropped whole, as are `tool_use`, `tool_result` and `thinking` blocks.
 
 use serde_json::{Map, Value};
-use trusty_delegation_guard::redact::redact;
+use trusty_common::credentials::shape_redact::redact;
 
 /// Record fields copied to the archived line, when present and scalar.
 const KEPT_FIELDS: &[&str] = &[

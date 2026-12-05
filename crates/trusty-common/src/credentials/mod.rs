@@ -84,6 +84,8 @@ mod keyring_store;
 mod memory_store;
 mod principal;
 mod redact;
+// #12739: credential-shape redaction, moved from trusty-delegation-guard.
+pub mod shape_redact;
 pub mod registry;
 mod resolver;
 mod secret;

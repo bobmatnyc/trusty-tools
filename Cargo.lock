@@ -11886,11 +11886,11 @@ name = "trusty-delegation-guard"
 version = "0.1.0"
 dependencies = [
  "hex",
- "regex",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "thiserror 1.0.69",
+ "trusty-common",
  "uuid",
 ]
 
@@ -12135,7 +12135,6 @@ dependencies = [
  "trusty-architect",
  "trusty-channels",
  "trusty-common",
- "trusty-delegation-guard",
  "trusty-mcp",
  "trusty-memory",
  "trusty-progress",

@@ -1,4 +1,4 @@
-//! One synthetic secret per `trusty_delegation_guard::redact` detector (#12739).
+//! One synthetic secret per `trusty_common::credentials::shape_redact` detector (#12739).
 //!
 //! Shared by `body_tests.rs` and `run_tests.rs`. Every value is fake; each has
 //! the shape its detector matches (the same shapes
