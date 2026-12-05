@@ -179,7 +179,7 @@ The mode you use with a profile connected in the popup. No code is needed.
 | `page_downloads` | Lists the newest downloads started from the tab's origin, with path and state. |
 | `page_emulate` | Sets the tab's emulation state: `javascript` (false turns it off), `color_scheme` (`light`, `dark`, or null for none), and `width` x `height` (`0` and `0` reset the viewport). Resets when the lease ends. |
 | `browser_open_tab` | Opens a background tab at an `https` URL and returns it already leased to this session. |
-| `browser_close_tab` | Closes a tab this session opened with `browser_open_tab`, even after its lease expired. A user tab leased with `browser_select` answers `TabNotOpened`; a tab this session did not open, or one another session now leases, answers `TabNotLeased`. Tabs a session opened close when it ends. |
+| `browser_close_tab` | Closes a tab this session opened with `browser_open_tab`, even after its lease expired. A user tab leased with `browser_select` answers `TabNotOpened`; a tab this session did not open, or one another session now leases, answers `TabNotLeased`. |
 | `page_screenshot` | Captures the viewport as a PNG image with a `capture_id` and the viewport metrics. Viewport only. |
 | `page_click_at` | Clicks with a trusted mouse click at an image pixel of a `capture_id`. No hit-test: it can land inside a cross-origin iframe of the leased tab. Dismisses confirm and prompt dialogs. Falls back to a script click at the point as `page_click` does; a script click cannot reach into a cross-origin iframe. |
 | `page_type_at` | Clicks at an image pixel of a `capture_id`, then inserts up to 8192 characters into the focused element as trusted input. No hit-test, as `page_click_at`. |

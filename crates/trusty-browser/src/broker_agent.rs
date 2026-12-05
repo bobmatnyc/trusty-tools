@@ -121,8 +121,6 @@ pub async fn agent(core: Arc<Core>, stream: UnixStream) {
             }
         }
     }
-    // #12716: close the tabs this session opened while its leases still stand.
-    crate::pages_capture::close_opened(&core, &mut session).await;
     let held = {
         let mut inner = core.lock();
         inner.sessions.retain(|s| s.id != session.id);

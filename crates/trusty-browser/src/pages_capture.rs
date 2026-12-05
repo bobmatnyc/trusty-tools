@@ -4,7 +4,7 @@
 //! map or custom-drawn controls, and cannot open or close the tabs a task
 //! needs. It still never writes a selector: a coordinate comes from a
 //! screenshot this broker took, and a tab it closes is one it opened, lease or
-//! not; `close_opened` closes the rest when the session ends (#12716).
+//! not (#12716).
 //! What: [`route`] runs `open_tab`, `close_tab`, `page_screenshot`,
 //! `page_click_at` and `page_type_at`. A screenshot is stored as a
 //! [`Capture`] on the session; a coordinate action names its `capture_id`,
@@ -18,7 +18,7 @@
 //! `close_tab_refuses_a_tab_this_session_does_not_lease`,
 //! `close_tab_refuses_a_selected_user_tab_and_closes_an_opened_one`,
 //! `close_tab_closes_an_opened_tab_after_its_lease_expired`,
-//! `session_end_closes_the_tabs_it_opened`,
+//! `close_tab_refuses_a_foreign_tab_with_a_live_or_expired_lease`,
 //! `a_capture_whose_aspect_disagrees_with_its_region_is_stale`,
 //! `an_unknown_open_tab_is_journaled_and_never_opens_a_second_tab` in
 //! `tests/parity_pages.rs`; the extension side in `tests/js/pages.test.mjs`.
@@ -364,55 +364,6 @@ async fn close_tab(
     reply.insert("closed", Json::Bool(true));
     journal(session, request, &reply)?;
     Ok((reply, Some(tab), None))
-}
-
-/// Close the tabs an ending session opened (#12716, design (a)).
-///
-/// Why: a session that ends leaves its opened tabs behind, and no later
-/// session may close them; the opener is the only owner. What: each tab in
-/// `session.opened` goes to its worker as `page_close_tab` under the
-/// session's grant, by the rules of [`may_close`] (one another session now
-/// leases stays open). Every close that fails, is refused or whose outcome is
-/// unknown is written to stderr with the tab id and the error; none is retried.
-/// Run before the session's leases are dropped.
-/// Test: `session_end_closes_the_tabs_it_opened`,
-/// `session_end_closes_an_owner_action_tab`, `session_end_logs_a_failed_close`
-/// in `tests/parity_pages.rs`.
-pub(crate) async fn close_opened(core: &Arc<Core>, session: &mut Session) {
-    for (generation, tab) in std::mem::take(&mut session.opened) {
-        if let Err(e) = close_at_end(core, session, &generation, tab).await {
-            eprintln!(
-                "trusty-browser: session end: close of tab {tab} failed ({}); tab may stay open",
-                e.code
-            );
-        }
-    }
-}
-
-/// One teardown close: the worker must answer the `CLOSED` shape.
-async fn close_at_end(
-    core: &Arc<Core>,
-    session: &Session,
-    generation: &str,
-    tab: i64,
-) -> Result<(), Refusal> {
-    let token = may_close(core, &session.owner, true, generation, tab)?;
-    let peer = core
-        .lock()
-        .peers
-        .iter()
-        .find(|p| p.generation == generation)
-        .cloned();
-    let peer = peer.ok_or_else(|| Refusal::new("BrowserDisconnected"))?;
-    let args = vec![("tab", Json::Int(tab))];
-    let raw = peer
-        .page(&*core.entropy, "page_close_tab", &session.grant, args)
-        .await?;
-    pages::shaped(&raw, pages::CLOSED)?;
-    if let Some(token) = token {
-        core.lock().drop_claim(&token);
-    }
-    Ok(())
 }
 
 /// A worker capture: PNG bytes, region, metrics object and viewport size.
