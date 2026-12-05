@@ -78,7 +78,7 @@ pub struct ServeSummary {
     pub answered: usize,
     /// Asks that returned an error to a connected client.
     pub failed: usize,
-    /// Asks whose client left first; each was cancelled.
+    /// Asks whose client left first; each was dropped mid-flight (#12453).
     pub abandoned: usize,
 }
 
@@ -389,6 +389,14 @@ fn admit(stream: UnixStream, own_uid: u32, activity: &Arc<Activity>, shared: &Ar
 }
 
 /// Serve one connection: read the request, run the ask, write the reply.
+///
+/// Why: #12453 — a hang-up (Ctrl-C at the keyboard) must stop the ask, not
+/// pay for a model call nobody reads and log its answer.
+/// What: on the client's EOF or the daemon's stop, the ask future is dropped
+/// at once, cancelling any call in flight; no answer is logged for it and it
+/// counts as `abandoned`.
+/// Test: `super::tests::a_hang_up_mid_model_call_drops_the_call_and_logs_nothing`,
+/// `super::tests::a_client_disconnect_cancels_its_ask`.
 async fn handle(stream: UnixStream, shared: &Shared) {
     let (read, mut write) = stream.into_split();
     let mut read = BufReader::new(read);
@@ -416,18 +424,25 @@ async fn handle(stream: UnixStream, shared: &Shared) {
     let protocol = request.protocol;
 
     let cancel = Arc::new(AtomicBool::new(false));
-    let work = run_ask(shared, request, Arc::clone(&cancel));
-    tokio::pin!(work);
+    // #12453: boxed, so `drop(work)` below drops the ask itself.
+    let mut work = Box::pin(run_ask(shared, request, Arc::clone(&cancel)));
     let finished = tokio::select! {
         result = &mut work => Some(result),
         () = client_gone(&mut read, &mut stop) => None,
     };
     let Some(result) = finished else {
-        // #11650: the client left (or the daemon is stopping): cancel this ask
-        // and let it stop at its next turn boundary.
+        // #12453: the client left (or the daemon is stopping): drop the ask
+        // now, with any model or tool call in flight. The turn-log write is
+        // synchronous, so a drop lands before it or after it, never inside it.
+        // The flag still reaches any holder of a clone the drop cannot reach.
         cancel.store(true, Ordering::SeqCst);
-        let result = work.await;
-        tracing::info!(ended = ?result.as_ref().map(|_| "answered"), "ask daemon: client left mid-ask");
+        drop(work);
+        let ended = if *stop.borrow() {
+            "dropped: daemon stopping"
+        } else {
+            "dropped: client hung up"
+        };
+        tracing::info!(ended, "ask daemon: client left mid-ask");
         shared.count(|c| c.abandoned += 1);
         return;
     };

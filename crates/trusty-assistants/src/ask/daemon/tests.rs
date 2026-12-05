@@ -408,8 +408,8 @@ impl InferenceAdapter for Started {
     }
 }
 
-/// #12453: a hang-up during `echo-wait` ends the ask at the next slice
-/// boundary, long before the full wait, and records no answer.
+/// #12453: a hang-up during `echo-wait` drops the ask at once, inside one
+/// slice and long before the full wait, and records no answer.
 #[tokio::test]
 async fn a_hang_up_during_echo_wait_ends_the_ask_within_a_slice() {
     let tmp = tempfile::tempdir().unwrap();
@@ -470,6 +470,128 @@ async fn echo_wait_answers_within_the_default_turn_cap() {
     let turns = TurnLog::for_home(&home).load().expect("log").turns;
     assert_eq!(turns.len(), 1);
     assert_eq!(turns[0].answer, WAIT_ECHO_ANSWER);
+}
+
+const LATE_ANSWER: &str = "LATE: the answer nobody reads";
+const NEXT_ANSWER: &str = "NEXT: answered after the hang-up";
+
+/// #12453: a model whose first `chat` blocks until `release` fires, then
+/// answers [`LATE_ANSWER`]; every later `chat` answers [`NEXT_ANSWER`] at
+/// once. `dropped` fires when a blocked call's future is dropped unfinished.
+struct Gated {
+    calls: std::sync::atomic::AtomicUsize,
+    started: Arc<tokio::sync::Notify>,
+    release: Arc<tokio::sync::Notify>,
+    dropped: Arc<tokio::sync::Notify>,
+}
+
+/// Fires `dropped` unless disarmed, i.e. when the blocked `chat` never returns.
+struct DropAlarm(Option<Arc<tokio::sync::Notify>>);
+
+impl Drop for DropAlarm {
+    fn drop(&mut self) {
+        if let Some(dropped) = self.0.take() {
+            dropped.notify_one();
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl InferenceAdapter for Gated {
+    fn name(&self) -> &str {
+        "gated"
+    }
+
+    fn capabilities(&self) -> &trusty_common::inference::ProviderCapabilities {
+        trusty_common::inference::capabilities(trusty_common::inference::ProviderId::OpenRouter)
+    }
+
+    async fn chat(&self, _req: &ChatRequest) -> Result<ChatResponse, InferenceError> {
+        if self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0 {
+            return Ok(text(NEXT_ANSWER));
+        }
+        let mut alarm = DropAlarm(Some(Arc::clone(&self.dropped)));
+        self.started.notify_one();
+        self.release.notified().await;
+        alarm.0 = None;
+        Ok(text(LATE_ANSWER))
+    }
+}
+
+/// #12453: a hang-up while the model call is in flight drops that call at
+/// once, writes no answer for the ask, and leaves the daemon serving: the
+/// next ask on the same daemon is answered and is the log's only turn.
+#[tokio::test]
+async fn a_hang_up_mid_model_call_drops_the_call_and_logs_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let dir = short_dir();
+    let socket = instance_socket_in(&dir.path().join("d"), home.id());
+    let gated = Arc::new(Gated {
+        calls: std::sync::atomic::AtomicUsize::new(0),
+        started: Arc::new(tokio::sync::Notify::new()),
+        release: Arc::new(tokio::sync::Notify::new()),
+        dropped: Arc::new(tokio::sync::Notify::new()),
+    });
+    let (started, release, dropped) = (
+        Arc::clone(&gated.started),
+        Arc::clone(&gated.release),
+        Arc::clone(&gated.dropped),
+    );
+    let llm: Arc<dyn InferenceAdapter> = gated;
+    let servers = empty_servers(&tmp);
+    let engine_home = home.clone();
+    let factory: EngineFactory = Arc::new(move || {
+        Ok(AskEngine::new(engine_home.clone(), Arc::clone(&llm)).with_mcp_config(servers.clone()))
+    });
+    let running = serve(&socket, factory, own_uid(), None).await;
+
+    let mut stream = trusty_common::uds::connect_hardened(&socket)
+        .await
+        .expect("connect");
+    let request = json!({ "protocol": PROTOCOL_VERSION, "question": "Think slowly" });
+    stream
+        .write_all(format!("{request}\n").as_bytes())
+        .await
+        .expect("send");
+    tokio::time::timeout(Duration::from_secs(10), started.notified())
+        .await
+        .expect("the model call started");
+    drop(stream);
+
+    // The blocked call is never released: only a dropped ask ends it.
+    let was_dropped = tokio::time::timeout(Duration::from_secs(2), dropped.notified())
+        .await
+        .is_ok();
+    // Releasing now lets an ask that was not dropped finish and log LATE.
+    release.notify_one();
+    let next = ask_at(&socket, "Are you still there?").await;
+
+    let summary = running.finish().await;
+    let raw = std::fs::read_to_string(TurnLog::for_home(&home).path()).unwrap_or_default();
+    assert!(
+        was_dropped,
+        "the in-flight model call ran on after the hang-up; log: {raw:?}"
+    );
+    assert_eq!(next.expect("the next ask is answered"), NEXT_ANSWER);
+    assert_eq!(raw.lines().count(), 1, "one whole line: {raw:?}");
+    assert!(raw.ends_with('\n'), "no partial line: {raw:?}");
+    let turns = TurnLog::for_home(&home).load().expect("log").turns;
+    assert_eq!(turns.len(), 1, "{turns:?}");
+    assert_eq!(turns[0].question, "Are you still there?");
+    assert_eq!(turns[0].answer, NEXT_ANSWER);
+    assert_eq!(summary.exit, ServeExit::Idle);
+    assert_eq!(
+        (
+            summary.accepted,
+            summary.abandoned,
+            summary.answered,
+            summary.failed
+        ),
+        (2, 1, 1, 0),
+        "{summary:?}"
+    );
+    assert!(!socket.exists(), "the daemon exited idle and removed it");
 }
 
 #[tokio::test]
