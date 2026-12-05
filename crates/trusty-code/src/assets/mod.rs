@@ -51,9 +51,11 @@
 //! deliberate, Bob-approved deviation, not drift: those four are
 //! reviewer-intent agents and get
 //! the same read-only tool allowlist tcode's own `code-reviewer` default uses
-//! (no `write_file`/`edit`/`bash`). `research` stays byte-identical and
-//! unrestricted per Bob's explicit ruling — it builds research reports, not
-//! verdicts. `documentation` was covered by that same ruling until #8129,
+//! (no `write_file`/`edit`/`bash`). `research` stays unrestricted per Bob's
+//! explicit ruling — it builds research reports, not verdicts. Its tcode fork
+//! (#12714, owner ruling D0e) differs from the shared file in the `model:`
+//! line only: `bedrock/us.amazon.ergo-1.0`, the full id Bedrock routes on.
+//! `documentation` was covered by that same ruling until #8129,
 //! which replaced the shared body with a tcode-native one carrying its own
 //! `tcode_tools:` grant; see the "Delivery-workflow agents" section below for
 //! its real status — that grant is strictly WIDER than the reviewer-intent
@@ -456,8 +458,8 @@ pub const BASE_AGENT_NAMES: &[&str] = &[
     "base-research",
 ];
 
-/// The 27 shared agent files tcode composes from: the 5 `BASE-*` extends
-/// templates plus 22 roster agents (#9011).
+/// The 26 shared agent files tcode composes from: the 5 `BASE-*` extends
+/// templates plus 21 roster agents (#9011; #12714 moved `research` to a fork).
 ///
 /// Why: these texts are instructional content (ADR-0064), read at runtime
 /// from the same source trusty-mpm reads — a trusty-tools checkout, else the
@@ -488,7 +490,6 @@ pub const SHARED_TM_AGENT_FILES: &[&str] = &[
     "python-engineer.md",
     "react-engineer.md",
     "refactoring-engineer.md",
-    "research.md",
     "ruby-engineer.md",
     "rust-engineer.md",
     "security.md",
@@ -498,12 +499,18 @@ pub const SHARED_TM_AGENT_FILES: &[&str] = &[
     "web-ui-engineer.md",
 ];
 
-/// tcode's 4 read-only forks of shared roster agents, read from
-/// `content/agents/trusty-code/` (#9013) — see this module's
-/// "Tools-restriction deviation" section. Each shadows the shared file of the
-/// same name in the catalog.
-pub const LOCAL_TM_AGENT_FORKS: &[&str] =
-    &["code-analyzer.md", "code-critic.md", "qa.md", "web-qa.md"];
+/// tcode's 5 forks of shared roster agents, read from
+/// `content/agents/trusty-code/` (#9013) — four read-only reviewer forks plus
+/// `research`; see this module's "Tools-restriction deviation" section. Each
+/// shadows the shared file of the same name in the catalog.
+pub const LOCAL_TM_AGENT_FORKS: &[&str] = &[
+    "code-analyzer.md",
+    "code-critic.md",
+    "qa.md",
+    // #12714: research runs on Bedrock Ergo; its fork carries the model line.
+    "research.md",
+    "web-qa.md",
+];
 
 /// [`content::AgentSources::catalog`] over the content resolved for this
 /// process: the trusty-tools checkout above the cwd, else the installed

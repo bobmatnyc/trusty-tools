@@ -14,7 +14,7 @@
 #
 #   Two things a compiler still cannot see, and this script is what checks them:
 #
-#   1. PINNED DEVIATION (4 files, $DEVIATED_FILES) — trusty-code keeps four
+#   1. PINNED DEVIATION (5 files, $DEVIATED_FILES) — trusty-code keeps five
 #      deliberately forked copies (qa.md, code-critic.md, code-analyzer.md,
 #      web-qa.md) carrying a restrictive `tools:` frontmatter line plus, for
 #      three of them, reworded read-only prose. They are supposed to differ, so
@@ -29,7 +29,7 @@
 #   2. NO RE-COPY — the successor to the parity check. Consolidation is only
 #      durable if nobody re-adds a local copy of a shared agent. trusty-code's
 #      agents directory must therefore contain EXACTLY the 12 accounted files:
-#      the 4 pinned deviations above plus 8 tcode-only defaults ($TCODE_ONLY)
+#      the 5 pinned deviations above plus 8 tcode-only defaults ($TCODE_ONLY)
 #      that have no shared counterpart. Any other `.md` appearing there is a
 #      reintroduced duplicate — the precise regression the one-copy ruling
 #      forbids — and fails here. A tcode-only file may SHARE a basename with a
@@ -99,16 +99,17 @@ PINS="scripts/agent-asset-pins.tsv"
 TCODE_ONLY="engineer.md qa-agent.md code-reviewer.md pm.md \
 ticketing.md version-control.md local-ops.md documentation.md"
 
-# The 4 files with a Bob-approved deliberate deviation from the shared source
-# (Slice E3, PR #3041). Pinned by SHARED source hash, never byte-compared.
-DEVIATED_FILES="code-analyzer.md code-critic.md qa.md web-qa.md"
+# The 5 files with a deliberate deviation from the shared source
+# (Slice E3, PR #3041; research.md model line, #12714). Pinned by SHARED
+# source hash, never byte-compared.
+DEVIATED_FILES="code-analyzer.md code-critic.md qa.md research.md web-qa.md"
 
-# The exact number of `.md` files trusty-code may carry: 4 deviated + 8
+# The exact number of `.md` files trusty-code may carry: 5 deviated + 8
 # tcode-only (#8129 raised the tcode-only half from 4). A gate that examined
 # nothing must never report OK (#4618), and after consolidation this count IS
 # the scan floor — it is exact, not a minimum, because any additional file is by
 # definition a re-copied duplicate.
-EXPECTED_TCODE_FILES=12
+EXPECTED_TCODE_FILES=13
 
 # ---------------------------------------------------------------------------
 # Mode parsing
@@ -177,7 +178,7 @@ if [ "$MODE" = "update" ]; then
     echo "#"
     echo "# Format: <shared-source-relative-path><TAB><sha256-of-that-file>"
     echo "#"
-    echo "# These 4 files are the KNOWN INTENTIONAL DEVIATIONS documented in"
+    echo "# These 5 files are the KNOWN INTENTIONAL DEVIATIONS documented in"
     echo "# crates/trusty-code/src/assets/mod.rs (\"Tools-restriction deviation\" /"
     echo "# \"Prose deviation follow-up\" doc blocks, Slice E3, PR #3041): the tcode"
     echo "# copy carries an added \`tools:\` frontmatter line plus (for three of the"
@@ -187,7 +188,7 @@ if [ "$MODE" = "update" ]; then
     echo "# Every OTHER agent asset is not copied at all — trusty-mpm and trusty-code"
     echo "# both read the one file under content/agents/ (repo root, ADR-0064)"
     echo "# via trusty_agents_common::agent_content, so there is nothing to"
-    echo "# pin. check_agent_assets.sh hashes the CURRENT shared source for these 4"
+    echo "# pin. check_agent_assets.sh hashes the CURRENT shared source for these 5"
     echo "# and compares against the pin here; if it no longer matches, the shared"
     echo "# source changed behind a deliberately deviated fork and the guard fails so"
     echo "# a human reconciles that fork on purpose."
@@ -322,7 +323,7 @@ done < "$TCODE_LIST"
 # --- 3. Exact-count floor (#4618). Assert we examined what we expected to. ---
 if [ "$SEEN_COUNT" -ne "$EXPECTED_TCODE_FILES" ]; then
   echo "FAIL: FILE COUNT — examined ${SEEN_COUNT} trusty-code agent file(s), expected" >&2
-  echo "      exactly ${EXPECTED_TCODE_FILES} (4 pinned deviations + 8 tcode-only defaults)." >&2
+  echo "      exactly ${EXPECTED_TCODE_FILES} (5 pinned deviations + 8 tcode-only defaults)." >&2
   echo "      Fewer means a fork or default was deleted, or the enumeration broke;" >&2
   echo "      more means a shared asset was copied back in. A gate that scans" >&2
   echo "      nothing cannot fail, so this is a failure, not an OK (issue #4618)." >&2
