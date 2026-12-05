@@ -111,6 +111,7 @@ normative grammar — this note does not restate it.
 | DOC-92 | `SPEC-ILCHAN-01~approved` … `-11~approved`, `SPEC-ILCHAN-12~draft` | [Intent Ledger as the PM-agent channel, for every harness](./DOC-92-il-pm-agent-channel.md) | `trusty-mpm` — `tm hook`, daemon ledger methods, `tm dbatg`, runtime adapters; `trusty-code` — `delegate_to_agent`, search and memory clients; `trusty-architect` — dbatg ledger; generated Codex and tcode instructions. Tracked under #11819 |
 | DOC-93 | `SPEC-REVSKILL-01~draft` … `-11~draft` | [trusty-review repo-named review skills](./DOC-93-trusty-review-repo-skills.md) | `trusty-review` — `[[review.skills]]` in `.trusty-review.toml`, `.claude/skills/<name>/SKILL.md` read at the pull request base commit, size caps, skip reporting, prompt block, review record, CLI, local MCP and webhook surfaces. Tracked under [#11899](https://github.com/bobmatnyc/trusty-tools/issues/11899) |
 | DOC-94 | `SPEC-ASSTACC-01~draft` … `-06~draft` | [Trusty Assistants release acceptance](./DOC-94-assistants-release-acceptance.md) | `trusty-assistants` (`ta`) — R1-R12, milestones M1-M3, per-milestone acceptance criteria, evidence rule, open decisions. Tracked under [#12453](https://github.com/bobmatnyc/trusty-tools/issues/12453) |
+| DOC-95 | `SPEC-LOGSVC-01~draft` … `-13~draft` | [Log management service](./DOC-95-log-management-service.md) | trusty-common (`log_retention`) and trusty-mpm (`tm logs sweep`, launchd job `com.trusty.logs.sweep`) — one retention service for every trusty log file under `~/`: inventory, hard requirements, retention parameters, copytruncate for launchd-held files, rollout phases. |
 
 > **Related catalog — Trusty Code implementation status.** [Trusty Code
 > specification and ADR reconciliation](../trusty-code/spec-adr-reconciliation.md)
@@ -122,8 +123,10 @@ normative grammar — this note does not restate it.
 > **Catalog note — `DOC-73` claim.** `DOC-72` is claimed by open pull request
 > [#6607](https://github.com/bobmatnyc/trusty-tools/pull/6607) on branch
 > `docs/6606-analyze-lsp-spec`, which the note below could not have seen when it
-> named `DOC-72` as next free. **Next free `DOC-N` = `DOC-95`** (updated
-> 2026-12-02 — `DOC-94` claimed by
+> named `DOC-72` as next free. **Next free `DOC-N` = `DOC-96`** (updated
+> 2026-12-04 — `DOC-95` claimed by
+> [Log management service](./DOC-95-log-management-service.md).
+> Prior note: 2026-12-02 — `DOC-94` claimed by
 > [Trusty Assistants release acceptance](./DOC-94-assistants-release-acceptance.md) under #12453.
 > Prior note: 2026-11-26 — `DOC-93` claimed by
 > [trusty-review repo-named review skills](./DOC-93-trusty-review-repo-skills.md) under #11899.
