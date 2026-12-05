@@ -1,0 +1,3 @@
+Fixed
+
+- Bedrock chat turns now default to a 16384-token output limit (`maxTokens`), up from the 8192 every provider shared; `[llm].max_tokens` in an agent's config still overrides it, and a limit is capped at the model's maximum when one is recorded. A reply that stops at its output-token limit (`max_tokens` on Bedrock, `length` on OpenAI-compatible backends) is no longer taken as the turn's answer: it is logged as a warning naming the role, model and token counts and re-sent once with twice the limit. A second cut-off reply fails the run with an error instead of ending it "finished" (#12738).

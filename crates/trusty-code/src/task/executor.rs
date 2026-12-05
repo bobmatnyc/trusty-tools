@@ -556,7 +556,8 @@ async fn run_and_record(
 
     let mut pm_loop_config = AgentLoopConfig {
         model: pm_model.clone(),
-        max_tokens: resolve_max_tokens(&pm_config),
+        // #12738: per-route default; Bedrock turns get an agent-turn limit.
+        max_tokens: resolve_max_tokens(&pm_config, &pm_model),
         mode: params.mode,
         timeout_secs: deadline_secs,
         // #2308: model-aware compaction threshold — see

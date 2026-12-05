@@ -50,6 +50,8 @@ mod atlascloud;
 mod bedrock;
 mod fireworks;
 mod openrouter;
+// #12738: per-route output-token limits for an agent turn.
+pub mod output_limit;
 // #12518: provider + model pairs and their capability table.
 pub mod pair;
 #[cfg(test)]

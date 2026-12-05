@@ -445,7 +445,8 @@ impl InProcessAgentRunner {
         // #run_task-maxtokens-bug: the delegated agent's own `[llm].max_tokens`
         // must reach its loop — previously this was dropped entirely and every
         // sub-agent turn was silently capped at the agent-loop default.
-        let max_tokens = resolve_max_tokens(&agent);
+        // #12738: per-route default; Bedrock turns get an agent-turn limit.
+        let max_tokens = resolve_max_tokens(&agent, &model);
 
         // #2308: derive the compaction threshold from this agent's ACTUAL
         // resolved context window rather than the flat, model-blind
