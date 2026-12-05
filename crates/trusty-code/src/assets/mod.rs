@@ -294,7 +294,7 @@ pub fn shared_tm_agent_files() -> Vec<String> {
 /// What: [`content::catalog_from`] rewrites each named card's `model:` line.
 /// Test: `assets::tests::research_selects_bedrock_ergo`,
 /// `assets::tests::engineer_selects_bedrock_ergo`,
-/// `assets::tests::qa_and_pm_keep_their_declared_models`.
+/// `assets::tests::qa_keeps_its_declared_model`.
 pub const ROSTER_MODEL_OVERRIDES: &[(&str, &str)] = &[
     ("research", "bedrock/us.amazon.ergo-1.0"),
     // #12707: tcode's engineer role runs on Bedrock Ergo.

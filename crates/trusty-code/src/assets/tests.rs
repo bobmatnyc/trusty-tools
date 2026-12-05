@@ -330,23 +330,105 @@ fn engineer_selects_bedrock_ergo() {
     assert_composes_on_bedrock_ergo_with_shared_body("engineer");
 }
 
-/// #12707: the `qa` roster agent and the `Direct` `pm` keep their declared
-/// models; only the [`ROSTER_MODEL_OVERRIDES`] agents move to Ergo.
+/// #12707: the `qa` roster agent keeps its declared model; only the
+/// [`ROSTER_MODEL_OVERRIDES`] agents move to Ergo.
 ///
 /// Why: an override line landing on the wrong agent must go red here.
-/// What: resolves each through the embedded tier and asserts its model is
+/// What: resolves `qa` through the embedded tier and asserts its model is
 /// `sonnet` and does not resolve to Ergo.
 /// Test: this test.
 #[test]
-fn qa_and_pm_keep_their_declared_models() {
-    for name in ["qa", "pm"] {
-        let cfg = resolve_embedded(name);
-        assert_eq!(cfg.agent.model.as_deref(), Some("sonnet"), "'{name}'");
-        assert!(
-            !crate::provider::resolve_model(&cfg, None).contains("ergo"),
-            "'{name}' must not resolve to Ergo"
-        );
-    }
+fn qa_keeps_its_declared_model() {
+    let cfg = resolve_embedded("qa");
+    assert_eq!(cfg.agent.model.as_deref(), Some("sonnet"));
+    assert!(!crate::provider::resolve_model(&cfg, None).contains("ergo"));
+}
+
+/// The PM card's Bedrock model id (#12707).
+const PM_BEDROCK_OPUS: &str = "bedrock/us.anthropic.claude-opus-5-5";
+
+/// #12707: the `Direct` `pm` card runs on Opus 5.5 on Bedrock.
+///
+/// Why: the PM moved from the `sonnet` alias to Bedrock Opus 5.5. Bedrock
+/// routes only the full model id, so the card must carry it, never `opus`.
+/// What: resolves `pm` through the embedded tier with no override and asserts
+/// the exact Bedrock id, its Bedrock route, and that it is not Ergo.
+/// Test: this test.
+#[test]
+fn pm_selects_bedrock_opus_5_5() {
+    let cfg = resolve_embedded("pm");
+    assert_eq!(cfg.agent.model.as_deref(), Some(PM_BEDROCK_OPUS));
+    let resolved = crate::provider::resolve_model(&cfg, None);
+    assert_eq!(resolved, PM_BEDROCK_OPUS);
+    assert_eq!(
+        crate::provider::pair::routed_provider(&resolved),
+        crate::provider::RouteProvider::Bedrock
+    );
+}
+
+/// #12707: the PM on Bedrock gets the Bedrock completion default.
+///
+/// Why: a card `max_tokens:` wins over
+/// `provider::output_limit::default_max_tokens`, so a pinned 8192 cut PM
+/// turns off below the 16384 Bedrock default (#12738).
+/// What: asserts the card sets no `max_tokens`, and that the resolved cap for
+/// the resolved model is at least `BEDROCK_DEFAULT_MAX_TOKENS`.
+/// Test: this test.
+#[test]
+fn pm_gets_the_bedrock_completion_default() {
+    let cfg = resolve_embedded("pm");
+    assert_eq!(cfg.llm.max_tokens, None, "pm.md must not pin max_tokens");
+    let model = crate::provider::resolve_model(&cfg, None);
+    let cap = crate::provider::resolve_max_tokens(&cfg, &model);
+    assert!(
+        cap >= crate::provider::output_limit::BEDROCK_DEFAULT_MAX_TOKENS,
+        "pm cap {cap} is below the Bedrock default"
+    );
+}
+
+/// #12707: an explicit PM model override still wins over the card's Opus.
+///
+/// Why: `--pm-model`, `TCODE_PM_MODEL` and a project-level `pm.md` must keep
+/// working after the card moved to Bedrock.
+/// What: asserts the no-override default is the Bedrock Opus id, then that the
+/// flag (through `resolve_pm_model_override`), the env var (under the shared
+/// env lock), and a disk `pm.md` each resolve to their own model.
+/// Test: this test.
+#[tokio::test]
+async fn pm_model_overrides_win_over_the_card() {
+    use crate::provider::{
+        PM_MODEL_ENV_VAR, resolve_model, resolve_model_with_override, resolve_pm_model_override,
+    };
+    let cfg = resolve_embedded("pm");
+    // The default each override must displace.
+    assert_eq!(resolve_model_with_override(&cfg, None), PM_BEDROCK_OPUS);
+    let flag = resolve_pm_model_override(Some("anthropic/claude-haiku-4.5".into()));
+    assert_eq!(
+        resolve_model_with_override(&cfg, flag.as_deref()),
+        "anthropic/claude-haiku-4.5"
+    );
+
+    let env = {
+        let _guard = crate::provider::TOP_LEVEL_OVERRIDE_ENV_LOCK.lock().await;
+        // SAFETY: test-only env mutation; serialized by the lock above.
+        unsafe { std::env::set_var(PM_MODEL_ENV_VAR, "moonshotai/kimi-k3") };
+        let env = resolve_pm_model_override(None);
+        unsafe { std::env::remove_var(PM_MODEL_ENV_VAR) };
+        env
+    };
+    assert_eq!(
+        resolve_model_with_override(&cfg, env.as_deref()),
+        "moonshotai/kimi-k3"
+    );
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(
+        dir.path().join("pm.md"),
+        "---\nname: pm\nmodel: anthropic/claude-sonnet-5\n---\n\nProject PM.\n",
+    )
+    .expect("write pm.md");
+    let project = crate::agents::resolve_agent(dir.path(), "pm").expect("project pm");
+    assert_eq!(resolve_model(&project, None), "anthropic/claude-sonnet-5");
 }
 
 /// The four #8129 delivery-workflow agents resolve with the model their
