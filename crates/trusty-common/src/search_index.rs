@@ -116,8 +116,8 @@ const REINDEX_TIMEOUT: Duration = Duration::from_secs(2);
 /// The variable naming a spawned MCP server's trusty-search index (#5394).
 ///
 /// Why (#12813): tm and trusty-code each export it into the MCP servers they
-/// spawn for a project, so both read the name from here.
-/// Test: `a_spawned_mcp_server_receives_the_index_id_tm_exports` (trusty-code).
+/// spawn for a project, so both read the name from here. trusty-code's
+/// `mcp_search_index_env_12813.rs` asserts a spawned server receives it.
 pub const SEARCH_INDEX_ENV: &str = "TRUSTY_INDEX";
 
 /// Find-or-create the trusty-search index for `project_root`, best-effort

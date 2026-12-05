@@ -146,10 +146,10 @@ pub fn index_id_for_root(root: &Path, registered: Option<&RegisteredProject>) ->
 /// What: [`crate::derive_checkout_index_id`] over `root`:
 /// `<slug(basename)>-<8 hex>` of the canonical path. `None` for a root with no
 /// final component. Neither caller mints it before first looking for an index
-/// already registered at the root.
-/// Test: `collision_fallback_is_the_checkout_digest`;
-/// `a_taken_basename_falls_back_to_the_id_trusty_code_mints` (trusty-search)
-/// and `registration_falls_back_to_a_collision_resistant_id` (client).
+/// already registered at the root. The daemon side is pinned in trusty-search's
+/// `project_ensure_tests.rs`.
+/// Test: `collision_fallback_is_the_checkout_digest`,
+/// `registration_falls_back_to_a_collision_resistant_id`.
 #[must_use]
 pub fn collision_fallback_index_id(root: &Path) -> Option<String> {
     crate::derive_checkout_index_id(root)
