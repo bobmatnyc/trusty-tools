@@ -39,13 +39,15 @@ pub use env::{
     cold_reload_timeout, parse_warmboot_max_age, warmboot_max_age, warmboot_max_indexes,
     DEFAULT_WARMBOOT_MAX_AGE_HOURS, LAST_QUERIED_WRITE_INTERVAL_SECS, WARMBOOT_MAX_AGE_HOURS_ENV,
 };
-pub use loader::{get_or_load_index, LazyLoadError};
+pub use loader::{get_or_load_index, LazyLoadError, LazyRestoreOutcome};
 pub use residency::{
     cold_park_index, default_max_resident_indexes, ids_to_park, log_resident_index_cap,
     max_resident_indexes, residency_sweep_secs, resolve_max_resident_indexes,
     resolve_max_resident_indexes_for, warmboot_cap_for, ResidentCapSource, ResidentIndexCap,
 };
-pub use store::{select_fresh_warmboot_entries, select_warmboot_entries, ColdIndexStore};
+pub use store::{
+    select_fresh_warmboot_entries, select_warmboot_entries, ColdIndexStore, RestoreInFlight,
+};
 
 // #6957: the residency-sweep ticker parks through the hook-taking inner form so
 // the sweep-level regression test can force the reindex-arrives-mid-park
