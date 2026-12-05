@@ -52,14 +52,14 @@ These hold for every phase and every host. They are decided, and none depends on
 | LR3 | The sweeper MUST NEVER restart, stop, kill or signal any job or process. It MUST NOT call `launchctl kickstart`, `launchctl kill`, `launchctl stop`, `launchctl bootout`, `kill`, `pkill` or `killall`, and MUST NOT send a signal through libc. There is no exception, including for the console loop. |
 | LR4 | `tm logs sweep` is dry-run by default. A delete needs `--apply` and `logs.enabled: true` in config (default `false`). |
 | LR5 | The sweeper MUST skip a file whenever it cannot prove the action is safe (section 10). |
-| LR6 | The sweeper MUST only touch paths named by the registry or by `logs.targets`, and only under `$HOME` (section 9). |
+| LR6 | The sweeper MUST only touch paths named by the registry or by `logs.targets`, only under `$HOME`, and only files that match the log-name filter (section 9). A target root that is `$HOME` or an ancestor of `$HOME` is rejected. |
 | LR7 | Search's `stderr.log` stays with its newsyslog job. The sweeper skips it. |
-| LR8 | Non-log files are never touched. |
+| LR8 | A file whose name does not match the log-name filter (section 9) is a non-log file. The sweeper never touches it, even inside a registered root. |
 | LR9 | A file held open is never deleted. It is copied and truncated (section 8) or skipped. |
-| LR10 | Copytruncate accepts a loss window of a few milliseconds: lines written between the last delta copy and the truncate. |
-| LR11 | The two pure-noise files, the console loop's and the mpm `MallocStackLogging` file, keep only their tail, with no archive. Every other launchd-held file keeps one gzip generation. |
-| LR12 | The zero-byte `tcode-fake-mcp-*` test leftovers in `~/.trusty-agents/logs` are deleted, as closed empty files. |
-| LR13 | The first deleting run on the reference host (about 4.2 GB of tm daily logs) waits for the owner's go on the dry-run report, in addition to the Architect's go (LR2). |
+| LR10 | Copytruncate accepts a loss window of a few milliseconds: lines written between the final length check and the truncate (section 8). |
+| LR11 | The two pure-noise files, the console loop's and the mpm `MallocStackLogging` file, keep only their last `keep_tail_bytes`, with no archive. Every other launchd-held file keeps `held_archive_generations` gzip generations (section 5). |
+| LR12 | The zero-byte `tcode-fake-mcp-*` test leftovers in `~/.trusty-agents/logs` are deleted, as closed empty files. The mtime check and the held check (section 9) still apply to each one. |
+| LR13 | The first deleting run on the reference host waits for the owner's go on the dry-run report's total, in addition to the Architect's go (LR2). |
 | LR14 | `tm logs sweep` is the owner process, run by the hourly launchd job `com.trusty.logs.sweep`. The job is macOS-only first. |
 | LR15 | `tm doctor` carries a crash-loop growth row. It never pages. |
 
@@ -117,6 +117,11 @@ Existing shared code does not do this job. `trusty_common::error_capture::rotati
 | `tm-daily` `max_total_bytes` | 1 GiB | none named |
 | `events-ndjson` | `max_age` 7 d, `max_total_bytes` 256 MiB | none named |
 | `keep_tail_bytes` (noise files, LR11) | 1 MiB | none named |
+| `held_archive_generations` (Held files other than noise files, LR11) | 1 | none named |
+| `sweep_log_max_bytes` (the sweeper's own stderr log, section 7) | 1 MiB | none named |
+| `history_max_bytes` (`history.jsonl`, section 7) | 256 KiB | none named |
+| `copytruncate_delta_bytes` (largest unread tail that ends the copy loop, section 8) | 64 KiB | none named |
+| `copytruncate_max_passes` (iteration cap of the copy loop, section 8) | 8 | none named |
 | crash-loop growth threshold (LR15) | set in Phase 2 | none named |
 
 Settings example, with the recommended defaults:
@@ -174,8 +179,8 @@ launchd (hourly)  ->  tm logs sweep  ->  log_retention::plan()  ->  SweepPlan
 **State.**
 
 - `~/.trusty-tools/trusty-mpm/logs-sweep/status.json`: per target, the last sweep time, files removed, bytes freed and up to 20 errors. It also records `dry_run_completed_at` for LR1.
-- `~/.trusty-tools/trusty-mpm/logs-sweep/history.jsonl`: capped at 256 KiB, rotated by the module itself.
-- The job's own stderr, `~/Library/Logs/trusty-logs/sweep.log`, is a registered target with a 1 MiB cap, so the service bounds its own output.
+- `~/.trusty-tools/trusty-mpm/logs-sweep/history.jsonl`: capped at `history_max_bytes`, rotated by the module itself.
+- The job's own stderr, `~/Library/Logs/trusty-logs/sweep.log`, is a registered target capped at `sweep_log_max_bytes`, so the service bounds its own output.
 
 **Doctor.** `tm doctor` gets a `log_retention` row. It is red when `status.json` is older than 3 hours or when a target exceeds its budget. It never pages.
 
@@ -192,14 +197,15 @@ launchd holds fd 1 and fd 2 of a job for the job's whole life. `lsof +fg` shows 
 
 So a Held file is never renamed and never unlinked. The method is **copytruncate**, with no signal and no restart (LR3):
 
-1. Confirm the file is a registered Held target and is under `$HOME`.
-2. Read the open flags of every holder (libproc `proc_pidfdinfo`). If a holder's flags cannot be read, or lack `O_APPEND`, skip the file. Without `O_APPEND`, the writer's next write lands at its old offset and leaves a sparse hole.
-3. Copy `[0, len)` to the archive target, re-copy the bytes appended since, and repeat until the delta is small.
+1. Confirm the file is a registered Held target, matches the log-name filter and is under `$HOME` (section 9). Run `lstat` and refuse a symlink. Open the file once, with `O_WRONLY | O_APPEND | O_NOFOLLOW`. Take the file's `dev` and `ino` from `fstat` on that descriptor. Every later step uses this one descriptor and this `dev`/`ino`; none reopens the path.
+2. Find the holders by `dev`/`ino`: list the processes that have a vnode with that `dev` and `ino` open (libproc `proc_pidfdinfo`). Read each holder's open flags. If a holder's flags cannot be read, or lack `O_APPEND`, skip the file. Without `O_APPEND`, the writer's next write lands at its old offset and leaves a sparse hole.
+3. Copy `[0, len)` to the archive target, then re-copy the bytes appended since. Stop when the unread tail is at most `copytruncate_delta_bytes`. If the copy has not stopped after `copytruncate_max_passes` passes, go to the `no_converge` row in section 10.
    - Archive target for a noise file: the `<file>.tail` sidecar, keeping the last `keep_tail_bytes` (LR11).
-   - Archive target for other files: `<file>.1.gz`, written to a temporary name and renamed into place (LR11). One generation; each rotation replaces it.
-4. `ftruncate(0)` on an `O_WRONLY | O_APPEND` descriptor. The writer's next write lands at offset 0, so no hole forms.
+   - Archive target for other files: `<file>.1.gz`, written to a temporary name (LR11). Up to `held_archive_generations` generations; each rotation shifts them and drops the oldest.
+4. Finalize the archive before the last delta read. Write the gzip trailer, `fsync` the file and rename it into place for the bytes copied so far. The last delta then goes in as one more gzip member (a plain append for the `.tail` sidecar), with a single write and no rename or `fsync` before step 5.
+5. Re-read the holder flags (step 2). If any holder lacks `O_APPEND` now, skip the file. Read the unread tail once more and append it. Call `fstat` on the descriptor. If its length equals the copied length, call `ftruncate(0)` at once, with nothing between the check and the call. The writer's next write lands at offset 0, so no hole forms. If the length differs, the file grew: copy the new tail and repeat this step. Each repeat counts as a pass against `copytruncate_max_passes`.
 
-Bytes written between the last delta copy and the truncate are lost (LR10, a few milliseconds).
+Bytes written between the length check and the truncate are lost (LR10, a few milliseconds).
 
 Search's `stderr.log` is `Managed`: the newsyslog job owns it and the sweeper skips it (LR7). Moving it onto the module is an open item (section 13).
 
@@ -209,10 +215,20 @@ Long term, daemons move to self-rotating appenders and their plists point at `/d
 
 **ID:** SPEC-LOGSVC-09~draft
 
-- **Allowlist.** Only paths from the default registry or `logs.targets`. Each path is resolved with `canonicalize` and MUST sit under `$HOME` (LR6). Symlinks are not followed. A path containing `..` is refused.
-- **Delete rule for Closed files.** A file is deleted only when all of these hold: its dated name is before today in UTC; its mtime is older than 10 minutes; no process holds it open; it is over its age, count or total budget. tm's `rolling::daily` rolls on UTC dates (`trusty-mpm.log.2026-12-05` exists while local time is 4 December), so "today" is computed in UTC.
-- **Held-open check.** libproc `proc_listpidspath`, with `lsof -t -- <file>` (bounded by a timeout) as the fallback. An unknown answer means skip.
-- **Non-log siblings.** `*.json`, `audit.jsonl` and `errors.jsonl` are never touched (LR8).
+- **Allowlist.** Only paths from the default registry or `logs.targets`. Each path MUST sit under `$HOME` by lexical prefix (LR6). The sweeper does not call `canonicalize`. A path containing `..` is refused.
+- **Symlinks and identity.** The sweeper runs `lstat` on each match and refuses a symlink. It opens the file with `O_NOFOLLOW`, opens it once, and takes `dev` and `ino` from `fstat` on that descriptor. Holder checks match on that `dev` and `ino`, not on the path (section 8).
+- **Log-name filter.** A file is a log file only when its name matches one of `*.log`, `*.log.*`, `*.ndjson`, `*.err`, `*.out` or `enriched-prompts.*.jsonl`. The last pattern is the one `*.jsonl` carve-out: no other `*.jsonl` file matches, so `audit.jsonl` and `errors.jsonl` never do. Every target glob and every match MUST pass the filter (LR6, LR8).
+- **Target roots.** A target root equal to `$HOME`, or an ancestor of `$HOME`, is rejected.
+- **Denylist.** A target root or match with a path component `.ssh` or `.gnupg`, or with the consecutive components `Library/Keychains`, is refused. The denylist applies to registry entries and to `logs.targets`.
+- **Delete rule for Closed files.** A file is deleted only when all of these hold:
+  - its mtime is older than 10 minutes;
+  - no process holds it open;
+  - it is over its age, count or total budget;
+  - it is not the newest file in its target's set (newest by the date in the name, else by mtime);
+  - if its name carries a date, that date is before today on the target's date basis.
+  A target's date basis is `utc` or `local`, set in its registry entry. tm's `rolling::daily` rolls on UTC dates (`trusty-mpm.log.2026-12-05` exists while local time is 4 December), so `tm-daily` uses `utc`. A target whose basis is not verified protects both days: its file must be dated before both UTC today and local today. A Closed file with no date in its name passes only the mtime and held checks, plus the budget and newest-file rules above (the analyze `stderr.log`, the architect logs and the prompt logs are such files). The `tcode-fake-mcp-*` leftovers (LR12) are zero-byte files with no writer. They are exempt from the newest-file rule and keep the mtime and held checks.
+- **Held-open check.** libproc `proc_listpidspath`, with `lsof -t -- <file>` (bounded by a timeout) as the fallback. Both only list candidate holders; the match is by `dev`/`ino`. An unknown answer means skip.
+- **Non-log siblings.** A file that fails the log-name filter is never touched (LR8). `*.json`, `audit.jsonl` and `errors.jsonl` fail it.
 - **No signals.** LR3. A test scans the `log_retention` module and `tm logs` sources and fails if any of the forbidden calls appears.
 - **Dry run first.** LR1, LR2 and LR4.
 - **Free-space truth.** Section 7, "Freed bytes".
@@ -227,9 +243,11 @@ Rule: when the sweeper cannot prove an action is safe, it skips that file, recor
 |---|---|
 | Open-file check errors or times out | Skip the file; record `held_unknown`. |
 | Holder's open flags unreadable or lack `O_APPEND` | Skip copytruncate; record `no_append`. |
-| Path outside `$HOME`, a symlink, or contains `..` | Refuse; record `path_refused`. |
+| Path outside `$HOME`, a symlink (`lstat` or `O_NOFOLLOW` refuses it), contains `..`, fails the log-name filter, or hits the denylist | Refuse; record `path_refused`. |
+| Target root is `$HOME` or an ancestor of `$HOME` | Reject the target; record `path_refused`. |
 | Registry target missing or directory unreadable | Skip the target; record the error. |
 | Copy or compress fails (disk full, I/O error) | Do not truncate. The live file is untouched; remove the partial archive. |
+| Copy loop, including the repeats of the final length check, does not end within `copytruncate_max_passes` passes | Skip without truncating; remove the partial archive; record `no_converge`. |
 | `ftruncate` fails after a good copy | Keep the archive; record the error; no retry this run. |
 | Run bound reached (time or bytes) | Stop cleanly; the next run continues. |
 | Lock held by another run | Exit 0 with a `locked` note. |
@@ -268,6 +286,12 @@ Each test below must be shown able to fail: remove the guard, see it go red, res
 - UTC boundary: a file dated "today" in UTC is never planned for deletion, even when local time is a day behind.
 - A file with mtime under 10 minutes is never planned for deletion.
 - Allowlist: a path outside `$HOME`, a symlink and a `..` path produce no action.
+- Log-name filter: `notes.txt`, `state.json`, `audit.jsonl`, `errors.jsonl` and a non-prompt `*.jsonl` inside a registered root produce no action; `enriched-prompts.<x>.jsonl` and each other filter pattern are accepted.
+- Target root: a root equal to `$HOME` and a root that is an ancestor of `$HOME` are rejected; a root below `$HOME` is accepted.
+- Denylist: a root or match under `.ssh`, `.gnupg` or `Library/Keychains` is refused, including a `logs.targets` entry such as `~/.ssh/*`.
+- Undated Closed file: with mtime under 10 minutes, or held, no action; with an old mtime, not held and over budget, planned for deletion.
+- Newest file: the newest file in a set is never planned for deletion, even when over its age budget. The `tcode-fake-mcp-*` zero-byte files are exempt.
+- Date basis: with basis `utc`, a file dated the UTC day before today is deleted when over budget. With an unverified basis, a file dated either UTC today or local today is protected.
 - Excluded targets (newsyslog-managed, non-log siblings) produce no action.
 
 **`apply()` against a temporary directory.**
@@ -275,7 +299,7 @@ Each test below must be shown able to fail: remove the guard, see it go red, res
 - `dry_run` changes nothing and reports the same actions as a real run.
 - Real run deletes exactly the planned files and reports freed bytes.
 - Copy failure leaves the live file untouched and removes the partial archive.
-- The error list caps at 20; `history.jsonl` caps at 256 KiB.
+- The error list caps at 20; `history.jsonl` caps at `history_max_bytes`; the sweeper's own log caps at `sweep_log_max_bytes`.
 - A second concurrent run exits on the lock.
 
 **Held files (macOS-gated).**
@@ -284,6 +308,11 @@ Each test below must be shown able to fail: remove the guard, see it go red, res
 - A child holding a descriptor without `O_APPEND` leads to a skip.
 - A held Closed-mode file is never deleted.
 - An unreadable holder state leads to a skip.
+- A child that writes faster than the copy loop converges leads to a skip with no truncate and the row `no_converge`; the live file keeps its length and the partial archive is removed.
+- A test double for the final length check returns a length different from the copied length: no truncate happens, another pass runs, and the pass count stops at `copytruncate_max_passes`.
+- A holder whose flags lose `O_APPEND` between the first read and the re-read before `ftruncate` leads to a skip with no truncate.
+- A symlink to a log file is refused by `lstat`. A path swapped for a symlink after `lstat` fails to open under `O_NOFOLLOW`.
+- A holder that opened the file through a different path (a hard link) is found by `dev`/`ino` and blocks a Closed delete.
 
 **Requirements.**
 
@@ -291,8 +320,9 @@ Each test below must be shown able to fail: remove the guard, see it go red, res
 - LR3: a source scan fails on any forbidden call in `log_retention` and `tm logs`.
 - LR4: `logs.enabled: false` blocks `--apply`; default config has `enabled: false`.
 - LR7 to LR9: a search `stderr.log` fixture, a non-log sibling and a held file each produce no delete action.
-- LR11: a noise target leaves a `<file>.tail` sidecar and no `.gz`; another held target leaves one `.1.gz` and replaces it on the next rotation.
-- LR12: zero-byte `tcode-fake-mcp-*` files are deleted; a non-empty file with that name is not.
+- LR6, LR8: the filter, root, denylist and symlink tests under "Pure `plan()`" cover them.
+- LR11: a noise target leaves a `<file>.tail` sidecar and no `.gz`; another held target leaves at most `held_archive_generations` `.gz` generations and drops the oldest on the next rotation.
+- LR12: zero-byte `tcode-fake-mcp-*` files are deleted; a non-empty file with that name is not; one younger than 10 minutes or held is not.
 - Doctor rows: `log_retention` is red on a stale status file and on an over-budget target; the crash-loop row is red above the growth threshold and never pages.
 - Inventory: a test asserts every path constant a registry entry names still exists in its producer crate, so the two cannot drift.
 
