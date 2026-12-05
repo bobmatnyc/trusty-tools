@@ -73,7 +73,7 @@ fn capture_logs<T>(f: impl FnOnce() -> T) -> (T, String) {
 
 /// Write the shared `servers.toml` at `<home>/.trusty-tools/mcp/servers.toml`.
 fn global_at(home: &Path, text: &str) -> PathBuf {
-    let dir = home.join(".trusty-tools").join("mcp");
+    let dir = home.join(".trusty-tools").join("mcp"); // path-literal: allow (fixture: the documented layout, named by hand)
     std::fs::create_dir_all(&dir).expect("creating the mcp dir");
     let path = dir.join("servers.toml");
     std::fs::write(&path, text).expect("writing servers.toml");

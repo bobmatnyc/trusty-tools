@@ -58,9 +58,9 @@ fn defaults_follow_home() {
     assert_eq!(paths.claude_user_dir, home.join(".claude"));
     assert_eq!(
         paths.mpm_config_dir,
-        home.join(".trusty-tools/trusty-mpm/claude-config")
+        home.join(".trusty-tools/trusty-mpm/claude-config") // path-literal: allow (fixture: the documented layout, named by hand)
     );
-    assert_eq!(paths.mpm_home, home.join(".trusty-mpm"));
+    assert_eq!(paths.mpm_home, home.join(".trusty-mpm")); // path-literal: allow (fixture: the documented layout, named by hand)
 }
 
 /// The install file `~/.trusty-tools/install.toml` is the source of truth.
@@ -88,7 +88,7 @@ fn install_file_relocates_every_mpm_path() {
         paths.mpm_config_dir,
         alt.join(".trusty-tools/trusty-mpm/claude-config")
     );
-    assert_eq!(paths.mpm_home, alt.join(".trusty-mpm"));
+    assert_eq!(paths.mpm_home, alt.join(".trusty-mpm")); // path-literal: allow (fixture: the documented layout, named by hand)
 }
 
 #[test]
@@ -103,7 +103,7 @@ fn env_beats_install_file() {
     let env = |n: &str| (n == "TRUSTY_MPM_CONFIG_DIR").then(|| env_value.clone());
 
     let paths = MpmPaths::resolve_with(env, &home).expect("resolve");
-    assert_eq!(paths.mpm_home, env_dir.join(".trusty-mpm"));
+    assert_eq!(paths.mpm_home, env_dir.join(".trusty-mpm")); // path-literal: allow (fixture: the documented layout, named by hand)
 }
 
 #[test]
