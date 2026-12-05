@@ -506,7 +506,7 @@ pub static PROCESS_NAME_KILL: GuardPolicy = policy(
 pub static COMPUTED_COMMAND: GuardPolicy = policy(
     "GP-056",
     "computed-command",
-    "No sh -c, bash -c or eval string whose command word is an expansion the guard cannot resolve; a variable the same command line set to a plain literal earlier is resolved first.",
+    "No sh -c, bash -c or eval string whose command word is an expansion; a variable is not resolved, even one the same command line set to a plain literal.",
     "#10567",
     ALL,
     true,

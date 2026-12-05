@@ -644,7 +644,7 @@ mod fp_10567_tests;
 #[path = "pm_guard_secret_script_parse_tests.rs"]
 mod parse_10567_tests;
 
-// #10567 phase 2: a same-line literal command word, and its bypass table.
+// #10567 option C: a same-line literal command word is not resolved; refused under GP-056.
 #[cfg(test)]
 #[path = "pm_guard_secret_script_bindings_tests.rs"]
 mod bindings_10567_tests;

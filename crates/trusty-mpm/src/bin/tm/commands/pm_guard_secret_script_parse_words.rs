@@ -8,19 +8,11 @@
 
 use tree_sitter::Node;
 
-use super::bindings::{Env, bound, follows_use};
 use super::{named, text};
 
 /// Push the argv words of one child of a command or statement: a word as
 /// `(spelling, literal value)`, a redirect as its operator then its target.
-/// #10567 phase 2: `env` holds the same-line literals a `"…"` string's
-/// `$NAME` resolves to (`bindings::in_effect`); `None` resolves nothing.
-pub(super) fn push_word(
-    node: Node,
-    src: &str,
-    env: Option<&Env>,
-    out: &mut Vec<(String, Option<String>)>,
-) {
+pub(super) fn push_word(node: Node, src: &str, out: &mut Vec<(String, Option<String>)>) {
     match node.kind() {
         "file_redirect" | "herestring_redirect" => {
             let target = node.child_by_field_name("destination").or_else(|| {
@@ -32,13 +24,13 @@ pub(super) fn push_word(
             let op = src.get(node.start_byte()..op_end).unwrap_or("").trim();
             out.push((op.to_string(), None));
             if let Some(target) = target {
-                out.push(render_in(target, src, env));
+                out.push(render(target, src));
                 // #10567: `cmd < in a b` — words after the target are arguments.
                 for extra in named(node)
                     .into_iter()
                     .filter(|c| c.start_byte() > target.start_byte())
                 {
-                    out.push(render_in(extra, src, env));
+                    out.push(render(extra, src));
                 }
             }
         }
@@ -55,11 +47,11 @@ pub(super) fn push_word(
                     "heredoc_start" | "heredoc_body" | "heredoc_end" | "pipeline"
                 ) && node.child_by_field_name("right") != Some(child)
                 {
-                    push_word(child, src, env, out);
+                    push_word(child, src, out);
                 }
             }
         }
-        _ => out.push(render_in(node, src, env)),
+        _ => out.push(render(node, src)),
     }
 }
 
@@ -70,11 +62,6 @@ pub(super) fn push_word(
 /// so the reader sees a computed word); a substitution as `$(…)`, `` `…` ``,
 /// `<(…)` or `>(…)`.
 pub(super) fn render(node: Node, src: &str) -> (String, Option<String>) {
-    render_in(node, src, None)
-}
-
-/// [`render`], with a `"…"` string's bound `$NAME` read as its literal (#10567).
-fn render_in(node: Node, src: &str, env: Option<&Env>) -> (String, Option<String>) {
     let raw = text(node, src);
     match node.kind() {
         "word" | "number" => {
@@ -90,9 +77,9 @@ fn render_in(node: Node, src: &str, env: Option<&Env>) -> (String, Option<String
         }
         "command_name" => named(node)
             .first()
-            .map_or((raw.to_string(), None), |c| render_in(*c, src, env)),
-        "string" => parts(node, src, true, env),
-        "concatenation" => parts(node, src, false, env),
+            .map_or((raw.to_string(), None), |c| render(*c, src)),
+        "string" => parts(node, src, true),
+        "concatenation" => parts(node, src, false),
         "command_substitution" if raw.starts_with('`') => ("`…`".to_string(), None),
         "command_substitution" => ("$(…)".to_string(), None),
         "process_substitution" => (format!("{}…)", raw.get(..2).unwrap_or("<(")), None),
@@ -111,9 +98,8 @@ fn render_in(node: Node, src: &str, env: Option<&Env>) -> (String, Option<String
     }
 }
 
-/// A `"…"` string or a concatenation, part by part. #10567 phase 2: only an
-/// expansion inside the quotes resolves; an unquoted one may split or glob.
-fn parts(node: Node, src: &str, quoted: bool, env: Option<&Env>) -> (String, Option<String>) {
+/// A `"…"` string or a concatenation, part by part.
+fn parts(node: Node, src: &str, quoted: bool) -> (String, Option<String>) {
     let mut spelled = String::new();
     let mut literal = Some(String::new());
     let mut at = node.start_byte() + usize::from(quoted);
@@ -127,21 +113,11 @@ fn parts(node: Node, src: &str, quoted: bool, env: Option<&Env>) -> (String, Opt
             }
         }
         at = child.end_byte();
-        // #10567: an unbraced `$NAME` resolves only where bash and zsh agree
-        // it ends (zsh reads `"$S[1]"` as a subscript, `"$S:h"` as a modifier).
-        let ends = child.kind() != "simple_expansion"
-            || child.end_byte() >= end
-            || follows_use(src.get(child.end_byte()..).and_then(|t| t.chars().next()));
-        let resolved = env
-            .filter(|_| quoted && ends)
-            .and_then(|e| bound(child, src, e));
         let (s, l) = if quoted && child.kind() == "string_content" {
             let content = text(child, src).to_string();
             (content.clone(), Some(content))
-        } else if let Some(value) = resolved {
-            (value.clone(), Some(value.clone()))
         } else {
-            render_in(child, src, env)
+            render(child, src)
         };
         spelled.push_str(&s);
         literal = literal.zip(l).map(|(mut a, b)| {
