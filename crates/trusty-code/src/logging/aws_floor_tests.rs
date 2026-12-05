@@ -111,3 +111,40 @@ fn explicit_target_directive_lowers_the_floor() {
         "explicit directive ignored: {out}"
     );
 }
+
+/// Table: (spec, aws_config INFO passes, override warning expected).
+#[test]
+fn spec_table_floor_and_override_warning() {
+    let [akia, _] = fake_key_ids();
+    let cases: &[(&str, bool, bool)] = &[
+        ("aws_config=not_a_level", false, false),
+        ("", false, false),
+        ("=debug", false, false),
+        ("aws=trace", false, false),
+        ("aws_config=debug", true, true),
+    ];
+    for &(spec, passes, warns) in cases {
+        let (filter, warning) = build_filter(Some(spec));
+        assert_eq!(
+            warning.is_some(),
+            warns,
+            "spec {spec:?}: warning {warning:?}"
+        );
+        if let Some(text) = &warning {
+            assert!(text.contains("aws_config"), "spec {spec:?}: {text}");
+            assert!(!has_key_id_pattern(text), "spec {spec:?}: {text}");
+        }
+        let capture = Capture::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_env_filter(filter)
+            .with_writer(capture.clone())
+            .with_ansi(false)
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::info!(target: "aws_config::profile::credentials", key = %akia, "table probe");
+        });
+        let bytes = capture.0.lock().map(|b| b.clone()).unwrap_or_default();
+        let out = String::from_utf8_lossy(&bytes);
+        assert_eq!(out.contains("table probe"), passes, "spec {spec:?}: {out}");
+    }
+}
