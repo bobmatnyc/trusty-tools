@@ -309,6 +309,15 @@ fn grade(server: &McpServerConfig, overridden: &[&str]) -> ServerStatus {
         usable,
         detail: detail.map(str::to_string),
     };
+    // #12707: an ambiguous name would let one server's grant reach another's
+    // tools (`mcp__a` would cover server `a_`), so it is never connected.
+    if !super::tool::is_unambiguous_segment(&server.name) {
+        tracing::warn!(
+            server = %server.name,
+            "mcp: server name contains `__` or starts or ends with `_`; not connecting it",
+        );
+        return status(false, Some(super::AMBIGUOUS_SERVER_NAME));
+    }
     if !server.enabled {
         return status(false, Some("disabled in configuration"));
     }

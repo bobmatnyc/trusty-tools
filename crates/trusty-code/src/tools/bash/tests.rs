@@ -120,6 +120,48 @@ async fn timeout_kills_child() {
     );
 }
 
+/// #12707: dropping `execute` mid-command kills the child's whole process
+/// group.
+///
+/// Why: the agent loop's own deadline drops the tool future before the tool's
+/// timeout fires; the child is `setsid`'d, so without a drop guard it orphans.
+/// What: runs a shell that records its pgid (`$$`, the session leader) and
+/// backgrounds a `sleep`; drops the future once the pgid is written, then
+/// asserts no process in that group survives.
+/// Test: This test.
+#[cfg(unix)]
+#[tokio::test]
+async fn dropped_execute_kills_the_process_group() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let pgid_file = dir.path().join("pgid");
+    let tool = BashTool::new(Some(dir.path().to_path_buf()), Duration::from_secs(120));
+    let command = "sleep 30 & echo $$ > pgid.tmp && mv pgid.tmp pgid; wait";
+    let mut fut = Box::pin(tool.execute(json!({ "command": command })));
+
+    let pgid: i32 = loop {
+        tokio::select! {
+            out = &mut fut => panic!("command finished early: {}", out.content()),
+            () = tokio::time::sleep(Duration::from_millis(20)) => {}
+        }
+        if let Ok(raw) = std::fs::read_to_string(&pgid_file)
+            && let Ok(pgid) = raw.trim().parse()
+        {
+            break pgid;
+        }
+    };
+    drop(fut);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    // SAFETY: signal 0 only probes whether the group exists.
+    while unsafe { libc::kill(-pgid, 0) } == 0 {
+        assert!(
+            Instant::now() < deadline,
+            "process group {pgid} survived the dropped tool future"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 /// The working directory is honored for spawned commands.
 ///
 /// Why: The coder loop needs `pwd` to reflect the project root, not the

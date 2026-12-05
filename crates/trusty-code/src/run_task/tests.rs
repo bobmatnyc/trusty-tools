@@ -2651,17 +2651,18 @@ async fn max_turns_override_raises_the_pm_turn_cap() {
 /// 120 s, and never drops below 120 s.
 ///
 /// Why: a fixed 120 s default killed a long gate the run deadline allowed.
-/// What: the computed default, then the factory both construction sites build
-/// from an explicit `deadline_secs`.
+/// What: the computed default (60 s under the deadline, floor 120 s), then the
+/// `bash` tool the factory registers from an explicit `deadline_secs`, read
+/// off its advertised schema.
 /// Test: this test.
-#[test]
-fn delegate_bash_timeout_follows_a_long_deadline() {
+#[tokio::test]
+async fn delegate_bash_timeout_follows_a_long_deadline() {
     use std::time::Duration;
     assert_eq!(super::delegate_bash_timeout(60), Duration::from_secs(120));
-    assert_eq!(super::delegate_bash_timeout(120), Duration::from_secs(120));
+    assert_eq!(super::delegate_bash_timeout(180), Duration::from_secs(120));
     assert_eq!(
         super::delegate_bash_timeout(1800),
-        Duration::from_secs(1800)
+        Duration::from_secs(1740)
     );
 
     let agents = agents_dir("openai/gpt-4o-mini");
@@ -2670,6 +2671,12 @@ fn delegate_bash_timeout_follows_a_long_deadline() {
         deadline_secs: Some(1800),
         ..params(&agents, &project, None)
     };
-    let factory = super::project_tool_factory(&p, &None);
-    assert_eq!(factory.bash_timeout, Duration::from_secs(1800));
+    let registry = super::project_tool_factory(&p, &None)
+        .build(&AgentConfig::default(), &RunContext::default())
+        .await;
+    let schema = registry.schema_for("bash").expect("bash registered");
+    assert!(
+        schema.to_string().contains("default of 1740 s"),
+        "registered bash must default to 1740 s: {schema}"
+    );
 }

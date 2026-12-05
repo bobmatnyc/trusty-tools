@@ -61,12 +61,23 @@ const ENGINEER_BASH_TIMEOUT_SECS: u64 = 120;
 ///
 /// Why: #12707: a fixed 120 s default killed a delegate's long gate (a cargo
 /// test run) although the run's own deadline allowed it to finish.
-/// What: `max(ENGINEER_BASH_TIMEOUT_SECS, deadline_secs)`. A call's explicit
-/// `timeout_secs` argument still overrides it inside `BashTool`.
+/// What: `max(ENGINEER_BASH_TIMEOUT_SECS, deadline_secs - BASH_DEADLINE_MARGIN_SECS)`.
+/// A call's explicit `timeout_secs` argument still overrides it inside
+/// `BashTool`.
 /// Test: `run_task::tests::delegate_bash_timeout_follows_a_long_deadline`.
 pub(crate) fn delegate_bash_timeout(deadline_secs: u64) -> Duration {
-    Duration::from_secs(ENGINEER_BASH_TIMEOUT_SECS.max(deadline_secs))
+    let under_deadline = deadline_secs.saturating_sub(BASH_DEADLINE_MARGIN_SECS);
+    Duration::from_secs(ENGINEER_BASH_TIMEOUT_SECS.max(under_deadline))
 }
+
+/// How far a delegate's default `bash` timeout stays below the run deadline.
+///
+/// Why: #12707: the tool's own timeout must be able to fire before the agent
+/// loop's deadline drops the call, so its "timed out" result reaches the model.
+/// 60 s leaves room for that result plus one inference turn to report or
+/// recover. A call started later than 60 s into the delegation is still cut by
+/// the loop deadline; `BashTool`'s drop guard then kills its process group.
+const BASH_DEADLINE_MARGIN_SECS: u64 = 60;
 
 /// The delegated engineer's agent name (matches
 /// `task::executor::ENGINEER_AGENT_NAME`, the daemon path's own copy of this

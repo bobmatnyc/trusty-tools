@@ -285,18 +285,27 @@ fn daily_driver_skills_catalog_some_when_skills_exist() {
 }
 
 /// #12707 (T6): the daemon path's factory takes `bash`'s default timeout from
-/// a run deadline above 120 s.
+/// a run deadline above 120 s, read off the registered tool's schema.
 /// Test: this test.
-#[test]
-fn project_tool_factory_bash_default_follows_a_long_deadline() {
+#[tokio::test]
+async fn project_tool_factory_bash_default_follows_a_long_deadline() {
     let agents = tempfile::tempdir().expect("agents tempdir");
     let project = tempfile::tempdir().expect("project tempdir");
     let p = TaskRunParams {
         deadline_secs: Some(1800),
         ..params(&agents, &project, "bash-deadline")
     };
-    let factory = project_tool_factory(&p, project.path(), None);
-    assert_eq!(factory.bash_timeout, std::time::Duration::from_secs(1800));
+    let registry = project_tool_factory(&p, project.path(), None)
+        .build(
+            &crate::agents::AgentConfig::default(),
+            &RunContext::default(),
+        )
+        .await;
+    let schema = registry.schema_for("bash").expect("bash registered");
+    assert!(
+        schema.to_string().contains("default of 1740 s"),
+        "registered bash must default to 1740 s: {schema}"
+    );
 }
 
 /// `ProjectToolFactory::build` threads the run's resolved `HarnessMode` onto

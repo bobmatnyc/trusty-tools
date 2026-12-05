@@ -15,6 +15,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
+use crate::mcp::tool::is_unambiguous_segment;
 use crate::rbac::UserIdentity;
 use crate::tools::traits::{ToolExecutor, ToolResult};
 
@@ -235,7 +236,9 @@ impl ToolRegistry {
 /// What: `true` when `entry == name`, or when `entry` is a bare
 /// `mcp__<server>` (no further `__`) and `name` is `mcp__<server>__<tool>`.
 /// A full `mcp__<server>__<tool>` entry stays exact, and one server's grant
-/// never reaches another server's tools.
+/// never reaches another server's tools: both segments must pass
+/// `mcp::tool::is_unambiguous_segment`, so a tool whose own name holds `__` or
+/// starts or ends with `_` is reachable only through an exact grant.
 /// Test: `allowlist_permits_bare_server_prefix_only`,
 /// `gated_bare_mcp_server_grant_keeps_only_that_servers_tools`.
 fn allowlist_permits(entry: &str, name: &str) -> bool {
@@ -245,12 +248,14 @@ fn allowlist_permits(entry: &str, name: &str) -> bool {
     let Some(server) = entry.strip_prefix("mcp__") else {
         return false;
     };
-    if server.is_empty() || server.contains("__") {
+    // #12707: both segments must be unambiguous, so `mcp__a` reaches neither
+    // `mcp__a___x` nor `mcp__a__b__x`.
+    if !is_unambiguous_segment(server) {
         return false;
     }
     name.strip_prefix(entry)
         .and_then(|rest| rest.strip_prefix("__"))
-        .is_some_and(|tool| !tool.is_empty())
+        .is_some_and(is_unambiguous_segment)
 }
 
 #[cfg(test)]
@@ -592,6 +597,10 @@ mod tests {
             ("mcp__srv__tool", "mcp__srv__tool", true),
             ("mcp__srv__tool", "mcp__srv__other", false),
             ("mcp__", "mcp__srv__tool", false),
+            // #12707: server `a_` and server `a__b` are not server `a`.
+            ("mcp__a", "mcp__a___x", false),
+            ("mcp__a", "mcp__a__b__x", false),
+            ("mcp__a_", "mcp__a___x", false),
         ];
         for (entry, name, want) in cases {
             assert_eq!(allowlist_permits(entry, name), want, "{entry} vs {name}");
