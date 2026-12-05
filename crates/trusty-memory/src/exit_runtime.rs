@@ -91,13 +91,17 @@ where
 /// Why/What: see the module doc. The budget is computed after `fut` returns,
 /// because the time the drain spent is part of what it must subtract. Returns
 /// the future's output; a build failure of the runtime itself is returned as
-/// an error, as `#[tokio::main]` would have panicked.
-/// Test: `a_parked_blocking_task_does_not_hold_the_process_open`.
+/// an error, as `#[tokio::main]` would have panicked. The blocking pool is
+/// capped at [`MAX_BLOCKING_THREADS`] (#12757).
+/// Test: `a_parked_blocking_task_does_not_hold_the_process_open`,
+/// `the_runtime_caps_concurrent_blocking_threads_at_max_blocking_threads`.
 pub fn block_on_bounded<F, T>(fut: F, budget: impl FnOnce() -> Duration) -> anyhow::Result<T>
 where
     F: Future<Output = T>,
 {
     let rt = tokio::runtime::Builder::new_multi_thread()
+        // #12757: bound the blocking pool; tokio's default is 512 threads.
+        .max_blocking_threads(MAX_BLOCKING_THREADS)
         .enable_all()
         .build()?;
     let out = rt.block_on(fut);
