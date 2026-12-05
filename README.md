@@ -49,6 +49,17 @@ Setup takes two steps. You do not configure any crate by hand.
 
 If you are an AI agent, read the [AI agents](#ai-agents) section first.
 
+**If the Architect is not available:**
+
+- **A `trusty-architect-*` binary is missing.** `trusty-architect` is an
+  optional installer member, so a host with no prebuilt binary for it still
+  gets the rest of the stack. `tm` names the missing binary and the fix:
+  run `tctl install` or `cargo install trusty-architect`.
+- **Linux.** The installer supports Linux x86_64 and Linux arm64. `tctl
+  install` places no Linux service units yet
+  ([#12469](https://github.com/bobmatnyc/trusty-tools/issues/12469)). See
+  [Installation](#installation) for the prerequisites.
+
 | Crate | What it is | Install (the installer does this for you) |
 |---|---|---|
 | [trusty-mpm](#trusty-mpm--meta-harness-multi-agent-orchestration) | PM-style multi-agent orchestration over coding work | `tctl install trusty-mpm` |

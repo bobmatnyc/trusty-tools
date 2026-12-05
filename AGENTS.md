@@ -24,6 +24,10 @@ the projects you name, relays between them and you, and does not implement.
    The Architect configures the rest. It knows what each crate does and
    changes settings on request.
 
+If `tm architect` reports a missing `trusty-architect-*` binary, run `tctl
+install`. See "If the Architect is not available" in the
+[README](README.md#start-here-the-architect-is-the-way-in).
+
 Direct per-crate commands exist in each crate README. They are the manual
 route, for reference. Do not use them before the Architect runs.
 
