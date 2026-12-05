@@ -47,6 +47,8 @@
 
 use std::path::{Path, PathBuf};
 
+// #12707: the `.trusty-code` guard for `agents.*`/`skills.*` create and delete.
+pub(crate) mod catalog_guard;
 pub mod import;
 // #12707: trusty-mpm's install paths, for the read-only user tier.
 pub mod mpm;

@@ -236,7 +236,8 @@ struct CreateParams {
 /// `tests::create_rejects_when_projectless`,
 /// `tests::create_rejects_bundled_name_collision`,
 /// `tests::create_rejects_existing_disk_skill`,
-/// `tests::create_conflict_does_not_clobber_existing_skill`.
+/// `tests::create_conflict_does_not_clobber_existing_skill`,
+/// `create_refuses_claude_skills_dir` (#12707: `-32001` outside `.trusty-code`).
 async fn skills_create(
     state: &SkillsCatalogState,
     params: Value,
@@ -261,6 +262,8 @@ async fn skills_create(
 
     let skill_dir = dir.join(&p.name);
     let skill_md = skill_dir.join("SKILL.md");
+    // #12707: never write outside `.trusty-code/skills` (e.g. `.claude/skills`).
+    crate::paths::catalog_guard::guard_catalog_target(dir, &skill_md, "skills", "write to")?;
     std::fs::create_dir_all(&skill_dir)
         .map_err(|e| RpcError::internal(format!("creating skill dir: {e}")))?;
     crate::agents::protocol::write_new_file(&skill_md, &p.content, || {
@@ -299,7 +302,8 @@ struct DeleteParams {
 /// Test: `tests::delete_removes_disk_skill_dir`,
 /// `tests::delete_rejects_when_projectless`,
 /// `tests::delete_missing_name_returns_not_found`,
-/// `tests::delete_bundled_name_returns_permission_denied`.
+/// `tests::delete_bundled_name_returns_permission_denied`,
+/// `delete_refuses_claude_skills_dir` (#12707: `-32001` outside `.trusty-code`).
 async fn skills_delete(
     state: &SkillsCatalogState,
     params: Value,
@@ -316,6 +320,8 @@ async fn skills_delete(
     };
 
     let skill_dir = dir.join(&p.name);
+    // #12707: never delete outside `.trusty-code/skills` (e.g. `.claude/skills`).
+    crate::paths::catalog_guard::guard_catalog_target(dir, &skill_dir, "skills", "delete")?;
     if !skill_dir.exists() {
         if is_bundled_skill_name(&p.name) {
             return Err(RpcError::permission_denied(format!(
@@ -341,6 +347,25 @@ mod tests {
     fn ctx() -> ConnectionContext {
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         ConnectionContext::new(tx)
+    }
+
+    /// #12707: a tempdir whose `path()` is `<tmp>/.trusty-code/skills`, the
+    /// only place `skills.create`/`skills.delete` may touch.
+    struct NativeDir {
+        _tmp: tempfile::TempDir,
+        dir: PathBuf,
+    }
+
+    impl NativeDir {
+        fn new(tmp: tempfile::TempDir) -> Self {
+            let dir = tmp.path().join(".trusty-code").join("skills");
+            std::fs::create_dir_all(&dir).expect("mkdir .trusty-code/skills");
+            Self { _tmp: tmp, dir }
+        }
+
+        fn path(&self) -> &std::path::Path {
+            &self.dir
+        }
     }
 
     #[test]
@@ -481,6 +506,8 @@ mod tests {
     #[tokio::test]
     async fn create_writes_file_and_returns_project_tier() {
         let tmp = tempfile::tempdir().expect("tempdir");
+        // #12707: create/delete write only beneath `.trusty-code/skills`.
+        let tmp = NativeDir::new(tmp);
         let s = SkillsCatalogState {
             dir: Some(tmp.path().to_path_buf()),
         };
@@ -521,6 +548,8 @@ mod tests {
     #[tokio::test]
     async fn create_rejects_existing_disk_skill() {
         let tmp = tempfile::tempdir().expect("tempdir");
+        // #12707: create/delete write only beneath `.trusty-code/skills`.
+        let tmp = NativeDir::new(tmp);
         let dir = tmp.path().join("dup-skill");
         std::fs::create_dir_all(&dir).expect("mkdir");
         std::fs::write(dir.join("SKILL.md"), "---\nname: dup-skill\n---\n\nBody.\n")
@@ -545,6 +574,8 @@ mod tests {
     #[tokio::test]
     async fn create_conflict_does_not_clobber_existing_skill() {
         let tmp = tempfile::tempdir().expect("tempdir");
+        // #12707: create/delete write only beneath `.trusty-code/skills`.
+        let tmp = NativeDir::new(tmp);
         let dir = tmp.path().join("dup-skill");
         std::fs::create_dir_all(&dir).expect("mkdir");
         let original = "---\nname: dup-skill\ndescription: ORIGINAL\n---\n\nBody.\n";
@@ -569,6 +600,8 @@ mod tests {
     #[tokio::test]
     async fn delete_removes_disk_skill_dir() {
         let tmp = tempfile::tempdir().expect("tempdir");
+        // #12707: create/delete write only beneath `.trusty-code/skills`.
+        let tmp = NativeDir::new(tmp);
         let dir = tmp.path().join("my-skill");
         std::fs::create_dir_all(&dir).expect("mkdir");
         std::fs::write(dir.join("SKILL.md"), "---\nname: my-skill\n---\n\nBody.\n").expect("write");
@@ -594,6 +627,8 @@ mod tests {
     #[tokio::test]
     async fn delete_missing_name_returns_not_found() {
         let tmp = tempfile::tempdir().expect("tempdir");
+        // #12707: create/delete write only beneath `.trusty-code/skills`.
+        let tmp = NativeDir::new(tmp);
         let s = SkillsCatalogState {
             dir: Some(tmp.path().to_path_buf()),
         };
@@ -694,3 +729,8 @@ mod tests {
         );
     }
 }
+
+// #12707: refusal and fail-closed tests for the create/delete write guard.
+#[cfg(test)]
+#[path = "protocol_guard_tests.rs"]
+mod guard_tests;

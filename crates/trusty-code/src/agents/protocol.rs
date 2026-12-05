@@ -443,7 +443,8 @@ pub(crate) fn validate_agent_name(name: &str) -> Result<(), RpcError> {
 /// `tests::create_rejects_invalid_name`,
 /// `tests::create_rejects_embedded_name_collision`,
 /// `tests::create_rejects_existing_disk_file`,
-/// `tests::create_conflict_does_not_clobber_existing_content`.
+/// `tests::create_conflict_does_not_clobber_existing_content`,
+/// `create_refuses_claude_agents_dir` (#12707: `-32001` outside `.trusty-code`).
 async fn agents_create(
     state: &AgentsCatalogState,
     params: Value,
@@ -465,6 +466,8 @@ async fn agents_create(
     }
 
     let path = agent_path(&state.dir, &p.name)?;
+    // #12707: never write outside `.trusty-code/agents` (e.g. `.claude/agents`).
+    crate::paths::catalog_guard::guard_catalog_target(&state.dir, &path, "agents", "write to")?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| RpcError::internal(format!("creating agents dir: {e}")))?;
@@ -532,7 +535,8 @@ struct DeleteParams {
 /// roster is compiled in, never on disk).
 /// Test: `tests::delete_removes_disk_file`,
 /// `tests::delete_missing_name_returns_not_found`,
-/// `tests::delete_embedded_name_returns_permission_denied`.
+/// `tests::delete_embedded_name_returns_permission_denied`,
+/// `delete_refuses_claude_agents_dir` (#12707: `-32001` outside `.trusty-code`).
 async fn agents_delete(
     state: &AgentsCatalogState,
     params: Value,
@@ -543,6 +547,8 @@ async fn agents_delete(
     validate_agent_name(&p.name)?;
 
     let path = agent_path(&state.dir, &p.name)?;
+    // #12707: never delete outside `.trusty-code/agents` (e.g. `.claude/agents`).
+    crate::paths::catalog_guard::guard_catalog_target(&state.dir, &path, "agents", "delete")?;
     if !path.exists() {
         if crate::assets::DEFAULT_AGENTS
             .iter()
@@ -578,3 +584,8 @@ fn agent_path(dir: &Path, name: &str) -> Result<PathBuf, RpcError> {
 #[cfg(test)]
 #[path = "protocol_tests.rs"]
 mod tests;
+
+// #12707: refusal and fail-closed tests for the create/delete write guard.
+#[cfg(test)]
+#[path = "protocol_guard_tests.rs"]
+mod guard_tests;
