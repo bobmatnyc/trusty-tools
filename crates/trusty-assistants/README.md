@@ -80,6 +80,7 @@ asks reuse the running daemon and print no progress line. The daemon exits
 when idle. Each turn is appended to `~/trusty-agents/<id>/stores/ask-turns.jsonl`.
 
 MCP clients can call `chat` with `{"instance":"izzie","question":"What did we decide?"}`. It uses the same instance history as `ta ask` and the console API.
+The Architect can call `post_decision` with `{"origin":"architect","instance":"izzie","key":"<key>","decision":"…"}`; each key gets one thread in `stores/threads/`, and a repeat returns the stored reply.
 
 ## `ta handoff`
 
