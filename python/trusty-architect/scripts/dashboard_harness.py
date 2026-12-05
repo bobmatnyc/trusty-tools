@@ -27,6 +27,17 @@ cache tokens, null when unknown) and `events` (its last tool calls: epoch, tool 
 user_state is "sleeping", else slow. SendMessage sends count as relays: the `relays` source is ok when any send is in the window.
 Subagent-to-session join: the transcript session directory name is matched to the tmux session whose newest event carries that session_id; else
 the directory's cwd owner (events cwd); a session with no event at all is matched to a transcript dir by name (tm-<stem>[-NN] -> dir ending -<stem>).
+Each session also carries `worktrees`: the rows collect_worktrees read from `git worktree list --porcelain` in its pane cwd (else its project path),
+[] when that is not a git repo; the caller computes them, build() makes no git call. Read-only. The snapshot's `worktrees_partial` is true when the
+collection's time budget skipped a session, so a [] that round may mean "not collected"; the caller collects only for shown_names().
+`agent_worktrees` (#12663) is the subset of those rows (the session's own current row excluded) that sit at .../agent-<id> where <id> is a subagent of the
+session: the subagents dirs of every Claude session id the session's events carry, plus an event cwd that is itself an agent worktree.
+The snapshot's `earlier_agent_worktrees` lists the rest that were attached to a session no shown row owns, per repository of the shown sessions
+(dashboard_fleet.py: owner tmux name, Claude session id, last event time; a worktree no events row or subagent file names is listed nowhere).
+The snapshot's `former_sessions` (dashboard_former.py) has one entry per former tmux session that still has an agent worktree on disk: its worktrees,
+Claude session ids (all merged), last event and `orphan` (why it is left over, from the daemon's sessions.json: running at restart, ended earlier, unknown).
+The snapshot's `worktree_meta` (dashboard_agentmeta.py) is {agents: {agent id: type, description, model, finished}, last_event: {session: epoch}} for the Worktrees view.
+Each session's `current_session_id`, and the `era` ("current"/"earlier") of its agent worktrees, come from dashboard_former.py. Bounded tail reads, no git call.
 Never serves transcript content for agents: only agentType, description, tool NAMEs and file basenames, token counts and times.
 Docs tab (ar-Tea): `docs` lists files written or edited (Write/Edit/MultiEdit tool_use) in the last DOC_WINDOW_S by fleet sessions and
 the Architect, read incrementally from the session and subagent transcripts of the joined cwds plus the Architect's own; newest first, one row per
@@ -51,10 +62,12 @@ from datetime import datetime, timezone
 
 import dashboard_archctx
 from dashboard_fleet import (  # noqa: F401  (#10571: split out, re-exported for callers and tests)
-    FACTORY_DONE, FACTORY_TASK, GONE_KEEP_S, PAUSED_DOC, POLLER, STATUSES, _iso_epoch, architect_state, collect_messages, dir_mtime, factory_sessions, fleet_status, map_state, resolve_target, session_status, session_tasks, tmux_sessions)
+    FACTORY_DONE, FACTORY_TASK, GONE_KEEP_S, PAUSED_DOC, POLLER, STATUSES, _iso_epoch, architect_state, collect_messages, dir_mtime, factory_sessions, fleet_status, map_state, agent_worktrees, collect_worktrees, earlier_agent_worktrees, pane_cwds, parse_worktrees, resolve_target, session_agent_ids, session_sid_dirs, session_status, session_tasks, tmux_sessions)
+from dashboard_agentmeta import worktree_meta
+from dashboard_former import current_sids, daemon_records, daemon_sessions_path, former_sessions, tag_agent_worktrees  # noqa: F401
 from dashboard_harness_base import (  # noqa: F401  (#10571: split out, re-exported)
     ACTIVITY_S, IDLE_PARK_MIN, SLOW_TOKENS_1H, TAIL_BYTES, TEXT_MAX, WINDOW_S, _SECRET, _iso, one_line, read_json, tail_json,
-    tail_lines, CACHE_TTL_S, HarnessCache)
+    tail_lines, CACHE_TTL_S, HarnessCache, encode_cwd, fold_worktree)
 
 AGENT_OK_S, AGENT_SLOW_S, AGENT_MAX_S = 90, 300, 15 * 60
 READ_CAP = 2 * 1024 * 1024        # per-file bytes read in one call; a bigger backlog is skipped to the tail
@@ -72,16 +85,6 @@ _doc_state = {"off": {}, "changes": [], "sends": []}
 # #10161: ThreadingHTTPServer serves requests concurrently; every read or write of _doc_state holds this lock.
 _doc_lock = threading.Lock()
 _agent_cache = {}                 # path -> {off, req{requestId: out_tokens}, first, tool, file, end}
-
-
-def encode_cwd(cwd):
-    """Claude's transcript directory name for a cwd (every non-alphanumeric byte becomes "-")."""
-    return re.sub(r"[^A-Za-z0-9-]", "-", cwd or "")
-
-
-def fold_worktree(dirname):
-    """A worktree cwd's transcript dir folds into its repo's dir."""
-    return dirname.split("--claude-worktrees-")[0]
 
 
 def session_sids(rows):
@@ -438,8 +441,16 @@ def doc_diff(doc_id_, now=None):
 # ---- session status: the four labels every surface shows (the owner 2026-10-25 12:02Z) ----
 
 
-def build(inbox, projects_dir, session_docs, item_docs, now=None, project_cwds=None, roots=None, goal_docs=None, user_state=None, tmux=None):
-    """Snapshot dict. session_docs/item_docs/goal_docs are the store docs' `data` dicts; project_cwds = {session: cwd} fallback."""
+def shown_names(live, feed):
+    """The session names build() serves: those of the live file, else those of the feed (worktrees are collected only for these; see #12663)."""
+    return sorted((live or {}).keys() | (set((feed or {}).get("sessions") or {}) if not live else set()))
+
+
+def build(inbox, projects_dir, session_docs, item_docs, now=None, project_cwds=None, roots=None, goal_docs=None, user_state=None, tmux=None, worktrees=None,
+          worktrees_partial=False, daemon_sessions=None):
+    """Snapshot dict. session_docs/item_docs/goal_docs are the store docs' `data` dicts; project_cwds = {session: cwd} fallback; worktrees = {session: rows} from collect_worktrees;
+    worktrees_partial = collect_worktrees ran out of time (served as `worktrees_partial`, so an empty list is not read as "no worktrees");
+    daemon_sessions = path of the tm daemon's sessions.json (daemon_sessions_path; None: no record, every orphan reason "unknown", every session's newest event is its current id)."""
     now = time.time() if now is None else now
     live = read_json(os.path.join(inbox, "dashboard-live.json"))
     feed = read_json(os.path.join(inbox, "dashboard-feed.json"))
@@ -458,7 +469,7 @@ def build(inbox, projects_dir, session_docs, item_docs, now=None, project_cwds=N
     cwds = session_cwds(None, project_cwds, ev_rows or [])
     sids = session_sids(ev_rows)
     sources["events"] = "ok" if cwds else "missing"
-    names = sorted((live or {}).keys() | ({n for n in fsess} if not live else set()))
+    names = shown_names(live, feed)
     placed = {s for ss in cwds.values() for s in ss}
     for d, ss in name_dirs(projects_dir, [n for n in names if n not in placed], cwds).items():   # no event for it: join by name
         cwds.setdefault(d, []).extend(ss)
@@ -483,6 +494,10 @@ def build(inbox, projects_dir, session_docs, item_docs, now=None, project_cwds=N
     msg_at = {}
     for m in msgs:
         msg_at[m["session"]] = max(msg_at.get(m["session"], 0), m["epoch"])
+    sid_of = {}
+    agent_ids = session_agent_ids(projects_dir, ev_rows, names, sid_of)   # #12663: every Claude session id a tm session reported -> its subagent ids
+    records = daemon_records(daemon_sessions)
+    cur = current_sids(ev_rows, names, records)   # dashboard_former: each session's current Claude session id
     agents_all, agent_owner = [], {}
     for d, lst in agents_by_dir.items():
         for a in lst:   # exact join first: the transcript session dir is the session_id of the tmux session that spawned it
@@ -505,8 +520,14 @@ def build(inbox, projects_dir, session_docs, item_docs, now=None, project_cwds=N
         sessions.append({"name": n, "goal": gid, "goal_title": gtitle, "state": map_state(raw, idle, fd.get("out_tokens_1h"), blocked, ags, messaged=msg_at.get(n, 0) >= now - ACTIVITY_S),
                          "status": session_status(doc.get("state"), (n in tmux) if tmux is not None else n in (live or {}), raw, any(a["state"] in ("ok", "slow") for a in ags)),
                          "raw_state": raw, "idle_min": idle, "ctx_k": fd.get("ctx_k"), "tokens_1h": fd.get("out_tokens_1h"),
-                         "summary": one_line(doc.get("summary"), 200), "agents": ags, "tasks": session_tasks(n, item_docs, fac)})
+                         "summary": one_line(doc.get("summary"), 200), "agents": ags, "tasks": session_tasks(n, item_docs, fac),
+                         "worktrees": (worktrees or {}).get(n, []),
+                         "agent_worktrees": tag_agent_worktrees(agent_worktrees((worktrees or {}).get(n, []), agent_ids.get(n, ())), n, sid_of, cur[n]),
+                         "current_session_id": cur[n]})
+    earlier = earlier_agent_worktrees(projects_dir, ev_rows, sessions)   # agent worktrees no shown row lists (dashboard_fleet)
     arch = dashboard_archctx.architect_ctx(projects_dir, (roots or {}).get("architect"))
     arch["state"] = architect_state(dir_mtime(projects_dir, arch_dir) if arch_dir else 0, max(m["epoch"] for m in msgs) if msgs else 0, user_state, now)
     return {"generated": datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "epoch": int(now),
-            "window_s": WINDOW_S, "architect": arch, "sessions": sessions, "messages": msgs[-200:], "docs": doc_rows, "sources": sources}
+            "window_s": WINDOW_S, "architect": arch, "sessions": sessions, "messages": msgs[-200:], "docs": doc_rows, "sources": sources,
+            "worktrees_partial": bool(worktrees_partial), "earlier_agent_worktrees": earlier,
+            "former_sessions": former_sessions(ev_rows, earlier, names, records), "worktree_meta": worktree_meta(projects_dir, ev_rows, sessions, earlier, names)}

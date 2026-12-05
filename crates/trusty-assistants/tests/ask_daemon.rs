@@ -92,6 +92,11 @@ impl Env {
 
     /// [`Env::mcp_chat`] with raw `arguments`, for malformed calls.
     fn mcp_chat_args(&self, arguments: serde_json::Value) -> serde_json::Value {
+        self.mcp_call("chat", arguments)
+    }
+
+    /// Send one MCP `tools/call` of `name` through `ta mcp-serve`.
+    fn mcp_call(&self, name: &str, arguments: serde_json::Value) -> serde_json::Value {
         use std::io::Write;
         let mut client = self
             .ta()
@@ -101,7 +106,7 @@ impl Env {
             .spawn()
             .expect("MCP client");
         let call = serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
-            "name":"chat","arguments":arguments
+            "name":name,"arguments":arguments
         }});
         writeln!(client.stdin.take().expect("stdin"), "{call}").expect("write call");
         let output = client.wait_with_output().expect("MCP client exit");
@@ -482,6 +487,56 @@ fn mcp_chat_rejects_bad_arguments_without_a_turn() {
         "no daemon was started:\n{}",
         env.log()
     );
+}
+
+/// #12453 M23: `post_decision` lands in one origin-labelled thread file per
+/// key, through the daemon; a repeat of the key returns the stored reply and
+/// adds no turn, and ask-turns.jsonl gets no line.
+#[test]
+fn mcp_post_decision_makes_one_thread_per_key() {
+    let env = Env::new();
+    let args = serde_json::json!({
+        "origin": "architect", "instance": "e2e", "key": "decision-7",
+        "decision": "Unblock the release train."
+    });
+    let first = env.mcp_call("post_decision", args.clone());
+    assert_eq!(first["result"]["isError"], false, "{first}");
+    assert_eq!(first["result"]["content"][0]["text"], ECHO_ANSWER);
+    env.wait_idle();
+    let second = env.mcp_call("post_decision", args);
+    assert_eq!(second["result"]["content"], first["result"]["content"]);
+    env.wait_idle();
+
+    let threads = env.home.path().join("trusty-agents/e2e/stores/threads");
+    let files: Vec<_> = std::fs::read_dir(&threads)
+        .expect("threads dir")
+        .map(|e| e.expect("entry").path())
+        .collect();
+    assert_eq!(files.len(), 1, "one key, one thread: {files:?}");
+    let name = files[0].file_name().unwrap().to_string_lossy().into_owned();
+    assert!(
+        name.starts_with("thr_") && name.len() == "thr_".len() + 16 + ".json".len(),
+        "{name}"
+    );
+    let thread: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&files[0]).expect("thread")).expect("json");
+    assert_eq!(thread["origin"], "architect", "{thread}");
+    assert_eq!(thread["assistant"], "e2e", "{thread}");
+    assert_eq!(
+        thread["turns"].as_array().map(Vec::len),
+        Some(1),
+        "{thread}"
+    );
+    assert_eq!(thread["turns"][0]["state"], "done", "{thread}");
+    assert_eq!(env.turn_log_of("e2e"), "", "no ask-turns.jsonl line");
+
+    // A bad origin is refused before anything is written.
+    let refused = env.mcp_call(
+        "post_decision",
+        serde_json::json!({"origin": "owner", "instance": "e2e", "key": "k", "decision": "d"}),
+    );
+    assert_eq!(refused["result"]["isError"], true, "{refused}");
+    assert_eq!(std::fs::read_dir(&threads).expect("threads dir").count(), 1);
 }
 
 /// The `request_index` of every line in the usage log at `path`.

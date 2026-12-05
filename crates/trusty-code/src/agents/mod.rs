@@ -46,6 +46,8 @@ pub mod md_loader;
 pub mod protocol;
 // #7727: skill files a composed body points at by absolute path.
 pub mod skill_refs;
+// #12707: user-level agents (Claude Code, trusty-mpm), below the project tier.
+pub mod user_tier;
 
 pub use config::{
     AgentConfig, AgentInfo, LlmParams, RunnerConfig, RunnerKind, SystemPrompt, ToolsConfig,
@@ -332,6 +334,9 @@ pub enum ResolveAgentError {
 /// instead of the disk/embedded precedence below: plugin agents are an
 /// independent, additive tier, never falling back to (or being shadowed
 /// by) disk/embedded resolution of the bare local name.
+/// #12707: the process's user tier (Claude Code user dir, then trusty-mpm's
+/// config folder) is consulted between the disk and the embedded roster; see
+/// [`resolve_agent_with_user_tier`].
 /// Test: `resolve_agent_disk_wins_over_embedded`,
 /// `resolve_agent_falls_back_to_embedded_when_disk_misses`,
 /// `resolve_agent_disk_parse_error_does_not_fall_back_to_embedded`,
@@ -339,6 +344,23 @@ pub enum ResolveAgentError {
 /// `resolve_agent_namespaced_name_resolves_plugin_agent`,
 /// `resolve_agent_namespaced_unknown_plugin_is_not_found`.
 pub fn resolve_agent(dir: &Path, name: &str) -> Result<AgentConfig, ResolveAgentError> {
+    // #12707: the process's user tier sits between `dir` and the bundled roster.
+    resolve_agent_with_user_tier(dir, &user_tier::process_user_agent_dirs(), name)
+}
+
+/// [`resolve_agent`] with the user-tier directories passed in (#12707).
+///
+/// Why: tests inject a tempdir home instead of the process's real one.
+/// What: project `dir` (a parse error is returned, as before), then the first
+/// `user_dirs` entry holding a parseable `<name>.md` (a malformed one is
+/// skipped with a warning), then the bundled roster.
+/// Test: `agents::user_tier_tests::user_agent_appears_when_project_and_bundled_miss`,
+/// `agents::user_tier_tests::precedence_project_beats_user_beats_bundled`.
+pub fn resolve_agent_with_user_tier(
+    dir: &Path,
+    user_dirs: &[PathBuf],
+    name: &str,
+) -> Result<AgentConfig, ResolveAgentError> {
     if let Some((plugin, agent_name)) = name.split_once(':') {
         return resolve_plugin_agent(dir, plugin, agent_name, name);
     }
@@ -351,9 +373,15 @@ pub fn resolve_agent(dir: &Path, name: &str) -> Result<AgentConfig, ResolveAgent
         });
     }
 
+    if let Some((_, cfg)) = user_tier::resolve_user_agent(user_dirs, name) {
+        return Ok(cfg);
+    }
+
+    // #12707: the roster classifier ignores ASCII case, so the bundled lookup
+    // does too; `Engineer` gets the bundled engineer, never the MPM copy.
     if let Some(embedded) = crate::assets::DEFAULT_AGENTS
         .iter()
-        .find(|a| a.name() == name)
+        .find(|a| a.name().eq_ignore_ascii_case(name))
     {
         match embedded {
             crate::assets::EmbeddedAgent::Direct { name: n } => {
@@ -386,7 +414,7 @@ pub fn resolve_agent(dir: &Path, name: &str) -> Result<AgentConfig, ResolveAgent
     Err(ResolveAgentError::NotFound {
         name: name.to_string(),
         dir: dir.to_path_buf(),
-        available: available_agent_names(dir).join(", "),
+        available: available_agent_names_with_user_tier(dir, user_dirs).join(", "),
     })
 }
 
@@ -445,7 +473,19 @@ fn resolve_plugin_agent(
 /// deduped.
 /// Test: `available_agent_names_unions_disk_and_embedded`.
 pub fn available_agent_names(dir: &Path) -> Vec<String> {
+    available_agent_names_with_user_tier(dir, &user_tier::process_user_agent_dirs())
+}
+
+/// [`available_agent_names`] with the user-tier directories passed in (#12707).
+///
+/// Test: `agents::user_tier_tests::user_agent_appears_when_project_and_bundled_miss`.
+pub fn available_agent_names_with_user_tier(dir: &Path, user_dirs: &[PathBuf]) -> Vec<String> {
     let mut names: Vec<String> = discover_agents(dir).into_iter().map(|(n, _)| n).collect();
+    names.extend(
+        user_tier::discover_user_agents(user_dirs)
+            .into_iter()
+            .map(|(n, _, _)| n),
+    );
     for embedded in crate::assets::DEFAULT_AGENTS {
         let n = embedded.name().to_string();
         if !names.contains(&n) {
@@ -463,7 +503,7 @@ pub fn available_agent_names(dir: &Path) -> Vec<String> {
 mod tests {
     use super::*;
 
-    /// The 34-name default embedded roster, in `crate::assets::DEFAULT_AGENTS`'s
+    /// The default embedded roster, in `crate::assets::DEFAULT_AGENTS`'s
     /// declared order (Slice E3, #2958; `pm` added for #3437, `ticketing` for
     /// #4027, `version-control` for #8129) — shared by
     /// every fallback test in this module so the expected list is written
@@ -471,53 +511,17 @@ mod tests {
     /// another.
     ///
     /// Why: three separate fallback scenarios (empty dir, all-invalid dir,
-    /// only-orphaned-toml dir) all assert the identical 34-name outcome; a
+    /// only-orphaned-toml dir) all assert the identical roster outcome; a
     /// single source avoids a silent typo in one copy passing review
     /// unnoticed.
-    /// What: tcode's original 4 (`engineer`, `qa-agent`, `code-reviewer`,
-    /// `pm`) followed by the 30 remaining roster names, alphabetical, matching
-    /// `DEFAULT_AGENTS`'s literal declaration order.
+    /// What: tcode's 3 own defaults (`pm`, `qa-agent`, `code-reviewer`)
+    /// followed by the 39 trusty-mpm roster agents, alphabetical (#12707).
     /// Test: every `load_all_agents_falls_back_*` test below.
     fn expected_default_agent_names() -> Vec<&'static str> {
-        vec![
-            "engineer",
-            "qa-agent",
-            "code-reviewer",
-            "pm",
-            "api-qa",
-            "code-analyzer",
-            "code-critic",
-            "dart-engineer",
-            "data-engineer",
-            "documentation",
-            "golang-engineer",
-            "java-engineer",
-            "javascript-engineer",
-            "local-ops",
-            "nextjs-engineer",
-            "elixir-engineer",
-            "phoenix-engineer",
-            "php-engineer",
-            "prompt-engineer",
-            "python-engineer",
-            "qa",
-            "react-engineer",
-            "refactoring-engineer",
-            "research",
-            "ruby-engineer",
-            "rust-engineer",
-            "security",
-            "svelte-engineer",
-            "tauri-engineer",
-            // #4027: non-coding ticketing specialist for the cross-product bridge.
-            // #8129 replaced the shared body with a tcode-native one.
-            "ticketing",
-            "typescript-engineer",
-            // #8129: the branch/commit/push/PR half of the delivery workflow.
-            "version-control",
-            "web-qa",
-            "web-ui-engineer",
-        ]
+        let mut names = vec!["pm", "qa-agent", "code-reviewer"];
+        names.extend(crate::assets::MPM_ROSTER_AGENTS.iter().copied());
+        assert_eq!(names.len(), 42, "3 tcode defaults + 39 roster agents");
+        names
     }
 
     /// `discover_agents` finds `.md` files and returns sorted (name, path)

@@ -31,15 +31,18 @@ async fn a_remote_transport_is_refused_with_a_reason() {
 
 /// Why: a typo'd command is the commonest configuration mistake, and it must
 /// cost exactly itself — a reason for this server, never a failed task run.
+/// #12707: the reason never repeats the command, which may carry an expanded
+/// `${VAR}` value.
 #[tokio::test]
 async fn a_missing_binary_is_refused_with_a_reason() {
     let server = stdio("ghost", "/nonexistent/mcp/binary/xyzzy-5428", &[]);
 
     let reason = connect(&server).await.err().expect("must refuse");
 
+    assert!(reason.contains("could not start"), "{reason}");
     assert!(
-        reason.contains("xyzzy-5428"),
-        "the reason names the command: {reason}",
+        !reason.contains("xyzzy-5428"),
+        "the reason must not name the command: {reason}",
     );
 }
 

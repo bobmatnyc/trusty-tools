@@ -437,3 +437,44 @@ fn ctrl_c_before_the_turn_starts_cancels_it_on_the_server_and_never_streams() {
     assert!(app.live.is_none());
     assert!(app.status.contains("cancelled"), "{}", app.status);
 }
+
+/// Every effect a key or stream event can ask of the terminal. The match has no
+/// wildcard, so a new effect (an approve or deny) fails to compile here first.
+fn decides_a_tool_call(e: &Effect) -> bool {
+    match e {
+        Effect::LoadAssistants
+        | Effect::LoadThreads(_)
+        | Effect::Open { .. }
+        | Effect::NewThread(_)
+        | Effect::Send { .. }
+        | Effect::Stream { .. }
+        | Effect::LoadProjects(_)
+        | Effect::SetProject { .. }
+        | Effect::View(_)
+        | Effect::Cancel { .. } => false,
+    }
+}
+
+// #12453 I7: `ta tui` shows no permission prompt: the stream carries no
+// approval event and no effect decides a tool call (that is `ta approve`).
+// Ctrl-C during a tool step cancels the turn; a second Ctrl-C quits.
+#[test]
+fn ctrl_c_at_a_tool_step_cancels_and_the_tui_has_no_approve_path() {
+    for event in ["permission", "approval", "approve", "tool_approval"] {
+        let data = r#"{"tool": "propose_handoff", "key": "k", "state": "pending"}"#;
+        assert_eq!(StreamEvent::from_record(event, data), None, "{event}");
+    }
+    let mut app = sent(Some("turn_1"));
+    assert!(
+        app.apply(Msg::Stream(StreamEvent::Tool { running: true }))
+            .is_empty()
+    );
+    let effects = app.key(Key::Ctrl('c'));
+    assert_eq!(effects, [cancel("turn_1")]);
+    assert!(!effects.iter().any(decides_a_tool_call));
+    assert!(!app.quit, "a cancel is not a quit");
+    assert!(app.live.is_none(), "no turn runs after the cancel");
+    assert_eq!(turn_1_state(&app).as_deref(), Some("cancelled"));
+    assert!(app.key(Key::Ctrl('c')).is_empty());
+    assert!(app.quit, "the second Ctrl-C quits");
+}

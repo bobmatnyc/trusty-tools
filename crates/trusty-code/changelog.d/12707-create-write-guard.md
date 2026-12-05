@@ -1,0 +1,3 @@
+Fixed
+
+- `agents.create`, `agents.delete`, `skills.create` and `skills.delete` no longer write to or delete from another product's directory. When the catalog directory resolves to `<project>/.claude/agents`, `<project>/.claude/skills` or a projectless `~/.claude/agents`, the call is refused with `-32001 permission_denied`, naming the refused path and the `.trusty-code` directory to create. Listing is unchanged. A target whose metadata cannot be read or resolved is refused too, and so is a `.trusty-code` symlink that resolves anywhere but `<project>/.trusty-code` (for example `.trusty-code -> .claude`); the same rule now applies to `tcode paths import` writes (#12707).

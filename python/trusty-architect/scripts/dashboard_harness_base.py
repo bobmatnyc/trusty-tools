@@ -4,7 +4,7 @@ dashboard_harness.py, #10571; bodies moved verbatim).
 Why: dashboard_harness.py and dashboard_fleet.py both read transcripts and inbox files through the same bounded
 helpers; one module keeps them in one place and keeps both files under the 500-SLOC cap.
 What: WINDOW_S, ACTIVITY_S, IDLE_PARK_MIN, SLOW_TOKENS_1H, TEXT_MAX, TAIL_BYTES; _iso, one_line, tail_lines,
-tail_json and read_json; CACHE_TTL_S and HarnessCache (moved here for #10698). dashboard_harness.py re-exports every name.
+tail_json and read_json; encode_cwd and fold_worktree (moved here for #12663); CACHE_TTL_S and HarnessCache (moved here for #10698). dashboard_harness.py re-exports every name.
 Test: tests/test_dashboard_harness.py, tests/test_dashboard_concurrency.py
 """
 import json
@@ -22,6 +22,16 @@ SLOW_TOKENS_1H = 20000
 TEXT_MAX = 160
 TAIL_BYTES = 256 * 1024
 CACHE_TTL_S = 4.0
+def encode_cwd(cwd):
+    """Claude's transcript directory name for a cwd (every non-alphanumeric byte becomes "-")."""
+    return re.sub(r"[^A-Za-z0-9-]", "-", cwd or "")
+
+
+def fold_worktree(dirname):
+    """A worktree cwd's transcript dir folds into its repo's dir."""
+    return dirname.split("--claude-worktrees-")[0]
+
+
 def _iso(ts):
     try:
         return datetime.strptime(ts[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc).timestamp()

@@ -212,7 +212,7 @@ pub fn pair_of(slug: &str) -> (RouteProvider, String) {
 /// shaping keeps; `temperature` false means the
 /// pair rejects the field; `reasoning_replay` false means prior reasoning
 /// blocks are not sent back; `min_max_tokens` is the smallest completion cap
-/// the pair is sent.
+/// the pair is sent; `max_output_tokens` the largest it accepts, when known.
 /// Test: `provider::pair_tests::pair_capabilities_cover_every_required_pair`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PairCapabilities {
@@ -224,6 +224,9 @@ pub struct PairCapabilities {
     pub reasoning_replay: bool,
     /// The smallest `max_tokens` the pair is sent, when it has one.
     pub min_max_tokens: Option<u32>,
+    /// The largest `max_tokens` the pair accepts, when verified (#12738).
+    /// `None` for every row today: no maximum is recorded from a live answer.
+    pub max_output_tokens: Option<u32>,
 }
 
 /// One row of [`PAIRS`]: provider, native-id prefix, capabilities.
@@ -248,6 +251,7 @@ const PAIRS: &[PairRow] = &[
             temperature: false,
             reasoning_replay: true,
             min_max_tokens: Some(8192),
+            max_output_tokens: None,
         },
     ),
     (
@@ -259,6 +263,7 @@ const PAIRS: &[PairRow] = &[
             temperature: false,
             reasoning_replay: true,
             min_max_tokens: None,
+            max_output_tokens: None,
         },
     ),
     (
@@ -269,6 +274,7 @@ const PAIRS: &[PairRow] = &[
             temperature: true,
             reasoning_replay: true,
             min_max_tokens: None,
+            max_output_tokens: None,
         },
     ),
     (
@@ -280,6 +286,7 @@ const PAIRS: &[PairRow] = &[
             temperature: true,
             reasoning_replay: false,
             min_max_tokens: None,
+            max_output_tokens: None,
         },
     ),
     (
@@ -291,6 +298,7 @@ const PAIRS: &[PairRow] = &[
             temperature: true,
             reasoning_replay: true,
             min_max_tokens: None,
+            max_output_tokens: None,
         },
     ),
     (
@@ -301,6 +309,7 @@ const PAIRS: &[PairRow] = &[
             temperature: true,
             reasoning_replay: true,
             min_max_tokens: None,
+            max_output_tokens: None,
         },
     ),
 ];
@@ -329,6 +338,7 @@ pub fn pair_capabilities(slug: &str) -> PairCapabilities {
                 temperature: true,
                 reasoning_replay: true,
                 min_max_tokens: None,
+                max_output_tokens: None,
             },
             |(_, _, caps)| *caps,
         )

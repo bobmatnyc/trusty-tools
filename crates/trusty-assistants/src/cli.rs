@@ -58,7 +58,7 @@ const USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " handoff <instance> --to tm|tc [--key <key>] [--] <task…>\n                        Hand a task to trusty-mpm or trusty-code; prints the handle\n  ",
     env!("TA_BIN_NAME"),
-    " approve <instance> <key> [--yes]\n                        Show a handoff an assistant proposed; --yes dispatches it\n  ",
+    " approve <instance> <key> [--yes]\n                        Show a handoff an assistant proposed (tc, tm or architect); --yes dispatches it\n  ",
     env!("TA_BIN_NAME"),
     " tui [--url <server>]  The chat in the terminal, a client of the chat server\n  ",
     env!("TA_BIN_NAME"),
@@ -71,8 +71,11 @@ const USAGE: &str = concat!(
 ///
 /// Why (#3655): see [`SHUTDOWN_GRACE`].
 /// What: builds a multi-thread runtime, blocks on [`run`], then calls
-/// `shutdown_timeout`. `run()`'s own result is returned unchanged.
-/// Test: `tests/version_provenance.rs` drives the binary through here.
+/// `shutdown_timeout`. `run()`'s own result is returned unchanged, except
+/// that #12746 an `okg ingest` run with failed items prints its error and
+/// exits with `EXIT_ITEMS_FAILED` (3) after the runtime is down.
+/// Test: `tests/version_provenance.rs` drives the binary through here;
+/// `failed_and_unreadable_items_are_named_and_the_run_exits_3`.
 pub fn run_to_completion() -> Result<()> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -87,6 +90,13 @@ pub fn run_to_completion() -> Result<()> {
             grace_secs = SHUTDOWN_GRACE.as_secs(),
             "background tasks did not finish within the shutdown grace; exiting anyway"
         );
+    }
+    // #12746: a distinct status for "ran, but items failed".
+    if let Err(e) = &result
+        && let Some(failed) = e.downcast_ref::<crate::okg_ingest_cli::ItemsFailed>()
+    {
+        eprintln!("{failed}");
+        std::process::exit(i32::from(crate::okg_ingest_cli::EXIT_ITEMS_FAILED));
     }
     result
 }
@@ -290,12 +300,20 @@ fn parse_ask_args(rest: &[String]) -> Result<(String, crate::ask::AskKind, Strin
 /// `handoff_to_tc_prints_the_handle_once_per_key`,
 /// `handoff_without_a_target_is_refused` (`tests/handoff_cli.rs`).
 async fn run_handoff(rest: &[String]) -> Result<()> {
-    use crate::handoff::{Clients, StdioTm, UdsTc, handoff, parse_args};
+    use crate::handoff::architect::ARCHITECT_MCP_PROGRAM;
+    use crate::handoff::{Clients, StdioArchitect, StdioTm, UdsTc, handoff, parse_args};
     let args = parse_args(rest)?;
     let home = crate::ask::daemon::resolve_home(None, &args.instance)?;
     let tm = StdioTm::new("tm");
     let tc = UdsTc::shared();
-    let report = handoff(&home, &args, Clients { tm: &tm, tc: &tc }).await?;
+    // #12453 M22: never reached here; `parse_args` refuses `--to architect`.
+    let architect = StdioArchitect::new(ARCHITECT_MCP_PROGRAM);
+    let clients = Clients {
+        tm: &tm,
+        tc: &tc,
+        architect: &architect,
+    };
+    let report = handoff(&home, &args, clients).await?;
     println!("{}", serde_json::to_string(&report)?);
     Ok(())
 }
@@ -316,7 +334,8 @@ async fn run_handoff(rest: &[String]) -> Result<()> {
 /// `verbs_route`.
 async fn run_approve(rest: &[String]) -> Result<()> {
     use crate::handoff::approvals::{ApproveStep, approve_step};
-    use crate::handoff::{Clients, StdioTm, UdsTc};
+    use crate::handoff::architect::ARCHITECT_MCP_PROGRAM;
+    use crate::handoff::{Clients, StdioArchitect, StdioTm, UdsTc};
     let yes = rest.iter().any(|a| a == "--yes");
     let words: Vec<&String> = rest.iter().filter(|a| *a != "--yes").collect();
     let [instance, key] = words.as_slice() else {
@@ -325,9 +344,21 @@ async fn run_approve(rest: &[String]) -> Result<()> {
     let home = crate::ask::daemon::resolve_home(None, instance)?;
     let tm = StdioTm::new("tm");
     let tc = UdsTc::shared();
-    match approve_step(&home, key, yes, Clients { tm: &tm, tc: &tc }).await? {
+    // #12453 M22: the Architect's stdio MCP bridge, spawned only on a send.
+    let architect = StdioArchitect::new(ARCHITECT_MCP_PROGRAM);
+    let clients = Clients {
+        tm: &tm,
+        tc: &tc,
+        architect: &architect,
+    };
+    match approve_step(&home, key, yes, clients).await? {
         ApproveStep::Review(text) => print!("{text}"),
-        ApproveStep::Dispatched(report) => println!("{}", serde_json::to_string(&report)?),
+        ApproveStep::Dispatched(report) => {
+            if report.replayed {
+                eprintln!("key `{key}` was already sent; nothing new was sent");
+            }
+            println!("{}", serde_json::to_string(&report)?);
+        }
     }
     Ok(())
 }

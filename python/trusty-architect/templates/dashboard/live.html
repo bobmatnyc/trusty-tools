@@ -65,7 +65,8 @@ h3{font:600 var(--fs-xs) var(--font-mono);text-transform:uppercase;letter-spacin
 .arow{display:flex;align-items:center;gap:8px;width:100%;text-align:left;background:var(--surface-1);border:1px solid var(--line);border-radius:var(--r-md);padding:4px 8px;cursor:pointer}
 .arow svg{width:24px;height:24px;flex:none}.arow .ty{font:700 var(--fs-xs) var(--font-mono)}.arow .tk{flex:1;min-width:0;font-size:var(--fs-xs);overflow-wrap:anywhere}.arow .st{font:var(--fs-xs) var(--font-mono);color:var(--ink-2)}
 .empty{color:var(--ink-2);font-size:var(--fs-xs)}
-/* side panel (ar-Tea): Events and Docs tabs; right column overlay */
+.wt{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;background:var(--surface-1);border:1px solid var(--line);border-radius:var(--r-md);padding:4px 8px}.wt.cur{border-color:var(--ink-2)}
+.wt .wp{flex:1 1 100%;min-width:0;font:var(--fs-xs) var(--font-mono);overflow-wrap:anywhere;user-select:text}.wt .wb{font:700 var(--fs-xs) var(--font-mono)}.wt .wown{color:var(--ink-2)}.wtrepo{font:700 var(--fs-xs) var(--font-mono);color:var(--ink-2);overflow-wrap:anywhere;user-select:text;margin:8px 0 4px}.wtag{display:flex;flex-direction:column;gap:4px}.wtag>summary{font:700 var(--fs-xs) var(--font-mono);color:var(--ink-2);cursor:pointer;margin:2px 0}/* side panel: Events and Docs tabs; right column overlay */
 #side{position:fixed;z-index:10;top:var(--hh,48px);right:0;bottom:0;width:min(340px,92%);background:var(--surface-0);border-left:1px solid var(--line);display:flex;flex-direction:column;box-shadow:var(--shadow-lg)}
 #side[hidden]{display:none}
 .tabs{display:flex;border-bottom:1px solid var(--line);background:var(--surface-1)}
@@ -165,7 +166,7 @@ html.kiosk #khint{display:block;position:fixed;z-index:6;left:10px;bottom:8px;fo
 <div id="viewer" hidden role="dialog" aria-modal="true" aria-labelledby="vtitle"><div id="vbox"><header><b id="vtitle"></b><button class="ctl dact" id="vdiff" type="button" aria-pressed="false">Diff</button><button class="ctl" id="vclose" type="button">Close</button></header><div id="vbody" tabindex="0"></div></div></div>
 <div class="scrim" id="scrim" hidden></div>
 <aside id="side" aria-label="Events and docs">
-  <div class="tabs" role="tablist"><button class="sclose" id="sclose" type="button" aria-label="Close panel" title="Close panel">&times;</button><button role="tab" id="tab-ev" aria-selected="true" data-tab="ev">Events</button><button role="tab" id="tab-docs" aria-selected="false" data-tab="docs">Docs <span id="ndocs"></span></button></div>
+  <div class="tabs" role="tablist"><button class="sclose" id="sclose" type="button" aria-label="Close panel" title="Close panel">&times;</button><button role="tab" id="tab-ev" aria-selected="true" data-tab="ev">Events</button><button role="tab" id="tab-docs" aria-selected="false" data-tab="docs">Docs <span id="ndocs"></span></button><button role="tab" id="tab-wt" aria-selected="false" data-tab="wt" title="Former sessions that are no longer shown: why each is left over and the agent worktrees it left">Worktrees <span id="nwt"></span></button></div>
   <div id="fbar" hidden></div>
   <div id="sbody" role="tabpanel" tabindex="0"></div>
 </aside>
@@ -335,6 +336,14 @@ function agentView(h, a) {
     '<div class="dbody"><div class="status">' + esc(a.task || "(no description)") + '</div><div class="chips"><span>' + PSL[a.ps] + "</span><span>" + mmss(elapsed(a)) + "</span><span>&darr; " + kt(a.tok) + " tokens</span><span>" + esc(a.act || "") + "</span></div>" +
     '<div class="empty">' + (a.branch ? "worktree branch " + esc(a.branch) : "runs in the harness checkout") + " &middot; id " + esc(a.id) + "</div></div>";
 }
+/* the session's own checkout (the row the server flags current), then "Agent worktrees (N)": the worktrees its own subagents created (#12663); path and branch or detached short sha */
+function wtRow(w, cur, extra) { return '<div class="wt' + (cur ? " cur" : "") + '"><span class="wp">' + esc(w.path) + '</span><span class="wb">' + (w.bare ? "bare" : w.detached ? "detached " + esc(w.short) : esc(w.branch || w.short)) + "</span>" + (extra ? '<span class="wp wown">' + esc(extra) + "</span>" : "") + "</div>"; }
+function worktreesView(h) {
+  const x = (h.wt || []).filter((w) => w && w.current)[0], ag = (h.awt || []).filter((w) => w && w.path);
+  if (!x && !ag.length) return "";
+  return '<div><h3>Worktrees</h3><div class="alist">' + (x ? wtRow(x, true) : "") +
+    (ag.length ? '<details class="wtag" open><summary>Agent worktrees (' + ag.length + ")</summary>" + ag.map((w) => wtRow(w, false, w.era === "earlier" ? "earlier session" : "")).join("") + "</details>" : "") + "</div></div>";
+}
 function harnessView(h) {
   const t = GOALS[h.goal];
   const ageTxt = h.idle != null && h.idle > 0 ? " " + h.idle + " min idle" : "";
@@ -342,7 +351,7 @@ function harnessView(h) {
     '<div class="dbody"><div class="status"><b>' + pmLabel(h) + ageTxt + "</b> &middot; " + esc(h.now || "(no summary)") + "</div>" +
     '<div class="chips"><span>' + esc(h.goal ? h.goal + " " + (t || "") : "no goal recorded") + "</span><span>" + (h.ctx != null ? "ctx " + h.ctx + "k" : "ctx n/a") + "</span><span>" + kt(h.tok1h) + " out tokens / h</span></div>" +
     "<div><h3>Asked of it (out)</h3>" + msgs(h.asked, "in") + "</div><div><h3>Reported back (in)</h3>" + msgs(h.reported, "out") + "</div>" +
-    "<div><h3>Subagents (" + h.agents.filter((a) => !a.leaving).length + ')</h3><div class="alist">' + (h.agents.length ? h.agents.filter((a) => !a.leaving).map((a) => '<button class="arow" data-a="' + esc(a.id) + '" data-h="' + esc(h.name) + '" data-key="r:' + esc(a.id) + '"><svg viewBox="0 0 36 36" aria-hidden="true">' + agentShape(a, Math.min(13, agentR(a)), 18) + '</svg><span class="ty">' + esc(a.type) + '</span><span class="tk">' + esc(a.task) + '</span><span class="st">' + mmss(elapsed(a)) + " &middot; " + kt(a.tok) + "</span></button>").join("") : '<div class="empty">No agents running.</div>') + "</div></div></div>";
+    "<div><h3>Subagents (" + h.agents.filter((a) => !a.leaving).length + ')</h3><div class="alist">' + (h.agents.length ? h.agents.filter((a) => !a.leaving).map((a) => '<button class="arow" data-a="' + esc(a.id) + '" data-h="' + esc(h.name) + '" data-key="r:' + esc(a.id) + '"><svg viewBox="0 0 36 36" aria-hidden="true">' + agentShape(a, Math.min(13, agentR(a)), 18) + '</svg><span class="ty">' + esc(a.type) + '</span><span class="tk">' + esc(a.task) + '</span><span class="st">' + mmss(elapsed(a)) + " &middot; " + kt(a.tok) + "</span></button>").join("") : '<div class="empty">No agents running.</div>') + "</div></div>" + worktreesView(h) + "</div>";
 }
 function renderDrawer() {
   const d = $("drawer"), h = ui.h && findH(ui.h);
@@ -756,7 +765,7 @@ function ingest(snap) {
     if (s.goal && s.goal_title) GOALS[s.goal] = s.goal_title;
     const st4 = ST4[s.status] ? s.status : PSL[s.state];
     if (h.ps !== undefined && h.st4 !== st4) logTo(h, nowS(), pmLabel(h) + " -> " + st4);
-    Object.assign(h, { st4: st4, goal: s.goal, ps: s.state, idle: s.idle_min, ctx: s.ctx_k == null ? null : Math.round(s.ctx_k), tasks: s.tasks || [], now: s.summary, tok1h: s.tokens_1h || 0 });
+    Object.assign(h, { st4: st4, goal: s.goal, ps: s.state, idle: s.idle_min, ctx: s.ctx_k == null ? null : Math.round(s.ctx_k), tasks: s.tasks || [], wt: s.worktrees || [], awt: s.agent_worktrees || [], now: s.summary, tok1h: s.tokens_1h || 0 });
     const ids = new Set();
     s.agents.forEach((x) => {
       ids.add(x.id);
@@ -859,6 +868,29 @@ function sideDocs(snap) {
   return d.length ? d.map((x) => '<div class="drow"><a class="dlink" href="#" data-view="' + esc(x.id) + '" title="' + esc(x.full || x.path) + '">' + esc(x.title || x.rel) + "</a>" + '<span class="k loc" title="physical lines in the current file">' + (typeof x.loc === "number" ? x.loc + " LOC" : "\u2014") + "</span>" + (x.kind === "code" ? '<span class="k" title="code file">code</span>' : "") + "</div>").join("")
     : '<div class="empty">' + (side.f ? "No modified files from " + esc(side.f.label) + " in the last 24 h." : "No files modified in the last 24 h.") + "</div>";
 }
+/* Worktrees tab: GET /api/harness former_sessions, one block per former tmux session that still has an agent worktree on disk: why it is left over (`orphan`), its Claude session ids, last event time and its worktrees */
+function evWhen(e) { const t = Number(e), d = new Date(t * 1000); return e == null || !isFinite(t) || t <= 0 || isNaN(d.getTime()) ? "" : shortDate(d.toISOString()); }
+function formerList(snap) {
+  return (Array.isArray(snap && snap.former_sessions) ? snap.former_sessions : []).filter((o) => o && Array.isArray(o.worktrees))
+    .map((o) => Object.assign({}, o, { worktrees: o.worktrees.filter((w) => w && w.path) })).filter((o) => o.worktrees.length);
+}
+/* why a former session is left over (server `orphan`: text, stop_cause, terminal_at); "" when absent */
+function orphanLine(e) {
+  const o = e && e.orphan;
+  if (!o || typeof o.text !== "string" || !o.text) return "";
+  const at = evWhen(o.terminal_at);
+  return [o.text, o.stop_cause ? "stop cause " + o.stop_cause : "", at ? "ended " + at : ""].filter(Boolean).join(" · ");
+}
+function sideWorktrees(snap) {
+  const list = formerList(snap);
+  if (!list.length) return '<div class="empty">No former sessions with agent worktrees.</div>';
+  return "<h3>Former sessions' agent worktrees (" + list.reduce((a, o) => a + o.worktrees.length, 0) + ") · " + list.length + " former session" + (list.length === 1 ? "" : "s") + "</h3>" + list.map((o) => {
+    const at = evWhen(o.last_event), why = orphanLine(o), sids = Array.isArray(o.session_ids) && o.session_ids.length ? o.session_ids : o.session_id ? [o.session_id] : [];
+    return '<div class="wtrepo">' + esc(o.tmux_session || "tmux session unknown") + (why ? " · " + esc(why) : "") + "</div>" +
+      '<div class="empty">' + (sids.length > 1 ? "sessions " : "session ") + esc(sids.join(", ")) + (at ? " · last event " + esc(at) : "") + "</div>" +
+      '<div class="alist">' + o.worktrees.map((w) => wtRow(w, false)).join("") + "</div>";
+  }).join("");
+}
 async function loadDiff(id) {
   const df = diffs[id] || (diffs[id] = {});
   if (df.text != null || df.err) return;
@@ -887,7 +919,9 @@ function renderSide() {
   const nd = docsOf(snap).length;
   $("ndocs").textContent = nd ? "(" + nd + ")" : "";
   const top = b.scrollTop;
-  b.innerHTML = side.tab === "ev" ? sideEvents(snap) : sideDocs(snap);
+  const nw = formerList(snap).length;   /* former sessions that still have an agent worktree */
+  $("nwt").textContent = nw ? "(" + nw + ")" : "";
+  b.innerHTML = side.tab === "ev" ? sideEvents(snap) : side.tab === "wt" ? sideWorktrees(snap) : sideDocs(snap);
   b.scrollTop = top;
 }
 $("fbar").addEventListener("click", (e) => {

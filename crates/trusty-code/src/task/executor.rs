@@ -69,11 +69,6 @@ use crate::tools::{
 use super::sink::SessionToolEventSink;
 use super::todo_store::SessionTodoStore;
 
-/// Default bash timeout for the engineer's tools, in seconds (mirrors
-/// `run_task::ENGINEER_BASH_TIMEOUT_SECS` — not exported, so duplicated as a
-/// small constant rather than restructuring that module's visibility).
-const ENGINEER_BASH_TIMEOUT_SECS: u64 = 120;
-
 /// Hardcoded delegated engineer agent name, matching the `run_task`/fixture
 /// convention used across this crate (`<agents_dir>/python-engineer.md`).
 /// A future ticket may make this configurable per `task.run` call.
@@ -392,7 +387,12 @@ async fn run_and_record(
         delegator: (!params.no_delegate).then(|| pm_config.agent.name.clone()),
     };
 
-    let project_context = load_project_context(&work_root);
+    // #12707: instruction-file warnings go to the session event log.
+    let loaded = load_project_context(&work_root);
+    for warning in &loaded.warnings {
+        let _ = registry.record_log(&session_id, "warn", warning);
+    }
+    let project_context = loaded.render();
     // #8030: the top-level agent's model, with `task.run`'s `pm_model`
     // (`--pm-model`/`TCODE_PM_MODEL`) ahead of its front matter.
     let pm_model = resolve_model_with_override(&pm_config, params.pm_model.as_deref());
@@ -556,7 +556,8 @@ async fn run_and_record(
 
     let mut pm_loop_config = AgentLoopConfig {
         model: pm_model.clone(),
-        max_tokens: resolve_max_tokens(&pm_config),
+        // #12738: per-route default; Bedrock turns get an agent-turn limit.
+        max_tokens: resolve_max_tokens(&pm_config, &pm_model),
         mode: params.mode,
         timeout_secs: deadline_secs,
         // #2308: model-aware compaction threshold — see
@@ -931,6 +932,10 @@ fn project_tool_factory(
         mode: params.mode,
         skill_resolver,
         mcp: tokio::sync::OnceCell::new(),
+        // #12707: a long run deadline lifts the delegate's bash default.
+        bash_timeout: crate::run_task::delegate_bash_timeout(resolve_deadline_secs(
+            params.deadline_secs,
+        )),
     }
 }
 
@@ -957,6 +962,9 @@ struct ProjectToolFactory {
     /// run and shared by every delegation's registry. Mirrors
     /// `run_task::ProjectToolFactory`'s field, which is private to that module.
     mcp: tokio::sync::OnceCell<crate::mcp::McpToolSet>,
+    /// #12707: `bash`'s default timeout, from
+    /// `run_task::delegate_bash_timeout` over the run deadline.
+    bash_timeout: Duration,
 }
 
 #[async_trait]
@@ -1003,7 +1011,7 @@ impl RegistryFactory for ProjectToolFactory {
         }
         reg.register(Arc::new(BashTool::new(
             Some(self.project.clone()),
-            Duration::from_secs(ENGINEER_BASH_TIMEOUT_SECS),
+            self.bash_timeout,
         )));
         reg.register(Arc::new(FinishTaskTool::new()));
         // #2152: mirrors the PM's own conditional `use_skill` registration —

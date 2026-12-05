@@ -6,6 +6,44 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.71.0] — 2026-12-05
+
+### Breaking
+
+- `inference::ChatMessage`, `inference::AssistantMessage` and `inference::StreamCompletion` gain a public `reasoning: Vec<ReasoningBlock>` field, and `inference::ReasoningBlock` is new. A struct literal of any of the three must now set it (`Vec::new()` for none). `ChatMessage` never serialises it; `AssistantMessage` serialises it only when non-empty (#12453).
+- `AssistantMessage.reasoning` uses the serde key `trusty_reasoning`, so a provider's own `message.reasoning` (OpenRouter sends a string or `null`) is ignored on parse, as before (#12453).
+
+### Added
+
+- `Embedder::identity()` reports the model, dimension and precision an embedder produces (default `None`); `FastEmbedder` reports its loaded model. `EmbedderIdentity`, `fastembed_identity` and `configured_fastembed_identity` are exported from `trusty_common::embedder` (#12271).
+- `bin_resolve::installed_binaries("trusty-architect")` lists `trusty-architect-commit-hooks` and `trusty-architect-build-pipeline`, so all 29 `src/bin` targets are placed and kept from a release archive (#12282, #12284)
+- The binary resolver lists `trusty-architect-instructions`, the port of `instructions.py`, so all 28 `src/bin` targets of `trusty-architect` are placed and signed (#12283).
+- `trusty-architect-secondary-guard` joins the `trusty-architect` binaries the installer resolves, now 28 (#12286).
+- `trusty-architect-project-lifecycle` joins the `trusty-architect` binaries the installer resolves, now 28 (#12287).
+- `trusty-architect-session` joins the `trusty-architect` binaries the installer resolves, now 33 (#12289).
+- `trusty-architect-hooks` joins the `trusty-architect` binary list, now 35 binaries (#12291).
+- `trusty-architect-tasks` joins the `trusty-architect` binary list, now 35 binaries (#12292).
+- `trusty-architect-il-jobs` joins the `trusty-architect` binary list, now 34 binaries (#12294).
+- `trusty-architect-mcp` joins the `trusty-architect` binary list, now 37 binaries (#12300).
+- `lookup_crates_io` and `LookupError` in `trusty_common::update` answer `Err` when the crates.io lookup fails, so a caller can tell a failed lookup from "no newer version"; `check_crates_io` now logs the failure at `info` before mapping it to `None` (#12480).
+- `BedrockAdapter::chat_with_fields` and `chat_stream_with_fields` send a JSON object as Converse `additionalModelRequestFields` (for example an `anthropic_beta` list); a non-object is refused before any AWS call. `chat` and `chat_stream` are unchanged (#12518).
+
+- `inference::bedrock::{MIN_CACHEABLE_TOKENS, estimate_tokens, estimate_tools_tokens}` expose the cache-point size floor and its estimates, so a caller can tell a marker it forces will not be sent; the floor is unchanged (#12518).
+
+### Fixed
+
+- The embed batch in flight when the embedder supervisor kills its sidecar over the hard footprint limit is no longer dropped. The batch waits for the replacement sidecar and is sent to it once, so the embed pass continues and trusty-search no longer marks the semantic stage `Failed`. If no replacement comes (the supervisor gives up, or none answers within the respawn probe timeout plus 10 s), or the replacement fails the batch, the call still fails, and the error names the requeue and the kill's original cause (#12349).
+- `EmbedderSupervisor` records a hard footprint kill as the last recycle: `RecycleSnapshot` (`/health` `embedder_recycle`) now reports `last_trigger: "hard_footprint"`, the killed pid, the respawned pid and the time, where it used to keep naming an older recycle. The new `last_footprint_mb` field carries the footprint (MB) the last trigger fired on, `None` when it was not read (#12387). A struct literal of `RecycleSnapshot` outside this crate must add the field.
+- The Bedrock adapter keeps a reply's `reasoningContent` blocks (reasoning text with its signature, and encrypted `redactedContent`) from both `chat` and `chat_stream`, and sends them back unchanged, ahead of the turn's text and tool use, when that assistant turn is replayed. Before, they were dropped on parse (#12453).
+- Bedrock `Converse` and `ConverseStream` request bodies are now byte-identical for identical requests: every JSON object key is sorted before signing, so tool schemas, replayed tool-use inputs and `additionalModelRequestFields` no longer change key order between calls and the prompt cache can hit (#12661).
+- A stalled Bedrock `ConverseStream` attempt now ends after 240 s, inside the 300 s SigV4 validity window. The SDK retries it with a fresh signature, up to its default 3 attempts, so a stalled call fails after about 12 minutes with one `BedrockError::Timeout`. That timeout is not retryable for callers, so an agent loop does not stack its own retries on the SDK's. The bound ends when the response headers arrive, so an open stream is not cut off. Unary `Converse` keeps no attempt bound (#12677).
+
+### Changed
+
+- `bin_resolve::installed_binaries("trusty-summarizer")` now lists
+  `trusty-summarizer` and `trusty-summarizer-convert`, the two binaries the
+  release archive carries (Refs #12470).
+
 ## [0.70.12] — 2026-11-30
 
 ### Added

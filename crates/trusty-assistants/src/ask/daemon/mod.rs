@@ -40,14 +40,14 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use trusty_common::uds::UdsSecurityError;
 
-use crate::ask::AskKind;
+use crate::ask::{AskKind, ThreadRef};
 use crate::assistants::{AssistantError, AssistantHome, AssistantInstanceId};
 
-pub use client::{DaemonLauncher, START_BUDGET, ask_at, ask_instance};
+pub use client::{DaemonLauncher, START_BUDGET, ask_at, ask_instance, post_to_thread};
 pub use run::run_daemon;
 pub use server::{Bound, BoundDaemon, EngineFactory, ServeExit, ServeOptions, ServeSummary, bind};
 
-/// The newest wire protocol version this build speaks.
+/// The version a request carrying `kind` is sent at.
 ///
 /// Why: #12453 — version 2 adds [`AskRequest::kind`]. A daemon built before
 /// it accepts only version 1 and drops unknown fields, so a brief sent at
@@ -56,6 +56,15 @@ pub use server::{Bound, BoundDaemon, EngineFactory, ServeExit, ServeOptions, Ser
 /// client reports [`AskDaemonError::ProtocolMismatch`].
 /// Test: `tests::a_brief_is_refused_by_a_version_1_daemon`.
 pub const PROTOCOL_VERSION: u32 = 2;
+
+/// The newest wire protocol version this build speaks: a request carrying
+/// [`AskRequest::thread`] is sent at it (#12453 M23).
+///
+/// Why: a daemon of an older build accepts at most version 2 and drops
+/// unknown fields, so it would answer a thread request as a plain ask and log
+/// it to ask-turns.jsonl. At version 3 it refuses instead.
+/// Test: `tests::a_thread_request_goes_at_version_3_and_writes_only_its_thread`.
+pub const THREAD_PROTOCOL_VERSION: u32 = 3;
 
 /// The oldest version this daemon accepts. A request without a kind is sent
 /// at this version, so a running daemon of an older build still answers it.
@@ -108,13 +117,20 @@ pub struct AskRequest {
     /// `tests::an_old_format_request_still_parses`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<AskKind>,
+    /// #12453 M23: the origin-labelled thread to answer in; absent is a plain
+    /// ask on ask-turns.jsonl, and is omitted from the wire. Needs protocol 3
+    /// ([`THREAD_PROTOCOL_VERSION`]).
+    /// Test: `tests::a_thread_request_goes_at_version_3_and_writes_only_its_thread`,
+    /// `tests::a_request_without_a_thread_behaves_as_before`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<ThreadRef>,
 }
 
 /// The daemon's one reply on a connection.
 /// Test: `tests::an_ask_round_trips_and_the_daemon_exits_idle`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AskReply {
-    /// The request's version, echoed; [`PROTOCOL_VERSION`] on a refusal.
+    /// The request's version, echoed; [`THREAD_PROTOCOL_VERSION`] on a refusal.
     pub protocol: u32,
     /// The daemon's process id, so a client can tell daemons apart.
     pub daemon_pid: u32,

@@ -120,6 +120,106 @@ async fn timeout_kills_child() {
     );
 }
 
+/// #12707: dropping `execute` mid-command kills the child's whole process
+/// group.
+///
+/// Why: the agent loop's own deadline drops the tool future before the tool's
+/// timeout fires; the child is `setsid`'d, so without a drop guard it orphans.
+/// What: runs a shell that records its pgid (`$$`, the session leader) and
+/// backgrounds a `sleep`; drops the future once the pgid is written, then
+/// asserts no process in that group survives.
+/// Test: This test.
+#[cfg(unix)]
+#[tokio::test]
+async fn dropped_execute_kills_the_process_group() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let pgid_file = dir.path().join("pgid");
+    let tool = BashTool::new(Some(dir.path().to_path_buf()), Duration::from_secs(120));
+    let command = "sleep 30 & echo $$ > pgid.tmp && mv pgid.tmp pgid; wait";
+    let mut fut = Box::pin(tool.execute(json!({ "command": command })));
+
+    let pgid: i32 = loop {
+        tokio::select! {
+            out = &mut fut => panic!("command finished early: {}", out.content()),
+            () = tokio::time::sleep(Duration::from_millis(20)) => {}
+        }
+        if let Ok(raw) = std::fs::read_to_string(&pgid_file)
+            && let Ok(pgid) = raw.trim().parse()
+        {
+            break pgid;
+        }
+    };
+    drop(fut);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    // SAFETY: signal 0 only probes whether the group exists.
+    while unsafe { libc::kill(-pgid, 0) } == 0 {
+        assert!(
+            Instant::now() < deadline,
+            "process group {pgid} survived the dropped tool future"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// #12707: once the shell is reaped, dropping `execute` sends no group kill.
+///
+/// Why: after the reap the pgid may be reused, so a kill then could hit an
+/// unrelated process group. The guard must disarm when `child.wait()`
+/// returns, not when the stdout readers finish.
+/// What: the shell backgrounds a `sleep` that holds stdout, records its pid
+/// and exits. The test drives the future until the shell is reaped (signal 0
+/// to its pid fails), drops it, and asserts the `sleep` still runs: a kill
+/// sent after the reap would have reached it through the shell's pgid.
+/// Test: This test.
+#[cfg(unix)]
+#[tokio::test]
+async fn dropped_execute_after_the_shell_is_reaped_sends_no_kill() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let tool = BashTool::new(Some(dir.path().to_path_buf()), Duration::from_secs(120));
+    let command = "sleep 30 & echo $! > pid.tmp && echo $$ >> pid.tmp && mv pid.tmp pid";
+    let mut fut = Box::pin(tool.execute(json!({ "command": command })));
+
+    let pid_file = dir.path().join("pid");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let (sleeper, shell) = loop {
+        assert!(Instant::now() < deadline, "the shell was never reaped");
+        tokio::select! {
+            out = &mut fut => panic!("finished while sleep held stdout: {}", out.content()),
+            () = tokio::time::sleep(Duration::from_millis(20)) => {}
+        }
+        let Ok(raw) = std::fs::read_to_string(&pid_file) else {
+            continue;
+        };
+        let pids: Vec<i32> = raw.lines().filter_map(|l| l.trim().parse().ok()).collect();
+        // SAFETY: signal 0 only probes; a zombie still answers, a reaped pid not.
+        if let [sleeper, shell] = pids[..]
+            && unsafe { libc::kill(shell, 0) } != 0
+        {
+            break (sleeper, shell);
+        }
+    };
+    drop(fut);
+
+    // A killed sleeper lingers as a zombie until init reaps it, so watch for
+    // a second rather than probing once.
+    let watch_until = Instant::now() + Duration::from_secs(1);
+    let mut alive = true;
+    while alive && Instant::now() < watch_until {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        // SAFETY: signal 0 only probes.
+        alive = unsafe { libc::kill(sleeper, 0) } == 0;
+    }
+    // SAFETY: SIGKILL cleans up the sleeper this test spawned.
+    unsafe {
+        libc::kill(sleeper, libc::SIGKILL);
+    }
+    assert!(
+        alive,
+        "a group kill reached pgid {shell} after its leader was reaped"
+    );
+}
+
 /// The working directory is honored for spawned commands.
 ///
 /// Why: The coder loop needs `pwd` to reflect the project root, not the

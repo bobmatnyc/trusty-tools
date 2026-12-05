@@ -252,7 +252,8 @@ fn own_procs(dir: &std::path::Path, pids: &[u32]) -> ProcessTable {
 }
 
 // AC2: a survivor fails the restart, names its pid, and nothing is started.
-#[tokio::test(flavor = "multi_thread")]
+// #12757: pin test runtime workers so parallel tests don't each spawn a core-sized runtime
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn restart_report_names_a_survivor_and_starts_nothing() {
     let _env = crate::commands::env_test_lock().lock().await;
     let exe_dir = std::env::current_exe().expect("exe");
@@ -294,7 +295,7 @@ async fn restart_report_names_a_survivor_and_starts_nothing() {
 // passes its pre-stop binary check; the spawned fixture finds no socket
 // variable in its cleared environment and exits, so only a start that ran
 // fails this way.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn restart_of_a_daemon_that_is_not_running_goes_on_to_start() {
     let _env = crate::commands::env_test_lock().lock().await;
     let exe_dir = std::env::current_exe().expect("exe");

@@ -61,7 +61,9 @@ target and key are used as recorded; a proposal whose task does not match\n\
 its hash, one whose earlier dispatch has an unknown outcome, or an instance\n\
 with no project_dir is refused; an already dispatched one replays its first\n\
 handle without a second dispatch. Prints one JSON line: the key, the target\n\
-and the target's handle.\n\n\
+and the target's handle.\n\
+Target `architect` needs no project_dir: it sends the request, with the\n\
+assistant, thread, channel and [architect] authority, to the Architect once.\n\n\
 Options:\n  --yes       Dispatch the proposal\n  -h, --help  Print this help\n",
 );
 

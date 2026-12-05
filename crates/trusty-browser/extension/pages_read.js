@@ -256,20 +256,34 @@ globalThis.TrustyPageRead = (() => {
     // What: matches the reported elements under `within_ref` (descendants only; StaleElement when it does not
     //   resolve) by exact `role`, and case-insensitive substrings of `name` and of `text` (the element's own
     //   text or its container's). Returns at most `limit` matches in document order, each with `in`, its nearest
-    //   container, and `truncated` when more matched.
+    //   container, and `truncated` when more matched. #12776: with `role` or `name`, a shown container is a
+    //   candidate too and, reported or not, is matched as one: its role is its own role attribute, else its
+    //   kind, and `role` matches either; its name is its label, else its first heading, legend or caption.
     function find() {
       const fold = value => clean(value).toLowerCase();
       const scope = options.within_ref == null ? null : resolve(options.within_ref);
       if (options.within_ref != null && !scope) return {error:"StaleElement"};
       const result = {origin:location.origin, matches:[], truncated:false};
-      for (const el of within(scope ?? document)) {
+      // #12776: an open dialog (or list, row, form, ...) was only ever an `in`, so role=dialog found nothing.
+      const boxes = options.role != null || options.name != null;
+      // #12776 review: a focusable or clickable container (`<dialog tabindex=0>`, `<tr onclick>`) is one too.
+      const kindOf = el => boxes ? CONTAINERS.find(([, css]) => el.matches(css))?.[0] : null;
+      const candidates = boxes ? [...walk(scope ?? document)].filter(el => (reports(el) || kindOf(el)) && shown(el))
+        : within(scope ?? document);
+      for (const el of candidates) {
         if (el === scope) continue;
-        if (options.role != null && roleOf(el) !== options.role) continue;
-        if (options.name != null && !fold(accessibleName(el)).includes(fold(options.name))) continue;
+        const kind = kindOf(el), role = kind ? el.getAttribute("role") || kind : roleOf(el);
+        // A row's own text is what `text` matches, never its name here, or name=Delete would return every row.
+        const name = kind ? containerName(el, kind === "row" ? "" : kind) : null;
+        if (options.role != null && role !== options.role && kind !== options.role) continue;
+        if (options.name != null && !fold(name ?? accessibleName(el)).includes(fold(options.name))) continue;
         const box = el.parentElement?.closest(ANY_CONTAINER);
         if (options.text != null && ![el, box].some(n => n && fold(redacted(n)).includes(fold(options.text)))) continue;
         if (result.matches.length === options.limit) { result.truncated = true; break; }
-        result.matches.push({...describe(el), in:container(el)});
+        const entry = {...describe(el), in:container(el)};
+        // A reported container keeps describe's hint; an unreported one was never a clickable.
+        if (kind) { if (!reports(el)) delete entry.hint; Object.assign(entry, {role, name}); }
+        result.matches.push(entry);
       }
       while (bytes(result) > LIMIT) { result.truncated = true; result.matches.pop(); }
       return result;

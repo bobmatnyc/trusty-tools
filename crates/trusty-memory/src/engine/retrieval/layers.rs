@@ -44,7 +44,7 @@ use super::candidates::search_live_candidates;
 use super::embedder::shared_embedder;
 use super::handle::PalaceHandle;
 use super::id_tokens::query_id_tokens;
-use super::scope::{RecallScope, scope_admits};
+use super::scope::{RecallScope, RoomGate};
 use super::types::{CrossPalaceRecall, CrossPalaceResult, RecallResult};
 use crate::engine::EngineError;
 use crate::engine::dream::extract_keywords;
@@ -205,17 +205,14 @@ pub(super) fn uuid_prefix_eq(a: Uuid, b: Uuid) -> bool {
 /// `l1_serves_the_live_row_not_its_cached_copy` covers the live-row join.
 #[cfg(test)]
 pub(crate) fn retrieve_l0_l1(handle: &PalaceHandle) -> Vec<RecallResult> {
-    l0_l1_admitted(handle, &None)
+    l0_l1_admitted(handle, &RoomGate::new(None, &handle.kg))
 }
 
-/// [`retrieve_l0_l1`] with L1 limited to the rooms `allowed` admits.
+/// [`retrieve_l0_l1`] with L1 limited to the rooms `gate` admits.
 ///
-/// What: `None` admits every room. Each L1 entry is served from its LIVE
-/// drawer-table row, never from the copy `l1_drawers` holds (#9719).
-pub(super) fn l0_l1_admitted(
-    handle: &PalaceHandle,
-    allowed: &Option<HashSet<Uuid>>,
-) -> Vec<RecallResult> {
+/// What: each L1 entry is served from its LIVE drawer-table row, never from
+/// the copy `l1_drawers` holds (#9719).
+pub(super) fn l0_l1_admitted(handle: &PalaceHandle, gate: &RoomGate) -> Vec<RecallResult> {
     // #9719: a clone, so no lock is held while results are built.
     let l1 = handle.l1_drawers.read().clone();
     let mut out: Vec<RecallResult> = Vec::with_capacity(1 + l1.len());
@@ -263,7 +260,8 @@ pub(super) fn l0_l1_admitted(
             continue;
         }
         // #9719: the scope rule L2 applies (`candidates::score_candidates`).
-        if !scope_admits(allowed, d.room_id) {
+        // #9389: the gate also leaves out the write-only rooms.
+        if !gate.admits(d.room_id) {
             continue;
         }
         out.push(RecallResult {
@@ -399,7 +397,8 @@ pub(crate) async fn retrieve_l2_scoped(
     // Resolved BEFORE the guards below are taken: it is a redb read
     // transaction, and holding the drawer + closet locks across I/O would stall
     // every writer on this palace for its duration.
-    let allowed = scope.allowed_room_ids(&handle.kg);
+    // #9389: the gate also leaves out the write-only rooms.
+    let gate = scope.gate(&handle.kg);
 
     // #9279: one scorer for L2 and L3, so both apply the id-token rarity rule.
     let query_tokens: Vec<String> = extract_keywords(query);
@@ -409,7 +408,7 @@ pub(crate) async fn retrieve_l2_scoped(
         &query_vec,
         overfetch,
         top_k,
-        &allowed,
+        &gate,
         &query_tokens,
         2,
     )
@@ -486,21 +485,21 @@ pub(crate) async fn retrieve_l3_scoped(
     // Resolved BEFORE the drawer/closet guards are taken: it is a redb read
     // transaction, and holding those locks across I/O would stall every writer
     // on this palace for its duration (same ordering rule as `retrieve_l2`).
-    let allowed = scope.allowed_room_ids(&handle.kg);
+    // #9389: the gate also leaves out the write-only rooms.
+    let gate = scope.gate(&handle.kg);
     let query_tokens: Vec<String> = extract_keywords(query);
     // #9279: an id named in the query lifts the drawer that holds it.
     let id_tokens = query_id_tokens(&query_tokens);
     // #9279: the id boost can lift a hit from below the vector top_k, so an id
     // query over-fetches like a scoped one; otherwise the hit is never scored.
-    let fetch = if allowed.is_some() || !id_tokens.is_empty() {
+    let fetch = if gate.is_scoped() || !id_tokens.is_empty() {
         top_k.saturating_mul(3).max(top_k)
     } else {
         top_k
     };
     // #9390: refills past expired slots, as L2 does.
     let mut results =
-        search_live_candidates(handle, &query_vec, fetch, top_k, &allowed, &query_tokens, 3)
-            .await?;
+        search_live_candidates(handle, &query_vec, fetch, top_k, &gate, &query_tokens, 3).await?;
 
     // #9280: id tiebreak, so tied drawers rank the same on every open.
     results.sort_by(rank_order);
