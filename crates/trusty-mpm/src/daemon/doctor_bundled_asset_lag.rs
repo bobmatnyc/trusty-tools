@@ -43,7 +43,7 @@
 use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use trusty_common::github_path::GithubPath;
 
@@ -370,38 +370,34 @@ fn read_repo_assets(dir: &Path) -> RepoAssets {
 /// non-UTF-8 body is an error, because it cannot be stamped honestly.
 /// Test: `lag_reads_the_committed_tree`, `lag_warns_and_names_the_one_differing_asset`.
 fn read_blobs(dir: &Path, paths: &[String]) -> Result<BTreeMap<String, String>, String> {
-    let mut child = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["cat-file", "--batch"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("`git cat-file` could not be spawned: {e}"))?;
-    {
-        let mut stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| "`git cat-file` gave no stdin".to_string())?;
-        for path in paths {
-            writeln!(stdin, "{REF}:{path}")
-                .map_err(|e| format!("`git cat-file` stdin write failed: {e}"))?;
-        }
+    let mut input = Vec::new();
+    for path in paths {
+        writeln!(input, "{REF}:{path}").map_err(|e| format!("request build failed: {e}"))?;
     }
-    let out = child
-        .wait_with_output()
-        .map_err(|e| format!("`git cat-file` did not complete: {e}"))?;
+    let mut cmd = Command::new("git");
+    cmd.arg("-C").arg(dir).args(["cat-file", "--batch"]);
+    // #12689: killed at the budget; a timeout is an `Err`, so the row is Unknown.
+    let out = crate::core::bounded_proc::run_bounded_with_input(
+        cmd,
+        Some(input),
+        crate::core::doctor_bounded::CHILD_BUDGET,
+    )
+    .map_err(|e| format!("`git cat-file` {e}"))?;
     if !out.status.success() {
         return Err(format!(
             "`git cat-file` exited {}: {}",
             out.status,
-            String::from_utf8_lossy(&out.stderr).trim()
+            out.stderr.trim()
         ));
+    }
+    // The bounded runner decodes lossily; a replaced byte would misframe the
+    // sizes below, so a non-UTF-8 stream is refused as a non-UTF-8 body was.
+    if out.stdout.contains(char::REPLACEMENT_CHARACTER) {
+        return Err("`git cat-file` output is not UTF-8".to_string());
     }
 
     let mut hashes = BTreeMap::new();
-    let mut cursor = &out.stdout[..];
+    let mut cursor = out.stdout.as_bytes();
     for path in paths {
         let split = cursor
             .iter()
@@ -442,21 +438,21 @@ fn read_blobs(dir: &Path, paths: &[String]) -> Result<BTreeMap<String, String>, 
 /// What: `Err` when git cannot be spawned or exits non-zero, carrying stderr.
 /// Test: `lag_is_unknown_outside_a_git_repo`.
 fn git_stdout(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .map_err(|e| format!("git could not be run: {e}"))?;
+    let mut cmd = Command::new("git");
+    cmd.arg("-C").arg(dir).args(args);
+    // #12689: killed at the budget; a timeout is an `Err`, so the row is Unknown.
+    let out =
+        crate::core::bounded_proc::run_bounded(cmd, crate::core::doctor_bounded::CHILD_BUDGET)
+            .map_err(|e| format!("git {e}"))?;
     if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let stderr = out.stderr.trim().to_string();
         return Err(if stderr.is_empty() {
             format!("git exited {}", out.status)
         } else {
             stderr
         });
     }
-    Ok(out.stdout)
+    Ok(out.stdout.into_bytes())
 }
 
 #[cfg(test)]

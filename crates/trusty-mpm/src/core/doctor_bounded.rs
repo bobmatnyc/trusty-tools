@@ -40,6 +40,16 @@ pub async fn within<T>(
 /// Test: `the_row_budget_fits_the_doctor_budget`.
 pub const ROW_BUDGET: Duration = Duration::from_secs(8);
 
+/// The longest one doctor subprocess may run before it is killed (#12689).
+///
+/// Why: [`blocking_within`] ends the row at [`ROW_BUDGET`] but cannot stop the
+/// child, and the runtime's drop then waits for the blocking task that holds
+/// it. A child killed first ends that task.
+/// What: 6 s, under [`ROW_BUDGET`], passed to
+/// [`crate::core::bounded_proc::run_bounded`] at each doctor spawn site.
+/// Test: `the_child_budget_ends_before_the_row_budget`.
+pub const CHILD_BUDGET: Duration = Duration::from_secs(6);
+
 /// [`within`] for a phase that is itself a row: the row, or the timeout row.
 ///
 /// Why (#12403): the battery's slow rows are joined; each needs its own bound
@@ -68,6 +78,89 @@ where
     F: FnOnce() -> DoctorCheck + Send + 'static,
 {
     bounded(check, blocking_row(check, probe)).await
+}
+
+thread_local! {
+    // #12689: set while a doctor row runs under [`unknown_on_timeout`].
+    static ROW_SCOPE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    // #12689: set when a child the row started was killed at its budget.
+    static CHILD_TIMED_OUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run one doctor row so that any child it started past its budget makes the
+/// row the [`timeout_row`] (#12689).
+///
+/// Why: a probe that maps a failed child to "nothing to check" or a default
+/// reads as `Ok` or `Warn` when the child was only killed (Fail-Open Check).
+/// What: marks this thread as inside a doctor row, which also selects the
+/// bounded `git` probes in [`crate::core::harness_root`]; runs `row`; returns
+/// the timeout row for `check` when [`run_child`] or a bounded probe timed
+/// out, else the row. The previous marks are restored on exit.
+/// Test: `a_row_whose_child_timed_out_is_unknown`,
+/// `a_hung_git_probe_is_unobserved_within_its_budget_12689`.
+pub fn unknown_on_timeout(check: &str, row: impl FnOnce() -> DoctorCheck) -> DoctorCheck {
+    let scope = ROW_SCOPE.with(|s| s.replace(true));
+    let timed_out = CHILD_TIMED_OUT.with(|t| t.replace(false));
+    let out = row();
+    let this_row_timed_out = CHILD_TIMED_OUT.with(|t| t.replace(timed_out));
+    ROW_SCOPE.with(|s| s.set(scope));
+    if this_row_timed_out {
+        timeout_row(check, CHILD_BUDGET)
+    } else {
+        out
+    }
+}
+
+/// Whether this thread is inside [`unknown_on_timeout`] (#12689).
+/// Test: `a_hung_git_probe_is_unobserved_within_its_budget_12689`.
+pub fn in_doctor_row() -> bool {
+    ROW_SCOPE.with(std::cell::Cell::get)
+}
+
+/// Record that a child this row started was killed at its budget (#12689).
+/// Test: `a_row_whose_child_timed_out_is_unknown`.
+pub fn note_child_timeout() {
+    CHILD_TIMED_OUT.with(|t| t.set(true));
+}
+
+/// Whether a child this row started has already timed out (#12689).
+/// Test: `a_hung_git_probe_is_unobserved_within_its_budget_12689`.
+pub fn row_timed_out() -> bool {
+    CHILD_TIMED_OUT.with(std::cell::Cell::get)
+}
+
+/// [`crate::core::bounded_proc::run_bounded`] at [`CHILD_BUDGET`], noting a
+/// timeout for [`unknown_on_timeout`] (#12689).
+/// Test: `a_row_whose_child_timed_out_is_unknown`.
+pub fn run_child(
+    cmd: std::process::Command,
+) -> Result<crate::core::bounded_proc::BoundedOutput, crate::core::bounded_proc::BoundedError> {
+    let out = crate::core::bounded_proc::run_bounded(cmd, CHILD_BUDGET);
+    if matches!(out, Err(crate::core::bounded_proc::BoundedError::TimedOut)) {
+        note_child_timeout();
+    }
+    out
+}
+
+/// [`blocking_within`] for a probe whose child this crate cannot kill (#12689).
+///
+/// Why: a probe that spawns through a shared helper with no budget (the
+/// `git rev-parse` behind `harness_root`) holds its blocking task until the
+/// child exits, and the runtime's drop waits for that task.
+/// What: `probe` runs on its own thread through
+/// [`crate::core::tmux_server::bounded_call`] at [`CHILD_BUDGET`]; past it the
+/// row is the [`timeout_row`] and the thread is left behind, so the blocking
+/// task ends either way. The child itself is not killed.
+/// Test: `a_thread_row_past_its_budget_is_the_timeout_row`.
+pub async fn thread_within<F>(check: &'static str, probe: F) -> DoctorCheck
+where
+    F: FnOnce() -> DoctorCheck + Send + 'static,
+{
+    blocking_within(check, move || {
+        crate::core::tmux_server::bounded_call(CHILD_BUDGET, probe)
+            .unwrap_or_else(|| timeout_row(check, CHILD_BUDGET))
+    })
+    .await
 }
 
 /// Run a synchronous row on the blocking pool (#12403).
@@ -135,6 +228,47 @@ mod tests {
     #[test]
     fn the_row_budget_fits_the_doctor_budget() {
         assert!(ROW_BUDGET < Duration::from_secs(15), "{ROW_BUDGET:?}");
+    }
+
+    /// #12689 (Fail-Open Check): a row that read its killed child as "nothing
+    /// to check" and said `Ok` is the timeout row instead.
+    #[test]
+    fn a_row_whose_child_timed_out_is_unknown() {
+        let row = unknown_on_timeout("scaffold_tracking", || {
+            note_child_timeout();
+            DoctorCheck::new("scaffold_tracking", CheckStatus::Ok, "not applicable")
+        });
+        assert_eq!(row.status, CheckStatus::Unknown, "{}", row.message);
+        assert!(row.message.contains("timed out"), "{}", row.message);
+        let clean = unknown_on_timeout("scaffold_tracking", || {
+            DoctorCheck::new("scaffold_tracking", CheckStatus::Ok, "fine")
+        });
+        assert_eq!(clean.status, CheckStatus::Ok, "{}", clean.message);
+    }
+
+    /// #12689: a killed child ends its blocking task before the row times out.
+    #[test]
+    fn the_child_budget_ends_before_the_row_budget() {
+        assert!(CHILD_BUDGET < ROW_BUDGET, "{CHILD_BUDGET:?}");
+    }
+
+    /// #12689: a probe that outlives the child budget is the timeout row, and
+    /// the call returns at the budget, not when the probe does.
+    #[tokio::test]
+    async fn a_thread_row_past_its_budget_is_the_timeout_row() {
+        let started = std::time::Instant::now();
+        let row = thread_within("output_style", || {
+            std::thread::sleep(CHILD_BUDGET * 2);
+            DoctorCheck::new("output_style", CheckStatus::Ok, "late")
+        })
+        .await;
+        assert!(
+            started.elapsed() < CHILD_BUDGET * 2,
+            "{:?}",
+            started.elapsed()
+        );
+        assert_eq!(row.status, CheckStatus::Unknown, "{}", row.message);
+        assert!(row.message.contains("timed out"), "{}", row.message);
     }
 
     /// #12403: a row that never finishes is the timeout row at its limit.

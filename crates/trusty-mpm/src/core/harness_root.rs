@@ -352,14 +352,8 @@ fn usable_scope(raw: &str) -> Option<String> {
 /// hardened [`git_command`].
 /// Test: covered by every `harness_root_*` test.
 fn git_rev_parse_path(dir: &Path, selector: &str) -> Option<PathBuf> {
-    let out = git_command(dir, &["rev-parse", "--path-format=absolute", selector])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let raw = String::from_utf8_lossy(&out.stdout);
-    let trimmed = raw.trim();
+    let stdout = git_stdout(dir, &["rev-parse", "--path-format=absolute", selector])?;
+    let trimmed = stdout.trim();
     (!trimmed.is_empty()).then(|| PathBuf::from(trimmed))
 }
 
@@ -372,16 +366,55 @@ fn git_rev_parse_path(dir: &Path, selector: &str) -> Option<PathBuf> {
 /// Test: `harness_root_maps_a_base_clone_back_to_the_project`,
 /// `harness_root_for_a_non_bare_repo_named_base_is_itself`.
 fn git_is_bare(dir: &Path) -> Option<bool> {
-    let out = git_command(dir, &["rev-parse", "--is-bare-repository"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    match String::from_utf8_lossy(&out.stdout).trim() {
+    match git_stdout(dir, &["rev-parse", "--is-bare-repository"])?.trim() {
         "true" => Some(true),
         "false" => Some(false),
         _ => None,
+    }
+}
+
+/// A git probe's stdout, or `None` when it failed.
+///
+/// What: the unbounded `.output()` every caller has always had, except inside
+/// a doctor row (#12689), which takes [`bounded_git_stdout`].
+/// Test: covered by every `harness_root_*` test.
+fn git_stdout(dir: &Path, args: &[&str]) -> Option<String> {
+    let mut cmd = git_command(dir, args);
+    if crate::core::doctor_bounded::in_doctor_row() {
+        return bounded_git_stdout(cmd);
+    }
+    let out = cmd.output().ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// How long one `git rev-parse` probe in a doctor row may run (#12689).
+const GIT_PROBE_BUDGET: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// The doctor rows' bounded git probe (#12689).
+///
+/// Why: a hung `git` held `tm doctor` without bound. Only the doctor takes
+/// this path: a state-writing caller keeps the unbounded probe, because a
+/// timeout there would resolve the harness root to `dir` itself.
+/// What: [`crate::core::bounded_proc::run_bounded`] at [`GIT_PROBE_BUDGET`],
+/// killing the child's process group on expiry. A timeout is noted for
+/// [`crate::core::doctor_bounded::unknown_on_timeout`], which turns the row
+/// into `Unknown`, and later probes in that row spawn nothing.
+/// Test: `a_hung_git_probe_is_unobserved_within_its_budget_12689`.
+fn bounded_git_stdout(cmd: std::process::Command) -> Option<String> {
+    use crate::core::doctor_bounded::{note_child_timeout, row_timed_out};
+    if row_timed_out() {
+        return None;
+    }
+    // #12689: killed at the budget; the row reads Unknown, never a root.
+    match crate::core::bounded_proc::run_bounded(cmd, GIT_PROBE_BUDGET) {
+        Ok(out) => out.status.success().then_some(out.stdout),
+        Err(crate::core::bounded_proc::BoundedError::TimedOut) => {
+            note_child_timeout();
+            None
+        }
+        Err(_) => None,
     }
 }
 

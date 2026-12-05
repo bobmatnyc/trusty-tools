@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 // #7685: `CheckStatus`/`DoctorCheck` moved out with the sidecar probes — this
 // file registers checks other modules construct, and no longer builds one.
 use crate::core::doctor::DoctorReport;
-use crate::core::doctor_bounded::{blocking_within, bounded};
+use crate::core::doctor_bounded::{blocking_within, bounded, unknown_on_timeout};
 use crate::core::paths::FrameworkPaths;
 // #7259: doctor's claim set now carries liveness, produced in one place by
 // `SessionManager::workspace_claims`.
@@ -392,6 +392,9 @@ use doctor_oauth_token::check_oauth_token_config;
 use doctor_oauth_token::{build_oauth_token_check, managed_tier_login};
 #[path = "doctor_tmux_options.rs"]
 mod doctor_tmux_options;
+// #12689: the subprocess rows, bounded and joined.
+#[path = "doctor_subprocess_rows.rs"]
+mod doctor_subprocess_rows;
 use doctor_tmux_options::check_tmux_options;
 
 // #7685: the trusty-memory / trusty-search health probes and their retry,
@@ -616,10 +619,15 @@ pub(crate) async fn run_doctor_with_claims(
         // a tier the harness reads, parses there, and resolves under its own
         // name — and warns when two tiers hold the same one.
         check_skill_reachability(&paths, project_dir),
-        check_output_style(project_dir, &home),
-        check_output_style_staleness(project_dir, &home, &paths),
-        check_output_style_legacy_ids(project_dir, &home),
-        check_deployment_completeness(&workspace_paths),
+    ];
+    // #12689: the three output-style rows run `git` through `harness_root` with
+    // no bound; they join below and are spliced back in at this index.
+    let style_at = checks.len();
+    checks.extend([
+        // #12689: its `harness_root` probe is bounded; a timeout is Unknown.
+        unknown_on_timeout("deployment", || {
+            check_deployment_completeness(&workspace_paths)
+        }),
         check_skill_staleness(&paths, project_dir),
         // #4605: and this proves the manifest that check consults actually
         // covers the deployed skills — an untracked bundled skill is
@@ -662,10 +670,13 @@ pub(crate) async fn run_doctor_with_claims(
         check_statusline(&paths.root),
         agent_skills,
         agent_skills_prose_hints,
-    ];
+    ]);
     // #12403: the slow rows run concurrently and each is bounded; awaited one
     // after another they cost about 35 s. Each result is pushed below in the
     // order it always printed.
+    // #12689: the synchronous subprocess rows, each bounded, join below.
+    let subprocess =
+        doctor_subprocess_rows::subprocess_rows(project_dir, repos_root, &home, &paths);
     let (project, paths, egress_home) = (
         project_dir.map(Path::to_path_buf),
         active_workspace_paths.to_vec(),
@@ -692,6 +703,7 @@ pub(crate) async fn run_doctor_with_claims(
         egress_guard,
         startup_context,
         auto_memory,
+        subprocess,
     ) = tokio::join!(
         check_memory(&home),
         check_search(&home, project_dir),
@@ -710,7 +722,9 @@ pub(crate) async fn run_doctor_with_claims(
         blocking_within("egress_guard", egress),
         blocking_within("startup_context", startup),
         auto_memory_row(project_dir, &home),
+        subprocess,
     );
+    checks.splice(style_at..style_at, subprocess.output_style);
     checks.push(memory);
     checks.push(search);
     // #5045: `check_search` above reports the daemon and the DERIVED id; this
@@ -806,7 +820,7 @@ pub(crate) async fn run_doctor_with_claims(
     // git and regenerated locally by tm — the precondition for a
     // `git merge --ff-only` "would be overwritten" collision. Warn-only;
     // never auto-modifies the git index.
-    checks.push(check_scaffold_tracking(project_dir));
+    checks.push(subprocess.scaffold_tracking);
     // Issue #2867: the push guard installs on the CLONE path only, so a base
     // clone that predates it is silently unprotected. Warn-only, naming the
     // `tm repair push-guard` retrofit; doctor never writes into a repository.
@@ -815,8 +829,8 @@ pub(crate) async fn run_doctor_with_claims(
     // more than one live `git maintenance run` process — the detection half
     // of the maintenance-storm fix (`trusty_common::git` and
     // `core::git_maintenance` are the prevention half). Both read-only.
-    checks.push(check_maintenance_config(repos_root));
-    checks.push(check_live_maintenance_processes());
+    checks.push(subprocess.maintenance_config);
+    checks.push(subprocess.maintenance_processes);
     // #7965: each background sweep's kill switch, whether a pass is in flight,
     // and how long the last one took — so an operator can SEE a sweep overrunning
     // instead of inferring it from request latency.
@@ -836,7 +850,7 @@ pub(crate) async fn run_doctor_with_claims(
     // `bobmatnyc/trusty-tools`, where the comparison is meaningless; UNKNOWN,
     // never Ok, whenever the source tree could not be read. Read-only: it
     // never fetches, installs, or deploys.
-    checks.push(check_bundled_asset_lag(project_dir));
+    checks.push(subprocess.bundled_asset_lag);
     // #8378 PR-C: the runtime content source, pin and sha256 (ADR-0064).
     checks.push(super::doctor_content::check_content(
         project_dir,
@@ -881,25 +895,21 @@ pub(crate) async fn run_doctor_with_claims(
     // #6469: whether the live tmux server's globals still match tm's spec. Says
     // nothing about panes already created — `history-limit` is captured at pane
     // creation and cannot be grown in place.
-    checks.push(check_tmux_options());
+    checks.push(subprocess.tmux_options);
     // #8415: a tmux server inherits the launchd class of the job that started
     // it; `Background` pinned every tm session to priority 4. Read-only.
-    checks.push(
-        super::doctor_launchd_process_type::check_launchd_process_type_in(
-            &super::doctor_launchd_process_type::launch_agents_dir(&home),
-        ),
-    );
+    checks.push(subprocess.launchd_process_type);
     // #12267: a daemon plist still passing `--addr`. Read-only; `--fix` writes.
     checks.push(super::doctor_launchd_addr_flag::check_launchd_addr_flag_in(
         &super::doctor_launchd_process_type::launch_agents_dir(&home),
     ));
-    checks.push(super::doctor_tmux_priority::check_tmux_priority());
+    checks.push(subprocess.tmux_priority);
     // #8926: only trusty-console may listen on TCP (ADR-0032). Read-only.
     checks.push(super::doctor_tcp_listeners::check_tcp_listeners());
     // #6529: every tmux pane holds a pseudo-terminal and macOS caps the total,
     // so a session leak becomes a bare ENXIO on the next spawn with nothing
     // naming the cause. Read-only — it counts device nodes and reaps nothing.
-    checks.push(check_pty_headroom());
+    checks.push(subprocess.pty_headroom);
     // #6535: whether the cloud log drain is on, where it points, and whether
     // its last pass actually landed. Read-only — it never drains.
     checks.push(check_log_drain(&FrameworkPaths::default().root, &home));
@@ -914,11 +924,7 @@ pub(crate) async fn run_doctor_with_claims(
     // #7673: every `CLAUDE.md` ABOVE the project root, which Claude Code
     // prepends to every session beneath it. No other row looks above the
     // project. Read-only; `tm doctor --fix --yes` is the repair.
-    checks.push(check_ancestor_claude_md(
-        project_dir,
-        Some(home.as_path()),
-        crate::core::trusty_tools_config::managed_claude_config_dir().as_deref(),
-    ));
+    checks.push(subprocess.ancestor_claude_md);
     // #8988: a bad owner file never refuses a launch, so this row is the
     // loud signal. Read-only.
     checks.push(doctor_owner_config::check_owner_config(project_dir));
@@ -1087,7 +1093,10 @@ async fn auto_memory_row(
     // #7685: the classified answer, so the row can say wedged versus unreachable.
     let memory = crate::core::memory_reachable::probe_memory_reachability().await;
     let config_dir = crate::core::trusty_tools_config::managed_claude_config_dir();
-    check_auto_memory(project_dir, home, config_dir.as_deref(), &memory)
+    // #12689: its `harness_root` probe is bounded; a timeout is Unknown.
+    unknown_on_timeout("auto_memory", || {
+        check_auto_memory(project_dir, home, config_dir.as_deref(), &memory)
+    })
 }
 
 /// Test: `live_workspace_paths_drops_only_claims_a_probe_found_gone`.
@@ -1137,6 +1146,11 @@ fn is_managed_workspace(project_dir: &Path, active_workspace_paths: &[PathBuf]) 
 #[cfg(test)]
 #[path = "doctor_tests.rs"]
 mod tests;
+
+// #12689: the hermetic `run_doctor` environment, and the hung-subprocess test.
+#[cfg(test)]
+#[path = "doctor_hang_tests.rs"]
+pub(crate) mod hang_tests;
 
 // #9169: the project-map rows end to end through `run_doctor`.
 #[cfg(test)]
