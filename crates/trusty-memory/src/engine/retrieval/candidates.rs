@@ -30,6 +30,7 @@ use crate::engine::decay::DecayConfig;
 use crate::engine::dream::MIN_KEYWORD_CHARS;
 use crate::engine::palace::Drawer;
 use crate::engine::store::vector::{VectorHit, VectorStore};
+#[cfg(feature = "server")]
 use std::sync::Arc;
 
 /// Where [`search_live_candidates`] scores the hits (#12757).
@@ -40,12 +41,13 @@ use std::sync::Arc;
 /// What: `Caller` scores on the calling thread; `BlockingPool` moves the work
 /// to `spawn_blocking`, which needs the owned handle.
 /// Test: `the_rulings_leg_completes_on_a_one_thread_blocking_pool`.
-#[derive(Clone, Copy)]
-pub(crate) enum ScoreOn<'a> {
+pub(crate) enum ScoreOn {
     /// Score on the calling thread.
     Caller,
-    /// Score on the blocking pool, holding this handle.
-    BlockingPool(&'a Arc<PalaceHandle>),
+    /// Score on the blocking pool, holding this handle. Gated like its only
+    /// caller, the rulings leg (`tools::recall_rulings`).
+    #[cfg(feature = "server")]
+    BlockingPool(Arc<PalaceHandle>),
 }
 
 /// Closet tag boost: a query token names a closet keyword holding the drawer.
@@ -64,7 +66,7 @@ const CLOSET_BOOST: f32 = 0.15;
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn search_live_candidates(
     handle: &PalaceHandle,
-    score_on: ScoreOn<'_>,
+    score_on: ScoreOn,
     query_vec: &[f32],
     fetch: usize,
     target: usize,
@@ -76,10 +78,11 @@ pub(super) async fn search_live_candidates(
     loop {
         let hits = handle.vector_store.search(query_vec, fetch).await?;
         let returned = hits.len();
-        let (results, expired) = match score_on {
+        let (results, expired) = match &score_on {
             ScoreOn::Caller => score_candidates(handle, &hits, gate, query_tokens, layer),
             // #12757: the drawer lock is taken on a blocking thread that waits
             // on nothing in the pool, never on a tokio worker.
+            #[cfg(feature = "server")]
             ScoreOn::BlockingPool(owned) => {
                 let (owned, gate, tokens) =
                     (Arc::clone(owned), gate.clone(), query_tokens.to_vec());

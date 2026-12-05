@@ -168,7 +168,10 @@ pub(crate) use tier_c::{TierCAdmission, admit_tier_c};
 #[cfg(feature = "server")]
 pub(crate) use layers::{dedup_extend, recall_deep_scoped, recall_scoped};
 #[cfg(any(test, feature = "server"))]
-pub(crate) use layers::{expand_query, recall_across_palaces_reporting, retrieve_l2_pooled};
+pub(crate) use layers::{expand_query, recall_across_palaces_reporting};
+// #12757: gated like its only caller, `tools::recall_rulings`.
+#[cfg(feature = "server")]
+pub(crate) use layers::retrieve_l2_pooled;
 #[cfg(test)]
 pub(crate) use layers::{
     recall, recall_across_palaces_with_default_embedder, recall_deep, recall_deep_in_room,

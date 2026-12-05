@@ -380,6 +380,7 @@ pub(crate) async fn retrieve_l2_scoped(
 /// Why (#12757): the rulings leg runs as an async task; scoring takes the
 /// drawer lock synchronously and must not stall a worker on a hung palace.
 /// Test: `the_rulings_leg_completes_on_a_one_thread_blocking_pool`.
+#[cfg(feature = "server")]
 pub(crate) async fn retrieve_l2_pooled(
     handle: &Arc<PalaceHandle>,
     embedder: &dyn Embedder,
@@ -387,14 +388,14 @@ pub(crate) async fn retrieve_l2_pooled(
     scope: &RecallScope,
     top_k: usize,
 ) -> Result<Vec<RecallResult>> {
-    let score_on = ScoreOn::BlockingPool(handle);
+    let score_on = ScoreOn::BlockingPool(Arc::clone(handle));
     retrieve_l2_on(handle, score_on, embedder, query, scope, top_k).await
 }
 
 /// The L2 body behind [`retrieve_l2_scoped`] and [`retrieve_l2_pooled`].
 async fn retrieve_l2_on(
     handle: &PalaceHandle,
-    score_on: ScoreOn<'_>,
+    score_on: ScoreOn,
     embedder: &dyn Embedder,
     query: &str,
     scope: &RecallScope,
