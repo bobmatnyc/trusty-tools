@@ -992,6 +992,164 @@ async fn close_tab_refuses_a_foreign_tab_with_a_live_or_expired_lease() {
     broker.close().await;
 }
 
+/// #12716: the worker's `page_tabs` entry for user tab 7.
+const TAB7: &str = r#"{"tab":7,"window":1,"index":0,"active":true,"access":true,"origin":"https://example.test","title":"Example"}"#;
+/// #12716: the worker's `page_tabs` entry for opened tab 12.
+const TAB12: &str = r#"{"tab":12,"window":1,"index":1,"active":false,"access":true,"origin":"https://example.test","title":"New"}"#;
+
+/// #12716: `agent` lists tabs and the worker answers `page_tabs` with `entries`; returns the reply.
+async fn list_tabs(agent: &mut UnixStream, worker: &mut UnixStream, entries: &[&str]) -> String {
+    send_json(agent, r#"{"op":"tabs"}"#).await;
+    let listed = format!(r#"{{"tabs":[{}]}}"#, entries.join(","));
+    let cmd = answer(worker, &listed).await;
+    assert_eq!(cmd.get("op"), Some(&Json::from("page_tabs")));
+    wire(&recv_json(agent).await)
+}
+
+/// #12716: the `browser_tabs` reply listing `entries` as the broker shapes them.
+fn tabs_reply(entries: &[&str]) -> String {
+    format!(r#"{{"ok":true,"tabs":[{}]}}"#, entries.join(","))
+}
+
+/// #12716: `entry` with the `orphaned` key the broker appends.
+fn orphaned(entry: &str) -> String {
+    format!(r#"{},"orphaned":true}}"#, &entry[..entry.len() - 1])
+}
+
+/// #12716: end session `agent` and give the broker time to tear it down.
+async fn detach(agent: UnixStream) {
+    drop(agent);
+    tokio::time::sleep(Duration::from_millis(150)).await;
+}
+
+/// #12716 AC2: a tab a session opened and left open is listed `orphaned: true`
+/// to a later session; every other entry is unchanged.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_detached_sessions_opened_tab_is_listed_orphaned() {
+    let dir = state_dir();
+    let broker = Broker::start(options(dir.path(), Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(dir.path(), Some("attach-b-ack")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut b = conns.remove("b").expect("b");
+    let mut worker = conns.remove("worker").expect("worker");
+    open_tab(&mut a, &mut worker, 12, "https://example.test/").await;
+    detach(a).await;
+    assert_eq!(
+        list_tabs(&mut b, &mut worker, &[TAB7, TAB12]).await,
+        tabs_reply(&[TAB7, &orphaned(TAB12)])
+    );
+    broker.close().await;
+}
+
+/// #12716 AC2: session end closes no tab: the worker hears no `page_close_tab`,
+/// and the opened tab is still there, listed as orphaned.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_end_closes_no_tab() {
+    let dir = state_dir();
+    let broker = Broker::start(options(dir.path(), Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(dir.path(), Some("attach-b-ack")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut b = conns.remove("b").expect("b");
+    let mut worker = conns.remove("worker").expect("worker");
+    open_tab(&mut a, &mut worker, 12, "https://example.test/").await;
+    drop(a);
+    while let Ok(cmd) =
+        tokio::time::timeout(Duration::from_millis(500), recv_json(&mut worker)).await
+    {
+        let op = cmd.get("op").and_then(Json::as_str);
+        assert_ne!(op, Some("page_close_tab"), "a tab closed: {}", wire(&cmd));
+    }
+    let listed = list_tabs(&mut b, &mut worker, &[TAB12]).await;
+    assert_eq!(listed, tabs_reply(&[&orphaned(TAB12)]));
+    broker.close().await;
+}
+
+/// #12716 AC2: a user tab the ended session only selected (leased, never
+/// opened) is not orphaned; the tab it opened is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_selected_user_tab_is_never_orphaned() {
+    let dir = state_dir();
+    let broker = Broker::start(options(dir.path(), Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(dir.path(), Some("attach-b-ack")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut b = conns.remove("b").expect("b");
+    let mut worker = conns.remove("worker").expect("worker");
+    // `a` still leases user tab 7 from the capture's `select`.
+    let read = format!(r#"{{"op":"page_read","lease":"{A_EARLY_LEASE}"}}"#);
+    send_json(&mut a, &read).await;
+    let cmd = recv_json(&mut worker).await;
+    assert_eq!(cmd.get("tab"), Some(&Json::Int(7)), "a leases tab 7");
+    refuse_next_cmd(&mut worker, &cmd, "InvalidOperation").await;
+    recv_json(&mut a).await;
+    open_tab(&mut a, &mut worker, 12, "https://example.test/").await;
+    detach(a).await;
+    assert_eq!(
+        list_tabs(&mut b, &mut worker, &[TAB7, TAB12]).await,
+        tabs_reply(&[TAB7, &orphaned(TAB12)])
+    );
+    broker.close().await;
+}
+
+/// #12716 AC2: an orphan stays listed across a failed `page_tabs`, and leaves
+/// the list once the worker no longer lists its tab (the user closed it).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_orphan_the_worker_no_longer_lists_is_pruned() {
+    let dir = state_dir();
+    let broker = Broker::start(options(dir.path(), Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(dir.path(), Some("attach-b-ack")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut b = conns.remove("b").expect("b");
+    let mut worker = conns.remove("worker").expect("worker");
+    open_tab(&mut a, &mut worker, 12, "https://example.test/").await;
+    detach(a).await;
+    let marked = tabs_reply(&[TAB7, &orphaned(TAB12)]);
+    assert_eq!(list_tabs(&mut b, &mut worker, &[TAB7, TAB12]).await, marked);
+    send_json(&mut b, r#"{"op":"tabs"}"#).await;
+    refuse_next(&mut worker, "InvalidOperation", "").await;
+    let refused = wire(&recv_json(&mut b).await);
+    assert_eq!(refused, r#"{"ok":false,"error":"InvalidOperation"}"#);
+    let kept = list_tabs(&mut b, &mut worker, &[TAB7, TAB12]).await;
+    assert_eq!(kept, marked, "a failed listing pruned the orphan");
+    let closed = list_tabs(&mut b, &mut worker, &[TAB7]).await;
+    assert_eq!(closed, tabs_reply(&[TAB7]));
+    let back = list_tabs(&mut b, &mut worker, &[TAB7, TAB12]).await;
+    assert_eq!(
+        back,
+        tabs_reply(&[TAB7, TAB12]),
+        "a pruned orphan came back"
+    );
+    broker.close().await;
+}
+
+/// #12716 AC2: an opened tab whose lease expired while its session lives is
+/// not orphaned; it is once that session ends.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn lease_expiry_with_the_session_alive_orphans_no_tab() {
+    let dir = state_dir();
+    let clock = Arc::new(Settable::default());
+    clock.set(5000.0);
+    let lease_clock = Arc::clone(&clock) as Arc<dyn Monotonic>;
+    let broker = Broker::start(options(dir.path(), lease_clock)).expect("start");
+    let mut conns = replay(dir.path(), Some("attach-b-ack")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut b = conns.remove("b").expect("b");
+    let mut worker = conns.remove("worker").expect("worker");
+    open_tab(&mut a, &mut worker, 12, "https://example.test/").await;
+    clock.set(5000.0 + 60.0);
+    let alive = list_tabs(&mut b, &mut worker, &[TAB7, TAB12]).await;
+    assert_eq!(
+        alive,
+        tabs_reply(&[TAB7, TAB12]),
+        "orphaned while its session lives"
+    );
+    detach(a).await;
+    assert_eq!(
+        list_tabs(&mut b, &mut worker, &[TAB7, TAB12]).await,
+        tabs_reply(&[TAB7, &orphaned(TAB12)])
+    );
+    broker.close().await;
+}
+
 /// #12639: a tab opened without access names the reload and Connect, never a bare `access: false`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_opened_tab_without_access_names_the_remedy() {
