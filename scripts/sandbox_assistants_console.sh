@@ -87,6 +87,8 @@ case "${BASH_SOURCE[0]}" in */*) SIP_DIR="${BASH_SOURCE[0]%/*}" ;; *) SIP_DIR=. 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/lib/bin_fresh.sh
 . "$SCRIPT_DIR/lib/bin_fresh.sh"
+# shellcheck source=scripts/lib/mock_llm_modes.sh
+. "$SCRIPT_DIR/lib/mock_llm_modes.sh"
 
 SANDBOX_PATH="/usr/bin:/bin"
 SOCKET_WAIT_SECS="${SANDBOX_SOCKET_WAIT_SECS:-20}"
@@ -261,10 +263,7 @@ esac
 case "$INSTANCE" in *[a-z0-9]*) ;; *) die "--instance needs a letter or digit: $INSTANCE" ;; esac
 [ "${#INSTANCE}" -le 64 ] || die "--instance is over 64 characters"
 # #12453: only the trusty-code mock names; never a real-model setting.
-case "$MOCK_LLM" in
-  echo|echo-wait|echo-slow|echo-fanout|echo-recall|echo-search|echo-soak|echo-soak-load) ;;
-  *) die "--mock-llm is not a known mock mode: $MOCK_LLM" ;;
-esac
+mock_llm_known "$MOCK_LLM" || die "--mock-llm is not a known mock mode: $MOCK_LLM"
 
 for bin in "$CONSOLE_BIN" "$TA_BIN"; do
   [ -n "$bin" ] || { echo "$ME: --console-bin and --ta-bin are required" >&2; usage; }

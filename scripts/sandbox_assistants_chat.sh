@@ -12,9 +12,10 @@
 # What: validates, seeds <dir>, then:
 #   --backend console (default): starts scripts/sandbox_assistants_console.sh
 #     --dir <dir> --instance <instance> --bind 127.0.0.1:<console port> in the
-#     background. That launcher seeds the instance and runs trusty-console and
-#     `ta ask-daemon` under its own `env -i`, with `TCODE_MOCK_LLM=echo` (an
-#     instant offline answer). The console port is a free loopback port
+#     --mock-llm <mode> in the background. That launcher seeds the instance
+#     and runs trusty-console and `ta ask-daemon` under its own `env -i`, with
+#     `TCODE_MOCK_LLM=<mode>`: echo (default) answers at once offline;
+#     echo-wait answers after about 10 s, so a turn can be cancelled mid-turn. The console port is a free loopback port
 #     probed with python3. This script waits until the console answers HTTP.
 #   --backend mock: no console and no daemon; the server's scripted
 #     assistants mock-a and mock-b.
@@ -31,7 +32,8 @@
 #   (default) lets it pick a free port, and this script prints the URL from
 #   the server's own start line.
 #   Refusals: a relative or non-executable binary or python; a --port that is
-#   not 0-65535; an invalid instance id; a --dir that is, or resolves to, the
+#   not 0-65535; an invalid instance id; a --mock-llm off the list in
+#   scripts/lib/mock_llm_modes.sh (shared with the console launcher); a --dir that is, or resolves to, the
 #   real home (password database, never $HOME); a dot-env-local file in
 #   <dir>/home or any physical ancestor (#9161); a <dir> path holding a quote,
 #   backslash or control character; a live chat server already recorded for
@@ -49,7 +51,8 @@
 #
 # Usage: scripts/sandbox_assistants_chat.sh [--backend console|mock]
 #            [--console-bin PATH --ta-bin PATH] [--python PATH] [--dir DIR]
-#            [--port N] [--instance ID] [--allow-stale] [--dry-run]
+#            [--port N] [--instance ID] [--mock-llm MODE] [--allow-stale]
+#            [--dry-run]
 #   --backend B         console (default) or mock
 #   --console-bin PATH  absolute trusty-console binary (console backend)
 #   --ta-bin PATH       absolute ta binary (console backend)
@@ -57,6 +60,9 @@
 #   --dir DIR           an existing sandbox directory (default: a new mktemp -d)
 #   --port N            chat server port on 127.0.0.1 (default 0: a free one)
 #   --instance ID       the seeded assistant (default uat, the chat default)
+#   --mock-llm MODE     the console daemon's TCODE_MOCK_LLM (default echo),
+#                       passed to the console launcher; a usage error with
+#                       --backend mock, which runs no daemon
 #   --allow-stale       passed to the console launcher (#10755)
 #   --dry-run           validate and print what would run; create nothing
 #   install paths (#11821): [--projects-root PATH] [--config-dir PATH], inside --dir
@@ -74,6 +80,8 @@ set -euo pipefail
 case "${BASH_SOURCE[0]}" in */*) SIP_DIR="${BASH_SOURCE[0]%/*}" ;; *) SIP_DIR=. ;; esac
 # shellcheck source=scripts/lib/sandbox_install_paths.sh
 . "$SIP_DIR/lib/sandbox_install_paths.sh"
+# shellcheck source=scripts/lib/mock_llm_modes.sh
+. "$SIP_DIR/lib/mock_llm_modes.sh"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONSOLE_LAUNCHER="$SCRIPT_DIR/sandbox_assistants_console.sh"
@@ -90,7 +98,7 @@ die() {
 usage() {
   echo "usage: scripts/sandbox_assistants_chat.sh [--backend console|mock]" >&2
   echo "           [--console-bin PATH --ta-bin PATH] [--python PATH] [--dir DIR]" >&2
-  echo "           [--port N] [--instance ID] [--allow-stale] [--dry-run]" >&2
+  echo "           [--port N] [--instance ID] [--mock-llm MODE] [--allow-stale] [--dry-run]" >&2
   echo "  install paths (#11821): [--projects-root PATH] [--config-dir PATH], inside --dir" >&2
   exit 2
 }
@@ -157,6 +165,8 @@ PYTHON="/usr/bin/python3"
 DIR=""
 PORT="0"
 INSTANCE="uat"
+MOCK_LLM="echo"
+MOCK_LLM_SET=0
 ALLOW_STALE=0
 DRY_RUN=0
 while [ "$#" -gt 0 ]; do
@@ -168,6 +178,7 @@ while [ "$#" -gt 0 ]; do
     --dir) [ "$#" -ge 2 ] || usage; DIR="$2"; shift 2 ;;
     --port) [ "$#" -ge 2 ] || usage; PORT="$2"; shift 2 ;;
     --instance) [ "$#" -ge 2 ] || usage; INSTANCE="$2"; shift 2 ;;
+    --mock-llm) [ "$#" -ge 2 ] || usage; MOCK_LLM="$2"; MOCK_LLM_SET=1; shift 2 ;;
     --allow-stale) ALLOW_STALE=1; shift ;;
     --projects-root) [ "$#" -ge 2 ] || usage; SIP_PROJECTS="$2"; shift 2 ;;
     --config-dir) [ "$#" -ge 2 ] || usage; SIP_CONFIG="$2"; shift 2 ;;
@@ -178,6 +189,12 @@ while [ "$#" -gt 0 ]; do
 done
 
 case "$BACKEND" in console|mock) ;; *) echo "$ME: --backend must be console or mock" >&2; usage ;; esac
+# #12453: the mock backend runs no daemon, so a --mock-llm there is a mistake.
+if [ "$BACKEND" = mock ] && [ "$MOCK_LLM_SET" -eq 1 ]; then
+  echo "$ME: --mock-llm applies to --backend console only" >&2
+  usage
+fi
+mock_llm_known "$MOCK_LLM" || die "--mock-llm is not a known mock mode: $MOCK_LLM"
 case "$PORT" in ''|*[!0-9]*) die "--port is not a number: $PORT" ;; esac
 [ "$PORT" -le 65535 ] || die "--port out of range: $PORT"
 # The `ta` instance-id rule: 1-64 of [a-z0-9._-], a letter or digit, not . or ..
@@ -251,7 +268,8 @@ echo "$ME: sandbox dir: $SANDBOX"
 echo "$ME: backend: $BACKEND"
 echo "$ME: server env -i (names): HOME PATH TRUSTY_SANDBOX"
 if [ "$BACKEND" = console ]; then
-  echo "$ME: console: $CONSOLE_LAUNCHER --dir $SANDBOX --instance $INSTANCE --bind 127.0.0.1:<free port>"
+  echo "$ME: console: $CONSOLE_LAUNCHER --dir $SANDBOX --instance $INSTANCE --bind 127.0.0.1:<free port> --mock-llm $MOCK_LLM"
+  echo "$ME: mock llm: $MOCK_LLM"
   echo "$ME: server argv: ${SERVER_ARGV[*]} --assistants $INSTANCE --console-port <console port> $TOKEN"
 else
   echo "$ME: server argv: ${SERVER_ARGV[*]} $TOKEN"
@@ -315,7 +333,7 @@ if [ "$BACKEND" = console ]; then
   STALE=()
   [ "$ALLOW_STALE" -eq 0 ] || STALE=(--allow-stale)
   bash "$CONSOLE_LAUNCHER" --console-bin "$CONSOLE_BIN" --ta-bin "$TA_BIN" ${STALE[@]+"${STALE[@]}"} \
-    --instance "$INSTANCE" --bind "127.0.0.1:$CPORT" --dir "$SANDBOX" > "$SANDBOX/console-launcher.log" 2>&1 &
+    --instance "$INSTANCE" --bind "127.0.0.1:$CPORT" --mock-llm "$MOCK_LLM" --dir "$SANDBOX" > "$SANDBOX/console-launcher.log" 2>&1 &
   LAUNCHER_PID=$!
   echo "$LAUNCHER_PID" > "$SANDBOX/console-launcher.pid"
   # shellcheck disable=SC2329  # invoked through wait_for
