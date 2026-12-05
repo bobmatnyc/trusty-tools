@@ -354,8 +354,14 @@ jobs:
 
       # #11094: the OKF extraction worker's own lock; the root run above
       # never reads it. `.cargo/audit.toml` applies to both runs.
+      # Owner ruling D40 (2026-12-05), expires 2026-12-19: RUSTSEC-2026-0628 is
+      # waived for this lockfile only. The affected readers (.xls/.xlsb/.ods) are
+      # unreachable: okf-extract routes only pdf/docx/xlsx/pptx
+      # (workers/okf-extract/src/extract.rs:39-52) and xberg 1.4.0 calls only
+      # calamine::Xlsx. The script drops the waiver on 2026-12-19, so the step
+      # fails again after that. Removal is tracked in #12778.
       - name: cargo audit (workers/okf-extract/Cargo.lock)
-        run: cargo audit --file workers/okf-extract/Cargo.lock
+        run: ./scripts/okf_extract_advisory_waiver.sh audit
 
       # The summarizer converter worker's own lock, under the same audit.toml.
       - name: cargo audit (workers/summarizer-convert/Cargo.lock)
@@ -409,8 +415,14 @@ jobs:
       # finds the root deny.toml by walking up from the manifest, so the same
       # policy applies. The duplicate ratchet is baselined on the root graph
       # only; here duplicates stay warnings and every other check fails the step.
+      # Owner ruling D40 (2026-12-05), expires 2026-12-19: RUSTSEC-2026-0628 is
+      # waived for this lockfile only. The affected readers (.xls/.xlsb/.ods) are
+      # unreachable: okf-extract routes only pdf/docx/xlsx/pptx
+      # (workers/okf-extract/src/extract.rs:39-52) and xberg 1.4.0 calls only
+      # calamine::Xlsx. The script drops the waiver on 2026-12-19, so the step
+      # fails again after that. Removal is tracked in #12778.
       - name: cargo deny check (workers/okf-extract)
-        run: cargo deny --manifest-path workers/okf-extract/Cargo.toml check licenses sources advisories bans
+        run: ./scripts/okf_extract_advisory_waiver.sh deny
 
       # The summarizer converter worker's own graph, under the same deny.toml.
       - name: cargo deny check (workers/summarizer-convert)

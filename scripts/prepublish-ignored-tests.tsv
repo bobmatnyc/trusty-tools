@@ -268,5 +268,30 @@ trusty-mpm	config_dir_deploy_12048::session_start_refuses_a_malformed_install_to
 # TRUSTY_SANDBOX=1), so all stay unselected.
 # 147 + 4 -> 151 (Refs #11696; failing runs 45344995292, 45346805627).
 #
+# #12764 (trusty-common 0.71.0 pre-publish, failing run 47521418562 at
+# 1611ffd045; last green run 46553830061 at a27a02c80e read 151) adds nine.
+# None can run in this job, so none joins the rows above. Three of them would
+# PASS here while testing nothing (marked VACUOUS), which is why they stay out.
+# - trusty-installer `download::summarizer_release_tests::summarizer_archive_installs_into_a_clean_home`:
+#   needs a built trusty-summarizer-convert binary; that crate is outside the
+#   workspace (workers/summarizer-convert), so it fails at `bin.is_file()`.
+# - trusty-mpm `replay_recorded_commands_through_the_12231_rule`
+#   (pm_guard_bash/live_root_removal_replay_tests.rs): reads
+#   /tmp/12231-replay/commands.jsonl, a local extraction absent here; panics.
+# - trusty-mpm `spawner_helper` (core/mcp_test/parent_link_tests.rs): VACUOUS,
+#   a child helper that returns at once unless TM_12519_HELPER is set.
+# - trusty-mpm `a_probe_daemon_exits_when_its_spawner_is_killed`: VACUOUS,
+#   returns early ("SKIP") when trusty-memory is not on PATH, as on this runner.
+# - trusty-mpm `a_probe_daemon_exits_when_its_spawner_panics`: VACUOUS, same
+#   trusty-memory-on-PATH early return.
+# - trusty-websearch `bots_spike::safari_only_bot_set` and
+#   `bots_spike::fallback_bot_set`: live page loads from third-party sites
+#   (stackoverflow, glassdoor, crunchbase, ...); network beyond the HuggingFace
+#   and GitHub-release reads this manifest admits.
+# - trusty-websearch `queries::all_queries_return_results` and
+#   `queries::all_queries_return_results_skip_off`: 24 live searches against
+#   third-party engines, the first with a 2 s median bound; same network rule.
+# 151 + 9 -> 160 (Architect ruling, PR #12769, Refs #12764).
+#
 # LOWERING THIS NUMBER IS ALWAYS WELCOME. Raising it is a review decision.
-# UNSELECTED-BASELINE: 151
+# UNSELECTED-BASELINE: 160
