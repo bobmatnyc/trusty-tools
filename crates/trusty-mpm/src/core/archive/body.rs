@@ -20,6 +20,9 @@
 //! `toolUseResult`. Every other record type — `attachment`,
 //! `file-history-snapshot`, `system`, `queue-operation` and the rest — is
 //! dropped whole, as are `tool_use`, `tool_result` and `thinking` blocks.
+//! Records Claude Code writes itself (`isMeta`, `isCompactSummary`) are
+//! dropped, and so is user text that is a slash-command echo or local command
+//! output (`<command-name>`, `<local-command-stdout>`, `<bash-stdout>`).
 
 use serde_json::{Map, Value};
 use trusty_common::credentials::shape_redact::redact;
@@ -33,6 +36,10 @@ const KEPT_FIELDS: &[&str] = &[
     "sessionId",
     "isSidechain",
 ];
+
+/// User text starting with one of these is command echo, not a prompt (M2).
+const COMMAND_ECHO_PREFIXES: &[&str] =
+    &["<local-command-stdout>", "<bash-stdout>", "<command-name>"];
 
 /// The archived form of a transcript: text blocks of user and assistant
 /// records only, one JSON object per line, every string redacted.
@@ -51,10 +58,14 @@ pub fn transcript_body(raw: &str) -> String {
             continue;
         };
         let kind = record.get("type").and_then(Value::as_str);
-        if !matches!(kind, Some("user" | "assistant")) {
+        if !matches!(kind, Some("user" | "assistant")) || is_synthetic(&record) {
             continue;
         }
-        let texts = text_blocks(record.get("message"));
+        let mut texts = text_blocks(record.get("message"));
+        if kind == Some("user") {
+            // #12739 (M2): local command echo and output are not prompts.
+            texts.retain(|t| !is_command_echo(t));
+        }
         if texts.is_empty() {
             continue;
         }
@@ -114,6 +125,20 @@ pub fn first_timestamp(raw: &str) -> Option<String> {
         let value: Value = serde_json::from_str(line).ok()?;
         value.get("timestamp")?.as_str().map(str::to_string)
     })
+}
+
+/// A record Claude Code wrote itself: a meta caveat or a compaction summary.
+fn is_synthetic(record: &Map<String, Value>) -> bool {
+    ["isMeta", "isCompactSummary"]
+        .iter()
+        .any(|flag| record.get(*flag).and_then(Value::as_bool) == Some(true))
+}
+
+/// User text that is a slash-command echo or local command output.
+fn is_command_echo(text: &str) -> bool {
+    COMMAND_ECHO_PREFIXES
+        .iter()
+        .any(|p| text.trim_start().starts_with(p))
 }
 
 /// The text of every text block in `message.content`.

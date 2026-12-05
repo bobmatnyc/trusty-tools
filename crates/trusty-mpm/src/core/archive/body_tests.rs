@@ -28,6 +28,13 @@ fn transcript_keeps_only_user_and_assistant_text() {
         "SYSTEM_MARKER",
         "NONJSON_MARKER",
         "/work",
+        // M2: synthetic records and command echo.
+        "META_MARKER",
+        "COMPACT_SUMMARY_MARKER",
+        "LOCAL_STDOUT_MARKER",
+        "BASH_STDOUT_MARKER",
+        "COMMAND_NAME_MARKER",
+        "BASH_BLOCK_MARKER",
     ] {
         assert!(!body.contains(dropped), "{dropped} leaked into:\n{body}");
     }
