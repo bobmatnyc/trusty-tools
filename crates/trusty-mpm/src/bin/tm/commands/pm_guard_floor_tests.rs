@@ -152,32 +152,37 @@ fn pm_floor_rule_12410(fx: &Fixture, command: &str, bypassed: bool) -> Option<&'
     evaluate_floors(&call, &fx.cwd, &gate, &probes(&NoArchitect), bypassed).map(|d| d.rule)
 }
 
-/// 🔴 REGRESSION (#10567 phase 2): a computed command word that no
-/// same-line literal sets refuses under its own policy, `computed-command`,
-/// not GP-007 `secret-file-read`: no secret read was found.
+/// 🔴 REGRESSION (#10567 phase 2, option C): a computed command word
+/// refuses under its own policy, `computed-command`, not GP-007
+/// `secret-file-read`: no secret read was found. A variable the same line set
+/// to a literal is not resolved, so that shape refuses the same way.
 #[test]
 fn a_computed_command_refusal_names_its_own_policy_10567() {
     use crate::commands::pm_guard_response::build_pm_guard_deny_response;
     let fx = fixture();
-    let command = "nohup sh -c \"$S/gate-log --tag x $S/remote cargo test -p trusty-mpm\" &";
-    let call = bash(&fx, command);
-    let gate = ArchitectGate::new(&call, pm_env(&fx), MpmConfig::default);
-    let deny = evaluate_floors(&call, &fx.cwd, &gate, &probes(&NoArchitect), true)
-        .expect("a computed command word refuses");
-    assert_eq!(deny.rule, "computed-command", "{}", deny.reason);
-    let v = build_pm_guard_deny_response(
-        trusty_mpm::core::guard_policy::for_rule(deny.rule),
-        &deny.reason,
-    );
-    let text = v["hookSpecificOutput"]["permissionDecisionReason"]
-        .as_str()
-        .unwrap_or_default();
-    assert!(
-        text.ends_with("[policy GP-056 computed-command; source: #10567]"),
-        "{text}"
-    );
-    assert!(!text.contains("GP-007"), "{text}");
-    assert!(text.contains("`$S/gate-log`"), "{text}");
+    for command in [
+        "nohup sh -c \"$S/gate-log --tag x $S/remote cargo test -p trusty-mpm\" &",
+        "S=/opt/tools; nohup sh -c \"$S/gate-log --tag x $S/remote cargo test -p trusty-mpm\" &",
+    ] {
+        let call = bash(&fx, command);
+        let gate = ArchitectGate::new(&call, pm_env(&fx), MpmConfig::default);
+        let deny = evaluate_floors(&call, &fx.cwd, &gate, &probes(&NoArchitect), true)
+            .unwrap_or_else(|| panic!("`{command}`: a computed command word refuses"));
+        assert_eq!(deny.rule, "computed-command", "{command}: {}", deny.reason);
+        let v = build_pm_guard_deny_response(
+            trusty_mpm::core::guard_policy::for_rule(deny.rule),
+            &deny.reason,
+        );
+        let text = v["hookSpecificOutput"]["permissionDecisionReason"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(
+            text.ends_with("[policy GP-056 computed-command; source: #10567]"),
+            "{command}: {text}"
+        );
+        assert!(!text.contains("GP-007"), "{command}: {text}");
+        assert!(text.contains("`$S/gate-log`"), "{command}: {text}");
+    }
 }
 
 /// 🔴 REGRESSION (#12410): a force-push to the default branch in a body fed

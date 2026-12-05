@@ -1,6 +1,7 @@
-//! #10567 phase 2: a `-c`/`eval` command word that is a variable the same
-//! command line set to a literal earlier is judged as that literal; every
-//! other shape still refuses as a computed command.
+//! #10567 phase 2, option C (Architect ruling df-D5y): a `-c`/`eval`
+//! command word that is a variable refuses as a computed command under its
+//! own policy, GP-056, even when the same command line set it to a literal.
+//! No same-line literal is resolved.
 
 use super::*;
 
@@ -23,10 +24,31 @@ fn dir() -> tempfile::TempDir {
     dir
 }
 
-/// 🔴 REGRESSION (#10567 phase 2): the same-line shapes the real callers use
-/// resolve to the literal, and the resolved command is parsed as written.
+/// `None` when `command` refuses under GP-056 `computed-command`, else what
+/// the guard did instead (#10567 option C).
+fn not_gp056(command: &str, cwd: &std::path::Path) -> Option<String> {
+    match evaluate_script_body_secret_read_labelled(command, cwd) {
+        Some((COMPUTED_COMMAND_RULE, _)) => None,
+        other => Some(format!("`{command}` gave {other:?}")),
+    }
+}
+
+/// Assert every row refuses under GP-056, listing each row that did not.
+fn assert_all_gp056<'a>(rows: impl IntoIterator<Item = &'a str>, cwd: &std::path::Path) {
+    let open: Vec<String> = rows.into_iter().filter_map(|c| not_gp056(c, cwd)).collect();
+    assert!(
+        open.is_empty(),
+        "rows not refused under GP-056:\n{}",
+        open.join("\n")
+    );
+}
+
+/// 🔴 REGRESSION (#10567 option C): the same-line shapes the real callers use
+/// are not resolved; each command word stays computed and refuses under
+/// GP-056.
 #[test]
-fn a_same_line_literal_command_word_resolves_10567() {
+fn a_same_line_literal_command_word_refuses_10567() {
+    let dir = dir();
     let rows = [
         (
             "S=/opt/tools; nohup sh -c \"$S/gate-log --tag x $S/remote cargo test -p trusty-mpm\" &",
@@ -44,58 +66,51 @@ fn a_same_line_literal_command_word_resolves_10567() {
         ("S=/opt/t; sh -c \"${S}.d/run\"", "/opt/t.d/run"),
         ("A=/a S=/opt/t; sh -c \"$S/run\"", "/opt/t/run"),
     ];
-    for (command, program) in rows {
-        let units = script_units(command).unwrap_or_else(|e| panic!("{command}: {e:?}"));
-        assert!(
-            units
-                .iter()
-                .any(|u| u.argv.first().map(String::as_str) == Some(program)),
-            "{command}: {:?}",
-            units.iter().map(|u| &u.argv).collect::<Vec<_>>()
+    for (command, literal) in rows {
+        assert_eq!(
+            script_units(command).err(),
+            Some(ParseFailure::ComputedCommand),
+            "{command} must not resolve to {literal}"
         );
     }
+    assert_all_gp056(rows.iter().map(|(c, _)| *c), dir.path());
 }
 
-/// 🔴 REGRESSION (#10567 phase 2): a resolved command word runs a clean
-/// script, so the call is allowed.
+/// 🔴 REGRESSION (#10567 option C): a same-line literal naming a clean
+/// script is not resolved, so the call refuses under GP-056 (fail closed).
 #[test]
-fn a_resolved_clean_script_is_allowed_10567() {
+fn a_same_line_literal_clean_script_refuses_10567() {
     let dir = dir();
-    for command in [
+    let rows = [
         "S=.; nohup sh -c \"$S/x.sh --tag x $S/remote cargo test -p trusty-mpm\" &",
         "S=. && bash -c \"$S/x.sh\"",
         "S='.'; sh -c \"$S/x.sh\"",
         "S=.; sh -c \"${S}/x.sh\"",
         "S=.; eval \"$S/x.sh\"",
-    ] {
-        assert_eq!(
-            evaluate_script_body_secret_read(command, dir.path()),
-            None,
-            "`{command}` must allow"
-        );
-    }
+    ];
+    assert_all_gp056(rows, dir.path());
 }
 
-/// 🔴 REGRESSION (#10567 phase 2): a resolved command is judged by the
-/// existing rules, so a resolved credential-reading script refuses for that
-/// reason, not as a computed command.
+/// 🔴 REGRESSION (#10567 option C): a same-line literal naming a
+/// credential-reading script is not resolved either; it refuses as a
+/// computed command (GP-056), naming the word as written.
 #[test]
-fn a_resolved_credential_read_refuses_for_that_reason_10567() {
+fn a_same_line_literal_credential_read_refuses_as_computed_10567() {
     let dir = dir();
-    for command in [
+    let rows = [
         "S=./steal.sh; sh -c \"$S\"",
         "S=. && bash -c \"$S/steal.sh\"",
-    ] {
-        let why = evaluate_script_body_secret_read(command, dir.path())
-            .unwrap_or_else(|| panic!("`{command}` must refuse"));
-        assert!(why.contains("steal.sh"), "{command}: {why}");
-        assert!(!why.contains("#10567"), "{command}: {why}");
+    ];
+    assert_all_gp056(rows, dir.path());
+    for command in rows {
+        let why = evaluate_script_body_secret_read(command, dir.path()).unwrap_or_default();
+        assert!(why.contains("#10567"), "{command}: {why}");
+        assert!(why.contains("`$S"), "{command}: {why}");
     }
 }
 
-/// 🔴 REGRESSION (#10567 phase 2, bypass table): no shape in which the value
-/// bash uses is not provably the literal resolves; each still refuses as a
-/// computed command.
+/// 🔴 REGRESSION (#10567 phase 2, bypass table): each shape refuses as a
+/// computed command under GP-056.
 #[test]
 fn a_binding_that_is_not_provable_still_refuses_10567() {
     let dir = dir();
@@ -150,18 +165,15 @@ fn a_binding_that_is_not_provable_still_refuses_10567() {
             Some(ParseFailure::ComputedCommand),
             "{command}"
         );
-        assert!(
-            evaluate_script_body_secret_read(command, dir.path()).is_some(),
-            "`{command}` must refuse"
-        );
     }
+    assert_all_gp056(rows, dir.path());
 }
 
 /// 🔴 REGRESSION (#10567 phase 2, code-critic round 1): shapes where zsh or
 /// bash may use another value than the literal, or a statement it cannot see
-/// runs between the binding and the use. Each refuses as a computed command.
-/// Every row resolved, and was allowed, before the fix; the failure message
-/// lists each row that did not refuse with what it parsed to.
+/// runs between the binding and the use. Each refuses as a computed command
+/// under GP-056; the failure message lists each row that did not refuse with
+/// what it parsed to.
 #[test]
 fn a_value_the_shell_may_change_still_refuses_10567() {
     let dir = dir();
@@ -200,7 +212,7 @@ fn a_value_the_shell_may_change_still_refuses_10567() {
         .filter_map(|command| {
             let parsed = script_units(command);
             let refused = parsed.as_ref().err() == Some(&ParseFailure::ComputedCommand)
-                && evaluate_script_body_secret_read(command, dir.path()).is_some();
+                && not_gp056(command, dir.path()).is_none();
             (!refused).then(|| {
                 let parsed = parsed.map(|u| u.into_iter().map(|u| u.argv).collect::<Vec<_>>());
                 let verdict = evaluate_script_body_secret_read(command, dir.path());
@@ -211,12 +223,12 @@ fn a_value_the_shell_may_change_still_refuses_10567() {
     assert!(open.is_empty(), "rows not refused:\n{}", open.join("\n"));
 }
 
-/// #10567 phase 2: the 20 real same-line callers (`df-T8w@1204` scan),
-/// rewritten with neutral paths. None resolves: each has a command, a
-/// subshell, a pipeline, a loop or a computed value between the binding and
-/// the use, or a command before the binding.
+/// 🔴 REGRESSION (#10567 option C): the 20 real same-line callers
+/// (`df-T8w@1204` scan), rewritten with neutral paths. Each refuses under
+/// GP-056 `computed-command`, not GP-007.
 #[test]
-fn the_real_same_line_callers_do_not_resolve_10567() {
+fn the_real_same_line_callers_refuse_under_gp056_10567() {
+    let dir = dir();
     // GATE stands for the gate string every gate caller passed.
     let gate = "$S/gate-log --tag t $S/evo cargo test > /tmp/w/t.log 2>&1; echo \\$? > /tmp/w/t.rc";
     let rows = [
@@ -242,10 +254,11 @@ fn the_real_same_line_callers_do_not_resolve_10567() {
         "for s in 'echo a' 'echo b'; do /bin/bash -c \"$s\" 2>&1 | tr '\\n' ' '; echo; done",
     ];
     assert_eq!(rows.len(), 20);
-    let resolved: Vec<String> = rows
+    let commands: Vec<String> = rows.iter().map(|row| row.replace("GATE", gate)).collect();
+    let parsed: Vec<&String> = commands
         .iter()
-        .map(|row| row.replace("GATE", gate))
         .filter(|command| script_units(command).is_ok())
         .collect();
-    assert!(resolved.is_empty(), "resolved: {resolved:#?}");
+    assert!(parsed.is_empty(), "parsed: {parsed:#?}");
+    assert_all_gp056(commands.iter().map(String::as_str), dir.path());
 }
