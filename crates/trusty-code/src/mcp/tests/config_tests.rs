@@ -187,6 +187,39 @@ fn a_disabled_server_is_reported_not_dropped() {
     assert!(resolved.usable().is_empty());
 }
 
+/// #12707: a server named `a_` or `a__b` is reported and never connected;
+/// `a` beside them still is.
+///
+/// Why: composed as `mcp__a___x` or `mcp__a__b__x`, its tools would also read
+/// as server `a`'s, so a grant of `mcp__a` would reach them.
+/// Test: this test.
+#[test]
+fn an_ambiguous_server_name_is_reported_not_usable() {
+    let home = tempdir().expect("tempdir");
+    let project = tempdir().expect("tempdir");
+    let entry = |name: &str| {
+        format!(
+            "[[servers]]\nname = \"{name}\"\n[servers.transport]\ntype = \"stdio\"\ncommand = \"/bin/echo\"\n"
+        )
+    };
+    let global = global_file(
+        home.path(),
+        &[entry("a"), entry("a_"), entry("a__b"), entry("_a")].concat(),
+    );
+
+    let resolved = resolve_at(&global, project.path());
+
+    let usable: Vec<&str> = resolved.usable().iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(usable, ["a"]);
+    for status in resolved.statuses.iter().filter(|s| s.name != "a") {
+        assert_eq!(
+            status.detail.as_deref(),
+            Some(crate::mcp::AMBIGUOUS_SERVER_NAME),
+            "{status:?}"
+        );
+    }
+}
+
 /// Why: slice 1 speaks stdio only. An `http` entry must be recognised and
 /// reported, never silently dropped — dropping it reads as a missing config
 /// rather than an unimplemented transport.

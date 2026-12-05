@@ -78,6 +78,11 @@ pub(crate) fn shared_servers_path_from(
 /// Test: `tests::config_tests::a_remote_transport_is_reported_not_usable`.
 pub const REMOTE_UNSUPPORTED: &str = "remote transports not supported in this slice";
 
+/// Why a server whose name would make composed tool names ambiguous is not
+/// connected (#12707).
+/// Test: `tests::config_tests::an_ambiguous_server_name_is_reported_not_usable`.
+pub const AMBIGUOUS_SERVER_NAME: &str = "server name contains `__` or starts or ends with `_`, which makes `mcp__<server>__<tool>` ambiguous";
+
 /// What a run should say about its MCP configuration.
 ///
 /// Why: the Fail-Open Check — a caller must be able to tell "no servers are

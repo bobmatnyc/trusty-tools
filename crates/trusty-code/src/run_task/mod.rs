@@ -57,6 +57,28 @@ pub use report::{ExitCode, RunReport, aggregate_usage_per_role};
 /// Default bash timeout for the engineer's tools, in seconds.
 const ENGINEER_BASH_TIMEOUT_SECS: u64 = 120;
 
+/// The default timeout of a delegate's `bash` call under a run deadline.
+///
+/// Why: #12707: a fixed 120 s default killed a delegate's long gate (a cargo
+/// test run) although the run's own deadline allowed it to finish.
+/// What: `max(ENGINEER_BASH_TIMEOUT_SECS, deadline_secs - BASH_DEADLINE_MARGIN_SECS)`.
+/// A call's explicit `timeout_secs` argument still overrides it inside
+/// `BashTool`.
+/// Test: `run_task::tests::delegate_bash_timeout_follows_a_long_deadline`.
+pub(crate) fn delegate_bash_timeout(deadline_secs: u64) -> Duration {
+    let under_deadline = deadline_secs.saturating_sub(BASH_DEADLINE_MARGIN_SECS);
+    Duration::from_secs(ENGINEER_BASH_TIMEOUT_SECS.max(under_deadline))
+}
+
+/// How far a delegate's default `bash` timeout stays below the run deadline.
+///
+/// Why: #12707: the tool's own timeout must be able to fire before the agent
+/// loop's deadline drops the call, so its "timed out" result reaches the model.
+/// 60 s leaves room for that result plus one inference turn to report or
+/// recover. A call started later than 60 s into the delegation is still cut by
+/// the loop deadline; `BashTool`'s drop guard then kills its process group.
+const BASH_DEADLINE_MARGIN_SECS: u64 = 60;
+
 /// The delegated engineer's agent name (matches
 /// `task::executor::ENGINEER_AGENT_NAME`, the daemon path's own copy of this
 /// same literal — kept as two constants, not one shared item, since neither
@@ -672,6 +694,8 @@ fn project_tool_factory(
             .as_ref()
             .map(|(_, resolver)| Arc::clone(resolver)),
         mcp: tokio::sync::OnceCell::new(),
+        // #12707: a long run deadline lifts the delegate's bash default.
+        bash_timeout: delegate_bash_timeout(resolve_deadline_secs(params.deadline_secs)),
     }
 }
 
@@ -706,6 +730,8 @@ struct ProjectToolFactory {
     /// a sync helper; the first `build` pays for it, before the agent loop, and
     /// no turn ever does.
     mcp: tokio::sync::OnceCell<crate::mcp::McpToolSet>,
+    /// #12707: `bash`'s default timeout, from [`delegate_bash_timeout`].
+    bash_timeout: Duration,
 }
 
 #[async_trait]
@@ -748,7 +774,7 @@ impl RegistryFactory for ProjectToolFactory {
         crate::mcp::register_configured_tools(&mut reg, mcp).log();
         reg.register(Arc::new(BashTool::new(
             Some(self.project.clone()),
-            Duration::from_secs(ENGINEER_BASH_TIMEOUT_SECS),
+            self.bash_timeout,
         )));
         reg.register(Arc::new(FinishTaskTool::new()));
         // Experimental (refs #2892): mirrors the PM's own conditional
