@@ -320,7 +320,7 @@ See [AGENTS.md](AGENTS.md) for the full agent instructions.
 
 ### One-liner: `curl | sh` Bootstrap Installer
 
-Install the platform with one command (no Rust toolchain required):
+Install the platform with one command. The script itself needs no Rust toolchain: it downloads the prebuilt `trusty-installer` binary. The install that binary then runs needs `cargo` (and `uv` for `trusty-mpm`); see Prerequisites below.
 
 ```bash
 curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh
@@ -349,7 +349,7 @@ curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.
 
 - `claude` (Claude Code), `git` and `tmux`. The installer checks these and prints a hint for each one it cannot find.
 - `rtk`, which `tm compress` uses (without it `tm` falls back to a slower native compressor). On macOS, `brew install rtk`. On Linux the installer prints no remedy; see https://github.com/rtk-ai/rtk. Do not run `rtk init`.
-- `cargo` and, for `trusty-mpm`, `uv` on `PATH`: `tctl install --help` states that the install requires them.
+- `cargo` and, for `trusty-mpm`, `uv` on `PATH`: `tctl install --help` states that the install requires them. The installer downloads prebuilt binaries first and runs `cargo install` when no prebuilt exists. A source build with `cargo install` needs the Rust toolchain.
 
 **Network:** the install needs network access. It downloads prebuilt binaries from GitHub Releases and falls back to `cargo install`. When a build is already installed and the crates.io version lookup fails, the installer refuses to replace it and changes nothing.
 
