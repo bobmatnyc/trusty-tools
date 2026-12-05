@@ -69,7 +69,7 @@ async fn list_returns_embedded_when_disk_empty() {
 /// #8129: the agent catalog that backs `tcode agents.describe` surfaces all
 /// four delivery-workflow agents, each from the embedded tier.
 ///
-/// Why: `assets::tests::delivery_workflow_agents_are_dispatchable_with_bash`
+/// Why: `assets::tests::delivery_workflow_names_resolve_to_exactly_one_body`
 /// pins the TABLE; this pins the wire surface an operator actually reads.
 /// Three of the four were roster entries before this change but the fourth,
 /// `version-control`, was absent entirely — a regression that removed any one

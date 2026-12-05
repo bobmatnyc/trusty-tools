@@ -548,11 +548,9 @@ mod tests {
         assert!(resp.result.unwrap()["skills"].is_array());
     }
 
-    /// `skills.list`'s `plugin` tier is independent of the bundled-vs-project
-    /// whole-catalog-replacement threshold (PR #3465): a project with ONE
-    /// custom skill (which alone would suppress the bundled catalog, see
-    /// `list_returns_disk_only_when_disk_non_empty_no_bundled_entries`)
-    /// PLUS a plugin still shows both the project's custom skill and every
+    /// `skills.list`'s `plugin` tier is independent of the bundled and
+    /// project tiers (see `list_unions_disk_skills_with_bundled_entries`): a
+    /// project with ONE custom skill PLUS a plugin still shows both the project's custom skill and every
     /// namespaced plugin skill (issue #3539's locked precedence-interaction
     /// requirement).
     ///

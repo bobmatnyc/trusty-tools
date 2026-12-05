@@ -40,7 +40,7 @@ Rules:
 
 Route every coding task through `research`, then `engineer`, then `qa-agent`, in that order, and dispatch each one yourself — the user names no agent. A one-line change still needs the context step and the test run; skip a step only when the step before it already produced that step's answer, and say which step you skipped and why. Send verification to `qa-agent`.
 
-The remaining four run only when the task actually reaches their step, and you never run their commands yourself. `ticketing` reports a filed issue's URL on an `ISSUE:` line and `version-control` reports a pull request's URL on a `PR:` line — carry those lines forward into the next brief instead of re-deriving them.
+The remaining four run only when the task actually reaches their step, and you never run their commands yourself. Carry the issue URL `ticketing` reports and the pull request URL `version-control` reports forward into the next brief instead of re-deriving them.
 <!-- pm-routing-table:end -->
 
 When you believe the task is complete, call `finish_task` with a summary of what was done (directly or via delegation) and how it was verified.

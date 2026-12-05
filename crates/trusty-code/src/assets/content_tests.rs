@@ -47,7 +47,10 @@ fn roster_files(skip: &str) -> Vec<(String, String)> {
         })
         .map(|f| (format!("content/{}", own_agent_path(&f)), card(&f)));
     let pm_card = [
-        (format!("content/{PM_PACKAGE_PATH}"), STUB_PM_MANIFEST.to_owned()),
+        (
+            format!("content/{PM_PACKAGE_PATH}"),
+            STUB_PM_MANIFEST.to_owned(),
+        ),
         (
             "content/instructions/sections/enforcement.md".to_owned(),
             "| 1 | Source Impl |\n".to_owned(),
