@@ -1,0 +1,946 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "57cb71a473231f47a03d972ca6591353691d12b3",
+  "scripts_tree": "b4c6b6833deb61759c9545ce11dfd82010183ec7",
+  "scripts": {
+   "datg_store.py": "47f9cd833c7eb21eb36ca3d54c22f95b845f1905",
+   "ids36.py": "c33da18526c2d101be65b915c9b4436b9880d36b",
+   "meta_il.py": "b8ce277bbf7551a0aad39f76ae2fe9c543fd0402",
+   "meta_registry.py": "6d1c4f22bd4308eb4dc3564305ad5f3eaeb85685"
+  }
+ },
+ "epoch": 1792216830.75,
+ "cases": [
+  {
+   "name": "fresh",
+   "files": {},
+   "ops": [
+    {
+     "op": "tasks"
+    },
+    {
+     "op": "ensure",
+     "now": "2026-10-17T06:00Z",
+     "entries": [
+      {
+       "id": "M01",
+       "title": "Job M01",
+       "owner": "architect",
+       "schedule": {
+        "cron": "0 6 * * *"
+       },
+       "enabled": true,
+       "check": {
+        "artifact": {
+         "type": "stamp",
+         "max_age_h": 30
+        },
+        "runner": "skill x"
+       }
+      },
+      {
+       "id": "M02",
+       "title": "Job M02",
+       "owner": "pm:tm-widget",
+       "schedule": {
+        "every": "6h"
+       },
+       "enabled": true,
+       "check": {
+        "artifact": {
+         "type": "stamp",
+         "max_age_h": 7.5
+        },
+        "runner": "skill x"
+       }
+      }
+     ]
+    },
+    {
+     "op": "tasks"
+    },
+    {
+     "op": "update",
+     "eid": "M01",
+     "fields": [
+      [
+       "next_due",
+       "2026-10-18T06:00:00Z"
+      ],
+      [
+       "last_triggered",
+       "2026-10-17T06:00:00Z"
+      ]
+     ]
+    },
+    {
+     "op": "update",
+     "eid": "M02",
+     "fields": [
+      [
+       "misses",
+       3
+      ],
+      [
+       "alerted",
+       true
+      ],
+      [
+       "pending",
+       {
+        "since": "2026-10-17T06:00Z"
+       }
+      ]
+     ]
+    },
+    {
+     "op": "tasks"
+    }
+   ],
+   "runs": [
+    {
+     "result": [],
+     "files": {}
+    },
+    {
+     "result": 2,
+     "files": {
+      "il/.trusty-mpm/datg/.lock": "",
+      "il/.trusty-mpm/datg/state.json": "{\"code\":\"sys\",\"v\":1,\"config\":{\"block_after\":\"2026-10-12T13:30Z\",\"wip_cap\":999},\"goals\":[{\"id\":\"sys-G01\",\"rank\":999,\"title\":\"System maintenance\",\"system\":true,\"finish\":\"standing: lowest rank, Architect only, hidden from the board\",\"status\":\"active\",\"maps\":\"\"}],\"items\":[],\"tasks\":[{\"id\":\"sys-T01\",\"goal\":\"sys-G01\",\"title\":\"M01 Job M01\",\"status\":\"open\",\"to\":\"architect\",\"outcome\":\"\",\"created\":\"2026-10-17T06:00Z\",\"done_when\":\"output fresh within 30 h (registry.json M01)\",\"meta\":\"M01\",\"every\":\"cron 0 6 * * *\",\"next_due\":null,\"last_triggered\":null,\"last_ok\":null,\"misses\":0},{\"id\":\"sys-T02\",\"goal\":\"sys-G01\",\"title\":\"M02 Job M02\",\"status\":\"open\",\"to\":\"pm:tm-widget\",\"outcome\":\"\",\"created\":\"2026-10-17T06:00Z\",\"done_when\":\"output fresh within 7.5 h (registry.json M02)\",\"meta\":\"M02\",\"every\":\"every 6h\",\"next_due\":null,\"last_triggered\":null,\"last_ok\":null,\"misses\":0}],\"next\":{\"G\":\"02\",\"D\":\"01\",\"A\":\"01\",\"T\":\"03\"},\"session\":{\"written_at\":\"2026-10-17T06:00Z\",\"written_epoch\":1792216830}}\n"
+     }
+    },
+    {
+     "result": [
+      [
+       "M01",
+       {
+        "id": "sys-T01",
+        "goal": "sys-G01",
+        "title": "M01 Job M01",
+        "status": "open",
+        "to": "architect",
+        "outcome": "",
+        "created": "2026-10-17T06:00Z",
+        "done_when": "output fresh within 30 h (registry.json M01)",
+        "meta": "M01",
+        "every": "cron 0 6 * * *",
+        "next_due": null,
+        "last_triggered": null,
+        "last_ok": null,
+        "misses": 0
+       }
+      ],
+      [
+       "M02",
+       {
+        "id": "sys-T02",
+        "goal": "sys-G01",
+        "title": "M02 Job M02",
+        "status": "open",
+        "to": "pm:tm-widget",
+        "outcome": "",
+        "created": "2026-10-17T06:00Z",
+        "done_when": "output fresh within 7.5 h (registry.json M02)",
+        "meta": "M02",
+        "every": "every 6h",
+        "next_due": null,
+        "last_triggered": null,
+        "last_ok": null,
+        "misses": 0
+       }
+      ]
+     ],
+     "files": {
+      "il/.trusty-mpm/datg/.lock": "",
+      "il/.trusty-mpm/datg/state.json": "{\"code\":\"sys\",\"v\":1,\"config\":{\"block_after\":\"2026-10-12T13:30Z\",\"wip_cap\":999},\"goals\":[{\"id\":\"sys-G01\",\"rank\":999,\"title\":\"System maintenance\",\"system\":true,\"finish\":\"standing: lowest rank, Architect only, hidden from the board\",\"status\":\"active\",\"maps\":\"\"}],\"items\":[],\"tasks\":[{\"id\":\"sys-T01\",\"goal\":\"sys-G01\",\"title\":\"M01 Job M01\",\"status\":\"open\",\"to\":\"architect\",\"outcome\":\"\",\"created\":\"2026-10-17T06:00Z\",\"done_when\":\"output fresh within 30 h (registry.json M01)\",\"meta\":\"M01\",\"every\":\"cron 0 6 * * *\",\"next_due\":null,\"last_triggered\":null,\"last_ok\":null,\"misses\":0},{\"id\":\"sys-T02\",\"goal\":\"sys-G01\",\"title\":\"M02 Job M02\",\"status\":\"open\",\"to\":\"pm:tm-widget\",\"outcome\":\"\",\"created\":\"2026-10-17T06:00Z\",\"done_when\":\"output fresh within 7.5 h (registry.json M02)\",\"meta\":\"M02\",\"every\":\"every 6h\",\"next_due\":null,\"last_triggered\":null,\"last_ok\":null,\"misses\":0}],\"next\":{\"G\":\"02\",\"D\":\"01\",\"A\":\"01\",\"T\":\"03\"},\"session\":{\"written_at\":\"2026-10-17T06:00Z\",\"written_epoch\":1792216830}}\n"
+     }
+    },
+    {
+     "result": null,
+     "files": {
+      "il/.trusty-mpm/datg/.lock": "",
+      "il/.trusty-mpm/datg/state.json": "{\"code\":\"sys\",\"v\":2,\"config\":{\"block_after\":\"2026-10-12T13:30Z\",\"wip_cap\":999},\"goals\":[{\"id\":\"sys-G01\",\"rank\":999,\"title\":\"System maintenance\",\"system\":true,\"finish\":\"standing: lowest rank, Architect only, hidden from the board\",\"status\":\"active\",\"maps\":\"\"}],\"items\":[],\"tasks\":[{\"id\":\"sys-T01\",\"goal\":\"sys-G01\",\"title\":\"M01 Job M01\",\"status\":\"open\",\"to\":\"architect\",\"outcome\":\"\",\"created\":\"2026-10-17T06:00Z\",\"done_when\":\"output fresh within 30 h (registry.json M01)\",\"meta\":\"M01\",\"every\":\"cron 0 6 * * *\",\"next_due\":\"2026-10-18T06:00:00Z\",\"last_triggered\":\"2026-10-17T06:00:00Z\",\"last_ok\":null,\"misses\":0},{\"id\":\"sys-T02\",\"goal\":\"sys-G01\",\"title\":\"M02 Job M02\",\"status\":\"open\",\"to\":\"pm:tm-widget\",\"outcome\":\"\",\"created\":\"2026-10-17T06:00Z\",\"done_when\":\"output fresh within 7.5 h (registry.json M02)\",\"meta\":\"M02\",\"every\":\"every 6h\",\"next_due\":null,\"last_triggered\":null,\"last_ok\":null,\"misses\":0}],\"next\":{\"G\":\"02\",\"D\":\"01\",\"A\":\"01\",\"T\":\"03\"},\"session\":{\"written_at\":\"2026-10-17T06:00Z\",\"written_epoch\":1792216830}}\n"
+     }
+    },
+    {
+     "result": null,
+     "files": {
+      "il/.trusty-mpm/datg/.lock": "",
+      "il/.trusty-mpm/datg/state.json": "{\"code\":\"sys\",\"v\":3,\"config\":{\"block_after\":\"2026-10-12T13:30Z\",\"wip_cap\":999},\"goals\":[{\"id\":\"sys-G01\",\"rank\":999,\"title\":\"System maintenance\",\"system\":true,\"finish\":\"standing: lowest rank, Architect only, hidden from the board\",\"status\":\"active\",\"maps\":\"\"}],\"items\":[],\"tasks\":[{\"id\":\"sys-T01\",\"goal\":\"sys-G01\",\"title\":\"M01 Job M01\",\"status\":\"open\",\"to\":\"architect\",\"outcome\":\"\",\"created\":\"2026-10-17T06:00Z\",\"done_when\":\"output fresh within 30 h (registry.json M01)\",\"meta\":\"M01\",\"every\":\"cron 0 6 * * *\",\"next_due\":\"2026-10-18T06:00:00Z\",\"last_triggered\":\"2026-10-17T06:00:00Z\",\"last_ok\":null,\"misses\":0},{\"id\":\"sys-T02\",\"goal\":\"sys-G01\",\"title\":\"M02 Job M02\",\"status\":\"open\",\"to\":\"pm:tm-widget\",\"outcome\":\"\",\"created\":\"2026-10-17T06:00Z\",\"done_when\":\"output fresh within 7.5 h (registry.json M02)\",\"meta\":\"M02\",\"every\":\"every 6h\",\"next_due\":null,\"last_triggered\":null,\"last_ok\":null,\"misses\":3,\"alerted\":true,\"pending\":{\"since\":\"2026-10-17T06:00Z\"}}],\"next\":{\"G\":\"02\",\"D\":\"01\",\"A\":\"01\",\"T\":\"03\"},\"session\":{\"written_at\":\"2026-10-17T06:00Z\",\"written_epoch\":1792216830}}\n"
+     }
+    },
+    {
+     "result": [
+      [
+       "M01",
+       {
+        "id": "sys-T01",
+        "goal": "sys-G01",
+        "title": "M01 Job M01",
+        "status": "open",
+        "to": "architect",
+        "outcome": "",
+        "created": "2026-10-17T06:00Z",
+        "done_when": "output fresh within 30 h (registry.json M01)",
+        "meta": "M01",
+        "every": "cron 0 6 * * *",
+        "next_due": "2026-10-18T06:00:00Z",
+        "last_triggered": "2026-10-17T06:00:00Z",
+        "last_ok": null,
+        "misses": 0
+       }
+      ],
+      [
+       "M02",
+       {
+        "id": "sys-T02",
+        "goal": "sys-G01",
+        "title": "M02 Job M02",
+        "status": "open",
+        "to": "pm:tm-widget",
+        "outcome": "",
+        "created": "2026-10-17T06:00Z",
+        "done_when": "output fresh within 7.5 h (registry.json M02)",
+        "meta": "M02",
+        "every": "every 6h",
+        "next_due": null,
+        "last_triggered": null,
+        "last_ok": null,
+        "misses": 3,
+        "alerted": true,
+        "pending": {
+         "since": "2026-10-17T06:00Z"
+        }
+       }
+      ]
+     ],
+     "files": {
+      "il/.trusty-mpm/datg/.lock": "",
+      "il/.trusty-mpm/datg/state.json": "{\"code\":\"sys\",\"v\":3,\"config\":{\"block_after\":\"2026-10-12T13:30Z\",\"wip_cap\":999},\"goals\":[{\"id\":\"sys-G01\",\"rank\":999,\"title\":\"System maintenance\",\"system\":true,\"finish\":\"standing: lowest rank, Architect only, hidden from the board\",\"status\":\"active\",\"maps\":\"\"}],\"items\":[],\"tasks\":[{\"id\":\"sys-T01\",\"goal\":\"sys-G01\",\"title\":\"M01 Job M01\",\"status\":\"open\",\"to\":\"architect\",\"outcome\":\"\",\"created\":\"2026-10-17T06:00Z\",\"done_when\":\"output fresh within 30 h (registry.json M01)\",\"meta\":\"M01\",\"every\":\"cron 0 6 * * *\",\"next_due\":\"2026-10-18T06:00:00Z\",\"last_triggered\":\"2026-10-17T06:00:00Z\",\"last_ok\":null,\"misses\":0},{\"id\":\"sys-T02\",\"goal\":\"sys-G01\",\"title\":\"M02 Job M02\",\"status\":\"open\",\"to\":\"pm:tm-widget\",\"outcome\":\"\",\"created\":\"2026-10-17T06:00Z\",\"done_when\":\"output fresh within 7.5 h (registry.json M02)\",\"meta\":\"M02\",\"every\":\"every 6h\",\"next_due\":null,\"last_triggered\":null,\"last_ok\":null,\"misses\":3,\"alerted\":true,\"pending\":{\"since\":\"2026-10-17T06:00Z\"}}],\"next\":{\"G\":\"02\",\"D\":\"01\",\"A\":\"01\",\"T\":\"03\"},\"session\":{\"written_at\":\"2026-10-17T06:00Z\",\"written_epoch\":1792216830}}\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "refresh",
+   "files": {},
+   "ops": [
+    {
+     "op": "ensure",
+     "now": "2026-10-17T06:00Z",
+     "entries": [
+      {
+       "id": "M01",
+       "title": "Job M01",
+       "owner": "architect",
+       "schedule": {
+        "cron": "0 6 * * *"
+       },
+       "enabled": true,
+       "check": {
+        "artifact": {
+         "type": "stamp",
+         "max_age_h": 30
+        },
+        "runner": "skill x"
+       }
+      },
+      {
+       "id": "M02",
+       "title": "Job M02",
+       "owner": "architect",
+       "schedule": {
+        "cron": "0 6 * * *"
+       },
+       "enabled": true,
+       "check": {
+        "artifact": {
+         "type": "stamp",
+         "max_age_h": 30
+        },
+        "runner": "skill x"
+       }
+      }
+     ]
+    },
+    {
+     "op": "ensure",
+     "now": "2026-10-18T06:00Z",
+     "entries": [
+      {
+       "id": "M01",
+       "title": "Renamed job",
+       "owner": "pm:tm-new",
+       "schedule": {
+        "every": "1d"
+       },
+       "enabled": true,
+       "check": {
+        "artifact": {
+         "type": "stamp",
+         "max_age_h": 30
+        },
+        "runner": "skill x"
+       }
+      },
+      {
+       "id": "M03",
+       "title": "Job M03",
+       "owner": "architect",
+       "schedule": {
+        "cron": "0 6 * * *"
+       },
+       "enabled": true,
+       "check": {
+        "artifact": {
+         "type": "stamp",
+         "max_age_h": 30
+        },
+        "runner": "skill x"
+       }
+      }
+     ]
+    },
+    {
+     "op": "tasks"
+    }
+   ],
+   "runs": [
+    {
+     "result": 2,
+     "files": {
+      "il/.trusty-mpm/datg/.lock": "",
+      "il/.trusty-mpm/datg/state.json": "{\"code\":\"sys\",\"v\":1,\"config\":{\"block_after\":\"2026-10-12T13:30Z\",\"wip_cap\":999},\"goals\":[{\"id\":\"sys-G01\",\"rank\":999,\"title\":\"System maintenance\",\"system\":true,\"finish\":\"standing: lowest rank, Architect only, hidden from the board\",\"status\":\"active\",\"maps\":\"\"}],\"items\":[],\"tasks\":[{\"id\":\"sys-T01\",\"goal\":\"sys-G01\",\"title\":\"M01 Job M01\",\"status\":\"open\",\"to\":\"architect\",\"outcome\":\"\",\"created\":\"2026-10-17T06:00Z\",\"done_when\":\"output fresh within 30 h (registry.json M01)\",\"meta\":\"M01\",\"every\":\"cron 0 6 * * *\",\"next_due\":null,\"last_triggered\":null,\"last_ok\":null,\"misses\":0},{\"id\":\"sys-T02\",\"goal\":\"sys-G01\",\"title\":\"M02 Job M02\",\"status\":\"open\",\"to\":\"architect\",\"outcome\":\"\",\"created\":\"2026-10-17T06:00Z\",\"done_when\":\"output fresh within 30 h (registry.json M02)\",\"meta\":\"M02\",\"every\":\"cron 0 6 * * *\",\"next_due\":null,\"last_triggered\":null,\"last_ok\":null,\"misses\":0}],\"next\":{\"G\":\"02\",\"D\":\"01\",\"A\":\"01\",\"T\":\"03\"},\"session\":{\"written_at\":\"2026-10-17T06:00Z\",\"written_epoch\":1792216830}}\n"
+     }
+    },
+    {
+     "result": 1,
+     "files": {
+      "il/.trusty-mpm/datg/.lock": "",
+      "il/.trusty-mpm/datg/state.json": "{\"code\":\"sys\",\"v\":2,\"config\":{\"block_after\":\"2026-10-12T13:30Z\",\"wip_cap\":999},\"goals\":[{\"id\":\"sys-G01\",\"rank\":999,\"title\":\"System maintenance\",\"system\":true,\"finish\":\"standing: lowest rank, Architect only, hidden from the board\",\"status\":\"active\",\"maps\":\"\"}],\"items\":[],\"tasks\":[{\"id\":\"sys-T01\",\"goal\":\"sys-G01\",\"title\":\"M01 Renamed job\",\"status\":\"open\",\"to\":\"pm:tm-new\",\"outcome\":\"\",\"created\":\"2026-10-17T06:00Z\",\"done_when\":\"output fresh within 30 h (registry.json M01)\",\"meta\":\"M01\",\"every\":\"every 1d\",\"next_due\":null,\"last_triggered\":null,\"last_ok\":null,\"misses\":0},{\"id\":\"sys-T02\",\"goal\":\"sys-G01\",\"title\":\"M02 Job M02\",\"status\":\"open\",\"to\":\"architect\",\"outcome\":\"\",\"created\":\"2026-10-17T06:00Z\",\"done_when\":\"output fresh within 30 h (registry.json M02)\",\"meta\":\"M02\",\"every\":\"cron 0 6 * * *\",\"next_due\":null,\"last_triggered\":null,\"last_ok\":null,\"misses\":0},{\"id\":\"sys-T03\",\"goal\":\"sys-G01\",\"title\":\"M03 Job M03\",\"status\":\"open\",\"to\":\"architect\",\"outcome\":\"\",\"created\":\"2026-10-18T06:00Z\",\"done_when\":\"output fresh within 30 h (registry.json M03)\",\"meta\":\"M03\",\"every\":\"cron 0 6 * * *\",\"next_due\":null,\"last_triggered\":null,\"last_ok\":null,\"misses\":0}],\"next\":{\"G\":\"02\",\"D\":\"01\",\"A\":\"01\",\"T\":\"04\"},\"session\":{\"written_at\":\"2026-10-17T06:00Z\",\"written_epoch\":1792216830}}\n"
+     }
+    },
+    {
+     "result": [
+      [
+       "M01",
+       {
+        "id": "sys-T01",
+        "goal": "sys-G01",
+        "title": "M01 Renamed job",
+        "status": "open",
+        "to": "pm:tm-new",
+        "outcome": "",
+        "created": "2026-10-17T06:00Z",
+        "done_when": "output fresh within 30 h (registry.json M01)",
+        "meta": "M01",
+        "every": "every 1d",
+        "next_due": null,
+        "last_triggered": null,
+        "last_ok": null,
+        "misses": 0
+       }
+      ],
+      [
+       "M02",
+       {
+        "id": "sys-T02",
+        "goal": "sys-G01",
+        "title": "M02 Job M02",
+        "status": "open",
+        "to": "architect",
+        "outcome": "",
+        "created": "2026-10-17T06:00Z",
+        "done_when": "output fresh within 30 h (registry.json M02)",
+        "meta": "M02",
+        "every": "cron 0 6 * * *",
+        "next_due": null,
+        "last_triggered": null,
+        "last_ok": null,
+        "misses": 0
+       }
+      ],
+      [
+       "M03",
+       {
+        "id": "sys-T03",
+        "goal": "sys-G01",
+        "title": "M03 Job M03",
+        "status": "open",
+        "to": "architect",
+        "outcome": "",
+        "created": "2026-10-18T06:00Z",
+        "done_when": "output fresh within 30 h (registry.json M03)",
+        "meta": "M03",
+        "every": "cron 0 6 * * *",
+        "next_due": null,
+        "last_triggered": null,
+        "last_ok": null,
+        "misses": 0
+       }
+      ]
+     ],
+     "files": {
+      "il/.trusty-mpm/datg/.lock": "",
+      "il/.trusty-mpm/datg/state.json": "{\"code\":\"sys\",\"v\":2,\"config\":{\"block_after\":\"2026-10-12T13:30Z\",\"wip_cap\":999},\"goals\":[{\"id\":\"sys-G01\",\"rank\":999,\"title\":\"System maintenance\",\"system\":true,\"finish\":\"standing: lowest rank, Architect only, hidden from the board\",\"status\":\"active\",\"maps\":\"\"}],\"items\":[],\"tasks\":[{\"id\":\"sys-T01\",\"goal\":\"sys-G01\",\"title\":\"M01 Renamed job\",\"status\":\"open\",\"to\":\"pm:tm-new\",\"outcome\":\"\",\"created\":\"2026-10-17T06:00Z\",\"done_when\":\"output fresh within 30 h (registry.json M01)\",\"meta\":\"M01\",\"every\":\"every 1d\",\"next_due\":null,\"last_triggered\":null,\"last_ok\":null,\"misses\":0},{\"id\":\"sys-T02\",\"goal\":\"sys-G01\",\"title\":\"M02 Job M02\",\"status\":\"open\",\"to\":\"architect\",\"outcome\":\"\",\"created\":\"2026-10-17T06:00Z\",\"done_when\":\"output fresh within 30 h (registry.json M02)\",\"meta\":\"M02\",\"every\":\"cron 0 6 * * *\",\"next_due\":null,\"last_triggered\":null,\"last_ok\":null,\"misses\":0},{\"id\":\"sys-T03\",\"goal\":\"sys-G01\",\"title\":\"M03 Job M03\",\"status\":\"open\",\"to\":\"architect\",\"outcome\":\"\",\"created\":\"2026-10-18T06:00Z\",\"done_when\":\"output fresh within 30 h (registry.json M03)\",\"meta\":\"M03\",\"every\":\"cron 0 6 * * *\",\"next_due\":null,\"last_triggered\":null,\"last_ok\":null,\"misses\":0}],\"next\":{\"G\":\"02\",\"D\":\"01\",\"A\":\"01\",\"T\":\"04\"},\"session\":{\"written_at\":\"2026-10-17T06:00Z\",\"written_epoch\":1792216830}}\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "existing-ledger",
+   "files": {
+    "il/.trusty-mpm/datg/state.json": "{\"code\": \"sys\", \"v\": 7, \"config\": {\"block_after\": \"2026-10-12T13:30Z\", \"wip_cap\": 999}, \"goals\": [{\"id\": \"sys-G01\", \"rank\": 999, \"title\": \"System maintenance\", \"system\": true, \"finish\": \"standing\", \"status\": \"active\", \"maps\": \"\"}], \"items\": [], \"tasks\": [{\"id\": \"sys-T04\", \"goal\": \"sys-G01\", \"title\": \"M01 old title\", \"status\": \"open\", \"to\": \"pm:tm-old\", \"meta\": \"M01\", \"every\": \"cron 0 5 * * *\", \"misses\": 2, \"last_ok\": \"2026-10-16T05:00:00Z\"}, {\"id\": \"sys-T03\", \"goal\": \"sys-G01\", \"title\": \"no meta\", \"status\": \"open\"}], \"next\": {\"G\": \"02\", \"D\": \"01\", \"A\": \"01\", \"T\": \"05\"}, \"session\": {\"by\": \"architect\"}}"
+   },
+   "ops": [
+    {
+     "op": "ensure",
+     "now": "2026-10-17T06:00Z",
+     "entries": [
+      {
+       "id": "M01",
+       "title": "Job M01",
+       "owner": "architect",
+       "schedule": {
+        "cron": "0 6 * * *"
+       },
+       "enabled": true,
+       "check": {
+        "artifact": {
+         "type": "stamp",
+         "max_age_h": 30
+        },
+        "runner": "skill x"
+       }
+      },
+      {
+       "id": "M04",
+       "title": "Job M04",
+       "owner": "architect",
+       "schedule": {
+        "cron": "0 6 * * *"
+       },
+       "enabled": true,
+       "check": {
+        "artifact": {
+         "type": "stamp",
+         "max_age_h": 30
+        },
+        "runner": "skill x"
+       }
+      }
+     ]
+    },
+    {
+     "op": "tasks"
+    }
+   ],
+   "runs": [
+    {
+     "result": 1,
+     "files": {
+      "il/.trusty-mpm/datg/.lock": "",
+      "il/.trusty-mpm/datg/state.json": "{\"code\":\"sys\",\"v\":8,\"config\":{\"block_after\":\"2026-10-12T13:30Z\",\"wip_cap\":999},\"goals\":[{\"id\":\"sys-G01\",\"rank\":999,\"title\":\"System maintenance\",\"system\":true,\"finish\":\"standing\",\"status\":\"active\",\"maps\":\"\"}],\"items\":[],\"tasks\":[{\"id\":\"sys-T04\",\"goal\":\"sys-G01\",\"title\":\"M01 Job M01\",\"status\":\"open\",\"to\":\"architect\",\"meta\":\"M01\",\"every\":\"cron 0 6 * * *\",\"misses\":2,\"last_ok\":\"2026-10-16T05:00:00Z\"},{\"id\":\"sys-T03\",\"goal\":\"sys-G01\",\"title\":\"no meta\",\"status\":\"open\"},{\"id\":\"sys-T05\",\"goal\":\"sys-G01\",\"title\":\"M04 Job M04\",\"status\":\"open\",\"to\":\"architect\",\"outcome\":\"\",\"created\":\"2026-10-17T06:00Z\",\"done_when\":\"output fresh within 30 h (registry.json M04)\",\"meta\":\"M04\",\"every\":\"cron 0 6 * * *\",\"next_due\":null,\"last_triggered\":null,\"last_ok\":null,\"misses\":0}],\"next\":{\"G\":\"02\",\"D\":\"01\",\"A\":\"01\",\"T\":\"06\"},\"session\":{\"by\":\"architect\",\"written_at\":\"2026-10-17T06:00Z\",\"written_epoch\":1792216830}}\n"
+     }
+    },
+    {
+     "result": [
+      [
+       "M01",
+       {
+        "id": "sys-T04",
+        "goal": "sys-G01",
+        "title": "M01 Job M01",
+        "status": "open",
+        "to": "architect",
+        "meta": "M01",
+        "every": "cron 0 6 * * *",
+        "misses": 2,
+        "last_ok": "2026-10-16T05:00:00Z"
+       }
+      ],
+      [
+       "M04",
+       {
+        "id": "sys-T05",
+        "goal": "sys-G01",
+        "title": "M04 Job M04",
+        "status": "open",
+        "to": "architect",
+        "outcome": "",
+        "created": "2026-10-17T06:00Z",
+        "done_when": "output fresh within 30 h (registry.json M04)",
+        "meta": "M04",
+        "every": "cron 0 6 * * *",
+        "next_due": null,
+        "last_triggered": null,
+        "last_ok": null,
+        "misses": 0
+       }
+      ]
+     ],
+     "files": {
+      "il/.trusty-mpm/datg/.lock": "",
+      "il/.trusty-mpm/datg/state.json": "{\"code\":\"sys\",\"v\":8,\"config\":{\"block_after\":\"2026-10-12T13:30Z\",\"wip_cap\":999},\"goals\":[{\"id\":\"sys-G01\",\"rank\":999,\"title\":\"System maintenance\",\"system\":true,\"finish\":\"standing\",\"status\":\"active\",\"maps\":\"\"}],\"items\":[],\"tasks\":[{\"id\":\"sys-T04\",\"goal\":\"sys-G01\",\"title\":\"M01 Job M01\",\"status\":\"open\",\"to\":\"architect\",\"meta\":\"M01\",\"every\":\"cron 0 6 * * *\",\"misses\":2,\"last_ok\":\"2026-10-16T05:00:00Z\"},{\"id\":\"sys-T03\",\"goal\":\"sys-G01\",\"title\":\"no meta\",\"status\":\"open\"},{\"id\":\"sys-T05\",\"goal\":\"sys-G01\",\"title\":\"M04 Job M04\",\"status\":\"open\",\"to\":\"architect\",\"outcome\":\"\",\"created\":\"2026-10-17T06:00Z\",\"done_when\":\"output fresh within 30 h (registry.json M04)\",\"meta\":\"M04\",\"every\":\"cron 0 6 * * *\",\"next_due\":null,\"last_triggered\":null,\"last_ok\":null,\"misses\":0}],\"next\":{\"G\":\"02\",\"D\":\"01\",\"A\":\"01\",\"T\":\"06\"},\"session\":{\"by\":\"architect\",\"written_at\":\"2026-10-17T06:00Z\",\"written_epoch\":1792216830}}\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "no-session-object",
+   "files": {
+    "il/.trusty-mpm/datg/state.json": "{\"code\": \"sys\", \"v\": 1, \"config\": {\"block_after\": \"2026-10-12T13:30Z\", \"wip_cap\": 999}, \"goals\": [{\"id\": \"sys-G01\", \"rank\": 999, \"title\": \"System maintenance\", \"system\": true, \"finish\": \"standing\", \"status\": \"active\", \"maps\": \"\"}], \"items\": [], \"tasks\": [{\"id\": \"sys-T04\", \"goal\": \"sys-G01\", \"title\": \"M01 old title\", \"status\": \"open\", \"to\": \"pm:tm-old\", \"meta\": \"M01\", \"every\": \"cron 0 5 * * *\", \"misses\": 2, \"last_ok\": \"2026-10-16T05:00:00Z\"}, {\"id\": \"sys-T03\", \"goal\": \"sys-G01\", \"title\": \"no meta\", \"status\": \"open\"}], \"next\": {\"G\": \"02\", \"D\": \"01\", \"A\": \"01\", \"T\": \"05\"}, \"session\": null}"
+   },
+   "ops": [
+    {
+     "op": "update",
+     "eid": "M01",
+     "fields": [
+      [
+       "misses",
+       0
+      ]
+     ]
+    }
+   ],
+   "runs": [
+    {
+     "error": "DatgError",
+     "message": "state.json malformed (bad shape); refusing to write",
+     "files": {
+      "il/.trusty-mpm/datg/.lock": "",
+      "il/.trusty-mpm/datg/state.json": "{\"code\": \"sys\", \"v\": 1, \"config\": {\"block_after\": \"2026-10-12T13:30Z\", \"wip_cap\": 999}, \"goals\": [{\"id\": \"sys-G01\", \"rank\": 999, \"title\": \"System maintenance\", \"system\": true, \"finish\": \"standing\", \"status\": \"active\", \"maps\": \"\"}], \"items\": [], \"tasks\": [{\"id\": \"sys-T04\", \"goal\": \"sys-G01\", \"title\": \"M01 old title\", \"status\": \"open\", \"to\": \"pm:tm-old\", \"meta\": \"M01\", \"every\": \"cron 0 5 * * *\", \"misses\": 2, \"last_ok\": \"2026-10-16T05:00:00Z\"}, {\"id\": \"sys-T03\", \"goal\": \"sys-G01\", \"title\": \"no meta\", \"status\": \"open\"}], \"next\": {\"G\": \"02\", \"D\": \"01\", \"A\": \"01\", \"T\": \"05\"}, \"session\": null}"
+     }
+    }
+   ]
+  },
+  {
+   "name": "duplicate-entry",
+   "files": {},
+   "ops": [
+    {
+     "op": "ensure",
+     "now": "2026-10-17T06:00Z",
+     "entries": [
+      {
+       "id": "M01",
+       "title": "Job M01",
+       "owner": "architect",
+       "schedule": {
+        "cron": "0 6 * * *"
+       },
+       "enabled": true,
+       "check": {
+        "artifact": {
+         "type": "stamp",
+         "max_age_h": 30
+        },
+        "runner": "skill x"
+       }
+      },
+      {
+       "id": "M01",
+       "title": "Twin",
+       "owner": "architect",
+       "schedule": {
+        "cron": "0 6 * * *"
+       },
+       "enabled": true,
+       "check": {
+        "artifact": {
+         "type": "stamp",
+         "max_age_h": 30
+        },
+        "runner": "skill x"
+       }
+      }
+     ]
+    },
+    {
+     "op": "tasks"
+    }
+   ],
+   "runs": [
+    {
+     "result": 2,
+     "files": {
+      "il/.trusty-mpm/datg/.lock": "",
+      "il/.trusty-mpm/datg/state.json": "{\"code\":\"sys\",\"v\":1,\"config\":{\"block_after\":\"2026-10-12T13:30Z\",\"wip_cap\":999},\"goals\":[{\"id\":\"sys-G01\",\"rank\":999,\"title\":\"System maintenance\",\"system\":true,\"finish\":\"standing: lowest rank, Architect only, hidden from the board\",\"status\":\"active\",\"maps\":\"\"}],\"items\":[],\"tasks\":[{\"id\":\"sys-T01\",\"goal\":\"sys-G01\",\"title\":\"M01 Job M01\",\"status\":\"open\",\"to\":\"architect\",\"outcome\":\"\",\"created\":\"2026-10-17T06:00Z\",\"done_when\":\"output fresh within 30 h (registry.json M01)\",\"meta\":\"M01\",\"every\":\"cron 0 6 * * *\",\"next_due\":null,\"last_triggered\":null,\"last_ok\":null,\"misses\":0},{\"id\":\"sys-T02\",\"goal\":\"sys-G01\",\"title\":\"M01 Twin\",\"status\":\"open\",\"to\":\"architect\",\"outcome\":\"\",\"created\":\"2026-10-17T06:00Z\",\"done_when\":\"output fresh within 30 h (registry.json M01)\",\"meta\":\"M01\",\"every\":\"cron 0 6 * * *\",\"next_due\":null,\"last_triggered\":null,\"last_ok\":null,\"misses\":0}],\"next\":{\"G\":\"02\",\"D\":\"01\",\"A\":\"01\",\"T\":\"03\"},\"session\":{\"written_at\":\"2026-10-17T06:00Z\",\"written_epoch\":1792216830}}\n"
+     }
+    },
+    {
+     "result": [
+      [
+       "M01",
+       {
+        "id": "sys-T02",
+        "goal": "sys-G01",
+        "title": "M01 Twin",
+        "status": "open",
+        "to": "architect",
+        "outcome": "",
+        "created": "2026-10-17T06:00Z",
+        "done_when": "output fresh within 30 h (registry.json M01)",
+        "meta": "M01",
+        "every": "cron 0 6 * * *",
+        "next_due": null,
+        "last_triggered": null,
+        "last_ok": null,
+        "misses": 0
+       }
+      ]
+     ],
+     "files": {
+      "il/.trusty-mpm/datg/.lock": "",
+      "il/.trusty-mpm/datg/state.json": "{\"code\":\"sys\",\"v\":1,\"config\":{\"block_after\":\"2026-10-12T13:30Z\",\"wip_cap\":999},\"goals\":[{\"id\":\"sys-G01\",\"rank\":999,\"title\":\"System maintenance\",\"system\":true,\"finish\":\"standing: lowest rank, Architect only, hidden from the board\",\"status\":\"active\",\"maps\":\"\"}],\"items\":[],\"tasks\":[{\"id\":\"sys-T01\",\"goal\":\"sys-G01\",\"title\":\"M01 Job M01\",\"status\":\"open\",\"to\":\"architect\",\"outcome\":\"\",\"created\":\"2026-10-17T06:00Z\",\"done_when\":\"output fresh within 30 h (registry.json M01)\",\"meta\":\"M01\",\"every\":\"cron 0 6 * * *\",\"next_due\":null,\"last_triggered\":null,\"last_ok\":null,\"misses\":0},{\"id\":\"sys-T02\",\"goal\":\"sys-G01\",\"title\":\"M01 Twin\",\"status\":\"open\",\"to\":\"architect\",\"outcome\":\"\",\"created\":\"2026-10-17T06:00Z\",\"done_when\":\"output fresh within 30 h (registry.json M01)\",\"meta\":\"M01\",\"every\":\"cron 0 6 * * *\",\"next_due\":null,\"last_triggered\":null,\"last_ok\":null,\"misses\":0}],\"next\":{\"G\":\"02\",\"D\":\"01\",\"A\":\"01\",\"T\":\"03\"},\"session\":{\"written_at\":\"2026-10-17T06:00Z\",\"written_epoch\":1792216830}}\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "long-title",
+   "files": {},
+   "ops": [
+    {
+     "op": "ensure",
+     "now": "2026-10-17T06:00Z",
+     "entries": [
+      {
+       "id": "M07",
+       "title": "café café café café café café café café café café café café café café café café café café café café café café café café café café café café café café café café café café café café café café café café ",
+       "owner": "architect",
+       "schedule": {
+        "cron": "0 6 * * *"
+       },
+       "enabled": true,
+       "check": {
+        "artifact": {
+         "type": "stamp",
+         "max_age_h": 30
+        },
+        "runner": "skill x"
+       }
+      }
+     ]
+    }
+   ],
+   "runs": [
+    {
+     "result": 1,
+     "files": {
+      "il/.trusty-mpm/datg/.lock": "",
+      "il/.trusty-mpm/datg/state.json": "{\"code\":\"sys\",\"v\":1,\"config\":{\"block_after\":\"2026-10-12T13:30Z\",\"wip_cap\":999},\"goals\":[{\"id\":\"sys-G01\",\"rank\":999,\"title\":\"System maintenance\",\"system\":true,\"finish\":\"standing: lowest rank, Architect only, hidden from the board\",\"status\":\"active\",\"maps\":\"\"}],\"items\":[],\"tasks\":[{\"id\":\"sys-T01\",\"goal\":\"sys-G01\",\"title\":\"M07 café café café café café café café café café café café café café café café café café café café café café café café c\",\"status\":\"open\",\"to\":\"architect\",\"outcome\":\"\",\"created\":\"2026-10-17T06:00Z\",\"done_when\":\"output fresh within 30 h (registry.json M07)\",\"meta\":\"M07\",\"every\":\"cron 0 6 * * *\",\"next_due\":null,\"last_triggered\":null,\"last_ok\":null,\"misses\":0}],\"next\":{\"G\":\"02\",\"D\":\"01\",\"A\":\"01\",\"T\":\"02\"},\"session\":{\"written_at\":\"2026-10-17T06:00Z\",\"written_epoch\":1792216830}}\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "bad-field",
+   "files": {},
+   "ops": [
+    {
+     "op": "ensure",
+     "now": "2026-10-17T06:00Z",
+     "entries": [
+      {
+       "id": "M01",
+       "title": "Job M01",
+       "owner": "architect",
+       "schedule": {
+        "cron": "0 6 * * *"
+       },
+       "enabled": true,
+       "check": {
+        "artifact": {
+         "type": "stamp",
+         "max_age_h": 30
+        },
+        "runner": "skill x"
+       }
+      }
+     ]
+    },
+    {
+     "op": "update",
+     "eid": "M01",
+     "fields": [
+      [
+       "colour",
+       "blue"
+      ],
+      [
+       "misses",
+       1
+      ],
+      [
+       "alpha",
+       2
+      ]
+     ]
+    },
+    {
+     "op": "update",
+     "eid": "M99",
+     "fields": [
+      [
+       "next_due",
+       "x"
+      ]
+     ]
+    }
+   ],
+   "runs": [
+    {
+     "result": 1,
+     "files": {
+      "il/.trusty-mpm/datg/.lock": "",
+      "il/.trusty-mpm/datg/state.json": "{\"code\":\"sys\",\"v\":1,\"config\":{\"block_after\":\"2026-10-12T13:30Z\",\"wip_cap\":999},\"goals\":[{\"id\":\"sys-G01\",\"rank\":999,\"title\":\"System maintenance\",\"system\":true,\"finish\":\"standing: lowest rank, Architect only, hidden from the board\",\"status\":\"active\",\"maps\":\"\"}],\"items\":[],\"tasks\":[{\"id\":\"sys-T01\",\"goal\":\"sys-G01\",\"title\":\"M01 Job M01\",\"status\":\"open\",\"to\":\"architect\",\"outcome\":\"\",\"created\":\"2026-10-17T06:00Z\",\"done_when\":\"output fresh within 30 h (registry.json M01)\",\"meta\":\"M01\",\"every\":\"cron 0 6 * * *\",\"next_due\":null,\"last_triggered\":null,\"last_ok\":null,\"misses\":0}],\"next\":{\"G\":\"02\",\"D\":\"01\",\"A\":\"01\",\"T\":\"02\"},\"session\":{\"written_at\":\"2026-10-17T06:00Z\",\"written_epoch\":1792216830}}\n"
+     }
+    },
+    {
+     "error": "KeyError",
+     "message": "not an IL meta field: ['alpha', 'colour']",
+     "files": {
+      "il/.trusty-mpm/datg/.lock": "",
+      "il/.trusty-mpm/datg/state.json": "{\"code\":\"sys\",\"v\":1,\"config\":{\"block_after\":\"2026-10-12T13:30Z\",\"wip_cap\":999},\"goals\":[{\"id\":\"sys-G01\",\"rank\":999,\"title\":\"System maintenance\",\"system\":true,\"finish\":\"standing: lowest rank, Architect only, hidden from the board\",\"status\":\"active\",\"maps\":\"\"}],\"items\":[],\"tasks\":[{\"id\":\"sys-T01\",\"goal\":\"sys-G01\",\"title\":\"M01 Job M01\",\"status\":\"open\",\"to\":\"architect\",\"outcome\":\"\",\"created\":\"2026-10-17T06:00Z\",\"done_when\":\"output fresh within 30 h (registry.json M01)\",\"meta\":\"M01\",\"every\":\"cron 0 6 * * *\",\"next_due\":null,\"last_triggered\":null,\"last_ok\":null,\"misses\":0}],\"next\":{\"G\":\"02\",\"D\":\"01\",\"A\":\"01\",\"T\":\"02\"},\"session\":{\"written_at\":\"2026-10-17T06:00Z\",\"written_epoch\":1792216830}}\n"
+     }
+    },
+    {
+     "error": "KeyError",
+     "message": "no task for M99",
+     "files": {
+      "il/.trusty-mpm/datg/.lock": "",
+      "il/.trusty-mpm/datg/state.json": "{\"code\":\"sys\",\"v\":1,\"config\":{\"block_after\":\"2026-10-12T13:30Z\",\"wip_cap\":999},\"goals\":[{\"id\":\"sys-G01\",\"rank\":999,\"title\":\"System maintenance\",\"system\":true,\"finish\":\"standing: lowest rank, Architect only, hidden from the board\",\"status\":\"active\",\"maps\":\"\"}],\"items\":[],\"tasks\":[{\"id\":\"sys-T01\",\"goal\":\"sys-G01\",\"title\":\"M01 Job M01\",\"status\":\"open\",\"to\":\"architect\",\"outcome\":\"\",\"created\":\"2026-10-17T06:00Z\",\"done_when\":\"output fresh within 30 h (registry.json M01)\",\"meta\":\"M01\",\"every\":\"cron 0 6 * * *\",\"next_due\":null,\"last_triggered\":null,\"last_ok\":null,\"misses\":0}],\"next\":{\"G\":\"02\",\"D\":\"01\",\"A\":\"01\",\"T\":\"02\"},\"session\":{\"written_at\":\"2026-10-17T06:00Z\",\"written_epoch\":1792216830}}\n"
+     }
+    }
+   ]
+  },
+  {
+   "name": "corrupt",
+   "files": {
+    "il/.trusty-mpm/datg/state.json": "{not json"
+   },
+   "ops": [
+    {
+     "op": "ensure",
+     "now": "2026-10-17T06:00Z",
+     "entries": [
+      {
+       "id": "M01",
+       "title": "Job M01",
+       "owner": "architect",
+       "schedule": {
+        "cron": "0 6 * * *"
+       },
+       "enabled": true,
+       "check": {
+        "artifact": {
+         "type": "stamp",
+         "max_age_h": 30
+        },
+        "runner": "skill x"
+       }
+      }
+     ]
+    },
+    {
+     "op": "tasks"
+    },
+    {
+     "op": "update",
+     "eid": "M01",
+     "fields": [
+      [
+       "misses",
+       1
+      ]
+     ]
+    }
+   ],
+   "runs": [
+    {
+     "error": "DatgError",
+     "message": "state.json malformed (Expecting property name enclosed in double quotes: line 1 column 2 (char 1)); refusing to write",
+     "files": {
+      "il/.trusty-mpm/datg/.lock": "",
+      "il/.trusty-mpm/datg/state.json": "{not json"
+     }
+    },
+    {
+     "result": [],
+     "files": {
+      "il/.trusty-mpm/datg/.lock": "",
+      "il/.trusty-mpm/datg/state.json": "{not json"
+     }
+    },
+    {
+     "error": "DatgError",
+     "message": "state.json malformed (Expecting property name enclosed in double quotes: line 1 column 2 (char 1)); refusing to write",
+     "files": {
+      "il/.trusty-mpm/datg/.lock": "",
+      "il/.trusty-mpm/datg/state.json": "{not json"
+     }
+    }
+   ]
+  },
+  {
+   "name": "bad-shape",
+   "files": {
+    "il/.trusty-mpm/datg/state.json": "{\"code\": \"sys\", \"v\": \"7\"}"
+   },
+   "ops": [
+    {
+     "op": "ensure",
+     "now": "2026-10-17T06:00Z",
+     "entries": [
+      {
+       "id": "M01",
+       "title": "Job M01",
+       "owner": "architect",
+       "schedule": {
+        "cron": "0 6 * * *"
+       },
+       "enabled": true,
+       "check": {
+        "artifact": {
+         "type": "stamp",
+         "max_age_h": 30
+        },
+        "runner": "skill x"
+       }
+      }
+     ]
+    }
+   ],
+   "runs": [
+    {
+     "error": "DatgError",
+     "message": "state.json malformed (bad shape); refusing to write",
+     "files": {
+      "il/.trusty-mpm/datg/.lock": "",
+      "il/.trusty-mpm/datg/state.json": "{\"code\": \"sys\", \"v\": \"7\"}"
+     }
+    }
+   ]
+  },
+  {
+   "name": "missing-key",
+   "files": {},
+   "ops": [
+    {
+     "op": "ensure",
+     "now": "2026-10-17T06:00Z",
+     "entries": [
+      {
+       "id": "M05",
+       "title": "no check",
+       "owner": "architect",
+       "schedule": {
+        "cron": "0 6 * * *"
+       }
+      }
+     ]
+    },
+    {
+     "op": "ensure",
+     "now": "2026-10-17T06:00Z",
+     "entries": [
+      {
+       "id": "M06",
+       "title": "no schedule",
+       "owner": "architect",
+       "check": {
+        "artifact": {
+         "max_age_h": 1
+        }
+       }
+      }
+     ]
+    }
+   ],
+   "runs": [
+    {
+     "error": "KeyError",
+     "message": "check",
+     "files": {
+      "il/.trusty-mpm/datg/.lock": ""
+     }
+    },
+    {
+     "error": "KeyError",
+     "message": "schedule",
+     "files": {
+      "il/.trusty-mpm/datg/.lock": ""
+     }
+    }
+   ]
+  },
+  {
+   "name": "update-missing-ledger",
+   "files": {},
+   "ops": [
+    {
+     "op": "update",
+     "eid": "M01",
+     "fields": [
+      [
+       "misses",
+       1
+      ]
+     ]
+    }
+   ],
+   "runs": [
+    {
+     "error": "DatgError",
+     "message": "state.json missing; run init",
+     "files": {
+      "il/.trusty-mpm/datg/.lock": ""
+     }
+    }
+   ]
+  },
+  {
+   "name": "archive-reconcile",
+   "files": {
+    "il/.trusty-mpm/datg/state.json": "{\"code\": \"sys\", \"v\": 7, \"config\": {\"block_after\": \"2026-10-12T13:30Z\", \"wip_cap\": 999}, \"goals\": [{\"id\": \"sys-G01\", \"rank\": 999, \"title\": \"System maintenance\", \"system\": true, \"finish\": \"standing\", \"status\": \"active\", \"maps\": \"\"}], \"items\": [], \"tasks\": [{\"id\": \"sys-T04\", \"goal\": \"sys-G01\", \"title\": \"M01 old title\", \"status\": \"open\", \"to\": \"pm:tm-old\", \"meta\": \"M01\", \"every\": \"cron 0 5 * * *\", \"misses\": 2, \"last_ok\": \"2026-10-16T05:00:00Z\"}, {\"id\": \"sys-T03\", \"goal\": \"sys-G01\", \"title\": \"no meta\", \"status\": \"open\"}], \"next\": {\"G\": \"02\", \"D\": \"01\", \"A\": \"01\", \"T\": \"05\"}, \"session\": {\"by\": \"architect\"}}",
+    "il/.trusty-mpm/datg/archive.jsonl": "{\"id\": \"sys-T01\", \"cv\": 6}\n{\"id\": \"sys-T02\", \"cv\": 9}\n{\"id\": \"sys-T00\"}\n"
+   },
+   "ops": [
+    {
+     "op": "ensure",
+     "now": "2026-10-17T06:00Z",
+     "entries": [
+      {
+       "id": "M01",
+       "title": "Job M01",
+       "owner": "architect",
+       "schedule": {
+        "cron": "0 6 * * *"
+       },
+       "enabled": true,
+       "check": {
+        "artifact": {
+         "type": "stamp",
+         "max_age_h": 30
+        },
+        "runner": "skill x"
+       }
+      }
+     ]
+    }
+   ],
+   "runs": [
+    {
+     "result": 0,
+     "files": {
+      "il/.trusty-mpm/datg/.lock": "",
+      "il/.trusty-mpm/datg/state.json": "{\"code\":\"sys\",\"v\":8,\"config\":{\"block_after\":\"2026-10-12T13:30Z\",\"wip_cap\":999},\"goals\":[{\"id\":\"sys-G01\",\"rank\":999,\"title\":\"System maintenance\",\"system\":true,\"finish\":\"standing\",\"status\":\"active\",\"maps\":\"\"}],\"items\":[],\"tasks\":[{\"id\":\"sys-T04\",\"goal\":\"sys-G01\",\"title\":\"M01 Job M01\",\"status\":\"open\",\"to\":\"architect\",\"meta\":\"M01\",\"every\":\"cron 0 6 * * *\",\"misses\":2,\"last_ok\":\"2026-10-16T05:00:00Z\"},{\"id\":\"sys-T03\",\"goal\":\"sys-G01\",\"title\":\"no meta\",\"status\":\"open\"}],\"next\":{\"G\":\"02\",\"D\":\"01\",\"A\":\"01\",\"T\":\"05\"},\"session\":{\"by\":\"architect\",\"written_at\":\"2026-10-17T06:00Z\",\"written_epoch\":1792216830}}\n",
+      "il/.trusty-mpm/datg/archive.jsonl": "{\"id\": \"sys-T01\", \"cv\": 6}\n{\"id\": \"sys-T00\"}\n"
+     }
+    }
+   ]
+  }
+ ]
+}
