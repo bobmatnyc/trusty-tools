@@ -88,7 +88,8 @@ pub fn own_agent_path(file: &str) -> String {
 /// A [`ROSTER_MODEL_OVERRIDES`] agent's front matter gets tcode's model
 /// (#12714); its body is the shared body, unchanged.
 /// Test: `assets::tests::embedded_tm_agent_sources_has_44_entries_and_unique_keys`,
-/// `assets::tests::research_selects_bedrock_ergo_and_engineer_is_unchanged`.
+/// `assets::tests::research_selects_bedrock_ergo`,
+/// `assets::tests::engineer_selects_bedrock_ergo`.
 pub fn catalog_from(content: &ResolvedContent) -> Result<Vec<(String, String)>, AgentContentError> {
     let roster = AgentRoster::load(content)?;
     shared_tm_agent_files()
@@ -96,7 +97,7 @@ pub fn catalog_from(content: &ResolvedContent) -> Result<Vec<(String, String)>, 
         .map(|file| {
             let mut md = roster.require(&file)?.to_owned();
             let stem = file.trim_end_matches(".md");
-            // #12714: research runs on Bedrock Ergo in tcode; only its model line changes.
+            // #12714, #12707: an overridden agent's model line changes, its body does not.
             if let Some((_, model)) = ROSTER_MODEL_OVERRIDES.iter().find(|(n, _)| *n == stem) {
                 md = with_model(&md, model).map_err(|reason| AgentContentError::Invalid {
                     origin: describe_source(content.source()),

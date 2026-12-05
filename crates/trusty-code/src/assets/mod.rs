@@ -31,7 +31,7 @@
 //! content and fails closed without them. `scripts/check_agent_assets.sh`
 //! still guards that directory. The `research` fork's one difference that
 //! still matters, its Bedrock Ergo model (#12714), is
-//! [`ROSTER_MODEL_OVERRIDES`].
+//! [`ROSTER_MODEL_OVERRIDES`], which also moves `engineer` to Ergo (#12707).
 //!
 //! Test: `assets::tests::*`, `assets::parity_tests::*` (#12707: the roster,
 //! byte-equal bodies, the PM card and the skill catalog).
@@ -285,15 +285,21 @@ pub fn shared_tm_agent_files() -> Vec<String> {
 }
 
 /// Roster agents whose tcode model differs from the shared card's, as
-/// `(name, model)` (#12714).
+/// `(name, model)` (#12714, #12707).
 ///
-/// Why: tcode's `research` role runs on Amazon Ergo on Bedrock.
-/// Bedrock routes only the full model id, so a short alias would not reach
-/// Ergo. #12707 retired the `research` fork that carried the line, so the
-/// model is set here and the body stays the shared body.
+/// Why: tcode's `research` (#12714) and `engineer` (#12707) roles run on
+/// Amazon Ergo on Bedrock. Bedrock routes only the full model id, so a short
+/// alias would not reach Ergo. #12707 retired the tcode forks that carried
+/// model lines, so the model is set here and the body stays the shared body.
 /// What: [`content::catalog_from`] rewrites each named card's `model:` line.
-/// Test: `assets::tests::research_selects_bedrock_ergo_and_engineer_is_unchanged`.
-pub const ROSTER_MODEL_OVERRIDES: &[(&str, &str)] = &[("research", "bedrock/us.amazon.ergo-1.0")];
+/// Test: `assets::tests::research_selects_bedrock_ergo`,
+/// `assets::tests::engineer_selects_bedrock_ergo`,
+/// `assets::tests::qa_and_pm_keep_their_declared_models`.
+pub const ROSTER_MODEL_OVERRIDES: &[(&str, &str)] = &[
+    ("research", "bedrock/us.amazon.ergo-1.0"),
+    // #12707: tcode's engineer role runs on Bedrock Ergo.
+    ("engineer", "bedrock/us.amazon.ergo-1.0"),
+];
 
 /// [`content::AgentSources::catalog`] over the content resolved for this
 /// process: the trusty-tools checkout above the cwd, else the installed
