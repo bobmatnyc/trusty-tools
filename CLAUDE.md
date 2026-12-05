@@ -50,14 +50,13 @@ caused: [test-ladder-baseline.md](docs/reference/test-ladder-baseline.md).
   loads the `.env.local` at or above its cwd (#9161), and reaches the
   per-user Keychain.
 - 🔴 **k8s, container work and builds run on EVO whenever possible** via
-  `Skill(skill="instance-evo")` (owner ruling 2026-11-14). Never start
-  Rancher Desktop, Docker or a local k8s on this Mac. Mac-only work stays on
-  the Mac: macOS-gated tests, the Apple release build, signing. Rung 3 and 4
-  gates follow it: `check` and `clippy` now, `test` once the failing-test-name
-  and ci_result conditions are deployed. Run from a clean committed worktree
-  with the `evo` wrapper (MPM-Utils), logged by `evo-gate-log`. Scope is the crate
-  (rung 3) or the crate plus direct dependents (rung 4). CI stays the gate of
-  record.
+  `Skill(skill="instance-evo")`. Never run or brief local container engines,
+  VMs or k8s here ([rule](docs/reference/no-docker.md)). Mac-only work stays on the Mac: macOS-gated tests, the Apple release build,
+  signing. Rung 3 and 4 gates follow it: `check` and `clippy` now, `test` once the
+  failing-test-name and ci_result conditions are deployed. Run from a clean
+  committed worktree with the `evo` wrapper (MPM-Utils), logged by
+  `evo-gate-log`. Scope is the crate (rung 3) or the crate plus direct
+  dependents (rung 4). CI stays the gate of record.
 - 🟡 **Crate name ≠ directory name.** `-p <crate>` takes the `name` field from
   the crate's `Cargo.toml`; exceptions are in Abbreviations & Aliases below.
 - 🟡 Golden-refresh and exit-137 gotchas:
