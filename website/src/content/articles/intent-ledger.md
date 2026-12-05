@@ -68,7 +68,7 @@ The PM runs a validation step. It prints a pass line, expands the block and prod
 
 Stock replies, which I describe here and do not quote, keep routine messages short. Instead of typing "merged, nothing for you to do", a session sends a library reply with the commit filled in, and the relay prints the full sentence. The prototype library holds a handful: an MCP reply is waiting, a pin request answer, a builder-band notice, an acknowledgement, and the clear-and-resume notice.
 
-Outside tools can reach the Architect through MCP. A message is information, never an owner ruling, and the Architect weighs it. A caller can read the Architect's own digest and nothing else.
+Outside tools can reach the Architect through MCP. A message is information, not an instruction, and the Architect weighs it. A caller can read the Architect's own digest and nothing else.
 
 ## Where to Start
 
@@ -90,7 +90,7 @@ Once a session has a ledger:
 The following is specified, not released, as of this draft.
 
 - The Rust implementation of the ledger and its daemon methods, so every session shares one writer. It is coming in 2.0.0. The spec status is draft. [CONFIRM: that the Rust implementation ships in 2.0.0]
-- IL-talk as a standard in the Rust port. The spec records it as prototype code today, with no implementation in the repository yet. Several details are open owner decisions, including the exact id format, so this article does not quote one.
+- IL-talk as a standard in the Rust port. The spec records it as prototype code today, with no implementation in the repository yet. Several details are still undecided, including the exact id format, so this article does not quote one.
 - An adapter for each harness. The agent channel spec is approved and covers Claude Code, Codex and tcode with the same task, block and write contract. Claude Code is the working case. The tcode and Codex adapters sit on a test branch, and the spec says no release contains them before 2.0. Codex launch from tm is not built.
 - Refuse mode, where a dispatch without a ledger task is turned back with the remedy, in place of the warning it gives first.
 - Sharing ledgers across factories, which I believe will matter for distributing work. It is a direction, not something running.

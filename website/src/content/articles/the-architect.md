@@ -11,8 +11,6 @@ video_poster: the-architect-poster.jpg
 author: Bob Matsuoka
 ---
 
-*The video for this article is coming soon.*
-
 I asked the Architect that coordinates my projects to review how well memory was working. It sent out a read-only investigation. The review found old session summaries outranking recent decisions, and test messages sitting in live project memory. The Architect checked those findings against the stored records and separated the new problems from work already on the roadmap. Then it brought me a recommendation.
 
 I approved it. The Architect passed my decision to the project manager responsible (the agent that runs delivery for one project), confirmed that the new issues existed, and queued the most urgent one for the next free builder, the coding agent that does the implementation. I had asked one broad question. I never had to carry the answer from one session to another.
