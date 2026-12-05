@@ -577,3 +577,22 @@ fn symlinked_native_root_escape_is_refused() {
         "expected SymlinkEscape, got {err:?}"
     );
 }
+
+/// #12707: `.trusty-code -> .claude` resolves inside the project, so a
+/// containment-only anchor approved it and the import plan targeted
+/// `.claude`. The root must resolve to `<project>/.trusty-code` itself.
+#[cfg(unix)]
+#[test]
+fn native_root_linked_inside_project_is_refused() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    std::fs::create_dir_all(tmp.path().join(".claude/agents")).expect("mkdir");
+    std::os::unix::fs::symlink(".claude", tmp.path().join(TRUSTY_CODE_DIRNAME)).expect("symlink");
+
+    let target = native_child(tmp.path(), "agents/pm.md");
+    let err = check_native_write_target(tmp.path(), &target).expect_err("must be refused");
+
+    assert!(
+        matches!(err, WriteTargetError::SymlinkEscape { .. }),
+        "expected SymlinkEscape, got {err:?}"
+    );
+}

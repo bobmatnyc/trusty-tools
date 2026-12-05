@@ -1,0 +1,18 @@
+{
+  "_comment": "#12707: one fixture run through trusty-mpm core::claude_md_excludes and trusty-code project_context::excludes. {root} is the test's tempdir. A string layer is written verbatim; an object layer is written as JSON.",
+  "layers": {
+    "project/.claude/settings.json": { "claudeMdExcludes": ["{root}/outer/CLAUDE.md"] },
+    "project/.claude/settings.local.json": { "claudeMdExcludes": ["**/seed/CLAUDE.md", 7] },
+    "home/.claude/settings.json": { "claudeMdExcludes": ["{root}/home/CLAUDE.md"], "other": true },
+    "managed/settings.json": "{ not json",
+    "unused/settings.json": { "claudeMdExcludes": ["{root}/never/CLAUDE.md"] }
+  },
+  "cases": [
+    { "path": "{root}/outer/CLAUDE.md", "excluded": true },
+    { "path": "{root}/a/seed/CLAUDE.md", "excluded": true },
+    { "path": "{root}/home/CLAUDE.md", "excluded": true },
+    { "path": "{root}/outer/CLAUDE.local.md", "excluded": false },
+    { "path": "{root}/never/CLAUDE.md", "excluded": false },
+    { "path": "{root}/outer/.claude/CLAUDE.md", "excluded": false }
+  ]
+}

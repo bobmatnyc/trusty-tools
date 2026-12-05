@@ -387,7 +387,12 @@ async fn run_and_record(
         delegator: (!params.no_delegate).then(|| pm_config.agent.name.clone()),
     };
 
-    let project_context = load_project_context(&work_root);
+    // #12707: instruction-file warnings go to the session event log.
+    let loaded = load_project_context(&work_root);
+    for warning in &loaded.warnings {
+        let _ = registry.record_log(&session_id, "warn", warning);
+    }
+    let project_context = loaded.render();
     // #8030: the top-level agent's model, with `task.run`'s `pm_model`
     // (`--pm-model`/`TCODE_PM_MODEL`) ahead of its front matter.
     let pm_model = resolve_model_with_override(&pm_config, params.pm_model.as_deref());

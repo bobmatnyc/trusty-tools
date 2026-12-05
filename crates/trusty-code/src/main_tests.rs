@@ -39,3 +39,49 @@ fn run_task_no_delegate_flag_parses() {
         "omitting --no-delegate must leave it false"
     );
 }
+
+/// Why (#12707): `tcode tui` must accept the same model flags as `run-task`,
+/// through the one shared clap struct.
+/// What: parses each subcommand with all four flags and with none; the flags
+/// land in `models`, and their absence leaves the default selection.
+/// Test: this test.
+#[test]
+fn tui_and_run_task_parse_the_shared_model_flags() {
+    use trusty_code::provider::{ModelSelection, RouteProvider};
+
+    let flags = [
+        "--pm-model",
+        "opus",
+        "--engineer-model",
+        "sonnet",
+        "--pm-provider",
+        "bedrock",
+        "--engineer-provider",
+        "openrouter",
+    ];
+    let expected = ModelSelection {
+        pm_model: Some("opus".into()),
+        engineer_model: Some("sonnet".into()),
+        pm_provider: Some(RouteProvider::Bedrock),
+        engineer_provider: Some(RouteProvider::OpenRouter),
+    };
+    let models_of =
+        |argv: Vec<&str>| match Cli::try_parse_from(argv).expect("argv must parse").command {
+            Command::Tui { models, .. } | Command::RunTask { models, .. } => models,
+            other => panic!("unexpected {:?}", std::mem::discriminant(&other)),
+        };
+
+    let mut tui = vec!["tcode", "tui"];
+    tui.extend(flags);
+    assert_eq!(models_of(tui), expected);
+    assert_eq!(models_of(vec!["tcode", "tui"]), ModelSelection::default());
+
+    let mut run_task = vec!["tcode", "run-task", "pm", "do it"];
+    run_task.extend(flags);
+    assert_eq!(models_of(run_task), expected);
+
+    assert!(
+        Cli::try_parse_from(["tcode", "tui", "--pm-provider", "nope"]).is_err(),
+        "an unknown provider is rejected"
+    );
+}
