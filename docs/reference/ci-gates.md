@@ -208,8 +208,10 @@ Actions → CI → "Run workflow".
 
 ## `Rust tests (affected crates)` runs on every PR
 
-🟡 **Owner ruling 2026-09-23.** `ci.yml` runs `cargo test --no-fail-fast` on
-every pull request for the crates the PR touches plus their dependents. It is
+🟡 **Owner ruling 2026-09-23.** `ci.yml` runs the tests on every pull request
+for the crates the PR touches plus their dependents: `cargo nextest run
+--profile ci --no-fail-fast`, then `cargo test --doc` for the doctests (#12723).
+The `ci` profile's per-test timeout kills a hung test and names it. It is
 meant to become a required context once the owner confirms the
 branch-protection change; until then it is not required. Check the live list
 above.
