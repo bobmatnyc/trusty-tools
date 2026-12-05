@@ -77,7 +77,14 @@ const PRODUCT_LABEL: &str = "tcode";
 /// default) mints the SOLO session `session.create` now defaults to, where the
 /// agent reads and edits files itself through the permission prompt rather
 /// than handing the work to a sub-agent.
-pub async fn run(project: Option<PathBuf>, projectless: bool, delegate: bool) -> Result<()> {
+/// (#12707) `models` is the `--pm-model`/`--engineer-model`/provider set
+/// `run-task` shares; its env tiers are resolved here, in the client.
+pub async fn run(
+    project: Option<PathBuf>,
+    projectless: bool,
+    delegate: bool,
+    models: trusty_code::provider::ModelSelection,
+) -> Result<()> {
     let cwd = std::env::current_dir().context("resolve the current directory")?;
     let home = home_for_guard(dirs::home_dir());
     let project = resolve_project(project, projectless, &cwd, home.as_deref())?;
@@ -92,7 +99,9 @@ pub async fn run(project: Option<PathBuf>, projectless: bool, delegate: bool) ->
         CodeEngine::with_socket_delegating(socket, project)
     } else {
         CodeEngine::with_socket(socket, project)
-    };
+    }
+    // #12707: every `task.run` this session sends carries the model choice.
+    .with_models(models.resolve_env());
     let mut app = ReplApp::new(PRODUCT_LABEL, user_label());
     // #8164: the banner's frame title must name the BINARY's version and SHA.
     // `ReplApp::new` defaults it to `trusty-code-tui`'s own crate version, so

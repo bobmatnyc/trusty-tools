@@ -173,6 +173,11 @@ enum Command {
         /// `session.create`'s `delegate` param.
         #[arg(long)]
         delegate: bool,
+
+        // #12707: the same model and provider flags as `run-task`, sent on
+        // every `task.run` this TUI session issues.
+        #[command(flatten)]
+        models: trusty_code::provider::ModelSelection,
     },
 
     /// Create (or target) a session, run a task through it via the daemon's
@@ -211,30 +216,10 @@ enum Command {
         #[arg(long)]
         json: bool,
 
-        /// Override the python-engineer's model for this run only (#1035).
-        /// Falls back to the `TCODE_ENGINEER_MODEL` env var, then the agent
-        /// config's own model.
-        #[arg(long, value_name = "SLUG")]
-        engineer_model: Option<String>,
-
-        /// Override the TOP-LEVEL agent's own model for this run only
-        /// (#8030) — the half `--engineer-model` never covered. Falls back to
-        /// `TCODE_PM_MODEL`, then the agent's front-matter `model:`, then the
-        /// built-in default. Accepts the short `opus`/`sonnet`/`haiku`
-        /// aliases. Applies to both execution paths.
-        #[arg(long, value_name = "SLUG")]
-        pm_model: Option<String>,
-
-        /// Backend for `--pm-model` (or the agent's own model): openrouter,
-        /// bedrock, fireworks, together, atlascloud, local (#12518). Unset
-        /// routes by the slug prefix. Unknown names are rejected.
-        #[arg(long, value_name = "PROVIDER")]
-        pm_provider: Option<trusty_code::provider::RouteProvider>,
-
-        /// Backend for `--engineer-model` (or the engineer's own model), as
-        /// `--pm-provider` (#12518).
-        #[arg(long, value_name = "PROVIDER")]
-        engineer_provider: Option<trusty_code::provider::RouteProvider>,
+        // #12707: `--engineer-model`, `--pm-model` and the two provider
+        // flags, shared with `tcode tui`.
+        #[command(flatten)]
+        models: trusty_code::provider::ModelSelection,
 
         /// Override the top-level loop's turn cap for this run only (#8128).
         /// Falls back to `TCODE_MAX_TURNS`, then the loop's built-in 8. Raise
@@ -591,25 +576,23 @@ async fn main() -> Result<()> {
             project,
             projectless,
             delegate,
-        } => run_thin_client(cli::tui::run(project, projectless, delegate), "tui").await,
+            models,
+        } => run_thin_client(cli::tui::run(project, projectless, delegate, models), "tui").await,
 
         Command::RunTask {
             agent,
             task,
             project,
             json,
-            engineer_model,
+            // #12707: the shared model/provider flags.
+            models,
             legacy_in_process,
             mode,
             timeout_seconds,
             permission_mode,
             no_delegate,
-            // #8030/#8128: both reach either execution path below.
-            pm_model,
+            // #8128: reaches either execution path below.
             max_turns,
-            // #12518: the backend beside each model.
-            pm_provider,
-            engineer_provider,
         } => {
             if legacy_in_process {
                 // #4434: the in-process path (and the agent-name validation
@@ -621,15 +604,15 @@ async fn main() -> Result<()> {
                     &task,
                     &project,
                     json,
-                    engineer_model,
+                    models.engineer_model,
                     timeout_seconds,
                     permission_mode,
                     // #8031: single-agent run — no `delegate_to_agent`.
                     no_delegate,
-                    pm_model,
+                    models.pm_model,
                     max_turns,
-                    pm_provider,
-                    engineer_provider,
+                    models.pm_provider,
+                    models.engineer_provider,
                 )
                 .await
             } else {
@@ -639,17 +622,12 @@ async fn main() -> Result<()> {
                     &agent,
                     &task,
                     json,
-                    engineer_model,
                     mode,
                     timeout_seconds,
                     // #8031: single-agent run — no `delegate_to_agent`.
                     no_delegate,
-                    pm_model,
                     max_turns,
-                    cli::run_task::RunProviders {
-                        pm: pm_provider,
-                        engineer: engineer_provider,
-                    },
+                    models,
                 )
                 .await
                 {
