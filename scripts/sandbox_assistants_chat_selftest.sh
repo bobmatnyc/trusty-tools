@@ -9,10 +9,13 @@
 # What: runs the launcher from a caller environment (built with `env -i`)
 #   carrying fake secrets, with `--backend mock` and the repo's server.py.
 #   Cases:
-#     dry-run    console and mock print the pinned env names; nothing created
+#     dry-run    console and mock print the pinned env names; nothing created;
+#                console shows mock llm echo by default and passes
+#                `--mock-llm echo-wait` to the console launcher
 #     refusals   a relative python, a bad port, an invalid instance and a
-#                --dir under a dot-env-local file exit 1; an unknown argument,
-#                an unknown backend and console without binaries exit 2
+#                --dir under a dot-env-local file and an unknown --mock-llm
+#                exit 1; an unknown argument, an unknown backend, console
+#                without binaries and --mock-llm with --backend mock exit 2
 #     url        the printed URL is 127.0.0.1 and GET / answers 200
 #     threads    GET /api/threads answers 200
 #     cancel     a turn cancelled before its stream is saved `interrupted`,
@@ -80,6 +83,11 @@ expect_eq "dry-run mock exit" "$RC" 0
 expect_eq "dry-run env names" "$(sed -n 's/.*: server env -i (names): //p' "$TMP_ROOT/dry-mock.out")" "HOME PATH TRUSTY_SANDBOX"
 run dry-console --python "$PY" --console-bin "$PY" --ta-bin "$PY" --dir "$DRY" --dry-run
 expect_eq "dry-run console exit" "$RC" 0
+expect_eq "dry-run mock llm default" "$(sed -n 's/.*: mock llm: //p' "$TMP_ROOT/dry-console.out")" echo
+run dry-wait --python "$PY" --console-bin "$PY" --ta-bin "$PY" --dir "$DRY" --mock-llm echo-wait --dry-run
+expect_eq "dry-run echo-wait exit" "$RC" 0
+expect_eq "dry-run mock llm echo-wait" "$(sed -n 's/.*: mock llm: //p' "$TMP_ROOT/dry-wait.out")" echo-wait
+expect_eq "dry-run echo-wait passed on" "$(grep -c -- '--mock-llm echo-wait$' "$TMP_ROOT/dry-wait.out")" 1
 expect_eq "dry-run created nothing" "$(ls -A "$DRY")" ""
 
 # ── refusals ─────────────────────────────────────────────────────────────
@@ -98,6 +106,9 @@ expect_refusal env-local 1 --backend mock --python "$PY" --dir "$TMP_ROOT/envloc
 expect_refusal bad-backend 2 --backend nope --python "$PY"
 expect_refusal console-no-bins 2 --python "$PY" --dir "$DRY"
 expect_refusal bad-arg 2 --nope
+expect_refusal bad-mock-llm 1 --python "$PY" --console-bin "$PY" --ta-bin "$PY" --dir "$DRY" --mock-llm openrouter --dry-run
+expect_refusal two-word-mock-llm 1 --python "$PY" --console-bin "$PY" --ta-bin "$PY" --dir "$DRY" --mock-llm "echo echo-wait" --dry-run
+expect_refusal mock-backend-mock-llm 2 --backend mock --python "$PY" --dir "$DRY" --mock-llm echo
 
 # ── live, mock backend ───────────────────────────────────────────────────
 OUT="$TMP_ROOT/live.out"
