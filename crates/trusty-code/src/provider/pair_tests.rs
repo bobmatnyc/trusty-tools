@@ -204,6 +204,10 @@ fn pair_of_splits_every_required_pair() {
 /// What: Ergo caches the system prompt only (#12699), rejects temperature and
 /// needs 8192; Kimi K3 is a
 /// different row per backend; Qwen3 Coder Next does not replay reasoning.
+/// #12703: GLM on Bedrock caches the system prompt only; Kimi K3/K3.1 and
+/// Qwen3 Coder Next on Bedrock send no cache marker (Bedrock rejects it) and
+/// Kimi sends no temperature; the OpenRouter rows cache nothing and take
+/// temperature.
 /// Test: this test.
 #[test]
 fn pair_capabilities_cover_every_required_pair() {
@@ -212,13 +216,24 @@ fn pair_capabilities_cover_every_required_pair() {
     assert!(!ergo.temperature);
     assert_eq!(ergo.min_max_tokens, Some(8192));
 
-    for slug in [
-        "bedrock/us.moonshotai.kimi-k3",
-        "moonshotai/kimi-k3",
-        "z-ai/glm-5.3",
-    ] {
+    for slug in ["moonshotai/kimi-k3", "z-ai/glm-5.3"] {
         let caps = pair_capabilities(slug);
         assert!(caps.temperature && caps.cache.is_none(), "{slug}");
+        assert_eq!(caps.min_max_tokens, None, "{slug}");
+    }
+    for (slug, cache, temperature) in [
+        ("bedrock/us.moonshotai.kimi-k3", CachePlacement::NONE, false),
+        (
+            "bedrock/us.moonshotai.kimi-k3.1",
+            CachePlacement::NONE,
+            false,
+        ),
+        ("bedrock/qwen.qwen3-coder-next", CachePlacement::NONE, true),
+        ("bedrock/us.zai.glm-5.3", CachePlacement::SYSTEM, true),
+    ] {
+        let caps = pair_capabilities(slug);
+        assert_eq!(caps.cache, cache, "{slug}");
+        assert_eq!(caps.temperature, temperature, "{slug}");
         assert_eq!(caps.min_max_tokens, None, "{slug}");
     }
     let qwen = pair_capabilities("bedrock/us.qwen.qwen3-coder-next");

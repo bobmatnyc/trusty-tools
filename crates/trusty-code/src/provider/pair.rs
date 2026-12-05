@@ -232,9 +232,12 @@ type PairRow = (RouteProvider, &'static str, PairCapabilities);
 /// The pairs with known capabilities. A native id matches a row when it
 /// starts with the row's prefix, so dated or versioned ids match too.
 // #12518: Ergo facts are from MB1786 (#12453); #12699: Ergo takes one system
-// cache point (Stage 1, ~1,000 requests, 0 errors). The Kimi K3, Qwen3 Coder Next
-// and GLM 5.3 rows are conservative assumptions (no cache markers) until the
-// live check; the rejected-field retry covers a wrong `temperature` guess.
+// cache point (Stage 1, ~1,000 requests, 0 errors). #12703: GLM 5.3 on Bedrock
+// takes the same one system cache point (live: read after a tool call, 0
+// errors). Kimi K3/K3.1 and Qwen3 Coder Next on Bedrock reject it live, so they
+// send none; Kimi still reads from cache (Bedrock caches it without a marker).
+// The OpenRouter rows keep none. The rejected-field retry covers a wrong
+// `temperature` guess.
 const PAIRS: &[PairRow] = &[
     (
         RouteProvider::Bedrock,
@@ -251,8 +254,9 @@ const PAIRS: &[PairRow] = &[
         RouteProvider::Bedrock,
         "moonshotai.kimi-k3",
         PairCapabilities {
+            // #12703: Bedrock rejects Kimi's cachePoint and temperature fields.
             cache: CachePlacement::NONE,
-            temperature: true,
+            temperature: false,
             reasoning_replay: true,
             min_max_tokens: None,
         },
@@ -271,9 +275,21 @@ const PAIRS: &[PairRow] = &[
         RouteProvider::Bedrock,
         "qwen.qwen3-coder-next",
         PairCapabilities {
+            // #12703: Bedrock answers a system cachePoint with AccessDenied.
             cache: CachePlacement::NONE,
             temperature: true,
             reasoning_replay: false,
+            min_max_tokens: None,
+        },
+    ),
+    (
+        RouteProvider::Bedrock,
+        "zai.glm-5.3",
+        PairCapabilities {
+            // #12703: GLM had no Bedrock row; one system cache point, as Ergo.
+            cache: CachePlacement::SYSTEM,
+            temperature: true,
+            reasoning_replay: true,
             min_max_tokens: None,
         },
     ),

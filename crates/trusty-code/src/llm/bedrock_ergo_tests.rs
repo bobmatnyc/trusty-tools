@@ -545,6 +545,18 @@ fn tool_marked(request: &ChatRequest) -> bool {
 /// `overrides`: the `DailyDriver` placement, the forced-marker drops, pair
 /// shaping, then the transport's Ergo shaping, recorded by a stub.
 async fn sent_through_the_stack(request: ChatRequest, overrides: &RequestOverrides) -> ChatRequest {
+    let recorder = Recorder::default();
+    let opened = sent_through_the_stack_to(&recorder, request, overrides).await;
+    assert!(opened.is_ok());
+    recorder.only()
+}
+
+/// [`sent_through_the_stack`] into `transport`, answering what it answers.
+async fn sent_through_the_stack_to<A: InferenceAdapter>(
+    transport: &A,
+    request: ChatRequest,
+    overrides: &RequestOverrides,
+) -> Result<ChatStream, InferenceError> {
     use crate::agent_loop::cache_placement::{drop_unsendable, place, placement_for};
     let mut request = unmarked(request);
     let placement = placement_for(&request.model, HarnessMode::DailyDriver, overrides);
@@ -554,10 +566,7 @@ async fn sent_through_the_stack(request: ChatRequest, overrides: &RequestOverrid
     let tools = request.tools.as_mut();
     drop_unsendable(&model, overrides, &mut request.messages, tools, &dropped);
     let shaped = crate::provider::pair::shape_request_with(&request, overrides);
-    let recorder = Recorder::default();
-    let opened = chat_stream_omitting_rejected_fields(&recorder, &shaped, overrides).await;
-    assert!(opened.is_ok());
-    recorder.only()
+    chat_stream_omitting_rejected_fields(transport, &shaped, overrides).await
 }
 
 /// Why (#12699): with default config Ergo must get exactly one cache point,
@@ -610,9 +619,12 @@ async fn ergo_sends_no_cache_point_in_messages() {
 /// Why (#12699): the Ergo default must not change what any other pair is
 /// sent.
 /// What: for caching pairs (Opus, Nova on Bedrock; Claude on OpenRouter)
-/// and non-caching ones (Kimi K3 on Bedrock, GLM on OpenRouter), the default
+/// and non-caching ones (Kimi K3 and GLM on OpenRouter), the default
 /// placement is today's, pair shaping returns the request borrowed, and the
 /// whole stack sends a Bedrock pair's request byte-for-byte as built.
+/// #12703: the Bedrock Kimi and GLM rows changed, so their OpenRouter twins,
+/// Qwen3 Coder Next on Bedrock (row unchanged) and a Bedrock model with no
+/// row (DeepSeek) stand in for them.
 /// Test: this test.
 #[tokio::test]
 async fn non_ergo_pairs_are_sent_unchanged() {
@@ -620,8 +632,11 @@ async fn non_ergo_pairs_are_sent_unchanged() {
     let cases = [
         (OPUS, CachePlacement::DEFAULT_ON),
         (NOVA, CachePlacement::DEFAULT_ON),
+        ("bedrock/us.deepseek.r1-v1:0", CachePlacement::DEFAULT_ON),
+        ("bedrock/qwen.qwen3-coder-next", CachePlacement::NONE),
         ("anthropic/claude-sonnet-4-5", CachePlacement::DEFAULT_ON),
-        ("bedrock/us.moonshotai.kimi-k3", CachePlacement::NONE),
+        ("moonshotai/kimi-k3", CachePlacement::NONE),
+        ("qwen/qwen3-coder-next", CachePlacement::NONE),
         ("z-ai/glm-5.3", CachePlacement::NONE),
     ];
     let unset = RequestOverrides::default();
@@ -661,5 +676,115 @@ async fn explicit_placement_overrides_the_ergo_default() {
         let sent = sent_through_the_stack(request, &overrides).await;
         let placement = overrides.cache_placement;
         assert_eq!(cache_points(&sent), expected, "{placement:?}");
+    }
+}
+
+// ── #12703: GLM on Bedrock gets the system cache point; Kimi no temperature ─
+
+/// GLM 5.3 on Bedrock, the one pair #12703 moves to the system placement.
+const GLM: &str = "bedrock/us.zai.glm-5.3";
+
+/// Kimi on Bedrock; K3.1 matches the K3 row by prefix.
+const KIMI: [&str; 2] = [
+    "bedrock/us.moonshotai.kimi-k3",
+    "bedrock/us.moonshotai.kimi-k3.1",
+];
+
+/// A stand-in for Bedrock serving Kimi, answering as AWS did in the #12703
+/// live runs: any cache marker gets [`CACHE_POINT_REJECTION`], any
+/// `temperature` gets [`TEMPERATURE_REJECTION`] (#12517); the rest is accepted.
+#[derive(Default)]
+struct KimiConverse {
+    seen: Mutex<Vec<ChatRequest>>,
+}
+
+#[async_trait]
+impl InferenceAdapter for KimiConverse {
+    fn name(&self) -> &str {
+        "bedrock"
+    }
+
+    fn capabilities(&self) -> &ProviderCapabilities {
+        capabilities(ProviderId::Bedrock)
+    }
+
+    async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse, InferenceError> {
+        Err(rejection(request, "unary path unused"))
+    }
+
+    async fn chat_stream(&self, request: &ChatRequest) -> Result<ChatStream, InferenceError> {
+        self.seen.lock().expect("stub lock").push(request.clone());
+        let marked =
+            request.messages.iter().any(|m| m.cache_control.is_some()) || tool_marked(request);
+        if marked {
+            return Err(rejection(request, CACHE_POINT_REJECTION));
+        }
+        if request.temperature.is_some() {
+            return Err(rejection(request, TEMPERATURE_REJECTION));
+        }
+        Ok(Box::pin(futures_util::stream::empty::<
+            Result<ChatStreamEvent, InferenceError>,
+        >()))
+    }
+}
+
+/// Why (#12703): GLM on Bedrock had no row, so it got every cache marker
+/// (the Bedrock default); the live run took Ergo's one system cache point
+/// and read from it after a tool call.
+/// What: both masked tool-turn fixtures go through the default stack: one
+/// cache point right after the system prompt, none in messages, no tool
+/// marker.
+/// Test: this test.
+#[tokio::test]
+async fn bedrock_glm_sends_one_system_cache_point_after_tool_turns() {
+    let unset = RequestOverrides::default();
+    for fixture in [FIXTURE, SLOT20_FIXTURE] {
+        let request = with_long_system(request_from(fixture, GLM));
+        let sent = sent_through_the_stack(request, &unset).await;
+        assert_eq!(cache_points(&sent), (1, 0));
+        assert!(system_point_follows_prompt(&sent));
+        assert!(!tool_marked(&sent), "no tool cache point");
+    }
+}
+
+/// Why (#12703, #12517): Bedrock rejects Kimi's `temperature`, so each
+/// request cost a rejected attempt and a retry; the live run showed it
+/// rejects a cache point too, so none is sent.
+/// What: a Kimi K3 and K3.1 request with temperature 0 goes through the
+/// default stack into [`KimiConverse`] on both tool-turn fixtures: one
+/// request, no temperature, no cache point, accepted.
+/// Test: this test.
+#[tokio::test]
+async fn bedrock_kimi_is_sent_no_temperature_and_no_cache_point() {
+    let unset = RequestOverrides::default();
+    for model in KIMI {
+        for fixture in [FIXTURE, SLOT20_FIXTURE] {
+            let request = with_long_system(request_from(fixture, model));
+            assert_eq!(request.temperature, Some(0.0), "the fixture sets one");
+            let stub = KimiConverse::default();
+            let opened = sent_through_the_stack_to(&stub, request, &unset).await;
+            assert!(opened.is_ok(), "{model}: {:?}", opened.err());
+            let seen = stub.seen.lock().expect("stub lock").clone();
+            assert_eq!(seen.len(), 1, "{model}: no reject-and-retry");
+            assert_eq!(seen[0].temperature, None, "{model}");
+            assert_eq!(cache_points(&seen[0]), (0, 0), "{model}");
+        }
+    }
+}
+
+/// Why (#12703): `TCODE_CACHE_PLACEMENT` must still win over the changed
+/// rows.
+/// What: for GLM and Kimi K3 on Bedrock, the parallel-tool-results request
+/// through the stack: `none` sends no cache point; `messages` the two
+/// history points and no system one; `system` the system one.
+/// Test: this test.
+#[tokio::test]
+async fn explicit_placement_overrides_the_new_bedrock_defaults() {
+    for model in [GLM, KIMI[0]] {
+        for (placement, expected) in [("none", (0, 0)), ("messages", (0, 2)), ("system", (1, 0))] {
+            let request = with_long_system(fixture_request(model));
+            let sent = sent_through_the_stack(request, &forced(placement)).await;
+            assert_eq!(cache_points(&sent), expected, "{model} {placement}");
+        }
     }
 }
