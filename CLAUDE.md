@@ -45,8 +45,9 @@ caused: [test-ladder-baseline.md](docs/reference/test-ladder-baseline.md).
   launcher only (#9121): `sandbox_daemon.sh` (tm),
   `sandbox_search_daemon.sh` (trusty-search), `sandbox_code_daemon.sh`
   (tcode, #6637), `sandbox_secrets_console.sh` (trusty-secrets + console,
-  #9793), `sandbox_computer_daemon.sh` (trusty-computer, #11460) or
-  `sandbox_assistants_ask.sh` (`ta ask`, #11650)** — a hand-built daemon inherits bot tokens,
+  #9793), `sandbox_computer_daemon.sh` (trusty-computer, #11460),
+  `sandbox_assistants_ask.sh` (`ta ask`, #11650) or
+  `sandbox_assistants_chat.sh` (chat server, #12453)** — a hand-built daemon inherits bot tokens,
   loads the `.env.local` at or above its cwd (#9161), and reaches the
   per-user Keychain.
 - 🔴 **k8s, container work and builds run on EVO whenever possible** via
