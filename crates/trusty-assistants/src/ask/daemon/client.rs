@@ -317,9 +317,9 @@ pub(super) fn request_line(
     thread_request_line(question, usage_log, kind, None)
 }
 
-/// [`request_line`] with an optional thread (#12453 M23). A request with a
+/// The request line with an optional thread (#12453 M23). A request with a
 /// thread goes at [`THREAD_PROTOCOL_VERSION`]; without one its bytes are
-/// exactly [`request_line`]'s.
+/// exactly the test-only `request_line`'s.
 /// Test: `super::tests::a_thread_request_goes_at_version_3_and_writes_only_its_thread`.
 pub(super) fn thread_request_line(
     question: &str,
