@@ -212,9 +212,8 @@ impl ProjectBinding {
     /// implicit-binding bug this type exists to prevent — so it falls back to the
     /// USER-level location instead.
     /// What: bound ⇒ [`crate::agents::locate_agents_dir`] on the project root
-    /// (the `.claude/agents` → `.open-mpm/agents` convention). Projectless ⇒ the
-    /// same convention rooted at `$HOME`, i.e. `~/.claude/agents`, matching
-    /// Claude Code's user-level agents location. With no resolvable home
+    /// (the `.claude/agents` → `.open-mpm/agents` convention). Projectless ⇒
+    /// [`projectless_agents_dir_at`] on `$HOME`. With no resolvable home
     /// directory, degrades to a bare relative `.claude/agents` — which simply
     /// will not exist, surfacing as a normal "PM config error" rather than a panic.
     /// Test: `binding::tests::agents_dir_uses_project_root_when_bound`,
@@ -223,7 +222,7 @@ impl ProjectBinding {
         match self.root() {
             Some(root) => crate::agents::locate_agents_dir(root),
             Option::None => match dirs::home_dir() {
-                Some(home) => crate::agents::locate_agents_dir(&home),
+                Some(home) => projectless_agents_dir_at(&home),
                 Option::None => PathBuf::from(".claude").join("agents"),
             },
         }
@@ -315,6 +314,23 @@ pub fn is_git_worktree(root: &Path) -> bool {
         .output()
         .map(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == "true")
         .unwrap_or(false)
+}
+
+/// A projectless daemon's disk agents directory under `home`.
+///
+/// Why: outside a tm session tcode reads no agents from an implicit
+/// `~/.claude` (owner ruling D3g, #12779); the user tier
+/// (`crate::paths::mpm::user_tier_dirs`) already carries the MPM tier and any
+/// explicitly configured Claude dir.
+/// What: `<home>/.trusty-code/agents`, tcode's own directory, never the
+/// `.claude` or `.open-mpm` fallback. Read-only: tcode never creates it, and
+/// `agents.create`/`agents.delete` refuse on a projectless daemon; it is read
+/// only when an operator creates it by hand.
+/// Test: `binding::tests::projectless_agents_dir_is_user_level`,
+/// `binding::tests::projectless_lists_no_home_claude_agent`.
+pub fn projectless_agents_dir_at(home: &Path) -> PathBuf {
+    // #12779: no `.claude` compatibility fallback when projectless.
+    home.join(crate::paths::TRUSTY_CODE_DIRNAME).join("agents")
 }
 
 #[cfg(test)]

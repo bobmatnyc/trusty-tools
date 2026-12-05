@@ -334,8 +334,8 @@ pub enum ResolveAgentError {
 /// instead of the disk/embedded precedence below: plugin agents are an
 /// independent, additive tier, never falling back to (or being shadowed
 /// by) disk/embedded resolution of the bare local name.
-/// #12707: the process's user tier (Claude Code user dir, then trusty-mpm's
-/// config folder) is consulted between the disk and the embedded roster; see
+/// #12707: the process's user tier (an explicit Claude Code user dir, then
+/// trusty-mpm's config folder; #12779) is consulted between the disk and the embedded roster; see
 /// [`resolve_agent_with_user_tier`].
 /// Test: `resolve_agent_disk_wins_over_embedded`,
 /// `resolve_agent_falls_back_to_embedded_when_disk_misses`,
