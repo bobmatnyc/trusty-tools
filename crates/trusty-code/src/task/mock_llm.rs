@@ -119,6 +119,8 @@ pub const MOCK_LLM_ECHO_SLOW: &str = "echo-slow";
 /// `task::mock_llm::tests::real_client_builds_without_openrouter_key`.
 pub fn build_llm_client() -> Result<Arc<dyn InferenceAdapter>, RpcError> {
     match std::env::var(MOCK_LLM_ENV).ok().as_deref() {
+        // #12655: live-check mock recording each request's time and tools.
+        Some(MOCK_LLM_RECORD) => return Ok(Arc::new(RecordingEchoLlmClient::from_env())),
         Some(MOCK_LLM_ECHO) => return Ok(Arc::new(EchoLlmClient::new())),
         Some(MOCK_LLM_ECHO_FANOUT) => return Ok(Arc::new(FanoutEchoLlmClient::new())),
         Some(MOCK_LLM_ECHO_RECALL) => return Ok(Arc::new(RecallEchoLlmClient::new())),
@@ -624,6 +626,11 @@ pub use mock_llm_wait::{
     MOCK_LLM_ECHO_WAIT, WAIT_ECHO_ANSWER, WAIT_SLICE, WAIT_SLICES, WAIT_TOOL_NAME,
     WaitEchoLlmClient,
 };
+
+/// [`RecordingEchoLlmClient`] (#12655), split out for the 500-SLOC cap.
+#[path = "mock_llm_record.rs"]
+mod mock_llm_record;
+pub use mock_llm_record::{MOCK_LLM_RECORD, MOCK_LLM_RECORD_LOG_ENV, RecordingEchoLlmClient};
 
 /// Serializes every test in this crate that sets/reads the process-wide
 /// [`MOCK_LLM_ENV`] var — `cargo test` runs tests in parallel within one

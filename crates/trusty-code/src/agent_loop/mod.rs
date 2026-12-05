@@ -37,7 +37,7 @@
 //! [`AgentLoop::run_with_transcript`]: crate::agent_loop::AgentLoop::run_with_transcript
 
 // #12518: per-run cache placement.
-mod cache_placement;
+pub(crate) mod cache_placement;
 #[cfg(test)]
 mod cache_placement_tests;
 mod cadence;
@@ -1037,10 +1037,10 @@ impl AgentLoop {
     /// resolved `Provider::supports_prompt_caching` so a model/backend whose
     /// `cache_control` passthrough hasn't been verified never receives the
     /// marker.
-    /// What: all three markers only when `self.config.mode ==
-    /// HarnessMode::DailyDriver` AND `crate::provider::pair_capabilities(&self.config.model)
-    /// .prompt_caching` is `true` (#12518; the backend's own answer for a
-    /// pair with no table row); a run-forced placement wins
+    /// What: when `self.config.mode == HarnessMode::DailyDriver`, the markers
+    /// `crate::provider::pair_capabilities(&self.config.model).cache` names
+    /// (#12518, #12699; the backend's own answer for a pair with no table
+    /// row), else none; a run-forced placement wins
     /// (`cache_placement::placement_for`).
     /// Test: `agent_loop::tests::daily_driver_anthropic_model_marks_cache_breakpoints`,
     /// `agent_loop::tests::daily_driver_bedrock_model_marks_cache_breakpoints`,

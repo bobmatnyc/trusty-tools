@@ -9,9 +9,12 @@
 //! MB1786 every accepted Ergo call cost two rejected attempts (the cachePoint
 //! and temperature retries in `super::without_rejected_field`), and slot 20
 //! failed on the placement answer. Opus and Nova accept all three.
-//! What: [`placed_for_model`] sends an Ergo request with no cache marker and
-//! no temperature, so the first request is the accepted one; every other
-//! request passes through borrowed and unchanged.
+//! #12699: the Stage 1 study (#12518) found Ergo now takes one cache point
+//! after the system prompt, on tool-result turns too (~1,000 requests, 0
+//! errors), so that one is kept.
+//! What: [`placed_for_model`] sends an Ergo request with no temperature and
+//! no cache marker except the system prompt's, so the first request is the
+//! accepted one; every other request passes through borrowed and unchanged.
 //! Test: `bedrock::ergo_tests::*`.
 
 use std::borrow::Cow;
@@ -42,9 +45,10 @@ pub(super) fn names_ergo(model: &str) -> bool {
 
 /// `request` shaped for the fields its model accepts.
 ///
-/// What: for an Ergo model carrying any cache marker (system prompt,
-/// history, tool list) or a temperature, a copy with every marker and the
-/// temperature cleared. Any other request is returned borrowed.
+/// What: for an Ergo model carrying a history or tool-list cache marker, or
+/// a temperature, a copy with those markers and the temperature cleared; the
+/// system prompt's marker is kept (#12699). Any other request is returned
+/// borrowed.
 /// (#12518) Under a forced cache placement the markers are kept and only the
 /// temperature is cleared.
 /// Test: `bedrock::ergo_tests::ergo_slot20_tool_then_user_turn_is_one_accepted_request`,
@@ -56,19 +60,38 @@ pub(super) fn placed_for_model<'a>(
     request: &'a ChatRequest,
     overrides: &RequestOverrides,
 ) -> Cow<'a, ChatRequest> {
-    // #12453: Ergo rejects every cachePoint and every temperature (MB1786
-    // slot 20), so send neither rather than spend two rejected attempts.
+    // #12453: Ergo rejects a cachePoint after a tool result and every
+    // temperature (MB1786 slot 20), so send neither rather than spend two
+    // rejected attempts. #12699: the system prompt's cache point is kept.
     // #12518: a forced placement is the probe, so its markers go as placed.
-    let strip_cache = !overrides.cache_forced() && super::carries_cache_markers(request);
+    let strip_cache = !overrides.cache_forced() && carries_non_system_markers(request);
     let shaped = names_ergo(&request.model) && (strip_cache || request.temperature.is_some());
     if !shaped {
         return Cow::Borrowed(request);
     }
-    let mut placed = if strip_cache {
-        super::without_cache_markers(request)
-    } else {
-        request.clone()
-    };
+    let mut placed = request.clone();
+    if strip_cache {
+        for message in placed.messages.iter_mut().filter(|m| m.role != "system") {
+            message.cache_control = None;
+        }
+        for tool in placed.tools.iter_mut().flatten() {
+            tool.function.cache_control = None;
+        }
+    }
     placed.temperature = None;
     Cow::Owned(placed)
+}
+
+/// Whether a history message or a tool carries a cache marker — every
+/// source of a `cachePoint` except the system prompt.
+pub(super) fn carries_non_system_markers(request: &ChatRequest) -> bool {
+    request
+        .messages
+        .iter()
+        .any(|m| m.role != "system" && m.cache_control.is_some())
+        || request
+            .tools
+            .iter()
+            .flatten()
+            .any(|t| t.function.cache_control.is_some())
 }

@@ -11,7 +11,7 @@
 //! run). Unset, every setting leaves today's request unchanged; a set value
 //! tcode cannot read fails the run before any model call ([`InvalidOverride`]):
 //! - [`CACHE_PLACEMENT_ENV`]: a [`CachePlacement`]. Set, it replaces the
-//!   pair table's caching answer for every model, and the request shaping
+//!   pair table's placement for every model, and the request shaping
 //!   below the agent loop keeps the markers it places.
 //! - [`CONTEXT_WINDOW_ENV`]: `1m` makes `resolve_context_window` answer
 //!   1,000,000 for Claude and Ergo on Bedrock and, for Claude, adds the
@@ -77,6 +77,11 @@ impl CachePlacement {
         tools: true,
         messages: true,
         user: false,
+    };
+    /// The system prompt only (#12699: Ergo's default on Bedrock).
+    pub const SYSTEM: Self = Self {
+        system: true,
+        ..Self::NONE
     };
 
     /// Whether this places no marker at all.

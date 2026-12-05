@@ -72,7 +72,7 @@ pub(crate) fn apply(
     cx: &Context<'_>,
 ) -> Result<(Vec<BatchEvent>, Vec<Archived>), LedgerError> {
     match op {
-        Op::Add(a) => Ok((vec![apply_add(st, a)?], Vec::new())),
+        Op::Add(a) => Ok((vec![apply_add(st, a, cx.now)?], Vec::new())),
         Op::Update(u) => Ok((apply_update(st, u)?, Vec::new())),
         Op::Close(c) => {
             let u = UpdateOp {
@@ -135,7 +135,9 @@ pub(crate) fn add_fields(a: &AddOp) -> Result<(Opts, String), LedgerError> {
     Ok((Opts::List(list.collect()), finish))
 }
 
-fn apply_add(st: &mut State, a: &AddOp) -> Result<BatchEvent, LedgerError> {
+/// Adds one G, D, A or T record, as `datg_ops.py` `apply_add` does; a T is
+/// stamped `created` with the commit's minute (#11101).
+fn apply_add(st: &mut State, a: &AddOp, now: &Now) -> Result<BatchEvent, LedgerError> {
     if a.kind == Prefix::Brief {
         return Err(bad("kind must be G, D, A or T"));
     }
@@ -174,6 +176,8 @@ fn apply_add(st: &mut State, a: &AddOp) -> Result<BatchEvent, LedgerError> {
             };
             let (id, title, to) = (id.clone(), title.clone(), a.to.clone().unwrap_or_default());
             let (outcome, extra) = (String::new(), Extra::new());
+            // #12693: the #11101 `created` stamp, `now_iso()` in datg_ops.py.
+            let created = Some(now.minute.clone());
             st.tasks.push(Task {
                 id,
                 goal,
@@ -181,6 +185,7 @@ fn apply_add(st: &mut State, a: &AddOp) -> Result<BatchEvent, LedgerError> {
                 status,
                 to,
                 outcome,
+                created,
                 extra,
             });
         }

@@ -2,7 +2,7 @@
 # Regenerate with: bash scripts/check_context_budget.sh --update
 # Growing TOTAL past 5%, or one file past 10%, fails the gate until
 # the growth is recorded here in the same PR.
-CLAUDE.md	12767
+CLAUDE.md	14279
 content/instructions/sections/README.md	13745
 content/instructions/sections/agent-delegation.md	1523
 content/instructions/sections/agent-routing.md	586

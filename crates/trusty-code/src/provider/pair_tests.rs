@@ -2,6 +2,7 @@
 
 use super::pair::*;
 use crate::llm::{CacheControl, ChatMessage, ChatRequest};
+use crate::provider::CachePlacement;
 
 /// A one-message request for `model` with a cache marker and temperature 0.
 fn request(model: &str, max_tokens: Option<u32>) -> ChatRequest {
@@ -200,13 +201,15 @@ fn pair_of_splits_every_required_pair() {
 
 /// Why: the table must cover caching, temperature, reasoning replay and
 /// minimum `max_tokens` for each required pair.
-/// What: Ergo rejects caching and temperature and needs 8192; Kimi K3 is a
+/// What: Ergo caches the system prompt only (#12699), rejects temperature and
+/// needs 8192; Kimi K3 is a
 /// different row per backend; Qwen3 Coder Next does not replay reasoning.
 /// Test: this test.
 #[test]
 fn pair_capabilities_cover_every_required_pair() {
     let ergo = pair_capabilities("bedrock/us.amazon.ergo-1.0");
-    assert!(!ergo.prompt_caching && !ergo.temperature);
+    assert_eq!(ergo.cache, CachePlacement::SYSTEM);
+    assert!(!ergo.temperature);
     assert_eq!(ergo.min_max_tokens, Some(8192));
 
     for slug in [
@@ -215,7 +218,7 @@ fn pair_capabilities_cover_every_required_pair() {
         "z-ai/glm-5.3",
     ] {
         let caps = pair_capabilities(slug);
-        assert!(caps.temperature && !caps.prompt_caching, "{slug}");
+        assert!(caps.temperature && caps.cache.is_none(), "{slug}");
         assert_eq!(caps.min_max_tokens, None, "{slug}");
     }
     let qwen = pair_capabilities("bedrock/us.qwen.qwen3-coder-next");
@@ -228,25 +231,36 @@ fn pair_capabilities_cover_every_required_pair() {
 /// Test: this test.
 #[test]
 fn unlisted_pairs_keep_backend_defaults() {
-    assert!(pair_capabilities("bedrock/us.anthropic.claude-sonnet-4-6").prompt_caching);
-    assert!(pair_capabilities("anthropic/claude-sonnet-4-5").prompt_caching);
+    for slug in [
+        "bedrock/us.anthropic.claude-sonnet-4-6",
+        "anthropic/claude-sonnet-4-5",
+    ] {
+        assert_eq!(pair_capabilities(slug).cache, CachePlacement::DEFAULT_ON);
+    }
     let plain = pair_capabilities("openai/gpt-4o-mini");
-    assert!(!plain.prompt_caching && plain.temperature && plain.reasoning_replay);
+    assert!(plain.cache.is_none() && plain.temperature && plain.reasoning_replay);
     assert_eq!(plain.min_max_tokens, None);
 }
 
-/// Why: Ergo must be sent max_tokens >= 8192, no temperature, no cache
-/// marker, on the first request.
-/// What: a 4096 cap is raised; an absent cap is set; a larger one is kept.
+/// Why: Ergo must be sent max_tokens >= 8192, no temperature, and no cache
+/// marker but the system prompt's (#12699), on the first request.
+/// What: a 4096 cap is raised; an absent cap is set; a larger one is kept;
+/// the system marker stays and a user-turn marker is cleared.
 /// Test: this test.
 #[test]
 fn shape_request_applies_ergo_caps() {
     for (given, expected) in [(Some(4096), 8192), (None, 8192), (Some(16_000), 16_000)] {
-        let req = request("bedrock/us.amazon.ergo-1.0", given);
+        let mut req = request("bedrock/us.amazon.ergo-1.0", given);
+        req.messages[1].cache_control = Some(CacheControl::ephemeral());
         let shaped = shape_request(&req);
         assert_eq!(shaped.max_tokens, Some(expected), "{given:?}");
         assert_eq!(shaped.temperature, None);
-        assert!(shaped.messages.iter().all(|m| m.cache_control.is_none()));
+        let marked: Vec<bool> = shaped
+            .messages
+            .iter()
+            .map(|m| m.cache_control.is_some())
+            .collect();
+        assert_eq!(marked, vec![true, false], "{given:?}");
     }
 }
 

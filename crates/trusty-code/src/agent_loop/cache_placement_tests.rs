@@ -49,8 +49,8 @@ fn marked(placement: CachePlacement) -> Vec<bool> {
 }
 
 /// Why (#12518): with no override, today's placement must not change: Opus
-/// caches system, tools and history; Ergo caches nothing; Parity never
-/// caches.
+/// caches system, tools and history; Ergo the system prompt only (#12699);
+/// Parity never caches.
 /// What: `placement_for` under default overrides for each pair and mode.
 /// Test: this test.
 #[test]
@@ -62,6 +62,10 @@ fn default_placement_follows_the_pair_table() {
     );
     assert_eq!(
         placement_for(ERGO, HarnessMode::DailyDriver, &unset),
+        CachePlacement::SYSTEM
+    );
+    assert_eq!(
+        placement_for(ERGO, HarnessMode::Parity, &unset),
         CachePlacement::NONE
     );
     assert_eq!(
