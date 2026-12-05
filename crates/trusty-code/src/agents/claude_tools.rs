@@ -165,13 +165,26 @@ pub(crate) fn apply_claude_tools_fallback(config: &mut AgentConfig, meta: &Agent
 /// What: [`apply_claude_tools_fallback`]'s precedence, with [`ROSTER_FLOOR`]:
 /// `tcode_tools:` wins, no `tools:` leaves the allowlist unset (every tool),
 /// otherwise the translation plus `use_skill` and `finish_task`.
+/// An [`UNRESTRICTED_ROSTER_AGENTS`] agent is left untouched.
 /// Test: `roster_grant_adds_use_skill_and_finish_task`,
 /// `roster_grant_of_only_unmapped_tools_is_not_unrestricted`,
 /// `roster_agent_without_tools_line_stays_unrestricted`,
-/// `assets::tests::roster_agents_take_their_grant_from_their_tools_line`.
+/// `assets::tests::roster_agents_take_their_grant_from_their_tools_line`,
+/// `assets::tests::research_remains_unrestricted`.
 pub(crate) fn apply_roster_tools_grant(config: &mut AgentConfig, meta: &AgentMetadata) {
+    // See #2958
+    if UNRESTRICTED_ROSTER_AGENTS.contains(&config.agent.name.as_str()) {
+        return;
+    }
     apply_with(config, meta, |claude| translate(claude, ROSTER_FLOOR));
 }
+
+/// Roster agents whose `tools:` line is not applied: they keep every tool.
+///
+/// Why: owner ruling 2026-07-18 (#2958): `research` builds reports rather
+/// than issuing verdicts, so it stays unrestricted (Architect, #12707).
+/// Test: `assets::tests::research_remains_unrestricted`.
+const UNRESTRICTED_ROSTER_AGENTS: &[&str] = &["research"];
 
 /// The precedence both callers share: `tcode_tools:` wins; no `tools:` is a
 /// no-op; else `allowlist` of the `tools:` grant.

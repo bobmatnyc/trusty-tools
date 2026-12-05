@@ -250,6 +250,30 @@ fn roster_agents_take_their_grant_from_their_tools_line() {
     assert!(qa.iter().any(|t| t == "bash"), "qa must run bash: {qa:?}");
 }
 
+/// `research` stays unrestricted (`tools.allowed: None`, every tool) although
+/// every other roster agent takes its `tools:` line, per the 2026-07-18 owner
+/// ruling (#2958) the Architect kept for #12707.
+///
+/// Why: pins that the named exception survives the roster grant, and that it
+/// does not cost `research` its Bedrock Ergo model (#12714).
+/// What: composes `research` and asserts `cfg.tools.allowed` is `None` and
+/// its resolved model is `bedrock/us.amazon.ergo-1.0`.
+/// Test: this test.
+#[test]
+fn research_remains_unrestricted() {
+    let cfg = project_embedded_md_with_extends("research")
+        .unwrap_or_else(|e| panic!("failed to compose 'research': {e}"));
+    assert_eq!(
+        crate::provider::resolve_model(&cfg, None),
+        "bedrock/us.amazon.ergo-1.0"
+    );
+    assert_eq!(
+        cfg.tools.and_then(|t| t.allowed),
+        None,
+        "'research' must remain unrestricted (#2958)"
+    );
+}
+
 /// #12714: tcode's `research` role runs on Amazon Ergo on Bedrock; the
 /// engineer role keeps its model (#12707 ported this from the retired fork).
 ///
@@ -897,7 +921,7 @@ fn pm_card_names_no_tool_the_delegate_mode_pm_lacks() {
 /// resolves each, asserts a non-empty prompt, asserts `cfg.agent.role` equals
 /// the card's `role:` line, and asserts `cfg.tools.allowed` equals the card's
 /// declared grant: `tcode_tools:` when present, else its Claude Code `tools:`
-/// line translated as the roster translates it (#12707).
+/// line translated as the roster translates it (#12707); `research` none (#2958).
 /// Test: this test.
 #[test]
 fn supporting_agents_resolve_with_their_declared_tool_grant() {
@@ -914,9 +938,15 @@ fn supporting_agents_resolve_with_their_declared_tool_grant() {
             frontmatter_value(card, "role"),
             "'{name}' must arrive carrying the role its card declares"
         );
+        // See #2958: research keeps every tool (`research_remains_unrestricted`).
+        let declared = if name == "research" {
+            None
+        } else {
+            declared_tool_grant(card)
+        };
         assert_eq!(
             cfg.tools.and_then(|t| t.allowed),
-            declared_tool_grant(card),
+            declared,
             "'{name}' projects a tool grant its card did not declare (#8199)"
         );
     }
