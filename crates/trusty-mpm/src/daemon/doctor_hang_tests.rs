@@ -10,6 +10,7 @@
 //! starts the test binary again as a child whose own `PATH` carries warm,
 //! hanging `git`/`ps`/`tmux` stubs, and holds `run_doctor` there to 20 s.
 //! Test: `run_doctor_returns_timeout_rows_when_git_ps_and_tmux_hang_12689`,
+//! `run_doctor_in_a_rust_project_returns_timeout_rows_when_git_hangs_12689`,
 //! `run_doctor_produces_eighty_five_checks`.
 
 use std::path::Path;
@@ -106,6 +107,7 @@ fn run_doctor_returns_timeout_rows_when_git_ps_and_tmux_hang_12689() {
     hung_battery_test(
         "daemon::doctor::hang_tests::run_doctor_returns_timeout_rows_when_git_ps_and_tmux_hang_12689",
         false,
+        false,
     );
 }
 
@@ -119,6 +121,20 @@ fn run_doctor_in_a_project_returns_timeout_rows_when_git_hangs_12689() {
     hung_battery_test(
         "daemon::doctor::hang_tests::run_doctor_in_a_project_returns_timeout_rows_when_git_hangs_12689",
         true,
+        false,
+    );
+}
+
+/// #12689 regression (Fail-Open Check): the same in a Rust project (a
+/// `Cargo.toml` beside `.git`), so `rust_build_env` reads `origin` under the
+/// hanging `git` too. Its blocking task must end at the probe budget, so the
+/// runtime's drop stays under 5 s, and the row reads `Unknown`.
+#[test]
+fn run_doctor_in_a_rust_project_returns_timeout_rows_when_git_hangs_12689() {
+    hung_battery_test(
+        "daemon::doctor::hang_tests::run_doctor_in_a_rust_project_returns_timeout_rows_when_git_hangs_12689",
+        true,
+        true,
     );
 }
 
@@ -128,9 +144,9 @@ fn run_doctor_in_a_project_returns_timeout_rows_when_git_hangs_12689() {
 /// write warm hanging `git`/`ps`/`tmux` stubs and a failing `gh`, start this
 /// test binary on `test_name` with those stubs first on its `PATH`, a temp
 /// `$HOME` and dead sidecar sockets, and wait at most 60 s for it to pass.
-fn hung_battery_test(test_name: &str, in_project: bool) {
+fn hung_battery_test(test_name: &str, in_project: bool, rust: bool) {
     if std::env::var_os(CHILD_ENV).is_some() {
-        return hung_battery_in_this_process(in_project);
+        return hung_battery_in_this_process(in_project, rust);
     }
     let dir = crate::test_support::hermetic_temp_dir();
     let (home, bin) = (dir.path().join("home"), dir.path().join("bin"));
@@ -168,6 +184,10 @@ fn hung_battery_test(test_name: &str, in_project: bool) {
     if in_project {
         let project = dir.path().join("project");
         std::fs::create_dir_all(project.join(".git")).expect("project .git");
+        if rust {
+            let manifest = "[package]\nname = \"x\"\nversion = \"0.1.0\"\n";
+            std::fs::write(project.join("Cargo.toml"), manifest).expect("Cargo.toml");
+        }
         let base = dir.path().join("repos").join("owner").join("repo");
         std::fs::create_dir_all(base.join(".git")).expect("base clone .git");
         for n in 0..5 {
@@ -195,7 +215,7 @@ fn hung_battery_test(test_name: &str, in_project: bool) {
 /// here can fire even when the battery blocks its runtime thread. The runtime
 /// drop is timed too: a hung child no one killed would hold it. Every row
 /// whose subprocess hung must read `Unknown`.
-fn hung_battery_in_this_process(in_project: bool) {
+fn hung_battery_in_this_process(in_project: bool, rust: bool) {
     let project = std::env::var_os(PROJECT_ENV).map(std::path::PathBuf::from);
     let repos = std::env::var_os(REPOS_ENV).map(std::path::PathBuf::from);
     let (tx, rx) = std::sync::mpsc::channel();
@@ -230,6 +250,9 @@ fn hung_battery_in_this_process(in_project: bool) {
             "push_guard",
             "owner_config",
         ]);
+    }
+    if rust {
+        hung.push("rust_build_env");
     }
     if cfg!(target_os = "macos") {
         hung.push("tmux_priority");

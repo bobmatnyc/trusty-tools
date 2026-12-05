@@ -117,14 +117,45 @@ thread_local! {
 /// Test: `inline_rows_pay_one_git_budget_then_short_circuit_12689`,
 /// `run_doctor_in_a_project_returns_timeout_rows_when_git_hangs_12689`.
 pub fn inline_rows<T>(hung: &mut bool, rows: impl FnOnce() -> T) -> T {
-    let scope = ROW_SCOPE.with(|s| s.replace(true));
-    let timed_out = CHILD_TIMED_OUT.with(|t| t.replace(false));
-    let inline = INLINE_GIT_HUNG.with(|h| h.replace(Some(*hung)));
+    let marks = RowMarks::enter(Some(*hung));
     let out = rows();
-    *hung = INLINE_GIT_HUNG.with(|h| h.replace(inline)) == Some(true);
-    CHILD_TIMED_OUT.with(|t| t.set(timed_out));
-    ROW_SCOPE.with(|s| s.set(scope));
+    *hung = INLINE_GIT_HUNG.with(std::cell::Cell::get) == Some(true);
+    drop(marks);
     out
+}
+
+/// The thread's row marks before a scope, restored when the scope ends (#12689).
+///
+/// Why: a row that panics on a reused blocking-pool thread must not leave
+/// `ROW_SCOPE`, `CHILD_TIMED_OUT` or `INLINE_GIT_HUNG` set for the next task.
+/// What: [`RowMarks::enter`] sets the row scope, clears the timeout mark and,
+/// for `Some`, sets the inline mark; `Drop` puts back the values it found,
+/// on a normal return and while unwinding alike.
+/// Test: `a_panicking_row_leaves_no_marks_behind_12689`.
+struct RowMarks {
+    scope: bool,
+    timed_out: bool,
+    inline: Option<Option<bool>>,
+}
+
+impl RowMarks {
+    fn enter(inline: Option<bool>) -> Self {
+        Self {
+            scope: ROW_SCOPE.with(|s| s.replace(true)),
+            timed_out: CHILD_TIMED_OUT.with(|t| t.replace(false)),
+            inline: inline.map(|hung| INLINE_GIT_HUNG.with(|h| h.replace(Some(hung)))),
+        }
+    }
+}
+
+impl Drop for RowMarks {
+    fn drop(&mut self) {
+        if let Some(inline) = self.inline {
+            INLINE_GIT_HUNG.with(|h| h.set(inline));
+        }
+        CHILD_TIMED_OUT.with(|t| t.set(self.timed_out));
+        ROW_SCOPE.with(|s| s.set(self.scope));
+    }
 }
 
 /// Run one doctor row so that any child it started past its budget makes the
@@ -139,11 +170,11 @@ pub fn inline_rows<T>(hung: &mut bool, rows: impl FnOnce() -> T) -> T {
 /// Test: `a_row_whose_child_timed_out_is_unknown`,
 /// `a_hung_git_probe_is_unobserved_within_its_budget_12689`.
 pub fn unknown_on_timeout(check: &str, row: impl FnOnce() -> DoctorCheck) -> DoctorCheck {
-    let scope = ROW_SCOPE.with(|s| s.replace(true));
-    let timed_out = CHILD_TIMED_OUT.with(|t| t.replace(false));
+    // #12689: restored by `Drop`, so a panicking row leaves no marks behind.
+    let marks = RowMarks::enter(None);
     let out = row();
-    let this_row_timed_out = CHILD_TIMED_OUT.with(|t| t.replace(timed_out));
-    ROW_SCOPE.with(|s| s.set(scope));
+    let this_row_timed_out = row_timed_out();
+    drop(marks);
     if this_row_timed_out {
         timeout_row(check, CHILD_BUDGET)
     } else {
@@ -393,6 +424,27 @@ mod tests {
         let took = started.elapsed();
         assert_eq!(row.status, CheckStatus::Unknown, "{}", row.message);
         assert!(took < GIT_PROBE_BUDGET + Duration::from_secs(2), "{took:?}");
+    }
+
+    /// #12689: a row that panics inside either scope leaves the thread's
+    /// marks as it found them.
+    #[test]
+    fn a_panicking_row_leaves_no_marks_behind_12689() {
+        let row = std::panic::catch_unwind(|| {
+            unknown_on_timeout("output_style", || {
+                note_child_timeout();
+                panic!("probe panicked")
+            })
+        });
+        assert!(row.is_err());
+        let inline = std::panic::catch_unwind(|| {
+            let mut hung = true;
+            inline_rows(&mut hung, || panic!("inline row panicked"))
+        });
+        assert!(inline.is_err());
+        assert!(!in_doctor_row(), "ROW_SCOPE left set");
+        assert!(!row_timed_out(), "CHILD_TIMED_OUT left set");
+        assert_eq!(INLINE_GIT_HUNG.with(std::cell::Cell::get), None);
     }
 
     /// #12689: a killed child ends its blocking task before the row times out.
