@@ -274,47 +274,79 @@ fn research_remains_unrestricted() {
     );
 }
 
-/// #12714: tcode's `research` role runs on Amazon Ergo on Bedrock; the
-/// engineer role keeps its model (#12707 ported this from the retired fork).
+/// Composes roster agent `name`, asserts it resolves to Bedrock Ergo and
+/// routes to Bedrock, and that its prompt still holds the shared body.
 ///
-/// Why: the owner moved only the research role to Ergo (#12714); Bedrock
-/// routes only the full model id, so a short alias would not reach Ergo.
-/// #12707 composes `research` from the shared card, whose `model:` is
-/// `sonnet`, so the override must survive the move.
-/// What: composes `research` and `engineer` through the embedded roster and
-/// resolves each through `provider::resolve_model`. `research` must resolve to
-/// `bedrock/us.amazon.ergo-1.0` and route to Bedrock, and its prompt must
-/// still hold the shared body; `engineer` keeps its shared card's model.
-/// Test: this test.
-#[test]
-fn research_selects_bedrock_ergo_and_engineer_is_unchanged() {
-    assert!(ROSTER_MODEL_OVERRIDES.contains(&("research", "bedrock/us.amazon.ergo-1.0")));
-    let research = project_embedded_md_with_extends("research")
-        .unwrap_or_else(|e| panic!("failed to compose 'research': {e}"));
-    let resolved = crate::provider::resolve_model(&research, None);
-    assert_eq!(resolved, "bedrock/us.amazon.ergo-1.0");
+/// Why: a [`ROSTER_MODEL_OVERRIDES`] entry must change the model line only
+/// (#12714, #12707).
+/// What: `provider::resolve_model` must answer `bedrock/us.amazon.ergo-1.0`;
+/// the shared body, rewritten only as the composer rewrites it, must appear in
+/// the composed prompt.
+/// Test: `research_selects_bedrock_ergo`, `engineer_selects_bedrock_ergo`.
+fn assert_composes_on_bedrock_ergo_with_shared_body(name: &str) {
+    let cfg = project_embedded_md_with_extends(name)
+        .unwrap_or_else(|e| panic!("failed to compose '{name}': {e}"));
+    let resolved = crate::provider::resolve_model(&cfg, None);
+    assert_eq!(resolved, "bedrock/us.amazon.ergo-1.0", "'{name}' model");
     assert_eq!(
         crate::provider::pair::routed_provider(&resolved),
         crate::provider::RouteProvider::Bedrock
     );
     // A2: the shared body, rewritten only as the composer rewrites it.
     let refs = crate::agents::skill_refs::user_skill_refs_dir();
-    let raw = crate::agents::skill_refs::resolve_skill_refs(&card_source("research"), &refs);
+    let raw = crate::agents::skill_refs::resolve_skill_refs(&card_source(name), &refs);
     let shared = crate::agents::md_loader::extract_body(&raw);
     let shared = trusty_agents_common::agents::rule_marker::strip_rule_markers(&shared);
     assert!(
-        research.system_prompt.content.contains(shared.trim()),
-        "research must keep the shared body"
+        cfg.system_prompt.content.contains(shared.trim()),
+        "'{name}' must keep the shared body"
     );
+}
 
-    let engineer = project_embedded_md_with_extends("engineer")
-        .unwrap_or_else(|e| panic!("failed to compose 'engineer': {e}"));
-    assert_eq!(
-        engineer.agent.model,
-        frontmatter_value(&card_source("engineer"), "model"),
-        "engineer keeps its shared card's model"
-    );
-    assert!(!crate::provider::resolve_model(&engineer, None).contains("ergo"));
+/// #12714: tcode's `research` role runs on Amazon Ergo on Bedrock.
+///
+/// Why: Bedrock routes only the full model id, so a short alias would not
+/// reach Ergo. #12707 composes `research` from the shared card, whose
+/// `model:` is `sonnet`, so the override must survive the move.
+/// What: asserts the override entry, then
+/// [`assert_composes_on_bedrock_ergo_with_shared_body`].
+/// Test: this test.
+#[test]
+fn research_selects_bedrock_ergo() {
+    assert!(ROSTER_MODEL_OVERRIDES.contains(&("research", "bedrock/us.amazon.ergo-1.0")));
+    assert_composes_on_bedrock_ergo_with_shared_body("research");
+}
+
+/// #12707: tcode's `engineer` role runs on Amazon Ergo on Bedrock.
+///
+/// Why: the shared `engineer` card declares `sonnet`; tcode moves the role to
+/// Ergo through [`ROSTER_MODEL_OVERRIDES`], so removing that entry must go red.
+/// What: asserts the override entry, then
+/// [`assert_composes_on_bedrock_ergo_with_shared_body`].
+/// Test: this test.
+#[test]
+fn engineer_selects_bedrock_ergo() {
+    assert!(ROSTER_MODEL_OVERRIDES.contains(&("engineer", "bedrock/us.amazon.ergo-1.0")));
+    assert_composes_on_bedrock_ergo_with_shared_body("engineer");
+}
+
+/// #12707: the `qa` roster agent and the `Direct` `pm` keep their declared
+/// models; only the [`ROSTER_MODEL_OVERRIDES`] agents move to Ergo.
+///
+/// Why: an override line landing on the wrong agent must go red here.
+/// What: resolves each through the embedded tier and asserts its model is
+/// `sonnet` and does not resolve to Ergo.
+/// Test: this test.
+#[test]
+fn qa_and_pm_keep_their_declared_models() {
+    for name in ["qa", "pm"] {
+        let cfg = resolve_embedded(name);
+        assert_eq!(cfg.agent.model.as_deref(), Some("sonnet"), "'{name}'");
+        assert!(
+            !crate::provider::resolve_model(&cfg, None).contains("ergo"),
+            "'{name}' must not resolve to Ergo"
+        );
+    }
 }
 
 /// The four #8129 delivery-workflow agents resolve with the model their
