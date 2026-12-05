@@ -1,0 +1,99 @@
+---
+title: "The Architect: One Session That Manages the Rest"
+slug: the-architect
+summary: "The Architect is an AI session that represents you across your project sessions, carries your decisions into them, and checks the results."
+kind: feature
+status: draft
+hero: S1-decisions-list.png
+hero_alt: "The Architect dashboard's list of open decisions waiting on you"
+video: the-architect-720p.mp4
+video_poster: the-architect-poster.jpg
+author: Bob Matsuoka
+---
+
+*The video for this article is coming soon.*
+
+I asked the Architect that coordinates my projects to review how well memory was working. It sent out a read-only investigation. The review found old session summaries outranking recent decisions, and test messages sitting in live project memory. The Architect checked those findings against the stored records and separated the new problems from work already on the roadmap. Then it brought me a recommendation.
+
+I approved it. The Architect passed my decision to the project manager responsible (the agent that runs delivery for one project), confirmed that the new issues existed, and queued the most urgent one for the next free builder, the coding agent that does the implementation. I had asked one broad question. I never had to carry the answer from one session to another.
+
+![The open decisions list in the Architect dashboard](S1-decisions-list.png)
+
+*The open decisions: each row is a call waiting on you, tagged with the project it belongs to. The decision titles and project names shown are sample text.*
+
+## Why It Matters
+
+Run one AI coding session and you are the project manager. Run five and you have a different job. Each session asks questions, reports progress, and waits. Your attention becomes the scarce resource, and you spend it reading reports and copying answers between terminals.
+
+In trusty-mpm, the project manager hands coding work to specialist agents. That handles the work inside a project. It does not tell you which project deserves your next hour, or whether the answer you gave one session changes what another should do.
+
+The Architect sits above those project managers and represents you. I think of it as a virtual twin. It works from the goals you rank. It reads what the sessions are asking, answers what your earlier decisions already settle, and brings you the rest. The project managers still own delivery inside their projects. You still set the goals.
+
+## Who It Is For
+
+The Architect is for someone running several project sessions at once, each with its own history and unfinished decisions. That is my own situation, and it is why I built it.
+
+It is probably not for you if you use an AI session occasionally on a single project. Another management layer would cost you more than it saves. I also don't have a measured figure yet for the attention it saves or for its own running cost, so I won't give you one.
+
+## What the Architect Does
+
+These are the jobs the Architect does in the current release.
+
+**It works against your ranked goals.** You give it goals in order, each with a finish line. It maps every live session and task to a goal, and the top-ranked goal gets machine capacity first, with the number of coding agents paced against load, memory and disk. A project manager with nothing running gets its next task toward a goal, within that project's own rules and gates. When a project has finished what you asked for, it leaves the project alone and does not invent work.
+
+![Directed goals in ranked order](S3-goals-directed.png)
+
+*Your directed goals in rank order, each with its rank, any staleness flag and a progress bar. The goal titles and project names shown are sample text.*
+
+**It keeps one queue of questions.** A small monitoring program with no AI model watches the sessions and records new questions and dialogs. The Architect reads the session behind each one, checks the project's own memory for earlier rulings, and brings you a multiple-choice question with a recommended answer, the evidence behind it and the goal it serves. Questions are ordered by goal rank, and unrelated work continues while one waits. If you have already answered a project manager in its own session, the Architect reads that answer and does not ask you again.
+
+![The question queue filtered to answered questions](S2-qa-answered.png)
+
+*The single question queue, filtered to questions already answered, with the time of each answer. Three of the five titles are sample text; the last two are real questions from my own sessions.*
+
+![The question queue filtered to pending questions](S2-qa-pending.png)
+
+*The same queue filtered to questions still waiting on you. The question text shown is sample text.*
+
+**It carries your decisions with their conditions.** When you approve an action on conditions, such as a read-only check first and the action only if the named checks pass, the Architect relays those conditions in order, ending with "Stop and report if any gate fails." If it passed along only "approved," it would change what you authorized. Its rules say to relay only what you ruled and never to add an action you did not name.
+
+**It coordinates across repositories.** When a question touches several repositories, each has its own session. Every question and answer between them goes through the Architect, and each project manager stays inside its own repository.
+
+![The projects the Architect watches, grouped by owner](S4b-projects.png)
+
+*The projects the Architect watches, grouped by owner, with each project's stack, live sessions and agents. Project and owner names are sample text, apart from the bobmatnyc owner and its trusty-tools project.*
+
+![Sessions grouped by state](S4-sessions.png)
+
+*Every managed session, filtered by state, with its goal, its current task, a ring showing how full its context is, and whether it is working or waiting. Most rows are sample text; the rows for my own trusty-tools sessions are real.*
+
+**It separates reported from verified.** A project manager saying tests passed is a report. A command or observation that confirms it is verification. The Architect labels each recorded fact reported until its own command or capture confirms it, and only then verified.
+
+**It records decisions and acts on new information.** Your rulings, goals and outcomes are written to plain files in the Architect's project and to a memory palace, so a replacement session can read them and pick up where an earlier one stopped. When you forward new material, such as messages or a screenshot, it turns them into a table and a brief. The brief tells the project to assess and report, and to make no changes until you rule. If related work is waiting, you can hold it until the research finishes, and the Architect relays the hold.
+
+**It can misread you, so it is built to be checked.** A question from you is not a ruling, and the Architect can mistake one for the other. It can turn a question into an instruction for a project and label it a ruling from you, when you have given none. I treat that as a design requirement: your decisions and the Architect's recommendations have to stay distinct in the record. The Architect's rules forbid labeling its own wording as your ruling, and its handoff digest keeps your rulings, with their source, apart from its inferences.
+
+## How to Start
+
+Start with one project and one goal.
+
+1. Install trusty-mpm. The current release is 1.15.0. The installer does not start a session: `curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh`. If you prefer cargo, run `cargo install trusty-mpm --locked`. You need Claude Code, git and tmux.
+2. In the current release, start the Architect with `tm architect`. It starts the session or reattaches to one that is already running. If you set up by hand, `tm fleet init` creates a local-only project with no remote and starts the session. Run it again and nothing changes. Add `--no-launch` to set up without starting, and check with `tm fleet status`. [CONFIRM: where its working directory is created]
+3. Tell it the goals you want, in rank order. For example: quick builds, effective tests, managed worktrees. [CONFIRM: how goals are entered or stored]
+4. Add the projects it should watch with `tm fleet project add <path>`. The same command group has `remove` and `list`. [CONFIRM: exact argument form of `tm fleet project add`]
+5. Let it run for a day, then read its queue. Look for questions it answered from your earlier decisions and for the ones it brought to you. Correct any answer that is wrong. [CONFIRM: where the queue and action log are viewed]
+
+Check its recommendations against what you would have decided before you add more projects.
+
+## What Is Coming
+
+The Architect itself is in the current release. These parts are not yet something you can install, and I am marking them as coming:
+
+- The Architect release is coming in 2.0.0. Still open for it: installing and setting up the Architect by default, moving its helper scripts to Rust, hook rules, and dashboard fixes.
+- The Architect already has a dashboard in the current release (`tm dashboard`). Version 2.1.0 is the dashboard release. The roadmap describes it as a console view of the event stream, as a scrolling list and as a call tree.
+
+## Where to Go Next
+
+- Read the [2.0.0 milestone](https://github.com/bobmatnyc/trusty-tools/milestone/97) to see where the Architect sits among the planned releases.
+- Read [install and run tm](https://github.com/bobmatnyc/trusty-tools/blob/main/docs/getting-started/install-and-run-tm.md) for setup, and the [trusty-mpm page](https://trustytools.dev/tools/trusty-mpm) for how project managers and specialist agents fit together.
+- Browse the source and issue tracker at [trusty-tools on GitHub](https://github.com/bobmatnyc/trusty-tools).
