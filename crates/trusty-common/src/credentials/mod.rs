@@ -84,11 +84,11 @@ mod keyring_store;
 mod memory_store;
 mod principal;
 mod redact;
-// #12739: credential-shape redaction, moved from trusty-delegation-guard.
-pub mod shape_redact;
 pub mod registry;
 mod resolver;
 mod secret;
+// #12739: credential-shape redaction, moved from trusty-delegation-guard.
+pub mod shape_redact;
 // #9123: test-only; mutates the process environment, so never in production.
 // This crate's own unit tests use it too (#9123 delta critic).
 #[cfg(any(test, feature = "credential-test-sandbox"))]
