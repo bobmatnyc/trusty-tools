@@ -158,11 +158,13 @@ fn the_wire_structs_match_the_source() {
     assert_eq!(
         struct_fields(&path, &text, "AskRequest"),
         // #12633: #12624 added `usage_log`; #12453 added `kind`.
+        // #12453 M23: `thread`, sent at protocol 3; the console sends none.
         [
             "protocol: u32",
             "question: String",
             "usage_log: Option<PathBuf>",
-            "kind: Option<AskKind>"
+            "kind: Option<AskKind>",
+            "thread: Option<ThreadRef>"
         ]
     );
     // #12453: `kind` is omitted when `None`, so a plain ask keeps its bytes.

@@ -8,6 +8,8 @@
 //! `2024-11-05` protocol version stay fixed in one place. #11632: this is the
 //! only serving surface left in the crate — stdio, no network listener.
 //! The chat tool uses the same per-instance daemon as the console and CLI.
+//! #12453 M23: `post_decision` posts an Architect decision into its own
+//! origin-labelled thread through the same daemon.
 //! Task dispatch wraps the project-scoped PM bridge.
 //! Every `tools/call` result is wrapped in the MCP `{content:[{type:"text",
 //! text}], isError}` envelope; a failing tool stays a normal result with
@@ -17,7 +19,7 @@
 //! Test: `mcp_serve_tests` drives the `dispatch` fn in-memory; a live smoke
 //! pipes JSON-RPC lines into the built `ta mcp-serve` binary.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::{Value, json};
@@ -128,6 +130,21 @@ fn tool_definitions() -> Value {
                     "required": ["instance", "question"],
                     "additionalProperties": false
                 }
+            },
+            {
+                "name": "post_decision",
+                "description": "Post an Architect decision to the named assistant. It lands in a new thread labelled with its origin; the assistant replies with an unblock it tried or the blocker it found. The same key always answers from the same thread.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "origin": {"type": "string", "enum": ["architect"]},
+                        "instance": {"type": "string", "minLength": 1},
+                        "key": {"type": "string", "minLength": 1},
+                        "decision": {"type": "string", "minLength": 1}
+                    },
+                    "required": ["origin", "instance", "key", "decision"],
+                    "additionalProperties": false
+                }
             }
         ]
     })
@@ -141,6 +158,20 @@ struct ToolCallOutcome {
 }
 
 impl ToolCallOutcome {
+    /// `Ok` text as a result, an error's text as `isError:true`.
+    fn from_result(result: anyhow::Result<String>) -> Self {
+        match result {
+            Ok(text) => Self {
+                text,
+                is_error: false,
+            },
+            Err(error) => Self {
+                text: error.to_string(),
+                is_error: true,
+            },
+        }
+    }
+
     /// Wrap this outcome in an MCP `tools/call` result envelope.
     ///
     /// What: `{content: [{type:"text", text}], isError}` — the shape trusty
@@ -161,7 +192,8 @@ impl ToolCallOutcome {
 ///
 /// Why: keeps method routing (`dispatch`) separate from per-tool execution so
 /// each tool's wiring is independently readable and testable.
-/// What: `chat` runs [`chat`] and maps an error to `isError:true`.
+/// What: `chat` runs [`chat`] and `post_decision` runs [`post_decision`];
+/// each maps an error to `isError:true`.
 /// `dispatch_task` constructs a `PmBridgeTool` over `ProcessPmBridge` rooted at
 /// the server's cwd — the same project-scoping the CTRL/PM call sites use, never
 /// an LLM-supplied path — and maps its `ToolResult` onto the outcome. An unknown
@@ -170,19 +202,9 @@ impl ToolCallOutcome {
 /// `dispatch_task_missing_argument_is_error`.
 async fn call_tool(name: &str, args: Value) -> ToolCallOutcome {
     match name {
-        "chat" => {
-            let result = chat(args).await;
-            match result {
-                Ok(text) => ToolCallOutcome {
-                    text,
-                    is_error: false,
-                },
-                Err(error) => ToolCallOutcome {
-                    text: error.to_string(),
-                    is_error: true,
-                },
-            }
-        }
+        "chat" => ToolCallOutcome::from_result(chat(args).await),
+        // #12453 M23: the Architect's decision post.
+        "post_decision" => ToolCallOutcome::from_result(post_decision(args).await),
         "dispatch_task" => {
             // `dispatch_task` always acts on the calling session's own project
             // (the server's cwd), never a tool-argument path — that would be an
@@ -223,6 +245,60 @@ async fn chat(args: Value) -> anyhow::Result<String> {
     anyhow::ensure!(!question.trim().is_empty(), "question must contain text");
     let launcher = DaemonLauncher::current_exe()?;
     Ok(ask_instance(None, &instance, &question, AskKind::Ask, &launcher).await?)
+}
+
+/// Post an Architect decision through the instance's daemon (#12453 M23).
+/// Test: `post_decision_refuses_a_bad_origin_and_writes_nothing`.
+async fn post_decision(args: Value) -> anyhow::Result<String> {
+    let launcher = crate::ask::daemon::DaemonLauncher::current_exe()?;
+    post_decision_in(None, args, &launcher).await
+}
+
+/// [`post_decision`] under an explicit assistants root.
+///
+/// Why: #12453 M23 — a bad call must write nothing: no thread file, no turn,
+/// no daemon.
+/// What: parses `{origin, instance, key, decision}` (unknown fields
+/// refused), refuses an origin other than `architect` and a blank key or
+/// decision, then calls `ask::daemon::post_to_thread`, which refuses an
+/// unknown instance through `resolve_home` before it writes or starts
+/// anything. The reply is the turn's answer; a failed turn is an error.
+/// Test: `post_decision_refuses_a_bad_origin_and_writes_nothing`,
+/// `post_decision_refuses_an_unknown_instance_and_writes_nothing`,
+/// `mcp_post_decision_makes_one_thread_per_key` (`tests/ask_daemon.rs`).
+async fn post_decision_in(
+    root: Option<&Path>,
+    args: Value,
+    launcher: &crate::ask::daemon::DaemonLauncher,
+) -> anyhow::Result<String> {
+    use crate::ask::{Origin, ThreadRef};
+
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct PostArgs {
+        origin: String,
+        instance: String,
+        key: String,
+        decision: String,
+    }
+    let PostArgs {
+        origin,
+        instance,
+        key,
+        decision,
+    } = serde_json::from_value(args)?;
+    let origin: Origin = origin
+        .parse()
+        .map_err(|e: crate::ask::AskError| anyhow::anyhow!("{e}"))?;
+    anyhow::ensure!(
+        origin == Origin::Architect,
+        "post_decision accepts only origin `architect`, not `{}`",
+        origin.as_str()
+    );
+    anyhow::ensure!(!key.trim().is_empty(), "key must contain text");
+    anyhow::ensure!(!decision.trim().is_empty(), "decision must contain text");
+    let thread = ThreadRef { origin, key };
+    Ok(crate::ask::daemon::post_to_thread(root, &instance, &decision, &thread, launcher).await?)
 }
 
 /// Run a `dispatch_task` call through an already-constructed [`PmBridgeTool`]
@@ -291,7 +367,7 @@ mod mcp_serve_tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names, vec!["dispatch_task", "chat"]);
+        assert_eq!(names, vec!["dispatch_task", "chat", "post_decision"]);
         for t in tools.as_array().unwrap() {
             assert!(t["inputSchema"].is_object(), "each tool has an inputSchema");
         }
@@ -376,6 +452,81 @@ mod mcp_serve_tests {
         let seen = backend.seen.lock().unwrap();
         assert_eq!(seen.len(), 1);
         assert_eq!(seen[0], "check the backlog");
+    }
+
+    /// A temp assistants root holding the instance `izzie`.
+    fn root_with_izzie() -> tempfile::TempDir {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("izzie");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("instructions.md"), "You are Izzie.\n").unwrap();
+        root
+    }
+
+    /// Every path under `dir`, sorted, so a test can prove nothing was added.
+    fn tree(dir: &Path) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        let mut stack = vec![dir.to_path_buf()];
+        while let Some(d) = stack.pop() {
+            for entry in std::fs::read_dir(&d).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path.clone());
+                }
+                out.push(path);
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// Why: #12453 M23 — only the Architect posts decisions; any other origin,
+    /// or an unknown one, is refused before a thread file exists.
+    /// What: posts with `owner`, `task` and `bogus` to a real instance and
+    /// asserts each is an error and the root's tree is unchanged.
+    #[tokio::test]
+    async fn post_decision_refuses_a_bad_origin_and_writes_nothing() {
+        let root = root_with_izzie();
+        let before = tree(root.path());
+        let launcher = crate::ask::daemon::DaemonLauncher::program("/nonexistent/ta");
+        for origin in ["owner", "task", "bogus", "Architect"] {
+            let args =
+                json!({"origin": origin, "instance": "izzie", "key": "k1", "decision": "Ship it."});
+            let err = post_decision_in(Some(root.path()), args, &launcher)
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains(origin), "{origin}: {err}");
+        }
+        assert_eq!(tree(root.path()), before, "a refused origin wrote nothing");
+    }
+
+    /// Why: #12453 M23 — any assistant id works, but an unknown one is refused
+    /// through `resolve_home` with nothing written.
+    /// What: posts an `architect` decision to `ghost` and `../x` and asserts
+    /// each is an error naming the id, and the root's tree is unchanged.
+    #[tokio::test]
+    async fn post_decision_refuses_an_unknown_instance_and_writes_nothing() {
+        let root = root_with_izzie();
+        let before = tree(root.path());
+        let launcher = crate::ask::daemon::DaemonLauncher::program("/nonexistent/ta");
+        for instance in ["ghost", "../x"] {
+            let args = json!({"origin": "architect", "instance": instance, "key": "k1", "decision": "Ship it."});
+            let err = post_decision_in(Some(root.path()), args, &launcher)
+                .await
+                .unwrap_err();
+            if instance == "ghost" {
+                assert!(
+                    err.to_string()
+                        .contains("unknown assistant instance `ghost`"),
+                    "{err}"
+                );
+            }
+        }
+        assert_eq!(
+            tree(root.path()),
+            before,
+            "an unknown instance wrote nothing"
+        );
     }
 
     /// Why: JSON-RPC requires unknown methods to return a `-32601` error rather

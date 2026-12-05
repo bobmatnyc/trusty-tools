@@ -29,6 +29,8 @@
 //!   paraphrase (#12453 M2).
 //! - `error` — [`AskError`].
 //! - `request_usage` — the per-request usage log, `TA_ASK_USAGE_LOG` (#12518).
+//! - `threads` — [`ThreadStore`], origin-labelled threads, one file each
+//!   (#12453 M23).
 //! - `daemon` — the per-instance daemon and the `ta ask` client (#11650).
 //!
 //! Test: `tests` — the submodules under `ask/tests/`.
@@ -49,6 +51,8 @@ pub mod recall_concepts;
 pub mod request_usage;
 // #12453: Slack read tools without direct messages.
 pub mod slack_read;
+// #12453 M23: origin-labelled threads.
+pub mod threads;
 pub mod tools;
 pub mod turn_log;
 
@@ -77,6 +81,7 @@ pub use error::AskError;
 pub use okg_search::{OKG_SEARCH_TOOL_NAME, OkgSearchTool};
 pub use propose_handoff::{PROPOSE_HANDOFF_TOOL_NAME, ProposeHandoffTool};
 pub use recall::recall_block;
+pub use threads::{Origin, ThreadRef, ThreadStore};
 pub use tools::{
     AskTools, Exclusion, READ_ONLY_MCP_TOOLS, build_registry, classify, serves_read_only_tools,
 };
@@ -167,6 +172,8 @@ pub struct AskEngine {
     kind: AskKind,
     /// #12655: the MCP set, loaded once and shared with other engines.
     mcp_set: SharedMcp,
+    /// #12453 M23: the thread this ask belongs to; `None` is a plain ask.
+    thread: Option<ThreadRef>,
 }
 
 impl AskEngine {
@@ -178,6 +185,7 @@ impl AskEngine {
             mcp: McpSource::Live,
             kind: AskKind::Ask,
             mcp_set: SharedMcp::default(),
+            thread: None,
         }
     }
 
@@ -246,6 +254,14 @@ impl AskEngine {
         self
     }
 
+    /// Run this engine's asks in `thread`; `None` (the default) is a plain ask.
+    /// Test: `tests::thread_tests::a_repeated_done_key_returns_the_stored_reply`.
+    #[must_use]
+    pub fn with_thread(mut self, thread: Option<ThreadRef>) -> Self {
+        self.thread = thread;
+        self
+    }
+
     /// Answer `question` with a fresh cancel flag nobody else holds.
     /// Test: `tests::engine_tests::a_cancel_does_not_reach_the_next_ask`.
     pub async fn ask(&self, question: &str) -> Result<String, AskError> {
@@ -268,7 +284,8 @@ impl AskEngine {
     /// system prompt when any of them matches the question (#12453); run the
     /// loop with `cancel`. Only a non-empty final answer is returned and
     /// appended to the log. Every other outcome is an [`AskError`] and leaves
-    /// the log unchanged.
+    /// the log unchanged. #12453 M23: with a thread set, [`Self::ask_thread`]
+    /// runs instead of the turn-log steps.
     /// Test: `tests::engine_tests::a_second_ask_sees_the_first_turn`,
     /// `tests::engine_tests::cancel_stops_at_the_next_turn_boundary`,
     /// `tests::engine_tests::a_cancel_does_not_reach_the_next_ask`,
@@ -308,24 +325,24 @@ impl AskEngine {
             .resolve_for(&self.home.config_path(), self.kind)?;
         // #12453: one line per ask naming the model; never the question.
         tracing::info!("{}", ask_log_line(self.home.id(), self.kind, &limits.model));
+        if let Some(thread) = &self.thread {
+            // #12453 M23: a thread replays its own turns, never ask-turns.jsonl.
+            return self
+                .ask_thread(
+                    thread,
+                    question,
+                    &instructions,
+                    &project_root,
+                    limits,
+                    cancel,
+                )
+                .await;
+        }
         let log = TurnLog::for_home(&self.home);
         // #11650: `load` moves a corrupt last line aside (and warns) instead of
         // refusing every later ask; mid-file corruption is still an error.
         let turns = log.load()?.turns;
 
-        // #12453: the home, not only its OKG, so `propose_handoff` is bound to it.
-        // #12655: the set is loaded once per engine group, never per ask.
-        let mcp = self.mcp_tools(&project_root).await;
-        let tools = build_registry(&self.home, &mcp);
-        // #11650: a dead or broken MCP server must not be silent.
-        tools.diagnostics.log();
-        if !tools.excluded.is_empty() {
-            tracing::debug!(
-                instance = %self.home.id(),
-                excluded = tools.excluded.len(),
-                "ask: MCP tools off the read-only allowlist were not registered",
-            );
-        }
         let mut system = system_prompt(&self.home, &instructions);
         // #11650: replay only the newest turns that fit the limits.
         let window = replay_window(&turns, limits.max_replay_turns, limits.max_replay_chars);
@@ -346,7 +363,86 @@ impl AskEngine {
                 "ask: older turns left out of the replay window",
             );
         }
-        let mut transcript = replay(&system, window, question);
+        let answer = self
+            .run_turns(&system, window, question, &project_root, limits, cancel)
+            .await?;
+        log.append(&TurnRecord::now(question, &answer))?;
+        Ok(answer)
+    }
+
+    /// Answer `question` in `thread`, settling its turn `done` or `failed`.
+    ///
+    /// Why: #12453 M23 — an Architect decision lands in its own thread, and a
+    /// repeated key never makes a second thread or a second answer (ruling B).
+    /// What: [`ThreadStore::begin`] returns a stored reply for a done key,
+    /// refuses an open one, or opens the turn. The thread's earlier done turns
+    /// are replayed under the system prompt plus
+    /// [`threads::instruction_block`]; no recall, no ask-turns.jsonl. An
+    /// answer settles the turn `done`; any error settles it `failed` and is
+    /// returned, so a failed turn never reads as answered.
+    /// Test: `tests::thread_tests::a_provider_error_ends_the_turn_failed_never_done`,
+    /// `tests::thread_tests::an_architect_turn_carries_the_instruction_block`,
+    /// `tests::thread_tests::a_failed_turn_is_rerun_on_the_same_file`.
+    async fn ask_thread(
+        &self,
+        thread: &ThreadRef,
+        question: &str,
+        instructions: &str,
+        project_root: &Path,
+        limits: AskLimits,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<String, AskError> {
+        let open = match ThreadStore::for_home(&self.home).begin(thread, question)? {
+            threads::Begin::Answered(reply) => return Ok(reply),
+            threads::Begin::Run(open) => open,
+        };
+        let history = open.history();
+        let window = replay_window(&history, limits.max_replay_turns, limits.max_replay_chars);
+        let mut system = system_prompt(&self.home, instructions);
+        system.push_str(&threads::instruction_block(thread.origin));
+        let text = open.text().to_string();
+        match self
+            .run_turns(&system, window, &text, project_root, limits, cancel)
+            .await
+        {
+            Ok(answer) => {
+                open.done(&answer)?;
+                Ok(answer)
+            }
+            Err(e) => {
+                if let Err(write) = open.failed(&e.to_string()) {
+                    tracing::error!(error = %write, "ask: failed thread turn not recorded");
+                }
+                Err(e)
+            }
+        }
+    }
+
+    /// Run the loop over `window` and `question` under `system`; the trimmed,
+    /// non-empty answer or the error. Writes no log.
+    async fn run_turns(
+        &self,
+        system: &str,
+        window: &[TurnRecord],
+        question: &str,
+        project_root: &Path,
+        limits: AskLimits,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<String, AskError> {
+        // #12453: the home, not only its OKG, so `propose_handoff` is bound to it.
+        // #12655: the set is loaded once per engine group, never per ask.
+        let mcp = self.mcp_tools(project_root).await;
+        let tools = build_registry(&self.home, &mcp);
+        // #11650: a dead or broken MCP server must not be silent.
+        tools.diagnostics.log();
+        if !tools.excluded.is_empty() {
+            tracing::debug!(
+                instance = %self.home.id(),
+                excluded = tools.excluded.len(),
+                "ask: MCP tools off the read-only allowlist were not registered",
+            );
+        }
+        let mut transcript = replay(system, window, question);
         let loop_config = AgentLoopConfig {
             max_turns: limits.max_turns,
             timeout_secs: limits.timeout_secs,
@@ -365,7 +461,6 @@ impl AskEngine {
         if answer.is_empty() {
             return Err(AskError::EmptyAnswer);
         }
-        log.append(&TurnRecord::now(question, answer))?;
         Ok(answer.to_string())
     }
 
