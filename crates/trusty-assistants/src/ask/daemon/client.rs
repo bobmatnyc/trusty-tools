@@ -307,6 +307,8 @@ pub(super) fn parse_reply(line: &str, sent: u32) -> Result<String, AskDaemonErro
 /// version 1, so its bytes are the pre-#12453 request.
 /// Test: `super::tests::a_request_without_a_usage_log_is_unchanged_on_the_wire`,
 /// `super::tests::a_brief_is_refused_by_a_version_1_daemon`.
+// #12453 M23: production builds go through `thread_request_line`; this wrapper is test-only.
+#[cfg(test)]
 pub(super) fn request_line(
     question: &str,
     usage_log: Option<PathBuf>,
