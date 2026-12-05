@@ -208,6 +208,53 @@ fn a_disabled_server_never_loads() {
     assert!(resolved.issues.is_empty(), "{:?}", resolved.issues);
 }
 
+/// Why: #12707 — a refusal at the prompt lands in the project's `.claude.json`
+/// record, a later tier than `settings.json`; a blanket enable there must not
+/// start a server the operator refused in this project.
+#[test]
+fn a_project_refusal_beats_a_blanket_enable_in_settings() {
+    let home = tempdir().expect("tempdir");
+    let project = tempdir().expect("tempdir");
+    let global = global_at(home.path(), "");
+    approve_all(home.path());
+    project_record(
+        home.path(),
+        project.path(),
+        json!({"disabledMcpjsonServers": ["local"]}),
+    );
+    mcp_json(project.path(), TWO_SERVERS);
+
+    let resolved = resolve(&global, project.path(), &[]);
+
+    assert_eq!(names(&resolved), ["remote"]);
+    assert!(command_of(&resolved, "local").is_none());
+    assert!(resolved.issues.is_empty(), "{:?}", resolved.issues);
+}
+
+/// Why: #12707 — the same rule for an explicit `enabledMcpjsonServers` entry in
+/// one tier and a refusal in another: the refusal wins.
+#[test]
+fn a_refusal_in_one_tier_beats_an_enabled_list_in_another() {
+    let home = tempdir().expect("tempdir");
+    let project = tempdir().expect("tempdir");
+    let global = global_at(home.path(), "");
+    settings(
+        home.path(),
+        json!({"enabledMcpjsonServers": ["local", "remote"]}),
+    );
+    project_record(
+        home.path(),
+        project.path(),
+        json!({"disabledMcpjsonServers": ["remote"]}),
+    );
+    mcp_json(project.path(), TWO_SERVERS);
+
+    let resolved = resolve(&global, project.path(), &[]);
+
+    assert_eq!(names(&resolved), ["local"]);
+    assert!(resolved.issues.is_empty(), "{:?}", resolved.issues);
+}
+
 /// Why: an undecided server must not run — `tcode` has no prompt — and the
 /// operator must learn which server and how to approve it in trusty-mpm.
 #[test]

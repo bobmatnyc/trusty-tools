@@ -42,7 +42,9 @@
 use std::path::{Path, PathBuf};
 
 use trusty_mcp::config::McpConfigError;
-use trusty_mcp::config::claude_approval::{Approval, operator_approval_tiers, resolve_approval};
+use trusty_mcp::config::claude_approval::{
+    Approval, operator_approval_tiers, resolve_operator_approval,
+};
 
 use trusty_mcp::config::{McpServerConfig, McpServerOverride, McpTransport};
 
@@ -225,13 +227,17 @@ pub fn approval_dir_for(global_path: &Path) -> PathBuf {
 /// What: reads `trusty_mcp::config::claude_approval::operator_approval_tiers`
 /// (operator tiers only, so a repo's `.claude/settings*.json` cannot approve
 /// itself; the `projects` record matched on the literal and canonical root)
-/// and resolves each name. `Enabled` is returned for loading. `Disabled`
+/// and resolves each name with `resolve_operator_approval`, so a
+/// `disabledMcpjsonServers` entry in ANY tier refuses the server whatever
+/// another tier enables. `Enabled` is returned for loading. `Disabled`
 /// never loads and is logged at `debug` only, because the operator chose it.
 /// `Prompt` does not load, and every such name goes into ONE [`McpIssue`]
 /// saying how to approve it in trusty-mpm. An approval file that exists but
 /// cannot be read or parsed approves nothing and is one issue.
 /// Test: `super::tests::mcp_json_tests::an_enabled_server_loads`,
 /// `super::tests::mcp_json_tests::a_disabled_server_never_loads`,
+/// `super::tests::mcp_json_tests::a_project_refusal_beats_a_blanket_enable_in_settings`,
+/// `super::tests::mcp_json_tests::a_refusal_in_one_tier_beats_an_enabled_list_in_another`,
 /// `super::tests::mcp_json_tests::an_undecided_server_does_not_load_and_is_reported`,
 /// `super::tests::mcp_json_tests::the_repo_tier_cannot_approve_itself`,
 /// `super::tests::mcp_json_tests::an_unreadable_approval_file_is_an_issue_and_loads_nothing`.
@@ -269,7 +275,8 @@ pub fn mcp_json_approvals(
     let mut approved = Vec::new();
     let mut undecided = Vec::new();
     for name in names {
-        match resolve_approval(name, &tiers) {
+        // #12707: a refusal in any operator tier is final, not first-match.
+        match resolve_operator_approval(name, &tiers) {
             Approval::Enabled => approved.push((*name).to_string()),
             Approval::Disabled => {
                 tracing::debug!(server = %name, "mcp: .mcp.json server refused in trusty-mpm; not loaded");

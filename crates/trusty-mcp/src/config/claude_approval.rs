@@ -14,7 +14,9 @@
 //! `tcode` gates on: only the operator-owned tiers in the managed config dir,
 //! the `projects` record matched on the literal AND the canonical cwd, and an
 //! unreadable or unparseable file is an error rather than "no information".
-//! [`resolve_approval`] is the one precedence rule both reads share.
+//! [`resolve_approval`] is the first-match precedence rule the diagnostic read
+//! uses; `tcode` gates on [`resolve_operator_approval`], where a refusal in any
+//! tier is final.
 //!
 //! ONE CAVEAT WORTH SAYING PLAINLY: tm's non-interactive panes run
 //! `--dangerously-skip-permissions`, and a non-interactive Claude Code session
@@ -207,6 +209,30 @@ pub fn resolve_approval(name: &str, tiers: &[Value]) -> Approval {
         }
     }
     Approval::Prompt
+}
+
+/// Resolve one name for a gate that RUNS what it approves.
+///
+/// Why: #12707 — under [`resolve_approval`]'s first-match-wins order a blanket
+/// `enableAllProjectMcpServers` (or an `enabledMcpjsonServers` entry) in the
+/// managed `settings.json` decides before the loop reaches the project's
+/// `.claude.json` record, where a refusal at the prompt lands. A server the
+/// operator refused in this project would then start.
+/// What: `Disabled` when ANY tier's `disabledMcpjsonServers` names `name`,
+/// whatever the other tiers enable; otherwise [`resolve_approval`], which can
+/// then only answer `Enabled` or `Prompt`.
+/// Test: `crates/trusty-code/src/mcp/tests/mcp_json_tests.rs` —
+/// `a_project_refusal_beats_a_blanket_enable_in_settings`,
+/// `a_refusal_in_one_tier_beats_an_enabled_list_in_another`,
+/// `a_disabled_server_never_loads`.
+pub fn resolve_operator_approval(name: &str, tiers: &[Value]) -> Approval {
+    if tiers
+        .iter()
+        .any(|tier| names_server(tier, "disabledMcpjsonServers", name))
+    {
+        return Approval::Disabled;
+    }
+    resolve_approval(name, tiers)
 }
 
 /// Does `tier`'s `key` array contain `name`?
