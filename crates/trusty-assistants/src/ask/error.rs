@@ -88,6 +88,14 @@ pub enum AskError {
     #[error("thread `{id}` has a turn still open; wait for it to finish")]
     ThreadBusy { id: String },
 
+    // #12453 M23: a key keeps its first text; nothing is written on refusal.
+    /// The key was posted again with text that differs from its stored turn.
+    #[error(
+        "thread key `{key}` (thread `{id}`) was posted with different text; \
+         the stored turn's text differs, so use a new key for a new decision"
+    )]
+    ThreadTextMismatch { key: String, id: String },
+
     /// A thread file is not a valid thread.
     #[error("thread `{}` is corrupt: {reason}", path.display())]
     CorruptThread { path: PathBuf, reason: String },

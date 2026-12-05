@@ -174,6 +174,9 @@ pub struct AskEngine {
     mcp_set: SharedMcp,
     /// #12453 M23: the thread this ask belongs to; `None` is a plain ask.
     thread: Option<ThreadRef>,
+    /// #12453 M23: how `begin` treats an `open` turn; only the daemon,
+    /// holding its ask lock, sets [`threads::OpenTurns::RecoverOrphan`].
+    open_turns: threads::OpenTurns,
 }
 
 impl AskEngine {
@@ -186,6 +189,7 @@ impl AskEngine {
             kind: AskKind::Ask,
             mcp_set: SharedMcp::default(),
             thread: None,
+            open_turns: threads::OpenTurns::Refuse,
         }
     }
 
@@ -255,10 +259,25 @@ impl AskEngine {
     }
 
     /// Run this engine's asks in `thread`; `None` (the default) is a plain ask.
+    ///
+    /// #12453 M23: outside the daemon there is no compare-and-swap on the
+    /// thread file, so two library callers on one key can both run its turn;
+    /// an `open` turn is refused there ([`AskError::ThreadBusy`]). Only the
+    /// daemon, under its ask lock, recovers it ([`Self::under_ask_lock`]).
     /// Test: `tests::thread_tests::a_repeated_done_key_returns_the_stored_reply`.
     #[must_use]
     pub fn with_thread(mut self, thread: Option<ThreadRef>) -> Self {
         self.thread = thread;
+        self
+    }
+
+    // #12453 M23: crate-only, so no library caller can claim the lock.
+    /// Mark this engine as running under the daemon's ask lock: an `open`
+    /// thread turn is then an orphan, marked `failed` and re-run once.
+    /// Test: `tests::thread_tests::a_crash_left_open_turn_is_recovered_once`.
+    #[must_use]
+    pub(crate) fn under_ask_lock(mut self) -> Self {
+        self.open_turns = threads::OpenTurns::RecoverOrphan;
         self
     }
 
@@ -375,14 +394,17 @@ impl AskEngine {
     /// Why: #12453 M23 — an Architect decision lands in its own thread, and a
     /// repeated key never makes a second thread or a second answer (ruling B).
     /// What: [`ThreadStore::begin`] returns a stored reply for a done key,
-    /// refuses an open one, or opens the turn. The thread's earlier done turns
+    /// refuses other text for the key, refuses an open turn (or, under the
+    /// daemon lock, records it orphaned and re-runs it once), or opens the
+    /// turn. The thread's earlier done turns
     /// are replayed under the system prompt plus
     /// [`threads::instruction_block`]; no recall, no ask-turns.jsonl. An
     /// answer settles the turn `done`; any error settles it `failed` and is
     /// returned, so a failed turn never reads as answered.
     /// Test: `tests::thread_tests::a_provider_error_ends_the_turn_failed_never_done`,
     /// `tests::thread_tests::an_architect_turn_carries_the_instruction_block`,
-    /// `tests::thread_tests::a_failed_turn_is_rerun_on_the_same_file`.
+    /// `tests::thread_tests::a_failed_turn_is_rerun_on_the_same_file`,
+    /// `tests::thread_tests::a_lost_failed_write_is_recovered_as_an_orphan`.
     async fn ask_thread(
         &self,
         thread: &ThreadRef,
@@ -392,7 +414,8 @@ impl AskEngine {
         limits: AskLimits,
         cancel: Arc<AtomicBool>,
     ) -> Result<String, AskError> {
-        let open = match ThreadStore::for_home(&self.home).begin(thread, question)? {
+        let store = ThreadStore::for_home(&self.home);
+        let open = match store.begin(thread, question, self.open_turns)? {
             threads::Begin::Answered(reply) => return Ok(reply),
             threads::Begin::Run(open) => open,
         };

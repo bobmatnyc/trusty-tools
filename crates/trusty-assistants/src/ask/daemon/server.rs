@@ -520,11 +520,13 @@ async fn run_ask(
     }
     // #12518: the usage log is the client's, per ask.
     // #12453: the kind is the client's too; absent is a plain ask.
-    // #12453 M23: a thread request answers in its thread file.
+    // #12453 M23: a thread request answers in its thread file; `ask_lock`
+    // is held, so an `open` turn found here is an orphan.
     let engine = (shared.factory)()?
         .with_request_usage_log(request.usage_log)
         .with_kind(request.kind.unwrap_or_default())
-        .with_thread(request.thread);
+        .with_thread(request.thread)
+        .under_ask_lock();
     engine.ask_with_cancel(&request.question, cancel).await
 }
 

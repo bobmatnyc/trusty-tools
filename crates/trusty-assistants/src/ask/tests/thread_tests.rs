@@ -10,7 +10,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::{Scripted, empty_servers, instance, text};
-use crate::ask::threads::{Begin, THREADS_DIR, Thread, TurnState, instruction_block, thread_id};
+use crate::ask::threads::{
+    ORPHAN_NOTE, THREADS_DIR, Thread, TurnState, instruction_block, thread_id,
+};
 use crate::ask::{AskEngine, AskError, Origin, ThreadRef, ThreadStore, TurnLog};
 use crate::assistants::AssistantHome;
 
@@ -30,6 +32,21 @@ fn engine(
     AskEngine::new(home.clone(), llm.clone())
         .with_mcp_config(empty_servers(tmp))
         .with_thread(Some(architect(key)))
+}
+
+/// The engine the daemon builds under its ask lock (#12453 M23).
+fn locked_engine(
+    home: &AssistantHome,
+    llm: &Arc<Scripted>,
+    tmp: &tempfile::TempDir,
+    key: &str,
+) -> AskEngine {
+    engine(home, llm, tmp, key).under_ask_lock()
+}
+
+/// The file of `key`'s thread, whether or not it exists.
+fn thread_path(home: &AssistantHome, key: &str) -> PathBuf {
+    ThreadStore::for_home(home).path_of(&thread_id(Origin::Architect, key))
 }
 
 /// Every file in the home's thread directory, sorted.
@@ -108,29 +125,129 @@ async fn a_repeated_done_key_returns_the_stored_reply() {
     assert!(!TurnLog::for_home(&home).path().exists());
 }
 
+/// #12453 M23 (a): replaces `a_repeated_open_key_is_refused`. Under the
+/// daemon lock a crash-left `open` turn is an orphan: the next same-key call
+/// marks it failed, re-runs it once, and keeps the orphan note. Outside the
+/// lock (library use) the same file is still refused, with nothing written.
 #[tokio::test]
-async fn a_repeated_open_key_is_refused() {
+async fn a_crash_left_open_turn_is_recovered_once() {
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
-    // A turn left open, as by a daemon that died mid-ask.
-    match ThreadStore::for_home(&home)
-        .begin(&architect("d-2"), "Decide.")
-        .unwrap()
-    {
-        Begin::Run(open) => std::mem::forget(open),
-        Begin::Answered(r) => panic!("a fresh key answered: {r}"),
-    }
-    let before = std::fs::read(&thread_files(&home)[0]).unwrap();
+    let path = thread_path(&home, "d-2");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    // Written by hand, as a daemon killed mid-ask leaves it.
+    let orphan = serde_json::json!({
+        "id": thread_id(Origin::Architect, "d-2"),
+        "assistant": "izzie",
+        "origin": "architect",
+        "key": "d-2",
+        "created": "2026-12-01T00:00:00+00:00",
+        "turns": [{
+            "turn_id": "turn_1",
+            "text": "Decide.",
+            "at": "2026-12-01T00:00:00+00:00",
+            "reply": null,
+            "state": "open"
+        }]
+    });
+    std::fs::write(&path, serde_json::to_vec_pretty(&orphan).unwrap()).unwrap();
+    let before = std::fs::read(&path).unwrap();
 
-    let llm = Arc::new(Scripted::new(vec![text("never")]));
-    let err = engine(&home, &llm, &tmp, "d-2")
+    let library = Arc::new(Scripted::new(vec![text("never")]));
+    let err = engine(&home, &library, &tmp, "d-2")
         .ask("Decide.")
         .await
         .unwrap_err();
-
     assert!(matches!(err, AskError::ThreadBusy { .. }), "{err}");
-    assert!(llm.requests().is_empty());
-    assert_eq!(std::fs::read(&thread_files(&home)[0]).unwrap(), before);
+    assert!(library.requests().is_empty());
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        before,
+        "library refusal writes nothing"
+    );
+
+    let llm = Arc::new(Scripted::new(vec![text("Decided: ship it.")]));
+    let answer = locked_engine(&home, &llm, &tmp, "d-2")
+        .ask("Decide.")
+        .await
+        .unwrap();
+
+    assert_eq!(answer, "Decided: ship it.");
+    assert_eq!(llm.requests().len(), 1, "the orphan is run once per call");
+    assert_eq!(thread_files(&home), vec![path], "never a second thread");
+    let thread = read_thread(&home, "d-2");
+    assert_eq!(thread.turns.len(), 1, "re-run on the same turn");
+    let turn = &thread.turns[0];
+    assert_eq!(turn.state, TurnState::Done, "{turn:?}");
+    assert_eq!(turn.reply.as_deref(), Some("Decided: ship it."));
+    assert_eq!(turn.error, None);
+    assert_eq!(turn.note.as_deref(), Some(ORPHAN_NOTE), "{turn:?}");
+}
+
+/// #12453 M23 (b): when the write of the `failed` state fails, the turn is
+/// left `open` on disk, and the next locked call recovers it as an orphan.
+#[tokio::test]
+async fn a_lost_failed_write_is_recovered_as_an_orphan() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let path = thread_path(&home, "d-7");
+    // A directory where `replace` puts its temp file: every rewrite fails,
+    // even as root, while the create-new first write still succeeds.
+    let blocker = path.with_extension("json.tmp");
+    std::fs::create_dir_all(&blocker).unwrap();
+
+    let failing = Arc::new(Scripted::new(vec![]));
+    let err = locked_engine(&home, &failing, &tmp, "d-7")
+        .ask("Unblock the queue.")
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AskError::Loop(_)), "{err}");
+    let turn = &read_thread(&home, "d-7").turns[0];
+    assert_eq!(turn.state, TurnState::Open, "the failed write left it open");
+    assert_eq!(turn.reply, None);
+
+    std::fs::remove_dir(&blocker).unwrap();
+    let llm = Arc::new(Scripted::new(vec![text("Unblocked: requeued.")]));
+    let answer = locked_engine(&home, &llm, &tmp, "d-7")
+        .ask("Unblock the queue.")
+        .await
+        .unwrap();
+
+    assert_eq!(answer, "Unblocked: requeued.");
+    assert_eq!(llm.requests().len(), 1);
+    let thread = read_thread(&home, "d-7");
+    assert_eq!(thread.turns.len(), 1);
+    assert_eq!(thread.turns[0].state, TurnState::Done);
+    assert_eq!(thread.turns[0].note.as_deref(), Some(ORPHAN_NOTE));
+}
+
+/// #12453 M23 (c): the same key with other text is refused by name and the
+/// thread file is left byte-identical; the model is never called.
+#[tokio::test]
+async fn a_repeated_key_with_other_text_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let llm = Arc::new(Scripted::new(vec![text("Merged the fix.")]));
+    locked_engine(&home, &llm, &tmp, "d-8")
+        .ask("Merge the fix.")
+        .await
+        .unwrap();
+    let path = thread_path(&home, "d-8");
+    let before = std::fs::read(&path).unwrap();
+
+    let other = Arc::new(Scripted::new(vec![text("never")]));
+    let err = locked_engine(&home, &other, &tmp, "d-8")
+        .ask("Revert the fix.")
+        .await
+        .unwrap_err();
+
+    match &err {
+        AskError::ThreadTextMismatch { key, .. } => assert_eq!(key, "d-8"),
+        e => panic!("expected a text mismatch, got {e}"),
+    }
+    assert!(err.to_string().contains("different text"), "{err}");
+    assert!(other.requests().is_empty(), "the model is never called");
+    assert_eq!(std::fs::read(&path).unwrap(), before, "nothing written");
 }
 
 #[tokio::test]

@@ -10,6 +10,8 @@
 //! thread with no index file. [`ThreadStore::begin`] applies ruling B to a
 //! repeated key; [`OpenTurn`] settles the turn `done` or `failed`, and a turn
 //! dropped unsettled is written `failed`. Only `done` counts as answered.
+//! Under the daemon's ask lock an `open` turn is an orphan and is recovered
+//! ([`OpenTurns::RecoverOrphan`]).
 //! Test: `super::tests::thread_tests` — the whole module.
 
 use std::io::{ErrorKind, Write as _};
@@ -98,6 +100,28 @@ pub struct ThreadTurn {
     /// Why the turn failed; set only when `state` is `failed`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    // #12453 M23: kept through the re-run, so the orphan stays visible.
+    /// Why an earlier run of this turn was abandoned; [`ORPHAN_NOTE`] once
+    /// an orphaned `open` turn was recovered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// The reason recorded on an `open` turn recovered as an orphan.
+pub const ORPHAN_NOTE: &str = "orphaned: daemon ended mid-turn";
+
+// #12453 M23: what an `open` last turn means depends on who calls `begin`.
+/// How [`ThreadStore::begin`] treats a key whose last turn is `open`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum OpenTurns {
+    /// No lock serializes `begin`, so the turn may be live: refuse with
+    /// [`AskError::ThreadBusy`]. The library default.
+    #[default]
+    Refuse,
+    /// The caller holds the daemon's ask lock, so no other ask is live and
+    /// the turn is an orphan (crash, SIGKILL, OOM, or a lost `failed` write):
+    /// mark it `failed` with [`ORPHAN_NOTE`], then re-run it once.
+    RecoverOrphan,
 }
 
 /// One thread file.
@@ -185,15 +209,25 @@ impl ThreadStore {
     /// Why: ruling B — a repeated key never makes a second thread or a second
     /// answer.
     /// What: no file → create it with create-new-only, holding one `open`
-    /// turn of `text`. Last turn `done` → [`Begin::Answered`] with its reply,
-    /// nothing written. `open` → [`AskError::ThreadBusy`], nothing written.
-    /// `failed` → the same turn back to `open` (its text kept, error cleared)
-    /// on the same file. A creation race lost to another writer reads the
-    /// winner's file.
+    /// turn of `text`. A stored turn whose text differs from `text` →
+    /// [`AskError::ThreadTextMismatch`], nothing written. Last turn `done` →
+    /// [`Begin::Answered`] with its reply, nothing written. `open` under
+    /// [`OpenTurns::Refuse`] → [`AskError::ThreadBusy`], nothing written;
+    /// under [`OpenTurns::RecoverOrphan`] → written `failed` with
+    /// [`ORPHAN_NOTE`], then treated as `failed`. `failed` → the same turn
+    /// back to `open` (its text and note kept, error cleared) on the same
+    /// file. A creation race lost to another writer reads the winner's file.
     /// Test: `super::tests::thread_tests::a_repeated_done_key_returns_the_stored_reply`,
-    /// `super::tests::thread_tests::a_repeated_open_key_is_refused`,
+    /// `super::tests::thread_tests::a_crash_left_open_turn_is_recovered_once`,
+    /// `super::tests::thread_tests::a_lost_failed_write_is_recovered_as_an_orphan`,
+    /// `super::tests::thread_tests::a_repeated_key_with_other_text_is_refused`,
     /// `super::tests::thread_tests::a_failed_turn_is_rerun_on_the_same_file`.
-    pub fn begin(&self, thread: &ThreadRef, text: &str) -> Result<Begin, AskError> {
+    pub fn begin(
+        &self,
+        thread: &ThreadRef,
+        text: &str,
+        open: OpenTurns,
+    ) -> Result<Begin, AskError> {
         let id = thread_id(thread.origin, &thread.key);
         let path = self.path_of(&id);
         let mut existing = self.load(thread)?;
@@ -224,6 +258,34 @@ impl ThreadStore {
                 reason: "the thread holds no turn".into(),
             });
         };
+        // #12453 M23: a key keeps its first text; a different decision is
+        // refused before any write, never answered with the old one.
+        if last.text != text {
+            return Err(AskError::ThreadTextMismatch {
+                key: thread.key.clone(),
+                id,
+            });
+        }
+        if last.state == TurnState::Open {
+            if open == OpenTurns::Refuse {
+                return Err(AskError::ThreadBusy { id });
+            }
+            // #12453 M23: under the ask lock an open turn is an orphan; record
+            // it failed first, so a crash during recovery still shows why.
+            last.state = TurnState::Failed;
+            last.error = Some(ORPHAN_NOTE.to_string());
+            last.note = Some(ORPHAN_NOTE.to_string());
+            last.reply = None;
+            last.at = now();
+            replace(&path, &found)?;
+            tracing::warn!(thread = %id, "ask: orphaned open turn marked failed; re-running once");
+        }
+        let Some(last) = found.turns.last_mut() else {
+            return Err(AskError::CorruptThread {
+                path,
+                reason: "the thread holds no turn".into(),
+            });
+        };
         match last.state {
             TurnState::Done => match &last.reply {
                 Some(reply) => Ok(Begin::Answered(reply.clone())),
@@ -232,6 +294,7 @@ impl ThreadStore {
                     reason: "a done turn holds no reply".into(),
                 }),
             },
+            // Unreachable after the block above; kept total, never a run.
             TurnState::Open => Err(AskError::ThreadBusy { id }),
             TurnState::Failed => {
                 last.state = TurnState::Open;
@@ -347,6 +410,7 @@ fn open_turn(n: usize, text: &str, at: String) -> ThreadTurn {
         reply: None,
         state: TurnState::Open,
         error: None,
+        note: None,
     }
 }
 
