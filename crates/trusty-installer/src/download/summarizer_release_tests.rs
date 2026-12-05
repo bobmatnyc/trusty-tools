@@ -1,7 +1,8 @@
 //! The trusty-summarizer release archive, fetched the way `tctl install` does
 //! (#12262, #12278, #12470).
 //!
-//! Why: 2.0.0 ships trusty-summarizer as a prebuilt archive holding the CLI
+//! Why: the trusty-mpm 2.0.0 release ships trusty-summarizer (crate 0.2.0,
+//! tag `trusty-summarizer-v0.2.0`) as a prebuilt archive holding the CLI
 //! and its converter worker. The installer must request the file release.yml
 //! publishes, place both binaries, and a release that resolves without that
 //! file, or with an archive lacking the converter, must say what is missing.
