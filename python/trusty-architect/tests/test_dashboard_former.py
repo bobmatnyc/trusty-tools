@@ -161,6 +161,12 @@ class TestFormerSessions(Base):
         self.assertEqual(fo.former_sessions([None, {"tmux_session": 5}], junk, [], None), [])
         self.assertEqual(fo.former_sessions(None, None), [])
 
+    def test_an_events_row_with_a_non_text_session_id_is_skipped(self):   # #12663: never raises
+        earlier = [{"repo": REPO, "worktrees": [{"path": REPO + "/.claude/worktrees/agent-a0", "tmux_session": "tm-bench", "session_id": "bench-a", "last_event": None}]}]
+        ev = [{"tmux_session": "tm-bench", "session_id": v, "cwd": REPO, "ts": "2026-11-26T10:00:00Z"} for v in (None, 7, ["bench-b"], {"s": 1})]
+        out, _ = self.quiet(fo.former_sessions, ev, earlier, [], None)
+        self.assertEqual([(o["tmux_session"], o["session_ids"]) for o in out], [("tm-bench", ["bench-a"])])
+
 
 class TestEra(Base):
     def snap(self, daemon=None, extra=()):

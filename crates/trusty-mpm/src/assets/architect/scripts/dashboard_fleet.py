@@ -362,6 +362,8 @@ _WHO = "earlier agent worktrees"
 
 def _ok_name(name):
     """True for a name that is valid UTF-8 text (a surrogate-escaped byte from the filesystem is not) and safe as a path part."""
+    if not isinstance(name, str):   # #12663: an events row's session_id may be missing or not text
+        return False
     try:
         name.encode("utf-8")
     except UnicodeEncodeError:

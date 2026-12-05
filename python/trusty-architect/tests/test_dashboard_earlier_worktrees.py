@@ -194,6 +194,12 @@ class TestFailureArms(Base):
         out, _ = self.run_it(ev=bad)
         self.assertEqual(sorted(by_leaf(out)), ["agent-old111", "agent-old222"])   # via the repo-dir fallback
 
+    def test_non_text_session_id_rows_are_ignored(self):   # #12663: a missing or non-text session_id skips the row, never raises
+        bad = [{"tmux_session": "tm-gone", "session_id": v, "cwd": REPO, "ts": T1} for v in (None, 7, ["sid-g1"], {"sid": "sid-g1"})]
+        out, _ = self.run_it(ev=bad)
+        self.assertEqual(sorted(by_leaf(out)), ["agent-old111", "agent-old222"])   # via the repo-dir fallback
+        self.assertEqual([fl._ok_name(v) for v in ("sid-g1", "../x", "", "\udcff")], [True, False, False, False])   # text: unchanged
+
 
 NODE = """
 const txt = (v) => (v == null ? "" : String(v));
