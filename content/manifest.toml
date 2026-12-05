@@ -231,6 +231,10 @@ path = "agents/trusty-code/qa.md"
 version = "0.1.0"
 
 [[member]]
+path = "agents/trusty-code/research.md"
+version = "0.3.0"
+
+[[member]]
 path = "agents/trusty-code/ticketing.md"
 version = "0.1.0"
 

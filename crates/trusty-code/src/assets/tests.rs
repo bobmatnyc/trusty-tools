@@ -343,6 +343,34 @@ fn research_remains_unrestricted() {
     );
 }
 
+/// #12714: tcode's `research` role runs on Amazon Ergo on Bedrock; the
+/// engineer role keeps its model.
+///
+/// Why: the owner moved only the research role to Ergo (#12714); Bedrock
+/// routes only the full model id, so a short alias would not reach Ergo.
+/// What: composes `research` and `engineer` through the embedded roster and
+/// resolves each through `provider::resolve_model`. `research` must resolve to
+/// `bedrock/us.amazon.ergo-1.0` and route to Bedrock; `engineer` must still
+/// declare no model of its own and resolve to something other than Ergo.
+/// Test: this test.
+#[test]
+fn research_fork_selects_bedrock_ergo_and_engineer_is_unchanged() {
+    assert!(LOCAL_TM_AGENT_FORKS.contains(&"research.md"));
+    let research = project_embedded_md_with_extends("research")
+        .unwrap_or_else(|e| panic!("failed to compose 'research': {e}"));
+    let resolved = crate::provider::resolve_model(&research, None);
+    assert_eq!(resolved, "bedrock/us.amazon.ergo-1.0");
+    assert_eq!(
+        crate::provider::pair::routed_provider(&resolved),
+        crate::provider::RouteProvider::Bedrock
+    );
+
+    let engineer = project_embedded_md("engineer", &direct_md("engineer"))
+        .unwrap_or_else(|e| panic!("failed to load 'engineer': {e}"));
+    assert_eq!(engineer.agent.model, None, "engineer declares no model");
+    assert!(!crate::provider::resolve_model(&engineer, None).contains("ergo"));
+}
+
 /// The four #8129 delivery-workflow agents are dispatchable `Direct` roster
 /// entries whose `tcode_tools:` allowlist grants `bash` and `finish_task`.
 ///
@@ -619,8 +647,8 @@ fn default_skills_names_are_unique() {
 fn embedded_tm_agent_sources_has_31_entries_and_unique_keys() {
     let catalog = test_catalog();
     assert_eq!(catalog.len(), 31);
-    assert_eq!(SHARED_TM_AGENT_FILES.len(), 27);
-    assert_eq!(LOCAL_TM_AGENT_FORKS.len(), 4);
+    assert_eq!(SHARED_TM_AGENT_FILES.len(), 26);
+    assert_eq!(LOCAL_TM_AGENT_FORKS.len(), 5);
     let mut keys: Vec<String> = catalog
         .iter()
         .map(|(name, _)| name.to_lowercase())

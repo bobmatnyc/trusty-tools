@@ -134,6 +134,35 @@ fn cost_usd_haiku_4_5_matches_published_rates() {
     }
 }
 
+/// #12714: Amazon Ergo on Bedrock prices at its US-profile rates, not the
+/// Sonnet-class fallback.
+///
+/// Why: tcode's `research` role runs on Ergo; a fallback row would report
+/// about 3x its real input cost.
+/// What: the full Bedrock slug and the bare model id both price at $1.10 in,
+/// $3.30 out, $0.033 cache read and $1.375 cache write per MTok.
+/// Test: this test.
+#[test]
+fn cost_usd_ergo_matches_bedrock_us_profile_rates() {
+    for slug in ["bedrock/us.amazon.ergo-1.0", "us.amazon.ergo-1.0"] {
+        for (tokens, expected, bucket) in [
+            ((1_000_000, 0, 0, 0), 1.10, "input"),
+            ((0, 1_000_000, 0, 0), 3.30, "output"),
+            ((0, 0, 1_000_000, 0), 0.033, "cache-read"),
+            ((0, 0, 0, 1_000_000), 1.375, "cache-write"),
+        ] {
+            let (p, c, r, w) = tokens;
+            let got = cost_usd(slug, p, c, r, w);
+            assert!(
+                (got - expected).abs() < 1e-9,
+                "{bucket} rate for {slug}: {got}"
+            );
+        }
+    }
+    // A later Ergo id is not priced as 1.0; it takes the default row.
+    assert!((cost_usd("us.amazon.ergo-10.0", 1_000_000, 0, 0, 0) - 3.0).abs() < 1e-9);
+}
+
 /// The pre-#8128 4.x rows still price exactly as they did.
 ///
 /// Why: the new rows are additive. A stored perf record from a 4.x run must

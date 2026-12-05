@@ -29,7 +29,7 @@ use super::{
 };
 
 /// Bundle directory of tcode's own agents: the 8 `Direct` defaults and the
-/// 4 read-only forks. Nested under `agents/`, so the shared roster
+/// 5 forks (#12714). Nested under `agents/`, so the shared roster
 /// (`AgentRoster`, top-level files only) never lists them.
 pub const TCODE_AGENTS_DIR: &str = "agents/trusty-code";
 
