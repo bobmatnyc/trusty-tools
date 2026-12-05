@@ -41,22 +41,23 @@ fn ensure_repo_rooted_at(path: &Path) -> Result<(), String> {
         return Ok(());
     }
 
-    let out = trusty_common::git::command()
-        .arg("-C")
+    let mut cmd = trusty_common::git::command();
+    cmd.arg("-C")
         .arg(path)
-        .args(["rev-parse", "--show-toplevel"])
-        .output()
-        .map_err(|e| format!("could not run `git rev-parse` in '{}': {e}", path.display()))?;
+        .args(["rev-parse", "--show-toplevel"]);
+    // #12689: bounded; a timeout is `Err`, and in a doctor row `Unknown`.
+    let out = crate::core::doctor_bounded::run_git_probe(cmd)
+        .map_err(|e| format!("`git rev-parse` in '{}' {e}", path.display()))?;
 
     if !out.status.success() {
         return Err(format!(
             "'{}' has a .git entry but git cannot read a repository there: {}",
             path.display(),
-            String::from_utf8_lossy(&out.stderr).trim()
+            out.stderr.trim()
         ));
     }
 
-    let toplevel = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    let toplevel = PathBuf::from(out.stdout.trim());
     let rooted_here = std::fs::canonicalize(&toplevel)
         .ok()
         .zip(std::fs::canonicalize(path).ok())
@@ -106,28 +107,29 @@ pub fn get_origin_url(path: &Path) -> Result<Option<String>, String> {
     // never read the repo rooted here" — see `ensure_repo_rooted_at`.
     ensure_repo_rooted_at(path)?;
 
-    let out = trusty_common::git::command()
-        .arg("-C")
+    let mut cmd = trusty_common::git::command();
+    cmd.arg("-C")
         .arg(path)
-        .args(["config", "--get", "remote.origin.url"])
-        .output()
-        .map_err(|e| {
-            format!(
-                "could not run `git config --get remote.origin.url` in '{}': {e}",
-                path.display()
-            )
-        })?;
+        .args(["config", "--get", "remote.origin.url"]);
+    // #12689: bounded; a timeout is `Err` (never "no origin"), and in a
+    // doctor row `Unknown`.
+    let out = crate::core::doctor_bounded::run_git_probe(cmd).map_err(|e| {
+        format!(
+            "`git config --get remote.origin.url` in '{}' {e}",
+            path.display()
+        )
+    })?;
 
     match out.status.code() {
         Some(0) => {
-            let url = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            let url = out.stdout.trim().to_string();
             Ok(if url.is_empty() { None } else { Some(url) })
         }
         Some(1) => Ok(None),
         Some(code) => Err(format!(
             "`git config --get remote.origin.url` failed in '{}' (exit {code}): {}",
             path.display(),
-            String::from_utf8_lossy(&out.stderr).trim()
+            out.stderr.trim()
         )),
         None => Err(format!(
             "`git config --get remote.origin.url` was killed by a signal in '{}'",

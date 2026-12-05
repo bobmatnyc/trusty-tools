@@ -456,7 +456,8 @@ fn protected_state_in_treats_an_unreadable_entry_as_present() {
 /// #12689 error arm (Fail-Open Check): inside a doctor row, a `git` that
 /// blocks (here on a FIFO `HEAD` with no writer) is killed at its budget and
 /// the row reads `Unknown`, never the `Ok` its probe would have built from a
-/// fallback root. Outside a doctor row the probe stays unbounded.
+/// fallback root. Outside a doctor row the probe has the longer
+/// `GIT_READ_BUDGET` (#12689).
 #[test]
 fn a_hung_git_probe_is_unobserved_within_its_budget_12689() {
     use std::os::unix::fs::OpenOptionsExt;

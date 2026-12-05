@@ -824,7 +824,8 @@ pub(crate) async fn run_doctor_with_claims(
     // Issue #2867: the push guard installs on the CLONE path only, so a base
     // clone that predates it is silently unprotected. Warn-only, naming the
     // `tm repair push-guard` retrofit; doctor never writes into a repository.
-    checks.push(check_push_guard(project_dir));
+    // #12689: bounded in `doctor_subprocess_rows`; a timeout is Unknown.
+    checks.push(subprocess.push_guard);
     // Issue #7171: an un-pinned base clone above the worktree threshold, and
     // more than one live `git maintenance run` process — the detection half
     // of the maintenance-storm fix (`trusty_common::git` and
@@ -927,7 +928,7 @@ pub(crate) async fn run_doctor_with_claims(
     checks.push(subprocess.ancestor_claude_md);
     // #8988: a bad owner file never refuses a launch, so this row is the
     // loud signal. Read-only.
-    checks.push(doctor_owner_config::check_owner_config(project_dir));
+    checks.push(subprocess.owner_config);
 
     DoctorReport::from_checks(checks)
 }

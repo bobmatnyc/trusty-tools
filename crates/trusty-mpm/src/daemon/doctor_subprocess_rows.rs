@@ -7,14 +7,16 @@
 //! at [`CHILD_BUDGET`] where the row owns the spawn; the output-style rows,
 //! which reach `git` through `harness_root`, run on their own thread through
 //! [`thread_within`]. A row that ran out of time is `Unknown`, never `Ok`.
-//! Test: `run_doctor_returns_timeout_rows_when_git_ps_and_tmux_hang_12689`.
+//! Test: `run_doctor_returns_timeout_rows_when_git_ps_and_tmux_hang_12689`,
+//! `run_doctor_in_a_project_returns_timeout_rows_when_git_hangs_12689`.
 
 use std::path::Path;
 
 use super::{
     check_ancestor_claude_md, check_bundled_asset_lag, check_live_maintenance_processes,
     check_maintenance_config, check_output_style, check_output_style_legacy_ids,
-    check_output_style_staleness, check_pty_headroom, check_scaffold_tracking, check_tmux_options,
+    check_output_style_staleness, check_pty_headroom, check_push_guard, check_scaffold_tracking,
+    check_tmux_options,
 };
 use crate::core::doctor::DoctorCheck;
 use crate::core::doctor_bounded::{
@@ -44,6 +46,16 @@ pub(super) struct SubprocessRows {
     pub(super) launchd_process_type: DoctorCheck,
     /// `ancestor_claude_md` (`git rev-parse` through `harness_root`).
     pub(super) ancestor_claude_md: DoctorCheck,
+    /// `push_guard` (`git config`, `git rev-parse`).
+    pub(super) push_guard: DoctorCheck,
+    /// `owner_config` (`harness_root`, then `git_origin`).
+    pub(super) owner_config: DoctorCheck,
+}
+
+/// `row` under one deadline at [`CHILD_BUDGET`] for every child it starts.
+fn within_child_budget(row: impl FnOnce() -> DoctorCheck) -> DoctorCheck {
+    let deadline = std::time::Instant::now() + CHILD_BUDGET;
+    crate::core::bounded_proc::with_deadline(deadline, row)
 }
 
 /// `row` on the blocking pool, `Unknown` when one of its children timed out.
@@ -77,14 +89,16 @@ pub(super) async fn subprocess_rows(
     paths: &FrameworkPaths,
 ) -> SubprocessRows {
     let project = project_dir.map(Path::to_path_buf);
-    let (p1, p2, p3, p4, p5, p6) = (
+    let (p1, p2, p3, p4, p5, p6, p7) = (
         project.clone(),
         project.clone(),
         project.clone(),
         project.clone(),
         project.clone(),
-        project,
+        project.clone(),
+        project.clone(),
     );
+    let p8 = project;
     let (h1, h2, h3, h4) = (
         home.to_path_buf(),
         home.to_path_buf(),
@@ -107,6 +121,8 @@ pub(super) async fn subprocess_rows(
         maintenance_config,
         launchd,
         ancestor,
+        push_guard,
+        owner_config,
     ) = tokio::join!(
         threaded("output_style", move || check_output_style(
             p1.as_deref(),
@@ -150,6 +166,13 @@ pub(super) async fn subprocess_rows(
                 crate::core::trusty_tools_config::managed_claude_config_dir().as_deref(),
             )
         }),
+        // #12689: both ran `git` inline with no bound; a timeout is Unknown.
+        guarded("push_guard", move || {
+            within_child_budget(|| check_push_guard(p7.as_deref()))
+        }),
+        guarded(super::doctor_owner_config::CHECK_NAME, move || {
+            within_child_budget(|| super::doctor_owner_config::check_owner_config(p8.as_deref()))
+        }),
     );
     SubprocessRows {
         output_style: [style, staleness, legacy],
@@ -162,5 +185,7 @@ pub(super) async fn subprocess_rows(
         maintenance_config,
         launchd_process_type: launchd,
         ancestor_claude_md: ancestor,
+        push_guard,
+        owner_config,
     }
 }

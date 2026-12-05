@@ -142,6 +142,51 @@ pub fn run_child(
     out
 }
 
+/// How long one short `git` read may run inside a doctor row (#12689).
+///
+/// Test: `a_hung_git_probe_is_unobserved_within_its_budget_12689`.
+pub const GIT_PROBE_BUDGET: Duration = Duration::from_secs(3);
+
+/// How long one short `git` read may run outside a doctor row (#12689).
+///
+/// Why: the launch and spawn paths share these reads. A budget well past a
+/// healthy answer keeps a slow host from turning into a refused launch.
+pub const GIT_READ_BUDGET: Duration = Duration::from_secs(10);
+
+/// Run one short `git` read with a budget, for every caller (#12689).
+///
+/// Why: `harness_root`, `push_guard` and `git_origin` each ran `git` with
+/// `.output()` and no bound, so a hung `git` held `tm doctor` and every caller
+/// sharing the helper.
+/// What: [`crate::core::bounded_proc::run_bounded`] with stdin closed, as
+/// `.output()` had it, at [`GIT_PROBE_BUDGET`] inside a doctor row and
+/// [`GIT_READ_BUDGET`] outside one. Inside a row, a timeout is noted for
+/// [`unknown_on_timeout`], and once the row has a timeout no further probe
+/// spawns: each answers `TimedOut` at once. A caller must treat every `Err` as
+/// "not known", never as "unset".
+/// Test: `a_hung_git_probe_is_unobserved_within_its_budget_12689`,
+/// `run_doctor_in_a_project_returns_timeout_rows_when_git_hangs_12689`.
+pub fn run_git_probe(
+    mut cmd: std::process::Command,
+) -> Result<crate::core::bounded_proc::BoundedOutput, crate::core::bounded_proc::BoundedError> {
+    use crate::core::bounded_proc::{BoundedError, run_bounded};
+    let in_row = in_doctor_row();
+    if in_row && row_timed_out() {
+        return Err(BoundedError::TimedOut);
+    }
+    cmd.stdin(std::process::Stdio::null());
+    let budget = if in_row {
+        GIT_PROBE_BUDGET
+    } else {
+        GIT_READ_BUDGET
+    };
+    let out = run_bounded(cmd, budget);
+    if in_row && matches!(out, Err(BoundedError::TimedOut)) {
+        note_child_timeout();
+    }
+    out
+}
+
 /// [`blocking_within`] for a probe whose child this crate cannot kill (#12689).
 ///
 /// Why: a probe that spawns through a shared helper with no budget (the
