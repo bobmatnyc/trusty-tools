@@ -551,7 +551,9 @@ fn tree_store(dir: &std::path::Path) -> SourceSpec {
 
 /// Why: criterion 138 — `build` and `rebuild` refuse every colliding item
 /// and count none as written; a pinned concept keeps its bytes when a
-/// colliding file appears; `import` maps the same four files to four IDs.
+/// same-stem file appears; `import` maps the same four files to four IDs.
+/// #12453: `a.md` and `a.txt` differ only by extension, so they are written
+/// as `a-md` and `a-txt`; `nested/c.md` and `nested-c.md` still collide.
 /// What: `a.md`, `a.txt`, `nested/c.md` and `nested-c.md` through the
 /// doc-store scan and `ingest_items`, then `rebuild`, then `a.md` alone and
 /// `a.txt` added; finally an import.
@@ -573,20 +575,23 @@ fn c138_colliding_items_are_refused_and_pins_hold() {
     let spec = tree_store(&fx.src);
     let profile = Profile::default_profile();
     let r = ingest_items(&fx.root, &profile, &spec, &items, true, now()).unwrap();
-    assert_eq!(r.failed.len(), 4, "{r:?}");
+    let refused: Vec<&str> = r.failed.iter().map(|f| f.item_id.as_str()).collect();
+    assert_eq!(refused, ["nested/c.md", "nested-c.md"], "{r:?}");
     assert!(r.failed.iter().all(|f| f.reason == "collision"));
-    assert_eq!((r.ingested, r.updated), (0, 0));
-    assert!(!fx.root.join("sources").exists());
+    assert_eq!((r.ingested, r.updated), (2, 0));
+    assert!(fx.root.join("sources/a-md.md").is_file());
+    assert!(fx.root.join("sources/a-txt.md").is_file());
+    assert!(!fx.root.join("sources/nested-c.md").exists());
     let rb = rebuild(&fx.root, &profile, &[(spec.clone(), items.clone())], now()).unwrap();
     assert_eq!(
         rb.conflicts
             .iter()
             .filter(|c| c.reason == "collision")
             .count(),
-        4,
+        2,
         "{rb:?}"
     );
-    assert!(rb.rebuilt.is_empty() && !fx.root.join("sources").exists());
+    assert!(!fx.root.join("sources/nested-c.md").exists());
 
     let one = Fx::new(&[("a.md", "A md.\n")]);
     let spec1 = tree_store(&one.src);
@@ -601,8 +606,9 @@ fn c138_colliding_items_are_refused_and_pins_hold() {
         .unwrap()
         .items;
     let r = ingest_items(&one.root, &profile, &spec1, &both, true, now()).unwrap();
-    assert_eq!(r.failed.len(), 1, "{r:?}");
-    assert_eq!(r.failed[0].item_id, "a.txt");
+    assert!(r.failed.is_empty(), "{r:?}");
+    assert_eq!((r.ingested, r.skipped, r.tombstoned), (1, 1, 0), "{r:?}");
+    assert!(one.root.join("sources/a-txt.md").is_file());
     assert_eq!(
         std::fs::read(one.root.join("sources/a.md")).unwrap(),
         pinned

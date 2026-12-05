@@ -11,7 +11,9 @@
 //! rejects non-UTF-8 content as binary, hashes the bytes, and splits oversized
 //! documents into deterministic part-items so no single entity becomes
 //! unreadable. Every item carries its relative path as the ledger key, so the
-//! scan is reproducible on any machine.
+//! scan is reproducible on any machine. An item's name is its path minus the
+//! extension; #12453: when files share that stem's slug, each keeps its
+//! extension instead (see [`name_bases`], SPEC-OKF-01 §2.9).
 //!
 //! [`scan_excluding`] adds an operator exclude list (#12453): a basename
 //! glob that names a directory prunes it without descending; one that names a
@@ -23,7 +25,7 @@
 //! `excluded_dirs_are_pruned_and_globs_skip_files`,
 //! `an_empty_exclude_list_scans_like_scan`, `a_bad_exclude_pattern_is_refused`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use globset::GlobSet;
@@ -35,6 +37,7 @@ use crate::OkfError;
 use crate::build::ingest::SourceItem;
 use crate::build::policy::DocStorePolicy;
 use crate::bundle::paths::io_err;
+use crate::format::concept::slugify;
 
 /// Extensions treated as text when a source names none.
 pub const DEFAULT_EXTENSIONS: &[&str] = &[
@@ -123,6 +126,9 @@ pub fn scan_excluding(
     let chunk_chars = chunk_chars.max(1_000);
 
     let mut outcome = ScanOutcome::default();
+    // #12453: every text file is read before any is named, so a stem that
+    // two files share is known when their items are built.
+    let mut texts: Vec<(String, String, String, Option<String>)> = Vec::new();
     // `follow_links(false)` is WalkDir's default, but it is pinned here because
     // it is LOAD-BEARING for confinement: `DocStorePolicy` authorises the root,
     // and this is what stops a symlink INSIDE that root from walking the scan
@@ -174,17 +180,24 @@ pub fn scan_excluding(
         match read_text(path) {
             Ok(Some((text, fingerprint))) => {
                 let timestamp = modified_iso(path);
-                outcome.items.extend(chunk_items(
-                    &rel,
-                    &text,
-                    &fingerprint,
-                    timestamp.as_deref(),
-                    chunk_chars,
-                ));
+                texts.push((rel, text, fingerprint, timestamp));
             }
             Ok(None) => outcome.skipped_binary.push(rel),
             Err(e) => outcome.errors.push(format!("{rel}: {e}")),
         }
+    }
+    // #12453: a stem another file shares keeps its extension (§2.9).
+    let rels: Vec<&str> = texts.iter().map(|t| t.0.as_str()).collect();
+    let bases = name_bases(&rels);
+    for ((rel, text, fingerprint, timestamp), base) in texts.iter().zip(&bases) {
+        outcome.items.extend(chunk_items(
+            rel,
+            base,
+            text,
+            fingerprint,
+            timestamp.as_deref(),
+            chunk_chars,
+        ));
     }
     outcome.excluded_files = excluded_files;
     outcome.excluded_dirs = excluded_dirs;
@@ -256,16 +269,17 @@ fn read_text(path: &Path) -> Result<Option<(String, String)>, OkfError> {
 /// a positional item id (`<rel>#<n>`) so parts dedupe independently and a file
 /// that shrinks leaves its surplus parts detectable as vanished.
 /// What: splits on blank lines at the chunk boundary, falling back to a hard cut
-/// when a single paragraph exceeds the budget.
+/// when a single paragraph exceeds the budget. `stem` is the name the items
+/// derive from (see [`name_bases`]).
 /// Test: `large_file_chunks_deterministically`.
 fn chunk_items(
     rel: &str,
+    stem: &str,
     text: &str,
     fingerprint: &str,
     timestamp: Option<&str>,
     chunk_chars: usize,
 ) -> Vec<SourceItem> {
-    let stem = rel.rsplit_once('.').map(|(s, _)| s).unwrap_or(rel);
     let chunks = split_chunks(text, chunk_chars);
     let total = chunks.len();
 
@@ -301,6 +315,64 @@ fn chunk_items(
                 // A content hash is a real change signal, so never volatile.
                 volatile: false,
             }
+        })
+        .collect()
+}
+
+/// A relative path minus its extension.
+fn stem(rel: &str) -> &str {
+    rel.rsplit_once('.').map(|(s, _)| s).unwrap_or(rel)
+}
+
+/// The base name each file's items derive from, one per `rels` entry (#12453).
+///
+/// Why: `notes.md` and `notes.txt` slug to one concept path, and §2.9 refuses
+/// every item of a colliding group, so both files were dropped from the
+/// store. Keeping the extension in the name of such files only (`notes.md` →
+/// `notes-md`) separates them and leaves every other file's path as it was,
+/// so an existing store moves nothing. That kept name can equal the bare slug
+/// of a third file (`notes-md.txt`), which ingested before; the third file
+/// keeps its name and the extension-kept one yields.
+/// What: a file whose stem slug no other file shares keeps its stem; those
+/// slugs are reserved. Every other file takes its full path; while that slugs
+/// to a reserved name, the extension is appended once more (`notes.md` →
+/// `notes-md-md`). The result depends on the set of paths only, never on walk
+/// order. A ledger record still pins the path an item was first written to
+/// (§2.13). A collision this does not resolve (`a b.md`, `a-b.md`) is still
+/// refused by the ingest engine.
+/// Test: `same_stem_files_of_different_extensions_all_ingest_once`,
+/// `an_extension_kept_name_yields_to_a_bare_slug_it_equals`,
+/// `an_existing_concept_keeps_its_path_when_a_same_stem_file_arrives`,
+/// `a_collision_the_extension_cannot_resolve_is_still_refused`.
+fn name_bases(rels: &[&str]) -> Vec<String> {
+    let bare: Vec<String> = rels.iter().map(|r| slugify(stem(r))).collect();
+    let mut count: BTreeMap<&str, usize> = BTreeMap::new();
+    for slug in &bare {
+        *count.entry(slug.as_str()).or_default() += 1;
+    }
+    let reserved: BTreeSet<&str> = count
+        .iter()
+        .filter(|(_, n)| **n == 1)
+        .map(|(slug, _)| *slug)
+        .collect();
+    rels.iter()
+        .zip(&bare)
+        .map(|(rel, slug)| {
+            if reserved.contains(slug.as_str()) {
+                return stem(rel).to_string();
+            }
+            let mut base = rel.to_string();
+            // #12453: each step lengthens the slug unless the extension has
+            // no alphanumeric character, so the bound only stops that case.
+            if let Some((_, ext)) = rel.rsplit_once('.') {
+                for _ in 0..=reserved.len() {
+                    if !reserved.contains(slugify(&base).as_str()) {
+                        break;
+                    }
+                    base = format!("{base}.{ext}");
+                }
+            }
+            base
         })
         .collect()
 }
