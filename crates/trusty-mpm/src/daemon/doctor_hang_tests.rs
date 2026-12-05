@@ -112,7 +112,8 @@ fn run_doctor_returns_timeout_rows_when_git_ps_and_tmux_hang_12689() {
 /// #12689 regression (Fail-Open Check): the same, with a project directory
 /// holding `.git` and a repos root holding a base clone past the worktree
 /// threshold, so `git ls-files` and `git config` spawn under the hanging stubs
-/// too and their rows read `Unknown`.
+/// too and their rows read `Unknown`. The `push_guard` and `owner_config` rows
+/// spawn `git` there too; red on 8651e6338f, where both ran it unbounded.
 #[test]
 fn run_doctor_in_a_project_returns_timeout_rows_when_git_hangs_12689() {
     hung_battery_test(
@@ -221,7 +222,14 @@ fn hung_battery_in_this_process(in_project: bool) {
     assert!(shutdown < Duration::from_secs(5), "shutdown {shutdown:?}");
     let mut hung = vec!["maintenance_processes", "output_style"];
     if in_project {
-        hung.extend(["scaffold_tracking", "maintenance_config"]);
+        // #12689: `push_guard` (`git config`, `git rev-parse` in the push
+        // guard) and `owner_config` (`harness_root`, then `git_origin`).
+        hung.extend([
+            "scaffold_tracking",
+            "maintenance_config",
+            "push_guard",
+            "owner_config",
+        ]);
     }
     if cfg!(target_os = "macos") {
         hung.push("tmux_priority");
