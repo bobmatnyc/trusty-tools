@@ -335,7 +335,11 @@ fn command_unit(command: Node, ctx: &mut Ctx, depth: usize) -> Result<(), ParseF
     let mut scripts = inline_scripts(&words);
     // #10567 phase 2: a computed string's `$NAME` that the same line provably
     // set to a literal is read as that literal; what stays computed refuses.
-    if scripts.as_ref().is_some_and(|(_, computed)| *computed) {
+    // Code-critic round 1: the string's command word must open with the use,
+    // and no word before the string may expand.
+    if scripts.as_ref().is_some_and(|(script, computed)| {
+        *computed && bindings::leads_with_use(script) && bindings::literal_prefix(&words, script)
+    }) {
         let env = bindings::in_effect(command, ctx);
         if !env.is_empty() {
             scripts = inline_scripts(&command_words(command, &owners, ctx.src, Some(&env)));

@@ -8,7 +8,7 @@
 
 use tree_sitter::Node;
 
-use super::bindings::{Env, bound};
+use super::bindings::{Env, bound, follows_use};
 use super::{named, text};
 
 /// Push the argv words of one child of a command or statement: a word as
@@ -127,7 +127,14 @@ fn parts(node: Node, src: &str, quoted: bool, env: Option<&Env>) -> (String, Opt
             }
         }
         at = child.end_byte();
-        let resolved = env.filter(|_| quoted).and_then(|e| bound(child, src, e));
+        // #10567: an unbraced `$NAME` resolves only where bash and zsh agree
+        // it ends (zsh reads `"$S[1]"` as a subscript, `"$S:h"` as a modifier).
+        let ends = child.kind() != "simple_expansion"
+            || child.end_byte() >= end
+            || follows_use(src.get(child.end_byte()..).and_then(|t| t.chars().next()));
+        let resolved = env
+            .filter(|_| quoted && ends)
+            .and_then(|e| bound(child, src, e));
         let (s, l) = if quoted && child.kind() == "string_content" {
             let content = text(child, src).to_string();
             (content.clone(), Some(content))

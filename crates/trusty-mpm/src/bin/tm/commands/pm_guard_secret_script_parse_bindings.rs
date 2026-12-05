@@ -17,20 +17,10 @@ use tree_sitter::Node;
 
 use super::words::render;
 use super::{Ctx, MAX_TREE_DEPTH, named, text};
-use crate::commands::pm_guard_secret_read::command_basename;
 
 /// Variable name to the literal value bash will expand it to.
 pub(super) type Env = HashMap<String, String>;
 
-/// Builtins and keywords that may set a variable but cannot make one
-/// readonly: they drop every binding made before them.
-const SETTERS: &str = "read mapfile readarray getopts printf print let wait cd pushd popd \
-    time vared zparseopts getln";
-/// Builtins that may run code, declare or unset a variable, or change how
-/// the shell reads what follows: no binding before or after them is proved.
-const OPAQUE: &str = "declare typeset local export readonly unset eval source . set shopt \
-    alias unalias enable builtin command exec trap compgen complete fc hash integer float \
-    setopt unsetopt emulate autoload functions zmodload noglob nocorrect - coproc repeat";
 /// Shell-managed variables: the shell may give them another value.
 const MANAGED: &str = "RANDOM SRANDOM SECONDS LINENO EPOCHSECONDS EPOCHREALTIME PWD OLDPWD \
     CDPATH DIRSTACK PPID UID EUID GID EGID GROUPS HISTCMD FUNCNAME OPTIND OPTARG REPLY IFS \
@@ -45,17 +35,19 @@ enum Step<'t> {
 
 /// The variables provably bound to a literal when `command` expands its words.
 ///
-/// Why: see the module doc. What: a binding is a plain `NAME=literal`
-/// statement earlier in the same list as `command` — joined by `;`, a newline
-/// or `&&`, never `||`, `|` or `&`, and never inside a subshell, group or
-/// compound — with no statement between that may change `NAME`. The literal
-/// has no expansion, glob or tilde ([`safe_value`]); `NAME` starts with an
-/// uppercase letter and is not shell-managed ([`resolvable`]). `command`
-/// itself must carry no prefix assignment and no word that assigns. A text
-/// that is computed, nested in another script or runs `alias` proves nothing. Fails closed: an empty
-/// map leaves every expansion as written.
+/// Why: see the module doc. What: every statement run before `command` in
+/// the same list — joined by `;`, a newline or `&&`, never `||`, `|` or `&`,
+/// and never inside a subshell, group or compound — must be a plain
+/// assignment of a literal ([`literal_assignments`]). #10567 (code-critic
+/// round 1): any other statement, before or after the binding, may be a
+/// function from the shell snapshot that changes the name or gives it an
+/// attribute (`typeset -gu`), so it proves nothing. `command` itself must
+/// carry no prefix assignment and no word that assigns. A text that is
+/// computed, nested in another script or runs `alias` proves nothing. Fails
+/// closed: an empty map leaves every expansion as written.
 /// Test: `a_same_line_literal_command_word_resolves_10567`,
-/// `a_binding_that_is_not_provable_still_refuses_10567`.
+/// `a_binding_that_is_not_provable_still_refuses_10567`,
+/// `a_value_the_shell_may_change_still_refuses_10567`.
 pub(super) fn in_effect(command: Node, ctx: &Ctx) -> Env {
     let mut env = Env::new();
     // #10567: a computed text is spelled, not run as written; an alias may
@@ -67,28 +59,83 @@ pub(super) fn in_effect(command: Node, ctx: &Ctx) -> Env {
     let Some(steps) = steps_before(command) else {
         return env;
     };
-    let mut blocked = false;
     for step in steps {
-        match step {
-            Step::Statement(node) if node.kind() == "comment" => {}
-            Step::Statement(node) if node.kind() == "variable_assignment" => {
-                assign(node, ctx.src, &mut env, &mut blocked);
-            }
-            Step::Statement(node) => match effect(node, ctx) {
-                Effect::None => {}
-                Effect::Sets => env.clear(),
-                Effect::Opaque => {
-                    env.clear();
-                    blocked = true;
-                }
-            },
-            Step::Opaque => {
-                env.clear();
-                blocked = true;
-            }
+        let applied = match step {
+            Step::Statement(node) if node.kind() == "comment" => true,
+            Step::Statement(node) => literal_assignments(node, ctx.src, &mut env),
+            Step::Opaque => false,
+        };
+        if !applied {
+            return Env::new();
         }
     }
     env
+}
+
+/// Whether the words before the carrier string are plain literals, so no
+/// expansion runs before the outer shell expands the carrier.
+///
+/// Why: #10567 (code-critic round 1) — zsh expands words left to right, and
+/// `env X=$a[S=1] sh -c "$S/x"` sets `S` before `"$S/x"` expands. What: the
+/// first word that is not a literal must be the carrier (`script`, or an
+/// option ending in it); every word before it is a literal of
+/// [`safe_value`] characters or `=`.
+/// Test: `a_value_the_shell_may_change_still_refuses_10567`.
+pub(super) fn literal_prefix(words: &[(String, Option<String>)], script: &str) -> bool {
+    let Some(at) = words.iter().position(|(_, literal)| literal.is_none()) else {
+        return false;
+    };
+    let carrier = &words[at].0;
+    let is_carrier = script.starts_with(carrier.as_str())
+        || (carrier.starts_with('-') && carrier.ends_with(script));
+    is_carrier
+        && words[..at]
+            .iter()
+            .all(|(spelled, _)| safe_value(&spelled.replace('=', "")))
+}
+
+/// Whether the command word of a computed `-c`/`eval` `script` is one
+/// same-line use and nothing else.
+///
+/// Why: #10567 (code-critic round 1) — only a use whose expansion bash and
+/// zsh agree on may resolve. What: `script` starts with `${NAME}`, or with
+/// `$NAME` followed by its end, `/` or whitespace (zsh reads `$S[1]` as a
+/// subscript and `$S:h` as a modifier); the rest of the command word, up to
+/// the first whitespace, holds no `$`, backquote or backslash.
+/// Test: `a_value_the_shell_may_change_still_refuses_10567`.
+pub(super) fn leads_with_use(script: &str) -> bool {
+    let (braced, rest) = match script.strip_prefix("${") {
+        Some(rest) => (true, rest),
+        None => match script.strip_prefix('$') {
+            Some(rest) => (false, rest),
+            None => return false,
+        },
+    };
+    let name_len = rest
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .unwrap_or(rest.len());
+    if name_len == 0 || rest.starts_with(|c: char| c.is_ascii_digit()) {
+        return false;
+    }
+    let after = &rest[name_len..];
+    let after = if braced {
+        match after.strip_prefix('}') {
+            Some(after) => after,
+            None => return false,
+        }
+    } else if follows_use(after.chars().next()) {
+        after
+    } else {
+        return false;
+    };
+    let word = after.split(char::is_whitespace).next().unwrap_or("");
+    !word.contains(['$', '`', '\\'])
+}
+
+/// Whether `next`, the character after an unbraced `$NAME`, ends the name
+/// for both bash and zsh: the end of the string, `/` or whitespace (#10567).
+pub(super) fn follows_use(next: Option<char>) -> bool {
+    next.is_none_or(|c| c == '/' || c.is_whitespace())
 }
 
 /// The literal `env` binds the `$NAME` or `${NAME}` at `node`, if any.
@@ -179,84 +226,49 @@ fn flatten<'t>(node: Node<'t>, steps: &mut Vec<Step<'t>>, level: usize) {
     }
 }
 
-/// Record a `NAME=value` statement: a provable literal binds `NAME`, any
-/// other value unbinds it.
-fn assign(node: Node, src: &str, env: &mut Env, blocked: &mut bool) {
-    if assigns(node, src, 0) {
-        env.clear();
-        *blocked = true;
-        return;
-    }
-    let Some(name) = node
-        .child_by_field_name("name")
-        .filter(|n| n.kind() == "variable_name")
-    else {
-        // An array element: refuse to guess which name it touches.
-        env.clear();
-        *blocked = true;
-        return;
+/// Apply a statement of plain literal assignments (`S=/a`, `A=x S=y`) to
+/// `env`, or answer `false` when it is anything else.
+///
+/// What: #10567 rule 2 — every name is [`resolvable`], none appends (`+=`)
+/// or is an array element, and every value is a literal of [`safe_value`]
+/// characters; one failing assignment fails the whole statement, since zsh
+/// evaluates `X=$a[S=1]` after `S=/ok` in `S=/ok X=$a[S=1]`.
+fn literal_assignments(node: Node, src: &str, env: &mut Env) -> bool {
+    let assignments = match node.kind() {
+        "variable_assignment" => vec![node],
+        "variable_assignments" => named(node),
+        _ => return false,
     };
+    let mut bound = Vec::new();
+    for assignment in assignments {
+        let Some((name, value)) = literal_assignment(assignment, src) else {
+            return false;
+        };
+        bound.push((name, value));
+    }
+    env.extend(bound);
+    true
+}
+
+/// The name and literal of one plain `NAME=literal`, or `None`.
+fn literal_assignment(node: Node, src: &str) -> Option<(String, String)> {
+    if node.kind() != "variable_assignment" || assigns(node, src, 0) {
+        return None;
+    }
+    let name = node
+        .child_by_field_name("name")
+        .filter(|n| n.kind() == "variable_name")?;
     let name = text(name, src).to_string();
     let value = node.child_by_field_name("value");
     let head_end = value.map_or(node.end_byte(), |v| v.start_byte());
     let appends = src
         .get(node.start_byte()..head_end)
-        .is_some_and(|h| h.ends_with("+="));
+        .is_none_or(|h| h.ends_with("+="));
     let literal = match value {
         None => Some(String::new()),
         Some(v) => render(v, src).1,
-    };
-    match literal.filter(|v| safe_value(v)) {
-        Some(v) if !*blocked && !appends && resolvable(&name) => {
-            env.insert(name, v);
-        }
-        _ => {
-            env.remove(&name);
-        }
-    }
-}
-
-/// What a statement between a binding and the use may do to variables.
-enum Effect {
-    /// Nothing: an external command or a builtin that sets no variable.
-    None,
-    /// It may set a variable ([`SETTERS`], an assigning expansion).
-    Sets,
-    /// Unknown: it may run code or make a variable readonly.
-    Opaque,
-}
-
-/// The [`Effect`] of one statement other than an assignment.
-fn effect(node: Node, ctx: &Ctx) -> Effect {
-    let command = match node.kind() {
-        "command" => node,
-        "redirected_statement" => match node.child_by_field_name("body") {
-            Some(body) if body.kind() == "command" => body,
-            _ => return Effect::Opaque,
-        },
-        _ => return Effect::Opaque,
-    };
-    if named(command)
-        .iter()
-        .any(|c| c.kind() == "variable_assignment")
-    {
-        return Effect::Opaque;
-    }
-    let Some(word) = command
-        .child_by_field_name("name")
-        .and_then(|n| render(n, ctx.src).1)
-    else {
-        return Effect::Opaque;
-    };
-    let program = command_basename(&word);
-    let listed = |list: &str| list.split_whitespace().any(|w| w == program);
-    if listed(OPAQUE) || ctx.functions.contains(&program) || ctx.functions.contains(&word) {
-        return Effect::Opaque;
-    }
-    if listed(SETTERS) || assigns(node, ctx.src, 0) {
-        return Effect::Sets;
-    }
-    Effect::None
+    }?;
+    (!appends && resolvable(&name) && safe_value(&literal)).then_some((name, literal))
 }
 
 /// Whether `command` reads its words with no prefix assignment and no word

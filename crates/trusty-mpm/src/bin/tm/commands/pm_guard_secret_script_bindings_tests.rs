@@ -217,30 +217,35 @@ fn a_value_the_shell_may_change_still_refuses_10567() {
 /// the use, or a command before the binding.
 #[test]
 fn the_real_same_line_callers_do_not_resolve_10567() {
-    let gate = "$S/gate-log --tag t $S/evo cargo test -p c > /tmp/w/t.log 2>&1; echo \\$? > /tmp/w/t.rc";
+    // GATE stands for the gate string every gate caller passed.
+    let gate = "$S/gate-log --tag t $S/evo cargo test > /tmp/w/t.log 2>&1; echo \\$? > /tmp/w/t.rc";
     let rows = [
-        "C=$(grep -m1 '^ssh' notes.md) && bash -c \"$C\" 2>&1 | head -24".to_string(),
-        "grep -n x notes.md | head -6; G=\"env -u GH_TOKEN GH_CONFIG_DIR=$HOME/.config/gh gh api\"; eval \"$G repos/o/r/pulls/1/files\"".to_string(),
-        "D=\"python3 /opt/tools/datg.py --project /opt/p --session s\"; eval \"$D session set --help\" 2>&1 | head -40".to_string(),
-        format!("cd /tmp/w && S=/opt/tools; nohup bash -c \"{gate}\" >/dev/null 2>&1 &"),
-        format!("W=/tmp/w; S=/opt/tools; cd $W; date +%s > /tmp/w/start; nohup sh -c \"{gate}\" >/dev/null 2>&1 & echo $!"),
-        format!("cd /tmp/w && S=/opt/tools && (nohup sh -c \"{gate}\" >/dev/null 2>&1 &) ; for i in $(seq 1 20); do test -f /tmp/w/t.rc && break; sleep 8; done"),
-        format!("cd /tmp/w && S=/opt/tools && (nohup sh -c \"{gate}\" >/dev/null 2>&1 &) ; sleep 1"),
-        format!("cd /tmp/w && S=/opt/tools && (nohup sh -c \"{gate}\" >/dev/null 2>&1 &) ; cat /tmp/w/t.rc"),
-        "cd /tmp/w && S=/tmp/copy.sh && scan=\"$(awk '/^# BEGIN/ {on=1}' \"$S\")\" && out=\"$(bash -c \"$scan\" 2>&1)\"; echo \"$out\"".to_string(),
-        "bad=\"$(printf '%s' x)\"; out=\"$(bash -c \"$bad\" 2>&1)\"; echo \"$out\"".to_string(),
-        format!("cd /tmp/w && S=/opt/tools && mkdir -p /tmp/a && (nohup sh -c \"{gate}\" >/dev/null 2>&1 &) ; sleep 2; echo started"),
-        format!("cd /tmp/w && S=/opt/tools && (nohup sh -c \"{gate}\" >/dev/null 2>&1 &) ; sleep 1; echo W=$?"),
-        format!("W=/tmp/w; S=/opt/tools; git -C $W checkout -q --detach abc123 && git -C $W rev-parse HEAD; mkdir -p /tmp/g; cd $W; nohup sh -c \"{gate}\" > /dev/null 2>&1 &"),
-        format!("W=/tmp/w; S=/opt/tools; git -C $W status --short | head -3; cd $W; rm -f /tmp/g/a.log; nohup sh -c \"{gate}\" > /dev/null 2>&1 &"),
-        format!("W=/tmp/w; S=/opt/tools; cd $W; rm -f /tmp/g/red.done; nohup sh -c \"{gate}\" >/dev/null 2>&1 &"),
-        "W=/tmp/w; S=/opt/tools; cd $W; rm -f /tmp/g/a; G=\"$S/gate-log --tag t $S/evo\"; nohup sh -c \"$G cargo check -p c > /tmp/g/check.log 2>&1\" >/dev/null 2>&1 &".to_string(),
-        format!("cd /tmp/w && git ls-remote origin refs/pull/1/head && mkdir -p /tmp/g && S=/opt/tools && (nohup sh -c \"{gate}\" >/dev/null 2>&1 & echo $!)"),
-        format!("cd /tmp/w && S=/opt/tools && (nohup sh -c \"{gate}\" >/dev/null 2>&1 & echo $!)"),
-        "for c in \"bash scripts/check_a.sh\" \"cargo fmt --check\"; do eval \"$c\" 2>&1 | tail -8; done".to_string(),
-        "for s in 'echo a' 'echo b'; do /bin/bash -c \"$s\" 2>&1 | tr '\\n' ' '; echo; done".to_string(),
+        "C=$(grep -m1 '^ssh' notes.md) && bash -c \"$C\" 2>&1 | head -24",
+        "grep -n x notes.md | head -6; G=\"env -u GH_TOKEN GH_CONFIG_DIR=$HOME/.config/gh gh api\"; eval \"$G repos/o/r/pulls/1/files\"",
+        "D=\"python3 /opt/tools/datg.py --project /opt/p --session s\"; eval \"$D session set --help\" 2>&1 | head -40",
+        "cd /tmp/w && S=/opt/tools; nohup bash -c \"GATE\" >/dev/null 2>&1 &",
+        "W=/tmp/w; S=/opt/tools; cd $W; date +%s > /tmp/w/start; nohup sh -c \"GATE\" >/dev/null 2>&1 & echo $!",
+        "cd /tmp/w && S=/opt/tools && (nohup sh -c \"GATE\" >/dev/null 2>&1 &) ; for i in $(seq 1 20); do test -f /tmp/w/t.rc && break; sleep 8; done",
+        "cd /tmp/w && S=/opt/tools && (nohup sh -c \"GATE\" >/dev/null 2>&1 &) ; sleep 1",
+        "cd /tmp/w && S=/opt/tools && (nohup sh -c \"GATE\" >/dev/null 2>&1 &) ; cat /tmp/w/t.rc",
+        "cd /tmp/w && S=/tmp/copy.sh && scan=\"$(awk '/^# BEGIN/ {on=1}' \"$S\")\" && out=\"$(bash -c \"$scan\" 2>&1)\"; echo \"$out\"",
+        "bad=\"$(printf '%s' x)\"; out=\"$(bash -c \"$bad\" 2>&1)\"; echo \"$out\"",
+        "cd /tmp/w && S=/opt/tools && mkdir -p /tmp/a && (nohup sh -c \"GATE\" >/dev/null 2>&1 &) ; sleep 2; echo started",
+        "cd /tmp/w && S=/opt/tools && (nohup sh -c \"GATE\" >/dev/null 2>&1 &) ; sleep 1; echo W=$?",
+        "W=/tmp/w; S=/opt/tools; git -C $W checkout -q --detach abc123 && git -C $W rev-parse HEAD; mkdir -p /tmp/g; cd $W; nohup sh -c \"GATE\" > /dev/null 2>&1 &",
+        "W=/tmp/w; S=/opt/tools; git -C $W status --short | head -3; cd $W; rm -f /tmp/g/a.log; nohup sh -c \"GATE\" > /dev/null 2>&1 &",
+        "W=/tmp/w; S=/opt/tools; cd $W; rm -f /tmp/g/red.done; nohup sh -c \"GATE\" >/dev/null 2>&1 &",
+        "W=/tmp/w; S=/opt/tools; cd $W; rm -f /tmp/g/a; G=\"$S/gate-log --tag t $S/evo\"; nohup sh -c \"$G cargo check -p c > /tmp/g/check.log 2>&1\" >/dev/null 2>&1 &",
+        "cd /tmp/w && git ls-remote origin refs/pull/1/head && mkdir -p /tmp/g && S=/opt/tools && (nohup sh -c \"GATE\" >/dev/null 2>&1 & echo $!)",
+        "cd /tmp/w && S=/opt/tools && (nohup sh -c \"GATE\" >/dev/null 2>&1 & echo $!)",
+        "for c in \"bash scripts/check_a.sh\" \"cargo fmt --check\"; do eval \"$c\" 2>&1 | tail -8; done",
+        "for s in 'echo a' 'echo b'; do /bin/bash -c \"$s\" 2>&1 | tr '\\n' ' '; echo; done",
     ];
     assert_eq!(rows.len(), 20);
-    let resolved: Vec<&String> = rows.iter().filter(|c| script_units(c).is_ok()).collect();
+    let resolved: Vec<String> = rows
+        .iter()
+        .map(|row| row.replace("GATE", gate))
+        .filter(|command| script_units(command).is_ok())
+        .collect();
     assert!(resolved.is_empty(), "resolved: {resolved:#?}");
 }
