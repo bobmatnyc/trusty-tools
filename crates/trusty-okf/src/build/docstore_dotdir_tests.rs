@@ -88,7 +88,10 @@ fn dot_pruning_keeps_the_ingested_set() {
     let out = scan(tmp.path(), &[], true, DEFAULT_CHUNK_CHARS, &policy).expect("scan");
     let ids: Vec<&str> = out.items.iter().map(|i| i.item_id.as_str()).collect();
     assert_eq!(ids, vec!["a.md", "notes/d.txt", "notes/deep/f.md"]);
-    assert_eq!(out.skipped_extension, 0, "no hidden file reached the filter");
+    assert_eq!(
+        out.skipped_extension, 0,
+        "no hidden file reached the filter"
+    );
     assert!(out.skipped_binary.is_empty() && out.errors.is_empty());
 }
 
@@ -102,7 +105,11 @@ fn a_dot_named_root_is_still_walked() {
     let root = tmp.path().join(".docs");
     seed_at(
         &root,
-        &[("a.md", b"alpha"), ("sub/b.md", b"beta"), (".x/c.md", b"no")],
+        &[
+            ("a.md", b"alpha"),
+            ("sub/b.md", b"beta"),
+            (".x/c.md", b"no"),
+        ],
     );
     let policy = DocStorePolicy::new(vec![root.canonicalize().expect("canon")]);
     let out = scan(&root, &[], true, DEFAULT_CHUNK_CHARS, &policy).expect("scan");
