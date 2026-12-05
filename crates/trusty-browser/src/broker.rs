@@ -181,6 +181,8 @@ pub struct Inner {
     pub peers: Vec<Arc<Peer>>,
     /// Tab leases.
     pub claims: Vec<Claim>,
+    /// #12716: tabs an ended session opened and left open, by generation; in memory only.
+    pub orphans: Vec<(String, i64)>,
     /// Attached agent sessions.
     pub sessions: Vec<SessionRef>,
     /// Set by `close`; no background task acts after it.
@@ -300,6 +302,7 @@ impl Broker {
             ended: Vec::new(),
             peers: Vec::new(),
             claims: Vec::new(),
+            orphans: Vec::new(),
             sessions: Vec::new(),
             halted: false,
             next_session: 0,

@@ -367,6 +367,7 @@ async fn tabs(core: &Core, grant: &Grant) -> Result<Ran, Refusal> {
         .filter(in_scope)
         .map(|e| Json::object(keys.map(|k| (k, e.get(k).cloned().unwrap_or(Json::Null)))))
         .collect();
+    let tabs = crate::pages_orphans::marked(core, &peer.generation, entries, tabs); // #12716
     let reply = Json::object([("ok", Json::Bool(true)), ("tabs", Json::Array(tabs))]);
     Ok((reply, None, None))
 }
