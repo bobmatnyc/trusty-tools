@@ -59,8 +59,10 @@ If you are an AI agent, read the [AI agents](#ai-agents) section first.
 
 ## Flagship Crates
 
-The installer sets up each crate below, and the Architect configures it. The
-quick starts are the manual route, for reference.
+The installer sets up each crate below, and the Architect configures it. Start
+with [Start here](#start-here-the-architect-is-the-way-in). The quick starts
+below are the advanced, manual alternative for readers who skip the Architect.
+AI agents do not use them before the Architect runs.
 
 ### trusty-mpm — Meta-Harness Multi-Agent Orchestration
 
