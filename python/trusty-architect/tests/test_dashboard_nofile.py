@@ -1,4 +1,4 @@
-"""#12717 (ar-Ta5): the dashboard server raises its own soft open-file limit at startup.
+"""#12717: the dashboard server raises its own soft open-file limit at startup.
 
 Why: launchd starts it at a soft limit of 256 and request spikes reach it.
 What: pins raise toward the target, the hard-limit cap, an unlimited hard limit, a higher soft limit left alone, and a failing setrlimit swallowed.
