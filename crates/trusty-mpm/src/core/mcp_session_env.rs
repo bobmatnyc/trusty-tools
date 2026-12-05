@@ -158,7 +158,9 @@ pub fn session_mcp_env_with(
 }
 
 /// The variable `trusty-search`'s global `--index` flag reads (#5394).
-pub const SEARCH_INDEX_ENV: &str = "TRUSTY_INDEX";
+///
+/// #12813: the shared name, which trusty-code exports into its MCP servers too.
+pub const SEARCH_INDEX_ENV: &str = trusty_common::search_index::SEARCH_INDEX_ENV;
 
 /// Line threshold the diversion hook compares a file against (#6887).
 ///

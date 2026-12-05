@@ -201,13 +201,16 @@ pub fn index_id_for_registered_root(root: &Path) -> String {
 ///
 /// Why: the doctor must report healthy for the legacy basename and the registry
 /// id alike (#10530).
-/// What: the current naming id first, then the registry id and the legacy
-/// basename, deduplicated.
+/// What: the current naming id first, then the registry id, the legacy
+/// basename and (#12813) the collision fallback both tm and trusty-code mint
+/// when the basename names another tree, deduplicated.
 /// Test: `accepted_ids_include_legacy_and_registry_forms` (doctor_tests.rs).
 pub fn accepted_index_ids_for(root: &Path, registered: Option<&RegisteredProject>) -> Vec<String> {
     let mut ids = vec![trusty_common::index_id_for_root(root, registered)];
     ids.push(trusty_common::registry_id_for_root(root, registered));
     ids.push(trusty_common::derive_index_id(root));
+    // #12813: the id `search.project.ensure` mints for a taken basename.
+    ids.extend(trusty_common::collision_fallback_index_id(root));
     let mut seen = std::collections::HashSet::new();
     ids.retain(|id| !id.trim().is_empty() && seen.insert(id.clone()));
     ids
