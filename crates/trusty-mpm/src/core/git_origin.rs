@@ -154,6 +154,23 @@ pub fn get_origin_url(path: &Path) -> Result<Option<String>, String> {
     }
 }
 
+/// The `owner/repo` the `origin` remote names, read through [`get_origin_url`].
+///
+/// Why (#12689): two doctor rows read the identity through
+/// `trusty_common::github_path::derive_github_path`, whose `git` has no bound
+/// and which maps every failure to "no origin". A hung `git` held the doctor's
+/// runtime past its row, and an unreadable repository read as "not applicable".
+/// What: `Ok(None)` for no `origin` or a non-GitHub URL; `Err` when git could
+/// not answer (a timeout, or a `.git` git does not resolve to `path`), for the
+/// caller to report as not known.
+/// Test: `lag_is_unknown_when_the_git_dir_is_not_rooted_here_12689`,
+/// `lag_kills_a_hung_git_at_its_budget_12689`.
+pub fn origin_github_path(
+    path: &Path,
+) -> Result<Option<trusty_common::github_path::GithubPath>, String> {
+    Ok(get_origin_url(path)?.and_then(|url| trusty_common::github_path::parse_github_path(&url)))
+}
+
 /// The URLs git will really use for `origin`, after `insteadOf` rewrites.
 ///
 /// Why: `remote.origin.url` is the stored text; git fetches from the URL that

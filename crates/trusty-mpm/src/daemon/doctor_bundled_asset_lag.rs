@@ -25,7 +25,7 @@
 //!
 //! What: [`check_bundled_asset_lag`] resolves the project's `origin` remote
 //! through the same derivation `doctor_rust_build_env::gather` uses
-//! (`trusty_common::github_path::derive_github_path`) and SKIPS unless it is
+//! ([`crate::core::git_origin::origin_github_path`], #12689) and SKIPS unless it is
 //! `bobmatnyc/trusty-tools` — the comparison is meaningless anywhere else. In
 //! this repo it hashes every skill of the content tm resolves for the project
 //! with the same `<rel_path>\0<contents>\n` construction [`skill_bundle_stamp`]
@@ -97,13 +97,22 @@ enum RepoAssets {
 /// text lagging the repo, because it is the only one whose reference point is
 /// the merged tree rather than the deploy source itself.
 /// What: derives the project's `owner/repo` with
-/// [`trusty_common::github_path::derive_github_path`] (the derivation
-/// `doctor_rust_build_env::gather` already uses) and hands it, plus a lazy
+/// [`crate::core::git_origin::origin_github_path`] (the derivation
+/// `doctor_rust_build_env::gather` also uses) and hands it, plus a lazy
 /// reader over the project directory, to [`report`]. The reader is never called
-/// when the identity gate declines, so a foreign repo runs no git command.
-/// Test: `doctor_bundled_asset_lag_tests.rs`.
+/// when the identity gate declines, so a foreign repo runs no git command. An
+/// origin git could not read is `Unknown` (#12689).
+/// Test: `doctor_bundled_asset_lag_tests.rs`,
+/// `lag_is_unknown_when_the_git_dir_is_not_rooted_here_12689`,
+/// `lag_kills_a_hung_git_at_its_budget_12689`.
 pub(super) fn check_bundled_asset_lag(project_dir: Option<&Path>) -> DoctorCheck {
-    let identity = project_dir.and_then(trusty_common::github_path::derive_github_path);
+    // #12689: bounded through `run_git_probe`; an origin git could not read
+    // is not known, never "no origin" (Fail-Open Check).
+    let identity = match project_dir.map(crate::core::git_origin::origin_github_path) {
+        None => None,
+        Some(Ok(identity)) => identity,
+        Some(Err(e)) => return unknown(&format!("the `origin` remote could not be read: {e}")),
+    };
     report(identity.as_ref(), &|| match project_dir {
         // #9396: read-only; never fetches the content release.
         Some(dir) => match crate::core::content_source::framework_content_local(Some(dir)) {

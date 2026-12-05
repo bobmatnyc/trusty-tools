@@ -333,7 +333,17 @@ pub(super) fn gather(project_dir: Option<&Path>, home: &Path) -> BuildEnvFacts {
     ))
     .ok()
     .flatten();
-    let identity = trusty_common::github_path::derive_github_path(project_dir);
+    // #12689: bounded through `run_git_probe`; an origin git could not read
+    // leaves the settings undetermined, never derived from a guess.
+    let identity = match crate::core::git_origin::origin_github_path(project_dir) {
+        Ok(identity) => identity,
+        Err(e) => {
+            return BuildEnvFacts::Undetermined(format!(
+                "the `origin` remote could not be read ({e}), so the build settings were \
+                 never resolved"
+            ));
+        }
+    };
     let env = match resolve_build_env(
         config.as_ref().and_then(|c| c.build.as_ref()),
         home,
