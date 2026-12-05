@@ -223,7 +223,12 @@ resolves both through `trusty_common::install_paths`, the resolver trusty-mpm
 uses. A broken `install.toml` disables the user tiers with a warning.
 
 A user-level agent file that does not parse is skipped with a warning, and the
-lookup falls through to the next tier. A project-level file that does not parse
+lookup falls through to the next tier. A user-level file that declares
+`provenance: framework-owned` and carries a bundled roster name is trusty-mpm's
+deployed copy of that agent; it is skipped, so the bundled agent answers with
+tcode's model and tool-grant overrides. A user's own file of that name still
+overrides. `BASE-*` templates are never listed. The user-level folders are
+resolved once, when the process starts. A project-level file that does not parse
 is still an error for that name, as before.
 
 tcode only reads these folders. It writes nothing under `.trusty-mpm/`,

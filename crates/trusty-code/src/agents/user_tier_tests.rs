@@ -134,3 +134,79 @@ fn list_overlays_user_tier_between_embedded_and_disk() {
     assert_eq!(tier_of("qa"), "project");
     assert_eq!(tier_of("rust-engineer"), "embedded");
 }
+
+/// A trusty-mpm-deployed roster card in the user tier (#12707 review).
+fn write_framework_copy(dir: &Path, name: &str) {
+    std::fs::create_dir_all(dir).expect("mkdir");
+    std::fs::write(
+        dir.join(format!("{name}.md")),
+        format!(
+            "---\nname: {name}\nprovenance: framework-owned\nmodel: sonnet\n\
+             tools: [Read, Bash]\n---\n\nDeployed copy.\n"
+        ),
+    )
+    .expect("write");
+}
+
+fn allowed(cfg: &AgentConfig) -> Option<Vec<String>> {
+    cfg.tools.as_ref().and_then(|t| t.allowed.clone())
+}
+
+#[test]
+fn framework_roster_copy_keeps_the_ergo_override_and_floor() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let project = tmp.path().join("project/.claude/agents");
+    let (_claude, mpm, dirs) = home_tiers(tmp.path());
+    write_framework_copy(&mpm, "engineer");
+
+    let cfg = resolve_agent_with_user_tier(&project, &dirs, "engineer").expect("engineer");
+    assert_eq!(
+        cfg.agent.model.as_deref(),
+        Some("bedrock/us.amazon.ergo-1.0")
+    );
+    let grant = allowed(&cfg).expect("engineer has an allowlist");
+    assert!(grant.iter().any(|t| t == "use_skill"), "{grant:?}");
+}
+
+#[test]
+fn framework_research_copy_keeps_the_unrestricted_grant() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let project = tmp.path().join("project/.claude/agents");
+    let (claude, _mpm, dirs) = home_tiers(tmp.path());
+    let bundled = resolve_agent_with_user_tier(&project, &[], "research").expect("bundled");
+    write_framework_copy(&claude, "research");
+
+    let cfg = resolve_agent_with_user_tier(&project, &dirs, "research").expect("research");
+    assert_eq!(allowed(&cfg), allowed(&bundled));
+    assert_eq!(cfg.agent.model, bundled.agent.model);
+}
+
+#[test]
+fn user_authored_roster_name_still_overrides() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let project = tmp.path().join("project/.claude/agents");
+    let (claude, _mpm, dirs) = home_tiers(tmp.path());
+    std::fs::create_dir_all(&claude).expect("mkdir");
+    std::fs::write(
+        claude.join("engineer.md"),
+        "---\nname: engineer\nprovenance: user-authored\ndescription: MINE\n---\n\nMine.\n",
+    )
+    .expect("write");
+
+    let cfg = resolve_agent_with_user_tier(&project, &dirs, "engineer").expect("engineer");
+    assert_eq!(desc(&cfg), "MINE");
+}
+
+#[test]
+fn base_templates_are_not_listed_from_the_user_tier() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (_claude, mpm, dirs) = home_tiers(tmp.path());
+    write_agent(&mpm, "BASE-AGENT", "template");
+    write_agent(&mpm, "ops-helper", "real");
+
+    let names: Vec<String> = discover_user_agents(&dirs)
+        .into_iter()
+        .map(|(n, _, _)| n)
+        .collect();
+    assert_eq!(names, ["ops-helper"]);
+}
