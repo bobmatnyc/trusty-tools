@@ -13,7 +13,9 @@
 //! and also returns when the peer has left. A drop guard marks a party as left
 //! when it panics or stops waiting. The runner joins both parties and returns
 //! `Err` naming each one that panicked or stopped, with the panic message.
-//! Test: `tests` below.
+//! Test: `tests::a_panicking_party_releases_its_peer_and_the_runner_names_the_panic`,
+//! `tests::a_party_absent_past_the_budget_times_its_peer_out`,
+//! `tests::both_parties_run_every_round_in_lockstep`.
 
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -197,14 +199,17 @@ mod tests {
 
     use super::*;
 
-    /// Run `f` on its own thread and fail the test if it has not returned in
-    /// five seconds, so a hang shows up as a failure rather than a stuck job.
-    fn within_watchdog<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    /// Run `f` on its own thread and fail the test if it has not returned
+    /// within `limit`, so a hang shows up as a failure rather than a stuck job.
+    fn within_watchdog<T: Send + 'static>(
+        limit: Duration,
+        f: impl FnOnce() -> T + Send + 'static,
+    ) -> T {
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
             let _ = tx.send(f());
         });
-        rx.recv_timeout(Duration::from_secs(5))
+        rx.recv_timeout(limit)
             .expect("the round runner hung: a party is parked waiting for a dead peer")
     }
 
@@ -212,7 +217,7 @@ mod tests {
     /// only the abandon path can release party a in time.
     #[test]
     fn a_panicking_party_releases_its_peer_and_the_runner_names_the_panic() {
-        let outcome = within_watchdog(|| {
+        let outcome = within_watchdog(Duration::from_secs(5), || {
             run_two_party_rounds(
                 64,
                 Duration::from_secs(60),
@@ -235,27 +240,31 @@ mod tests {
 
     /// A peer that is slow but alive does not hold the survivor past the
     /// budget, and the slow peer then stops at its own next wait.
+    ///
+    /// The assertions name no party and no round: on a loaded host either
+    /// party can be the one descheduled past the budget, and either outcome is
+    /// the contract (critic finding on #12724).
     #[test]
     fn a_party_absent_past_the_budget_times_its_peer_out() {
-        let outcome = within_watchdog(|| {
+        let outcome = within_watchdog(Duration::from_secs(30), || {
             run_two_party_rounds(
                 4,
-                Duration::from_millis(200),
+                Duration::from_secs(1),
                 ("a", |_round| {}),
                 ("b", |round| {
                     if round == 1 {
-                        std::thread::sleep(Duration::from_millis(1500));
+                        std::thread::sleep(Duration::from_secs(4));
                     }
                 }),
             )
         });
         let message = outcome.expect_err("an absent peer must fail the run");
         assert!(
-            message.contains("a waited 200ms at round 2 and its peer never arrived"),
+            message.contains("waited 1s at round") && message.contains("its peer never arrived"),
             "the report must name the timeout: {message}"
         );
         assert!(
-            message.contains("b stopped at round 2: peer a stopped"),
+            message.contains("stopped at round") && message.contains(": peer "),
             "the slow party must stop rather than wait: {message}"
         );
     }
