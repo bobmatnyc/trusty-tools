@@ -284,3 +284,71 @@ fn absent_tools_leaves_the_allowlist_unset() {
     apply_claude_tools_fallback(&mut config, &meta);
     assert_eq!(config.tools.and_then(|t| t.allowed), None);
 }
+
+/// #12707: the embedded roster grant is the translation plus `use_skill` and
+/// `finish_task`, and keeps `code-critic` from writing.
+///
+/// Why: the shared bodies load skills by name, so a roster agent whose card
+/// omits `Skill` still needs `use_skill`; the card's missing `Edit`/`Write`
+/// must still deny `edit` and `write_file`.
+/// What: the literal `code-critic.md` grant through `apply_roster_tools_grant`.
+/// Test: this test.
+#[test]
+fn roster_grant_adds_use_skill_and_finish_task() {
+    let mut meta = AgentMetadata::default();
+    meta.tools = Some(owned(&[
+        "Read",
+        "Bash",
+        "BashOutput",
+        "KillShell",
+        "Grep",
+        "Glob",
+        "mcp__trusty-review",
+        "mcp__trusty-search",
+    ]));
+    let mut config = blank_config();
+    apply_roster_tools_grant(&mut config, &meta);
+    assert_eq!(
+        config.tools.and_then(|t| t.allowed),
+        Some(owned(&[
+            "read_file",
+            "grep",
+            "glob",
+            "list_dir",
+            "bash",
+            "search_code",
+            "use_skill",
+            "finish_task",
+        ]))
+    );
+}
+
+/// #12707: a roster card naming only tools tcode has no mapping for gets the
+/// floor, never `None` (every tool).
+///
+/// Why: an unmapped name is dropped with one debug log; dropping must narrow
+/// the grant, never widen it to unrestricted.
+/// What: `tools: [WebFetch, mcp__trusty-review]` projects to the floor only.
+/// Test: this test.
+#[test]
+fn roster_grant_of_only_unmapped_tools_is_not_unrestricted() {
+    let mut meta = AgentMetadata::default();
+    meta.tools = Some(owned(&["WebFetch", "mcp__trusty-review"]));
+    let mut config = blank_config();
+    apply_roster_tools_grant(&mut config, &meta);
+    assert_eq!(
+        config.tools.and_then(|t| t.allowed),
+        Some(owned(&["use_skill", "finish_task"]))
+    );
+}
+
+/// #12707: a roster card with no `tools:` line keeps today's behaviour, an
+/// unset allowlist (every tool).
+/// Test: this test.
+#[test]
+fn roster_agent_without_tools_line_stays_unrestricted() {
+    let meta = AgentMetadata::default();
+    let mut config = blank_config();
+    apply_roster_tools_grant(&mut config, &meta);
+    assert_eq!(config.tools.and_then(|t| t.allowed), None);
+}

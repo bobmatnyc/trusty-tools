@@ -472,7 +472,7 @@ fn agent_config_exists_rejects_symlinked_plugin_agent() {
 }
 
 /// Dispatching to an embedded, tools-restricted agent (`code-reviewer`, whose
-/// card grants no `bash`; #12707 left the shared `qa` unrestricted) with NO
+/// card grants no `bash`; #12707 gave the shared `qa` its card's `bash`) with NO
 /// disk config at all still enforces its `tools.allowed` — the
 /// embedded-fallback path in `load_agent` (#3046) feeds `run_pipeline`'s
 /// `gate_registry` exactly like a disk-loaded config does.

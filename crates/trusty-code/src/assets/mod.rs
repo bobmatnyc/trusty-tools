@@ -15,8 +15,9 @@
 //! (`pm`, `qa-agent`, `code-reviewer`). The tcode forks and the tcode-native
 //! `engineer`/`ticketing`/`version-control`/`local-ops`/`documentation` bodies
 //! are gone: one body per agent, the one trusty-mpm runs. A composed roster
-//! agent keeps #7683's contract — its Claude Code `tools:` line is ignored, so
-//! it is unrestricted and `qa`/`code-critic` can run their gates with `bash`.
+//! agent takes the grant its own Claude Code `tools:` line declares,
+//! translated by `agents::claude_tools::apply_roster_tools_grant`: `qa` and
+//! `code-critic` can run `bash`, `code-critic` cannot write.
 //! `pm` also carries trusty-mpm's PM card, appended by
 //! [`content::direct_agent_from`].
 //! [`DEFAULT_SKILL_NAMES`] — tcode's own skill catalog under

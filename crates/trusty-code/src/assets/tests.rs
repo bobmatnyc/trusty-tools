@@ -208,60 +208,46 @@ fn no_name_collisions_across_the_roster() {
     assert_eq!(names.iter().filter(|&&n| n == "engineer").count(), 1);
 }
 
-/// The 9 agents tcode used to fork or author itself compose from the shared
-/// body and keep #7683's contract: no tool allowlist, so `bash` is available
-/// (#12707, tcode parity A2/A3).
+/// #12707: each roster agent's tcode grant derives from its own `tools:`
+/// line, as trusty-mpm's does: `code-critic` cannot write, `qa` can run
+/// `bash` (tcode parity A2/A3).
 ///
-/// Why: before #12707 `qa`, `code-critic`, `code-analyzer` and `web-qa` were
-/// read-only forks that could not run a gate, and `engineer`, `ticketing`,
-/// `version-control`, `local-ops` and `documentation` were tcode-native
-/// bodies. A tcode copy creeping back in would show as a `Direct` entry or a
-/// declared allowlist.
-/// What: asserts each is a `Composed` entry whose projected allowlist is
-/// `None`.
+/// Why: before #12707 tcode forked `code-critic`, `code-analyzer`, `qa` and
+/// `web-qa` read-only (#2958 Slice E4). Composing the shared bodies while
+/// ignoring `tools:` (#7683) would hand `code-critic` `write_file`, `edit`
+/// and `bash` its card never granted.
+/// What: composes both from the checkout's catalog. `code-critic`'s
+/// allowlist holds `read_file`, `bash`, `use_skill` and `finish_task` and
+/// none of `write_file`, `write_files`, `edit`; `qa`'s holds `bash`. Both
+/// stay `Composed`, not a tcode `Direct` copy.
 /// Test: this test.
 #[test]
-fn formerly_forked_agents_compose_unrestricted() {
-    for name in [
-        "qa",
-        "code-critic",
-        "code-analyzer",
-        "web-qa",
-        "engineer",
-        "ticketing",
-        "version-control",
-        "local-ops",
-        "documentation",
-    ] {
+fn roster_agents_take_their_grant_from_their_tools_line() {
+    let allowed = |name: &str| -> Vec<String> {
         assert!(!content::is_direct(name), "'{name}' must be composed");
-        let cfg = project_embedded_md_with_extends(name)
-            .unwrap_or_else(|e| panic!("failed to compose '{name}': {e}"));
-        assert_eq!(cfg.tools.and_then(|t| t.allowed), None, "'{name}'");
-    }
-}
+        project_embedded_md_with_extends(name)
+            .unwrap_or_else(|e| panic!("failed to compose '{name}': {e}"))
+            .tools
+            .and_then(|t| t.allowed)
+            .unwrap_or_else(|| panic!("'{name}' must carry the grant its tools: line declares"))
+    };
 
-/// `research` is embedded straight from the shared asset crate and stays
-/// unrestricted (`tools.allowed: None` — all tools allowed), per Bob's
-/// explicit 2026-07-18 ruling that it builds research reports rather than
-/// issuing verdicts.
-///
-/// Why: distinguishes "no override was accidentally added" from "an override
-/// was added but with the wrong value" — the previous test only pins the
-/// four restricted agents; this one pins that the agent Bob explicitly
-/// exempted was NOT swept up by the same change. Since #12707 every composed
-/// roster agent is unrestricted (`formerly_forked_agents_compose_unrestricted`).
-/// What: composes `research` via `project_embedded_md_with_extends` and
-/// asserts `cfg.tools.allowed` is `None`.
-/// Test: this test.
-#[test]
-fn research_remains_unrestricted() {
-    let cfg = project_embedded_md_with_extends("research")
-        .unwrap_or_else(|e| panic!("failed to compose 'research': {e}"));
-    assert_eq!(
-        cfg.tools.and_then(|t| t.allowed),
-        None,
-        "'research' must remain unrestricted (no tcode_tools: override)"
-    );
+    let critic = allowed("code-critic");
+    for denied in ["write_file", "write_files", "edit"] {
+        assert!(
+            !critic.iter().any(|t| t == denied),
+            "code-critic must not get '{denied}': {critic:?}"
+        );
+    }
+    for granted in ["read_file", "bash", "use_skill", "finish_task"] {
+        assert!(
+            critic.iter().any(|t| t == granted),
+            "code-critic lacks '{granted}': {critic:?}"
+        );
+    }
+
+    let qa = allowed("qa");
+    assert!(qa.iter().any(|t| t == "bash"), "qa must run bash: {qa:?}");
 }
 
 /// The four #8129 delivery-workflow agents resolve with the model their
@@ -655,19 +641,29 @@ fn frontmatter_value(md: &str, key: &str) -> Option<String> {
 /// hold it.
 ///
 /// Why/What: parses `tcode_tools: [a, b, c]` into the same `Option<Vec<String>>`
-/// shape `cfg.tools.allowed` carries — `None` when the card declares no
-/// `tcode_tools:` line at all.
+/// shape `cfg.tools.allowed` carries. #12707: with no `tcode_tools:`, the
+/// card's `tools:` line, translated with the roster's floor; `None` when the
+/// card declares neither.
 /// Test: `supporting_agents_resolve_with_their_declared_tool_grant`.
 fn declared_tool_grant(md: &str) -> Option<Vec<String>> {
-    let raw = frontmatter_value(md, "tcode_tools")?;
-    let inner = raw.trim().trim_start_matches('[').trim_end_matches(']');
-    Some(
+    let list = |raw: String| -> Vec<String> {
+        let inner = raw.trim().trim_start_matches('[').trim_end_matches(']');
         inner
             .split(',')
             .map(|tool| tool.trim().to_string())
             .filter(|tool| !tool.is_empty())
-            .collect(),
-    )
+            .collect()
+    };
+    if let Some(raw) = frontmatter_value(md, "tcode_tools") {
+        return Some(list(raw));
+    }
+    let claude = list(frontmatter_value(md, "tools")?);
+    let mut meta = trusty_agents_common::agents::metadata::AgentMetadata::default();
+    meta.tools = Some(claude);
+    let mut cfg =
+        project_embedded_md("probe", "---\nname: probe\n---\n\nBody.\n").expect("probe card loads");
+    crate::agents::claude_tools::apply_roster_tools_grant(&mut cfg, &meta);
+    cfg.tools.and_then(|t| t.allowed)
 }
 
 /// `pm.md`'s routing block names `research` -> `engineer` -> `qa-agent` in that
@@ -857,8 +853,8 @@ fn pm_card_names_no_tool_the_delegate_mode_pm_lacks() {
 /// What: for `research`, `documentation`, `ticketing` and `version-control`:
 /// resolves each, asserts a non-empty prompt, asserts `cfg.agent.role` equals
 /// the card's `role:` line, and asserts `cfg.tools.allowed` equals the card's
-/// `tcode_tools:` list (or `None` where the card declares none — `research`,
-/// whose unrestricted grant is the 2026-07-18 owner ruling).
+/// declared grant: `tcode_tools:` when present, else its Claude Code `tools:`
+/// line translated as the roster translates it (#12707).
 /// Test: this test.
 #[test]
 fn supporting_agents_resolve_with_their_declared_tool_grant() {

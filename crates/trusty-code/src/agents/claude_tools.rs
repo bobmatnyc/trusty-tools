@@ -15,11 +15,14 @@
 //! ones tcode has no analogue for (`WebFetch`, `WebSearch`, every `mcp__*`
 //! server except trusty-search), and always grants `finish_task`, which has no
 //! Claude Code spelling and without which an agent cannot return a result at
-//! all. [`apply_claude_tools_fallback`] is the single call site: it fills
+//! all. [`apply_claude_tools_fallback`] serves the disk loader: it fills
 //! `tools.allowed` ONLY when the document declared no `tcode_tools:` of its
-//! own, so an explicit tcode allowlist always wins and the EMBEDDED roster —
-//! which never takes this path — keeps its #7683 behaviour unchanged.
-//! Test: `tests` in this file, and
+//! own, so an explicit tcode allowlist always wins. #12707:
+//! [`apply_roster_tools_grant`] does the same for the EMBEDDED roster, which
+//! runs trusty-mpm's shared bodies and so takes trusty-mpm's grants, plus
+//! `use_skill` because those bodies load skills by name.
+//! Test: `tests` in this file,
+//! `assets::tests::roster_agents_take_their_grant_from_their_tools_line`, and
 //! `tests/paths_import_mpm_catalog_e2e.rs::imported_mpm_agents_parse_with_a_usable_tool_allowlist`.
 
 use trusty_agents_common::agents::metadata::AgentMetadata;
@@ -91,14 +94,42 @@ const CANONICAL_ORDER: &[&str] = &[
 /// `unknown_tool_names_are_dropped_not_errors`,
 /// `empty_grant_still_yields_finish_task`.
 pub(crate) fn claude_tools_to_tcode_allowlist(claude: &[String]) -> Vec<String> {
-    let mut granted: Vec<&str> = vec!["finish_task"];
+    translate(claude, DISK_FLOOR)
+}
+
+/// Tools every translated disk grant carries: an agent must be able to return.
+const DISK_FLOOR: &[&str] = &["finish_task"];
+
+/// Tools every translated EMBEDDED roster grant carries (#12707).
+///
+/// Why: the shared bodies call `Skill(skill="<name>")`, which tcode serves as
+/// `use_skill`, whether or not the card lists Claude Code's `Skill`; the
+/// read-only reviewer forks #12707 retired carried `use_skill` too.
+const ROSTER_FLOOR: &[&str] = &["use_skill", "finish_task"];
+
+/// The translation shared by both floors.
+///
+/// What: unions `floor` with the [`CLAUDE_TO_TCODE`] expansion of each
+/// recognised name, in [`CANONICAL_ORDER`]. An unmapped name is dropped and
+/// grants nothing; the dropped names are reported in one debug log per call
+/// (#12707), never widened into "every tool".
+fn translate(claude: &[String], floor: &[&str]) -> Vec<String> {
+    let mut granted: Vec<&str> = floor.to_vec();
+    let mut dropped: Vec<&str> = Vec::new();
     for name in claude {
-        if let Some((_, tcode)) = CLAUDE_TO_TCODE
+        match CLAUDE_TO_TCODE
             .iter()
             .find(|(claude_name, _)| claude_name.eq_ignore_ascii_case(name))
         {
-            granted.extend(tcode.iter().copied());
+            Some((_, tcode)) => granted.extend(tcode.iter().copied()),
+            None => dropped.push(name),
         }
+    }
+    if !dropped.is_empty() {
+        tracing::debug!(
+            ?dropped,
+            "Claude Code tools with no trusty-code tool dropped from the grant"
+        );
     }
     CANONICAL_ORDER
         .iter()
@@ -110,11 +141,10 @@ pub(crate) fn claude_tools_to_tcode_allowlist(claude: &[String]) -> Vec<String> 
 /// Fill a disk-loaded agent's allowlist from its Claude Code `tools:` grant
 /// when it declared no `tcode_tools:` of its own.
 ///
-/// Why: the one place the translation is applied. Keeping it out of
-/// `md_loader::project_to_agent_config` is deliberate — that function is
-/// shared with the EMBEDDED projection paths, whose #7683 contract (a roster
-/// agent's Claude vocabulary is ignored, so it stays unrestricted) this change
-/// does not touch.
+/// Why: the disk loader's call site. It stays out of
+/// `md_loader::project_to_agent_config`, which tcode's own `Direct` agents
+/// and plugin agents share; the embedded roster calls
+/// [`apply_roster_tools_grant`] instead (#12707).
 /// What: no-op when the document declared `tcode_tools:` (including a
 /// deliberate `tcode_tools: []` deny-all, which reaches here as `Some(vec![])`
 /// and must not be overwritten) or declared no `tools:` either. Otherwise sets
@@ -123,6 +153,33 @@ pub(crate) fn claude_tools_to_tcode_allowlist(claude: &[String]) -> Vec<String> 
 /// `deny_all_tcode_tools_is_not_overwritten`,
 /// `absent_tools_leaves_the_allowlist_unset`.
 pub(crate) fn apply_claude_tools_fallback(config: &mut AgentConfig, meta: &AgentMetadata) {
+    apply_with(config, meta, claude_tools_to_tcode_allowlist);
+}
+
+/// Give an EMBEDDED roster agent the grant its own `tools:` line declares
+/// (#12707, tcode parity).
+///
+/// Why: tcode runs trusty-mpm's shared bodies, so it takes trusty-mpm's grants
+/// too. Ignoring `tools:` (#7683) left `code-critic` and `code-analyzer` with
+/// `write_file`, `edit` and `bash` although their cards grant no `Edit`.
+/// What: [`apply_claude_tools_fallback`]'s precedence, with [`ROSTER_FLOOR`]:
+/// `tcode_tools:` wins, no `tools:` leaves the allowlist unset (every tool),
+/// otherwise the translation plus `use_skill` and `finish_task`.
+/// Test: `roster_grant_adds_use_skill_and_finish_task`,
+/// `roster_grant_of_only_unmapped_tools_is_not_unrestricted`,
+/// `roster_agent_without_tools_line_stays_unrestricted`,
+/// `assets::tests::roster_agents_take_their_grant_from_their_tools_line`.
+pub(crate) fn apply_roster_tools_grant(config: &mut AgentConfig, meta: &AgentMetadata) {
+    apply_with(config, meta, |claude| translate(claude, ROSTER_FLOOR));
+}
+
+/// The precedence both callers share: `tcode_tools:` wins; no `tools:` is a
+/// no-op; else `allowlist` of the `tools:` grant.
+fn apply_with(
+    config: &mut AgentConfig,
+    meta: &AgentMetadata,
+    allowlist: impl Fn(&[String]) -> Vec<String>,
+) {
     if meta.tcode_tools.is_some() {
         return;
     }
@@ -130,7 +187,7 @@ pub(crate) fn apply_claude_tools_fallback(config: &mut AgentConfig, meta: &Agent
         return;
     };
     config.tools = Some(ToolsConfig {
-        allowed: Some(claude_tools_to_tcode_allowlist(claude)),
+        allowed: Some(allowlist(claude)),
     });
 }
 
