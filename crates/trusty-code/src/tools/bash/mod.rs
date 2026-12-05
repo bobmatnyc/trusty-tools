@@ -212,7 +212,13 @@ impl ToolExecutor for BashTool {
             let (stdout_res, stderr_res, wait_res) = tokio::join!(
                 read_capped(&mut stdout_handle, MAX_OUTPUT_BYTES),
                 read_capped(&mut stderr_handle, MAX_OUTPUT_BYTES),
-                child.wait()
+                async {
+                    let reaped = child.wait().await;
+                    // #12707: the pgid may be reused once the shell is
+                    // reaped, even while a descendant still holds stdout.
+                    group_guard.disarm();
+                    reaped
+                }
             );
 
             stdout_bytes.extend_from_slice(&stdout_res);
