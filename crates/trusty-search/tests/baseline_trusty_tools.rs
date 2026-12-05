@@ -351,7 +351,8 @@ async fn test_query_latency_p99_under_threshold() {
 /// test catches it.
 /// What: For each `(query, expected_file_fragment, intent)`, asserts that at
 /// least one of the top-3 results has a `file` path containing
-/// `expected_file_fragment`. Prints a pass/fail table for diagnostics.
+/// `expected_file_fragment`, and that `meta` reports no BM25 truncation
+/// (#12809). Prints a pass/fail table for diagnostics.
 /// Test: this IS the test.
 #[tokio::test]
 #[ignore = "needs a sandbox trusty-search daemon (support/socket_benchmark.rs)"]
@@ -369,6 +370,16 @@ async fn test_result_relevance() {
     for (query, expected_frag, intent) in REGRESSION_QUERIES {
         let (elapsed, body) = search(&fx, query).await;
         let ms = elapsed.as_millis();
+
+        // #12809: a BM25 corpus cap drops the alphabetically last files from
+        // the lexical lane and quietly lowers their ranks; fail on it instead.
+        let meta = &body["meta"];
+        assert_eq!(
+            meta["bm25_truncated"], false,
+            "query '{query}': the BM25 corpus is truncated — raise \
+             TRUSTY_BM25_CORPUS_CAP on the sandbox daemon: {meta}"
+        );
+        assert_eq!(meta["bm25_docs_dropped"], 0, "query '{query}': {meta}");
 
         let results = body["results"].as_array().cloned().unwrap_or_default();
         // Accept a match anywhere in the top-3 to allow minor reranking variance.
