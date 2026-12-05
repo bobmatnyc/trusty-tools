@@ -430,3 +430,35 @@ fn harness_items_keep_only_what_the_build_reads() {
     );
     assert!(harness_items(Vec::new()).is_empty());
 }
+
+// #12718: a panicking build ends its refresh, names the panic and lets the
+// next request rebuild.
+#[test]
+fn harness_cache_recovers_from_a_panicking_build() {
+    let (now, clock) = hand_clock(5000.0);
+    let c = HarnessCache::with_clock(4.0, true, None, clock);
+    let ok = |epoch: i64| -> super::harness_cache::HarnessBuild {
+        Arc::new(move || {
+            Ok(PyValue::Dict(vec![
+                ("epoch".into(), int(epoch)),
+                ("k".into(), int(epoch)),
+            ]))
+        })
+    };
+    c.get(ok(5000), None).expect("first");
+    *now.lock().expect("lock") = 5100.0;
+    // `resume_unwind` skips the panic hook, so the runner prints nothing.
+    let panics: super::harness_cache::HarnessBuild =
+        Arc::new(|| std::panic::resume_unwind(Box::new("kaboom")));
+    let short = Some(Duration::from_millis(500));
+    let v = c.get(panics, short).expect("the old snapshot");
+    assert_eq!(get(&v, "k"), Some(&int(5000)), "the last good snapshot");
+    let meta = get(&v, "meta").expect("meta");
+    assert!(
+        matches!(get(meta, "error"), Some(PyValue::Str(e)) if e.contains("kaboom")),
+        "error: {meta:?}"
+    );
+    assert_eq!(get(meta, "refreshing"), Some(&PyValue::Bool(false)));
+    let v = c.get(ok(5100), short).expect("rebuilt");
+    assert_eq!(get(&v, "k"), Some(&int(5100)), "a new rebuild ran");
+}

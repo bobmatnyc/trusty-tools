@@ -17,7 +17,8 @@
 //! Test: `harness_cache_swr_serves_then_refreshes`,
 //! `harness_cache_failed_rebuild_reports_error_in_meta`,
 //! `harness_cache_restores_old_snapshot_as_stale`,
-//! `harness_cache_never_stacks_rebuilds` (src/dashboard/serve/tests.rs).
+//! `harness_cache_never_stacks_rebuilds`,
+//! `harness_cache_recovers_from_a_panicking_build` (src/dashboard/serve/tests.rs).
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -107,6 +108,18 @@ fn meta(pairs: &[(&str, PyValue)]) -> PyValue {
 
 fn int(n: i64) -> PyValue {
     crate::dashboard::serve::page::int(n)
+}
+
+/// The message of a caught panic, or a fixed one for a non-string payload.
+fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
+    let msg = p
+        .downcast_ref::<&str>()
+        .map(|s| (*s).to_owned())
+        .or_else(|| p.downcast_ref::<String>().cloned());
+    msg.map_or_else(
+        || "harness build panicked".to_owned(),
+        |m| format!("harness build panicked: {m}"),
+    )
 }
 
 /// `v` with `pairs` merged into its `meta`; `None` when nothing changes, or
@@ -269,7 +282,10 @@ impl HarnessCache {
 
     fn refresh(&self, build: HarnessBuild, flag: Arc<Flag>) {
         let t0 = std::time::Instant::now();
-        let res = build();
+        // #12718: a panicking build must still clear `refreshing` and set the
+        // done flag, or no rebuild ever starts again.
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| build()))
+            .unwrap_or_else(|p| Err(panic_text(p.as_ref())));
         let build_s = t0.elapsed().as_secs_f64();
         let mut g = self.lock();
         g.refreshing = false;
