@@ -363,6 +363,8 @@ pub const MPM_SKILL_NAMES: &[&str] = &[
     "tm-cli-operations",
     "tm-delegation-patterns",
     "tm-git-file-tracking",
+    // #12707: the shared bodies load it as `Skill(skill="tm-prose-style")`.
+    "tm-prose-style",
     "tm-session-management",
     "tm-ticketing",
     "tm-tool-usage-guide",

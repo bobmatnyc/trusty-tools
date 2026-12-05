@@ -185,7 +185,8 @@ fn skill_catalog_carries_the_mpm_workflow_skills() {
 }
 
 /// S3: `use_skill` resolves `cargo-commands` and every skill a shared body or
-/// the `pm` prompt invokes as `Skill(skill="<name>")`.
+/// the `pm` prompt invokes as `Skill(skill="<name>")`. A `<...>` placeholder
+/// inside the quotes is template text and is not counted (#12707).
 #[test]
 fn every_skill_a_shared_body_invokes_resolves() {
     use crate::tools::traits::SkillResolver;
@@ -195,7 +196,10 @@ fn every_skill_a_shared_body_invokes_resolves() {
     let mut names = vec!["cargo-commands".to_owned()];
     for text in &texts {
         for rest in text.split("Skill(skill=\"").skip(1) {
-            if let Some((name, _)) = rest.split_once('"') {
+            // #12707: `Skill(skill="<name>")` is template text, not a skill.
+            if let Some((name, _)) = rest.split_once('"')
+                && !(name.starts_with('<') && name.ends_with('>'))
+            {
                 names.push(name.to_owned());
             }
         }
