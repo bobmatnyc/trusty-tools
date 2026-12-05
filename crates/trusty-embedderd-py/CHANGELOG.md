@@ -6,6 +6,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.3.0] — 2026-12-05
+
+### Fixed
+
+- The Python sidecar clamps its MPS encode batch to 128 (was 512), so one encode stays under the supervisor's 4096 MB footprint ceiling. Measured peak footprint at 512 texts x 256 tokens: 8126 MB at batch 512, 2431 MB at 128, with no throughput loss (#12387).
+
+### Changed
+
+- Rebuilt against trusty-common 0.71 (was 0.67); no Rust source change. `uv_fetch::pinned_digest` and `UvError` carry trusty-common 0.71 integrity types, so a caller must use trusty-common 0.71 too.
+
 ## [0.2.3] — 2026-11-08
 
 ### Security
