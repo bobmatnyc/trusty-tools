@@ -199,3 +199,43 @@ async fn delete_unresolvable_target_refuses() {
         "nothing may be deleted"
     );
 }
+
+/// #12707: `.trusty-code -> .claude`, as a cloned repo can carry it. The
+/// canonical root stays inside the project but is not `<project>/.trusty-code`.
+#[cfg(unix)]
+fn trusty_code_linked_to_claude(project: &Path) -> PathBuf {
+    std::fs::create_dir_all(project.join(".claude/agents")).expect("mkdir");
+    std::os::unix::fs::symlink(".claude", project.join(".trusty-code")).expect("symlink");
+    project.join(".trusty-code/agents")
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn create_refuses_trusty_code_linked_to_claude() {
+    let project = tempfile::tempdir().expect("project");
+    let dir = trusty_code_linked_to_claude(project.path());
+    let s = AgentsCatalogState::new(dir.clone(), true);
+    let err = agents_create(&s, json!({"name": "my-agent", "content": BODY}), ctx())
+        .await
+        .expect_err("must refuse .trusty-code -> .claude");
+    assert_refused(&err, &dir.join("my-agent.md"));
+    assert!(
+        !project.path().join(".claude/agents/my-agent.md").exists(),
+        "nothing may be written"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn delete_refuses_trusty_code_linked_to_claude() {
+    let project = tempfile::tempdir().expect("project");
+    let dir = trusty_code_linked_to_claude(project.path());
+    let victim = project.path().join(".claude/agents/my-agent.md");
+    std::fs::write(&victim, BODY).expect("write");
+    let s = AgentsCatalogState::new(dir.clone(), true);
+    let err = agents_delete(&s, json!({"name": "my-agent"}), ctx())
+        .await
+        .expect_err("must refuse .trusty-code -> .claude");
+    assert_refused(&err, &dir.join("my-agent.md"));
+    assert!(victim.exists(), "nothing may be deleted");
+}

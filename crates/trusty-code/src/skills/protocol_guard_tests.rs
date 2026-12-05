@@ -165,3 +165,70 @@ async fn delete_unresolvable_target_refuses() {
         "nothing may be deleted"
     );
 }
+
+/// #12707: `.trusty-code -> .claude`, as a cloned repo can carry it. The
+/// canonical root stays inside the project but is not `<project>/.trusty-code`.
+#[cfg(unix)]
+fn trusty_code_linked_to_claude(project: &Path) -> (SkillsCatalogState, PathBuf) {
+    std::fs::create_dir_all(project.join(".claude/skills")).expect("mkdir");
+    std::os::unix::fs::symlink(".claude", project.join(".trusty-code")).expect("symlink");
+    let dir = project.join(".trusty-code/skills");
+    let s = SkillsCatalogState {
+        dir: Some(dir.clone()),
+    };
+    (s, dir)
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn create_refuses_trusty_code_linked_to_claude() {
+    let project = tempfile::tempdir().expect("project");
+    let (s, dir) = trusty_code_linked_to_claude(project.path());
+    let err = skills_create(&s, json!({"name": "my-skill", "content": BODY}), ctx())
+        .await
+        .expect_err("must refuse .trusty-code -> .claude");
+    assert_refused(&err, &dir.join("my-skill/SKILL.md"));
+    assert!(
+        !project.path().join(".claude/skills/my-skill").exists(),
+        "nothing may be written"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn delete_refuses_trusty_code_linked_to_claude() {
+    let project = tempfile::tempdir().expect("project");
+    let (s, dir) = trusty_code_linked_to_claude(project.path());
+    let victim = seed_skill(&project.path().join(".claude/skills"));
+    let err = skills_delete(&s, json!({"name": "my-skill"}), ctx())
+        .await
+        .expect_err("must refuse .trusty-code -> .claude");
+    assert_refused(&err, &dir.join("my-skill"));
+    assert!(victim.join("SKILL.md").exists(), "nothing may be deleted");
+}
+
+/// #12707: a real `.trusty-code/skills` whose per-skill directory is a symlink
+/// to `.claude/skills/my-skill`; neither create nor delete may reach it.
+#[cfg(unix)]
+#[tokio::test]
+async fn skill_dir_linked_to_claude_skill_refuses() {
+    let project = tempfile::tempdir().expect("project");
+    let (s, dir) = resolved_state(project.path(), ".trusty-code");
+    let victim = project.path().join(".claude/skills/my-skill");
+    std::fs::create_dir_all(&victim).expect("mkdir");
+    std::fs::write(victim.join("notes.md"), "keep").expect("write");
+    std::os::unix::fs::symlink("../../.claude/skills/my-skill", dir.join("my-skill"))
+        .expect("symlink");
+
+    let err = skills_create(&s, json!({"name": "my-skill", "content": BODY}), ctx())
+        .await
+        .expect_err("create must refuse");
+    assert_refused(&err, &dir.join("my-skill/SKILL.md"));
+    assert!(!victim.join("SKILL.md").exists(), "nothing may be written");
+
+    let err = skills_delete(&s, json!({"name": "my-skill"}), ctx())
+        .await
+        .expect_err("delete must refuse");
+    assert_refused(&err, &dir.join("my-skill"));
+    assert!(victim.join("notes.md").exists(), "nothing may be deleted");
+}

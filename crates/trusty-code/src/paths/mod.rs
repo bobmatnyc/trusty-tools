@@ -432,12 +432,14 @@ pub(crate) enum AnchoredRoot {
 /// implementation, and both the plan-only [`check_native_write_target`] and the
 /// pinning [`write_dir::NativeWriteDir::open`] read it from here.
 /// What: the lexical [`WriteTargetError::CrossProduct`] test, then a SINGLE
-/// `canonicalize` of `.trusty-code` whose result is both compared against the
-/// canonical project root and returned for the caller to pin. A `project_root`
+/// `canonicalize` of `.trusty-code` whose result must equal
+/// `<canonical project>/.trusty-code` (else [`WriteTargetError::SymlinkEscape`])
+/// and is returned for the caller to pin. A `project_root`
 /// that cannot be canonicalised while `.trusty-code` does resolve fails CLOSED
 /// as [`WriteTargetError::SymlinkEscape`] — containment cannot be established.
 /// Test: `paths::tests::write_to_claude_dir_is_refused`,
 /// `paths::tests::symlinked_native_root_escape_is_refused`,
+/// `paths::tests::native_root_linked_inside_project_is_refused`,
 /// `paths::write_dir_tests::symlinked_native_root_escape_is_refused_at_open`.
 pub(crate) fn anchor_native_root(
     project_root: &Path,
@@ -467,7 +469,10 @@ pub(crate) fn anchor_native_root(
     let canon_project = project_root
         .canonicalize()
         .map_err(|_| escape(canon_root.clone()))?;
-    if !canon_root.starts_with(&canon_project) {
+    // #12707: inside the project is not enough. `.trusty-code -> .claude` (git
+    // keeps symlinks, so a clone can carry one) stays inside it while every
+    // write lands in another product's tree. Only `<project>/.trusty-code`.
+    if canon_root != canon_project.join(TRUSTY_CODE_DIRNAME) {
         return Err(escape(canon_root));
     }
     Ok(AnchoredRoot::Existing(canon_root))
@@ -491,7 +496,7 @@ pub(crate) fn anchor_native_root(
 /// 1. Lexical — `path` must start with [`native_config_dir`], else
 ///    [`WriteTargetError::CrossProduct`].
 /// 2. Root anchoring — when `<project>/.trusty-code` resolves, it must
-///    canonicalise to somewhere inside the canonicalised `project_root`, else
+///    canonicalise to exactly `<canonicalised project_root>/.trusty-code`, else
 ///    [`WriteTargetError::SymlinkEscape`]. A `project_root` that cannot itself be
 ///    canonicalised fails CLOSED here: containment cannot be established, so the
 ///    write is refused rather than assumed safe. Checks 1 and 2 live in

@@ -30,7 +30,8 @@ use super::{AnchoredRoot, anchor_native_root, native_child, native_config_dir};
 ///    grandparent `<project>`, else refused with a hint naming the directory
 ///    to create.
 /// 2. Root anchoring — `paths::anchor_native_root`, shared with every other
-///    native write: a `.trusty-code` resolving outside the project is refused.
+///    native write: a `.trusty-code` resolving anywhere but
+///    `<project>/.trusty-code` (e.g. `-> .claude`) is refused.
 /// 3. Target containment — the target's nearest existing ancestor must
 ///    canonicalise inside the anchored root. Any metadata or canonicalize
 ///    error other than "not found" refuses; it never falls through to a write.
@@ -39,7 +40,10 @@ use super::{AnchoredRoot, anchor_native_root, native_child, native_config_dir};
 /// Test: `create_refuses_claude_agents_dir`,
 /// `create_refuses_projectless_home_claude_dir`,
 /// `create_metadata_error_refuses`, `delete_unresolvable_target_refuses`,
-/// `create_refuses_claude_skills_dir`, `delete_refuses_claude_skills_dir`.
+/// `create_refuses_claude_skills_dir`, `delete_refuses_claude_skills_dir`,
+/// `create_refuses_trusty_code_linked_to_claude`,
+/// `delete_refuses_trusty_code_linked_to_claude`,
+/// `skill_dir_linked_to_claude_skill_refuses`.
 pub(crate) fn guard_catalog_target(
     dir: &Path,
     target: &Path,
