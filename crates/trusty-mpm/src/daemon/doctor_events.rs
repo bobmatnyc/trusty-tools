@@ -411,13 +411,11 @@ fn label_loaded(label: &str) -> bool {
     if !cfg!(target_os = "macos") {
         return false;
     }
-    std::process::Command::new("launchctl")
-        .args(["list", label])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map_or(true, |s| s.code() != Some(113))
+    let mut cmd = std::process::Command::new("launchctl");
+    cmd.args(["list", label]).stdin(std::process::Stdio::null());
+    // #12689: killed at the budget; a timeout counts as loaded, as a failed
+    // spawn always has, so the row is never `Ok` on it.
+    crate::core::doctor_bounded::run_child(cmd).map_or(true, |out| out.status.code() != Some(113))
 }
 
 #[cfg(test)]

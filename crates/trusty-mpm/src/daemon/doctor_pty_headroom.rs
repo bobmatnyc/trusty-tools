@@ -87,14 +87,16 @@ fn build_pty_headroom_check(allocated: Option<usize>, max: Option<usize>) -> Doc
 /// Test: covered through `check_pty_headroom` on a Darwin host.
 #[cfg(target_os = "macos")]
 fn read_ptmx_max() -> Option<usize> {
-    let out = std::process::Command::new("sysctl")
-        .args(["-n", "kern.tty.ptmx_max"])
-        .output()
-        .ok()?;
+    // #12689: killed at the budget; a timeout reads as `None`, so `Unknown`.
+    let mut cmd = std::process::Command::new("sysctl");
+    cmd.args(["-n", "kern.tty.ptmx_max"]);
+    let out =
+        crate::core::bounded_proc::run_bounded(cmd, crate::core::doctor_bounded::CHILD_BUDGET)
+            .ok()?;
     if !out.status.success() {
         return None;
     }
-    String::from_utf8_lossy(&out.stdout).trim().parse().ok()
+    out.stdout.trim().parse().ok()
 }
 
 /// Count the allocated pseudo-terminal slaves.

@@ -242,32 +242,55 @@ pub(super) fn tmux_options_row(
 ) -> DoctorCheck {
     // An unreadable socket directory adds no servers; the default row stands.
     let servers = crate::core::tmux_server::live_workspace_servers(socket_dir).unwrap_or_default();
+    // #12689: the default server is bounded too, keyed on its own socket.
+    let default_key = crate::core::tmux_server::server_socket_path(socket_dir, "default");
     let mut checks = vec![(
         "default server".to_owned(),
-        build_tmux_options_check(observe_server(bin, None), expected),
+        bounded_server_check(bin, None, "default", &default_key, expected, budget),
     )];
     checks.extend(servers.into_iter().map(|server| {
         let key = crate::core::tmux_server::server_socket_path(socket_dir, &server);
-        let (probe_bin, probe_server) = (bin.to_owned(), server.clone());
-        // #10101: bounded, one in flight per server.
-        let observed = crate::core::tmux_server::bounded_probe(&key, budget, move || {
-            observe_server(&probe_bin, Some(&probe_server))
-        });
-        let check = match observed {
-            Some(observed) => build_tmux_options_check(observed, expected),
-            None => DoctorCheck::new(
-                CHECK_NAME,
-                CheckStatus::Unknown,
-                format!(
-                    "tmux server '{server}' did not answer within {}s or is already being \
-                     probed; its options were not checked",
-                    budget.as_secs_f32()
-                ),
-            ),
-        };
+        let check = bounded_server_check(bin, Some(&server), &server, &key, expected, budget);
         (server, check)
     }));
     fold_server_checks(checks)
+}
+
+/// One server's check, probed through
+/// [`crate::core::tmux_server::bounded_probe`] keyed on `key` (#10101, #12689).
+///
+/// Why: an unbounded `show-options` against a hung server held the whole
+/// `tm doctor` run; #12689 found the default server was still unbounded.
+/// What: the three option probes on `server` (`None` is the default server)
+/// within `budget`, and not at all while an earlier probe of `key` still
+/// blocks. Then `Unknown` naming `label` (#4005: a probe that timed out
+/// learned nothing), never `Ok`.
+/// Test: `a_hung_workspace_server_reads_unknown_within_the_budget`,
+/// `a_hung_default_server_reads_unknown_within_the_budget_12689`.
+fn bounded_server_check(
+    bin: &str,
+    server: Option<&str>,
+    label: &str,
+    key: &std::path::Path,
+    expected: &ResolvedTmuxOptions,
+    budget: std::time::Duration,
+) -> DoctorCheck {
+    let (probe_bin, probe_server) = (bin.to_owned(), server.map(str::to_owned));
+    let observed = crate::core::tmux_server::bounded_probe(key, budget, move || {
+        observe_server(&probe_bin, probe_server.as_deref())
+    });
+    match observed {
+        Some(observed) => build_tmux_options_check(observed, expected),
+        None => DoctorCheck::new(
+            CHECK_NAME,
+            CheckStatus::Unknown,
+            format!(
+                "tmux server '{label}' did not answer within {}s or is already being \
+                 probed; its options were not checked",
+                budget.as_secs_f32()
+            ),
+        ),
+    }
 }
 
 #[cfg(test)]
@@ -340,6 +363,44 @@ mod tests {
         let calls = std::fs::read_to_string(&log).expect("log");
         let on_server = calls.lines().filter(|l| l.starts_with("-L ")).count();
         assert_eq!(on_server, 1, "the hung server was probed again: {calls}");
+    }
+
+    /// #12689 regression (Fail-Open Check): a DEFAULT server whose
+    /// `show-options` hangs as well. The row still returns within the budget
+    /// and reads `Unknown` naming the default server. Red on c6b22b6f02, where
+    /// only the workspace probe was bounded.
+    // #10748: `$HOME` as the test above.
+    #[serial_test::serial]
+    #[test]
+    fn a_hung_default_server_reads_unknown_within_the_budget_12689() {
+        let dir = crate::test_support::hermetic_temp_dir();
+        let server = "tm-ws-12689-opts";
+        let _listener =
+            std::os::unix::net::UnixListener::bind(dir.path().join(server)).expect("bind");
+        let bin = dir.path().join("fake-tmux");
+        let script = "#!/bin/sh\n[ -n \"$TM_12689_WARM\" ] && exit 0\nexec sleep 5\n";
+        trusty_common::exec_stub::write_executable(&bin, script).expect("fake tmux");
+        // A warm stub: the first exec of a new script can stall on its own.
+        let warmed = std::process::Command::new(&bin)
+            .env("TM_12689_WARM", "1")
+            .status()
+            .expect("warm the stub");
+        assert!(warmed.success(), "{warmed:?}");
+        let bin = bin.to_string_lossy().into_owned();
+        let budget = std::time::Duration::from_millis(300);
+
+        let started = std::time::Instant::now();
+        let row = tmux_options_row(&bin, dir.path(), &spec(), budget);
+        let took = started.elapsed();
+
+        assert!(took < std::time::Duration::from_secs(2), "took {took:?}");
+        assert_eq!(row.status, CheckStatus::Unknown, "{}", row.message);
+        assert!(
+            row.message
+                .contains("default server: tmux server 'default' did not answer"),
+            "{}",
+            row.message
+        );
     }
 
     /// The spec these tests compare against — tm's shipped defaults.

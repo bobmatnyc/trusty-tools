@@ -25,7 +25,7 @@
 //!
 //! What: [`check_bundled_asset_lag`] resolves the project's `origin` remote
 //! through the same derivation `doctor_rust_build_env::gather` uses
-//! (`trusty_common::github_path::derive_github_path`) and SKIPS unless it is
+//! ([`crate::core::git_origin::origin_github_path`], #12689) and SKIPS unless it is
 //! `bobmatnyc/trusty-tools` — the comparison is meaningless anywhere else. In
 //! this repo it hashes every skill of the content tm resolves for the project
 //! with the same `<rel_path>\0<contents>\n` construction [`skill_bundle_stamp`]
@@ -43,7 +43,7 @@
 use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use trusty_common::github_path::GithubPath;
 
@@ -97,13 +97,22 @@ enum RepoAssets {
 /// text lagging the repo, because it is the only one whose reference point is
 /// the merged tree rather than the deploy source itself.
 /// What: derives the project's `owner/repo` with
-/// [`trusty_common::github_path::derive_github_path`] (the derivation
-/// `doctor_rust_build_env::gather` already uses) and hands it, plus a lazy
+/// [`crate::core::git_origin::origin_github_path`] (the derivation
+/// `doctor_rust_build_env::gather` also uses) and hands it, plus a lazy
 /// reader over the project directory, to [`report`]. The reader is never called
-/// when the identity gate declines, so a foreign repo runs no git command.
-/// Test: `doctor_bundled_asset_lag_tests.rs`.
+/// when the identity gate declines, so a foreign repo runs no git command. An
+/// origin git could not read is `Unknown` (#12689).
+/// Test: `doctor_bundled_asset_lag_tests.rs`,
+/// `lag_is_unknown_when_the_git_dir_is_not_rooted_here_12689`,
+/// `lag_kills_a_hung_git_at_its_budget_12689`.
 pub(super) fn check_bundled_asset_lag(project_dir: Option<&Path>) -> DoctorCheck {
-    let identity = project_dir.and_then(trusty_common::github_path::derive_github_path);
+    // #12689: bounded through `run_git_probe`; an origin git could not read
+    // is not known, never "no origin" (Fail-Open Check).
+    let identity = match project_dir.map(crate::core::git_origin::origin_github_path) {
+        None => None,
+        Some(Ok(identity)) => identity,
+        Some(Err(e)) => return unknown(&format!("the `origin` remote could not be read: {e}")),
+    };
     report(identity.as_ref(), &|| match project_dir {
         // #9396: read-only; never fetches the content release.
         Some(dir) => match crate::core::content_source::framework_content_local(Some(dir)) {
@@ -370,38 +379,34 @@ fn read_repo_assets(dir: &Path) -> RepoAssets {
 /// non-UTF-8 body is an error, because it cannot be stamped honestly.
 /// Test: `lag_reads_the_committed_tree`, `lag_warns_and_names_the_one_differing_asset`.
 fn read_blobs(dir: &Path, paths: &[String]) -> Result<BTreeMap<String, String>, String> {
-    let mut child = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["cat-file", "--batch"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("`git cat-file` could not be spawned: {e}"))?;
-    {
-        let mut stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| "`git cat-file` gave no stdin".to_string())?;
-        for path in paths {
-            writeln!(stdin, "{REF}:{path}")
-                .map_err(|e| format!("`git cat-file` stdin write failed: {e}"))?;
-        }
+    let mut input = Vec::new();
+    for path in paths {
+        writeln!(input, "{REF}:{path}").map_err(|e| format!("request build failed: {e}"))?;
     }
-    let out = child
-        .wait_with_output()
-        .map_err(|e| format!("`git cat-file` did not complete: {e}"))?;
+    let mut cmd = Command::new("git");
+    cmd.arg("-C").arg(dir).args(["cat-file", "--batch"]);
+    // #12689: killed at the budget; a timeout is an `Err`, so the row is Unknown.
+    let out = crate::core::bounded_proc::run_bounded_with_input(
+        cmd,
+        Some(input),
+        crate::core::doctor_bounded::CHILD_BUDGET,
+    )
+    .map_err(|e| format!("`git cat-file` {e}"))?;
     if !out.status.success() {
         return Err(format!(
             "`git cat-file` exited {}: {}",
             out.status,
-            String::from_utf8_lossy(&out.stderr).trim()
+            out.stderr.trim()
         ));
+    }
+    // The bounded runner decodes lossily; a replaced byte would misframe the
+    // sizes below, so a non-UTF-8 stream is refused as a non-UTF-8 body was.
+    if out.stdout.contains(char::REPLACEMENT_CHARACTER) {
+        return Err("`git cat-file` output is not UTF-8".to_string());
     }
 
     let mut hashes = BTreeMap::new();
-    let mut cursor = &out.stdout[..];
+    let mut cursor = out.stdout.as_bytes();
     for path in paths {
         let split = cursor
             .iter()
@@ -442,21 +447,21 @@ fn read_blobs(dir: &Path, paths: &[String]) -> Result<BTreeMap<String, String>, 
 /// What: `Err` when git cannot be spawned or exits non-zero, carrying stderr.
 /// Test: `lag_is_unknown_outside_a_git_repo`.
 fn git_stdout(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .map_err(|e| format!("git could not be run: {e}"))?;
+    let mut cmd = Command::new("git");
+    cmd.arg("-C").arg(dir).args(args);
+    // #12689: killed at the budget; a timeout is an `Err`, so the row is Unknown.
+    let out =
+        crate::core::bounded_proc::run_bounded(cmd, crate::core::doctor_bounded::CHILD_BUDGET)
+            .map_err(|e| format!("git {e}"))?;
     if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let stderr = out.stderr.trim().to_string();
         return Err(if stderr.is_empty() {
             format!("git exited {}", out.status)
         } else {
             stderr
         });
     }
-    Ok(out.stdout)
+    Ok(out.stdout.into_bytes())
 }
 
 #[cfg(test)]
