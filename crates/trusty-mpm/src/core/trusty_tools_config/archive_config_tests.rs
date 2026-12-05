@@ -56,14 +56,14 @@ fn defaults_fill_the_ledger_and_age() {
     with_prefix.min_age_days = Some(3);
     let r = resolve_archive(
         Some(&with_prefix),
-        Path::new("/home/u/logs"),
-        Some(Path::new("/home/u")),
+        Path::new("/home/example/logs"),
+        Some(Path::new("/home/example")),
     )
     .expect("resolves");
     assert_eq!(r.prefix, "team");
     assert_eq!(
         r.ledger_path,
-        Path::new("/home/u/logs/.archive-ledger.jsonl")
+        Path::new("/home/example/logs/.archive-ledger.jsonl")
     );
     assert_eq!(r.min_age_days, 3);
     assert_eq!(r.destination.prefix(), "team");
@@ -75,12 +75,12 @@ fn defaults_fill_the_ledger_and_age() {
 fn non_default_ledger_path_is_refused() {
     let mut s = section(Some("bkt"), Some("arch"));
     s.ledger_path = Some("~/ledger.jsonl".into());
-    let err = resolve_archive(Some(&s), Path::new("/x"), Some(Path::new("/home/u")))
+    let err = resolve_archive(Some(&s), Path::new("/x"), Some(Path::new("/home/example")))
         .expect_err("a non-default ledger is refused");
     assert_eq!(
         err,
         ArchiveConfigError::LedgerPathNotDefault {
-            configured: "/home/u/ledger.jsonl".into(),
+            configured: "/home/example/ledger.jsonl".into(),
             expected: "/x/.archive-ledger.jsonl".into(),
         }
     );

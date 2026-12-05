@@ -63,14 +63,14 @@ fn home() -> Home {
     let tmp = tempfile::tempdir().expect("tempdir");
     let projects = tmp.path().join(".claude/projects");
     let logs = tmp.path().join("data/logs");
-    let session = projects.join("-Users-me-proj/s-1.jsonl");
-    let subagent = projects.join("-Users-me-proj/s-1/subagents/agent-abc.jsonl");
+    let session = projects.join("-Users-x-proj/s-1.jsonl");
+    let subagent = projects.join("-Users-x-proj/s-1/subagents/agent-abc.jsonl");
     let prompt_log = logs.join("enriched-prompts.2026-12-02.jsonl");
-    let open_session = projects.join("-Users-me-proj/s-open.jsonl");
+    let open_session = projects.join("-Users-x-proj/s-open.jsonl");
     put_file(&session, FIXTURE, closed_time());
     put_file(&subagent, FIXTURE, closed_time());
     put_file(
-        &projects.join("-Users-me-proj/s-1/subagents/agent-abc.meta.json"),
+        &projects.join("-Users-x-proj/s-1/subagents/agent-abc.meta.json"),
         "{}",
         closed_time(),
     );
@@ -85,7 +85,7 @@ fn home() -> Home {
         prompt_log_dir: logs.clone(),
         ledger_path: logs.join(".archive-ledger.jsonl"),
         manifest_path: tmp.path().join("state/manifest.json"),
-        host: "Test-Host.local".to_string(),
+        host: "Test-Host.example".to_string(),
         machine_id: "ABC123def456".to_string(),
         key_prefix: "team".to_string(),
         min_age_days: 1,
@@ -221,12 +221,12 @@ async fn object_keys_follow_the_v1_layout() {
     let report = run(&h.opts, None).await.expect("dry run");
     let keys: Vec<&str> = report.planned.iter().map(|(_, k)| k.as_str()).collect();
     assert!(
-        keys.contains(&"v1/test-host-abc123def456/-Users-me-proj/2026/12/03/s-1.jsonl.gz"),
+        keys.contains(&"v1/test-host-abc123def456/-Users-x-proj/2026/12/03/s-1.jsonl.gz"),
         "{keys:?}"
     );
     assert!(
         keys.contains(
-            &"v1/test-host-abc123def456/-Users-me-proj/2026/12/03/s-1/subagents/agent-abc.jsonl.gz"
+            &"v1/test-host-abc123def456/-Users-x-proj/2026/12/03/s-1/subagents/agent-abc.jsonl.gz"
         ),
         "{keys:?}"
     );
@@ -372,7 +372,7 @@ fn discover_reads_both_roots_once() {
         ._tmp
         .path()
         .join(".trusty-tools/trusty-mpm/claude-config/projects");
-    let managed_session = managed.join("-Users-me-other/s-2.jsonl");
+    let managed_session = managed.join("-Users-x-other/s-2.jsonl");
     put_file(&managed_session, FIXTURE, closed_time());
     let alias = h._tmp.path().join("alias-projects");
     std::os::unix::fs::symlink(&h.opts.claude_projects[0], &alias).expect("symlink");
@@ -458,8 +458,8 @@ fn machine_id_is_stable_and_differs_between_machines() {
         .expect("id");
     assert_ne!(first, other);
 
-    let ta = target("MacBook-Pro.local", &first);
-    let tb = target("MacBook-Pro.local", &other);
+    let ta = target("MacBook-Pro.example", &first);
+    let tb = target("MacBook-Pro.example", &other);
     assert_ne!(ta.object_key("x"), tb.object_key("x"));
     assert!(ta.object_key("x").starts_with("v1/macbook-pro-"));
 }

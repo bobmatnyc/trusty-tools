@@ -8,13 +8,13 @@ use trusty_common::launchd_labels::ARCHIVE;
 /// day from `StartCalendarInterval`, and neither runs at load nor stays alive.
 #[test]
 fn archive_plist_runs_tm_archive_run_daily() {
-    let body = fill_archive_template("/Users/tester", "/Users/tester/.cargo/bin/tm");
+    let body = fill_archive_template("/Users/example", "/Users/example/.cargo/bin/tm");
     assert!(
         body.contains(&format!("<string>{ARCHIVE}</string>")),
         "{body}"
     );
     assert!(body.contains(
-        "<array>\n    <string>/Users/tester/.cargo/bin/tm</string>\n    \
+        "<array>\n    <string>/Users/example/.cargo/bin/tm</string>\n    \
          <string>archive</string>\n    <string>run</string>\n  </array>"
     ));
     assert!(body.contains("<key>StartCalendarInterval</key>"));
@@ -30,14 +30,14 @@ fn archive_plist_runs_tm_archive_run_daily() {
         "installing must not start an upload"
     );
     assert!(!body.contains("KeepAlive"), "a one-shot job");
-    assert!(body.contains("/Users/tester/.trusty-mpm/logs/archive.stderr.log"));
+    assert!(body.contains("/Users/example/.trusty-mpm/logs/archive.stderr.log"));
     assert!(!body.contains("__"), "every placeholder filled:\n{body}");
 }
 
 #[test]
 fn archive_plist_escapes_paths() {
-    let body = fill_archive_template("/Users/a&b", "/opt/<tm>");
-    assert!(body.contains("/Users/a&amp;b/.trusty-mpm/logs"));
+    let body = fill_archive_template("/Users/x&b", "/opt/<tm>");
+    assert!(body.contains("/Users/x&amp;b/.trusty-mpm/logs"));
     assert!(body.contains("<string>/opt/&lt;tm&gt;</string>"));
 }
 
