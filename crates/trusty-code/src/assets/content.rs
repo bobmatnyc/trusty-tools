@@ -26,7 +26,8 @@ use trusty_agents_common::agent_content::{
 };
 
 use super::{
-    DEFAULT_AGENTS, DEFAULT_SKILL_NAMES, EmbeddedAgent, MPM_SKILL_NAMES, shared_tm_agent_files,
+    DEFAULT_AGENTS, DEFAULT_SKILL_NAMES, EmbeddedAgent, MPM_SKILL_NAMES, ROSTER_MODEL_OVERRIDES,
+    shared_tm_agent_files,
 };
 
 /// Bundle directory of tcode's own agents: the 3 `Direct` defaults (#12707).
@@ -84,16 +85,66 @@ pub fn own_agent_path(file: &str) -> String {
 /// `(file name, markdown)` pairs. #12707: no tcode fork shadows a shared
 /// file any more, so each roster agent composes from the body trusty-mpm runs.
 /// What: any absent file is an error, so a partial catalog never composes.
-/// Test: `assets::tests::embedded_tm_agent_sources_has_44_entries_and_unique_keys`.
+/// A [`ROSTER_MODEL_OVERRIDES`] agent's front matter gets tcode's model
+/// (#12714); its body is the shared body, unchanged.
+/// Test: `assets::tests::embedded_tm_agent_sources_has_44_entries_and_unique_keys`,
+/// `assets::tests::research_selects_bedrock_ergo_and_engineer_is_unchanged`.
 pub fn catalog_from(content: &ResolvedContent) -> Result<Vec<(String, String)>, AgentContentError> {
     let roster = AgentRoster::load(content)?;
     shared_tm_agent_files()
         .into_iter()
         .map(|file| {
-            let md = roster.require(&file)?.to_owned();
+            let mut md = roster.require(&file)?.to_owned();
+            let stem = file.trim_end_matches(".md");
+            // #12714: research runs on Bedrock Ergo in tcode; only its model line changes.
+            if let Some((_, model)) = ROSTER_MODEL_OVERRIDES.iter().find(|(n, _)| *n == stem) {
+                md = with_model(&md, model).map_err(|reason| AgentContentError::Invalid {
+                    origin: describe_source(content.source()),
+                    path: format!("agents/{file}"),
+                    reason,
+                })?;
+            }
             Ok((file, md))
         })
         .collect()
+}
+
+/// `md` with its front matter's `model:` line set to `model` (#12714).
+///
+/// Why: the model override must reach every path the catalog feeds, the
+/// embedded roster and the deployed roster, without forking the body.
+/// What: replaces the first unindented `model:` line inside the leading
+/// `---` block, or inserts one before its closing fence; every other byte is
+/// kept. `Err` when `md` has no closed front matter.
+/// Test: `assets::content::tests::model_override_replaces_or_inserts_the_model_line`,
+/// `assets::content::tests::model_override_refuses_a_card_without_front_matter`.
+pub(crate) fn with_model(md: &str, model: &str) -> Result<String, String> {
+    let mut lines = md.split_inclusive('\n');
+    let Some(first) = lines.next().filter(|l| l.trim() == "---") else {
+        return Err("no front matter to carry the model override".to_owned());
+    };
+    let mut out = String::with_capacity(md.len() + model.len());
+    out.push_str(first);
+    let mut set = false;
+    let mut closed = false;
+    for line in lines {
+        if !closed && line.trim() == "---" {
+            if !set {
+                out.push_str(&format!("model: {model}\n"));
+                set = true;
+            }
+            closed = true;
+        } else if !closed && !set && line.starts_with("model:") {
+            out.push_str(&format!("model: {model}\n"));
+            set = true;
+            continue;
+        }
+        out.push_str(line);
+    }
+    if !closed {
+        return Err("unterminated front matter".to_owned());
+    }
+    Ok(out)
 }
 
 /// The `.md` of the [`EmbeddedAgent::Direct`] agent `name`, or `Ok(None)` when

@@ -250,6 +250,49 @@ fn roster_agents_take_their_grant_from_their_tools_line() {
     assert!(qa.iter().any(|t| t == "bash"), "qa must run bash: {qa:?}");
 }
 
+/// #12714: tcode's `research` role runs on Amazon Ergo on Bedrock; the
+/// engineer role keeps its model (#12707 ported this from the retired fork).
+///
+/// Why: the owner moved only the research role to Ergo (#12714); Bedrock
+/// routes only the full model id, so a short alias would not reach Ergo.
+/// #12707 composes `research` from the shared card, whose `model:` is
+/// `sonnet`, so the override must survive the move.
+/// What: composes `research` and `engineer` through the embedded roster and
+/// resolves each through `provider::resolve_model`. `research` must resolve to
+/// `bedrock/us.amazon.ergo-1.0` and route to Bedrock, and its prompt must
+/// still hold the shared body; `engineer` keeps its shared card's model.
+/// Test: this test.
+#[test]
+fn research_selects_bedrock_ergo_and_engineer_is_unchanged() {
+    assert!(ROSTER_MODEL_OVERRIDES.contains(&("research", "bedrock/us.amazon.ergo-1.0")));
+    let research = project_embedded_md_with_extends("research")
+        .unwrap_or_else(|e| panic!("failed to compose 'research': {e}"));
+    let resolved = crate::provider::resolve_model(&research, None);
+    assert_eq!(resolved, "bedrock/us.amazon.ergo-1.0");
+    assert_eq!(
+        crate::provider::pair::routed_provider(&resolved),
+        crate::provider::RouteProvider::Bedrock
+    );
+    // A2: the shared body, rewritten only as the composer rewrites it.
+    let refs = crate::agents::skill_refs::user_skill_refs_dir();
+    let raw = crate::agents::skill_refs::resolve_skill_refs(&card_source("research"), &refs);
+    let shared = crate::agents::md_loader::extract_body(&raw);
+    let shared = trusty_agents_common::agents::rule_marker::strip_rule_markers(&shared);
+    assert!(
+        research.system_prompt.content.contains(shared.trim()),
+        "research must keep the shared body"
+    );
+
+    let engineer = project_embedded_md_with_extends("engineer")
+        .unwrap_or_else(|e| panic!("failed to compose 'engineer': {e}"));
+    assert_eq!(
+        engineer.agent.model,
+        frontmatter_value(&card_source("engineer"), "model"),
+        "engineer keeps its shared card's model"
+    );
+    assert!(!crate::provider::resolve_model(&engineer, None).contains("ergo"));
+}
+
 /// The four #8129 delivery-workflow agents resolve with the model their
 /// shared card declares (#12707: they compose from the shared body).
 ///

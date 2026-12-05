@@ -26,11 +26,12 @@
 //! `content/skills/<name>.md` (#12707).
 //!
 //! The 10 files under `content/agents/trusty-code/` this binary no longer reads
-//! (5 forks, 5 tcode-native bodies; the `research` fork carries main's
-//! `model: bedrock/us.amazon.ergo-1.0` line, #12714, not yet wired here) stay until a tcode release that reads only
+//! (5 forks, 5 tcode-native bodies) stay until a tcode release that reads only
 //! the shared bodies has shipped: an installed older tcode reads the same
 //! content and fails closed without them. `scripts/check_agent_assets.sh`
-//! still guards that directory.
+//! still guards that directory. The `research` fork's one difference that
+//! still matters, its Bedrock Ergo model (#12714), is
+//! [`ROSTER_MODEL_OVERRIDES`].
 //!
 //! Test: `assets::tests::*`, `assets::parity_tests::*` (#12707: the roster,
 //! byte-equal bodies, the PM card and the skill catalog).
@@ -41,6 +42,7 @@
 //! [`content::direct_agent_from`]: crate::assets::content::direct_agent_from
 //! [`DEFAULT_SKILL_NAMES`]: crate::assets::DEFAULT_SKILL_NAMES
 //! [`MPM_SKILL_NAMES`]: crate::assets::MPM_SKILL_NAMES
+//! [`ROSTER_MODEL_OVERRIDES`]: crate::assets::ROSTER_MODEL_OVERRIDES
 
 /// One built-in default agent: either self-contained (tcode's own 3
 /// defaults, no `extends:` chain) or a roster agent whose `extends:` chain is
@@ -281,6 +283,17 @@ pub fn shared_tm_agent_files() -> Vec<String> {
         .chain(MPM_ROSTER_AGENTS.iter().map(|n| format!("{n}.md")))
         .collect()
 }
+
+/// Roster agents whose tcode model differs from the shared card's, as
+/// `(name, model)` (#12714).
+///
+/// Why: the owner moved tcode's `research` role to Amazon Ergo on Bedrock.
+/// Bedrock routes only the full model id, so a short alias would not reach
+/// Ergo. #12707 retired the `research` fork that carried the line, so the
+/// model is set here and the body stays the shared body.
+/// What: [`content::catalog_from`] rewrites each named card's `model:` line.
+/// Test: `assets::tests::research_selects_bedrock_ergo_and_engineer_is_unchanged`.
+pub const ROSTER_MODEL_OVERRIDES: &[(&str, &str)] = &[("research", "bedrock/us.amazon.ergo-1.0")];
 
 /// [`content::AgentSources::catalog`] over the content resolved for this
 /// process: the trusty-tools checkout above the cwd, else the installed

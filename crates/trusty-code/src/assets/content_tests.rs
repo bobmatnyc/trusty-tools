@@ -195,3 +195,24 @@ fn no_content_names_the_remedy() {
     assert!(text.contains("tm content update"), "{text}");
     assert!(text.contains("tm content install --from"), "{text}");
 }
+
+/// #12714: the model override replaces an existing `model:` line, or inserts
+/// one before the closing fence, and keeps every other byte.
+/// Test: this test.
+#[test]
+fn model_override_replaces_or_inserts_the_model_line() {
+    let replaced =
+        with_model("---\nname: r\nmodel: sonnet\n---\nmodel: body\n", "m/x").expect("override");
+    assert_eq!(replaced, "---\nname: r\nmodel: m/x\n---\nmodel: body\n");
+    let inserted = with_model("---\nname: r\n---\nbody\n", "m/x").expect("override");
+    assert_eq!(inserted, "---\nname: r\nmodel: m/x\n---\nbody\n");
+}
+
+/// #12714: a card with no front matter, or an unterminated one, fails the
+/// override rather than shipping the shared model.
+/// Test: this test.
+#[test]
+fn model_override_refuses_a_card_without_front_matter() {
+    assert!(with_model("no front matter\n", "m/x").is_err());
+    assert!(with_model("---\nname: r\nmodel: sonnet\n", "m/x").is_err());
+}
