@@ -55,6 +55,10 @@ fn roster_files(skip: &str) -> Vec<(String, String)> {
             "content/instructions/sections/enforcement.md".to_owned(),
             "| 1 | Source Impl |\n".to_owned(),
         ),
+        (
+            format!("content/{MPM_OUTPUT_STYLE_PATH}"),
+            "---\nname: trusty-mpm\n---\n\nSTUB-STYLE\n".to_owned(),
+        ),
     ];
     shared
         .chain(own)
@@ -91,23 +95,29 @@ fn a_complete_roster_loads() {
     assert_eq!(sources.catalog().len(), 44);
     assert_eq!(sources.directs().count(), 3);
     // #12707: `pm` is its own card, the marker, then the composed mpm card,
-    // with the `generated` block skipped and a `blank` join.
+    // with the `generated` block skipped and a `blank` join, then the mpm
+    // output style without its frontmatter.
     let pm = sources.direct("pm").expect("pm");
     let (own, card) = pm.split_once(MPM_PM_CARD_BEGIN).expect("marker");
     assert!(own.contains("name: pm"));
     assert!(
         card.ends_with(&format!(
-            "{MPM_PM_CARD_PREAMBLE}\n\n| 1 | Source Impl |\n\nSTUB-TEXT-BLOCK\n"
+            "{MPM_PM_CARD_PREAMBLE}\n\n| 1 | Source Impl |\n\nSTUB-TEXT-BLOCK\n\n\
+             {MPM_OUTPUT_STYLE_BEGIN}\nSTUB-STYLE\n"
         )),
         "{card:?}"
     );
 }
 
-/// #12707: the `pm` card fails closed when trusty-mpm's PM manifest, or a
-/// section file it names, is absent.
+/// #12707: the `pm` card fails closed when trusty-mpm's PM manifest, a
+/// section file it names, or the output style is absent.
 #[test]
 fn absent_pm_manifest_or_section_fails_pm() {
-    for skip in ["pm-instruction-package.json", "enforcement.md"] {
+    for skip in [
+        "pm-instruction-package.json",
+        "enforcement.md",
+        "trusty-mpm.md",
+    ] {
         let tmp = tempfile::tempdir().expect("tempdir");
         fake_checkout(tmp.path(), &roster_files(skip));
         let content = checkout_content(tmp.path()).expect("checkout");

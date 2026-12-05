@@ -105,6 +105,23 @@ fn pm_card_carries_the_mpm_circuit_breakers() {
     assert_eq!(pm.matches("| 1 | Source Impl |").count(), 1);
 }
 
+/// AC14: the PM prompt carries trusty-mpm's output style, read from the
+/// file `tm` deploys: its first body line appears exactly once.
+#[test]
+fn pm_prompt_carries_the_mpm_output_style_once() {
+    let raw = std::fs::read_to_string(
+        repo_root()
+            .join("content")
+            .join(super::content::MPM_OUTPUT_STYLE_PATH),
+    )
+    .expect("trusty-mpm output style");
+    let first = crate::skills::frontmatter::strip_frontmatter(&raw)
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .expect("a non-empty style body");
+    assert_eq!(prompt_of("pm").matches(first).count(), 1, "{first}");
+}
+
 /// A4: every authored block of trusty-mpm's PM manifest is in the `pm` prompt.
 #[test]
 fn pm_card_holds_every_authored_section_file() {

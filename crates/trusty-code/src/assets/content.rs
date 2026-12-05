@@ -147,9 +147,17 @@ above win.";
 /// The PM instruction manifest trusty-mpm composes its PM prompt from.
 pub const PM_PACKAGE_PATH: &str = "instructions/pm-instruction-package.json";
 
+/// trusty-mpm's default output style, the file `tm` deploys as
+/// `~/.claude/output-styles/trusty-mpm.md` (#12707, parity AC14).
+pub const MPM_OUTPUT_STYLE_PATH: &str = "instructions/output-styles/trusty-mpm.md";
+
+/// The line opening trusty-mpm's output style inside `pm`'s prompt (#12707).
+pub const MPM_OUTPUT_STYLE_BEGIN: &str = "<!-- mpm-output-style:begin -->";
+
 /// The body of the `Direct` agent `name`: its own file, and for `pm` that
-/// file followed by [`MPM_PM_CARD_BEGIN`], [`MPM_PM_CARD_PREAMBLE`] and
-/// [`mpm_pm_card_from`].
+/// file followed by [`MPM_PM_CARD_BEGIN`], [`MPM_PM_CARD_PREAMBLE`],
+/// [`mpm_pm_card_from`], [`MPM_OUTPUT_STYLE_BEGIN`] and
+/// [`mpm_output_style_from`].
 fn direct_body_from(content: &ResolvedContent, name: &str) -> Result<String, AgentContentError> {
     let own = require_file(content, &own_agent_path(&format!("{name}.md")))?;
     if name != PM_AGENT_NAME {
@@ -157,10 +165,29 @@ fn direct_body_from(content: &ResolvedContent, name: &str) -> Result<String, Age
     }
     // #12707 (parity A4): the PM runs trusty-mpm's PM card, read from content.
     let card = mpm_pm_card_from(content)?;
+    // #12707 (parity AC14): and trusty-mpm's output style, after the card.
+    let style = mpm_output_style_from(content)?;
     Ok(format!(
-        "{}\n\n{MPM_PM_CARD_BEGIN}\n{MPM_PM_CARD_PREAMBLE}\n\n{card}\n",
+        "{}\n\n{MPM_PM_CARD_BEGIN}\n{MPM_PM_CARD_PREAMBLE}\n\n{card}\n\n\
+         {MPM_OUTPUT_STYLE_BEGIN}\n{style}\n",
         own.trim_end()
     ))
+}
+
+/// The body of trusty-mpm's output style, read from [`MPM_OUTPUT_STYLE_PATH`]
+/// (#12707, parity AC14).
+///
+/// Why: a trusty-mpm PM session runs with this style in its system prompt;
+/// tcode's PM must too. Reading the content file `tm` deploys keeps one
+/// source; ADR-0064 rules out `include_str!` of a file outside the crate.
+/// What: the file without its frontmatter, trimmed, as Claude Code injects
+/// it. An absent or empty file is an error.
+/// Test: `assets::parity_tests::pm_prompt_carries_the_mpm_output_style_once`.
+pub fn mpm_output_style_from(content: &ResolvedContent) -> Result<String, AgentContentError> {
+    let raw = require_file(content, MPM_OUTPUT_STYLE_PATH)?;
+    Ok(crate::skills::frontmatter::strip_frontmatter(&raw)
+        .trim()
+        .to_owned())
 }
 
 /// trusty-mpm's PM card, composed from [`PM_PACKAGE_PATH`] (#12707, parity A4).
