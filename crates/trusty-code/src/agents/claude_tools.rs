@@ -11,9 +11,10 @@
 //! and shell — the opposite of the grant. Translating the vocabulary is what
 //! turns a dropped grant back into an enforced one.
 //! What: [`claude_tools_to_tcode_allowlist`] maps each recognised Claude Code
-//! tool name onto the tcode tools that serve the same capability, drops the
-//! ones tcode has no analogue for (`WebFetch`, `WebSearch`, every `mcp__*`
-//! server except trusty-search), and always grants `finish_task`, which has no
+//! tool name onto the tcode tools that serve the same capability, keeps each
+//! `mcp__*` grant verbatim (#12707: the registry serves configured MCP servers
+//! as `mcp__<server>__<tool>`), drops the ones tcode has no analogue for
+//! (`WebFetch`, `WebSearch`), and always grants `finish_task`, which has no
 //! Claude Code spelling and without which an agent cannot return a result at
 //! all. [`apply_claude_tools_fallback`] serves the disk loader: it fills
 //! `tools.allowed` ONLY when the document declared no `tcode_tools:` of its
@@ -34,11 +35,11 @@ use super::config::{AgentConfig, ToolsConfig};
 ///
 /// Why: a table, not a `match`, so the mapping is readable as data and a
 /// reviewer can see the whole translation at once.
-/// What: unmatched Claude Code names (`WebFetch`, `WebSearch`,
-/// `mcp__trusty-memory`, `mcp__trusty-mpm`, `mcp__trusty-review`,
-/// `mcp__claude-in-chrome`, `TodoWrite`, ...) are deliberately absent — tcode
-/// hosts no equivalent, and inventing one would grant a capability the author
-/// never asked for. `BashOutput`/`KillShell` fold into `bash` because tcode's
+/// What: unmatched Claude Code names (`WebFetch`, `WebSearch`, `TodoWrite`,
+/// ...) are deliberately absent — tcode hosts no equivalent, and inventing one
+/// would grant a capability the author never asked for. `mcp__*` names other
+/// than trusty-search need no row: [`translate`] passes them through (#12707).
+/// `BashOutput`/`KillShell` fold into `bash` because tcode's
 /// single `bash` tool covers running, reading and killing a command.
 /// Test: `every_shared_roster_tool_name_is_translated_or_deliberately_dropped`.
 const CLAUDE_TO_TCODE: &[(&str, &[&str])] = &[
@@ -110,21 +111,34 @@ const ROSTER_FLOOR: &[&str] = &["use_skill", "finish_task"];
 /// The translation shared by both floors.
 ///
 /// What: unions `floor` with the [`CLAUDE_TO_TCODE`] expansion of each
-/// recognised name, in [`CANONICAL_ORDER`]. An unmapped name is dropped and
-/// grants nothing; the dropped names are reported in one debug log per call
+/// recognised name, in [`CANONICAL_ORDER`]. #12707: every `mcp__<server>` or
+/// `mcp__<server>__<tool>` grant also passes through verbatim, sorted, after
+/// the canonical tools; `ToolRegistry::gated` reads a bare server grant as
+/// that server's tools. Any other unmapped name is dropped and grants
+/// nothing; the dropped names are reported in one debug log per call
 /// (#12707), never widened into "every tool".
+/// Test: `mcp_server_grants_pass_through_verbatim`,
+/// `roster_mcp_grant_keeps_that_servers_tools_after_gating`.
 fn translate(claude: &[String], floor: &[&str]) -> Vec<String> {
     let mut granted: Vec<&str> = floor.to_vec();
+    let mut mcp: Vec<String> = Vec::new();
     let mut dropped: Vec<&str> = Vec::new();
     for name in claude {
-        match CLAUDE_TO_TCODE
+        let mapped = CLAUDE_TO_TCODE
             .iter()
-            .find(|(claude_name, _)| claude_name.eq_ignore_ascii_case(name))
-        {
-            Some((_, tcode)) => granted.extend(tcode.iter().copied()),
-            None => dropped.push(name),
+            .find(|(claude_name, _)| claude_name.eq_ignore_ascii_case(name));
+        if let Some((_, tcode)) = mapped {
+            granted.extend(tcode.iter().copied());
+        }
+        // #12707: keep MCP grants; the registry matches them by server prefix.
+        if name.len() > MCP_PREFIX.len() && name.starts_with(MCP_PREFIX) {
+            mcp.push(name.clone());
+        } else if mapped.is_none() {
+            dropped.push(name);
         }
     }
+    mcp.sort_unstable();
+    mcp.dedup();
     if !dropped.is_empty() {
         tracing::debug!(
             ?dropped,
@@ -135,8 +149,12 @@ fn translate(claude: &[String], floor: &[&str]) -> Vec<String> {
         .iter()
         .filter(|canonical| granted.contains(*canonical))
         .map(|t| (*t).to_string())
+        .chain(mcp)
         .collect()
 }
+
+/// The prefix of a Claude Code MCP grant (`mcp__<server>`).
+const MCP_PREFIX: &str = "mcp__";
 
 /// Fill a disk-loaded agent's allowlist from its Claude Code `tools:` grant
 /// when it declared no `tcode_tools:` of its own.

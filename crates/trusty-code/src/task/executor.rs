@@ -69,11 +69,6 @@ use crate::tools::{
 use super::sink::SessionToolEventSink;
 use super::todo_store::SessionTodoStore;
 
-/// Default bash timeout for the engineer's tools, in seconds (mirrors
-/// `run_task::ENGINEER_BASH_TIMEOUT_SECS` — not exported, so duplicated as a
-/// small constant rather than restructuring that module's visibility).
-const ENGINEER_BASH_TIMEOUT_SECS: u64 = 120;
-
 /// Hardcoded delegated engineer agent name, matching the `run_task`/fixture
 /// convention used across this crate (`<agents_dir>/python-engineer.md`).
 /// A future ticket may make this configurable per `task.run` call.
@@ -932,6 +927,10 @@ fn project_tool_factory(
         mode: params.mode,
         skill_resolver,
         mcp: tokio::sync::OnceCell::new(),
+        // #12707: a long run deadline lifts the delegate's bash default.
+        bash_timeout: crate::run_task::delegate_bash_timeout(resolve_deadline_secs(
+            params.deadline_secs,
+        )),
     }
 }
 
@@ -958,6 +957,9 @@ struct ProjectToolFactory {
     /// run and shared by every delegation's registry. Mirrors
     /// `run_task::ProjectToolFactory`'s field, which is private to that module.
     mcp: tokio::sync::OnceCell<crate::mcp::McpToolSet>,
+    /// #12707: `bash`'s default timeout, from
+    /// `run_task::delegate_bash_timeout` over the run deadline.
+    bash_timeout: Duration,
 }
 
 #[async_trait]
@@ -1004,7 +1006,7 @@ impl RegistryFactory for ProjectToolFactory {
         }
         reg.register(Arc::new(BashTool::new(
             Some(self.project.clone()),
-            Duration::from_secs(ENGINEER_BASH_TIMEOUT_SECS),
+            self.bash_timeout,
         )));
         reg.register(Arc::new(FinishTaskTool::new()));
         // #2152: mirrors the PM's own conditional `use_skill` registration —

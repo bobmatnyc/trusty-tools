@@ -491,7 +491,8 @@ pub(crate) fn project_to_agent_config(
         // #7683: `tcode_tools`, never `tools`. The shared roster's `tools:`
         // now carries CLAUDE CODE's vocabulary (`Read`, `Bash`,
         // `mcp__trusty-search`), which intersects this runtime's registry at
-        // zero tools — `ToolRegistry::gated` matches by exact name, so
+        // zero tools — `ToolRegistry::gated` matches by exact name (a bare
+        // `mcp__<server>` by server prefix since #12707), so
         // honouring it here would leave every embedded roster agent unable to
         // call anything, `finish_task` included.
         tools: Some(ToolsConfig {

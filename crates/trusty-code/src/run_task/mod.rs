@@ -57,6 +57,17 @@ pub use report::{ExitCode, RunReport, aggregate_usage_per_role};
 /// Default bash timeout for the engineer's tools, in seconds.
 const ENGINEER_BASH_TIMEOUT_SECS: u64 = 120;
 
+/// The default timeout of a delegate's `bash` call under a run deadline.
+///
+/// Why: #12707: a fixed 120 s default killed a delegate's long gate (a cargo
+/// test run) although the run's own deadline allowed it to finish.
+/// What: `max(ENGINEER_BASH_TIMEOUT_SECS, deadline_secs)`. A call's explicit
+/// `timeout_secs` argument still overrides it inside `BashTool`.
+/// Test: `run_task::tests::delegate_bash_timeout_follows_a_long_deadline`.
+pub(crate) fn delegate_bash_timeout(deadline_secs: u64) -> Duration {
+    Duration::from_secs(ENGINEER_BASH_TIMEOUT_SECS.max(deadline_secs))
+}
+
 /// The delegated engineer's agent name (matches
 /// `task::executor::ENGINEER_AGENT_NAME`, the daemon path's own copy of this
 /// same literal — kept as two constants, not one shared item, since neither
@@ -672,6 +683,8 @@ fn project_tool_factory(
             .as_ref()
             .map(|(_, resolver)| Arc::clone(resolver)),
         mcp: tokio::sync::OnceCell::new(),
+        // #12707: a long run deadline lifts the delegate's bash default.
+        bash_timeout: delegate_bash_timeout(resolve_deadline_secs(params.deadline_secs)),
     }
 }
 
@@ -706,6 +719,8 @@ struct ProjectToolFactory {
     /// a sync helper; the first `build` pays for it, before the agent loop, and
     /// no turn ever does.
     mcp: tokio::sync::OnceCell<crate::mcp::McpToolSet>,
+    /// #12707: `bash`'s default timeout, from [`delegate_bash_timeout`].
+    bash_timeout: Duration,
 }
 
 #[async_trait]
@@ -748,7 +763,7 @@ impl RegistryFactory for ProjectToolFactory {
         crate::mcp::register_configured_tools(&mut reg, mcp).log();
         reg.register(Arc::new(BashTool::new(
             Some(self.project.clone()),
-            Duration::from_secs(ENGINEER_BASH_TIMEOUT_SECS),
+            self.bash_timeout,
         )));
         reg.register(Arc::new(FinishTaskTool::new()));
         // Experimental (refs #2892): mirrors the PM's own conditional
