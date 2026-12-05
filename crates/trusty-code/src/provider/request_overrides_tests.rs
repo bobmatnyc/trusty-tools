@@ -168,29 +168,38 @@ fn bedrock_1m_flag_is_sent_for_opus_and_not_ergo() {
     assert_eq!(empty.context_window(OPUS), Some(ONE_MILLION_TOKENS));
 }
 
-/// Why (#12518): the pair table strips Ergo's cache markers before any
-/// transport; a forced placement is the probe and must reach Bedrock.
-/// What: a marked Ergo request keeps its markers under a forced placement
-/// and loses them without one; Opus keeps them either way.
+/// Why (#12518): the pair table strips Ergo's history cache markers before
+/// any transport; a forced placement is the probe and must reach Bedrock.
+/// What: a marked Ergo request keeps every marker under a forced placement;
+/// without one it keeps only the system marker (#12699). Opus keeps both
+/// either way.
 /// Test: this test.
 #[test]
 fn forced_placement_survives_pair_shaping() {
     let marked = |model: &str| {
         let mut system = ChatMessage::system("You are the PM.");
         system.cache_control = Some(CacheControl::ephemeral());
-        ChatRequest::new(model, vec![system, ChatMessage::user("go")])
+        let mut user = ChatMessage::user("go");
+        user.cache_control = Some(CacheControl::ephemeral());
+        ChatRequest::new(model, vec![system, user])
     };
-    let has_marker = |r: &Cow<'_, ChatRequest>| r.messages[0].cache_control.is_some();
+    let markers = |r: &Cow<'_, ChatRequest>| {
+        r.messages
+            .iter()
+            .map(|m| m.cache_control.is_some())
+            .collect::<Vec<_>>()
+    };
     let forced = resolved(&[(CACHE_PLACEMENT_ENV, "system")]);
     let unset = RequestOverrides::default();
 
     let ergo = marked(ERGO);
-    assert!(has_marker(&shape_request_with(&ergo, &forced)));
-    assert!(!has_marker(&shape_request_with(&ergo, &unset)));
+    assert_eq!(markers(&shape_request_with(&ergo, &forced)), [true, true]);
+    // #12699: Ergo's own placement keeps the system marker only.
+    assert_eq!(markers(&shape_request_with(&ergo, &unset)), [true, false]);
 
     let opus = marked(OPUS);
-    assert!(has_marker(&shape_request_with(&opus, &forced)));
-    assert!(has_marker(&shape_request_with(&opus, &unset)));
+    assert_eq!(markers(&shape_request_with(&opus, &forced)), [true, true]);
+    assert_eq!(markers(&shape_request_with(&opus, &unset)), [true, true]);
 }
 
 /// Why (#12518): a Stage 1 result must say which overrides it ran under and

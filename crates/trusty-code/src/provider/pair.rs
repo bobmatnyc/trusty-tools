@@ -5,7 +5,8 @@
 //! always went to OpenRouter and the same model could not be named on two
 //! backends (Kimi K3 is served by Bedrock AND OpenRouter). What a request may
 //! carry also depends on the pair, not the backend: Ergo on Bedrock rejects
-//! `temperature` and every cache point and needs a large completion budget.
+//! `temperature` and a cache point after a tool result, takes one after the
+//! system prompt (#12699), and needs a large completion budget.
 //! What: [`RouteProvider`] is the closed set of backends tcode routes to; an
 //! unknown name fails to parse. [`route_slug`] folds a provider into the
 //! routing slug every layer already carries, so no wire type changes.
@@ -19,6 +20,8 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 use trusty_common::inference::{ChatRequest, registry::ProviderId};
+
+use super::CachePlacement;
 
 /// A backend tcode can route a model to.
 ///
@@ -205,15 +208,16 @@ pub fn pair_of(slug: &str) -> (RouteProvider, String) {
 /// What one provider + model pair accepts.
 ///
 /// Why: the request builders need per-pair facts, not per-backend ones.
-/// What: `prompt_caching` gates cache markers; `temperature` false means the
+/// What: `cache` is the placement a `DailyDriver` run sends and the markers
+/// shaping keeps; `temperature` false means the
 /// pair rejects the field; `reasoning_replay` false means prior reasoning
 /// blocks are not sent back; `min_max_tokens` is the smallest completion cap
 /// the pair is sent.
 /// Test: `provider::pair_tests::pair_capabilities_cover_every_required_pair`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PairCapabilities {
-    /// Whether cache markers may be sent.
-    pub prompt_caching: bool,
+    /// Which cache markers may be sent ([`CachePlacement::NONE`]: none).
+    pub cache: CachePlacement,
     /// Whether the pair accepts a `temperature`.
     pub temperature: bool,
     /// Whether reasoning blocks from earlier turns are replayed.
@@ -227,7 +231,8 @@ type PairRow = (RouteProvider, &'static str, PairCapabilities);
 
 /// The pairs with known capabilities. A native id matches a row when it
 /// starts with the row's prefix, so dated or versioned ids match too.
-// #12518: Ergo facts are from MB1786 (#12453). The Kimi K3, Qwen3 Coder Next
+// #12518: Ergo facts are from MB1786 (#12453); #12699: Ergo takes one system
+// cache point (Stage 1, ~1,000 requests, 0 errors). The Kimi K3, Qwen3 Coder Next
 // and GLM 5.3 rows are conservative assumptions (no cache markers) until the
 // live check; the rejected-field retry covers a wrong `temperature` guess.
 const PAIRS: &[PairRow] = &[
@@ -235,7 +240,8 @@ const PAIRS: &[PairRow] = &[
         RouteProvider::Bedrock,
         "amazon.ergo-",
         PairCapabilities {
-            prompt_caching: false,
+            // #12699: system only; message and tool-result points stay off (#12453).
+            cache: CachePlacement::SYSTEM,
             temperature: false,
             reasoning_replay: true,
             min_max_tokens: Some(8192),
@@ -245,7 +251,7 @@ const PAIRS: &[PairRow] = &[
         RouteProvider::Bedrock,
         "moonshotai.kimi-k3",
         PairCapabilities {
-            prompt_caching: false,
+            cache: CachePlacement::NONE,
             temperature: true,
             reasoning_replay: true,
             min_max_tokens: None,
@@ -255,7 +261,7 @@ const PAIRS: &[PairRow] = &[
         RouteProvider::OpenRouter,
         "moonshotai/kimi-k3",
         PairCapabilities {
-            prompt_caching: false,
+            cache: CachePlacement::NONE,
             temperature: true,
             reasoning_replay: true,
             min_max_tokens: None,
@@ -265,7 +271,7 @@ const PAIRS: &[PairRow] = &[
         RouteProvider::Bedrock,
         "qwen.qwen3-coder-next",
         PairCapabilities {
-            prompt_caching: false,
+            cache: CachePlacement::NONE,
             temperature: true,
             reasoning_replay: false,
             min_max_tokens: None,
@@ -275,7 +281,7 @@ const PAIRS: &[PairRow] = &[
         RouteProvider::OpenRouter,
         "z-ai/glm-5.3",
         PairCapabilities {
-            prompt_caching: false,
+            cache: CachePlacement::NONE,
             temperature: true,
             reasoning_replay: true,
             min_max_tokens: None,
@@ -286,8 +292,9 @@ const PAIRS: &[PairRow] = &[
 /// Capabilities of the pair `slug` addresses.
 ///
 /// What: the first [`PAIRS`] row for the slug's provider whose prefix the
-/// native id starts with; otherwise the backend's defaults — caching as
-/// `crate::provider::Provider::supports_prompt_caching` says, temperature
+/// native id starts with; otherwise the backend's defaults — every marker
+/// ([`CachePlacement::DEFAULT_ON`]) when
+/// `crate::provider::Provider::supports_prompt_caching` says so, else none; temperature
 /// and reasoning replay accepted, no minimum `max_tokens`.
 /// Test: `provider::pair_tests::pair_capabilities_cover_every_required_pair`,
 /// `provider::pair_tests::unlisted_pairs_keep_backend_defaults`.
@@ -298,7 +305,11 @@ pub fn pair_capabilities(slug: &str) -> PairCapabilities {
         .find(|(p, prefix, _)| *p == provider && native.starts_with(prefix))
         .map_or_else(
             || PairCapabilities {
-                prompt_caching: super::provider_for(slug).supports_prompt_caching(),
+                cache: if super::provider_for(slug).supports_prompt_caching() {
+                    CachePlacement::DEFAULT_ON
+                } else {
+                    CachePlacement::NONE
+                },
                 temperature: true,
                 reasoning_replay: true,
                 min_max_tokens: None,
@@ -312,8 +323,8 @@ pub fn pair_capabilities(slug: &str) -> PairCapabilities {
 /// Why: every transport call goes through `DispatchingLlmClient`, so shaping
 /// once there keeps the agent loop, `run_task` and the executor correct
 /// without each knowing the table.
-/// What: per [`pair_capabilities`] of `request.model`: clears cache markers
-/// when caching is off, clears `temperature` when rejected, clears replayed
+/// What: per [`pair_capabilities`] of `request.model`: clears the cache
+/// markers its `cache` placement does not allow (see [`marker_allowed`]), clears `temperature` when rejected, clears replayed
 /// reasoning when replay is off, and raises `max_tokens` (or sets it when
 /// absent) to the pair's minimum. Borrowed and unchanged when nothing
 /// applies.
@@ -332,14 +343,19 @@ pub fn shape_request_with<'a>(
     overrides: &super::RequestOverrides,
 ) -> Cow<'a, ChatRequest> {
     let caps = pair_capabilities(&request.model);
-    let has_markers = request.messages.iter().any(|m| m.cache_control.is_some())
-        || request
-            .tools
-            .iter()
-            .flatten()
-            .any(|t| t.function.cache_control.is_some());
+    let tools_allowed = caps.cache.tools;
+    let disallowed = request
+        .messages
+        .iter()
+        .any(|m| m.cache_control.is_some() && !marker_allowed(caps.cache, &m.role))
+        || (!tools_allowed
+            && request
+                .tools
+                .iter()
+                .flatten()
+                .any(|t| t.function.cache_control.is_some()));
     // #12518: a forced placement is the probe; its markers are sent as placed.
-    let strip_cache = !caps.prompt_caching && has_markers && !overrides.cache_forced();
+    let strip_cache = disallowed && !overrides.cache_forced();
     let strip_temperature = !caps.temperature && request.temperature.is_some();
     let strip_reasoning =
         !caps.reasoning_replay && request.messages.iter().any(|m| !m.reasoning.is_empty());
@@ -351,14 +367,15 @@ pub fn shape_request_with<'a>(
     }
     let mut shaped = request.clone();
     for message in &mut shaped.messages {
-        if strip_cache {
+        // #12699: Ergo keeps its system marker; every other one is cleared.
+        if strip_cache && !marker_allowed(caps.cache, &message.role) {
             message.cache_control = None;
         }
         if strip_reasoning {
             message.reasoning.clear();
         }
     }
-    if strip_cache {
+    if strip_cache && !tools_allowed {
         for tool in shaped.tools.iter_mut().flatten() {
             tool.function.cache_control = None;
         }
@@ -370,4 +387,17 @@ pub fn shape_request_with<'a>(
         shaped.max_tokens = raise_to;
     }
     Cow::Owned(shaped)
+}
+
+/// Whether `placement` lets a message of `role` keep its cache marker.
+///
+/// What: a `system` message when the placement marks the system prompt; any
+/// other message when it marks history (`messages`) or the last user turn.
+/// Test: `provider::pair_tests::shape_request_applies_ergo_caps`.
+fn marker_allowed(placement: CachePlacement, role: &str) -> bool {
+    if role == "system" {
+        placement.system
+    } else {
+        placement.messages || placement.user
+    }
 }

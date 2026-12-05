@@ -18,6 +18,9 @@ use trusty_common::inference::bedrock::conversation_messages;
 use trusty_common::inference::{CacheControl, ChatStreamEvent, ProviderId, capabilities};
 
 use super::*;
+use crate::mode::HarnessMode;
+use crate::provider::CachePlacement;
+use crate::provider::request_overrides::DroppedMarkers;
 
 /// One request masked from an MB1786 Ergo capture: system, user, an
 /// assistant turn with two tool calls, then two marked tool results. It lives
@@ -187,7 +190,8 @@ async fn sent_trailing_blocks(request: &ChatRequest) -> Vec<&'static str> {
 /// 1. A Converse message (built by the shared adapter's own conversion) with
 ///    a cache point followed by another block → [`PLACEMENT_REJECTION`]:
 ///    every placement-rejected capture had that shape, no accepted one did.
-/// 2. Any cache marker → [`CACHE_POINT_REJECTION`].
+/// 2. A cache marker outside the system prompt → [`CACHE_POINT_REJECTION`]
+///    (#12699: Stage 1 saw Ergo accept the system prompt's cache point).
 /// 3. A `temperature` → [`TEMPERATURE_REJECTION`].
 ///
 /// Anything else is accepted. No AWS, no network.
@@ -212,7 +216,7 @@ impl ErgoConverse {
         });
         let reason = if misplaced {
             PLACEMENT_REJECTION
-        } else if carries_cache_markers(request) {
+        } else if ergo::carries_non_system_markers(request) {
             CACHE_POINT_REJECTION
         } else if request.temperature.is_some() {
             TEMPERATURE_REJECTION
@@ -310,11 +314,12 @@ async fn ergo_sends_no_cache_point_after_a_single_tool_result() {
 /// attempts first (cachePoint, then temperature).
 /// What: the masked slot-20 request sent to [`ErgoConverse`] is accepted on
 /// the first and only request, on the stream and the unary path, and that
-/// request carries no cache marker and no temperature.
+/// request carries no temperature and no cache point but the system
+/// prompt's (#12699).
 /// Test: this test.
 #[tokio::test]
 async fn ergo_slot20_tool_then_user_turn_is_one_accepted_request() {
-    let request = request_from(SLOT20_FIXTURE, ERGO);
+    let request = with_long_system(request_from(SLOT20_FIXTURE, ERGO));
 
     let stream = ErgoConverse::default();
     let opened =
@@ -327,7 +332,9 @@ async fn ergo_slot20_tool_then_user_turn_is_one_accepted_request() {
     for (path, stub) in [("stream", &stream), ("unary", &unary)] {
         let sent = stub.requests();
         assert_eq!(sent.len(), 1, "{path}: one call, one request");
-        assert!(!carries_cache_markers(&sent[0]), "{path}: no cache marker");
+        // #12699: the system prompt's marker is the only one kept.
+        let (system, history) = cache_points(&sent[0]);
+        assert_eq!((system, history), (1, 0), "{path}: system cache point only");
         assert_eq!(sent[0].temperature, None, "{path}: no temperature");
     }
 }
@@ -432,8 +439,8 @@ fn forced(placement: &str) -> RequestOverrides {
 /// Why (#12518): the probe sends Ergo cache markers on purpose; the Ergo
 /// shaping must not strip them, though it still drops `temperature`.
 /// What: under a forced placement the shaped Ergo request keeps every marker
-/// and has no temperature; with no override the markers are stripped as
-/// before.
+/// and has no temperature; with no override only the system prompt's marker
+/// is kept (#12699).
 /// Test: this test.
 #[test]
 fn forced_placement_keeps_ergo_cache_markers() {
@@ -447,7 +454,13 @@ fn forced_placement_keeps_ergo_cache_markers() {
     assert_eq!(kept.temperature, None);
 
     let stripped = ergo::placed_for_model(&hot, &RequestOverrides::default());
-    assert!(!markers(&stripped).contains(&true));
+    assert_eq!(stripped.messages[0].role, "system");
+    let kept: Vec<bool> = markers(&request)
+        .iter()
+        .enumerate()
+        .map(|(i, marked)| *marked && i == 0)
+        .collect();
+    assert_eq!(markers(&stripped), kept, "system marker only");
 }
 
 /// Why (#12518): a forced placement asks whether Bedrock accepts it, so a
@@ -472,4 +485,181 @@ async fn forced_placement_rejection_surfaces_unretried() {
     let opened = chat_stream_omitting_rejected_fields(&stream, &request, &overrides).await;
     assert!(opened.is_err(), "the stream handshake rejection surfaces");
     assert_eq!(stream.requests().len(), 1, "not retried");
+}
+
+// ── #12699: one system-position cache point is Ergo's default ───────────────
+
+/// `request` with a synthetic system prompt over the adapter's ~1024-token
+/// cache floor, as tcode's real system prompt is; the masked fixtures carry
+/// a 26-character one the adapter would never mark.
+fn with_long_system(mut request: ChatRequest) -> ChatRequest {
+    let prompt = "You are a synthetic coding agent under test. ".repeat(200);
+    if let Some(system) = request.messages.iter_mut().find(|m| m.role == "system") {
+        system.content = Some(prompt);
+    }
+    request
+}
+
+/// `request` with every message and tool cache marker cleared, as the
+/// agent loop's transcript builds it before placing markers.
+fn unmarked(mut request: ChatRequest) -> ChatRequest {
+    for message in &mut request.messages {
+        message.cache_control = None;
+    }
+    for tool in request.tools.iter_mut().flatten() {
+        tool.function.cache_control = None;
+    }
+    request
+}
+
+/// Cache points the shared adapter would send for `request`: those in the
+/// Converse `system` array, then those inside messages. A marked tool list
+/// is checked apart, with [`tool_marked`].
+fn cache_points(request: &ChatRequest) -> (usize, usize) {
+    let (system, messages) = conversation_messages(request.messages.clone()).expect("converts");
+    let in_system = system.iter().filter(|b| b.is_cache_point()).count();
+    let in_messages = messages
+        .iter()
+        .flat_map(|m| m.content())
+        .filter(|b| b.is_cache_point())
+        .count();
+    (in_system, in_messages)
+}
+
+/// Whether the system cache point directly follows the system prompt text.
+fn system_point_follows_prompt(request: &ChatRequest) -> bool {
+    let (system, _) = conversation_messages(request.messages.clone()).expect("converts");
+    system.len() >= 2 && system[0].is_text() && system[1].is_cache_point()
+}
+
+/// Whether any tool definition carries a cache marker.
+fn tool_marked(request: &ChatRequest) -> bool {
+    request
+        .tools
+        .iter()
+        .flatten()
+        .any(|t| t.function.cache_control.is_some())
+}
+
+/// `request` as the agent loop and the Bedrock transport send it under
+/// `overrides`: the `DailyDriver` placement, the forced-marker drops, pair
+/// shaping, then the transport's Ergo shaping, recorded by a stub.
+async fn sent_through_the_stack(request: ChatRequest, overrides: &RequestOverrides) -> ChatRequest {
+    use crate::agent_loop::cache_placement::{drop_unsendable, place, placement_for};
+    let mut request = unmarked(request);
+    let placement = placement_for(&request.model, HarnessMode::DailyDriver, overrides);
+    place(placement, &mut request.messages, request.tools.as_mut());
+    let model = request.model.clone();
+    let dropped = DroppedMarkers::default();
+    let tools = request.tools.as_mut();
+    drop_unsendable(&model, overrides, &mut request.messages, tools, &dropped);
+    let shaped = crate::provider::pair::shape_request_with(&request, overrides);
+    let recorder = Recorder::default();
+    let opened = chat_stream_omitting_rejected_fields(&recorder, &shaped, overrides).await;
+    assert!(opened.is_ok());
+    recorder.only()
+}
+
+/// Why (#12699): with default config Ergo must get exactly one cache point,
+/// after the system prompt, on turns after tool calls too.
+/// What: both masked fixtures (parallel tool results; tool result then the
+/// replayed task) go through the default stack: one system cache point right
+/// after the prompt, none in messages, no tool marker; the Ergo stub accepts
+/// it on the first request.
+/// Test: this test.
+#[tokio::test]
+async fn ergo_default_sends_one_system_cache_point_after_tool_turns() {
+    let unset = RequestOverrides::default();
+    for fixture in [FIXTURE, SLOT20_FIXTURE] {
+        let request = with_long_system(request_from(fixture, ERGO));
+        let sent = sent_through_the_stack(request, &unset).await;
+        assert_eq!(cache_points(&sent), (1, 0), "one system cache point");
+        assert!(system_point_follows_prompt(&sent));
+        assert!(!tool_marked(&sent), "no tool cache point");
+
+        let stub = ErgoConverse::default();
+        let opened = chat_stream_omitting_rejected_fields(&stub, &sent, &unset).await;
+        assert!(opened.is_ok(), "accepted: {:?}", opened.err());
+        assert_eq!(stub.requests().len(), 1, "no retry");
+    }
+}
+
+/// Why (#12699, #12453): a caller that marks history and tools (every
+/// marker, as a caching pair gets) must still send Ergo no cache point after
+/// a tool result.
+/// What: the fully marked parallel-tool-results request, shaped by the pair
+/// table and the transport, keeps the system cache point only.
+/// Test: this test.
+#[tokio::test]
+async fn ergo_sends_no_cache_point_in_messages() {
+    use crate::agent_loop::cache_placement::place;
+    let mut request = unmarked(with_long_system(fixture_request(ERGO)));
+    let tools = request.tools.as_mut();
+    place(CachePlacement::DEFAULT_ON, &mut request.messages, tools);
+    assert!(cache_points(&request).1 > 0 && tool_marked(&request));
+    let unset = RequestOverrides::default();
+    let shaped = crate::provider::pair::shape_request_with(&request, &unset);
+    let recorder = Recorder::default();
+    let reply = chat_omitting_rejected_fields(&recorder, &shaped, &unset).await;
+    assert!(reply.is_ok());
+    let sent = recorder.only();
+    assert_eq!(cache_points(&sent), (1, 0));
+    assert!(!tool_marked(&sent));
+}
+
+/// Why (#12699): the Ergo default must not change what any other pair is
+/// sent.
+/// What: for caching pairs (Opus, Nova on Bedrock; Claude on OpenRouter)
+/// and non-caching ones (Kimi K3 on Bedrock, GLM on OpenRouter), the default
+/// placement is today's, pair shaping returns the request borrowed, and the
+/// whole stack sends a Bedrock pair's request byte-for-byte as built.
+/// Test: this test.
+#[tokio::test]
+async fn non_ergo_pairs_are_sent_unchanged() {
+    use crate::agent_loop::cache_placement::{place, placement_for};
+    let cases = [
+        (OPUS, CachePlacement::DEFAULT_ON),
+        (NOVA, CachePlacement::DEFAULT_ON),
+        ("anthropic/claude-sonnet-4-5", CachePlacement::DEFAULT_ON),
+        ("bedrock/us.moonshotai.kimi-k3", CachePlacement::NONE),
+        ("z-ai/glm-5.3", CachePlacement::NONE),
+    ];
+    let unset = RequestOverrides::default();
+    let wire = |r: &ChatRequest| serde_json::to_string(r).expect("serializes");
+    for (model, expected) in cases {
+        let placement = placement_for(model, HarnessMode::DailyDriver, &unset);
+        assert_eq!(placement, expected, "{model}");
+        let mut built = unmarked(with_long_system(fixture_request(model)));
+        let tools = built.tools.as_mut();
+        place(expected, &mut built.messages, tools);
+        let shaped = crate::provider::pair::shape_request_with(&built, &unset);
+        assert!(matches!(shaped, Cow::Borrowed(_)), "{model}: not reshaped");
+        if model.starts_with("bedrock/") {
+            let request = with_long_system(fixture_request(model));
+            let sent = sent_through_the_stack(request, &unset).await;
+            assert_eq!(wire(&sent), wire(&built), "{model}: byte-for-byte");
+        }
+    }
+}
+
+/// Why (#12699): an explicit `TCODE_CACHE_PLACEMENT` must still win over
+/// Ergo's new default.
+/// What: the parallel-tool-results request through the stack: default sends
+/// one system cache point; `none` sends none; `messages` the two history
+/// points and no system one; `system` the system one.
+/// Test: this test.
+#[tokio::test]
+async fn explicit_placement_overrides_the_ergo_default() {
+    let cases = [
+        (RequestOverrides::default(), (1, 0)),
+        (forced("none"), (0, 0)),
+        (forced("messages"), (0, 2)),
+        (forced("system"), (1, 0)),
+    ];
+    for (overrides, expected) in cases {
+        let request = with_long_system(fixture_request(ERGO));
+        let sent = sent_through_the_stack(request, &overrides).await;
+        let placement = overrides.cache_placement;
+        assert_eq!(cache_points(&sent), expected, "{placement:?}");
+    }
 }
