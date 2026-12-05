@@ -137,6 +137,48 @@ impl Ledger {
     }
 }
 
+/// Which rule the retention prune follows (#12739, owner ruling (c)).
+///
+/// Why: a machine that has never configured the archive must keep today's
+/// age-based prune, or its prompt log grows forever. A machine that has
+/// configured it must delete only what the archive confirmed uploaded.
+/// What: `AgeOnly` deletes every file past retention; `ArchiveConfirmed`
+/// deletes a file past retention only when [`Ledger::confirm`] accepts it.
+/// Test: `age_only_policy_prunes_without_a_ledger`,
+/// `prune_policy_follows_the_archive_section`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrunePolicy {
+    /// No archive configured: prune by age alone.
+    AgeOnly,
+    /// Archive configured: prune only ledger-confirmed files.
+    ArchiveConfirmed,
+}
+
+/// The prune policy the trusty-mpm config at `config_path` implies.
+///
+/// What: no path, or no file there, is [`PrunePolicy::AgeOnly`]; a file with
+/// a non-null top-level `archive` key is [`PrunePolicy::ArchiveConfirmed`];
+/// a file without one is `AgeOnly`. A file that exists but cannot be read or
+/// parsed is `ArchiveConfirmed`: when the answer is unknown, keep files.
+/// Test: `prune_policy_follows_the_archive_section`.
+pub fn prune_policy_from(config_path: Option<&Path>) -> PrunePolicy {
+    let Some(path) = config_path else {
+        return PrunePolicy::AgeOnly;
+    };
+    let raw = match std::fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return PrunePolicy::AgeOnly,
+        Err(_) => return PrunePolicy::ArchiveConfirmed,
+    };
+    match serde_yaml::from_str::<serde_yaml::Value>(&raw) {
+        Ok(doc) if doc.get("archive").is_some_and(|v| !v.is_null()) => {
+            PrunePolicy::ArchiveConfirmed
+        }
+        Ok(_) => PrunePolicy::AgeOnly,
+        Err(_) => PrunePolicy::ArchiveConfirmed,
+    }
+}
+
 /// Lowercase hex sha256 of a file, read in chunks.
 pub(super) fn sha256_file(path: &Path) -> std::io::Result<String> {
     let mut file = std::fs::File::open(path)?;

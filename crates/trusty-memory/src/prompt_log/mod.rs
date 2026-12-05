@@ -28,7 +28,7 @@ mod config;
 mod writer;
 
 // #12739: the archive ledger the prune checks before deleting an old file.
-pub use archive_ledger::ARCHIVE_LEDGER_FILENAME;
+pub use archive_ledger::{ARCHIVE_LEDGER_FILENAME, PrunePolicy, prune_policy_from};
 pub use config::{
     DEFAULT_MAX_BYTES, DEFAULT_RETENTION_DAYS, ENV_DIR, ENV_ENABLED, ENV_HASH_PROMPTS,
     ENV_MAX_BYTES, ENV_RETENTION_DAYS, PromptLogConfig, PromptLogEntry, RecallQueryShape,

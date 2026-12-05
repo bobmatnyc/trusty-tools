@@ -10,7 +10,9 @@ use std::path::{Path, PathBuf};
 
 use chrono::{Datelike, Utc};
 
-use super::super::archive_ledger::{ARCHIVE_LEDGER_FILENAME, sha256_file};
+use super::super::archive_ledger::{
+    ARCHIVE_LEDGER_FILENAME, PrunePolicy, prune_policy_from, sha256_file,
+};
 use super::super::config::{DEFAULT_MAX_BYTES, PromptLogConfig, PromptLogEntry};
 use super::PromptLogger;
 
@@ -33,14 +35,20 @@ fn stale_fixture(root: &Path) -> (PathBuf, PathBuf, String) {
     (logs, path, name)
 }
 
-/// Write one entry through a 2-day-retention logger, which runs the prune.
+/// Write one entry through a 2-day-retention, archive-gated logger.
 fn log_once(logs: &Path) {
+    log_once_with(logs, PrunePolicy::ArchiveConfirmed);
+}
+
+/// Write one entry through a 2-day-retention logger, which runs the prune.
+fn log_once_with(logs: &Path, prune_policy: PrunePolicy) {
     PromptLogger::from_config(PromptLogConfig {
         enabled: true,
         dir: logs.to_path_buf(),
         max_bytes: DEFAULT_MAX_BYTES,
         retention_days: 2,
         hash_prompts: false,
+        prune_policy,
     })
     .log(PromptLogEntry::new(
         "UserPromptSubmit",
@@ -132,5 +140,92 @@ fn old_file_with_confirmed_line_is_deleted() {
     assert!(
         logs.join(ARCHIVE_LEDGER_FILENAME).exists(),
         "the prune never removes the ledger itself"
+    );
+}
+
+/// Ruling (c), no-archive arm: age alone decides, with no ledger at all.
+#[test]
+fn age_only_policy_prunes_without_a_ledger() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (logs, stale, _) = stale_fixture(tmp.path());
+    log_once_with(&logs, PrunePolicy::AgeOnly);
+    assert!(!stale.exists(), "no archive configured: the age prune runs");
+}
+
+/// Ruling (c), no-archive arm, error path: an old entry that cannot be
+/// removed is warned about and skipped; the rest of the pass still runs.
+#[test]
+fn age_only_policy_survives_an_unremovable_entry() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (logs, stale, name) = stale_fixture(tmp.path());
+    // A directory named like an older log file: `remove_file` fails on it.
+    let blocked = logs.join(name.replace(".jsonl", ".1.jsonl"));
+    std::fs::create_dir_all(&blocked).expect("blocking dir");
+    log_once_with(&logs, PrunePolicy::AgeOnly);
+    assert!(blocked.exists(), "the unremovable entry is left alone");
+    assert!(!stale.exists(), "the pass goes on past the failure");
+}
+
+/// Ruling (c): the trusty-mpm config decides the policy. No config or no
+/// `archive:` section keeps the age prune; a section, or a config that cannot
+/// be read or parsed, gates on the ledger.
+#[test]
+fn prune_policy_follows_the_archive_section() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let cfg = tmp.path().join("config.yaml");
+    assert_eq!(prune_policy_from(None), PrunePolicy::AgeOnly);
+    assert_eq!(
+        prune_policy_from(Some(&cfg)),
+        PrunePolicy::AgeOnly,
+        "no file"
+    );
+
+    std::fs::write(&cfg, "log_drain:\n  uri: file:///tmp/x\n").expect("write");
+    assert_eq!(
+        prune_policy_from(Some(&cfg)),
+        PrunePolicy::AgeOnly,
+        "no section"
+    );
+    std::fs::write(&cfg, "archive:\n").expect("write");
+    assert_eq!(
+        prune_policy_from(Some(&cfg)),
+        PrunePolicy::AgeOnly,
+        "null section"
+    );
+
+    std::fs::write(&cfg, "archive:\n  bucket: b\n  aws_profile: p\n").expect("write");
+    assert_eq!(prune_policy_from(Some(&cfg)), PrunePolicy::ArchiveConfirmed);
+
+    std::fs::write(&cfg, "archive: [unclosed\n").expect("write");
+    assert_eq!(
+        prune_policy_from(Some(&cfg)),
+        PrunePolicy::ArchiveConfirmed,
+        "unparseable: keep files"
+    );
+    let unreadable = tmp.path().join("dir.yaml");
+    std::fs::create_dir_all(&unreadable).expect("dir");
+    assert_eq!(
+        prune_policy_from(Some(&unreadable)),
+        PrunePolicy::ArchiveConfirmed,
+        "unreadable: keep files"
+    );
+}
+
+/// Ruling (c): the kept-files warning fires on the day's first write only,
+/// never on every `log()` call.
+#[test]
+fn kept_files_warning_is_limited_to_the_first_write_of_the_day() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (logs, stale, _) = stale_fixture(tmp.path());
+    let today = Utc::now().date_naive();
+    assert!(
+        super::first_write_today(&logs, today),
+        "nothing written yet"
+    );
+    log_once(&logs);
+    assert!(stale.exists());
+    assert!(
+        !super::first_write_today(&logs, today),
+        "after the first write, later passes stay quiet"
     );
 }

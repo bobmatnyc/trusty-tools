@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use sha2::{Digest, Sha256};
 
-use super::archive_ledger::{ARCHIVE_LEDGER_FILENAME, Ledger, Refusal};
+use super::archive_ledger::{ARCHIVE_LEDGER_FILENAME, Ledger, PrunePolicy, Refusal};
 use super::config::{PromptLogConfig, PromptLogEntry};
 
 /// Filename stem prefix for log files.
@@ -201,17 +201,21 @@ impl PromptLogger {
     /// write succeeds.
     /// What: parses the `<date>` component out of each
     /// `enriched-prompts.YYYY-MM-DD[.n].jsonl` filename and removes a file
-    /// older than `today - retention_days` ONLY when the archive ledger
-    /// confirms it (#12739): a line naming the file with the sha256 of its
-    /// current bytes. A missing, unreadable, malformed or mismatched ledger
-    /// keeps the file, and one `warn!` per pass says how many were kept and
-    /// why. Unparseable filenames are left alone. Errors are logged at
-    /// `warn!` and ignored.
+    /// older than `today - retention_days`. Under
+    /// [`PrunePolicy::AgeOnly`](super::PrunePolicy) (no archive configured)
+    /// age alone decides. Under `ArchiveConfirmed` (#12739) a file goes ONLY
+    /// when the archive ledger confirms it: a line naming the file with the
+    /// sha256 of its current bytes. A missing, unreadable, malformed or
+    /// mismatched ledger keeps the file, and a `warn!` says how many were kept
+    /// and why — at most once a day, on the day's first write (see
+    /// [`first_write_today`]). Unparseable filenames are left alone. Errors
+    /// are logged at `warn!` and ignored.
     /// Test: `retention_prunes_old_files`,
     /// `old_file_without_ledger_line_survives`,
     /// `old_file_with_mismatched_sha_survives`,
     /// `old_file_survives_an_unreadable_ledger`,
-    /// `old_file_survives_a_malformed_ledger`.
+    /// `old_file_survives_a_malformed_ledger`,
+    /// `age_only_policy_prunes_without_a_ledger`.
     fn prune_if_needed(&self) {
         let today = Utc::now().date_naive();
         let cutoff =
@@ -223,6 +227,7 @@ impl PromptLogger {
             Ok(d) => d,
             Err(_) => return,
         };
+        let gated = self.config.prune_policy == PrunePolicy::ArchiveConfirmed;
         // #12739: the ledger is read only when a file is old enough to prune,
         // so the common write path does no extra IO.
         let mut ledger: Option<Ledger> = None;
@@ -240,6 +245,16 @@ impl PromptLogger {
             if date >= cutoff {
                 continue;
             }
+            if !gated {
+                // #12739 ruling (c): no archive configured, so age decides.
+                if let Err(e) = std::fs::remove_file(entry.path()) {
+                    tracing::warn!(
+                        "trusty-memory prompt log: prune {}: {e}",
+                        entry.path().display()
+                    );
+                }
+                continue;
+            }
             let ledger = ledger.get_or_insert_with(|| {
                 Ledger::load(&self.config.dir.join(ARCHIVE_LEDGER_FILENAME))
             });
@@ -255,7 +270,11 @@ impl PromptLogger {
                 );
             }
         }
-        if let Some((first, why)) = kept.first() {
+        // #12739 ruling (c): every hook call is a fresh process that runs this
+        // prune, so the warning is limited to the day's first write.
+        if let Some((first, why)) = kept.first()
+            && first_write_today(&self.config.dir, today)
+        {
             tracing::warn!(
                 "trusty-memory prompt log: kept {} file(s) past retention because the \
                  archive has not confirmed them (first: {first}: {why}; malformed ledger \
@@ -265,6 +284,25 @@ impl PromptLogger {
             );
         }
     }
+}
+
+/// Whether no log line has been written today yet.
+///
+/// Why (#12739): the kept-files warning must fire at most once a day, and
+/// each hook invocation is a separate process with no shared memory. Today's
+/// log file is the one cross-process record of "already written today".
+/// What: `true` when `enriched-prompts.<today>.jsonl` does not exist in `dir`.
+/// The prune runs before the day's first line is appended, so exactly that
+/// first write sees `true`.
+/// Test: `kept_files_warning_is_limited_to_the_first_write_of_the_day`.
+fn first_write_today(dir: &std::path::Path, today: NaiveDate) -> bool {
+    !dir.join(format!(
+        "{FILE_PREFIX}.{:04}-{:02}-{:02}.{FILE_EXT}",
+        today.year(),
+        today.month(),
+        today.day()
+    ))
+    .exists()
 }
 
 /// Parse the date out of `enriched-prompts.YYYY-MM-DD[.n].jsonl`.
@@ -323,6 +361,7 @@ mod tests {
             max_bytes,
             retention_days,
             hash_prompts,
+            prune_policy: PrunePolicy::ArchiveConfirmed,
         })
     }
 
@@ -515,6 +554,7 @@ mod tests {
             max_bytes: DEFAULT_MAX_BYTES,
             retention_days: 30,
             hash_prompts: false,
+            prune_policy: PrunePolicy::AgeOnly,
         });
         logger.log(PromptLogEntry::new(
             "UserPromptSubmit",
