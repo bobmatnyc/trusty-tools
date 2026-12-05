@@ -37,6 +37,7 @@
 #
 # Usage: CHECKUP_REMOTE_HOST=<ssh host> scripts/search_checkup_remote.sh [--out-dir DIR]
 #   CHECKUP_REMOTE_HOST  required for a Mac run: the builder's ssh host (no default)
+#   MPM_UTILS_SCRIPTS    required for a Mac run: the directory holding the evo wrapper (no default)
 #        scripts/search_checkup_remote.sh --summarize DRIFT_JSON ENVELOPE_JSON BENCH_LOG
 #        scripts/search_checkup_remote.sh --reduce-drift RUNS_JSONL   (the drift.json step)
 #        scripts/search_checkup_remote.sh --check-corpus GOLDEN_JSON CORPUS_DIR
@@ -58,7 +59,9 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-MPM_UTILS="${MPM_UTILS_SCRIPTS:-$HOME/trusty-mpm-projects/bobmatnyc/mpm-utils/scripts}"
+# The evo wrapper directory comes only from MPM_UTILS_SCRIPTS; no path is baked in
+# (main_mac stops when it is unset or empty).
+MPM_UTILS="${MPM_UTILS_SCRIPTS:-}"
 # The builder's ssh host comes only from CHECKUP_REMOTE_HOST; no host is baked in
 # (main_mac stops when it is unset or empty).
 REMOTE_HOST="${CHECKUP_REMOTE_HOST:-}"
@@ -199,6 +202,7 @@ main_mac() {
 	local sha stamp id log rc=0 up_out have_env=1 remote_home
 	# Before any ssh, scp or evo call: there is no default builder host.
 	[ -n "$REMOTE_HOST" ] || die "CHECKUP_REMOTE_HOST is not set; set it to the ssh host of the builder evo syncs to"
+	[ -n "$MPM_UTILS" ] || die "MPM_UTILS_SCRIPTS is not set; set it to the directory holding the evo wrapper"
 	# df-D67: no operator path is baked in; a missing path names its variable.
 	[ -x "$MPM_UTILS/evo" ] || die "MPM_UTILS_SCRIPTS: $MPM_UTILS not found; set MPM_UTILS_SCRIPTS"
 	[ -z "$(git -C "$REPO_ROOT" status --porcelain)" ] || die "tree is dirty; commit first (evo syncs the committed tree)"
