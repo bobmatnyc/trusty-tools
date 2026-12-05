@@ -1,6 +1,7 @@
 <!doctype html>
 <!-- #12776: page_find on containers. One open <dialog> named by aria-labelledby, one role=alertdialog named by
-     aria-label, a nav named by its heading, a labelled and an unlabelled table row, and two dialogs that show nothing (a <dialog> without `open`, a
+     aria-label, a focusable role=dialog (tabindex=0), open <dialog>s with tabindex -1 and 0 named by their
+     heading, and an onclick row (#12776 review), a nav named by its heading, a labelled and an unlabelled table row, and two dialogs that show nothing (a <dialog> without `open`, a
      display:none role=dialog). Read by tests/extension/test_find_dialog.py. -->
 <html>
 <head>
@@ -20,9 +21,13 @@
   <button>Confirm</button>
 </dialog>
 <div role="alertdialog" aria-label="Session expiring"><button>Stay signed in</button></div>
+<div role="dialog" tabindex="0" aria-label="Focus trap"><button>Trapped action</button></div>
+<dialog open tabindex="-1"><h2>Untabbable dialog</h2><button>Untabbable action</button></dialog>
+<dialog open tabindex="0"><h2>Tab stop dialog</h2><button>Tab stop action</button></dialog>
 <table>
   <tr aria-label="Order 42"><td>Order 42</td></tr>
   <tr><td>Widget</td><td><button>Remove item</button></td></tr>
+  <tr onclick="void 0"><td>Gadget clickable row</td></tr>
 </table>
 <dialog aria-label="Closed dialog"><button>Closed action</button></dialog>
 <div role="dialog" aria-label="Hidden dialog" style="display:none"><button>Hidden action</button></div>

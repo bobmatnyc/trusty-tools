@@ -256,9 +256,9 @@ globalThis.TrustyPageRead = (() => {
     // What: matches the reported elements under `within_ref` (descendants only; StaleElement when it does not
     //   resolve) by exact `role`, and case-insensitive substrings of `name` and of `text` (the element's own
     //   text or its container's). Returns at most `limit` matches in document order, each with `in`, its nearest
-    //   container, and `truncated` when more matched. #12776: with `role` or `name`, a shown container that is
-    //   not otherwise reported is a candidate too; its role is its own role attribute, else its kind, and
-    //   `role` matches either; its name is its label, else its first heading, legend or caption.
+    //   container, and `truncated` when more matched. #12776: with `role` or `name`, a shown container is a
+    //   candidate too and, reported or not, is matched as one: its role is its own role attribute, else its
+    //   kind, and `role` matches either; its name is its label, else its first heading, legend or caption.
     function find() {
       const fold = value => clean(value).toLowerCase();
       const scope = options.within_ref == null ? null : resolve(options.within_ref);
@@ -266,7 +266,8 @@ globalThis.TrustyPageRead = (() => {
       const result = {origin:location.origin, matches:[], truncated:false};
       // #12776: an open dialog (or list, row, form, ...) was only ever an `in`, so role=dialog found nothing.
       const boxes = options.role != null || options.name != null;
-      const kindOf = el => boxes && !reports(el) ? CONTAINERS.find(([, css]) => el.matches(css))?.[0] : null;
+      // #12776 review: a focusable or clickable container (`<dialog tabindex=0>`, `<tr onclick>`) is one too.
+      const kindOf = el => boxes ? CONTAINERS.find(([, css]) => el.matches(css))?.[0] : null;
       const candidates = boxes ? [...walk(scope ?? document)].filter(el => (reports(el) || kindOf(el)) && shown(el))
         : within(scope ?? document);
       for (const el of candidates) {
@@ -280,7 +281,8 @@ globalThis.TrustyPageRead = (() => {
         if (options.text != null && ![el, box].some(n => n && fold(redacted(n)).includes(fold(options.text)))) continue;
         if (result.matches.length === options.limit) { result.truncated = true; break; }
         const entry = {...describe(el), in:container(el)};
-        if (kind) { delete entry.hint; Object.assign(entry, {role, name}); }
+        // A reported container keeps describe's hint; an unreported one was never a clickable.
+        if (kind) { if (!reports(el)) delete entry.hint; Object.assign(entry, {role, name}); }
         result.matches.push(entry);
       }
       while (bytes(result) > LIMIT) { result.truncated = true; result.matches.pop(); }

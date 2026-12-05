@@ -39,8 +39,9 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// #12436: setup.js tells the owner to relaunch Chrome on a host_chrome_update_pending refusal;
 /// #12639: the manifest version is 0.2.1, and pages.js and pages_frames.js name the reload-and-Connect
 /// remedy on PermissionNeeded;
-/// #12776: pages_read.js page_find returns a shown container, such as an open dialog, by role or name).
-const EMBEDDED_SIGNATURE: &str = "a40bda4083b8185866a9abb6fe119119235516d13879260a3d4088abb040e261";
+/// #12776: pages_read.js page_find returns a shown container, such as an open dialog, by role or name,
+/// focusable or clickable ones included).
+const EMBEDDED_SIGNATURE: &str = "d6e753014030cec565c8ddac63e775011ffa2dee0df3f3b386280063f8706aca";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";
