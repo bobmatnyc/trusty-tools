@@ -24,3 +24,28 @@ terminate-after = 10
 [[profile.ci.overrides]]
 filter = 'package(trusty-memory) & (test(/hnsw_store/) | test(/chunk_split_tests/))'
 slow-timeout = { period = "60s", terminate-after = 35 }
+
+# #12723: trusty-mpm gets a 4 min bound, so a hang in its `--bin tm` target is
+# killed and named minutes into the "Rust tests (affected crates)" leg rather
+# than at the 60 min job timeout. It applies in `test-shard` too.
+# Evidence: green main shards (runs 47485786836, 47484489949, 47479815656) and
+# 48 green affected-crates legs (2026-12-04/05), including the feature pass.
+# Every trusty-mpm test that reached 45 s in any of those runs is excluded here
+# and keeps the 10 min global bound. Observed maxima: seed_guard 10570 91 s,
+# seed_scripts 10599 83 s, credential_test_scan 76 s (115 s in the #10618
+# evidence above), credential_print 8771 one-pass 75 s, dense heredoc 9720
+# 57 s, tm_prompt timed-out run 48 s, wide_bracket 46 s. The next slowest
+# trusty-mpm test peaked at 37 s, 6x under the bound.
+[[profile.ci.overrides]]
+filter = '''
+package(trusty-mpm) & not (
+    test(=commands::fleet::tests::seed_guard_tests::every_seeded_architect_script_passes_10570)
+  | test(=tm_hook_pm_guard_seed_scripts_10599::every_seed_script_passes_pm_guard_or_is_a_listed_residual_10599)
+  | test(=secret_source::credential_test_scan::every_credential_test_is_serial_and_sandboxed)
+  | test(=commands::pm_guard_bash::credential_print::credential_print_tests::a_bound_command_keeps_the_one_pass_threshold_8771)
+  | test(=tm_hook_pm_guard_heredoc_density_9720::pm_guard_judges_the_dense_heredoc_repro_in_bounded_time_9720)
+  | test(=tm_prompt_9879::a_timed_out_run_leaves_its_record_stopped)
+  | test(=commands::pm_guard_bash::credential_print::credential_print_tests::wide_bracket_runs_scan_in_linear_work)
+)
+'''
+slow-timeout = { period = "60s", terminate-after = 4 }
