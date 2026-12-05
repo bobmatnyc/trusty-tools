@@ -285,7 +285,7 @@ def collect_worktrees(names, pane, recorded, run=subprocess.run, budget_s=WT_BUD
     return out
 
 
-# ---- ar-T4f: the worktrees a session's own subagents created ----
+# ---- the worktrees a session's own subagents created (#12663) ----
 # Claude Code puts a subagent's worktree at <repo>/.claude/worktrees/agent-<agentId> and records the subagent at
 # <claude config>/projects/<encoded cwd>/<claude session id>/subagents/agent-<agentId>.jsonl; the agent id joins the two.
 # Gap: only ids in the events tail the caller passes are known, and a session with no event there shows no agent worktrees.
@@ -344,7 +344,7 @@ def agent_worktrees(rows, ids):
     return sorted(hit, key=lambda r: r["path"])
 
 
-# ---- ar-T4f: agent worktrees whose session is no longer a shown row ----
+# ---- agent worktrees whose session is no longer a shown row (#12663) ----
 # Why: a row lists only its own subagents' worktrees; those left by a tmux session that is not running or not shown matched no row.
 # What: earlier_agent_worktrees lists them per repository of the shown sessions, for worktrees that are or were attached to a Claude
 # session: an events row names the owner (tmux name, Claude session id, that id's last event time), else agent-<id>.jsonl exists under

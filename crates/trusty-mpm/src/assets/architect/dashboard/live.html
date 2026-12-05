@@ -336,7 +336,7 @@ function agentView(h, a) {
     '<div class="dbody"><div class="status">' + esc(a.task || "(no description)") + '</div><div class="chips"><span>' + PSL[a.ps] + "</span><span>" + mmss(elapsed(a)) + "</span><span>&darr; " + kt(a.tok) + " tokens</span><span>" + esc(a.act || "") + "</span></div>" +
     '<div class="empty">' + (a.branch ? "worktree branch " + esc(a.branch) : "runs in the harness checkout") + " &middot; id " + esc(a.id) + "</div></div>";
 }
-/* the session's own checkout (the row the server flags current), then "Agent worktrees (N)": the worktrees its own subagents created (ar-T4f); path and branch or detached short sha */
+/* the session's own checkout (the row the server flags current), then "Agent worktrees (N)": the worktrees its own subagents created (#12663); path and branch or detached short sha */
 function wtRow(w, cur, extra) { return '<div class="wt' + (cur ? " cur" : "") + '"><span class="wp">' + esc(w.path) + '</span><span class="wb">' + (w.bare ? "bare" : w.detached ? "detached " + esc(w.short) : esc(w.branch || w.short)) + "</span>" + (extra ? '<span class="wp wown">' + esc(extra) + "</span>" : "") + "</div>"; }
 function worktreesView(h) {
   const x = (h.wt || []).filter((w) => w && w.current)[0], ag = (h.awt || []).filter((w) => w && w.path);

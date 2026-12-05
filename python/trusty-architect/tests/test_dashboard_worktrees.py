@@ -103,7 +103,7 @@ def emit_bytes(raw):
 
 
 class TestUndecodableOutput(unittest.TestCase):
-    """ar-T4f fix round: a non-UTF-8 path or branch used to raise UnicodeDecodeError (a ValueError) out of the snapshot build."""
+    """#12663: a non-UTF-8 path or branch used to raise UnicodeDecodeError (a ValueError) out of the snapshot build."""
 
     def setUp(self):
         fl._WT_LOGGED.clear()
@@ -301,7 +301,7 @@ def leaf(rows):
 
 
 class TestAgentAttribution(unittest.TestCase):
-    """ar-T4f: a worktree .../agent-<id> belongs to the tm session whose Claude session(s) hold subagents/agent-<id>.jsonl."""
+    """#12663: a worktree .../agent-<id> belongs to the tm session whose Claude session(s) hold subagents/agent-<id>.jsonl."""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -359,7 +359,7 @@ class TestAgentAttribution(unittest.TestCase):
 
 
 class TestHarnessCollectsOnlyShownSessions(unittest.TestCase):
-    """ar-T4f fix round 3: GET /api/harness runs git only for the sessions the snapshot shows, so a hidden tm-* pane (the poller's) spends none of the budget."""
+    """#12663: GET /api/harness runs git only for the sessions the snapshot shows, so a hidden tm-* pane (the poller's) spends none of the budget."""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -444,7 +444,7 @@ console.log(JSON.stringify(out));
 
 
 class TestRootPage(unittest.TestCase):
-    """ar-T4f: the root page (index.html) shows each session row only its own worktree, from GET /api/harness."""
+    """#12663: the root page (index.html) shows each session row only its own worktree, from GET /api/harness."""
 
     @classmethod
     def setUpClass(cls):

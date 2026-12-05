@@ -349,7 +349,7 @@ footer#key .key-text { flex: 1 1 16rem; min-width: 0; }
 .pbar { flex: none; width: 0; height: 0; overflow: hidden; }   /* no visible text: the row fill is the bar; this carries the accessible label */
 .sess-sum { flex: 2 1 0; min-width: 0; font-size: var(--fs-sm); color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .item[open] > summary .sess-sum { white-space: normal; overflow: visible; }
-/* ar-T4f: the session's own worktree (path and branch), one line under its row */
+/* the session's own worktree (path and branch), one line under its row (#12663) */
 .item.sess > summary .swt-cur { flex: 1 1 100%; min-width: 0; padding-left: 1.5rem; font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--ink-2); overflow-wrap: anywhere; user-select: text; }
 .swt-agents { margin: 0 0 .5rem; font-family: var(--font-mono); font-size: var(--fs-xs); }
 .swt-agents > summary { cursor: pointer; color: var(--ink-2); font-weight: 700; }
@@ -5856,7 +5856,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     const n = txt(site.notes).trim();
     if (n) addKV(kv, "Site notes", n);
   }
-  /* ar-T4f: the session's own worktree (the row GET /api/harness flags `current`): path and branch or detached short sha; null when it has none (not a git repo, or git failed). */
+  /* #12663: the session's own worktree (the row GET /api/harness flags `current`): path and branch or detached short sha; null when it has none (not a git repo, or git failed). */
   const wtRef = (w) => (w.bare ? "bare" : w.detached ? "detached " + txt(w.short) : txt(w.branch || w.short));
   function worktreeEl(s) {
     const m = wtMap[s.name] || {}, x = m.cur && m.cur.path ? m.cur : null, n = (m.agents || []).length;
@@ -5866,7 +5866,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     e.title = "This session's own checkout, and how many worktrees its subagents created (listed when the row is open)";
     return e;
   }
-  /* ar-T4f: "Agent worktrees (N)", collapsed: the worktrees this session's own subagents created (agent-<id> dirs matched to its subagent transcripts); null for none */
+  /* #12663: "Agent worktrees (N)", collapsed: the worktrees this session's own subagents created (agent-<id> dirs matched to its subagent transcripts); null for none */
   function agentWorktreesEl(s) {
     const ag = ((wtMap[s.name] || {}).agents || []).filter((w) => w && w.path);
     if (!ag.length) return null;
@@ -5919,7 +5919,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     return dd;
   }
   /* BEGIN worktreesView */
-  /* Worktrees view (the owner 2026-12-04): the worktrees attached to a shown session or its agents, and former sessions' agent worktrees still on disk (never the repository's full list).
+  /* Worktrees view (see #12663): the worktrees attached to a shown session or its agents, and former sessions' agent worktrees still on disk (never the repository's full list).
      worktreeEntries(h) flattens GET /api/harness (sessions, earlier_agent_worktrees, former_sessions, worktree_meta) into one entry per (session, worktree); worktreeRowEl builds a row the way
      renderSession does (details.item.sess, chips in the summary, a kv list in the body). Sort: repo, then tmux session, then current, earlier, session unknown, former, then the session's own worktree before its agents', then path.
      Junk or missing input gives fewer entries or fields, never an error; every value is a text node. */
@@ -6629,7 +6629,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
       const pollFleet = () => fetch("/api/fleet", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((d) => {
         if (d && JSON.stringify(d) !== JSON.stringify(fleet)) { fleet = d; paneCtl.sync(d); render(); }
       }).catch(() => {});
-      /* ar-T4f: each session's own worktree (the `current` row) rides GET /api/harness (the Live data, swr-cached 4 s); a failure keeps the last map. */
+      /* #12663: each session's own worktree (the `current` row) rides GET /api/harness (the Live data, swr-cached 4 s); a failure keeps the last map. */
       const pollWt = () => fetch("/api/harness", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((d) => {
         const m = {}; ((d && d.sessions) || []).forEach((x) => { if (!x || !x.name) return; const c = Array.isArray(x.worktrees) ? x.worktrees.filter((w) => w && w.current)[0] : null, ag = Array.isArray(x.agent_worktrees) ? x.agent_worktrees : []; if (c || ag.length) m[x.name] = { cur: c || null, agents: ag }; });
         const f = d && Array.isArray(d.former_sessions) ? d.former_sessions : [], we = d ? worktreeEntries(d) : wtEntries;   /* the Worktrees view reads the same reply */
@@ -6659,7 +6659,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     { key: "tasks", label: "Tasks", secs: ["sec-tasks"], kind: "T", count: "n-tasks", subs: [["open", "In progress", "n-tasks"], ["parked", "Parked", "n-tp"], ["done", "Done", "n-tx"]] },
     { key: "goals", label: "Goals", secs: ["sec-goals"], count: "n-goals", subs: [["directed", "Directed", "n-gd"], ["factory", "Factory", "n-gf"], ["standing", "Standing", "n-gs"], ["parked", "Parked", "n-gp"], ["completed", "Completed", "n-gc"]] },
     { key: "sessions", label: "Sessions", secs: ["sec-sessions", "sec-il"], arch: true, count: "n-sessions", subs: "sessions" },
-    { key: "worktrees", label: "Worktrees", secs: ["sec-worktrees"], arch: true, count: "n-worktrees", subs: [["open", "All", "n-worktrees"]] },   /* the owner 2026-12-04: worktrees attached to a session or its agents, read-only; rows expand like Sessions rows */
+    { key: "worktrees", label: "Worktrees", secs: ["sec-worktrees"], arch: true, count: "n-worktrees", subs: [["open", "All", "n-worktrees"]] },   /* #12663: worktrees attached to a session or its agents, read-only; rows expand like Sessions rows */
     { key: "projects", label: "Projects", secs: ["sec-projects"], arch: true, count: "n-projects", subs: [["open", "All", "n-projects"]] },   /* the owner 2026-10-27: tm-registry projects, read-only; two levels: #view/projects/open (list), #view/projects/project:<id> (one project) */
     { key: "secrets", label: "Secrets", secs: ["sec-secrets"], feature: "secrets", flat: true, def: "keys", subs: [["keys", "Keys", null]] },   /* the owner 2026-10-24: both modes, above Visualize (09:3xZ) */
     { key: "cliprofiles", label: "CLI Profiles", secs: ["sec-cliprof"], feature: "cli_profiles", arch: true, flat: true, def: "profiles", subs: [["profiles", "Profiles", null]] },   /* the owner 2026-10-28: directly below Secrets */

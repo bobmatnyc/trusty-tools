@@ -30,7 +30,7 @@ the directory's cwd owner (events cwd); a session with no event at all is matche
 Each session also carries `worktrees`: the rows collect_worktrees read from `git worktree list --porcelain` in its pane cwd (else its project path),
 [] when that is not a git repo; the caller computes them, build() makes no git call. Read-only. The snapshot's `worktrees_partial` is true when the
 collection's time budget skipped a session, so a [] that round may mean "not collected"; the caller collects only for shown_names().
-`agent_worktrees` (ar-T4f) is the subset of those rows (the session's own current row excluded) that sit at .../agent-<id> where <id> is a subagent of the
+`agent_worktrees` (#12663) is the subset of those rows (the session's own current row excluded) that sit at .../agent-<id> where <id> is a subagent of the
 session: the subagents dirs of every Claude session id the session's events carry, plus an event cwd that is itself an agent worktree.
 The snapshot's `earlier_agent_worktrees` lists the rest that were attached to a session no shown row owns, per repository of the shown sessions
 (dashboard_fleet.py: owner tmux name, Claude session id, last event time; a worktree no events row or subagent file names is listed nowhere).
@@ -442,7 +442,7 @@ def doc_diff(doc_id_, now=None):
 
 
 def shown_names(live, feed):
-    """The session names build() serves: those of the live file, else those of the feed (ar-T4f: worktrees are collected only for these)."""
+    """The session names build() serves: those of the live file, else those of the feed (worktrees are collected only for these; see #12663)."""
     return sorted((live or {}).keys() | (set((feed or {}).get("sessions") or {}) if not live else set()))
 
 
@@ -495,7 +495,7 @@ def build(inbox, projects_dir, session_docs, item_docs, now=None, project_cwds=N
     for m in msgs:
         msg_at[m["session"]] = max(msg_at.get(m["session"], 0), m["epoch"])
     sid_of = {}
-    agent_ids = session_agent_ids(projects_dir, ev_rows, names, sid_of)   # ar-T4f: every Claude session id a tm session reported -> its subagent ids
+    agent_ids = session_agent_ids(projects_dir, ev_rows, names, sid_of)   # #12663: every Claude session id a tm session reported -> its subagent ids
     records = daemon_records(daemon_sessions)
     cur = current_sids(ev_rows, names, records)   # dashboard_former: each session's current Claude session id
     agents_all, agent_owner = [], {}
