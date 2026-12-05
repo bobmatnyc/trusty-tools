@@ -352,14 +352,8 @@ fn usable_scope(raw: &str) -> Option<String> {
 /// hardened [`git_command`].
 /// Test: covered by every `harness_root_*` test.
 fn git_rev_parse_path(dir: &Path, selector: &str) -> Option<PathBuf> {
-    let out = git_command(dir, &["rev-parse", "--path-format=absolute", selector])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let raw = String::from_utf8_lossy(&out.stdout);
-    let trimmed = raw.trim();
+    let stdout = git_stdout(dir, &["rev-parse", "--path-format=absolute", selector])?;
+    let trimmed = stdout.trim();
     (!trimmed.is_empty()).then(|| PathBuf::from(trimmed))
 }
 
@@ -372,17 +366,23 @@ fn git_rev_parse_path(dir: &Path, selector: &str) -> Option<PathBuf> {
 /// Test: `harness_root_maps_a_base_clone_back_to_the_project`,
 /// `harness_root_for_a_non_bare_repo_named_base_is_itself`.
 fn git_is_bare(dir: &Path) -> Option<bool> {
-    let out = git_command(dir, &["rev-parse", "--is-bare-repository"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    match String::from_utf8_lossy(&out.stdout).trim() {
+    match git_stdout(dir, &["rev-parse", "--is-bare-repository"])?.trim() {
         "true" => Some(true),
         "false" => Some(false),
         _ => None,
     }
+}
+
+/// A git probe's stdout, or `None` when it failed.
+///
+/// What: [`crate::core::doctor_bounded::run_git_probe`], so every caller has a
+/// budget; inside a doctor row a timeout makes the row `Unknown` (#12689).
+/// Test: covered by every `harness_root_*` test, and
+/// `a_hung_git_probe_is_unobserved_within_its_budget_12689`.
+fn git_stdout(dir: &Path, args: &[&str]) -> Option<String> {
+    // #12689: no unbounded branch; a killed probe is `None`, "not observed".
+    let out = crate::core::doctor_bounded::run_git_probe(git_command(dir, args)).ok()?;
+    out.status.success().then_some(out.stdout)
 }
 
 #[cfg(test)]

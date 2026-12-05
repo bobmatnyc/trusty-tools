@@ -308,3 +308,120 @@ fn build_timestamp_is_an_iso_instant() {
         "expected an ISO-8601 UTC instant, got {rendered}"
     );
 }
+
+/// #12689 regression (Fail-Open Check): a `.git` inside the trusty-tools repo
+/// that git does not resolve to the project. The old derivation read the
+/// parent's `origin`; the row must be `Unknown`, never compared or skipped.
+#[test]
+fn lag_is_unknown_when_the_git_dir_is_not_rooted_here_12689() {
+    let Some((_guard, repo)) = seeded_repo(|_| {}) else {
+        return;
+    };
+    let project = repo.join("nested");
+    std::fs::create_dir_all(project.join(".git")).expect("nested .git");
+    let check = check_bundled_asset_lag(Some(&project));
+    assert_eq!(check.status, CheckStatus::Unknown, "{}", check.message);
+    assert!(
+        check.message.contains("`origin` remote could not be read"),
+        "{}",
+        check.message
+    );
+}
+
+/// Set in the child [`lag_kills_a_hung_git_at_its_budget_12689`] starts.
+const HUNG_GIT_CHILD_ENV: &str = "TM_12689_LAG_CHILD";
+/// The project directory the child probes.
+const HUNG_GIT_PROJECT_ENV: &str = "TM_12689_LAG_PROJECT";
+/// The file the hanging `git` stub appends its pid to.
+const HUNG_GIT_PIDS_ENV: &str = "TM_12689_LAG_PIDS";
+
+/// #12689 regression: with a `git` that hangs first on `PATH`, the row returns
+/// `Unknown` at its probe budget and the `git` child is gone — killed, not
+/// left running — when it returns.
+///
+/// The test binary starts itself again as a child with its own `PATH`, so the
+/// hanging stub never reaches a sibling test in this process.
+#[test]
+fn lag_kills_a_hung_git_at_its_budget_12689() {
+    if std::env::var_os(HUNG_GIT_CHILD_ENV).is_some() {
+        return hung_git_in_this_process();
+    }
+    let dir = crate::test_support::hermetic_temp_dir();
+    let (bin, project) = (dir.path().join("bin"), dir.path().join("project"));
+    std::fs::create_dir_all(&bin).expect("stub bin dir");
+    std::fs::create_dir_all(project.join(".git")).expect("project .git");
+    let pids = dir.path().join("git.pids");
+    let stub = bin.join("git");
+    let script = format!(
+        "#!/bin/sh\n[ -n \"$TM_12689_WARM\" ] && exit 0\necho $$ >> '{}'\nexec sleep 30\n",
+        pids.display()
+    );
+    trusty_common::exec_stub::write_executable(&stub, &script).expect("write stub");
+    // A warm stub: the first exec of a new script can stall on its own.
+    let warmed = std::process::Command::new(&stub)
+        .env("TM_12689_WARM", "1")
+        .status()
+        .expect("warm the stub");
+    assert!(warmed.success(), "{warmed:?}");
+    let mut path = vec![bin];
+    path.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+
+    let mut child = std::process::Command::new(std::env::current_exe().expect("test binary"));
+    child
+        .args([
+            "--exact",
+            "daemon::doctor::doctor_bundled_asset_lag::tests::lag_kills_a_hung_git_at_its_budget_12689",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(HUNG_GIT_CHILD_ENV, "1")
+        .env(HUNG_GIT_PROJECT_ENV, &project)
+        .env(HUNG_GIT_PIDS_ENV, &pids)
+        .env("PATH", std::env::join_paths(path).expect("PATH"));
+    let out = crate::core::bounded_proc::run_bounded(child, std::time::Duration::from_secs(60))
+        .unwrap_or_else(|e| panic!("the child {e} (60 s)"));
+    assert!(
+        out.status.success(),
+        "the child failed: {}\n{}",
+        out.stdout,
+        out.stderr
+    );
+    assert!(
+        out.stdout.contains("1 passed"),
+        "the child ran no test: {}",
+        out.stdout
+    );
+}
+
+/// The child's half: the row in a doctor-row scope, then a liveness check on
+/// every `git` the stub recorded.
+fn hung_git_in_this_process() {
+    let project =
+        std::path::PathBuf::from(std::env::var_os(HUNG_GIT_PROJECT_ENV).expect("project env"));
+    let pids = std::path::PathBuf::from(std::env::var_os(HUNG_GIT_PIDS_ENV).expect("pids env"));
+    let started = std::time::Instant::now();
+    let row = crate::core::doctor_bounded::unknown_on_timeout(CHECK_NAME, || {
+        check_bundled_asset_lag(Some(&project))
+    });
+    let took = started.elapsed();
+    assert_eq!(row.status, CheckStatus::Unknown, "{}", row.message);
+    let limit = crate::core::doctor_bounded::GIT_PROBE_BUDGET + std::time::Duration::from_secs(2);
+    assert!(took < limit, "took {took:?}");
+    let recorded = std::fs::read_to_string(&pids).expect("the stub recorded no pid");
+    let pids: Vec<i32> = recorded
+        .lines()
+        .map(|l| l.trim().parse().expect("a pid"))
+        .collect();
+    assert!(!pids.is_empty(), "no `git` ran, so nothing hung");
+    for pid in pids {
+        // SAFETY: signal 0 delivers nothing; it only asks whether `pid` exists.
+        let alive = unsafe { libc::kill(pid, 0) } == 0;
+        let errno = std::io::Error::last_os_error().raw_os_error();
+        assert!(
+            !alive && errno == Some(libc::ESRCH),
+            "git pid {pid} outlived the row (errno {errno:?})"
+        );
+    }
+}
