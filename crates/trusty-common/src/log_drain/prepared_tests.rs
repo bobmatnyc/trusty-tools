@@ -132,6 +132,8 @@ async fn upload_prepared_does_not_record_a_failed_confirmation() {
 }
 
 /// A destination that refuses every read, as an `s3:PutObject`-only role does.
+// `LogDestination` requires `Debug`.
+#[derive(Debug)]
 struct PutOnly {
     inner: ObjectStoreDestination,
 }
