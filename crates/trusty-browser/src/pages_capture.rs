@@ -280,6 +280,8 @@ fn lease_opened(
             reply.insert(k, v);
         }
     }
+    // #12639: a tab opened without access names the remedy, never a bare `access: false`.
+    crate::refusal::name_access_next(&mut reply);
     Ok((reply, tab, origin))
 }
 

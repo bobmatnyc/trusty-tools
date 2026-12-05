@@ -304,7 +304,8 @@ pub async fn run(
         }
     };
     let (result, where_) = if op == "page_navigate" || HISTORY.contains(&op) {
-        let result = pages::shaped(&raw, pages::LANDED)?;
+        let mut result = pages::shaped(&raw, pages::LANDED)?;
+        crate::refusal::name_landed_access_next(&mut result); // #12639
         let document = opt_str(result.get("document"));
         let access = result.get("access") == Some(&Json::Bool(true));
         let origin = opt_str(result.get("origin")).filter(|_| access);
@@ -542,7 +543,9 @@ async fn select(core: &Arc<Core>, session: &Session, grant: &Grant, tab: i64) ->
     } else {
         None
     };
-    Ok((reply_with(head, seen), Some(tab), where_))
+    let mut reply = reply_with(head, seen);
+    crate::refusal::name_access_next(&mut reply); // #12639: never a bare `access: false`.
+    Ok((reply, Some(tab), where_))
 }
 
 /// A fresh code-session lease on `tab`, expiring [`TTL`] after `now`.

@@ -81,6 +81,48 @@ pub const REFUSAL_FIELDS: &[&str] = &[
     "next", "stage", "fallback",
 ];
 
+/// The `next` step of a tab without access, the same text as `pages.js` `ACCESS_NEXT`.
+///
+/// Why: grants are profile-wide, so a missing host means an installed extension whose
+/// manifest predates it; only a reload installs the hosts, and Connect requests them (#12639).
+/// Test: `no_access_names_the_reload_and_connect_remedy`.
+pub const ACCESS_NEXT: &str =
+    "Reload the Trusty Browser extension in chrome://extensions, then click Connect in its popup";
+
+/// Add `next` = [`ACCESS_NEXT`] to a `PermissionNeeded` refusal a worker sent without one.
+///
+/// Why: an extension older than the broker sends no `next`, and that stale extension is
+/// exactly the case the remedy covers (#12639).
+/// Test: `no_access_names_the_reload_and_connect_remedy`.
+pub fn with_access_next(refusal: Refusal) -> Refusal {
+    let named = refusal.details.iter().any(|(k, _)| k == "next");
+    if refusal.code == "PermissionNeeded" && !named {
+        refusal.with("next", ACCESS_NEXT)
+    } else {
+        refusal
+    }
+}
+
+/// Add `next` = [`ACCESS_NEXT`] to a tab result that reports `access: false` (#12639).
+/// Test: `no_access_names_the_reload_and_connect_remedy`.
+pub fn name_access_next(result: &mut Json) {
+    if result.get("access") == Some(&Json::Bool(false)) && result.get("next").is_none() {
+        result.insert("next", Json::from(ACCESS_NEXT));
+    }
+}
+
+/// [`name_access_next`] for a navigation or history result, only once it `settled`.
+///
+/// Why: `settled:false` is a page still loading, whose `access:false` is no missing grant;
+/// a settled one is, and a bare `access:false` there gives no remedy (#12639).
+/// Test: `no_access_names_the_reload_and_connect_remedy`,
+/// `a_settled_landing_without_access_names_the_remedy`.
+pub fn name_landed_access_next(result: &mut Json) {
+    if result.get("settled") == Some(&Json::Bool(true)) {
+        name_access_next(result);
+    }
+}
+
 /// Worker names for a command it could not finish; relayed with only
 /// [`UNFINISHED_FIELDS`] (and a well-formed `frame`).
 pub const UNFINISHED: &[&str] = &["OutcomeUnknown", "BrowserDisconnected"];
@@ -195,6 +237,42 @@ mod tests {
         let missing = need_request_id(&Json::object::<&str>([]), &["request_id"]).err();
         assert_eq!(missing.as_ref().map(wire).as_deref(), Some(named));
         assert!(need_request_id(&Json::object::<&str>([]), &["tab"]).is_ok());
+    }
+
+    // #12639: every surface of a tab without access names the reload and Connect, never a per-site grant.
+    #[test]
+    fn no_access_names_the_reload_and_connect_remedy() {
+        let pages = include_str!("../extension/pages.js");
+        assert!(
+            pages.contains(&format!("const ACCESS_NEXT = \"{ACCESS_NEXT}\";")),
+            "pages.js names another remedy"
+        );
+        assert!(!ACCESS_NEXT.to_lowercase().contains("allow"));
+        let bare = with_access_next(Refusal::new("PermissionNeeded").with("tab", 7));
+        assert_eq!(
+            wire(&bare),
+            format!(r#"{{"ok":false,"error":"PermissionNeeded","tab":7,"next":"{ACCESS_NEXT}"}}"#)
+        );
+        let named = Refusal::new("PermissionNeeded").with("next", "x");
+        assert_eq!(with_access_next(named.clone()), named);
+        let other = Refusal::new("StaleElement");
+        assert_eq!(with_access_next(other.clone()), other);
+
+        let parse = |s: &str| Json::parse(s.as_bytes()).unwrap_or(Json::Null);
+        let mut none = parse(r#"{"tab":12,"access":false,"origin":null}"#);
+        name_access_next(&mut none);
+        assert_eq!(none.get("next"), Some(&Json::from(ACCESS_NEXT)));
+        let mut seen = parse(r#"{"tab":12,"access":true,"origin":"https://a.test"}"#);
+        name_access_next(&mut seen);
+        assert_eq!(seen.get("next"), None);
+
+        let landing = r#"{"access":false,"document":null,"origin":null,"settled":"#;
+        let mut landed = parse(&format!("{landing}true}}"));
+        name_landed_access_next(&mut landed);
+        assert_eq!(landed.get("next"), Some(&Json::from(ACCESS_NEXT)));
+        let mut loading = parse(&format!("{landing}false}}"));
+        name_landed_access_next(&mut loading);
+        assert_eq!(loading.get("next"), None);
     }
 
     #[test]

@@ -201,6 +201,17 @@ test("a tab opens on loopback http on any port and on no other http host", async
   assert.deepEqual(created.map(c => c.url), ["http://localhost:47617/app", "http://localhost/", "http://127.0.0.1:7890/"]);
 });
 
+// #12639: an installed extension whose manifest predates a host never reaches that host; the refusal tells
+// the owner to reload the extension, then click Connect, and never asks for a per-site grant.
+test("a tab without access is refused with the reload and Connect remedy", async () => {
+  const f = await codeFixture({tabs:{7:{origin:"http://127.0.0.1:8080", title:"Local", active:true}}});
+  const {grant} = await connectGrant(f);
+  const r = await f.command("page_read", {grant, tab:7, document:"doc-7", ...READ});
+  assert.equal(r.error, "PermissionNeeded", JSON.stringify(r));
+  assert.equal(r.next, "Reload the Trusty Browser extension in chrome://extensions, then click Connect in its popup");
+  assert.doesNotMatch(r.next, /allow/i);
+});
+
 test("a close for a tab the worker cannot find answers TabNotFound and removes nothing", async () => {
   const f = await codeFixture();
   const {grant} = await connectGrant(f);

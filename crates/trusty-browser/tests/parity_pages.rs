@@ -577,9 +577,13 @@ async fn a_refused_frame_action_is_audited_with_the_frame_origin() {
     send_json(&mut a, &typed).await;
     let denied = format!(r#","tab":7,"origin":"https://b.test:8443","frame":{frame}"#);
     refuse_next(&mut worker, "PermissionNeeded", &denied).await;
+    // #12639: a worker that names no remedy still reaches the agent with the reload and Connect one.
+    let next = trusty_browser::refusal::ACCESS_NEXT;
     assert_eq!(
         wire(&recv_json(&mut a).await),
-        format!(r#"{{"ok":false,"error":"PermissionNeeded"{denied}}}"#)
+        format!(
+            r#"{{"ok":false,"error":"PermissionNeeded","tab":7,"origin":"https://b.test:8443","next":"{next}","frame":{frame}}}"#
+        )
     );
     let line = last_audit(state);
     assert_eq!(line.get("outcome"), Some(&Json::from("PermissionNeeded")));
@@ -902,6 +906,83 @@ async fn close_tab_refuses_a_selected_user_tab_and_closes_an_opened_one() {
         wire(&recv_json(&mut a).await),
         r#"{"ok":false,"error":"StaleLease"}"#
     );
+    broker.close().await;
+}
+
+/// #12639: a tab opened without access names the reload and Connect, never a bare `access: false`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_opened_tab_without_access_names_the_remedy() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("attach-b-ack")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    let open = r#"{"op":"open_tab","request_id":"o1","url":"http://127.0.0.1:8080/"}"#;
+    send_json(&mut a, open).await;
+    let opened =
+        r#"{"tab":12,"window":1,"access":false,"document":null,"origin":null,"title":null}"#;
+    answer(&mut worker, opened).await;
+    let reply = recv_json(&mut a).await;
+    assert_eq!(
+        reply.get("access"),
+        Some(&Json::Bool(false)),
+        "{}",
+        wire(&reply)
+    );
+    let next = trusty_browser::refusal::ACCESS_NEXT;
+    assert_eq!(
+        reply.get("next"),
+        Some(&Json::from(next)),
+        "{}",
+        wire(&reply)
+    );
+    broker.close().await;
+}
+
+/// #12639: a navigation or history op that landed without access names the remedy; one still
+/// loading (`settled:false`) stays as the worker sent it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_settled_landing_without_access_names_the_remedy() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("attach-b-ack")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    let next = trusty_browser::refusal::ACCESS_NEXT;
+    let landed = r#"{"access":false,"document":null,"origin":null,"settled":true}"#;
+    let loading = r#"{"access":false,"document":null,"origin":null,"settled":false}"#;
+    let cases = [
+        (
+            "page_navigate",
+            r#","url":"http://127.0.0.1:8080/""#,
+            landed,
+            Some(next),
+        ),
+        ("page_back", "", landed, Some(next)),
+        ("page_reload", "", loading, None),
+    ];
+    for (i, (op, extra, answered, want)) in cases.into_iter().enumerate() {
+        let req =
+            format!(r#"{{"op":"{op}","lease":"{A_EARLY_LEASE}","request_id":"n{i}"{extra}}}"#);
+        send_json(&mut a, &req).await;
+        let cmd = answer(&mut worker, answered).await;
+        assert_eq!(cmd.get("op"), Some(&Json::from(op)));
+        let reply = recv_json(&mut a).await;
+        assert_eq!(
+            reply.get("access"),
+            Some(&Json::Bool(false)),
+            "{op}: {}",
+            wire(&reply)
+        );
+        assert_eq!(
+            reply.get("next").and_then(Json::as_str),
+            want,
+            "{op}: {}",
+            wire(&reply)
+        );
+    }
     broker.close().await;
 }
 
