@@ -17,6 +17,8 @@ mod recall_tests;
 mod request_usage_tests;
 // #12453: the Slack read tools without direct messages.
 mod slack_read_tests;
+// #12453 M23: origin-labelled threads.
+mod thread_tests;
 mod tools_tests;
 mod turn_log_tests;
 

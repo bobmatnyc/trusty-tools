@@ -159,7 +159,7 @@ The mode you use with a profile connected in the popup. No code is needed.
 | `browser_profiles` | Lists the Chrome profiles you connected with the popup's Connect button. |
 | `browser_connect` | Attaches to a connected profile. Omit `profile` when one is connected; pass the id when several are. |
 | `browser_disconnect` | Closes this agent's session. The profile stays connected until you disconnect it. |
-| `browser_tabs` | Lists the tabs this grant may address, with page access, origin and title. |
+| `browser_tabs` | Lists the tabs this grant may address, with page access, origin and title. A tab an ended session opened and left open carries `orphaned: true`; the broker keeps that list in memory, so a broker restart forgets it. |
 | `browser_select` | Leases a tab by id for this session without focusing it. |
 | `browser_switch` | Brings the leased tab to the front and focuses its window. |
 | `page_read` | Reads the page as elements with refs. Options: `scope_ref`, `viewport_only`, `include_text`, `max_chars` (1000 to 250000). Lists `[onclick]`, `tabindex>=0` and `cursor:pointer` elements with `hint:"clickable"`, and marks entries `hidden` (`aria-hidden`, `inert`, `opacity`, `clipped`) or `covered:true`. |

@@ -699,6 +699,19 @@ impl AgentRunner for InProcessAgentRunner {
 /// `runner::tests::agent_config_exists_rejects_plugin_traversal_name`,
 /// `runner::tests::agent_config_exists_rejects_symlinked_plugin_agent`.
 pub fn agent_config_exists(dir: &Path, name: &str) -> bool {
+    // #12707: the delegate gate accepts what `resolve_agent` resolves.
+    agent_config_exists_with_user_tier(
+        dir,
+        &crate::agents::user_tier::process_user_agent_dirs(),
+        name,
+    )
+}
+
+/// [`agent_config_exists`] with the user-tier agent directories passed in
+/// (#12707), so a user-tier-only agent passes the `delegate_to_agent` gate.
+///
+/// Test: `runner::tests::agent_config_exists_accepts_a_user_tier_only_agent`.
+pub fn agent_config_exists_with_user_tier(dir: &Path, user_dirs: &[PathBuf], name: &str) -> bool {
     if let Some((plugin, local)) = name.split_once(':') {
         if !crate::plugins::is_valid_namespaced_name(name) {
             return false;
@@ -708,6 +721,7 @@ pub fn agent_config_exists(dir: &Path, name: &str) -> bool {
             .is_some_and(|r| r.is_ok());
     }
     dir.join(format!("{name}.md")).exists()
+        || crate::agents::user_tier::resolve_user_agent(user_dirs, name).is_some()
         || crate::assets::DEFAULT_AGENTS
             .iter()
             .any(|a| a.name() == name)

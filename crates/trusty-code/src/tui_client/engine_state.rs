@@ -35,6 +35,7 @@ use trusty_code_tui::{
 };
 
 use crate::events::SessionEventEnvelope;
+use crate::provider::ModelSelection;
 
 use super::engine::{RECONNECT_BACKOFF, SESSION_STREAM_MAX_RECONNECTS};
 use super::error::EngineError;
@@ -70,6 +71,9 @@ pub(super) struct EngineState {
     /// (#12453 I2) The session's turn-view feed; `setup` replaces it for
     /// every new session, because `seq` restarts there (review note 4).
     pub(super) turn_feed: Mutex<TurnFeed>,
+    /// (#12707) The `--pm-model`/`--engineer-model`/provider choice every
+    /// `task.run` carries; the default sends none of the keys.
+    pub(super) models: ModelSelection,
 }
 
 impl EngineState {
@@ -84,7 +88,14 @@ impl EngineState {
             picker_cache: Mutex::new(HashMap::new()),
             shutting_down: AtomicBool::new(false),
             turn_feed: Mutex::new(TurnFeed::new()),
+            models: ModelSelection::default(),
         }
+    }
+
+    /// (#12707) Set the model choice every `task.run` carries.
+    pub(super) fn with_models(mut self, models: ModelSelection) -> Self {
+        self.models = models;
+        self
     }
 
     /// `std::sync::Mutex`, not `tokio::sync::Mutex` — see module docs:
@@ -298,10 +309,7 @@ impl EngineState {
         }
         .ok_or(EngineError::NoSession)?;
         self.feed().begin_turn(chrono::Utc::now());
-        let params = json!({
-            "task_description": line,
-            "session_id": session_id,
-        });
+        let params = chat_turn_params(line, &session_id, &self.models);
         retry_on_overlap(
             || self.rpc.call("task.run", params.clone()),
             OVERLAP_RETRIES,
@@ -437,3 +445,19 @@ impl EngineState {
 #[cfg(test)]
 #[path = "session_events_tests.rs"]
 mod session_events_tests;
+
+/// The `task.run` params for one chat line.
+///
+/// Why (#12707): a TUI turn sent only the line and the session, so the PM ran
+/// the card default whatever model the operator asked for.
+/// What: `task_description` and `session_id`, plus each model and provider
+/// key [`ModelSelection::insert_task_run_params`] sets; unset keys are
+/// omitted, so the default selection sends what it sent before.
+/// Test: `tui_client::engine::engine_tests::chat_turn_params_carry_the_model_choice_only_when_set`.
+pub(super) fn chat_turn_params(line: &str, session_id: &str, models: &ModelSelection) -> Value {
+    let mut params = serde_json::Map::new();
+    params.insert("task_description".to_string(), json!(line));
+    params.insert("session_id".to_string(), json!(session_id));
+    models.insert_task_run_params(&mut params);
+    Value::Object(params)
+}

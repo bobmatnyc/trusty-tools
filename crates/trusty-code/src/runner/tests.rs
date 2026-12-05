@@ -1611,3 +1611,29 @@ async fn work_root_reaches_the_finish_gate() {
         "with no work root there is nothing to detect, so the finish stands"
     );
 }
+
+/// `agent_config_exists_with_user_tier`: a user-tier-only agent passes the
+/// `delegate_to_agent` gate (#12707); the uninstalled process tier does not.
+#[test]
+fn agent_config_exists_accepts_a_user_tier_only_agent() {
+    // #12707: the `delegate_to_agent` gate accepts a user-tier-only agent.
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let project = tmp.path().join("project/.claude/agents");
+    let user = tmp.path().join("home/.claude/agents");
+    std::fs::create_dir_all(&user).expect("mkdir");
+    std::fs::write(
+        user.join("user-only.md"),
+        "---\nname: user-only\ndescription: d\n---\n\nBody.\n",
+    )
+    .expect("write");
+    let dirs = vec![user];
+    assert!(super::agent_config_exists_with_user_tier(
+        &project,
+        &dirs,
+        "user-only"
+    ));
+    assert!(!super::agent_config_exists_with_user_tier(
+        &project, &dirs, "ghost"
+    ));
+    assert!(!super::agent_config_exists(&project, "user-only"));
+}

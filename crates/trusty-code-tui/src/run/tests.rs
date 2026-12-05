@@ -453,6 +453,9 @@ struct MockEngine {
     /// What `cancel_session_reply` answers once released (#8207). `None` — the
     /// default — answers [`CancelReply::Stopped`], the confirmed stop.
     cancel_reply: StdMutex<Option<CancelReply>>,
+    /// Every `respond_permission`/`cancel_session_reply` call, in call order
+    /// (#12453 I2-f1) — proves the deny reaches the daemon before the cancel.
+    rpc_order: StdMutex<Vec<&'static str>>,
 }
 
 #[async_trait]
@@ -492,6 +495,10 @@ impl TuiEngine for MockEngine {
     /// trait default is reachable for an engine that has no two-state cancel.
     async fn cancel_session_reply(&self) -> CancelReply {
         self.cancel_calls.fetch_add(1, Ordering::SeqCst);
+        self.rpc_order
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push("cancel");
         if let Some(notify) = &self.hold_cancel_until {
             self.cancel_dispatched.store(true, Ordering::SeqCst);
             notify.notified().await;
@@ -512,6 +519,10 @@ impl TuiEngine for MockEngine {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .push((request_id, answer));
+        self.rpc_order
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push("permission");
         if self.respond_permission_returns_err.load(Ordering::SeqCst) {
             return Err(anyhow::anyhow!("mock respond_permission failure"));
         }
@@ -893,6 +904,143 @@ async fn dispatch_pending_permission_answer_failure_reopens_the_prompt() {
         transcript.contains("mock respond_permission failure"),
         "the status line must name the failure: {transcript}"
     );
+}
+
+/// A busy turn holding one open permission prompt (`req-1`), for the
+/// #12453 (I2-f1) Ctrl-C tests.
+fn busy_app_with_prompt() -> ReplApp {
+    let mut app = ReplApp::new("demo", "u");
+    app.busy = true;
+    app_apply(
+        &mut app,
+        ReplEvent::PermissionRequested {
+            request_id: "req-1".to_string(),
+            agent: "python-engineer".to_string(),
+            agent_id: "spawn-1".to_string(),
+            tool: "bash".to_string(),
+            subject: "rm -rf build".to_string(),
+            rule: "bash[rm *]".to_string(),
+        },
+    );
+    app
+}
+
+/// Press Ctrl-C, dispatch it, and apply every event up to and including the
+/// `CancelSettled` that ends the cancel (#12453 I2-f1).
+async fn ctrl_c_until_settled(
+    app: &mut ReplApp,
+    engine: &Arc<MockEngine>,
+    tx: &UnboundedSender<ReplEvent>,
+    rx: &mut UnboundedReceiver<ReplEvent>,
+) {
+    let current_task: CurrentTask = Arc::new(StdMutex::new(None));
+    let generation = new_generation();
+    app_apply(app, ctrl_c());
+    dispatch_pending(app, engine, tx, &current_task, &generation);
+    while !matches!(next_event(app, rx).await, ReplEvent::CancelSettled(_)) {}
+}
+
+fn rpc_order(engine: &MockEngine) -> Vec<&'static str> {
+    engine
+        .rpc_order
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+/// #12453 (I2-f1): Ctrl-C in the permission prompt denies the held call and
+/// cancels the turn through the normal cancel path — and the deny reaches the
+/// daemon BEFORE the cancel, which would otherwise drop the call undecided.
+#[tokio::test]
+async fn ctrl_c_in_the_prompt_sends_the_deny_before_the_cancel() {
+    let engine = Arc::new(MockEngine::default());
+    let mut app = busy_app_with_prompt();
+    let (tx, mut rx) = mpsc::unbounded_channel::<ReplEvent>();
+
+    ctrl_c_until_settled(&mut app, &engine, &tx, &mut rx).await;
+
+    assert_eq!(rpc_order(&engine), vec!["permission", "cancel"]);
+    let answers = engine
+        .permission_answers
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    assert_eq!(
+        answers,
+        vec![("req-1".to_string(), crate::model::PermissionAnswer::Deny)]
+    );
+    assert!(app.pending_permission.is_none(), "the prompt stays closed");
+    assert!(!app.busy && !app.cancelling, "the turn was cancelled");
+    assert!(scrollback(&app).contains("cancelled"));
+}
+
+/// #12453 (I2-f1) fail-open: a deny that fails still cancels the turn, and
+/// the failure is on screen. The confirmed stop released the held call, so
+/// the prompt does not come back.
+#[tokio::test]
+async fn ctrl_c_in_the_prompt_cancels_when_the_deny_fails() {
+    let engine = Arc::new(MockEngine::default());
+    engine
+        .respond_permission_returns_err
+        .store(true, Ordering::SeqCst);
+    let mut app = busy_app_with_prompt();
+    let (tx, mut rx) = mpsc::unbounded_channel::<ReplEvent>();
+
+    ctrl_c_until_settled(&mut app, &engine, &tx, &mut rx).await;
+
+    assert_eq!(rpc_order(&engine), vec!["permission", "cancel"]);
+    let text = scrollback(&app);
+    assert!(
+        text.contains("permission answer failed: mock respond_permission failure"),
+        "{text}"
+    );
+    assert!(app.pending_permission.is_none(), "{text}");
+    assert!(!app.busy && !app.cancelling, "the turn was cancelled");
+}
+
+/// #12453 (I2-f1) fail-open: when the deny AND the cancel both fail, the call
+/// may still be held, so the prompt reopens with its retry line instead of
+/// leaving a held request with no prompt.
+#[tokio::test]
+async fn ctrl_c_in_the_prompt_reopens_it_when_deny_and_cancel_both_fail() {
+    let engine = Arc::new(MockEngine {
+        cancel_reply: StdMutex::new(Some(CancelReply::Failed {
+            error: "no tcode daemon is answering".to_string(),
+        })),
+        ..Default::default()
+    });
+    engine
+        .respond_permission_returns_err
+        .store(true, Ordering::SeqCst);
+    let mut app = busy_app_with_prompt();
+    let (tx, mut rx) = mpsc::unbounded_channel::<ReplEvent>();
+
+    ctrl_c_until_settled(&mut app, &engine, &tx, &mut rx).await;
+
+    let pending = app.pending_permission.as_ref().expect("the prompt reopens");
+    assert_eq!(pending.request_id, "req-1");
+    assert!(app.permission_error.is_some(), "the retry line is drawn");
+    assert!(scrollback(&app).contains("cancel failed"));
+}
+
+/// #12453 (I2-f1): after Ctrl-C closed the prompt, a second Ctrl-C follows
+/// the no-prompt rule — it asks for the cancel again and answers nothing.
+#[tokio::test]
+async fn a_second_ctrl_c_after_the_prompt_follows_the_no_prompt_rule() {
+    let engine = Arc::new(MockEngine {
+        cancel_reply: StdMutex::new(Some(CancelReply::StillCancelling {
+            detail: "the task did not stop within 10s".to_string(),
+        })),
+        ..Default::default()
+    });
+    let mut app = busy_app_with_prompt();
+    let (tx, mut rx) = mpsc::unbounded_channel::<ReplEvent>();
+
+    ctrl_c_until_settled(&mut app, &engine, &tx, &mut rx).await;
+    ctrl_c_until_settled(&mut app, &engine, &tx, &mut rx).await;
+
+    assert_eq!(rpc_order(&engine), vec!["permission", "cancel", "cancel"]);
+    assert!(!app.quit, "Ctrl-C quits nowhere in tc today");
 }
 
 /// `ReplEvent::Submit`/Enter staging a line must reach

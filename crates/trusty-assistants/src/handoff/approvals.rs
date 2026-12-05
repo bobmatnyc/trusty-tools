@@ -16,6 +16,10 @@
 //! outcome. The handoff ledger's key replay means a decision lost to a crash
 //! never dispatches twice. [`approve_step`] is `ta approve`: without `--yes`
 //! it only shows the proposal.
+//! #12453 M22: an `architect` proposal needs no project dir; it freezes an
+//! [`ArchitectEnvelope`] (origin and authority), and approve sends the
+//! envelope's message. A failed send is recorded `failed`, never sent, and
+//! approving the same key again retries it.
 //! Test: `super::tests::approval_tests` — the whole module.
 
 use std::collections::HashMap;
@@ -25,11 +29,13 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
+use super::architect::{ArchitectEnvelope, HandoffOrigin};
 use super::ledger::{JsonlRecord, LockedJsonl, now};
 use super::{
     Clients, HandoffArgs, HandoffError, HandoffReport, Target, handoff, project_dir, validate_key,
 };
 use crate::assistants::AssistantHome;
+use crate::assistants::project::read_home_config;
 
 /// File name of the approvals ledger inside the home's `stores/` directory.
 pub const APPROVALS_FILE: &str = "approvals.jsonl";
@@ -48,10 +54,15 @@ pub enum ApprovalRecord {
         key: String,
         at: String,
         target: Target,
-        project_dir: PathBuf,
+        /// #12453 M22: absent for an `architect` proposal.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project_dir: Option<PathBuf>,
         task: String,
         /// Lower-case hex SHA-256 of `task`.
         task_sha256: String,
+        /// #12453 M22: an `architect` proposal's origin and authority.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        architect: Option<ArchitectEnvelope>,
     },
     /// Written by `ta approve` after the handoff returned.
     Decided {
@@ -103,9 +114,10 @@ impl Decision {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Proposal {
     pub target: Target,
-    pub project_dir: PathBuf,
+    pub project_dir: Option<PathBuf>,
     pub task: String,
     pub task_sha256: String,
+    pub architect: Option<ArchitectEnvelope>,
     /// `None` while pending.
     pub decision: Option<Decision>,
 }
@@ -115,7 +127,7 @@ pub struct Proposal {
 pub struct ProposalReport {
     pub key: String,
     pub target: Target,
-    pub project_dir: PathBuf,
+    pub project_dir: Option<PathBuf>,
     /// False when the same proposal was already recorded under this key.
     pub created: bool,
 }
@@ -150,6 +162,12 @@ pub enum ApprovalError {
     /// The key was proposed before with a different target, task or project.
     #[error("proposal key `{key}` was already used for a different target, task or project")]
     KeyConflict { key: String },
+    /// The Architect would refuse the message; nothing was proposed.
+    #[error("the Architect would refuse this handoff ({reason}); nothing was proposed")]
+    ArchitectRefusal { reason: String },
+    /// An `architect` proposal on disk has no envelope; nothing is sent.
+    #[error("proposal `{key}` names the Architect but records no origin or authority")]
+    EnvelopeMissing { key: String },
     /// The handoff itself, or a ledger, failed.
     #[error(transparent)]
     Handoff(#[from] HandoffError),
@@ -197,6 +215,7 @@ impl Approvals {
                     project_dir,
                     task,
                     task_sha256,
+                    architect,
                     ..
                 } => {
                     out.entry(key.clone()).or_insert_with(|| Proposal {
@@ -204,6 +223,7 @@ impl Approvals {
                         project_dir: project_dir.clone(),
                         task: task.clone(),
                         task_sha256: task_sha256.clone(),
+                        architect: architect.clone(),
                         decision: None,
                     });
                 }
@@ -234,17 +254,37 @@ fn required_project_dir(home: &AssistantHome) -> Result<PathBuf, ApprovalError> 
     })
 }
 
+/// The instance's frozen Architect envelope: the ask origin and the
+/// configured `[architect] authority`.
+fn architect_envelope(home: &AssistantHome) -> Result<ArchitectEnvelope, ApprovalError> {
+    let authority = match read_home_config(home).map_err(HandoffError::Config)? {
+        Some(config) => config
+            .architect
+            .authority(&home.config_path())
+            .map_err(HandoffError::Config)?,
+        None => Default::default(),
+    };
+    Ok(ArchitectEnvelope {
+        origin: HandoffOrigin::ask(home.id()),
+        authority,
+    })
+}
+
 /// Record a pending handoff proposal. Never dispatches.
 ///
 /// Why: #12453 M10 — the ask tool's only effect.
-/// What: refuses an empty task, a bad key and an unset project dir; mints a
-/// UUID key when none is given. Under the approvals lock, the same key with
-/// the same target, task and project returns the recorded proposal
+/// What: refuses an empty task, a bad key and, for tm or tc, an unset
+/// project dir; mints a UUID key when none is given. #12453 M22: an
+/// `architect` proposal records an [`ArchitectEnvelope`] instead, and is
+/// refused when the Architect would refuse its message. Under the approvals
+/// lock, the same key with the same target, task and project returns the recorded proposal
 /// (`created: false`); with anything different it is
 /// [`ApprovalError::KeyConflict`]. Otherwise appends one `proposed` line.
 /// Test: `ask::tests::tools_tests::propose_handoff_writes_only_a_pending_proposal`,
 /// `super::tests::approval_tests::an_unset_project_dir_is_refused_by_propose_and_approve`,
-/// `super::tests::approval_tests::a_reused_proposal_key_must_match`.
+/// `super::tests::approval_tests::a_reused_proposal_key_must_match`,
+/// `super::tests::architect_tests::an_architect_proposal_sends_once_on_approve`,
+/// `super::tests::architect_tests::a_message_the_architect_would_refuse_is_never_proposed`.
 pub async fn propose(
     home: &AssistantHome,
     target: Target,
@@ -258,7 +298,19 @@ pub async fn propose(
         Some(key) => validate_key(key)?,
         None => uuid::Uuid::new_v4().to_string(),
     };
-    let project_dir = required_project_dir(home)?;
+    // #12453 M22: the Architect needs no project dir; its envelope is frozen
+    // here, and a message it would refuse is never recorded.
+    let (project_dir, architect) = match target {
+        Target::Architect => {
+            let envelope = architect_envelope(home)?;
+            let message = envelope.message(home.id(), &key, task);
+            if let Some(reason) = ArchitectEnvelope::refusal(&message) {
+                return Err(ApprovalError::ArchitectRefusal { reason });
+            }
+            (None, Some(envelope))
+        }
+        Target::Tm | Target::Tc => (Some(required_project_dir(home)?), None),
+    };
     let task_sha256 = task_hash(task);
     let mut approvals = Approvals::open(&Approvals::path_for(home)).await?;
     if let Some(found) = approvals.proposals().remove(&key) {
@@ -283,6 +335,7 @@ pub async fn propose(
         project_dir: project_dir.clone(),
         task: task.to_string(),
         task_sha256,
+        architect,
     })?;
     Ok(ProposalReport {
         key,
@@ -294,11 +347,12 @@ pub async fn propose(
 
 /// Approve the proposal `key` and hand it off.
 ///
-/// What, under the approvals lock: refuse an unset project dir, an unknown
-/// key, a stored hash that does not match the stored task, a project dir
+/// What, under the approvals lock: refuse an unknown key, a stored hash that
+/// does not match the stored task, for tm or tc an unset project dir or one
 /// changed since the proposal, and a proposal whose outcome is unknown (the
-/// error names it). A proposal already dispatched returns its first handle
-/// with `replayed: true` and dispatches nothing. Then run [`super::handoff`] with the
+/// error names it). #12453 M22: an `architect` proposal sends its envelope's
+/// message instead of the bare task. A proposal already dispatched returns
+/// its first handle with `replayed: true` and dispatches nothing. Then run [`super::handoff`] with the
 /// proposal's key, target and task, and append the decision. A failed
 /// dispatch may be approved again; the handoff ledger replays a key it
 /// already dispatched instead of sending it twice.
@@ -307,14 +361,14 @@ pub async fn propose(
 /// `super::tests::approval_tests::a_changed_task_hash_is_refused_at_approve`,
 /// `super::tests::approval_tests::a_lost_decision_replays_without_a_second_dispatch`,
 /// `super::tests::approval_tests::approving_twice_replays_the_first_result_without_a_second_dispatch`,
-/// `super::tests::approval_tests::an_unset_project_dir_is_refused_by_propose_and_approve`.
+/// `super::tests::approval_tests::an_unset_project_dir_is_refused_by_propose_and_approve`,
+/// `super::tests::architect_tests::a_failed_architect_send_stays_pending_and_a_retry_sends_it`.
 pub async fn approve(
     home: &AssistantHome,
     key: &str,
     clients: Clients<'_>,
 ) -> Result<HandoffReport, ApprovalError> {
     let key = validate_key(key)?;
-    let current = required_project_dir(home)?;
     let mut approvals = Approvals::open(&Approvals::path_for(home)).await?;
     let Some(proposal) = approvals.proposals().remove(&key) else {
         return Err(ApprovalError::UnknownProposal { key });
@@ -322,13 +376,23 @@ pub async fn approve(
     if task_hash(&proposal.task) != proposal.task_sha256 {
         return Err(ApprovalError::TaskHashMismatch { key });
     }
-    if proposal.project_dir != current {
-        return Err(ApprovalError::ProjectChanged {
-            key,
-            proposed: proposal.project_dir,
-            current,
-        });
-    }
+    // #12453 M22: an Architect proposal sends its envelope's message and
+    // needs no project dir; tm and tc keep the project checks.
+    let task = match (proposal.target, &proposal.architect) {
+        (Target::Architect, Some(envelope)) => envelope.message(home.id(), &key, &proposal.task),
+        (Target::Architect, None) => return Err(ApprovalError::EnvelopeMissing { key }),
+        (Target::Tm | Target::Tc, _) => {
+            let current = required_project_dir(home)?;
+            if proposal.project_dir.as_ref() != Some(&current) {
+                return Err(ApprovalError::ProjectChanged {
+                    key,
+                    proposed: proposal.project_dir.unwrap_or_default(),
+                    current,
+                });
+            }
+            proposal.task
+        }
+    };
     match proposal.decision {
         // #12453 AC2: a dispatched key replays its first result; no second dispatch.
         Some(Decision::Dispatched { handle, .. }) => {
@@ -352,7 +416,7 @@ pub async fn approve(
         instance: home.id().to_string(),
         target: proposal.target,
         key: Some(key.clone()),
-        task: proposal.task,
+        task,
     };
     let result = handoff(home, &args, clients).await;
     let decision = match &result {
@@ -424,12 +488,19 @@ pub async fn approve_step(
         .decision
         .as_ref()
         .map_or_else(|| "pending".to_string(), Decision::describe);
+    // #12453 M22: an Architect proposal shows the exact message it sends.
+    let task = match &proposal.architect {
+        Some(envelope) => envelope.message(home.id(), &key, &proposal.task),
+        None => proposal.task,
+    };
     Ok(ApproveStep::Review(format!(
         "key: {key}\ntarget: {target}\nproject_dir: {dir}\nstatus: {status}\ntask:\n{task}\n\n\
          Nothing was dispatched. To dispatch it, re-run with --yes: {bin} approve {instance} {key} --yes\n",
         target = proposal.target.as_str(),
-        dir = proposal.project_dir.display(),
-        task = proposal.task,
+        dir = proposal
+            .project_dir
+            .as_ref()
+            .map_or_else(|| "(none)".to_string(), |d| d.display().to_string()),
         bin = env!("TA_BIN_NAME"),
         instance = home.id(),
     )))
