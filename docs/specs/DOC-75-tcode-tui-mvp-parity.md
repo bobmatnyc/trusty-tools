@@ -53,12 +53,11 @@ claimed `glob`/`grep`/`list_dir` tools it had never registered —
 [#4602](https://github.com/bobmatnyc/trusty-tools/issues/4602), closed
 2026-09-16.
 
-**Decision (owner decision D3d, 2026-12-05,
-[#12780](https://github.com/bobmatnyc/trusty-tools/issues/12780)):** manager
+**Decision
+([#12780](https://github.com/bobmatnyc/trusty-tools/issues/12780)):** manager
 (PM / delegate) mode is the `tcode tui` default. With no flag the session runs
 the delegating PM. `--no-delegate` runs the solo agent
-([#8184](https://github.com/bobmatnyc/trusty-tools/issues/8184), closed), which
-was the default before D3d. `--delegate` is still accepted and is the same as
+([#8184](https://github.com/bobmatnyc/trusty-tools/issues/8184), closed). `--delegate` is still accepted and is the same as
 the default. Passing `--delegate` and `--no-delegate` together is rejected as a
 conflict. The solo agent exists because the delegate-first path once could not
 perform the basic read/edit loop
@@ -79,8 +78,7 @@ still carries `delegate_to_agent` whenever `no_delegate` is false
 gains a second track: running a simple coding task through the trusty-mpm
 workflow shape in `tcode tui --delegate` — a PM that never codes, delegating
 to the shared agent roster. This reverses §5's prior exclusion of PM
-delegation from the MVP. D3d (above) later made delegation the
-default. Ruling comment:
+delegation from the MVP. Ruling comment:
 [#7939 (comment)](https://github.com/bobmatnyc/trusty-tools/issues/7939#issuecomment-5741928287).
 Ordered delegation cut:
 [#7939 (comment)](https://github.com/bobmatnyc/trusty-tools/issues/7939#issuecomment-5741947036).
