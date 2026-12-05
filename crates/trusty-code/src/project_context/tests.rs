@@ -16,6 +16,7 @@ fn put(path: &Path, body: &str) {
 fn opts(home: &Path, ceiling: &Path, budget: usize) -> LoadOptions {
     LoadOptions {
         home: Some(home.to_path_buf()),
+        managed_config_dir: None,
         ceiling: Some(ceiling.to_path_buf()),
         budget,
     }
@@ -275,14 +276,14 @@ fn submodule_keeps_superproject_claude_md() {
 #[test]
 fn within_budget_is_returned_verbatim() {
     let small = "a".repeat(100);
-    let out = truncate_with_note(&small, MAX_CONTEXT_BYTES, "CLAUDE.md");
+    let out = truncate_with_note(&small, MAX_CONTEXT_BYTES, "CLAUDE.md", 100);
     assert_eq!(out, small);
 }
 
 /// Oversized content is truncated and annotated with a provenance note.
 #[test]
 fn oversized_context_is_truncated_with_note() {
-    let out = truncate_with_note(&"x".repeat(50), 10, "CLAUDE.md");
+    let out = truncate_with_note(&"x".repeat(50), 10, "CLAUDE.md", 50);
     assert!(out.starts_with(&"x".repeat(10)));
     assert!(
         out.contains("[CLAUDE.md truncated to 10 bytes of 50 total]"),
@@ -294,7 +295,7 @@ fn oversized_context_is_truncated_with_note() {
 #[test]
 fn truncation_respects_utf8_boundary() {
     // "é" is 2 bytes; a cap of 5 lands mid-char on the 3rd "é".
-    let out = truncate_with_note(&"é".repeat(10), 5, "CLAUDE.md");
+    let out = truncate_with_note(&"é".repeat(10), 5, "CLAUDE.md", 20);
     let note_start = out.find("\n\n[CLAUDE.md").expect("note present");
     assert_eq!(&out[..note_start], "éé", "must back off to a char boundary");
 }
@@ -336,3 +337,6 @@ fn loaded_context_is_positioned_after_agent_prompt() {
         "project context must follow the agent prompt"
     );
 }
+
+#[path = "sources_tests.rs"]
+mod sources;

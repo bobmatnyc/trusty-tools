@@ -315,6 +315,19 @@ pub struct RunTaskParams {
 /// `no_delegate_run_registers_the_agents_own_tools`,
 /// `default_run_registers_delegate_tool`.
 pub async fn execute_run_task(params: RunTaskParams, llm: Arc<dyn InferenceAdapter>) -> RunReport {
+    // #12707: load once here so every report path carries the warnings.
+    let loaded = load_project_context(&params.project);
+    let mut report = execute_run_task_with_context(params, llm, loaded.render()).await;
+    report.context_warnings = loaded.warnings;
+    report
+}
+
+/// [`execute_run_task`] with the project context already loaded (#12707).
+async fn execute_run_task_with_context(
+    params: RunTaskParams,
+    llm: Arc<dyn InferenceAdapter>,
+    project_context: Option<String>,
+) -> RunReport {
     // Trusty-search-first discovery (PR B): at task START, best-effort/detached,
     // ensure the working project is indexed so `search`/`grep` are useful while
     // the loop below proceeds. Fail-open, git-optional — see the helper's docs.
@@ -345,9 +358,6 @@ pub async fn execute_run_task(params: RunTaskParams, llm: Arc<dyn InferenceAdapt
         Ok(cfg) => cfg,
         Err(e) => return config_error_report(&params, &transcript, &format!("{e}")),
     };
-
-    // Load project context (#1033) — absent file is fine.
-    let project_context = load_project_context(&params.project);
 
     // #8030: the PM's own model, with the `--pm-model`/`TCODE_PM_MODEL`
     // override ahead of the agent's front matter.
@@ -859,6 +869,7 @@ fn config_error_report(
         usage: crate::perf::TokenUsage::default(),
         cost_usd: None,
         exit: ExitCode::ConfigError,
+        context_warnings: Vec::new(),
     }
 }
 
@@ -957,6 +968,7 @@ fn assemble_report(
             usage,
             cost_usd: Some(cost),
             exit,
+            context_warnings: Vec::new(),
         };
     }
 
@@ -978,6 +990,7 @@ fn assemble_report(
                 usage,
                 cost_usd: Some(cost),
                 exit: ExitCode::DeadlineExceeded,
+                context_warnings: Vec::new(),
             };
         }
 
@@ -1031,6 +1044,7 @@ fn assemble_report(
                 usage,
                 cost_usd: Some(cost),
                 exit: ExitCode::Partial,
+                context_warnings: Vec::new(),
             };
         }
 
@@ -1065,6 +1079,7 @@ fn assemble_report(
             usage,
             cost_usd: Some(cost),
             exit: ExitCode::RunFailure,
+            context_warnings: Vec::new(),
         };
     }
 
@@ -1090,5 +1105,6 @@ fn assemble_report(
         usage: total_usage,
         cost_usd: Some(cost),
         exit,
+        context_warnings: Vec::new(),
     }
 }
