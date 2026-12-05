@@ -15,7 +15,7 @@ use std::sync::Arc;
 use tempfile::tempdir;
 use uuid::Uuid;
 
-use super::layers::{L1_NO_SIMILARITY_PENALTY, uuid_prefix_eq};
+use super::layers::{L1_NO_SIMILARITY_PENALTY, retrieve_l2_scoped, uuid_prefix_eq};
 use super::types::L1_CAP;
 
 /// Pre-seed the process-wide shared embedder with `MockEmbedder` so no
