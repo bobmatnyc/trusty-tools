@@ -358,7 +358,8 @@ impl AskEngine {
         };
         let agent = AgentLoop::new(loop_config, Arc::clone(&self.llm), Arc::new(tools.registry))
             .with_cancel_flag(cancel)
-            .with_session_id(format!("ta-ask:{}", self.home.id()));
+            // #12453 M22: the same thread id an Architect handoff carries.
+            .with_session_id(crate::handoff::architect::ask_thread_id(self.home.id()));
         let output = agent.run_with_transcript(&mut transcript, question).await?;
 
         let answer = output.content.trim();
@@ -459,8 +460,10 @@ pub fn ask_log_line(
 }
 
 /// The system prompt: the instance's instructions, then a note naming its
-/// primary OKG and the read-only tool scope.
-/// Test: `tests::engine_tests::a_second_ask_sees_the_first_turn`.
+/// primary OKG and the read-only tool scope. #12453 M22: it steers coding
+/// requests to the Architect and has the reply say the work was handed off.
+/// Test: `tests::engine_tests::a_second_ask_sees_the_first_turn`,
+/// `tests::tools_tests::the_system_prompt_says_a_handoff_is_not_doing_the_work`.
 pub fn system_prompt(home: &AssistantHome, instructions: &str) -> String {
     let id = home.id();
     format!(
@@ -468,8 +471,10 @@ pub fn system_prompt(home: &AssistantHome, instructions: &str) -> String {
          Primary OKG: your knowledge graph is the store `okg://{id}` at `{okg}` \
          (search index `{index}`). Search it with the `{OKG_SEARCH_TOOL_NAME}` tool.\n\
          Your tools are read-only: you cannot run commands, change files or send messages.\n\
-         To suggest coding work, call `{PROPOSE_HANDOFF_TOOL_NAME}`: it only records a proposal \
-         the owner reviews and approves with `ta approve … --yes`; you never hand work off yourself.\n",
+         To suggest coding work, call `{PROPOSE_HANDOFF_TOOL_NAME}` with target `architect`; the \
+         Architect routes it to trusty-code or a PM. The call only records a proposal the owner \
+         reviews and approves with `ta approve … --yes`; you never hand work off yourself. After \
+         the call, tell the user you handed the request off and did not do the work yourself.\n",
         instructions = instructions.trim_end(),
         okg = home.okg_dir().display(),
         index = own_index_id(id),

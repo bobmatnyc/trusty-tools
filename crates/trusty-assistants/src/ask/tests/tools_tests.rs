@@ -285,6 +285,65 @@ async fn propose_handoff_refuses_an_unset_project_dir() {
     assert!(!Ledger::path_for(&home).exists());
 }
 
+/// Why: #12453 M22 — an `architect` proposal needs no `project_dir`, writes
+/// one pending proposal, and the same key again records nothing new and
+/// says so; nothing is sent from the ask path.
+/// Test: itself.
+#[tokio::test]
+async fn propose_handoff_to_the_architect_needs_no_project_dir() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let tool = ProposeHandoffTool::new(home.clone());
+    let args = json!({ "task": "add a retry", "target": "architect", "key": "a-1" });
+    let body = |result: ToolResult| match result {
+        ToolResult::Success { text, .. } => serde_json::from_str::<Value>(&text).unwrap(),
+        other => panic!("{other:?}"),
+    };
+    let first = body(tool.execute(args.clone()).await);
+    assert_eq!(first["status"], "pending_approval");
+    assert_eq!(first["target"], "architect");
+    assert!(first["project_dir"].is_null());
+    assert!(
+        first["note"]
+            .as_str()
+            .unwrap()
+            .contains("did not do the work")
+    );
+    let again = body(tool.execute(args).await);
+    assert_eq!(again["status"], "already_proposed");
+
+    assert!(!Ledger::path_for(&home).exists());
+    let proposals = Approvals::open(&Approvals::path_for(&home))
+        .await
+        .unwrap()
+        .proposals();
+    assert_eq!(proposals.len(), 1);
+    let envelope = proposals["a-1"].architect.as_ref().expect("envelope");
+    assert_eq!(envelope.origin.thread_id, format!("ta-ask:{}", home.id()));
+    assert_eq!(proposals["a-1"].decision, None);
+}
+
+/// Why: #12453 M22 item 4 — the assistant says it handed off and did not do
+/// the work, coding requests go to the Architect, and the shipped templates
+/// still say the assistant is not a coder.
+/// Test: itself.
+#[test]
+fn the_system_prompt_says_a_handoff_is_not_doing_the_work() {
+    let tmp = tempfile::tempdir().unwrap();
+    let prompt = crate::ask::system_prompt(&instance(&tmp), "be brief");
+    assert!(prompt.contains("target `architect`"), "{prompt}");
+    assert!(
+        prompt.contains("handed the request off and did not do the work yourself"),
+        "{prompt}"
+    );
+    for template in [
+        include_str!("../../assistants/templates/cto.md"),
+        include_str!("../../assistants/templates/personal.md"),
+    ] {
+        assert!(template.contains("not a coder"));
+    }
+}
+
 #[tokio::test]
 async fn okg_search_finds_lines_under_the_okg_only() {
     let tmp = tempfile::tempdir().unwrap();

@@ -4,7 +4,7 @@ use super::super::approvals::{
     ApprovalError, Approvals, ApproveStep, Decision, approve, approve_step, propose, task_hash,
 };
 use super::super::{Clients, HandoffReport, Ledger, Target, TmSessionUse};
-use super::{FakeTc, FakeTm, Seen, home};
+use super::{FakeArchitect, FakeTc, FakeTm, Seen, home};
 use crate::assistants::AssistantHome;
 
 /// Point `home`'s `project_dir` at a fresh directory, or clear it (`None`).
@@ -22,7 +22,17 @@ async fn run(
     tc: &FakeTc,
     key: &str,
 ) -> Result<HandoffReport, ApprovalError> {
-    approve(home, key, Clients { tm, tc }).await
+    let architect = FakeArchitect::default();
+    approve(
+        home,
+        key,
+        Clients {
+            tm,
+            tc,
+            architect: &architect,
+        },
+    )
+    .await
 }
 
 /// Why: M3.3 — approve hands the recorded task to the recorded target with
@@ -197,7 +207,13 @@ async fn approve_without_yes_shows_the_proposal_and_dispatches_nothing() {
         .expect("propose");
     let (tm, tc) = (FakeTm::default(), FakeTc::default());
 
-    let step = approve_step(&home, "k", false, Clients { tm: &tm, tc: &tc })
+    let architect = FakeArchitect::default();
+    let clients = Clients {
+        tm: &tm,
+        tc: &tc,
+        architect: &architect,
+    };
+    let step = approve_step(&home, "k", false, clients)
         .await
         .expect("review");
     let ApproveStep::Review(text) = step else {

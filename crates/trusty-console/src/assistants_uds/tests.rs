@@ -471,9 +471,10 @@ fn the_ledger_mirror_matches_the_source() {
     ] {
         declares(LEDGER, needle);
     }
+    // #12453 M22: `Target` gained `Architect`; the console's `Harness` mirrors it.
     declares(
         HANDOFF,
-        "#[serde(rename_all = \"snake_case\")]\npub enum Target {\n    /// trusty-mpm, through its durable managed session.\n    Tm,\n    /// trusty-code, through `task.run`.\n    Tc,\n}",
+        "#[serde(rename_all = \"snake_case\")]\npub enum Target {\n    /// trusty-mpm, through its durable managed session.\n    Tm,\n    /// trusty-code, through `task.run`.\n    Tc,\n    /// The Architect, through `architect_send`; only `ta approve` sends to it.\n    // #12453 M22\n    Architect,\n}",
     );
 }
 
