@@ -3,8 +3,8 @@
 //! Why: an MPM session gets the servers in the repo's `.mcp.json`, and a
 //! `tcode` run in the same checkout did not. This module reads that file so
 //! the two harnesses see the same connectors. The file is REPO-TRACKED, so
-//! nothing it declares runs until [`super::trust::mcp_json_refusal`] has
-//! passed the project; the order of operations lives in
+//! nothing it declares runs until [`super::trust::mcp_json_approvals`] finds
+//! it approved in trusty-mpm's Claude Code approval state; the order of operations lives in
 //! [`super::config::resolve_with`].
 //!
 //! What: [`read_entries`] parses the document and returns its raw
@@ -28,7 +28,7 @@ use super::config::{McpIssue, McpTier};
 
 /// The Claude Code project-scope MCP file, read from the project root.
 ///
-/// Test: `super::tests::mcp_json_tests::a_trusted_project_loads_mcp_json_servers`.
+/// Test: `super::tests::mcp_json_tests::an_enabled_server_loads`.
 pub const MCP_JSON_FILE: &str = ".mcp.json";
 
 /// A variable lookup: the process environment in production, a map in tests.

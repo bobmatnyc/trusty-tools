@@ -29,20 +29,20 @@
 //!
 //! // #5428: trust-by-content per the #7422/#3033 ruling.
 //!
-//! #12707: the Claude Code `.mcp.json` tier is gated by PROJECT, not by
-//! content, because every entry in it adds a command or URL. Its servers load
-//! only when the operator has listed the project in the trusted-projects file
-//! beside the shared server file ([`trusted_projects_path`]), which, like that
-//! file, only the operator writes. An untrusted project gets ZERO servers from
-//! `.mcp.json` and one [`McpIssue`] saying how to trust it
-//! ([`mcp_json_refusal`]). The `mcp.toml` rule above is unchanged.
+//! #12707: the Claude Code `.mcp.json` tier is gated PER SERVER by the
+//! approval state trusty-mpm already defers to (#7892) — the operator-owned
+//! `settings.json` and `.claude.json` in trusty-mpm's managed Claude config
+//! dir, read through `trusty_mcp::config::claude_approval`. There is no second
+//! trust store. See [`mcp_json_approvals`]. The `mcp.toml` rule above is
+//! unchanged.
 //!
 //! Test: `super::tests::trust_tests` — the whole module;
 //! `super::tests::mcp_json_tests` for the `.mcp.json` gate.
 
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use trusty_mcp::config::McpConfigError;
+use trusty_mcp::config::claude_approval::{Approval, operator_approval_tiers, resolve_approval};
 
 use trusty_mcp::config::{McpServerConfig, McpServerOverride, McpTransport};
 
@@ -190,110 +190,114 @@ fn refusal(path: &Path, server: &str, what: &str) -> McpIssue {
     }
 }
 
-/// The trusted-projects file's name, beside the shared `servers.toml`.
+/// trusty-mpm's managed Claude config dir under a `.trusty-tools` dir.
 ///
-/// Test: `super::tests::mcp_json_tests::a_trusted_project_loads_mcp_json_servers`.
-pub const TRUSTED_PROJECTS_FILE: &str = "trusted-projects.toml";
-
-/// Where the operator lists projects whose `.mcp.json` may run commands.
-///
-/// Why: derived from the shared server file's path, so the injected home a
-/// test passes covers both files and no test reads the operator's real one.
-/// What: `<dir of servers.toml>/trusted-projects.toml`.
-pub fn trusted_projects_path(global_path: &Path) -> PathBuf {
-    global_path.with_file_name(TRUSTED_PROJECTS_FILE)
+/// Why: #12707 — the approval state `tcode` honours is the one trusty-mpm
+/// sessions use, in `<tools_dir>/trusty-mpm/claude-config`
+/// (`trusty_mpm::core::trusty_tools_config::managed_claude_config_dir`).
+/// trusty-code cannot depend on trusty-mpm, so the two segments are spelled
+/// here and pinned against `trusty_common::install_paths::InstallPaths::tools_dir`.
+/// Test: `super::tests::config_tests::mpm_approval_dir_follows_install_paths`.
+pub fn mpm_claude_config_dir(tools_dir: &Path) -> PathBuf {
+    tools_dir.join("trusty-mpm").join("claude-config")
 }
 
-/// The trusted-projects file, as written.
+/// The managed Claude config dir that pairs with a shared `servers.toml` path.
 ///
-/// What: `projects = ["/abs/path/to/repo", …]`. `deny_unknown_fields`, so a
-/// misspelled key is a visible finding rather than a silently empty list.
-#[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct TrustedProjects {
-    #[serde(default)]
-    projects: Vec<PathBuf>,
+/// Why: every loader takes the `servers.toml` path, which production builds
+/// from `InstallPaths::config_dir` as `<tools_dir>/mcp/servers.toml`; deriving
+/// the approval dir from it keeps one injected home covering both, so no test
+/// reads the operator's real files.
+/// What: `<servers.toml>/../../trusty-mpm/claude-config`.
+/// Test: `super::tests::config_tests::mpm_approval_dir_follows_install_paths`.
+pub fn approval_dir_for(global_path: &Path) -> PathBuf {
+    let tools_dir = global_path
+        .parent()
+        .and_then(Path::parent)
+        .unwrap_or_else(|| Path::new(""));
+    mpm_claude_config_dir(tools_dir)
 }
 
-/// Whether `project_root` is listed in the trusted-projects file.
+/// Which `.mcp.json` servers the operator has approved, plus the findings.
 ///
-/// Why: #12707 — the single place the `.mcp.json` trust decision is made.
-/// What: an absent file trusts nothing, with no issue. An unreadable or
-/// unparseable file trusts nothing, WITH an issue, so a broken trust list
-/// cannot be mistaken for an untrusted project. A listed path matches only the
-/// EXACT project root, after both sides are canonicalised (a symlinked tempdir
-/// or `..` still matches); a parent directory does not trust its children.
-/// Test: `super::tests::mcp_json_tests::a_trusted_project_loads_mcp_json_servers`,
-/// `super::tests::mcp_json_tests::an_untrusted_project_loads_none_and_warns`,
-/// `super::tests::mcp_json_tests::a_malformed_trust_file_trusts_nothing_and_says_so`.
-pub fn project_is_trusted(trust_file: &Path, project_root: &Path) -> (bool, Option<McpIssue>) {
-    let Ok(raw) = std::fs::read_to_string(trust_file) else {
-        return (false, None);
-    };
-    let listed = match toml::from_str::<TrustedProjects>(&raw) {
-        Ok(listed) => listed,
+/// Why: #12707 — the single place the `.mcp.json` trust decision is made, on
+/// the state trusty-mpm defers to rather than a second store.
+/// What: reads `trusty_mcp::config::claude_approval::operator_approval_tiers`
+/// (operator tiers only, so a repo's `.claude/settings*.json` cannot approve
+/// itself; the `projects` record matched on the literal and canonical root)
+/// and resolves each name. `Enabled` is returned for loading. `Disabled`
+/// never loads and is logged at `debug` only, because the operator chose it.
+/// `Prompt` does not load, and every such name goes into ONE [`McpIssue`]
+/// saying how to approve it in trusty-mpm. An approval file that exists but
+/// cannot be read or parsed approves nothing and is one issue.
+/// Test: `super::tests::mcp_json_tests::an_enabled_server_loads`,
+/// `super::tests::mcp_json_tests::a_disabled_server_never_loads`,
+/// `super::tests::mcp_json_tests::an_undecided_server_does_not_load_and_is_reported`,
+/// `super::tests::mcp_json_tests::the_repo_tier_cannot_approve_itself`,
+/// `super::tests::mcp_json_tests::an_unreadable_approval_file_is_an_issue_and_loads_nothing`.
+pub fn mcp_json_approvals(
+    approval_dir: &Path,
+    project_root: &Path,
+    mcp_json_path: &Path,
+    names: &[&str],
+) -> (Vec<String>, Vec<McpIssue>) {
+    let tiers = match operator_approval_tiers(project_root, approval_dir) {
+        Ok(tiers) => tiers,
         Err(e) => {
             tracing::warn!(
-                path = %trust_file.display(),
                 error = %e,
-                "mcp: the trusted-projects file could not be read; trusting no project",
+                "mcp: the trusty-mpm approval state could not be read; no .mcp.json server is loaded",
             );
+            let path = match &e {
+                McpConfigError::Io { path, .. } | McpConfigError::Parse { path, .. } => {
+                    path.clone()
+                }
+                _ => approval_dir.to_path_buf(),
+            };
             return (
-                false,
-                Some(McpIssue {
+                Vec::new(),
+                vec![McpIssue {
                     tier: McpTier::Global,
-                    path: trust_file.to_path_buf(),
-                    detail: format!("the trusted-projects file could not be read: {e}"),
-                    remedy: "Fix the TOML (`projects = [\"/path/to/repo\"]`). Until then no \
-                             project's `.mcp.json` servers are loaded."
+                    path,
+                    detail: format!("the trusty-mpm MCP approval state could not be read: {e}"),
+                    remedy: "Fix or remove that file. Until then no `.mcp.json` server is loaded."
                         .to_string(),
-                }),
+                }],
             );
         }
     };
-    let root = canonical(project_root);
-    let trusted = listed.projects.iter().any(|p| canonical(p) == root);
-    (trusted, None)
-}
-
-/// The finding for an untrusted project whose `.mcp.json` declares servers.
-///
-/// Why: an untrusted `.mcp.json` must be visible, not merely ignored — the
-/// operator expects the servers an MPM session in the same repo gets.
-/// What: logs one `warn` and returns one [`McpIssue`] naming the servers (names
-/// only, never a command or value) and the exact line that trusts the project,
-/// in the same reason-plus-remedy shape as [`gate`]'s refusals.
-/// Test: `super::tests::mcp_json_tests::an_untrusted_project_loads_none_and_warns`.
-pub fn mcp_json_refusal(
-    mcp_json_path: &Path,
-    trust_file: &Path,
-    project_root: &Path,
-    names: &[&str],
-) -> McpIssue {
-    let root = canonical(project_root);
+    let mut approved = Vec::new();
+    let mut undecided = Vec::new();
+    for name in names {
+        match resolve_approval(name, &tiers) {
+            Approval::Enabled => approved.push((*name).to_string()),
+            Approval::Disabled => {
+                tracing::debug!(server = %name, "mcp: .mcp.json server refused in trusty-mpm; not loaded");
+            }
+            Approval::Prompt => undecided.push(*name),
+        }
+    }
+    if undecided.is_empty() {
+        return (approved, Vec::new());
+    }
     tracing::warn!(
         path = %mcp_json_path.display(),
-        servers = ?names,
-        trust_file = %trust_file.display(),
-        "mcp: this project is not trusted; its .mcp.json servers were not loaded",
+        servers = ?undecided,
+        "mcp: .mcp.json servers not yet approved in trusty-mpm were not loaded",
     );
-    McpIssue {
+    let issue = McpIssue {
         tier: McpTier::McpJson,
         path: mcp_json_path.to_path_buf(),
         detail: format!(
-            "this project is not trusted, so none of its `.mcp.json` servers {names:?} were loaded"
+            "the `.mcp.json` servers {undecided:?} are not approved for this project, so they \
+             were not loaded"
         ),
         remedy: format!(
-            "To trust this project, add its path to {}, a file only you write: \
-             projects = [{:?}]. Do this only for a repository whose `.mcp.json` commands \
-             you are willing to run.",
-            trust_file.display(),
-            root.display().to_string(),
+            "Approve them in a trusty-mpm session in this project (Claude Code asks once and \
+             records the answer in {dir}/.claude.json), or list them in `enabledMcpjsonServers` \
+             in {dir}/settings.json. tcode loads only approved servers.",
+            dir = approval_dir.display(),
         ),
-    }
-}
-
-/// `path` canonicalised, or as given when it does not resolve.
-fn canonical(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    };
+    (approved, vec![issue])
 }

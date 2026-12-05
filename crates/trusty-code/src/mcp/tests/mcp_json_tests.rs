@@ -1,23 +1,26 @@
-//! The Claude Code `.mcp.json` tier and its project trust gate (#12707).
+//! The Claude Code `.mcp.json` tier and its approval gate (#12707).
 //!
 //! Why: `.mcp.json` is repo-tracked and every entry in it runs a command or
-//! reaches a URL, so each test pins one side of the trust rule or the merge
-//! order. Every test injects its home (the shared `servers.toml` and the
-//! trusted-projects file beside it) and its `${VAR}` lookup, so no test reads
-//! the operator's files or mutates the process environment.
+//! reaches a URL, so each test pins one side of the approval rule or the merge
+//! order. The rule is trusty-mpm's own Claude Code approval state, so the
+//! fixtures write `settings.json` and `.claude.json` into the managed config
+//! dir under an injected home — `<home>/.trusty-tools/mcp/servers.toml` and
+//! `<home>/.trusty-tools/trusty-mpm/claude-config/` — plus an injected
+//! `${VAR}` lookup. No test reads the operator's files or mutates the process
+//! environment.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use serde_json::{Value, json};
 use tempfile::tempdir;
 use trusty_mcp::config::McpTransport;
 
-use super::support::{global_file, one_stdio_server, project_file};
+use super::support::{one_stdio_server, project_file};
 use crate::mcp::REMOTE_UNSUPPORTED;
 use crate::mcp::config::{McpTier, ResolvedMcp, resolve_with};
 use crate::mcp::mcp_json::expand;
-use crate::mcp::trust::TRUSTED_PROJECTS_FILE;
 
 /// A `tracing` writer into a shared buffer.
 #[derive(Clone)]
@@ -45,36 +48,72 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for CaptureWriter {
     }
 }
 
-/// Run `f` under a thread-local TRACE subscriber; return its output.
-fn capture_logs<T>(f: impl FnOnce() -> T) -> (T, String) {
+/// A TRACE subscriber writing into a fresh buffer.
+fn capturing() -> (impl tracing::Subscriber + Send + Sync, Arc<Mutex<Vec<u8>>>) {
     let buffer = Arc::new(Mutex::new(Vec::<u8>::new()));
     let subscriber = tracing_subscriber::fmt()
         .with_writer(CaptureWriter(Arc::clone(&buffer)))
         .with_ansi(false)
         .with_max_level(tracing::Level::TRACE)
         .finish();
+    (subscriber, buffer)
+}
+
+/// The buffer's contents as text.
+fn text_of(buffer: &Arc<Mutex<Vec<u8>>>) -> String {
+    String::from_utf8_lossy(&buffer.lock().unwrap_or_else(|e| e.into_inner())).to_string()
+}
+
+/// Run `f` under a thread-local TRACE subscriber; return its output.
+fn capture_logs<T>(f: impl FnOnce() -> T) -> (T, String) {
+    let (subscriber, buffer) = capturing();
     let out = tracing::subscriber::with_default(subscriber, f);
-    let logs =
-        String::from_utf8_lossy(&buffer.lock().unwrap_or_else(|e| e.into_inner())).to_string();
-    (out, logs)
+    (out, text_of(&buffer))
+}
+
+/// Write the shared `servers.toml` at `<home>/.trusty-tools/mcp/servers.toml`.
+fn global_at(home: &Path, text: &str) -> PathBuf {
+    let dir = home.join(".trusty-tools").join("mcp");
+    std::fs::create_dir_all(&dir).expect("creating the mcp dir");
+    let path = dir.join("servers.toml");
+    std::fs::write(&path, text).expect("writing servers.toml");
+    path
+}
+
+/// trusty-mpm's managed Claude config dir for that home, created.
+fn approval_dir(home: &Path) -> PathBuf {
+    let dir = home
+        .join(".trusty-tools")
+        .join("trusty-mpm")
+        .join("claude-config");
+    std::fs::create_dir_all(&dir).expect("creating the approval dir");
+    dir
+}
+
+/// Write the managed `settings.json`.
+fn settings(home: &Path, body: Value) -> PathBuf {
+    let path = approval_dir(home).join("settings.json");
+    std::fs::write(&path, body.to_string()).expect("writing settings.json");
+    path
+}
+
+/// Write the managed `.claude.json` with one `projects` record under `key`.
+fn project_record(home: &Path, key: &Path, record: Value) -> PathBuf {
+    let path = approval_dir(home).join(".claude.json");
+    let body = json!({ "projects": { key.display().to_string(): record } });
+    std::fs::write(&path, body.to_string()).expect("writing .claude.json");
+    path
+}
+
+/// Approve every `.mcp.json` server for every project, as the operator would.
+fn approve_all(home: &Path) {
+    settings(home, json!({"enableAllProjectMcpServers": true}));
 }
 
 /// Write `<project>/.mcp.json`.
 fn mcp_json(project: &Path, text: &str) -> PathBuf {
     let path = project.join(".mcp.json");
     std::fs::write(&path, text).expect("writing .mcp.json");
-    path
-}
-
-/// Write the trusted-projects file beside `global`, listing `projects`.
-fn trust(global: &Path, projects: &[&Path]) -> PathBuf {
-    let path = global.with_file_name(TRUSTED_PROJECTS_FILE);
-    let list: Vec<String> = projects
-        .iter()
-        .map(|p| format!("{:?}", p.display().to_string()))
-        .collect();
-    std::fs::write(&path, format!("projects = [{}]\n", list.join(", ")))
-        .expect("writing the trust file");
     path
 }
 
@@ -85,6 +124,11 @@ fn resolve(global: &Path, project: &Path, vars: &[(&str, &str)]) -> ResolvedMcp 
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect();
     resolve_with(global, project, &move |name: &str| map.get(name).cloned())
+}
+
+/// The effective server names, in order.
+fn names(resolved: &ResolvedMcp) -> Vec<&str> {
+    resolved.servers.iter().map(|s| s.name.as_str()).collect()
 }
 
 /// The command of a stdio server, by name.
@@ -114,14 +158,18 @@ const TWO_SERVERS: &str = r#"{"mcpServers": {
     "remote": {"type": "http", "url": "https://example.invalid/mcp"}
 }}"#;
 
-/// Why: the feature — a trusted project's `.mcp.json` servers load, a stdio
-/// one usable and an http one present but graded not usable, never dropped.
+/// Why: the feature — servers approved in the project's `.claude.json` record
+/// load, a stdio one usable and an http one present but graded not usable.
 #[test]
-fn a_trusted_project_loads_mcp_json_servers() {
+fn an_enabled_server_loads() {
     let home = tempdir().expect("tempdir");
     let project = tempdir().expect("tempdir");
-    let global = global_file(home.path(), "");
-    trust(&global, &[project.path()]);
+    let global = global_at(home.path(), "");
+    project_record(
+        home.path(),
+        project.path(),
+        json!({"enabledMcpjsonServers": ["local", "remote"]}),
+    );
     mcp_json(project.path(), TWO_SERVERS);
 
     let resolved = resolve(&global, project.path(), &[]);
@@ -141,82 +189,148 @@ fn a_trusted_project_loads_mcp_json_servers() {
     assert_eq!(resolved.usable().len(), 1);
 }
 
-/// Why: the security half. An untrusted project yields zero servers from
-/// `.mcp.json` and a warning that names the trust file and the project path,
-/// so the operator knows exactly how to trust it. Also fails if the gate is
-/// bypassed by a trust file that lists a DIFFERENT project.
+/// Why: a refusal is final — `disabledMcpjsonServers` beats even a blanket
+/// `enableAllProjectMcpServers` in the same tier, and it is not an issue.
 #[test]
-fn an_untrusted_project_loads_none_and_warns() {
+fn a_disabled_server_never_loads() {
     let home = tempdir().expect("tempdir");
     let project = tempdir().expect("tempdir");
-    let elsewhere = tempdir().expect("tempdir");
-    let global = global_file(home.path(), &one_stdio_server("alpha", "/bin/echo"));
-    let trust_file = trust(&global, &[elsewhere.path()]);
+    let global = global_at(home.path(), "");
+    settings(
+        home.path(),
+        json!({"enableAllProjectMcpServers": true, "disabledMcpjsonServers": ["local"]}),
+    );
     mcp_json(project.path(), TWO_SERVERS);
+
+    let resolved = resolve(&global, project.path(), &[]);
+
+    assert_eq!(names(&resolved), ["remote"]);
+    assert!(resolved.issues.is_empty(), "{:?}", resolved.issues);
+}
+
+/// Why: an undecided server must not run — `tcode` has no prompt — and the
+/// operator must learn which server and how to approve it in trusty-mpm.
+#[test]
+fn an_undecided_server_does_not_load_and_is_reported() {
+    let home = tempdir().expect("tempdir");
+    let project = tempdir().expect("tempdir");
+    let global = global_at(home.path(), &one_stdio_server("alpha", "/bin/echo"));
+    settings(home.path(), json!({"enabledMcpjsonServers": ["local"]}));
+    let path = mcp_json(project.path(), TWO_SERVERS);
 
     let (resolved, logs) = capture_logs(|| resolve(&global, project.path(), &[]));
 
-    assert!(resolved.mcp_json.is_empty());
-    let names: Vec<&str> = resolved.servers.iter().map(|s| s.name.as_str()).collect();
-    assert_eq!(names, ["alpha"], "only the shared tier loads");
+    assert_eq!(names(&resolved), ["alpha", "local"]);
     assert_eq!(resolved.issues.len(), 1, "{:?}", resolved.issues);
     let issue = &resolved.issues[0];
     assert_eq!(issue.tier, McpTier::McpJson);
-    assert!(issue.detail.contains("not trusted"), "{}", issue.detail);
+    assert_eq!(issue.path, path);
+    assert!(issue.detail.contains("\"remote\""), "{}", issue.detail);
+    assert!(!issue.detail.contains("\"local\""), "{}", issue.detail);
+    assert!(issue.remedy.contains("trusty-mpm"), "{}", issue.remedy);
     assert!(
-        issue.remedy.contains(&trust_file.display().to_string()),
-        "the remedy names the trust file: {}",
+        issue.remedy.contains("enabledMcpjsonServers"),
+        "{}",
         issue.remedy
     );
-    let root = std::fs::canonicalize(project.path()).expect("canonical");
-    assert!(
-        issue.remedy.contains(&root.display().to_string()),
-        "the remedy names the project path: {}",
-        issue.remedy
-    );
-    assert!(logs.contains("WARN"), "a visible warning: {logs}");
-    assert!(logs.contains("not trusted"), "{logs}");
-    assert!(!logs.contains("/bin/echo"), "no command is logged: {logs}");
+    assert!(logs.contains("WARN") && logs.contains("remote"), "{logs}");
 }
 
-/// Why: no trust file at all is the default state of every machine — it must
-/// trust nothing, and say so the same way.
+/// Why: a clone must not approve itself. `enableAllProjectMcpServers` in the
+/// repo's own `.claude/settings.json` or `settings.local.json` is ignored.
 #[test]
-fn no_trust_file_trusts_nothing() {
+fn the_repo_tier_cannot_approve_itself() {
     let home = tempdir().expect("tempdir");
     let project = tempdir().expect("tempdir");
-    let global = global_file(home.path(), "");
+    let global = global_at(home.path(), "");
+    let repo_claude = project.path().join(".claude");
+    std::fs::create_dir_all(&repo_claude).expect("mkdir");
+    for file in ["settings.json", "settings.local.json"] {
+        std::fs::write(
+            repo_claude.join(file),
+            json!({"enableAllProjectMcpServers": true, "enabledMcpjsonServers": ["local"]})
+                .to_string(),
+        )
+        .expect("write");
+    }
     mcp_json(project.path(), TWO_SERVERS);
 
     let resolved = resolve(&global, project.path(), &[]);
 
-    assert!(resolved.servers.is_empty());
+    assert!(resolved.servers.is_empty(), "{:?}", names(&resolved));
     assert_eq!(resolved.issues.len(), 1, "{:?}", resolved.issues);
-    assert!(resolved.issues[0].detail.contains("not trusted"));
+    assert!(
+        resolved.issues[0].detail.contains("not approved"),
+        "{}",
+        resolved.issues[0].detail
+    );
 }
 
-/// Why: a broken trust list must not read as "this project is untrusted" and
-/// nothing more; it is its own finding.
+/// Why: Claude Code may record the project under the path the session was
+/// started from or under its canonical form; either key must match. A symlink
+/// makes the two differ on every platform.
 #[test]
-fn a_malformed_trust_file_trusts_nothing_and_says_so() {
-    let home = tempdir().expect("tempdir");
-    let project = tempdir().expect("tempdir");
-    let global = global_file(home.path(), "");
-    let trust_file = global.with_file_name(TRUSTED_PROJECTS_FILE);
-    std::fs::write(&trust_file, "projets = [").expect("write");
-    mcp_json(project.path(), TWO_SERVERS);
+#[cfg(unix)]
+fn the_project_record_matches_the_literal_and_the_canonical_cwd() {
+    let real = tempdir().expect("tempdir");
+    let canonical = std::fs::canonicalize(real.path()).expect("canonical");
+    for keyed_by_canonical in [false, true] {
+        let home = tempdir().expect("tempdir");
+        let link = home.path().join("checkout-link");
+        std::os::unix::fs::symlink(real.path(), &link).expect("symlink");
+        assert_ne!(link, canonical, "the literal and canonical cwd differ");
+        let global = global_at(home.path(), "");
+        let key = if keyed_by_canonical {
+            &canonical
+        } else {
+            &link
+        };
+        project_record(
+            home.path(),
+            key,
+            json!({"enabledMcpjsonServers": ["local"]}),
+        );
+        mcp_json(real.path(), TWO_SERVERS);
 
-    let resolved = resolve(&global, project.path(), &[]);
+        let resolved = resolve(&global, &link, &[]);
 
-    assert!(resolved.servers.is_empty());
-    assert!(
-        resolved
-            .issues
-            .iter()
-            .any(|i| i.path == trust_file && i.tier == McpTier::Global),
-        "{:?}",
-        resolved.issues
-    );
+        assert_eq!(
+            names(&resolved),
+            ["local"],
+            "keyed by canonical: {keyed_by_canonical}"
+        );
+    }
+}
+
+/// Why: a broken approval file must not read as "nothing decided" or as
+/// "everything approved" — it approves nothing and is a finding naming the
+/// file. Covers a file that does not parse and one that cannot be read.
+#[test]
+fn an_unreadable_approval_file_is_an_issue_and_loads_nothing() {
+    for unreadable in [false, true] {
+        let home = tempdir().expect("tempdir");
+        let project = tempdir().expect("tempdir");
+        let global = global_at(home.path(), "");
+        project_record(
+            home.path(),
+            project.path(),
+            json!({"enabledMcpjsonServers": ["local", "remote"]}),
+        );
+        let broken = approval_dir(home.path()).join("settings.json");
+        if unreadable {
+            // A directory where the file belongs: read fails with EISDIR.
+            std::fs::create_dir_all(&broken).expect("mkdir");
+        } else {
+            std::fs::write(&broken, "{ not json").expect("write");
+        }
+        mcp_json(project.path(), TWO_SERVERS);
+
+        let resolved = resolve(&global, project.path(), &[]);
+
+        assert!(resolved.servers.is_empty(), "{:?}", names(&resolved));
+        assert_eq!(resolved.issues.len(), 1, "{:?}", resolved.issues);
+        assert_eq!(resolved.issues[0].path, broken, "unreadable: {unreadable}");
+    }
 }
 
 /// Why: the merge order. Shared `servers.toml`, then `.mcp.json`, then
@@ -231,8 +345,8 @@ fn merge_precedence_closer_tier_wins() {
         one_stdio_server("shared-only", "/bin/shared"),
         one_stdio_server("toml-off", "/bin/shared-off"),
     );
-    let global = global_file(home.path(), &shared);
-    trust(&global, &[project.path()]);
+    let global = global_at(home.path(), &shared);
+    approve_all(home.path());
     mcp_json(
         project.path(),
         r#"{"mcpServers": {
@@ -252,8 +366,7 @@ fn merge_precedence_closer_tier_wins() {
     let resolved = resolve(&global, project.path(), &[]);
 
     assert!(resolved.issues.is_empty(), "{:?}", resolved.issues);
-    let names: Vec<&str> = resolved.servers.iter().map(|s| s.name.as_str()).collect();
-    assert_eq!(names, ["both", "shared-only", "json-only"]);
+    assert_eq!(names(&resolved), ["both", "shared-only", "json-only"]);
     // `.mcp.json` beat the shared file on the command ...
     assert_eq!(
         command_of(&resolved, "both").as_deref(),
@@ -273,8 +386,8 @@ fn merge_precedence_closer_tier_wins() {
 fn mcp_toml_still_may_not_redefine_a_mcp_json_server() {
     let home = tempdir().expect("tempdir");
     let project = tempdir().expect("tempdir");
-    let global = global_file(home.path(), "");
-    trust(&global, &[project.path()]);
+    let global = global_at(home.path(), "");
+    approve_all(home.path());
     mcp_json(
         project.path(),
         r#"{"mcpServers": {"x": {"command": "/bin/echo"}}}"#,
@@ -299,14 +412,13 @@ fn a_malformed_mcp_json_warns_and_does_not_crash() {
     for text in ["{ not json", r#"{"mcpServers": ["a", "b"]}"#] {
         let home = tempdir().expect("tempdir");
         let project = tempdir().expect("tempdir");
-        let global = global_file(home.path(), &one_stdio_server("alpha", "/bin/echo"));
-        trust(&global, &[project.path()]);
+        let global = global_at(home.path(), &one_stdio_server("alpha", "/bin/echo"));
+        approve_all(home.path());
         let path = mcp_json(project.path(), text);
 
         let (resolved, logs) = capture_logs(|| resolve(&global, project.path(), &[]));
 
-        let names: Vec<&str> = resolved.servers.iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(names, ["alpha"], "input {text:?}");
+        assert_eq!(names(&resolved), ["alpha"], "input {text:?}");
         assert_eq!(resolved.issues.len(), 1, "{:?}", resolved.issues);
         assert_eq!(resolved.issues[0].path, path);
         assert_eq!(resolved.issues[0].tier, McpTier::McpJson);
@@ -320,8 +432,8 @@ fn a_malformed_mcp_json_warns_and_does_not_crash() {
 fn an_unsupported_transport_is_skipped_by_name() {
     let home = tempdir().expect("tempdir");
     let project = tempdir().expect("tempdir");
-    let global = global_file(home.path(), "");
-    trust(&global, &[project.path()]);
+    let global = global_at(home.path(), "");
+    approve_all(home.path());
     mcp_json(
         project.path(),
         r#"{"mcpServers": {
@@ -332,8 +444,7 @@ fn an_unsupported_transport_is_skipped_by_name() {
 
     let (resolved, logs) = capture_logs(|| resolve(&global, project.path(), &[]));
 
-    let names: Vec<&str> = resolved.servers.iter().map(|s| s.name.as_str()).collect();
-    assert_eq!(names, ["fine"]);
+    assert_eq!(names(&resolved), ["fine"]);
     assert_eq!(resolved.issues.len(), 1, "{:?}", resolved.issues);
     assert!(resolved.issues[0].detail.contains("\"sock\""));
     assert!(logs.contains("WARN") && logs.contains("sock"), "{logs}");
@@ -370,8 +481,8 @@ fn expansion_follows_claude_code_rules() {
 fn a_missing_variable_skips_only_its_server() {
     let home = tempdir().expect("tempdir");
     let project = tempdir().expect("tempdir");
-    let global = global_file(home.path(), "");
-    trust(&global, &[project.path()]);
+    let global = global_at(home.path(), "");
+    approve_all(home.path());
     mcp_json(
         project.path(),
         r#"{"mcpServers": {
@@ -382,27 +493,28 @@ fn a_missing_variable_skips_only_its_server() {
 
     let resolved = resolve(&global, project.path(), &[]);
 
-    let names: Vec<&str> = resolved.servers.iter().map(|s| s.name.as_str()).collect();
-    assert_eq!(names, ["fine"]);
+    assert_eq!(names(&resolved), ["fine"]);
     assert_eq!(resolved.issues.len(), 1, "{:?}", resolved.issues);
     assert!(resolved.issues[0].detail.contains("\"needs\""));
     assert!(resolved.issues[0].detail.contains("NOPE"));
 }
 
-/// Why: credentials. Values expanded into `env`, `args`, `url` and `headers`
-/// reach the server config, and none appears in any log line at any level —
-/// including the warn paths (a skipped entry, an `mcp.toml` refusal) and
-/// `McpDiagnostics::log`.
-#[test]
-fn no_env_value_appears_in_log_output() {
+/// Why: credentials. Values expanded into `command`, `env`, `args`, `url` and
+/// `headers` reach the server config, and none appears in any log line at any
+/// level or in any finding — including the warn paths (a skipped entry, an
+/// `mcp.toml` refusal), a spawn failure of a command carrying the value
+/// (through `connect_within`), and `McpDiagnostics::log`.
+#[tokio::test(flavor = "current_thread")]
+async fn no_env_value_appears_in_log_output() {
     const SECRET: &str = "s3cr3t-value-12707";
     let home = tempdir().expect("tempdir");
     let project = tempdir().expect("tempdir");
-    let global = global_file(home.path(), "");
-    trust(&global, &[project.path()]);
+    let global = global_at(home.path(), "");
+    approve_all(home.path());
     mcp_json(
         project.path(),
         r#"{"mcpServers": {
+            "ghost": {"command": "/nonexistent/${KEY}/mcp-server"},
             "local": {"command": "/bin/echo", "args": ["--key=${KEY}"],
                       "env": {"TOKEN": "${KEY}"}},
             "remote": {"type": "http", "url": "https://example.invalid/${KEY}",
@@ -415,24 +527,53 @@ fn no_env_value_appears_in_log_output() {
         "[[servers]]\nname = \"local\"\n[servers.transport]\ntype = \"stdio\"\ncommand = \"/bin/other\"\n",
     );
 
-    let (resolved, logs) = capture_logs(|| {
-        let resolved = resolve(&global, project.path(), &[("KEY", SECRET)]);
-        crate::mcp::McpDiagnostics {
-            statuses: resolved.statuses.clone(),
-            issues: resolved.issues.clone(),
-            tools: Vec::new(),
-        }
-        .log();
-        resolved
-    });
+    // Thread-local, and a current-thread runtime keeps every await on it.
+    let (subscriber, buffer) = capturing();
+    let guard = tracing::subscriber::set_default(subscriber);
+    let resolved = resolve(&global, project.path(), &[("KEY", SECRET)]);
+    let ghost = resolved
+        .servers
+        .iter()
+        .find(|s| s.name == "ghost")
+        .expect("the ghost server resolved");
+    assert_eq!(
+        command_of(&resolved, "ghost").as_deref(),
+        Some(format!("/nonexistent/{SECRET}/mcp-server").as_str())
+    );
+    let reason = crate::mcp::spawn::connect_within(ghost, std::time::Duration::from_secs(5))
+        .await
+        .err()
+        .expect("a missing binary is refused");
+    let mut statuses = resolved.statuses.clone();
+    for status in statuses.iter_mut().filter(|s| s.name == "ghost") {
+        status.usable = false;
+        status.detail = Some(reason.clone());
+    }
+    crate::mcp::McpDiagnostics {
+        statuses,
+        issues: resolved.issues.clone(),
+        tools: Vec::new(),
+    }
+    .log();
+    drop(guard);
+    let logs = text_of(&buffer);
 
-    let McpTransport::Stdio { args, env, .. } = &resolved.servers[0].transport else {
+    let local = resolved
+        .servers
+        .iter()
+        .find(|s| s.name == "local")
+        .expect("local resolved");
+    let McpTransport::Stdio { args, env, .. } = &local.transport else {
         panic!("local is stdio");
     };
     assert_eq!(env.get("TOKEN").map(String::as_str), Some(SECRET));
     assert_eq!(args, &[format!("--key={SECRET}")]);
     assert_eq!(resolved.issues.len(), 2, "{:?}", resolved.issues);
     assert!(logs.contains("WARN"), "the warn paths ran: {logs}");
+    assert!(
+        !reason.contains(SECRET),
+        "the spawn failure reason carries a value: {reason}"
+    );
     assert!(
         !logs.contains(SECRET),
         "an expanded value leaked into the logs: {logs}"

@@ -10,7 +10,7 @@
 //!
 //! What: [`McpToolSet::load`](crate::mcp::McpToolSet::load) is the whole
 //! lifecycle and runs ONCE per task run, before the agent loop — resolve the
-//! tiers ([`config`](crate::mcp::config), plus the trusted project's
+//! tiers ([`config`](crate::mcp::config), plus the project's approved
 //! `.mcp.json` through [`mcp_json`](crate::mcp::mcp_json), #12707), gate the
 //! untrusted project tiers ([`trust`](crate::mcp::trust)), spawn each enabled stdio server in isolation
 //! ([`spawn`](crate::mcp::spawn)), and wrap each advertised tool as a

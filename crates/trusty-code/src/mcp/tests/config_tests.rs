@@ -280,3 +280,26 @@ fn shared_servers_path_from_follows_the_config_dir() {
     let err = crate::mcp::shared_servers_path_from(broken).expect_err("refused");
     assert!(err.contains("install.toml"), "{err}");
 }
+
+/// Why: #12707 — the approval state `tcode` gates `.mcp.json` on must be the
+/// one in trusty-mpm's managed Claude config dir for THIS install, so the dir
+/// derived from the shared `servers.toml` path must equal the one
+/// `trusty_common::install_paths` resolves, including a moved config dir.
+#[test]
+fn mpm_approval_dir_follows_install_paths() {
+    use trusty_common::install_paths::{InstallPaths, PathOverrides};
+    let home = tempfile::tempdir().expect("tempdir");
+    let paths = InstallPaths::resolve_with(
+        |name| (name == "TRUSTY_MPM_CONFIG_DIR").then(|| "/srv/cfg".to_string()),
+        home.path(),
+        &PathOverrides::default(),
+    )
+    .expect("resolved");
+    let servers = crate::mcp::shared_servers_path_from(Ok(paths.clone())).expect("resolved");
+    let want = crate::mcp::trust::mpm_claude_config_dir(&paths.tools_dir());
+    assert_eq!(crate::mcp::trust::approval_dir_for(&servers), want);
+    assert_eq!(
+        want,
+        std::path::PathBuf::from("/srv/cfg/.trusty-tools/trusty-mpm/claude-config")
+    );
+}

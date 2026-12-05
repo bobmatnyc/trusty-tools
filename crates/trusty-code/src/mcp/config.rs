@@ -15,13 +15,13 @@
 //! (ADR-0060 decision 5). Nothing here does precedence arithmetic of its own.
 //!
 //! #12707 adds a third tier between the two: the project's Claude Code
-//! `.mcp.json` ([`super::mcp_json`]), loaded only when the project is trusted
-//! ([`super::trust::project_is_trusted`]). Merge order, furthest first — on a
-//! same-name server the CLOSER tier wins:
+//! `.mcp.json` ([`super::mcp_json`]), each server loaded only when trusty-mpm's
+//! Claude Code approval state approves it ([`super::trust::mcp_json_approvals`]).
+//! Merge order, furthest first — on a same-name server the CLOSER tier wins:
 //!
 //! 1. `~/.trusty-tools/mcp/servers.toml` (the operator's shared file);
-//! 2. `<project>/.mcp.json`, only when the project is trusted — a server of
-//!    the same name replaces the shared entry wholesale;
+//! 2. `<project>/.mcp.json`, approved servers only — a server of the same
+//!    name replaces the shared entry wholesale;
 //! 3. `<project>/.trusty-code/mcp.toml` — enables and disables only, gated by
 //!    content against tiers 1 and 2 combined ([`super::trust::gate`]).
 //!
@@ -67,7 +67,7 @@ impl McpTier {
     /// A stable lowercase token for logs and diagnostics.
     ///
     /// Test: `super::tests::config_tests::tier_tokens_are_stable`,
-    /// `super::tests::mcp_json_tests::a_trusted_project_loads_mcp_json_servers`.
+    /// `super::tests::mcp_json_tests::an_enabled_server_loads`.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Global => "global",
@@ -170,8 +170,8 @@ impl ProjectOverrides {
 pub struct ResolvedMcp {
     /// The global tier, before overrides.
     pub global: Vec<McpServerConfig>,
-    /// The trusted project's `.mcp.json` servers, decoded and expanded; empty
-    /// when the project is untrusted (#12707).
+    /// The project's APPROVED `.mcp.json` servers, decoded and expanded
+    /// (#12707).
     pub mcp_json: Vec<McpServerConfig>,
     /// The project's own table, as parsed.
     pub overrides: ProjectOverrides,
@@ -338,16 +338,17 @@ pub fn resolve_with(
     }
 }
 
-/// Read, trust-gate, decode and expand `<project>/.mcp.json`.
+/// Read, approval-gate, decode and expand `<project>/.mcp.json`.
 ///
-/// Why: #12707 — the file is read before the trust check only to know whether
-/// it declares anything; nothing is decoded or expanded for an untrusted
-/// project, so its contents never reach a resolver, a spawn or a log line.
-/// What: no file, or no servers in it, is no servers and no issue. Untrusted:
-/// zero servers plus [`super::trust::mcp_json_refusal`]. Trusted: every entry
-/// that decodes and expands.
-/// Test: `super::tests::mcp_json_tests::a_trusted_project_loads_mcp_json_servers`,
-/// `super::tests::mcp_json_tests::an_untrusted_project_loads_none_and_warns`.
+/// Why: #12707 — the file is read before the approval check only to learn the
+/// declared names; an entry that is not approved is never decoded or expanded,
+/// so its contents never reach a resolver, a spawn or a log line.
+/// What: no file, or no servers in it, is no servers and no issue. Otherwise
+/// [`super::trust::mcp_json_approvals`] decides per name against trusty-mpm's
+/// approval state (in [`super::trust::approval_dir_for`] `global_path`), and
+/// only the approved entries are decoded.
+/// Test: `super::tests::mcp_json_tests::an_enabled_server_loads`,
+/// `super::tests::mcp_json_tests::an_undecided_server_does_not_load_and_is_reported`.
 fn load_mcp_json(
     global_path: &Path,
     project_root: &Path,
@@ -355,24 +356,17 @@ fn load_mcp_json(
     issues: &mut Vec<McpIssue>,
 ) -> Vec<McpServerConfig> {
     let path = super::mcp_json::path_for(project_root);
-    let (entries, read_issues) = super::mcp_json::read_entries(&path);
+    let (mut entries, read_issues) = super::mcp_json::read_entries(&path);
     issues.extend(read_issues);
     if entries.is_empty() {
         return Vec::new();
     }
-    let trust_file = super::trust::trusted_projects_path(global_path);
-    let (trusted, trust_issue) = super::trust::project_is_trusted(&trust_file, project_root);
-    issues.extend(trust_issue);
-    if !trusted {
-        let names: Vec<&str> = entries.iter().map(|(name, _)| name.as_str()).collect();
-        issues.push(super::trust::mcp_json_refusal(
-            &path,
-            &trust_file,
-            project_root,
-            &names,
-        ));
-        return Vec::new();
-    }
+    let approval_dir = super::trust::approval_dir_for(global_path);
+    let names: Vec<&str> = entries.iter().map(|(name, _)| name.as_str()).collect();
+    let (approved, approval_issues) =
+        super::trust::mcp_json_approvals(&approval_dir, project_root, &path, &names);
+    issues.extend(approval_issues);
+    entries.retain(|(name, _)| approved.contains(name));
     let (servers, decode_issues) = super::mcp_json::decode(&path, &entries, env);
     issues.extend(decode_issues);
     servers
