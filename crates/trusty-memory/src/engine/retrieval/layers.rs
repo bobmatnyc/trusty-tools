@@ -40,7 +40,7 @@
 //! Cost of the choice: an expired drawer keeps its row and its vector slot
 //! until a sweep runs. That is storage, not correctness.
 
-use super::candidates::search_live_candidates;
+use super::candidates::{ScoreOn, search_live_candidates};
 use super::embedder::shared_embedder;
 use super::handle::PalaceHandle;
 use super::id_tokens::query_id_tokens;
@@ -372,6 +372,34 @@ pub(crate) async fn retrieve_l2_scoped(
     scope: &RecallScope,
     top_k: usize,
 ) -> Result<Vec<RecallResult>> {
+    retrieve_l2_on(handle, ScoreOn::Caller, embedder, query, scope, top_k).await
+}
+
+/// [`retrieve_l2_scoped`] with the candidate scoring on the blocking pool.
+///
+/// Why (#12757): the rulings leg runs as an async task; scoring takes the
+/// drawer lock synchronously and must not stall a worker on a hung palace.
+/// Test: `the_rulings_leg_completes_on_a_one_thread_blocking_pool`.
+pub(crate) async fn retrieve_l2_pooled(
+    handle: &Arc<PalaceHandle>,
+    embedder: &dyn Embedder,
+    query: &str,
+    scope: &RecallScope,
+    top_k: usize,
+) -> Result<Vec<RecallResult>> {
+    let score_on = ScoreOn::BlockingPool(handle);
+    retrieve_l2_on(handle, score_on, embedder, query, scope, top_k).await
+}
+
+/// The L2 body behind [`retrieve_l2_scoped`] and [`retrieve_l2_pooled`].
+async fn retrieve_l2_on(
+    handle: &PalaceHandle,
+    score_on: ScoreOn<'_>,
+    embedder: &dyn Embedder,
+    query: &str,
+    scope: &RecallScope,
+    top_k: usize,
+) -> Result<Vec<RecallResult>> {
     if top_k == 0 {
         return Ok(Vec::new());
     }
@@ -405,6 +433,7 @@ pub(crate) async fn retrieve_l2_scoped(
     // #9390: refills past expired slots, which ADR-0028 D6 never deletes.
     let mut results = search_live_candidates(
         handle,
+        score_on,
         &query_vec,
         overfetch,
         top_k,
@@ -498,8 +527,17 @@ pub(crate) async fn retrieve_l3_scoped(
         top_k
     };
     // #9390: refills past expired slots, as L2 does.
-    let mut results =
-        search_live_candidates(handle, &query_vec, fetch, top_k, &gate, &query_tokens, 3).await?;
+    let mut results = search_live_candidates(
+        handle,
+        ScoreOn::Caller,
+        &query_vec,
+        fetch,
+        top_k,
+        &gate,
+        &query_tokens,
+        3,
+    )
+    .await?;
 
     // #9280: id tiebreak, so tied drawers rank the same on every open.
     results.sort_by(rank_order);

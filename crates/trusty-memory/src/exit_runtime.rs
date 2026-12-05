@@ -41,6 +41,14 @@ pub const EXIT_MARGIN: Duration = Duration::from_secs(1);
 /// parks one more thread per request, up to 512. 64 is four per core on the
 /// 16-core reference host and well above the nested blocking waits (one
 /// rulings search per palace); work past it queues.
+/// Trade-off: a parked thread is not freed by the cap. `begin_write` waits
+/// without a bound for a live writer (`engine::store::write_deadline` starts
+/// its clock only once the lock is granted), so 64 requests stuck behind one
+/// stalled write hold every thread, and all other blocking work, including
+/// every other palace's redb reads and the deep health probe, waits in the
+/// queue until that write ends. Without the cap the same stall grows to 512
+/// threads first. No code path may hold a pool thread while it waits on other
+/// pool work; that would deadlock a full pool (#12757).
 /// What: passed to `Builder::max_blocking_threads` in [`block_on_bounded`].
 /// Test: `the_runtime_caps_concurrent_blocking_threads_at_max_blocking_threads`.
 pub const MAX_BLOCKING_THREADS: usize = 64;
