@@ -81,11 +81,12 @@ fn home() -> Home {
     );
     put_file(&open_session, FIXTURE, open_time());
     let opts = ArchiveOptions {
-        claude_projects: projects,
+        claude_projects: vec![projects],
         prompt_log_dir: logs.clone(),
         ledger_path: logs.join(".archive-ledger.jsonl"),
-        state_dir: tmp.path().join("state"),
+        manifest_path: tmp.path().join("state/manifest.json"),
         host: "Test-Host.local".to_string(),
+        machine_id: "ABC123def456".to_string(),
         key_prefix: "team".to_string(),
         min_age_days: 1,
         now: now(),
@@ -113,6 +114,20 @@ struct TestDest {
     inner: ObjectStoreDestination,
     fail_on: Option<&'static str>,
     puts: Mutex<Vec<(String, Bytes)>>,
+    /// Refuse every read, as an `s3:PutObject`-only role does (F3).
+    write_only: bool,
+}
+
+impl TestDest {
+    fn refuse_read(&self, op: &str, key: &str) -> Result<(), DrainError> {
+        if self.write_only {
+            return Err(DrainError::Manifest {
+                key: key.to_string(),
+                reason: format!("AccessDenied: {op}"),
+            });
+        }
+        Ok(())
+    }
 }
 
 #[async_trait::async_trait]
@@ -131,12 +146,15 @@ impl LogDestination for TestDest {
         self.inner.put(key, body, meta).await
     }
     async fn head(&self, key: &str) -> Result<Option<ObjectMeta>, DrainError> {
+        self.refuse_read("head", key)?;
         self.inner.head(key).await
     }
     async fn get(&self, key: &str) -> Result<Option<Bytes>, DrainError> {
+        self.refuse_read("get", key)?;
         self.inner.get(key).await
     }
     async fn list(&self, prefix: &str) -> Result<Vec<ObjectMeta>, DrainError> {
+        self.refuse_read("list", prefix)?;
         self.inner.list(prefix).await
     }
     async fn delete(&self, key: &str) -> Result<(), DrainError> {
@@ -152,6 +170,7 @@ async fn test_dest(root: &Path, fail_on: Option<&'static str>) -> TestDest {
         inner: file_dest(root).await,
         fail_on,
         puts: Mutex::new(Vec::new()),
+        write_only: false,
     }
 }
 
@@ -202,16 +221,18 @@ async fn object_keys_follow_the_v1_layout() {
     let report = run(&h.opts, None).await.expect("dry run");
     let keys: Vec<&str> = report.planned.iter().map(|(_, k)| k.as_str()).collect();
     assert!(
-        keys.contains(&"v1/test-host/-Users-me-proj/2026/12/03/s-1.jsonl.gz"),
-        "{keys:?}"
-    );
-    assert!(
-        keys.contains(&"v1/test-host/-Users-me-proj/2026/12/03/s-1/subagents/agent-abc.jsonl.gz"),
+        keys.contains(&"v1/test-host-abc123def456/-Users-me-proj/2026/12/03/s-1.jsonl.gz"),
         "{keys:?}"
     );
     assert!(
         keys.contains(
-            &"v1/test-host/trusty-memory-prompt-log/2026/12/02/enriched-prompts.2026-12-02.jsonl.gz"
+            &"v1/test-host-abc123def456/-Users-me-proj/2026/12/03/s-1/subagents/agent-abc.jsonl.gz"
+        ),
+        "{keys:?}"
+    );
+    assert!(
+        keys.contains(
+            &"v1/test-host-abc123def456/trusty-memory-prompt-log/2026/12/02/enriched-prompts.2026-12-02.jsonl.gz"
         ),
         "{keys:?}"
     );
@@ -226,8 +247,9 @@ async fn ledger_line_is_written_only_after_a_confirmed_put() {
     assert!(report.errors.is_empty(), "{:?}", report.errors);
     assert_eq!(report.uploaded, 3);
 
+    // Only the prompt-log upload is recorded in the prompt-log ledger.
     let lines = ledger_lines(&h.opts.ledger_path);
-    assert_eq!(lines.len(), 3);
+    assert_eq!(lines.len(), 1, "{lines:?}");
     let log_line = lines
         .iter()
         .find(|l| l.file == "enriched-prompts.2026-12-02.jsonl")
@@ -235,7 +257,7 @@ async fn ledger_line_is_written_only_after_a_confirmed_put() {
     assert_eq!(log_line.sha256, sha_hex(&h.prompt_log));
     assert_eq!(
         log_line.key,
-        "team/v1/test-host/trusty-memory-prompt-log/2026/12/02/enriched-prompts.2026-12-02.jsonl.gz"
+        "team/v1/test-host-abc123def456/trusty-memory-prompt-log/2026/12/02/enriched-prompts.2026-12-02.jsonl.gz"
     );
     // Every ledger key names an object the destination holds.
     for line in &lines {
@@ -250,7 +272,7 @@ async fn ledger_line_is_written_only_after_a_confirmed_put() {
     let again = run(&h.opts, Some(&dest)).await.expect("second run");
     assert_eq!(again.uploaded, 0);
     assert_eq!(again.skipped_unchanged, 3);
-    assert_eq!(ledger_lines(&h.opts.ledger_path).len(), 3);
+    assert_eq!(ledger_lines(&h.opts.ledger_path).len(), 1);
 }
 
 #[tokio::test]
@@ -260,12 +282,10 @@ async fn failed_put_writes_no_ledger_line() {
     let dest = test_dest(dest_root.path(), Some("trusty-memory-prompt-log")).await;
     let report = run(&h.opts, Some(&dest)).await.expect("run");
     assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
+    assert_eq!(report.uploaded, 2, "the two transcripts still upload");
     let lines = ledger_lines(&h.opts.ledger_path);
-    assert_eq!(lines.len(), 2, "the two transcripts only");
     assert!(
-        lines
-            .iter()
-            .all(|l| !l.file.starts_with("enriched-prompts.")),
+        lines.is_empty(),
         "a failed put must leave no line for the prompt log: {lines:?}"
     );
 }
@@ -278,7 +298,7 @@ async fn dry_run_uploads_and_records_nothing() {
     assert_eq!(report.planned.len(), 3);
     assert_eq!(report.uploaded, 0);
     assert!(!h.opts.ledger_path.exists(), "no ledger on a dry run");
-    assert!(!h.opts.state_dir.exists(), "no manifest cache on a dry run");
+    assert!(!h.opts.manifest_path.exists(), "no manifest on a dry run");
 }
 
 #[tokio::test]
@@ -341,4 +361,114 @@ async fn uploaded_bytes_carry_no_seeded_secret() {
         .1;
     assert!(session.contains("\"type\":\"assistant\""));
     assert!(session.contains("I saw [REDACTED:"), "{session}");
+}
+
+/// F1: transcripts under tm's managed config dir and under `~/.claude` are
+/// both found, and a root reached twice (a symlink to the first) adds nothing.
+#[test]
+fn discover_reads_both_roots_once() {
+    let h = home();
+    let managed = h
+        ._tmp
+        .path()
+        .join(".trusty-tools/trusty-mpm/claude-config/projects");
+    let managed_session = managed.join("-Users-me-other/s-2.jsonl");
+    put_file(&managed_session, FIXTURE, closed_time());
+    let alias = h._tmp.path().join("alias-projects");
+    std::os::unix::fs::symlink(&h.opts.claude_projects[0], &alias).expect("symlink");
+    let roots = vec![managed, h.opts.claude_projects[0].clone(), alias];
+    let found = sources::discover(&roots, &h.opts.prompt_log_dir, now(), 1);
+    let paths: Vec<&Path> = found.iter().map(|f| f.path.as_path()).collect();
+    assert_eq!(
+        paths.len(),
+        4,
+        "3 from ~/.claude once, 1 managed: {paths:?}"
+    );
+    assert!(paths.contains(&managed_session.as_path()));
+    assert!(paths.contains(&h.session.as_path()));
+}
+
+/// F2: a second run over unchanged files skips them on their stat alone. The
+/// sources are made unreadable first, so any read would surface as an error.
+#[tokio::test]
+async fn second_run_with_no_changes_reads_no_source() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = home();
+    let dest_root = tempfile::tempdir().expect("tempdir");
+    let dest = test_dest(dest_root.path(), None).await;
+    let first = run(&h.opts, Some(&dest)).await.expect("first run");
+    assert_eq!(first.uploaded, 3);
+    assert!(h.opts.manifest_path.exists(), "the local manifest is saved");
+
+    let sources = [&h.session, &h.subagent, &h.prompt_log];
+    for path in sources {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+    }
+    let second = run(&h.opts, Some(&dest)).await;
+    for path in sources {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+    }
+    let second = second.expect("second run");
+    assert!(
+        second.errors.is_empty(),
+        "a source was read: {:?}",
+        second.errors
+    );
+    assert_eq!(second.uploaded, 0);
+    assert_eq!(second.skipped_unchanged, 3);
+    assert!(second.planned.is_empty(), "nothing was prepared");
+}
+
+/// F3: under a write-only uploader (`get`, `head` and `list` refused) the run
+/// still uploads every file and writes the prompt-log ledger line.
+#[tokio::test]
+async fn write_only_destination_still_uploads_and_records() {
+    let h = home();
+    let dest_root = tempfile::tempdir().expect("tempdir");
+    let mut dest = test_dest(dest_root.path(), None).await;
+    dest.write_only = true;
+    let report = run(&h.opts, Some(&dest)).await.expect("run");
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert_eq!(report.uploaded, 3);
+    assert_eq!(ledger_lines(&h.opts.ledger_path).len(), 1);
+
+    let again = run(&h.opts, Some(&dest)).await.expect("second run");
+    assert_eq!(
+        again.uploaded, 0,
+        "the local manifest alone decides the skip"
+    );
+}
+
+/// M3: the id is minted once and reused; another machine (another state dir)
+/// gets another id, so the two never share a key prefix.
+#[test]
+fn machine_id_is_stable_and_differs_between_machines() {
+    let a = tempfile::tempdir().expect("tempdir");
+    let b = tempfile::tempdir().expect("tempdir");
+    assert_eq!(machine::machine_id(a.path(), false).expect("read"), None);
+    let first = machine::machine_id(a.path(), true)
+        .expect("mint")
+        .expect("id");
+    let again = machine::machine_id(a.path(), true)
+        .expect("read")
+        .expect("id");
+    assert_eq!(first, again, "stable across runs");
+    let other = machine::machine_id(b.path(), true)
+        .expect("mint")
+        .expect("id");
+    assert_ne!(first, other);
+
+    let ta = target("MacBook-Pro.local", &first);
+    let tb = target("MacBook-Pro.local", &other);
+    assert_ne!(ta.object_key("x"), tb.object_key("x"));
+    assert!(ta.object_key("x").starts_with("v1/macbook-pro-"));
+}
+
+#[test]
+fn manifest_path_differs_per_destination() {
+    let dir = Path::new("/state");
+    let a = manifest_path(dir, "s3://a (profile p)");
+    assert_eq!(a, manifest_path(dir, "s3://a (profile p)"));
+    assert_ne!(a, manifest_path(dir, "s3://b (profile p)"));
+    assert!(a.starts_with(dir));
 }

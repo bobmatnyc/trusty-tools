@@ -3,9 +3,10 @@
 //! Why: the archive core takes every path as a parameter so tests never touch
 //! the real home; this file is the one place that resolves the real paths and
 //! the `archive:` config section.
-//! What: resolves `~/.claude/projects`, the prompt-log directory (the same
+//! What: resolves the Claude `projects` roots, the prompt-log directory (the same
 //! `TRUSTY_MEMORY_PROMPT_LOG_DIR` / `<trusty-memory data root>/logs` rule
-//! trusty-memory uses), the manifest cache under the framework root, and the
+//! trusty-memory uses), the local manifest and machine id under the framework
+//! root, and the
 //! destination; runs one pass; prints a summary. Exits non-zero when the
 //! config is incomplete or any file failed.
 //! Test: `cli_parses_archive_run_and_dry_run`; the run itself is covered by
@@ -16,7 +17,6 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use trusty_common::log_drain::ObjectStoreDestination;
 use trusty_mpm::core::archive::{self, ArchiveOptions, ArchiveReport};
-use trusty_mpm::core::trusty_tools_config::archive::LEDGER_FILENAME;
 use trusty_mpm::core::trusty_tools_config::{TrustyToolsConfig, resolve_archive};
 
 use crate::cli::ArchiveAction;
@@ -35,22 +35,19 @@ pub(crate) async fn run(action: ArchiveAction) -> anyhow::Result<()> {
     let prompt_log_dir = prompt_log_dir()?;
     let config = TrustyToolsConfig::load();
     let resolved = resolve_archive(config.archive.as_ref(), &prompt_log_dir, Some(&home))?;
-    if resolved.ledger_path != prompt_log_dir.join(LEDGER_FILENAME) {
-        eprintln!(
-            "warning: archive.ledger_path is {}; trusty-memory reads the ledger only at {}, \
-             so it will not prune any prompt-log file",
-            resolved.ledger_path.display(),
-            prompt_log_dir.join(LEDGER_FILENAME).display()
-        );
-    }
     let state_dir = trusty_mpm::core::config_base::framework_root_dir()
         .context("cannot resolve the trusty-mpm framework root")?
         .join("archive");
+    // #12739 (M3): a dry run never mints the id; it shows a placeholder.
+    let machine_id = archive::machine::machine_id(&state_dir, !dry_run)
+        .with_context(|| format!("writing the machine id under {}", state_dir.display()))?
+        .unwrap_or_else(|| "unassigned".to_string());
     let opts = ArchiveOptions {
-        claude_projects: home.join(".claude").join("projects"),
+        claude_projects: claude_projects_roots(&home),
         prompt_log_dir,
         ledger_path: resolved.ledger_path.clone(),
-        state_dir,
+        manifest_path: archive::manifest_path(&state_dir, &resolved.destination_display),
+        machine_id,
         host: trusty_mpm::core::build_lease::census::host_name(),
         key_prefix: resolved.prefix.clone(),
         min_age_days: resolved.min_age_days,
@@ -75,6 +72,29 @@ pub(crate) async fn run(action: ArchiveAction) -> anyhow::Result<()> {
         anyhow::bail!("{} file(s) failed to archive", report.errors.len());
     }
     Ok(())
+}
+
+/// Every Claude `projects` directory a transcript can live in (#12739, F1).
+///
+/// Why: tm-launched sessions run with `CLAUDE_CONFIG_DIR` pointing at tm's
+/// managed config dir, so their transcripts are not under `~/.claude`. The
+/// launchd job has no `CLAUDE_CONFIG_DIR`, so the managed dir is resolved
+/// from the framework layout, not from the environment.
+/// What: the managed `claude-config/projects`, `$CLAUDE_CONFIG_DIR/projects`
+/// when set, and `~/.claude/projects`. Discovery dedupes files by canonical
+/// path, so overlapping roots are harmless.
+fn claude_projects_roots(home: &Path) -> Vec<PathBuf> {
+    let mut roots = vec![
+        trusty_mpm::core::paths::FrameworkPaths::default()
+            .managed_claude_config_dir()
+            .join("projects"),
+    ];
+    if let Some(dir) = trusty_mpm::core::session_record::claude_config_dir_override() {
+        roots.push(dir.join("projects"));
+    }
+    roots.push(home.join(".claude").join("projects"));
+    roots.dedup();
+    roots
 }
 
 /// The prompt-log directory, resolved the way trusty-memory resolves it.
