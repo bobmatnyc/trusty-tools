@@ -1,0 +1,2 @@
+Fixed
+- Doc-store ingest no longer drops files whose paths differ only by extension (#12453): `notes.md` and `notes.txt` slugged to one concept path, and the SPEC-OKF-01 §2.9 collision rule refused both, split parts included. Files that share a stem now keep the extension in their concept name (`notes-md`, `notes-txt-part-2`); every other file keeps its old path, and a collision the extension does not resolve is still refused.
