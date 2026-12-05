@@ -16,6 +16,7 @@
 //! (`rank_fading_honours_custom_half_life_override`).
 
 use crate::engine::decay::DecayConfig;
+use crate::engine::excluded_rooms::ExcludedRoomIds;
 use crate::engine::palace::Drawer;
 use crate::engine::retrieval::PalaceHandle;
 use serde::{Deserialize, Serialize};
@@ -122,8 +123,8 @@ fn preview(content: &str) -> String {
 /// `rejects_low_base_drawer`, `rejects_recently_boosted_drawer`,
 /// `rejects_protected_task_drawer`, `ranks_and_caps`,
 /// `boundary_conditions_table`, `rank_fading_honours_custom_half_life_override`.
-pub(crate) fn rank_fading(
-    drawers: &[Drawer],
+pub(crate) fn rank_fading<'a>(
+    drawers: impl IntoIterator<Item = &'a Drawer>,
     decay: &DecayConfig,
     params: &FadingParams,
 ) -> Vec<FadingMemory> {
@@ -132,7 +133,7 @@ pub(crate) fn rank_fading(
     }
 
     let mut fading: Vec<FadingMemory> = drawers
-        .iter()
+        .into_iter()
         .filter(|d| !d.drawer_type.is_protected())
         .filter(|d| d.importance >= params.resurface_min_base)
         .filter_map(|d| {
@@ -185,14 +186,20 @@ pub(crate) fn rank_fading(
 /// await-while-holding-a-lock hazard.
 /// What: Borrows `handle.drawers` for the read, applies `handle.decay_config`,
 /// and returns the ranked, capped list. Read-only — never mutates drawers (no
-/// auto-boost). The guard drops at the end of the call.
+/// auto-boost). The guard drops at the end of the call. #9389: drawers in the
+/// write-only rooms are never surfaced.
 /// Test: covered via `rank_fading` unit tests (pure core) and the
-/// `palace_dream` MCP response-shape test in trusty-memory.
+/// `palace_dream` MCP response-shape test in trusty-memory;
+/// `fading_never_surfaces_a_prompts_drawer`.
 pub(crate) fn detect_fading(
     handle: &Arc<PalaceHandle>,
     params: &FadingParams,
 ) -> Vec<FadingMemory> {
-    rank_fading(&handle.drawers.read(), &handle.decay_config, params)
+    // #9389: resolved before the drawer guard is taken (a redb read).
+    let excluded = ExcludedRoomIds::resolve(&handle.kg);
+    let drawers = handle.drawers.read();
+    let readable = drawers.iter().filter(|d| !excluded.contains(d.room_id));
+    rank_fading(readable, &handle.decay_config, params)
 }
 
 #[cfg(test)]
