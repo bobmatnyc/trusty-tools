@@ -18,7 +18,8 @@
 //! Wire protocol: one connection carries one ask. The client writes one
 //! newline-terminated [`AskRequest`] and keeps its write half OPEN; the daemon
 //! writes one newline-terminated [`AskReply`]. EOF on the daemon's read side
-//! therefore means the client is gone, and the daemon cancels that ask.
+//! therefore means the client is gone, and the daemon drops that ask with any
+//! model call in flight; no answer is logged for it (#12453).
 //!
 //! Idle exit: the daemon exits when no connection is open, no ask is in
 //! flight, and its spawner has released it (closed the daemon's stdin). Every

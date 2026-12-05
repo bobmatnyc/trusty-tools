@@ -95,6 +95,7 @@ pub async fn run_daemon(raw_id: &str) -> Result<(), AskDaemonError> {
     let options = ServeOptions {
         health_socket,
         own_uid: trusty_common::uds::self_uid(),
+        mcp,
     };
     let shutdown = async move {
         tokio::select! {
